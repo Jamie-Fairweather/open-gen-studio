@@ -26,12 +26,11 @@ export type RefineUsduControlsProps = {
   usduQueued: boolean
   usduBusy: boolean
   turboArch: boolean
-  guiderUsdu: boolean
   disabled?: boolean
   onEnsureUsdu: () => void
 }
 
-/** USDU toggle and scale. Enabling a missing node kicks install. Guider arches hide steps/denoise (reuse Blueprint sampler). */
+/** USDU toggle, scale, steps and denoise (same meaning on every arch). Enabling a missing node kicks install. */
 export function RefineUsduControls({
   usduEnabled,
   onUsduEnabledChange,
@@ -46,7 +45,6 @@ export function RefineUsduControls({
   usduQueued,
   usduBusy,
   turboArch,
-  guiderUsdu,
   disabled,
   onEnsureUsdu,
 }: RefineUsduControlsProps) {
@@ -129,68 +127,51 @@ export function RefineUsduControls({
             </Select>
           </label>
 
-          {!guiderUsdu ? (
-            <>
-              <div className="flex w-full flex-col gap-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] text-muted-foreground">
-                    Steps
-                  </span>
-                  <span className="font-mono text-xs text-foreground tabular-nums">
-                    {Math.round(usduSteps)}
-                  </span>
-                </div>
-                <Slider
-                  className="w-full min-w-0 [&_[data-slot=slider-control]]:min-h-4 [&_[data-slot=slider-control]]:min-w-0! [&_[data-slot=slider-control]]:items-center"
-                  aria-label="USDU steps"
-                  min={1}
-                  max={40}
-                  step={1}
-                  value={[usduSteps]}
-                  disabled={disabled}
-                  onValueChange={(nextValue) => {
-                    const next = Array.isArray(nextValue)
-                      ? nextValue[0]
-                      : nextValue
-                    if (typeof next !== "number") return
-                    onUsduStepsChange(next)
-                  }}
-                />
-              </div>
+          <div className="flex w-full flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] text-muted-foreground">Steps</span>
+              <span className="font-mono text-xs text-foreground tabular-nums">
+                {Math.round(usduSteps)}
+              </span>
+            </div>
+            <Slider
+              className="w-full min-w-0 [&_[data-slot=slider-control]]:min-h-4 [&_[data-slot=slider-control]]:min-w-0! [&_[data-slot=slider-control]]:items-center"
+              aria-label="USDU steps"
+              min={1}
+              max={40}
+              step={1}
+              value={[usduSteps]}
+              disabled={disabled}
+              onValueChange={(nextValue) => {
+                const next = Array.isArray(nextValue) ? nextValue[0] : nextValue
+                if (typeof next !== "number") return
+                onUsduStepsChange(next)
+              }}
+            />
+          </div>
 
-              <div className="flex w-full flex-col gap-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] text-muted-foreground">
-                    Denoise
-                  </span>
-                  <span className="font-mono text-xs text-foreground tabular-nums">
-                    {usduDenoise.toFixed(2)}
-                  </span>
-                </div>
-                <Slider
-                  className="w-full min-w-0 [&_[data-slot=slider-control]]:min-h-4 [&_[data-slot=slider-control]]:min-w-0! [&_[data-slot=slider-control]]:items-center"
-                  aria-label="USDU denoise"
-                  min={0.05}
-                  max={0.75}
-                  step={0.01}
-                  value={[usduDenoise]}
-                  disabled={disabled}
-                  onValueChange={(nextValue) => {
-                    const next = Array.isArray(nextValue)
-                      ? nextValue[0]
-                      : nextValue
-                    if (typeof next !== "number") return
-                    onUsduDenoiseChange(next)
-                  }}
-                />
-              </div>
-            </>
-          ) : (
-            <p className="text-[10px] text-muted-foreground">
-              This arch’s USDU reuses the Blueprint sampler (Advanced → Steps).
-              Separate USDU steps/denoise are not available.
-            </p>
-          )}
+          <div className="flex w-full flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] text-muted-foreground">Denoise</span>
+              <span className="font-mono text-xs text-foreground tabular-nums">
+                {usduDenoise.toFixed(2)}
+              </span>
+            </div>
+            <Slider
+              className="w-full min-w-0 [&_[data-slot=slider-control]]:min-h-4 [&_[data-slot=slider-control]]:min-w-0! [&_[data-slot=slider-control]]:items-center"
+              aria-label="USDU denoise"
+              min={0.05}
+              max={0.75}
+              step={0.01}
+              value={[usduDenoise]}
+              disabled={disabled}
+              onValueChange={(nextValue) => {
+                const next = Array.isArray(nextValue) ? nextValue[0] : nextValue
+                if (typeof next !== "number") return
+                onUsduDenoiseChange(next)
+              }}
+            />
+          </div>
         </div>
       ) : null}
     </div>

@@ -2,7 +2,7 @@ use crate::blueprints::ManifestFile;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
-use crate::recipe::upscale_tail::{finish_recipe, UpscaleWiring};
+use crate::recipe::upscale_tail::{finish_recipe, UpscaleWiring, UsduSampling};
 use crate::recipe::values::{
     f64_val, i64_val, model_by_role, sampler_name, scheduler_name, str_val,
 };
@@ -114,13 +114,14 @@ pub(crate) fn compile_krea2(
         &[("7", "model")],
         &[("4", "clip")],
         UpscaleWiring {
-            model_from: ("7", "model"),
-            positive: ("4", 0),
-            negative: ("5", 0),
             vae: ("3", 0),
             decode_id: "8",
             save_id: "9",
-            guider: None,
+            sampling: UsduSampling::KSampler {
+                model_from: ("7", "model"),
+                positive: ("4", 0),
+                negative: ("5", 0),
+            },
         },
     )
 }

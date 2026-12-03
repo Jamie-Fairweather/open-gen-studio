@@ -283,8 +283,8 @@ pub async fn open_data_dir(app: AppHandle) -> Result<String, String> {
 /// Open the app's log folder in the OS file manager; returns its path.
 #[tauri::command]
 #[specta::specta]
-pub fn open_logs_dir(app: AppHandle) -> Result<String, String> {
-    app_paths::open_logs_dir(&app)
+pub async fn open_logs_dir(app: AppHandle) -> Result<String, String> {
+    run_blocking(move || app_paths::open_logs_dir(&app)).await
 }
 
 #[tauri::command]

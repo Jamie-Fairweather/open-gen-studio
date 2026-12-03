@@ -25,7 +25,13 @@ vi.mock("@/lib/host/blueprints", () => ({
 
 const store = vi.hoisted(() => ({
   startupHydrated: true,
+  firstRunComplete: false as boolean | null,
+  markFirstRunComplete: vi.fn(async () => {
+    store.firstRunComplete = true
+  }),
   blueprintsLoaded: true,
+  blueprintsError: null as string | null,
+  reloadBlueprints: vi.fn(async () => true),
   blueprints: [
     {
       id: "krea2-turbo",
@@ -82,7 +88,16 @@ const store = vi.hoisted(() => ({
   }),
   downloadSpeedBps: 0,
   handleInstallComfy: vi.fn(async () => {}),
-  requestBlueprintInstall: vi.fn(async () => {}),
+  // Same contract as the real store: resolves with a result, never rejects.
+  requestBlueprintInstall: vi.fn<
+    (
+      id: string,
+      opts?: { notify?: boolean }
+    ) => Promise<
+      | { ok: true; status: string; jobId: string | null }
+      | { ok: false; error: string }
+    >
+  >(async () => ({ ok: true, status: "queued", jobId: "bp-job" })),
   selectBlueprint: vi.fn(),
   refreshProviderTokenStatus: vi.fn(async () => {}),
   setGpu: vi.fn((next: unknown) => {
@@ -236,10 +251,17 @@ describe("OnboardingOverlay", () => {
       history: [],
     })
     store.handleInstallComfy.mockResolvedValue(undefined)
-    store.requestBlueprintInstall.mockResolvedValue(undefined)
+    store.requestBlueprintInstall.mockResolvedValue({
+      ok: true,
+      status: "queued",
+      jobId: "bp-job",
+    })
+    store.reloadBlueprints.mockResolvedValue(true)
     store.refreshProviderTokenStatus.mockResolvedValue(undefined)
     store.startupHydrated = true
+    store.firstRunComplete = false
     store.blueprintsLoaded = true
+    store.blueprintsError = null
     store.runtimes = []
     store.hasHfToken = false
     store.gpu = null
@@ -634,7 +656,7 @@ describe("OnboardingOverlay", () => {
       name: "Set up Open Gen Studio",
     })
     expect(dialog).toBeInTheDocument()
-    expect(dialog).toHaveClass("z-[120]")
+    expect(dialog).toHaveClass("z-(--z-onboarding)")
     expect(screen.getByText("Open Gen Studio")).toBeInTheDocument()
     expect(screen.getByText("Setup · Blueprint")).toBeInTheDocument()
     expect(screen.getByText("Pick your first Blueprint")).toBeInTheDocument()
@@ -834,7 +856,10 @@ describe("OnboardingOverlay", () => {
     store.runtimes = [readyComfy()] as never[]
     render(<OnboardingOverlay />)
     await waitFor(() => {
-      expect(store.requestBlueprintInstall).toHaveBeenCalledWith("krea2-turbo")
+      expect(store.requestBlueprintInstall).toHaveBeenCalledWith(
+        "krea2-turbo",
+        { notify: false }
+      )
     })
     expect(store.handleInstallComfy).not.toHaveBeenCalled()
   })
@@ -862,6 +887,7 @@ describe("OnboardingOverlay", () => {
     await waitFor(() => {
       expect(store.selectBlueprint).toHaveBeenCalledWith("krea2-turbo")
     })
+    expect(store.markFirstRunComplete).toHaveBeenCalledTimes(1)
   })
 
   it("exits once onboarding is no longer needed", async () => {
@@ -884,6 +910,11 @@ describe("OnboardingOverlay", () => {
           modelsReady: 1,
         },
       ] as never[]
+      rerender(<OnboardingOverlay />)
+      await waitFor(() => {
+        expect(store.markFirstRunComplete).toHaveBeenCalled()
+      })
+      // The store flag flipped; re-render like a real subscription would.
       rerender(<OnboardingOverlay />)
       await act(async () => {
         await vi.advanceTimersByTimeAsync(500)
@@ -928,8 +959,12 @@ describe("OnboardingOverlay", () => {
         screen.getByRole("dialog", { name: "Set up Open Gen Studio" })
       ).toBeInTheDocument()
 
-      // Job finished.
+      // Job finished: first-run completes and saves the flag.
       store.runtimes = [readyComfy()] as never[]
+      rerender(<OnboardingOverlay />)
+      await waitFor(() => {
+        expect(store.markFirstRunComplete).toHaveBeenCalled()
+      })
       rerender(<OnboardingOverlay />)
       await act(async () => {
         await vi.advanceTimersByTimeAsync(500)
@@ -945,6 +980,7 @@ describe("OnboardingOverlay", () => {
   })
 
   it("does not come back for a failed start", () => {
+    store.firstRunComplete = true
     store.blueprints = [{ ...store.blueprints[0], modelsReady: 1 }] as never[]
     store.runtimes = [
       {
@@ -1069,7 +1105,12 @@ describe("OnboardingOverlay", () => {
     expect(await screen.findByRole("button", { name: "Retry" })).toBeTruthy()
     await user.click(screen.getByRole("button", { name: "Retry" }))
     await waitFor(() => {
-      expect(store.requestBlueprintInstall).toHaveBeenCalledWith("krea2-turbo")
+      expect(store.requestBlueprintInstall).toHaveBeenCalledWith(
+        "krea2-turbo",
+        {
+          notify: false,
+        }
+      )
     })
   })
 
@@ -1093,12 +1134,20 @@ describe("OnboardingOverlay", () => {
       queued: [],
       history: [],
     }
-    store.requestBlueprintInstall.mockRejectedValueOnce(new Error("bp-retry"))
+    store.requestBlueprintInstall.mockResolvedValueOnce({
+      ok: false,
+      error: "bp-retry",
+    })
     render(<OnboardingOverlay />)
     expect(await screen.findByRole("button", { name: "Retry" })).toBeTruthy()
     await user.click(screen.getByRole("button", { name: "Retry" }))
     await waitFor(() => {
-      expect(store.requestBlueprintInstall).toHaveBeenCalledWith("krea2-turbo")
+      expect(store.requestBlueprintInstall).toHaveBeenCalledWith(
+        "krea2-turbo",
+        {
+          notify: false,
+        }
+      )
     })
     expect(await screen.findByTestId("install-progress")).toHaveTextContent(
       "bp-retry"
@@ -1191,7 +1240,10 @@ describe("OnboardingOverlay", () => {
       }),
     })
     store.runtimes = [readyComfy()] as never[]
-    store.requestBlueprintInstall.mockRejectedValue(new Error("bp-fail"))
+    store.requestBlueprintInstall.mockResolvedValue({
+      ok: false,
+      error: "bp-fail",
+    })
     render(<OnboardingOverlay />)
     await waitFor(() => {
       expect(store.requestBlueprintInstall).toHaveBeenCalled()
@@ -1344,5 +1396,361 @@ describe("OnboardingOverlay", () => {
       resolveSettings({})
     })
     expect(store.setGpuVendorDialogOpen).not.toHaveBeenCalled()
+  })
+  describe("first-run gate", () => {
+    it("stays away once first-run is done, even with no Blueprint or ComfyUI installed", async () => {
+      // Uninstalling the last Official Blueprint later must not re-gate the studio.
+      store.firstRunComplete = true
+      store.runtimes = []
+      render(<OnboardingOverlay />)
+      await act(async () => {})
+      expect(
+        screen.queryByRole("dialog", { name: "Set up Open Gen Studio" })
+      ).toBeNull()
+      // Nothing to resume: the wizard doesn't even load its saved progress.
+      expect(host.listSettings).not.toHaveBeenCalled()
+    })
+
+    it("waits for the saved flag before showing anything", async () => {
+      store.firstRunComplete = null
+      render(<OnboardingOverlay />)
+      await act(async () => {})
+      expect(
+        screen.queryByRole("dialog", { name: "Set up Open Gen Studio" })
+      ).toBeNull()
+    })
+
+    it("starts fresh from saved progress if shown again after closing", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      try {
+        host.listSettings.mockResolvedValue({
+          ui_onboarding_v1: JSON.stringify({
+            step: "install",
+            blueprintId: "krea2-turbo",
+            hfSkipped: true,
+          }),
+        })
+        store.runtimes = [readyComfy()] as never[]
+        const { rerender } = render(<OnboardingOverlay />)
+        await waitFor(() => {
+          expect(store.requestBlueprintInstall).toHaveBeenCalledTimes(1)
+        })
+
+        // Finish, close, and save the flag.
+        const notInstalled = store.blueprints
+        store.blueprints = [
+          { ...store.blueprints[0], modelsReady: 1 },
+        ] as never[]
+        rerender(<OnboardingOverlay />)
+        await waitFor(() => {
+          expect(store.markFirstRunComplete).toHaveBeenCalled()
+        })
+        rerender(<OnboardingOverlay />)
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(500)
+        })
+        expect(
+          screen.queryByRole("dialog", { name: "Set up Open Gen Studio" })
+        ).toBeNull()
+
+        // Shown again in the same session (e.g. the gate reopens): it must not sit
+        // on a stale "already started" install with no buttons.
+        store.firstRunComplete = false
+        store.blueprints = notInstalled
+        rerender(<OnboardingOverlay />)
+        await waitFor(() => {
+          expect(host.listSettings).toHaveBeenCalledTimes(2)
+        })
+        await waitFor(() => {
+          expect(store.requestBlueprintInstall).toHaveBeenCalledTimes(2)
+        })
+        expect(
+          await screen.findByText(/Installing Krea 2 Turbo/)
+        ).toBeInTheDocument()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  })
+
+  describe("storage step", () => {
+    const customInfo = {
+      path: "D:/Open Gen Studio",
+      isCustom: true,
+      locatorPath: "C:/Users/test/AppData/Roaming/Open Gen Studio",
+      defaultPath: "C:/Users/test/Open Gen Studio",
+      storageChosen: true,
+    }
+
+    it("going Back keeps a custom library where it is", async () => {
+      const user = userEvent.setup()
+      host.getDataDirInfo.mockResolvedValue(customInfo)
+      render(<OnboardingOverlay />)
+      expect(
+        await screen.findByText("Pick your first Blueprint")
+      ).toBeInTheDocument()
+      await waitForEnabled("Back")
+      await user.click(screen.getByRole("button", { name: "Back" }))
+      expect(await screen.findByText("Choose data folder")).toBeInTheDocument()
+      // Starts on the current custom folder, not "Default".
+      expect(
+        screen.getByRole("button", { name: /Custom location/i })
+      ).toHaveTextContent("D:/Open Gen Studio")
+      await waitForEnabled("Continue")
+      await user.click(screen.getByRole("button", { name: "Continue" }))
+      expect(
+        await screen.findByText("Pick your first Blueprint")
+      ).toBeInTheDocument()
+      expect(host.setDataDir).not.toHaveBeenCalled()
+      expect(host.relaunchApp).not.toHaveBeenCalled()
+    })
+
+    it("going Back keeps a default library where it is", async () => {
+      const user = userEvent.setup()
+      host.getDataDirInfo.mockResolvedValue({
+        ...customInfo,
+        path: "C:/Users/test/Open Gen Studio",
+        isCustom: false,
+      })
+      render(<OnboardingOverlay />)
+      await waitForEnabled("Back")
+      await user.click(screen.getByRole("button", { name: "Back" }))
+      expect(await screen.findByText("Choose data folder")).toBeInTheDocument()
+      await waitForEnabled("Continue")
+      await user.click(screen.getByRole("button", { name: "Continue" }))
+      expect(
+        await screen.findByText("Pick your first Blueprint")
+      ).toBeInTheDocument()
+      expect(host.setDataDir).not.toHaveBeenCalled()
+    })
+
+    it("shows the move overlay when moving a custom library back to Default", async () => {
+      const user = userEvent.setup()
+      const { getDataDirMoveActive, endDataDirMove } =
+        await import("@/lib/data-dir-move")
+      endDataDirMove()
+      host.getDataDirInfo.mockResolvedValue(customInfo)
+      host.setDataDir.mockImplementationOnce(async () => {
+        // The blocking move overlay is up while the backend moves the library.
+        expect(getDataDirMoveActive()).toBe(true)
+        return {
+          path: "C:/Users/test/Open Gen Studio",
+          needsRestart: true,
+          migrated: true,
+        }
+      })
+      render(<OnboardingOverlay />)
+      await waitForEnabled("Back")
+      await user.click(screen.getByRole("button", { name: "Back" }))
+      expect(await screen.findByText("Choose data folder")).toBeInTheDocument()
+      await user.click(
+        screen.getByRole("button", { name: /Default location/i })
+      )
+      await waitForEnabled("Continue")
+      await user.click(screen.getByRole("button", { name: "Continue" }))
+      await waitFor(() => {
+        expect(host.setDataDir).toHaveBeenCalledWith(null)
+        expect(host.relaunchApp).toHaveBeenCalled()
+      })
+      endDataDirMove()
+    })
+  })
+
+  describe("Catalog load failure", () => {
+    it("shows the error with Retry instead of an empty grid", async () => {
+      const user = userEvent.setup()
+      const loaded = store.blueprints
+      store.blueprints = []
+      store.blueprintsError = "catalog unreadable"
+      store.reloadBlueprints.mockImplementationOnce(async () => {
+        store.blueprints = loaded
+        store.blueprintsError = null
+        return true
+      })
+      render(<OnboardingOverlay />)
+      expect(
+        await screen.findByText("Pick your first Blueprint")
+      ).toBeInTheDocument()
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Could not load Blueprints"
+      )
+      expect(screen.getByRole("alert")).toHaveTextContent("catalog unreadable")
+      expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled()
+
+      await user.click(screen.getByRole("button", { name: "Retry" }))
+      expect(store.reloadBlueprints).toHaveBeenCalled()
+      // Reloaded: the grid is back and the top pick is selected again.
+      expect(await screen.findByText("Krea 2 Turbo")).toBeInTheDocument()
+      expect(screen.queryByRole("alert")).toBeNull()
+      await waitForEnabled("Continue")
+    })
+
+    it("keeps the error up when Retry fails again", async () => {
+      const user = userEvent.setup()
+      store.blueprints = []
+      store.blueprintsError = "catalog unreadable"
+      store.reloadBlueprints.mockResolvedValueOnce(false)
+      render(<OnboardingOverlay />)
+      await waitForEnabled("Retry")
+      await user.click(screen.getByRole("button", { name: "Retry" }))
+      await waitForEnabled("Retry")
+      expect(screen.getByRole("alert")).toHaveTextContent("catalog unreadable")
+    })
+
+    it("sends a saved install step back to Blueprint when the Catalog is empty", async () => {
+      host.listSettings.mockResolvedValue({
+        ui_onboarding_v1: JSON.stringify({
+          step: "install",
+          blueprintId: "krea2-turbo",
+          hfSkipped: true,
+        }),
+      })
+      store.blueprints = []
+      store.blueprintsError = "catalog unreadable"
+      render(<OnboardingOverlay />)
+      expect(
+        await screen.findByText("Pick your first Blueprint")
+      ).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled()
+    })
+  })
+
+  describe("Blueprint install errors", () => {
+    function resumeInstall() {
+      host.listSettings.mockResolvedValue({
+        ui_onboarding_v1: JSON.stringify({
+          step: "install",
+          blueprintId: "krea2-turbo",
+          hfSkipped: true,
+        }),
+      })
+      store.runtimes = [readyComfy()] as never[]
+    }
+
+    it("shows a failed job from history with Retry", async () => {
+      resumeInstall()
+      // The backend moves a failed job out of the active slot into history.
+      store.downloadSnapshot = {
+        active: null,
+        queued: [],
+        history: [
+          {
+            kind: "blueprint",
+            jobKey: "blueprint:krea2-turbo",
+            status: "error",
+            error: "checksum mismatch",
+          },
+        ],
+      }
+      render(<OnboardingOverlay />)
+      expect(await screen.findByRole("button", { name: "Retry" })).toBeTruthy()
+      expect(screen.getByTestId("install-progress")).toHaveTextContent(
+        "checksum mismatch"
+      )
+      // It waits for Retry instead of silently re-queuing.
+      expect(store.requestBlueprintInstall).not.toHaveBeenCalled()
+    })
+
+    it("ignores an older failure when the newest job for it succeeded", async () => {
+      resumeInstall()
+      store.downloadSnapshot = {
+        active: null,
+        queued: [],
+        history: [
+          {
+            kind: "runtime",
+            jobKey: "runtime:comfyui",
+            status: "done",
+            error: null,
+          },
+          {
+            kind: "runtime",
+            jobKey: "runtime:comfyui",
+            status: "error",
+            error: "old extract failure",
+          },
+        ],
+      }
+      render(<OnboardingOverlay />)
+      await waitFor(() => {
+        expect(store.requestBlueprintInstall).toHaveBeenCalled()
+      })
+      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull()
+      expect(screen.getByTestId("install-progress")).not.toHaveTextContent(
+        "old extract failure"
+      )
+    })
+
+    it("fails with Retry when no download job appears in time", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      try {
+        resumeInstall()
+        host.listDownloads.mockResolvedValue({
+          active: null,
+          queued: [],
+          history: [],
+        })
+        render(<OnboardingOverlay />)
+        await waitFor(() => {
+          expect(store.requestBlueprintInstall).toHaveBeenCalledTimes(1)
+        })
+        expect(screen.queryByRole("button", { name: "Retry" })).toBeNull()
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(20_000)
+        })
+        expect(
+          await screen.findByRole("button", { name: "Retry" })
+        ).toBeTruthy()
+        expect(screen.getByTestId("install-progress")).toHaveTextContent(
+          "didn't start"
+        )
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it("keeps waiting when the job exists but its event was missed", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      try {
+        resumeInstall()
+        host.listDownloads.mockResolvedValue({
+          active: {
+            id: "bp-job",
+            kind: "blueprint",
+            jobKey: "blueprint:krea2-turbo",
+            status: "running",
+            error: null,
+          },
+          queued: [],
+          history: [],
+        } as never)
+        render(<OnboardingOverlay />)
+        await waitFor(() => {
+          expect(store.requestBlueprintInstall).toHaveBeenCalledTimes(1)
+        })
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(20_000)
+        })
+        await waitFor(() => {
+          expect(host.listDownloads).toHaveBeenCalled()
+        })
+        expect(screen.queryByRole("button", { name: "Retry" })).toBeNull()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it("reloads the Catalog when the Blueprint is already on disk", async () => {
+      resumeInstall()
+      store.requestBlueprintInstall.mockResolvedValueOnce({
+        ok: true,
+        status: "ready",
+        jobId: null,
+      })
+      render(<OnboardingOverlay />)
+      await waitFor(() => {
+        expect(store.reloadBlueprints).toHaveBeenCalled()
+      })
+    })
   })
 })

@@ -16,6 +16,8 @@ export type PlanFirstRunInstallInput = {
   blueprintJobError: boolean
   blueprintJobQueued: boolean
   blueprintStarted: boolean
+  /** An install request failed and its error is showing: wait for Retry, don't re-kick. */
+  requestFailed: boolean
 }
 
 /** Next first-run install action (start, wait, reset a stale started flag). */

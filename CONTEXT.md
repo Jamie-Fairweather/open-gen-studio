@@ -49,7 +49,7 @@ The queue and history of transfers onto the machine while a Catalog row is being
 _Avoid_: Registry (for transfers), Catalog (for the transfer queue)
 
 **First-run**:
-The studio stays gated until Runtime is ready and at least one Official Blueprint is Installed.
+The setup wizard that gates the studio until Runtime is ready and the first Official Blueprint is Installed. Finishing it saves `first_run_complete`, which is the only gate: uninstalling Blueprints later never brings First-run back.
 _Avoid_: onboarding (as the product word)
 
 **Job**:

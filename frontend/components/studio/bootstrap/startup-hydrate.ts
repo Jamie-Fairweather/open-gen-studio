@@ -14,8 +14,13 @@ import {
   usduNodeReady,
   type Blueprint,
   type BlueprintDetail,
+  type RuntimeInstall,
   type UpscaleModelInfo,
 } from "@/lib/host"
+import {
+  resolveFirstRunComplete,
+  SETTING_FIRST_RUN_COMPLETE,
+} from "@/lib/onboarding"
 import { pickDefaultBlueprintId } from "@/lib/blueprint-helpers"
 import { notifyError, notifyInfo } from "@/lib/notify"
 import { EMPTY_DOWNLOAD_SNAPSHOT } from "@/components/studio/slices/downloads"
@@ -201,12 +206,20 @@ export async function runStartupLoad(
     s.setCivitaiTokenDirty(false)
   })
 
-  const blueprintsP = listBlueprints().then((bps) => {
-    const s = getStore()
-    s.setBlueprints(bps)
-    s.setBlueprintsLoaded(true)
-    return bps
-  })
+  const blueprintsP = listBlueprints().then(
+    (bps) => {
+      const s = getStore()
+      s.setBlueprints(bps)
+      s.setBlueprintsError(null)
+      s.setBlueprintsLoaded(true)
+      return bps
+    },
+    (e: unknown) => {
+      // Kept for the first-run Blueprint step, which shows it with Retry.
+      getStore().setBlueprintsError(e instanceof Error ? e.message : String(e))
+      throw e
+    }
+  )
 
   // Select once both are in, so the preferred id and session exist first.
   const selectionP = Promise.all([settingsP, blueprintsP]).then(([, bps]) => {
@@ -262,6 +275,24 @@ export async function runStartupLoad(
   const runtimesP = listRuntimes().then((rts) => {
     getStore().setRuntimes(rts)
     return rts
+  })
+
+  // First-run gate: the saved flag decides. Installs from before the flag existed are
+  // judged once from what is installed, and the flag is saved for next time.
+  void Promise.all([
+    settingsP.catch(() => null),
+    blueprintsP.catch(() => [] as Blueprint[]),
+    runtimesP.catch(() => [] as RuntimeInstall[]),
+  ]).then(([settings, bps, rts]) => {
+    const { complete, migrate } = resolveFirstRunComplete({
+      settings,
+      runtimes: rts,
+      blueprints: bps,
+    })
+    getStore().setFirstRunComplete(complete)
+    if (migrate) {
+      void setSetting(SETTING_FIRST_RUN_COMPLETE, "1").catch(() => {})
+    }
   })
 
   void comfyuiStatus().then((status) => {

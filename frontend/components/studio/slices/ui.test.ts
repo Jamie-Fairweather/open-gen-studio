@@ -77,4 +77,27 @@ describe("createUiSlice", () => {
     expect(s.gallerySrc("p")).toBe("g://p")
     expect(s.SIDE_RAIL_WIDTH).toBeTruthy()
   })
+  it("markFirstRunComplete saves the flag and clears wizard progress", async () => {
+    const store = createTestStudioStore()
+    const s = store.getState()
+    expect(store.getState().firstRunComplete).toBeNull()
+    s.setFirstRunComplete(false)
+    expect(store.getState().firstRunComplete).toBe(false)
+
+    await s.markFirstRunComplete()
+    expect(store.getState().firstRunComplete).toBe(true)
+    expect(host.setSetting).toHaveBeenNthCalledWith(
+      1,
+      "first_run_complete",
+      "1"
+    )
+    expect(host.setSetting).toHaveBeenNthCalledWith(2, "ui_onboarding_v1", "")
+
+    // A failed save still finishes this session.
+    host.setSetting.mockRejectedValue(new Error("db locked"))
+    s.setFirstRunComplete(false)
+    await expect(s.markFirstRunComplete()).resolves.toBeUndefined()
+    expect(store.getState().firstRunComplete).toBe(true)
+    host.setSetting.mockResolvedValue(undefined)
+  })
 })

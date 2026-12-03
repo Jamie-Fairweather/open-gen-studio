@@ -22,6 +22,7 @@ function plan(
     blueprintJobError: false,
     blueprintJobQueued: false,
     blueprintStarted: false,
+    requestFailed: false,
     ...partial,
   }
 }
@@ -85,6 +86,25 @@ describe("planFirstRunInstall", () => {
     expect(planFirstRunInstall(plan({ runtimeError: true }))).toEqual({
       action: "reset-runtime-started",
     })
+  })
+
+  it("waits for Retry instead of re-kicking a failed request", () => {
+    expect(planFirstRunInstall(plan({ requestFailed: true }))).toEqual({
+      action: "wait",
+    })
+    expect(
+      planFirstRunInstall(plan({ runtimeReady: true, requestFailed: true }))
+    ).toEqual({ action: "wait" })
+    // A Blueprint already queued is still adopted while an error shows.
+    expect(
+      planFirstRunInstall(
+        plan({
+          runtimeReady: true,
+          requestFailed: true,
+          blueprintJobQueued: true,
+        })
+      )
+    ).toEqual({ action: "mark-blueprint-queued" })
   })
 
   it("starts the Blueprint only after Runtime is ready", () => {
@@ -208,6 +228,18 @@ describe("resumeFirstRun", () => {
         storageChosen: true,
         specs: specs(),
         hasHfToken: true,
+        catalog: [],
+      }).step
+    ).toBe("blueprint")
+    // Same without a token: HF needs a pick to continue to Install.
+    expect(
+      resumeFirstRun({
+        persisted,
+        gpu,
+        savedVendor: "nvidia",
+        storageChosen: true,
+        specs: specs(),
+        hasHfToken: false,
         catalog: [],
       }).step
     ).toBe("blueprint")

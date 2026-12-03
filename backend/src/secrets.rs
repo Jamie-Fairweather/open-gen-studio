@@ -63,7 +63,3 @@ pub fn delete(provider: TokenProvider) -> Result<(), String> {
         Err(e) => Err(e.to_string()),
     }
 }
-
-pub fn has(provider: TokenProvider) -> bool {
-    matches!(get(provider), Ok(Some(_)))
-}

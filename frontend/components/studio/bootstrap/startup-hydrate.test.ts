@@ -6,8 +6,12 @@ import { studioRefs } from "../studio-refs"
 const host = await vi.hoisted(async () => {
   const { makeBlueprint, makeBlueprintDetail, makeGalleryItem, makeGpuInfo } =
     await import("@/test/fixtures")
-  const { makeLoraPack, makeRuntimeInstall, makeUpscaler } =
-    await import("@/test/fixtures")
+  const {
+    makeLoraPack,
+    makeProviderTokenStatus,
+    makeRuntimeInstall,
+    makeUpscaler,
+  } = await import("@/test/fixtures")
   return {
     listSettings: vi.fn<HostFns["listSettings"]>(async () => ({})),
     listBlueprints: vi.fn<HostFns["listBlueprints"]>(async () => [
@@ -43,10 +47,9 @@ const host = await vi.hoisted(async () => {
       async (id: string) => makeBlueprintDetail({ id })
     ),
     setSetting: vi.fn<HostFns["setSetting"]>(async () => {}),
-    providerTokenStatus: vi.fn<HostFns["providerTokenStatus"]>(async () => ({
-      huggingface: false,
-      civitai: false,
-    })),
+    providerTokenStatus: vi.fn<HostFns["providerTokenStatus"]>(async () =>
+      makeProviderTokenStatus({ huggingface: false, civitai: false })
+    ),
   }
 })
 
@@ -92,6 +95,7 @@ import {
   makeDownloadJob,
   makeGpuAdapter,
   makeGpuInfo,
+  makeProviderTokenStatus,
   makeRouter,
   makeRuntimeInstall,
 } from "@/test/fixtures"
@@ -769,10 +773,9 @@ describe("startup session hand-off", () => {
     host.getOfficialBlueprint.mockImplementation(async (id: string) =>
       seedDetail(id)
     )
-    host.providerTokenStatus.mockResolvedValue({
-      huggingface: false,
-      civitai: false,
-    })
+    host.providerTokenStatus.mockResolvedValue(
+      makeProviderTokenStatus({ huggingface: false, civitai: false })
+    )
     useStudioStore.setState({
       sessionLoaded: false,
       detail: null,
@@ -786,7 +789,10 @@ describe("startup session hand-off", () => {
     host.providerTokenStatus.mockImplementation(
       () =>
         new Promise((resolve) => {
-          releaseTokens = () => resolve({ huggingface: false, civitai: false })
+          releaseTokens = () =>
+            resolve(
+              makeProviderTokenStatus({ huggingface: false, civitai: false })
+            )
         })
     )
     host.listSettings.mockResolvedValueOnce({

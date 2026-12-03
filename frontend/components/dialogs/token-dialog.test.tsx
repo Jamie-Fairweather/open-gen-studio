@@ -98,6 +98,38 @@ describe("TokenDialog", () => {
     )
   })
 
+  it("reports a failed save instead of swallowing it", async () => {
+    const user = userEvent.setup()
+    const onConfirm = vi.fn(async () => {
+      throw new Error("credential store is locked")
+    })
+    render(
+      <TokenDialog
+        open
+        onOpenChange={() => {}}
+        onConfirm={onConfirm}
+        title="Token"
+        description="Desc"
+        externalUrl="https://example.com"
+        externalLabel="Open site"
+        tokenLabel="Access token"
+        tokenPlaceholder="fail-paste…"
+        footerHint="hint"
+      />
+    )
+    await user.type(screen.getByPlaceholderText("fail-paste…"), "tok")
+    await user.click(screen.getByRole("button", { name: "Save & download" }))
+    await waitFor(() =>
+      expect(notifyError).toHaveBeenCalledWith(
+        "credential store is locked",
+        "Could not save token"
+      )
+    )
+    expect(
+      screen.getByRole("button", { name: "Save & download" })
+    ).toBeEnabled()
+  })
+
   it("shows Saving… while confirm is in flight", async () => {
     const user = userEvent.setup()
     let resolve!: () => void

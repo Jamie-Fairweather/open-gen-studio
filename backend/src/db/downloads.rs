@@ -257,6 +257,41 @@ impl Db {
         Ok(())
     }
 
+    /// Remove CivitAI `token=` query params from saved download errors. Rows written
+    /// before errors were redacted can hold the API key. Idempotent: runs on every open
+    /// and only rewrites rows that still contain a token.
+    pub(super) fn scrub_download_error_secrets(&self) -> Result<(), String> {
+        for table in ["download_jobs", "download_steps"] {
+            let dirty = {
+                let mut stmt = self
+                    .conn
+                    .prepare(&format!(
+                        "SELECT id, error FROM {table} WHERE error LIKE '%token=%'"
+                    ))
+                    .map_err(|e| e.to_string())?;
+                let rows = stmt
+                    .query_map([], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })
+                    .map_err(|e| e.to_string())?;
+                rows.collect::<Result<Vec<_>, _>>()
+                    .map_err(|e| e.to_string())?
+            };
+            for (id, error) in dirty {
+                let clean = crate::providers::redact(&error);
+                if clean != error {
+                    self.conn
+                        .execute(
+                            &format!("UPDATE {table} SET error = ?1 WHERE id = ?2"),
+                            params![clean, id],
+                        )
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn prune_download_history(&self, keep: i64) -> Result<(), String> {
         self.conn
             .execute(
@@ -280,5 +315,74 @@ impl Db {
             .execute("DELETE FROM download_jobs WHERE id = ?1", params![id])
             .map_err(|e| e.to_string())?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn job(id: &str, error: Option<&str>) -> DownloadJobRow {
+        DownloadJobRow {
+            id: id.into(),
+            job_key: format!("lora:{id}:flux"),
+            title: id.into(),
+            kind: "lora".into(),
+            status: "error".into(),
+            error: error.map(str::to_string),
+            sort_order: 0,
+            created_at: 0,
+            updated_at: 0,
+            started_at: None,
+            finished_at: Some(0),
+        }
+    }
+
+    fn step(id: &str, job_id: &str, error: Option<&str>) -> DownloadStepRow {
+        DownloadStepRow {
+            id: id.into(),
+            job_id: job_id.into(),
+            idx: 0,
+            step_kind: "action".into(),
+            label: "Download".into(),
+            spec_json: "{}".into(),
+            status: "error".into(),
+            bytes_done: 0,
+            bytes_total: None,
+            error: error.map(str::to_string),
+            updated_at: 0,
+        }
+    }
+
+    #[test]
+    fn opening_the_db_scrubs_saved_civitai_keys_from_errors() {
+        let dir = std::env::temp_dir().join(format!("ogs-dl-db-{}", uuid::Uuid::new_v4()));
+        let leaked = "download failed: HTTP 401 - CivitAI API key required or invalid. \
+URL: https://civitai.com/api/download/models/7?type=Model&token=abc123";
+        let clean = "download failed: HTTP 401 - CivitAI API key required or invalid. \
+URL: https://civitai.com/api/download/models/7?type=Model";
+        let other = "checksum mismatch: expected aa, got bb";
+
+        let mut db = Db::open(&dir).unwrap();
+        db.insert_download_job(&job("leaky", Some(leaked))).unwrap();
+        db.insert_download_job(&job("fine", Some(other))).unwrap();
+        db.insert_download_job(&job("none", None)).unwrap();
+        db.insert_download_step(&step("leaky-step", "leaky", Some(leaked)))
+            .unwrap();
+
+        // Reopening runs the scrub; doing it twice must change nothing more.
+        for _ in 0..2 {
+            db.reopen(&dir).unwrap();
+            let error = |id: &str| db.get_download_job(id).unwrap().unwrap().error;
+            assert_eq!(error("leaky").as_deref(), Some(clean));
+            assert_eq!(error("fine").as_deref(), Some(other));
+            assert_eq!(error("none"), None);
+            let steps = db.list_download_steps("leaky").unwrap();
+            assert_eq!(steps[0].error.as_deref(), Some(clean));
+        }
+
+        let _ = db.close_disk();
+        let _ = fs::remove_dir_all(&dir);
     }
 }

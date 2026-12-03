@@ -12,6 +12,7 @@ import type {
   GpuVendor,
   Job,
   LoraPack,
+  ProviderTokenStatus,
   RuntimeInstall,
   UpscaleModelInfo,
 } from "@/lib/host"
@@ -187,6 +188,21 @@ export function makeGpuInfo(partial: Partial<GpuInfo> = {}): GpuInfo {
     adapters: [],
     needsVendorChoice: false,
     error: null,
+    ...partial,
+  }
+}
+
+/** A complete `ProviderTokenStatus` (no tokens, no env vars, no errors). */
+export function makeProviderTokenStatus(
+  partial: Partial<ProviderTokenStatus> = {}
+): ProviderTokenStatus {
+  return {
+    huggingface: false,
+    civitai: false,
+    huggingfaceEnvVar: null,
+    civitaiEnvVar: null,
+    huggingfaceError: null,
+    civitaiError: null,
     ...partial,
   }
 }

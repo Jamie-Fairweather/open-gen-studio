@@ -2,9 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { HostFns } from "@/test/mocks/host"
 
 const host = vi.hoisted(() => ({
-  providerTokenStatus: vi.fn(async () => ({
+  providerTokenStatus: vi.fn<HostFns["providerTokenStatus"]>(async () => ({
     huggingface: false,
     civitai: false,
+    huggingfaceEnvVar: null,
+    civitaiEnvVar: null,
+    huggingfaceError: null,
+    civitaiError: null,
   })),
   ensureDownload: vi.fn<HostFns["ensureDownload"]>(async () => ({
     status: "queued",
@@ -31,6 +35,7 @@ vi.mock("./session-persist", () => ({
 
 import { notifyError, notifySuccess } from "@/lib/notify"
 import { createTestStudioStore } from "@/test/create-test-store"
+import { makeProviderTokenStatus } from "@/test/fixtures"
 
 beforeEach(() => vi.clearAllMocks())
 
@@ -63,10 +68,9 @@ describe("createRefineSlice", () => {
     expect(store.getState().civitaiTokenDialogOpen).toBe(true)
     expect(host.ensureDownload).not.toHaveBeenCalled()
 
-    host.providerTokenStatus.mockResolvedValueOnce({
-      huggingface: false,
-      civitai: true,
-    })
+    host.providerTokenStatus.mockResolvedValueOnce(
+      makeProviderTokenStatus({ huggingface: false, civitai: true })
+    )
     await store.getState().beginLoraInstall("lora1", "flux")
     expect(host.ensureDownload).toHaveBeenCalled()
 

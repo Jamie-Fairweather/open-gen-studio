@@ -52,7 +52,14 @@ function defaultImpls() {
     setSetting: async () => {},
     setProviderToken: async () => {},
     clearProviderToken: async () => {},
-    providerTokenStatus: async () => ({ huggingface: false, civitai: false }),
+    providerTokenStatus: async () => ({
+      huggingface: false,
+      civitai: false,
+      huggingfaceEnvVar: null,
+      civitaiEnvVar: null,
+      huggingfaceError: null,
+      civitaiError: null,
+    }),
     detectGpu: async () => makeGpuInfo(),
     comfyuiStatus: async () => ({
       processAlive: false,

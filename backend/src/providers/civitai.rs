@@ -47,7 +47,8 @@ pub fn auth_header() -> Option<String> {
     raw_token().map(|token| format!("Bearer {token}"))
 }
 
-fn raw_token() -> Option<String> {
+/// The API key to send: the saved one, else the `CIVITAI_API_KEY` environment variable.
+pub(super) fn raw_token() -> Option<String> {
     if let Ok(guard) = STORED_TOKEN.lock() {
         if let Some(ref token) = *guard {
             if !token.is_empty() {
@@ -55,32 +56,15 @@ fn raw_token() -> Option<String> {
             }
         }
     }
-    std::env::var("CIVITAI_API_KEY")
-        .ok()
-        .map(|t| t.trim().to_string())
-        .filter(|t| !t.is_empty())
+    env_token().map(|(_, token)| token)
 }
 
-/// Append `?token=` so auth survives CDN redirects that strip Authorization.
-/// Only use at download time — never persist the result.
-pub fn url_with_token(url: &str) -> String {
-    let Some(token) = raw_token() else {
-        return strip_token(url);
-    };
-    let Ok(mut parsed) = url::Url::parse(url) else {
-        return url.to_string();
-    };
-    // Drop any existing token first so we always use the stored key.
-    {
-        let pairs: Vec<(String, String)> = parsed
-            .query_pairs()
-            .filter(|(k, _)| k != "token")
-            .map(|(k, v)| (k.into_owned(), v.into_owned()))
-            .collect();
-        parsed.query_pairs_mut().clear().extend_pairs(pairs);
-    }
-    parsed.query_pairs_mut().append_pair("token", &token);
-    parsed.to_string()
+/// `CIVITAI_API_KEY` and its value, when it is set.
+pub(super) fn env_token() -> Option<(&'static str, String)> {
+    const ENV_VAR: &str = "CIVITAI_API_KEY";
+    let token = std::env::var(ENV_VAR).ok()?;
+    let token = token.trim();
+    (!token.is_empty()).then(|| (ENV_VAR, token.to_string()))
 }
 
 /// Remove `token` query params so API keys never land in manifests / UI fields.

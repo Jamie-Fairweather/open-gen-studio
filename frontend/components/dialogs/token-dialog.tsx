@@ -53,6 +53,12 @@ export function TokenDialog({
     setBusy(true)
     try {
       await onConfirm(trimmed)
+    } catch (e) {
+      // e.g. the OS credential store refused the write: say so, keep the dialog open.
+      notifyError(
+        e instanceof Error ? e.message : String(e),
+        "Could not save token"
+      )
     } finally {
       setBusy(false)
     }

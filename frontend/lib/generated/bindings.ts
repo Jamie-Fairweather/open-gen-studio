@@ -659,9 +659,23 @@ export type ProviderKind =
   /**  Direct file URL (no special handling). */
   | "direct"
 
+/**  Which provider tokens exist and where they come from (never the secrets themselves). */
 export type ProviderTokenStatus = {
+  /**  A Hugging Face token is saved in the OS credential store. */
   huggingface: boolean
+  /**  A CivitAI API key is saved in the OS credential store. */
   civitai: boolean
+  /**
+   *  Environment variable (`HF_TOKEN` / `HUGGING_FACE_HUB_TOKEN`) that also supplies a
+   *  Hugging Face token. Downloads use it whenever no token is saved; Clear can't stop it.
+   */
+  huggingfaceEnvVar: string | null
+  /**  `CIVITAI_API_KEY` when set. Downloads use it whenever no key is saved; Clear can't stop it. */
+  civitaiEnvVar: string | null
+  /**  Why the saved Hugging Face token couldn't be read from the OS credential store. */
+  huggingfaceError: string | null
+  /**  Why the saved CivitAI API key couldn't be read from the OS credential store. */
+  civitaiError: string | null
 }
 
 /**

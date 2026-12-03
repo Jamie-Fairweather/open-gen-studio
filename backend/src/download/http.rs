@@ -26,6 +26,10 @@ pub(crate) fn http_client_probe() -> Result<reqwest::blocking::Client, String> {
         .map_err(|e| e.to_string())
 }
 
+/// Add provider credentials to a request for `url` (a clean URL, as
+/// [`resolve_download_url`] returns). CivitAI also gets its key as a `token` query
+/// parameter, added here on the request so it never sits in a URL string that could end
+/// up in a message, progress event or file.
 pub(crate) fn apply_auth(
     mut req: reqwest::blocking::RequestBuilder,
     url: &str,
@@ -33,11 +37,15 @@ pub(crate) fn apply_auth(
     if let Some(auth) = providers::auth_header_for(url) {
         req = req.header(reqwest::header::AUTHORIZATION, auth);
     }
+    if let Some(token) = providers::query_token_for(url) {
+        req = req.query(&[("token", token)]);
+    }
     req
 }
 
 pub(crate) fn http_status_error(status: reqwest::StatusCode, url: &str) -> String {
-    if let Some(hint) = providers::http_status_hint(status, url) {
+    let url = providers::redact(url);
+    if let Some(hint) = providers::http_status_hint(status, &url) {
         return format!("{hint} URL: {url}");
     }
     format!("download failed: HTTP {status} ({url})")
@@ -48,16 +56,18 @@ pub fn url_is_gated(url: &str) -> bool {
     matches!(providers::detect(url), ProviderKind::HuggingFace) && providers::requires_auth(url)
 }
 
-/// Resolve a user URL (page or direct) to the HTTP download URL (with provider auth applied).
+/// Resolve a user URL (page or direct) to the HTTP download URL. The result holds no
+/// credentials: [`apply_auth`] adds them to each request.
 pub fn resolve_download_url(url: &str) -> Result<String, String> {
     let resolved = providers::resolve(url)?.download_url;
-    Ok(providers::authorize_download_url(&resolved))
+    Ok(providers::sanitize_url_for_storage(&resolved))
 }
 
 /// Probe remote object size via HEAD (Content-Length), with a Range GET fallback.
 /// Accepts page URLs (e.g. CivitAI model pages) - resolves first.
 pub fn remote_content_length(url: &str) -> Result<Option<u64>, String> {
-    let download_url = resolve_download_url(url).unwrap_or_else(|_| url.trim().to_string());
+    let download_url =
+        resolve_download_url(url).unwrap_or_else(|_| providers::sanitize_url_for_storage(url));
     remote_content_length_direct(&download_url)
 }
 
@@ -66,7 +76,7 @@ pub(crate) fn remote_content_length_direct(url: &str) -> Result<Option<u64>, Str
 
     let head = apply_auth(client.head(url), url)
         .send()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.without_url().to_string())?;
     if head.status().as_u16() == 401 {
         return Err(http_status_error(head.status(), url));
     }
@@ -79,7 +89,7 @@ pub(crate) fn remote_content_length_direct(url: &str) -> Result<Option<u64>, Str
     // Some CDNs omit Content-Length on HEAD - ask for one byte and read Content-Range.
     let ranged = apply_auth(client.get(url).header("Range", "bytes=0-0"), url)
         .send()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.without_url().to_string())?;
     if ranged.status().as_u16() == 401 {
         return Err(http_status_error(ranged.status(), url));
     }
@@ -124,6 +134,45 @@ pub(crate) fn parse_content_range_total(header: Option<&str>) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::providers::TEST_CIVITAI_KEY;
+
+    #[test]
+    fn http_status_errors_never_show_the_token() {
+        let url = "https://civitai.com/api/download/models/1?type=Model&token=s3cret";
+        for status in [401, 404, 500] {
+            let msg = http_status_error(reqwest::StatusCode::from_u16(status).unwrap(), url);
+            assert!(!msg.contains("token="), "{msg}");
+            assert!(!msg.contains("s3cret"), "{msg}");
+            assert!(msg.contains("models/1?type=Model"), "{msg}");
+        }
+    }
+
+    #[test]
+    fn civitai_key_rides_on_the_request_not_the_url() {
+        providers::set_stored_token(ProviderKind::CivitAi, Some(TEST_CIVITAI_KEY.into()));
+        let client = reqwest::blocking::Client::new();
+        let url = "https://civitai.com/api/download/models/1?type=Model";
+
+        let req = apply_auth(client.get(url), url).build().unwrap();
+        assert_eq!(
+            req.url().as_str(),
+            format!("{url}&token={TEST_CIVITAI_KEY}")
+        );
+        assert_eq!(
+            req.headers()[reqwest::header::AUTHORIZATION],
+            format!("Bearer {TEST_CIVITAI_KEY}").as_str()
+        );
+
+        // Plain http or a lookalike host gets nothing.
+        for url in [
+            "http://civitai.com/api/download/models/1",
+            "https://civitai.com.evil.example/api/download/models/1",
+        ] {
+            let req = apply_auth(client.get(url), url).build().unwrap();
+            assert_eq!(req.url().query(), None, "{url}");
+            assert!(req.headers().get(reqwest::header::AUTHORIZATION).is_none());
+        }
+    }
 
     #[test]
     fn content_range_start_and_total() {

@@ -400,33 +400,28 @@ fn qwenvl_pip_args<'a>(requirements: &'a str, constraints: &'a str) -> [&'a str;
     ]
 }
 
-fn free_port(runtime: &RuntimeInstall) -> Result<u16, String> {
-    Ok(runtime.port.unwrap_or(comfy::DEFAULT_PORT as i64) as u16)
-}
-
+/// Port of the ComfyUI this app spawned, starting it first when it isn't up. Never a server
+/// that merely answers on some port (e.g. the user's own ComfyUI).
 pub(crate) fn ensure_comfy_running(
     app: &AppHandle,
     db: &Mutex<Db>,
     processes: &Mutex<ProcessState>,
     runtime: &RuntimeInstall,
 ) -> Result<u16, String> {
-    let port = free_port(runtime)?;
-    if !comfy::health(port)? {
-        if runtime.install_path.is_empty() {
-            return Err("ComfyUI is not installed".into());
-        }
-        emit_progress(app, "start", "Starting runtime…", None, None);
-        comfy::start(app, processes, runtime, port)?;
-        comfy::wait_until_healthy(processes, port, 90)?;
-        if let Ok(db) = db.lock() {
-            if let Ok(updated) = db.update_runtime_status(
-                &runtime.id,
-                RuntimeStatus::Running,
-                Some(port as i64),
-                None,
-            ) {
-                let _ = app.emit("runtimes://updated", &updated);
-            }
+    if let Some(port) = comfy::healthy_port(processes)? {
+        return Ok(port);
+    }
+    if runtime.install_path.is_empty() {
+        return Err("ComfyUI is not installed".into());
+    }
+    emit_progress(app, "start", "Starting runtime…", None, None);
+    comfy::start(app, processes, runtime)?;
+    let port = comfy::wait_until_healthy(processes, 90)?;
+    if let Ok(db) = db.lock() {
+        if let Ok(updated) =
+            db.update_runtime_status(&runtime.id, RuntimeStatus::Running, Some(port as i64), None)
+        {
+            let _ = app.emit("runtimes://updated", &updated);
         }
     }
     Ok(port)

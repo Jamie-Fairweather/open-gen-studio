@@ -94,12 +94,12 @@ pub struct PromptToolsProgress {
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ComfyStatus {
-    /// OS process is running (may still be booting).
+    /// The ComfyUI process this app spawned is running (may still be booting).
     pub process_alive: bool,
-    /// HTTP `/system_stats` succeeded on `port`.
+    /// `/system_stats` on `port` answered and identified as the ComfyUI this app spawned.
     pub healthy: bool,
-    /// Port the portable listen on (default 8188).
-    pub port: u16,
+    /// Free port picked for this launch; `None` while none of ours is running.
+    pub port: Option<u16>,
     /// DB row for this install, when one exists.
     pub runtime: Option<crate::db::RuntimeInstall>,
 }

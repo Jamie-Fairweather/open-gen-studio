@@ -44,13 +44,10 @@ fn pause_all_studio_jobs(app: &AppHandle, state: &AppState) -> Result<(), String
         }
     }
 
-    let port = {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        db.get_runtime_by_engine(comfy::ENGINE)?
-            .and_then(|r| r.port)
-            .unwrap_or(comfy::DEFAULT_PORT as i64) as u16
-    };
-    let _ = generate::interrupt(port);
+    // Only the ComfyUI we spawned; never interrupt another one.
+    if let Ok(Some(port)) = comfy::live_port(&state.processes) {
+        let _ = generate::interrupt(port);
+    }
 
     // Drop in-memory queue immediately so nothing promotes while we stop the runtime.
     comfy_queue::clear_all(app);

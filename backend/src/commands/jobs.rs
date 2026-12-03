@@ -125,13 +125,10 @@ fn pause_running_job(app: &AppHandle, state: &AppState, id: String) -> Result<Jo
         cancelled.insert(id.clone());
     }
 
-    let port = {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        db.get_runtime_by_engine(comfy::ENGINE)?
-            .and_then(|r| r.port)
-            .unwrap_or(comfy::DEFAULT_PORT as i64) as u16
-    };
-    let _ = generate::interrupt(port);
+    // Only the ComfyUI we spawned; never interrupt another one.
+    if let Ok(Some(port)) = comfy::live_port(&state.processes) {
+        let _ = generate::interrupt(port);
+    }
 
     let job = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
@@ -240,13 +237,10 @@ fn cancel_all_jobs(app: &AppHandle, state: &AppState) -> Result<(), String> {
     // One empty snapshot — no intermediate "next job is running" emit.
     comfy_queue::clear_all(app);
 
-    let port = {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        db.get_runtime_by_engine(comfy::ENGINE)?
-            .and_then(|r| r.port)
-            .unwrap_or(comfy::DEFAULT_PORT as i64) as u16
-    };
-    let _ = generate::interrupt(port);
+    // Only the ComfyUI we spawned; never interrupt another one.
+    if let Ok(Some(port)) = comfy::live_port(&state.processes) {
+        let _ = generate::interrupt(port);
+    }
 
     for id in &ids {
         if let Ok(db) = state.db.lock() {

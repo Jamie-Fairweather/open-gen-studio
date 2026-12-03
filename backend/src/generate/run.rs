@@ -74,6 +74,35 @@ fn persist_generate_values(db: &Mutex<Db>, job: &Job, values: &HashMap<String, V
     }
 }
 
+/// Spawn our ComfyUI, wait until it answers as ours, and mark the runtime running on the port
+/// it got (so the UI clears the "Starting runtime…" toast). Returns that port.
+fn start_and_wait(
+    app: &AppHandle,
+    db: &Mutex<Db>,
+    processes: &Mutex<ProcessState>,
+    runtime: &RuntimeInstall,
+) -> Result<u16, String> {
+    comfy::start(app, processes, runtime)?;
+    let port = comfy::wait_until_healthy(processes, 90)?;
+    {
+        let db = db.lock().map_err(|e| e.to_string())?;
+        if let Ok(updated) =
+            db.update_runtime_status(&runtime.id, RuntimeStatus::Running, Some(port as i64), None)
+        {
+            let _ = app.emit("runtimes://updated", &updated);
+        }
+    }
+    let _ = app.emit(
+        "runtimes://progress",
+        json!({
+            "engine": comfy::ENGINE,
+            "stage": "ready",
+            "message": "Runtime is ready",
+        }),
+    );
+    Ok(port)
+}
+
 /// Full generate pipeline (blocking) - call from a background thread.
 pub fn run_generate(
     app: &AppHandle,
@@ -147,48 +176,32 @@ pub fn run_generate(
         (manifest, workflow)
     };
 
-    let port = runtime.port.unwrap_or(comfy::DEFAULT_PORT as i64) as u16;
     let extensions_changed = ensure_workflow_extensions(app, &workflow)?;
 
-    if !comfy::health(port)? {
-        if runtime.install_path.is_empty() {
-            return Err("ComfyUI is not installed".into());
-        }
-        let _ = app.emit(
-            "jobs://progress",
-            crate::ipc::JobProgress::new(&job.id, "start", "Starting runtime…"),
-        );
-        comfy::start(app, processes, runtime, port)?;
-        comfy::wait_until_healthy(processes, port, 90)?;
-        // Mark runtime running so UI clears the "Starting runtime…" toast.
-        {
-            let db = db.lock().map_err(|e| e.to_string())?;
-            if let Ok(updated) = db.update_runtime_status(
-                &runtime.id,
-                RuntimeStatus::Running,
-                Some(port as i64),
-                None,
-            ) {
-                let _ = app.emit("runtimes://updated", &updated);
+    // Only the ComfyUI we spawned counts; any other server (e.g. the user's own on 8188) is
+    // never sent jobs or photos.
+    let port = match comfy::healthy_port(processes)? {
+        None => {
+            if runtime.install_path.is_empty() {
+                return Err("ComfyUI is not installed".into());
             }
+            let _ = app.emit(
+                "jobs://progress",
+                crate::ipc::JobProgress::new(&job.id, "start", "Starting runtime…"),
+            );
+            start_and_wait(app, db, processes, runtime)?
         }
-        let _ = app.emit(
-            "runtimes://progress",
-            json!({
-                "engine": comfy::ENGINE,
-                "stage": "ready",
-                "message": "Runtime is ready",
-            }),
-        );
-    } else if extensions_changed {
-        let _ = app.emit(
-            "jobs://progress",
-            crate::ipc::JobProgress::new(&job.id, "start", "Reloading runtime for extensions…"),
-        );
-        comfy::stop(processes)?;
-        comfy::start(app, processes, runtime, port)?;
-        comfy::wait_until_healthy(processes, port, 90)?;
-    }
+        Some(_) if extensions_changed => {
+            let _ = app.emit(
+                "jobs://progress",
+                crate::ipc::JobProgress::new(&job.id, "start", "Reloading runtime for extensions…"),
+            );
+            comfy::stop(processes)?;
+            // A restart gets a fresh port.
+            start_and_wait(app, db, processes, runtime)?
+        }
+        Some(port) => port,
+    };
 
     if job_cancelled(cancelled_jobs, &job.id) {
         return Err("cancelled".into());

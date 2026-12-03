@@ -25,11 +25,8 @@ pub(crate) fn begin(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
     let row = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
-        db.begin_runtime_install(
-            comfy::ENGINE,
-            comfy::pinned_version(),
-            Some(comfy::DEFAULT_PORT as i64),
-        )?
+        // No port: ComfyUI gets a free one each launch.
+        db.begin_runtime_install(comfy::ENGINE, comfy::pinned_version(), None)?
     };
     let _ = app.emit("runtimes://updated", &row);
     Ok(())

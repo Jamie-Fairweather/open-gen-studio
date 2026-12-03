@@ -1,8 +1,10 @@
-use crate::comfy::paths::ProcessState;
+use crate::comfy::paths::{ComfyInstance, ProcessState};
 use crate::db::RuntimeInstall;
 use crate::process_cmd;
+use serde_json::Value;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
+use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Mutex, PoisonError};
@@ -34,19 +36,19 @@ pub fn stopped_since(processes: &Mutex<ProcessState>, stops_seen: u64) -> bool {
         .unwrap_or(true)
 }
 
-/// Spawn ComfyUI (or reuse the live child). Returns the start token for this process:
-/// pass it to [`is_current_start`] / [`stop_if_current`] from health-wait threads.
+/// Spawn ComfyUI on a free port picked for this launch (or reuse the live child). Returns the
+/// start token for this process: pass it to [`is_current_start`] / [`stop_if_current`] from
+/// health-wait threads. [`wait_until_healthy`] then returns the port to talk to.
 ///
-/// Slow: the preflight can install VC++ and Manager deps and probes `import torch`, so never
+/// Slow: the preflight can install VC++ and Python deps and probes `import torch`, so never
 /// call this from a command on the main thread.
 pub fn start(
     app: &AppHandle,
     processes: &Mutex<ProcessState>,
     runtime: &RuntimeInstall,
-    port: u16,
 ) -> Result<u64, String> {
     let stops_seen = stop_count(processes)?;
-    start_unless_stopped(app, processes, runtime, port, stops_seen)
+    start_unless_stopped(app, processes, runtime, stops_seen)
 }
 
 /// [`start`] that gives up with [`START_STOPPED`] when ComfyUI was stopped after the caller
@@ -55,14 +57,13 @@ pub fn start_unless_stopped(
     app: &AppHandle,
     processes: &Mutex<ProcessState>,
     runtime: &RuntimeInstall,
-    port: u16,
     stops_seen: u64,
 ) -> Result<u64, String> {
     start_serialized(
         processes,
         stops_seen,
         || preflight(app, runtime),
-        |root, guard| spawn_locked(app, guard, runtime, &root, port),
+        |root, guard| spawn_locked(app, guard, runtime, &root),
     )
 }
 
@@ -132,17 +133,30 @@ fn preflight(app: &AppHandle, runtime: &RuntimeInstall) -> Result<PathBuf, Strin
     Ok(root)
 }
 
-/// Spawn ComfyUI from `root` and track it in `guard` (the caller holds the process lock).
+/// Spawn ComfyUI from `root` on a free port and track it in `guard` (the caller holds the
+/// process lock).
 fn spawn_locked(
     app: &AppHandle,
     guard: &mut ProcessState,
     runtime: &RuntimeInstall,
     root: &Path,
-    port: u16,
 ) -> Result<(), String> {
     let python = super::paths::portable_python_exe(root)?;
 
     super::paths::emit_progress(app, "start", "Starting runtime…");
+
+    let port = pick_free_port()?;
+    // Absolute path to the input folder we already write photos to. Passing it pins ComfyUI to
+    // that folder and puts our install path in the argv `/system_stats` reports back.
+    let input_dir = crate::app_paths::path_visible_outside_msix(root)
+        .join("ComfyUI")
+        .join("input");
+    fs::create_dir_all(&input_dir)
+        .map_err(|e| format!("failed to create {}: {e}", input_dir.display()))?;
+    let input_dir = input_dir
+        .to_str()
+        .ok_or("invalid ComfyUI input path")?
+        .to_string();
 
     let log_path = root.join(LOG_FILE_NAME);
     let log = OpenOptions::new()
@@ -173,6 +187,8 @@ fn spawn_locked(
             "127.0.0.1",
             "--port",
             &port_s,
+            "--input-directory",
+            &input_dir,
             // Latent previews over /ws - taesd is sharper; preview-size lifts the pixel cap.
             "--preview-method",
             "taesd",
@@ -180,8 +196,8 @@ fn spawn_locked(
             "1024",
             "--disable-auto-launch",
             "--windows-standalone-build",
-            // Official portable Manager (deps via ensure_comfy_manager).
-            "--enable-manager",
+            // No `--enable-manager`: nothing in the app uses ComfyUI-Manager, and it would add
+            // unauthenticated "install node" endpoints on localhost.
         ])
         .current_dir(root)
         .env("PYTHONNOUSERSITE", "1")
@@ -194,9 +210,20 @@ fn spawn_locked(
 
     guard.child = Some(child);
     guard.runtime_id = Some(runtime.id.clone());
-    guard.port = Some(port);
+    guard.instance = Some(ComfyInstance { port, input_dir });
     guard.log_path = Some(log_path);
     Ok(())
+}
+
+/// A local port nothing is listening on right now, picked by the OS. Each launch gets its own,
+/// so a ComfyUI the user left open on 8188 (or the other build of this app) can't clash.
+fn pick_free_port() -> Result<u16, String> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .map_err(|e| format!("failed to find a free port for ComfyUI: {e}"))?;
+    Ok(listener
+        .local_addr()
+        .map_err(|e| format!("failed to find a free port for ComfyUI: {e}"))?
+        .port())
 }
 
 /// Probe `import torch` so we surface WinError 126 before a long health timeout.
@@ -318,7 +345,7 @@ fn stop_locked(guard: &mut ProcessState) {
         let _ = child.wait();
     }
     guard.runtime_id = None;
-    guard.port = None;
+    guard.instance = None;
 }
 
 /// Kill orphaned `python.exe` processes whose executable lives under `root`
@@ -362,16 +389,68 @@ pub fn kill_portable_python(root: &std::path::Path) {
     }
 }
 
-pub fn health(port: u16) -> Result<bool, String> {
-    let url = format!("http://127.0.0.1:{port}/system_stats");
-    let client = reqwest::blocking::Client::builder()
+/// Port of the ComfyUI we spawned while its process is alive, without asking the server.
+/// For fire-and-forget calls such as `/interrupt`; `None` means none of ours is running, so
+/// there is nothing to send (and no other ComfyUI gets the request).
+pub fn live_port(processes: &Mutex<ProcessState>) -> Result<Option<u16>, String> {
+    Ok(live_instance(processes)?.map(|i| i.port))
+}
+
+/// Port of our ComfyUI when its process is alive **and** the server on that port identifies as
+/// ours. `None` means callers must start it (or wait for it) before sending work.
+///
+/// Probes `/system_stats` for up to 3 s, without holding the process lock.
+pub fn healthy_port(processes: &Mutex<ProcessState>) -> Result<Option<u16>, String> {
+    let Some(instance) = live_instance(processes)? else {
+        return Ok(None);
+    };
+    Ok(serves_instance(&instance).then_some(instance.port))
+}
+
+/// The tracked instance, only while its process is still running. Checked before any HTTP
+/// probe: a server answering on the port says nothing when our child is gone.
+fn live_instance(processes: &Mutex<ProcessState>) -> Result<Option<ComfyInstance>, String> {
+    let mut guard = processes.lock().map_err(|e| e.to_string())?;
+    if !child_alive_locked(&mut guard)? {
+        return Ok(None);
+    }
+    Ok(guard.instance.clone())
+}
+
+/// True when the server on `instance.port` answers `/system_stats` as the ComfyUI we started.
+fn serves_instance(instance: &ComfyInstance) -> bool {
+    let url = format!("http://127.0.0.1:{}/system_stats", instance.port);
+    let Ok(client) = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(3))
         .build()
-        .map_err(|e| e.to_string())?;
-    match client.get(&url).send() {
-        Ok(res) => Ok(res.status().is_success()),
-        Err(_) => Ok(false),
+    else {
+        return false;
+    };
+    let Ok(res) = client.get(&url).send() else {
+        return false;
+    };
+    if !res.status().is_success() {
+        return false;
     }
+    res.json::<Value>()
+        .map(|stats| reports_instance(&stats, instance))
+        .unwrap_or(false)
+}
+
+/// True when a `/system_stats` body echoes the command line we started `instance` with: our
+/// port and our install's input folder. Any other ComfyUI (the user's own, another app's) fails.
+fn reports_instance(stats: &Value, instance: &ComfyInstance) -> bool {
+    let Some(argv) = stats.pointer("/system/argv").and_then(Value::as_array) else {
+        return false;
+    };
+    let argv: Vec<&str> = argv.iter().filter_map(Value::as_str).collect();
+    let flag_value = |flag: &str| {
+        argv.windows(2)
+            .find(|pair| pair[0] == flag)
+            .map(|pair| pair[1])
+    };
+    flag_value("--port") == Some(instance.port.to_string().as_str())
+        && flag_value("--input-directory") == Some(instance.input_dir.as_str())
 }
 
 fn log_tail_hint(processes: &Mutex<ProcessState>) -> String {
@@ -409,51 +488,59 @@ fn read_log_tail(path: &Path, max_bytes: u64) -> Result<String, String> {
     Ok(buf)
 }
 
-/// Poll `/system_stats` until healthy, or fail fast if the process exits.
+/// Poll until the ComfyUI we spawned is alive and answering as ours, then return its port.
+/// Fails fast if the process exits; a different server on the port never counts.
 ///
 /// Cold start with custom nodes + CUDA can take a couple of minutes on VMs.
-pub fn wait_until_healthy(
-    processes: &Mutex<ProcessState>,
-    port: u16,
-    attempts: u32,
-) -> Result<(), String> {
+pub fn wait_until_healthy(processes: &Mutex<ProcessState>, attempts: u32) -> Result<u16, String> {
+    let mut port = None;
     for i in 0..attempts {
-        if health(port)? {
-            return Ok(());
-        }
-        if !is_process_alive(processes)? {
+        // Alive first: a server on the port means nothing once our child has exited.
+        let Some(instance) = live_instance(processes)? else {
+            let on_port = port.map(|p| format!(" on port {p}")).unwrap_or_default();
             return Err(format!(
-                "ComfyUI exited before becoming healthy on port {port}.{}",
+                "ComfyUI exited before becoming healthy{on_port}.{}",
                 log_tail_hint(processes)
             ));
+        };
+        port = Some(instance.port);
+        if serves_instance(&instance) {
+            return Ok(instance.port);
         }
-        std::thread::sleep(Duration::from_secs(2));
-        if i + 1 == attempts {
-            break;
+        if i + 1 < attempts {
+            std::thread::sleep(Duration::from_secs(2));
         }
     }
+    let on_port = port.map(|p| format!(" on port {p}")).unwrap_or_default();
     Err(format!(
-        "ComfyUI did not become healthy on port {port} in time.{}",
+        "ComfyUI did not become healthy{on_port} in time.{}",
         log_tail_hint(processes)
     ))
 }
 
+/// True while the ComfyUI child we spawned is still running. Forgets an exited child.
+///
+/// # Errors
+/// The process lock is poisoned, or the OS can't report the child's state.
 pub fn is_process_alive(processes: &Mutex<ProcessState>) -> Result<bool, String> {
     let mut guard = processes.lock().map_err(|e| e.to_string())?;
-    if let Some(child) = guard.child.as_mut() {
-        match child.try_wait() {
-            Ok(None) => Ok(true),
-            Ok(Some(_)) => {
-                guard.child = None;
-                guard.runtime_id = None;
-                guard.port = None;
-                // Keep log_path so wait_until_healthy can include the crash log.
-                Ok(false)
-            }
-            Err(e) => Err(e.to_string()),
+    child_alive_locked(&mut guard)
+}
+
+fn child_alive_locked(guard: &mut ProcessState) -> Result<bool, String> {
+    let Some(child) = guard.child.as_mut() else {
+        return Ok(false);
+    };
+    match child.try_wait() {
+        Ok(None) => Ok(true),
+        Ok(Some(_)) => {
+            guard.child = None;
+            guard.runtime_id = None;
+            guard.instance = None;
+            // Keep log_path so wait_until_healthy can include the crash log.
+            Ok(false)
         }
-    } else {
-        Ok(false)
+        Err(e) => Err(e.to_string()),
     }
 }
 
@@ -599,5 +686,180 @@ mod tests {
         let token = processes.lock().unwrap().start_token;
         stop(&processes).unwrap();
         assert!(!is_current_start(&processes, token));
+    }
+
+    /// ComfyUI's port before every launch got its own.
+    const OLD_FIXED_PORT: u16 = 8188;
+
+    /// `/system_stats` the way ComfyUI answers it: `argv` is its command line.
+    fn system_stats(argv: &[&str]) -> String {
+        serde_json::json!({
+            "system": { "os": "nt", "comfyui_version": "0.3.0", "argv": argv },
+            "devices": [],
+        })
+        .to_string()
+    }
+
+    /// A stand-in ComfyUI on `listener` that answers every request with `body`.
+    fn serve_fake_comfy(listener: TcpListener, body: String) {
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut buf = [0u8; 4096];
+                let mut seen = Vec::new();
+                while !seen.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => seen.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let _ = std::io::Write::write_all(
+                    &mut stream,
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                );
+            }
+        });
+    }
+
+    /// The user's own ComfyUI: default port, its own install folder.
+    fn foreign_comfy_stats(port: u16) -> String {
+        system_stats(&[
+            "ComfyUI\\main.py",
+            "--port",
+            &port.to_string(),
+            "--input-directory",
+            "D:\\MyComfy\\ComfyUI\\input",
+        ])
+    }
+
+    fn our_instance(port: u16) -> ComfyInstance {
+        ComfyInstance {
+            port,
+            input_dir: "C:\\Users\\me\\.ogs\\cui-1\\ComfyUI\\input".into(),
+        }
+    }
+
+    /// Process state as if we had spawned ComfyUI on `instance` and it is still running.
+    fn tracking(instance: ComfyInstance) -> Mutex<ProcessState> {
+        let processes = Mutex::new(ProcessState::default());
+        {
+            let mut g = processes.lock().unwrap();
+            g.child = Some(long_running_child());
+            g.instance = Some(instance);
+        }
+        processes
+    }
+
+    #[test]
+    fn a_comfyui_on_the_old_port_is_never_used() {
+        // The user left their own ComfyUI open on 8188. When something real already holds
+        // it, that is the same situation.
+        if let Ok(listener) = TcpListener::bind((Ipv4Addr::LOCALHOST, OLD_FIXED_PORT)) {
+            serve_fake_comfy(listener, foreign_comfy_stats(OLD_FIXED_PORT));
+        }
+
+        // Nothing of ours is running: callers must start our own, not talk to 8188.
+        let processes = Mutex::new(ProcessState::default());
+        assert_eq!(live_port(&processes).unwrap(), None);
+        assert_eq!(healthy_port(&processes).unwrap(), None);
+
+        // A launch picks a free port, never the busy one.
+        for _ in 0..20 {
+            assert_ne!(pick_free_port().unwrap(), OLD_FIXED_PORT);
+        }
+
+        // Even pointed at that port, a server that isn't ours doesn't count as healthy.
+        let processes = tracking(our_instance(OLD_FIXED_PORT));
+        assert_eq!(healthy_port(&processes).unwrap(), None);
+        stop(&processes).unwrap();
+    }
+
+    #[test]
+    fn another_comfyui_on_our_port_never_counts_as_healthy() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        serve_fake_comfy(listener, foreign_comfy_stats(port));
+
+        let processes = tracking(our_instance(port));
+        assert_eq!(live_port(&processes).unwrap(), Some(port));
+        assert_eq!(healthy_port(&processes).unwrap(), None);
+        let err = wait_until_healthy(&processes, 1).unwrap_err();
+        assert!(err.contains("did not become healthy"), "{err}");
+        stop(&processes).unwrap();
+    }
+
+    #[test]
+    fn our_comfyui_is_healthy_only_while_its_process_is_alive() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let instance = our_instance(port);
+        serve_fake_comfy(
+            listener,
+            system_stats(&[
+                "ComfyUI\\main.py",
+                "--listen",
+                "127.0.0.1",
+                "--port",
+                &port.to_string(),
+                "--input-directory",
+                &instance.input_dir,
+                "--disable-auto-launch",
+            ]),
+        );
+
+        let processes = tracking(instance);
+        assert_eq!(healthy_port(&processes).unwrap(), Some(port));
+        assert_eq!(wait_until_healthy(&processes, 1).unwrap(), port);
+
+        // Our child died; the server still answering on the port must not be trusted.
+        {
+            let mut g = processes.lock().unwrap();
+            let mut child = g.child.take().unwrap();
+            let _ = child.kill();
+            let _ = child.wait();
+            g.child = Some(child);
+        }
+        assert_eq!(healthy_port(&processes).unwrap(), None);
+        assert_eq!(live_port(&processes).unwrap(), None);
+        let err = wait_until_healthy(&processes, 1).unwrap_err();
+        assert!(err.contains("exited before becoming healthy"), "{err}");
+    }
+
+    #[test]
+    fn identity_needs_both_our_port_and_our_install_folder() {
+        let ours = our_instance(50123);
+        let stats = |argv: &[&str]| serde_json::from_str::<Value>(&system_stats(argv)).unwrap();
+        let input = ours.input_dir.as_str();
+
+        assert!(reports_instance(
+            &stats(&["main.py", "--port", "50123", "--input-directory", input]),
+            &ours
+        ));
+        // Same folder, other port: a stale or second copy, not this launch.
+        assert!(!reports_instance(
+            &stats(&["main.py", "--port", "8188", "--input-directory", input]),
+            &ours
+        ));
+        // Right port, someone else's install.
+        assert!(!reports_instance(
+            &stats(&[
+                "main.py",
+                "--port",
+                "50123",
+                "--input-directory",
+                "D:\\Comfy\\input"
+            ]),
+            &ours
+        ));
+        // Plain ComfyUI with default folders, or a server that isn't ComfyUI at all.
+        assert!(!reports_instance(
+            &stats(&["main.py", "--port", "50123"]),
+            &ours
+        ));
+        assert!(!reports_instance(&serde_json::json!({ "ok": true }), &ours));
     }
 }

@@ -94,7 +94,7 @@ bun run desktop          # Tauri + Next (http://localhost:3000)
 ```bash
 bun run check            # typecheck + lint
 bun run test             # frontend Vitest (pure helpers)
-bun run check:full       # check + recipe Rust tests + Vitest (Rust skipped on Windows; see contributing)
+bun run check:full       # check + all Rust tests (cargo test) + Vitest
 bun run ipc:types        # regenerate Specta bindings
 bun run ipc:check        # fail if frontend/lib/generated/ drifts
 bun run desktop:build    # production desktop build (NSIS .exe)

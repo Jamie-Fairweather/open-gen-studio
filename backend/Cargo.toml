@@ -1,13 +1,13 @@
 [package]
-name = "app"
+name = "open-gen-studio"
 version = "0.2.2"
 description = "Open Gen Studio"
-authors = ["you"]
+authors = ["Jamie Fairweather"]
 license = "Elastic-2.0"
 repository = "https://github.com/Jamie-Fairweather/open-gen-studio"
 edition = "2021"
-rust-version = "1.77.2"
-default-run = "app"
+rust-version = "1.93"
+default-run = "open-gen-studio"
 
 [lib]
 name = "app_lib"
@@ -22,7 +22,7 @@ missing_safety_doc = "deny"
 
 [[bin]]
 # Dev-only: regenerate frontend/lib/generated/bindings.ts (`npm run ipc:types`).
-# Package default-run is `app` (main.rs) so `tauri dev` / `cargo run` stay unambiguous.
+# Package default-run is `open-gen-studio` (main.rs) so `tauri dev` / `cargo run` stay unambiguous.
 name = "export-ipc"
 path = "src/bin/export_ipc.rs"
 

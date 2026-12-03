@@ -34,7 +34,7 @@
   <Applications>
     <Application
       Id="OpenGenStudio"
-      Executable="app.exe"
+      Executable="open-gen-studio.exe"
       EntryPoint="Windows.FullTrustApplication"
       uap10:TrustLevel="mediumIL"
       uap10:RuntimeBehavior="packagedClassicApp">

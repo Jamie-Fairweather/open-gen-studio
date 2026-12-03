@@ -18,3 +18,6 @@ pub(crate) use local::finished_file_matches;
 pub use local::{local_file_complete, local_file_len, local_file_usable};
 #[allow(unused_imports)]
 pub use transfer::{already_downloaded, download_file, part_path, DownloadProgress};
+// Lets download-manager tests run a real transfer without an app handle.
+#[cfg(test)]
+pub(crate) use transfer::{fetch_to, TransferHooks};

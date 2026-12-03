@@ -39,6 +39,9 @@ impl Db {
             .map_err(|e| e.to_string())?;
         let db = Self { conn };
         db.migrate()?;
+        if let Err(e) = db.scrub_download_error_secrets() {
+            log::warn!("could not scrub API keys from saved download errors: {e}");
+        }
         Ok(db)
     }
 

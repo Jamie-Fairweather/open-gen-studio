@@ -8,8 +8,35 @@ pub const SETTING_HF_TOKEN: &str = "huggingface_token";
 static STORED_TOKEN: Mutex<Option<String>> = Mutex::new(None);
 static GATED_CACHE: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
 
+/// Hosts (and their subdomains) that may receive the Hugging Face token.
+const HOSTS: [&str; 2] = ["huggingface.co", "hf.co"];
+
+/// Environment variables read for a token when none is saved, in priority order.
+const ENV_VARS: [&str; 2] = ["HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"];
+
+/// True for https URLs whose parsed host is `huggingface.co` / `hf.co` or a subdomain.
+/// Matching the host (not the text) keeps the token away from lookalike URLs such as
+/// `https://evil.example/?src=huggingface.co`.
 pub fn is_url(url: &str) -> bool {
-    url.contains("huggingface.co") || url.contains("hf.co")
+    let Ok(parsed) = url::Url::parse(url.trim()) else {
+        return false;
+    };
+    if parsed.scheme() != "https" {
+        return false;
+    }
+    let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+    HOSTS
+        .iter()
+        .any(|h| host == *h || host.strip_suffix(h).is_some_and(|p| p.ends_with('.')))
+}
+
+/// The first set token environment variable and its value.
+pub fn env_token() -> Option<(&'static str, String)> {
+    ENV_VARS.iter().find_map(|&name| {
+        let token = std::env::var(name).ok()?;
+        let token = token.trim();
+        (!token.is_empty()).then(|| (name, token.to_string()))
+    })
 }
 
 pub fn set_stored_token(token: Option<String>) {
@@ -27,15 +54,7 @@ pub fn auth_header() -> Option<String> {
             return Some(format!("Bearer {token}"));
         }
     }
-    for key in ["HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"] {
-        if let Ok(token) = std::env::var(key) {
-            let token = token.trim();
-            if !token.is_empty() {
-                return Some(format!("Bearer {token}"));
-            }
-        }
-    }
-    None
+    env_token().map(|(_, token)| format!("Bearer {token}"))
 }
 
 /// HF resolve URLs are already direct file links - pass through.

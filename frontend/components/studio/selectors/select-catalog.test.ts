@@ -178,7 +178,11 @@ describe("select-catalog", () => {
         s({
           blueprints: list,
           selectedId: "i",
-          detail: { id: "i", controls: undefined } as BlueprintDetail,
+          // Older IPC payloads could omit `controls`.
+          detail: {
+            id: "i",
+            controls: undefined,
+          } as unknown as BlueprintDetail,
         })
       )
     ).toBe(false)

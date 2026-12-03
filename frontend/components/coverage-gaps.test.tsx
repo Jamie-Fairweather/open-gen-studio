@@ -6,7 +6,6 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor,
   within,
 } from "@testing-library/react"
 import { renderHook } from "@testing-library/react"
@@ -163,6 +162,7 @@ import { PromptBar } from "./workspace/prompt-bar"
 import { useRecipeBlueprintForm } from "./creator/use-recipe-blueprint-form"
 import { CreatorLoraVariantsSection } from "./creator/creator-lora-variants-section"
 import { ImageLightbox } from "./workspace/image-lightbox"
+import { makeControl, makeUpscaler } from "@/test/fixtures"
 
 vi.mock("./workspace/refine-controls", () => ({
   RefineControls: () => <div>refine-mock</div>,
@@ -360,14 +360,14 @@ describe("coverage gaps", () => {
     const onModelIdChange = vi.fn()
     const onInstallModel = vi.fn()
     const models = [
-      {
+      makeUpscaler({
         id: "need",
         name: "Need",
-        kind: "esrgan" as const,
+        kind: "sr",
         ready: false,
         description: "d",
         scale: 2,
-      },
+      }),
     ]
     render(
       <RefineModelSelect
@@ -405,12 +405,17 @@ describe("coverage gaps", () => {
     render(
       <AdvancedControls
         controls={[
-          { id: "seed", type: "number", label: "Seed", default: 0 },
-          { id: "steps", type: "slider" },
-          { id: "cfg_scale", type: "slider" },
-          { id: "bare", type: "number" },
-          { id: "text", type: "text", label: "Text", default: "" },
-          { id: "bare_text", type: "text" },
+          makeControl({
+            id: "seed",
+            type: "number",
+            label: "Seed",
+            default: 0,
+          }),
+          makeControl({ id: "steps", type: "slider" }),
+          makeControl({ id: "cfg_scale", type: "slider" }),
+          makeControl({ id: "bare", type: "number" }),
+          makeControl({ id: "text", type: "text", label: "Text", default: "" }),
+          makeControl({ id: "bare_text", type: "text" }),
         ]}
         controlValues={{
           seed: Number.NaN,
@@ -587,9 +592,7 @@ describe("coverage gaps", () => {
       unobserve() {}
     } as unknown as typeof ResizeObserver
 
-    const { rerender } = render(
-      <ImageLightbox open onOpenChange={vi.fn()} src="/x.png" />
-    )
+    render(<ImageLightbox open onOpenChange={vi.fn()} src="/x.png" />)
     const img = await screen.findByAltText("Generated image")
     const vp = img.parentElement as HTMLElement
     Object.defineProperty(vp, "clientWidth", { configurable: true, value: 800 })

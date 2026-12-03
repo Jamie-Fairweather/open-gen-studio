@@ -72,8 +72,10 @@ const comfy: RuntimeInstall = {
   version: "v1",
   installPath: "/c",
   port: 8188,
+  installState: "installed",
   status: "stopped",
   error: null,
+  lastStartError: null,
   createdAt: 0,
   updatedAt: 0,
 }

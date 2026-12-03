@@ -24,7 +24,10 @@ vi.mock("@/components/studio/store", async () => {
     setPickerOpen: vi.fn(),
     openImageToPrompt: vi.fn(),
     openPromptEnhancer: vi.fn(),
-    setPrompt: (v: string) => store.setState({ prompt: v }),
+    setPrompt: (v) =>
+      store.setState((s) => ({
+        prompt: typeof v === "function" ? v(s.prompt) : v,
+      })),
     setControlValues: (fn: unknown) => {
       const prev = store.getState().controlValues
       const next =

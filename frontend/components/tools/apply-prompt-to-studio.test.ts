@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const notifyInfo = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/notify", () => ({
-  notifyInfo: (...a: unknown[]) => notifyInfo(...a),
+  notifyInfo: (...a: Parameters<typeof notifyInfo>) => notifyInfo(...a),
 }))
 
 import { applyPromptToStudio } from "./apply-prompt-to-studio"

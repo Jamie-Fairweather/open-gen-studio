@@ -10,16 +10,23 @@ vi.mock("@/components/ui/select", () => ({
     onValueChange,
     children,
   }: {
-    onValueChange?: (item: { value: string } | null) => void
+    onValueChange?: (item: { value: string; label: string } | null) => void
     children?: React.ReactNode
   }) => (
     <div>
-      <button type="button" role="combobox" aria-label="override">
+      <button
+        type="button"
+        role="combobox"
+        aria-label="override"
+        aria-controls="override-options"
+        aria-expanded
+      >
         combobox
       </button>
       <button
         type="button"
         role="option"
+        aria-selected={false}
         onClick={() =>
           onValueChange?.({ value: "auto", label: "Auto (recommended)" })
         }
@@ -29,6 +36,7 @@ vi.mock("@/components/ui/select", () => ({
       <button
         type="button"
         role="option"
+        aria-selected={false}
         onClick={() =>
           onValueChange?.({ value: "modern", label: "Force modern (CUDA 13)" })
         }
@@ -38,6 +46,7 @@ vi.mock("@/components/ui/select", () => ({
       <button
         type="button"
         role="option"
+        aria-selected={false}
         onClick={() =>
           onValueChange?.({ value: "cu126", label: "Force cu126" })
         }

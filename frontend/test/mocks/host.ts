@@ -1,127 +1,168 @@
-import { vi } from "vitest"
+import { vi, type Mock } from "vitest"
+import type * as Host from "@/lib/host"
+import {
+  makeBlueprintDetail,
+  makeGpuInfo,
+  makeJob,
+  makeRuntimeInstall,
+} from "@/test/fixtures"
 
-/** Minimal host mock — extend per-test with `createHostMock({ ... })`. */
-export function createHostMock(overrides: Record<string, unknown> = {}) {
-  const unlisten = async () => () => {}
+type HostModule = typeof Host
+
+/** Names of the functions exported by `@/lib/host`. */
+export type HostFnName = {
+  [K in keyof HostModule]: HostModule[K] extends (...args: never[]) => unknown
+    ? K
+    : never
+}[keyof HostModule]
+
+/** The real `@/lib/host` functions, keyed by name. */
+export type HostFns = { [K in HostFnName]: HostModule[K] }
+
+/** A `vi.fn` that keeps the signature of the real host function `K`. */
+export type HostFnMock<K extends HostFnName> = Mock<HostFns[K]>
+
+/**
+ * Overrides for {@link createHostMock}. Keys must be real host functions, so a
+ * function removed from `@/lib/host` fails type-check instead of lingering.
+ */
+export type HostOverrides<O> = O & {
+  [K in Exclude<keyof O, HostFnName>]: never
+}
+
+const unlisten = async () => () => {}
+
+/** Default implementations, checked against the real host signatures. */
+function defaultImpls() {
   return {
-    isTauri: vi.fn(() => false),
-    gallerySrc: vi.fn((p: string) => `asset://${p}`),
-    parseGalleryRecipe: vi.fn(() => null),
-    listBlueprints: vi.fn(async () => []),
-    listGallery: vi.fn(async () => []),
-    listJobs: vi.fn(async () => []),
-    listJobQueue: vi.fn(async () => ({ items: [] })),
-    listDownloadJobs: vi.fn(async () => ({ jobs: [], activeId: null })),
-    listDownloads: vi.fn(async () => ({
-      active: null,
-      queued: [],
-      history: [],
-    })),
-    listLoras: vi.fn(async () => []),
-    listUpscalers: vi.fn(async () => []),
-    listRuntimes: vi.fn(async () => []),
-    listSettings: vi.fn(async () => ({})),
-    getSettings: vi.fn(async () => ({})),
-    getBlueprint: vi.fn(async () => ({ models: [] })),
-    getOfficialBlueprint: vi.fn(async () => ({ id: "bp1" })),
-    setSetting: vi.fn(async () => {}),
-    setProviderToken: vi.fn(async () => {}),
-    clearProviderToken: vi.fn(async () => {}),
-    providerTokenStatus: vi.fn(async () => ({
-      huggingface: false,
-      civitai: false,
-    })),
-    detectGpu: vi.fn(async () => ({
-      available: false,
-      needsVendorChoice: false,
-      adapters: [],
-    })),
-    comfyuiStatus: vi.fn(async () => ({
+    isTauri: () => false,
+    gallerySrc: (p: string) => `asset://${p}`,
+    parseGalleryRecipe: () => null,
+    listBlueprints: async () => [],
+    listGallery: async () => [],
+    listJobs: async () => [],
+    listJobQueue: async () => ({ items: [] }),
+    listDownloads: async () => ({ active: null, queued: [], history: [] }),
+    listLoras: async () => [],
+    listUpscalers: async () => [],
+    listRuntimes: async () => [],
+    listSettings: async () => ({}),
+    getBlueprint: async (id: string) => makeBlueprintDetail({ id }),
+    getOfficialBlueprint: async (id: string) => makeBlueprintDetail({ id }),
+    setSetting: async () => {},
+    setProviderToken: async () => {},
+    clearProviderToken: async () => {},
+    providerTokenStatus: async () => ({ huggingface: false, civitai: false }),
+    detectGpu: async () => makeGpuInfo(),
+    comfyuiStatus: async () => ({
       processAlive: false,
       healthy: false,
       port: 0,
       runtime: null,
-    })),
-    runtimePinsStatus: vi.fn(async () => ({
-      comfy: { expected: "v0.1.0" },
-    })),
-    installComfyui: vi.fn(async () => {}),
-    startComfyui: vi.fn(async () => {}),
-    stopComfyui: vi.fn(async () => {}),
-    usduNodeReady: vi.fn(async () => false),
-    defaultUsduSteps: vi.fn(() => 8),
-    defaultUsduDenoise: vi.fn(() => 0.15),
-    ensureDownload: vi.fn(async () => ({ status: "queued", jobId: "d1" })),
-    uninstallBlueprint: vi.fn(async () => ({ removed: 0, kept: 0 })),
-    uninstallLoraVariant: vi.fn(async () => ({ removed: 0, kept: 0 })),
-    pauseDownload: vi.fn(async () => {}),
-    resumeDownload: vi.fn(async () => {}),
-    cancelDownload: vi.fn(async () => {}),
-    generateImage: vi.fn(async () => ({ id: "job1" })),
-    cancelJob: vi.fn(async () => {}),
-    pauseJob: vi.fn(async () => ({})),
-    resumeJob: vi.fn(async () => ({})),
-    clearJobQueue: vi.fn(async () => {}),
-    reorderJobQueue: vi.fn(async () => {}),
-    listJobHistory: vi.fn(async () => []),
-    deleteJobHistoryItem: vi.fn(async () => {}),
-    clearJobHistory: vi.fn(async () => {}),
-    listModelFiles: vi.fn(async () => []),
-    openModelsDir: vi.fn(async () => "/models"),
-    getDataDirInfo: vi.fn(async () => ({
+    }),
+    runtimePinsStatus: async () => ({
+      comfy: {
+        id: "comfy",
+        expected: "v0.1.0",
+        installed: null,
+        matches: false,
+      },
+      nodes: [],
+    }),
+    installComfyui: async () =>
+      makeRuntimeInstall({ installState: "installing" }),
+    startComfyui: async () => makeRuntimeInstall({ status: "running" }),
+    stopComfyui: async () => makeRuntimeInstall({ status: "stopped" }),
+    usduNodeReady: async () => false,
+    defaultUsduSteps: () => 8,
+    defaultUsduDenoise: () => 0.15,
+    ensureDownload: async () => ({
+      status: "queued",
+      jobId: "d1",
+      message: null,
+    }),
+    uninstallBlueprint: async () => ({ removed: 0, kept: 0 }),
+    uninstallLoraVariant: async () => ({ removed: 0, kept: 0 }),
+    pauseDownload: async () => {},
+    resumeDownload: async () => {},
+    cancelDownload: async () => {},
+    generateImage: async () => makeJob(),
+    cancelJob: async (id: string) => makeJob({ id, status: "cancelled" }),
+    pauseJob: async (id: string) => makeJob({ id, status: "paused" }),
+    resumeJob: async (id: string) => makeJob({ id }),
+    clearJobQueue: async () => {},
+    reorderJobQueue: async () => ({ items: [] }),
+    listJobHistory: async () => [],
+    deleteJobHistoryItem: async () => {},
+    clearJobHistory: async () => {},
+    listModelFiles: async () => [],
+    openModelsDir: async () => "/models",
+    getDataDirInfo: async () => ({
       path: "C:/data",
       isCustom: false,
       locatorPath: "C:/data",
       defaultPath: "C:/data",
       storageChosen: true,
-    })),
-    pickDataDir: vi.fn(async () => null),
-    isDataDirMoving: vi.fn(async () => false),
-    setDataDir: vi.fn(async () => ({
+    }),
+    pickDataDir: async (): Promise<string | null> => null,
+    isDataDirMoving: async () => false,
+    setDataDir: async () => ({
       path: "C:/data",
       needsRestart: false,
       migrated: false,
-    })),
-    openDataDir: vi.fn(async () => "C:/data"),
-    relaunchApp: vi.fn(async () => {}),
-    onDataDirProgress: vi.fn(async () => () => {}),
-    onDataDirCloseBlocked: vi.fn(async () => () => {}),
-    listPromptToolWeights: vi.fn(async () => []),
-    ensurePromptToolsProvider: vi.fn(async () => ({
-      status: "queued",
-      jobId: "pt1",
-    })),
-    saveTempToolImage: vi.fn(async () => "/tmp/img.png"),
-    galleryItemCategory: vi.fn((item: { path: string }) =>
-      item.path.includes("video") ? "video" : "image"
-    ),
-    deleteGalleryItem: vi.fn(async () => {}),
-    revealGalleryItem: vi.fn(async () => {}),
-    copyGalleryImageToClipboard: vi.fn(async () => {}),
-    deleteUserLora: vi.fn(async () => {}),
-    runImageToPrompt: vi.fn(async () => ({ id: "tip1" })),
-    runPromptEnhance: vi.fn(async () => ({ id: "pe1" })),
-    onDownloadManager: vi.fn(unlisten),
-    onDownloadProgress: vi.fn(unlisten),
-    onJobsUpdated: vi.fn(unlisten),
-    onGalleryUpdated: vi.fn(unlisten),
-    onGalleryDeleted: vi.fn(unlisten),
-    onJobProgress: vi.fn(unlisten),
-    onJobQueue: vi.fn(unlisten),
-    onJobHistory: vi.fn(unlisten),
-    onLorasUpdated: vi.fn(unlisten),
-    onLoraProgress: vi.fn(unlisten),
-    onUpscalersUpdated: vi.fn(unlisten),
-    onUpscaleProgress: vi.fn(unlisten),
-    onPromptToolsProgress: vi.fn(unlisten),
-    onRuntimeProgress: vi.fn(unlisten),
-    onRuntimesUpdated: vi.fn(unlisten),
-    onBlueprintProgress: vi.fn(unlisten),
-    onBlueprintsUpdated: vi.fn(unlisten),
-    onBlueprintSizes: vi.fn(unlisten),
-    onBlueprintProbe: vi.fn(unlisten),
-    ...overrides,
-  }
+    }),
+    openDataDir: async () => "C:/data",
+    relaunchApp: async () => {},
+    onDataDirProgress: unlisten,
+    onDataDirCloseBlocked: unlisten,
+    listPromptToolWeights: async () => [],
+    ensurePromptToolsProvider: async () => {},
+    saveTempToolImage: async () => "/tmp/img.png",
+    galleryItemCategory: (item: { path: string }) =>
+      item.path.includes("video") ? ("video" as const) : ("image" as const),
+    deleteGalleryItem: async () => {},
+    revealGalleryItem: async () => "",
+    copyGalleryImageToClipboard: async () => {},
+    deleteUserLora: async () => {},
+    runImageToPrompt: async () =>
+      makeJob({ id: "tip1", kind: "image_to_prompt" }),
+    runPromptEnhance: async () =>
+      makeJob({ id: "pe1", kind: "prompt_enhance" }),
+    onDownloadManager: unlisten,
+    onDownloadProgress: unlisten,
+    onJobsUpdated: unlisten,
+    onGalleryUpdated: unlisten,
+    onGalleryDeleted: unlisten,
+    onJobProgress: unlisten,
+    onJobQueue: unlisten,
+    onJobHistory: unlisten,
+    onLorasUpdated: unlisten,
+    onLoraProgress: unlisten,
+    onUpscalersUpdated: unlisten,
+    onUpscaleProgress: unlisten,
+    onPromptToolsProgress: unlisten,
+    onRuntimeProgress: unlisten,
+    onRuntimesUpdated: unlisten,
+    onBlueprintProgress: unlisten,
+    onBlueprintsUpdated: unlisten,
+    onBlueprintSizes: unlisten,
+    onBlueprintProbe: unlisten,
+  } satisfies Partial<HostFns>
 }
 
-export type HostMock = ReturnType<typeof createHostMock>
+type DefaultMocks = {
+  [K in keyof ReturnType<typeof defaultImpls>]: HostFnMock<K & HostFnName>
+}
+
+/**
+ * `@/lib/host` mock for `vi.mock`: every default is a `vi.fn` typed like the
+ * real function. Extend per test with `createHostMock({ ... })`.
+ */
+export function createHostMock<O extends Partial<HostFns> = object>(
+  overrides: HostOverrides<O> = {} as HostOverrides<O>
+): Omit<DefaultMocks, keyof O> & O {
+  const mocks = Object.fromEntries(
+    Object.entries(defaultImpls()).map(([name, impl]) => [name, vi.fn(impl)])
+  ) as unknown as DefaultMocks
+  return { ...mocks, ...overrides }
+}

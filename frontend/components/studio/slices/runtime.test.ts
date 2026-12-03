@@ -1,17 +1,31 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { HostFns } from "@/test/mocks/host"
 
-const host = vi.hoisted(() => ({
-  listSettings: vi.fn(async () => ({})),
-  listDownloads: vi.fn(async () => ({
-    active: null,
-    queued: [],
-    history: [],
-  })),
-  runtimePinsStatus: vi.fn(async () => ({ comfy: { expected: "v9" } })),
-  installComfyui: vi.fn(async () => {}),
-  startComfyui: vi.fn(async () => {}),
-  stopComfyui: vi.fn(async () => {}),
-}))
+const host = await vi.hoisted(async () => {
+  const { makeRuntimeInstall } = await import("@/test/fixtures")
+  return {
+    listSettings: vi.fn<HostFns["listSettings"]>(async () => ({})),
+    listDownloads: vi.fn<HostFns["listDownloads"]>(async () => ({
+      active: null,
+      queued: [],
+      history: [],
+    })),
+    runtimePinsStatus: vi.fn(async () => pins("v9")),
+    installComfyui: vi.fn(async () =>
+      makeRuntimeInstall({ installState: "installing" })
+    ),
+    startComfyui: vi.fn(async () => makeRuntimeInstall({ status: "running" })),
+    stopComfyui: vi.fn(async () => makeRuntimeInstall({ status: "stopped" })),
+  }
+
+  /** Pin status where only the expected ComfyUI version matters. */
+  function pins(expected: string) {
+    return {
+      comfy: { id: "comfy", expected, installed: null, matches: false },
+      nodes: [],
+    }
+  }
+})
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
@@ -145,7 +159,10 @@ describe("createRuntimeSlice", () => {
     store.setState({
       runtimes: [{ engine: "comfyui", version: "  " } as never],
     })
-    host.runtimePinsStatus.mockResolvedValueOnce({ comfy: { expected: "v2" } })
+    host.runtimePinsStatus.mockResolvedValueOnce({
+      comfy: { id: "comfy", expected: "v2", installed: null, matches: false },
+      nodes: [],
+    })
     await store.getState().handleInstallComfy()
 
     await store.getState().handleStartComfy()

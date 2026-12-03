@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { BlueprintModelEntry } from "@/lib/host"
+import type { HostFns } from "@/test/mocks/host"
 
 const host = vi.hoisted(() => ({
   providerTokenStatus: vi.fn(async () => ({
@@ -7,18 +9,14 @@ const host = vi.hoisted(() => ({
   })),
   setProviderToken: vi.fn(async () => {}),
   clearProviderToken: vi.fn(async () => {}),
-  ensureDownload: vi.fn(async () => ({ status: "queued", jobId: "d1" })),
-  uninstallBlueprint: vi.fn(async () => ({ removed: 2, kept: 1 })),
-  getBlueprint: vi.fn(async () => ({
-    models: [
-      {
-        gated: true,
-        url: "https://huggingface.co/org/model/resolve/main/f.safetensors",
-      },
-      { gated: false, url: "https://example.com/x" },
-      { gated: true, url: "" },
-    ],
+  ensureDownload: vi.fn(async () => ({
+    status: "queued",
+    jobId: "d1",
+    message: null,
   })),
+  uninstallBlueprint: vi.fn(async () => ({ removed: 2, kept: 1 })),
+  // Implementation set in beforeEach (needs fixtures, which load after hoisting).
+  getBlueprint: vi.fn<HostFns["getBlueprint"]>(),
 }))
 
 vi.mock("@/lib/host", async () => {
@@ -33,19 +31,34 @@ vi.mock("@/lib/notify", async () => {
 
 import { notifyError, notifySuccess } from "@/lib/notify"
 import { createTestStudioStore } from "@/test/create-test-store"
+import { makeBlueprintDetail } from "@/test/fixtures"
+
+/** A blueprint model row; only `gated` and `url` matter to these tests. */
+function model(gated: boolean, url?: string): BlueprintModelEntry {
+  return {
+    filename: "f.safetensors",
+    path: "diffusion_models",
+    ready: false,
+    gated,
+    url,
+  }
+}
 
 beforeEach(() => {
   vi.clearAllMocks()
-  host.getBlueprint.mockImplementation(async () => ({
-    models: [
-      {
-        gated: true,
-        url: "https://huggingface.co/org/model/resolve/main/f.safetensors",
-      },
-      { gated: false, url: "https://example.com/x" },
-      { gated: true, url: "" },
-    ],
-  }))
+  host.getBlueprint.mockImplementation(async (id: string) =>
+    makeBlueprintDetail({
+      id,
+      models: [
+        model(
+          true,
+          "https://huggingface.co/org/model/resolve/main/f.safetensors"
+        ),
+        model(false, "https://example.com/x"),
+        model(true, ""),
+      ],
+    })
+  )
   host.providerTokenStatus.mockImplementation(async () => ({
     huggingface: false,
     civitai: false,
@@ -168,44 +181,47 @@ describe("createSettingsSlice", () => {
 
     host.getBlueprint.mockImplementation(async (id: string) => {
       if (id === "gated-hf") {
-        return {
+        return makeBlueprintDetail({
+          id,
           models: [
-            {
-              gated: true,
-              url: "https://huggingface.co/black-forest-labs/FLUX.1-dev/resolve/main/x.safetensors",
-            },
+            model(
+              true,
+              "https://huggingface.co/black-forest-labs/FLUX.1-dev/resolve/main/x.safetensors"
+            ),
           ],
-        }
+        })
       }
       if (id === "bp3-throw") throw new Error("gb")
-      if (id === "bp-null-models") return { models: null }
+      if (id === "bp-null-models") return makeBlueprintDetail({ id })
       if (id === "bp-gated") {
-        return {
+        return makeBlueprintDetail({
+          id,
           models: [
-            {
-              gated: false,
-              url: "https://huggingface.co/a/b/resolve/main/x.safetensors",
-            },
-            { gated: true, url: undefined },
-            { gated: true, url: "" },
-            { gated: true, url: "https://example.com/not-hf" },
-            {
-              gated: true,
-              url: "https://huggingface.co/foo/bar/resolve/main/model.safetensors",
-            },
+            model(
+              false,
+              "https://huggingface.co/a/b/resolve/main/x.safetensors"
+            ),
+            model(true),
+            model(true, ""),
+            model(true, "https://example.com/not-hf"),
+            model(
+              true,
+              "https://huggingface.co/foo/bar/resolve/main/model.safetensors"
+            ),
           ],
-        }
+        })
       }
-      return {
+      return makeBlueprintDetail({
+        id,
         models: [
-          {
-            gated: true,
-            url: "https://huggingface.co/org/model/resolve/main/f.safetensors",
-          },
-          { gated: false, url: "https://example.com/x" },
-          { gated: true, url: "" },
+          model(
+            true,
+            "https://huggingface.co/org/model/resolve/main/f.safetensors"
+          ),
+          model(false, "https://example.com/x"),
+          model(true, ""),
         ],
-      }
+      })
     })
     host.providerTokenStatus.mockImplementation(async () => ({
       huggingface: true,

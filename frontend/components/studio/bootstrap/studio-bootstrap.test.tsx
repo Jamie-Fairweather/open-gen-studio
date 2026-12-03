@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { render, waitFor } from "@testing-library/react"
 import { renderToString } from "react-dom/server"
+import type { BlueprintDetail } from "@/lib/host"
 
 const {
   state,
@@ -20,7 +21,8 @@ const {
   studioRefs,
   blueprintSession,
   unlistenClose,
-} = vi.hoisted(() => {
+} = await vi.hoisted(async () => {
+  const { makeBlueprintDetail } = await import("@/test/fixtures")
   const state: Record<string, unknown> = {}
   const studioRefs = {
     navigateTab: null as null | ((t: string) => void),
@@ -35,17 +37,18 @@ const {
     state,
     router: { push: vi.fn(), replace: vi.fn() },
     isTauri: vi.fn(() => true),
-    getOfficialBlueprint: vi.fn(async (id: string) => ({
-      id,
-      name: "BP",
-      arch: "z-image",
-      models: [],
-      controls: [],
-      defaults: {},
-      capabilities: { negative: false, loras: true },
-    })),
+    getOfficialBlueprint: vi.fn(async (id: string) =>
+      makeBlueprintDetail({
+        id,
+        name: "BP",
+        arch: "z-image",
+        models: [],
+        defaults: {},
+        capabilities: { negative: false, loras: true },
+      })
+    ),
     applyLoadedBlueprintDetail: vi.fn(),
-    registerHostListeners: vi.fn(() => ({})),
+    registerHostListeners: vi.fn((_getStore: () => unknown) => ({})),
     cleanupHostListeners: vi.fn(),
     runStartupLoadSafe: vi.fn(async () => {}),
     tryMarkStartupHydrated: vi.fn(),
@@ -65,10 +68,11 @@ vi.mock("next/navigation", () => ({
 }))
 vi.mock("@/lib/host", () => ({
   isTauri: () => isTauri(),
-  getOfficialBlueprint: (...a: unknown[]) => getOfficialBlueprint(...a),
+  getOfficialBlueprint: (...a: Parameters<typeof getOfficialBlueprint>) =>
+    getOfficialBlueprint(...a),
 }))
 vi.mock("@/lib/notify", () => ({
-  notifyError: (...a: unknown[]) => notifyError(...a),
+  notifyError: (...a: Parameters<typeof notifyError>) => notifyError(...a),
 }))
 vi.mock("../store", () => ({
   useStudioStore: Object.assign(
@@ -78,26 +82,35 @@ vi.mock("../store", () => ({
   useStudioSelector: () => "bp1",
 }))
 vi.mock("../studio-tabs", () => ({
-  tabFromPath: (...a: unknown[]) => tabFromPath(...a),
+  tabFromPath: (...a: Parameters<typeof tabFromPath>) => tabFromPath(...a),
 }))
 vi.mock("../slices/session-persist", () => ({
-  flushPersistImageSession: (...a: unknown[]) => flushPersistImageSession(...a),
-  flushPersistToolsSession: (...a: unknown[]) => flushPersistToolsSession(...a),
+  flushPersistImageSession: (
+    ...a: Parameters<typeof flushPersistImageSession>
+  ) => flushPersistImageSession(...a),
+  flushPersistToolsSession: (
+    ...a: Parameters<typeof flushPersistToolsSession>
+  ) => flushPersistToolsSession(...a),
 }))
 vi.mock("@/lib/blueprint-session/state", () => ({
   blueprintSession,
 }))
 vi.mock("./bootstrap-helpers", () => ({
-  applyLoadedBlueprintDetail: (...a: unknown[]) =>
-    applyLoadedBlueprintDetail(...a),
+  applyLoadedBlueprintDetail: (
+    ...a: Parameters<typeof applyLoadedBlueprintDetail>
+  ) => applyLoadedBlueprintDetail(...a),
 }))
 vi.mock("./host-listeners", () => ({
-  registerHostListeners: (...a: unknown[]) => registerHostListeners(...a),
-  cleanupHostListeners: (...a: unknown[]) => cleanupHostListeners(...a),
+  registerHostListeners: (...a: Parameters<typeof registerHostListeners>) =>
+    registerHostListeners(...a),
+  cleanupHostListeners: (...a: Parameters<typeof cleanupHostListeners>) =>
+    cleanupHostListeners(...a),
 }))
 vi.mock("./startup-hydrate", () => ({
-  runStartupLoadSafe: (...a: unknown[]) => runStartupLoadSafe(...a),
-  tryMarkStartupHydrated: (...a: unknown[]) => tryMarkStartupHydrated(...a),
+  runStartupLoadSafe: (...a: Parameters<typeof runStartupLoadSafe>) =>
+    runStartupLoadSafe(...a),
+  tryMarkStartupHydrated: (...a: Parameters<typeof tryMarkStartupHydrated>) =>
+    tryMarkStartupHydrated(...a),
 }))
 vi.mock("../studio-refs", () => ({ studioRefs }))
 vi.mock("./close-flush", () => ({
@@ -105,6 +118,7 @@ vi.mock("./close-flush", () => ({
 }))
 
 import { StudioBootstrap } from "./studio-bootstrap"
+import { makeBlueprintDetail } from "@/test/fixtures"
 
 describe("StudioBootstrap", () => {
   beforeEach(() => {
@@ -247,7 +261,7 @@ describe("StudioBootstrap", () => {
     )
     expect(state.setSelectedGalleryId).not.toHaveBeenCalledWith(null)
 
-    let resolveDetail: (v: unknown) => void = () => {}
+    let resolveDetail: (v: BlueprintDetail) => void = () => {}
     getOfficialBlueprint.mockReturnValueOnce(
       new Promise((r) => {
         resolveDetail = r
@@ -260,7 +274,7 @@ describe("StudioBootstrap", () => {
       </StudioBootstrap>
     )
     u2()
-    resolveDetail({ id: "bp1" })
+    resolveDetail(makeBlueprintDetail({ id: "bp1" }))
     await Promise.resolve()
 
     getOfficialBlueprint.mockRejectedValueOnce("plain-fail")

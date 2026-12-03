@@ -377,26 +377,6 @@ describe("applyLoadedBlueprintDetail", () => {
       usduDenoise: 0.2,
       selectedGalleryId: null,
       followLive: true,
-      toolsPath: null,
-      imageToPrompt: {
-        imagePath: null,
-        previewUrl: null,
-        format: "general",
-        target: "auto",
-        result: "",
-        negative: null,
-        fields: null,
-        galleryOpen: false,
-      },
-      promptEnhance: {
-        input: "",
-        result: "",
-        negative: null,
-        target: "auto",
-        mode: "expand",
-        styleLook: "cinematic",
-        seeded: false,
-      },
     }
     blueprintSession.forceBlueprintDefaults = true
     applyLoadedBlueprintDetail(withSampling)

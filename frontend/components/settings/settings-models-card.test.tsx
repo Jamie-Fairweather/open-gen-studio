@@ -2,6 +2,7 @@
 import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { HostFns } from "@/test/mocks/host"
 
 const host = vi.hoisted(() => ({
   isTauri: vi.fn(() => true),
@@ -13,7 +14,7 @@ const host = vi.hoisted(() => ({
     storageChosen: true,
   })),
   openDataDir: vi.fn(async () => "C:/data"),
-  pickDataDir: vi.fn(async () => "D:/Open Gen Studio"),
+  pickDataDir: vi.fn<HostFns["pickDataDir"]>(async () => "D:/Open Gen Studio"),
   setDataDir: vi.fn(async () => ({
     path: "D:/Open Gen Studio",
     needsRestart: true,
@@ -29,16 +30,23 @@ const notify = vi.hoisted(() => ({
 
 vi.mock("@/lib/host", () => ({
   isTauri: () => host.isTauri(),
-  getDataDirInfo: (...a: unknown[]) => host.getDataDirInfo(...a),
-  openDataDir: (...a: unknown[]) => host.openDataDir(...a),
-  pickDataDir: (...a: unknown[]) => host.pickDataDir(...a),
-  setDataDir: (...a: unknown[]) => host.setDataDir(...a),
-  relaunchApp: (...a: unknown[]) => host.relaunchApp(...a),
+  getDataDirInfo: (...a: Parameters<typeof host.getDataDirInfo>) =>
+    host.getDataDirInfo(...a),
+  openDataDir: (...a: Parameters<typeof host.openDataDir>) =>
+    host.openDataDir(...a),
+  pickDataDir: (...a: Parameters<typeof host.pickDataDir>) =>
+    host.pickDataDir(...a),
+  setDataDir: (...a: Parameters<typeof host.setDataDir>) =>
+    host.setDataDir(...a),
+  relaunchApp: (...a: Parameters<typeof host.relaunchApp>) =>
+    host.relaunchApp(...a),
 }))
 
 vi.mock("@/lib/notify", () => ({
-  notifyError: (...a: unknown[]) => notify.notifyError(...a),
-  notifySuccess: (...a: unknown[]) => notify.notifySuccess(...a),
+  notifyError: (...a: Parameters<typeof notify.notifyError>) =>
+    notify.notifyError(...a),
+  notifySuccess: (...a: Parameters<typeof notify.notifySuccess>) =>
+    notify.notifySuccess(...a),
 }))
 
 import { endDataDirMove, getDataDirMoveActive } from "@/lib/data-dir-move"

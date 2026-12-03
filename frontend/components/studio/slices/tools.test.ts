@@ -1,11 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-const host = vi.hoisted(() => ({
-  isTauri: vi.fn(() => false),
-  cancelJob: vi.fn(async () => {}),
-  runImageToPrompt: vi.fn(async () => ({ id: "tip1" })),
-  runPromptEnhance: vi.fn(async () => ({ id: "pe1" })),
-}))
+const host = await vi.hoisted(async () => {
+  const { makeJob } = await import("@/test/fixtures")
+  return {
+    isTauri: vi.fn(() => false),
+    cancelJob: vi.fn(async (id: string) =>
+      makeJob({ id, status: "cancelled" })
+    ),
+    runImageToPrompt: vi.fn(async () => makeJob({ id: "tip1" })),
+    runPromptEnhance: vi.fn(async () => makeJob({ id: "pe1" })),
+  }
+})
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")

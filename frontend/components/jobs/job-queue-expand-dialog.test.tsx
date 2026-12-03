@@ -3,11 +3,14 @@ import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { JobHistoryItem, JobQueueItem } from "@/lib/host"
 import type { UndoableDelete } from "@/lib/undo-delete"
+import type { HostFns } from "@/test/mocks/host"
 
 const listJobHistory = vi.fn(async (): Promise<JobHistoryItem[]> => [])
-const deleteJobHistoryItem = vi.fn(async () => {})
-const clearJobHistory = vi.fn(async () => {})
-const onJobHistory = vi.fn(async () => () => {})
+const deleteJobHistoryItem = vi.fn<HostFns["deleteJobHistoryItem"]>(
+  async () => {}
+)
+const clearJobHistory = vi.fn<HostFns["clearJobHistory"]>(async () => {})
+const onJobHistory = vi.fn<HostFns["onJobHistory"]>(async () => () => {})
 const notifyError = vi.fn()
 const notifySuccess = vi.fn()
 let historyHandler: (() => void) | null = null
@@ -28,9 +31,12 @@ vi.mock("@/lib/undo-delete", () => ({
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
   return createHostMock({
-    listJobHistory: (...a: unknown[]) => listJobHistory(...a),
-    deleteJobHistoryItem: (...a: unknown[]) => deleteJobHistoryItem(...a),
-    clearJobHistory: (...a: unknown[]) => clearJobHistory(...a),
+    listJobHistory: (...a: Parameters<typeof listJobHistory>) =>
+      listJobHistory(...a),
+    deleteJobHistoryItem: (...a: Parameters<typeof deleteJobHistoryItem>) =>
+      deleteJobHistoryItem(...a),
+    clearJobHistory: (...a: Parameters<typeof clearJobHistory>) =>
+      clearJobHistory(...a),
     onJobHistory: (h: () => void) => {
       historyHandler = h
       return onJobHistory(h)
@@ -42,8 +48,9 @@ vi.mock("@/lib/host", async () => {
 })
 
 vi.mock("@/lib/notify", () => ({
-  notifyError: (...a: unknown[]) => notifyError(...a),
-  notifySuccess: (...a: unknown[]) => notifySuccess(...a),
+  notifyError: (...a: Parameters<typeof notifyError>) => notifyError(...a),
+  notifySuccess: (...a: Parameters<typeof notifySuccess>) =>
+    notifySuccess(...a),
 }))
 
 vi.mock(

@@ -13,10 +13,11 @@ const openExternalUrl = vi.hoisted(() => vi.fn(async () => {}))
 const isTauri = vi.hoisted(() => vi.fn(() => false))
 const notifyError = vi.hoisted(() => vi.fn())
 const getVersion = vi.hoisted(() => vi.fn(async () => "9.9.9"))
+const openLogsDir = vi.hoisted(() => vi.fn(async () => "C:/logs"))
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
-  return createHostMock({ openExternalUrl, isTauri })
+  return createHostMock({ openExternalUrl, isTauri, openLogsDir })
 })
 
 vi.mock("@/lib/notify", () => ({
@@ -40,6 +41,7 @@ describe("SettingsAboutCard", () => {
     isTauri.mockReset().mockReturnValue(false)
     notifyError.mockReset()
     getVersion.mockReset().mockResolvedValue("9.9.9")
+    openLogsDir.mockReset().mockResolvedValue("C:/logs")
   })
 
   it("shows product, version, license, and opens legal links", async () => {
@@ -130,5 +132,35 @@ describe("SettingsAboutCard", () => {
 
     await user.click(screen.getByRole("button", { name: "License" }))
     expect(notifyError).toHaveBeenCalledWith("nope", "Could not open browser")
+  })
+
+  it("hides Open logs folder outside the desktop app", () => {
+    render(<SettingsAboutCard />)
+    expect(
+      screen.queryByRole("button", { name: "Open logs folder" })
+    ).toBeNull()
+  })
+
+  it("opens the logs folder in the desktop app", async () => {
+    const user = userEvent.setup()
+    isTauri.mockReturnValue(true)
+    render(<SettingsAboutCard />)
+
+    await user.click(screen.getByRole("button", { name: "Open logs folder" }))
+    expect(openLogsDir).toHaveBeenCalledTimes(1)
+    expect(notifyError).not.toHaveBeenCalled()
+  })
+
+  it("notifies when the logs folder cannot open", async () => {
+    const user = userEvent.setup()
+    isTauri.mockReturnValue(true)
+    openLogsDir.mockRejectedValueOnce(new Error("no explorer"))
+    render(<SettingsAboutCard />)
+
+    await user.click(screen.getByRole("button", { name: "Open logs folder" }))
+    expect(notifyError).toHaveBeenCalledWith(
+      "no explorer",
+      "Could not open logs folder"
+    )
   })
 })

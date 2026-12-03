@@ -243,6 +243,76 @@ pub fn resolve_data_dir(locator: &Path) -> PathBuf {
     }
 }
 
+/// Data root to open at startup.
+///
+/// Unlike [`resolve_data_dir`], this refuses a library folder the user picked (the
+/// pointer names a path) when that folder is gone: a detached USB / network drive or a
+/// deleted folder must never be silently replaced by a new, empty library.
+pub fn startup_data_dir(locator: &Path) -> Result<PathBuf, String> {
+    let dir = resolve_data_dir(locator);
+    let points_at_folder = matches!(
+        read_pointer(locator),
+        Some(DataRootPointer { path: Some(_) })
+    );
+    if points_at_folder && !dir.is_dir() {
+        return Err(format!(
+            "Open Gen Studio can't find your library folder:\n{}\n\n\
+             If it's on a USB stick or network drive, connect it and choose Retry.",
+            dir.display()
+        ));
+    }
+    Ok(dir)
+}
+
+/// Point `data-root.json` at `target` without moving anything.
+fn point_data_root(locator: &Path, target: &Path) -> Result<(), String> {
+    let preferred = preferred_default_root(locator);
+    if paths_equal(target, &preferred) && paths_equal(&preferred, locator) {
+        // Classic non-MSIX default: pointer null means locator.
+        write_pointer(locator, None)
+    } else {
+        // Custom folder, or MSIX short default outside the Packages path.
+        write_pointer(locator, Some(target))
+    }
+}
+
+/// Startup recovery: switch to the default library folder (creating it when missing).
+/// Nothing is moved; whatever library already lives there is opened.
+pub fn use_default_data_dir(locator: &Path) -> Result<PathBuf, String> {
+    let target = preferred_default_root(locator);
+    fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+    point_data_root(locator, &target)?;
+    Ok(target)
+}
+
+/// Startup recovery: open the library in `folder` (e.g. the drive came back under a
+/// new letter). Nothing is moved; an empty folder starts a new library there.
+pub fn use_existing_data_dir(locator: &Path, folder: &Path) -> Result<PathBuf, String> {
+    if !folder.is_absolute() {
+        return Err("Data directory must be an absolute path".into());
+    }
+    if !folder.is_dir() {
+        return Err(format!("Folder not found: {}", folder.display()));
+    }
+    point_data_root(locator, folder)?;
+    Ok(folder.to_path_buf())
+}
+
+/// Folder holding the app's rotating log files (`{localData}/{identifier}/logs`).
+pub fn logs_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path().app_log_dir().map_err(|e| e.to_string())
+}
+
+/// Open the logs folder in the OS file manager; returns its path.
+pub fn open_logs_dir(app: &AppHandle) -> Result<String, String> {
+    let dir = logs_dir(app)?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    // Under MSIX, Explorer only finds the real (redirected) LocalCache path.
+    let visible = path_visible_outside_msix(&dir);
+    crate::blueprints::open_dir_in_os(&visible)?;
+    Ok(visible.to_string_lossy().into_owned())
+}
+
 pub fn app_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let locator = locator_dir(app)?;
     Ok(resolve_data_dir(&locator))
@@ -395,7 +465,6 @@ pub fn set_data_dir(
 ) -> Result<SetDataDirResult, String> {
     let locator = locator_dir(app)?;
     let current = resolve_data_dir(&locator);
-    let preferred = preferred_default_root(&locator);
     let target = set_data_dir_destination(&locator, requested)?;
 
     let same = paths_equal(&current, &target);
@@ -418,13 +487,7 @@ pub fn set_data_dir(
         fs::create_dir_all(&target).map_err(|e| e.to_string())?;
     }
 
-    if paths_equal(&target, &preferred) && paths_equal(&preferred, &locator) {
-        // Classic non-MSIX default: pointer null means locator.
-        write_pointer(&locator, None)?;
-    } else {
-        // Custom folder, or MSIX short default outside the Packages path.
-        write_pointer(&locator, Some(&target))?;
-    }
+    point_data_root(&locator, &target)?;
 
     // Restart when the live session opened a different root (DB / downloads).
     let needs_restart = !same;
@@ -612,6 +675,63 @@ mod tests {
         assert!(!storage_chosen(&loc));
         assert_eq!(resolve_data_dir(&loc), loc);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn startup_refuses_missing_chosen_folder_without_creating_it() {
+        let loc = tmp("startup-missing");
+        let gone = tmp("startup-gone");
+        write_pointer(&loc, Some(&gone)).unwrap();
+        fs::remove_dir_all(&gone).unwrap();
+        let err = startup_data_dir(&loc).unwrap_err();
+        assert!(err.contains("can't find your library folder"), "{err}");
+        assert!(err.contains(&gone.display().to_string()), "{err}");
+        assert!(!gone.exists(), "must not create an empty library");
+        let _ = fs::remove_dir_all(&loc);
+    }
+
+    #[test]
+    fn startup_opens_present_or_unchosen_folder() {
+        let loc = tmp("startup-ok");
+        // First run (no pointer): the default is created later by `Db::open`.
+        assert_eq!(startup_data_dir(&loc).unwrap(), loc);
+        let custom = tmp("startup-custom");
+        write_pointer(&loc, Some(&custom)).unwrap();
+        assert_eq!(startup_data_dir(&loc).unwrap(), custom);
+        write_pointer(&loc, None).unwrap();
+        assert_eq!(startup_data_dir(&loc).unwrap(), loc);
+        let _ = fs::remove_dir_all(&loc);
+        let _ = fs::remove_dir_all(&custom);
+    }
+
+    #[test]
+    fn use_default_recovers_from_missing_folder() {
+        let loc = tmp("recover-default");
+        let gone = tmp("recover-gone");
+        write_pointer(&loc, Some(&gone)).unwrap();
+        fs::remove_dir_all(&gone).unwrap();
+        assert!(startup_data_dir(&loc).is_err());
+        let dir = use_default_data_dir(&loc).unwrap();
+        assert_eq!(dir, preferred_default_root(&loc));
+        assert_eq!(startup_data_dir(&loc).unwrap(), dir);
+        assert!(storage_chosen(&loc));
+        assert!(!gone.exists());
+        let _ = fs::remove_dir_all(&loc);
+    }
+
+    #[test]
+    fn use_existing_points_at_picked_folder() {
+        let loc = tmp("recover-pick");
+        let gone = tmp("recover-pick-gone");
+        let moved = tmp("recover-pick-new");
+        write_pointer(&loc, Some(&gone)).unwrap();
+        fs::remove_dir_all(&gone).unwrap();
+        assert_eq!(use_existing_data_dir(&loc, &moved).unwrap(), moved);
+        assert_eq!(startup_data_dir(&loc).unwrap(), moved);
+        assert!(use_existing_data_dir(&loc, &gone).is_err());
+        assert!(use_existing_data_dir(&loc, Path::new("relative")).is_err());
+        let _ = fs::remove_dir_all(&loc);
+        let _ = fs::remove_dir_all(&moved);
     }
 
     #[test]

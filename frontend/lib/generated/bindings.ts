@@ -20,6 +20,8 @@ export const commands = {
   setDataDir: (path: string | null) =>
     __TAURI_INVOKE<SetDataDirResult>("set_data_dir", { path }),
   openDataDir: () => __TAURI_INVOKE<string>("open_data_dir"),
+  /**  Open the app's log folder in the OS file manager; returns its path. */
+  openLogsDir: () => __TAURI_INVOKE<string>("open_logs_dir"),
   relaunchApp: () => __TAURI_INVOKE<null>("relaunch_app"),
   listJobs: () => __TAURI_INVOKE<Job[]>("list_jobs"),
   createJob: (kind: string, paramsJson: string | null) =>

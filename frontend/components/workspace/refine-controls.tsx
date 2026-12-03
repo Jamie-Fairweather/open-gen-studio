@@ -143,7 +143,6 @@ export function RefineControls({
                 usduQueued={derived.usduQueued}
                 usduBusy={derived.usduBusy}
                 turboArch={derived.turboArch}
-                guiderUsdu={derived.guiderUsdu}
                 disabled={disabled}
                 onEnsureUsdu={onEnsureUsdu}
               />

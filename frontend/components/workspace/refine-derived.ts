@@ -9,7 +9,6 @@ export type RefineDerived = {
   outW: number | null
   outH: number | null
   turboArch: boolean
-  guiderUsdu: boolean
   modelInstalling: boolean
   modelQueued: boolean
   modelBusy: boolean
@@ -18,7 +17,7 @@ export type RefineDerived = {
   usduBusy: boolean
 }
 
-/** Collapse model, USDU, and install flags into display-ready refine fields. SUPIR caps scale at 2×; turbo/guider arches change USDU UI. */
+/** Collapse model, USDU, and install flags into display-ready refine fields. SUPIR caps scale at 2×; turbo arches get a USDU caution. */
 export function deriveRefineState(opts: {
   models: UpscaleModelInfo[]
   modelId: string
@@ -56,7 +55,6 @@ export function deriveRefineState(opts: {
       arch === "flux" ||
       arch === "flux2" ||
       arch === "ideogram4")
-  const guiderUsdu = arch === "flux2" || arch === "ideogram4"
   const modelInstalling =
     selected != null &&
     (opts.installingId === selected.id ||
@@ -79,7 +77,6 @@ export function deriveRefineState(opts: {
     outW,
     outH,
     turboArch,
-    guiderUsdu,
     modelInstalling,
     modelQueued,
     modelBusy: modelInstalling || modelQueued,

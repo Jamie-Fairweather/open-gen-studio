@@ -36,6 +36,7 @@ export function serializeImageSession(
   state: ImageSessionSource
 ): Omit<ImageSessionV1, "v"> {
   return {
+    blueprintId: state.detail?.id ?? null,
     prompt: state.prompt,
     aspectId: state.aspectId,
     sideLength: state.sideLength,
@@ -61,6 +62,7 @@ export function parseImageSessionFields(
 ): Omit<ImageSessionV1, "v"> {
   const usduScale = asNumber(data.usduScale, 2)
   return {
+    blueprintId: asString(data.blueprintId).trim() || null,
     prompt: asString(data.prompt),
     aspectId: asString(data.aspectId, "1:1") || "1:1",
     sideLength: asNumber(data.sideLength, 1024),
@@ -84,28 +86,10 @@ export function parseImageSessionFields(
   }
 }
 
-/** Merge parsed image fields onto a session source without dropping other keys. */
-export function applyImageFieldsToSource<T extends ImageSessionSource>(
-  target: T,
-  image: Omit<ImageSessionV1, "v">
-): T {
-  return {
-    ...target,
-    prompt: image.prompt,
-    aspectId: image.aspectId,
-    sideLength: image.sideLength,
-    controlValues: { ...image.controlValues },
-    loraStack: image.loraStack.map((e) => ({
-      id: e.id,
-      strength: e.strength,
-    })),
-    upscaleEnabled: image.upscaleEnabled,
-    upscaleModelId: image.upscaleModelId,
-    usduEnabled: image.usduEnabled,
-    usduScale: image.usduScale,
-    usduSteps: image.usduSteps,
-    usduDenoise: image.usduDenoise,
-    selectedGalleryId: image.selectedGalleryId,
-    followLive: image.followLive,
-  }
+/** True when a restored session's controls belong on `blueprintId` (legacy sessions fit any). */
+export function sessionFitsBlueprint(
+  session: Pick<ImageSessionV1, "blueprintId">,
+  blueprintId: string
+): boolean {
+  return session.blueprintId === null || session.blueprintId === blueprintId
 }

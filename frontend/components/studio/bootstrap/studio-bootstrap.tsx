@@ -19,6 +19,7 @@ import { useStudioSelector, useStudioStore } from "@/components/studio/store"
 import { studioRefs } from "@/components/studio/studio-refs"
 import { tabFromPath } from "@/components/studio/studio-tabs"
 import { applyLoadedBlueprintDetail } from "@/components/studio/bootstrap/bootstrap-helpers"
+import { registerCloseFlush } from "@/components/studio/bootstrap/close-flush"
 import {
   cleanupHostListeners,
   registerHostListeners,
@@ -49,7 +50,8 @@ export function StudioBootstrap({ children }: { children: ReactNode }) {
     useStudioStore.getState().setStudioTab(studioTab)
   }, [studioTab])
 
-  // Persist toolsPath as current route when entering/leaving /tools.
+  // Persist toolsPath as current route when entering/leaving /tools. A no-op
+  // until the saved session is loaded, so mount cannot overwrite it.
   useEffect(() => {
     flushPersistToolsSession()
   }, [pathname])
@@ -78,11 +80,14 @@ export function StudioBootstrap({ children }: { children: ReactNode }) {
   }, [selectedGalleryId, gallery, galleryLoaded])
 
   // Load blueprint detail when selection changes (or picker re-selects).
+  // Waits for the saved session: a detail applied before it is read would
+  // never merge the session's controls.
   const activeSelectedId = useStudioSelector(selectActiveSelectedId)
   const detailReloadToken = useStudioStore((s) => s.detailReloadToken)
+  const sessionLoaded = useStudioStore((s) => s.sessionLoaded)
 
   useEffect(() => {
-    if (!activeSelectedId || !isTauri()) return
+    if (!sessionLoaded || !activeSelectedId || !isTauri()) return
     let cancelled = false
     const prefetch = blueprintSession.detailPrefetch
     const detailPromise =
@@ -108,7 +113,7 @@ export function StudioBootstrap({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true
     }
-  }, [activeSelectedId, desktop, detailReloadToken])
+  }, [activeSelectedId, desktop, detailReloadToken, sessionLoaded])
 
   // Settings page: refresh token status when opened (secrets never leave Rust).
   useEffect(() => {
@@ -141,10 +146,12 @@ export function StudioBootstrap({ children }: { children: ReactNode }) {
 
     const getStore = () => useStudioStore.getState()
     const handles = registerHostListeners(getStore)
+    const unlistenClose = registerCloseFlush()
     void runStartupLoadSafe(router, getStore)
 
     return () => {
       cleanupHostListeners(handles)
+      unlistenClose()
     }
   }, [desktop, router])
 

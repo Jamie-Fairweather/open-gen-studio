@@ -11,7 +11,6 @@ vi.mock("@/lib/host", async () => {
 
 import { SETTING_SELECTED_BLUEPRINT } from "@/components/studio/slices/setting-keys"
 import {
-  applyImageFieldsToSource,
   defaultsFromBlueprintDetail,
   filterSessionLoras,
   overlayControlValues,
@@ -22,6 +21,7 @@ import {
   resetBlueprintSession,
   resolveSessionUpscaleModelId,
   serializeImageSession,
+  sessionFitsBlueprint,
   blueprintSession,
 } from "./index"
 import type { ImageSessionSource } from "./types"
@@ -30,6 +30,7 @@ function imageSource(
   partial: Partial<ImageSessionSource> = {}
 ): ImageSessionSource {
   return {
+    detail: null,
     prompt: "p",
     aspectId: "1:1",
     sideLength: 1024,
@@ -97,18 +98,12 @@ describe("image session parse/serialize", () => {
       aspectId: "",
     })
     expect(parsed).toMatchObject({
+      blueprintId: null,
       usduScale: 4,
       aspectId: "1:1",
       selectedGalleryId: "gal-1",
       loraStack: [{ id: "a", strength: 1 }],
     })
-
-    const merged = applyImageFieldsToSource(
-      imageSource({ prompt: "live" }),
-      parsed
-    )
-    expect(merged.prompt).toBe("")
-    expect(merged.selectedGalleryId).toBe("gal-1")
 
     expect(overlayControlValues({ a: 1 }, { a: 2, b: 3 }, ["a"])).toEqual({
       a: 2,
@@ -127,6 +122,21 @@ describe("image session parse/serialize", () => {
       "4x-nomos2-hq-dat2"
     )
     expect(resolveSessionUpscaleModelId("keep", new Set())).toBe("keep")
+  })
+
+  it("records the loaded Blueprint and only fits that one", () => {
+    const ser = serializeImageSession(imageSource({ detail: { id: "bp1" } }))
+    expect(ser.blueprintId).toBe("bp1")
+    expect(serializeImageSession(imageSource()).blueprintId).toBeNull()
+
+    const parsed = parseImageSessionFields({ blueprintId: " bp1 " })
+    expect(parsed.blueprintId).toBe("bp1")
+    expect(parseImageSessionFields({ blueprintId: 7 }).blueprintId).toBeNull()
+
+    expect(sessionFitsBlueprint({ blueprintId: "bp1" }, "bp1")).toBe(true)
+    expect(sessionFitsBlueprint({ blueprintId: "bp1" }, "bp2")).toBe(false)
+    // Sessions saved before the field existed fit any Blueprint.
+    expect(sessionFitsBlueprint({ blueprintId: null }, "bp2")).toBe(true)
   })
 })
 

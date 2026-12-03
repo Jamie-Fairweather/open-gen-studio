@@ -41,6 +41,12 @@ export type UiSlice = {
    */
   startupHydrated: boolean
   /**
+   * True once startup has read settings and copied the saved session into
+   * the store. Nothing writes the session, and no Blueprint detail is
+   * applied, before this, so launch cannot overwrite the saved session.
+   */
+  sessionLoaded: boolean
+  /**
    * True while OnboardingOverlay is covering the studio. Startup waits for
    * this when first-run onboarding is required so the core UI never flashes.
    */
@@ -65,6 +71,7 @@ export type UiSlice = {
   setAdvancedOpen: Dispatch<SetStateAction<boolean>>
   setQueueExpandOpen: Dispatch<SetStateAction<boolean>>
   setStartupHydrated: Dispatch<SetStateAction<boolean>>
+  setSessionLoaded: Dispatch<SetStateAction<boolean>>
   setOnboardingCoverReady: Dispatch<SetStateAction<boolean>>
   setToolsHandoff: Dispatch<SetStateAction<ToolsHandoff | null>>
   setJobQueue: Dispatch<SetStateAction<JobQueueItem[]>>
@@ -94,6 +101,7 @@ export const createUiSlice: StateCreator<StudioStore, [], [], UiSlice> = (
   advancedOpen: false,
   queueExpandOpen: false,
   startupHydrated: false,
+  sessionLoaded: false,
   onboardingCoverReady: false,
   queuePulseToken: 0,
   lastQueuedJobId: null,
@@ -148,6 +156,8 @@ export const createUiSlice: StateCreator<StudioStore, [], [], UiSlice> = (
 
   setStartupHydrated: (next) =>
     set((s) => ({ startupHydrated: applySet(s.startupHydrated, next) })),
+  setSessionLoaded: (next) =>
+    set((s) => ({ sessionLoaded: applySet(s.sessionLoaded, next) })),
   setOnboardingCoverReady: (next) =>
     set((s) => ({
       onboardingCoverReady: applySet(s.onboardingCoverReady, next),

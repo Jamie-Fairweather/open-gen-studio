@@ -65,9 +65,12 @@ fn purge_managed_folders(custom_nodes_dir: &Path) {
 }
 
 /// Retry delete - Windows often holds locks for a few seconds after process kill.
+///
+/// A junction (even a dangling one) is removed as a link; its target is left alone.
 pub(crate) fn remove_dir_retries(path: &Path, attempts: u32) -> Result<(), String> {
     for i in 0..attempts {
-        if !path.exists() {
+        // `exists()` follows links, so it says "gone" for a dangling junction.
+        if fs::symlink_metadata(path).is_err() {
             return Ok(());
         }
         match fs::remove_dir_all(path) {

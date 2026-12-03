@@ -1,18 +1,27 @@
 use super::state::AppState;
+use super::util::run_blocking;
 use crate::blueprints;
 use crate::comfy;
 use crate::comfy_queue;
 use crate::db::Job;
 use crate::generate;
 use crate::job_spawn;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager};
 
 /// Queue a generate job: returns immediately, runs Comfy /prompt when the slot is free.
 #[tauri::command]
 #[specta::specta]
-pub fn generate_image(
+pub async fn generate_image(
     app: AppHandle,
-    state: State<'_, AppState>,
+    blueprint_id: String,
+    values: crate::JsonMap,
+) -> Result<Job, String> {
+    run_blocking(move || queue_generate(&app, &app.state::<AppState>(), blueprint_id, values)).await
+}
+
+fn queue_generate(
+    app: &AppHandle,
+    state: &AppState,
     blueprint_id: String,
     values: crate::JsonMap,
 ) -> Result<Job, String> {
@@ -27,7 +36,7 @@ pub fn generate_image(
     };
     runtime.ensure_installed()?;
 
-    let detail = blueprints::get_detail(&app, &blueprint_id)?;
+    let detail = blueprints::get_detail(app, &blueprint_id)?;
     if detail.model_count > 0 && detail.models_ready < detail.model_count {
         return Err(format!(
             "Install blueprint models first ({}/{})",
@@ -149,8 +158,12 @@ pub fn cancel_job_inner(app: &AppHandle, state: &AppState, id: &str) -> Result<J
 
 #[tauri::command]
 #[specta::specta]
-pub fn cancel_job(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<Job, String> {
-    cancel_job_inner(&app, &state, &id)
+pub async fn cancel_job(app: AppHandle, id: String) -> Result<Job, String> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        cancel_job_inner(&app, &state, &id)
+    })
+    .await
 }
 
 #[tauri::command]

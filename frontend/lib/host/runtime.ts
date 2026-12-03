@@ -74,7 +74,11 @@ export async function installComfyui(): Promise<RuntimeInstall> {
   return commands.installComfyui()
 }
 
-/** Spawn ComfyUI via `start_comfyui`; returns immediately, health wait is background. */
+/**
+ * Start ComfyUI via `start_comfyui`. Resolves as soon as it is marked "starting": the checks,
+ * spawn and health wait run in the background, and a failure there arrives as a
+ * `runtimes://progress` error plus `lastStartError` on the row, not as a rejection.
+ */
 export async function startComfyui(): Promise<RuntimeInstall> {
   return commands.startComfyui()
 }

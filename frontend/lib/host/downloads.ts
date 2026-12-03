@@ -15,12 +15,12 @@ export async function downloadUrl(
   return commands.downloadUrl(url, relativePath, expectedSha256 ?? null)
 }
 
-/** Start or reuse a managed download via `ensure_download`. Defaults to `wait: false` (fire-and-forget). */
+/** Start or reuse a managed download via `ensure_download`. Returns once queued; progress comes from download events. */
 export async function ensureDownload(
   spec: DownloadSpec,
   opts?: EnsureOpts
 ): Promise<EnsureResult> {
-  return commands.ensureDownload(spec, opts ?? { wait: false })
+  return commands.ensureDownload(spec, opts ?? null)
 }
 
 /** Current download-manager snapshot via `list_downloads`. */

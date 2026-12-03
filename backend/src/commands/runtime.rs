@@ -1,5 +1,5 @@
 use super::state::AppState;
-use super::util::now_secs;
+use super::util::{now_secs, run_blocking};
 use crate::blueprints::open_path_in_os;
 use crate::comfy;
 use crate::db::{RuntimeInstall, RuntimeInstallState, RuntimeStatus};
@@ -24,11 +24,8 @@ pub fn list_runtimes(state: State<'_, AppState>) -> Result<Vec<RuntimeInstall>, 
 /// Already-downloaded archives still appear as a completed download step.
 #[tauri::command]
 #[specta::specta]
-pub fn install_comfyui(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<RuntimeInstall, String> {
-    enqueue_comfy_install(&app, &state, true)
+pub async fn install_comfyui(app: AppHandle) -> Result<RuntimeInstall, String> {
+    run_blocking(move || enqueue_comfy_install(&app, &app.state::<AppState>(), true)).await
 }
 
 /// Whether launch should queue a (non-forced) install. Only the install state and the files on
@@ -61,7 +58,7 @@ pub fn enqueue_comfy_install(
         DownloadSpec::Runtime {
             engine: comfy::ENGINE.into(),
         },
-        EnsureOpts { wait: false, force },
+        EnsureOpts { force },
     )?;
     let db = state.db.lock().map_err(|e| e.to_string())?;
     if let Some(r) = db.get_runtime_by_engine(comfy::ENGINE)? {
@@ -83,11 +80,18 @@ pub fn enqueue_comfy_install(
     })
 }
 
-/// Spawns ComfyUI and returns immediately; health wait runs in a background thread.
-/// A failed start only sets `last_start_error`; the install stays usable.
+/// Marks ComfyUI "starting" and returns at once. The preflight (VC++ check, Manager deps, torch
+/// probe), the spawn and the health wait all run in a background thread, after the "already
+/// running?" check and under the start lock. A failed start only sets `last_start_error` (the
+/// install stays usable) and is reported by `runtimes://updated` + `runtimes://progress` "error".
 #[tauri::command]
 #[specta::specta]
-pub fn start_comfyui(app: AppHandle, state: State<'_, AppState>) -> Result<RuntimeInstall, String> {
+pub async fn start_comfyui(app: AppHandle) -> Result<RuntimeInstall, String> {
+    run_blocking(move || begin_start(&app)).await
+}
+
+fn begin_start(app: &AppHandle) -> Result<RuntimeInstall, String> {
+    let state = app.state::<AppState>();
     let runtime = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
         db.get_runtime_by_engine(comfy::ENGINE)?
@@ -103,87 +107,99 @@ pub fn start_comfyui(app: AppHandle, state: State<'_, AppState>) -> Result<Runti
     }
 
     let port = runtime.port.unwrap_or(comfy::DEFAULT_PORT as i64) as u16;
-    let token = match comfy::start(&app, &state.processes, &runtime, port) {
-        Ok(token) => token,
-        Err(err) => {
-            record_start_failure(&app, &state, &runtime.id, port, &err);
-            return Err(err);
-        }
-    };
-
-    let starting = {
+    let (starting, stops_seen) = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
-        db.update_runtime_status(
+        // Read under the DB lock: Stop bumps the count before it writes "stopped", so a Stop
+        // that cancels this start always lands its row after our "starting".
+        let stops_seen = comfy::stop_count(&state.processes)?;
+        let starting = db.update_runtime_status(
             &runtime.id,
             RuntimeStatus::Starting,
             Some(port as i64),
             None,
-        )?
+        )?;
+        (starting, stops_seen)
     };
     let _ = app.emit("runtimes://updated", &starting);
+    emit_start_progress(app, "start", "Starting runtime…");
+
+    let app_bg = app.clone();
+    std::thread::spawn(move || run_start(&app_bg, &runtime, port, stops_seen));
+
+    Ok(starting)
+}
+
+/// Background half of [`start_comfyui`]: preflight + spawn, then wait for health.
+fn run_start(app: &AppHandle, runtime: &RuntimeInstall, port: u16, stops_seen: u64) {
+    let state = app.state::<AppState>();
+    let token = match comfy::start_unless_stopped(app, &state.processes, runtime, port, stops_seen)
+    {
+        Ok(token) => token,
+        Err(err) => {
+            // Stopped meanwhile: Stop already recorded "stopped", and nothing failed.
+            if !comfy::stopped_since(&state.processes, stops_seen) {
+                report_start_failure(app, &state, &runtime.id, port, err);
+            }
+            return;
+        }
+    };
+    emit_start_progress(app, "start", "Waiting for runtime…");
+
+    let result = comfy::wait_until_healthy(&state.processes, port, START_HEALTH_ATTEMPTS);
+    // Stopped or restarted while we waited: this thread no longer speaks for the process.
+    if !comfy::is_current_start(&state.processes, token) {
+        return;
+    }
+    match result {
+        Ok(()) => {
+            if let Ok(db) = state.db.lock() {
+                // Re-check under the DB lock: Stop writes "stopped" after it bumps the
+                // token, so a Stop that landed after the check above can't be overwritten.
+                if !comfy::is_current_start(&state.processes, token) {
+                    return;
+                }
+                if let Ok(updated) = db.update_runtime_status(
+                    &runtime.id,
+                    RuntimeStatus::Running,
+                    Some(port as i64),
+                    None,
+                ) {
+                    let _ = app.emit("runtimes://updated", &updated);
+                }
+            }
+            emit_start_progress(app, "ready", "Runtime is ready");
+        }
+        Err(err) => {
+            // Only kill the process this start spawned, never a newer one.
+            if !comfy::stop_if_current(&state.processes, token).unwrap_or(false) {
+                return;
+            }
+            report_start_failure(app, &state, &runtime.id, port, err);
+        }
+    }
+}
+
+fn emit_start_progress(app: &AppHandle, stage: &str, message: &str) {
     let _ = app.emit(
         "runtimes://progress",
         comfy::RuntimeProgress {
             engine: comfy::ENGINE.into(),
-            stage: "start".into(),
-            message: "Waiting for runtime…".into(),
+            stage: stage.into(),
+            message: message.into(),
         },
     );
+}
 
-    let app_bg = app.clone();
-    let runtime_id = runtime.id.clone();
-    std::thread::spawn(move || {
-        let state = app_bg.state::<AppState>();
-        let result = comfy::wait_until_healthy(&state.processes, port, START_HEALTH_ATTEMPTS);
-        // Stopped or restarted while we waited: this thread no longer speaks for the process.
-        if !comfy::is_current_start(&state.processes, token) {
-            return;
-        }
-        match result {
-            Ok(()) => {
-                if let Ok(db) = state.db.lock() {
-                    // Re-check under the DB lock: Stop writes "stopped" after it bumps the
-                    // token, so a Stop that landed after the check above can't be overwritten.
-                    if !comfy::is_current_start(&state.processes, token) {
-                        return;
-                    }
-                    if let Ok(updated) = db.update_runtime_status(
-                        &runtime_id,
-                        RuntimeStatus::Running,
-                        Some(port as i64),
-                        None,
-                    ) {
-                        let _ = app_bg.emit("runtimes://updated", &updated);
-                    }
-                }
-                let _ = app_bg.emit(
-                    "runtimes://progress",
-                    comfy::RuntimeProgress {
-                        engine: comfy::ENGINE.into(),
-                        stage: "ready".into(),
-                        message: "Runtime is ready".into(),
-                    },
-                );
-            }
-            Err(err) => {
-                // Only kill the process this start spawned, never a newer one.
-                if !comfy::stop_if_current(&state.processes, token).unwrap_or(false) {
-                    return;
-                }
-                record_start_failure(&app_bg, &state, &runtime_id, port, &err);
-                let _ = app_bg.emit(
-                    "runtimes://progress",
-                    comfy::RuntimeProgress {
-                        engine: comfy::ENGINE.into(),
-                        stage: "error".into(),
-                        message: err,
-                    },
-                );
-            }
-        }
-    });
-
-    Ok(starting)
+/// Record a failed start and tell the UI (banner via the row, toast via the progress error).
+fn report_start_failure(
+    app: &AppHandle,
+    state: &AppState,
+    runtime_id: &str,
+    port: u16,
+    err: String,
+) {
+    record_start_failure(app, state, runtime_id, port, &err);
+    emit_start_progress(app, "error", &err);
 }
 
 /// Process is down after a failed start; keep the install as-is and remember why.
@@ -201,9 +217,16 @@ fn record_start_failure(app: &AppHandle, state: &AppState, runtime_id: &str, por
     }
 }
 
+/// Kill ComfyUI (taskkill on Windows) and record "stopped". Also cancels a start still in its
+/// preflight.
 #[tauri::command]
 #[specta::specta]
-pub fn stop_comfyui(app: AppHandle, state: State<'_, AppState>) -> Result<RuntimeInstall, String> {
+pub async fn stop_comfyui(app: AppHandle) -> Result<RuntimeInstall, String> {
+    run_blocking(move || stop_runtime(&app)).await
+}
+
+fn stop_runtime(app: &AppHandle) -> Result<RuntimeInstall, String> {
+    let state = app.state::<AppState>();
     comfy::stop(&state.processes)?;
     let runtime = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
@@ -221,7 +244,12 @@ pub fn stop_comfyui(app: AppHandle, state: State<'_, AppState>) -> Result<Runtim
 /// Reveal ComfyUI's stdout/stderr log in the OS file manager (Start-failed banner → View log).
 #[tauri::command]
 #[specta::specta]
-pub fn reveal_comfyui_log(state: State<'_, AppState>) -> Result<String, String> {
+pub async fn reveal_comfyui_log(app: AppHandle) -> Result<String, String> {
+    run_blocking(move || reveal_log(&app)).await
+}
+
+fn reveal_log(app: &AppHandle) -> Result<String, String> {
+    let state = app.state::<AppState>();
     let fallback = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
         db.get_runtime_by_engine(comfy::ENGINE)?
@@ -236,9 +264,15 @@ pub fn reveal_comfyui_log(state: State<'_, AppState>) -> Result<String, String> 
     Ok(path.display().to_string())
 }
 
+/// Process + `/system_stats` health (an HTTP probe of up to 3 s).
 #[tauri::command]
 #[specta::specta]
-pub fn comfyui_status(state: State<'_, AppState>) -> Result<crate::ipc::ComfyStatus, String> {
+pub async fn comfyui_status(app: AppHandle) -> Result<crate::ipc::ComfyStatus, String> {
+    run_blocking(move || comfy_status(&app)).await
+}
+
+fn comfy_status(app: &AppHandle) -> Result<crate::ipc::ComfyStatus, String> {
+    let state = app.state::<AppState>();
     let runtime = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
         db.get_runtime_by_engine(comfy::ENGINE)?
@@ -265,22 +299,28 @@ pub fn comfyui_status(state: State<'_, AppState>) -> Result<crate::ipc::ComfySta
 /// Expected vs installed pins for ComfyUI + managed custom nodes (Settings).
 #[tauri::command]
 #[specta::specta]
-pub fn runtime_pins_status(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<crate::pins::RuntimePinsStatus, String> {
-    let runtime = {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        db.get_runtime_by_engine(comfy::ENGINE)?
-    };
-    Ok(crate::pins::RuntimePinsStatus {
-        comfy: comfy::comfy_pin_status(&app, runtime.as_ref()),
-        nodes: upscale::managed_nodes_pin_status(&app),
+pub async fn runtime_pins_status(app: AppHandle) -> Result<crate::pins::RuntimePinsStatus, String> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        let runtime = {
+            let db = state.db.lock().map_err(|e| e.to_string())?;
+            db.get_runtime_by_engine(comfy::ENGINE)?
+        };
+        Ok(crate::pins::RuntimePinsStatus {
+            comfy: comfy::comfy_pin_status(&app, runtime.as_ref()),
+            nodes: upscale::managed_nodes_pin_status(&app),
+        })
     })
+    .await
 }
 
+/// `POST /free` to ComfyUI (up to 60 s).
 #[tauri::command]
 #[specta::specta]
-pub fn free_comfy_vram(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    prompt_tools::free_comfy_vram(&app, &state.db, &state.processes)
+pub async fn free_comfy_vram(app: AppHandle) -> Result<(), String> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        prompt_tools::free_comfy_vram(&app, &state.db, &state.processes)
+    })
+    .await
 }

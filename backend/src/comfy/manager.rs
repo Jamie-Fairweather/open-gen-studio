@@ -5,7 +5,9 @@ use std::process::{Command, Output, Stdio};
 use tauri::AppHandle;
 
 /// Install ComfyUI-Manager deps (official portable flow) once per install.
-/// Built into ComfyUI core; needs Manager packages + `--enable-manager` at launch.
+/// Manager itself stays off: launch never passes `--enable-manager`, so its unauthenticated
+/// install endpoints are not served. The step still bootstraps pip and the torch constraints
+/// that later node installs rely on.
 ///
 /// Order: ensure pip → requirements file or pinned PyPI spec (retries). Hard-fails
 /// if install fails (Manager is required). Onboarding already requires network.

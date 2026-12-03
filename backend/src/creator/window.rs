@@ -25,32 +25,40 @@ pub fn ensure_comfy_url(
     };
     runtime.ensure_installed()?;
 
-    let port = runtime.port.unwrap_or(comfy::DEFAULT_PORT as i64) as u16;
-    if !comfy::health(port)? {
-        comfy::start(app, processes, &runtime, port)?;
-        comfy::wait_until_healthy(processes, port, 90)?;
-        {
-            let db = db.lock().map_err(|e| e.to_string())?;
-            if let Ok(updated) = db.update_runtime_status(
-                &runtime.id,
-                RuntimeStatus::Running,
-                Some(port as i64),
-                None,
-            ) {
-                let _ = app.emit("runtimes://updated", &updated);
-            }
-        }
-        let _ = app.emit(
-            "runtimes://progress",
-            json!({
-                "engine": comfy::ENGINE,
-                "stage": "ready",
-                "message": format!("ComfyUI is healthy on 127.0.0.1:{port}"),
-            }),
-        );
-    }
+    let port = match comfy::healthy_port(processes)? {
+        Some(port) => port,
+        None => start_comfy(app, db, processes, &runtime)?,
+    };
 
     Ok(format!("http://127.0.0.1:{port}"))
+}
+
+/// Spawn our ComfyUI, wait until it answers as ours, and mark it running. Returns its port.
+fn start_comfy(
+    app: &AppHandle,
+    db: &Mutex<Db>,
+    processes: &Mutex<ProcessState>,
+    runtime: &crate::db::RuntimeInstall,
+) -> Result<u16, String> {
+    comfy::start(app, processes, runtime)?;
+    let port = comfy::wait_until_healthy(processes, 90)?;
+    {
+        let db = db.lock().map_err(|e| e.to_string())?;
+        if let Ok(updated) =
+            db.update_runtime_status(&runtime.id, RuntimeStatus::Running, Some(port as i64), None)
+        {
+            let _ = app.emit("runtimes://updated", &updated);
+        }
+    }
+    let _ = app.emit(
+        "runtimes://progress",
+        json!({
+            "engine": comfy::ENGINE,
+            "stage": "ready",
+            "message": format!("ComfyUI is healthy on 127.0.0.1:{port}"),
+        }),
+    );
+    Ok(port)
 }
 
 /// Open (or focus) the Creator ComfyUI webview. Must be called from an async command on Windows.

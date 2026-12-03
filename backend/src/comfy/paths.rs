@@ -12,7 +12,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 
 pub const ENGINE: &str = "comfyui";
-pub const DEFAULT_PORT: u16 = 8188;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -22,10 +21,23 @@ pub struct RuntimeProgress {
     pub message: String,
 }
 
+/// How to reach the ComfyUI this app spawned, and how to tell it apart from any other ComfyUI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComfyInstance {
+    /// Free local port picked for this launch. Never a fixed one like 8188, which the user's own
+    /// ComfyUI (or the other build of this app) may already hold.
+    pub port: u16,
+    /// The `--input-directory` value it was started with. `/system_stats` echoes the command line
+    /// back in `argv`, so only a server reporting this path (our install folder) is ours.
+    pub input_dir: String,
+}
+
 pub struct ProcessState {
     pub child: Option<Child>,
     pub runtime_id: Option<String>,
-    pub port: Option<u16>,
+    /// Set while `child` is the ComfyUI we spawned. Every caller reads the port from here,
+    /// never from the database.
+    pub instance: Option<ComfyInstance>,
     /// Last ComfyUI stdout/stderr log (kept after crash for error messages).
     pub log_path: Option<PathBuf>,
     /// Bumped by every spawn and every stop. A health thread holding an older token is stale
@@ -41,7 +53,7 @@ impl Default for ProcessState {
         Self {
             child: None,
             runtime_id: None,
-            port: None,
+            instance: None,
             log_path: None,
             start_token: 0,
             stops: 0,

@@ -64,7 +64,7 @@ function defaultImpls() {
     comfyuiStatus: async () => ({
       processAlive: false,
       healthy: false,
-      port: 0,
+      port: null,
       runtime: null,
     }),
     runtimePinsStatus: async () => ({

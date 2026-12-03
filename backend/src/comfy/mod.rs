@@ -17,7 +17,7 @@ pub use paths::{
     command_portable_python, find_portable_root, live_portable_root, live_portable_root_for_app,
     models_dir, path_too_long_for_pip, portable_pin_matches, portable_python_exe,
     process_portable_root, read_pin_marker, runtimes_dir, stage_requirements_for_pip,
-    unblock_embedded_python, ProcessState, RuntimeProgress, DEFAULT_PORT, ENGINE,
+    unblock_embedded_python, ComfyInstance, ProcessState, RuntimeProgress, ENGINE,
 };
 pub use pip_guard::{ensure_pip_constraints, verify_torch_cuda};
 
@@ -27,7 +27,7 @@ pub fn emit_runtime_progress(app: &tauri::AppHandle, stage: &str, message: &str)
 }
 #[allow(unused_imports)]
 pub use process::{
-    health, is_current_start, is_process_alive, kill_portable_python, last_log_path, start,
-    start_unless_stopped, stop, stop_count, stop_if_current, stopped_since, wait_until_healthy,
-    LOG_FILE_NAME, START_STOPPED,
+    healthy_port, is_current_start, is_process_alive, kill_portable_python, last_log_path,
+    live_port, start, start_unless_stopped, stop, stop_count, stop_if_current, stopped_since,
+    wait_until_healthy, LOG_FILE_NAME, START_STOPPED,
 };

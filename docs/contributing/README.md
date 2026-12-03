@@ -22,12 +22,12 @@ No remote CI. Before a large change (or anytime you want a full local gate):
 ```bash
 bun run check          # typecheck + lint
 bun run test           # frontend Vitest (pure helpers)
-bun run check:full     # check + recipe Rust tests + Vitest (may skip Rust on Windows - see below)
+bun run check:full     # check + all Rust tests + Vitest
 bun run ipc:check      # regenerate bindings; fail if frontend/lib/generated/ drifts
 ```
 
 Pre-commit (husky) already runs `lint:fix` + `typecheck` + lint-staged.
 
-**Windows note:** `bun run test:rust` skips recipe `cargo test --lib` on Windows (Tauri/WebView2 → `STATUS_ENTRYPOINT_NOT_FOUND`). Vitest still runs as part of `check:full`.
+`bun run test:rust` runs every backend Rust test (`cargo test`) on every OS, including Windows. `backend/build.rs` embeds the Windows app manifest into test binaries too, so they no longer crash with `STATUS_ENTRYPOINT_NOT_FOUND`. Pass a filter after `--` to run a subset, e.g. `bun run test:rust -- recipe::`.
 
 More guides will land here as needed (e.g. official blueprints-only, LoRA packs-only, prompt dialects).

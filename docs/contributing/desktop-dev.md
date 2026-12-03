@@ -13,14 +13,14 @@ bun run desktop          # Tauri shell + Next on http://localhost:3000
 
 ## When to use which gate
 
-| Command                 | Use when                                                                         |
-| ----------------------- | -------------------------------------------------------------------------------- |
-| `bun run check`         | Quick TS + ESLint before a PR-sized change                                       |
-| `bun run test`          | Frontend Vitest (`frontend/**/*.{test,spec}.{ts,tsx}`)                           |
-| `bun run test:coverage` | Same suite + V8 coverage report (`coverage/index.html`)                          |
-| `bun run check:full`    | `check` + Rust recipe tests + Vitest (recipe `cargo test` is skipped on Windows) |
-| `bun run ipc:types`     | After changing Specta/IPC types in Rust — regenerates `frontend/lib/generated/`  |
-| `bun run ipc:check`     | Fail if generated bindings drifted without a regen                               |
+| Command                 | Use when                                                                        |
+| ----------------------- | ------------------------------------------------------------------------------- |
+| `bun run check`         | Quick TS + ESLint before a PR-sized change                                      |
+| `bun run test`          | Frontend Vitest (`frontend/**/*.{test,spec}.{ts,tsx}`)                          |
+| `bun run test:coverage` | Same suite + V8 coverage report (`coverage/index.html`)                         |
+| `bun run check:full`    | `check` + all Rust tests (`cargo test`) + Vitest                                |
+| `bun run ipc:types`     | After changing Specta/IPC types in Rust — regenerates `frontend/lib/generated/` |
+| `bun run ipc:check`     | Fail if generated bindings drifted without a regen                              |
 
 **Coverage:** `bun run test:coverage` reports V8 coverage for app frontend (excludes generated bindings, `components/ui`, `.next`, config/d.ts, test helpers, re-export barrels). Open `coverage/index.html`. There is no hard 100% threshold yet — raise coverage opportunistically; full branch/statement gate can come later.
 

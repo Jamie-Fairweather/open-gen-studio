@@ -4,7 +4,7 @@
   Stage the Tauri release build and pack an unsigned MSIX for Microsoft Store upload.
 
 .DESCRIPTION
-  Builds (unless -SkipBuild), copies app.exe + blueprints/loras/resources into a clean
+  Builds (unless -SkipBuild), copies open-gen-studio.exe + blueprints/loras/resources into a clean
   staging folder, applies Partner Center identity from identity.json, and runs
   `winapp pack` without a production certificate (the Store signs on submission).
 
@@ -267,7 +267,7 @@ if (-not $SkipBuild) {
   Write-Host "==> Skipping build (-SkipBuild)"
 }
 
-$exePath = Join-Path $ReleaseDir "app.exe"
+$exePath = Join-Path $ReleaseDir "open-gen-studio.exe"
 if (-not (Test-Path -LiteralPath $exePath)) {
   throw "Release binary not found: $exePath (run without -SkipBuild, or build first)"
 }
@@ -279,7 +279,7 @@ if (Test-Path -LiteralPath $StagingDir) {
 New-Item -ItemType Directory -Force -Path $StagingDir | Out-Null
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
-Copy-Item -LiteralPath $exePath -Destination (Join-Path $StagingDir "app.exe") -Force
+Copy-Item -LiteralPath $exePath -Destination (Join-Path $StagingDir "open-gen-studio.exe") -Force
 
 $blueprintsSrc = Resolve-CatalogSource `
   -ReleasePath (Join-Path $ReleaseDir "blueprints") `
@@ -315,7 +315,7 @@ $packArgs = @(
   "pack", $StagingDir,
   "--manifest", (Join-Path $StagingDir "Package.appxmanifest"),
   "--output", $outPath,
-  "--executable", "app.exe"
+  "--executable", "open-gen-studio.exe"
 )
 
 if ($SignLocal) {

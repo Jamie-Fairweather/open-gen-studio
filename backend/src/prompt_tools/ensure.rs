@@ -214,7 +214,7 @@ fn wait_for_node_types<'a>(
 
 fn clear_qwenvl_deps_marker(app: &AppHandle) {
     if let Ok(root) = portable_root(app) {
-        let _ = fs::remove_file(root.join(".oga_qwenvl_hf_deps"));
+        let _ = fs::remove_file(root.join(QWENVL_DEPS_MARKER));
     }
 }
 
@@ -331,11 +331,20 @@ fn ensure_qwenvl_weights(app: &AppHandle) -> Result<bool, String> {
     Ok(changed)
 }
 
+/// Marker for QwenVL's pip step; holds the constraints hash it ran under.
+const QWENVL_DEPS_MARKER: &str = ".oga_qwenvl_hf_deps";
+
+/// Install ComfyUI-QwenVL's Python requirements without touching the portable's torch.
+///
+/// Re-runs whenever the deps marker doesn't carry the current constraints hash (new
+/// ComfyUI pin, or a legacy marker from the old `--upgrade` install). Returns true
+/// when pip ran, so callers know to restart ComfyUI.
 pub fn install_qwenvl_python_deps(app: &AppHandle) -> Result<bool, String> {
     let root = portable_root(app)?;
-    // New marker: prior GGUF path wrote `.oga_qwenvl_deps` after llama-cpp install.
-    let marker = root.join(".oga_qwenvl_hf_deps");
-    if marker.is_file() {
+    // Prior GGUF path wrote `.oga_qwenvl_deps` after llama-cpp install.
+    let marker = root.join(QWENVL_DEPS_MARKER);
+    let constraints = comfy::ensure_pip_constraints(app, &root)?;
+    if constraints.marker_current(&marker) {
         return Ok(false);
     }
     let reqs = root
@@ -359,28 +368,36 @@ pub fn install_qwenvl_python_deps(app: &AppHandle) -> Result<bool, String> {
         None,
         Some("requirements.txt"),
     );
-    // requirements.txt lists bare `transformers`; Comfy's embed often already has an
-    // older build, so pip skips upgrade. Qwen3-VL needs >= 4.57.
     let status = comfy::command_portable_python(&root)?
-        .args([
-            "-s",
-            "-m",
-            "pip",
-            "install",
-            "--disable-pip-version-check",
-            "--upgrade",
-            "transformers>=4.57.0",
-            "-r",
-            staged_s,
-        ])
+        .args(qwenvl_pip_args(staged_s, constraints.arg()?))
         .status()
         .map_err(|e| format!("failed to run pip for QwenVL: {e}"))?;
     let _ = std::fs::remove_file(&staged);
     if !status.success() {
         return Err("QwenVL requirements.txt pip install failed".into());
     }
-    fs::write(&marker, b"ok").map_err(|e| e.to_string())?;
+    comfy::verify_torch_cuda(app, &root)?;
+    constraints.write_marker(&marker)?;
     Ok(true)
+}
+
+/// pip args for QwenVL. Never `--upgrade`: it applies to every line of the third-party
+/// file, torch included. requirements.txt lists bare `transformers` and Comfy's embed
+/// often has an older one; naming `transformers>=4.57.0` (Qwen3-VL's floor) still makes
+/// pip upgrade just that package, and `-c` keeps its dependencies off torch & co.
+fn qwenvl_pip_args<'a>(requirements: &'a str, constraints: &'a str) -> [&'a str; 10] {
+    [
+        "-s",
+        "-m",
+        "pip",
+        "install",
+        "--disable-pip-version-check",
+        "-c",
+        constraints,
+        "transformers>=4.57.0",
+        "-r",
+        requirements,
+    ]
 }
 
 fn free_port(runtime: &RuntimeInstall) -> Result<u16, String> {
@@ -410,4 +427,21 @@ pub(crate) fn ensure_comfy_running(
         }
     }
     Ok(port)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn qwenvl_pip_never_upgrades_and_always_constrains() {
+        let args = qwenvl_pip_args("reqs.txt", "constraints.txt");
+        assert!(!args
+            .iter()
+            .any(|a| a.starts_with("--upgrade") || *a == "-U"));
+        let c = args.iter().position(|a| *a == "-c").expect("-c flag");
+        assert_eq!(args[c + 1], "constraints.txt");
+        let r = args.iter().position(|a| *a == "-r").expect("-r flag");
+        assert_eq!(args[r + 1], "reqs.txt");
+    }
 }

@@ -30,9 +30,12 @@ pub fn ensure_comfy_manager(app: &AppHandle, root: &Path) -> Result<(), String> 
     super::paths::emit_progress(app, "python-deps", "Preparing pip…");
     ensure_pip(app, root)?;
 
+    // Capture the portable's torch stack before the first pip run can touch it.
+    let constraints = super::pip_guard::ensure_pip_constraints(app, root)?;
+
     super::paths::emit_progress(app, "python-deps", "Installing Python packages…");
 
-    install_manager_from_pypi(root)
+    install_manager_from_pypi(root, &constraints)
         .map_err(|e| format!("ComfyUI-Manager install failed (Manager is required). {e}"))?;
 
     fs::write(&marker, b"ok").map_err(|e| e.to_string())?;
@@ -71,9 +74,13 @@ fn pip_works(root: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn install_manager_from_pypi(root: &Path) -> Result<(), String> {
+fn install_manager_from_pypi(
+    root: &Path,
+    constraints: &super::pip_guard::PipConstraints,
+) -> Result<(), String> {
     const ATTEMPTS: u32 = 3;
     let mut last = String::new();
+    let constraints_s = constraints.arg()?;
 
     // Prefer official requirements file when the portable ships it; many builds omit it.
     let reqs = find_manager_requirements(root);
@@ -100,6 +107,8 @@ fn install_manager_from_pypi(root: &Path) -> Result<(), String> {
                         "pip",
                         "install",
                         "--disable-pip-version-check",
+                        "-c",
+                        constraints_s,
                         "-r",
                         staged_s,
                     ],
@@ -115,6 +124,8 @@ fn install_manager_from_pypi(root: &Path) -> Result<(), String> {
                     "pip",
                     "install",
                     "--disable-pip-version-check",
+                    "-c",
+                    constraints_s,
                     COMFY_MANAGER_PIP_SPEC,
                 ],
             )?,
@@ -139,6 +150,8 @@ fn install_manager_from_pypi(root: &Path) -> Result<(), String> {
                     "pip",
                     "install",
                     "--disable-pip-version-check",
+                    "-c",
+                    constraints_s,
                     COMFY_MANAGER_PIP_SPEC,
                 ],
             )?;

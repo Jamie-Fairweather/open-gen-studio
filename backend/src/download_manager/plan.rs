@@ -103,6 +103,8 @@ pub(crate) fn is_ready(app: &AppHandle, spec: &DownloadSpec) -> Result<bool, Str
                         && rt.status != "installing"
                         && comfy::portable_python_exe(&path).is_ok()
                         && comfy::portable_pin_matches(&path, kind.as_str())
+                        // A CPU torch on NVIDIA isn't installed; the extract step repairs it.
+                        && !comfy::torch_replaced_by_cpu_build(&path, kind)
                 }
                 None => false,
             }

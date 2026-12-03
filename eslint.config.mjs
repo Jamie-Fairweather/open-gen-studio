@@ -63,7 +63,6 @@ const eslintConfig = defineConfig([
     "frontend/test/**",
     "graphify-out/**",
     ".cursor/**",
-    ".agents/**",
     ".github/**",
     ".vscode/**",
     ".husky/**",

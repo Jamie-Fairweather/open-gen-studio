@@ -180,8 +180,9 @@ export function flattenStructuredFields(fields: StructuredFields): string {
 
 /**
  * Rebuild prompt text after a section edit, keeping the shape of `previous`.
- * JSON keeps every other key (e.g. `negative_suggestions`) and list values stay
- * lists; labeled text is re-flattened.
+ * JSON keeps every other key (e.g. `negative_suggestions`), leaves sections that
+ * weren't changed as they were, and list values stay lists; labeled text is
+ * re-flattened.
  */
 export function renderStructuredFields(
   previous: string,
@@ -189,9 +190,13 @@ export function renderStructuredFields(
 ): string {
   const obj = parseJsonObject(previous)
   if (!obj) return flattenStructuredFields(fields)
+  const before = parseJsonSections(obj)
   const next: Record<string, unknown> = { ...obj }
   for (const { label, jsonKey } of IMAGE_TO_PROMPT_SECTIONS) {
     const value = fields[label].trim()
+    // Untouched sections keep their original value, so a list item that
+    // contains a comma isn't split just because another section was edited.
+    if (before && before[label] === value) continue
     if (Array.isArray(obj[jsonKey])) {
       next[jsonKey] = value
         .split(",")

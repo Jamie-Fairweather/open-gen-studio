@@ -159,6 +159,17 @@ describe("structured fields", () => {
     expect(out.negative_suggestions).toEqual(["soft studio light"])
     expect(out.pose_and_facing).toBe(JSON_REPLY.pose_and_facing)
 
+    const commaList = JSON.stringify({
+      subject: "cat",
+      colors: ["deep red, almost maroon", "white"],
+    })
+    const commaFields = parseStructuredPrompt(commaList)!
+    commaFields.Subject = "dog"
+    expect(JSON.parse(renderStructuredFields(commaList, commaFields))).toEqual({
+      subject: "dog",
+      colors: ["deep red, almost maroon", "white"],
+    })
+
     const sparse = JSON.stringify({ subject: "cat" })
     const sparseFields = parseStructuredPrompt(sparse)!
     sparseFields.Lighting = "golden hour"

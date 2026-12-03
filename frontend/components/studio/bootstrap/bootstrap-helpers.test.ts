@@ -167,6 +167,7 @@ describe("applyLoadedBlueprintDetail", () => {
 
     const session: StudioSessionV1 = {
       v: 1,
+      blueprintId: "bp2",
       prompt: "s",
       aspectId: "16:9",
       sideLength: 1024,
@@ -241,9 +242,11 @@ describe("applyLoadedBlueprintDetail", () => {
     )
     expect(setControlValues).toHaveBeenCalledWith({ seed: 1 })
 
-    // restoredControls + non-finite size → session aspect path (lines 68-74)
+    // restoredControls + non-finite size → session aspect path (lines 68-74).
+    // Legacy session (no blueprintId) restores onto whichever detail loads.
     blueprintSession.pendingSession = {
       ...session,
+      blueprintId: null,
       aspectId: "4:3",
       sideLength: 0,
       controlValues: {},
@@ -359,6 +362,7 @@ describe("applyLoadedBlueprintDetail", () => {
     })
     blueprintSession.pendingSession = {
       v: 1,
+      blueprintId: "krea2-turbo",
       prompt: "",
       aspectId: "1:1",
       sideLength: 1024,
@@ -399,6 +403,65 @@ describe("applyLoadedBlueprintDetail", () => {
     expect(blueprintSession.pendingSession).toBeNull()
     expect(setControlValues).toHaveBeenCalledWith(
       expect.objectContaining({ steps: 8, cfg: 1, seed: 0 })
+    )
+  })
+
+  it("restores session controls only onto the Blueprint they were saved from", () => {
+    const session: StudioSessionV1 = {
+      v: 1,
+      blueprintId: "saved-bp",
+      prompt: "",
+      aspectId: "1:1",
+      sideLength: 1024,
+      controlValues: { seed: 9, width: 1024, height: 1024 },
+      loraStack: [],
+      upscaleEnabled: false,
+      upscaleModelId: "x",
+      usduEnabled: false,
+      usduScale: 2,
+      usduSteps: 12,
+      usduDenoise: 0.2,
+      selectedGalleryId: null,
+      followLive: true,
+      toolsPath: null,
+      imageToPrompt: {
+        imagePath: null,
+        previewUrl: null,
+        format: "general",
+        target: "auto",
+        result: "",
+        negative: null,
+        fields: null,
+        galleryOpen: false,
+      },
+      promptEnhance: {
+        input: "",
+        result: "",
+        negative: null,
+        target: "auto",
+        mode: "expand",
+        styleLook: "cinematic",
+        seeded: false,
+      },
+    }
+    blueprintSession.pendingSession = session
+
+    // Another Blueprint loads first: it gets its defaults, and the session's
+    // controls wait in the stash for their own Blueprint.
+    applyLoadedBlueprintDetail(detail({ id: "other-bp" }))
+    expect(setControlValues).toHaveBeenLastCalledWith(
+      expect.objectContaining({ seed: 0 })
+    )
+    expect(blueprintSession.pendingSession).toBeNull()
+    expect(blueprintSession.suppressImagePersist).toBe(false)
+    expect(blueprintSession.controlValuesByBlueprintId["saved-bp"]).toEqual(
+      session.controlValues
+    )
+
+    state.detail = detail({ id: "other-bp" })
+    applyLoadedBlueprintDetail(detail({ id: "saved-bp" }))
+    expect(setControlValues).toHaveBeenLastCalledWith(
+      expect.objectContaining({ seed: 9 })
     )
   })
 })

@@ -28,7 +28,12 @@ const host = vi.hoisted(() => ({
     needsVendorChoice: false,
     adapters: [],
   })),
-  getOfficialBlueprint: vi.fn(async () => ({ id: "bp1" })),
+  getOfficialBlueprint: vi.fn(
+    async (id: string): Promise<{ id: string; controls: unknown[] }> => ({
+      id,
+      controls: [],
+    })
+  ),
   setSetting: vi.fn(async () => {}),
   providerTokenStatus: vi.fn(async () => ({
     huggingface: false,
@@ -640,5 +645,162 @@ describe("startup-hydrate", () => {
       "Installing ComfyUI…",
       "runtime-install"
     )
+  })
+})
+
+describe("startup session hand-off", () => {
+  const imageBp = {
+    id: "bp1",
+    category: "image",
+    modelsReady: 1,
+    modelCount: 1,
+  }
+  const seedDetail = (id: string) => ({
+    id,
+    controls: [
+      { id: "seed", type: "number", nodeId: "1", input: "seed", default: 0 },
+    ],
+  })
+  const storedSession = (extra: Record<string, unknown> = {}) =>
+    JSON.stringify({
+      v: 1,
+      blueprintId: "bp1",
+      prompt: "restored",
+      controlValues: { seed: 42 },
+      ...extra,
+    })
+
+  beforeEach(() => {
+    host.listBlueprints.mockResolvedValue([imageBp])
+    host.listGallery.mockResolvedValue([])
+    host.listLoras.mockResolvedValue([])
+    host.listUpscalers.mockResolvedValue([])
+    host.usduNodeReady.mockResolvedValue(false)
+    host.listRuntimes.mockResolvedValue([])
+    host.listDownloads.mockResolvedValue({
+      active: null,
+      queued: [],
+      history: [],
+    })
+    host.getOfficialBlueprint.mockImplementation(async (id: string) =>
+      seedDetail(id)
+    )
+    host.providerTokenStatus.mockResolvedValue({
+      huggingface: false,
+      civitai: false,
+    })
+    useStudioStore.setState({
+      sessionLoaded: false,
+      detail: null,
+      controlValues: {},
+      prompt: "",
+    })
+  })
+
+  it("sets every session flag together, before the token-status await", async () => {
+    let releaseTokens: () => void = () => {}
+    host.providerTokenStatus.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          releaseTokens = () => resolve({ huggingface: false, civitai: false })
+        })
+    )
+    host.listSettings.mockResolvedValueOnce({
+      [SETTING_STUDIO_SESSION]: storedSession(),
+    })
+    const load = runStartupLoad(router)
+    await vi.waitFor(() =>
+      expect(useStudioStore.getState().sessionLoaded).toBe(true)
+    )
+    // Token status is still out, yet the session is fully handed over.
+    expect(blueprintSession.pendingSession?.prompt).toBe("restored")
+    expect(blueprintSession.suppressImagePersist).toBe(true)
+    expect(useStudioStore.getState().prompt).toBe("restored")
+    releaseTokens()
+    await load
+    expect(useStudioStore.getState().startupHydrated).toBe(true)
+  })
+
+  it("merges the session and lifts the gate even with no detail-load effect", async () => {
+    // Blueprints land before settings: selection still waits for settings.
+    let releaseSettings: (s: Record<string, string>) => void = () => {}
+    host.listSettings.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseSettings = resolve
+        })
+    )
+    const load = runStartupLoad(router)
+    await vi.waitFor(() =>
+      expect(useStudioStore.getState().blueprintsLoaded).toBe(true)
+    )
+    expect(useStudioStore.getState().selectedId).toBeNull()
+
+    releaseSettings({
+      selected_blueprint_id: "bp1",
+      [SETTING_STUDIO_SESSION]: storedSession({
+        toolsPath: "/tools/prompt-enhancer",
+      }),
+    })
+    await load
+    const s = useStudioStore.getState()
+    expect(s.selectedId).toBe("bp1")
+    expect(s.detail?.id).toBe("bp1")
+    expect(s.controlValues).toMatchObject({ seed: 42 })
+    expect(blueprintSession.pendingSession).toBeNull()
+    expect(blueprintSession.suppressImagePersist).toBe(false)
+    expect(s.startupHydrated).toBe(true)
+  })
+
+  it("leaves the merge to the detail-load effect when it got there first", async () => {
+    host.listSettings.mockResolvedValueOnce({
+      [SETTING_STUDIO_SESSION]: storedSession(),
+    })
+    let releaseDetail: () => void = () => {}
+    host.getOfficialBlueprint.mockImplementation(
+      (id: string) =>
+        new Promise((resolve) => {
+          releaseDetail = () => resolve(seedDetail(id))
+        })
+    )
+    const load = runStartupLoad(router)
+    await vi.waitFor(() =>
+      expect(blueprintSession.detailPrefetch?.id).toBe("bp1")
+    )
+    // Stand-in for the effect: it consumed the session already.
+    blueprintSession.pendingSession = null
+    blueprintSession.suppressImagePersist = false
+    releaseDetail()
+    await load
+    expect(useStudioStore.getState().detail).toBeNull()
+    expect(useStudioStore.getState().startupHydrated).toBe(true)
+  })
+
+  it("drops a session whose Blueprint is gone or fails to load", async () => {
+    host.listSettings.mockResolvedValueOnce({
+      [SETTING_STUDIO_SESSION]: storedSession({ blueprintId: "removed" }),
+    })
+    await runStartupLoad(router)
+    expect(blueprintSession.pendingSession).toBeNull()
+    expect(blueprintSession.suppressImagePersist).toBe(false)
+    expect(useStudioStore.getState().prompt).toBe("restored")
+    expect(useStudioStore.getState().startupHydrated).toBe(true)
+
+    useStudioStore.setState({ startupHydrated: false })
+    host.getOfficialBlueprint.mockRejectedValue(new Error("detail"))
+    host.listSettings.mockResolvedValueOnce({
+      [SETTING_STUDIO_SESSION]: storedSession(),
+    })
+    blueprintSession.detailPrefetch = null
+    await runStartupLoad(router)
+    expect(blueprintSession.pendingSession).toBeNull()
+    expect(useStudioStore.getState().startupHydrated).toBe(true)
+  })
+
+  it("lets writes and detail loads start if startup fails", async () => {
+    host.listSettings.mockRejectedValueOnce(new Error("db"))
+    await runStartupLoadSafe(router)
+    expect(useStudioStore.getState().sessionLoaded).toBe(true)
+    expect(blueprintSession.suppressImagePersist).toBe(false)
   })
 })

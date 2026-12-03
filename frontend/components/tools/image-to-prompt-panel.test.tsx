@@ -195,13 +195,21 @@ describe("ImageToPromptPanel", () => {
       imageToPrompt: {
         ...useStudioStore.getState().imageToPrompt,
         format: "structured",
-        result: "r",
-        fields: { ...emptyStructuredFields(), Subject: "s" },
+        result: "Subject: s\nPose: facing left",
+        fields: {
+          ...emptyStructuredFields(),
+          Subject: "s",
+          Pose: "facing left",
+        },
         galleryOpen: false,
       },
     })
     await waitFor(() => expect(screen.getByText("Subject")).toBeTruthy())
-    await user.type(screen.getAllByRole("textbox")[0]!, "x")
+    expect(screen.getByText("Pose")).toBeTruthy()
+    await user.type(screen.getByDisplayValue("s"), "x")
+    expect(useStudioStore.getState().imageToPrompt.result).toBe(
+      "Subject: sx\nPose: facing left"
+    )
 
     useStudioStore.setState({
       imageToPrompt: {

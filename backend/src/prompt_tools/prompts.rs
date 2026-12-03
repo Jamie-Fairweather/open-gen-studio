@@ -1,5 +1,6 @@
 //! Target dialect hints and custom/enhance prompt strings.
 
+use super::sections::{json_key_list, structured_section_lines};
 use super::types::PromptTarget;
 
 pub(crate) fn target_dialect_hint(target: PromptTarget) -> &'static str {
@@ -88,19 +89,9 @@ pub(crate) fn structured_custom_prompt(target: PromptTarget) -> String {
     format!(
         "Analyze this image for near-1:1 recreation. Output ONLY these labeled sections, one per line, \
 using exactly these labels:\n\
-Medium: …\n\
-Subject: … (appearance, count, expression - never vague)\n\
-Pose: … (facing, body, hands, gaze, action)\n\
-Clothing: …\n\
-Composition: … (depth order front→back, behind/in front/between/peeking over, left/right, occlusion, aspect)\n\
-Setting: …\n\
-Style: …\n\
-Lighting: … (flash vs ambient, hard/soft shadows, color temp)\n\
-Camera: … (shot type, height vs subject, tilt, distance, DOF)\n\
-Colors: …\n\
-Text: … (quote exactly, or none)\n\
-Details: … (props, materials, grain/noise, anything else needed to recreate)\n\
+{}\
 {}. {}.{}",
+        structured_section_lines(),
         recreation_detail_instruction(),
         output_only_rules(),
         target_dialect_hint(target)
@@ -110,11 +101,11 @@ Details: … (props, materials, grain/noise, anything else needed to recreate)\n
 pub(crate) fn json_custom_prompt(target: PromptTarget) -> String {
     format!(
         "Analyze this image for near-1:1 recreation. Respond with ONLY a valid JSON object (no markdown) \
-using keys: medium, subject, pose_and_facing, clothing, composition, camera_shot, setting, style, \
-lighting, colors (array of strings), visible_text, details, \
+using keys: {}, \
 negative_suggestions (array of strings for things that would break the recreation). \
 Fill every key with concrete visual facts including depth order/perspective and capture feel \
 (flash, grain, contrast). No Notes or commentary outside the JSON. {}.{}",
+        json_key_list(),
         recreation_detail_instruction(),
         target_dialect_hint(target)
     )
@@ -148,7 +139,7 @@ Remove unrelated lifestyle clutter when it fights a clean product read."
         }
         "portrait" => {
             "Rewrite as a PORTRAIT prompt: face and upper body focus, flattering light, shallow \
-depth of field, expression andwardrobe detail. Keep identity and outfit; de-emphasize wide \
+depth of field, expression and wardrobe detail. Keep identity and outfit; de-emphasize wide \
 environment unless it supports the portrait."
         }
         _ => {
@@ -212,4 +203,17 @@ If the input says photograph/realistic/cinematic photo, override that to match t
 Output ONLY the final prompt, no preamble. {mode_bit}{style_override}{}",
         target_dialect_hint(target)
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::enhance_system_prompt;
+    use crate::prompt_tools::PromptTarget;
+
+    #[test]
+    fn portrait_style_has_no_typos() {
+        let prompt = enhance_system_prompt(PromptTarget::Flux, "style:portrait");
+        assert!(prompt.contains("expression and wardrobe detail"));
+        assert!(!prompt.contains("andwardrobe"));
+    }
 }

@@ -325,18 +325,22 @@ export type CivitaiLoraExpand = {
 
 /**  Return type of `comfyui_status`. */
 export type ComfyStatus = {
+  /**  OS process is running (may still be booting). */
   processAlive: boolean
+  /**  HTTP `/system_stats` succeeded on `port`. */
   healthy: boolean
+  /**  Port the portable listen on (default 8188). */
   port: number
+  /**  DB row for this install, when one exists. */
   runtime: RuntimeInstall | null
 }
 
 export type DataDirInfo = {
   path: string
   isCustom: boolean
-  /** Where `data-root.json` lives (may be a long MSIX AppData path). */
+  /**  Where `data-root.json` lives (may be a long MSIX AppData path). */
   locatorPath: string
-  /** Recommended default library root (short profile path under MSIX). */
+  /**  Recommended default library root (short profile path under MSIX). */
   defaultPath: string
   storageChosen: boolean
 }
@@ -467,34 +471,55 @@ export type Job = {
 
 /**  Finished job row for the expand History view (with linked gallery items). */
 export type JobHistoryItem = {
+  /**  Host job id. */
   jobId: string
+  /**  Job kind (`generate`, `prompt-tools`, …). */
   kind: string
+  /**  Short history-row label. */
   label: string
+  /**  Terminal status (`completed`, `failed`, `cancelled`). */
   status: string
+  /**  Failure text when `status` is `failed`. */
   error: string | null
+  /**  Original submit params (JSON object as a string). */
   paramsJson: string
+  /**  Unix seconds when the job was created. */
   createdAt: number
+  /**  Unix seconds of the last status write. */
   updatedAt: number
+  /**  Gallery rows produced by this job (empty if none / deleted). */
   galleryItems: GalleryItem[]
 }
 
 /**  `jobs://progress` payload (generate + prompt tools). */
 export type JobProgress = {
+  /**  Host job id this event belongs to. */
   jobId: string
+  /**  Stage id (`start`, `step`, `preview`, `done`, `error`, …). */
   stage: string
+  /**  Human-readable status line for the toast / runtime strip. */
   message: string
+  /**  Current sampler step when `stage` is `step`. */
   step?: number | null
+  /**  Sampler step count when `stage` is `step`. */
   max?: number | null
+  /**  Live-preview file under the gallery previews dir. */
   previewPath?: string | null
+  /**  Prompt-tools text result when the job produced a string. */
   text?: string | null
+  /**  Structured prompt-tools result (enhance / image-to-prompt). */
   result?: PromptToolResult | null
 }
 
 /**  One entry in the serial ComfyUI work queue (`jobs://queue`). */
 export type JobQueueItem = {
+  /**  Host job id. */
   jobId: string
+  /**  Queue kind (`generate`, `prompt-tools`, …). */
   kind: string
+  /**  Short chip label. */
   label: string
+  /**  Queue status (`waiting`, `running`, `paused`, …). */
   status: string
   /**  Truncated positive prompt (generate / enhance), when known. */
   prompt: string | null
@@ -504,6 +529,7 @@ export type JobQueueItem = {
 
 /**  Snapshot of generate + Prompt Tools jobs waiting for / holding the GPU slot. */
 export type JobQueueSnapshot = {
+  /**  Queue in display order (running first, then waiting). */
   items: JobQueueItem[]
 }
 
@@ -528,10 +554,15 @@ export type LoraPack = {
 
 /**  `loras://progress` payload. */
 export type LoraProgress = {
+  /**  Official or user LoRA pack id. */
   loraId: string
+  /**  Recipe arch this variant is installing for. */
   arch: RecipeArch
+  /**  Install stage (`download`, `done`, `error`, …). */
   stage: string
+  /**  Status line for the catalog toast. */
   message: string
+  /**  Weight filename when a specific file is in flight. */
   filename?: string | null
 }
 
@@ -605,10 +636,15 @@ export type PromptToolWeightInfo = {
 
 /**  `prompt-tools://progress` payload. */
 export type PromptToolsProgress = {
+  /**  Ensure / run stage (`download`, `python`, `done`, `error`, …). */
   stage: string
+  /**  Status line for the tools toast. */
   message: string
+  /**  Weight id being installed or used. */
   modelId: string
+  /**  Provider that owns the weight (`qwenvl`, …). */
   providerId?: string | null
+  /**  Weight filename when a specific file is in flight. */
   filename?: string | null
 }
 
@@ -803,3 +839,19 @@ export const RECIPE_ARCHES = [
   "sd3.5",
   "chroma",
 ] as const satisfies readonly RecipeArch[]
+
+/** Structured / JSON Image-to-Prompt sections - generated from `IMAGE_TO_PROMPT_SECTIONS`. */
+export const IMAGE_TO_PROMPT_SECTIONS = [
+  { label: "Medium", jsonKey: "medium" },
+  { label: "Subject", jsonKey: "subject" },
+  { label: "Pose", jsonKey: "pose_and_facing" },
+  { label: "Clothing", jsonKey: "clothing" },
+  { label: "Composition", jsonKey: "composition" },
+  { label: "Setting", jsonKey: "setting" },
+  { label: "Style", jsonKey: "style" },
+  { label: "Lighting", jsonKey: "lighting" },
+  { label: "Camera", jsonKey: "camera_shot" },
+  { label: "Colors", jsonKey: "colors" },
+  { label: "Text", jsonKey: "visible_text" },
+  { label: "Details", jsonKey: "details" },
+] as const

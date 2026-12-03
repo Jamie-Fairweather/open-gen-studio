@@ -5,5 +5,5 @@ fn main() {
         eprintln!("export failed: {e}");
         std::process::exit(1);
     }
-    println!("Wrote frontend/lib/generated/bindings.ts (+ RECIPE_ARCHES)");
+    println!("Wrote frontend/lib/generated/bindings.ts (+ generated consts)");
 }

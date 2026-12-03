@@ -1,6 +1,6 @@
 use rusqlite::params;
 
-use super::{now_secs, Db, Job};
+use super::{now_secs, Db, GalleryItem, Job};
 
 impl Db {
     pub fn list_jobs(&self) -> Result<Vec<Job>, String> {
@@ -177,14 +177,50 @@ impl Db {
         Ok(())
     }
 
-    pub fn delete_job_by_id_if_history(&self, id: &str) -> Result<bool, String> {
-        let n = self
+    /// Delete a finished job's history row in a single transaction.
+    ///
+    /// Checks first that the job exists and is finished; when it is not, returns
+    /// `None` and touches nothing. Otherwise the job's gallery rows are deleted
+    /// (`delete_gallery`) or kept with their job link cleared, then the job row is
+    /// removed. Returns the deleted gallery rows (empty when they were kept).
+    pub fn delete_history_job(
+        &self,
+        id: &str,
+        delete_gallery: bool,
+    ) -> Result<Option<Vec<GalleryItem>>, String> {
+        let tx = self
             .conn
-            .execute(
-                "DELETE FROM jobs WHERE id = ?1 AND status IN ('completed', 'failed', 'cancelled')",
+            .unchecked_transaction()
+            .map_err(|e| e.to_string())?;
+        let is_history: bool = tx
+            .query_row(
+                "SELECT EXISTS (
+                   SELECT 1 FROM jobs
+                   WHERE id = ?1 AND status IN ('completed', 'failed', 'cancelled')
+                 )",
+                params![id],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if !is_history {
+            return Ok(None);
+        }
+        let removed = if delete_gallery {
+            let items = self.list_gallery_by_job(id)?;
+            tx.execute("DELETE FROM gallery_items WHERE job_id = ?1", params![id])
+                .map_err(|e| e.to_string())?;
+            items
+        } else {
+            tx.execute(
+                "UPDATE gallery_items SET job_id = NULL WHERE job_id = ?1",
                 params![id],
             )
             .map_err(|e| e.to_string())?;
-        Ok(n > 0)
+            Vec::new()
+        };
+        tx.execute("DELETE FROM jobs WHERE id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(Some(removed))
     }
 }

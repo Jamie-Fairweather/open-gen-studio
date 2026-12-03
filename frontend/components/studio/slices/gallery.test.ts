@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { blueprintSession } from "@/lib/blueprint-session/state"
 import { studioRefs } from "../studio-refs"
 
@@ -24,24 +24,150 @@ vi.mock("./session-persist", () => ({
   schedulePersistImageSession: vi.fn(),
 }))
 
+const toastManager = vi.hoisted(() => ({ add: vi.fn(), close: vi.fn() }))
+vi.mock("@/components/ui/toast", () => ({ toastManager }))
+
 import { notifyError, notifyInfo, notifySuccess } from "@/lib/notify"
+import { UNDO_DELETE_MS, isDeletePending } from "@/lib/undo-delete"
 import { createTestStudioStore } from "@/test/create-test-store"
 
-const item = (id: string) =>
+const item = (id: string, createdAt = 0) =>
   ({
     id,
     path: `${id}.png`,
     jobId: null,
     thumbnailPath: null,
     metadataJson: "{}",
-    createdAt: 0,
+    createdAt,
   }) as never
+
+/** Click Undo on the most recent toast. */
+function clickUndo() {
+  toastManager.add.mock.calls.at(-1)![0].actionProps.onClick()
+}
+
+const ids = (store: ReturnType<typeof createTestStudioStore>) =>
+  store.getState().gallery.map((g) => g.id)
 
 beforeEach(() => {
   vi.clearAllMocks()
   blueprintSession.pendingRecipe = null
   studioRefs.livePreviewSrc = "x"
   studioRefs.pendingPreviewSrc = "y"
+})
+
+describe("gallery delete with undo", () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  // Newest first, like the host lists them.
+  const three = () => [item("a", 3), item("b", 2), item("c", 1)]
+
+  it("hides at once, selects the next image, and commits after the Undo window", async () => {
+    const store = createTestStudioStore()
+    store.setState({ gallery: three(), selectedGalleryId: "b" })
+
+    store.getState().handleDeleteGalleryItem("b")
+    expect(ids(store)).toEqual(["a", "c"])
+    expect(store.getState().selectedGalleryId).toBe("c")
+    expect(toastManager.add).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Image deleted" })
+    )
+    expect(host.deleteGalleryItem).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(UNDO_DELETE_MS)
+    expect(host.deleteGalleryItem).toHaveBeenCalledWith("b")
+    expect(ids(store)).toEqual(["a", "c"])
+  })
+
+  it("selects the previous image when the last one is deleted", () => {
+    const store = createTestStudioStore()
+    store.setState({ gallery: three(), selectedGalleryId: "c" })
+    store.getState().handleDeleteGalleryItem("c")
+    expect(store.getState().selectedGalleryId).toBe("b")
+
+    store.setState({ gallery: [item("solo")], selectedGalleryId: "solo" })
+    store.getState().handleDeleteGalleryItem("solo")
+    expect(store.getState().selectedGalleryId).toBeNull()
+  })
+
+  it("picks the next image from the same tab, skipping other categories", () => {
+    const store = createTestStudioStore()
+    const video = { ...(item("v", 2) as object), path: "clip-video.mp4" }
+    store.setState({
+      gallery: [item("a", 3), video as never, item("c", 1)],
+      selectedGalleryId: "a",
+    })
+    store.getState().handleDeleteGalleryItem("a")
+    expect(store.getState().selectedGalleryId).toBe("c")
+  })
+
+  it("Undo puts the image back in place, reselects it, and never deletes", async () => {
+    const store = createTestStudioStore()
+    store.setState({ gallery: three(), selectedGalleryId: "b" })
+
+    store.getState().handleDeleteGalleryItem("b")
+    // A late host event for the hidden image must not bring it back early.
+    store.getState().patchGalleryItem(item("b", 2))
+    store.getState().ingestGalleryItem(item("b", 2))
+    expect(ids(store)).toEqual(["a", "c"])
+
+    clickUndo()
+    expect(ids(store)).toEqual(["a", "b", "c"])
+    expect(store.getState().selectedGalleryId).toBe("b")
+    expect(isDeletePending("gallery:b")).toBe(false)
+
+    await vi.advanceTimersByTimeAsync(UNDO_DELETE_MS * 2)
+    expect(host.deleteGalleryItem).not.toHaveBeenCalled()
+  })
+
+  it("Undo keeps a selection the user made in the meantime", () => {
+    const store = createTestStudioStore()
+    store.setState({ gallery: three(), selectedGalleryId: "b" })
+    store.getState().handleDeleteGalleryItem("b")
+    store.getState().selectGalleryItem("a")
+    clickUndo()
+    expect(ids(store)).toEqual(["a", "b", "c"])
+    expect(store.getState().selectedGalleryId).toBe("a")
+  })
+
+  it("a failed delete restores the image and shows an error toast", async () => {
+    const store = createTestStudioStore()
+    store.setState({ gallery: three(), selectedGalleryId: "a" })
+    host.deleteGalleryItem.mockRejectedValueOnce(new Error("locked"))
+
+    store.getState().handleDeleteGalleryItem("a")
+    expect(store.getState().selectedGalleryId).toBe("b")
+    await vi.advanceTimersByTimeAsync(UNDO_DELETE_MS)
+
+    expect(ids(store)).toEqual(["a", "b", "c"])
+    expect(store.getState().selectedGalleryId).toBe("a")
+    expect(notifyError).toHaveBeenCalledWith("locked", "Delete failed")
+  })
+
+  it("ignores unknown ids", () => {
+    const store = createTestStudioStore()
+    store.setState({ gallery: three() })
+    store.getState().handleDeleteGalleryItem("nope")
+    expect(ids(store)).toEqual(["a", "b", "c"])
+    expect(toastManager.add).not.toHaveBeenCalled()
+  })
+
+  it("removeGalleryItem (host delete event) moves selection to the neighbor", () => {
+    const store = createTestStudioStore()
+    store.setState({ gallery: three(), selectedGalleryId: "a" })
+    store.getState().removeGalleryItem("c")
+    expect(store.getState().selectedGalleryId).toBe("a")
+    store.getState().removeGalleryItem("a")
+    expect(ids(store)).toEqual(["b"])
+    expect(store.getState().selectedGalleryId).toBe("b")
+    store.getState().removeGalleryItem("missing")
+    expect(ids(store)).toEqual(["b"])
+  })
 })
 
 describe("createGallerySlice", () => {
@@ -64,26 +190,6 @@ describe("createGallerySlice", () => {
 
     s.patchGalleryItem(item("g2"))
     s.patchGalleryItem(item("g4"))
-
-    await s.handleDeleteGalleryItem("g2")
-    expect(notifySuccess).toHaveBeenCalled()
-    store.setState({ selectedGalleryId: "g1" })
-    await s.handleDeleteGalleryItem("g2")
-    expect(store.getState().selectedGalleryId).toBe("g1")
-
-    host.deleteGalleryItem.mockRejectedValueOnce(new Error("del"))
-    store.setState({
-      gallery: [item("g5")],
-      selectedGalleryId: "g5",
-    })
-    await expect(s.handleDeleteGalleryItem("g5")).rejects.toThrow("del")
-    expect(store.getState().gallery).toHaveLength(1)
-    host.deleteGalleryItem.mockRejectedValueOnce("plain-del")
-    store.setState({
-      gallery: [item("g6"), item("g7")],
-      selectedGalleryId: "g6",
-    })
-    await expect(s.handleDeleteGalleryItem("g7")).rejects.toBe("plain-del")
 
     store.setState({ followLive: true, selectedGalleryId: "g5" })
     await s.handleRevealGalleryItem()

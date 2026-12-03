@@ -261,22 +261,13 @@ fn delete_history_inner(
     id: &str,
     delete_gallery: bool,
 ) -> Result<(), String> {
+    // Check-then-delete in one transaction under one lock, so an active or
+    // missing job never loses its gallery rows.
     let gallery_items = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
-        if delete_gallery {
-            db.delete_gallery_by_job(id)?
-        } else {
-            db.clear_gallery_job_link(id)?;
-            vec![]
-        }
+        db.delete_history_job(id, delete_gallery)?
+            .ok_or_else(|| "history job not found".to_string())?
     };
-
-    {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        if !db.delete_job_by_id_if_history(id)? {
-            return Err("history job not found".into());
-        }
-    }
 
     for item in gallery_items {
         let _ = app.emit("gallery://deleted", &item.id);

@@ -1,9 +1,11 @@
 //! User LoRA CRUD and generate-time stack resolution.
 
 use crate::comfy;
+use crate::user_packs;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter};
 
 use super::catalog::{
@@ -12,6 +14,8 @@ use super::catalog::{
 };
 use super::types::{LoraPack, SaveUserLoraArgs};
 
+/// Save a user LoRA pack. With `args.create_new`, an id already used by another
+/// pack (ignoring case) is refused instead of overwritten.
 pub fn save_user_lora(app: &AppHandle, args: SaveUserLoraArgs) -> Result<LoraPack, String> {
     validate_id(&args.id)?;
     if args.name.trim().is_empty() {
@@ -24,18 +28,9 @@ pub fn save_user_lora(app: &AppHandle, args: SaveUserLoraArgs) -> Result<LoraPac
         validate_variant(v)?;
     }
 
-    // Don't overwrite Official packs.
-    if let Ok(official) = official_dir(app) {
-        if official.join(&args.id).join("manifest.json").is_file() {
-            return Err(format!(
-                "id '{}' is reserved by an Official LoRA - pick another id",
-                args.id
-            ));
-        }
-    }
-
-    let dir = user_dir(app)?.join(&args.id);
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let user = user_dir(app)?;
+    let official = official_dir(app).ok();
+    let dir = save_target(&user, official.as_deref(), &args.id, args.create_new)?;
 
     let variants: Vec<Value> = args
         .variants
@@ -61,14 +56,28 @@ pub fn save_user_lora(app: &AppHandle, args: SaveUserLoraArgs) -> Result<LoraPac
         "variants": variants,
     });
 
-    fs::write(
-        dir.join("manifest.json"),
-        serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())? + "\n",
-    )
-    .map_err(|e| e.to_string())?;
+    user_packs::write_manifest("LoRA", &dir, &manifest, args.create_new)?;
 
     let _ = app.emit("loras://updated", &args.id);
     get_lora(app, &args.id)
+}
+
+/// Folder a user LoRA save writes to. Official ids are always refused; a new pack
+/// (`create_new`) also refuses any id already in use, ignoring case.
+fn save_target(
+    user: &Path,
+    official: Option<&Path>,
+    id: &str,
+    create_new: bool,
+) -> Result<PathBuf, String> {
+    if create_new {
+        user_packs::ensure_new_id("LoRA", id, user, official)?;
+    } else if official.is_some_and(|d| d.join(id).join("manifest.json").is_file()) {
+        return Err(format!(
+            "id '{id}' is reserved by an Official LoRA - pick another id"
+        ));
+    }
+    Ok(user.join(id))
 }
 
 pub fn delete_user_lora(app: &AppHandle, id: &str) -> Result<(), String> {
@@ -170,4 +179,49 @@ pub fn resolve_stack_for_generate(
 
     values.insert("loras".into(), Value::Array(resolved));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::user_packs::tests::{add_pack, temp_root};
+
+    #[test]
+    fn new_lora_refuses_taken_id_and_suggests_a_free_one() {
+        let root = temp_root("lora-save-target");
+        let (user, official) = (root.join("user"), root.join("official"));
+        add_pack(&user, "detail-boost");
+        add_pack(&official, "official-style");
+
+        let err = save_target(&user, Some(&official), "detail-boost", true).unwrap_err();
+        assert!(err.contains("'detail-boost' already exists"), "{err}");
+        assert!(err.contains("'detail-boost-2'"), "{err}");
+
+        add_pack(&user, "Mixed-Case");
+        let err = save_target(&user, Some(&official), "mixed-case", true).unwrap_err();
+        assert!(err.contains("'Mixed-Case' already exists"), "{err}");
+
+        let err = save_target(&user, Some(&official), "official-style", true).unwrap_err();
+        assert!(err.contains("Official LoRA"), "{err}");
+
+        // New LoRA ids follow the same lowercase rules as Blueprints.
+        assert!(save_target(&user, Some(&official), "My Pack", true).is_err());
+
+        let dir = save_target(&user, Some(&official), "detail-boost-2", true).unwrap();
+        assert_eq!(dir, user.join("detail-boost-2"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn editing_a_lora_saves_in_place_but_never_over_official() {
+        let root = temp_root("lora-save-edit");
+        let (user, official) = (root.join("user"), root.join("official"));
+        add_pack(&user, "detail-boost");
+        add_pack(&official, "official-style");
+
+        let dir = save_target(&user, Some(&official), "detail-boost", false).unwrap();
+        assert_eq!(dir, user.join("detail-boost"));
+        assert!(save_target(&user, Some(&official), "official-style", false).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
 }

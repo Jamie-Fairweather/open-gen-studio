@@ -95,4 +95,7 @@ pub struct SaveUserLoraArgs {
     #[serde(default = "default_strength_max")]
     pub strength_max: f64,
     pub variants: Vec<LoraVariant>,
+    /// True when saving a new pack: the save is refused if the id is already used
+    /// (ignoring case) instead of overwriting that pack. False when editing.
+    pub create_new: bool,
 }

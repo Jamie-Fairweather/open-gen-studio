@@ -4,15 +4,7 @@ import {
   draftsForArch,
   filenameFromUrl,
   needsProviderResolve,
-  slugify,
 } from "./recipe-form-helpers"
-
-describe("slugify", () => {
-  it("normalizes, trims edges, and caps length", () => {
-    expect(slugify("  Hello World!!  ")).toBe("hello-world")
-    expect(slugify("a".repeat(80))).toHaveLength(64)
-  })
-})
 
 describe("filenameFromUrl", () => {
   it("takes the last path segment and strips query/hash", () => {

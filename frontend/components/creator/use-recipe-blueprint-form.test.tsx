@@ -103,7 +103,9 @@ describe("useRecipeBlueprintForm", () => {
     await act(async () => {
       await result.current.handleSave()
     })
-    expect(host.saveUserBlueprint).toHaveBeenCalled()
+    expect(host.saveUserBlueprint).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "my-pack", createNew: false })
+    )
     expect(onSaved).toHaveBeenCalledWith("my-pack")
     revoke.mockRestore()
   })
@@ -697,5 +699,97 @@ describe("useRecipeBlueprintForm", () => {
       }
     })
     expect(result.current.footerStatus).toContain("models missing")
+  })
+})
+
+describe("useRecipeBlueprintForm ids and single-shot save", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it("derives a valid id from a non-Latin name and lowercases typed ids", () => {
+    const { result } = renderHook(() =>
+      useRecipeBlueprintForm({ onSaved: vi.fn() })
+    )
+    act(() => result.current.setName("風景"))
+    expect(result.current.id).toMatch(/^blueprint-[a-z0-9]+$/)
+
+    act(() => {
+      result.current.setIdTouched(true)
+      result.current.setIdManual("My Pack")
+    })
+    expect(result.current.id).toBe("my-pack")
+  })
+
+  it("saves a new blueprint once on double-click while URLs resolve", async () => {
+    let releaseResolve = () => {}
+    const gate = new Promise<void>((resolve) => {
+      releaseResolve = resolve
+    })
+    host.resolveModelUrl.mockImplementation(async (url: string) => {
+      await gate
+      return { filename: "resolved.safetensors", downloadUrl: url }
+    })
+    const onSaved = vi.fn()
+    const { result } = renderHook(() => useRecipeBlueprintForm({ onSaved }))
+    act(() => {
+      result.current.applyArch("z-image")
+      result.current.setName("My Flux!")
+      for (let i = 0; i < result.current.arch.slots.length; i++) {
+        result.current.updateModelUrl(i, `https://civitai.com/models/${i + 1}`)
+      }
+    })
+
+    let first: Promise<void> = Promise.resolve()
+    let second: Promise<void> = Promise.resolve()
+    act(() => {
+      first = result.current.handleSave()
+    })
+    // Busy (and so the Save button disabled) while URLs are still resolving.
+    expect(result.current.busy).toBe(true)
+    act(() => {
+      second = result.current.handleSave()
+    })
+    await act(async () => {
+      releaseResolve()
+      await Promise.all([first, second])
+    })
+
+    expect(host.saveUserBlueprint).toHaveBeenCalledTimes(1)
+    expect(host.saveUserBlueprint).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "my-flux", createNew: true })
+    )
+    expect(onSaved).toHaveBeenCalledTimes(1)
+    expect(result.current.busy).toBe(false)
+  })
+
+  it("shows the backend refusal when the id is already taken", async () => {
+    host.resolveModelUrl.mockImplementation(async (url: string) => ({
+      filename: "resolved.safetensors",
+      downloadUrl: url,
+    }))
+    host.saveUserBlueprint.mockRejectedValueOnce(
+      new Error(
+        "A Blueprint with the id 'my-flux' already exists. Pick another id, such as 'my-flux-2'."
+      )
+    )
+    const onSaved = vi.fn()
+    const { result } = renderHook(() => useRecipeBlueprintForm({ onSaved }))
+    act(() => {
+      result.current.applyArch("z-image")
+      result.current.setName("My Flux")
+      for (let i = 0; i < result.current.arch.slots.length; i++) {
+        result.current.updateModelUrl(i, `https://civitai.com/models/${i + 1}`)
+      }
+    })
+    await act(async () => {
+      await result.current.handleSave()
+    })
+    expect(notify.notifyError).toHaveBeenCalledWith(
+      expect.stringContaining("'my-flux-2'"),
+      "Save failed"
+    )
+    expect(onSaved).not.toHaveBeenCalled()
+    expect(result.current.busy).toBe(false)
   })
 })

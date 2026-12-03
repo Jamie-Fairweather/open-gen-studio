@@ -5,7 +5,8 @@ const notifySuccess = vi.fn()
 const writeText = vi.fn(async () => {})
 
 vi.mock("@/lib/notify", () => ({
-  notifySuccess: (...a: unknown[]) => notifySuccess(...a),
+  notifySuccess: (...a: Parameters<typeof notifySuccess>) =>
+    notifySuccess(...a),
 }))
 
 import { ToolResultActions } from "./tool-result-actions"

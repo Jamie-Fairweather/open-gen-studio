@@ -2,12 +2,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { blueprintSession } from "@/lib/blueprint-session/state"
 import { studioRefs } from "../studio-refs"
 
-const host = vi.hoisted(() => ({
-  setSetting: vi.fn(async () => {}),
-  listBlueprints: vi.fn(async () => [{ id: "bp1" }]),
-  listLoras: vi.fn(async () => []),
-  deleteUserLora: vi.fn(async () => {}),
-}))
+const host = await vi.hoisted(async () => {
+  const { makeBlueprint } = await import("@/test/fixtures")
+  return {
+    setSetting: vi.fn(async () => {}),
+    listBlueprints: vi.fn(async () => [makeBlueprint({ id: "bp1" })]),
+    listLoras: vi.fn(async () => []),
+    deleteUserLora: vi.fn(async () => {}),
+  }
+})
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
@@ -21,6 +24,7 @@ vi.mock("@/lib/notify", async () => {
 
 import { notifyError } from "@/lib/notify"
 import { createTestStudioStore } from "@/test/create-test-store"
+import { makeBlueprint } from "@/test/fixtures"
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -51,7 +55,7 @@ describe("createCatalogSlice", () => {
     expect(store.getState().detailReloadToken).toBe(2)
 
     await s.refreshBlueprints()
-    expect(store.getState().blueprints).toEqual([{ id: "bp1" }])
+    expect(store.getState().blueprints).toEqual([makeBlueprint({ id: "bp1" })])
     host.listBlueprints.mockRejectedValueOnce(new Error("boom"))
     s.refreshBlueprints()
     await vi.waitFor(() => expect(notifyError).toHaveBeenCalledWith("boom"))

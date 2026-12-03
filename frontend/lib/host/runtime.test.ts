@@ -104,11 +104,12 @@ afterEach(() => {
 describe("isTauri", () => {
   it("detects Tauri globals on window", () => {
     expect(isTauri()).toBe(false)
-    ;(window as Window & { __TAURI__: object }).__TAURI__ = {}
+    ;(window as Window & { __TAURI__?: unknown }).__TAURI__ = {}
     expect(isTauri()).toBe(true)
     delete (window as Window & { __TAURI__?: unknown }).__TAURI__
-    ;(window as Window & { __TAURI_INTERNALS__: object }).__TAURI_INTERNALS__ =
-      {}
+    ;(
+      window as Window & { __TAURI_INTERNALS__?: unknown }
+    ).__TAURI_INTERNALS__ = {}
     expect(isTauri()).toBe(true)
   })
 })
@@ -117,10 +118,10 @@ describe("runtime command wrappers", () => {
     await expect(listSettings()).resolves.toEqual({ k: "v" })
     await setSetting("a", "b")
     expect(commands.setSetting).toHaveBeenCalledWith("a", "b")
-    await setProviderToken("huggingface", "tok")
-    expect(commands.setProviderToken).toHaveBeenCalledWith("huggingface", "tok")
-    await clearProviderToken("civitai")
-    expect(commands.clearProviderToken).toHaveBeenCalledWith("civitai")
+    await setProviderToken("huggingFace", "tok")
+    expect(commands.setProviderToken).toHaveBeenCalledWith("huggingFace", "tok")
+    await clearProviderToken("civitAi")
+    expect(commands.clearProviderToken).toHaveBeenCalledWith("civitAi")
     await providerTokenStatus()
     expect(commands.providerTokenStatus).toHaveBeenCalled()
     await detectGpu()
@@ -144,10 +145,10 @@ describe("runtime command wrappers", () => {
       { nodes: [] },
       null
     )
-    await creatorSuggestPackaging({ nodes: [] }, [{ path: "m.safetensors" }])
+    await creatorSuggestPackaging({ nodes: [] }, [{ name: "m.safetensors" }])
     expect(commands.creatorSuggestPackaging).toHaveBeenCalledWith(
       { nodes: [] },
-      [{ path: "m.safetensors" }]
+      [{ name: "m.safetensors" }]
     )
   })
 
@@ -184,7 +185,7 @@ describe("runtime command wrappers", () => {
     )
     expect(commands.openExternalUrl).not.toHaveBeenCalled()
 
-    ;(window as Window & { __TAURI__: object }).__TAURI__ = {}
+    ;(window as Window & { __TAURI__?: unknown }).__TAURI__ = {}
     await openExternalUrl("https://tauri.dev")
     expect(commands.openExternalUrl).toHaveBeenCalledWith("https://tauri.dev")
     open.mockRestore()

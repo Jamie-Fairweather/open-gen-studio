@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { ImageLightbox } from "./image-lightbox"
 
-function prepImg(img: HTMLImageElement, w = 200, h = 200) {
+function prepImg(img: HTMLElement, w = 200, h = 200) {
   Object.defineProperty(img, "naturalWidth", {
     configurable: true,
     value: w,

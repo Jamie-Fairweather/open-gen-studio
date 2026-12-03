@@ -24,7 +24,7 @@ const stage = {
   showLiveGhost: true,
   followLive: false,
   enterFollowLive: vi.fn(),
-  stageSrc: "asset:///a.png",
+  stageSrc: "asset:///a.png" as string | null,
   lightboxOpen: false,
 }
 

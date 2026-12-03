@@ -163,7 +163,7 @@ vi.mock("@/components/studio/selectors", () => ({
   selectComfy: () => ({ status: "stopped" }),
 }))
 vi.mock("@/lib/notify", () => ({
-  notifyError: (...a: unknown[]) => notifyError(...a),
+  notifyError: (...a: Parameters<typeof notifyError>) => notifyError(...a),
 }))
 
 import RootLayout from "./layout"

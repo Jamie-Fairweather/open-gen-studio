@@ -2,11 +2,28 @@ import { describe, expect, it, vi } from "vitest"
 import type { GalleryItem } from "./types"
 
 const convertFileSrc = vi.fn((p: string) => `asset://${p}`)
-const listGalleryCmd = vi.fn(async () => [])
-const addGalleryItemCmd = vi.fn(async () => ({ id: "n" }))
-const deleteGalleryItemCmd = vi.fn(async () => {})
-const revealGalleryItemCmd = vi.fn(async () => "/gallery")
-const copyGalleryImageToClipboardCmd = vi.fn(async () => {})
+type Commands = typeof import("@/lib/generated/bindings").commands
+
+const listGalleryCmd = vi.fn<Commands["listGallery"]>(async () => [])
+const addGalleryItemCmd = vi.fn<Commands["addGalleryItem"]>(
+  async (path, jobId, thumbnailPath, metadataJson) =>
+    item({
+      id: "n",
+      path,
+      jobId,
+      thumbnailPath,
+      metadataJson: metadataJson ?? "{}",
+    })
+)
+const deleteGalleryItemCmd = vi.fn<Commands["deleteGalleryItem"]>(
+  async () => null
+)
+const revealGalleryItemCmd = vi.fn<Commands["revealGalleryItem"]>(
+  async () => "/gallery"
+)
+const copyGalleryImageToClipboardCmd = vi.fn<
+  Commands["copyGalleryImageToClipboard"]
+>(async () => null)
 
 vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (p: string) => convertFileSrc(p),

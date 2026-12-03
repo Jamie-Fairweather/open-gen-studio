@@ -8,7 +8,7 @@ vi.mock("./refine-derived", () => ({
     selected: {
       id: args.modelId || "m1",
       name: args.modelId === "supir" ? "SUPIR" : "4x Nomos",
-      kind: args.modelId === "supir" ? "supir" : "esrgan",
+      kind: args.modelId === "supir" ? "supir" : "sr",
       ready: args.modelId !== "need",
       description: "desc",
       scale: 4,
@@ -30,32 +30,33 @@ vi.mock("./refine-derived", () => ({
 import { RefineControls } from "./refine-controls"
 import { RefineUsduControls } from "./refine-usdu-controls"
 import { RefineModelSelect } from "./refine-model-select"
+import { makeUpscaler } from "@/test/fixtures"
 
 const models = [
-  {
+  makeUpscaler({
     id: "m1",
     name: "4x Nomos",
-    kind: "esrgan" as const,
+    kind: "sr" as const,
     ready: true,
     description: "d",
     scale: 4,
-  },
-  {
+  }),
+  makeUpscaler({
     id: "need",
     name: "Need",
-    kind: "esrgan" as const,
+    kind: "sr" as const,
     ready: false,
     description: "",
     scale: 2,
-  },
-  {
+  }),
+  makeUpscaler({
     id: "supir",
     name: "SUPIR",
     kind: "supir" as const,
     ready: true,
     description: "s",
     scale: 2,
-  },
+  }),
 ]
 
 describe("refine ui", () => {
@@ -284,22 +285,22 @@ describe("refine ui", () => {
     const onModelIdChange = vi.fn()
     const onInstallModel = vi.fn()
     const nomosModels = [
-      {
+      makeUpscaler({
         id: "nomos",
         name: "4x Nomos Sharp",
-        kind: "esrgan" as const,
+        kind: "sr" as const,
         ready: false,
         description: "d",
         scale: 4,
-      },
-      {
+      }),
+      makeUpscaler({
         id: "queued",
         name: "Queued model",
-        kind: "esrgan" as const,
+        kind: "sr" as const,
         ready: false,
         description: "",
         scale: 2,
-      },
+      }),
       ...models,
     ]
     render(

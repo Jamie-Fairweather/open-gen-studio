@@ -2,23 +2,29 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, renderHook } from "@testing-library/react"
 import type { JobQueueItem } from "@/lib/host"
+import type { HostFns } from "@/test/mocks/host"
 
 const clearJobQueue = vi.fn(async () => {})
-const reorderJobQueue = vi.fn(async () => {})
+const reorderJobQueue = vi.fn<HostFns["reorderJobQueue"]>(async () => ({
+  items: [],
+}))
 const notifyError = vi.fn()
 const notifySuccess = vi.fn()
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
   return createHostMock({
-    clearJobQueue: (...a: unknown[]) => clearJobQueue(...a),
-    reorderJobQueue: (...a: unknown[]) => reorderJobQueue(...a),
+    clearJobQueue: (...a: Parameters<typeof clearJobQueue>) =>
+      clearJobQueue(...a),
+    reorderJobQueue: (...a: Parameters<typeof reorderJobQueue>) =>
+      reorderJobQueue(...a),
   })
 })
 
 vi.mock("@/lib/notify", () => ({
-  notifyError: (...a: unknown[]) => notifyError(...a),
-  notifySuccess: (...a: unknown[]) => notifySuccess(...a),
+  notifyError: (...a: Parameters<typeof notifyError>) => notifyError(...a),
+  notifySuccess: (...a: Parameters<typeof notifySuccess>) =>
+    notifySuccess(...a),
 }))
 
 vi.mock(
@@ -78,7 +84,7 @@ describe("runningStepLabel", () => {
 describe("useJobQueueActions", () => {
   beforeEach(() => {
     clearJobQueue.mockReset().mockResolvedValue(undefined)
-    reorderJobQueue.mockReset().mockResolvedValue(undefined)
+    reorderJobQueue.mockReset().mockResolvedValue({ items: [] })
     notifyError.mockReset()
     notifySuccess.mockReset()
     useStudioStore.setState({

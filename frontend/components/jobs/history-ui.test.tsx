@@ -2,23 +2,27 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { JobHistoryItem } from "@/lib/host"
+import { makeGalleryRecipe } from "@/test/fixtures"
+import type { HostFns } from "@/test/mocks/host"
 
 const clipboard = { writeText: vi.fn(() => Promise.resolve()) }
 const notifySuccess = vi.fn()
 const notifyError = vi.fn()
-const parseGalleryRecipe = vi.fn(() => null as null | { values: object })
+const parseGalleryRecipe = vi.fn<HostFns["parseGalleryRecipe"]>(() => null)
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
   return createHostMock({
     gallerySrc: (p: string) => `asset://${p}`,
-    parseGalleryRecipe: (...a: unknown[]) => parseGalleryRecipe(...a),
+    parseGalleryRecipe: (...a: Parameters<typeof parseGalleryRecipe>) =>
+      parseGalleryRecipe(...a),
   })
 })
 
 vi.mock("@/lib/notify", () => ({
-  notifySuccess: (...a: unknown[]) => notifySuccess(...a),
-  notifyError: (...a: unknown[]) => notifyError(...a),
+  notifySuccess: (...a: Parameters<typeof notifySuccess>) =>
+    notifySuccess(...a),
+  notifyError: (...a: Parameters<typeof notifyError>) => notifyError(...a),
 }))
 
 vi.mock(
@@ -150,7 +154,9 @@ describe("HistoryDetail", () => {
       }),
       createdAt: 0,
     }
-    parseGalleryRecipe.mockReturnValue({ values: { seed: 9 } })
+    parseGalleryRecipe.mockReturnValue(
+      makeGalleryRecipe({ values: { seed: 9 } })
+    )
 
     const { rerender } = render(
       <HistoryDetail
@@ -244,10 +250,9 @@ describe("HistoryDetail", () => {
     )
     expect(screen.getByText(/No prompt stored/)).toBeTruthy()
 
-    parseGalleryRecipe.mockReturnValueOnce({
-      prompt: "",
-      values: { width: 1, height: 1 },
-    })
+    parseGalleryRecipe.mockReturnValueOnce(
+      makeGalleryRecipe({ prompt: "", values: { width: 1, height: 1 } })
+    )
     rerender(
       <HistoryDetail
         item={hist({

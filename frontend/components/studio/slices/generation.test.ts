@@ -1,11 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { studioRefs } from "../studio-refs"
 
-const host = vi.hoisted(() => ({
-  gallerySrc: vi.fn((p: string) => `asset://${p}`),
-  generateImage: vi.fn(async () => ({ id: "newjob" })),
-  cancelJob: vi.fn(async () => {}),
-}))
+const host = await vi.hoisted(async () => {
+  const { makeJob } = await import("@/test/fixtures")
+  return {
+    gallerySrc: vi.fn((p: string) => `asset://${p}`),
+    generateImage: vi.fn(async () => makeJob({ id: "newjob" })),
+    cancelJob: vi.fn(async (id: string) =>
+      makeJob({ id, status: "cancelled" })
+    ),
+  }
+})
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")

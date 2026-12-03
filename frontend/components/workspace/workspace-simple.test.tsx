@@ -5,15 +5,16 @@ import userEvent from "@testing-library/user-event"
 
 vi.mock("@/lib/host", async () => {
   const { createHostModuleMock } = await import("@/test/host-module-mock")
+  const { makeGalleryRecipe } = await import("@/test/fixtures")
   return createHostModuleMock({
     parseGalleryRecipe: vi.fn((item: { metadataJson: string }) => {
       try {
         const m = JSON.parse(item.metadataJson)
         if (!m.prompt && !m.values) return null
-        return {
+        return makeGalleryRecipe({
           prompt: m.prompt ?? "",
           values: m.values ?? {},
-        }
+        })
       } catch {
         return null
       }
@@ -37,6 +38,7 @@ import { StageImage, stageFrameStyle } from "./stage-image"
 import { RefineInstallButton } from "./refine-install-button"
 import { GalleryPanel } from "./gallery-panel"
 import { notifySuccess } from "@/lib/notify"
+import { makeControl } from "@/test/fixtures"
 
 describe("workspace simple", () => {
   it("advanced panel + stage image + install button", async () => {
@@ -152,11 +154,26 @@ describe("workspace simple", () => {
     render(
       <AdvancedControls
         controls={[
-          { id: "seed", type: "number", label: "Seed", default: 0 },
-          { id: "steps", type: "slider", label: "Steps", default: 8 },
-          { id: "cfg", type: "slider", label: "CFG", default: 1 },
-          { id: "other", type: "number", label: "Other", default: 1 },
-          { id: "text", type: "text", label: "Text", default: "" },
+          makeControl({
+            id: "seed",
+            type: "number",
+            label: "Seed",
+            default: 0,
+          }),
+          makeControl({
+            id: "steps",
+            type: "slider",
+            label: "Steps",
+            default: 8,
+          }),
+          makeControl({ id: "cfg", type: "slider", label: "CFG", default: 1 }),
+          makeControl({
+            id: "other",
+            type: "number",
+            label: "Other",
+            default: 1,
+          }),
+          makeControl({ id: "text", type: "text", label: "Text", default: "" }),
         ]}
         controlValues={{ seed: 1, steps: 8, cfg: 2, other: 1, text: "t" }}
         setControlValues={setControlValues}
@@ -207,9 +224,19 @@ describe("workspace simple", () => {
     render(
       <AdvancedControls
         controls={[
-          { id: "cfg_scale", type: "slider", label: "CFG", default: 1 },
-          { id: "other", type: "number", label: "Other", default: 1 },
-          { id: "note", type: "text", label: "", default: "" },
+          makeControl({
+            id: "cfg_scale",
+            type: "slider",
+            label: "CFG",
+            default: 1,
+          }),
+          makeControl({
+            id: "other",
+            type: "number",
+            label: "Other",
+            default: 1,
+          }),
+          makeControl({ id: "note", type: "text", label: "", default: "" }),
         ]}
         controlValues={{ cfg_scale: Number.NaN, other: 3, note: "x" }}
         setControlValues={setControlValues}
@@ -295,7 +322,14 @@ describe("workspace simple", () => {
 
     render(
       <AdvancedControls
-        controls={[{ id: "seed", type: "number", label: "Seed", default: 0 }]}
+        controls={[
+          makeControl({
+            id: "seed",
+            type: "number",
+            label: "Seed",
+            default: 0,
+          }),
+        ]}
         controlValues={{ seed: 1 }}
         setControlValues={setControlValues}
         latestGallerySeed={null}

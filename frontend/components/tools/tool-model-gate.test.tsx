@@ -18,14 +18,17 @@ vi.mock("@/lib/host", async () => {
   return createHostMock({
     isTauri: () => isTauri(),
     listPromptToolWeights: () => listPromptToolWeights(),
-    pauseDownload: (...a: unknown[]) => pauseDownload(...a),
-    resumeDownload: (...a: unknown[]) => resumeDownload(...a),
-    cancelDownload: (...a: unknown[]) => cancelDownload(...a),
+    pauseDownload: (...a: Parameters<typeof pauseDownload>) =>
+      pauseDownload(...a),
+    resumeDownload: (...a: Parameters<typeof resumeDownload>) =>
+      resumeDownload(...a),
+    cancelDownload: (...a: Parameters<typeof cancelDownload>) =>
+      cancelDownload(...a),
   })
 })
 
 vi.mock("@/lib/notify", () => ({
-  notifyError: (...a: unknown[]) => notifyError(...a),
+  notifyError: (...a: Parameters<typeof notifyError>) => notifyError(...a),
 }))
 
 vi.mock(
@@ -94,8 +97,9 @@ describe("ToolModelGate", () => {
     useStudioStore.setState({
       downloadSnapshot: { active: null, queued: [], history: [] },
       downloadSpeedBps: 100_000,
-      beginPromptToolsInstall: (...a: unknown[]) =>
-        beginPromptToolsInstall(...a),
+      beginPromptToolsInstall: (
+        ...a: Parameters<typeof beginPromptToolsInstall>
+      ) => beginPromptToolsInstall(...a),
     } as never)
   })
 

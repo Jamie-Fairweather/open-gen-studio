@@ -60,7 +60,7 @@ describe("friendlyInstallStatus", () => {
   })
 })
 
-function step(partial: Partial<DownloadStepView>): DownloadStepView {
+function step(partial: Partial<DownloadStepView> = {}): DownloadStepView {
   return {
     id: "s1",
     idx: 0,

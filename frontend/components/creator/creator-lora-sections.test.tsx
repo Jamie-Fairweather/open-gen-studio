@@ -11,11 +11,14 @@ const { setUserLoraThumbnail, clearUserLoraThumbnail, notifySuccess } =
   }))
 
 vi.mock("@/lib/host", () => ({
-  setUserLoraThumbnail: (...a: unknown[]) => setUserLoraThumbnail(...a),
-  clearUserLoraThumbnail: (...a: unknown[]) => clearUserLoraThumbnail(...a),
+  setUserLoraThumbnail: (...a: Parameters<typeof setUserLoraThumbnail>) =>
+    setUserLoraThumbnail(...a),
+  clearUserLoraThumbnail: (...a: Parameters<typeof clearUserLoraThumbnail>) =>
+    clearUserLoraThumbnail(...a),
 }))
 vi.mock("@/lib/notify", () => ({
-  notifySuccess: (...a: unknown[]) => notifySuccess(...a),
+  notifySuccess: (...a: Parameters<typeof notifySuccess>) =>
+    notifySuccess(...a),
 }))
 vi.mock("./creator-thumbnail-field", () => ({
   CreatorThumbnailField: ({

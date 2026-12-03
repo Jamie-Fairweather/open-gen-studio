@@ -1,0 +1,223 @@
+import type { AppRouterInstance } from "next/dist/shared/lib/app-router-context.shared-runtime"
+import { vi } from "vitest"
+import type {
+  Blueprint,
+  BlueprintControl,
+  BlueprintDetail,
+  DownloadJobView,
+  GalleryItem,
+  GalleryRecipe,
+  GpuAdapter,
+  GpuInfo,
+  GpuVendor,
+  Job,
+  LoraPack,
+  RuntimeInstall,
+  UpscaleModelInfo,
+} from "@/lib/host"
+
+/** A complete `Job`; pass only the fields a test cares about. */
+export function makeJob(partial: Partial<Job> = {}): Job {
+  return {
+    id: "job1",
+    status: "queued",
+    kind: "generate",
+    paramsJson: "{}",
+    error: null,
+    createdAt: 0,
+    updatedAt: 0,
+    ...partial,
+  }
+}
+
+/** A complete `RuntimeInstall`; pass only the fields a test cares about. */
+export function makeRuntimeInstall(
+  partial: Partial<RuntimeInstall> = {}
+): RuntimeInstall {
+  return {
+    id: "r1",
+    engine: "comfyui",
+    version: "v0.1.0",
+    installPath: "C:/runtimes/comfyui",
+    port: null,
+    status: "installed",
+    error: null,
+    createdAt: 0,
+    updatedAt: 0,
+    ...partial,
+  }
+}
+
+/** A complete `Blueprint` list row; pass only the fields a test cares about. */
+export function makeBlueprint(partial: Partial<Blueprint> = {}): Blueprint {
+  return {
+    id: "bp1",
+    name: "Blueprint",
+    category: "image",
+    description: "",
+    arch: "z-image",
+    runtime: "comfyui",
+    source: "official",
+    minimumVramGb: null,
+    modelCount: 1,
+    modelsReady: 1,
+    totalSizeBytes: null,
+    localSizeBytes: 0,
+    dir: "C:/blueprints/bp1",
+    thumbnailPath: null,
+    ...partial,
+  }
+}
+
+/** A complete `BlueprintDetail`; pass only the fields a test cares about. */
+export function makeBlueprintDetail(
+  partial: Partial<BlueprintDetail> = {}
+): BlueprintDetail {
+  return {
+    id: "bp1",
+    name: "Blueprint",
+    category: "image",
+    description: "",
+    runtime: "comfyui",
+    minimumVramGb: null,
+    modelCount: 0,
+    modelsReady: 0,
+    controls: [],
+    ...partial,
+  }
+}
+
+/** A complete `BlueprintControl`; `nodeId` and `input` default to dummies. */
+export function makeControl(
+  partial: Partial<BlueprintControl> & Pick<BlueprintControl, "id" | "type">
+): BlueprintControl {
+  return { nodeId: "1", input: partial.id, ...partial }
+}
+
+/** A complete `LoraPack`; pass only the fields a test cares about. */
+export function makeLoraPack(partial: Partial<LoraPack> = {}): LoraPack {
+  return {
+    id: "lora1",
+    name: "Lora",
+    description: "",
+    source: "user",
+    triggerWords: [],
+    defaultStrength: 1,
+    strengthMin: null,
+    strengthMax: null,
+    arches: [],
+    variants: [],
+    variantsReady: 0,
+    variantCount: 0,
+    thumbnailPath: null,
+    ...partial,
+  }
+}
+
+/** A complete `GalleryItem`; pass only the fields a test cares about. */
+export function makeGalleryItem(
+  partial: Partial<GalleryItem> = {}
+): GalleryItem {
+  return {
+    id: "g1",
+    jobId: null,
+    path: "C:/gallery/g1.png",
+    thumbnailPath: null,
+    metadataJson: "{}",
+    createdAt: 0,
+    ...partial,
+  }
+}
+
+/** A complete `GalleryRecipe` (no blueprint, empty prompt by default). */
+export function makeGalleryRecipe(
+  partial: Partial<GalleryRecipe> = {}
+): GalleryRecipe {
+  return {
+    blueprintId: null,
+    blueprintName: null,
+    category: "image",
+    runtime: null,
+    prompt: "",
+    values: {},
+    ...partial,
+  }
+}
+
+/** A complete `UpscaleModelInfo`; pass only the fields a test cares about. */
+export function makeUpscaler(
+  partial: Partial<UpscaleModelInfo> = {}
+): UpscaleModelInfo {
+  return {
+    id: "4x-nomos2-hq-dat2",
+    name: "Nomos2",
+    description: "",
+    filename: "4x-nomos2-hq-dat2.safetensors",
+    url: "https://example.com/4x-nomos2-hq-dat2.safetensors",
+    scale: 4,
+    kind: "sr",
+    ready: true,
+    ...partial,
+  }
+}
+
+/** A GPU adapter of `vendor`; other fields are unknown (`null`). */
+export function makeGpuAdapter(vendor: GpuVendor): GpuAdapter {
+  return {
+    vendor,
+    name: `${vendor} GPU`,
+    memoryTotal: null,
+    driverVersion: null,
+    computeCap: null,
+    cudaVersion: null,
+  }
+}
+
+/** A complete `GpuInfo` (no GPU found by default). */
+export function makeGpuInfo(partial: Partial<GpuInfo> = {}): GpuInfo {
+  return {
+    available: false,
+    name: null,
+    memoryTotal: null,
+    driverVersion: null,
+    vendor: null,
+    nvidiaVariant: null,
+    adapters: [],
+    needsVendorChoice: false,
+    error: null,
+    ...partial,
+  }
+}
+
+/** A complete `DownloadJobView`; pass only the fields a test cares about. */
+export function makeDownloadJob(
+  partial: Partial<DownloadJobView> = {}
+): DownloadJobView {
+  return {
+    id: "d1",
+    jobKey: "job:d1",
+    title: "Download",
+    kind: "blueprint",
+    status: "queued",
+    error: null,
+    createdAt: 0,
+    updatedAt: 0,
+    steps: [],
+    activeLabel: null,
+    downloaded: 0,
+    total: null,
+    ...partial,
+  }
+}
+
+/** A Next app router whose methods are all `vi.fn`s. */
+export function makeRouter() {
+  return {
+    back: vi.fn(),
+    forward: vi.fn(),
+    refresh: vi.fn(),
+    push: vi.fn(),
+    replace: vi.fn(),
+    prefetch: vi.fn(),
+  } satisfies AppRouterInstance
+}

@@ -3,7 +3,11 @@
 import { FolderOpenIcon, HardDriveIcon } from "lucide-react"
 import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
-import { beginDataDirMove, endDataDirMove } from "@/lib/data-dir-move"
+import {
+  beginDataDirMove,
+  endDataDirMove,
+  relaunchAfterDataDirMove,
+} from "@/lib/data-dir-move"
 import {
   getDataDirInfo,
   isTauri,
@@ -50,7 +54,7 @@ export function SettingsModelsCard({
       if (next) setInfo(next)
       if (result.needsRestart) {
         // Overlay stays up until relaunch exits this process.
-        await relaunchApp()
+        await relaunchAfterDataDirMove(result.path, relaunchApp)
         return
       }
       endDataDirMove()

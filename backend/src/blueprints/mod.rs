@@ -16,6 +16,7 @@ pub use crud::{
     clear_user_blueprint_thumbnail, delete_user_blueprint, get_detail, save_user_blueprint,
     set_user_blueprint_thumbnail,
 };
+pub(crate) use install::format_bytes;
 pub(crate) use install::install_custom_nodes;
 #[allow(unused_imports)]
 pub use install::install_models;

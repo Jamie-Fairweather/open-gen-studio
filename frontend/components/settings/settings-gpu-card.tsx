@@ -8,10 +8,22 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import type { GpuInfo, GpuVendor, NvidiaVariant } from "@/lib/host"
+import type {
+  GpuInfo,
+  GpuVendor,
+  NvidiaVariant,
+  PortableKind,
+} from "@/lib/host"
 
 const VENDOR_LABEL: Record<GpuVendor, string> = {
   nvidia: "NVIDIA",
+  amd: "AMD",
+  intel: "Intel",
+}
+
+const BUILD_LABEL: Record<PortableKind, string> = {
+  nvidiaModern: "NVIDIA modern (CUDA 13)",
+  nvidiaCu126: "NVIDIA cu126",
   amd: "AMD",
   intel: "Intel",
 }
@@ -39,7 +51,10 @@ export type SettingsGpuCardProps = {
   gpu: GpuInfo | null
   activeVendor: GpuVendor | null
   activeAdapter: GpuInfo["adapters"][number] | null
-  effectiveVariant: NvidiaVariant | null
+  /** Build of the ComfyUI on disk (from its pin marker), not what detection would pick. */
+  installedBuild: PortableKind | null
+  /** Build the next install uses (backend's saved choice / override / detection). */
+  expectedBuild: PortableKind | null
   nvidiaOverride: "" | NvidiaVariant
   canChangeVendor: boolean
   overrideBusy: boolean
@@ -52,13 +67,21 @@ export function SettingsGpuCard({
   gpu,
   activeVendor,
   activeAdapter,
-  effectiveVariant,
+  installedBuild,
+  expectedBuild,
   nvidiaOverride,
   canChangeVendor,
   overrideBusy,
   onChangeGpu,
   onSaveNvidiaOverride,
 }: SettingsGpuCardProps) {
+  const overrideNote =
+    nvidiaOverride &&
+    (expectedBuild === "nvidiaModern" || expectedBuild === "nvidiaCu126")
+      ? " (override)"
+      : ""
+  const pendingBuild =
+    expectedBuild && expectedBuild !== installedBuild ? expectedBuild : null
   return (
     <div className="rounded-xl border p-4">
       <p className="font-medium">GPU</p>
@@ -77,22 +100,22 @@ export function SettingsGpuCard({
           {activeAdapter.driverVersion ? (
             <p>Driver: {activeAdapter.driverVersion}</p>
           ) : null}
-          {activeVendor === "nvidia" ? (
+          {installedBuild ? (
             <p>
-              Portable:{" "}
+              Installed portable:{" "}
               <span className="text-foreground">
-                {effectiveVariant === "cu126"
-                  ? "NVIDIA cu126"
-                  : "NVIDIA modern"}
+                {BUILD_LABEL[installedBuild]}
               </span>
-              {nvidiaOverride ? " (override)" : ""}
+              {pendingBuild ? "" : overrideNote}
             </p>
-          ) : activeVendor ? (
+          ) : null}
+          {pendingBuild ? (
             <p>
-              Portable:{" "}
+              {installedBuild ? "Next install:" : "Portable:"}{" "}
               <span className="text-foreground">
-                {VENDOR_LABEL[activeVendor]}
+                {BUILD_LABEL[pendingBuild]}
               </span>
+              {overrideNote}
             </p>
           ) : null}
         </div>

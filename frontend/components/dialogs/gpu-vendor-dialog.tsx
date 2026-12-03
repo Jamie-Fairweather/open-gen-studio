@@ -60,13 +60,19 @@ export function GpuVendorDialog({
   onConfirm,
 }: GpuVendorDialogProps) {
   const recommended = options[0]?.vendor ?? null
-  const [selected, setSelected] = useState<GpuVendor | null>(
-    () =>
-      (initialVendor && options.some((o) => o.vendor === initialVendor)
-        ? initialVendor
-        : null) ?? recommended
-  )
+  const startingVendor =
+    (initialVendor && options.some((o) => o.vendor === initialVendor)
+      ? initialVendor
+      : null) ?? recommended
+  const [selected, setSelected] = useState<GpuVendor | null>(startingVendor)
   const [busy, setBusy] = useState(false)
+  // The dialog stays mounted while closed, so start each opening from the current saved
+  // vendor instead of whatever was picked (or loaded) last time.
+  const [wasOpen, setWasOpen] = useState(open)
+  if (open !== wasOpen) {
+    setWasOpen(open)
+    if (open) setSelected(startingVendor)
+  }
 
   async function handleConfirm() {
     setBusy(true)

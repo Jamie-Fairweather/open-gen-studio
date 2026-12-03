@@ -14,10 +14,11 @@ pub use install::{
 pub use manager::ensure_comfy_manager;
 #[allow(unused_imports)]
 pub use paths::{
-    command_portable_python, find_portable_root, live_portable_root, live_portable_root_for_app,
-    models_dir, path_too_long_for_pip, portable_pin_matches, portable_python_exe,
-    process_portable_root, read_pin_marker, runtimes_dir, stage_requirements_for_pip,
-    unblock_embedded_python, ComfyInstance, ProcessState, RuntimeProgress, ENGINE,
+    command_portable_python, find_portable_root, installed_portable_kind, live_portable_root,
+    live_portable_root_for_app, models_dir, path_too_long_for_pip, portable_pin_matches,
+    portable_python_exe, process_portable_root, read_pin_marker, runtimes_dir,
+    stage_requirements_for_pip, unblock_embedded_python, ComfyInstance, ProcessState,
+    RuntimeProgress, ENGINE,
 };
 pub use pip_guard::{ensure_pip_constraints, verify_torch_cuda};
 

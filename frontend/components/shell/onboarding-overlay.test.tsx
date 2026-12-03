@@ -471,6 +471,24 @@ describe("OnboardingOverlay", () => {
     expect(await screen.findByText("Choose data folder")).toBeInTheDocument()
   })
 
+  it("reuses the GPU startup already detected instead of detecting again", async () => {
+    store.gpu = {
+      needsVendorChoice: true,
+      adapters: [{ vendor: "nvidia", name: "RTX", memoryTotal: "12 GB" }],
+    }
+    host.listSettings.mockResolvedValue({
+      ui_onboarding_v1: JSON.stringify({
+        step: "gpu",
+        blueprintId: null,
+        hfSkipped: false,
+      }),
+    })
+    render(<OnboardingOverlay />)
+    expect(await screen.findByText("Choose your GPU")).toBeInTheDocument()
+    expect(host.detectGpu).not.toHaveBeenCalled()
+    expect(store.setGpu).not.toHaveBeenCalled()
+  })
+
   it("returns from GPU to storage, then relocates with overlay + relaunch", async () => {
     const user = userEvent.setup()
     store.gpu = {

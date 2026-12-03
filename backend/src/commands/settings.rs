@@ -1,8 +1,12 @@
 use super::state::AppState;
 use super::util::run_blocking;
 use crate::blueprints;
+use crate::db::Db;
 use crate::download;
-use crate::gpu::{GpuVendor, NvidiaVariant, SETTING_GPU_VENDOR, SETTING_NVIDIA_PORTABLE_OVERRIDE};
+use crate::gpu::{
+    GpuVendor, NvidiaVariant, SETTING_GPU_VENDOR, SETTING_NVIDIA_PORTABLE_OVERRIDE,
+    SETTING_NVIDIA_VARIANT,
+};
 use crate::providers::ProviderKind;
 use crate::secrets::{self, TokenProvider};
 use serde::{Deserialize, Serialize};
@@ -92,8 +96,24 @@ pub fn set_setting(state: State<'_, AppState>, key: String, value: String) -> Re
     }
 
     let db = state.db.lock().map_err(|e| e.to_string())?;
+    if key == SETTING_GPU_VENDOR {
+        return save_gpu_vendor(&db, &value);
+    }
     db.set_setting(&key, &value)?;
     Ok(())
+}
+
+/// Save `gpu_vendor`; a different vendor drops the saved NVIDIA build so the next install
+/// probes the card again instead of reusing another vendor's (or an old card's) answer.
+fn save_gpu_vendor(db: &Db, value: &str) -> Result<(), String> {
+    let previous = db
+        .get_setting(SETTING_GPU_VENDOR)?
+        .as_deref()
+        .and_then(GpuVendor::parse);
+    if previous != GpuVendor::parse(value) {
+        db.delete_setting(SETTING_NVIDIA_VARIANT)?;
+    }
+    db.set_setting(SETTING_GPU_VENDOR, value)
 }
 
 #[tauri::command]
@@ -157,5 +177,34 @@ mod tests {
             saved_token_state(Err("access denied".into())),
             (false, Some("access denied".into()))
         );
+    }
+
+    #[test]
+    fn changing_gpu_vendor_forgets_the_saved_nvidia_build() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("ogs-gpu-vendor-{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Db::open(&dir).unwrap();
+        let variant = |db: &Db| db.get_setting(SETTING_NVIDIA_VARIANT).unwrap();
+
+        save_gpu_vendor(&db, "nvidia").unwrap();
+        db.set_setting(SETTING_NVIDIA_VARIANT, "cu126").unwrap();
+
+        // Same vendor (even spelled differently) keeps the saved build.
+        save_gpu_vendor(&db, " NVIDIA ").unwrap();
+        assert_eq!(variant(&db).as_deref(), Some("cu126"));
+
+        save_gpu_vendor(&db, "amd").unwrap();
+        assert_eq!(variant(&db), None);
+        assert_eq!(
+            db.get_setting(SETTING_GPU_VENDOR).unwrap().as_deref(),
+            Some("amd")
+        );
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

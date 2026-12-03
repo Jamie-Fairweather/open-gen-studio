@@ -1,3 +1,4 @@
+use crate::gpu::PortableKind;
 use crate::pins::{COMFY_PINNED_VERSION, COMFY_PIN_MARKER};
 use crate::process_cmd;
 use serde::{Deserialize, Serialize};
@@ -89,6 +90,11 @@ pub fn read_pin_marker(root: &Path) -> Option<String> {
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
+}
+
+/// GPU build extracted at `root`: the kind half of its pin marker (`None` when unreadable).
+pub fn installed_portable_kind(root: &Path) -> Option<PortableKind> {
+    read_pin_marker(root).and_then(|m| m.rsplit_once('|').and_then(|(_, k)| PortableKind::parse(k)))
 }
 
 pub(crate) fn write_pin_marker(root: &Path, portable_kind: &str) -> Result<(), String> {
@@ -487,6 +493,31 @@ open_gen_studio:
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn installed_kind_comes_from_the_pin_marker() {
+        let root = std::env::temp_dir().join(format!("ogs_pin_kind_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        assert_eq!(installed_portable_kind(&root), None);
+
+        write_pin_marker(&root, PortableKind::NvidiaCu126.as_str()).unwrap();
+        assert_eq!(
+            installed_portable_kind(&root),
+            Some(PortableKind::NvidiaCu126)
+        );
+        write_pin_marker(&root, PortableKind::NvidiaModern.as_str()).unwrap();
+        assert_eq!(
+            installed_portable_kind(&root),
+            Some(PortableKind::NvidiaModern)
+        );
+
+        // A marker from before kinds were recorded has no kind half.
+        fs::write(root.join(COMFY_PIN_MARKER), "v0.3.0").unwrap();
+        assert_eq!(installed_portable_kind(&root), None);
+
+        let _ = fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn portable_python_requires_exact_imported_dll() {

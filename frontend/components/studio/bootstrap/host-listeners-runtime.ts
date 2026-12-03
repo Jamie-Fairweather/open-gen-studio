@@ -1,5 +1,10 @@
 import { onRuntimeProgress, onRuntimesUpdated } from "@/lib/host"
-import { notifyError, notifyProgress, notifySuccess } from "@/lib/notify"
+import {
+  notifyError,
+  notifySuccess,
+  notifyUpdate,
+  RUNTIME_TOAST_ID,
+} from "@/lib/notify"
 import type {
   GetStore,
   HostListenerHandles,
@@ -21,24 +26,31 @@ export function registerRuntimeListeners(
     const runtimeJobActive =
       getStore().downloadSnapshot.active?.kind === "runtime"
     getStore().setRuntimeBusy(
-      runtime.status === "installing" ||
+      runtime.installState === "installing" ||
         runtime.status === "starting" ||
         runtimeJobActive
     )
-    if (runtime.status === "ready") {
-      getStore().setComfyHealthy(false)
-      if (!runtimeJobActive) {
-        getStore().setRuntimeMessage("Runtime ready")
-        getStore().setRuntimeBusy(false)
-      }
-    } else if (runtime.status === "running") {
+    if (runtime.status === "running") {
       getStore().setComfyHealthy(true)
       getStore().setRuntimeMessage("Runtime is running")
       getStore().setRuntimeBusy(false)
-      notifyProgress("runtime", "Runtime ready", "Running", true)
-    } else if (runtime.status === "error" && runtime.error) {
-      notifyError(runtime.error, "Runtime error")
+      notifyUpdate(RUNTIME_TOAST_ID, {
+        title: "Runtime ready",
+        description: "Running",
+        type: "success",
+      })
+    } else if (runtime.status === "stopped") {
       getStore().setComfyHealthy(false)
+      // Failed start: the banner shows it; the toast comes from the start / progress error.
+      if (runtime.lastStartError) {
+        getStore().setRuntimeMessage("ComfyUI didn't start")
+        getStore().setRuntimeBusy(false)
+      } else if (!runtimeJobActive && runtime.installState === "installed") {
+        getStore().setRuntimeMessage("Runtime ready")
+        getStore().setRuntimeBusy(false)
+      }
+    }
+    if (runtime.installState === "failed") {
       getStore().setRuntimeBusy(false)
     }
   }).then((u) => {
@@ -50,20 +62,25 @@ export function registerRuntimeListeners(
     if (p.stage === "done") {
       getStore().setRuntimeBusy(false)
       notifySuccess("Runtime Installed", p.message)
-      // Fresh install lands as status "ready" — start it so the studio is warm.
+      // Fresh install lands as "installed" + stopped — start it so the studio is warm.
       getStore().maybeAutoStartComfy()
     } else if (p.stage === "ready") {
       getStore().setRuntimeBusy(false)
       getStore().setComfyHealthy(true)
-      notifyProgress("runtime", "Runtime ready", p.message, true)
+      // Only resolves a visible "Starting runtime" toast; a quiet auto-start stays quiet.
+      notifyUpdate(RUNTIME_TOAST_ID, {
+        title: "Runtime ready",
+        description: p.message,
+        type: "success",
+      })
     } else if (p.stage === "error") {
       getStore().setRuntimeBusy(false)
       getStore().setComfyHealthy(false)
-      notifyError(p.message, "Runtime error")
-    } else if (p.stage === "start") {
-      notifyProgress("runtime", "Starting runtime", p.message)
+      // Same id as the spinner, so "Starting runtime" becomes this error instead of sticking.
+      notifyError(p.message, "Runtime error", RUNTIME_TOAST_ID)
     }
-    // extract / configure / download: message only — detail lives on Downloads
+    // start / extract / configure / download: message only — the starter owns the
+    // spinner (quiet auto-start has none), detail lives on Downloads.
   }).then((u) => {
     handles.unlistenProgress = u
   })

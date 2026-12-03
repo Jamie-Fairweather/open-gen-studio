@@ -14,6 +14,13 @@ struct QueueInner {
     running: Option<JobQueueItem>,
     /// Blocks promotion while set (paused active job).
     paused_holder: Option<JobQueueItem>,
+    /// Blocks promotion while the ComfyUI runtime job runs (it may wipe the install).
+    install_hold: bool,
+}
+
+/// The front waiting job may take the GPU slot.
+fn lane_free(inner: &QueueInner) -> bool {
+    inner.running.is_none() && inner.paused_holder.is_none() && !inner.install_hold
 }
 
 struct QueueState {
@@ -28,6 +35,7 @@ fn queue() -> &'static QueueState {
             waiting: VecDeque::new(),
             running: None,
             paused_holder: None,
+            install_hold: false,
         }),
         cv: Condvar::new(),
     })
@@ -241,7 +249,7 @@ pub fn acquire(
             .front()
             .map(|i| i.job_id == job_id)
             .unwrap_or(false);
-        let lane_free = inner.running.is_none() && inner.paused_holder.is_none();
+        let lane_free = lane_free(&inner);
         if lane_free && is_front {
             let mut item = inner
                 .waiting
@@ -261,6 +269,49 @@ pub fn acquire(
 
 pub fn release(app: &AppHandle, job_id: &str) {
     remove(app, job_id);
+}
+
+/// Hold (or release) the GPU lane for a runtime install. Waiting jobs stay queued instead of
+/// starting ComfyUI against a folder that is being replaced.
+pub fn set_install_hold(hold: bool) {
+    let q = queue();
+    let Ok(mut inner) = q.inner.lock() else {
+        return;
+    };
+    if inner.install_hold == hold {
+        return;
+    }
+    inner.install_hold = hold;
+    if !hold {
+        q.cv.notify_all();
+    }
+}
+
+/// Block until no job holds the running slot. `abort` is polled; `Some(err)` stops the wait.
+pub fn wait_for_running_job(abort: impl Fn() -> Option<String>) -> Result<(), String> {
+    let q = queue();
+    loop {
+        if let Some(err) = abort() {
+            return Err(err);
+        }
+        let inner = q.inner.lock().map_err(|e| e.to_string())?;
+        if inner.running.is_none() {
+            return Ok(());
+        }
+        let (guard, _) =
+            q.cv.wait_timeout(inner, Duration::from_millis(250))
+                .map_err(|e| e.to_string())?;
+        drop(guard);
+    }
+}
+
+/// A job holds the running slot right now.
+pub fn has_running_job() -> bool {
+    queue()
+        .inner
+        .lock()
+        .map(|inner| inner.running.is_some())
+        .unwrap_or(false)
 }
 
 /// Drop every lane entry and emit an empty snapshot (clear-queue / hard sync).
@@ -485,4 +536,36 @@ where
         return Err("paused".into());
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(id: &str) -> JobQueueItem {
+        JobQueueItem {
+            job_id: id.into(),
+            kind: "generate".into(),
+            label: "Generate image".into(),
+            status: "queued".into(),
+            prompt: None,
+            meta: None,
+        }
+    }
+
+    #[test]
+    fn install_hold_blocks_the_lane() {
+        let mut inner = QueueInner {
+            waiting: VecDeque::from([item("a")]),
+            running: None,
+            paused_holder: None,
+            install_hold: false,
+        };
+        assert!(lane_free(&inner));
+        inner.install_hold = true;
+        assert!(!lane_free(&inner));
+        inner.install_hold = false;
+        inner.running = Some(item("b"));
+        assert!(!lane_free(&inner));
+    }
 }

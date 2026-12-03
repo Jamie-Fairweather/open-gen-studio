@@ -1,7 +1,8 @@
 use crate::blueprints;
 use crate::comfy;
+use crate::comfy_queue;
 use crate::commands::AppState;
-use crate::db::DownloadStepRow;
+use crate::db::{DownloadStepRow, RuntimeInstall, RuntimeStatus};
 use crate::download;
 use crate::loras;
 use crate::prompt_tools;
@@ -235,13 +236,7 @@ pub(crate) fn run_step(
                     } else {
                         comfy::install_portable_core(app, existing.as_ref(), false)?
                     };
-                    {
-                        let state = app.state::<AppState>();
-                        let db = state.db.lock().map_err(|e| e.to_string())?;
-                        let _ = db.upsert_runtime(&runtime);
-                    }
-                    let _ = app.emit("runtimes://updated", &runtime);
-                    Ok(())
+                    record_runtime_path(app, &runtime)
                 }
                 "runtime_extract" => {
                     let engine = spec
@@ -258,10 +253,40 @@ pub(crate) fn run_step(
                         let db = state.db.lock().map_err(|e| e.to_string())?;
                         db.get_runtime_by_engine(comfy::ENGINE)?
                     };
+                    // The GPU lane is held for this job; let a job already running finish
+                    // before ComfyUI is stopped under it.
+                    if comfy_queue::has_running_job() {
+                        comfy::emit_runtime_progress(
+                            app,
+                            "extract",
+                            "Waiting for the current job to finish…",
+                        );
+                    }
+                    comfy_queue::wait_for_running_job(|| {
+                        if download::is_cancelled() {
+                            Some("cancelled".into())
+                        } else if download::is_paused() {
+                            Some("paused".into())
+                        } else {
+                            None
+                        }
+                    })?;
                     // Stop any running Comfy before wipe/extract (Windows file locks).
                     {
                         let state = app.state::<AppState>();
                         let _ = comfy::stop(&state.processes);
+                        if let Some(ref rt) = existing {
+                            if rt.status != RuntimeStatus::Stopped {
+                                let db = state.db.lock().map_err(|e| e.to_string())?;
+                                let row = db.update_runtime_status(
+                                    &rt.id,
+                                    RuntimeStatus::Stopped,
+                                    rt.port,
+                                    None,
+                                )?;
+                                let _ = app.emit("runtimes://updated", &row);
+                            }
+                        }
                     }
                     if let Some(ref rt) = existing {
                         if !rt.install_path.is_empty() {
@@ -286,13 +311,7 @@ pub(crate) fn run_step(
                         db.get_runtime_by_engine(comfy::ENGINE)?
                     };
                     let runtime = comfy::configure_portable_core(app, existing.as_ref(), force)?;
-                    {
-                        let state = app.state::<AppState>();
-                        let db = state.db.lock().map_err(|e| e.to_string())?;
-                        let _ = db.upsert_runtime(&runtime);
-                    }
-                    let _ = app.emit("runtimes://updated", &runtime);
-                    Ok(())
+                    record_runtime_path(app, &runtime)
                 }
                 "runtime_python_deps" => {
                     let engine = spec
@@ -342,4 +361,19 @@ pub(crate) fn run_step(
         }
         other => Err(format!("unknown step kind: {other}")),
     }
+}
+
+/// Save the configured install path / version and emit the stored row. The row keeps
+/// reading "installing" until the whole runtime job ends (see `runtime_job`).
+fn record_runtime_path(app: &AppHandle, runtime: &RuntimeInstall) -> Result<(), String> {
+    let row = {
+        let state = app.state::<AppState>();
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.upsert_runtime(runtime)?;
+        db.get_runtime_by_engine(comfy::ENGINE)?
+    };
+    if let Some(row) = row {
+        let _ = app.emit("runtimes://updated", &row);
+    }
+    Ok(())
 }

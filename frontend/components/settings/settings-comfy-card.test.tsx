@@ -5,14 +5,20 @@ import { describe, expect, it, vi } from "vitest"
 import type { RuntimeInstall, RuntimePinsStatus } from "@/lib/host"
 import { SettingsComfyCard } from "./settings-comfy-card"
 
-const comfy = (status: string, installPath = "/comfy"): RuntimeInstall => ({
+const comfy = (
+  status: RuntimeInstall["status"],
+  installPath = "/comfy",
+  installState: RuntimeInstall["installState"] = "installed"
+): RuntimeInstall => ({
   id: "comfy",
   engine: "comfyui",
   version: "v1",
   installPath,
   port: 8188,
+  installState,
   status,
   error: null,
+  lastStartError: null,
   createdAt: 0,
   updatedAt: 0,
 })
@@ -123,5 +129,44 @@ describe("SettingsComfyCard", () => {
     )
     expect(screen.getByRole("button", { name: "Reinstall" })).toBeDisabled()
     expect(screen.getByRole("button", { name: "Start" })).toBeDisabled()
+  })
+
+  it("blocks Start while a reinstall runs and warns about queued jobs", () => {
+    const noop = vi.fn()
+    const { rerender } = render(
+      <SettingsComfyCard
+        comfy={comfy("stopped", "/comfy", "installing")}
+        comfyHealthy={false}
+        runtimeMessage={null}
+        runtimeBusy={false}
+        pins={null}
+        activeJobCount={2}
+        onInstallComfy={noop}
+        onStartComfy={noop}
+        onStopComfy={noop}
+      />
+    )
+    expect(screen.getByText("install: installing")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Start" })).toBeDisabled()
+    expect(screen.getByText(/2 jobs are in the queue/)).toBeInTheDocument()
+
+    // A failed start leaves the install alone, so Start stays available.
+    rerender(
+      <SettingsComfyCard
+        comfy={{
+          ...comfy("stopped"),
+          lastStartError: "did not become healthy",
+        }}
+        comfyHealthy={false}
+        runtimeMessage={null}
+        runtimeBusy={false}
+        pins={null}
+        onInstallComfy={noop}
+        onStartComfy={noop}
+        onStopComfy={noop}
+      />
+    )
+    expect(screen.getByRole("button", { name: "Start" })).toBeEnabled()
+    expect(screen.queryByText(/in the queue/)).toBeNull()
   })
 })

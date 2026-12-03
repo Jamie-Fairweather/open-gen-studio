@@ -237,6 +237,7 @@ pub fn resume_job(app: &AppHandle, job_id: &str) -> Result<(), String> {
 }
 
 pub fn cancel_job(app: &AppHandle, job_id: &str) -> Result<(), String> {
+    let mut settle_runtime = false;
     {
         let state = app.state::<AppState>();
         let db = state.db.lock().map_err(|e| e.to_string())?;
@@ -246,6 +247,8 @@ pub fn cancel_job(app: &AppHandle, job_id: &str) -> Result<(), String> {
         if job.status == "running" {
             download::request_cancel();
         } else if matches!(job.status.as_str(), "queued" | "paused") {
+            // A paused runtime job left the row "installing"; the worker won't see this cancel.
+            settle_runtime = job.kind == "runtime";
             db.update_download_job_status(job_id, "cancelled", Some("cancelled"))?;
             for step in db.list_download_steps(job_id)? {
                 if matches!(step.status.as_str(), "queued" | "paused" | "running") {
@@ -260,6 +263,9 @@ pub fn cancel_job(app: &AppHandle, job_id: &str) -> Result<(), String> {
             }
             let _ = db.prune_download_history(HISTORY_KEEP);
         }
+    }
+    if settle_runtime {
+        super::runtime_job::finish(app, super::runtime_job::Outcome::Cancelled);
     }
     notify_worker();
     emit_snapshot(app);

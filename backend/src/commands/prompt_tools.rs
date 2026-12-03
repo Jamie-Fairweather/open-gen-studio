@@ -52,12 +52,7 @@ pub fn run_image_to_prompt(
         db.get_runtime_by_engine(crate::comfy::ENGINE)?
             .ok_or_else(|| "ComfyUI is not installed - open Settings to install".to_string())?
     };
-    if runtime.install_path.is_empty()
-        || runtime.status == "error"
-        || runtime.status == "installing"
-    {
-        return Err("ComfyUI install is not ready - open Settings".into());
-    }
+    runtime.ensure_installed()?;
 
     let params = serde_json::to_string(&args).unwrap_or_else(|_| "{}".into());
     let job = {
@@ -113,12 +108,7 @@ pub fn run_prompt_enhance(
         db.get_runtime_by_engine(crate::comfy::ENGINE)?
             .ok_or_else(|| "ComfyUI is not installed - open Settings to install".to_string())?
     };
-    if runtime.install_path.is_empty()
-        || runtime.status == "error"
-        || runtime.status == "installing"
-    {
-        return Err("ComfyUI install is not ready - open Settings".into());
-    }
+    runtime.ensure_installed()?;
 
     let params = serde_json::to_string(&args).unwrap_or_else(|_| "{}".into());
     let job = {

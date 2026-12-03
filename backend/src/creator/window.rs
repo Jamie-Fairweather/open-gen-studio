@@ -1,6 +1,6 @@
 use crate::comfy::{self, ProcessState};
 use crate::creator::types::{CapturedWorkflow, EmbeddedModel};
-use crate::db::Db;
+use crate::db::{Db, RuntimeStatus};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -23,12 +23,7 @@ pub fn ensure_comfy_url(
         db.get_runtime_by_engine(comfy::ENGINE)?
             .ok_or_else(|| "ComfyUI is not installed - open Settings to install".to_string())?
     };
-    if runtime.install_path.is_empty()
-        || runtime.status == "error"
-        || runtime.status == "installing"
-    {
-        return Err("ComfyUI install is not ready - open Settings".into());
-    }
+    runtime.ensure_installed()?;
 
     let port = runtime.port.unwrap_or(comfy::DEFAULT_PORT as i64) as u16;
     if !comfy::health(port)? {
@@ -36,9 +31,12 @@ pub fn ensure_comfy_url(
         comfy::wait_until_healthy(processes, port, 90)?;
         {
             let db = db.lock().map_err(|e| e.to_string())?;
-            if let Ok(updated) =
-                db.update_runtime_status(&runtime.id, "running", Some(port as i64), None)
-            {
+            if let Ok(updated) = db.update_runtime_status(
+                &runtime.id,
+                RuntimeStatus::Running,
+                Some(port as i64),
+                None,
+            ) {
                 let _ = app.emit("runtimes://updated", &updated);
             }
         }

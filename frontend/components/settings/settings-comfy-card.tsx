@@ -10,6 +10,8 @@ export type SettingsComfyCardProps = {
   runtimeMessage: string | null
   runtimeBusy: boolean
   pins: RuntimePinsStatus | null
+  /** Generate / Prompt Tools jobs running or waiting for the GPU. */
+  activeJobCount?: number
   onInstallComfy: () => void
   onStartComfy: () => void
   onStopComfy: () => void
@@ -22,14 +24,17 @@ export function SettingsComfyCard({
   runtimeMessage,
   runtimeBusy,
   pins,
+  activeJobCount = 0,
   onInstallComfy,
   onStartComfy,
   onStopComfy,
 }: SettingsComfyCardProps) {
+  const installed = comfy?.installState === "installed"
   return (
     <div className="rounded-xl border p-4">
       <p className="font-medium">ComfyUI</p>
       <div className="mt-2 space-y-1 font-mono text-xs text-muted-foreground">
+        <p>install: {comfy?.installState ?? "-"}</p>
         <p>status: {comfy?.status ?? "-"}</p>
         <p>healthy: {comfyHealthy ? "yes" : "no"}</p>
         <p>port: {comfy?.port ?? "-"}</p>
@@ -53,6 +58,14 @@ export function SettingsComfyCard({
       {runtimeMessage ? (
         <p className="mt-2 text-xs text-muted-foreground">{runtimeMessage}</p>
       ) : null}
+      {activeJobCount > 0 ? (
+        <p className="mt-2 text-xs text-warning-foreground">
+          {activeJobCount === 1 ? "1 job is" : `${activeJobCount} jobs are`} in
+          the queue. Reinstall waits for the running job, then holds the rest
+          until it finishes. Stop won&apos;t stick: the next job starts ComfyUI
+          again.
+        </p>
+      ) : null}
       <div className="mt-3 flex flex-wrap gap-2">
         <Button
           type="button"
@@ -70,9 +83,8 @@ export function SettingsComfyCard({
           disabled={
             runtimeBusy ||
             !comfy?.installPath ||
-            comfy.status === "installing" ||
-            comfy.status === "starting" ||
-            comfy.status === "running"
+            !installed ||
+            comfy.status !== "stopped"
           }
           onClick={onStartComfy}
         >

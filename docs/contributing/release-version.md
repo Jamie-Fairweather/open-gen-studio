@@ -2,25 +2,25 @@
 
 Keep these sources in sync. They are the only places that define the **app** version (not dependency versions). Desktop About uses Tauri `getVersion()` in production; the fallback constant is only for non-Tauri / test UI.
 
-| File                      | Field                            | Notes                                  |
-| ------------------------- | -------------------------------- | -------------------------------------- |
-| `package.json`            | `"version"`                      | Root npm/bun package                   |
-| `backend/tauri.conf.json` | `"version"`                      | Shown in installers / Tauri            |
-| `backend/Cargo.toml`      | `[package] version`              | Rust crate `app`                       |
-| `backend/Cargo.lock`      | `name = "app"` package `version` | Only the `[[package]]` block for `app` |
-| `frontend/lib/legal.ts`   | `APP_VERSION_FALLBACK`           | Settings → About fallback string       |
-| `README.md`               | status badge `0.x.y`             | Shields.io badge near the top          |
+| File                      | Field                                        | Notes                                              |
+| ------------------------- | -------------------------------------------- | -------------------------------------------------- |
+| `package.json`            | `"version"`                                  | Root npm/bun package                               |
+| `backend/tauri.conf.json` | `"version"`                                  | Shown in installers / Tauri                        |
+| `backend/Cargo.toml`      | `[package] version`                          | Rust crate `open-gen-studio`                       |
+| `backend/Cargo.lock`      | `name = "open-gen-studio"` package `version` | Only the `[[package]]` block for `open-gen-studio` |
+| `frontend/lib/legal.ts`   | `APP_VERSION_FALLBACK`                       | Settings → About fallback string                   |
+| `README.md`               | status badge `0.x.y`                         | Shields.io badge near the top                      |
 
 ## Manual bump checklist
 
 1. Pick the target semver (no `v` prefix), e.g. `0.2.1`.
 2. Update all listed files to that exact string.
 3. In `README.md`, update the status shield URL segment, e.g. `badge/status-0.2.0-orange` → `badge/status-<new>-orange`.
-4. In `Cargo.lock`, change **only** the `app` package entry:
+4. In `Cargo.lock`, change **only** the `open-gen-studio` package entry:
 
    ```
    [[package]]
-   name = "app"
+   name = "open-gen-studio"
    version = "<new>"
    ```
 
@@ -35,7 +35,7 @@ Quick check:
 ```bash
 rg -n '"version": "[0-9]' package.json backend/tauri.conf.json
 rg -n '^version = "' backend/Cargo.toml
-rg -n -A1 '^name = "app"$' backend/Cargo.lock
+rg -n -A1 '^name = "open-gen-studio"$' backend/Cargo.lock
 rg -n 'APP_VERSION_FALLBACK' frontend/lib/legal.ts
 rg -n 'badge/status-' README.md
 ```

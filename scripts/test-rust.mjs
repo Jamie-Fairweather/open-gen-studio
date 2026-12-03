@@ -1,24 +1,20 @@
 /**
- * Run recipe Rust unit tests.
+ * Run every Rust test in the backend crate (lib unit tests, bin tests, doctests)
+ * on every OS, and exit non-zero when cargo fails.
  *
- * On Windows, skip before invoking cargo: `cargo test --lib` loads Tauri/WebView2
- * and dies with STATUS_ENTRYPOINT_NOT_FOUND (0xC0000139). Tests still run on
- * Linux/mac where that link works.
+ * Extra args are forwarded to `cargo test`, e.g. `bun run test:rust -- recipe::`.
  */
 import { spawnSync } from "node:child_process"
 
-if (process.platform === "win32") {
-  console.log(
-    "[test:rust] Skipped on Windows (cargo lib tests hit STATUS_ENTRYPOINT_NOT_FOUND via Tauri/WebView2).\n" +
-      "  Recipe tests run on Linux/mac. Local gate here: `bun run check`."
-  )
-  process.exit(0)
-}
-
 const result = spawnSync(
   "cargo",
-  ["test", "--manifest-path", "backend/Cargo.toml", "recipe::"],
-  { stdio: "inherit", shell: true }
+  ["test", "--manifest-path", "backend/Cargo.toml", ...process.argv.slice(2)],
+  { stdio: "inherit" }
 )
+
+if (result.error) {
+  console.error(`[test:rust] Could not run cargo: ${result.error.message}`)
+  process.exit(1)
+}
 
 process.exit(result.status ?? 1)

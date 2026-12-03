@@ -52,7 +52,7 @@ When adding an arch, follow [Adding a model architecture](./adding-model-archite
 
 ```bash
 bun run check       # typecheck + lint
-bun run check:full  # also recipe Rust tests (see contributing README for Windows)
+bun run check:full  # also all Rust tests (cargo test)
 bun run ipc:check   # after IPC/DTO changes - fail if generated bindings drift
 ```
 

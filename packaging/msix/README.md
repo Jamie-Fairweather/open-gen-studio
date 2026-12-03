@@ -29,7 +29,7 @@ Keep the Partner Center product type as **MSIX or PWA app** (not EXE/MSI).
 bun run desktop:pack:msix
 ```
 
-This runs `tauri build`, stages `app.exe` plus `blueprints/`, `loras/`, and Store logos, then `winapp pack` into:
+This runs `tauri build`, stages `open-gen-studio.exe` plus `blueprints/`, `loras/`, and Store logos, then `winapp pack` into:
 
 `packaging/msix/out/OpenGenStudio_<version>_x64.msix`
 

@@ -3,6 +3,7 @@ import type { StateCreator } from "zustand"
 import {
   copyGalleryImageToClipboard,
   deleteGalleryItem,
+  galleryItemCategory,
   parseGalleryRecipe,
   revealGalleryItem,
   type GalleryItem,
@@ -15,6 +16,7 @@ import {
 import { syncSizeControls } from "@/lib/image-size"
 import { blueprintSession } from "@/lib/blueprint-session/state"
 import { notifyError, notifyInfo, notifySuccess } from "@/lib/notify"
+import { isDeletePending, scheduleUndoableDelete } from "@/lib/undo-delete"
 import type { StudioStore } from "../studio-store-types"
 import { studioRefs } from "../studio-refs"
 import {
@@ -24,6 +26,37 @@ import {
   computeTabBlueprints,
 } from "./helpers"
 import { flushPersistImageSession } from "./session-persist"
+
+function galleryDeleteKey(id: string) {
+  return `gallery:${id}`
+}
+
+/**
+ * The image that takes a removed one's place in its tab's grid (the rail only
+ * shows one category), else the one before it.
+ */
+function neighborId(
+  gallery: GalleryItem[],
+  removed: GalleryItem
+): string | null {
+  const category = galleryItemCategory(removed)
+  const grid = gallery.filter(
+    (x) => x.id === removed.id || galleryItemCategory(x) === category
+  )
+  const at = grid.findIndex((x) => x.id === removed.id)
+  return (grid[at + 1] ?? grid[at - 1])?.id ?? null
+}
+
+/** Put a row back in the newest-first order the host lists the gallery in. */
+function insertByCreatedAt(
+  gallery: GalleryItem[],
+  item: GalleryItem
+): GalleryItem[] {
+  const at = gallery.findIndex((x) => x.createdAt < item.createdAt)
+  return at < 0
+    ? [...gallery, item]
+    : [...gallery.slice(0, at), item, ...gallery.slice(at)]
+}
 
 /** Gallery list, selection, and reuse-from-result actions for the studio store. */
 export type GallerySlice = {
@@ -40,7 +73,10 @@ export type GallerySlice = {
   ingestGalleryItem: (item: GalleryItem) => void
   /** Patch an existing row (e.g. async thumb backfill) without touching live preview. */
   patchGalleryItem: (item: GalleryItem) => void
-  handleDeleteGalleryItem: (id: string) => Promise<void>
+  /** Drop a row from the list; if it was selected, select its neighbor. */
+  removeGalleryItem: (id: string) => void
+  /** Hide an image now and delete it after the Undo toast (image goes to the trash). */
+  handleDeleteGalleryItem: (id: string) => void
   handleRevealGalleryItem: () => Promise<void>
   handleCopyGalleryImage: (id: string) => Promise<void>
   handleReuseGalleryPrompt: (item: GalleryItem) => void
@@ -72,6 +108,9 @@ export const createGallerySlice: StateCreator<
   },
 
   ingestGalleryItem: (item) => {
+    // A late host event (e.g. thumb backfill) must not resurrect an image
+    // that is waiting out its Undo window.
+    if (isDeletePending(galleryDeleteKey(item.id))) return
     studioRefs.livePreviewSrc = null
     studioRefs.pendingPreviewSrc = null
     set((s) => {
@@ -90,6 +129,7 @@ export const createGallerySlice: StateCreator<
   },
 
   patchGalleryItem: (item) => {
+    if (isDeletePending(galleryDeleteKey(item.id))) return
     set((s) => ({
       gallery: s.gallery.some((x) => x.id === item.id)
         ? s.gallery.map((x) => (x.id === item.id ? item : x))
@@ -97,27 +137,42 @@ export const createGallerySlice: StateCreator<
     }))
   },
 
-  handleDeleteGalleryItem: async (id) => {
-    const prev = get().gallery
-    const selectedWas = get().selectedGalleryId
-    // Drop from UI immediately; disk cleanup finishes in the background.
-    set({
-      gallery: prev.filter((item) => item.id !== id),
-      selectedGalleryId: selectedWas === id ? null : selectedWas,
-    })
-    if (selectedWas === id) flushPersistImageSession()
-    try {
-      await deleteGalleryItem(id)
-      notifySuccess("Image deleted")
-    } catch (e) {
-      set({
-        gallery: prev,
-        selectedGalleryId: selectedWas,
-      })
-      if (selectedWas === id) flushPersistImageSession()
-      notifyError(e instanceof Error ? e.message : String(e), "Delete failed")
-      throw e
+  removeGalleryItem: (id) => {
+    const { gallery, selectedGalleryId } = get()
+    const removed = gallery.find((item) => item.id === id)
+    if (!removed) return
+    const next = gallery.filter((item) => item.id !== id)
+    if (selectedGalleryId !== id) {
+      set({ gallery: next })
+      return
     }
+    set({ gallery: next, selectedGalleryId: neighborId(gallery, removed) })
+    flushPersistImageSession()
+  },
+
+  handleDeleteGalleryItem: (id) => {
+    const item = get().gallery.find((x) => x.id === id)
+    if (!item) return
+    const wasSelected = get().selectedGalleryId === id
+    // Hide now and move selection on; the host delete waits out the Undo window.
+    get().removeGalleryItem(id)
+    const movedTo = get().selectedGalleryId
+    scheduleUndoableDelete({
+      key: galleryDeleteKey(id),
+      title: "Image deleted",
+      commit: () => deleteGalleryItem(id),
+      restore: () => {
+        const s = get()
+        if (s.gallery.some((x) => x.id === id)) return
+        // Take selection back only if the user has not moved on since.
+        const reselect = wasSelected && s.selectedGalleryId === movedTo
+        set({
+          gallery: insertByCreatedAt(s.gallery, item),
+          ...(reselect ? { selectedGalleryId: id } : {}),
+        })
+        if (reselect) flushPersistImageSession()
+      },
+    })
   },
 
   handleRevealGalleryItem: async () => {

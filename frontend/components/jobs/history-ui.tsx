@@ -126,7 +126,7 @@ export function HistoryRow({
             {metaLine ? ` · ${metaLine}` : ""}
           </p>
         </div>
-        <WithTooltip label="Remove (Shift+click skips confirm)">
+        <WithTooltip label="Remove (Shift+click keeps images)">
           <Button
             type="button"
             size="icon-xs"

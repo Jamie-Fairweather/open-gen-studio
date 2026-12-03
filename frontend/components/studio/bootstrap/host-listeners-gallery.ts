@@ -21,10 +21,7 @@ export function registerGalleryListeners(
   })
 
   void onGalleryDeleted((id) => {
-    getStore().setGallery((prev) => prev.filter((item) => item.id !== id))
-    getStore().setSelectedGalleryId((current) =>
-      current === id ? null : current
-    )
+    getStore().removeGalleryItem(id)
   }).then((u) => {
     handles.unlistenGalleryDeleted = u
   })

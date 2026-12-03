@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { JobHistoryItem, JobQueueItem } from "@/lib/host"
+import type { UndoableDelete } from "@/lib/undo-delete"
 
 const listJobHistory = vi.fn(async (): Promise<JobHistoryItem[]> => [])
 const deleteJobHistoryItem = vi.fn(async () => {})
@@ -10,6 +11,19 @@ const onJobHistory = vi.fn(async () => () => {})
 const notifyError = vi.fn()
 const notifySuccess = vi.fn()
 let historyHandler: (() => void) | null = null
+
+// The Undo window itself is covered in lib/undo-delete.test.ts; here we only
+// capture what the dialog schedules and drive commit / undo by hand.
+const scheduled: UndoableDelete[] = []
+const pendingKeys = new Set<string>()
+
+vi.mock("@/lib/undo-delete", () => ({
+  scheduleUndoableDelete: (d: UndoableDelete) => {
+    scheduled.push(d)
+    pendingKeys.add(d.key)
+  },
+  isDeletePending: (key: string) => pendingKeys.has(key),
+}))
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
@@ -86,10 +100,60 @@ function hist(partial: Partial<JobHistoryItem> = {}): JobHistoryItem {
   }
 }
 
+function img(id: string, jobId: string) {
+  return {
+    id,
+    jobId,
+    path: `/${id}.png`,
+    thumbnailPath: null,
+    metadataJson: "{}",
+    createdAt: 0,
+  }
+}
+
 async function openDialog() {
   render(<JobQueueExpandDialog />)
   await act(async () => {
     useStudioStore.setState({ queueExpandOpen: true })
+  })
+}
+
+async function reopen() {
+  await act(async () => {
+    useStudioStore.setState({ queueExpandOpen: false })
+  })
+  await act(async () => {
+    useStudioStore.setState({ queueExpandOpen: true })
+  })
+}
+
+/** Labels of the history rows, top to bottom. */
+function rowLabels() {
+  return screen
+    .getAllByLabelText("Remove from history")
+    .map((btn) => btn.closest("li")!.querySelector("p")!.textContent)
+}
+
+function removeButtonFor(label: string) {
+  const row = screen
+    .getAllByLabelText("Remove from history")
+    .find((btn) => btn.closest("li")!.textContent!.includes(label))
+  return row!
+}
+
+async function commitLast() {
+  const d = scheduled.at(-1)!
+  pendingKeys.delete(d.key)
+  await act(async () => {
+    await d.commit()
+  })
+}
+
+async function undoLast() {
+  const d = scheduled.at(-1)!
+  pendingKeys.delete(d.key)
+  await act(async () => {
+    d.restore()
   })
 }
 
@@ -101,6 +165,8 @@ describe("JobQueueExpandDialog", () => {
     notifyError.mockReset()
     notifySuccess.mockReset()
     historyHandler = null
+    scheduled.length = 0
+    pendingKeys.clear()
     useStudioStore.setState({
       queueExpandOpen: false,
       jobQueue: [],
@@ -143,52 +209,150 @@ describe("JobQueueExpandDialog", () => {
     await user.click(screen.getByText("Clear"))
   })
 
-  it("deletes history with/without confirm and purges", async () => {
+  it("removes a row without images at once, with an Undo toast, and selects the next row", async () => {
     const user = userEvent.setup()
-    const withGallery = hist({
-      jobId: "g1",
-      label: "WithImg",
-      updatedAt: 2,
-      galleryItems: [
-        {
-          id: "img",
-          jobId: "g1",
-          path: "/a.png",
-          thumbnailPath: null,
-          metadataJson: "{}",
-          createdAt: 0,
-        },
-      ],
-    })
-    const failed = hist({
-      jobId: "f1",
-      status: "failed",
-      label: "Fail",
-      updatedAt: 3,
-    })
-    listJobHistory.mockResolvedValue([withGallery, failed])
+    listJobHistory.mockResolvedValue([
+      hist({ jobId: "a", label: "RowA", updatedAt: 3 }),
+      hist({ jobId: "b", label: "RowB", updatedAt: 2 }),
+      hist({ jobId: "c", label: "RowC", updatedAt: 1 }),
+    ])
     await openDialog()
-    await waitFor(() =>
-      expect(screen.getAllByText("WithImg").length).toBeGreaterThan(0)
-    )
+    await waitFor(() => expect(rowLabels()).toEqual(["RowA", "RowB", "RowC"]))
 
-    await user.click(screen.getAllByText("Fail")[0]!)
-    const removeBtns = screen.getAllByLabelText("Remove from history")
-    await user.click(removeBtns[1]!)
-    await waitFor(() =>
-      expect(deleteJobHistoryItem).toHaveBeenCalledWith("f1", false)
-    )
-    expect(notifySuccess).toHaveBeenCalledWith("Removed from history")
+    await user.click(screen.getAllByText("RowB")[0]!)
+    await user.click(removeButtonFor("RowB"))
 
-    await user.click(removeBtns[0]!)
-    expect(screen.getByText("Delete history item?")).toBeTruthy()
+    expect(screen.queryByRole("alertdialog")).toBeNull()
+    expect(rowLabels()).toEqual(["RowA", "RowC"])
+    // Detail pane follows the selection to the next row.
+    expect(screen.getAllByText("RowC").length).toBeGreaterThan(1)
+    expect(scheduled.at(-1)).toMatchObject({
+      key: "history:b",
+      title: "Removed from history",
+    })
+    expect(deleteJobHistoryItem).not.toHaveBeenCalled()
+
+    await commitLast()
+    expect(deleteJobHistoryItem).toHaveBeenCalledWith("b", false)
+  })
+
+  it("Undo puts the row back in order and a pending row stays hidden across refresh", async () => {
+    const user = userEvent.setup()
+    const rows = [
+      hist({ jobId: "a", label: "RowA", updatedAt: 3 }),
+      hist({ jobId: "b", label: "RowB", updatedAt: 2 }),
+      hist({ jobId: "c", label: "RowC", updatedAt: 1 }),
+    ]
+    listJobHistory.mockResolvedValue(rows)
+    await openDialog()
+    await waitFor(() => expect(rowLabels()).toHaveLength(3))
+
+    await user.click(removeButtonFor("RowB"))
+    expect(rowLabels()).toEqual(["RowA", "RowC"])
+
+    // A history refresh while the delete is pending must not bring it back.
+    await reopen()
+    await waitFor(() => expect(listJobHistory.mock.calls.length).toBe(2))
+    await waitFor(() => expect(rowLabels()).toEqual(["RowA", "RowC"]))
+
+    await undoLast()
+    expect(rowLabels()).toEqual(["RowA", "RowB", "RowC"])
+    expect(deleteJobHistoryItem).not.toHaveBeenCalled()
+
+    // Restore is a no-op when the row is already back.
+    await act(async () => {
+      scheduled.at(-1)!.restore()
+    })
+    expect(rowLabels()).toEqual(["RowA", "RowB", "RowC"])
+
+    // Deleting the last row restores it at the end.
+    await user.click(removeButtonFor("RowC"))
+    expect(rowLabels()).toEqual(["RowA", "RowB"])
+    await undoLast()
+    expect(rowLabels()).toEqual(["RowA", "RowB", "RowC"])
+  })
+
+  it("a row with images asks whether to keep them", async () => {
+    const user = userEvent.setup()
+    listJobHistory.mockResolvedValue([
+      hist({
+        jobId: "one",
+        label: "OneImg",
+        updatedAt: 3,
+        galleryItems: [img("i1", "one")],
+      }),
+      hist({
+        jobId: "two",
+        label: "TwoImg",
+        updatedAt: 2,
+        galleryItems: [img("i2", "two"), img("i3", "two")],
+      }),
+    ])
+    await openDialog()
+    await waitFor(() => expect(rowLabels()).toHaveLength(2))
+
+    // Cancel leaves everything alone.
+    await user.click(removeButtonFor("OneImg"))
+    const dialog = screen.getByRole("alertdialog")
+    expect(within(dialog).getByText("Delete history item?")).toBeTruthy()
+    expect(within(dialog).getByText(/This job made an image\./)).toBeTruthy()
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }))
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+    expect(scheduled).toHaveLength(0)
+
+    // Keep image: row goes, image stays.
+    await user.click(removeButtonFor("OneImg"))
     await user.click(
       within(screen.getByRole("alertdialog")).getByRole("button", {
-        name: /Delete/i,
+        name: "Keep image",
       })
     )
+    expect(scheduled.at(-1)).toMatchObject({
+      title: "Removed from history",
+      description: "Kept the image in the gallery",
+    })
+    await commitLast()
+    expect(deleteJobHistoryItem).toHaveBeenLastCalledWith("one", false)
+
+    // Delete images: both go (to the Recycle Bin, on the host side).
+    await user.click(removeButtonFor("TwoImg"))
+    expect(
+      within(screen.getByRole("alertdialog")).getByText(/made 2 images/)
+    ).toBeTruthy()
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Delete images",
+      })
+    )
+    expect(scheduled.at(-1)).toMatchObject({
+      title: "Job and 2 images deleted",
+      description: undefined,
+    })
+    await commitLast()
+    expect(deleteJobHistoryItem).toHaveBeenLastCalledWith("two", true)
+  })
+
+  it("Shift+click removes a row with images without asking and keeps them", async () => {
+    const user = userEvent.setup()
+    listJobHistory.mockResolvedValue([
+      hist({
+        jobId: "g",
+        label: "WithImg",
+        galleryItems: [img("i", "g")],
+      }),
+    ])
+    await openDialog()
+    await waitFor(() => expect(rowLabels()).toHaveLength(1))
+
+    await user.keyboard("{Shift>}")
+    await user.click(removeButtonFor("WithImg"))
+    await user.keyboard("{/Shift}")
+
+    expect(screen.queryByRole("alertdialog")).toBeNull()
+    await commitLast()
+    expect(deleteJobHistoryItem).toHaveBeenCalledWith("g", false)
     await waitFor(() =>
-      expect(deleteJobHistoryItem).toHaveBeenCalledWith("g1", true)
+      expect(screen.getByText("No finished jobs yet.")).toBeTruthy()
     )
   })
 
@@ -210,7 +374,21 @@ describe("JobQueueExpandDialog", () => {
     await user.click(within(confirm).getByRole("button", { name: /Delete/i }))
     await waitFor(() => expect(notifyError).toHaveBeenCalledWith("purge fail"))
 
-    clearJobHistory.mockResolvedValueOnce(undefined)
+    clearJobHistory.mockRejectedValueOnce("purge bad")
+    await user.click(screen.getByText(/Purge cancelled/))
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: /Delete/i,
+      })
+    )
+    await waitFor(() => expect(notifyError).toHaveBeenCalledWith("purge bad"))
+
+    await user.click(screen.getByText(/Purge cancelled/))
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: /Cancel/i,
+      })
+    )
     await user.click(screen.getByText(/Purge cancelled/))
     await user.click(
       within(screen.getByRole("alertdialog")).getByRole("button", {
@@ -219,6 +397,7 @@ describe("JobQueueExpandDialog", () => {
     )
     await waitFor(() => expect(clearJobHistory).toHaveBeenCalledWith(true))
     expect(notifySuccess).toHaveBeenCalledWith("Purged cancelled & failed")
+    expect(rowLabels()).toEqual(["Ok"])
   })
 
   it("clears pending history timer on close and keeps selected after purge", async () => {
@@ -243,10 +422,6 @@ describe("JobQueueExpandDialog", () => {
     })
     vi.useRealTimers()
 
-    listJobHistory.mockResolvedValue([
-      hist({ jobId: "ok1", status: "completed", label: "Keep", updatedAt: 20 }),
-      hist({ jobId: "bad1", status: "failed", label: "Drop", updatedAt: 21 }),
-    ])
     await act(async () => {
       useStudioStore.setState({ queueExpandOpen: true })
     })
@@ -263,43 +438,8 @@ describe("JobQueueExpandDialog", () => {
     await waitFor(() => expect(clearJobHistory).toHaveBeenCalledWith(true))
   })
 
-  it("deleteHistory error and empty history message", async () => {
-    const user = userEvent.setup()
-    listJobHistory.mockResolvedValue([
-      hist({ jobId: "x1", label: "Solo", updatedAt: 6 }),
-    ])
-    deleteJobHistoryItem.mockRejectedValueOnce(new Error("del"))
-    await openDialog()
-    await waitFor(() =>
-      expect(screen.getAllByText("Solo").length).toBeGreaterThan(0)
-    )
-    await user.click(screen.getAllByLabelText("Remove from history")[0]!)
-    await waitFor(() => expect(notifyError).toHaveBeenCalledWith("del"))
-
-    await act(async () => {
-      useStudioStore.setState({ queueExpandOpen: false })
-    })
-    listJobHistory.mockResolvedValue([])
-    await act(async () => {
-      useStudioStore.setState({ queueExpandOpen: true })
-    })
-    await waitFor(() =>
-      expect(screen.getByText("No finished jobs yet.")).toBeTruthy()
-    )
-
-    listJobHistory.mockRejectedValueOnce(new Error("list fail"))
-    await act(async () => {
-      useStudioStore.setState({ queueExpandOpen: false })
-    })
-    await act(async () => {
-      useStudioStore.setState({ queueExpandOpen: true })
-    })
-    await waitFor(() => expect(listJobHistory).toHaveBeenCalled())
-  })
-
-  it("scheduled refresh and delete without gallery", async () => {
+  it("debounces refresh, shows empty history, and survives a list failure", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     listJobHistory.mockResolvedValue([
       hist({ jobId: "solo", label: "Solo", updatedAt: 7 }),
     ])
@@ -308,225 +448,35 @@ describe("JobQueueExpandDialog", () => {
       expect(screen.getAllByText("Solo").length).toBeGreaterThan(0)
     )
     historyHandler?.()
-    await act(async () => {
-      vi.advanceTimersByTime(150)
-    })
-    expect(listJobHistory.mock.calls.length).toBeGreaterThan(1)
-
-    deleteJobHistoryItem.mockRejectedValueOnce("bad")
-    listJobHistory.mockResolvedValue([
-      hist({
-        jobId: "plain",
-        label: "Plain",
-        updatedAt: 8,
-        galleryItems: [],
-      }),
-    ])
-    await act(async () => {
-      useStudioStore.setState({ queueExpandOpen: false })
-    })
-    await act(async () => {
-      useStudioStore.setState({ queueExpandOpen: true })
-    })
-    await waitFor(() =>
-      expect(screen.getAllByText("Plain").length).toBeGreaterThan(0)
-    )
-    await user.click(screen.getAllByLabelText("Remove from history")[0]!)
-    await waitFor(() => expect(notifyError).toHaveBeenCalledWith("bad"))
-
-    deleteJobHistoryItem.mockRejectedValueOnce(new Error("alert fail"))
-    listJobHistory.mockResolvedValue([
-      hist({
-        jobId: "g2",
-        label: "Gallery",
-        updatedAt: 9,
-        galleryItems: [
-          {
-            id: "img2",
-            jobId: "g2",
-            path: "/b.png",
-            thumbnailPath: null,
-            metadataJson: "{}",
-            createdAt: 0,
-          },
-        ],
-      }),
-    ])
-    await act(async () => {
-      useStudioStore.setState({ queueExpandOpen: false })
-    })
-    await act(async () => {
-      useStudioStore.setState({ queueExpandOpen: true })
-    })
-    await waitFor(() =>
-      expect(screen.getAllByText("Gallery").length).toBeGreaterThan(0)
-    )
-    await user.click(screen.getAllByLabelText("Remove from history")[0]!)
-    await user.click(
-      within(screen.getByRole("alertdialog")).getByRole("button", {
-        name: /Delete/i,
-      })
-    )
-    await waitFor(() => expect(notifyError).toHaveBeenCalledWith("alert fail"))
-
-    vi.useRealTimers()
-  })
-
-  it("covers queue refresh debounce and non-selected delete", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
-    listJobHistory.mockResolvedValue([
-      hist({ jobId: "keep", label: "Keep", updatedAt: 10 }),
-      hist({ jobId: "drop", label: "Drop", updatedAt: 11, galleryItems: [] }),
-    ])
-    await openDialog()
-    await waitFor(() =>
-      expect(screen.getAllByText("Keep").length).toBeGreaterThan(0)
-    )
-    await user.click(screen.getAllByText("Keep")[0]!)
-    historyHandler?.()
     historyHandler?.()
     await act(async () => {
       vi.advanceTimersByTime(150)
     })
-    expect(listJobHistory.mock.calls.length).toBeGreaterThan(1)
-
-    await user.click(screen.getAllByText("Drop")[0]!)
-    const removes = screen.getAllByLabelText("Remove from history")
-    await user.click(removes[removes.length - 1]!)
-    await waitFor(() =>
-      expect(deleteJobHistoryItem).toHaveBeenCalledWith("drop", false)
-    )
-
-    clearJobHistory.mockRejectedValueOnce("purge bad")
-    listJobHistory.mockResolvedValue([
-      hist({ jobId: "keep", label: "Keep", updatedAt: 10 }),
-      hist({ jobId: "bad", status: "failed", label: "Bad", updatedAt: 12 }),
-    ])
-    await act(async () => {
-      useStudioStore.setState({ queueExpandOpen: false })
-    })
-    await act(async () => {
-      useStudioStore.setState({ queueExpandOpen: true })
-    })
-    await waitFor(() =>
-      expect(screen.getAllByText("Bad").length).toBeGreaterThan(0)
-    )
-    await user.click(screen.getByText(/Purge cancelled/))
-    await user.click(
-      within(screen.getByRole("alertdialog")).getByRole("button", {
-        name: /Cancel/i,
-      })
-    )
-    await user.click(screen.getByText(/Purge cancelled/))
-    await user.click(
-      within(screen.getByRole("alertdialog")).getByRole("button", {
-        name: /Delete/i,
-      })
-    )
-    await waitFor(() => expect(notifyError).toHaveBeenCalledWith("purge bad"))
-
+    expect(listJobHistory.mock.calls.length).toBe(2)
     vi.useRealTimers()
+
+    listJobHistory.mockResolvedValue([])
+    await reopen()
+    await waitFor(() =>
+      expect(screen.getByText("No finished jobs yet.")).toBeTruthy()
+    )
+
+    listJobHistory.mockRejectedValueOnce(new Error("list fail"))
+    await reopen()
+    await waitFor(() => expect(listJobHistory).toHaveBeenCalled())
   })
 
-  it("confirm delete cancel, non-selected gallery delete, and solo purge selection", async () => {
+  it("purging the only row clears the selection", async () => {
     const user = userEvent.setup()
-    const galleryThumb = [
-      {
-        id: "img",
-        jobId: "g-other",
-        path: "/a.png",
-        thumbnailPath: null,
-        metadataJson: "{}",
-        createdAt: 0,
-      },
-    ]
-    listJobHistory.mockResolvedValue([
-      hist({
-        jobId: "plain-a",
-        label: "PlainA",
-        updatedAt: 11,
-        galleryItems: [],
-      }),
-      hist({
-        jobId: "plain-b",
-        label: "PlainB",
-        updatedAt: 12,
-        galleryItems: [],
-      }),
-    ])
-    await openDialog()
-    await waitFor(() =>
-      expect(screen.getAllByText("PlainA").length).toBeGreaterThan(0)
-    )
-    await user.click(screen.getAllByText("PlainA")[0]!)
-    const plainRemoves = screen.getAllByLabelText("Remove from history")
-    await user.click(plainRemoves[plainRemoves.length - 1]!, { shiftKey: true })
-    await waitFor(() =>
-      expect(deleteJobHistoryItem).toHaveBeenCalledWith("plain-b", false)
-    )
-
-    listJobHistory.mockResolvedValue([
-      hist({
-        jobId: "g-sel",
-        label: "Selected",
-        updatedAt: 12,
-        galleryItems: galleryThumb,
-      }),
-      hist({
-        jobId: "g-other",
-        label: "Other",
-        updatedAt: 13,
-        galleryItems: galleryThumb.map((g) => ({ ...g, jobId: "g-other" })),
-      }),
-    ])
-    await act(async () => {
-      useStudioStore.setState({ queueExpandOpen: false })
-    })
-    await act(async () => {
-      useStudioStore.setState({ queueExpandOpen: true })
-    })
-    await waitFor(() =>
-      expect(screen.getAllByText("Selected").length).toBeGreaterThan(0)
-    )
-    await user.click(screen.getAllByText("Selected")[0]!)
-    const removes = screen.getAllByLabelText("Remove from history")
-    await user.click(removes[removes.length - 1]!)
-    expect(screen.getByText("Delete history item?")).toBeTruthy()
-    await user.click(
-      within(screen.getByRole("alertdialog")).getByRole("button", {
-        name: /Cancel/i,
-      })
-    )
-    await waitFor(() =>
-      expect(screen.queryByText("Delete history item?")).toBeNull()
-    )
-
-    await user.click(removes[removes.length - 1]!)
-    await user.click(
-      within(screen.getByRole("alertdialog")).getByRole("button", {
-        name: /Delete/i,
-      })
-    )
-    await waitFor(() =>
-      expect(deleteJobHistoryItem).toHaveBeenCalledWith("g-other", true)
-    )
-
     listJobHistory.mockResolvedValue([
       hist({ jobId: "bad", status: "failed", label: "Bad", updatedAt: 14 }),
       hist({ jobId: "ok", status: "completed", label: "Ok", updatedAt: 15 }),
     ])
-    await act(async () => {
-      useStudioStore.setState({ queueExpandOpen: false })
-    })
-    await act(async () => {
-      useStudioStore.setState({ queueExpandOpen: true })
-    })
+    await openDialog()
     await waitFor(() =>
       expect(screen.getAllByText("Bad").length).toBeGreaterThan(0)
     )
     await user.click(screen.getAllByText("Bad")[0]!)
-    clearJobHistory.mockResolvedValueOnce(undefined)
     await user.click(screen.getByText(/Purge cancelled/))
     await user.click(
       within(screen.getByRole("alertdialog")).getByRole("button", {
@@ -534,26 +484,7 @@ describe("JobQueueExpandDialog", () => {
       })
     )
     await waitFor(() => expect(clearJobHistory).toHaveBeenCalledWith(true))
-    await waitFor(() =>
-      expect(screen.getAllByText("Ok").length).toBeGreaterThan(0)
-    )
-
-    listJobHistory.mockResolvedValue([
-      hist({ jobId: "solo", label: "Solo", updatedAt: 16, galleryItems: [] }),
-    ])
-    await act(async () => {
-      useStudioStore.setState({ queueExpandOpen: false })
-    })
-    await act(async () => {
-      useStudioStore.setState({ queueExpandOpen: true })
-    })
-    await waitFor(() =>
-      expect(screen.getAllByText("Solo").length).toBeGreaterThan(0)
-    )
-    await user.click(screen.getAllByLabelText("Remove from history")[0]!)
-    await waitFor(() =>
-      expect(deleteJobHistoryItem).toHaveBeenCalledWith("solo", false)
-    )
+    await waitFor(() => expect(rowLabels()).toEqual(["Ok"]))
 
     listJobHistory.mockResolvedValue([
       hist({
@@ -563,22 +494,18 @@ describe("JobQueueExpandDialog", () => {
         updatedAt: 17,
       }),
     ])
-    await act(async () => {
-      useStudioStore.setState({ queueExpandOpen: false })
-    })
-    await act(async () => {
-      useStudioStore.setState({ queueExpandOpen: true })
-    })
+    await reopen()
     await waitFor(() =>
       expect(screen.getAllByText("OnlyFail").length).toBeGreaterThan(0)
     )
-    clearJobHistory.mockResolvedValueOnce(undefined)
     await user.click(screen.getByText(/Purge cancelled/))
     await user.click(
       within(screen.getByRole("alertdialog")).getByRole("button", {
         name: /Delete/i,
       })
     )
-    await waitFor(() => expect(clearJobHistory).toHaveBeenCalledWith(true))
+    await waitFor(() =>
+      expect(screen.getByText("No finished jobs yet.")).toBeTruthy()
+    )
   })
 })

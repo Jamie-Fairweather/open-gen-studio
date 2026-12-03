@@ -1,0 +1,121 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+const toastManager = vi.hoisted(() => ({
+  add: vi.fn(),
+  close: vi.fn(),
+}))
+vi.mock("@/components/ui/toast", () => ({ toastManager }))
+
+const notifyError = vi.hoisted(() => vi.fn())
+vi.mock("@/lib/notify", () => ({ notifyError }))
+
+import {
+  UNDO_DELETE_MS,
+  isDeletePending,
+  scheduleUndoableDelete,
+  undoDelete,
+} from "./undo-delete"
+
+/** Click the Undo button on the toast that was added last. */
+function clickUndo() {
+  const toast = toastManager.add.mock.calls.at(-1)![0]
+  toast.actionProps.onClick()
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.clearAllMocks()
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe("scheduleUndoableDelete", () => {
+  it("shows an Undo toast and commits after the window", async () => {
+    const commit = vi.fn(async () => {})
+    const restore = vi.fn()
+    scheduleUndoableDelete({
+      key: "a",
+      title: "Image deleted",
+      commit,
+      restore,
+    })
+
+    expect(toastManager.add).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "undo-delete:a",
+        title: "Image deleted",
+        timeout: 0,
+        actionProps: expect.objectContaining({ children: "Undo" }),
+      })
+    )
+    expect(isDeletePending("a")).toBe(true)
+    expect(commit).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(UNDO_DELETE_MS)
+    expect(commit).toHaveBeenCalledTimes(1)
+    expect(restore).not.toHaveBeenCalled()
+    expect(toastManager.close).toHaveBeenCalledWith("undo-delete:a")
+    expect(isDeletePending("a")).toBe(false)
+  })
+
+  it("Undo restores and never commits", async () => {
+    const commit = vi.fn(async () => {})
+    const restore = vi.fn()
+    scheduleUndoableDelete({ key: "b", title: "x", commit, restore })
+
+    clickUndo()
+    expect(restore).toHaveBeenCalledTimes(1)
+    expect(toastManager.close).toHaveBeenCalledWith("undo-delete:b")
+    expect(isDeletePending("b")).toBe(false)
+
+    await vi.advanceTimersByTimeAsync(UNDO_DELETE_MS * 2)
+    expect(commit).not.toHaveBeenCalled()
+    expect(undoDelete("b")).toBe(false)
+  })
+
+  it("a failed commit restores and shows an error toast", async () => {
+    const restore = vi.fn()
+    scheduleUndoableDelete({
+      key: "c",
+      title: "x",
+      commit: () => Promise.reject(new Error("disk said no")),
+      restore,
+    })
+    await vi.advanceTimersByTimeAsync(UNDO_DELETE_MS)
+    expect(restore).toHaveBeenCalledTimes(1)
+    expect(notifyError).toHaveBeenCalledWith("disk said no", "Delete failed")
+
+    scheduleUndoableDelete({
+      key: "d",
+      title: "x",
+      commit: () => Promise.reject("plain"),
+      restore,
+      errorTitle: "Nope",
+      delayMs: 10,
+    })
+    await vi.advanceTimersByTimeAsync(10)
+    expect(notifyError).toHaveBeenCalledWith("plain", "Nope")
+  })
+
+  it("scheduling the same key again replaces the first", async () => {
+    const first = vi.fn(async () => {})
+    const second = vi.fn(async () => {})
+    scheduleUndoableDelete({
+      key: "e",
+      title: "x",
+      commit: first,
+      restore: vi.fn(),
+    })
+    scheduleUndoableDelete({
+      key: "e",
+      title: "x",
+      commit: second,
+      restore: vi.fn(),
+    })
+    await vi.advanceTimersByTimeAsync(UNDO_DELETE_MS)
+    expect(first).not.toHaveBeenCalled()
+    expect(second).toHaveBeenCalledTimes(1)
+  })
+})

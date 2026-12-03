@@ -26,7 +26,8 @@ type GalleryPanelProps = {
   items: GalleryItem[]
   selectedId: string | null
   onSelect: (id: string | null) => void
-  onDelete: (id: string) => Promise<void>
+  /** Hides the image at once; the store owns the Undo toast and the real delete. */
+  onDelete: (id: string) => void
   onCopy: (id: string) => void | Promise<void>
   onReveal: () => void | Promise<void>
   onReusePrompt: (item: GalleryItem) => void
@@ -45,7 +46,7 @@ type GalleryTileProps = {
   canReusePrompt: boolean
   canReuseSettings: boolean
   onSelect: (id: string | null) => void
-  onDelete: (id: string) => void | Promise<void>
+  onDelete: (id: string) => void
   onCopy: (id: string) => void | Promise<void>
   onReusePrompt: (item: GalleryItem) => void
   onReuseSettings: (item: GalleryItem) => void
@@ -160,7 +161,7 @@ const GalleryTile = memo(function GalleryTile({
           size="icon-xs"
           variant="destructive"
           className="absolute end-1.5 top-1.5 z-20 rounded-md opacity-0 shadow-md transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
-          onClick={() => void onDelete(item.id)}
+          onClick={() => onDelete(item.id)}
           aria-label="Delete"
         >
           <Trash2Icon />

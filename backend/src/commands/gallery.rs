@@ -132,10 +132,27 @@ fn remove_empty_gallery_folder(path: &std::path::Path, job_id: Option<&str>) {
     }
 }
 
+/// Remove a deleted gallery row's files: the image goes to the OS Recycle Bin /
+/// Trash so it can still be recovered; generated thumbnails are plain deleted.
+///
+/// Runs COM / shell work on Windows, so call it from a spawned thread rather
+/// than the main (UI) thread.
 pub(crate) fn remove_gallery_files(item: &GalleryItem) {
+    remove_gallery_files_with(item, |path| trash::delete(path).map_err(|e| e.to_string()));
+}
+
+/// [`remove_gallery_files`] with the trash step injected (tests use a fake).
+/// If trashing fails the image is left where it is: never fall back to a
+/// permanent delete.
+fn remove_gallery_files_with(item: &GalleryItem, trash_file: impl Fn(&Path) -> Result<(), String>) {
     let path = PathBuf::from(&item.path);
     if path.is_file() {
-        let _ = fs::remove_file(&path);
+        if let Err(e) = trash_file(&path) {
+            log::warn!(
+                "could not move gallery image to the trash, leaving it in place: {}: {e}",
+                path.display()
+            );
+        }
     }
     if let Some(thumb) = item.thumbnail_path.as_deref() {
         let thumb = PathBuf::from(thumb);
@@ -163,15 +180,15 @@ pub fn delete_gallery_item(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<(), String> {
+    // One transaction: the image row, plus its job's history row once the job
+    // has no images left (see `Db::delete_gallery_item`).
     let item = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
         db.delete_gallery_item(&id)?
     };
     if let Some(item) = item {
-        // Two-way link: removing a gallery image drops the completed job history row.
-        if let Some(job_id) = item.job_id.as_deref() {
-            let db = state.db.lock().map_err(|e| e.to_string())?;
-            let _ = db.delete_job_by_id_if_history(job_id);
+        if item.job_id.is_some() {
+            // The job's history entry lists its images, so it changed either way.
             let _ = app.emit("jobs://history", true);
         }
         // Notify UI before disk I/O so deletes feel instant.
@@ -239,4 +256,62 @@ pub fn copy_gallery_image_to_clipboard(
         })
         .map_err(|e| format!("copy image failed: {e}"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    fn temp_dir() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ogs-gallery-files-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(dir.join("previews")).unwrap();
+        dir
+    }
+
+    fn item_in(dir: &Path) -> GalleryItem {
+        let image = dir.join("img.png");
+        let thumb = dir.join("previews").join("img.jpg");
+        fs::write(&image, b"png").unwrap();
+        fs::write(&thumb, b"jpg").unwrap();
+        GalleryItem {
+            id: "g1".into(),
+            job_id: None,
+            path: image.to_string_lossy().into_owned(),
+            thumbnail_path: Some(thumb.to_string_lossy().into_owned()),
+            metadata_json: "{}".into(),
+            created_at: 0,
+        }
+    }
+
+    #[test]
+    fn image_goes_to_trash_and_thumbnail_is_removed() {
+        let dir = temp_dir();
+        let item = item_in(&dir);
+        let trashed = RefCell::new(Vec::new());
+
+        // Fake trash: record the path, then remove it like the real bin would.
+        remove_gallery_files_with(&item, |p| {
+            trashed.borrow_mut().push(p.to_path_buf());
+            fs::remove_file(p).map_err(|e| e.to_string())
+        });
+
+        assert_eq!(*trashed.borrow(), vec![PathBuf::from(&item.path)]);
+        assert!(!Path::new(item.thumbnail_path.as_deref().unwrap()).exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn image_is_kept_when_trash_fails() {
+        let dir = temp_dir();
+        let item = item_in(&dir);
+
+        remove_gallery_files_with(&item, |_| Err("no recycle bin".into()));
+
+        assert!(
+            Path::new(&item.path).is_file(),
+            "a failed trash must never become a permanent delete"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

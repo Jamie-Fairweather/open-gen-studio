@@ -141,6 +141,13 @@ impl Db {
         port: Option<i64>,
     ) -> Result<RuntimeInstall, String> {
         if let Some(existing) = self.get_runtime_by_engine(engine)? {
+            // A start error from before the reinstall says nothing about the new files.
+            self.conn
+                .execute(
+                    "UPDATE runtime_installs SET last_start_error = NULL WHERE id = ?1",
+                    params![existing.id],
+                )
+                .map_err(|e| e.to_string())?;
             return self.set_runtime_install_state(
                 &existing.id,
                 RuntimeInstallState::Installing,
@@ -248,11 +255,15 @@ mod tests {
     fn reinstall_marks_existing_row_installing() {
         let (db, dir) = tmp_db();
         let rt = installed_row(&db);
+        db.update_runtime_status(&rt.id, RuntimeStatus::Stopped, None, Some("timed out"))
+            .unwrap();
         let row = db
             .begin_runtime_install("comfyui", "v2", Some(8188))
             .unwrap();
         assert_eq!(row.id, rt.id);
         assert_eq!(row.install_state, RuntimeInstallState::Installing);
+        // The old start error would otherwise bring the banner back once the reinstall ends.
+        assert!(row.last_start_error.is_none());
         assert_eq!(row.install_path, rt.install_path);
         assert!(row.ensure_installed().is_err());
         let _ = fs::remove_dir_all(&dir);

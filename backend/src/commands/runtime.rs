@@ -142,6 +142,11 @@ pub fn start_comfyui(app: AppHandle, state: State<'_, AppState>) -> Result<Runti
         match result {
             Ok(()) => {
                 if let Ok(db) = state.db.lock() {
+                    // Re-check under the DB lock: Stop writes "stopped" after it bumps the
+                    // token, so a Stop that landed after the check above can't be overwritten.
+                    if !comfy::is_current_start(&state.processes, token) {
+                        return;
+                    }
                     if let Ok(updated) = db.update_runtime_status(
                         &runtime_id,
                         RuntimeStatus::Running,

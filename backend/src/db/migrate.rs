@@ -150,9 +150,14 @@ impl Db {
             // Split install state from process state. Before v5 only a failed *start*
             // wrote status 'error' (install failures lived on the download job), so it
             // becomes a start error on an installed runtime, not a broken install.
-            self.conn
-                .execute_batch(
-                    r#"
+            // One transaction: a crash between the two ALTERs would otherwise leave a
+            // half-migrated table that fails "duplicate column" on every later launch.
+            let tx = self
+                .conn
+                .unchecked_transaction()
+                .map_err(|e| e.to_string())?;
+            tx.execute_batch(
+                r#"
                     ALTER TABLE runtime_installs
                       ADD COLUMN install_state TEXT NOT NULL DEFAULT 'installed';
                     ALTER TABLE runtime_installs ADD COLUMN last_start_error TEXT;
@@ -163,11 +168,11 @@ impl Db {
                     UPDATE runtime_installs SET status = 'stopped'
                       WHERE status NOT IN ('starting', 'running');
                     "#,
-                )
+            )
+            .map_err(|e| e.to_string())?;
+            tx.pragma_update(None, "user_version", 5)
                 .map_err(|e| e.to_string())?;
-            self.conn
-                .pragma_update(None, "user_version", 5)
-                .map_err(|e| e.to_string())?;
+            tx.commit().map_err(|e| e.to_string())?;
         }
 
         Ok(())

@@ -25,6 +25,13 @@ export type SettingsTokenCardProps = {
   savingLabel: string
   externalLabel: string
   externalUrl: string
+  /**
+   * Environment variable also supplying a token (e.g. `HF_TOKEN`). Downloads use it
+   * whenever nothing is saved, so Clear alone can't stop it.
+   */
+  envVar?: string | null
+  /** Why the saved token couldn't be read from the OS credential store. */
+  readError?: string | null
 }
 
 /** Credential card for one provider token. Persist and clear stay with the parent. */
@@ -46,7 +53,10 @@ export function SettingsTokenCard({
   savingLabel,
   externalLabel,
   externalUrl,
+  envVar,
+  readError,
 }: SettingsTokenCardProps) {
+  const envName = envVar ? <code className="font-mono">{envVar}</code> : null
   return (
     <div className="rounded-xl border p-4">
       <p className="font-medium">{title}</p>
@@ -54,10 +64,34 @@ export function SettingsTokenCard({
       <p className="mt-2 text-xs">
         {hasToken ? (
           <span className="text-foreground">{savedLabel}</span>
+        ) : envName ? (
+          <span className="text-foreground">
+            Using the {envName} environment variable
+          </span>
         ) : (
           <span className="text-muted-foreground">Not set</span>
         )}
       </p>
+      {readError ? (
+        <p role="alert" className="mt-2 text-xs text-destructive">
+          Couldn&apos;t read the saved token from the OS credential store:{" "}
+          {readError}
+        </p>
+      ) : null}
+      {envName ? (
+        <p className="mt-2 text-xs text-muted-foreground">
+          {hasToken ? (
+            <>
+              {envName} is also set. Downloads use the saved token first, and
+              fall back to {envName} after Clear.
+            </>
+          ) : (
+            <>Downloads use {envName} because no token is saved here.</>
+          )}{" "}
+          To stop that, remove {envName} from your system environment variables
+          and restart Open Gen Studio.
+        </p>
+      ) : null}
       <label className="mt-3 flex flex-col gap-1.5 text-xs">
         <span className="text-muted-foreground">{fieldLabel}</span>
         <Input

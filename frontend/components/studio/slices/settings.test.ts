@@ -3,10 +3,8 @@ import type { BlueprintModelEntry } from "@/lib/host"
 import type { HostFns } from "@/test/mocks/host"
 
 const host = vi.hoisted(() => ({
-  providerTokenStatus: vi.fn(async () => ({
-    huggingface: false,
-    civitai: false,
-  })),
+  // Implementation set in beforeEach (needs fixtures, which load after hoisting).
+  providerTokenStatus: vi.fn<HostFns["providerTokenStatus"]>(),
   setProviderToken: vi.fn(async () => {}),
   clearProviderToken: vi.fn(async () => {}),
   ensureDownload: vi.fn(async () => ({
@@ -31,7 +29,7 @@ vi.mock("@/lib/notify", async () => {
 
 import { notifyError, notifySuccess } from "@/lib/notify"
 import { createTestStudioStore } from "@/test/create-test-store"
-import { makeBlueprintDetail } from "@/test/fixtures"
+import { makeBlueprintDetail, makeProviderTokenStatus } from "@/test/fixtures"
 
 /** A blueprint model row; only `gated` and `url` matter to these tests. */
 function model(gated: boolean, url?: string): BlueprintModelEntry {
@@ -59,13 +57,38 @@ beforeEach(() => {
       ],
     })
   )
-  host.providerTokenStatus.mockImplementation(async () => ({
-    huggingface: false,
-    civitai: false,
-  }))
+  host.providerTokenStatus.mockImplementation(async () =>
+    makeProviderTokenStatus()
+  )
 })
 
 describe("createSettingsSlice", () => {
+  it("keeps env-var and credential-store-error status for Settings", async () => {
+    const store = createTestStudioStore()
+    host.providerTokenStatus.mockResolvedValueOnce(
+      makeProviderTokenStatus({
+        civitai: true,
+        huggingfaceEnvVar: "HF_TOKEN",
+        civitaiError: "Access is denied.",
+      })
+    )
+    await store.getState().refreshProviderTokenStatus()
+    expect(store.getState()).toMatchObject({
+      hasHfToken: false,
+      hfTokenEnvVar: "HF_TOKEN",
+      hfTokenReadError: null,
+      hasCivitaiToken: true,
+      civitaiTokenEnvVar: null,
+      civitaiTokenReadError: "Access is denied.",
+    })
+
+    // A successful save proves the store works again.
+    store.setState({ civitaiToken: "key" })
+    await store.getState().handleSaveCivitaiToken()
+    expect(store.getState().civitaiTokenReadError).toBeNull()
+    expect(store.getState().hfTokenEnvVar).toBe("HF_TOKEN")
+  })
+
   it("token CRUD, gated install flow, and dialog confirms", async () => {
     const store = createTestStudioStore()
     const s = store.getState()
@@ -140,10 +163,9 @@ describe("createSettingsSlice", () => {
       ],
       hasHfToken: false,
     })
-    host.providerTokenStatus.mockResolvedValue({
-      huggingface: false,
-      civitai: false,
-    })
+    host.providerTokenStatus.mockResolvedValue(
+      makeProviderTokenStatus({ huggingface: false, civitai: false })
+    )
     await store.getState().handleInstallBlueprint("bp1")
     expect(store.getState().hfTokenDialogOpen).toBe(true)
 
@@ -173,10 +195,9 @@ describe("createSettingsSlice", () => {
       hasHfToken: true,
       gatedTermsAcked: true,
     })
-    host.providerTokenStatus.mockResolvedValue({
-      huggingface: true,
-      civitai: true,
-    })
+    host.providerTokenStatus.mockResolvedValue(
+      makeProviderTokenStatus({ huggingface: true, civitai: true })
+    )
     await store.getState().handleInstallBlueprint("civ-ok")
 
     host.getBlueprint.mockImplementation(async (id: string) => {
@@ -223,10 +244,9 @@ describe("createSettingsSlice", () => {
         ],
       })
     })
-    host.providerTokenStatus.mockImplementation(async () => ({
-      huggingface: true,
-      civitai: false,
-    }))
+    host.providerTokenStatus.mockImplementation(async () =>
+      makeProviderTokenStatus({ huggingface: true, civitai: false })
+    )
 
     store.setState({
       blueprints: [
@@ -313,10 +333,9 @@ describe("createSettingsSlice", () => {
       hasHfToken: true,
       gatedTermsAcked: true,
     })
-    host.providerTokenStatus.mockResolvedValue({
-      huggingface: true,
-      civitai: true,
-    })
+    host.providerTokenStatus.mockResolvedValue(
+      makeProviderTokenStatus({ huggingface: true, civitai: true })
+    )
     await store.getState().handleInstallBlueprint("ok")
 
     store.setState({ pendingInstallId: null, gatedModelDialogOpen: true })
@@ -345,10 +364,9 @@ describe("createSettingsSlice", () => {
       hasHfToken: true,
       gatedTermsAcked: true,
     })
-    host.providerTokenStatus.mockResolvedValueOnce({
-      huggingface: false,
-      civitai: false,
-    })
+    host.providerTokenStatus.mockResolvedValueOnce(
+      makeProviderTokenStatus({ huggingface: false, civitai: false })
+    )
     await store.getState().handleGatedModelDialogConfirm()
 
     store.setState({
@@ -358,10 +376,9 @@ describe("createSettingsSlice", () => {
       gatedTermsAcked: true,
       blueprints: [{ id: "bp3", requiresHfToken: true } as never],
     })
-    host.providerTokenStatus.mockResolvedValueOnce({
-      huggingface: false,
-      civitai: false,
-    })
+    host.providerTokenStatus.mockResolvedValueOnce(
+      makeProviderTokenStatus({ huggingface: false, civitai: false })
+    )
     await store.getState().handleHfTokenDialogConfirm("tok")
 
     store.setState({

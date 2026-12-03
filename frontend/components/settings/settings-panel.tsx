@@ -57,6 +57,12 @@ type SettingsPanelProps = {
   civitaiTokenSaving: boolean
   onSaveCivitaiToken: () => void
   onClearCivitaiToken: () => void
+  /** Env var also supplying the HF token (`HF_TOKEN`…); Clear can't stop it. */
+  hfTokenEnvVar?: string | null
+  hfTokenReadError?: string | null
+  /** `CIVITAI_API_KEY` when set; Clear can't stop it. */
+  civitaiTokenEnvVar?: string | null
+  civitaiTokenReadError?: string | null
   gpu: GpuInfo | null
   onGpuVendorChanged?: () => void
 }
@@ -86,6 +92,10 @@ export function SettingsPanel({
   civitaiTokenSaving,
   onSaveCivitaiToken,
   onClearCivitaiToken,
+  hfTokenEnvVar,
+  hfTokenReadError,
+  civitaiTokenEnvVar,
+  civitaiTokenReadError,
   gpu,
   onGpuVendorChanged,
 }: SettingsPanelProps) {
@@ -201,6 +211,8 @@ export function SettingsPanel({
             savingLabel="Saving…"
             externalLabel="Get a token"
             externalUrl="https://huggingface.co/settings/tokens/new?preset=read-only"
+            envVar={hfTokenEnvVar}
+            readError={hfTokenReadError}
           />
           <SettingsTokenCard
             title="CivitAI"
@@ -227,6 +239,8 @@ export function SettingsPanel({
             savingLabel="Saving…"
             externalLabel="Open account settings"
             externalUrl="https://civitai.com/user/account"
+            envVar={civitaiTokenEnvVar}
+            readError={civitaiTokenReadError}
           />
           <SettingsAboutCard />
         </StudioPanelBody>

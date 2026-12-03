@@ -34,7 +34,8 @@ pub fn download_url(
         .join("downloads")
         .join(&relative_path);
 
-    download::download_file(&app, &url, &dest, expected_sha256.as_deref())?;
+    download::download_file(&app, &url, &dest, expected_sha256.as_deref())
+        .map_err(|e| providers::redact(&e))?;
     Ok(dest.display().to_string())
 }
 

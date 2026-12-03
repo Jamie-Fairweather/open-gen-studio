@@ -82,20 +82,103 @@ fn resolve_cache() -> &'static Mutex<HashMap<String, ResolvedModelUrl>> {
     RESOLVE_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-pub fn auth_header_for(url: &str) -> Option<String> {
+/// Whose credentials may be sent to `url`: a provider's own hosts, and only over https.
+/// `None` for every other URL, so a token never reaches a lookalike host or travels in
+/// plain text.
+pub(crate) fn credential_provider(url: &str) -> Option<ProviderKind> {
+    let parsed = url::Url::parse(url.trim()).ok()?;
+    if parsed.scheme() != "https" {
+        return None;
+    }
     match detect(url) {
+        ProviderKind::Direct => None,
+        kind => Some(kind),
+    }
+}
+
+/// `Authorization` header value for `url`, when it is a provider URL with a token available.
+pub fn auth_header_for(url: &str) -> Option<String> {
+    match credential_provider(url)? {
         ProviderKind::HuggingFace => huggingface::auth_header(),
         ProviderKind::CivitAi => civitai::auth_header(),
         ProviderKind::Direct => None,
     }
 }
 
-/// Apply provider credentials to a download URL (CivitAI needs `?token=` for CDN redirects).
-pub fn authorize_download_url(url: &str) -> String {
-    match detect(url) {
-        ProviderKind::CivitAi => civitai::url_with_token(url),
-        _ => url.to_string(),
+/// `token` query value to add to a request for `url` (CivitAI only: its CDN redirects
+/// drop the `Authorization` header). It is added to the outgoing request, never to a URL
+/// string that could end up in a message, event or file.
+pub(crate) fn query_token_for(url: &str) -> Option<String> {
+    match credential_provider(url)? {
+        ProviderKind::CivitAi => civitai::raw_token(),
+        _ => None,
     }
+}
+
+/// Name of the environment variable currently supplying `provider`'s token, if any.
+/// Downloads fall back to it whenever no token is saved, so clearing the saved token
+/// does not stop it.
+pub fn env_token_var(provider: ProviderKind) -> Option<&'static str> {
+    match provider {
+        ProviderKind::HuggingFace => huggingface::env_token().map(|(name, _)| name),
+        ProviderKind::CivitAi => civitai::env_token().map(|(name, _)| name),
+        ProviderKind::Direct => None,
+    }
+}
+
+/// The one CivitAI key tests store. The stored key is process-wide, so every test that
+/// sets it uses this same value.
+#[cfg(test)]
+pub(crate) const TEST_CIVITAI_KEY: &str = "civitai-test-key-0123456789abcdef";
+
+/// Query parameter (with its `=`) that carries a provider secret in a URL.
+const SECRET_PARAM: &str = "token=";
+
+/// Remove secret query parameters (CivitAI `token=`) from every URL inside `text`.
+///
+/// Use this wherever a message that may hold a request URL leaves the download code:
+/// HTTP error formatting, and the errors the download worker stores or emits. All other
+/// text is left as it was.
+pub fn redact(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    // Set after dropping the first parameter of a query, so the next `&` becomes `?`.
+    let mut dropped_first_param = false;
+    while let Some(ch) = text[i..].chars().next() {
+        let b = bytes[i];
+        if matches!(b, b'?' | b'&') && is_secret_param(&bytes[i + 1..]) {
+            let value_start = i + 1 + SECRET_PARAM.len();
+            i = text[value_start..]
+                .find(ends_query_value)
+                .map_or(text.len(), |n| value_start + n);
+            dropped_first_param |= b == b'?';
+            continue;
+        }
+        if b == b'&' && dropped_first_param {
+            out.push('?');
+        } else {
+            out.push(ch);
+        }
+        dropped_first_param = false;
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn is_secret_param(rest: &[u8]) -> bool {
+    rest.get(..SECRET_PARAM.len())
+        .is_some_and(|p| p.eq_ignore_ascii_case(SECRET_PARAM.as_bytes()))
+}
+
+/// Where a query value stops: the next parameter, the fragment, or the end of a URL
+/// quoted inside other text (whitespace, quotes, brackets).
+fn ends_query_value(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            '&' | '#' | '(' | ')' | '"' | '\'' | '<' | '>' | '[' | ']'
+        )
 }
 
 /// Strip secrets (e.g. CivitAI `?token=`) before writing URLs into manifests.
@@ -189,6 +272,119 @@ fn percent_encoding_decode(s: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn redact_strips_token_wherever_it_sits_in_the_query() {
+        let cases = [
+            (
+                "https://civitai.com/api/download/models/1?token=abc",
+                "https://civitai.com/api/download/models/1",
+            ),
+            (
+                "https://civitai.com/api/download/models/1?token=abc&type=Model",
+                "https://civitai.com/api/download/models/1?type=Model",
+            ),
+            (
+                "https://civitai.com/api/download/models/1?type=Model&token=abc",
+                "https://civitai.com/api/download/models/1?type=Model",
+            ),
+            (
+                "https://civitai.com/x?type=Model&token=abc&format=SafeTensor",
+                "https://civitai.com/x?type=Model&format=SafeTensor",
+            ),
+            (
+                "https://civitai.com/x?token=a&TOKEN=b&format=SafeTensor",
+                "https://civitai.com/x?format=SafeTensor",
+            ),
+            (
+                "https://civitai.com/x?token=abc#top",
+                "https://civitai.com/x#top",
+            ),
+            // Not a query parameter, so not a secret.
+            ("my_token=abc and ?mytoken=1", "my_token=abc and ?mytoken=1"),
+            ("no urls here", "no urls here"),
+            ("", ""),
+        ];
+        for (input, want) in cases {
+            assert_eq!(redact(input), want, "redact({input:?})");
+        }
+    }
+
+    #[test]
+    fn redact_cleans_urls_inside_error_messages() {
+        let reqwest_style = "error sending request for url \
+(https://civitai.com/api/download/models/9?token=s3cret): connection refused";
+        assert_eq!(
+            redact(reqwest_style),
+            "error sending request for url \
+(https://civitai.com/api/download/models/9): connection refused"
+        );
+        let two = "first https://a.example/?token=1 then \"https://b.example/?x=1&token=2\" — ok";
+        assert_eq!(
+            redact(two),
+            "first https://a.example/ then \"https://b.example/?x=1\" — ok"
+        );
+        // Running it again changes nothing.
+        assert_eq!(redact(&redact(two)), redact(two));
+    }
+
+    #[test]
+    fn credentials_only_go_to_provider_hosts_over_https() {
+        use ProviderKind::{CivitAi, HuggingFace};
+        let cases: &[(&str, Option<ProviderKind>)] = &[
+            (
+                "https://huggingface.co/org/repo/resolve/main/model.safetensors",
+                Some(HuggingFace),
+            ),
+            (
+                "https://hf.co/org/repo/resolve/main/model.safetensors",
+                Some(HuggingFace),
+            ),
+            (
+                "https://cdn-lfs.huggingface.co/repos/ab/cd/file",
+                Some(HuggingFace),
+            ),
+            (
+                "https://cas-bridge.xethub.hf.co/xet-bridge/file",
+                Some(HuggingFace),
+            ),
+            ("HTTPS://HuggingFace.CO/org/repo", Some(HuggingFace)),
+            ("  https://huggingface.co:443/org/repo  ", Some(HuggingFace)),
+            ("http://huggingface.co/org/repo", None),
+            ("ftp://huggingface.co/org/repo", None),
+            ("huggingface.co/org/repo", None),
+            ("https://evil.example/x?src=huggingface.co", None),
+            (
+                "https://evil.example/huggingface.co/model.safetensors",
+                None,
+            ),
+            ("https://evil.example/#hf.co", None),
+            ("https://huggingface.co.evil.example/org/repo", None),
+            ("https://hf.co.evil.example/org/repo", None),
+            ("https://evilhuggingface.co/org/repo", None),
+            ("https://notahf.co/org/repo", None),
+            ("https://hf.com/org/repo", None),
+            ("https://myhf.com/org/repo", None),
+            ("https://huggingface.co@evil.example/org/repo", None),
+            ("https://user:pass@evil.example/huggingface.co", None),
+            ("https://civitai.com/api/download/models/1", Some(CivitAi)),
+            ("https://civitai.red/api/download/models/1", Some(CivitAi)),
+            ("http://civitai.com/api/download/models/1", None),
+            (
+                "https://civitai.com.evil.example/api/download/models/1",
+                None,
+            ),
+            ("https://example.com/model.safetensors", None),
+            ("", None),
+        ];
+        for (url, want) in cases {
+            assert_eq!(
+                credential_provider(url),
+                *want,
+                "credential_provider({url:?})"
+            );
+        }
+    }
 
     #[test]
     fn filename_keeps_plus_in_path() {

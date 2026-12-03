@@ -68,7 +68,23 @@ fn migrate_db_token_to_keyring(db: &crate::db::Db, provider: TokenProvider) -> R
 }
 
 fn load_token_into_memory(provider: TokenProvider) {
-    let token = secrets::get(provider).ok().flatten();
+    apply_keyring_read(provider, secrets::get(provider));
+}
+
+/// Put a credential-store read into memory. A failed read keeps the token this session
+/// already holds (a locked or flaky store must not silently sign downloads out) and is
+/// logged; Settings shows the same error via `provider_token_status`.
+fn apply_keyring_read(provider: TokenProvider, read: Result<Option<String>, String>) {
+    let token = match read {
+        Ok(token) => token,
+        Err(e) => {
+            log::warn!(
+                "could not read {} from the OS credential store; keeping the token already loaded: {e}",
+                provider.entry_name()
+            );
+            return;
+        }
+    };
     match provider {
         TokenProvider::HuggingFace => set_stored_hf_token(token),
         TokenProvider::CivitAi => set_stored_civitai_token(token),
@@ -115,5 +131,26 @@ pub fn sync_provider_tokens(app: &AppHandle) {
 pub fn migrate_and_load_provider_tokens(db: &crate::db::Db) {
     for provider in [TokenProvider::HuggingFace, TokenProvider::CivitAi] {
         load_provider_token(db, provider);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keyring_read_error_keeps_the_loaded_token() {
+        // Only this test touches the process-wide Hugging Face token.
+        let url = "https://huggingface.co/org/repo/resolve/main/model.safetensors";
+        let header = || providers::auth_header_for(url);
+
+        apply_keyring_read(TokenProvider::HuggingFace, Ok(Some("hf_loaded".into())));
+        assert_eq!(header().as_deref(), Some("Bearer hf_loaded"));
+
+        apply_keyring_read(TokenProvider::HuggingFace, Err("store is locked".into()));
+        assert_eq!(header().as_deref(), Some("Bearer hf_loaded"));
+
+        apply_keyring_read(TokenProvider::HuggingFace, Ok(Some("hf_replaced".into())));
+        assert_eq!(header().as_deref(), Some("Bearer hf_replaced"));
     }
 }

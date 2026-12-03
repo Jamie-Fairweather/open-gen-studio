@@ -11,11 +11,31 @@ use tauri::{AppHandle, State};
 
 const SECRET_SETTING_KEYS: &[&str] = &[download::SETTING_HF_TOKEN, download::SETTING_CIVITAI_TOKEN];
 
+/// Which provider tokens exist and where they come from (never the secrets themselves).
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderTokenStatus {
+    /// A Hugging Face token is saved in the OS credential store.
     pub huggingface: bool,
+    /// A CivitAI API key is saved in the OS credential store.
     pub civitai: bool,
+    /// Environment variable (`HF_TOKEN` / `HUGGING_FACE_HUB_TOKEN`) that also supplies a
+    /// Hugging Face token. Downloads use it whenever no token is saved; Clear can't stop it.
+    pub huggingface_env_var: Option<String>,
+    /// `CIVITAI_API_KEY` when set. Downloads use it whenever no key is saved; Clear can't stop it.
+    pub civitai_env_var: Option<String>,
+    /// Why the saved Hugging Face token couldn't be read from the OS credential store.
+    pub huggingface_error: Option<String>,
+    /// Why the saved CivitAI API key couldn't be read from the OS credential store.
+    pub civitai_error: Option<String>,
+}
+
+/// Saved-or-not plus the read error, from one credential-store read.
+fn saved_token_state(read: Result<Option<String>, String>) -> (bool, Option<String>) {
+    match read {
+        Ok(token) => (token.is_some(), None),
+        Err(e) => (false, Some(e)),
+    }
 }
 
 fn provider_kind(provider: TokenProvider) -> ProviderKind {
@@ -100,8 +120,31 @@ pub fn clear_provider_token(app: AppHandle, provider: TokenProvider) -> Result<(
 #[tauri::command]
 #[specta::specta]
 pub fn provider_token_status() -> Result<ProviderTokenStatus, String> {
+    let (huggingface, huggingface_error) =
+        saved_token_state(secrets::get(TokenProvider::HuggingFace));
+    let (civitai, civitai_error) = saved_token_state(secrets::get(TokenProvider::CivitAi));
+    let env_var = |provider| crate::providers::env_token_var(provider).map(str::to_string);
     Ok(ProviderTokenStatus {
-        huggingface: secrets::has(TokenProvider::HuggingFace),
-        civitai: secrets::has(TokenProvider::CivitAi),
+        huggingface,
+        civitai,
+        huggingface_env_var: env_var(ProviderKind::HuggingFace),
+        civitai_env_var: env_var(ProviderKind::CivitAi),
+        huggingface_error,
+        civitai_error,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn credential_store_errors_are_reported_not_hidden() {
+        assert_eq!(saved_token_state(Ok(Some("t".into()))), (true, None));
+        assert_eq!(saved_token_state(Ok(None)), (false, None));
+        assert_eq!(
+            saved_token_state(Err("access denied".into())),
+            (false, Some("access denied".into()))
+        );
+    }
 }

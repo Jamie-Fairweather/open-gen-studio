@@ -117,4 +117,37 @@ describe("SettingsTokenCard", () => {
       expect(notifyError).toHaveBeenCalledWith("42", "Could not open browser")
     )
   })
+
+  it("says when an environment variable supplies the token and how to stop it", () => {
+    const { container, rerender } = render(
+      <SettingsTokenCard {...base} hasToken={false} envVar="HF_TOKEN" />
+    )
+    expect(screen.queryByText("Not set")).toBeNull()
+    expect(container).toHaveTextContent(
+      "Using the HF_TOKEN environment variable"
+    )
+    expect(container).toHaveTextContent(
+      "remove HF_TOKEN from your system environment variables"
+    )
+    // No saved token, so there is nothing for Clear to do.
+    expect(screen.queryByRole("button", { name: "Clear" })).toBeNull()
+
+    rerender(<SettingsTokenCard {...base} hasToken envVar="HF_TOKEN" />)
+    expect(screen.getByText("Token saved on this device")).toBeInTheDocument()
+    expect(container).toHaveTextContent("fall back to HF_TOKEN after Clear")
+  })
+
+  it("shows a credential store read error", () => {
+    render(
+      <SettingsTokenCard
+        {...base}
+        hasToken={false}
+        readError="Access is denied."
+      />
+    )
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Couldn't read the saved token from the OS credential store: Access is denied."
+    )
+    expect(screen.getByText("Not set")).toBeInTheDocument()
+  })
 })

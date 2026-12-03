@@ -33,6 +33,10 @@ export default function SettingsStudioPage() {
       civitaiTokenSaving: s.civitaiTokenSaving,
       onSaveCivitaiToken: s.handleSaveCivitaiToken,
       onClearCivitaiToken: s.handleClearCivitaiToken,
+      hfTokenEnvVar: s.hfTokenEnvVar,
+      hfTokenReadError: s.hfTokenReadError,
+      civitaiTokenEnvVar: s.civitaiTokenEnvVar,
+      civitaiTokenReadError: s.civitaiTokenReadError,
       gpu: s.gpu,
     }))
   )
@@ -69,6 +73,10 @@ export default function SettingsStudioPage() {
         civitaiTokenSaving={settings.civitaiTokenSaving}
         onSaveCivitaiToken={() => void settings.onSaveCivitaiToken()}
         onClearCivitaiToken={() => void settings.onClearCivitaiToken()}
+        hfTokenEnvVar={settings.hfTokenEnvVar}
+        hfTokenReadError={settings.hfTokenReadError}
+        civitaiTokenEnvVar={settings.civitaiTokenEnvVar}
+        civitaiTokenReadError={settings.civitaiTokenReadError}
         gpu={settings.gpu}
       />
     </div>

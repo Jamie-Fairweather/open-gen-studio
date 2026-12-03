@@ -1,6 +1,8 @@
 use crate::comfy;
 use crate::commands::AppState;
+use crate::db::Db;
 use crate::download;
+use crate::providers;
 use serde_json::json;
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::thread;
@@ -108,6 +110,17 @@ fn emit_kind_failure(app: &AppHandle, kind: &str, job_key: &str, err: &str) {
             },
         );
     }
+}
+
+/// Save a failed step's error on the step and its job, then prune history. Secrets
+/// (a CivitAI `token=` in a request URL) are removed first, and the redacted message is
+/// returned: it is the only form of the error that may be emitted.
+fn record_failure(db: &Db, job_id: &str, step_id: &str, err: &str) -> String {
+    let err = providers::redact(err);
+    let _ = db.update_download_step_status(step_id, "error", Some(&err), None, None);
+    let _ = db.update_download_job_status(job_id, "error", Some(&err));
+    let _ = db.prune_download_history(HISTORY_KEEP);
+    err
 }
 
 pub(crate) struct Wake {
@@ -288,16 +301,13 @@ pub(crate) fn run_next_job(app: &AppHandle) {
                 return;
             }
             Err(err) => {
-                {
+                let err = {
                     let state = app.state::<AppState>();
                     let Ok(db) = state.db.lock() else {
                         return;
                     };
-                    let _ =
-                        db.update_download_step_status(&step.id, "error", Some(&err), None, None);
-                    let _ = db.update_download_job_status(&job.id, "error", Some(&err));
-                    let _ = db.prune_download_history(HISTORY_KEEP);
-                }
+                    record_failure(&db, &job.id, &step.id, &err)
+                };
                 download::clear_transfer_controls();
                 if is_runtime {
                     runtime_job::finish(app, runtime_job::Outcome::Failed(&err));
@@ -327,4 +337,122 @@ pub(crate) fn run_next_job(app: &AppHandle) {
     // Otherwise maybeAutoStartComfy sees active.kind === "runtime" and skips.
     emit_snapshot(app);
     emit_kind_success(app, &job.kind, &job.job_key);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::{DownloadJobRow, DownloadStepRow};
+    use crate::download::{fetch_to, DownloadProgress, TransferHooks};
+    use crate::providers::{ProviderKind, TEST_CIVITAI_KEY};
+    use std::net::TcpListener;
+
+    /// Collects every progress event the transfer would emit.
+    struct Recorder(Vec<DownloadProgress>);
+
+    impl TransferHooks for Recorder {
+        fn stop_reason(&self) -> Option<&'static str> {
+            None
+        }
+
+        fn progress(&mut self, progress: DownloadProgress) {
+            self.0.push(progress);
+        }
+    }
+
+    fn insert_job(db: &Db) -> (String, String) {
+        let job_id = uuid::Uuid::new_v4().to_string();
+        let step_id = uuid::Uuid::new_v4().to_string();
+        db.insert_download_job(&DownloadJobRow {
+            id: job_id.clone(),
+            job_key: "lora:test:flux".into(),
+            title: "Test LoRA".into(),
+            kind: "lora".into(),
+            status: "running".into(),
+            error: None,
+            sort_order: 1,
+            created_at: 0,
+            updated_at: 0,
+            started_at: None,
+            finished_at: None,
+        })
+        .unwrap();
+        db.insert_download_step(&DownloadStepRow {
+            id: step_id.clone(),
+            job_id: job_id.clone(),
+            idx: 0,
+            step_kind: "action".into(),
+            label: "Download".into(),
+            spec_json: "{}".into(),
+            status: "running".into(),
+            bytes_done: 0,
+            bytes_total: None,
+            error: None,
+            updated_at: 0,
+        })
+        .unwrap();
+        (job_id, step_id)
+    }
+
+    #[test]
+    fn failed_civitai_download_never_stores_or_emits_the_key() {
+        providers::set_stored_token(ProviderKind::CivitAi, Some(TEST_CIVITAI_KEY.into()));
+
+        // A local stand-in for civitai.com that hangs up on every connection.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        thread::spawn(move || {
+            for conn in listener.incoming() {
+                drop(conn);
+            }
+        });
+        let client = reqwest::blocking::Client::builder()
+            .resolve("civitai.com", addr)
+            .build()
+            .unwrap();
+        let url = format!("https://civitai.com:{}/api/download/models/1", addr.port());
+
+        let dir = std::env::temp_dir().join(format!("ogs-worker-{}", uuid::Uuid::new_v4()));
+        let mut events = Recorder(Vec::new());
+        let raw = fetch_to(
+            &client,
+            &url,
+            &url,
+            &dir.join("lora.safetensors"),
+            None,
+            &mut events,
+        )
+        .unwrap_err();
+        // The key really was sent, and the raw transfer error carries it.
+        assert!(raw.contains(TEST_CIVITAI_KEY), "{raw}");
+
+        let mut db = Db::open(&dir.join("db")).unwrap();
+        let (job_id, step_id) = insert_job(&db);
+        let emitted = record_failure(&db, &job_id, &step_id, &raw);
+
+        let job = db.get_download_job(&job_id).unwrap().unwrap();
+        let step = db.list_download_steps(&job_id).unwrap().remove(0);
+        assert_eq!(job.status, "error");
+        assert_eq!(step.status, "error");
+        assert!(
+            emitted.contains("civitai.com"),
+            "the message still says which URL failed: {emitted}"
+        );
+        let mut seen = vec![
+            emitted,
+            job.error.unwrap_or_default(),
+            step.error.unwrap_or_default(),
+        ];
+        for event in events.0 {
+            seen.push(event.url);
+            seen.extend(event.error);
+        }
+        for text in &seen {
+            assert!(!text.contains("token="), "leaked: {text}");
+            assert!(!text.contains(TEST_CIVITAI_KEY), "leaked: {text}");
+        }
+
+        let _ = db.close_disk();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

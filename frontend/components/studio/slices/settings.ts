@@ -40,7 +40,17 @@ export type SettingsSlice = {
   gatedModelRepos: GatedModelRepo[]
   /** True after the user confirms the gated-terms dialog for this install. */
   gatedTermsAcked: boolean
+  /**
+   * `HF_TOKEN` / `HUGGING_FACE_HUB_TOKEN` when set. Downloads fall back to it whenever
+   * no token is saved, so Clear alone doesn't stop the app using a token.
+   */
+  hfTokenEnvVar: string | null
+  /** Why the saved token couldn't be read from the OS credential store, if it failed. */
+  hfTokenReadError: string | null
   hasCivitaiToken: boolean
+  /** `CIVITAI_API_KEY` when set; same fallback trap as {@link hfTokenEnvVar}. */
+  civitaiTokenEnvVar: string | null
+  civitaiTokenReadError: string | null
   civitaiToken: string
   civitaiTokenDirty: boolean
   civitaiTokenSaving: boolean
@@ -84,7 +94,11 @@ export const createSettingsSlice: StateCreator<
     const status = await providerTokenStatus()
     set({
       hasHfToken: status.huggingface,
+      hfTokenEnvVar: status.huggingfaceEnvVar,
+      hfTokenReadError: status.huggingfaceError,
       hasCivitaiToken: status.civitai,
+      civitaiTokenEnvVar: status.civitaiEnvVar,
+      civitaiTokenReadError: status.civitaiError,
     })
   }
 
@@ -121,7 +135,11 @@ export const createSettingsSlice: StateCreator<
     gatedModelDialogOpen: false,
     gatedModelRepos: [],
     gatedTermsAcked: false,
+    hfTokenEnvVar: null,
+    hfTokenReadError: null,
     hasCivitaiToken: false,
+    civitaiTokenEnvVar: null,
+    civitaiTokenReadError: null,
     civitaiToken: "",
     civitaiTokenDirty: false,
     civitaiTokenSaving: false,
@@ -178,6 +196,7 @@ export const createSettingsSlice: StateCreator<
           hfToken: "",
           hfTokenDirty: false,
           hasHfToken: true,
+          hfTokenReadError: null,
         })
         notifySuccess(
           "Hugging Face token saved",
@@ -220,6 +239,7 @@ export const createSettingsSlice: StateCreator<
           civitaiToken: "",
           civitaiTokenDirty: false,
           hasCivitaiToken: true,
+          civitaiTokenReadError: null,
         })
         notifySuccess(
           "CivitAI API key saved",
@@ -300,6 +320,7 @@ export const createSettingsSlice: StateCreator<
         hfTokenDirty: false,
         hfTokenDialogOpen: false,
         hasHfToken: true,
+        hfTokenReadError: null,
       })
       notifySuccess("Hugging Face token saved", "Continuing…")
       if (lora) {
@@ -330,6 +351,7 @@ export const createSettingsSlice: StateCreator<
         civitaiTokenDirty: false,
         civitaiTokenDialogOpen: false,
         hasCivitaiToken: true,
+        civitaiTokenReadError: null,
       })
       notifySuccess("CivitAI API key saved", "Continuing model download…")
       if (lora) {

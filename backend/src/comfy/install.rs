@@ -10,7 +10,7 @@ use crate::db::{RuntimeInstall, RuntimeInstallState, RuntimeStatus};
 use crate::download;
 use crate::gpu::{
     self, GpuVendor, NvidiaVariant, PortableKind, SETTING_GPU_VENDOR,
-    SETTING_NVIDIA_PORTABLE_OVERRIDE,
+    SETTING_NVIDIA_PORTABLE_OVERRIDE, SETTING_NVIDIA_VARIANT,
 };
 use crate::pins::{
     self, COMFY_AMD_PORTABLE_URL, COMFY_INTEL_PORTABLE_URL, COMFY_NVIDIA_CU126_PORTABLE_URL,
@@ -38,41 +38,36 @@ pub fn pinned_version() -> &'static str {
 
 /// Read persisted GPU choice + detection → portable kind for install.
 ///
-/// When the user already saved `gpu_vendor` (onboarding / settings), skip a full
-/// `nvidia-smi`/WMI rescan — those probes can hang for minutes in some VMs and
-/// would block Comfy enqueue entirely.
+/// Saved settings decide first (see [`gpu::choose_gpu`]): an NVIDIA user's build comes from
+/// the override or the saved detected build, so older cards and drivers keep getting cu126
+/// without re-probing. Only an unknown build is probed (once per launch), then saved next to
+/// the vendor.
 pub fn effective_gpu_choice(app: &AppHandle) -> Result<(GpuVendor, Option<NvidiaVariant>), String> {
-    let (vendor_setting, nvidia_override) = {
-        let state = app.state::<AppState>();
+    let state = app.state::<AppState>();
+    let (vendor_setting, saved_variant, nvidia_override) = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
         (
             db.get_setting(SETTING_GPU_VENDOR)?,
+            db.get_setting(SETTING_NVIDIA_VARIANT)?,
             db.get_setting(SETTING_NVIDIA_PORTABLE_OVERRIDE)?,
         )
     };
 
-    if let Some(raw) = vendor_setting
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        let vendor =
-            GpuVendor::parse(raw).ok_or_else(|| format!("Invalid gpu_vendor setting: {raw}"))?;
-        let nvidia = if vendor == GpuVendor::Nvidia {
-            Some(
-                nvidia_override
-                    .as_deref()
-                    .and_then(NvidiaVariant::parse)
-                    .unwrap_or(NvidiaVariant::Modern),
-            )
-        } else {
-            None
-        };
-        return Ok((vendor, nvidia));
-    }
+    let choice = gpu::choose_gpu(
+        vendor_setting.as_deref(),
+        saved_variant.as_deref(),
+        nvidia_override.as_deref(),
+        gpu::detect_gpus,
+    )?;
 
-    let info = gpu::detect_gpus();
-    gpu::resolve_choice(&info, None, nvidia_override.as_deref())
+    if let Some(variant) = choice.save_variant {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        // The probe can take seconds; don't pin a build to a vendor the user just changed.
+        if db.get_setting(SETTING_GPU_VENDOR)? == vendor_setting {
+            db.set_setting(SETTING_NVIDIA_VARIANT, variant.as_str())?;
+        }
+    }
+    Ok((choice.vendor, choice.nvidia))
 }
 
 pub fn portable_kind_for_app(app: &AppHandle) -> Result<PortableKind, String> {

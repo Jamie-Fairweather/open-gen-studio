@@ -2,16 +2,28 @@
 
 use crate::process_cmd;
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 use std::time::Duration;
 
-use super::portable::select_nvidia_variant;
+use super::portable::{nvidia_variant_for, primary_adapter};
 use super::types::{GpuAdapter, GpuInfo, GpuVendor};
 
 /// Probes must not hang install/onboarding (VMs / broken nvidia-smi are common).
 const PROBE_TIMEOUT: Duration = Duration::from_secs(12);
 
+/// This launch's detection result; GPUs don't change while the app runs.
+static DETECTED: OnceLock<GpuInfo> = OnceLock::new();
+
 /// Full detection for Settings / install.
+///
+/// The probes (PowerShell WMI, DXGI, nvidia-smi) run once per launch; later calls return the
+/// saved result, and calls made while the first one is still probing wait for it instead of
+/// starting their own.
 pub fn detect_gpus() -> GpuInfo {
+    DETECTED.get_or_init(probe_gpus).clone()
+}
+
+fn probe_gpus() -> GpuInfo {
     #[cfg(windows)]
     {
         detect_gpus_windows()
@@ -34,92 +46,93 @@ pub fn detect_gpus() -> GpuInfo {
 
 #[cfg(windows)]
 fn detect_gpus_windows() -> GpuInfo {
-    let driver_cuda = probe_driver_cuda_version();
-    let mut by_key: BTreeMap<String, GpuAdapter> = BTreeMap::new();
-
-    for adapter in detect_wmi_adapters() {
-        let key = adapter_key(&adapter.vendor, &adapter.name);
-        by_key.insert(key, adapter);
-    }
-
-    // DXGI DedicatedVideoMemory is what Task Manager uses — works for many
-    // Hyper-V GPU-P guests where WMI AdapterRAM / registry VRAM are empty.
-    for dxgi in detect_dxgi_adapters() {
-        let key = adapter_key(&dxgi.vendor, &dxgi.name);
-        if let Some(existing) = by_key.get_mut(&key) {
-            if existing.memory_total.is_none() {
-                existing.memory_total = dxgi.memory_total.clone();
-            }
-        } else if let Some((_, existing)) = by_key.iter_mut().find(|(k, _)| {
-            let name = k.split_once(':').map(|(_, n)| n).unwrap_or(k.as_str());
-            names_loosely_match(name, &dxgi.name)
-        }) {
-            if existing.memory_total.is_none() {
-                existing.memory_total = dxgi.memory_total.clone();
-            }
-        } else {
-            by_key.insert(key, dxgi);
-        }
-    }
-
-    for mut nvidia in detect_nvidia_adapters() {
-        if nvidia.cuda_version.is_none() {
-            nvidia.cuda_version = driver_cuda.clone();
-        }
-        let key = adapter_key(&GpuVendor::Nvidia, &nvidia.name);
-        if let Some(existing) = by_key.get_mut(&key) {
-            existing.driver_version = nvidia
-                .driver_version
-                .clone()
-                .or_else(|| existing.driver_version.clone());
-            existing.memory_total = nvidia
-                .memory_total
-                .clone()
-                .or_else(|| existing.memory_total.clone());
-            existing.compute_cap = nvidia.compute_cap.clone();
-            existing.cuda_version = nvidia.cuda_version.clone();
-        } else if let Some((_, existing)) = by_key.iter_mut().find(|(k, v)| {
-            v.vendor == GpuVendor::Nvidia
-                && names_loosely_match(
-                    k.split_once(':').map(|(_, n)| n).unwrap_or(k.as_str()),
-                    &nvidia.name,
-                )
-        }) {
-            existing.memory_total = nvidia
-                .memory_total
-                .clone()
-                .or_else(|| existing.memory_total.clone());
-            existing.compute_cap = nvidia.compute_cap.clone();
-            existing.cuda_version = nvidia.cuda_version.clone();
-        } else {
-            by_key.insert(key, nvidia);
-        }
-    }
-
-    let adapters: Vec<GpuAdapter> = by_key.into_values().collect();
+    let adapters = merge_adapters(
+        detect_wmi_adapters(),
+        detect_dxgi_adapters(),
+        detect_nvidia_adapters(),
+        probe_driver_cuda_version(),
+    );
     summarize_adapters(adapters)
 }
 
-fn names_loosely_match(a: &str, b: &str) -> bool {
-    let a = a.to_ascii_lowercase();
-    let b = b.to_ascii_lowercase();
-    if a == b || a.contains(&b) || b.contains(&a) {
-        return true;
+/// Combine the probes into one entry per physical card, in WMI order.
+///
+/// Each WMI / DXGI / nvidia-smi row describes one card, so a row fills in at most one earlier
+/// entry: two identical cards stay two entries, and rows that match nothing are added.
+fn merge_adapters(
+    wmi: Vec<GpuAdapter>,
+    dxgi: Vec<GpuAdapter>,
+    nvidia: Vec<GpuAdapter>,
+    driver_cuda: Option<String>,
+) -> Vec<GpuAdapter> {
+    let mut adapters = wmi;
+
+    // DXGI DedicatedVideoMemory is what Task Manager uses — works for many
+    // Hyper-V GPU-P guests where WMI AdapterRAM / registry VRAM are empty.
+    let mut claimed = vec![false; adapters.len()];
+    for dxgi in dxgi {
+        match find_unclaimed(&adapters, &claimed, &dxgi) {
+            Some(i) => {
+                claimed[i] = true;
+                if adapters[i].memory_total.is_none() {
+                    adapters[i].memory_total = dxgi.memory_total;
+                }
+            }
+            None => {
+                adapters.push(dxgi);
+                claimed.push(true);
+            }
+        }
     }
-    // "nvidia geforce rtx 4080 super" vs truncated DXGI/WMI variants
-    let tokens = |s: &str| -> Vec<String> {
-        s.split(|c: char| !c.is_ascii_alphanumeric())
-            .filter(|t| t.len() >= 3 && *t != "nvidia" && *t != "geforce" && *t != "radeon")
-            .map(|t| t.to_string())
-            .collect()
-    };
-    let ta = tokens(&a);
-    let tb = tokens(&b);
-    !ta.is_empty() && ta.iter().all(|t| tb.contains(t))
+
+    let mut claimed = vec![false; adapters.len()];
+    for mut nvidia in nvidia {
+        if nvidia.cuda_version.is_none() {
+            nvidia.cuda_version = driver_cuda.clone();
+        }
+        match find_unclaimed(&adapters, &claimed, &nvidia) {
+            Some(i) => {
+                claimed[i] = true;
+                let existing = &mut adapters[i];
+                existing.driver_version = nvidia
+                    .driver_version
+                    .or_else(|| existing.driver_version.take());
+                existing.memory_total =
+                    nvidia.memory_total.or_else(|| existing.memory_total.take());
+                existing.compute_cap = nvidia.compute_cap;
+                existing.cuda_version = nvidia.cuda_version;
+            }
+            None => {
+                adapters.push(nvidia);
+                claimed.push(true);
+            }
+        }
+    }
+    adapters
 }
 
-fn adapter_key(vendor: &GpuVendor, name: &str) -> String {
-    format!("{}:{}", vendor.as_str(), name.to_ascii_lowercase())
+/// First entry not yet filled in by this probe that is the same vendor and model as `row`.
+fn find_unclaimed(adapters: &[GpuAdapter], claimed: &[bool], row: &GpuAdapter) -> Option<usize> {
+    adapters.iter().zip(claimed).position(|(a, &taken)| {
+        !taken && a.vendor == row.vendor && names_loosely_match(&a.name, &row.name)
+    })
+}
+
+/// Same card named by two probes: equal once case, punctuation and brand words are ignored
+/// ("NVIDIA GeForce RTX 4080 SUPER" = "RTX 4080 SUPER"). Every model word counts, so
+/// "RTX 4080" is not "RTX 4080 SUPER" and "RTX 3060" is not "RTX 3060 Ti".
+fn names_loosely_match(a: &str, b: &str) -> bool {
+    let a = model_tokens(a);
+    !a.is_empty() && a == model_tokens(b)
+}
+
+fn model_tokens(name: &str) -> Vec<String> {
+    const BRAND: &[&str] = &["nvidia", "geforce", "amd", "radeon", "intel", "r", "tm"];
+    name.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .map(str::to_ascii_lowercase)
+        .filter(|t| !BRAND.contains(&t.as_str()))
+        .collect()
 }
 
 fn summarize_adapters(adapters: Vec<GpuAdapter>) -> GpuInfo {
@@ -145,28 +158,13 @@ fn summarize_adapters(adapters: Vec<GpuAdapter>) -> GpuInfo {
     }
     let needs_vendor_choice = vendors.len() >= 2;
 
-    // Representative: prefer NVIDIA, then AMD, then Intel; first adapter of that vendor.
+    // Representative: prefer NVIDIA, then AMD, then Intel; that vendor's primary card.
     let preferred_vendor = [GpuVendor::Nvidia, GpuVendor::Amd, GpuVendor::Intel]
         .into_iter()
         .find(|v| vendors.contains(v))
         .unwrap_or(adapters[0].vendor);
 
-    let rep = adapters
-        .iter()
-        .find(|a| a.vendor == preferred_vendor)
-        .unwrap_or(&adapters[0]);
-
-    let nvidia_variant = if preferred_vendor == GpuVendor::Nvidia {
-        Some(select_nvidia_variant(
-            rep.compute_cap.as_deref(),
-            rep.cuda_version.as_deref(),
-        ))
-    } else {
-        adapters
-            .iter()
-            .find(|a| a.vendor == GpuVendor::Nvidia)
-            .map(|a| select_nvidia_variant(a.compute_cap.as_deref(), a.cuda_version.as_deref()))
-    };
+    let rep = primary_adapter(&adapters, preferred_vendor).unwrap_or(&adapters[0]);
 
     GpuInfo {
         available: true,
@@ -174,7 +172,7 @@ fn summarize_adapters(adapters: Vec<GpuAdapter>) -> GpuInfo {
         memory_total: rep.memory_total.clone(),
         driver_version: rep.driver_version.clone(),
         vendor: Some(preferred_vendor),
-        nvidia_variant,
+        nvidia_variant: nvidia_variant_for(&adapters),
         adapters,
         needs_vendor_choice,
         error: None,
@@ -563,6 +561,7 @@ fn vendor_from_text(text: &str) -> Option<GpuVendor> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gpu::NvidiaVariant;
 
     #[test]
     fn parse_cuda_banner() {
@@ -635,5 +634,130 @@ mod tests {
             "NVIDIA GeForce RTX 4080 SUPER",
             "NVIDIA GeForce RTX 4090"
         ));
+        assert!(!names_loosely_match(
+            "NVIDIA GeForce RTX 4080",
+            "NVIDIA GeForce RTX 4080 SUPER"
+        ));
+        assert!(!names_loosely_match(
+            "NVIDIA GeForce RTX 3060",
+            "NVIDIA GeForce RTX 3060 Ti"
+        ));
+        assert!(names_loosely_match(
+            "Intel(R) UHD Graphics 770",
+            "Intel UHD Graphics 770"
+        ));
+        assert!(!names_loosely_match("NVIDIA GeForce", "NVIDIA"));
+    }
+
+    fn adapter(vendor: GpuVendor, name: &str, memory_total: Option<&str>) -> GpuAdapter {
+        GpuAdapter {
+            vendor,
+            name: name.into(),
+            memory_total: memory_total.map(str::to_string),
+            driver_version: None,
+            compute_cap: None,
+            cuda_version: None,
+        }
+    }
+
+    fn smi(name: &str, memory: &str, compute_cap: &str) -> GpuAdapter {
+        GpuAdapter {
+            driver_version: Some("560.94".into()),
+            compute_cap: Some(compute_cap.into()),
+            ..adapter(GpuVendor::Nvidia, name, Some(memory))
+        }
+    }
+
+    #[test]
+    fn two_identical_cards_stay_two_entries() {
+        let name = "NVIDIA GeForce RTX 3090";
+        let adapters = merge_adapters(
+            vec![
+                adapter(GpuVendor::Nvidia, name, None),
+                adapter(GpuVendor::Nvidia, name, None),
+            ],
+            vec![
+                adapter(GpuVendor::Nvidia, name, Some("24576 MiB")),
+                adapter(GpuVendor::Nvidia, name, Some("24576 MiB")),
+            ],
+            vec![smi(name, "24576 MiB", "8.6"), smi(name, "24576 MiB", "8.6")],
+            Some("13.0".into()),
+        );
+        assert_eq!(adapters.len(), 2);
+        for a in &adapters {
+            assert_eq!(a.memory_total.as_deref(), Some("24576 MiB"));
+            assert_eq!(a.compute_cap.as_deref(), Some("8.6"));
+            assert_eq!(a.cuda_version.as_deref(), Some("13.0"));
+            assert_eq!(a.driver_version.as_deref(), Some("560.94"));
+        }
+    }
+
+    #[test]
+    fn super_and_non_super_cards_are_not_merged() {
+        let adapters = merge_adapters(
+            vec![
+                adapter(GpuVendor::Nvidia, "NVIDIA GeForce RTX 4080", None),
+                adapter(GpuVendor::Nvidia, "NVIDIA GeForce RTX 4080 SUPER", None),
+            ],
+            vec![adapter(
+                GpuVendor::Nvidia,
+                "NVIDIA GeForce RTX 4080 SUPER",
+                Some("16376 MiB"),
+            )],
+            vec![smi("NVIDIA GeForce RTX 4080 SUPER", "16376 MiB", "8.9")],
+            None,
+        );
+        assert_eq!(adapters.len(), 2);
+        assert_eq!(adapters[0].name, "NVIDIA GeForce RTX 4080");
+        assert_eq!(adapters[0].memory_total, None);
+        assert_eq!(adapters[0].compute_cap, None);
+        assert_eq!(adapters[1].memory_total.as_deref(), Some("16376 MiB"));
+        assert_eq!(adapters[1].compute_cap.as_deref(), Some("8.9"));
+    }
+
+    #[test]
+    fn probe_rows_that_match_nothing_are_added() {
+        // WMI failed: DXGI and nvidia-smi still produce the card, once.
+        let adapters = merge_adapters(
+            vec![],
+            vec![adapter(
+                GpuVendor::Nvidia,
+                "NVIDIA GeForce RTX 4090",
+                Some("24564 MiB"),
+            )],
+            vec![smi("NVIDIA GeForce RTX 4090", "24564 MiB", "8.9")],
+            None,
+        );
+        assert_eq!(adapters.len(), 1);
+        assert_eq!(adapters[0].compute_cap.as_deref(), Some("8.9"));
+    }
+
+    #[test]
+    fn build_comes_from_the_primary_card_not_the_first_name() {
+        // "GTX 1080" sorts before "RTX 4090"; the 4090 (most VRAM) is the card that runs.
+        let info = summarize_adapters(vec![
+            GpuAdapter {
+                cuda_version: Some("13.0".into()),
+                ..smi("NVIDIA GeForce GTX 1080", "8192 MiB", "6.1")
+            },
+            GpuAdapter {
+                cuda_version: Some("13.0".into()),
+                ..smi("NVIDIA GeForce RTX 4090", "24564 MiB", "8.9")
+            },
+            adapter(
+                GpuVendor::Intel,
+                "Intel(R) UHD Graphics 770",
+                Some("128 MiB"),
+            ),
+        ]);
+        assert_eq!(info.name.as_deref(), Some("NVIDIA GeForce RTX 4090"));
+        assert_eq!(info.nvidia_variant, Some(NvidiaVariant::Modern));
+        assert!(info.needs_vendor_choice);
+
+        let old_only = summarize_adapters(vec![GpuAdapter {
+            cuda_version: Some("13.0".into()),
+            ..smi("NVIDIA GeForce GTX 1080", "8192 MiB", "6.1")
+        }]);
+        assert_eq!(old_only.nvidia_variant, Some(NvidiaVariant::Cu126));
     }
 }

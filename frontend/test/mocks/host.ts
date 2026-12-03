@@ -75,6 +75,8 @@ function defaultImpls() {
         matches: false,
       },
       nodes: [],
+      comfyBuildExpected: null,
+      comfyBuildInstalled: null,
     }),
     installComfyui: async () =>
       makeRuntimeInstall({ installState: "installing" }),

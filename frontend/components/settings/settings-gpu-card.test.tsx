@@ -2,7 +2,12 @@
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
-import type { GpuAdapter, GpuInfo } from "@/lib/host"
+import type {
+  GpuAdapter,
+  GpuInfo,
+  NvidiaVariant,
+  PortableKind,
+} from "@/lib/host"
 import { SettingsGpuCard } from "./settings-gpu-card"
 
 vi.mock("@/components/ui/select", () => ({
@@ -114,7 +119,8 @@ describe("SettingsGpuCard", () => {
         gpu={null}
         activeVendor={null}
         activeAdapter={null}
-        effectiveVariant={null}
+        installedBuild={null}
+        expectedBuild={null}
         nvidiaOverride=""
         canChangeVendor={false}
         overrideBusy={false}
@@ -134,7 +140,8 @@ describe("SettingsGpuCard", () => {
         })}
         activeVendor={null}
         activeAdapter={null}
-        effectiveVariant={null}
+        installedBuild={null}
+        expectedBuild={null}
         nvidiaOverride=""
         canChangeVendor={false}
         overrideBusy={false}
@@ -149,7 +156,8 @@ describe("SettingsGpuCard", () => {
         gpu={gpu({ adapters: [nvidiaAdapter], nvidiaVariant: "cu126" })}
         activeVendor="nvidia"
         activeAdapter={nvidiaAdapter}
-        effectiveVariant="cu126"
+        installedBuild="nvidiaCu126"
+        expectedBuild="nvidiaCu126"
         nvidiaOverride="cu126"
         canChangeVendor
         overrideBusy={false}
@@ -189,7 +197,8 @@ describe("SettingsGpuCard", () => {
           memoryTotal: null,
           driverVersion: null,
         }}
-        effectiveVariant={null}
+        installedBuild={null}
+        expectedBuild="amd"
         nvidiaOverride=""
         canChangeVendor={false}
         overrideBusy
@@ -208,7 +217,8 @@ describe("SettingsGpuCard", () => {
         gpu={gpu({ adapters: [nvidiaAdapter] })}
         activeVendor={null}
         activeAdapter={nvidiaAdapter}
-        effectiveVariant="modern"
+        installedBuild={null}
+        expectedBuild="nvidiaModern"
         nvidiaOverride=""
         canChangeVendor={false}
         overrideBusy={false}
@@ -224,7 +234,8 @@ describe("SettingsGpuCard", () => {
         gpu={gpu({ adapters: [nvidiaAdapter] })}
         activeVendor="nvidia"
         activeAdapter={nvidiaAdapter}
-        effectiveVariant="modern"
+        installedBuild={null}
+        expectedBuild="nvidiaModern"
         nvidiaOverride=""
         canChangeVendor={false}
         overrideBusy={false}
@@ -240,7 +251,8 @@ describe("SettingsGpuCard", () => {
         gpu={gpu({ adapters: [nvidiaAdapter] })}
         activeVendor="nvidia"
         activeAdapter={nvidiaAdapter}
-        effectiveVariant="modern"
+        installedBuild={null}
+        expectedBuild="nvidiaModern"
         nvidiaOverride={"bogus" as "" | "modern" | "cu126"}
         canChangeVendor={false}
         overrideBusy={false}
@@ -249,5 +261,52 @@ describe("SettingsGpuCard", () => {
       />
     )
     expect(screen.getByRole("combobox")).toBeInTheDocument()
+  })
+
+  it("shows the build actually installed, and the next one when it differs", () => {
+    const card = (
+      installedBuild: PortableKind | null,
+      expectedBuild: PortableKind | null,
+      nvidiaOverride: "" | NvidiaVariant = ""
+    ) => (
+      <SettingsGpuCard
+        gpu={gpu({ adapters: [nvidiaAdapter], nvidiaVariant: "modern" })}
+        activeVendor="nvidia"
+        activeAdapter={nvidiaAdapter}
+        installedBuild={installedBuild}
+        expectedBuild={expectedBuild}
+        nvidiaOverride={nvidiaOverride}
+        canChangeVendor={false}
+        overrideBusy={false}
+        onChangeGpu={() => {}}
+        onSaveNvidiaOverride={() => {}}
+      />
+    )
+
+    // GTX 10-series: cu126 on disk even though plain detection data says "modern".
+    const { rerender } = render(card("nvidiaCu126", "nvidiaCu126"))
+    expect(screen.getByText(/Installed portable:/)).toHaveTextContent(
+      "Installed portable: NVIDIA cu126"
+    )
+    expect(screen.queryByText(/Next install:/)).toBeNull()
+    expect(screen.queryByText(/NVIDIA modern/)).toBeNull()
+
+    rerender(card("nvidiaCu126", "nvidiaModern", "modern"))
+    expect(screen.getByText(/Installed portable:/)).toHaveTextContent(
+      "Installed portable: NVIDIA cu126"
+    )
+    expect(screen.getByText(/Next install:/)).toHaveTextContent(
+      "Next install: NVIDIA modern (CUDA 13) (override)"
+    )
+
+    rerender(card(null, "nvidiaCu126"))
+    expect(screen.queryByText(/Installed portable:/)).toBeNull()
+    expect(screen.getByText(/Portable:/)).toHaveTextContent(
+      "Portable: NVIDIA cu126"
+    )
+
+    // Pins not loaded (or no GPU chosen yet): say nothing rather than guess.
+    rerender(card(null, null))
+    expect(screen.queryByText(/ortable:/)).toBeNull()
   })
 })

@@ -70,8 +70,7 @@ fn site_packages(root: &Path) -> PathBuf {
 
 /// Portable kind actually extracted at `root` (pin marker), else the app's GPU choice.
 fn installed_kind(app: &AppHandle, root: &Path) -> Option<PortableKind> {
-    super::paths::read_pin_marker(root)
-        .and_then(|m| m.rsplit_once('|').and_then(|(_, k)| PortableKind::parse(k)))
+    super::paths::installed_portable_kind(root)
         .or_else(|| super::install::portable_kind_for_app(app).ok())
 }
 

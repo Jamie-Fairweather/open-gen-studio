@@ -45,6 +45,7 @@ import {
   notifyProgress,
 } from "@/lib/notify"
 import { createTestStudioStore } from "@/test/create-test-store"
+import { makeRuntimeInstall } from "@/test/fixtures"
 import {
   AUTO_START_BACKOFF_BASE_MS,
   AUTO_START_BACKOFF_MAX_MS,
@@ -225,7 +226,9 @@ describe("handleStartComfy", () => {
   afterEach(() => {
     vi.useRealTimers()
     host.startComfyui.mockReset()
-    host.startComfyui.mockImplementation(async () => {})
+    host.startComfyui.mockImplementation(async () =>
+      makeRuntimeInstall({ status: "running" })
+    )
   })
 
   it("is single-flight: a second call joins the start in progress", async () => {
@@ -237,8 +240,8 @@ describe("handleStartComfy", () => {
     let release!: () => void
     host.startComfyui.mockImplementationOnce(
       () =>
-        new Promise<void>((resolve) => {
-          release = resolve
+        new Promise<RuntimeInstall>((resolve) => {
+          release = () => resolve(makeRuntimeInstall({ status: "running" }))
         })
     )
     const first = store.getState().handleStartComfy()
@@ -318,8 +321,8 @@ describe("handleStartComfy", () => {
     let release!: () => void
     host.startComfyui.mockImplementationOnce(
       () =>
-        new Promise<void>((resolve) => {
-          release = resolve
+        new Promise<RuntimeInstall>((resolve) => {
+          release = () => resolve(makeRuntimeInstall({ status: "running" }))
         })
     )
     const auto = store.getState().handleStartComfy({ auto: true })

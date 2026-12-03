@@ -1,5 +1,6 @@
 use crate::blueprints::ManifestFile;
 use crate::recipe::compile;
+use crate::recipe::upscale_tail::usdu_schedule_steps;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -553,8 +554,14 @@ fn compiles_krea2_with_supir() {
     assert_eq!(g["9"]["inputs"]["images"], json!(["200", 0]));
 }
 
+/// Low-sigma steps ComfyUI's `SplitSigmasDenoise` keeps from a `total`-step
+/// schedule: `round(total * denoise)` (Python rounds half to even).
+fn split_sigmas_low_steps(total: i64, denoise: f64) -> i64 {
+    (total as f64 * denoise).round_ties_even() as i64
+}
+
 #[test]
-fn compiles_flux2_usdu_uses_guider_node() {
+fn compiles_flux2_usdu_refines_from_low_sigmas() {
     let m = manifest_from(json!({
         "id": "flux2-dev",
         "name": "Flux.2 Dev",
@@ -571,19 +578,68 @@ fn compiles_flux2_usdu_uses_guider_node() {
     }));
     let mut values = HashMap::new();
     values.insert("prompt".into(), json!("fox"));
+    values.insert("steps".into(), json!(20));
+    values.insert("width".into(), json!(832));
+    values.insert("height".into(), json!(1216));
     values.insert(
         "upscale".into(),
         json!({
             "filename": "4x-UltraSharp.pth",
             "scale": 4,
-            "usdu": true
+            "usdu": true,
+            "usduSteps": 10,
+            "usduDenoise": 0.3
         }),
     );
     let g = compile(&m, &values).unwrap();
+    let usdu = &g["201"]["inputs"];
     assert_eq!(g["201"]["class_type"], "UltimateSDUpscaleGuider");
-    assert_eq!(g["201"]["inputs"]["guider"], json!(["8", 0]));
-    assert_eq!(g["201"]["inputs"]["upscale_by"], 2.0);
+    assert_eq!(usdu["guider"], json!(["8", 0]));
+    assert_eq!(usdu["sampler"], json!(["9", 0]));
+    assert_eq!(usdu["upscale_by"], 2.0);
+    assert_eq!(usdu["tile_width"], 1024);
+    assert_eq!(usdu["tile_height"], 1024);
     assert_eq!(g["13"]["inputs"]["images"], json!(["201", 0]));
+
+    // Never the base schedule (starts at sigma 1.0 = pure noise)...
+    assert_ne!(usdu["sigmas"], json!(["10", 0]));
+    // ...but the low half of a second, tile-sized schedule.
+    assert_eq!(usdu["sigmas"], json!(["203", 1]));
+    assert_eq!(g["203"]["class_type"], "SplitSigmasDenoise");
+    assert_eq!(g["203"]["inputs"]["sigmas"], json!(["202", 0]));
+    assert_eq!(g["203"]["inputs"]["denoise"], 0.3);
+    assert_eq!(g["202"]["class_type"], "Flux2Scheduler");
+    // int(10 / 0.3) = 33 → the low 30% is 10 steps, as on the KSampler path.
+    assert_eq!(g["202"]["inputs"]["steps"], 33);
+    assert_eq!(split_sigmas_low_steps(33, 0.3), 10);
+    assert_eq!(g["202"]["inputs"]["width"], 1024);
+    assert_eq!(g["202"]["inputs"]["height"], 1024);
+
+    // Base image sampling is untouched.
+    assert_eq!(g["10"]["inputs"]["steps"], 20);
+    assert_eq!(g["10"]["inputs"]["width"], 832);
+    assert_eq!(g["11"]["inputs"]["sigmas"], json!(["10", 0]));
+}
+
+#[test]
+fn usdu_schedule_never_starts_at_pure_noise() {
+    for steps in 1..=40 {
+        for pct in 5..=75 {
+            let denoise = f64::from(pct) / 100.0;
+            let total = usdu_schedule_steps(steps, denoise);
+            let low = split_sigmas_low_steps(total, denoise);
+            assert!(low >= 1, "steps={steps} denoise={denoise}: no refine steps");
+            // low == total would hand the guider sigma 1.0 (a full redraw).
+            assert!(
+                low < total,
+                "steps={steps} denoise={denoise}: low half is the whole schedule"
+            );
+            let uncapped = (steps as f64 / denoise) <= 200.0;
+            if denoise <= 0.25 && uncapped {
+                assert_eq!(low, steps, "denoise={denoise}: steps drifted");
+            }
+        }
+    }
 }
 
 #[test]
@@ -639,7 +695,7 @@ fn compiles_ideogram4_graph() {
 }
 
 #[test]
-fn compiles_ideogram4_usdu_uses_guider_node() {
+fn compiles_ideogram4_usdu_refines_from_low_sigmas() {
     let m = manifest_from(json!({
         "id": "ideogram4",
         "name": "Ideogram 4",
@@ -648,6 +704,7 @@ fn compiles_ideogram4_usdu_uses_guider_node() {
         "flowType": "txt2img",
         "arch": "ideogram4",
         "sampler": "euler",
+        "defaults": { "mu": 0.5, "std": 1.5 },
         "models": [
             { "filename": "ideogram4.safetensors", "path": "diffusion_models", "role": "unet" },
             { "filename": "ideogram4_uncond.safetensors", "path": "diffusion_models", "role": "unet_uncond" },
@@ -666,8 +723,144 @@ fn compiles_ideogram4_usdu_uses_guider_node() {
         }),
     );
     let g = compile(&m, &values).unwrap();
+    let usdu = &g["201"]["inputs"];
     assert_eq!(g["200"]["class_type"], "UpscaleModelLoader");
     assert_eq!(g["201"]["class_type"], "UltimateSDUpscaleGuider");
-    assert_eq!(g["201"]["inputs"]["guider"], json!(["8", 0]));
+    assert_eq!(usdu["guider"], json!(["8", 0]));
+    assert_eq!(usdu["sampler"], json!(["11", 0]));
+    assert_eq!(usdu["tile_width"], 1024);
     assert_eq!(g["15"]["inputs"]["images"], json!(["201", 0]));
+
+    // No UI knobs sent → arch defaults: 12 steps (recipe 20, capped) at denoise 0.2.
+    assert_ne!(usdu["sigmas"], json!(["12", 0]));
+    assert_eq!(usdu["sigmas"], json!(["203", 1]));
+    assert_eq!(g["203"]["class_type"], "SplitSigmasDenoise");
+    assert_eq!(g["203"]["inputs"]["sigmas"], json!(["202", 0]));
+    assert_eq!(g["203"]["inputs"]["denoise"], 0.2);
+    assert_eq!(g["202"]["class_type"], "Ideogram4Scheduler");
+    assert_eq!(g["202"]["inputs"]["steps"], 60);
+    assert_eq!(split_sigmas_low_steps(60, 0.2), 12);
+    assert_eq!(g["202"]["inputs"]["width"], 1024);
+    assert_eq!(g["202"]["inputs"]["height"], 1024);
+    // Same schedule shape as the base image.
+    assert_eq!(g["202"]["inputs"]["mu"], 0.5);
+    assert_eq!(g["202"]["inputs"]["std"], 1.5);
+    assert_eq!(g["12"]["inputs"]["steps"], 20);
+}
+
+#[test]
+fn compiles_ideogram4_usdu_honours_ui_steps_and_denoise() {
+    let m = manifest_from(json!({
+        "id": "ideogram4",
+        "name": "Ideogram 4",
+        "category": "image",
+        "runtime": "comfyui",
+        "flowType": "txt2img",
+        "arch": "ideogram4",
+        "models": [
+            { "filename": "ideogram4.safetensors", "path": "diffusion_models", "role": "unet" },
+            { "filename": "ideogram4_uncond.safetensors", "path": "diffusion_models", "role": "unet_uncond" },
+            { "filename": "te.safetensors", "path": "text_encoders", "role": "text_encoder" },
+            { "filename": "vae.safetensors", "path": "vae", "role": "vae" }
+        ]
+    }));
+    let mut values = HashMap::new();
+    values.insert("prompt".into(), json!("fox"));
+    values.insert(
+        "upscale".into(),
+        json!({
+            "filename": "4x-UltraSharp.pth",
+            "scale": 4,
+            "usdu": true,
+            "usduScale": 4,
+            "usduSteps": 6,
+            "usduDenoise": 0.4
+        }),
+    );
+    let g = compile(&m, &values).unwrap();
+    assert_eq!(g["201"]["inputs"]["upscale_by"], 4.0);
+    assert_eq!(g["203"]["inputs"]["denoise"], 0.4);
+    assert_eq!(g["202"]["inputs"]["steps"], 15);
+    assert_eq!(split_sigmas_low_steps(15, 0.4), 6);
+}
+
+#[test]
+fn usdu_tiles_follow_native_resolution() {
+    let mut values = HashMap::new();
+    values.insert("prompt".into(), json!("portrait"));
+    values.insert(
+        "upscale".into(),
+        json!({ "filename": "RealESRGAN_x2plus.pth", "scale": 2, "usdu": true }),
+    );
+    for (arch, tile) in [("sdxl", 1024), ("sd15", 512)] {
+        let m = manifest_from(json!({
+            "id": format!("{arch}-test"),
+            "name": arch,
+            "category": "image",
+            "runtime": "comfyui",
+            "flowType": "txt2img",
+            "arch": arch,
+            "capabilities": { "negative": true },
+            "models": [
+                { "filename": "ckpt.safetensors", "path": "checkpoints", "role": "checkpoint" }
+            ]
+        }));
+        let g = compile(&m, &values).unwrap();
+        assert_eq!(g["201"]["class_type"], "UltimateSDUpscale");
+        assert_eq!(g["201"]["inputs"]["tile_width"], tile, "{arch}");
+        assert_eq!(g["201"]["inputs"]["tile_height"], tile, "{arch}");
+    }
+}
+
+#[test]
+fn z_image_honours_weight_dtype() {
+    let m = manifest_from(json!({
+        "id": "z-image-turbo",
+        "name": "Z-Image Turbo",
+        "category": "image",
+        "runtime": "comfyui",
+        "flowType": "txt2img",
+        "arch": "z-image",
+        "defaults": { "weightDtype": "fp8_e4m3fn" },
+        "models": [
+            { "filename": "z.safetensors", "path": "diffusion_models", "role": "unet" },
+            { "filename": "te.safetensors", "path": "text_encoders", "role": "text_encoder" },
+            { "filename": "vae.safetensors", "path": "vae", "role": "vae" }
+        ]
+    }));
+    let g = compile(&m, &HashMap::new()).unwrap();
+    assert_eq!(g["1"]["inputs"]["weight_dtype"], "fp8_e4m3fn");
+}
+
+#[test]
+fn supir_prompt_suffix_without_prompt() {
+    let m = manifest_from(json!({
+        "id": "krea2-turbo",
+        "name": "Krea 2",
+        "category": "image",
+        "runtime": "comfyui",
+        "flowType": "txt2img",
+        "arch": "krea2",
+        "models": [
+            { "filename": "unet.safetensors", "path": "diffusion_models", "role": "unet" },
+            { "filename": "te.safetensors", "path": "text_encoders", "role": "text_encoder" },
+            { "filename": "vae.safetensors", "path": "vae", "role": "vae" }
+        ]
+    }));
+    let upscale = json!({
+        "filename": "SUPIR-v0Q_fp16.safetensors",
+        "scale": 2,
+        "kind": "supir"
+    });
+    let mut values = HashMap::new();
+    values.insert("upscale".into(), upscale);
+    let g = compile(&m, &values).unwrap();
+    assert_eq!(g["200"]["inputs"]["a_prompt"], "high quality, detailed");
+
+    values.insert("prompt".into(), json!("a cat"));
+    let g = compile(&m, &values).unwrap();
+    assert_eq!(
+        g["200"]["inputs"]["a_prompt"],
+        "a cat, high quality, detailed"
+    );
 }

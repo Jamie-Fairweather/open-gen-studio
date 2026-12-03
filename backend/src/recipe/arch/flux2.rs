@@ -2,7 +2,7 @@ use crate::blueprints::ManifestFile;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
-use crate::recipe::upscale_tail::{finish_recipe, GuiderWiring, UpscaleWiring};
+use crate::recipe::upscale_tail::{finish_recipe, GuiderWiring, UpscaleWiring, UsduSampling};
 use crate::recipe::values::{f64_val, i64_val, model_by_role, sampler_name, str_val};
 
 /// Flux.2 txt2img: UNET + single CLIP (Mistral/Qwen, type=flux2) + VAE.
@@ -137,16 +137,13 @@ pub(crate) fn compile_flux2(
         &[("8", "model")],
         &[("4", "clip")],
         UpscaleWiring {
-            model_from: ("8", "model"),
-            positive: ("5", 0),
-            negative: ("5", 0),
             vae: ("3", 0),
             decode_id: "12",
             save_id: "13",
-            guider: Some(GuiderWiring {
+            sampling: UsduSampling::Guider(GuiderWiring {
                 guider: ("8", 0),
                 sampler: ("9", 0),
-                sigmas: ("10", 0),
+                scheduler_id: "10",
             }),
         },
     )

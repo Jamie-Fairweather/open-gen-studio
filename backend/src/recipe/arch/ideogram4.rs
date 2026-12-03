@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 
 use crate::recipe::controls::default_cfg;
-use crate::recipe::upscale_tail::{finish_recipe, GuiderWiring, UpscaleWiring};
+use crate::recipe::upscale_tail::{finish_recipe, GuiderWiring, UpscaleWiring, UsduSampling};
 use crate::recipe::values::{f64_val, i64_val, model_by_role, sampler_name, str_val};
 use crate::recipe::RecipeArch;
 
@@ -184,16 +184,13 @@ pub(crate) fn compile_ideogram4(
         &[("5", "model")],
         &[("6", "clip")],
         UpscaleWiring {
-            model_from: ("5", "model"),
-            positive: ("6", 0),
-            negative: ("7", 0),
             vae: ("4", 0),
             decode_id: "14",
             save_id: "15",
-            guider: Some(GuiderWiring {
+            sampling: UsduSampling::Guider(GuiderWiring {
                 guider: ("8", 0),
                 sampler: ("11", 0),
-                sigmas: ("12", 0),
+                scheduler_id: "12",
             }),
         },
     )

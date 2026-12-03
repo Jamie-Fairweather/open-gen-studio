@@ -43,6 +43,17 @@ const eslintConfig = defineConfig([
       "jsdoc/require-description": "error",
     },
   },
+  {
+    // Tests often name a mock's parameters only to type it (`vi.fn((_id:
+    // string) => ...)`); a leading underscore marks them as unused on purpose.
+    files: ["frontend/**/*.test.{ts,tsx}", "frontend/test/**/*.{ts,tsx}"],
+    rules: {
+      "@typescript-eslint/no-unused-vars": [
+        "warn",
+        { argsIgnorePattern: "^_" },
+      ],
+    },
+  },
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:
@@ -55,12 +66,6 @@ const eslintConfig = defineConfig([
     "backend/**",
     // Specta / tauri-specta generated bindings
     "frontend/lib/generated/**",
-    // Vitest suites — typechecked loosely; not part of app lint gate
-    "frontend/**/*.test.ts",
-    "frontend/**/*.test.tsx",
-    "frontend/**/*.spec.ts",
-    "frontend/**/*.spec.tsx",
-    "frontend/test/**",
     "graphify-out/**",
     ".cursor/**",
     ".github/**",

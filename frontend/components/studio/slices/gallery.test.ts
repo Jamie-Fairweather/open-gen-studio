@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { HostFns } from "@/test/mocks/host"
 import { blueprintSession } from "@/lib/blueprint-session/state"
 import { studioRefs } from "../studio-refs"
 
 const host = vi.hoisted(() => ({
-  parseGalleryRecipe: vi.fn(() => null as unknown),
+  parseGalleryRecipe: vi.fn<HostFns["parseGalleryRecipe"]>(() => null),
   deleteGalleryItem: vi.fn(async () => {}),
-  revealGalleryItem: vi.fn(async () => {}),
+  revealGalleryItem: vi.fn(async () => ""),
   copyGalleryImageToClipboard: vi.fn(async () => {}),
 }))
 
@@ -30,6 +31,7 @@ vi.mock("@/components/ui/toast", () => ({ toastManager }))
 import { notifyError, notifyInfo, notifySuccess } from "@/lib/notify"
 import { UNDO_DELETE_MS, isDeletePending } from "@/lib/undo-delete"
 import { createTestStudioStore } from "@/test/create-test-store"
+import { makeGalleryRecipe } from "@/test/fixtures"
 
 const item = (id: string, createdAt = 0) =>
   ({
@@ -209,19 +211,23 @@ describe("createGallerySlice", () => {
 
     s.handleReuseGalleryPrompt(item("g5"))
     expect(notifyInfo).toHaveBeenCalled()
-    host.parseGalleryRecipe.mockReturnValueOnce({ prompt: "hello" })
+    host.parseGalleryRecipe.mockReturnValueOnce(
+      makeGalleryRecipe({ prompt: "hello" })
+    )
     s.handleReuseGalleryPrompt(item("g5"))
     expect(store.getState().prompt).toBe("hello")
 
     s.handleReuseGallerySettings(item("g5"))
     expect(notifyInfo).toHaveBeenCalled()
 
-    host.parseGalleryRecipe.mockReturnValueOnce({
-      category: "image",
-      blueprintId: "bp1",
-      blueprintName: "BP",
-      values: { width: 512, height: 512, seed: 1 },
-    })
+    host.parseGalleryRecipe.mockReturnValueOnce(
+      makeGalleryRecipe({
+        category: "image",
+        blueprintId: "bp1",
+        blueprintName: "BP",
+        values: { width: 512, height: 512, seed: 1 },
+      })
+    )
     store.setState({
       blueprints: [
         {
@@ -242,11 +248,13 @@ describe("createGallerySlice", () => {
     store.getState().handleReuseGallerySettings(item("g5"))
     expect(notifySuccess).toHaveBeenCalled()
 
-    host.parseGalleryRecipe.mockReturnValueOnce({
-      prompt: "p",
-      category: "image",
-      values: { width: 512, height: 512 },
-    })
+    host.parseGalleryRecipe.mockReturnValueOnce(
+      makeGalleryRecipe({
+        prompt: "p",
+        category: "image",
+        values: { width: 512, height: 512 },
+      })
+    )
     store.setState({
       detail: {
         id: "bp1",
@@ -255,13 +263,15 @@ describe("createGallerySlice", () => {
     })
     store.getState().handleReuseGallerySettings(item("g5"))
 
-    host.parseGalleryRecipe.mockReturnValueOnce({
-      prompt: "p",
-      category: "image",
-      blueprintId: "bp1",
-      blueprintName: "BP",
-      values: { width: 512, height: 512, seed: 1 },
-    })
+    host.parseGalleryRecipe.mockReturnValueOnce(
+      makeGalleryRecipe({
+        prompt: "p",
+        category: "image",
+        blueprintId: "bp1",
+        blueprintName: "BP",
+        values: { width: 512, height: 512, seed: 1 },
+      })
+    )
     store.setState({
       blueprints: [
         {
@@ -282,18 +292,22 @@ describe("createGallerySlice", () => {
     store.getState().handleReuseGallerySettings(item("g5"))
     expect(notifySuccess).toHaveBeenCalled()
 
-    host.parseGalleryRecipe.mockReturnValueOnce({
-      category: "image",
-      blueprintId: "other",
-      values: {},
-    })
+    host.parseGalleryRecipe.mockReturnValueOnce(
+      makeGalleryRecipe({
+        category: "image",
+        blueprintId: "other",
+        values: {},
+      })
+    )
     store.getState().handleReuseGallerySettings(item("g5"))
     expect(blueprintSession.pendingRecipe).toBeTruthy()
 
-    host.parseGalleryRecipe.mockReturnValueOnce({
-      category: "image",
-      values: { width: "x", height: "y" },
-    })
+    host.parseGalleryRecipe.mockReturnValueOnce(
+      makeGalleryRecipe({
+        category: "image",
+        values: { width: "x", height: "y" },
+      })
+    )
     store.getState().handleReuseGallerySettings(item("g5"))
   })
 })

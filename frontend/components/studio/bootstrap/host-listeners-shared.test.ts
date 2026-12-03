@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-const host = vi.hoisted(() => ({
-  listUpscalers: vi.fn(async () => [{ id: "u1" }]),
-  usduNodeReady: vi.fn(async () => true),
-}))
+const host = await vi.hoisted(async () => {
+  const { makeUpscaler } = await import("@/test/fixtures")
+  return {
+    listUpscalers: vi.fn(async () => [makeUpscaler({ id: "u1" })]),
+    usduNodeReady: vi.fn(async () => true),
+  }
+})
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
@@ -11,6 +14,7 @@ vi.mock("@/lib/host", async () => {
 })
 
 import { createTestStudioStore } from "@/test/create-test-store"
+import { makeUpscaler } from "@/test/fixtures"
 import {
   finishGenerateJob,
   refreshUpscaleCatalog,
@@ -40,7 +44,9 @@ describe("host-listeners-shared", () => {
 
     refreshUpscaleCatalog(() => store.getState())
     await vi.waitFor(() =>
-      expect(store.getState().upscaleModels).toEqual([{ id: "u1" }])
+      expect(store.getState().upscaleModels).toEqual([
+        makeUpscaler({ id: "u1" }),
+      ])
     )
     expect(store.getState().usduReady).toBe(true)
 

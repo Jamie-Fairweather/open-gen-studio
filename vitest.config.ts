@@ -33,7 +33,10 @@ export default defineConfig({
         test: {
           name: "node",
           environment: "node",
-          include: ["frontend/**/*.{test,spec}.ts"],
+          include: [
+            "frontend/**/*.{test,spec}.ts",
+            "scripts/**/*.{test,spec}.mjs",
+          ],
           setupFiles: ["frontend/test/setup.ts"],
         },
       },

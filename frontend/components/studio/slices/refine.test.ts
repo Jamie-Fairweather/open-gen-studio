@@ -1,11 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { HostFns } from "@/test/mocks/host"
 
 const host = vi.hoisted(() => ({
   providerTokenStatus: vi.fn(async () => ({
     huggingface: false,
     civitai: false,
   })),
-  ensureDownload: vi.fn(async () => ({ status: "queued", jobId: "d1" })),
+  ensureDownload: vi.fn<HostFns["ensureDownload"]>(async () => ({
+    status: "queued",
+    jobId: "d1",
+    message: null,
+  })),
   uninstallLoraVariant: vi.fn(async () => ({ removed: 1, kept: 0 })),
 }))
 
@@ -79,7 +84,11 @@ describe("createRefineSlice", () => {
     await store.getState().beginUpscaleInstall("u1")
     expect(store.getState().pendingUpscaleIds).toContain("u1")
     await store.getState().beginUpscaleInstall("u1")
-    host.ensureDownload.mockResolvedValueOnce({ status: "ready", jobId: null })
+    host.ensureDownload.mockResolvedValueOnce({
+      status: "ready",
+      jobId: null,
+      message: null,
+    })
     await store.getState().beginUpscaleInstall("u2")
     expect(store.getState().pendingUpscaleIds).not.toContain("u2")
 

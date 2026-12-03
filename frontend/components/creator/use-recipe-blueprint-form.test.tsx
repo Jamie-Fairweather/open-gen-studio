@@ -216,7 +216,6 @@ describe("useRecipeBlueprintForm", () => {
       r3.current.setIdTouched(true)
       r3.current.setIdManual("r-resolve")
       for (let i = 0; i < r3.current.arch.slots.length; i++) {
-        const slot = r3.current.arch.slots[i]
         r3.current.updateModelUrl(i, `https://civitai.com/models/${i + 1}`)
       }
     })

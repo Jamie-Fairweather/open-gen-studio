@@ -9,14 +9,17 @@ const clearUserBlueprintThumbnail = vi.fn(async () => {})
 const notifySuccess = vi.fn()
 
 vi.mock("@/lib/host", () => ({
-  setUserBlueprintThumbnail: (...a: unknown[]) =>
-    setUserBlueprintThumbnail(...a),
-  clearUserBlueprintThumbnail: (...a: unknown[]) =>
-    clearUserBlueprintThumbnail(...a),
+  setUserBlueprintThumbnail: (
+    ...a: Parameters<typeof setUserBlueprintThumbnail>
+  ) => setUserBlueprintThumbnail(...a),
+  clearUserBlueprintThumbnail: (
+    ...a: Parameters<typeof clearUserBlueprintThumbnail>
+  ) => clearUserBlueprintThumbnail(...a),
   gallerySrc: (p: string) => `asset://${p}`,
 }))
 vi.mock("@/lib/notify", () => ({
-  notifySuccess: (...a: unknown[]) => notifySuccess(...a),
+  notifySuccess: (...a: Parameters<typeof notifySuccess>) =>
+    notifySuccess(...a),
 }))
 vi.mock("@/components/ui/select", () => ({
   Select: ({

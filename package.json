@@ -16,7 +16,7 @@
     "lint:fix": "eslint --fix frontend",
     "lint:rust": "cargo clippy --manifest-path backend/Cargo.toml -- -D missing_docs -D clippy::missing_errors_doc -D clippy::missing_safety_doc",
     "format": "prettier --write \"frontend/**/*.{ts,tsx}\" && cargo fmt --manifest-path backend/Cargo.toml",
-    "typecheck": "tsc --noEmit -p frontend/tsconfig.typecheck.json",
+    "typecheck": "tsc --noEmit -p frontend/tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",

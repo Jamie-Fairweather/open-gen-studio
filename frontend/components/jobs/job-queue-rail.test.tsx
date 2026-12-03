@@ -2,24 +2,30 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { JobQueueItem } from "@/lib/host"
+import { makeJob } from "@/test/fixtures"
+import type { HostFns } from "@/test/mocks/host"
 
-const pauseJob = vi.fn(async () => ({}))
-const resumeJob = vi.fn(async () => ({}))
-const cancelJob = vi.fn(async () => {})
+const pauseJob = vi.fn<HostFns["pauseJob"]>(async (id) =>
+  makeJob({ id, status: "paused" })
+)
+const resumeJob = vi.fn<HostFns["resumeJob"]>(async (id) => makeJob({ id }))
+const cancelJob = vi.fn<HostFns["cancelJob"]>(async (id) =>
+  makeJob({ id, status: "cancelled" })
+)
 const notifyError = vi.fn()
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
   return createHostMock({
-    pauseJob: (...a: unknown[]) => pauseJob(...a),
-    resumeJob: (...a: unknown[]) => resumeJob(...a),
-    cancelJob: (...a: unknown[]) => cancelJob(...a),
+    pauseJob: (...a: Parameters<typeof pauseJob>) => pauseJob(...a),
+    resumeJob: (...a: Parameters<typeof resumeJob>) => resumeJob(...a),
+    cancelJob: (...a: Parameters<typeof cancelJob>) => cancelJob(...a),
     clearJobQueue: vi.fn(async () => {}),
   })
 })
 
 vi.mock("@/lib/notify", () => ({
-  notifyError: (...a: unknown[]) => notifyError(...a),
+  notifyError: (...a: Parameters<typeof notifyError>) => notifyError(...a),
   notifySuccess: vi.fn(),
 }))
 
@@ -67,9 +73,9 @@ describe("JobQueueRail", () => {
 
   beforeEach(() => {
     resizeCallback = null
-    pauseJob.mockReset().mockResolvedValue({})
-    resumeJob.mockReset().mockResolvedValue({})
-    cancelJob.mockReset().mockResolvedValue(undefined)
+    pauseJob.mockReset().mockResolvedValue(makeJob({ status: "paused" }))
+    resumeJob.mockReset().mockResolvedValue(makeJob())
+    cancelJob.mockReset().mockResolvedValue(makeJob({ status: "cancelled" }))
     notifyError.mockReset()
     class RO {
       cb: ResizeObserverCallback

@@ -18,10 +18,11 @@ const { state, setSetting, notifySuccess, selectActiveDetail } = vi.hoisted(
 )
 
 vi.mock("@/lib/host", () => ({
-  setSetting: (...a: unknown[]) => setSetting(...a),
+  setSetting: (...a: Parameters<typeof setSetting>) => setSetting(...a),
 }))
 vi.mock("@/lib/notify", () => ({
-  notifySuccess: (...a: unknown[]) => notifySuccess(...a),
+  notifySuccess: (...a: Parameters<typeof notifySuccess>) =>
+    notifySuccess(...a),
 }))
 vi.mock("@/lib/arch", () => ({
   isRecipeArch: (a: string) => a === "z-image",

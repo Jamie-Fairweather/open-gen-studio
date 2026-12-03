@@ -1,16 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-const cbs = vi.hoisted(() => {
+const cbs = await vi.hoisted(async () => {
+  const { makeBlueprint, makeLoraPack, makeRuntimeInstall, makeUpscaler } =
+    await import("@/test/fixtures")
+  // A fake host event channel. `on` accepts any real `on*` handler; `emit`
+  // deliberately takes loose payloads so tests can send partial events to
+  // drive each branch of the listeners.
+  type Handler = (...args: never[]) => void
   const make = () => {
-    let cb: ((...args: unknown[]) => void) | null = null
+    let cb: Handler | null = null
     return {
-      on: vi.fn(async (fn: (...args: unknown[]) => void) => {
+      on: vi.fn(async (fn: Handler) => {
         cb = fn
         return () => {
           cb = null
         }
       }),
-      emit: (...args: unknown[]) => cb?.(...args),
+      emit: (...args: unknown[]) => cb?.(...(args as never[])),
       get: () => cb,
     }
   }
@@ -33,17 +39,18 @@ const cbs = vi.hoisted(() => {
     upscalers: make(),
     upscaleProgress: make(),
     promptTools: make(),
-    listBlueprints: vi.fn(async () => [{ id: "bp1" }]),
-    listLoras: vi.fn(async () => [{ id: "l1" }]),
-    listUpscalers: vi.fn(async () => [{ id: "u1" }]),
+    listBlueprints: vi.fn(async () => [makeBlueprint({ id: "bp1" })]),
+    listLoras: vi.fn(async () => [makeLoraPack({ id: "l1" })]),
+    listUpscalers: vi.fn(async () => [makeUpscaler({ id: "u1" })]),
     usduNodeReady: vi.fn(async () => true),
     listJobQueue: vi.fn(async () => ({ items: [] })),
-    startComfyui: vi.fn(async () => ({
-      id: "r1",
-      engine: "comfyui",
-      status: "starting",
-      installPath: "C:/comfy",
-    })),
+    startComfyui: vi.fn(async () =>
+      makeRuntimeInstall({
+        id: "r1",
+        status: "starting",
+        installPath: "C:/comfy",
+      })
+    ),
   }
 })
 

@@ -3,11 +3,15 @@ import type React from "react"
 import { act, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { Blueprint } from "@/lib/host"
+import { makeDownloadJob } from "@/test/fixtures"
+import type { HostFns } from "@/test/mocks/host"
 
 const useMediaQuery = vi.hoisted(() => vi.fn(() => false))
 
 vi.mock("@/hooks/use-media-query", () => ({
-  useMediaQuery: (...a: unknown[]) => useMediaQuery(...a),
+  useMediaQuery: (...a: Parameters<typeof useMediaQuery>) =>
+    useMediaQuery(...a),
 }))
 
 vi.mock("@/lib/host/blueprints", () => ({
@@ -39,7 +43,7 @@ const store = vi.hoisted(() => ({
       dir: "",
       thumbnailPath: null,
     },
-  ] as never[],
+  ] as Blueprint[],
   runtimes: [] as never[],
   gpu: null as null | {
     needsVendorChoice: boolean
@@ -91,45 +95,51 @@ const store = vi.hoisted(() => ({
   setOnboardingCoverReady: vi.fn(),
 }))
 
-const host = vi.hoisted(() => ({
-  isTauri: vi.fn(() => true),
-  listSettings: vi.fn(async () => ({})),
-  setSetting: vi.fn<(key: string, value: string) => Promise<void>>(
-    async () => {}
-  ),
-  setProviderToken: vi.fn(async () => {}),
-  openExternalUrl: vi.fn(async () => {}),
-  getSystemSpecs: vi.fn(async () => ({
-    ramBytes: 32 * 1024 ** 3,
-    vramBytes: 12 * 1024 ** 3,
-    gpuName: "Test GPU",
-  })),
-  detectGpu: vi.fn(async () => null),
-  getDataDirInfo: vi.fn(async () => ({
-    path: "C:/Users/test/AppData/Roaming/Open Gen Studio",
-    isCustom: false,
-    locatorPath: "C:/Users/test/AppData/Roaming/Open Gen Studio",
-    defaultPath: "C:/Users/test/Open Gen Studio",
-    storageChosen: true,
-  })),
-  pickDataDir: vi.fn(async () => null),
-  setDataDir: vi.fn(async () => ({
-    path: "C:/Users/test/AppData/Roaming/Open Gen Studio",
-    needsRestart: false,
-    migrated: false,
-  })),
-  relaunchApp: vi.fn(async () => {}),
-  listDownloads: vi.fn(async () => ({
-    active: {
-      kind: "runtime",
-      jobKey: "runtime:comfyui",
-      status: "queued",
-      error: null,
-    },
-    queued: [],
-    history: [],
-  })),
-}))
+const host = await vi.hoisted(async () => {
+  const { makeDownloadJob } = await import("@/test/fixtures")
+  return {
+    isTauri: vi.fn(() => true),
+    listSettings: vi.fn(async () => ({})),
+    setSetting: vi.fn<(key: string, value: string) => Promise<void>>(
+      async () => {}
+    ),
+    setProviderToken: vi.fn(async () => {}),
+    openExternalUrl: vi.fn(async () => {}),
+    getSystemSpecs: vi.fn(async () => ({
+      ramBytes: 32 * 1024 ** 3,
+      vramBytes: 12 * 1024 ** 3,
+      gpuName: "Test GPU",
+    })),
+    // The overlay treats a failed detection as "no GPU info".
+    detectGpu: vi.fn<HostFns["detectGpu"]>(async () => {
+      throw new Error("GPU detection unavailable")
+    }),
+    getDataDirInfo: vi.fn(async () => ({
+      path: "C:/Users/test/AppData/Roaming/Open Gen Studio",
+      isCustom: false,
+      locatorPath: "C:/Users/test/AppData/Roaming/Open Gen Studio",
+      defaultPath: "C:/Users/test/Open Gen Studio",
+      storageChosen: true,
+    })),
+    pickDataDir: vi.fn<HostFns["pickDataDir"]>(async () => null),
+    setDataDir: vi.fn(async () => ({
+      path: "C:/Users/test/AppData/Roaming/Open Gen Studio",
+      needsRestart: false,
+      migrated: false,
+    })),
+    relaunchApp: vi.fn(async () => {}),
+    listDownloads: vi.fn<HostFns["listDownloads"]>(async () => ({
+      active: makeDownloadJob({
+        kind: "runtime",
+        jobKey: "runtime:comfyui",
+        status: "queued",
+        error: null,
+      }),
+      queued: [],
+      history: [],
+    })),
+  }
+})
 
 vi.mock("@/components/studio/store", () => {
   const useStudioStore = (sel: (s: typeof store) => unknown) => sel(store)
@@ -139,17 +149,27 @@ vi.mock("@/components/studio/store", () => {
 
 vi.mock("@/lib/host", () => ({
   isTauri: () => host.isTauri(),
-  listSettings: (...a: unknown[]) => host.listSettings(...a),
-  setSetting: (...a: unknown[]) => host.setSetting(...a),
-  setProviderToken: (...a: unknown[]) => host.setProviderToken(...a),
-  openExternalUrl: (...a: unknown[]) => host.openExternalUrl(...a),
-  getSystemSpecs: (...a: unknown[]) => host.getSystemSpecs(...a),
-  detectGpu: (...a: unknown[]) => host.detectGpu(...a),
-  getDataDirInfo: (...a: unknown[]) => host.getDataDirInfo(...a),
-  pickDataDir: (...a: unknown[]) => host.pickDataDir(...a),
-  setDataDir: (...a: unknown[]) => host.setDataDir(...a),
-  relaunchApp: (...a: unknown[]) => host.relaunchApp(...a),
-  listDownloads: (...a: unknown[]) => host.listDownloads(...a),
+  listSettings: (...a: Parameters<typeof host.listSettings>) =>
+    host.listSettings(...a),
+  setSetting: (...a: Parameters<typeof host.setSetting>) =>
+    host.setSetting(...a),
+  setProviderToken: (...a: Parameters<typeof host.setProviderToken>) =>
+    host.setProviderToken(...a),
+  openExternalUrl: (...a: Parameters<typeof host.openExternalUrl>) =>
+    host.openExternalUrl(...a),
+  getSystemSpecs: (...a: Parameters<typeof host.getSystemSpecs>) =>
+    host.getSystemSpecs(...a),
+  detectGpu: (...a: Parameters<typeof host.detectGpu>) => host.detectGpu(...a),
+  getDataDirInfo: (...a: Parameters<typeof host.getDataDirInfo>) =>
+    host.getDataDirInfo(...a),
+  pickDataDir: (...a: Parameters<typeof host.pickDataDir>) =>
+    host.pickDataDir(...a),
+  setDataDir: (...a: Parameters<typeof host.setDataDir>) =>
+    host.setDataDir(...a),
+  relaunchApp: (...a: Parameters<typeof host.relaunchApp>) =>
+    host.relaunchApp(...a),
+  listDownloads: (...a: Parameters<typeof host.listDownloads>) =>
+    host.listDownloads(...a),
   gallerySrc: (p: string) => p,
 }))
 
@@ -204,14 +224,14 @@ describe("OnboardingOverlay", () => {
       vramBytes: 12 * 1024 ** 3,
       gpuName: "Test GPU",
     })
-    host.detectGpu.mockResolvedValue(null)
+    host.detectGpu.mockRejectedValue(new Error("GPU detection unavailable"))
     host.listDownloads.mockResolvedValue({
-      active: {
+      active: makeDownloadJob({
         kind: "runtime",
         jobKey: "runtime:comfyui",
         status: "queued",
         error: null,
-      },
+      }),
       queued: [],
       history: [],
     })
@@ -1094,13 +1114,15 @@ describe("OnboardingOverlay", () => {
       }),
     })
     host.listDownloads.mockResolvedValue({
-      active: {
+      active: makeDownloadJob({
         kind: "blueprint",
         jobKey: "blueprint:krea2-turbo",
         status: "queued",
         error: null,
-      },
-      queued: [{ kind: "blueprint", jobKey: "blueprint:other" }],
+      }),
+      queued: [
+        makeDownloadJob({ kind: "blueprint", jobKey: "blueprint:other" }),
+      ],
       history: [],
     })
     render(<OnboardingOverlay />)
@@ -1122,13 +1144,13 @@ describe("OnboardingOverlay", () => {
       }),
     })
     host.listDownloads.mockResolvedValue({
-      active: {
+      active: makeDownloadJob({
         kind: "blueprint",
         jobKey: "blueprint:krea2-turbo",
         status: "queued",
         error: null,
-      },
-      queued: [{ kind: "runtime", jobKey: "runtime:comfyui" }],
+      }),
+      queued: [makeDownloadJob({ kind: "runtime", jobKey: "runtime:comfyui" })],
       history: [],
     })
     render(<OnboardingOverlay />)
@@ -1266,7 +1288,7 @@ describe("OnboardingOverlay", () => {
     })
     store.downloadSnapshot = {
       active: null,
-      queued: [{ kind: "runtime", jobKey: "runtime:comfyui" }],
+      queued: [makeDownloadJob({ kind: "runtime", jobKey: "runtime:comfyui" })],
       history: [],
     }
     render(<OnboardingOverlay />)

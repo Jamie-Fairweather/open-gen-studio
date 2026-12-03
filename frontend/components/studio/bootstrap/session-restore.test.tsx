@@ -10,40 +10,45 @@ const nav = vi.hoisted(() => ({
   router: { push: vi.fn(), replace: vi.fn() },
 }))
 
-const host = vi.hoisted(() => {
-  let releaseSettings: (s: Record<string, string>) => void = () => {}
+// `listSettings` stays pending until the test calls `settings.release(...)`.
+const settings = vi.hoisted(() => ({
+  release: (_s: Record<string, string>) => {},
+}))
+
+const host = await vi.hoisted(async () => {
+  const { makeBlueprint, makeBlueprintDetail, makeControl, makeLoraPack } =
+    await import("@/test/fixtures")
   return {
-    release: (s: Record<string, string>) => releaseSettings(s),
     isTauri: vi.fn(() => true),
     listSettings: vi.fn(
       () =>
         new Promise<Record<string, string>>((resolve) => {
-          releaseSettings = resolve
+          settings.release = resolve
         })
     ),
     listBlueprints: vi.fn(async () => [
-      {
-        id: "bp1",
-        name: "BP",
-        category: "image",
-        modelsReady: 1,
-        modelCount: 1,
-      },
+      makeBlueprint({ id: "bp1", name: "BP", arch: "flux" }),
     ]),
     listGallery: vi.fn(async () => []),
-    listLoras: vi.fn(async () => [{ id: "l1" }]),
+    listLoras: vi.fn(async () => [makeLoraPack({ id: "l1" })]),
     listUpscalers: vi.fn(async () => []),
-    getOfficialBlueprint: vi.fn(async (id: string) => ({
-      id,
-      name: "BP",
-      category: "image",
-      arch: "flux",
-      controls: [
-        { id: "seed", type: "number", nodeId: "1", input: "seed", default: 0 },
-        { id: "steps", type: "number", nodeId: "1", input: "steps" },
-      ],
-      defaults: { steps: 20 },
-    })),
+    getOfficialBlueprint: vi.fn(async (id: string) =>
+      makeBlueprintDetail({
+        id,
+        name: "BP",
+        arch: "flux",
+        controls: [
+          makeControl({
+            id: "seed",
+            type: "number",
+            input: "seed",
+            default: 0,
+          }),
+          makeControl({ id: "steps", type: "number", input: "steps" }),
+        ],
+        defaults: { steps: 20 },
+      })
+    ),
     setSetting: vi.fn(async (_key: string, _value: string) => {}),
   }
 })
@@ -114,7 +119,7 @@ async function launch(stored: typeof saved) {
   expect(useStudioStore.getState().detail).toBeNull()
 
   await act(async () => {
-    host.release({ [SETTING_STUDIO_SESSION]: JSON.stringify(stored) })
+    settings.release({ [SETTING_STUDIO_SESSION]: JSON.stringify(stored) })
   })
   await waitFor(() =>
     expect(useStudioStore.getState().startupHydrated).toBe(true)

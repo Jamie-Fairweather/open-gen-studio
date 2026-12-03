@@ -40,7 +40,8 @@ beforeEach(() => {
 describe("host event listeners", () => {
   it("subscribes and forwards payloads for every channel", async () => {
     const cases: Array<{
-      fn: (h: (p: never) => void) => Promise<() => void>
+      // `never` accepts every channel's handler type; the test feeds a spy.
+      fn: (h: never) => Promise<() => void>
       event: string
       withPayload: boolean
     }> = [

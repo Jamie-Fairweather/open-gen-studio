@@ -30,7 +30,8 @@ vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
   return createHostMock({
     isTauri: () => isTauri(),
-    saveTempToolImage: (...a: unknown[]) => saveTempToolImage(...a),
+    saveTempToolImage: (...a: Parameters<typeof saveTempToolImage>) =>
+      saveTempToolImage(...a),
     gallerySrc: (p: string) => `asset://${p}`,
     galleryItemCategory: (item: { path: string }) =>
       item.path.includes("vid") ? "video" : "image",
@@ -47,7 +48,8 @@ vi.mock("@/lib/host", async () => {
 })
 
 vi.mock("@/lib/notify", () => ({
-  notifySuccess: (...a: unknown[]) => notifySuccess(...a),
+  notifySuccess: (...a: Parameters<typeof notifySuccess>) =>
+    notifySuccess(...a),
   notifyError: vi.fn(),
 }))
 

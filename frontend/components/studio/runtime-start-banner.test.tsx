@@ -4,10 +4,13 @@ import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { Blueprint, RuntimeInstall } from "@/lib/host"
 
-const host = vi.hoisted(() => ({
-  startComfyui: vi.fn(async () => ({})),
-  revealComfyuiLog: vi.fn(async () => "C:/comfy/oga-comfyui.log"),
-}))
+const host = await vi.hoisted(async () => {
+  const { makeRuntimeInstall } = await import("@/test/fixtures")
+  return {
+    startComfyui: vi.fn(async () => makeRuntimeInstall({ status: "starting" })),
+    revealComfyuiLog: vi.fn(async () => "C:/comfy/oga-comfyui.log"),
+  }
+})
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")

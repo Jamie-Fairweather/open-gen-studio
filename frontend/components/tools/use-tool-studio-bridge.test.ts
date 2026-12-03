@@ -10,7 +10,8 @@ vi.mock("next/navigation", () => ({
 }))
 
 vi.mock("@/components/tools/apply-prompt-to-studio", () => ({
-  applyPromptToStudio: (...a: unknown[]) => applyPromptToStudio(...a),
+  applyPromptToStudio: (...a: Parameters<typeof applyPromptToStudio>) =>
+    applyPromptToStudio(...a),
 }))
 
 vi.mock("@/lib/host", async () => {
@@ -39,8 +40,8 @@ describe("useToolStudioBridge", () => {
     useStudioStore.setState({
       prompt: "",
       controlValues: {},
-      activeDetail: null,
-      selectedBlueprintId: null,
+      detail: null,
+      selectedId: null,
       blueprints: [],
     })
   })

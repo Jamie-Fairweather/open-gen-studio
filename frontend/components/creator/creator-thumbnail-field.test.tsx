@@ -10,10 +10,13 @@ const gallerySrc = vi.fn((p: string) => `asset://${p}`)
 vi.mock("@/lib/host/runtime", () => ({ isTauri: () => isTauri() }))
 vi.mock("@/lib/host", () => ({ gallerySrc: (p: string) => gallerySrc(p) }))
 vi.mock("@/lib/notify", () => ({
-  notifyError: (...a: unknown[]) => notifyError(...a),
+  notifyError: (...a: Parameters<typeof notifyError>) => notifyError(...a),
 }))
 
-import { CreatorThumbnailField } from "./creator-thumbnail-field"
+import {
+  CreatorThumbnailField,
+  type PendingThumbnail,
+} from "./creator-thumbnail-field"
 
 function file(name: string, type = "image/png") {
   return new File([new Uint8Array([1, 2, 3])], name, { type })
@@ -44,7 +47,9 @@ describe("CreatorThumbnailField", () => {
   })
 
   it("picks file, shows preview, clear error path, jpeg/webp/png ext", async () => {
-    const onPick = vi.fn(async () => {})
+    const onPick = vi.fn<(pending: PendingThumbnail) => Promise<void>>(
+      async () => {}
+    )
     const onClear = vi.fn(async () => {
       throw new Error("clear fail")
     })

@@ -1,45 +1,54 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { HostFns } from "@/test/mocks/host"
 import { blueprintSession } from "@/lib/blueprint-session/state"
 import { studioRefs } from "../studio-refs"
 
-const host = vi.hoisted(() => ({
-  listSettings: vi.fn(async () => ({})),
-  listBlueprints: vi.fn(async () => [
-    { id: "bp1", category: "image", modelsReady: 1, modelCount: 1 },
-  ]),
-  listGallery: vi.fn(async () => [{ id: "g1" }]),
-  listLoras: vi.fn(async () => [{ id: "l1" }]),
-  listUpscalers: vi.fn(async () => [{ id: "4x-nomos2-hq-dat2" }]),
-  usduNodeReady: vi.fn(async () => true),
-  listRuntimes: vi.fn(async () => []),
-  listDownloads: vi.fn(async () => ({
-    active: null,
-    queued: [],
-    history: [],
-  })),
-  startComfyui: vi.fn(async () => ({
-    id: "r1",
-    engine: "comfyui",
-    status: "starting",
-  })),
-  comfyuiStatus: vi.fn(async () => ({ healthy: true })),
-  detectGpu: vi.fn(async () => ({
-    available: false,
-    needsVendorChoice: false,
-    adapters: [],
-  })),
-  getOfficialBlueprint: vi.fn(
-    async (id: string): Promise<{ id: string; controls: unknown[] }> => ({
-      id,
-      controls: [],
-    })
-  ),
-  setSetting: vi.fn(async () => {}),
-  providerTokenStatus: vi.fn(async () => ({
-    huggingface: false,
-    civitai: false,
-  })),
-}))
+const host = await vi.hoisted(async () => {
+  const { makeBlueprint, makeBlueprintDetail, makeGalleryItem, makeGpuInfo } =
+    await import("@/test/fixtures")
+  const { makeLoraPack, makeRuntimeInstall, makeUpscaler } =
+    await import("@/test/fixtures")
+  return {
+    listSettings: vi.fn<HostFns["listSettings"]>(async () => ({})),
+    listBlueprints: vi.fn<HostFns["listBlueprints"]>(async () => [
+      makeBlueprint({ id: "bp1", category: "image" }),
+    ]),
+    listGallery: vi.fn<HostFns["listGallery"]>(async () => [
+      makeGalleryItem({ id: "g1" }),
+    ]),
+    listLoras: vi.fn<HostFns["listLoras"]>(async () => [
+      makeLoraPack({ id: "l1" }),
+    ]),
+    listUpscalers: vi.fn<HostFns["listUpscalers"]>(async () => [
+      makeUpscaler({ id: "4x-nomos2-hq-dat2" }),
+    ]),
+    usduNodeReady: vi.fn<HostFns["usduNodeReady"]>(async () => true),
+    listRuntimes: vi.fn<HostFns["listRuntimes"]>(async () => []),
+    listDownloads: vi.fn<HostFns["listDownloads"]>(async () => ({
+      active: null,
+      queued: [],
+      history: [],
+    })),
+    startComfyui: vi.fn<HostFns["startComfyui"]>(async () =>
+      makeRuntimeInstall({ id: "r1", status: "starting" })
+    ),
+    comfyuiStatus: vi.fn<HostFns["comfyuiStatus"]>(async () => ({
+      processAlive: true,
+      healthy: true,
+      port: 8188,
+      runtime: null,
+    })),
+    detectGpu: vi.fn<HostFns["detectGpu"]>(async () => makeGpuInfo()),
+    getOfficialBlueprint: vi.fn<HostFns["getOfficialBlueprint"]>(
+      async (id: string) => makeBlueprintDetail({ id })
+    ),
+    setSetting: vi.fn<HostFns["setSetting"]>(async () => {}),
+    providerTokenStatus: vi.fn<HostFns["providerTokenStatus"]>(async () => ({
+      huggingface: false,
+      civitai: false,
+    })),
+  }
+})
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
@@ -76,8 +85,32 @@ import {
 } from "./startup-hydrate"
 import { useStudioStore } from "@/components/studio/store"
 import { SETTING_STUDIO_SESSION, SETTING_GPU_VENDOR } from "../slices/helpers"
+import {
+  makeBlueprint,
+  makeBlueprintDetail,
+  makeControl,
+  makeDownloadJob,
+  makeGpuAdapter,
+  makeGpuInfo,
+  makeRouter,
+  makeRuntimeInstall,
+} from "@/test/fixtures"
 
-const router = { replace: vi.fn() } as never
+const router = makeRouter()
+
+/**
+ * Current prefetch id, read through a call so TypeScript does not keep the
+ * `= null` narrowing from before an awaited load.
+ */
+const prefetchedId = () => blueprintSession.detailPrefetch?.id
+
+/** ComfyUI installed but not answering. */
+const comfyDown = {
+  processAlive: false,
+  healthy: false,
+  port: 0,
+  runtime: null,
+}
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -198,27 +231,29 @@ describe("startup-hydrate", () => {
 
     // no session path + gpu vendor branches
     host.listSettings.mockResolvedValueOnce({})
-    host.detectGpu.mockResolvedValueOnce({
-      available: true,
-      needsVendorChoice: false,
-      adapters: [{ vendor: "nvidia" }],
-    })
+    host.detectGpu.mockResolvedValueOnce(
+      makeGpuInfo({
+        available: true,
+        needsVendorChoice: false,
+        adapters: [makeGpuAdapter("nvidia")],
+      })
+    )
     host.listDownloads.mockResolvedValueOnce({
-      active: {
+      active: makeDownloadJob({
         kind: "runtime",
         title: "ComfyUI v1.2.3",
         jobKey: "runtime:comfy",
-      },
+      }),
       queued: [],
       history: [],
     })
     host.listRuntimes.mockResolvedValueOnce([
-      {
+      makeRuntimeInstall({
         engine: "comfyui",
         installState: "installing",
         status: "stopped",
         version: "v1.2.3",
-      },
+      }),
     ])
     studioRefs.startupCatalogReady = false
     blueprintSession.suppressImagePersist = true
@@ -230,30 +265,32 @@ describe("startup-hydrate", () => {
     await runStartupLoad(router)
     await vi.waitFor(() => expect(notifyInfo).toHaveBeenCalled())
 
-    host.detectGpu.mockResolvedValueOnce({
-      available: true,
-      needsVendorChoice: true,
-      adapters: [{ vendor: "nvidia" }, { vendor: "amd" }],
-    })
+    host.detectGpu.mockResolvedValueOnce(
+      makeGpuInfo({
+        available: true,
+        needsVendorChoice: true,
+        adapters: [makeGpuAdapter("nvidia"), makeGpuAdapter("amd")],
+      })
+    )
     host.listSettings.mockResolvedValueOnce({})
     host.listDownloads.mockResolvedValueOnce({
       active: null,
       queued: [
-        {
+        makeDownloadJob({
           kind: "runtime",
           title: "ComfyUI v9.9.9",
           jobKey: "runtime:comfy",
-        },
+        }),
       ],
       history: [],
     })
     host.listRuntimes.mockResolvedValueOnce([
-      {
+      makeRuntimeInstall({
         engine: "comfyui",
         installState: "installed",
         status: "stopped",
         version: "  ",
-      },
+      }),
     ])
     await runStartupLoad(router)
     await vi.waitFor(() =>
@@ -270,11 +307,13 @@ describe("startup-hydrate", () => {
     host.usduNodeReady.mockResolvedValueOnce(false)
     host.listDownloads.mockRejectedValueOnce(new Error("dl"))
     host.listRuntimes.mockRejectedValueOnce(new Error("rt"))
-    host.detectGpu.mockResolvedValueOnce({
-      available: true,
-      needsVendorChoice: false,
-      adapters: [],
-    })
+    host.detectGpu.mockResolvedValueOnce(
+      makeGpuInfo({
+        available: true,
+        needsVendorChoice: false,
+        adapters: [],
+      })
+    )
     await runStartupLoad(router)
     expect(notifyError).toHaveBeenCalled()
 
@@ -330,7 +369,7 @@ describe("startup-hydrate", () => {
 
     host.listSettings.mockRejectedValueOnce(new Error("boom"))
     host.listBlueprints.mockResolvedValueOnce([
-      { id: "bp1", category: "image" },
+      makeBlueprint({ id: "bp1", category: "image" }),
     ])
     blueprintSession.detailPrefetch = null
     useStudioStore.setState({
@@ -341,7 +380,7 @@ describe("startup-hydrate", () => {
     await runStartupLoadSafe(router)
     expect(notifyError).toHaveBeenCalled()
     expect(useStudioStore.getState().blueprintsLoaded).toBe(true)
-    expect(blueprintSession.detailPrefetch?.id).toBe("bp1")
+    expect(prefetchedId()).toBe("bp1")
 
     // safe path with already selected (skip ensureDetailPrefetch assign)
     host.listSettings.mockRejectedValueOnce(new Error("boom2"))
@@ -350,7 +389,9 @@ describe("startup-hydrate", () => {
 
     // upscaler/usdu catch fallbacks
     host.listSettings.mockResolvedValue({})
-    host.listBlueprints.mockResolvedValue([{ id: "bp1", category: "image" }])
+    host.listBlueprints.mockResolvedValue([
+      makeBlueprint({ id: "bp1", category: "image" }),
+    ])
     host.listGallery.mockResolvedValue([])
     host.listLoras.mockResolvedValue([])
     host.listUpscalers.mockRejectedValue(new Error("up-fail"))
@@ -361,12 +402,14 @@ describe("startup-hydrate", () => {
       queued: [],
       history: [],
     })
-    host.detectGpu.mockResolvedValue({
-      available: false,
-      needsVendorChoice: false,
-      adapters: [],
-    })
-    host.comfyuiStatus.mockResolvedValue({ healthy: false })
+    host.detectGpu.mockResolvedValue(
+      makeGpuInfo({
+        available: false,
+        needsVendorChoice: false,
+        adapters: [],
+      })
+    )
+    host.comfyuiStatus.mockResolvedValue(comfyDown)
     studioRefs.startupCatalogReady = false
     useStudioStore.setState({
       startupHydrated: false,
@@ -380,20 +423,24 @@ describe("startup-hydrate", () => {
     expect(useStudioStore.getState().usduReady).toBe(false)
 
     host.setSetting.mockRejectedValueOnce(new Error("gpu-save"))
-    host.detectGpu.mockResolvedValueOnce({
-      available: true,
-      needsVendorChoice: false,
-      adapters: [{ vendor: "nvidia" }],
-    })
+    host.detectGpu.mockResolvedValueOnce(
+      makeGpuInfo({
+        available: true,
+        needsVendorChoice: false,
+        adapters: [makeGpuAdapter("nvidia")],
+      })
+    )
     host.listSettings.mockResolvedValueOnce({})
     await runStartupLoad(router)
 
     host.setSetting.mockRejectedValueOnce("gpu-save-str")
-    host.detectGpu.mockResolvedValueOnce({
-      available: true,
-      needsVendorChoice: false,
-      adapters: [{ vendor: "amd" }],
-    })
+    host.detectGpu.mockResolvedValueOnce(
+      makeGpuInfo({
+        available: true,
+        needsVendorChoice: false,
+        adapters: [makeGpuAdapter("amd")],
+      })
+    )
     host.listSettings.mockResolvedValueOnce({})
     await runStartupLoad(router)
 
@@ -469,11 +516,13 @@ describe("startup-hydrate", () => {
     await runStartupLoad(router)
 
     host.setSetting.mockResolvedValueOnce(undefined)
-    host.detectGpu.mockResolvedValueOnce({
-      available: true,
-      needsVendorChoice: true,
-      adapters: [{ vendor: "nvidia" }],
-    })
+    host.detectGpu.mockResolvedValueOnce(
+      makeGpuInfo({
+        available: true,
+        needsVendorChoice: true,
+        adapters: [makeGpuAdapter("nvidia")],
+      })
+    )
     host.listSettings.mockResolvedValueOnce({ [SETTING_GPU_VENDOR]: "nvidia" })
     useStudioStore.setState({ gpuVendorDialogOpen: false })
     await runStartupLoad(router)
@@ -509,26 +558,28 @@ describe("startup-hydrate", () => {
     host.listUpscalers.mockResolvedValue([])
     host.usduNodeReady.mockResolvedValue(false)
     host.listRuntimes.mockResolvedValue([
-      {
+      makeRuntimeInstall({
         id: "r1",
         engine: "comfyui",
         installState: "installed",
         status: "stopped",
         installPath: "C:/comfy",
         version: "v1",
-      },
+      }),
     ])
     host.listDownloads.mockResolvedValue({
       active: null,
       queued: [],
       history: [],
     })
-    host.detectGpu.mockResolvedValue({
-      available: false,
-      needsVendorChoice: false,
-      adapters: [],
-    })
-    host.comfyuiStatus.mockResolvedValue({ healthy: false })
+    host.detectGpu.mockResolvedValue(
+      makeGpuInfo({
+        available: false,
+        needsVendorChoice: false,
+        adapters: [],
+      })
+    )
+    host.comfyuiStatus.mockResolvedValue(comfyDown)
     studioRefs.startupCatalogReady = false
     blueprintSession.suppressImagePersist = true
     useStudioStore.setState({
@@ -545,9 +596,17 @@ describe("startup-hydrate", () => {
   it("marks runtime busy from queued runtime download jobs", async () => {
     vi.mocked(notifyInfo).mockClear()
     const snap = {
-      active: { kind: "blueprint", title: "other", jobKey: "blueprint:x" },
+      active: makeDownloadJob({
+        kind: "blueprint",
+        title: "other",
+        jobKey: "blueprint:x",
+      }),
       queued: [
-        { kind: "runtime", title: "ComfyUI v3.0.0", jobKey: "runtime:comfy" },
+        makeDownloadJob({
+          kind: "runtime",
+          title: "ComfyUI v3.0.0",
+          jobKey: "runtime:comfy",
+        }),
       ],
       history: [],
     }
@@ -558,20 +617,22 @@ describe("startup-hydrate", () => {
     host.listUpscalers.mockResolvedValue([])
     host.usduNodeReady.mockResolvedValue(false)
     host.listRuntimes.mockImplementation(async () => [
-      {
+      makeRuntimeInstall({
         engine: "comfyui",
         installState: "installed",
         status: "stopped",
         version: "",
-      },
+      }),
     ])
     host.listDownloads.mockImplementation(async () => snap)
-    host.detectGpu.mockResolvedValue({
-      available: false,
-      needsVendorChoice: false,
-      adapters: [],
-    })
-    host.comfyuiStatus.mockResolvedValue({ healthy: false })
+    host.detectGpu.mockResolvedValue(
+      makeGpuInfo({
+        available: false,
+        needsVendorChoice: false,
+        adapters: [],
+      })
+    )
+    host.comfyuiStatus.mockResolvedValue(comfyDown)
     studioRefs.startupCatalogReady = false
     blueprintSession.suppressImagePersist = true
     useStudioStore.setState({
@@ -597,7 +658,7 @@ describe("startup-hydrate", () => {
   it("runStartupLoadSafe ensureDetailPrefetch guards and no-version notify", async () => {
     host.listSettings.mockRejectedValueOnce(new Error("safe-null-prefetch"))
     host.listBlueprints.mockResolvedValueOnce([
-      { id: "bp-video", category: "video" },
+      makeBlueprint({ id: "bp-video", category: "video" }),
     ])
     host.listGallery.mockResolvedValueOnce([])
     blueprintSession.detailPrefetch = null
@@ -614,7 +675,7 @@ describe("startup-hydrate", () => {
     }
     host.listSettings.mockRejectedValueOnce(new Error("safe-skip-prefetch"))
     host.listBlueprints.mockResolvedValueOnce([
-      { id: "bp1", category: "image" },
+      makeBlueprint({ id: "bp1", category: "image" }),
     ])
     host.listGallery.mockResolvedValueOnce([])
     useStudioStore.setState({
@@ -627,8 +688,12 @@ describe("startup-hydrate", () => {
 
     vi.mocked(notifyInfo).mockClear()
     const snap = {
-      active: { kind: "runtime", title: "Installing", jobKey: "runtime:comfy" },
-      queued: [] as { kind: string; title: string; jobKey: string }[],
+      active: makeDownloadJob({
+        kind: "runtime",
+        title: "Installing",
+        jobKey: "runtime:comfy",
+      }),
+      queued: [],
       history: [],
     }
     host.listSettings.mockResolvedValue({})
@@ -638,20 +703,22 @@ describe("startup-hydrate", () => {
     host.listUpscalers.mockResolvedValue([])
     host.usduNodeReady.mockResolvedValue(false)
     host.listRuntimes.mockImplementation(async () => [
-      {
+      makeRuntimeInstall({
         engine: "comfyui",
         installState: "installed",
         status: "stopped",
         version: "",
-      },
+      }),
     ])
     host.listDownloads.mockImplementation(async () => snap)
-    host.detectGpu.mockResolvedValue({
-      available: false,
-      needsVendorChoice: false,
-      adapters: [],
-    })
-    host.comfyuiStatus.mockResolvedValue({ healthy: false })
+    host.detectGpu.mockResolvedValue(
+      makeGpuInfo({
+        available: false,
+        needsVendorChoice: false,
+        adapters: [],
+      })
+    )
+    host.comfyuiStatus.mockResolvedValue(comfyDown)
     studioRefs.startupCatalogReady = false
     useStudioStore.setState({
       startupHydrated: false,
@@ -670,18 +737,14 @@ describe("startup-hydrate", () => {
 })
 
 describe("startup session hand-off", () => {
-  const imageBp = {
-    id: "bp1",
-    category: "image",
-    modelsReady: 1,
-    modelCount: 1,
-  }
-  const seedDetail = (id: string) => ({
-    id,
-    controls: [
-      { id: "seed", type: "number", nodeId: "1", input: "seed", default: 0 },
-    ],
-  })
+  const imageBp = makeBlueprint({ id: "bp1", category: "image" })
+  const seedDetail = (id: string) =>
+    makeBlueprintDetail({
+      id,
+      controls: [
+        makeControl({ id: "seed", type: "number", input: "seed", default: 0 }),
+      ],
+    })
   const storedSession = (extra: Record<string, unknown> = {}) =>
     JSON.stringify({
       v: 1,

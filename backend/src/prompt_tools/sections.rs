@@ -175,12 +175,7 @@ mod tests {
     fn generated_bindings_carry_the_section_list() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../frontend/lib/generated/bindings.ts");
-        let bindings = {
-            let _guard = crate::ipc::BINDINGS_FILE_LOCK
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            std::fs::read_to_string(&path).expect("read generated bindings")
-        };
+        let bindings = std::fs::read_to_string(&path).expect("read generated bindings");
         assert!(
             bindings
                 .replace("\r\n", "\n")

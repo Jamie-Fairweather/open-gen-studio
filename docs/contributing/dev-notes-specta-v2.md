@@ -10,7 +10,7 @@ Upstream: [specta releases](https://github.com/specta-rs/specta/releases) · [cr
 ## What we use today
 
 - **`tauri-specta`** collects commands (`commands::specta_builder`) and exports `frontend/lib/generated/bindings.ts` (typed `commands.*` + DTO types).
-- **`bun run ipc:types`** → `cargo run --bin export-ipc` (not a unit test - Windows lib tests can fail with `STATUS_ENTRYPOINT_NOT_FOUND` when linking heavy Tauri/specta).
+- **`bun run ipc:types`** → `cargo run --bin export-ipc`. This is the only thing that writes `frontend/lib/generated/`; the Rust unit test exports into a temp dir so `cargo test` never rewrites committed bindings.
 - **`ErrorHandlingMode::Throw`** so generated invokes match prior `host.ts` / raw `invoke` (errors throw).
 - Opaque JSON (`serde_json::Value`) must not be inlined by Specta - use `#[specta(type = specta_typescript::Any)]` on fields, or `JsonValue` / `JsonMap` at command boundaries (`backend/src/json_any.rs`).
 - `RECIPE_ARCHES` is appended from `RecipeArch::ALL` after export.

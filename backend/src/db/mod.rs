@@ -64,7 +64,15 @@ impl Db {
     }
 
     /// Open (or re-migrate) the on-disk DB after [`Self::close_disk`].
+    ///
+    /// Unlike [`Self::open`] this never creates a database: the library being reopened
+    /// always had one, so a missing file means the wrong folder (or a failed move), and
+    /// a fresh empty DB there would look like the whole library was lost.
     pub fn reopen(&mut self, app_data_dir: &Path) -> Result<(), String> {
+        let path = app_data_dir.join("open-gen-studio.db");
+        if !path.is_file() {
+            return Err(format!("library database not found: {}", path.display()));
+        }
         let _ = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
         *self = Self::open(app_data_dir)?;
         Ok(())
@@ -103,6 +111,19 @@ mod tests {
             db.get_setting("gpu_vendor").unwrap().as_deref(),
             Some("amd")
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reopen_never_creates_an_empty_db() {
+        let dir = tmp_dir();
+        let mut db = Db::open(&dir).unwrap();
+        db.close_disk().unwrap();
+        let empty = dir.join("moved-away");
+        let err = db.reopen(&empty).unwrap_err();
+        assert!(err.contains("not found"), "{err}");
+        assert!(!empty.exists(), "must not create a folder or DB");
+        db.reopen(&dir).unwrap();
         let _ = fs::remove_dir_all(&dir);
     }
 

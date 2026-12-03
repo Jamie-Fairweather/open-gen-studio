@@ -363,7 +363,12 @@ export type DataDirInfo = {
   storageChosen: boolean
 }
 
-/**  `data-dir://progress` payload while relocating the library. */
+/**
+ *  `data-dir://progress` payload while relocating the library.
+ *
+ *  Stages: `preparing`, `checking`, `copying` (where `current` / `total` are bytes),
+ *  `verifying`, `switching`, `cleaning`, `done`, `error`.
+ */
 export type DataDirProgress = {
   stage: string
   message: string

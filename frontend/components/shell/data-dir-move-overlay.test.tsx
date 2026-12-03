@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import type React from "react"
 import { act, render, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { renderToString } from "react-dom/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -46,9 +47,16 @@ vi.mock("@/components/shell/titlebar", () => ({
   ),
 }))
 
+const win = vi.hoisted(() => ({ close: vi.fn(async () => {}) }))
+
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: () => win,
+}))
+
 import {
   beginDataDirMove,
   endDataDirMove,
+  markDataDirMoveRestartNeeded,
   updateDataDirMove,
 } from "@/lib/data-dir-move"
 import { DataDirMoveOverlay } from "./data-dir-move-overlay"
@@ -87,14 +95,18 @@ describe("DataDirMoveOverlay", () => {
 
     act(() => {
       host.emitProgress({
-        stage: "moving",
-        message: "Moving models…",
-        current: 2,
-        total: 4,
+        stage: "copying",
+        message: "Copying models…",
+        current: 512 * 1024 ** 2,
+        total: 2 * 1024 ** 3,
       })
     })
-    expect(screen.getByText(/Moving models…/)).toBeInTheDocument()
-    expect(screen.getByText(/\(2\/4\)/)).toBeInTheDocument()
+    expect(screen.getByText(/Copying models…/)).toBeInTheDocument()
+    expect(screen.getByText(/\(512\.0 MB of 2\.00 GB\)/)).toBeInTheDocument()
+    expect(screen.getByRole("progressbar")).toHaveAttribute(
+      "aria-valuenow",
+      "25"
+    )
 
     act(() => {
       host.emitCloseBlocked("Wait for the data folder move to finish.")
@@ -103,6 +115,27 @@ describe("DataDirMoveOverlay", () => {
       "Wait for the data folder move to finish.",
       "Can't close yet"
     )
+  })
+
+  it("shows a close button when the restart after a move failed", async () => {
+    beginDataDirMove()
+    render(<DataDirMoveOverlay />)
+    act(() => {
+      markDataDirMoveRestartNeeded("D:/Library")
+    })
+    expect(screen.getByText("Restart to finish")).toBeInTheDocument()
+    expect(screen.getByText(/D:\/Library/)).toBeInTheDocument()
+    expect(screen.queryByRole("progressbar")).toBeNull()
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "Close Open Gen Studio" }))
+    expect(win.close).toHaveBeenCalled()
+  })
+
+  it("pulses while a stage has nothing to count yet", () => {
+    beginDataDirMove()
+    render(<DataDirMoveOverlay />)
+    expect(screen.getByRole("progressbar")).not.toHaveAttribute("aria-valuenow")
   })
 
   it("unsubscribes on unmount and ignores late events", async () => {

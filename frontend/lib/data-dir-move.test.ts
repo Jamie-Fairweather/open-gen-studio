@@ -4,6 +4,9 @@ import {
   endDataDirMove,
   getDataDirMoveActive,
   getDataDirMoveProgress,
+  getDataDirMoveRestartNeeded,
+  markDataDirMoveRestartNeeded,
+  relaunchAfterDataDirMove,
   subscribeDataDirMove,
   updateDataDirMove,
 } from "./data-dir-move"
@@ -23,7 +26,7 @@ describe("data-dir-move", () => {
       stage: "preparing",
       message: "Starting…",
       current: 0,
-      total: 1,
+      total: 0,
     })
     expect(listener).toHaveBeenCalled()
 
@@ -54,6 +57,39 @@ describe("data-dir-move", () => {
       current: 1,
       total: 1,
     })
+    expect(getDataDirMoveProgress()).toBeNull()
+  })
+
+  it("switches to a closable restart notice when the restart fails", async () => {
+    beginDataDirMove()
+    await relaunchAfterDataDirMove("D:/Library", async () => {
+      throw new Error("spawn failed")
+    })
+    expect(getDataDirMoveActive()).toBe(false)
+    expect(getDataDirMoveRestartNeeded()).toBe(true)
+    expect(getDataDirMoveProgress()).toMatchObject({ stage: "restart" })
+    expect(getDataDirMoveProgress()?.message).toContain("D:/Library")
+    // Late host ticks don't overwrite the notice.
+    updateDataDirMove({ stage: "copying", message: "x", current: 1, total: 2 })
+    expect(getDataDirMoveProgress()?.stage).toBe("restart")
+
+    beginDataDirMove()
+    expect(getDataDirMoveRestartNeeded()).toBe(false)
+  })
+
+  it("leaves the overlay alone when the restart goes ahead", async () => {
+    beginDataDirMove()
+    const relaunch = vi.fn(async () => {})
+    await relaunchAfterDataDirMove("D:/Library", relaunch)
+    expect(relaunch).toHaveBeenCalled()
+    expect(getDataDirMoveActive()).toBe(true)
+    expect(getDataDirMoveRestartNeeded()).toBe(false)
+  })
+
+  it("endDataDirMove clears the restart notice", () => {
+    markDataDirMoveRestartNeeded("D:/Library")
+    endDataDirMove()
+    expect(getDataDirMoveRestartNeeded()).toBe(false)
     expect(getDataDirMoveProgress()).toBeNull()
   })
 

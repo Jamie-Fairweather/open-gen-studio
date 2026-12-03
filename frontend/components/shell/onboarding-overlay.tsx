@@ -18,7 +18,11 @@ import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { useMediaQuery } from "@/hooks/use-media-query"
 import { isInstalled } from "@/lib/blueprint-helpers"
-import { beginDataDirMove, endDataDirMove } from "@/lib/data-dir-move"
+import {
+  beginDataDirMove,
+  endDataDirMove,
+  relaunchAfterDataDirMove,
+} from "@/lib/data-dir-move"
 import {
   pickFirstRunBlueprintId,
   planFirstRunInstall,
@@ -514,7 +518,7 @@ export function OnboardingOverlay() {
       const info = await getDataDirInfo().catch(() => null)
       if (info) setStorageInfo(info)
       if (result.needsRestart) {
-        await relaunchApp()
+        await relaunchAfterDataDirMove(result.path, relaunchApp)
         return
       }
       if (moving) {

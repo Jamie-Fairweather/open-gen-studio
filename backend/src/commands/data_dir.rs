@@ -13,15 +13,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 /// Pause studio + download work and stop Comfy so the data root can move safely.
 fn prepare_for_relocate(app: &AppHandle, state: &AppState) -> Result<(), String> {
-    let _ = app.emit(
-        "data-dir://progress",
-        DataDirProgress {
-            stage: "preparing".into(),
-            message: "Pausing queue and stopping ComfyUI…".into(),
-            current: 0,
-            total: 1,
-        },
-    );
+    emit_stage(app, "preparing", "Pausing queue and stopping ComfyUI…");
     pause_all_studio_jobs(app, state)?;
     pause_all_downloads(app)?;
     stop_runtime(app, state)?;
@@ -183,13 +175,26 @@ pub async fn set_data_dir(
     let moving = !app_paths::paths_equal(&current, &target);
 
     if !moving {
-        return app_paths::set_data_dir(&app, requested.as_deref(), false);
+        return app_paths::set_data_dir(&app, requested.as_deref());
     }
 
     if app_paths::is_move_in_progress() {
         return Err("A data folder move is already in progress".into());
     }
     app_paths::set_move_in_progress(true);
+
+    // Refuse a bad destination before pausing anything.
+    emit_stage(&app, "checking", "Checking the new folder…");
+    let check = tauri::async_runtime::spawn_blocking(move || {
+        app_paths::check_move_destination(&current, &target)
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|inner| inner);
+    if let Err(e) = check {
+        app_paths::set_move_in_progress(false);
+        return Err(e);
+    }
 
     let prep_result = tauri::async_runtime::spawn_blocking({
         let app = app.clone();
@@ -221,57 +226,64 @@ pub async fn set_data_dir(
     let move_app = app.clone();
     let requested_clone = requested.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        app_paths::set_data_dir(&move_app, requested_clone.as_deref(), true)
+        app_paths::set_data_dir(&move_app, requested_clone.as_deref())
     })
     .await
     .map_err(|e| e.to_string())
     .and_then(|inner| inner);
 
-    match &result {
+    // The move is over either way: the library is whole in exactly one place and the
+    // pointer names it. Closing the window is safe again, so a relaunch that fails
+    // can never leave a window that refuses to close.
+    app_paths::set_move_in_progress(false);
+    match result {
         Ok(r) if r.needs_restart => {
-            let _ = app.emit(
-                "data-dir://progress",
-                DataDirProgress {
-                    stage: "done".into(),
-                    message: "Move complete — restarting…".into(),
-                    current: 1,
-                    total: 1,
-                },
-            );
-            // Keep move-in-progress until relaunch exits the process.
+            emit_stage(&app, "done", "Move complete — restarting…");
+            Ok(r)
         }
-        Ok(_) => {
-            app_paths::set_move_in_progress(false);
-            reopen_live_db(&app, &state);
+        Ok(r) => {
+            reopen_live_db(&app, &state).map_err(|e| {
+                format!("The data folder was set, but the library couldn't reopen: {e}")
+            })?;
+            Ok(r)
         }
         Err(err) => {
-            app_paths::set_move_in_progress(false);
-            reopen_live_db(&app, &state);
-            let _ = app.emit(
-                "data-dir://progress",
-                DataDirProgress {
-                    stage: "error".into(),
-                    message: err.clone(),
-                    current: 0,
-                    total: 1,
-                },
-            );
+            // The move was undone, so the pointer still names the old library.
+            let err = match reopen_live_db(&app, &state) {
+                Ok(()) => err,
+                Err(e) => format!(
+                    "{err}\n\nThe library couldn't be reopened ({e}). \
+                     Close Open Gen Studio and open it again."
+                ),
+            };
+            emit_stage(&app, "error", &err);
+            Err(err)
         }
     }
-
-    result
 }
 
-fn reopen_live_db(app: &AppHandle, state: &AppState) {
-    let Ok(dir) = app_paths::app_data_dir(app) else {
-        return;
-    };
-    let Ok(mut db) = state.db.lock() else {
-        return;
-    };
-    if let Err(e) = db.reopen(&dir) {
+/// Progress for a stage with no amount to count (`total: 0`); `done` reports full.
+fn emit_stage(app: &AppHandle, stage: &str, message: &str) {
+    let full = u64::from(stage == "done");
+    let _ = app.emit(
+        "data-dir://progress",
+        DataDirProgress {
+            stage: stage.into(),
+            message: message.into(),
+            current: full,
+            total: full,
+        },
+    );
+}
+
+/// Reopen the library the pointer names. Never creates a database: if the file is
+/// missing, an empty one would look like the whole library was lost.
+fn reopen_live_db(app: &AppHandle, state: &AppState) -> Result<(), String> {
+    let dir = app_paths::app_data_dir(app)?;
+    let mut db = state.db.lock().map_err(|e| e.to_string())?;
+    db.reopen(&dir).inspect_err(|e| {
         log::error!("reopen db after set_data_dir: {e}");
-    }
+    })
 }
 
 #[tauri::command]

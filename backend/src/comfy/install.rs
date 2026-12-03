@@ -61,13 +61,27 @@ pub fn effective_gpu_choice(app: &AppHandle) -> Result<(GpuVendor, Option<Nvidia
     )?;
 
     if let Some(variant) = choice.save_variant {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        // The probe can take seconds; don't pin a build to a vendor the user just changed.
-        if db.get_setting(SETTING_GPU_VENDOR)? == vendor_setting {
-            db.set_setting(SETTING_NVIDIA_VARIANT, variant.as_str())?;
+        // Only a cache: if saving fails, this install still uses the probed build and the
+        // next one probes again.
+        if let Err(e) = save_detected_variant(&state, vendor_setting.as_deref(), variant) {
+            log::warn!("could not save the detected NVIDIA build: {e}");
         }
     }
     Ok((choice.vendor, choice.nvidia))
+}
+
+/// Save the probed NVIDIA build next to the vendor, unless the vendor changed during the probe.
+fn save_detected_variant(
+    state: &AppState,
+    vendor_when_probed: Option<&str>,
+    variant: NvidiaVariant,
+) -> Result<(), String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    // The probe can take seconds; don't pin a build to a vendor the user just changed.
+    if db.get_setting(SETTING_GPU_VENDOR)?.as_deref() == vendor_when_probed {
+        db.set_setting(SETTING_NVIDIA_VARIANT, variant.as_str())?;
+    }
+    Ok(())
 }
 
 pub fn portable_kind_for_app(app: &AppHandle) -> Result<PortableKind, String> {

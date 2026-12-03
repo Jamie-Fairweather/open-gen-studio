@@ -7,6 +7,32 @@ import {
 } from "./index"
 
 describe("tools-session", () => {
+  it("rebuilds section editors from the saved result, not stale saved fields", () => {
+    const parsed = parseToolsSessionFields({
+      imageToPrompt: {
+        format: "structured",
+        result: "Subject: a fox\nPose: sitting, facing left",
+        // Older builds saved fields that never reached the text.
+        fields: { Subject: "edited elsewhere", Mood: "calm" },
+      },
+    })
+    expect(parsed.imageToPrompt.fields).toMatchObject({
+      Subject: "a fox",
+      Pose: "sitting, facing left",
+    })
+    expect(parsed.imageToPrompt.fields).not.toHaveProperty("Mood")
+
+    expect(
+      parseToolsSessionFields({
+        imageToPrompt: {
+          format: "graphicDesign",
+          result: "Style: bold poster",
+          fields: { Style: "bold poster" },
+        },
+      }).imageToPrompt.fields
+    ).toBeNull()
+  })
+
   it("knows tools routes and parses persisted tool fields", () => {
     expect(isKnownToolsPath(null)).toBe(false)
     expect(isKnownToolsPath("/tools")).toBe(true)

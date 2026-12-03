@@ -24,43 +24,109 @@ vi.mock("./session-persist", () => ({
 
 import { notifyError, notifySuccess } from "@/lib/notify"
 import { createTestStudioStore } from "@/test/create-test-store"
-import { displayImageToPrompt, emptyStructuredFields } from "./tools"
+import { emptyStructuredFields } from "./tools"
 
 beforeEach(() => vi.clearAllMocks())
 
+const STRUCTURED_REPLY = [
+  "Medium: flash snapshot",
+  "Subject: a woman with a black bob",
+  "Pose: facing camera, hand raised",
+  "Clothing: red bomber jacket",
+  "Composition: drums in front, she stands behind them",
+  "Camera: medium shot, eye level",
+  'Text: "LOUD" sticker',
+].join("\n")
+
+function finishImageToPrompt(
+  store: ReturnType<typeof createTestStudioStore>,
+  format: "structured" | "json" | "graphicDesign" | "general",
+  text: string
+) {
+  store.setState({
+    imageToPrompt: {
+      ...store.getState().imageToPrompt,
+      busy: true,
+      jobId: "tip-sections",
+      format,
+    },
+  })
+  store.getState().handleToolJobProgress({
+    jobId: "tip-sections",
+    stage: "done",
+    text,
+  } as never)
+  return store.getState().imageToPrompt
+}
+
+describe("Image-to-Prompt sections", () => {
+  it("keeps every Structured section in the text that is copied and sent", () => {
+    const store = createTestStudioStore()
+    const done = finishImageToPrompt(store, "structured", STRUCTURED_REPLY)
+    expect(done.result).toBe(STRUCTURED_REPLY)
+    expect(done.fields).toMatchObject({
+      Pose: "facing camera, hand raised",
+      Clothing: "red bomber jacket",
+      Composition: "drums in front, she stands behind them",
+      Text: '"LOUD" sticker',
+    })
+
+    store.getState().editImageToPromptField("Subject", "a man with a beard")
+    const edited = store.getState().imageToPrompt
+    expect(edited.fields?.Subject).toBe("a man with a beard")
+    expect(edited.result).toContain("Subject: a man with a beard")
+    for (const line of STRUCTURED_REPLY.split("\n").filter(
+      (l) => !l.startsWith("Subject:")
+    )) {
+      expect(edited.result).toContain(line)
+    }
+  })
+
+  it("keeps the raw text when Structured output only partly parses", () => {
+    const store = createTestStudioStore()
+    const text = `Here is the breakdown:\n${STRUCTURED_REPLY}`
+    const done = finishImageToPrompt(store, "structured", text)
+    expect(done.fields).toBeNull()
+    expect(done.result).toBe(text)
+    store.getState().editImageToPromptField("Subject", "ignored")
+    expect(store.getState().imageToPrompt.result).toBe(text)
+  })
+
+  it("JSON edits rewrite the JSON, including camera_shot", () => {
+    const store = createTestStudioStore()
+    const raw = JSON.stringify({
+      subject: "a fox",
+      camera_shot: "wide shot",
+      colors: ["orange", "white"],
+      negative_suggestions: ["blur"],
+    })
+    const done = finishImageToPrompt(store, "json", raw)
+    expect(done.fields).toMatchObject({
+      Subject: "a fox",
+      Camera: "wide shot",
+      Colors: "orange, white",
+    })
+    store.getState().editImageToPromptField("Camera", "close-up")
+    expect(JSON.parse(store.getState().imageToPrompt.result)).toEqual({
+      subject: "a fox",
+      camera_shot: "close-up",
+      colors: ["orange", "white"],
+      negative_suggestions: ["blur"],
+    })
+  })
+
+  it("Graphic design is plain text, so edits to it are what is sent", () => {
+    const store = createTestStudioStore()
+    const text = "Style: bold Swiss poster\nLayout: three-column grid"
+    const done = finishImageToPrompt(store, "graphicDesign", text)
+    expect(done.fields).toBeNull()
+    expect(done.result).toBe(text)
+  })
+})
+
 describe("createToolsSlice", () => {
-  it("patches, run/cancel, progress handlers, and display helper", async () => {
+  it("patches, run/cancel, and progress handlers", async () => {
     expect(emptyStructuredFields()).toBeTruthy()
-    expect(
-      displayImageToPrompt({
-        format: "general",
-        result: "r",
-        fields: null,
-      } as never)
-    ).toBe("r")
-    expect(
-      displayImageToPrompt({
-        format: "structured",
-        result: "r",
-        fields: emptyStructuredFields(),
-      } as never)
-    ).toBe("")
-    const fields = emptyStructuredFields()
-    fields.Subject = "a cat"
-    expect(
-      displayImageToPrompt({
-        format: "structured",
-        result: "r",
-        fields,
-      } as never)
-    ).toContain("a cat")
-    expect(
-      displayImageToPrompt({
-        format: "json",
-        result: "r",
-        fields,
-      } as never)
-    ).toContain("a cat")
 
     const store = createTestStudioStore()
     const s = store.getState()

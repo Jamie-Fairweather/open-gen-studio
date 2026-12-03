@@ -16,7 +16,6 @@ Docs in this pass match [`CONTEXT.md`](../../CONTEXT.md) and [ADR 0001](../adr/0
 
 - Blueprint / LoRA dialogs: sections **Installed** / **Not installed**, origin pills **Official** / **Mine** (Registry when that source exists).
 - Creator heading **New blueprint** / **Edit blueprint**. Create card no longer says recipe.
-- Refine: “reuses the Blueprint sampler”.
 
 ## Later — UI
 

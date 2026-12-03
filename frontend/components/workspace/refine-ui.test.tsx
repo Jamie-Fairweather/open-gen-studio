@@ -24,7 +24,6 @@ vi.mock("./refine-derived", () => ({
     isSupir: args.modelId === "supir",
     effectiveScale: 4,
     turboArch: true,
-    guiderUsdu: false,
   }),
 }))
 
@@ -144,7 +143,7 @@ describe("refine ui", () => {
     expect(screen.getByText(/SUPIR downloads/i)).toBeInTheDocument()
   })
 
-  it("usdu controls status and guider", async () => {
+  it("usdu controls status, steps and denoise", async () => {
     const onUsduEnabledChange = vi.fn()
     const onEnsureUsdu = vi.fn()
     const onUsduScaleChange = vi.fn()
@@ -163,7 +162,6 @@ describe("refine ui", () => {
         usduQueued={false}
         usduBusy={false}
         turboArch
-        guiderUsdu={false}
         onEnsureUsdu={onEnsureUsdu}
       />
     )
@@ -184,7 +182,6 @@ describe("refine ui", () => {
         usduQueued
         usduBusy={false}
         turboArch={false}
-        guiderUsdu={false}
         onEnsureUsdu={onEnsureUsdu}
       />
     )
@@ -205,7 +202,6 @@ describe("refine ui", () => {
         usduQueued={false}
         usduBusy={false}
         turboArch={false}
-        guiderUsdu={false}
         onEnsureUsdu={onEnsureUsdu}
       />
     )
@@ -228,7 +224,6 @@ describe("refine ui", () => {
         usduQueued={false}
         usduBusy={false}
         turboArch={false}
-        guiderUsdu={false}
         onEnsureUsdu={onEnsureUsdu}
       />
     )
@@ -253,13 +248,11 @@ describe("refine ui", () => {
         usduQueued={false}
         usduBusy={false}
         turboArch={false}
-        guiderUsdu
         onEnsureUsdu={onEnsureUsdu}
       />
     )
-    expect(
-      screen.getByText(/reuses the Blueprint sampler/i)
-    ).toBeInTheDocument()
+    expect(screen.getByText("Steps")).toBeInTheDocument()
+    expect(screen.getByText("Denoise")).toBeInTheDocument()
     await user.click(screen.getByRole("combobox", { name: /Scale/i }))
     await user.click(screen.getByRole("option", { name: /2×/i }))
     expect(onUsduScaleChange).toHaveBeenCalledWith(2)
@@ -281,7 +274,6 @@ describe("refine ui", () => {
         usduQueued={false}
         usduBusy={false}
         turboArch={false}
-        guiderUsdu={false}
         onEnsureUsdu={vi.fn()}
       />
     )

@@ -94,18 +94,20 @@ finish_recipe(
     &[("7", "model")],  // nodes that consume MODEL (post-LoRA rewire)
     &[("4", "clip")],   // nodes that consume CLIP
     UpscaleWiring {
-        model_from: ("8", "model"),
-        positive: ("4", 0),
-        negative: ("5", 0),
         vae: ("3", 0),
         decode_id: "9",
         save_id: "10",
-        guider: None,   // Some(...) for Flux.2 / Ideogram-style custom sampling
+        // UsduSampling::Guider(...) for Flux.2 / Ideogram-style custom sampling
+        sampling: UsduSampling::KSampler {
+            model_from: ("8", "model"),
+            positive: ("4", 0),
+            negative: ("5", 0),
+        },
     },
 )?;
 ```
 
-If the arch uses a **guider** path for Ultimate SD Upscale, set `UpscaleWiring.guider` (see `flux2.rs` / `ideogram4.rs`) and update Refine UI (step 6).
+If the arch uses a **guider** path for Ultimate SD Upscale, use `UsduSampling::Guider` (see `flux2.rs` / `ideogram4.rs`). Point `scheduler_id` at the base scheduler node: the tail clones it at upscale steps and tile size and feeds USDU the low half of `SplitSigmasDenoise`, never the base schedule (that starts at pure noise). The scheduler must take `steps` / `width` / `height` inputs.
 
 ### Register
 
@@ -206,9 +208,9 @@ Panels already call `targetFromArch(studio.activeArch)`.
 
 | File                                 | What                                                               |
 | ------------------------------------ | ------------------------------------------------------------------ |
-| `backend/src/recipe/upscale_tail.rs` | `usdu_denoise` / `usdu_steps`; guider wiring                       |
+| `backend/src/recipe/upscale_tail.rs` | `usdu_denoise` / `usdu_steps` / `usdu_tile_size`; guider sigmas    |
 | `lib/host/upscale.ts`                | `defaultUsduSteps` / `defaultUsduDenoise` - keep aligned with Rust |
-| `components/refine-controls.tsx`     | `turboArch` caution; `guiderUsdu` for custom-sampling arches       |
+| `components/refine-controls.tsx`     | `turboArch` caution                                                |
 
 ---
 
@@ -264,5 +266,5 @@ Keep README / PLAN tables in sync. No database migration - recipes and LoRA pack
 - Creator slots/roles that don’t match `model_by_role` → “recipe missing model”.
 - Skipping `finish_recipe` → LoRAs and Refine never rewire.
 - Updating only TS or only Rust prompt-target maps → Auto dialect disagrees.
-- Guider arches with `guider: None` or wrong Refine `guiderUsdu` → USDU breaks.
+- Guider arches wired as `UsduSampling::KSampler` (or a `scheduler_id` that is not the base scheduler) → USDU breaks.
 - Hand-editing `frontend/lib/generated/bindings.ts` → overwritten on next export.

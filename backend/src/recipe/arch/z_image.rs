@@ -2,7 +2,7 @@ use crate::blueprints::ManifestFile;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
-use crate::recipe::upscale_tail::{finish_recipe, UpscaleWiring};
+use crate::recipe::upscale_tail::{finish_recipe, UpscaleWiring, UsduSampling};
 use crate::recipe::values::{
     f64_val, i64_val, model_by_role, sampler_name, scheduler_name, str_val,
 };
@@ -36,13 +36,18 @@ pub(crate) fn compile_z_image(
         .get("auraShift")
         .and_then(|v| v.as_f64())
         .unwrap_or(3.0);
+    let weight_dtype = manifest
+        .defaults
+        .get("weightDtype")
+        .and_then(|v| v.as_str())
+        .unwrap_or("default");
 
     let graph = json!({
         "1": {
             "class_type": "UNETLoader",
             "inputs": {
                 "unet_name": unet.filename,
-                "weight_dtype": "default"
+                "weight_dtype": weight_dtype
             }
         },
         "2": {
@@ -122,13 +127,14 @@ pub(crate) fn compile_z_image(
         &[("7", "model")],
         &[("4", "clip")],
         UpscaleWiring {
-            model_from: ("8", "model"),
-            positive: ("4", 0),
-            negative: ("5", 0),
             vae: ("3", 0),
             decode_id: "9",
             save_id: "10",
-            guider: None,
+            sampling: UsduSampling::KSampler {
+                model_from: ("8", "model"),
+                positive: ("4", 0),
+                negative: ("5", 0),
+            },
         },
     )
 }

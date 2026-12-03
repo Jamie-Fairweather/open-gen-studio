@@ -1,6 +1,6 @@
 use crate::blueprints::ManifestFile;
-use crate::upscale;
-use serde_json::{json, Value};
+use crate::upscale::{self, UpscaleCompileOpts};
+use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
 use super::controls::{default_cfg, default_steps};
@@ -9,23 +9,47 @@ use super::lora::finish_with_loras;
 use super::values::{f64_val, i64_val, sampler_name, scheduler_name, str_val};
 use super::RecipeArch;
 
+/// Where the shared upscale tail plugs into a compiled recipe graph.
 pub(crate) struct UpscaleWiring {
-    /// Node + input that already holds the sampling MODEL (post-LoRA).
-    pub(crate) model_from: (&'static str, &'static str),
-    pub(crate) positive: (&'static str, u64),
-    pub(crate) negative: (&'static str, u64),
     pub(crate) vae: (&'static str, u64),
     pub(crate) decode_id: &'static str,
     pub(crate) save_id: &'static str,
-    /// Flux.2-style custom sampling → `UltimateSDUpscaleGuider`.
-    pub(crate) guider: Option<GuiderWiring>,
+    /// How Ultimate SD Upscale samples each tile.
+    pub(crate) sampling: UsduSampling,
 }
 
+/// The recipe's sampling style, which picks the Ultimate SD Upscale node.
+pub(crate) enum UsduSampling {
+    /// `KSampler` recipes → `UltimateSDUpscale` (model + conditioning + named scheduler).
+    KSampler {
+        /// Node + input that already holds the sampling MODEL (post-LoRA).
+        model_from: (&'static str, &'static str),
+        positive: (&'static str, u64),
+        negative: (&'static str, u64),
+    },
+    /// Custom-sampling recipes (Flux.2, Ideogram 4) → `UltimateSDUpscaleGuider`.
+    Guider(GuiderWiring),
+}
+
+/// Custom-sampling nodes the guider USDU path reuses.
 pub(crate) struct GuiderWiring {
     pub(crate) guider: (&'static str, u64),
     pub(crate) sampler: (&'static str, u64),
-    pub(crate) sigmas: (&'static str, u64),
+    /// The base image's scheduler. Never wired into USDU directly: its schedule
+    /// starts at pure noise. The tail clones it at upscale steps / tile size instead.
+    pub(crate) scheduler_id: &'static str,
 }
+
+/// Enlarge when the UI does not send `usduScale` - prefer 2×.
+const USDU_UPSCALE_BY_DEFAULT: f64 = 2.0;
+
+/// Longest schedule the cloned scheduler may get. `Ideogram4Scheduler` caps `steps`
+/// at 200 (`Flux2Scheduler` allows more).
+const USDU_SCHEDULE_STEPS_MAX: i64 = 200;
+
+/// Shortest schedule whose `SplitSigmasDenoise` low half (denoise ≤ 0.75, the
+/// `parse_upscale_opts` clamp) never includes the first, pure-noise sigma.
+const USDU_SCHEDULE_STEPS_MIN: i64 = 3;
 
 pub(crate) fn usdu_denoise(arch: Option<RecipeArch>) -> f64 {
     // Keep structure: turbo/distilled models rewrite hard above ~0.2.
@@ -36,11 +60,6 @@ pub(crate) fn usdu_denoise(arch: Option<RecipeArch>) -> f64 {
     }
 }
 
-/// Default USDU enlarge when the UI does not send `usduScale` - prefer 2×.
-pub(crate) fn usdu_upscale_by_default() -> f64 {
-    2.0
-}
-
 pub(crate) fn usdu_steps(arch: Option<RecipeArch>, recipe_steps: i64) -> i64 {
     let cap = match arch {
         Some(RecipeArch::ZImage | RecipeArch::Krea2) => 8,
@@ -49,7 +68,24 @@ pub(crate) fn usdu_steps(arch: Option<RecipeArch>, recipe_steps: i64) -> i64 {
     recipe_steps.clamp(1, cap)
 }
 
-/// Append shared SR and optional Ultimate SD Upscale after decode; rewire SaveImage.
+/// USDU tile edge in pixels: the model's native resolution. Smaller tiles make
+/// 1024-native models sample off-distribution and leave visible seams.
+pub(crate) fn usdu_tile_size(arch: Option<RecipeArch>) -> i64 {
+    match arch {
+        Some(RecipeArch::Sd15) => 512,
+        _ => 1024,
+    }
+}
+
+/// Full schedule length for the guider path, so `SplitSigmasDenoise(denoise)`
+/// keeps about `steps` low-sigma steps. Same maths as KSampler's denoise
+/// (`int(steps / denoise)`), so the USDU Steps slider means the same on every model.
+pub(crate) fn usdu_schedule_steps(steps: i64, denoise: f64) -> i64 {
+    let full = (steps.max(1) as f64 / denoise) as i64;
+    full.clamp(USDU_SCHEDULE_STEPS_MIN, USDU_SCHEDULE_STEPS_MAX)
+}
+
+/// Append shared SR / SUPIR / Ultimate SD Upscale after decode; rewire SaveImage.
 pub(crate) fn finish_with_upscale(
     mut graph: Value,
     values: &HashMap<String, Value>,
@@ -65,66 +101,12 @@ pub(crate) fn finish_with_upscale(
         .ok_or_else(|| "compile graph is not an object".to_string())?;
 
     let image_link = json!([wiring.decode_id, 0]);
-    let up_id = next_node_id(obj, 200);
-    let up_key = up_id.to_string();
+    let first_id = next_node_id(obj, 200);
 
-    if opts.kind == upscale::UpscaleKind::Supir {
-        let sdxl = opts
-            .sdxl_filename
-            .clone()
-            .unwrap_or_else(|| upscale::SUPIR_SDXL_FILENAME.to_string());
-        // lightning/numpy seed_everything only accepts 0..=u32::MAX.
-        let seed = i64_val(values, "seed", 0).rem_euclid(1 << 32);
-        let prompt = str_val(values, "prompt", "high quality, detailed");
-        let a_prompt = if prompt.is_empty() {
-            "high quality, detailed".into()
-        } else {
-            format!("{prompt}, high quality, detailed")
-        };
-        // SUPIR scale_by is a pre-resize; keep modest (2×) - full 4× is very VRAM-heavy.
-        let scale_by = (opts.scale as f64).clamp(1.0, 2.0);
-        obj.insert(
-            up_key.clone(),
-            json!({
-                "class_type": "SUPIR_Upscale",
-                "inputs": {
-                    "supir_model": opts.filename,
-                    "sdxl_model": sdxl,
-                    "image": image_link,
-                    "seed": seed,
-                    "resize_method": "lanczos",
-                    "scale_by": scale_by,
-                    "steps": 20,
-                    "restoration_scale": -1.0,
-                    "cfg_scale": 4.0,
-                    "a_prompt": a_prompt,
-                    "n_prompt": "bad quality, blurry, messy",
-                    "s_churn": 5,
-                    "s_noise": 1.003,
-                    "control_scale": 1.0,
-                    "cfg_scale_start": 4.0,
-                    "control_scale_start": 0.0,
-                    "color_fix_type": "Wavelet",
-                    "keep_model_loaded": false,
-                    "use_tiled_vae": true,
-                    "encoder_tile_size_pixels": 512,
-                    "decoder_tile_size_latent": 64,
-                    "diffusion_dtype": "auto",
-                    "encoder_dtype": "auto",
-                    "batch_size": 1,
-                    "use_tiled_sampling": false,
-                    "fp8_unet": true,
-                    "fp8_vae": false,
-                    "sampler": "RestoreEDMSampler"
-                }
-            }),
-        );
+    let output_key = if opts.kind == upscale::UpscaleKind::Supir {
+        insert_supir(obj, first_id, values, &opts, image_link)
     } else {
-        let loader_id = up_id;
-        let process_id = loader_id + 1;
-        let loader_key = loader_id.to_string();
-        let process_key = process_id.to_string();
-
+        let loader_key = first_id.to_string();
         obj.insert(
             loader_key.clone(),
             json!({
@@ -132,96 +114,20 @@ pub(crate) fn finish_with_upscale(
                 "inputs": { "model_name": opts.filename }
             }),
         );
-
+        let process_id = next_node_id(obj, first_id + 1);
         if opts.usdu {
-            let seed = i64_val(values, "seed", 0);
-            let arch = RecipeArch::parse(&manifest.arch);
-            let recipe_steps = i64_val(values, "steps", default_steps(arch)).max(1);
-            let steps = opts
-                .usdu_steps
-                .unwrap_or_else(|| usdu_steps(arch, recipe_steps));
-            let cfg = if matches!(arch, Some(RecipeArch::Flux | RecipeArch::Flux2)) {
-                1.0
-            } else {
-                // ideogram4 DualModelGuider CFG applies via UltimateSDUpscaleGuider.
-                f64_val(values, "cfg", default_cfg(arch) as f64)
-            };
-            let upscale_by = opts
-                .usdu_scale
-                .map(|s| if s >= 4 { 4.0 } else { 2.0 })
-                .unwrap_or_else(usdu_upscale_by_default);
-            let denoise = opts.usdu_denoise.unwrap_or_else(|| usdu_denoise(arch));
-            let sampler = sampler_name(manifest);
-            let scheduler = scheduler_name(manifest);
-
-            if let Some(g) = wiring.guider {
-                obj.insert(
-                    process_key.clone(),
-                    json!({
-                        "class_type": "UltimateSDUpscaleGuider",
-                        "inputs": {
-                            "image": image_link,
-                            "guider": [g.guider.0, g.guider.1],
-                            "sampler": [g.sampler.0, g.sampler.1],
-                            "sigmas": [g.sigmas.0, g.sigmas.1],
-                            "vae": [wiring.vae.0, wiring.vae.1],
-                            "upscale_by": upscale_by,
-                            "seed": seed,
-                            "upscale_model": [loader_key, 0],
-                            "mode_type": "Linear",
-                            "tile_width": 512,
-                            "tile_height": 512,
-                            "mask_blur": 8,
-                            "tile_padding": 32,
-                            "seam_fix_mode": "None",
-                            "seam_fix_denoise": 0.0,
-                            "seam_fix_width": 64,
-                            "seam_fix_mask_blur": 8,
-                            "seam_fix_padding": 16,
-                            "force_uniform_tiles": true,
-                            "tiled_decode": false,
-                            "batch_size": 1
-                        }
-                    }),
-                );
-            } else {
-                let model = link_from_input(obj, wiring.model_from.0, wiring.model_from.1)?;
-                obj.insert(
-                    process_key.clone(),
-                    json!({
-                        "class_type": "UltimateSDUpscale",
-                        "inputs": {
-                            "image": image_link,
-                            "model": [model.0, model.1],
-                            "positive": [wiring.positive.0, wiring.positive.1],
-                            "negative": [wiring.negative.0, wiring.negative.1],
-                            "vae": [wiring.vae.0, wiring.vae.1],
-                            "upscale_by": upscale_by,
-                            "seed": seed,
-                            "steps": steps,
-                            "cfg": cfg,
-                            "sampler_name": sampler,
-                            "scheduler": scheduler,
-                            "denoise": denoise,
-                            "upscale_model": [loader_key, 0],
-                            "mode_type": "Linear",
-                            "tile_width": 512,
-                            "tile_height": 512,
-                            "mask_blur": 8,
-                            "tile_padding": 32,
-                            "seam_fix_mode": "None",
-                            "seam_fix_denoise": 0.0,
-                            "seam_fix_width": 64,
-                            "seam_fix_mask_blur": 8,
-                            "seam_fix_padding": 16,
-                            "force_uniform_tiles": true,
-                            "tiled_decode": false,
-                            "batch_size": 1
-                        }
-                    }),
-                );
-            }
+            insert_usdu(
+                obj,
+                process_id,
+                values,
+                manifest,
+                &opts,
+                &wiring,
+                image_link,
+                &loader_key,
+            )?
         } else {
+            let process_key = process_id.to_string();
             obj.insert(
                 process_key.clone(),
                 json!({
@@ -232,18 +138,9 @@ pub(crate) fn finish_with_upscale(
                     }
                 }),
             );
+            process_key
         }
-        // Point SaveImage at the process node (loader is process_id - 1).
-        let save = obj
-            .get_mut(wiring.save_id)
-            .ok_or_else(|| format!("missing SaveImage node {}", wiring.save_id))?;
-        let inputs = save
-            .get_mut("inputs")
-            .and_then(|v| v.as_object_mut())
-            .ok_or_else(|| format!("SaveImage {} missing inputs", wiring.save_id))?;
-        inputs.insert("images".into(), json!([process_key, 0]));
-        return Ok(graph);
-    }
+    };
 
     let save = obj
         .get_mut(wiring.save_id)
@@ -252,9 +149,190 @@ pub(crate) fn finish_with_upscale(
         .get_mut("inputs")
         .and_then(|v| v.as_object_mut())
         .ok_or_else(|| format!("SaveImage {} missing inputs", wiring.save_id))?;
-    inputs.insert("images".into(), json!([up_key, 0]));
+    inputs.insert("images".into(), json!([output_key, 0]));
 
     Ok(graph)
+}
+
+/// Insert `SUPIR_Upscale` at `id`; returns its key.
+fn insert_supir(
+    obj: &mut Map<String, Value>,
+    id: u64,
+    values: &HashMap<String, Value>,
+    opts: &UpscaleCompileOpts,
+    image_link: Value,
+) -> String {
+    let key = id.to_string();
+    let sdxl = opts
+        .sdxl_filename
+        .clone()
+        .unwrap_or_else(|| upscale::SUPIR_SDXL_FILENAME.to_string());
+    // lightning/numpy seed_everything only accepts 0..=u32::MAX.
+    let seed = i64_val(values, "seed", 0).rem_euclid(1 << 32);
+    let prompt = str_val(values, "prompt", "");
+    let a_prompt = if prompt.is_empty() {
+        "high quality, detailed".into()
+    } else {
+        format!("{prompt}, high quality, detailed")
+    };
+    // SUPIR scale_by is a pre-resize; keep modest (2×) - full 4× is very VRAM-heavy.
+    let scale_by = (opts.scale as f64).clamp(1.0, 2.0);
+    obj.insert(
+        key.clone(),
+        json!({
+            "class_type": "SUPIR_Upscale",
+            "inputs": {
+                "supir_model": opts.filename,
+                "sdxl_model": sdxl,
+                "image": image_link,
+                "seed": seed,
+                "resize_method": "lanczos",
+                "scale_by": scale_by,
+                "steps": 20,
+                "restoration_scale": -1.0,
+                "cfg_scale": 4.0,
+                "a_prompt": a_prompt,
+                "n_prompt": "bad quality, blurry, messy",
+                "s_churn": 5,
+                "s_noise": 1.003,
+                "control_scale": 1.0,
+                "cfg_scale_start": 4.0,
+                "control_scale_start": 0.0,
+                "color_fix_type": "Wavelet",
+                "keep_model_loaded": false,
+                "use_tiled_vae": true,
+                "encoder_tile_size_pixels": 512,
+                "decoder_tile_size_latent": 64,
+                "diffusion_dtype": "auto",
+                "encoder_dtype": "auto",
+                "batch_size": 1,
+                "use_tiled_sampling": false,
+                "fp8_unet": true,
+                "fp8_vae": false,
+                "sampler": "RestoreEDMSampler"
+            }
+        }),
+    );
+    key
+}
+
+/// Insert the Ultimate SD Upscale node at `id` (plus its sigma nodes on the
+/// guider path); returns the USDU node key.
+#[allow(clippy::too_many_arguments)]
+fn insert_usdu(
+    obj: &mut Map<String, Value>,
+    id: u64,
+    values: &HashMap<String, Value>,
+    manifest: &ManifestFile,
+    opts: &UpscaleCompileOpts,
+    wiring: &UpscaleWiring,
+    image_link: Value,
+    loader_key: &str,
+) -> Result<String, String> {
+    let key = id.to_string();
+    let arch = RecipeArch::parse(&manifest.arch);
+    let recipe_steps = i64_val(values, "steps", default_steps(arch)).max(1);
+    let steps = opts
+        .usdu_steps
+        .unwrap_or_else(|| usdu_steps(arch, recipe_steps));
+    let denoise = opts.usdu_denoise.unwrap_or_else(|| usdu_denoise(arch));
+    let tile = usdu_tile_size(arch);
+
+    // Inputs both USDU nodes share.
+    let mut inputs = json!({
+        "image": image_link,
+        "vae": [wiring.vae.0, wiring.vae.1],
+        "upscale_by": opts.usdu_scale.map_or(USDU_UPSCALE_BY_DEFAULT, f64::from),
+        "seed": i64_val(values, "seed", 0),
+        "upscale_model": [loader_key, 0],
+        "mode_type": "Linear",
+        "tile_width": tile,
+        "tile_height": tile,
+        "mask_blur": 8,
+        "tile_padding": 32,
+        "seam_fix_mode": "None",
+        "seam_fix_denoise": 0.0,
+        "seam_fix_width": 64,
+        "seam_fix_mask_blur": 8,
+        "seam_fix_padding": 16,
+        "force_uniform_tiles": true,
+        "tiled_decode": false,
+        "batch_size": 1
+    });
+    let fields = inputs
+        .as_object_mut()
+        .ok_or_else(|| "USDU inputs are not an object".to_string())?;
+
+    let class_type = match &wiring.sampling {
+        UsduSampling::KSampler {
+            model_from,
+            positive,
+            negative,
+        } => {
+            let model = link_from_input(obj, model_from.0, model_from.1)?;
+            // Flux.1 bakes guidance into conditioning; real CFG must stay 1.
+            let cfg = if arch == Some(RecipeArch::Flux) {
+                1.0
+            } else {
+                f64_val(values, "cfg", default_cfg(arch) as f64)
+            };
+            fields.insert("model".into(), json!([model.0, model.1]));
+            fields.insert("positive".into(), json!([positive.0, positive.1]));
+            fields.insert("negative".into(), json!([negative.0, negative.1]));
+            fields.insert("steps".into(), json!(steps));
+            fields.insert("cfg".into(), json!(cfg));
+            fields.insert("sampler_name".into(), json!(sampler_name(manifest)));
+            fields.insert("scheduler".into(), json!(scheduler_name(manifest)));
+            fields.insert("denoise".into(), json!(denoise));
+            "UltimateSDUpscale"
+        }
+        UsduSampling::Guider(g) => {
+            // The guider node samples whatever sigmas it gets, as-is. Give it the
+            // low-noise tail of a tile-sized schedule so each tile is refined,
+            // not redrawn from pure noise.
+            let mut scheduler = obj.get(g.scheduler_id).cloned().ok_or_else(|| {
+                format!(
+                    "missing scheduler node {} for upscale wiring",
+                    g.scheduler_id
+                )
+            })?;
+            let sched_inputs = scheduler
+                .get_mut("inputs")
+                .and_then(|v| v.as_object_mut())
+                .ok_or_else(|| format!("scheduler {} missing inputs", g.scheduler_id))?;
+            sched_inputs.insert("steps".into(), json!(usdu_schedule_steps(steps, denoise)));
+            sched_inputs.insert("width".into(), json!(tile));
+            sched_inputs.insert("height".into(), json!(tile));
+
+            let sched_id = next_node_id(obj, id + 1);
+            let split_id = next_node_id(obj, sched_id + 1);
+            let sched_key = sched_id.to_string();
+            let split_key = split_id.to_string();
+            obj.insert(sched_key.clone(), scheduler);
+            obj.insert(
+                split_key.clone(),
+                json!({
+                    "class_type": "SplitSigmasDenoise",
+                    "inputs": {
+                        "sigmas": [sched_key, 0],
+                        "denoise": denoise
+                    }
+                }),
+            );
+
+            fields.insert("guider".into(), json!([g.guider.0, g.guider.1]));
+            fields.insert("sampler".into(), json!([g.sampler.0, g.sampler.1]));
+            // Output 1 = low_sigmas.
+            fields.insert("sigmas".into(), json!([split_key, 1]));
+            "UltimateSDUpscaleGuider"
+        }
+    };
+
+    obj.insert(
+        key.clone(),
+        json!({ "class_type": class_type, "inputs": inputs }),
+    );
+    Ok(key)
 }
 
 pub(crate) fn finish_recipe(

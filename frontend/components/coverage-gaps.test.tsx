@@ -311,7 +311,6 @@ describe("coverage gaps", () => {
         usduQueued={false}
         usduBusy={false}
         turboArch={false}
-        guiderUsdu={false}
         onEnsureUsdu={onEnsureUsdu}
       />
     )
@@ -348,7 +347,6 @@ describe("coverage gaps", () => {
         usduQueued={false}
         usduBusy={false}
         turboArch={false}
-        guiderUsdu={false}
         onEnsureUsdu={onEnsureUsdu}
       />
     )

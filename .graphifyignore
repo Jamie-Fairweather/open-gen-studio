@@ -1,5 +1,4 @@
 graphify-out/
-.agents/
 .cursor/
 .impeccable/
 .husky/
@@ -10,5 +9,3 @@ dist/
 
 backend/target/
 backend/gen/
-
-skills-lock.json

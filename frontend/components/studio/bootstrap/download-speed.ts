@@ -1,3 +1,5 @@
+import type { DownloadProgressStatus } from "@/lib/host"
+
 export const SPEED_WINDOW_MS = 20_000
 export const SPEED_MIN_MS = 5_000
 
@@ -5,7 +7,8 @@ type SpeedSample = { t: number; bytes: number; url: string }
 
 /** Host download progress event; `total` is null/undefined until the remote reports a size. */
 export type DownloadProgressPayload = {
-  done: boolean
+  /** Anything but `downloading` ends this transfer (done, paused, cancelled or failed). */
+  status: DownloadProgressStatus
   downloaded: number
   total: number | null | undefined
   url: string
@@ -24,7 +27,8 @@ export function createDownloadSpeedTracker(
     update(p: DownloadProgressPayload) {
       const now = performance.now()
       const trackedBytes = p.downloaded
-      if (p.done) {
+      // Any ended transfer stops the clock, not just a finished one.
+      if (p.status !== "downloading") {
         speedSamples = []
         emaSpeed = 0
         publishedSpeed = 0

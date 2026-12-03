@@ -87,4 +87,23 @@ describe("createCatalogSlice", () => {
     expect(s.deleteUserLora).toBe(host.deleteUserLora)
     expect(typeof s.isInstalled).toBe("function")
   })
+  it("reloadBlueprints keeps the load error for the caller, without a toast", async () => {
+    const store = createTestStudioStore()
+    const s = store.getState()
+
+    host.listBlueprints.mockRejectedValueOnce(new Error("catalog unreadable"))
+    await expect(s.reloadBlueprints()).resolves.toBe(false)
+    expect(store.getState().blueprintsError).toBe("catalog unreadable")
+    expect(notifyError).not.toHaveBeenCalled()
+
+    await expect(s.reloadBlueprints()).resolves.toBe(true)
+    expect(store.getState()).toMatchObject({
+      blueprints: [{ id: "bp1" }],
+      blueprintsLoaded: true,
+      blueprintsError: null,
+    })
+
+    s.setBlueprintsError("x")
+    expect(store.getState().blueprintsError).toBe("x")
+  })
 })

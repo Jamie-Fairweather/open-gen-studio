@@ -40,6 +40,9 @@ pub fn rewrite_data_root_paths_at(db_path: &Path, from: &Path, to: &Path) -> Res
         return Ok(0);
     }
     let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
+    // Wait for the app's own connection instead of failing with `database is locked`.
+    conn.busy_timeout(super::BUSY_TIMEOUT)
+        .map_err(|e| e.to_string())?;
     rewrite_data_root_paths(&conn, from, to)
 }
 

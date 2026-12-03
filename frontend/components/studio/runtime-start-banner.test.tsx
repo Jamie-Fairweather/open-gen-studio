@@ -2,7 +2,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { Blueprint, RuntimeInstall } from "@/lib/host"
+import type { RuntimeInstall } from "@/lib/host"
 
 const host = await vi.hoisted(async () => {
   const { makeRuntimeInstall } = await import("@/test/fixtures")
@@ -42,7 +42,7 @@ vi.mock("@/components/studio/store", async () => {
 })
 
 import { notifyError } from "@/lib/notify"
-import { needsOnboarding } from "@/lib/onboarding"
+import { resolveFirstRunComplete } from "@/lib/onboarding"
 import { canAutoStartComfy } from "./slices/runtime"
 import { RuntimeStartBanner, runtimeStartError } from "./runtime-start-banner"
 
@@ -66,13 +66,6 @@ function comfy(partial: Partial<RuntimeInstall> = {}): RuntimeInstall {
   }
 }
 
-const installedBlueprint = {
-  id: "krea2-turbo",
-  source: "official",
-  modelCount: 1,
-  modelsReady: 1,
-} as Blueprint
-
 beforeEach(() => {
   cleanup()
   vi.clearAllMocks()
@@ -92,7 +85,11 @@ describe("RuntimeStartBanner", () => {
       s.getState().setRuntimes([comfy({ lastStartError: TIMEOUT })])
     })
     const runtimes = s.getState().runtimes
-    expect(needsOnboarding(runtimes, [installedBlueprint])).toBe(false)
+    // Even with no saved flag yet, a failed start still counts as set up.
+    expect(
+      resolveFirstRunComplete({ settings: {}, runtimes, blueprints: [] })
+        .complete
+    ).toBe(true)
     expect(canAutoStartComfy(runtimes)).toBe(false)
 
     expect(screen.getByText("ComfyUI didn't start")).toBeInTheDocument()

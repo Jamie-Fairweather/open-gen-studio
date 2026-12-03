@@ -1,14 +1,27 @@
 "use client"
 
+import { ScrollTextIcon } from "lucide-react"
 import { useEffect, useState } from "react"
+import { Button } from "@/components/ui/button"
 import {
   APP_LEGAL,
   APP_LEGAL_PRIVACY_URL,
   APP_LEGAL_TERMS_URL,
   APP_VERSION_FALLBACK,
 } from "@/lib/legal"
-import { isTauri, openExternalUrl } from "@/lib/host"
+import { isTauri, openExternalUrl, openLogsDir } from "@/lib/host"
 import { notifyError } from "@/lib/notify"
+
+async function openLogsFolder() {
+  try {
+    await openLogsDir()
+  } catch (e) {
+    notifyError(
+      e instanceof Error ? e.message : String(e),
+      "Could not open logs folder"
+    )
+  }
+}
 
 function LegalLink({ label, href }: { label: string; href: string }) {
   return (
@@ -29,7 +42,7 @@ function LegalLink({ label, href }: { label: string; href: string }) {
   )
 }
 
-/** Owns About: live Tauri version (fallback if IPC fails) and legal/external links. */
+/** Owns About: live Tauri version (fallback if IPC fails), legal/external links, and the logs folder for bug reports. */
 export function SettingsAboutCard() {
   const [version, setVersion] = useState<string | null>(null)
 
@@ -69,6 +82,19 @@ export function SettingsAboutCard() {
         <LegalLink label="License" href={APP_LEGAL.licenseUrl} />
         <LegalLink label="GitHub" href={APP_LEGAL.githubUrl} />
       </div>
+      {isTauri() ? (
+        <div className="mt-3">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => void openLogsFolder()}
+          >
+            <ScrollTextIcon />
+            Open logs folder
+          </Button>
+        </div>
+      ) : null}
     </div>
   )
 }

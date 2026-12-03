@@ -27,6 +27,20 @@ const catalogHost = {
   installRuntime: installComfyui,
 }
 
+/**
+ * Outcome of `requestBlueprintInstall`. It never throws: a failure comes back as
+ * `ok: false` so callers (the first-run wizard) can show it and offer Retry.
+ */
+export type BlueprintInstallRequest =
+  | {
+      ok: true
+      /** Download status: "queued"/"running"/"paused", or "ready" when already on disk. */
+      status: string
+      /** The download job, or null when nothing needed downloading. */
+      jobId: string | null
+    }
+  | { ok: false; error: string }
+
 /** Provider tokens, gated-terms dialogs, and blueprint install/uninstall for the studio store. */
 export type SettingsSlice = {
   /** True when a token is stored in the OS credential store. */
@@ -78,7 +92,14 @@ export type SettingsSlice = {
   handleGatedModelDialogConfirm: () => Promise<void>
   handleHfTokenDialogConfirm: (token: string) => Promise<void>
   handleCivitaiTokenDialogConfirm: (token: string) => Promise<void>
-  requestBlueprintInstall: (id: string) => Promise<void>
+  /**
+   * Queue a Blueprint download. A failure shows a toast unless `notify` is false (for
+   * callers that show the error themselves), and is always returned.
+   */
+  requestBlueprintInstall: (
+    id: string,
+    opts?: { notify?: boolean }
+  ) => Promise<BlueprintInstallRequest>
   handleInstallBlueprint: (id: string) => Promise<void>
   handleUninstallBlueprint: (id: string) => Promise<void>
 }
@@ -269,14 +290,19 @@ export const createSettingsSlice: StateCreator<
       }
     },
 
-    requestBlueprintInstall: async (id) => {
+    requestBlueprintInstall: async (id, opts) => {
       try {
-        await startCatalogInstall({ kind: "blueprint", id }, catalogHost)
-      } catch (e) {
-        notifyError(
-          e instanceof Error ? e.message : String(e),
-          "Blueprint install failed"
+        const result = await startCatalogInstall(
+          { kind: "blueprint", id },
+          catalogHost
         )
+        return { ok: true, status: result.status, jobId: result.jobId }
+      } catch (e) {
+        const error = e instanceof Error ? e.message : String(e)
+        if (opts?.notify !== false) {
+          notifyError(error, "Blueprint install failed")
+        }
+        return { ok: false, error }
       }
     },
 

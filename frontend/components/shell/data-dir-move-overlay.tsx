@@ -58,7 +58,7 @@ export function DataDirMoveOverlay() {
 
   return (
     <div
-      className="fixed inset-0 z-[200] flex flex-col bg-background"
+      className="fixed inset-0 z-(--z-data-move) flex flex-col bg-background"
       role="alertdialog"
       aria-modal="true"
       aria-label="Moving data folder"

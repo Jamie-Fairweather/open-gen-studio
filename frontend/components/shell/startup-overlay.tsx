@@ -21,14 +21,18 @@ export function canDismissStartupOverlay(opts: {
   startupHydrated: boolean
   blueprintsLoaded: boolean
   onboardingCoverReady: boolean
+  /** The saved first-run flag; `null` until startup has read it. */
+  firstRunComplete: boolean | null
   needsOnboarding: boolean
   tauri: boolean
 }): boolean {
   if (!opts.startupHydrated) return false
   if (!opts.tauri) return true
-  // Catalog still loading — we don't know yet whether onboarding is required.
+  // Catalog still loading — the wizard's Blueprint step needs it.
   if (!opts.blueprintsLoaded) return false
   if (opts.needsOnboarding) return opts.onboardingCoverReady
+  // Flag not read yet — we don't know whether onboarding is required.
+  if (opts.firstRunComplete === null) return false
   return true
 }
 
@@ -39,16 +43,16 @@ export function StartupOverlay() {
   const startupHydrated = useStudioStore((s) => s.startupHydrated)
   const blueprintsLoaded = useStudioStore((s) => s.blueprintsLoaded)
   const onboardingCoverReady = useStudioStore((s) => s.onboardingCoverReady)
-  const runtimes = useStudioStore((s) => s.runtimes)
-  const blueprints = useStudioStore((s) => s.blueprints)
+  const firstRunComplete = useStudioStore((s) => s.firstRunComplete)
   const dismissRef = useRef<(() => void) | null>(null)
 
   const tauri = isTauri()
-  const mustOnboard = tauri && needsOnboarding(runtimes, blueprints)
+  const mustOnboard = tauri && needsOnboarding(firstRunComplete)
   const canDismiss = canDismissStartupOverlay({
     startupHydrated,
     blueprintsLoaded,
     onboardingCoverReady,
+    firstRunComplete,
     needsOnboarding: mustOnboard,
     tauri,
   })
@@ -106,7 +110,7 @@ export function StartupOverlay() {
   return (
     <div
       className={cn(
-        "fixed inset-0 z-[130] flex flex-col items-center justify-center bg-background",
+        "fixed inset-0 z-(--z-startup) flex flex-col items-center justify-center bg-background",
         !reducedMotion && "transition-opacity duration-300 ease-out",
         phase === "exit" && "opacity-0"
       )}

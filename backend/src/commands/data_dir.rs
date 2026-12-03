@@ -280,14 +280,19 @@ pub async fn open_data_dir(app: AppHandle) -> Result<String, String> {
     run_blocking(move || app_paths::open_data_dir(&app)).await
 }
 
+/// Open the app's log folder in the OS file manager; returns its path.
+#[tauri::command]
+#[specta::specta]
+pub fn open_logs_dir(app: AppHandle) -> Result<String, String> {
+    app_paths::open_logs_dir(&app)
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn relaunch_app(app: AppHandle) -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    // Don't use process_cmd::new — CREATE_NO_WINDOW would hide the relaunched GUI.
-    std::process::Command::new(&exe)
-        .spawn()
-        .map_err(|e| format!("Failed to relaunch: {e}"))?;
-    app.exit(0);
+    // Exit first, then start the new copy. The `Exit` event releases the
+    // single-instance lock; spawning before that would make the new copy see this
+    // one still running, focus it, and quit.
+    app.request_restart();
     Ok(())
 }

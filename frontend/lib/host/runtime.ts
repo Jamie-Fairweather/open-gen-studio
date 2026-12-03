@@ -168,6 +168,11 @@ export async function openDataDir(): Promise<string> {
   return commands.openDataDir()
 }
 
+/** Open the app's rotating log files in the OS file manager via `open_logs_dir`; returns the folder path. */
+export async function openLogsDir(): Promise<string> {
+  return commands.openLogsDir()
+}
+
 /** Restart the desktop app via `relaunch_app`. */
 export async function relaunchApp(): Promise<void> {
   await commands.relaunchApp()

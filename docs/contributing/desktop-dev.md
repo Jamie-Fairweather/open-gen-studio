@@ -26,6 +26,11 @@ bun run desktop          # Tauri shell + Next on http://localhost:3000
 
 Pre-commit (husky) already runs lint-fix + typecheck + lint-staged.
 
+## Logs and single instance
+
+- Every build writes an Info-level rotating log (five 5 MB files at most) to the OS app log folder: on Windows `%LOCALAPPDATA%\studio.opengen\logs`. Dev builds write `open-gen-studio-dev.log` (and to the terminal), release builds `open-gen-studio.log`. **Settings → About → Open logs folder** opens it.
+- Only one copy of the app runs at a time; a second launch focuses the running window and exits. The lock follows the bundle identifier, so a dev build and an installed release build can't run side by side either. Close one first.
+
 ## Tokens and settings
 
 HF / CivitAI tokens and paths live in the in-app **Settings** UI and the host credential store — not in `.env` for day-to-day desktop use. If installs fail with gated models, open Settings and set the matching token, then retry the Blueprint or LoRA download.

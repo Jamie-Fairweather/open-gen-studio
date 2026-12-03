@@ -1,180 +1,236 @@
+//! Schema upgrades. Each step (its DDL plus the `user_version` bump) commits as one
+//! transaction, so a crash mid-upgrade leaves the DB at the previous version and the
+//! next launch simply re-runs that step.
+
 use super::Db;
+use rusqlite::Connection;
+
+/// `user_version` 1: settings, jobs and gallery.
+const V1: &str = r#"
+    CREATE TABLE settings (
+      key TEXT PRIMARY KEY NOT NULL,
+      value TEXT NOT NULL
+    );
+
+    CREATE TABLE jobs (
+      id TEXT PRIMARY KEY NOT NULL,
+      status TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'generate',
+      params_json TEXT NOT NULL DEFAULT '{}',
+      error TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE gallery_items (
+      id TEXT PRIMARY KEY NOT NULL,
+      job_id TEXT,
+      path TEXT NOT NULL,
+      thumbnail_path TEXT,
+      metadata_json TEXT NOT NULL DEFAULT '{}',
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (job_id) REFERENCES jobs(id)
+    );
+
+    INSERT INTO settings (key, value) VALUES
+      ('catalog_repo', 'https://github.com/Jamie-Fairweather/open-gen-studio'),
+      ('gpu_preference', 'auto');
+"#;
+
+/// `user_version` 2: runtime installs.
+const V2: &str = r#"
+    CREATE TABLE runtime_installs (
+      id TEXT PRIMARY KEY NOT NULL,
+      engine TEXT NOT NULL,
+      version TEXT NOT NULL,
+      install_path TEXT NOT NULL,
+      port INTEGER,
+      status TEXT NOT NULL,
+      error TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+"#;
+
+/// `user_version` 3: download queue.
+const V3: &str = r#"
+    CREATE TABLE download_jobs (
+      id TEXT PRIMARY KEY NOT NULL,
+      job_key TEXT NOT NULL UNIQUE,
+      title TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      status TEXT NOT NULL,
+      error TEXT,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      started_at INTEGER,
+      finished_at INTEGER
+    );
+
+    CREATE TABLE download_steps (
+      id TEXT PRIMARY KEY NOT NULL,
+      job_id TEXT NOT NULL,
+      idx INTEGER NOT NULL,
+      step_kind TEXT NOT NULL,
+      label TEXT NOT NULL,
+      spec_json TEXT NOT NULL DEFAULT '{}',
+      status TEXT NOT NULL,
+      bytes_done INTEGER NOT NULL DEFAULT 0,
+      bytes_total INTEGER,
+      error TEXT,
+      updated_at INTEGER NOT NULL,
+      FOREIGN KEY (job_id) REFERENCES download_jobs(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX download_jobs_status_idx ON download_jobs(status, sort_order);
+    CREATE INDEX download_steps_job_idx ON download_steps(job_id, idx);
+"#;
+
+/// `user_version` 4: studio queue order.
+const V4: &str = r#"
+    ALTER TABLE jobs ADD COLUMN queue_order INTEGER NOT NULL DEFAULT 0;
+"#;
+
+/// `user_version` 5: split install state from process state. Before v5 only a failed
+/// *start* wrote status 'error' (install failures lived on the download job), so it
+/// becomes a start error on an installed runtime, not a broken install.
+const V5: &str = r#"
+    ALTER TABLE runtime_installs
+      ADD COLUMN install_state TEXT NOT NULL DEFAULT 'installed';
+    ALTER TABLE runtime_installs ADD COLUMN last_start_error TEXT;
+    UPDATE runtime_installs SET install_state = 'installing'
+      WHERE status = 'installing';
+    UPDATE runtime_installs SET last_start_error = error, error = NULL
+      WHERE status = 'error';
+    UPDATE runtime_installs SET status = 'stopped'
+      WHERE status NOT IN ('starting', 'running');
+"#;
+
+/// Every schema step in order: entry `i` upgrades `user_version` `i` to `i + 1`.
+/// Append new steps; never edit or reorder shipped ones.
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5];
 
 impl Db {
     pub(super) fn migrate(&self) -> Result<(), String> {
-        let version: i32 = self
-            .conn
-            .pragma_query_value(None, "user_version", |row| row.get(0))
+        run_migrations(&self.conn, MIGRATIONS)
+    }
+}
+
+fn user_version(conn: &Connection) -> Result<i64, String> {
+    conn.pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(|e| e.to_string())
+}
+
+/// Bring `conn` up to `steps.len()`, one transaction per step.
+///
+/// Refuses (without touching the file) a DB whose `user_version` is past the last
+/// step: it was written by a newer app, and older code could corrupt it.
+fn run_migrations(conn: &Connection, steps: &[&str]) -> Result<(), String> {
+    let latest = steps.len() as i64;
+    let version = user_version(conn)?;
+    if version > latest {
+        return Err(newer_db_message(version, latest));
+    }
+    for (idx, sql) in steps.iter().enumerate().skip(version.max(0) as usize) {
+        let target = idx as i64 + 1;
+        // Rolls back on drop, so a failed step leaves no half-made tables behind.
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        tx.execute_batch(sql)
+            .map_err(|e| format!("Database upgrade to version {target} failed: {e}"))?;
+        tx.pragma_update(None, "user_version", target)
             .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
 
-        if version < 1 {
-            self.conn
-                .execute_batch(
-                    r#"
-                    CREATE TABLE settings (
-                      key TEXT PRIMARY KEY NOT NULL,
-                      value TEXT NOT NULL
-                    );
+fn newer_db_message(found: i64, latest: i64) -> String {
+    format!(
+        "This library was saved by a newer version of Open Gen Studio \
+         (database version {found}; this version understands up to {latest}). \
+         Update Open Gen Studio to open it, or pick a different library folder."
+    )
+}
 
-                    CREATE TABLE jobs (
-                      id TEXT PRIMARY KEY NOT NULL,
-                      status TEXT NOT NULL,
-                      kind TEXT NOT NULL DEFAULT 'generate',
-                      params_json TEXT NOT NULL DEFAULT '{}',
-                      error TEXT,
-                      created_at INTEGER NOT NULL,
-                      updated_at INTEGER NOT NULL
-                    );
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-                    CREATE TABLE gallery_items (
-                      id TEXT PRIMARY KEY NOT NULL,
-                      job_id TEXT,
-                      path TEXT NOT NULL,
-                      thumbnail_path TEXT,
-                      metadata_json TEXT NOT NULL DEFAULT '{}',
-                      created_at INTEGER NOT NULL,
-                      FOREIGN KEY (job_id) REFERENCES jobs(id)
-                    );
+    fn table_exists(conn: &Connection, name: &str) -> bool {
+        conn.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            [name],
+            |row| row.get::<_, i64>(0),
+        )
+        .unwrap()
+            > 0
+    }
 
-                    INSERT INTO settings (key, value) VALUES
-                      ('catalog_repo', 'https://github.com/Jamie-Fairweather/open-gen-studio'),
-                      ('gpu_preference', 'auto');
-                    "#,
-                )
-                .map_err(|e| e.to_string())?;
-            self.conn
-                .pragma_update(None, "user_version", 1)
-                .map_err(|e| e.to_string())?;
-        }
+    #[test]
+    fn fresh_db_reaches_latest_version() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn, MIGRATIONS).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), MIGRATIONS.len() as i64);
+        assert!(table_exists(&conn, "runtime_installs"));
+        // Running again is a no-op.
+        run_migrations(&conn, MIGRATIONS).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), MIGRATIONS.len() as i64);
+    }
 
-        let version: i32 = self
-            .conn
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .map_err(|e| e.to_string())?;
+    #[test]
+    fn interrupted_step_rolls_back_and_reruns_cleanly() {
+        let conn = Connection::open_in_memory().unwrap();
+        // Step 2 creates a table, then dies part way through (like a crash mid-upgrade).
+        let broken = [
+            "CREATE TABLE a (id INTEGER);",
+            "CREATE TABLE b (id INTEGER); THIS IS NOT SQL;",
+        ];
+        let err = run_migrations(&conn, &broken).unwrap_err();
+        assert!(err.contains("version 2"), "{err}");
+        assert_eq!(user_version(&conn).unwrap(), 1);
+        assert!(table_exists(&conn, "a"));
+        assert!(
+            !table_exists(&conn, "b"),
+            "half-applied step must roll back"
+        );
 
-        if version < 2 {
-            self.conn
-                .execute_batch(
-                    r#"
-                    CREATE TABLE runtime_installs (
-                      id TEXT PRIMARY KEY NOT NULL,
-                      engine TEXT NOT NULL,
-                      version TEXT NOT NULL,
-                      install_path TEXT NOT NULL,
-                      port INTEGER,
-                      status TEXT NOT NULL,
-                      error TEXT,
-                      created_at INTEGER NOT NULL,
-                      updated_at INTEGER NOT NULL
-                    );
-                    "#,
-                )
-                .map_err(|e| e.to_string())?;
-            self.conn
-                .pragma_update(None, "user_version", 2)
-                .map_err(|e| e.to_string())?;
-        }
+        // Next launch re-runs step 2 from scratch: no "table b already exists".
+        let fixed = [
+            "CREATE TABLE a (id INTEGER);",
+            "CREATE TABLE b (id INTEGER);",
+        ];
+        run_migrations(&conn, &fixed).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 2);
+        assert!(table_exists(&conn, "b"));
+    }
 
-        let version: i32 = self
-            .conn
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .map_err(|e| e.to_string())?;
+    #[test]
+    fn interrupted_real_step_reruns_on_next_open() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn, &MIGRATIONS[..4]).unwrap();
+        // V5 with its last statement broken: the two ALTERs must not stick.
+        let broken_v5 = format!("{V5}\nNOT SQL;");
+        let mut steps: Vec<&str> = MIGRATIONS[..4].to_vec();
+        steps.push(&broken_v5);
+        assert!(run_migrations(&conn, &steps).is_err());
+        assert_eq!(user_version(&conn).unwrap(), 4);
 
-        if version < 3 {
-            self.conn
-                .execute_batch(
-                    r#"
-                    CREATE TABLE download_jobs (
-                      id TEXT PRIMARY KEY NOT NULL,
-                      job_key TEXT NOT NULL UNIQUE,
-                      title TEXT NOT NULL,
-                      kind TEXT NOT NULL,
-                      status TEXT NOT NULL,
-                      error TEXT,
-                      sort_order INTEGER NOT NULL DEFAULT 0,
-                      created_at INTEGER NOT NULL,
-                      updated_at INTEGER NOT NULL,
-                      started_at INTEGER,
-                      finished_at INTEGER
-                    );
+        run_migrations(&conn, MIGRATIONS).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 5);
+        conn.execute_batch("SELECT install_state, last_start_error FROM runtime_installs")
+            .unwrap();
+    }
 
-                    CREATE TABLE download_steps (
-                      id TEXT PRIMARY KEY NOT NULL,
-                      job_id TEXT NOT NULL,
-                      idx INTEGER NOT NULL,
-                      step_kind TEXT NOT NULL,
-                      label TEXT NOT NULL,
-                      spec_json TEXT NOT NULL DEFAULT '{}',
-                      status TEXT NOT NULL,
-                      bytes_done INTEGER NOT NULL DEFAULT 0,
-                      bytes_total INTEGER,
-                      error TEXT,
-                      updated_at INTEGER NOT NULL,
-                      FOREIGN KEY (job_id) REFERENCES download_jobs(id) ON DELETE CASCADE
-                    );
-
-                    CREATE INDEX download_jobs_status_idx ON download_jobs(status, sort_order);
-                    CREATE INDEX download_steps_job_idx ON download_steps(job_id, idx);
-                    "#,
-                )
-                .map_err(|e| e.to_string())?;
-            self.conn
-                .pragma_update(None, "user_version", 3)
-                .map_err(|e| e.to_string())?;
-        }
-
-        let version: i32 = self
-            .conn
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .map_err(|e| e.to_string())?;
-
-        if version < 4 {
-            self.conn
-                .execute_batch(
-                    r#"
-                    ALTER TABLE jobs ADD COLUMN queue_order INTEGER NOT NULL DEFAULT 0;
-                    "#,
-                )
-                .map_err(|e| e.to_string())?;
-            self.conn
-                .pragma_update(None, "user_version", 4)
-                .map_err(|e| e.to_string())?;
-        }
-
-        let version: i32 = self
-            .conn
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .map_err(|e| e.to_string())?;
-
-        if version < 5 {
-            // Split install state from process state. Before v5 only a failed *start*
-            // wrote status 'error' (install failures lived on the download job), so it
-            // becomes a start error on an installed runtime, not a broken install.
-            // One transaction: a crash between the two ALTERs would otherwise leave a
-            // half-migrated table that fails "duplicate column" on every later launch.
-            let tx = self
-                .conn
-                .unchecked_transaction()
-                .map_err(|e| e.to_string())?;
-            tx.execute_batch(
-                r#"
-                    ALTER TABLE runtime_installs
-                      ADD COLUMN install_state TEXT NOT NULL DEFAULT 'installed';
-                    ALTER TABLE runtime_installs ADD COLUMN last_start_error TEXT;
-                    UPDATE runtime_installs SET install_state = 'installing'
-                      WHERE status = 'installing';
-                    UPDATE runtime_installs SET last_start_error = error, error = NULL
-                      WHERE status = 'error';
-                    UPDATE runtime_installs SET status = 'stopped'
-                      WHERE status NOT IN ('starting', 'running');
-                    "#,
-            )
-            .map_err(|e| e.to_string())?;
-            tx.pragma_update(None, "user_version", 5)
-                .map_err(|e| e.to_string())?;
-            tx.commit().map_err(|e| e.to_string())?;
-        }
-
-        Ok(())
+    #[test]
+    fn newer_db_is_refused_and_left_untouched() {
+        let conn = Connection::open_in_memory().unwrap();
+        let newer = MIGRATIONS.len() as i64 + 1;
+        conn.pragma_update(None, "user_version", newer).unwrap();
+        let err = run_migrations(&conn, MIGRATIONS).unwrap_err();
+        assert!(err.contains("newer version of Open Gen Studio"), "{err}");
+        assert!(err.contains(&format!("database version {newer}")), "{err}");
+        assert_eq!(user_version(&conn).unwrap(), newer);
+        assert!(!table_exists(&conn, "settings"));
     }
 }

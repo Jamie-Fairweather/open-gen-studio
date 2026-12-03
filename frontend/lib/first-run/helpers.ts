@@ -8,6 +8,9 @@ import type {
 
 export const SETTING_ONBOARDING = "ui_onboarding_v1"
 
+/** Saved as "1" once the first-run wizard has finished; the only gate for the wizard. */
+export const SETTING_FIRST_RUN_COMPLETE = "first_run_complete"
+
 /** First-run wizard page; `resolveOnboardingStep` may skip GPU/Specs when they don't apply. */
 export type OnboardingStep =
   "specs" | "storage" | "gpu" | "hf" | "blueprint" | "install"
@@ -130,28 +133,50 @@ export function hasInstalledOfficialBlueprint(
   )
 }
 
-/**
- * Runtime half of the studio gate: no install yet, or the last install failed. A failed
- * start never gates, and neither does a Settings reinstall of an existing install (the
- * overlay itself waits out a first install it is already showing).
- */
-export function runtimeGatesStudio(
-  runtimes: RuntimeInstall[] | null | undefined
-): boolean {
-  const comfy = runtimes?.find((r) => r.engine === "comfyui")
-  if (!comfy?.installPath?.trim()) return true
-  return comfy.installState === "failed"
+/** The id of the only installed Official Blueprint, or null when there are none or several. */
+export function soleInstalledOfficialBlueprintId(
+  blueprints: Blueprint[] | null | undefined
+): string | null {
+  const installed = (blueprints ?? []).filter(
+    (bp) => bp.source === "official" && isInstalled(bp)
+  )
+  return installed.length === 1 ? (installed[0]?.id ?? null) : null
 }
 
-/** Studio stays gated until Runtime + at least one Official Blueprint are ready. */
-export function needsOnboarding(
-  runtimes: RuntimeInstall[] | null | undefined,
+/**
+ * Whether first-run is done, read from saved settings. The saved flag decides. Installs
+ * from before the flag existed have no flag: they count as done (and `migrate` says to
+ * save the flag) when no wizard progress is saved and ComfyUI or an Official Blueprint
+ * was installed. Unreadable settings (`null`) fall back to the same install check.
+ */
+export function resolveFirstRunComplete(opts: {
+  settings: Record<string, string> | null
+  runtimes: RuntimeInstall[] | null | undefined
   blueprints: Blueprint[] | null | undefined
-): boolean {
+}): { complete: boolean; migrate: boolean } {
+  const { settings, runtimes, blueprints } = opts
+  if (settings?.[SETTING_FIRST_RUN_COMPLETE]?.trim() === "1") {
+    return { complete: true, migrate: false }
+  }
+  // Mid-wizard: the overlay saves its step on every move and clears it when done.
+  if (parseOnboardingState(settings?.[SETTING_ONBOARDING]) !== null) {
+    return { complete: false, migrate: false }
+  }
+  const comfy = runtimes?.find((r) => r.engine === "comfyui")
+  const setUpBefore =
+    Boolean(comfy?.installPath?.trim()) ||
+    hasInstalledOfficialBlueprint(blueprints)
+  return { complete: setUpBefore, migrate: setUpBefore }
+}
+
+/**
+ * Studio is covered by the first-run wizard only while first-run is not done. Unknown
+ * (`null`, settings not read yet) never shows it; uninstalling Blueprints or a failed
+ * ComfyUI start later never brings it back.
+ */
+export function needsOnboarding(firstRunComplete: boolean | null): boolean {
   if (forceOnboardingSpecs()) return true
-  return (
-    runtimeGatesStudio(runtimes) || !hasInstalledOfficialBlueprint(blueprints)
-  )
+  return firstRunComplete === false
 }
 
 /** Product name for the studio gate. Same check as `needsOnboarding`. */

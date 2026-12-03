@@ -12,7 +12,7 @@ pub use path_rewrite::{remap_gallery_file, rewrite_data_root_paths_at};
 use rusqlite::Connection;
 use std::fs;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub use types::{
     DownloadJobRow, DownloadStepRow, GalleryItem, Job, RuntimeInstall, RuntimeInstallState,
@@ -23,6 +23,10 @@ pub struct Db {
     conn: Connection,
 }
 
+/// How long a statement waits for another connection's lock before failing with
+/// `database is locked`. Set on the app connection and on the path-rewrite helper's.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
 fn now_secs() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -31,10 +35,13 @@ fn now_secs() -> i64 {
 }
 
 impl Db {
+    /// Open `open-gen-studio.db` under `app_data_dir` (creating the folder) and upgrade it.
+    /// Fails on a DB written by a newer app version instead of touching it.
     pub fn open(app_data_dir: &Path) -> Result<Self, String> {
         fs::create_dir_all(app_data_dir).map_err(|e| e.to_string())?;
         let path = app_data_dir.join("open-gen-studio.db");
         let conn = Connection::open(path).map_err(|e| e.to_string())?;
+        conn.busy_timeout(BUSY_TIMEOUT).map_err(|e| e.to_string())?;
         conn.pragma_update(None, "foreign_keys", true)
             .map_err(|e| e.to_string())?;
         let db = Self { conn };
@@ -96,6 +103,37 @@ mod tests {
             db.get_setting("gpu_vendor").unwrap().as_deref(),
             Some("amd")
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn open_sets_busy_timeout() {
+        let dir = tmp_dir();
+        let db = Db::open(&dir).unwrap();
+        let ms: i64 = db
+            .conn
+            .pragma_query_value(None, "busy_timeout", |row| row.get(0))
+            .unwrap();
+        assert_eq!(ms, BUSY_TIMEOUT.as_millis() as i64);
+        drop(db);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn open_refuses_db_from_newer_app() {
+        let dir = tmp_dir();
+        {
+            let conn = Connection::open(dir.join("open-gen-studio.db")).unwrap();
+            conn.pragma_update(None, "user_version", 999).unwrap();
+        }
+        let err = Db::open(&dir).err().expect("newer DB must be refused");
+        assert!(err.contains("newer version of Open Gen Studio"), "{err}");
+        let conn = Connection::open(dir.join("open-gen-studio.db")).unwrap();
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 999, "refused DB must be left as it was");
+        drop(conn);
         let _ = fs::remove_dir_all(&dir);
     }
 }

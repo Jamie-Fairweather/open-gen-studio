@@ -100,7 +100,7 @@ export const commands = {
   stopComfyui: () => __TAURI_INVOKE<RuntimeInstall>("stop_comfyui"),
   /**  Reveal ComfyUI's stdout/stderr log in the OS file manager (Start-failed banner → View log). */
   revealComfyuiLog: () => __TAURI_INVOKE<string>("reveal_comfyui_log"),
-  /**  Process + `/system_stats` health (an HTTP probe of up to 3 s). */
+  /**  Process + `/system_stats` health of the ComfyUI this app spawned (an HTTP probe of up to 3 s). */
   comfyuiStatus: () => __TAURI_INVOKE<ComfyStatus>("comfyui_status"),
   /**  Expected vs installed pins for ComfyUI + managed custom nodes (Settings). */
   runtimePinsStatus: () =>
@@ -343,12 +343,12 @@ export type CivitaiLoraExpand = {
 
 /**  Return type of `comfyui_status`. */
 export type ComfyStatus = {
-  /**  OS process is running (may still be booting). */
+  /**  The ComfyUI process this app spawned is running (may still be booting). */
   processAlive: boolean
-  /**  HTTP `/system_stats` succeeded on `port`. */
+  /**  `/system_stats` on `port` answered and identified as the ComfyUI this app spawned. */
   healthy: boolean
-  /**  Port the portable listen on (default 8188). */
-  port: number
+  /**  Free port picked for this launch; `None` while none of ours is running. */
+  port: number | null
   /**  DB row for this install, when one exists. */
   runtime: RuntimeInstall | null
 }
@@ -772,6 +772,10 @@ export type RuntimeInstall = {
   engine: string
   version: string
   installPath: string
+  /**
+   *  Port of the latest launch, for display only. ComfyUI gets a free port each launch;
+   *  code that talks to it reads the live port from the process state, never from here.
+   */
   port: number | null
   installState: RuntimeInstallState
   status: RuntimeStatus

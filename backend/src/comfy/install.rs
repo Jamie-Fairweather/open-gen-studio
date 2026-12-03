@@ -172,7 +172,8 @@ fn ready_runtime(id: String, created_at: i64, root: &Path) -> RuntimeInstall {
         engine: super::paths::ENGINE.into(),
         version: COMFY_PINNED_VERSION.into(),
         install_path,
-        port: Some(super::paths::DEFAULT_PORT as i64),
+        // Picked per launch, so there is no port until ComfyUI first runs.
+        port: None,
         install_state: RuntimeInstallState::Installed,
         status: RuntimeStatus::Stopped,
         error: None,

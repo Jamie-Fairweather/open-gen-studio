@@ -130,13 +130,10 @@ pub fn cancel_job_inner(app: &AppHandle, state: &AppState, id: &str) -> Result<J
     comfy_queue::release(app, id);
 
     if was_running {
-        let port = {
-            let db = state.db.lock().map_err(|e| e.to_string())?;
-            db.get_runtime_by_engine(comfy::ENGINE)?
-                .and_then(|r| r.port)
-                .unwrap_or(comfy::DEFAULT_PORT as i64) as u16
-        };
-        let _ = generate::interrupt(port);
+        // Only the ComfyUI we spawned; never interrupt another one.
+        if let Ok(Some(port)) = comfy::live_port(&state.processes) {
+            let _ = generate::interrupt(port);
+        }
     }
 
     let job = {

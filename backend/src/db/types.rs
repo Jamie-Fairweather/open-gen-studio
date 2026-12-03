@@ -96,6 +96,8 @@ pub struct RuntimeInstall {
     pub engine: String,
     pub version: String,
     pub install_path: String,
+    /// Port of the latest launch, for display only. ComfyUI gets a free port each launch;
+    /// code that talks to it reads the live port from the process state, never from here.
     pub port: Option<i64>,
     pub install_state: RuntimeInstallState,
     pub status: RuntimeStatus,

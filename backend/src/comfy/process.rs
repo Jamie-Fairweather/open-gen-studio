@@ -7,7 +7,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError, TryLockError};
 use std::time::Duration;
 use tauri::AppHandle;
 
@@ -21,6 +21,12 @@ static START_LOCK: Mutex<()> = Mutex::new(());
 
 /// Error from [`start_unless_stopped`] when a Stop landed before ComfyUI was spawned.
 pub const START_STOPPED: &str = "ComfyUI was stopped before it started";
+
+/// True while a start holds [`START_LOCK`] (its preflight may be installing into the runtime
+/// folder). The data-folder move waits for this to clear.
+pub fn start_in_progress() -> bool {
+    matches!(START_LOCK.try_lock(), Err(TryLockError::WouldBlock))
+}
 
 /// How many times ComfyUI has been stopped this session. Read it before handing a start to a
 /// background thread, then pass it to [`start_unless_stopped`] and [`stopped_since`].
@@ -70,6 +76,10 @@ pub fn start_unless_stopped(
 /// The start sequence, with the slow parts injected (tests use fakes): under [`START_LOCK`],
 /// reuse a live child first, then run `preflight` with the process lock free (so Stop and status
 /// checks never wait on it), then `spawn` unless a stop happened meanwhile.
+///
+/// Refused while a data-folder move holds the relocating gate, both before the preflight and
+/// again right before the spawn, so a start already in its preflight can't launch ComfyUI from
+/// the folder being moved.
 fn start_serialized<R>(
     processes: &Mutex<ProcessState>,
     stops_seen: u64,
@@ -77,6 +87,7 @@ fn start_serialized<R>(
     spawn: impl FnOnce(R, &mut ProcessState) -> Result<(), String>,
 ) -> Result<u64, String> {
     let _start = START_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    crate::relocating::ensure_not_relocating()?;
     {
         let mut guard = processes.lock().map_err(|e| e.to_string())?;
         // Already spawned (e.g. app auto-start) — callers wait for health.
@@ -94,6 +105,7 @@ fn start_serialized<R>(
     if guard.stops != stops_seen {
         return Err(START_STOPPED.into());
     }
+    crate::relocating::ensure_not_relocating()?;
     spawn(prepared, &mut guard)?;
     guard.start_token = guard.start_token.wrapping_add(1);
     Ok(guard.start_token)

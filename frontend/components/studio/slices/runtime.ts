@@ -1,6 +1,7 @@
 import type { Dispatch, SetStateAction } from "react"
 import type { StateCreator } from "zustand"
 import { startCatalogInstall } from "@/lib/catalog-install"
+import { getDataDirMoveActive } from "@/lib/data-dir-move"
 import {
   ensureDownload,
   installComfyui,
@@ -243,6 +244,8 @@ export const createRuntimeSlice: StateCreator<
     maybeAutoStartComfy: () => {
       const s = get()
       if (s.comfyStoppedByUser) return
+      // Rust refuses anyway while the library moves; don't toast about it.
+      if (getDataDirMoveActive()) return
       if (!canAutoStartComfy(s.runtimes, s.downloadSnapshot)) return
       void s.handleStartComfy({ auto: true })
     },

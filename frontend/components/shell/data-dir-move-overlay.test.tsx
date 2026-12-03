@@ -22,6 +22,9 @@ const host = vi.hoisted(() => {
         closeHandler = null
       }
     }),
+    isDataDirMoving: vi.fn(async () => false),
+    getDataDirInfo: vi.fn(async () => ({ path: "D:/Library" })),
+    relaunchApp: vi.fn(async () => {}),
     emitProgress: (p: unknown) => progressHandler?.(p),
     emitCloseBlocked: (m: string) => closeHandler?.(m),
   }
@@ -35,6 +38,9 @@ vi.mock("@/lib/host", () => ({
     host.onDataDirProgress(...(a as [never])),
   onDataDirCloseBlocked: (...a: unknown[]) =>
     host.onDataDirCloseBlocked(...(a as [never])),
+  isDataDirMoving: () => host.isDataDirMoving(),
+  getDataDirInfo: () => host.getDataDirInfo(),
+  relaunchApp: () => host.relaunchApp(),
 }))
 
 vi.mock("@/lib/notify", () => ({
@@ -66,6 +72,7 @@ describe("DataDirMoveOverlay", () => {
     endDataDirMove()
     vi.clearAllMocks()
     host.isTauri.mockReturnValue(true)
+    host.isDataDirMoving.mockResolvedValue(false)
   })
 
   afterEach(() => {
@@ -115,6 +122,30 @@ describe("DataDirMoveOverlay", () => {
       "Wait for the data folder move to finish.",
       "Can't close yet"
     )
+  })
+
+  it("puts the overlay back after a webview reload mid-move", async () => {
+    host.isDataDirMoving.mockResolvedValue(true)
+    render(<DataDirMoveOverlay />)
+    expect(
+      await screen.findByRole("alertdialog", { name: "Moving data folder" })
+    ).toBeInTheDocument()
+    expect(host.isDataDirMoving).toHaveBeenCalled()
+    act(() => {
+      host.emitProgress({
+        stage: "copying",
+        message: "Copying models…",
+        current: 1,
+        total: 4,
+      })
+    })
+    expect(screen.getByText(/Copying models…/)).toBeInTheDocument()
+  })
+
+  it("stays hidden on mount when no move is running", async () => {
+    const { container } = render(<DataDirMoveOverlay />)
+    await waitFor(() => expect(host.isDataDirMoving).toHaveBeenCalled())
+    expect(container.firstChild).toBeNull()
   })
 
   it("shows a close button when the restart after a move failed", async () => {

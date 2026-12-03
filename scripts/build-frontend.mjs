@@ -2,33 +2,27 @@
  * Production Next build without frontend/.env*.local.
  * Those files are for `bun run desktop` / `next dev` only.
  */
-import { existsSync, renameSync } from "node:fs"
-import { join } from "node:path"
 import { spawnSync } from "node:child_process"
+import { withLocalEnvHidden } from "./hide-local-env.mjs"
 
-const dir = "frontend"
-const locals = [".env.local", ".env.production.local"]
-const moved = []
-
-for (const name of locals) {
-  const live = join(dir, name)
-  const bak = join(dir, `${name}.build-bak`)
-  // Recover if a previous build was killed mid-run.
-  if (existsSync(bak) && !existsSync(live)) renameSync(bak, live)
-  if (existsSync(live)) {
-    renameSync(live, bak)
-    moved.push([bak, live])
-  }
+// Ctrl+C also reaches `next build`. Without a listener Node would exit at once
+// and leave the env files renamed; with one we wait for the build to stop and
+// restore them below.
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+  process.on(signal, () => {})
 }
 
-try {
+const status = withLocalEnvHidden("frontend", () => {
   const result = spawnSync("next", ["build", "frontend"], {
     stdio: "inherit",
     shell: true,
   })
-  process.exit(result.status ?? 1)
-} finally {
-  for (const [bak, live] of moved) {
-    if (existsSync(bak)) renameSync(bak, live)
+  if (result.error) {
+    console.error(`[build] Could not run next build: ${result.error.message}`)
   }
-}
+  return result.status ?? 1
+})
+
+// Exit only after the env files are back: `process.exit` inside the `try`
+// would skip its `finally`.
+process.exit(status)

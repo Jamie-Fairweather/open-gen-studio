@@ -24,7 +24,7 @@ pub struct Db {
 }
 
 /// How long a statement waits for another connection's lock before failing with
-/// `database is locked` (path rewrites and short-lived helpers open their own).
+/// `database is locked`. Set on the app connection and on the path-rewrite helper's.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 fn now_secs() -> i64 {

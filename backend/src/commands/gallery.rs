@@ -1,4 +1,5 @@
 use super::state::AppState;
+use super::util::run_blocking;
 use crate::blueprints::{open_path_in_os, path_for_asset_protocol};
 use crate::db::GalleryItem;
 use crate::generate;
@@ -63,15 +64,16 @@ fn repair_stale_gallery_paths(app: &AppHandle, items: &mut [GalleryItem]) -> Res
 
 #[tauri::command]
 #[specta::specta]
-pub fn list_gallery(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<Vec<GalleryItem>, String> {
+pub async fn list_gallery(app: AppHandle) -> Result<Vec<GalleryItem>, String> {
+    run_blocking(move || list_gallery_items(&app, &app.state::<AppState>())).await
+}
+
+fn list_gallery_items(app: &AppHandle, state: &AppState) -> Result<Vec<GalleryItem>, String> {
     let mut items = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
         db.list_gallery()?
     };
-    let _ = repair_stale_gallery_paths(&app, &mut items);
+    let _ = repair_stale_gallery_paths(app, &mut items);
     // Return DB rows immediately; decode/migrate thumbs off the critical path.
     let app_bg = app.clone();
     let items_bg = items.clone();
@@ -201,9 +203,13 @@ pub fn delete_gallery_item(
 /// Reveal a gallery file in the OS file manager, or open the gallery folder.
 #[tauri::command]
 #[specta::specta]
-pub fn reveal_gallery_item(
-    app: AppHandle,
-    state: State<'_, AppState>,
+pub async fn reveal_gallery_item(app: AppHandle, id: Option<String>) -> Result<String, String> {
+    run_blocking(move || reveal_gallery_path(&app, &app.state::<AppState>(), id)).await
+}
+
+fn reveal_gallery_path(
+    app: &AppHandle,
+    state: &AppState,
     id: Option<String>,
 ) -> Result<String, String> {
     if let Some(id) = id.as_deref().filter(|s| !s.is_empty()) {
@@ -212,7 +218,7 @@ pub fn reveal_gallery_item(
             db.get_gallery_item(id)?
                 .ok_or_else(|| format!("gallery item not found: {id}"))?
         };
-        let path = ensure_under_gallery(&app, Path::new(&item.path))?;
+        let path = ensure_under_gallery(app, Path::new(&item.path))?;
         if !path.is_file() {
             return Err(format!("gallery image missing: {}", path.display()));
         }
@@ -220,7 +226,7 @@ pub fn reveal_gallery_item(
         return Ok(path_for_asset_protocol(path));
     }
 
-    let dir = gallery_root(&app)?;
+    let dir = gallery_root(app)?;
     open_path_in_os(&dir)?;
     Ok(path_for_asset_protocol(dir))
 }
@@ -228,17 +234,17 @@ pub fn reveal_gallery_item(
 /// Copy a gallery image (full resolution) to the system clipboard.
 #[tauri::command]
 #[specta::specta]
-pub fn copy_gallery_image_to_clipboard(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<(), String> {
+pub async fn copy_gallery_image_to_clipboard(app: AppHandle, id: String) -> Result<(), String> {
+    run_blocking(move || copy_image_to_clipboard(&app, &app.state::<AppState>(), id)).await
+}
+
+fn copy_image_to_clipboard(app: &AppHandle, state: &AppState, id: String) -> Result<(), String> {
     let item = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
         db.get_gallery_item(&id)?
             .ok_or_else(|| format!("gallery item not found: {id}"))?
     };
-    let path = ensure_under_gallery(&app, Path::new(&item.path))?;
+    let path = ensure_under_gallery(app, Path::new(&item.path))?;
     if !path.is_file() {
         return Err(format!("gallery image missing: {}", path.display()));
     }

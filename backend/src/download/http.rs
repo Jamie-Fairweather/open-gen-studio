@@ -56,6 +56,13 @@ pub fn url_is_gated(url: &str) -> bool {
     matches!(providers::detect(url), ProviderKind::HuggingFace) && providers::requires_auth(url)
 }
 
+/// [`url_is_gated`] from what earlier probes found, never the network: unknown URLs count as
+/// not gated. The blueprint size probe (`enqueue_size_probe`) fills the cache in the background.
+pub fn url_is_gated_cached(url: &str) -> bool {
+    matches!(providers::detect(url), ProviderKind::HuggingFace)
+        && providers::hf_cached_gated(url).unwrap_or(false)
+}
+
 /// Resolve a user URL (page or direct) to the HTTP download URL. The result holds no
 /// credentials: [`apply_auth`] adds them to each request.
 pub fn resolve_download_url(url: &str) -> Result<String, String> {

@@ -12,7 +12,7 @@ pub use controls::{
     set_stored_hf_token, sync_provider_tokens,
 };
 #[allow(unused_imports)]
-pub use http::{remote_content_length, resolve_download_url, url_is_gated};
+pub use http::{remote_content_length, resolve_download_url, url_is_gated, url_is_gated_cached};
 pub(crate) use local::finished_file_matches;
 #[allow(unused_imports)]
 pub use local::{local_file_complete, local_file_len, local_file_usable};

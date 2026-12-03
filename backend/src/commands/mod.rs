@@ -133,3 +133,85 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<crate::comfy::RuntimeProgress>()
         .typ::<crate::app_paths::DataDirProgress>()
 }
+
+#[cfg(test)]
+mod tests {
+    /// Commands that may stay plain `fn`, which Tauri runs on the window's main thread. Each one
+    /// only touches memory or makes a quick SQLite read/write, and staying on the main thread
+    /// keeps rapid calls (setting toggles, queue reorders) in the order they were sent.
+    /// `pick_data_dir` shows a modal folder picker, which belongs on the main thread.
+    /// Everything else does disk, network, process or GPU work and must be `async` +
+    /// [`super::util::run_blocking`].
+    const MAIN_THREAD_COMMANDS: &[&str] = &[
+        "add_gallery_item",
+        "clear_job_history",
+        "create_job",
+        "delete_gallery_item",
+        "delete_job_history_item",
+        "is_data_dir_moving",
+        "list_downloads",
+        "list_job_queue",
+        "list_jobs",
+        "list_runtimes",
+        "list_settings",
+        "pause_download",
+        "pick_data_dir",
+        "relaunch_app",
+        "reorder_job_queue",
+        "resume_download",
+        "run_image_to_prompt",
+        "run_prompt_enhance",
+        "set_setting",
+        "update_job_status",
+    ];
+
+    /// Names of `#[tauri::command]` functions declared without `async` in `src`.
+    fn sync_commands(src: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut in_command = false;
+        for line in src.lines().map(str::trim) {
+            if line.starts_with("#[tauri::command") {
+                in_command = true;
+            } else if in_command && line.starts_with("pub ") {
+                if let Some(rest) = line.strip_prefix("pub fn ") {
+                    out.push(rest.split('(').next().unwrap_or("").to_string());
+                }
+                in_command = false;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn slow_commands_never_run_on_the_main_thread() {
+        let sources = [
+            include_str!("blueprints.rs"),
+            include_str!("creator.rs"),
+            include_str!("data_dir.rs"),
+            include_str!("downloads.rs"),
+            include_str!("gallery.rs"),
+            include_str!("generate.rs"),
+            include_str!("jobs.rs"),
+            include_str!("loras.rs"),
+            include_str!("prompt_tools.rs"),
+            include_str!("runtime.rs"),
+            include_str!("settings.rs"),
+            include_str!("upscale.rs"),
+            include_str!("util.rs"),
+        ];
+        let mut sync: Vec<String> = sources.iter().flat_map(|s| sync_commands(s)).collect();
+        sync.sort();
+        assert_eq!(
+            sync, MAIN_THREAD_COMMANDS,
+            "a new sync command runs on the window's main thread: make it async and use \
+             run_blocking, or add it to MAIN_THREAD_COMMANDS if it is truly instant"
+        );
+    }
+
+    #[test]
+    fn sync_command_scan_sees_attributes_and_skips_async() {
+        let src = "#[tauri::command]\n#[specta::specta]\npub fn quick() {}\n\
+                   #[tauri::command]\npub async fn slow() {}\npub fn helper() {}\n";
+        assert_eq!(sync_commands(src), vec!["quick".to_string()]);
+    }
+}

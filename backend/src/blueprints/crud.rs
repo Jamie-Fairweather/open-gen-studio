@@ -13,6 +13,9 @@ use super::types::{
     BlueprintDetail, BlueprintModelInfo, ManifestFile, ModelEntry, RecipeCapabilities,
 };
 
+/// Blueprint detail from disk. Never touches the network: a model's gated flag comes from the
+/// manifest or from earlier probes (cached), because this runs while queueing a generate, at
+/// launch (job rehydrate) and for history labels.
 pub fn get_detail(app: &AppHandle, blueprint_id: &str) -> Result<BlueprintDetail, String> {
     let models_root = comfy::models_dir(app)?;
     let (dir, manifest) = load_manifest(app, blueprint_id)?;
@@ -39,13 +42,7 @@ pub fn get_detail(app: &AppHandle, blueprint_id: &str) -> Result<BlueprintDetail
         .models
         .iter()
         .map(|m| {
-            let gated = if m.gated {
-                true
-            } else if !m.url.trim().is_empty() {
-                download::url_is_gated(&m.url)
-            } else {
-                false
-            };
+            let gated = m.gated || download::url_is_gated_cached(&m.url);
             BlueprintModelInfo {
                 filename: m.filename.clone(),
                 path: m.path.clone(),

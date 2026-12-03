@@ -1,4 +1,5 @@
 use super::state::AppState;
+use super::util::run_blocking;
 use crate::blueprints;
 use crate::download;
 use crate::gpu::{GpuVendor, NvidiaVariant, SETTING_GPU_VENDOR, SETTING_NVIDIA_PORTABLE_OVERRIDE};
@@ -97,29 +98,39 @@ pub fn set_setting(state: State<'_, AppState>, key: String, value: String) -> Re
 
 #[tauri::command]
 #[specta::specta]
-pub fn set_provider_token(
+pub async fn set_provider_token(
     app: AppHandle,
     provider: TokenProvider,
     value: String,
 ) -> Result<(), String> {
-    secrets::set(provider, &value)?;
-    crate::providers::set_stored_token(provider_kind(provider), secrets::get(provider)?);
-    refresh_after_token_change(&app);
-    Ok(())
+    run_blocking(move || {
+        secrets::set(provider, &value)?;
+        crate::providers::set_stored_token(provider_kind(provider), secrets::get(provider)?);
+        refresh_after_token_change(&app);
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn clear_provider_token(app: AppHandle, provider: TokenProvider) -> Result<(), String> {
-    secrets::delete(provider)?;
-    crate::providers::set_stored_token(provider_kind(provider), None);
-    refresh_after_token_change(&app);
-    Ok(())
+pub async fn clear_provider_token(app: AppHandle, provider: TokenProvider) -> Result<(), String> {
+    run_blocking(move || {
+        secrets::delete(provider)?;
+        crate::providers::set_stored_token(provider_kind(provider), None);
+        refresh_after_token_change(&app);
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn provider_token_status() -> Result<ProviderTokenStatus, String> {
+pub async fn provider_token_status() -> Result<ProviderTokenStatus, String> {
+    run_blocking(token_status).await
+}
+
+fn token_status() -> Result<ProviderTokenStatus, String> {
     let (huggingface, huggingface_error) =
         saved_token_state(secrets::get(TokenProvider::HuggingFace));
     let (civitai, civitai_error) = saved_token_state(secrets::get(TokenProvider::CivitAi));

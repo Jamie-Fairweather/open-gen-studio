@@ -70,6 +70,7 @@ bun run ipc:check   # after IPC/DTO changes - fail if generated bindings drift
 ## Rust
 
 - Keep domain modules focused (`recipe/`, `blueprints/`, `prompt_tools/`, …); Specta command collection lives in `commands::specta_builder`, shared DTOs / export helpers in `ipc.rs`.
+- Tauri commands: a plain `fn` command runs on the window's main thread, so anything that touches disk, network, child processes or the GPU is `pub async fn` and does its work inside `run_blocking(move || ...)` (`commands/util.rs`). Only instant commands (memory or one quick SQLite call) stay sync; `commands::tests` lists them and fails when a new sync command appears.
 - `cargo fmt` via project format scripts / husky.
 - Crate-public items (`pub` from `lib.rs` / `ipc`) need rustdoc. Result-returning public fns need `# Errors`. `unsafe` needs `# Safety`. `bun run lint:rust` / `missing_docs` enforces this.
 

@@ -1,15 +1,20 @@
 use super::state::AppState;
+use super::util::run_blocking;
 use crate::creator::{
     self, BindableInput, CapturedWorkflow, EmbeddedModel, SuggestedControl, SuggestedModel,
 };
 use serde::Serialize;
 use specta::Type;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager};
 
 #[tauri::command]
 #[specta::specta]
-pub fn creator_ensure_comfy(app: AppHandle, state: State<'_, AppState>) -> Result<String, String> {
-    creator::ensure_comfy_url(&app, &state.db, &state.processes)
+pub async fn creator_ensure_comfy(app: AppHandle) -> Result<String, String> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        creator::ensure_comfy_url(&app, &state.db, &state.processes)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -44,7 +49,14 @@ pub struct PackagingSuggestions {
 
 #[tauri::command]
 #[specta::specta]
-pub fn creator_suggest_packaging(
+pub async fn creator_suggest_packaging(
+    workflow: crate::JsonValue,
+    embedded_models: Option<Vec<EmbeddedModel>>,
+) -> Result<PackagingSuggestions, String> {
+    run_blocking(move || suggest_packaging(workflow, embedded_models)).await
+}
+
+fn suggest_packaging(
     workflow: crate::JsonValue,
     embedded_models: Option<Vec<EmbeddedModel>>,
 ) -> Result<PackagingSuggestions, String> {

@@ -1,12 +1,13 @@
 use super::gallery::remove_gallery_files;
 use super::state::AppState;
+use super::util::run_blocking;
 use crate::comfy;
 use crate::comfy_queue;
 use crate::db::Job;
 use crate::generate;
 use crate::ipc::JobHistoryItem;
 use crate::job_spawn;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 #[tauri::command]
 #[specta::specta]
@@ -51,10 +52,11 @@ pub fn update_job_status(
 
 #[tauri::command]
 #[specta::specta]
-pub fn list_job_history(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<Vec<JobHistoryItem>, String> {
+pub async fn list_job_history(app: AppHandle) -> Result<Vec<JobHistoryItem>, String> {
+    run_blocking(move || job_history(&app, &app.state::<AppState>())).await
+}
+
+fn job_history(app: &AppHandle, state: &AppState) -> Result<Vec<JobHistoryItem>, String> {
     let (jobs, gallery_by_job) = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
         let jobs = db.list_history_jobs()?;
@@ -73,7 +75,7 @@ pub fn list_job_history(
     let mut out = Vec::with_capacity(jobs.len());
     for job in jobs {
         let gallery_items = gallery_by_job.remove(&job.id).unwrap_or_default();
-        let label = job_spawn::label_for_job_cached(&app, &job, &mut label_cache);
+        let label = job_spawn::label_for_job_cached(app, &job, &mut label_cache);
         out.push(JobHistoryItem {
             job_id: job.id,
             kind: job.kind,
@@ -91,7 +93,11 @@ pub fn list_job_history(
 
 #[tauri::command]
 #[specta::specta]
-pub fn pause_job(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<Job, String> {
+pub async fn pause_job(app: AppHandle, id: String) -> Result<Job, String> {
+    run_blocking(move || pause_running_job(&app, &app.state::<AppState>(), id)).await
+}
+
+fn pause_running_job(app: &AppHandle, state: &AppState, id: String) -> Result<Job, String> {
     let snap = comfy_queue::snapshot();
     let active = snap.items.first();
     let is_running = active
@@ -145,7 +151,11 @@ pub fn pause_job(app: AppHandle, state: State<'_, AppState>, id: String) -> Resu
 
 #[tauri::command]
 #[specta::specta]
-pub fn resume_job(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<Job, String> {
+pub async fn resume_job(app: AppHandle, id: String) -> Result<Job, String> {
+    run_blocking(move || resume_paused_job(&app, &app.state::<AppState>(), id)).await
+}
+
+fn resume_paused_job(app: &AppHandle, state: &AppState, id: String) -> Result<Job, String> {
     let job = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
         db.get_job(&id)?
@@ -155,7 +165,7 @@ pub fn resume_job(app: AppHandle, state: State<'_, AppState>, id: String) -> Res
         return Err("job is not paused".into());
     }
 
-    let _ = comfy_queue::take_paused_holder(&app, &id);
+    let _ = comfy_queue::take_paused_holder(app, &id);
     {
         let mut paused = state.paused_jobs.lock().map_err(|e| e.to_string())?;
         paused.remove(&id);
@@ -171,7 +181,7 @@ pub fn resume_job(app: AppHandle, state: State<'_, AppState>, id: String) -> Res
     };
     let _ = app.emit("jobs://updated", &job);
 
-    job_spawn::spawn_existing_job(&app, &job, true)?;
+    job_spawn::spawn_existing_job(app, &job, true)?;
     Ok(job)
 }
 
@@ -192,7 +202,11 @@ pub fn reorder_job_queue(
 
 #[tauri::command]
 #[specta::specta]
-pub fn clear_job_queue(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+pub async fn clear_job_queue(app: AppHandle) -> Result<(), String> {
+    run_blocking(move || cancel_all_jobs(&app, &app.state::<AppState>())).await
+}
+
+fn cancel_all_jobs(app: &AppHandle, state: &AppState) -> Result<(), String> {
     let mut ids: Vec<String> = comfy_queue::snapshot()
         .items
         .into_iter()
@@ -224,7 +238,7 @@ pub fn clear_job_queue(app: AppHandle, state: State<'_, AppState>) -> Result<(),
     }
 
     // One empty snapshot — no intermediate "next job is running" emit.
-    comfy_queue::clear_all(&app);
+    comfy_queue::clear_all(app);
 
     let port = {
         let db = state.db.lock().map_err(|e| e.to_string())?;

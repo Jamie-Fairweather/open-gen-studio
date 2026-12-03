@@ -68,22 +68,35 @@ pub fn resolve(url: &str) -> Result<ResolvedModelUrl, String> {
     })
 }
 
+fn gated_cache() -> &'static Mutex<HashMap<String, bool>> {
+    GATED_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Whether a Hugging Face URL is gated. Probes with an anonymous HEAD (up to 30 s) the first
+/// time, so call it only off the main thread; [`cached_gated`] never touches the network.
 pub fn url_is_gated(url: &str) -> bool {
     let url = url.trim();
     if url.is_empty() || !is_url(url) {
         return false;
     }
-    let cache = GATED_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Ok(guard) = cache.lock() {
-        if let Some(known) = guard.get(url) {
-            return *known;
-        }
+    if let Some(known) = cached_gated(url) {
+        return known;
     }
     let gated = probe_gated_uncached(url);
-    if let Ok(mut guard) = cache.lock() {
+    if let Ok(mut guard) = gated_cache().lock() {
         guard.insert(url.to_string(), gated);
     }
     gated
+}
+
+/// The gated flag an earlier probe found for `url`, or `None` when it was never probed.
+/// Never touches the network.
+pub fn cached_gated(url: &str) -> Option<bool> {
+    let url = url.trim();
+    if url.is_empty() || !is_url(url) {
+        return Some(false);
+    }
+    gated_cache().lock().ok()?.get(url).copied()
 }
 
 fn probe_gated_uncached(url: &str) -> bool {
@@ -113,4 +126,31 @@ fn probe_gated_uncached(url: &str) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_gated_reads_the_cache_and_never_probes() {
+        let url = "https://huggingface.co/never-probed/repo/resolve/main/model.safetensors";
+        assert_eq!(cached_gated(url), None);
+        // A probe would have stored its answer; the cache must still be empty.
+        assert!(!gated_cache().lock().unwrap().contains_key(url));
+
+        let known = "https://huggingface.co/known/repo/resolve/main/model.safetensors";
+        gated_cache().lock().unwrap().insert(known.into(), true);
+        assert_eq!(cached_gated(known), Some(true));
+        assert!(
+            url_is_gated(known),
+            "a cached answer is reused without a probe"
+        );
+    }
+
+    #[test]
+    fn non_hugging_face_urls_are_never_gated() {
+        assert_eq!(cached_gated("https://civitai.com/models/1"), Some(false));
+        assert_eq!(cached_gated(""), Some(false));
+    }
 }

@@ -5,21 +5,113 @@ use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 use tauri::AppHandle;
 
 /// ComfyUI stdout/stderr log, written in the portable root on every spawn.
 pub const LOG_FILE_NAME: &str = "oga-comfyui.log";
 
+/// Held for a whole start, preflight and spawn. Overlapping starts (the launch auto-start, a
+/// Generate, the Creator) queue here and then reuse the child the first one spawned, so the
+/// slow preflight runs once.
+static START_LOCK: Mutex<()> = Mutex::new(());
+
+/// Error from [`start_unless_stopped`] when a Stop landed before ComfyUI was spawned.
+pub const START_STOPPED: &str = "ComfyUI was stopped before it started";
+
+/// How many times ComfyUI has been stopped this session. Read it before handing a start to a
+/// background thread, then pass it to [`start_unless_stopped`] and [`stopped_since`].
+pub fn stop_count(processes: &Mutex<ProcessState>) -> Result<u64, String> {
+    Ok(processes.lock().map_err(|e| e.to_string())?.stops)
+}
+
+/// True when ComfyUI was stopped after the caller read `stops_seen` from [`stop_count`].
+pub fn stopped_since(processes: &Mutex<ProcessState>, stops_seen: u64) -> bool {
+    processes
+        .lock()
+        .map(|g| g.stops != stops_seen)
+        .unwrap_or(true)
+}
+
 /// Spawn ComfyUI (or reuse the live child). Returns the start token for this process:
 /// pass it to [`is_current_start`] / [`stop_if_current`] from health-wait threads.
+///
+/// Slow: the preflight can install VC++ and Manager deps and probes `import torch`, so never
+/// call this from a command on the main thread.
 pub fn start(
     app: &AppHandle,
     processes: &Mutex<ProcessState>,
     runtime: &RuntimeInstall,
     port: u16,
 ) -> Result<u64, String> {
+    let stops_seen = stop_count(processes)?;
+    start_unless_stopped(app, processes, runtime, port, stops_seen)
+}
+
+/// [`start`] that gives up with [`START_STOPPED`] when ComfyUI was stopped after the caller
+/// read `stops_seen`, so a Stop pressed while the preflight runs is not undone by the spawn.
+pub fn start_unless_stopped(
+    app: &AppHandle,
+    processes: &Mutex<ProcessState>,
+    runtime: &RuntimeInstall,
+    port: u16,
+    stops_seen: u64,
+) -> Result<u64, String> {
+    start_serialized(
+        processes,
+        stops_seen,
+        || preflight(app, runtime),
+        |root, guard| spawn_locked(app, guard, runtime, &root, port),
+    )
+}
+
+/// The start sequence, with the slow parts injected (tests use fakes): under [`START_LOCK`],
+/// reuse a live child first, then run `preflight` with the process lock free (so Stop and status
+/// checks never wait on it), then `spawn` unless a stop happened meanwhile.
+fn start_serialized<R>(
+    processes: &Mutex<ProcessState>,
+    stops_seen: u64,
+    preflight: impl FnOnce() -> Result<R, String>,
+    spawn: impl FnOnce(R, &mut ProcessState) -> Result<(), String>,
+) -> Result<u64, String> {
+    let _start = START_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    {
+        let mut guard = processes.lock().map_err(|e| e.to_string())?;
+        // Already spawned (e.g. app auto-start) — callers wait for health.
+        if let Some(token) = live_start_token(&mut guard)? {
+            return Ok(token);
+        }
+        if guard.stops != stops_seen {
+            return Err(START_STOPPED.into());
+        }
+    }
+
+    let prepared = preflight()?;
+
+    let mut guard = processes.lock().map_err(|e| e.to_string())?;
+    if guard.stops != stops_seen {
+        return Err(START_STOPPED.into());
+    }
+    spawn(prepared, &mut guard)?;
+    guard.start_token = guard.start_token.wrapping_add(1);
+    Ok(guard.start_token)
+}
+
+/// The current start token while the tracked child is still running; forgets an exited child.
+fn live_start_token(guard: &mut ProcessState) -> Result<Option<u64>, String> {
+    if let Some(child) = guard.child.as_mut() {
+        match child.try_wait() {
+            Ok(None) => return Ok(Some(guard.start_token)),
+            Ok(Some(_)) => guard.child = None,
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Ok(None)
+}
+
+/// Checks and repairs before a spawn. Returns the portable root to run from.
+fn preflight(app: &AppHandle, runtime: &RuntimeInstall) -> Result<PathBuf, String> {
     let stored_root = PathBuf::from(&runtime.install_path);
     if !stored_root.join("ComfyUI").join("main.py").is_file() {
         return Err("ComfyUI portable install is incomplete".into());
@@ -37,20 +129,18 @@ pub fn start(
 
     // Fail before spawn with an actionable message (WinError 126 / missing CUDA).
     ensure_torch_imports(app, &root)?;
+    Ok(root)
+}
 
-    let python = super::paths::portable_python_exe(&root)?;
-
-    let mut guard = processes.lock().map_err(|e| e.to_string())?;
-    if let Some(child) = guard.child.as_mut() {
-        match child.try_wait() {
-            // Already spawned (e.g. app auto-start) — callers wait for health.
-            Ok(None) => return Ok(guard.start_token),
-            Ok(Some(_)) => {
-                guard.child = None;
-            }
-            Err(e) => return Err(e.to_string()),
-        }
-    }
+/// Spawn ComfyUI from `root` and track it in `guard` (the caller holds the process lock).
+fn spawn_locked(
+    app: &AppHandle,
+    guard: &mut ProcessState,
+    runtime: &RuntimeInstall,
+    root: &Path,
+    port: u16,
+) -> Result<(), String> {
+    let python = super::paths::portable_python_exe(root)?;
 
     super::paths::emit_progress(app, "start", "Starting runtime…");
 
@@ -74,7 +164,7 @@ pub fn start(
     let main_rel = PathBuf::from("ComfyUI").join("main.py");
     let main_rel_s = main_rel.to_str().ok_or("invalid main.py path")?;
     let port_s = port.to_string();
-    super::paths::apply_portable_path_env(&mut cmd, &root);
+    super::paths::apply_portable_path_env(&mut cmd, root);
     let child = cmd
         .args([
             "-s",
@@ -93,7 +183,7 @@ pub fn start(
             // Official portable Manager (deps via ensure_comfy_manager).
             "--enable-manager",
         ])
-        .current_dir(&root)
+        .current_dir(root)
         .env("PYTHONNOUSERSITE", "1")
         .env("PYTHONHOME", embed)
         .stdin(Stdio::null())
@@ -106,8 +196,7 @@ pub fn start(
     guard.runtime_id = Some(runtime.id.clone());
     guard.port = Some(port);
     guard.log_path = Some(log_path);
-    guard.start_token = guard.start_token.wrapping_add(1);
-    Ok(guard.start_token)
+    Ok(())
 }
 
 /// Probe `import torch` so we surface WinError 126 before a long health timeout.
@@ -210,6 +299,7 @@ pub fn is_current_start(processes: &Mutex<ProcessState>, token: u64) -> bool {
 
 fn stop_locked(guard: &mut ProcessState) {
     guard.start_token = guard.start_token.wrapping_add(1);
+    guard.stops = guard.stops.wrapping_add(1);
     if let Some(mut child) = guard.child.take() {
         // Comfy spawns worker children - kill the whole tree on Windows.
         #[cfg(windows)]
@@ -394,6 +484,113 @@ mod tests {
         // B's own thread may still stop B.
         assert!(stop_if_current(&processes, token_b).unwrap());
         assert!(!is_current_start(&processes, token_b));
+    }
+
+    /// A child that stays alive until killed (it waits on a stdin nobody writes to).
+    fn long_running_child() -> std::process::Child {
+        #[cfg(windows)]
+        let mut cmd = process_cmd::new("cmd");
+        #[cfg(not(windows))]
+        let mut cmd = process_cmd::new("cat");
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn test child")
+    }
+
+    #[test]
+    fn overlapping_starts_run_the_preflight_once() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::sync::Arc;
+
+        let processes = Arc::new(Mutex::new(ProcessState::default()));
+        let preflights = Arc::new(AtomicU32::new(0));
+        let spawns = Arc::new(AtomicU32::new(0));
+        let run_start = {
+            let processes = processes.clone();
+            let preflights = preflights.clone();
+            let spawns = spawns.clone();
+            move || {
+                start_serialized(
+                    &processes,
+                    0,
+                    || {
+                        preflights.fetch_add(1, Ordering::SeqCst);
+                        // Slow preflight: the second start arrives while this one still runs.
+                        std::thread::sleep(Duration::from_millis(200));
+                        Ok(())
+                    },
+                    |(), guard| {
+                        spawns.fetch_add(1, Ordering::SeqCst);
+                        guard.child = Some(long_running_child());
+                        Ok(())
+                    },
+                )
+            }
+        };
+
+        let first = std::thread::spawn(run_start.clone());
+        std::thread::sleep(Duration::from_millis(50));
+        let second = std::thread::spawn(run_start);
+        let token_a = first.join().unwrap().unwrap();
+        let token_b = second.join().unwrap().unwrap();
+
+        assert_eq!(preflights.load(Ordering::SeqCst), 1);
+        assert_eq!(spawns.load(Ordering::SeqCst), 1);
+        assert_eq!(token_a, token_b, "the second start reuses the first child");
+        stop(&processes).unwrap();
+    }
+
+    #[test]
+    fn running_child_skips_the_preflight() {
+        let processes = Mutex::new(ProcessState::default());
+        {
+            let mut g = processes.lock().unwrap();
+            g.child = Some(long_running_child());
+            g.start_token = 7;
+        }
+        let token = start_serialized(
+            &processes,
+            0,
+            || -> Result<(), String> { panic!("preflight must not run when ComfyUI is up") },
+            |(), _| panic!("must not spawn a second ComfyUI"),
+        )
+        .unwrap();
+        assert_eq!(token, 7);
+        stop(&processes).unwrap();
+    }
+
+    #[test]
+    fn stop_during_preflight_cancels_the_spawn() {
+        let processes = Mutex::new(ProcessState::default());
+        let stops_seen = stop_count(&processes).unwrap();
+        let result = start_serialized(
+            &processes,
+            stops_seen,
+            || {
+                // The user presses Stop while the torch probe runs.
+                stop(&processes)?;
+                Ok(())
+            },
+            |(), _| panic!("a stopped start must not spawn ComfyUI"),
+        );
+        assert_eq!(result, Err(START_STOPPED.to_string()));
+        assert!(stopped_since(&processes, stops_seen));
+    }
+
+    #[test]
+    fn stop_before_the_start_runs_skips_the_preflight() {
+        let processes = Mutex::new(ProcessState::default());
+        let stops_seen = stop_count(&processes).unwrap();
+        stop(&processes).unwrap();
+        let result = start_serialized(
+            &processes,
+            stops_seen,
+            || -> Result<(), String> { panic!("preflight must not run after a Stop") },
+            |(), _| panic!("must not spawn after a Stop"),
+        );
+        assert_eq!(result, Err(START_STOPPED.to_string()));
     }
 
     #[test]

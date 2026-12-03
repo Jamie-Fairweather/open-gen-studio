@@ -1,4 +1,5 @@
 use super::state::AppState;
+use super::util::run_blocking;
 use crate::app_paths::{self, DataDirInfo, DataDirProgress, SetDataDirResult};
 use crate::comfy;
 use crate::comfy_queue;
@@ -140,8 +141,8 @@ fn wait_workers_idle(state: &AppState, timeout: Duration) -> Result<(), String> 
 
 #[tauri::command]
 #[specta::specta]
-pub fn get_data_dir_info(app: AppHandle) -> Result<DataDirInfo, String> {
-    app_paths::data_dir_info(&app)
+pub async fn get_data_dir_info(app: AppHandle) -> Result<DataDirInfo, String> {
+    run_blocking(move || app_paths::data_dir_info(&app)).await
 }
 
 #[tauri::command]
@@ -275,15 +276,15 @@ fn reopen_live_db(app: &AppHandle, state: &AppState) {
 
 #[tauri::command]
 #[specta::specta]
-pub fn open_data_dir(app: AppHandle) -> Result<String, String> {
-    app_paths::open_data_dir(&app)
+pub async fn open_data_dir(app: AppHandle) -> Result<String, String> {
+    run_blocking(move || app_paths::open_data_dir(&app)).await
 }
 
 /// Open the app's log folder in the OS file manager; returns its path.
 #[tauri::command]
 #[specta::specta]
-pub fn open_logs_dir(app: AppHandle) -> Result<String, String> {
-    app_paths::open_logs_dir(&app)
+pub async fn open_logs_dir(app: AppHandle) -> Result<String, String> {
+    run_blocking(move || app_paths::open_logs_dir(&app)).await
 }
 
 #[tauri::command]

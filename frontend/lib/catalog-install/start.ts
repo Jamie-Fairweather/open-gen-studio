@@ -17,7 +17,7 @@ export function downloadSpecFor(
   }
 }
 
-/** Kick off Catalog install: runtime path vs ensureDownload(wait:false). */
+/** Kick off Catalog install: runtime path vs a queued ensureDownload. */
 export async function startCatalogInstall(
   row: CatalogRow,
   host: CatalogInstallHost
@@ -26,5 +26,5 @@ export async function startCatalogInstall(
     await host.installRuntime()
     return { status: "runtime", jobId: null, message: null }
   }
-  return host.ensureDownload(downloadSpecFor(row), { wait: false })
+  return host.ensureDownload(downloadSpecFor(row))
 }

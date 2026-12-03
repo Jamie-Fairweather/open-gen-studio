@@ -202,6 +202,9 @@ fn dll_usable(path: &Path, min_bytes: u64) -> bool {
 ///
 /// Under MSIX, the host may see files via AppData redirection while child
 /// `python.exe` opens the literal Roaming path and gets ENOENT.
+///
+/// The staged copy has torch / torchvision / torchaudio / numpy lines commented out:
+/// the portable owns those (see `pip_guard`), and PyPI would only offer CPU torch.
 pub fn stage_requirements_for_pip(root: &Path, reqs: &Path) -> Result<PathBuf, String> {
     if !reqs.is_file() {
         return Err(format!("requirements file missing: {}", reqs.display()));
@@ -212,15 +215,11 @@ pub fn stage_requirements_for_pip(root: &Path, reqs: &Path) -> Result<PathBuf, S
         return Err("python_embeded missing - cannot stage requirements".into());
     }
     let staged = embed.join(".oga_staged_requirements.txt");
-    match fs::copy(reqs, &staged) {
-        Ok(_) => {}
-        Err(_) => {
-            let bytes =
-                fs::read(reqs).map_err(|e| format!("failed to read {}: {e}", reqs.display()))?;
-            fs::write(&staged, bytes)
-                .map_err(|e| format!("failed to stage requirements into python_embeded: {e}"))?;
-        }
-    }
+    let bytes = fs::read(reqs).map_err(|e| format!("failed to read {}: {e}", reqs.display()))?;
+    let filtered =
+        super::pip_guard::strip_portable_owned_requirements(&String::from_utf8_lossy(&bytes));
+    fs::write(&staged, filtered)
+        .map_err(|e| format!("failed to stage requirements into python_embeded: {e}"))?;
     // Prefer the short (junction) path string for pip -r; do not expand junctions.
     Ok(staged)
 }

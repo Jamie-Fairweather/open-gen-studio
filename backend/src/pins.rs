@@ -43,6 +43,16 @@ pub const COMFY_MANAGER_PIP_SPEC: &str = "comfyui_manager==4.2.2";
 /// Marker file written into the portable root after a successful pin install.
 pub const COMFY_PIN_MARKER: &str = ".oga_comfy_pin";
 
+/// Packages the ComfyUI portable ships as one GPU-matched set (CUDA / ROCm / XPU torch).
+/// Third-party requirements must never replace these: PyPI only has CPU torch for
+/// Windows, so a custom node's bare `torch` line can swap out the GPU build.
+pub const PORTABLE_OWNED_PACKAGES: &[&str] = &["torch", "torchvision", "torchaudio", "numpy"];
+
+/// pip constraints file (inside `python_embeded`) pinning [`PORTABLE_OWNED_PACKAGES`] to the
+/// versions this ComfyUI pin's portable shipped with. Written from the fresh extract, so a
+/// pin bump (which re-extracts) produces a new file — and a new hash in the deps markers.
+pub const PIP_CONSTRAINTS_FILE: &str = ".oga_pip_constraints.txt";
+
 /// Written into each managed custom-node folder after a successful zip/git pin install.
 pub const NODE_PIN_MARKER: &str = ".oga_node_pin";
 

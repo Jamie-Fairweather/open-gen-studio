@@ -189,7 +189,11 @@ pub fn extract_portable_core(
 
     if let Ok(root) = super::paths::find_portable_root(&extract_to) {
         if super::paths::portable_ready(&root) {
-            if super::paths::portable_pin_matches(&root, kind.as_str()) && !force {
+            let pin_matches = super::paths::portable_pin_matches(&root, kind.as_str());
+            // Older installs ran `pip --upgrade` over custom-node requirements, which swapped
+            // the CUDA torch for PyPI's CPU build. pip can't get it back; a fresh extract can.
+            let cpu_torch = super::pip_guard::torch_replaced_by_cpu_build(&root, kind);
+            if pin_matches && !force && !cpu_torch {
                 super::paths::emit_progress(
                     app,
                     "extract",
@@ -206,6 +210,8 @@ pub fn extract_portable_core(
                 "extract",
                 if force {
                     "Reinstalling pinned ComfyUI - backing up custom nodes…"
+                } else if pin_matches {
+                    "PyTorch was replaced by a CPU-only build - re-extracting ComfyUI to restore it…"
                 } else {
                     "Updating ComfyUI to the version required by this app - backing up custom nodes…"
                 },
@@ -326,6 +332,8 @@ pub fn install_portable(
     crate::upscale::ensure_managed_nodes(app)?;
     // Fresh python_embeded has no Prompt Tools deps; marker was wiped with the portable.
     let _ = crate::prompt_tools::install_qwenvl_python_deps(app)?;
+    // Never report a runtime that can't use the GPU as installed.
+    super::pip_guard::verify_torch_cuda(app, &root)?;
     Ok(runtime)
 }
 

@@ -90,6 +90,22 @@ impl PortableKind {
         }
     }
 
+    /// Inverse of [`Self::as_str`] (e.g. the kind half of the portable pin marker).
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "nvidia" => Some(Self::NvidiaModern),
+            "nvidia_cu126" => Some(Self::NvidiaCu126),
+            "amd" => Some(Self::Amd),
+            "intel" => Some(Self::Intel),
+            _ => None,
+        }
+    }
+
+    /// True for the CUDA portables (their torch must stay a CUDA build).
+    pub fn is_nvidia(self) -> bool {
+        matches!(self, Self::NvidiaModern | Self::NvidiaCu126)
+    }
+
     pub fn from_choice(vendor: GpuVendor, nvidia: Option<NvidiaVariant>) -> Self {
         match vendor {
             GpuVendor::Nvidia => match nvidia.unwrap_or(NvidiaVariant::Modern) {

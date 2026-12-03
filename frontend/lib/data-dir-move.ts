@@ -101,3 +101,52 @@ export function endDataDirMove() {
   progress = null
   emit()
 }
+
+/** Host calls {@link rejoinDataDirMove} needs; injected so tests can fake them. */
+export type RejoinDataDirMoveDeps = {
+  isMoving: () => Promise<boolean>
+  dataDirPath: () => Promise<string>
+  relaunch: () => Promise<void>
+  onError: (message: string) => void
+  /** True once the caller unmounted; the watch stops quietly. */
+  isCancelled?: () => boolean
+  pollMs?: number
+}
+
+const sleep = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+/**
+ * After a webview reload the call that started a move is gone, but the move may
+ * still run in Rust. Ask the host; if it is moving, put the overlay back up and
+ * poll until the move ends. Then a move that reported `"error"` closes the
+ * overlay (the library stayed put and was reopened); any other end restarts the
+ * app, which is always safe once the move is over and needed after a success.
+ */
+export async function rejoinDataDirMove(
+  deps: RejoinDataDirMoveDeps
+): Promise<void> {
+  const pollMs = deps.pollMs ?? 1000
+  const cancelled = () => deps.isCancelled?.() ?? false
+  const moving = await deps.isMoving().catch(() => false)
+  if (!moving || cancelled() || active || restartNeeded) return
+  beginDataDirMove("Moving library files…")
+
+  // A failed poll is not the end of the move: restarting mid-move would cut it off.
+  while (await deps.isMoving().catch(() => true)) {
+    await sleep(pollMs)
+    if (cancelled()) return
+  }
+  // Rust clears the flag just before it sends the last progress event.
+  await sleep(pollMs)
+  if (cancelled()) return
+
+  if (progress?.stage === "error") {
+    const message = progress.message
+    endDataDirMove()
+    deps.onError(message)
+    return
+  }
+  const path = await deps.dataDirPath().catch(() => "the new folder")
+  await relaunchAfterDataDirMove(path, deps.relaunch)
+}

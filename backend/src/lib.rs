@@ -14,6 +14,7 @@ mod generate;
 mod gpu;
 pub mod ipc;
 mod job_spawn;
+mod job_workers;
 mod json_any;
 mod loras;
 mod pins;
@@ -21,6 +22,7 @@ mod process_cmd;
 mod prompt_tools;
 mod providers;
 mod recipe;
+mod relocating;
 mod secrets;
 mod spellcheck;
 mod startup;
@@ -156,7 +158,7 @@ pub fn run() {
                 processes: Mutex::new(ProcessState::default()),
                 cancelled_jobs: Mutex::new(Default::default()),
                 paused_jobs: Mutex::new(Default::default()),
-                active_generate_jobs: std::sync::Arc::new(Mutex::new(Default::default())),
+                job_workers: Default::default(),
             });
 
             // Background job threads do not survive process exit — rehydrate instead.

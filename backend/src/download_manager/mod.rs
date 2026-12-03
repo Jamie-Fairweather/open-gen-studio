@@ -15,4 +15,4 @@ pub use api::{cancel_job, ensure, pause_job, resume_job, snapshot};
 pub use types::{
     DownloadJobView, DownloadSnapshot, DownloadSpec, DownloadStepView, EnsureOpts, EnsureResult,
 };
-pub use worker::start_worker;
+pub use worker::{start_worker, worker_busy};

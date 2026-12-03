@@ -39,6 +39,7 @@ vi.mock("@/lib/notify", async () => {
   return createNotifyMock()
 })
 
+import { beginDataDirMove, endDataDirMove } from "@/lib/data-dir-move"
 import type { RuntimeInstall } from "@/lib/host"
 import {
   notifyDismiss,
@@ -388,5 +389,20 @@ describe("user Stop", () => {
     expect(store.getState().comfyStoppedByUser).toBe(true)
     store.getState().maybeAutoStartComfy()
     expect(host.startComfyui).not.toHaveBeenCalled()
+  })
+
+  it("never auto-starts while the data folder moves", async () => {
+    const store = createTestStudioStore()
+    store.setState({
+      runtimes: [comfy()],
+      downloadSnapshot: { active: null, queued: [], history: [] },
+    })
+    beginDataDirMove()
+    store.getState().maybeAutoStartComfy()
+    expect(host.startComfyui).not.toHaveBeenCalled()
+
+    endDataDirMove()
+    store.getState().maybeAutoStartComfy()
+    await vi.waitFor(() => expect(host.startComfyui).toHaveBeenCalledTimes(1))
   })
 })

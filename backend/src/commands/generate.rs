@@ -6,6 +6,8 @@ use crate::comfy_queue;
 use crate::db::Job;
 use crate::generate;
 use crate::job_spawn;
+use crate::job_workers::JobWorkerKind;
+use crate::relocating;
 use tauri::{AppHandle, Emitter, Manager};
 
 /// Queue a generate job: returns immediately, runs Comfy /prompt when the slot is free.
@@ -25,6 +27,7 @@ fn queue_generate(
     blueprint_id: String,
     values: crate::JsonMap,
 ) -> Result<Job, String> {
+    relocating::ensure_not_relocating()?;
     let mut values = values.0;
     // Resolve seed:0 → concrete seed before the job is stored, so queue chips and
     // pause/resume use the same seed the run will.
@@ -66,30 +69,14 @@ fn queue_generate(
         let mut cancelled = state.cancelled_jobs.lock().map_err(|e| e.to_string())?;
         cancelled.remove(&job.id);
     }
-    let active_jobs = state.active_generate_jobs.clone();
-    {
-        let mut active = active_jobs.lock().map_err(|e| e.to_string())?;
-        active.insert(job.id.clone());
-    }
+    let worker = state.job_workers.enter(&job.id, JobWorkerKind::Generate);
 
     let app_bg = app.clone();
     let job_bg = job.clone();
     let runtime_bg = runtime.clone();
     let blueprint_id_bg = blueprint_id.clone();
     std::thread::spawn(move || {
-        struct ActiveGuard(
-            std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
-            String,
-        );
-        impl Drop for ActiveGuard {
-            fn drop(&mut self) {
-                if let Ok(mut active) = self.0.lock() {
-                    active.remove(&self.1);
-                }
-            }
-        }
-        let _active = ActiveGuard(active_jobs, job_bg.id.clone());
-
+        let _worker = worker;
         let state = app_bg.state::<AppState>();
         let result = comfy_queue::run_with_slot(&app_bg, &job_bg.id, "generate", &label, || {
             generate::run_generate(

@@ -7,12 +7,15 @@
 //! `{locator}/data-root.json` → `{ "path": "D:\\…" }` (custom or MSIX default) or
 //! `{ "path": null }` (unpackaged default, where preferred == locator).
 
+mod relocate;
+
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 static MOVE_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
@@ -80,26 +83,20 @@ pub struct SetDataDirResult {
 }
 
 /// `data-dir://progress` payload while relocating the library.
+///
+/// Stages: `preparing`, `checking`, `copying` (where `current` / `total` are bytes),
+/// `verifying`, `switching`, `cleaning`, `done`, `error`.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DataDirProgress {
     pub stage: String,
     pub message: String,
-    pub current: u32,
-    pub total: u32,
+    pub current: u64,
+    pub total: u64,
 }
 
-fn emit_progress(app: &AppHandle, stage: &str, message: &str, current: u32, total: u32) {
-    let _ = app.emit(
-        "data-dir://progress",
-        DataDirProgress {
-            stage: stage.into(),
-            message: message.into(),
-            current,
-            total,
-        },
-    );
-}
+/// Shortest gap between two byte-progress events, so a big copy doesn't flood the UI.
+const PROGRESS_EVERY: Duration = Duration::from_millis(150);
 
 /// Fixed AppData locator — pointer file always lives here.
 pub fn locator_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -176,6 +173,8 @@ fn read_pointer(locator: &Path) -> Option<DataRootPointer> {
     serde_json::from_str(&raw).ok()
 }
 
+/// Write the pointer to a temp file, flush it, then rename it over the old one, so a
+/// crash mid-write leaves the old pointer (never an empty or half-written one).
 fn write_pointer(locator: &Path, path: Option<&Path>) -> Result<(), String> {
     fs::create_dir_all(locator).map_err(|e| e.to_string())?;
     let pointer = DataRootPointer {
@@ -183,8 +182,18 @@ fn write_pointer(locator: &Path, path: Option<&Path>) -> Result<(), String> {
     };
     let json = serde_json::to_string_pretty(&pointer).map_err(|e| e.to_string())?;
     let dest = pointer_path(locator);
-    let mut file = fs::File::create(&dest).map_err(|e| e.to_string())?;
-    file.write_all(json.as_bytes()).map_err(|e| e.to_string())?;
+    let tmp = locator.join(format!("{POINTER_FILE}.tmp"));
+    let written = (|| {
+        let mut file = fs::File::create(&tmp)?;
+        file.write_all(json.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp, &dest)
+    })();
+    if let Err(e) = written {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("Couldn't save {}: {e}", dest.display()));
+    }
     Ok(())
 }
 
@@ -336,108 +345,6 @@ fn dir_has_migrate_payload(root: &Path) -> bool {
     MIGRATE_NAMES.iter().any(|name| root.join(name).exists())
 }
 
-fn target_is_empty_enough(target: &Path) -> bool {
-    if !target.exists() {
-        return true;
-    }
-    let Ok(mut entries) = fs::read_dir(target) else {
-        return false;
-    };
-    !entries.any(|e| e.is_ok())
-}
-
-fn move_entry(src: &Path, dest: &Path) -> Result<(), String> {
-    if !src.exists() {
-        return Ok(());
-    }
-    if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    match fs::rename(src, dest) {
-        Ok(()) => Ok(()),
-        Err(_) => {
-            // Cross-volume rename fails — copy then remove.
-            if src.is_dir() {
-                copy_dir_recursive(src, dest)?;
-                fs::remove_dir_all(src).map_err(|err| err.to_string())?;
-            } else {
-                fs::copy(src, dest).map_err(|err| err.to_string())?;
-                fs::remove_file(src).map_err(|err| err.to_string())?;
-            }
-            Ok(())
-        }
-    }
-}
-
-fn copy_dir_recursive(src: &Path, dest: &Path) -> Result<(), String> {
-    fs::create_dir_all(dest).map_err(|e| e.to_string())?;
-    for entry in fs::read_dir(src).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let from = entry.path();
-        let to = dest.join(entry.file_name());
-        if from.is_dir() {
-            copy_dir_recursive(&from, &to)?;
-        } else {
-            if let Some(parent) = to.parent() {
-                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            fs::copy(&from, &to).map_err(|e| e.to_string())?;
-        }
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-fn migrate_data_root(from: &Path, to: &Path) -> Result<bool, String> {
-    migrate_data_root_with_progress(from, to, None)
-}
-
-pub fn migrate_data_root_with_progress(
-    from: &Path,
-    to: &Path,
-    app: Option<&AppHandle>,
-) -> Result<bool, String> {
-    if paths_equal(from, to) {
-        return Ok(false);
-    }
-    if !dir_has_migrate_payload(from) {
-        fs::create_dir_all(to).map_err(|e| e.to_string())?;
-        return Ok(false);
-    }
-    if to.exists() && !target_is_empty_enough(to) && dir_has_migrate_payload(to) {
-        return Err(format!(
-            "Destination already has Open Gen Studio data: {}",
-            to.display()
-        ));
-    }
-    fs::create_dir_all(to).map_err(|e| e.to_string())?;
-
-    let to_move: Vec<&str> = MIGRATE_NAMES
-        .iter()
-        .copied()
-        .filter(|name| from.join(name).exists())
-        .collect();
-    let total = to_move.len().max(1) as u32;
-    let mut moved = false;
-    for (idx, name) in to_move.iter().enumerate() {
-        let current = (idx + 1) as u32;
-        if let Some(app) = app {
-            emit_progress(app, "moving", &format!("Moving {name}…"), current, total);
-        }
-        let src = from.join(name);
-        let dest = to.join(name);
-        if dest.exists() {
-            return Err(format!(
-                "Destination already contains '{name}': {}",
-                dest.display()
-            ));
-        }
-        move_entry(&src, &dest)?;
-        moved = true;
-    }
-    Ok(moved)
-}
-
 /// Where a Default (`None`) or custom confirm will actually write.
 /// The Tauri command's "are we moving?" check must use this — not `locator_dir`.
 /// Under MSIX, Default is `%USERPROFILE%\Open Gen Studio`, not the Packages path.
@@ -456,46 +363,64 @@ pub fn set_data_dir_destination(
     }
 }
 
+/// Check, before anything is paused or moved, that the library in `from` can move to
+/// `to`. Errors are plain messages for the user (folder inside the library, already
+/// a library, OneDrive, FAT32, not enough space).
+pub fn check_move_destination(from: &Path, to: &Path) -> Result<(), String> {
+    relocate::plan_move(from, to).map(|_| ())
+}
+
 /// Confirm default or custom data root. Returns whether the app should relaunch.
-/// Caller must pause/stop runtimes and close the live DB before calling when `moving`.
-pub fn set_data_dir(
-    app: &AppHandle,
-    requested: Option<&Path>,
-    with_progress: bool,
-) -> Result<SetDataDirResult, String> {
+///
+/// When the folder changes, the library is copied (or renamed on the same drive),
+/// verified, its saved paths rewritten, and only then is the pointer switched and
+/// the old copy deleted. Any failure before the switch puts everything back.
+/// Caller must pause/stop runtimes and close the live DB before calling when moving.
+pub fn set_data_dir(app: &AppHandle, requested: Option<&Path>) -> Result<SetDataDirResult, String> {
     let locator = locator_dir(app)?;
     let current = resolve_data_dir(&locator);
     let target = set_data_dir_destination(&locator, requested)?;
 
-    let same = paths_equal(&current, &target);
-    let mut migrated = false;
-    if !same {
-        if with_progress {
-            emit_progress(app, "moving", "Copying library files…", 0, 1);
-        }
-        migrated = migrate_data_root_with_progress(
-            &current,
-            &target,
-            if with_progress { Some(app) } else { None },
-        )?;
-        if with_progress {
-            emit_progress(app, "rewriting", "Updating saved file paths…", 1, 1);
-        }
-        let db_path = target.join("open-gen-studio.db");
-        crate::db::rewrite_data_root_paths_at(&db_path, &current, &target)?;
-    } else {
+    if paths_equal(&current, &target) {
         fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+        point_data_root(&locator, &target)?;
+        return Ok(SetDataDirResult {
+            path: target.to_string_lossy().into_owned(),
+            needs_restart: false,
+            migrated: false,
+        });
     }
 
-    point_data_root(&locator, &target)?;
-
-    // Restart when the live session opened a different root (DB / downloads).
-    let needs_restart = !same;
+    let plan = relocate::plan_move(&current, &target)?;
+    let mut last_emit: Option<Instant> = None;
+    let mut progress = |p: DataDirProgress| {
+        // Byte ticks are throttled; stage changes and the final byte always go out.
+        let byte_tick = p.stage == "copying" && p.current < p.total;
+        if byte_tick && last_emit.is_some_and(|t| t.elapsed() < PROGRESS_EVERY) {
+            return;
+        }
+        last_emit = Some(Instant::now());
+        let _ = app.emit("data-dir://progress", p);
+    };
+    let mut commit = |to: &Path| {
+        let db_path = to.join("open-gen-studio.db");
+        crate::db::rewrite_data_root_paths_at(&db_path, &current, to)?;
+        point_data_root(&locator, to)
+    };
+    let report = relocate::run_move(&plan, &relocate::RealFs, &mut progress, &mut commit)?;
+    if !report.leftovers.is_empty() {
+        log::warn!(
+            "data move: old copies left in {}: {}",
+            current.display(),
+            report.leftovers.join(", ")
+        );
+    }
 
     Ok(SetDataDirResult {
         path: target.to_string_lossy().into_owned(),
-        needs_restart,
-        migrated,
+        // The live session opened the old root (DB / downloads).
+        needs_restart: true,
+        migrated: report.migrated,
     })
 }
 
@@ -735,30 +660,23 @@ mod tests {
     }
 
     #[test]
-    fn migrate_moves_known_entries() {
-        let from = tmp("from");
-        let to = tmp("to-empty");
-        fs::remove_dir_all(&to).unwrap();
-        touch_file(&from.join("open-gen-studio.db"));
-        fs::create_dir_all(from.join("models")).unwrap();
-        touch_file(&from.join("models").join("a.safetensors"));
-        assert!(migrate_data_root(&from, &to).unwrap());
-        assert!(to.join("open-gen-studio.db").is_file());
-        assert!(to.join("models").join("a.safetensors").is_file());
-        assert!(!from.join("open-gen-studio.db").exists());
-        let _ = fs::remove_dir_all(&from);
-        let _ = fs::remove_dir_all(&to);
-    }
-
-    #[test]
-    fn migrate_rejects_occupied_destination() {
-        let from = tmp("from-busy");
-        let to = tmp("to-busy");
-        touch_file(&from.join("open-gen-studio.db"));
-        touch_file(&to.join("models").join("x.bin"));
-        let err = migrate_data_root(&from, &to).unwrap_err();
-        assert!(err.contains("already has"), "{err}");
-        let _ = fs::remove_dir_all(&from);
-        let _ = fs::remove_dir_all(&to);
+    fn pointer_write_replaces_atomically() {
+        let loc = tmp("pointer-atomic");
+        let first = tmp("pointer-first");
+        let second = tmp("pointer-second");
+        write_pointer(&loc, Some(&first)).unwrap();
+        write_pointer(&loc, Some(&second)).unwrap();
+        assert_eq!(resolve_data_dir(&loc), second);
+        assert!(
+            !loc.join(format!("{POINTER_FILE}.tmp")).exists(),
+            "temp file must not linger"
+        );
+        // A stale temp file from a crash is simply overwritten.
+        fs::write(loc.join(format!("{POINTER_FILE}.tmp")), b"{").unwrap();
+        write_pointer(&loc, Some(&first)).unwrap();
+        assert_eq!(resolve_data_dir(&loc), first);
+        let _ = fs::remove_dir_all(&loc);
+        let _ = fs::remove_dir_all(&first);
+        let _ = fs::remove_dir_all(&second);
     }
 }

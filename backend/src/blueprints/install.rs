@@ -281,7 +281,8 @@ pub(crate) fn validate_model_paths_allow_empty_url(model: &ModelEntry) -> Result
     Ok(())
 }
 
-fn format_bytes(n: u64) -> String {
+/// Human size with 1024-based units, e.g. `1.50 GB`.
+pub(crate) fn format_bytes(n: u64) -> String {
     const KB: f64 = 1024.0;
     const MB: f64 = KB * 1024.0;
     const GB: f64 = MB * 1024.0;

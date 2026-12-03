@@ -46,23 +46,74 @@ pub fn rewrite_data_root_paths_at(db_path: &Path, from: &Path, to: &Path) -> Res
     rewrite_data_root_paths(&conn, from, to)
 }
 
+/// `(old, new)` prefixes to replace, in order.
+///
+/// Each prefix ends in a separator, so `C:\Old` never touches `C:\Older\…` and a value
+/// already rewritten (`C:\A` → `C:\A2`) is never matched again by a later pair.
+/// Saved paths come in two spellings (`\\?\C:\…` from canonicalized paths, `C:\…`
+/// otherwise), so both are covered whichever spelling `from` / `to` use. The
+/// `\\?\` form goes first: the plain form is a substring of it.
 fn path_rewrite_pairs(from: &Path, to: &Path) -> Vec<(String, String)> {
-    let from_s = from.to_string_lossy().to_string();
-    let to_s = to.to_string_lossy().to_string();
+    let from_plain = strip_verbatim(&from.to_string_lossy());
+    let to_plain = strip_verbatim(&to.to_string_lossy());
     let mut pairs = Vec::new();
-    push_pair(&mut pairs, &from_s, &to_s);
-    // JSON / YAML often use forward slashes even on Windows.
-    let from_fwd = from_s.replace('\\', "/");
-    let to_fwd = to_s.replace('\\', "/");
-    push_pair(&mut pairs, &from_fwd, &to_fwd);
-    let from_back = from_s.replace('/', "\\");
-    let to_back = to_s.replace('/', "\\");
-    push_pair(&mut pairs, &from_back, &to_back);
-    // JSON strings escape backslashes (`C:\\Users\\…`).
-    let from_json = from_back.replace('\\', "\\\\");
-    let to_json = to_back.replace('\\', "\\\\");
-    push_pair(&mut pairs, &from_json, &to_json);
+    if let (Some(from_v), Some(to_v)) = (verbatim(&from_plain), verbatim(&to_plain)) {
+        push_spellings(&mut pairs, &from_v, &to_v);
+    }
+    push_spellings(&mut pairs, &from_plain, &to_plain);
     pairs
+}
+
+/// The same prefix as stored natively, with forward slashes, and JSON-escaped.
+fn push_spellings(pairs: &mut Vec<(String, String)>, from: &str, to: &str) {
+    let from = with_trailing_sep(from);
+    let to = with_trailing_sep(to);
+    push_pair(pairs, &from, &to);
+    // JSON / YAML often use forward slashes even on Windows.
+    push_pair(pairs, &from.replace('\\', "/"), &to.replace('\\', "/"));
+    let from_back = from.replace('/', "\\");
+    let to_back = to.replace('/', "\\");
+    push_pair(pairs, &from_back, &to_back);
+    // JSON strings escape backslashes (`C:\\Users\\…`).
+    push_pair(
+        pairs,
+        &from_back.replace('\\', "\\\\"),
+        &to_back.replace('\\', "\\\\"),
+    );
+}
+
+fn with_trailing_sep(path: &str) -> String {
+    let sep = if path.contains('\\') || !path.contains('/') {
+        '\\'
+    } else {
+        '/'
+    };
+    let trimmed = path.trim_end_matches(['\\', '/']);
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    format!("{trimmed}{sep}")
+}
+
+/// `\\?\C:\x` → `C:\x`, `\\?\UNC\srv\share` → `\\srv\share`.
+fn strip_verbatim(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = path.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        path.to_string()
+    }
+}
+
+/// The `\\?\` spelling of a plain Windows path; `None` for non-Windows paths.
+fn verbatim(plain: &str) -> Option<String> {
+    if let Some(rest) = plain.strip_prefix(r"\\") {
+        return Some(format!(r"\\?\UNC\{rest}"));
+    }
+    let bytes = plain.as_bytes();
+    let drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    drive.then(|| format!(r"\\?\{plain}"))
 }
 
 fn push_pair(out: &mut Vec<(String, String)>, from: &str, to: &str) {
@@ -106,8 +157,7 @@ mod tests {
     use rusqlite::Connection;
     use std::path::PathBuf;
 
-    #[test]
-    fn rewrites_gallery_and_runtime_paths() {
+    fn test_db() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
             "CREATE TABLE gallery_items (
@@ -132,7 +182,16 @@ mod tests {
              );",
         )
         .unwrap();
+        conn
+    }
 
+    fn one(conn: &Connection, sql: &str) -> String {
+        conn.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn rewrites_gallery_and_runtime_paths() {
+        let conn = test_db();
         let from = PathBuf::from(r"C:\Old\Open Gen Studio");
         let to = PathBuf::from(r"I:\OpenGenStudio");
         conn.execute(
@@ -179,6 +238,97 @@ mod tests {
         assert!(
             params.contains(r"I:\\OpenGenStudio") || params.contains(r"I:\OpenGenStudio"),
             "{params}"
+        );
+    }
+
+    /// Saved paths in both spellings: `\\?\`-prefixed (canonicalized) and plain.
+    fn seed_mixed_spellings(conn: &Connection) {
+        conn.execute(
+            "INSERT INTO gallery_items VALUES ('g1', NULL, ?1, ?2, NULL, 0)",
+            params![
+                r"\\?\C:\Old\Open Gen Studio\gallery\a.png",
+                r"C:\Old\Open Gen Studio\gallery\thumbs\a.png"
+            ],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO runtime_installs VALUES ('r1', 'comfyui', 'v1', ?1, 8188, 'ready', NULL, 0, 0)",
+            params![r"\\?\C:\Old\Open Gen Studio\runtimes\comfyui"],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO jobs VALUES ('j1', 'done', 'generate', ?1, NULL, 0, 0, 0)",
+            params![
+                r#"{"a":"\\\\?\\C:\\Old\\Open Gen Studio\\gallery\\a.png","b":"C:/Old/Open Gen Studio/loras/x.safetensors"}"#
+            ],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn rewrites_verbatim_prefixed_paths() {
+        // Production roots are often `\\?\`-prefixed; either spelling of the roots
+        // must rewrite both spellings of saved paths, keeping each row's spelling.
+        for (from, to) in [
+            (r"\\?\C:\Old\Open Gen Studio", r"\\?\D:\New"),
+            (r"C:\Old\Open Gen Studio", r"D:\New"),
+            (r"\\?\C:\Old\Open Gen Studio", r"D:\New\"),
+        ] {
+            let conn = test_db();
+            seed_mixed_spellings(&conn);
+            rewrite_data_root_paths(&conn, Path::new(from), Path::new(to)).unwrap();
+            assert_eq!(
+                one(&conn, "SELECT path FROM gallery_items"),
+                r"\\?\D:\New\gallery\a.png",
+                "{from} -> {to}"
+            );
+            assert_eq!(
+                one(&conn, "SELECT thumbnail_path FROM gallery_items"),
+                r"D:\New\gallery\thumbs\a.png",
+                "{from} -> {to}"
+            );
+            assert_eq!(
+                one(&conn, "SELECT install_path FROM runtime_installs"),
+                r"\\?\D:\New\runtimes\comfyui",
+                "{from} -> {to}"
+            );
+            assert_eq!(
+                one(&conn, "SELECT params_json FROM jobs"),
+                r#"{"a":"\\\\?\\D:\\New\\gallery\\a.png","b":"D:/New/loras/x.safetensors"}"#,
+                "{from} -> {to}"
+            );
+        }
+    }
+
+    #[test]
+    fn rewrite_stops_at_folder_boundaries() {
+        // `C:\A` must not touch `C:\AB\…`, and `C:\A` → `C:\A2` must not apply twice.
+        let conn = test_db();
+        conn.execute(
+            "INSERT INTO gallery_items VALUES ('g1', NULL, ?1, NULL, ?2, 0)",
+            params![r"C:\A\gallery\a.png", r#"{"p":"C:\\AB\\x.png"}"#],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO gallery_items VALUES ('g2', NULL, ?1, NULL, NULL, 0)",
+            params![r"C:\AB\gallery\b.png"],
+        )
+        .unwrap();
+        rewrite_data_root_paths(&conn, Path::new(r"C:\A"), Path::new(r"C:\A2")).unwrap();
+        assert_eq!(
+            one(&conn, "SELECT path FROM gallery_items WHERE id='g1'"),
+            r"C:\A2\gallery\a.png"
+        );
+        assert_eq!(
+            one(
+                &conn,
+                "SELECT metadata_json FROM gallery_items WHERE id='g1'"
+            ),
+            r#"{"p":"C:\\AB\\x.png"}"#
+        );
+        assert_eq!(
+            one(&conn, "SELECT path FROM gallery_items WHERE id='g2'"),
+            r"C:\AB\gallery\b.png"
         );
     }
 

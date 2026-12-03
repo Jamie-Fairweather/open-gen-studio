@@ -49,7 +49,12 @@ vi.mock("@/lib/notify", () => ({
     notify.notifySuccess(...a),
 }))
 
-import { endDataDirMove, getDataDirMoveActive } from "@/lib/data-dir-move"
+import {
+  endDataDirMove,
+  getDataDirMoveActive,
+  getDataDirMoveProgress,
+  getDataDirMoveRestartNeeded,
+} from "@/lib/data-dir-move"
 import { SettingsModelsCard } from "./settings-models-card"
 
 describe("SettingsModelsCard", () => {
@@ -103,6 +108,23 @@ describe("SettingsModelsCard", () => {
       expect(host.setDataDir).toHaveBeenCalledWith("D:/Open Gen Studio")
       expect(host.relaunchApp).toHaveBeenCalled()
     })
+  })
+
+  it("lets the window close when the restart after a move fails", async () => {
+    const user = userEvent.setup()
+    host.relaunchApp.mockRejectedValueOnce(new Error("spawn failed"))
+    render(<SettingsModelsCard onBrowseModels={() => {}} />)
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: /Change location/i })
+      ).toBeInTheDocument()
+    })
+    await user.click(screen.getByRole("button", { name: /Change location/i }))
+    await waitFor(() => expect(getDataDirMoveRestartNeeded()).toBe(true))
+    // The move itself worked: no error, and closing is no longer refused.
+    expect(getDataDirMoveActive()).toBe(false)
+    expect(getDataDirMoveProgress()?.message).toContain("D:/Open Gen Studio")
+    expect(notify.notifyError).not.toHaveBeenCalled()
   })
 
   it("opens the data folder", async () => {

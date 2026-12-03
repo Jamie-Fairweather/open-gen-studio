@@ -419,7 +419,11 @@ pub fn rehydrate_jobs_on_startup(app: &AppHandle) -> Result<(), String> {
     };
 
     let plan = rehydrate_plan(jobs.iter().map(|j| j.status.as_str()));
-    for (job, step) in jobs.into_iter().zip(plan) {
+    let mut jobs: Vec<Option<Job>> = jobs.into_iter().map(Some).collect();
+    for (index, step) in plan {
+        let Some(job) = jobs[index].take() else {
+            continue;
+        };
         let job = match step {
             Rehydrate::ParkPaused => {
                 park_paused_job(app, &state, &job)?;
@@ -459,22 +463,33 @@ enum Rehydrate {
 }
 
 /// Plan startup for active rows in queue order (`running` was already reset to `queued`).
-/// The lane holds one paused job, so only the first paused row parks. Any other paused row
-/// (older builds paused every queued job before a data-folder move) goes back in the queue
-/// behind it, instead of staying in the DB with no way to resume it.
-fn rehydrate_plan<'a>(statuses: impl IntoIterator<Item = &'a str>) -> Vec<Rehydrate> {
+/// Returns `(row index, step)` in the order to run them.
+///
+/// The lane holds one paused job, so only the first paused row parks, and it parks before
+/// anything spawns: a spawned worker could otherwise take the free lane first (a reordered
+/// queue gives waiting jobs a lower `queue_order` than the job that was running). Any other
+/// paused row (older builds paused every queued job before a data-folder move) goes back in
+/// the queue, instead of staying in the DB with no way to resume it.
+fn rehydrate_plan<'a>(statuses: impl IntoIterator<Item = &'a str>) -> Vec<(usize, Rehydrate)> {
     let mut parked = false;
-    statuses
+    let mut plan: Vec<(usize, Rehydrate)> = statuses
         .into_iter()
-        .map(|status| match status {
-            "paused" if !parked => {
-                parked = true;
-                Rehydrate::ParkPaused
-            }
-            "paused" => Rehydrate::Requeue,
-            _ => Rehydrate::Spawn,
+        .enumerate()
+        .map(|(index, status)| {
+            let step = match status {
+                "paused" if !parked => {
+                    parked = true;
+                    Rehydrate::ParkPaused
+                }
+                "paused" => Rehydrate::Requeue,
+                _ => Rehydrate::Spawn,
+            };
+            (index, step)
         })
-        .collect()
+        .collect();
+    // Stable sort: everything else keeps its queue order.
+    plan.sort_by_key(|(_, step)| *step != Rehydrate::ParkPaused);
+    plan
 }
 
 /// Put a paused job back as the lane's paused holder (blocks waiting jobs until resumed).
@@ -510,20 +525,25 @@ mod tests {
         assert_eq!(
             plan,
             vec![
-                Rehydrate::ParkPaused,
-                Rehydrate::Requeue,
-                Rehydrate::Spawn,
-                Rehydrate::Requeue,
+                (0, Rehydrate::ParkPaused),
+                (1, Rehydrate::Requeue),
+                (2, Rehydrate::Spawn),
+                (3, Rehydrate::Requeue),
             ]
         );
     }
 
     #[test]
-    fn after_a_move_the_paused_running_job_parks_and_queued_jobs_spawn() {
+    fn after_a_move_the_paused_job_parks_before_queued_jobs_spawn() {
+        // The queue was reordered, so a waiting job sorts ahead of the job that was running.
         let plan = rehydrate_plan(["queued", "paused", "queued"]);
         assert_eq!(
             plan,
-            vec![Rehydrate::Spawn, Rehydrate::ParkPaused, Rehydrate::Spawn]
+            vec![
+                (1, Rehydrate::ParkPaused),
+                (0, Rehydrate::Spawn),
+                (2, Rehydrate::Spawn),
+            ]
         );
     }
 }

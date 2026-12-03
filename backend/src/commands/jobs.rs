@@ -158,6 +158,9 @@ pub(super) fn resume_paused_job(
     state: &AppState,
     id: String,
 ) -> Result<Job, String> {
+    // Refuse before anything changes: the respawn below would be refused anyway, leaving the
+    // job marked queued with no worker and no longer in the paused slot.
+    crate::relocating::ensure_not_relocating()?;
     let job = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
         db.get_job(&id)?

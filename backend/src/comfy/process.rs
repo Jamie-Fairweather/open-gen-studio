@@ -105,7 +105,7 @@ pub fn start(
 }
 
 /// Probe `import torch` so we surface WinError 126 before a long health timeout.
-fn ensure_torch_imports(app: &AppHandle, root: &Path) -> Result<(), String> {
+pub(super) fn ensure_torch_imports(app: &AppHandle, root: &Path) -> Result<(), String> {
     let cuda_driver_ok = crate::gpu::cuda_user_mode_driver_present();
     match probe_torch_import(root) {
         Ok(()) => Ok(()),

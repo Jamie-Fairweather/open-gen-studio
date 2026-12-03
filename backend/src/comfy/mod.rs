@@ -1,6 +1,7 @@
 mod install;
 mod manager;
 mod paths;
+mod pip_guard;
 mod process;
 mod vc_redist;
 
@@ -18,6 +19,7 @@ pub use paths::{
     process_portable_root, read_pin_marker, runtimes_dir, stage_requirements_for_pip,
     unblock_embedded_python, ProcessState, RuntimeProgress, DEFAULT_PORT, ENGINE,
 };
+pub use pip_guard::{ensure_pip_constraints, torch_replaced_by_cpu_build, verify_torch_cuda};
 
 /// Progress for UI during install / start (Downloads panel + settings).
 pub fn emit_runtime_progress(app: &tauri::AppHandle, stage: &str, message: &str) {

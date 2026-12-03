@@ -67,8 +67,16 @@ pub(crate) fn node_at_pin(app: &AppHandle, pin: &NodePin) -> bool {
     dest.is_dir() && dest_sha_at_pin(&dest, pin) && pin.submodules_ready(&dest)
 }
 
+/// Stored SHA (`.oga_node_pin` or `git rev-parse HEAD`) names exactly the pinned commit.
+///
+/// Both sides are always full 40-char SHAs (pins are full; we write the pin itself and
+/// `rev-parse` prints full), so a "full-length prefix" is the whole SHA. No partial
+/// match: a truncated or tampered marker (e.g. one character) must not count as at pin.
 fn sha_matches(installed: &str, expected: &str) -> bool {
-    installed.starts_with(expected) || expected.starts_with(installed) || installed == expected
+    let installed = installed.trim();
+    !installed.is_empty()
+        && installed.chars().all(|c| c.is_ascii_hexdigit())
+        && installed.eq_ignore_ascii_case(expected.trim())
 }
 
 /// Prefer `.oga_node_pin` (zip installs); fall back to `git rev-parse` for git clones.
@@ -442,10 +450,16 @@ fn install_node_from_git(pin: &NodePin, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Install SUPIR's Python requirements without touching the portable's torch.
+///
+/// Its requirements.txt is unpinned; staging comments out torch & co and `-c` keeps
+/// dependencies on the portable's versions. The marker stores the constraints hash,
+/// so a new ComfyUI pin or a legacy `ok` marker re-runs pip plus the CUDA check.
 pub(crate) fn install_supir_python_deps(app: &AppHandle) -> Result<(), String> {
     let root = portable_root(app)?;
     let marker = root.join(".oga_supir_deps");
-    if marker.is_file() {
+    let constraints = comfy::ensure_pip_constraints(app, &root)?;
+    if constraints.marker_current(&marker) {
         return Ok(());
     }
 
@@ -480,6 +494,8 @@ pub(crate) fn install_supir_python_deps(app: &AppHandle) -> Result<(), String> {
             "pip",
             "install",
             "--disable-pip-version-check",
+            "-c",
+            constraints.arg()?,
             "-r",
             staged_s,
         ])
@@ -504,7 +520,8 @@ pub(crate) fn install_supir_python_deps(app: &AppHandle) -> Result<(), String> {
         ));
     }
 
-    fs::write(&marker, b"ok").map_err(|e| e.to_string())?;
+    comfy::verify_torch_cuda(app, &root)?;
+    constraints.write_marker(&marker)?;
     Ok(())
 }
 
@@ -528,14 +545,31 @@ mod tests {
         let dir = temp_dir("marker");
         write_node_pin_marker(&dir, "abcdef0123456789").unwrap();
         assert_eq!(installed_node_sha(&dir).unwrap(), "abcdef0123456789");
-        assert!(sha_matches("abcdef0123456789", "abcdef0"));
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn sha_matches_prefix_either_side() {
-        assert!(sha_matches("abcdef0", "abcdef0123456789"));
-        assert!(sha_matches("abcdef0123456789", "abcdef0"));
-        assert!(!sha_matches("deadbeef", "abcdef0"));
+    fn sha_matches_only_the_full_pinned_commit() {
+        let pin = pins::node_pin("qwenvl").expect("qwenvl pin").commit;
+        assert!(sha_matches(pin, pin));
+        assert!(sha_matches(&format!("{}\n", pin.to_ascii_uppercase()), pin));
+        // The old rule accepted a prefix in either direction, so "c" counted as at pin.
+        assert!(!sha_matches(&pin[..1], pin));
+        assert!(!sha_matches(pins::short_sha(pin), pin));
+        assert!(!sha_matches(&pin[..39], pin));
+        assert!(!sha_matches(&format!("{pin}00"), pin));
+        assert!(!sha_matches("", pin));
+        assert!(!sha_matches("deadbeef", pin));
+    }
+
+    #[test]
+    fn one_char_marker_is_not_at_pin() {
+        let dir = temp_dir("short-marker");
+        let pin = pins::node_pin("supir").expect("supir pin");
+        write_node_pin_marker(&dir, &pin.commit[..1]).unwrap();
+        assert!(!dest_sha_at_pin(&dir, pin));
+        write_node_pin_marker(&dir, pin.commit).unwrap();
+        assert!(dest_sha_at_pin(&dir, pin));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -327,7 +327,14 @@ pub(crate) fn run_step(
                         }
                         PathBuf::from(rt.install_path)
                     };
-                    comfy::ensure_comfy_manager(app, &root)
+                    comfy::ensure_comfy_manager(app, &root)?;
+                    // Fail here, loudly, if the NVIDIA portable's torch can't use CUDA.
+                    comfy::emit_runtime_progress(
+                        app,
+                        "python-deps",
+                        "Checking PyTorch can use the GPU…",
+                    );
+                    comfy::verify_torch_cuda(app, &root)
                 }
                 "runtime_extensions" => {
                     let engine = spec

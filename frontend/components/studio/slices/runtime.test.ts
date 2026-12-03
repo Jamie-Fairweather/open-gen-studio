@@ -292,6 +292,46 @@ describe("handleStartComfy", () => {
     await store.getState().handleStartComfy()
     expect(host.startComfyui).toHaveBeenCalledTimes(3)
   })
+
+  it("counts failures from zero again after a start succeeds", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(0)
+    const store = createTestStudioStore()
+    host.startComfyui.mockRejectedValueOnce(new Error("port busy"))
+    await store.getState().handleStartComfy({ auto: true })
+    vi.setSystemTime(AUTO_START_BACKOFF_BASE_MS)
+    await store.getState().handleStartComfy({ auto: true })
+    expect(host.startComfyui).toHaveBeenCalledTimes(2)
+
+    // A new failure waits the base time again, not double.
+    host.startComfyui.mockRejectedValueOnce(new Error("port busy"))
+    vi.setSystemTime(AUTO_START_BACKOFF_BASE_MS + 1)
+    await store.getState().handleStartComfy({ auto: true })
+    expect(host.startComfyui).toHaveBeenCalledTimes(3)
+    vi.setSystemTime(AUTO_START_BACKOFF_BASE_MS * 2 + 1)
+    await store.getState().handleStartComfy({ auto: true })
+    expect(host.startComfyui).toHaveBeenCalledTimes(4)
+  })
+
+  it("lifts a remembered Stop when the user's Start joins a start in progress", async () => {
+    const store = createTestStudioStore()
+    let release!: () => void
+    host.startComfyui.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve
+        })
+    )
+    const auto = store.getState().handleStartComfy({ auto: true })
+    await store.getState().handleStopComfy()
+    expect(store.getState().comfyStoppedByUser).toBe(true)
+
+    const user = store.getState().handleStartComfy()
+    expect(user).toBe(auto)
+    expect(store.getState().comfyStoppedByUser).toBe(false)
+    release()
+    await user
+  })
 })
 
 describe("user Stop", () => {

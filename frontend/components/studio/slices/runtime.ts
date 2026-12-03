@@ -119,6 +119,9 @@ export const createRuntimeSlice: StateCreator<
     }
     try {
       await startComfyui()
+      // Launched: later failures count from zero again.
+      startFailures = 0
+      autoStartRetryAt = 0
     } catch (e) {
       startFailures += 1
       autoStartRetryAt = Date.now() + autoStartBackoffMs(startFailures)
@@ -195,16 +198,18 @@ export const createRuntimeSlice: StateCreator<
     },
 
     handleStartComfy: (opts) => {
-      if (startInFlight) return startInFlight
       const auto = opts?.auto === true
-      if (auto) {
-        if (get().comfyStoppedByUser) return Promise.resolve()
-        if (Date.now() < autoStartRetryAt) return Promise.resolve()
-      } else {
-        // The user's own Start lifts a remembered Stop and the failure backoff.
+      if (!auto) {
+        // The user's own Start lifts a remembered Stop and the failure backoff, even when
+        // it joins a start already in progress.
         startFailures = 0
         autoStartRetryAt = 0
         set({ comfyStoppedByUser: false })
+      }
+      if (startInFlight) return startInFlight
+      if (auto) {
+        if (get().comfyStoppedByUser) return Promise.resolve()
+        if (Date.now() < autoStartRetryAt) return Promise.resolve()
       }
       const run = runStart(auto).finally(() => {
         startInFlight = null

@@ -157,7 +157,7 @@ impl From<TransferError> for String {
 pub(crate) trait TransferHooks {
     /// `Some("cancelled")` or `Some("paused")` when the transfer should stop now.
     fn stop_reason(&self) -> Option<&'static str>;
-    /// Report byte progress (and the final outcome when `done`).
+    /// Report byte progress, then the final outcome (any status but `Downloading`).
     fn progress(&mut self, progress: DownloadProgress);
 }
 

@@ -90,7 +90,12 @@ pub(crate) fn write_manifest(
                 e.to_string()
             }
         })?;
-    file.write_all(body.as_bytes()).map_err(|e| e.to_string())?;
+    if let Err(e) = file.write_all(body.as_bytes()) {
+        // Don't leave a half-written manifest that would block this id.
+        drop(file);
+        let _ = fs::remove_file(&path);
+        return Err(e.to_string());
+    }
     crate::thumbnails::clear_in_dir(dir)
 }
 
@@ -117,6 +122,7 @@ fn find_pack<'a>(dirs: &[&'a Path], id: &str) -> Option<ExistingPack<'a>> {
 
 /// `{base}-2`, `{base}-3`, … - the first one no pack uses. A trailing `-<n>` on
 /// `id` is replaced rather than stacked (`my-flux-2` suggests `my-flux-3`).
+/// The base is shortened when needed so the suggestion stays within the id limit.
 fn suggest_free_id(dirs: &[&Path], id: &str) -> String {
     let (base, start) = match id.rsplit_once('-') {
         Some((base, n)) if !base.is_empty() && !n.is_empty() => match n.parse::<u32>() {
@@ -126,9 +132,21 @@ fn suggest_free_id(dirs: &[&Path], id: &str) -> String {
         _ => (id, 2),
     };
     (start..)
-        .map(|n| format!("{base}-{n}"))
+        .map(|n| with_suffix(base, n))
         .find(|candidate| find_pack(dirs, candidate).is_none())
         .unwrap_or_else(|| format!("{id}-new"))
+}
+
+/// `{base}-{n}`, cutting `base` (and any separator left at its end) so the
+/// result is at most `MAX_ID_LEN` characters.
+fn with_suffix(base: &str, n: u32) -> String {
+    let suffix = format!("-{n}");
+    let mut keep = MAX_ID_LEN.saturating_sub(suffix.len()).min(base.len());
+    while !base.is_char_boundary(keep) {
+        keep -= 1;
+    }
+    let head = base[..keep].trim_end_matches(['-', '_']);
+    format!("{head}{suffix}")
 }
 
 #[cfg(test)]
@@ -181,6 +199,22 @@ pub(crate) mod tests {
         assert_eq!(suggest_free_id(&dirs, "my-flux"), "my-flux-3");
         assert_eq!(suggest_free_id(&dirs, "my-flux-2"), "my-flux-3");
         assert_eq!(suggest_free_id(&dirs, "other"), "other-2");
+
+        // A suggestion for a max-length id must itself be a valid new id.
+        let long = "a".repeat(MAX_ID_LEN);
+        add_pack(&root, &long);
+        let suggestion = suggest_free_id(&dirs, &long);
+        assert!(
+            validate_new_id("Blueprint", &suggestion).is_ok(),
+            "{suggestion}"
+        );
+        assert!(suggestion.ends_with("-2"), "{suggestion}");
+        let cut = format!("{}-x", "a".repeat(MAX_ID_LEN - 3));
+        let suggestion = suggest_free_id(&dirs, &cut);
+        assert!(
+            validate_new_id("Blueprint", &suggestion).is_ok(),
+            "{suggestion}"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 

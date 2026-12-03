@@ -1,5 +1,6 @@
 export type { OnboardingState, OnboardingStep } from "./first-run/helpers"
 export {
+  SETTING_FIRST_RUN_COMPLETE,
   SETTING_ONBOARDING,
   ONBOARDING_RECOMMENDED,
   MIN_RAM_GB,
@@ -23,9 +24,10 @@ export {
   parseOnboardingState,
   partitionRecommended,
   recommendedBlurb,
+  resolveFirstRunComplete,
   resolveOnboardingStep,
-  runtimeGatesStudio,
   serializeOnboardingState,
+  soleInstalledOfficialBlueprintId,
   stepAfterStorage,
   vramBytesFromGpu,
 } from "./first-run/helpers"

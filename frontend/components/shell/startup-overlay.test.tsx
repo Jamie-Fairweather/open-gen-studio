@@ -6,21 +6,7 @@ const store = vi.hoisted(() => ({
   startupHydrated: false,
   blueprintsLoaded: true,
   onboardingCoverReady: false,
-  runtimes: [
-    {
-      engine: "comfyui",
-      status: "ready",
-      installPath: "C:/comfy",
-    },
-  ] as never[],
-  blueprints: [
-    {
-      id: "krea2-turbo",
-      source: "official",
-      modelCount: 1,
-      modelsReady: 1,
-    },
-  ] as never[],
+  firstRunComplete: true as boolean | null,
 }))
 
 vi.mock("@/components/studio/store", () => ({
@@ -68,6 +54,7 @@ describe("canDismissStartupOverlay", () => {
         startupHydrated: true,
         blueprintsLoaded: true,
         onboardingCoverReady: false,
+        firstRunComplete: false,
         needsOnboarding: true,
         tauri: true,
       })
@@ -77,6 +64,7 @@ describe("canDismissStartupOverlay", () => {
         startupHydrated: true,
         blueprintsLoaded: true,
         onboardingCoverReady: true,
+        firstRunComplete: false,
         needsOnboarding: true,
         tauri: true,
       })
@@ -89,10 +77,24 @@ describe("canDismissStartupOverlay", () => {
         startupHydrated: true,
         blueprintsLoaded: true,
         onboardingCoverReady: false,
+        firstRunComplete: true,
         needsOnboarding: false,
         tauri: true,
       })
     ).toBe(true)
+  })
+
+  it("keeps covering until the first-run flag has been read", () => {
+    expect(
+      canDismissStartupOverlay({
+        startupHydrated: true,
+        blueprintsLoaded: true,
+        onboardingCoverReady: false,
+        firstRunComplete: null,
+        needsOnboarding: false,
+        tauri: true,
+      })
+    ).toBe(false)
   })
 
   it("keeps covering while the blueprint catalog is still loading", () => {
@@ -101,6 +103,7 @@ describe("canDismissStartupOverlay", () => {
         startupHydrated: true,
         blueprintsLoaded: false,
         onboardingCoverReady: false,
+        firstRunComplete: false,
         needsOnboarding: true,
         tauri: true,
       })
@@ -113,21 +116,7 @@ describe("StartupOverlay", () => {
     store.startupHydrated = false
     store.blueprintsLoaded = true
     store.onboardingCoverReady = false
-    store.runtimes = [
-      {
-        engine: "comfyui",
-        status: "ready",
-        installPath: "C:/comfy",
-      },
-    ] as never[]
-    store.blueprints = [
-      {
-        id: "krea2-turbo",
-        source: "official",
-        modelCount: 1,
-        modelsReady: 1,
-      },
-    ] as never[]
+    store.firstRunComplete = true
     vi.mocked(useMediaQuery).mockReturnValue(false)
     vi.mocked(isTauri).mockReturnValue(true)
     stubMatchMedia(false)
@@ -169,8 +158,7 @@ describe("StartupOverlay", () => {
   })
 
   it("stays up until onboarding cover is ready when setup is required", async () => {
-    store.runtimes = []
-    store.blueprints = []
+    store.firstRunComplete = false
     store.startupHydrated = true
     store.onboardingCoverReady = false
     const { rerender } = render(<StartupOverlay />)

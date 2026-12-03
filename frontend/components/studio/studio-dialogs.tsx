@@ -29,7 +29,10 @@ import {
   selectTabBlueprints,
 } from "@/components/studio/selectors"
 import { useStudioSelector, useStudioStore } from "@/components/studio/store"
-import { needsOnboarding } from "@/lib/onboarding"
+import {
+  needsOnboarding,
+  soleInstalledOfficialBlueprintId,
+} from "@/lib/onboarding"
 import { notifySuccess } from "@/lib/notify"
 
 /** Store-wired dialogs mounted once under studio chrome. */
@@ -88,12 +91,14 @@ export function StudioDialogs() {
   )
 
   const gpu = useStudioStore((s) => s.gpu)
-  const runtimes = useStudioStore((s) => s.runtimes)
+  const firstRunComplete = useStudioStore((s) => s.firstRunComplete)
   const gpuVendorDialogOpen = useStudioStore((s) => s.gpuVendorDialogOpen)
   const setGpuVendorDialogOpen = useStudioStore((s) => s.setGpuVendorDialogOpen)
   const handleInstallComfy = useStudioStore((s) => s.handleInstallComfy)
   const gpuVendorOptions = gpu ? vendorOptionsFromAdapters(gpu.adapters) : []
-  const onboardingOwnsGpu = needsOnboarding(runtimes, tokens.blueprints)
+  const onboardingOwnsGpu = needsOnboarding(firstRunComplete)
+  // Warn before removing the last Official Blueprint (the wizard won't come back).
+  const soleOfficialId = soleInstalledOfficialBlueprintId(tokens.blueprints)
 
   return (
     <>
@@ -107,6 +112,7 @@ export function StudioDialogs() {
         installingId={installingId}
         queuedIds={installQueue}
         sizesProbing={picker.sizesProbing}
+        soleOfficialId={soleOfficialId}
         onSelect={picker.onSelect}
         onInstall={(id) => void picker.onInstall(id)}
         onUninstall={(id) => void picker.onUninstall(id)}

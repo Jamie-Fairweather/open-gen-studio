@@ -7,8 +7,10 @@ import {
   KeyRoundIcon,
   SearchIcon,
   Trash2Icon,
+  TriangleAlertIcon,
 } from "lucide-react"
 import { useMemo, useState } from "react"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   AlertDialog,
   AlertDialogClose,
@@ -76,6 +78,8 @@ type BlueprintPickerDialogProps = {
   installingId: string | null
   queuedIds?: string[]
   sizesProbing: boolean
+  /** The only installed Official Blueprint, if just one is left: uninstalling it gets a warning. */
+  soleOfficialId?: string | null
   onSelect: (id: string) => void
   onInstall: (id: string) => void
   onUninstall: (id: string) => void
@@ -90,6 +94,7 @@ export function BlueprintPickerDialog({
   installingId,
   queuedIds = [],
   sizesProbing,
+  soleOfficialId = null,
   onSelect,
   onInstall,
   onUninstall,
@@ -194,6 +199,17 @@ export function BlueprintPickerDialog({
               </span>
               . Files still used by other installed blueprints are kept.
             </AlertDialogDescription>
+            {pendingUninstall && pendingUninstall.id === soleOfficialId ? (
+              <Alert variant="warning">
+                <TriangleAlertIcon />
+                <AlertTitle>Last Official Blueprint</AlertTitle>
+                <AlertDescription>
+                  No Official Blueprint will be left installed, and setup
+                  won&apos;t run again. Install another one here when you want
+                  to use one.
+                </AlertDescription>
+              </Alert>
+            ) : null}
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogClose render={<Button variant="outline" />}>

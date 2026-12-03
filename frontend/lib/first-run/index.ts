@@ -1,5 +1,6 @@
 export type { OnboardingState, OnboardingStep } from "./helpers"
 export {
+  SETTING_FIRST_RUN_COMPLETE,
   SETTING_ONBOARDING,
   ONBOARDING_RECOMMENDED,
   MIN_RAM_GB,
@@ -23,9 +24,10 @@ export {
   parseOnboardingState,
   partitionRecommended,
   recommendedBlurb,
+  resolveFirstRunComplete,
   resolveOnboardingStep,
-  runtimeGatesStudio,
   serializeOnboardingState,
+  soleInstalledOfficialBlueprintId,
   stepAfterStorage,
   vramBytesFromGpu,
 } from "./helpers"
@@ -36,4 +38,10 @@ export type {
   ResumeFirstRunResult,
 } from "./types"
 export { planFirstRunInstall } from "./plan-install"
-export { resumeFirstRun } from "./resume"
+export { pickFirstRunBlueprintId, resumeFirstRun } from "./resume"
+export type { StorageChoice, StorageConfirmPlan } from "./storage"
+export {
+  planStorageConfirm,
+  sameDataDirPath,
+  storageChoiceFromInfo,
+} from "./storage"

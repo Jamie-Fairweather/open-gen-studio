@@ -25,6 +25,7 @@ mod secrets;
 mod spellcheck;
 mod thumbnails;
 mod upscale;
+mod user_packs;
 
 pub use json_any::{JsonMap, JsonValue};
 

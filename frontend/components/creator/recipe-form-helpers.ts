@@ -8,16 +8,6 @@ export type ModelDraft = {
   url: string
 }
 
-/** Lowercase kebab-id, trimmed and capped at 64 characters. */
-export function slugify(name: string): string {
-  return name
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 64)
-}
-
 /** Last path segment of a download URL (query/hash stripped). */
 export function filenameFromUrl(url: string): string {
   const trimmed = url.trim()

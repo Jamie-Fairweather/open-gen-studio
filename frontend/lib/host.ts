@@ -121,6 +121,7 @@ export {
   isDataDirMoving,
   setDataDir,
   openDataDir,
+  openLogsDir,
   relaunchApp,
 } from "./host/runtime"
 export type { TokenProvider, ProviderTokenStatus } from "./host/runtime"

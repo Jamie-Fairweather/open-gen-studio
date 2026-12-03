@@ -23,6 +23,7 @@ mod providers;
 mod recipe;
 mod secrets;
 mod spellcheck;
+mod startup;
 mod thumbnails;
 mod upscale;
 mod user_packs;
@@ -31,10 +32,44 @@ pub use json_any::{JsonMap, JsonValue};
 
 use comfy::ProcessState;
 use commands::AppState;
-use db::Db;
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{Emitter, Manager, RunEvent, WindowEvent};
+
+/// Log file name inside the OS log dir. Dev builds get their own file, the way
+/// they get their own data folder.
+const LOG_FILE_NAME: &str = if cfg!(debug_assertions) {
+    "open-gen-studio-dev"
+} else {
+    "open-gen-studio"
+};
+
+/// Info-level log written to a rotating file in every build (plus stdout in dev),
+/// so field failures can be diagnosed. Five 5 MB files at most.
+fn log_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    use tauri_plugin_log::{Builder, RotationStrategy, Target, TargetKind};
+    let mut targets = vec![Target::new(TargetKind::LogDir {
+        file_name: Some(LOG_FILE_NAME.into()),
+    })];
+    if cfg!(debug_assertions) {
+        targets.push(Target::new(TargetKind::Stdout));
+    }
+    Builder::new()
+        .targets(targets)
+        .level(log::LevelFilter::Info)
+        .max_file_size(5 * 1024 * 1024)
+        .rotation_strategy(RotationStrategy::KeepSome(5))
+        .build()
+}
+
+/// Send panics to the log file too; release builds have no console to print them to.
+fn log_panics() {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log::error!("panic: {info}");
+        default_hook(info);
+    }));
+}
 
 fn shutdown_comfy(app: &tauri::AppHandle) {
     let Some(state) = app.try_state::<AppState>() else {
@@ -71,6 +106,20 @@ pub fn run() {
     #[allow(unused_mut)]
     let mut tauri_builder = tauri::Builder::default();
 
+    // Must be the first plugin: a second launch has to exit before any other plugin
+    // or `setup` touches the shared DB, downloads, previews or ComfyUI.
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+    {
+        tauri_builder =
+            tauri_builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+                startup::focus_existing_window(app)
+            }));
+    }
+
+    // Before `setup`, so startup failures are logged.
+    log_panics();
+    tauri_builder = tauri_builder.plugin(log_plugin());
+
     #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
     {
         // Don't persist visibility — `visible: false` in tauri.conf is for splash
@@ -88,21 +137,15 @@ pub fn run() {
         .setup(move |app| {
             builder.mount_events(app);
 
-            if cfg!(debug_assertions) {
-                app.handle().plugin(
-                    tauri_plugin_log::Builder::default()
-                        .level(log::LevelFilter::Info)
-                        .build(),
-                )?;
-            }
-
-            let data_dir = app_paths::app_data_dir(app.handle())?;
+            log::info!("Open Gen Studio {} starting", app.package_info().version);
+            // Never `?` here: an error from `setup` is a crash with no window. Library
+            // problems get a Retry / Use default folder / Choose folder dialog instead.
+            let (data_dir, db) = startup::open_library_or_exit(app.handle());
             log::info!(
                 "app data dir ({}): {}",
                 app_paths::APP_DATA_FOLDER,
                 data_dir.display()
             );
-            let db = Db::open(&data_dir)?;
             // A crash skips `shutdown_comfy`; no ComfyUI process survives a restart anyway.
             if let Err(e) = db.reset_runtime_processes_on_startup() {
                 log::warn!("runtime status reset: {e}");
@@ -189,7 +232,10 @@ pub fn run() {
             }
         })
         .build(tauri::generate_context!())
-        .expect("error while building tauri application")
+        .unwrap_or_else(|e| {
+            startup::show_fatal(&format!("Open Gen Studio failed to start.\n\n{e}"));
+            std::process::exit(1);
+        })
         .run(|app, event| {
             if let RunEvent::Exit = event {
                 shutdown_comfy(app);

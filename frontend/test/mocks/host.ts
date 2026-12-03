@@ -119,6 +119,7 @@ function defaultImpls() {
       migrated: false,
     }),
     openDataDir: async () => "C:/data",
+    openLogsDir: async () => "C:/logs",
     relaunchApp: async () => {},
     onDataDirProgress: unlisten,
     onDataDirCloseBlocked: unlisten,

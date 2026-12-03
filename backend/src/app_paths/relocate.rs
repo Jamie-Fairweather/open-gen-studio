@@ -247,6 +247,12 @@ fn transfer(
             progress(tick("copying", &message, done_bytes.min(total), total));
         };
         copy_tree(mover, &src, &dest, &mut on_bytes)?;
+        if !entry.is_dir {
+            // Top-level files include the database, whose old copy is deleted right
+            // after the switch: make sure the new one is on disk, whatever its size.
+            flush_to_disk(&dest)
+                .map_err(|e| format!("Couldn't save {} to disk: {e}", dest.display()))?;
+        }
     }
     progress(tick(
         "copying",
@@ -287,6 +293,8 @@ fn copy_tree(
 }
 
 /// Chunked copy that reports bytes as they land; big files are flushed to disk.
+/// Keeps the file's modified time, like `fs::copy` does, so gallery images and
+/// models don't all look new after a move.
 fn copy_file_with_progress(
     from: &Path,
     to: &Path,
@@ -308,7 +316,16 @@ fn copy_file_with_progress(
     if written >= SYNC_FILE_BYTES {
         dest.sync_all()?;
     }
+    if let Ok(modified) = src.metadata().and_then(|m| m.modified()) {
+        // Best effort: a filesystem that can't store it still has the file.
+        let _ = dest.set_modified(modified);
+    }
     Ok(())
+}
+
+/// Flush one copied file to disk (needs a writable handle on Windows).
+fn flush_to_disk(path: &Path) -> io::Result<()> {
+    fs::OpenOptions::new().write(true).open(path)?.sync_all()
 }
 
 /// Every entry must be in the new folder: renamed ones gone from the old place,
@@ -774,6 +791,29 @@ mod tests {
         assert!(copying.windows(2).all(|w| w[0].current <= w[1].current));
         assert_eq!(copying.last().unwrap().current, total);
         assert!(copying.len() > 5, "ticks per file, not per folder");
+        let _ = fs::remove_dir_all(&from);
+        let _ = fs::remove_dir_all(to.parent().unwrap());
+    }
+
+    #[test]
+    fn copy_move_keeps_modified_times() {
+        let from = library("copy-mtime");
+        let to = tmp("copy-mtime-dest").join("lib");
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        for rel in ["open-gen-studio.db", "models/a.safetensors"] {
+            fs::OpenOptions::new()
+                .write(true)
+                .open(from.join(rel))
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
+        let (result, _) = run(&from, &to, &OtherDrive::new(None), &mut |_| Ok(()));
+        result.unwrap();
+        for rel in ["open-gen-studio.db", "models/a.safetensors"] {
+            let modified = fs::metadata(to.join(rel)).unwrap().modified().unwrap();
+            assert_eq!(modified, old, "{rel}");
+        }
         let _ = fs::remove_dir_all(&from);
         let _ = fs::remove_dir_all(to.parent().unwrap());
     }

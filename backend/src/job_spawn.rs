@@ -6,6 +6,7 @@ use crate::comfy_queue;
 use crate::commands::AppState;
 use crate::db::{GalleryItem, Job, RuntimeInstall};
 use crate::generate;
+use crate::job_workers::JobWorkerKind;
 use crate::prompt_tools::{self, RunImageToPromptArgs, RunPromptEnhanceArgs};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -54,6 +55,7 @@ fn emit_history_changed(app: &AppHandle) {
 }
 
 fn runtime_ready(state: &AppState) -> Result<RuntimeInstall, String> {
+    crate::relocating::ensure_not_relocating()?;
     let db = state.db.lock().map_err(|e| e.to_string())?;
     let runtime = db
         .get_runtime_by_engine(comfy::ENGINE)?
@@ -111,29 +113,14 @@ fn spawn_generate(
     };
 
     let state = app.state::<AppState>();
-    let active_jobs = state.active_generate_jobs.clone();
-    {
-        let mut active = active_jobs.lock().map_err(|e| e.to_string())?;
-        active.insert(job.id.clone());
-    }
+    let worker = state.job_workers.enter(&job.id, JobWorkerKind::Generate);
 
     let app_bg = app.clone();
     let job_bg = job.clone();
     let runtime_bg = runtime.clone();
     let label_bg = label.to_string();
     std::thread::spawn(move || {
-        struct ActiveGuard(
-            std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
-            String,
-        );
-        impl Drop for ActiveGuard {
-            fn drop(&mut self) {
-                if let Ok(mut active) = self.0.lock() {
-                    active.remove(&self.1);
-                }
-            }
-        }
-        let _active = ActiveGuard(active_jobs, job_bg.id.clone());
+        let _worker = worker;
         let state = app_bg.state::<AppState>();
         let run = || {
             generate::run_generate(
@@ -169,8 +156,13 @@ fn spawn_prompt_tool(
     let runtime_bg = runtime.clone();
     let label_bg = label.to_string();
     let params_json = job.params_json.clone();
+    let worker = app
+        .state::<AppState>()
+        .job_workers
+        .enter(&job.id, JobWorkerKind::PromptTool);
 
     std::thread::spawn(move || {
+        let _worker = worker;
         let state = app_bg.state::<AppState>();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             if let Ok(args) = serde_json::from_str::<RunImageToPromptArgs>(&params_json) {
@@ -426,27 +418,25 @@ pub fn rehydrate_jobs_on_startup(app: &AppHandle) -> Result<(), String> {
         db.list_active_jobs()?
     };
 
-    for job in jobs {
-        if job.status == "paused" {
-            // Park as paused lane holder without starting GPU work.
-            let label = label_for_job(app, &job);
-            {
-                let mut paused = state.paused_jobs.lock().map_err(|e| e.to_string())?;
-                paused.insert(job.id.clone());
+    let plan = rehydrate_plan(jobs.iter().map(|j| j.status.as_str()));
+    for (job, step) in jobs.into_iter().zip(plan) {
+        let job = match step {
+            Rehydrate::ParkPaused => {
+                park_paused_job(app, &state, &job)?;
+                continue;
             }
-            let (prompt, meta) = comfy_queue::summarize_params(&job.kind, &job.params_json);
-            let q_item = crate::ipc::JobQueueItem {
-                job_id: job.id.clone(),
-                kind: job.kind.clone(),
-                label,
-                status: "paused".into(),
-                prompt,
-                meta,
-            };
-            // Directly set paused holder via acquire trick: push and park.
-            restore_paused_holder(app, q_item);
-            continue;
-        }
+            Rehydrate::Requeue => {
+                let db = state.db.lock().map_err(|e| e.to_string())?;
+                match db.update_job_status(&job.id, "queued", None) {
+                    Ok(queued) => queued,
+                    Err(e) => {
+                        log::warn!("failed to requeue paused job {}: {e}", job.id);
+                        continue;
+                    }
+                }
+            }
+            Rehydrate::Spawn => job,
+        };
         if let Err(e) = spawn_existing_job(app, &job, false) {
             log::warn!("failed to rehydrate job {}: {e}", job.id);
             if let Ok(db) = state.db.lock() {
@@ -457,8 +447,83 @@ pub fn rehydrate_jobs_on_startup(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-fn restore_paused_holder(app: &AppHandle, item: crate::ipc::JobQueueItem) {
-    // Use reorder module API — inject via taking empty and setting through pause path.
-    // comfy_queue doesn't expose set_paused_holder; use a small public helper.
-    comfy_queue::restore_paused_holder(app, item);
+/// What startup does with one active job row.
+#[derive(Debug, PartialEq, Eq)]
+enum Rehydrate {
+    /// Park it as the paused lane holder without starting GPU work.
+    ParkPaused,
+    /// A paused row the lane has no room for: mark it queued, then spawn it.
+    Requeue,
+    /// Queued: spawn a worker that waits for the lane.
+    Spawn,
+}
+
+/// Plan startup for active rows in queue order (`running` was already reset to `queued`).
+/// The lane holds one paused job, so only the first paused row parks. Any other paused row
+/// (older builds paused every queued job before a data-folder move) goes back in the queue
+/// behind it, instead of staying in the DB with no way to resume it.
+fn rehydrate_plan<'a>(statuses: impl IntoIterator<Item = &'a str>) -> Vec<Rehydrate> {
+    let mut parked = false;
+    statuses
+        .into_iter()
+        .map(|status| match status {
+            "paused" if !parked => {
+                parked = true;
+                Rehydrate::ParkPaused
+            }
+            "paused" => Rehydrate::Requeue,
+            _ => Rehydrate::Spawn,
+        })
+        .collect()
+}
+
+/// Put a paused job back as the lane's paused holder (blocks waiting jobs until resumed).
+fn park_paused_job(app: &AppHandle, state: &AppState, job: &Job) -> Result<(), String> {
+    let label = label_for_job(app, job);
+    {
+        let mut paused = state.paused_jobs.lock().map_err(|e| e.to_string())?;
+        paused.insert(job.id.clone());
+    }
+    let (prompt, meta) = comfy_queue::summarize_params(&job.kind, &job.params_json);
+    comfy_queue::restore_paused_holder(
+        app,
+        crate::ipc::JobQueueItem {
+            job_id: job.id.clone(),
+            kind: job.kind.clone(),
+            label,
+            status: "paused".into(),
+            prompt,
+            meta,
+        },
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_first_paused_job_parks_and_the_rest_come_back_queued() {
+        // What older builds left after a data-folder move: every active job "paused".
+        let plan = rehydrate_plan(["paused", "paused", "queued", "paused"]);
+        assert_eq!(
+            plan,
+            vec![
+                Rehydrate::ParkPaused,
+                Rehydrate::Requeue,
+                Rehydrate::Spawn,
+                Rehydrate::Requeue,
+            ]
+        );
+    }
+
+    #[test]
+    fn after_a_move_the_paused_running_job_parks_and_queued_jobs_spawn() {
+        let plan = rehydrate_plan(["queued", "paused", "queued"]);
+        assert_eq!(
+            plan,
+            vec![Rehydrate::Spawn, Rehydrate::ParkPaused, Rehydrate::Spawn]
+        );
+    }
 }

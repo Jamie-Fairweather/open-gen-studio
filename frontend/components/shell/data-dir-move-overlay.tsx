@@ -9,11 +9,19 @@ import {
   getDataDirMoveActive,
   getDataDirMoveProgress,
   getDataDirMoveRestartNeeded,
+  rejoinDataDirMove,
   subscribeDataDirMove,
   updateDataDirMove,
 } from "@/lib/data-dir-move"
 import { formatBytes } from "@/lib/format"
-import { isTauri, onDataDirCloseBlocked, onDataDirProgress } from "@/lib/host"
+import {
+  getDataDirInfo,
+  isDataDirMoving,
+  isTauri,
+  onDataDirCloseBlocked,
+  onDataDirProgress,
+  relaunchApp,
+} from "@/lib/host"
 import { notifyError } from "@/lib/notify"
 import { cn } from "@/lib/utils"
 
@@ -51,6 +59,15 @@ export function DataDirMoveOverlay() {
     }).then((u) => {
       if (cancelled) u()
       else unsubs.push(u)
+    })
+    // A webview reload mid-move loses the overlay; ask Rust and put it back.
+    void rejoinDataDirMove({
+      isMoving: isDataDirMoving,
+      dataDirPath: async () => (await getDataDirInfo()).path,
+      relaunch: relaunchApp,
+      onError: (message) =>
+        notifyError(message, "Could not change data folder"),
+      isCancelled: () => cancelled,
     })
     return () => {
       cancelled = true

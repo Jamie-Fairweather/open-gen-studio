@@ -152,7 +152,12 @@ pub async fn resume_job(app: AppHandle, id: String) -> Result<Job, String> {
     run_blocking(move || resume_paused_job(&app, &app.state::<AppState>(), id)).await
 }
 
-fn resume_paused_job(app: &AppHandle, state: &AppState, id: String) -> Result<Job, String> {
+/// Put a paused job back at the front of the queue with a fresh worker.
+pub(super) fn resume_paused_job(
+    app: &AppHandle,
+    state: &AppState,
+    id: String,
+) -> Result<Job, String> {
     let job = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
         db.get_job(&id)?

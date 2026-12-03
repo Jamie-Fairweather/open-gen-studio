@@ -16,11 +16,25 @@ struct QueueInner {
     paused_holder: Option<JobQueueItem>,
     /// Blocks promotion while the ComfyUI runtime job runs (it may wipe the install).
     install_hold: bool,
+    /// Blocks promotion while the data folder moves (see `relocating`).
+    relocate_hold: bool,
+}
+
+/// Why the GPU lane is held shut even when nothing runs. Waiting jobs stay queued.
+#[derive(Clone, Copy, Debug)]
+pub enum LaneHold {
+    /// The ComfyUI runtime download job runs; it may wipe and re-extract the install.
+    Install,
+    /// The data folder is moving.
+    Relocate,
 }
 
 /// The front waiting job may take the GPU slot.
 fn lane_free(inner: &QueueInner) -> bool {
-    inner.running.is_none() && inner.paused_holder.is_none() && !inner.install_hold
+    inner.running.is_none()
+        && inner.paused_holder.is_none()
+        && !inner.install_hold
+        && !inner.relocate_hold
 }
 
 struct QueueState {
@@ -36,6 +50,7 @@ fn queue() -> &'static QueueState {
             running: None,
             paused_holder: None,
             install_hold: false,
+            relocate_hold: false,
         }),
         cv: Condvar::new(),
     })
@@ -271,17 +286,21 @@ pub fn release(app: &AppHandle, job_id: &str) {
     remove(app, job_id);
 }
 
-/// Hold (or release) the GPU lane for a runtime install. Waiting jobs stay queued instead of
-/// starting ComfyUI against a folder that is being replaced.
-pub fn set_install_hold(hold: bool) {
+/// Hold (or release) the GPU lane for `reason`. Waiting jobs stay queued instead of starting
+/// ComfyUI against a folder that is being replaced or moved.
+pub fn set_hold(reason: LaneHold, hold: bool) {
     let q = queue();
     let Ok(mut inner) = q.inner.lock() else {
         return;
     };
-    if inner.install_hold == hold {
+    let flag = match reason {
+        LaneHold::Install => &mut inner.install_hold,
+        LaneHold::Relocate => &mut inner.relocate_hold,
+    };
+    if *flag == hold {
         return;
     }
-    inner.install_hold = hold;
+    *flag = hold;
     if !hold {
         q.cv.notify_all();
     }
@@ -303,6 +322,24 @@ pub fn wait_for_running_job(abort: impl Fn() -> Option<String>) -> Result<(), St
                 .map_err(|e| e.to_string())?;
         drop(guard);
     }
+}
+
+/// The job holding the running slot right now, if any.
+pub fn running_job() -> Option<JobQueueItem> {
+    queue()
+        .inner
+        .lock()
+        .ok()
+        .and_then(|inner| inner.running.clone())
+}
+
+/// True while `job_id` only waits for the lane (its worker has not started any work).
+pub fn is_waiting(job_id: &str) -> bool {
+    queue()
+        .inner
+        .lock()
+        .map(|inner| inner.waiting.iter().any(|i| i.job_id == job_id))
+        .unwrap_or(false)
 }
 
 /// A job holds the running slot right now.
@@ -560,6 +597,7 @@ mod tests {
             running: None,
             paused_holder: None,
             install_hold: false,
+            relocate_hold: false,
         };
         assert!(lane_free(&inner));
         inner.install_hold = true;
@@ -567,5 +605,22 @@ mod tests {
         inner.install_hold = false;
         inner.running = Some(item("b"));
         assert!(!lane_free(&inner));
+    }
+
+    #[test]
+    fn relocate_hold_blocks_the_lane() {
+        let mut inner = QueueInner {
+            waiting: VecDeque::from([item("a")]),
+            running: None,
+            paused_holder: None,
+            install_hold: false,
+            relocate_hold: true,
+        };
+        assert!(
+            !lane_free(&inner),
+            "no waiting job starts while the folder moves"
+        );
+        inner.relocate_hold = false;
+        assert!(lane_free(&inner));
     }
 }

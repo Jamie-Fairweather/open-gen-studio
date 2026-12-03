@@ -5,6 +5,7 @@ use crate::comfy;
 use crate::db::{RuntimeInstall, RuntimeInstallState, RuntimeStatus};
 use crate::download_manager::{self, DownloadSpec, EnsureOpts};
 use crate::prompt_tools;
+use crate::relocating;
 use crate::upscale;
 use std::path::Path;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -91,6 +92,9 @@ pub async fn start_comfyui(app: AppHandle) -> Result<RuntimeInstall, String> {
 }
 
 fn begin_start(app: &AppHandle) -> Result<RuntimeInstall, String> {
+    // Refuse before the row reads "starting": the launch auto-start must not touch a folder
+    // that is being moved. `comfy::start` checks again under its start lock.
+    relocating::ensure_not_relocating()?;
     let state = app.state::<AppState>();
     let runtime = {
         let db = state.db.lock().map_err(|e| e.to_string())?;

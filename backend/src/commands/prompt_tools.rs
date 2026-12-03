@@ -4,7 +4,9 @@ use crate::comfy_queue;
 use crate::db::Job;
 use crate::download_manager::{self, DownloadSpec, EnsureOpts};
 use crate::job_spawn;
+use crate::job_workers::JobWorkerKind;
 use crate::prompt_tools::{self, PromptToolWeightInfo};
+use crate::relocating;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 #[tauri::command]
@@ -51,6 +53,7 @@ pub fn run_image_to_prompt(
     state: State<'_, AppState>,
     args: prompt_tools::RunImageToPromptArgs,
 ) -> Result<Job, String> {
+    relocating::ensure_not_relocating()?;
     let runtime = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
         db.get_runtime_by_engine(crate::comfy::ENGINE)?
@@ -72,7 +75,9 @@ pub fn run_image_to_prompt(
     let app_bg = app.clone();
     let job_bg = job.clone();
     let runtime_bg = runtime.clone();
+    let worker = state.job_workers.enter(&job.id, JobWorkerKind::PromptTool);
     std::thread::spawn(move || {
+        let _worker = worker;
         let state = app_bg.state::<AppState>();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             comfy_queue::run_with_slot(
@@ -107,6 +112,7 @@ pub fn run_prompt_enhance(
     state: State<'_, AppState>,
     args: prompt_tools::RunPromptEnhanceArgs,
 ) -> Result<Job, String> {
+    relocating::ensure_not_relocating()?;
     let runtime = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
         db.get_runtime_by_engine(crate::comfy::ENGINE)?
@@ -128,7 +134,9 @@ pub fn run_prompt_enhance(
     let app_bg = app.clone();
     let job_bg = job.clone();
     let runtime_bg = runtime.clone();
+    let worker = state.job_workers.enter(&job.id, JobWorkerKind::PromptTool);
     std::thread::spawn(move || {
+        let _worker = worker;
         let state = app_bg.state::<AppState>();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             comfy_queue::run_with_slot(

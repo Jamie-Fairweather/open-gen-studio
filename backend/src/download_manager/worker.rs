@@ -3,6 +3,7 @@ use crate::commands::AppState;
 use crate::db::Db;
 use crate::download;
 use crate::providers;
+use crate::relocating;
 use serde_json::json;
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::thread;
@@ -136,6 +137,37 @@ pub(crate) fn wake() -> &'static Wake {
     })
 }
 
+/// True from the moment the worker takes a job until it returns from it. Checked together with
+/// the relocating gate under this lock, so once a move holds the gate either the worker saw it
+/// and took nothing, or the move sees the worker busy and waits.
+static BUSY: Mutex<bool> = Mutex::new(false);
+
+/// Marks the worker busy until dropped.
+struct BusyGuard;
+
+impl BusyGuard {
+    /// `None` while a data-folder move holds the gate: queued jobs stay queued.
+    fn enter() -> Option<Self> {
+        let mut busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+        if relocating::is_held() {
+            return None;
+        }
+        *busy = true;
+        Some(Self)
+    }
+}
+
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        *BUSY.lock().unwrap_or_else(|e| e.into_inner()) = false;
+    }
+}
+
+/// True while the worker is inside a job (and may hold files open).
+pub fn worker_busy() -> bool {
+    *BUSY.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 pub(crate) fn notify_worker() {
     let w = wake();
     if let Ok(mut g) = w.lock.lock() {
@@ -155,7 +187,8 @@ pub fn start_worker(app: AppHandle) {
         emit_snapshot(&app);
         loop {
             // Keep combined % accurate for jobs that started before sizes were known.
-            {
+            // Nothing runs while the data folder moves (the library is closed).
+            if !relocating::is_held() {
                 let state = app.state::<AppState>();
                 if let Ok(db) = state.db.lock() {
                     if let Ok(running) = db.list_download_jobs_by_status(&["running", "paused"]) {
@@ -181,6 +214,9 @@ pub fn start_worker(app: AppHandle) {
 }
 
 pub(crate) fn run_next_job(app: &AppHandle) {
+    let Some(_busy) = BusyGuard::enter() else {
+        return;
+    };
     let job = {
         let state = app.state::<AppState>();
         let Ok(db) = state.db.lock() else {

@@ -1,5 +1,6 @@
 use crate::comfy::ProcessState;
 use crate::db::Db;
+use crate::job_workers::JobWorkers;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
@@ -10,6 +11,7 @@ pub struct AppState {
     pub cancelled_jobs: Mutex<HashSet<String>>,
     /// Job ids the user asked to pause (also appear in cancelled_jobs to stop workers).
     pub paused_jobs: Mutex<HashSet<String>>,
-    /// Generate jobs with a live worker thread (DB rows alone can lie after panic).
-    pub active_generate_jobs: Arc<Mutex<HashSet<String>>>,
+    /// Generate and Prompt Tools jobs with a live worker thread (DB rows alone can lie after
+    /// a panic).
+    pub job_workers: Arc<JobWorkers>,
 }

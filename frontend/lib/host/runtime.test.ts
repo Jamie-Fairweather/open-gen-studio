@@ -55,6 +55,7 @@ const commands = vi.hoisted(() => ({
     migrated: false,
   })),
   openDataDir: vi.fn(async () => "C:/data"),
+  openLogsDir: vi.fn(async () => "C:/logs"),
   relaunchApp: vi.fn(async () => {}),
 }))
 
@@ -77,6 +78,7 @@ import {
   listSettings,
   openDataDir,
   openExternalUrl,
+  openLogsDir,
   pickDataDir,
   providerTokenStatus,
   relaunchApp,
@@ -171,6 +173,8 @@ describe("runtime command wrappers", () => {
     expect(commands.setDataDir).toHaveBeenCalledWith("D:/data")
     await openDataDir()
     expect(commands.openDataDir).toHaveBeenCalled()
+    await expect(openLogsDir()).resolves.toBe("C:/logs")
+    expect(commands.openLogsDir).toHaveBeenCalled()
     await relaunchApp()
     expect(commands.relaunchApp).toHaveBeenCalled()
   })

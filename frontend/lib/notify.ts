@@ -2,6 +2,9 @@ import { toastManager } from "@/components/ui/toast"
 
 type ToastType = "success" | "error" | "info" | "warning" | "loading"
 
+/** Toast id for "Starting runtime…": a failed start turns this same toast into the error. */
+export const RUNTIME_TOAST_ID = "runtime"
+
 /** App toast via the shared toast manager. */
 export function notify(input: {
   id?: string
@@ -17,14 +20,25 @@ export function notify(input: {
   })
 }
 
-/** Error toast; stable id so repeats replace instead of stacking. */
-export function notifyError(message: string, title = "Something went wrong") {
-  notify({ id: "error", title, description: message, type: "error" })
+/**
+ * Error toast. Each call is its own toast with its own timeout, so two failures both show;
+ * pass `id` only to turn an existing toast (e.g. a spinner) into this error.
+ */
+export function notifyError(
+  message: string,
+  title = "Something went wrong",
+  id?: string
+) {
+  notify({ id, title, description: message, type: "error" })
 }
 
-/** Success toast; stable id so repeats replace instead of stacking. */
-export function notifySuccess(title: string, description?: string) {
-  notify({ id: "success", title, description, type: "success" })
+/** Success toast. Each call is its own toast unless `id` names one to replace. */
+export function notifySuccess(
+  title: string,
+  description?: string,
+  id?: string
+) {
+  notify({ id, title, description, type: "success" })
 }
 
 /** Info toast; optional id for later dismiss / replace. */
@@ -45,6 +59,14 @@ export function notifyProgress(
     description,
     type: done ? "success" : "loading",
   })
+}
+
+/** Change a toast only if it is still showing; never opens a new one (quiet flows stay quiet). */
+export function notifyUpdate(
+  id: string,
+  input: { title: string; description?: string; type?: ToastType }
+) {
+  toastManager.update(id, input)
 }
 
 /** Close a toast by id (progress / info). */

@@ -107,6 +107,7 @@ export {
   installComfyui,
   startComfyui,
   stopComfyui,
+  revealComfyuiLog,
   comfyuiStatus,
   runtimePinsStatus,
   openExternalUrl,

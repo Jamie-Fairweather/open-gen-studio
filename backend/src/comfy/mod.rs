@@ -9,7 +9,7 @@ mod vc_redist;
 pub use install::{
     comfy_pin_status, configure_portable_core, download_portable_archive, effective_gpu_choice,
     extract_portable_core, install_portable, install_portable_core, pinned_version,
-    portable_archive_path, portable_kind_for_app, resolve_portable_url,
+    portable_archive_path, portable_install_usable, portable_kind_for_app, resolve_portable_url,
 };
 pub use manager::ensure_comfy_manager;
 #[allow(unused_imports)]
@@ -19,7 +19,7 @@ pub use paths::{
     process_portable_root, read_pin_marker, runtimes_dir, stage_requirements_for_pip,
     unblock_embedded_python, ProcessState, RuntimeProgress, DEFAULT_PORT, ENGINE,
 };
-pub use pip_guard::{ensure_pip_constraints, torch_replaced_by_cpu_build, verify_torch_cuda};
+pub use pip_guard::{ensure_pip_constraints, verify_torch_cuda};
 
 /// Progress for UI during install / start (Downloads panel + settings).
 pub fn emit_runtime_progress(app: &tauri::AppHandle, stage: &str, message: &str) {
@@ -27,5 +27,6 @@ pub fn emit_runtime_progress(app: &tauri::AppHandle, stage: &str, message: &str)
 }
 #[allow(unused_imports)]
 pub use process::{
-    health, is_process_alive, kill_portable_python, start, stop, wait_until_healthy,
+    health, is_current_start, is_process_alive, kill_portable_python, last_log_path, start, stop,
+    stop_if_current, wait_until_healthy, LOG_FILE_NAME,
 };

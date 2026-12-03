@@ -17,6 +17,9 @@ vi.mock("./studio-dialogs", () => ({
 vi.mock("@/components/job-queue-chrome", () => ({
   JobQueueRail: () => <div>queue</div>,
 }))
+vi.mock("@/components/studio/runtime-start-banner", () => ({
+  RuntimeStartBanner: () => <div>start-banner</div>,
+}))
 vi.mock("@/components/shell", () => ({
   Titlebar: ({
     children,
@@ -88,5 +91,6 @@ describe("StudioChrome", () => {
     expect(document.querySelector('a[href="/settings"]')).toBeTruthy()
     expect(screen.getByText("dialogs")).toBeInTheDocument()
     expect(screen.getByText("queue")).toBeInTheDocument()
+    expect(screen.getByText("start-banner")).toBeInTheDocument()
   })
 })

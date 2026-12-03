@@ -141,7 +141,12 @@ export function OnboardingOverlay() {
   const [stageStep, setStageStep] = useState<OnboardingStep>("blueprint")
   const [stageAnim, setStageAnim] = useState<StageAnim>("shown")
 
-  const active = isTauri() && needsOnboarding(runtimes, blueprints)
+  // Once showing, stay up until the runtime job ends (extensions included), even though
+  // configure already wrote the install path mid-job.
+  const active =
+    isTauri() &&
+    (needsOnboarding(runtimes, blueprints) ||
+      (phase !== "hidden" && isComfyInstalling(runtimes)))
   const readyToShow =
     active && startupHydrated && blueprintsLoaded && bootstrapped
 
@@ -301,7 +306,7 @@ export function OnboardingOverlay() {
     : null
   const derivedInstallError =
     step === "install"
-      ? comfy?.status === "error"
+      ? comfy?.installState === "failed"
         ? comfy.error || "ComfyUI install failed"
         : failedRuntimeJob
           ? failedRuntimeJob.error || "ComfyUI install failed"
@@ -317,7 +322,8 @@ export function OnboardingOverlay() {
       blueprintId,
       hidden: phase === "hidden",
       runtimeReady: isComfyReady(runtimes),
-      runtimeError: comfy?.status === "error" || Boolean(failedRuntimeJob),
+      runtimeError:
+        comfy?.installState === "failed" || Boolean(failedRuntimeJob),
       runtimeJobPending,
       runtimeInstalling: isComfyInstalling(runtimes),
       runtimeStarted: installStartedRef.current.comfy,
@@ -534,7 +540,7 @@ export function OnboardingOverlay() {
     blueprintId,
     phase,
     runtimes,
-    comfy?.status,
+    comfy?.installState,
     failedRuntimeJob,
     runtimeJobPending,
     handleInstallComfy,

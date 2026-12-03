@@ -13,10 +13,12 @@ import {
   type RuntimeInstall,
 } from "@/lib/host"
 import {
+  notifyDismiss,
   notifyError,
   notifyInfo,
   notifyProgress,
   notifySuccess,
+  RUNTIME_TOAST_ID,
 } from "@/lib/notify"
 import type { StudioStore } from "../studio-store-types"
 import { applySet, SETTING_GPU_VENDOR } from "./helpers"
@@ -33,7 +35,11 @@ async function comfyInstallVersion(
   }
 }
 
-/** Installed + idle — safe to warm on app launch (not mid-install / already up). */
+/**
+ * Installed + idle — safe to warm on app launch (not mid-install / already up). A start that
+ * already failed this session waits for the user's "Start again" instead of retrying on every
+ * download snapshot.
+ */
 export function canAutoStartComfy(
   runtimes: RuntimeInstall[],
   downloadSnapshot?: {
@@ -43,7 +49,9 @@ export function canAutoStartComfy(
 ): boolean {
   const comfy = runtimes.find((r) => r.engine === "comfyui")
   if (!comfy?.installPath?.trim()) return false
-  if (comfy.status !== "ready") return false
+  if (comfy.installState !== "installed") return false
+  if (comfy.status !== "stopped") return false
+  if (comfy.lastStartError) return false
   if (downloadSnapshot?.active?.kind === "runtime") return false
   if (downloadSnapshot?.queued.some((j) => j.kind === "runtime")) return false
   return true
@@ -138,16 +146,18 @@ export const createRuntimeSlice: StateCreator<
     s.setRuntimeBusy(true)
     s.setRuntimeMessage("Starting runtime…")
     if (!opts?.quiet) {
-      notifyProgress("runtime", "Starting runtime")
+      notifyProgress(RUNTIME_TOAST_ID, "Starting runtime")
     }
     try {
       await startComfyui()
     } catch (e) {
       s.setRuntimeBusy(false)
       s.setComfyHealthy(false)
+      // Replaces the spinner (or opens one for a quiet start) instead of leaving it spinning.
       notifyError(
         e instanceof Error ? e.message : String(e),
-        "Failed to start runtime"
+        "Failed to start runtime",
+        RUNTIME_TOAST_ID
       )
     }
   },
@@ -159,6 +169,8 @@ export const createRuntimeSlice: StateCreator<
       await stopComfyui()
       s.setComfyHealthy(false)
       s.setRuntimeMessage("ComfyUI stopped")
+      // A start still waiting for health is abandoned; don't leave its spinner up.
+      notifyDismiss(RUNTIME_TOAST_ID)
       notifySuccess("ComfyUI stopped")
     } catch (e) {
       notifyError(

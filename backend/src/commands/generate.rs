@@ -25,12 +25,7 @@ pub fn generate_image(
         db.get_runtime_by_engine(comfy::ENGINE)?
             .ok_or_else(|| "ComfyUI is not installed - open Settings to install".to_string())?
     };
-    if runtime.install_path.is_empty()
-        || runtime.status == "error"
-        || runtime.status == "installing"
-    {
-        return Err("ComfyUI install is not ready - open Settings".into());
-    }
+    runtime.ensure_installed()?;
 
     let detail = blueprints::get_detail(&app, &blueprint_id)?;
     if detail.model_count > 0 && detail.models_ready < detail.model_count {

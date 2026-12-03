@@ -40,16 +40,17 @@ function bp(partial: Partial<Blueprint> & { id: string }): Blueprint {
   }
 }
 
-function runtime(
-  partial: Partial<RuntimeInstall> & { status: string }
-): RuntimeInstall {
+function runtime(partial: Partial<RuntimeInstall> = {}): RuntimeInstall {
   return {
     id: "r1",
     engine: "comfyui",
     version: "v1",
     installPath: "C:/comfy",
     port: 8188,
+    installState: "installed",
+    status: "stopped",
     error: null,
+    lastStartError: null,
     createdAt: 0,
     updatedAt: 0,
     ...partial,
@@ -101,19 +102,46 @@ describe("onboarding helpers", () => {
   it("detects Comfy ready vs not", () => {
     expect(isComfyReady([])).toBe(false)
     expect(
-      isComfyReady([runtime({ status: "installing", installPath: "" })])
+      isComfyReady([runtime({ installState: "installing", installPath: "" })])
     ).toBe(false)
-    expect(isComfyReady([runtime({ status: "ready" })])).toBe(true)
+    expect(isComfyReady([runtime()])).toBe(true)
     expect(isComfyReady([runtime({ status: "running" })])).toBe(true)
+    // Configure wrote the path, but extensions are still installing.
+    expect(isComfyReady([runtime({ installState: "installing" })])).toBe(false)
+    expect(isComfyReady([runtime({ installState: "failed" })])).toBe(false)
+  })
+
+  it("never gates the studio on a failed start", () => {
+    const installed = bp({ id: "krea2-turbo", modelsReady: 1 })
+    const timedOut = runtime({
+      status: "stopped",
+      lastStartError: "ComfyUI did not become healthy on port 8188 in time.",
+    })
+    expect(isComfyReady([timedOut])).toBe(true)
+    expect(needsOnboarding([timedOut], [installed])).toBe(false)
+  })
+
+  it("gates on a failed or first install, not on a reinstall", () => {
+    const installed = bp({ id: "krea2-turbo", modelsReady: 1 })
+    expect(
+      needsOnboarding([runtime({ installState: "failed" })], [installed])
+    ).toBe(true)
+    expect(
+      needsOnboarding(
+        [runtime({ installState: "installing", installPath: "" })],
+        [installed]
+      )
+    ).toBe(true)
+    expect(
+      needsOnboarding([runtime({ installState: "installing" })], [installed])
+    ).toBe(false)
   })
 
   it("gates studio until Comfy and an Official blueprint are ready", () => {
     const installed = bp({ id: "krea2-turbo", modelsReady: 1 })
     expect(needsOnboarding([], [])).toBe(true)
-    expect(needsOnboarding([runtime({ status: "ready" })], [])).toBe(true)
-    expect(needsOnboarding([runtime({ status: "ready" })], [installed])).toBe(
-      false
-    )
+    expect(needsOnboarding([runtime()], [])).toBe(true)
+    expect(needsOnboarding([runtime()], [installed])).toBe(false)
     expect(hasInstalledOfficialBlueprint([installed])).toBe(true)
     expect(hasInstalledOfficialBlueprint(null)).toBe(false)
     expect(hasInstalledOfficialBlueprint(undefined)).toBe(false)
@@ -193,7 +221,7 @@ describe("onboarding helpers", () => {
       )
       expect(
         needsOnboarding(
-          [runtime({ status: "ready" })],
+          [runtime()],
           [bp({ id: "krea2-turbo", modelsReady: 1 })]
         )
       ).toBe(true)

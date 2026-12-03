@@ -20,7 +20,7 @@ pub use wait::{
 mod tests {
     use super::gallery::{comfy_disk_path, next_gallery_dest};
     use super::ComfyImageRef;
-    use crate::db::RuntimeInstall;
+    use crate::db::{RuntimeInstall, RuntimeInstallState, RuntimeStatus};
     use std::fs;
     use std::io::Write;
     use uuid::Uuid;
@@ -50,8 +50,10 @@ mod tests {
             version: "x".into(),
             install_path: r"C:\ComfyUI_windows_portable".into(),
             port: Some(8188),
-            status: "running".into(),
+            install_state: RuntimeInstallState::Installed,
+            status: RuntimeStatus::Running,
             error: None,
+            last_start_error: None,
             created_at: 0,
             updated_at: 0,
         };

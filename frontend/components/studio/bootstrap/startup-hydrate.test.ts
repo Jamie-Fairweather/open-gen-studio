@@ -213,7 +213,12 @@ describe("startup-hydrate", () => {
       history: [],
     })
     host.listRuntimes.mockResolvedValueOnce([
-      { engine: "comfyui", status: "installing", version: "v1.2.3" },
+      {
+        engine: "comfyui",
+        installState: "installing",
+        status: "stopped",
+        version: "v1.2.3",
+      },
     ])
     studioRefs.startupCatalogReady = false
     blueprintSession.suppressImagePersist = true
@@ -243,7 +248,12 @@ describe("startup-hydrate", () => {
       history: [],
     })
     host.listRuntimes.mockResolvedValueOnce([
-      { engine: "comfyui", status: "ready", version: "  " },
+      {
+        engine: "comfyui",
+        installState: "installed",
+        status: "stopped",
+        version: "  ",
+      },
     ])
     await runStartupLoad(router)
     await vi.waitFor(() =>
@@ -502,7 +512,8 @@ describe("startup-hydrate", () => {
       {
         id: "r1",
         engine: "comfyui",
-        status: "ready",
+        installState: "installed",
+        status: "stopped",
         installPath: "C:/comfy",
         version: "v1",
       },
@@ -547,7 +558,12 @@ describe("startup-hydrate", () => {
     host.listUpscalers.mockResolvedValue([])
     host.usduNodeReady.mockResolvedValue(false)
     host.listRuntimes.mockImplementation(async () => [
-      { engine: "comfyui", status: "ready", version: "" },
+      {
+        engine: "comfyui",
+        installState: "installed",
+        status: "stopped",
+        version: "",
+      },
     ])
     host.listDownloads.mockImplementation(async () => snap)
     host.detectGpu.mockResolvedValue({
@@ -622,7 +638,12 @@ describe("startup-hydrate", () => {
     host.listUpscalers.mockResolvedValue([])
     host.usduNodeReady.mockResolvedValue(false)
     host.listRuntimes.mockImplementation(async () => [
-      { engine: "comfyui", status: "ready", version: "" },
+      {
+        engine: "comfyui",
+        installState: "installed",
+        status: "stopped",
+        version: "",
+      },
     ])
     host.listDownloads.mockImplementation(async () => snap)
     host.detectGpu.mockResolvedValue({

@@ -1,12 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { BlueprintModelEntry } from "@/lib/host"
+import type { BlueprintModelEntry, ProviderTokenStatus } from "@/lib/host"
 import type { HostFns } from "@/test/mocks/host"
 
+const noTokens: ProviderTokenStatus = {
+  huggingface: false,
+  civitai: false,
+  huggingfaceEnvVar: null,
+  civitaiEnvVar: null,
+  huggingfaceError: null,
+  civitaiError: null,
+}
+
 const host = vi.hoisted(() => ({
-  providerTokenStatus: vi.fn(async () => ({
-    huggingface: false,
-    civitai: false,
-  })),
+  providerTokenStatus: vi.fn(
+    async (): Promise<Partial<ProviderTokenStatus>> => ({
+      huggingface: false,
+      civitai: false,
+    })
+  ),
   setProviderToken: vi.fn(async () => {}),
   clearProviderToken: vi.fn(async () => {}),
   ensureDownload: vi.fn(async () => ({
@@ -59,13 +70,35 @@ beforeEach(() => {
       ],
     })
   )
-  host.providerTokenStatus.mockImplementation(async () => ({
-    huggingface: false,
-    civitai: false,
-  }))
+  host.providerTokenStatus.mockImplementation(async () => noTokens)
 })
 
 describe("createSettingsSlice", () => {
+  it("keeps env-var and credential-store-error status for Settings", async () => {
+    const store = createTestStudioStore()
+    host.providerTokenStatus.mockResolvedValueOnce({
+      ...noTokens,
+      civitai: true,
+      huggingfaceEnvVar: "HF_TOKEN",
+      civitaiError: "Access is denied.",
+    })
+    await store.getState().refreshProviderTokenStatus()
+    expect(store.getState()).toMatchObject({
+      hasHfToken: false,
+      hfTokenEnvVar: "HF_TOKEN",
+      hfTokenReadError: null,
+      hasCivitaiToken: true,
+      civitaiTokenEnvVar: null,
+      civitaiTokenReadError: "Access is denied.",
+    })
+
+    // A successful save proves the store works again.
+    store.setState({ civitaiToken: "key" })
+    await store.getState().handleSaveCivitaiToken()
+    expect(store.getState().civitaiTokenReadError).toBeNull()
+    expect(store.getState().hfTokenEnvVar).toBe("HF_TOKEN")
+  })
+
   it("token CRUD, gated install flow, and dialog confirms", async () => {
     const store = createTestStudioStore()
     const s = store.getState()

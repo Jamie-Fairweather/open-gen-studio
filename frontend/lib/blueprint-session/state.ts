@@ -31,10 +31,10 @@ export const blueprintSession = {
     promise: Promise<BlueprintDetail>
   },
   /**
-   * Skip image-page SQLite writes until bootstrap finishes (and pending
-   * session detail merge, when any). Starts true so early pathname effects
-   * cannot overwrite a saved image session with empty defaults.
-   * Tools persist is not gated by this flag.
+   * True while a restored session waits for its Blueprint detail merge
+   * (`pendingSession`). Image-page writes are skipped, and tools writes keep
+   * the pending image fields. Startup sets it as soon as the saved session
+   * is read; nothing at all is written before that (store `sessionLoaded`).
    */
   suppressImagePersist: true,
 }

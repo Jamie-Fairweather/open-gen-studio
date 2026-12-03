@@ -19,6 +19,7 @@ const {
   tabFromPath,
   studioRefs,
   blueprintSession,
+  unlistenClose,
 } = vi.hoisted(() => {
   const state: Record<string, unknown> = {}
   const studioRefs = {
@@ -54,6 +55,7 @@ const {
     notifyError: vi.fn(),
     tabFromPath: vi.fn(() => "image"),
     studioRefs,
+    unlistenClose: vi.fn(),
   }
 })
 
@@ -98,6 +100,9 @@ vi.mock("./startup-hydrate", () => ({
   tryMarkStartupHydrated: (...a: unknown[]) => tryMarkStartupHydrated(...a),
 }))
 vi.mock("../studio-refs", () => ({ studioRefs }))
+vi.mock("./close-flush", () => ({
+  registerCloseFlush: () => unlistenClose,
+}))
 
 import { StudioBootstrap } from "./studio-bootstrap"
 
@@ -111,6 +116,7 @@ describe("StudioBootstrap", () => {
       gallery: [{ id: "kept", path: "/a.png" }],
       galleryLoaded: true,
       detailReloadToken: 0,
+      sessionLoaded: true,
       setDesktop: vi.fn(),
       setStudioTab: vi.fn(),
       setSelectedGalleryId: vi.fn(),
@@ -191,6 +197,27 @@ describe("StudioBootstrap", () => {
       expect(state.setStartupHydrated).toHaveBeenCalledWith(true)
     )
     expect(cleanupHostListeners).toHaveBeenCalled()
+    expect(unlistenClose).toHaveBeenCalled()
+  })
+
+  it("loads no Blueprint detail until the saved session is loaded", async () => {
+    state.sessionLoaded = false
+    const { rerender } = render(
+      <StudioBootstrap>
+        <span>wait</span>
+      </StudioBootstrap>
+    )
+    await waitFor(() => expect(runStartupLoadSafe).toHaveBeenCalled())
+    expect(getOfficialBlueprint).not.toHaveBeenCalled()
+    expect(applyLoadedBlueprintDetail).not.toHaveBeenCalled()
+
+    state.sessionLoaded = true
+    rerender(
+      <StudioBootstrap>
+        <span>go</span>
+      </StudioBootstrap>
+    )
+    await waitFor(() => expect(applyLoadedBlueprintDetail).toHaveBeenCalled())
   })
 
   it("skips persist, gallery guard, cancel paths, and string errors", async () => {

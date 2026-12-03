@@ -87,7 +87,8 @@ export const createGenerationSlice: StateCreator<
         sideLength: nextSideLength,
         controlValues: { ...s.controlValues, width, height },
       }))
-      flushPersistImageSession()
+      // The size slider calls this on every tick: debounce the write.
+      schedulePersistImageSession()
     },
 
     clearLivePreview: () => {

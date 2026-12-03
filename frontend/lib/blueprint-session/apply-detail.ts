@@ -13,6 +13,7 @@ import { flushPersistImageSession } from "@/components/studio/slices/session-per
 import { useStudioStore } from "@/components/studio/store"
 import { studioRefs } from "@/components/studio/studio-refs"
 import { defaultsFromBlueprintDetail } from "./defaults"
+import { sessionFitsBlueprint } from "./image-persist"
 import { overlayControlValues, overlaySessionControls } from "./overlay"
 import { blueprintSession } from "./state"
 
@@ -104,10 +105,19 @@ export function applyLoadedBlueprintDetail(detail: BlueprintDetail): void {
   blueprintSession.pendingRecipe = null
   // Recipe (user reuse) wins over restored session for this detail load.
   // Explicit picker/first-run select skips session so pack steps/CFG apply.
-  const session =
+  const pending =
     recipe || forceDefaults ? null : blueprintSession.pendingSession
   if (recipe || blueprintSession.pendingSession) {
     blueprintSession.pendingSession = null
+  }
+  // Saved controls only restore onto the Blueprint they came from. For any
+  // other one, stash them so opening their Blueprint later still restores them.
+  const session =
+    pending && sessionFitsBlueprint(pending, detail.id) ? pending : null
+  if (pending && !session && pending.blueprintId) {
+    blueprintSession.controlValuesByBlueprintId[pending.blueprintId] = {
+      ...pending.controlValues,
+    }
   }
   const controlIds = detail.controls.map((c) => c.id)
   const next = defaultsFromBlueprintDetail(detail)

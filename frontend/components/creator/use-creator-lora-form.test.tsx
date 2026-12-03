@@ -138,7 +138,7 @@ describe("useCreatorLoraForm", () => {
       await result.current.handleSave()
     })
     expect(notify.notifyError).toHaveBeenCalledWith(
-      "Name is required",
+      "Name and id are required",
       "Save LoRA"
     )
 
@@ -441,6 +441,88 @@ describe("useCreatorLoraForm", () => {
           }),
         ],
       })
+    )
+  })
+})
+
+describe("useCreatorLoraForm ids and single-shot save", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it("derives a valid id from a non-Latin name and lowercases typed ids", () => {
+    const { result } = renderHook(() =>
+      useCreatorLoraForm({ onSaved: vi.fn() })
+    )
+    act(() => result.current.setName("Пейзаж"))
+    expect(result.current.id).toMatch(/^lora-[a-z0-9]+$/)
+
+    act(() => {
+      result.current.setIdTouched(true)
+      result.current.setIdManual("Detail Boost")
+    })
+    expect(result.current.id).toBe("detail-boost")
+  })
+
+  it("saves a new pack once on double-click while URLs resolve", async () => {
+    let releaseResolve = () => {}
+    const gate = new Promise<void>((resolve) => {
+      releaseResolve = resolve
+    })
+    host.resolveModelUrl.mockImplementation(async (url: string) => {
+      await gate
+      return { filename: "f.safetensors", downloadUrl: url }
+    })
+    const onSaved = vi.fn()
+    const { result } = renderHook(() => useCreatorLoraForm({ onSaved }))
+    act(() => {
+      result.current.setName("Detail Boost")
+      result.current.setVariants([
+        { key: "a", arch: "z-image", url: "https://x/a.safetensors" },
+      ])
+    })
+
+    let first: Promise<void> = Promise.resolve()
+    let second: Promise<void> = Promise.resolve()
+    act(() => {
+      first = result.current.handleSave()
+    })
+    expect(result.current.busy).toBe(true)
+    act(() => {
+      second = result.current.handleSave()
+    })
+    await act(async () => {
+      releaseResolve()
+      await Promise.all([first, second])
+    })
+
+    expect(host.saveUserLora).toHaveBeenCalledTimes(1)
+    expect(host.saveUserLora).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "detail-boost", createNew: true })
+    )
+    expect(onSaved).toHaveBeenCalledTimes(1)
+  })
+
+  it("saves edits in place", async () => {
+    host.getLora.mockResolvedValue({
+      id: "lora1",
+      name: "Pack",
+      variants: [{ arch: "z-image", url: "https://x/a.safetensors" }],
+      thumbnailPath: null,
+    })
+    host.resolveModelUrl.mockImplementation(async (url: string) => ({
+      filename: "f.safetensors",
+      downloadUrl: url,
+    }))
+    const { result } = renderHook(() =>
+      useCreatorLoraForm({ editLoraId: "lora1", onSaved: vi.fn() })
+    )
+    await waitFor(() => expect(result.current.loadingEdit).toBe(false))
+    await act(async () => {
+      await result.current.handleSave()
+    })
+    expect(host.saveUserLora).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "lora1", createNew: false })
     )
   })
 })

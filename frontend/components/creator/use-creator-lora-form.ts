@@ -5,9 +5,9 @@ import type { PendingThumbnail } from "./creator-thumbnail-field"
 import {
   looksLikeCivitai,
   newRow,
-  slugify,
   type VariantRow,
 } from "./creator-lora-helpers"
+import { cleanIdInput, slugify } from "./pack-id"
 import {
   expandCivitaiLoraUrl,
   getLora,
@@ -32,6 +32,8 @@ export function useCreatorLoraForm({
   onEditCleared,
 }: UseCreatorLoraFormArgs) {
   const [busy, setBusy] = useState(false)
+  // Set synchronously so a second click before the re-render cannot start another save.
+  const savingRef = useRef(false)
   const [loadingEdit, setLoadingEdit] = useState(() => Boolean(editLoraId))
   const [expanding, setExpanding] = useState(false)
   const [name, setName] = useState("")
@@ -44,7 +46,11 @@ export function useCreatorLoraForm({
   )
   const lastExpandedUrl = useRef("")
   const editing = Boolean(editLoraId)
-  const id = editing || idTouched ? idManual : slugify(name)
+  const id = editing || idTouched ? idManual : slugify(name, "lora")
+
+  function setIdFromInput(raw: string) {
+    setIdManual(cleanIdInput(raw))
+  }
 
   useEffect(() => {
     if (!editLoraId) return
@@ -126,7 +132,9 @@ export function useCreatorLoraForm({
     )
   }
 
+  /** Save once: the button stays disabled from the first click until the save finishes. */
   async function handleSave() {
+    if (savingRef.current) return
     const trimmedName = name.trim()
     const trimmedId = id.trim()
     const filled = variants
@@ -137,7 +145,7 @@ export function useCreatorLoraForm({
       .filter((v) => v.url.length > 0)
 
     if (!trimmedName || !trimmedId) {
-      notifyError("Name is required", "Save LoRA")
+      notifyError("Name and id are required", "Save LoRA")
       return
     }
     if (filled.length === 0) {
@@ -150,6 +158,7 @@ export function useCreatorLoraForm({
       return
     }
 
+    savingRef.current = true
     setBusy(true)
     try {
       const resolvedVariants = await Promise.all(
@@ -169,6 +178,8 @@ export function useCreatorLoraForm({
         id: trimmedId,
         name: trimmedName,
         variants: resolvedVariants,
+        // A new pack must never replace an existing one with the same id.
+        createNew: !editing,
       })
       if (pendingThumb) {
         const path = await setUserLoraThumbnail(
@@ -186,6 +197,7 @@ export function useCreatorLoraForm({
     } catch (e) {
       notifyError(e instanceof Error ? e.message : String(e), "Save LoRA")
     } finally {
+      savingRef.current = false
       setBusy(false)
     }
   }
@@ -201,7 +213,7 @@ export function useCreatorLoraForm({
     setName,
     id,
     setIdTouched,
-    setIdManual,
+    setIdManual: setIdFromInput,
     variants,
     setVariants,
     thumbnailPath,

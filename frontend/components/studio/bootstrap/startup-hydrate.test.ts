@@ -906,7 +906,7 @@ describe("startup first-run gate", () => {
       queued: [],
       history: [],
     })
-    host.comfyuiStatus.mockResolvedValue({ healthy: false })
+    host.comfyuiStatus.mockResolvedValue(comfyDown)
     useStudioStore.setState({ firstRunComplete: null, blueprintsError: null })
   })
 
@@ -924,7 +924,12 @@ describe("startup first-run gate", () => {
   it("starts first-run on a fresh install", async () => {
     host.listSettings.mockResolvedValue({})
     host.listBlueprints.mockResolvedValue([
-      { id: "bp1", category: "image", modelsReady: 0, modelCount: 1 },
+      makeBlueprint({
+        id: "bp1",
+        category: "image",
+        modelsReady: 0,
+        modelCount: 1,
+      }),
     ])
     host.listRuntimes.mockResolvedValue([])
     await runStartupLoad(router)

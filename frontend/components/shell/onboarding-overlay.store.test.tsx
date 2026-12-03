@@ -27,7 +27,10 @@ const host = vi.hoisted(() => ({
     vramBytes: 12 * 1024 ** 3,
     gpuName: "Test GPU",
   })),
-  detectGpu: vi.fn(async () => null),
+  // Rejects so the overlay falls back to "no GPU info" (it catches to null).
+  detectGpu: vi.fn(async () => {
+    throw new Error("no gpu")
+  }),
 }))
 
 vi.mock("@/lib/host", async () => {

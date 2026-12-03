@@ -12,6 +12,8 @@ import {
   needsGpuStep,
   needsOnboarding,
   needsSpecsStep,
+  resolveFirstRunComplete,
+  soleInstalledOfficialBlueprintId,
   officialBlueprintsForOnboarding,
   parseOnboardingState,
   partitionRecommended,
@@ -118,30 +120,102 @@ describe("onboarding helpers", () => {
       lastStartError: "ComfyUI did not become healthy on port 8188 in time.",
     })
     expect(isComfyReady([timedOut])).toBe(true)
-    expect(needsOnboarding([timedOut], [installed])).toBe(false)
+    // Even before the flag is saved, a failed start never counts as "not set up".
+    expect(
+      resolveFirstRunComplete({
+        settings: {},
+        runtimes: [timedOut],
+        blueprints: [installed],
+      }).complete
+    ).toBe(true)
   })
 
-  it("gates on a failed or first install, not on a reinstall", () => {
-    const installed = bp({ id: "krea2-turbo", modelsReady: 1 })
-    expect(
-      needsOnboarding([runtime({ installState: "failed" })], [installed])
-    ).toBe(true)
-    expect(
-      needsOnboarding(
-        [runtime({ installState: "installing", installPath: "" })],
-        [installed]
-      )
-    ).toBe(true)
-    expect(
-      needsOnboarding([runtime({ installState: "installing" })], [installed])
-    ).toBe(false)
+  it("gates only on the saved first-run flag", () => {
+    expect(needsOnboarding(false)).toBe(true)
+    expect(needsOnboarding(true)).toBe(false)
+    // Not read yet: never shows the wizard on a guess.
+    expect(needsOnboarding(null)).toBe(false)
   })
 
-  it("gates studio until Comfy and an Official blueprint are ready", () => {
+  it("keeps first-run done whatever is installed later", () => {
+    const flagged = { first_run_complete: "1" }
+    // Every Blueprint uninstalled, ComfyUI failed: still done.
+    expect(
+      resolveFirstRunComplete({
+        settings: flagged,
+        runtimes: [runtime({ installState: "failed" })],
+        blueprints: [bp({ id: "krea2-turbo", modelsReady: 0 })],
+      })
+    ).toEqual({ complete: true, migrate: false })
+    expect(
+      resolveFirstRunComplete({
+        settings: flagged,
+        runtimes: [],
+        blueprints: [],
+      })
+    ).toEqual({ complete: true, migrate: false })
+  })
+
+  it("starts first-run on a fresh install and while the wizard is mid-way", () => {
+    expect(
+      resolveFirstRunComplete({ settings: {}, runtimes: [], blueprints: [] })
+    ).toEqual({ complete: false, migrate: false })
+    // Wizard progress saved: not done, even with ComfyUI already installed.
+    expect(
+      resolveFirstRunComplete({
+        settings: {
+          ui_onboarding_v1: JSON.stringify({
+            step: "install",
+            blueprintId: "krea2-turbo",
+          }),
+        },
+        runtimes: [runtime()],
+        blueprints: [],
+      })
+    ).toEqual({ complete: false, migrate: false })
+  })
+
+  it("migrates installs from before the flag existed", () => {
     const installed = bp({ id: "krea2-turbo", modelsReady: 1 })
-    expect(needsOnboarding([], [])).toBe(true)
-    expect(needsOnboarding([runtime()], [])).toBe(true)
-    expect(needsOnboarding([runtime()], [installed])).toBe(false)
+    // Old "done": wizard progress cleared, setup installed.
+    expect(
+      resolveFirstRunComplete({
+        settings: { ui_onboarding_v1: "" },
+        runtimes: [runtime()],
+        blueprints: [installed],
+      })
+    ).toEqual({ complete: true, migrate: true })
+    // Last Official Blueprint already uninstalled: ComfyUI alone still counts.
+    expect(
+      resolveFirstRunComplete({
+        settings: {},
+        runtimes: [runtime()],
+        blueprints: [],
+      })
+    ).toEqual({ complete: true, migrate: true })
+    // Unreadable settings fall back to the same check.
+    expect(
+      resolveFirstRunComplete({
+        settings: null,
+        runtimes: [],
+        blueprints: [installed],
+      })
+    ).toEqual({ complete: true, migrate: true })
+  })
+
+  it("finds the only installed Official Blueprint", () => {
+    const a = bp({ id: "a", modelsReady: 1 })
+    const b = bp({ id: "b", modelsReady: 1 })
+    const mine = bp({ id: "mine", modelsReady: 1, source: "user" })
+    const missing = bp({ id: "missing", modelsReady: 0 })
+    expect(soleInstalledOfficialBlueprintId([a, mine, missing])).toBe("a")
+    expect(soleInstalledOfficialBlueprintId([a, b])).toBeNull()
+    expect(soleInstalledOfficialBlueprintId([mine, missing])).toBeNull()
+    expect(soleInstalledOfficialBlueprintId(null)).toBeNull()
+  })
+
+  it("detects an installed Official blueprint", () => {
+    const installed = bp({ id: "krea2-turbo", modelsReady: 1 })
     expect(hasInstalledOfficialBlueprint([installed])).toBe(true)
     expect(hasInstalledOfficialBlueprint(null)).toBe(false)
     expect(hasInstalledOfficialBlueprint(undefined)).toBe(false)
@@ -219,12 +293,7 @@ describe("onboarding helpers", () => {
       expect(needsSpecsStep({ specs: specs(), specsBypassed: true })).toBe(
         false
       )
-      expect(
-        needsOnboarding(
-          [runtime()],
-          [bp({ id: "krea2-turbo", modelsReady: 1 })]
-        )
-      ).toBe(true)
+      expect(needsOnboarding(true)).toBe(true)
       expect(
         resolveOnboardingStep({
           persisted: {

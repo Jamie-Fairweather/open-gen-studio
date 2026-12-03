@@ -1,7 +1,8 @@
 import { ONBOARDING_RECOMMENDED, resolveOnboardingStep } from "./helpers"
 import type { ResumeFirstRunInput, ResumeFirstRunResult } from "./types"
 
-function pickBlueprintId(
+/** First-run Blueprint pick: the preferred id when the Catalog has it, else the top recommendation, else the first row. */
+export function pickFirstRunBlueprintId(
   catalog: readonly { id: string }[],
   preferred: string | null | undefined
 ): string | null {
@@ -27,17 +28,20 @@ export function resumeFirstRun(
     storageChosen: input.storageChosen,
     specs: input.specs,
   })
-  const blueprintId = pickBlueprintId(
+  const blueprintId = pickFirstRunBlueprintId(
     input.catalog,
     input.persisted?.blueprintId
   )
+  // HF and Install need a pick; with none (e.g. the Catalog failed to load) go back to
+  // Blueprint, which shows the load error and Retry instead of waiting forever.
+  const needsPick = step === "hf" || step === "install"
   return {
     step:
-      step === "hf" && input.hasHfToken
-        ? blueprintId
+      needsPick && !blueprintId
+        ? "blueprint"
+        : step === "hf" && input.hasHfToken
           ? "install"
-          : "blueprint"
-        : step,
+          : step,
     blueprintId,
     hfSkipped: Boolean(input.persisted?.hfSkipped),
     specsBypassed: Boolean(input.persisted?.specsBypassed),

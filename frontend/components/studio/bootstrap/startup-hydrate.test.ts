@@ -894,3 +894,73 @@ describe("startup session hand-off", () => {
     expect(blueprintSession.suppressImagePersist).toBe(false)
   })
 })
+
+describe("startup first-run gate", () => {
+  beforeEach(() => {
+    host.listGallery.mockResolvedValue([])
+    host.listLoras.mockResolvedValue([])
+    host.listUpscalers.mockResolvedValue([])
+    host.usduNodeReady.mockResolvedValue(false)
+    host.listDownloads.mockResolvedValue({
+      active: null,
+      queued: [],
+      history: [],
+    })
+    host.comfyuiStatus.mockResolvedValue({ healthy: false })
+    useStudioStore.setState({ firstRunComplete: null, blueprintsError: null })
+  })
+
+  it("reads the saved flag, whatever is installed", async () => {
+    host.listSettings.mockResolvedValue({ first_run_complete: "1" })
+    host.listBlueprints.mockResolvedValue([])
+    host.listRuntimes.mockResolvedValue([])
+    await runStartupLoad(router)
+    await vi.waitFor(() =>
+      expect(useStudioStore.getState().firstRunComplete).toBe(true)
+    )
+    expect(host.setSetting).not.toHaveBeenCalledWith("first_run_complete", "1")
+  })
+
+  it("starts first-run on a fresh install", async () => {
+    host.listSettings.mockResolvedValue({})
+    host.listBlueprints.mockResolvedValue([
+      { id: "bp1", category: "image", modelsReady: 0, modelCount: 1 },
+    ])
+    host.listRuntimes.mockResolvedValue([])
+    await runStartupLoad(router)
+    await vi.waitFor(() =>
+      expect(useStudioStore.getState().firstRunComplete).toBe(false)
+    )
+  })
+
+  it("migrates an install from before the flag and saves it", async () => {
+    host.listSettings.mockResolvedValue({})
+    host.listBlueprints.mockResolvedValue([])
+    host.listRuntimes.mockResolvedValue([
+      {
+        engine: "comfyui",
+        installState: "installed",
+        status: "stopped",
+        installPath: "C:/comfy",
+      },
+    ] as never)
+    await runStartupLoad(router)
+    await vi.waitFor(() =>
+      expect(useStudioStore.getState().firstRunComplete).toBe(true)
+    )
+    expect(host.setSetting).toHaveBeenCalledWith("first_run_complete", "1")
+  })
+
+  it("keeps a Catalog load error for the first-run Retry", async () => {
+    host.listSettings.mockResolvedValue({})
+    host.listBlueprints.mockRejectedValueOnce(new Error("catalog unreadable"))
+    host.listRuntimes.mockResolvedValue([])
+    await runStartupLoadSafe(router)
+    expect(useStudioStore.getState().blueprintsError).toBe("catalog unreadable")
+    expect(useStudioStore.getState().blueprintsLoaded).toBe(true)
+    // The gate is still decided, so the splash never waits forever.
+    await vi.waitFor(() =>
+      expect(useStudioStore.getState().firstRunComplete).toBe(false)
+    )
+  })
+})

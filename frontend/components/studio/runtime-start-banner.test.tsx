@@ -42,7 +42,7 @@ vi.mock("@/components/studio/store", async () => {
 })
 
 import { notifyError } from "@/lib/notify"
-import { needsOnboarding } from "@/lib/onboarding"
+import { resolveFirstRunComplete } from "@/lib/onboarding"
 import { canAutoStartComfy } from "./slices/runtime"
 import { RuntimeStartBanner, runtimeStartError } from "./runtime-start-banner"
 
@@ -92,7 +92,13 @@ describe("RuntimeStartBanner", () => {
       s.getState().setRuntimes([comfy({ lastStartError: TIMEOUT })])
     })
     const runtimes = s.getState().runtimes
-    expect(needsOnboarding(runtimes, [installedBlueprint])).toBe(false)
+    expect(
+      resolveFirstRunComplete({
+        settings: { first_run_complete: "1" },
+        runtimes,
+        blueprints: [installedBlueprint],
+      }).complete
+    ).toBe(true)
     expect(canAutoStartComfy(runtimes)).toBe(false)
 
     expect(screen.getByText("ComfyUI didn't start")).toBeInTheDocument()

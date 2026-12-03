@@ -8,6 +8,10 @@ import {
   type ToolsHandoff,
 } from "@/lib/host"
 import { SIDE_RAIL_WIDTH } from "@/components/shell/side-rail"
+import {
+  SETTING_FIRST_RUN_COMPLETE,
+  SETTING_ONBOARDING,
+} from "@/lib/onboarding"
 import type { StudioStore } from "../studio-store-types"
 import { studioRefs } from "../studio-refs"
 import {
@@ -51,6 +55,11 @@ export type UiSlice = {
    * this when first-run onboarding is required so the core UI never flashes.
    */
   onboardingCoverReady: boolean
+  /**
+   * The saved first-run flag: the only gate for the first-run wizard. `null` until
+   * startup has read settings, so nothing decides on a guess.
+   */
+  firstRunComplete: boolean | null
   /** Bumps on successful enqueue — prompt bar expose feedback. */
   queuePulseToken: number
   /** Job id that just landed on the lane (chip entrance). */
@@ -73,6 +82,9 @@ export type UiSlice = {
   setStartupHydrated: Dispatch<SetStateAction<boolean>>
   setSessionLoaded: Dispatch<SetStateAction<boolean>>
   setOnboardingCoverReady: Dispatch<SetStateAction<boolean>>
+  setFirstRunComplete: Dispatch<SetStateAction<boolean | null>>
+  /** Finish first-run for good: save the flag and drop the wizard's saved progress. */
+  markFirstRunComplete: () => Promise<void>
   setToolsHandoff: Dispatch<SetStateAction<ToolsHandoff | null>>
   setJobQueue: Dispatch<SetStateAction<JobQueueItem[]>>
   /** Read and clear handoff (call once on tool page mount). */
@@ -103,6 +115,7 @@ export const createUiSlice: StateCreator<StudioStore, [], [], UiSlice> = (
   startupHydrated: false,
   sessionLoaded: false,
   onboardingCoverReady: false,
+  firstRunComplete: null,
   queuePulseToken: 0,
   lastQueuedJobId: null,
   toolsHandoff: null,
@@ -162,6 +175,15 @@ export const createUiSlice: StateCreator<StudioStore, [], [], UiSlice> = (
     set((s) => ({
       onboardingCoverReady: applySet(s.onboardingCoverReady, next),
     })),
+
+  setFirstRunComplete: (next) =>
+    set((s) => ({ firstRunComplete: applySet(s.firstRunComplete, next) })),
+  markFirstRunComplete: async () => {
+    set({ firstRunComplete: true })
+    // Flag first: if only it saves, the next launch still skips the wizard.
+    await setSetting(SETTING_FIRST_RUN_COMPLETE, "1").catch(() => {})
+    await setSetting(SETTING_ONBOARDING, "").catch(() => {})
+  },
 
   setToolsHandoff: (next) =>
     set((s) => {

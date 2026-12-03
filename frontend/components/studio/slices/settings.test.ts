@@ -450,4 +450,37 @@ describe("createSettingsSlice", () => {
       "Blueprint uninstall failed"
     )
   })
+  it("requestBlueprintInstall returns the outcome instead of swallowing errors", async () => {
+    const store = createTestStudioStore()
+    const s = store.getState()
+
+    await expect(s.requestBlueprintInstall("bp1")).resolves.toEqual({
+      ok: true,
+      status: "queued",
+      jobId: "d1",
+    })
+    expect(host.ensureDownload).toHaveBeenCalledWith(
+      { kind: "blueprint", id: "bp1" },
+      { wait: false }
+    )
+
+    // Failure: resolves (never rejects) with the message, and toasts by default.
+    host.ensureDownload.mockRejectedValueOnce(new Error("disk full"))
+    await expect(s.requestBlueprintInstall("bp1")).resolves.toEqual({
+      ok: false,
+      error: "disk full",
+    })
+    expect(notifyError).toHaveBeenCalledWith(
+      "disk full",
+      "Blueprint install failed"
+    )
+
+    // Callers that show the error themselves (first-run) can skip the toast.
+    vi.mocked(notifyError).mockClear()
+    host.ensureDownload.mockRejectedValueOnce("plain")
+    await expect(
+      s.requestBlueprintInstall("bp1", { notify: false })
+    ).resolves.toEqual({ ok: false, error: "plain" })
+    expect(notifyError).not.toHaveBeenCalled()
+  })
 })

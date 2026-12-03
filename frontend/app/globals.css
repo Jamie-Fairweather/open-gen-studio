@@ -179,6 +179,20 @@
   }
 }
 
+/*
+ * Named stacking layers for full-screen covers (use as `z-(--z-…)`). Toasts sit above
+ * every overlay so messages like "Can't close yet" stay visible during setup or a
+ * data-folder move. Only the fullscreen-transition cover (pointer-events: none, ~300ms)
+ * is higher.
+ */
+:root {
+  --z-onboarding: 120;
+  --z-startup: 130;
+  --z-data-move: 200;
+  --z-toast: 300;
+  --z-fullscreen-cover: 99999;
+}
+
 :root {
   --destructive-foreground: var(--color-red-700);
   --info: var(--color-blue-500);

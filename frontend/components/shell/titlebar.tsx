@@ -209,7 +209,7 @@ export function Titlebar({ leading, children, trailing }: TitlebarProps) {
         ? createPortal(
             <div
               className={cn(
-                "pointer-events-none fixed inset-0 z-[99999] bg-background",
+                "pointer-events-none fixed inset-0 z-(--z-fullscreen-cover) bg-background",
                 fsCover === "fading" &&
                   "opacity-0 transition-opacity duration-300 ease-out"
               )}

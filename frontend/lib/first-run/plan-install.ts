@@ -24,6 +24,8 @@ export function planFirstRunInstall(
     ) {
       return { action: "wait" }
     }
+    // A failed request stays on screen until Retry; any re-render must not re-kick it.
+    if (input.requestFailed) return { action: "wait" }
     return { action: "start-runtime" }
   }
 
@@ -37,5 +39,6 @@ export function planFirstRunInstall(
     return { action: "wait" }
   }
   if (input.blueprintJobQueued) return { action: "mark-blueprint-queued" }
+  if (input.requestFailed) return { action: "wait" }
   return { action: "start-blueprint" }
 }

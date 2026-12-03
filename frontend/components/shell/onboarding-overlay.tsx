@@ -19,7 +19,14 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { useMediaQuery } from "@/hooks/use-media-query"
 import { isInstalled } from "@/lib/blueprint-helpers"
 import { beginDataDirMove, endDataDirMove } from "@/lib/data-dir-move"
-import { planFirstRunInstall, resumeFirstRun } from "@/lib/first-run"
+import {
+  pickFirstRunBlueprintId,
+  planFirstRunInstall,
+  planStorageConfirm,
+  resumeFirstRun,
+  storageChoiceFromInfo,
+  type StorageChoice,
+} from "@/lib/first-run"
 import {
   detectGpu,
   gallerySrc,
@@ -36,6 +43,8 @@ import {
   setSetting,
   type Blueprint,
   type DataDirInfo,
+  type DownloadJobView,
+  type DownloadSnapshot,
   type GpuVendor,
   type SystemSpecs,
 } from "@/lib/host"
@@ -69,6 +78,13 @@ const HF_TOKENS_URL =
 const EXIT_MS = 350
 /** Opacity-only handoff — no blur/slide (those stutter on heavy steps). */
 const STAGE_FADE_MS = 100
+/**
+ * After a Blueprint install request succeeds, its download job must show up in the
+ * queue within this long; otherwise setup shows an error with Retry instead of waiting.
+ */
+const BLUEPRINT_JOB_WATCHDOG_MS = 20_000
+const BLUEPRINT_JOB_MISSING_ERROR =
+  "The Blueprint download didn't start. Tap Retry."
 
 const STEP_LABEL: Record<OnboardingStep, string> = {
   specs: "Hardware",
@@ -82,10 +98,31 @@ const STEP_LABEL: Record<OnboardingStep, string> = {
 type Phase = "hidden" | "enter" | "run" | "exit"
 type StageAnim = "shown" | "exit" | "enter"
 
-/** First-run wizard: persist/resume, GPU/storage/HF/blueprint, and install kick. Covers studio until Comfy and the first blueprint are ready. */
+/** The download job id is anywhere in the queue snapshot (running, queued, or finished). */
+function snapshotHasJob(snapshot: DownloadSnapshot, jobId: string): boolean {
+  return (
+    snapshot.active?.id === jobId ||
+    snapshot.queued.some((job) => job.id === jobId) ||
+    snapshot.history.some((job) => job.id === jobId)
+  )
+}
+
+/** Newest finished job matching `match` (history is newest first). */
+function latestFinishedJob(
+  snapshot: DownloadSnapshot,
+  match: (job: DownloadJobView) => boolean
+): DownloadJobView | null {
+  return snapshot.history.find(match) ?? null
+}
+
+/** First-run wizard: persist/resume, GPU/storage/HF/blueprint, and install kick. Covers studio until Comfy and the first blueprint are ready, then saves `first_run_complete` and never shows again. */
 export function OnboardingOverlay() {
   const startupHydrated = useStudioStore((s) => s.startupHydrated)
+  const firstRunComplete = useStudioStore((s) => s.firstRunComplete)
+  const markFirstRunComplete = useStudioStore((s) => s.markFirstRunComplete)
   const blueprintsLoaded = useStudioStore((s) => s.blueprintsLoaded)
+  const blueprintsError = useStudioStore((s) => s.blueprintsError)
+  const reloadBlueprints = useStudioStore((s) => s.reloadBlueprints)
   const blueprints = useStudioStore((s) => s.blueprints)
   const runtimes = useStudioStore((s) => s.runtimes)
   const gpu = useStudioStore((s) => s.gpu)
@@ -137,22 +174,39 @@ export function OnboardingOverlay() {
   const [installError, setInstallError] = useState<string | null>(null)
   const [installKick, setInstallKick] = useState(0)
   const installStartedRef = useRef({ comfy: false, blueprint: false })
+  // Bumped per Blueprint request and on close, so a late answer from an older
+  // request never overwrites newer state.
+  const blueprintAttemptRef = useRef(0)
+  /** The last accepted Blueprint request; arms the "no job appeared" watchdog. */
+  const [blueprintRequest, setBlueprintRequest] = useState<{
+    id: string
+    jobId: string | null
+    /** `blueprintAttemptRef` value of the request; a newer one replaces it. */
+    attempt: number
+  } | null>(null)
+  const [catalogRetrying, setCatalogRetrying] = useState(false)
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)")
   const [stageStep, setStageStep] = useState<OnboardingStep>("blueprint")
   const [stageAnim, setStageAnim] = useState<StageAnim>("shown")
 
+  // The saved first-run flag is the only gate: uninstalling Blueprints later never
+  // brings the wizard back.
+  const gateOpen = isTauri() && needsOnboarding(firstRunComplete)
   // Once showing, stay up until the runtime job ends (extensions included), even though
   // configure already wrote the install path mid-job.
   const active =
-    isTauri() &&
-    (needsOnboarding(runtimes, blueprints) ||
-      (phase !== "hidden" && isComfyInstalling(runtimes)))
+    gateOpen || (isTauri() && phase !== "hidden" && isComfyInstalling(runtimes))
   const readyToShow =
     active && startupHydrated && blueprintsLoaded && bootstrapped
 
-  // Load persisted progress once hydrate + catalog are ready.
+  function applyStorageChoice(choice: StorageChoice) {
+    setStorageMode(choice.mode)
+    setCustomStoragePath(choice.customPath)
+  }
+
+  // Load persisted progress once hydrate + catalog are ready and the wizard is needed.
   useEffect(() => {
-    if (!isTauri() || !startupHydrated || !blueprintsLoaded || bootstrapped) {
+    if (!gateOpen || !startupHydrated || !blueprintsLoaded || bootstrapped) {
       return
     }
     let cancelled = false
@@ -165,6 +219,10 @@ export function OnboardingOverlay() {
       ])
       if (cancelled) return
       if (dataDir) setStorageInfo(dataDir)
+      // Storage starts from where the library lives now, not always "Default".
+      const storageChoice = storageChoiceFromInfo(dataDir)
+      setStorageMode(storageChoice.mode)
+      setCustomStoragePath(storageChoice.customPath)
       if (gpuInfo) setGpu(gpuInfo)
       const gpu = gpuInfo ?? useStudioStore.getState().gpu
       const specs = mergeSystemSpecs(specsRaw, gpu)
@@ -198,6 +256,7 @@ export function OnboardingOverlay() {
       cancelled = true
     }
   }, [
+    gateOpen,
     startupHydrated,
     blueprintsLoaded,
     bootstrapped,
@@ -220,12 +279,28 @@ export function OnboardingOverlay() {
     return () => cancelAnimationFrame(id)
   }, [phase])
 
+  // Forget this session's wizard state on close, so a later show starts fresh from
+  // saved progress instead of sitting on a stale "already started" install.
+  const resetAfterClose = useEffectEvent(() => {
+    installStartedRef.current = { comfy: false, blueprint: false }
+    blueprintAttemptRef.current += 1
+    setBlueprintRequest(null)
+    setInstallError(null)
+    setStorageError(null)
+    setGpuError(null)
+    setHfError(null)
+    setBootstrapped(false)
+  })
+
   useEffect(() => {
     if (!(!active && (phase === "enter" || phase === "run"))) return
     let hideAt = 0
     const id = requestAnimationFrame(() => {
       setPhase("exit")
-      hideAt = window.setTimeout(() => setPhase("hidden"), EXIT_MS)
+      hideAt = window.setTimeout(() => {
+        setPhase("hidden")
+        resetAfterClose()
+      }, EXIT_MS)
     })
     return () => {
       cancelAnimationFrame(id)
@@ -287,22 +362,43 @@ export function OnboardingOverlay() {
     : null
   const showGpuBack = Boolean(gpu?.needsVendorChoice)
 
+  const isPickedBlueprintJob = (job: DownloadJobView) =>
+    job.kind === "blueprint" &&
+    blueprintId != null &&
+    blueprintIdFromJobKey(job.jobKey) === blueprintId
   const activeBpJob =
-    downloadSnapshot.active?.kind === "blueprint" &&
-    blueprintId &&
-    blueprintIdFromJobKey(downloadSnapshot.active.jobKey) === blueprintId
+    downloadSnapshot.active && isPickedBlueprintJob(downloadSnapshot.active)
       ? downloadSnapshot.active
       : null
+  const blueprintJobPending =
+    (activeBpJob != null && activeBpJob.status !== "error") ||
+    downloadSnapshot.queued.some(isPickedBlueprintJob)
   const runtimeJobPending =
     downloadSnapshot.active?.kind === "runtime" ||
     downloadSnapshot.queued.some((j) => j.kind === "runtime")
+  // A failed job leaves the active slot for history (newest first), so look there too —
+  // otherwise setup waits forever on a job that already failed. Only once ComfyUI is
+  // done: the Blueprint step hasn't started before that.
+  const lastBpJob = latestFinishedJob(downloadSnapshot, isPickedBlueprintJob)
+  const failedBlueprintJob =
+    blueprintJobPending || !isComfyReady(runtimes) || runtimeJobPending
+      ? null
+      : activeBpJob?.status === "error"
+        ? activeBpJob
+        : lastBpJob?.status === "error" || lastBpJob?.status === "cancelled"
+          ? lastBpJob
+          : null
+  const lastRuntimeJob = latestFinishedJob(
+    downloadSnapshot,
+    (j) => j.kind === "runtime"
+  )
   const failedRuntimeJob = !runtimeJobPending
     ? downloadSnapshot.active?.kind === "runtime" &&
       downloadSnapshot.active.status === "error"
       ? downloadSnapshot.active
-      : ([...downloadSnapshot.history]
-          .reverse()
-          .find((j) => j.kind === "runtime" && j.status === "error") ?? null)
+      : lastRuntimeJob?.status === "error"
+        ? lastRuntimeJob
+        : null
     : null
   const derivedInstallError =
     step === "install"
@@ -310,11 +406,29 @@ export function OnboardingOverlay() {
         ? comfy.error || "ComfyUI install failed"
         : failedRuntimeJob
           ? failedRuntimeJob.error || "ComfyUI install failed"
-          : activeBpJob?.status === "error"
-            ? activeBpJob.error || "Blueprint install failed"
+          : failedBlueprintJob
+            ? failedBlueprintJob.error ||
+              (failedBlueprintJob.status === "cancelled"
+                ? "The Blueprint download was cancelled."
+                : "Blueprint install failed")
             : null
       : null
   const displayInstallError = installError ?? derivedInstallError
+  const pickedBlueprintInstalled = Boolean(
+    selectedBp && isInstalled(selectedBp)
+  )
+  // Armed after a request succeeded until its job shows up (or the pack is on disk).
+  const blueprintWatchdogArmed =
+    step === "install" &&
+    phase !== "hidden" &&
+    blueprintRequest != null &&
+    blueprintRequest.id === blueprintId &&
+    !pickedBlueprintInstalled &&
+    !displayInstallError &&
+    !(
+      blueprintRequest.jobId != null &&
+      snapshotHasJob(downloadSnapshot, blueprintRequest.jobId)
+    )
 
   const currentFirstRunPlan = useEffectEvent(() =>
     planFirstRunInstall({
@@ -328,16 +442,11 @@ export function OnboardingOverlay() {
       runtimeInstalling: isComfyInstalling(runtimes),
       runtimeStarted: installStartedRef.current.comfy,
       blueprintFound: Boolean(selectedBp),
-      blueprintInstalled: Boolean(selectedBp && isInstalled(selectedBp)),
-      blueprintJobError: activeBpJob?.status === "error",
-      blueprintJobQueued:
-        activeBpJob != null ||
-        downloadSnapshot.queued.some(
-          (job) =>
-            job.kind === "blueprint" &&
-            blueprintIdFromJobKey(job.jobKey) === blueprintId
-        ),
+      blueprintInstalled: pickedBlueprintInstalled,
+      blueprintJobError: failedBlueprintJob != null,
+      blueprintJobQueued: blueprintJobPending,
       blueprintStarted: installStartedRef.current.blueprint,
+      requestFailed: installError != null,
     })
   )
 
@@ -390,14 +499,14 @@ export function OnboardingOverlay() {
     setStorageError(null)
     let moving = false
     try {
-      // Only show the blocking overlay when relocating an existing library.
-      const prior = storageInfo
-      const willMove =
-        prior?.storageChosen &&
-        path != null &&
-        path.trim() !== "" &&
-        path !== prior.path
-      if (willMove) {
+      const plan = planStorageConfirm(storageInfo, path)
+      // Back then Continue on an unchanged choice must not touch the library.
+      if (plan.action === "skip") {
+        await advance({ step: stepAfterStorage(gpu, undefined) })
+        return
+      }
+      // Show the blocking overlay whenever an existing library moves (to Default too).
+      if (plan.action === "move") {
         beginDataDirMove("Pausing queue and preparing move…")
         moving = true
       }
@@ -425,6 +534,13 @@ export function OnboardingOverlay() {
     } finally {
       setStorageBusy(false)
     }
+  }
+
+  /** Back to Storage: re-select where the library lives now, so Continue keeps it there. */
+  function backToStorage() {
+    applyStorageChoice(storageChoiceFromInfo(storageInfo))
+    setStorageError(null)
+    void advance({ step: "storage", blueprintId, hfSkipped })
   }
 
   async function selectCustomStorage() {
@@ -490,12 +606,23 @@ export function OnboardingOverlay() {
     await advance({ step: "hf", blueprintId })
   }
 
-  // Finish first-run once Runtime + Blueprint are both Installed.
+  // Finish first-run once Runtime + Blueprint are both Installed: save the flag, so
+  // the wizard never comes back (even if every Blueprint is uninstalled later).
   useEffect(() => {
+    if (firstRunComplete === true) return
     if (currentFirstRunPlan().action !== "done" || !blueprintId) return
     selectBlueprint(blueprintId)
-    void setSetting(SETTING_ONBOARDING, "").catch(() => {})
-  }, [step, blueprintId, phase, runtimes, blueprints, selectBlueprint])
+    void markFirstRunComplete()
+  }, [
+    step,
+    blueprintId,
+    phase,
+    runtimes,
+    blueprints,
+    selectBlueprint,
+    markFirstRunComplete,
+    firstRunComplete,
+  ])
 
   // Kick Runtime install. Keep deps narrow — including runtimeBusy/downloadSnapshot
   // re-ran this effect mid-invoke, cancelled the async, and showed a fake
@@ -549,6 +676,32 @@ export function OnboardingOverlay() {
     installKick,
   ])
 
+  /**
+   * Request the picked Blueprint's download. A failure shows in the overlay with Retry
+   * (the store returns it instead of only toasting under the overlay).
+   */
+  async function startBlueprintInstall(id: string) {
+    blueprintAttemptRef.current += 1
+    const attempt = blueprintAttemptRef.current
+    installStartedRef.current.blueprint = true
+    const result = await requestBlueprintInstall(id, { notify: false })
+    // A newer request or a close happened meanwhile — its state wins.
+    if (attempt !== blueprintAttemptRef.current) return
+    if (!result.ok) {
+      installStartedRef.current.blueprint = false
+      setBlueprintRequest(null)
+      setInstallError(result.error)
+      return
+    }
+    setBlueprintRequest({ id, jobId: result.jobId, attempt })
+    // Already on disk: reload so the overlay sees it installed and finishes.
+    if (result.status === "ready") void reloadBlueprints()
+  }
+
+  const startBlueprintFromEffect = useEffectEvent((id: string) =>
+    startBlueprintInstall(id)
+  )
+
   // Enqueue Blueprint only after Runtime is fully done (including extensions).
   useEffect(() => {
     const action = currentFirstRunPlan().action
@@ -561,23 +714,9 @@ export function OnboardingOverlay() {
       return
     }
     if (action !== "start-blueprint" || !blueprintId) return
-
-    let showError = true
-    installStartedRef.current.blueprint = true
     void (async () => {
-      try {
-        await requestBlueprintInstall(blueprintId)
-      } catch (e) {
-        installStartedRef.current.blueprint = false
-        if (showError) {
-          setInstallError(e instanceof Error ? e.message : String(e))
-        }
-      }
+      await startBlueprintFromEffect(blueprintId)
     })()
-
-    return () => {
-      showError = false
-    }
   }, [
     step,
     blueprintId,
@@ -587,9 +726,54 @@ export function OnboardingOverlay() {
     runtimeJobPending,
     activeBpJob?.status,
     downloadSnapshot,
-    requestBlueprintInstall,
     installKick,
   ])
+
+  // Watchdog: a request that "worked" but never produced a job would otherwise leave
+  // setup on "Installing…" forever. Ask the backend once more before failing.
+  const checkBlueprintJobStarted = useEffectEvent(async () => {
+    const request = blueprintRequest
+    if (!request || request.attempt !== blueprintAttemptRef.current) return
+    const attempt = request.attempt
+    let started = false
+    if (request.jobId != null) {
+      const snap = await listDownloads().catch(() => null)
+      if (snap) setDownloadSnapshot(snap)
+      started = snap != null && snapshotHasJob(snap, request.jobId)
+    } else {
+      // "Already installed" — reload so the gate sees the pack on disk.
+      await reloadBlueprints()
+      const bp = useStudioStore
+        .getState()
+        .blueprints.find((b) => b.id === request.id)
+      started = Boolean(bp && isInstalled(bp))
+    }
+    if (started || attempt !== blueprintAttemptRef.current) return
+    installStartedRef.current.blueprint = false
+    setInstallError(BLUEPRINT_JOB_MISSING_ERROR)
+  })
+
+  useEffect(() => {
+    if (!blueprintWatchdogArmed) return
+    const id = window.setTimeout(
+      () => void checkBlueprintJobStarted(),
+      BLUEPRINT_JOB_WATCHDOG_MS
+    )
+    return () => window.clearTimeout(id)
+  }, [blueprintWatchdogArmed])
+
+  async function retryCatalog() {
+    setCatalogRetrying(true)
+    try {
+      if (!(await reloadBlueprints())) return
+      const fresh = officialBlueprintsForOnboarding(
+        useStudioStore.getState().blueprints
+      )
+      setBlueprintId((prev) => pickFirstRunBlueprintId(fresh, prev))
+    } finally {
+      setCatalogRetrying(false)
+    }
+  }
 
   function retryInstall() {
     installStartedRef.current = { comfy: false, blueprint: false }
@@ -611,15 +795,7 @@ export function OnboardingOverlay() {
         setInstallKick((n) => n + 1)
         return
       }
-      if (blueprintId) {
-        installStartedRef.current.blueprint = true
-        try {
-          await requestBlueprintInstall(blueprintId)
-        } catch (e) {
-          setInstallError(e instanceof Error ? e.message : String(e))
-          installStartedRef.current.blueprint = false
-        }
-      }
+      if (blueprintId) await startBlueprintInstall(blueprintId)
       setInstallKick((n) => n + 1)
     })()
   }
@@ -679,13 +855,7 @@ export function OnboardingOverlay() {
         type="button"
         variant="ghost"
         disabled={gpuBusy || stageBusy}
-        onClick={() =>
-          void advance({
-            step: "storage",
-            blueprintId,
-            hfSkipped,
-          })
-        }
+        onClick={backToStorage}
       >
         Back
       </Button>
@@ -709,13 +879,7 @@ export function OnboardingOverlay() {
         type="button"
         variant="ghost"
         disabled={stageBusy}
-        onClick={() =>
-          void advance({
-            step: "storage",
-            blueprintId,
-            hfSkipped,
-          })
-        }
+        onClick={backToStorage}
       >
         Back
       </Button>
@@ -810,9 +974,9 @@ export function OnboardingOverlay() {
   return (
     <div
       className={cn(
-        // Above toasts (z-110). StartupOverlay stays higher so it can hand off
-        // without flashing studio.
-        "fixed inset-0 z-[120] flex flex-col bg-background",
+        // Below toasts, so setup errors and "Can't close yet" stay visible.
+        // StartupOverlay stays higher so it can hand off without flashing studio.
+        "fixed inset-0 z-(--z-onboarding) flex flex-col bg-background",
         phase === "exit" && "opacity-0 transition-opacity duration-300 ease-out"
       )}
       role="dialog"
@@ -1070,6 +1234,29 @@ export function OnboardingOverlay() {
                     <br />
                     You can install more later from the library.
                   </p>
+                  {catalog.length === 0 ? (
+                    <div className="mx-auto flex w-full max-w-lg flex-col items-center gap-3">
+                      <OnboardingErrorAlert
+                        title={
+                          blueprintsError
+                            ? "Could not load Blueprints"
+                            : "No Blueprints found"
+                        }
+                        description={
+                          blueprintsError ??
+                          "No Official Blueprints are available right now. Try again, or restart the app."
+                        }
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={catalogRetrying || stageBusy}
+                        onClick={() => void retryCatalog()}
+                      >
+                        {catalogRetrying ? "Retrying…" : "Retry"}
+                      </Button>
+                    </div>
+                  ) : null}
                   <div className="relative min-h-0 flex-1">
                     <ScrollArea
                       className="absolute inset-0"

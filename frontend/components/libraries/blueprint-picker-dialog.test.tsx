@@ -192,4 +192,38 @@ describe("BlueprintPickerDialog", () => {
     await user.click(screen.getByRole("button", { name: /^Resume$/i }))
     expect(onInstall).toHaveBeenCalledWith("c")
   })
+
+  it("warns before uninstalling the last Official Blueprint", async () => {
+    const user = userEvent.setup()
+    const onUninstall = vi.fn()
+    const props = {
+      open: true,
+      onOpenChange: () => {},
+      blueprints: [
+        bp({ id: "last", name: "Last", modelsReady: 2, modelCount: 2 }),
+      ],
+      selectedId: null,
+      installingId: null,
+      sizesProbing: false,
+      onSelect: () => {},
+      onInstall: () => {},
+      onUninstall,
+    }
+    const { rerender } = render(
+      <BlueprintPickerDialog {...props} soleOfficialId="last" />
+    )
+    await user.click(screen.getByRole("button", { name: /^Uninstall$/i }))
+    expect(screen.getByText("Last Official Blueprint")).toBeInTheDocument()
+    expect(screen.getByText(/setup won.t run again/i)).toBeInTheDocument()
+    await user.click(
+      screen.getAllByRole("button", { name: /^Uninstall$/i }).at(-1)!
+    )
+    expect(onUninstall).toHaveBeenCalledWith("last")
+
+    // Not the last one: no warning.
+    rerender(<BlueprintPickerDialog {...props} soleOfficialId={null} />)
+    await user.click(screen.getByRole("button", { name: /^Uninstall$/i }))
+    expect(screen.getByText(/Uninstall blueprint\?/)).toBeTruthy()
+    expect(screen.queryByText("Last Official Blueprint")).toBeNull()
+  })
 })

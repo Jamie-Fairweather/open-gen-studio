@@ -23,6 +23,8 @@ import { applySet } from "./helpers"
 export type CatalogSlice = {
   blueprints: Blueprint[]
   blueprintsLoaded: boolean
+  /** Why the last Catalog load failed; null once a load succeeds. */
+  blueprintsError: string | null
   selectedId: string | null
   detail: BlueprintDetail | null
   /**
@@ -35,12 +37,16 @@ export type CatalogSlice = {
   usduReady: boolean
   sizesProbing: boolean
   selectBlueprint: (id: string) => void
-  refreshBlueprints: () => void
+  /** Reload the Catalog; a failure shows a toast (and is kept in `blueprintsError`). */
+  refreshBlueprints: () => Promise<void>
+  /** Reload the Catalog and report success; a failure is kept in `blueprintsError`, no toast. */
+  reloadBlueprints: () => Promise<boolean>
   setBlueprints: Dispatch<SetStateAction<Blueprint[]>>
   setSelectedId: Dispatch<SetStateAction<string | null>>
   setLoraPacks: Dispatch<SetStateAction<LoraPack[]>>
   setDetail: Dispatch<SetStateAction<BlueprintDetail | null>>
   setBlueprintsLoaded: Dispatch<SetStateAction<boolean>>
+  setBlueprintsError: Dispatch<SetStateAction<string | null>>
   setUpscaleModels: Dispatch<SetStateAction<UpscaleModelInfo[]>>
   setUsduReady: Dispatch<SetStateAction<boolean>>
   setSizesProbing: Dispatch<SetStateAction<boolean>>
@@ -61,6 +67,7 @@ export const createCatalogSlice: StateCreator<
 > = (set, get) => ({
   blueprints: [],
   blueprintsLoaded: false,
+  blueprintsError: null,
   selectedId: null,
   detail: null,
   detailReloadToken: 0,
@@ -79,10 +86,21 @@ export const createCatalogSlice: StateCreator<
     }))
   },
 
-  refreshBlueprints: () => {
-    void hostListBlueprints()
-      .then((bps) => set({ blueprints: bps }))
-      .catch((e) => notifyError(e instanceof Error ? e.message : String(e)))
+  refreshBlueprints: async () => {
+    if (await get().reloadBlueprints()) return
+    const error = get().blueprintsError
+    if (error) notifyError(error)
+  },
+
+  reloadBlueprints: async () => {
+    try {
+      const bps = await hostListBlueprints()
+      set({ blueprints: bps, blueprintsLoaded: true, blueprintsError: null })
+      return true
+    } catch (e) {
+      set({ blueprintsError: e instanceof Error ? e.message : String(e) })
+      return false
+    }
   },
 
   setBlueprints: (next) =>
@@ -102,6 +120,9 @@ export const createCatalogSlice: StateCreator<
 
   setBlueprintsLoaded: (next) =>
     set((s) => ({ blueprintsLoaded: applySet(s.blueprintsLoaded, next) })),
+
+  setBlueprintsError: (next) =>
+    set((s) => ({ blueprintsError: applySet(s.blueprintsError, next) })),
 
   setUpscaleModels: (next) =>
     set((s) => ({ upscaleModels: applySet(s.upscaleModels, next) })),

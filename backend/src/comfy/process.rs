@@ -19,8 +19,8 @@ pub fn start(
     if !stored_root.join("ComfyUI").join("main.py").is_file() {
         return Err("ComfyUI portable install is incomplete".into());
     }
-    // Relocate out of long MSIX paths before VC/torch probes.
-    let root = super::paths::process_portable_root(&stored_root)?;
+    // Real tree behind any install-time junction (short path on deep data roots).
+    let root = super::paths::process_portable_root(&stored_root);
     super::paths::portable_python_exe(&root)?;
     super::paths::unblock_embedded_python(&root);
     super::vc_redist::ensure_vc_runtime(app, &root)?;

@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
+/// `downloads://progress` payload for one file transfer.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DownloadProgress {
@@ -23,8 +24,26 @@ pub struct DownloadProgress {
     pub dest: String,
     pub downloaded: u64,
     pub total: Option<u64>,
-    pub done: bool,
+    /// How the transfer stands; anything but `downloading` is the last event for this file.
+    pub status: DownloadProgressStatus,
+    /// Why it failed; set only when `status` is `failed`.
     pub error: Option<String>,
+}
+
+/// Where one file transfer stands, so a pause or cancel never reads as "complete".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum DownloadProgressStatus {
+    /// Bytes are still arriving.
+    Downloading,
+    /// Finished, checked and moved into place.
+    Done,
+    /// Stopped by Pause; the `.part` is kept so the next attempt resumes.
+    Paused,
+    /// Stopped by Cancel; the `.part` is deleted.
+    Cancelled,
+    /// Ended with an error (network, HTTP or a failed check).
+    Failed,
 }
 
 /// Suffix of the file a download is written to until it passes its checks.
@@ -344,10 +363,14 @@ fn fetch_once(
         if let Some(reason) = transfer.hooks.stop_reason() {
             drop(file);
             // Pause keeps the part for resume; cancel means the user gave up on it.
-            if reason == "cancelled" {
+            let status = if reason == "cancelled" {
                 discard_part(dest);
-            }
-            return Err(transfer.fail(reason.to_string()));
+                DownloadProgressStatus::Cancelled
+            } else {
+                DownloadProgressStatus::Paused
+            };
+            transfer.emit(status, None);
+            return Err(TransferError::Failed(reason.to_string()));
         }
         // A dropped connection keeps the part, so the next attempt resumes.
         let n = response
@@ -361,7 +384,7 @@ fn fetch_once(
         transfer.downloaded += n as u64;
 
         if last_emit.elapsed() >= Duration::from_millis(300) {
-            transfer.emit(false, None);
+            transfer.emit(DownloadProgressStatus::Downloading, None);
             last_emit = Instant::now();
         }
     }
@@ -384,20 +407,20 @@ struct Transfer<'a> {
 }
 
 impl Transfer<'_> {
-    fn emit(&mut self, done: bool, error: Option<String>) {
+    fn emit(&mut self, status: DownloadProgressStatus, error: Option<String>) {
         self.hooks.progress(DownloadProgress {
             url: self.url.into(),
             dest: self.dest.display().to_string(),
             downloaded: self.downloaded,
             total: self.total,
-            done,
+            status,
             error,
         });
     }
 
     /// Report a terminal error and return it.
     fn fail(&mut self, err: String) -> TransferError {
-        self.emit(true, Some(err.clone()));
+        self.emit(DownloadProgressStatus::Failed, Some(err.clone()));
         TransferError::Failed(err)
     }
 
@@ -452,7 +475,7 @@ impl Transfer<'_> {
         })?;
         let _ = fs::remove_file(part_meta_path(dest));
         self.downloaded = on_disk;
-        self.emit(true, None);
+        self.emit(DownloadProgressStatus::Done, None);
         Ok(())
     }
 }
@@ -668,6 +691,13 @@ mod tests {
         let mut hooks = TestHooks::stopping("paused", 2);
         let err = fetch(url, dest, None, &mut hooks).unwrap_err();
         assert_eq!(err, "paused");
+        let last = hooks.events.last().unwrap();
+        assert_eq!(
+            last.status,
+            DownloadProgressStatus::Paused,
+            "a pause is not done"
+        );
+        assert_eq!(last.error, None);
         let len = local_file_len(&part_path(dest)).unwrap();
         assert!(len > 0, "pause should leave a partial");
         len
@@ -680,8 +710,15 @@ mod tests {
         let server = TestServer::start(body(SIZE, 1), "v1");
         let dir = temp_dir("plain");
         let dest = dir.join("model.bin");
-        fetch(&server.url("model.bin"), &dest, None, &mut TestHooks::new()).unwrap();
+        let mut hooks = TestHooks::new();
+        fetch(&server.url("model.bin"), &dest, None, &mut hooks).unwrap();
         assert_eq!(fs::read(&dest).unwrap(), body(SIZE, 1));
+        let (last, earlier) = hooks.events.split_last().unwrap();
+        assert_eq!(last.status, DownloadProgressStatus::Done);
+        assert_eq!(last.downloaded, SIZE as u64);
+        assert!(earlier
+            .iter()
+            .all(|e| e.status == DownloadProgressStatus::Downloading));
         assert!(!part_path(&dest).exists());
         assert!(!part_meta_path(&dest).exists());
         let _ = fs::remove_dir_all(&dir);
@@ -702,8 +739,8 @@ mod tests {
         assert!(!part_path(&dest).exists(), "cancel discards the partial");
         assert!(!part_meta_path(&dest).exists());
         let last = hooks.events.last().unwrap();
-        assert!(last.done);
-        assert_eq!(last.error.as_deref(), Some("cancelled"));
+        assert_eq!(last.status, DownloadProgressStatus::Cancelled);
+        assert_eq!(last.error, None, "a cancel is not an error");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -905,8 +942,12 @@ mod tests {
         let server = TestServer::start(b"{\"error\":\"Access denied\"}".to_vec(), "v1");
         let dir = temp_dir("error-body");
         let dest = dir.join("model.pth");
-        let err = fetch(&server.url("model.pth"), &dest, None, &mut TestHooks::new()).unwrap_err();
+        let mut hooks = TestHooks::new();
+        let err = fetch(&server.url("model.pth"), &dest, None, &mut hooks).unwrap_err();
         assert!(err.contains("not valid model weights"), "{err}");
+        let last = hooks.events.last().unwrap();
+        assert_eq!(last.status, DownloadProgressStatus::Failed);
+        assert_eq!(last.error.as_deref(), Some(err.as_str()));
         assert!(!dest.exists());
         assert!(!part_path(&dest).exists());
         let _ = fs::remove_dir_all(&dir);

@@ -1,14 +1,52 @@
-import { onDownloadManager, onDownloadProgress } from "@/lib/host"
+import {
+  onDownloadManager,
+  onDownloadProgress,
+  type DownloadProgress,
+} from "@/lib/host"
 import { MIN_ETA_SPEED_BPS } from "@/lib/download-thresholds"
 import { formatBytes, formatEta } from "@/lib/format"
-import {
-  createDownloadSpeedTracker,
-  type DownloadProgressPayload,
-} from "@/components/studio/bootstrap/download-speed"
+import { createDownloadSpeedTracker } from "@/components/studio/bootstrap/download-speed"
 import type {
   GetStore,
   HostListenerHandles,
 } from "@/components/studio/bootstrap/host-listeners-shared"
+
+/**
+ * ComfyUI card text for one runtime download event. Only `done` says complete; a pause,
+ * cancel or failure says so instead.
+ */
+export function runtimeDownloadMessage(
+  p: Pick<DownloadProgress, "status" | "downloaded" | "total" | "error">,
+  emaSpeedBps: number
+): string {
+  switch (p.status) {
+    case "done":
+      return "Download complete"
+    case "paused":
+      return "Download paused"
+    case "cancelled":
+      return "Download cancelled"
+    case "failed":
+      return p.error ? `Download failed: ${p.error}` : "Download failed"
+    case "downloading":
+      break
+  }
+  const total = p.total ? ` / ${formatBytes(p.total)}` : ""
+  const pct =
+    p.total && p.total > 0
+      ? ` (${Math.min(100, Math.round((p.downloaded / p.total) * 100))}%)`
+      : ""
+  let etaSuffix = ""
+  if (
+    p.total != null &&
+    p.total > p.downloaded &&
+    emaSpeedBps > MIN_ETA_SPEED_BPS
+  ) {
+    const remain = p.total - p.downloaded
+    etaSuffix = ` · ${formatBytes(emaSpeedBps)}/s · ETA ${formatEta(remain / emaSpeedBps)}`
+  }
+  return `Downloading… ${formatBytes(p.downloaded)}${total}${pct}${etaSuffix}`
+}
 
 /** Bind download-manager and download-progress host events; writes snapshot, speed, and runtime message into the store. */
 export function registerDownloadListeners(
@@ -36,35 +74,20 @@ export function registerDownloadListeners(
         }
       }
     }
-    // Retry warm-start after runtime install: "done" can race the snapshot clear.
-    getStore().maybeAutoStartComfy()
+    // No warm-start here: snapshots arrive every ~800 ms during any download, and a start
+    // from them would undo the user's Stop. Install "done" (runtimes://progress) warms it.
   }).then((u) => {
     handles.unlistenDownloadManager = u
   })
 
-  void onDownloadProgress((p: DownloadProgressPayload) => {
+  void onDownloadProgress((p) => {
     speedTracker.update(p)
-
-    const total = p.total ? ` / ${formatBytes(p.total)}` : ""
-    const pct =
-      p.total && p.total > 0
-        ? ` (${Math.min(100, Math.round((p.downloaded / p.total) * 100))}%)`
-        : ""
-    const emaSpeed = speedTracker.getEmaSpeed()
-    let etaSuffix = ""
-    if (
-      !p.done &&
-      p.total != null &&
-      p.total > p.downloaded &&
-      emaSpeed > MIN_ETA_SPEED_BPS
-    ) {
-      const remain = p.total - p.downloaded
-      etaSuffix = ` · ${formatBytes(emaSpeed)}/s · ETA ${formatEta(remain / emaSpeed)}`
-    }
-    const msg = p.done
-      ? "Download complete"
-      : `${formatBytes(p.downloaded)}${total}${pct}${etaSuffix}`
-    getStore().setRuntimeMessage(p.done ? msg : `Downloading… ${msg}`)
+    // The download manager runs one job at a time; only the ComfyUI install's own files
+    // belong on the ComfyUI card, not LoRA / Blueprint / upscaler downloads.
+    if (getStore().downloadSnapshot.active?.kind !== "runtime") return
+    getStore().setRuntimeMessage(
+      runtimeDownloadMessage(p, speedTracker.getEmaSpeed())
+    )
   }).then((u) => {
     handles.unlistenDownload = u
   })

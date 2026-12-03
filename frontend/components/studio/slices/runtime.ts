@@ -36,9 +36,8 @@ async function comfyInstallVersion(
 }
 
 /**
- * Installed + idle — safe to warm on app launch (not mid-install / already up). A start that
- * already failed this session waits for the user's "Start again" instead of retrying on every
- * download snapshot.
+ * Installed + idle — safe to warm at app launch or right after a runtime install (not
+ * mid-install / already up). A start that already failed waits for the user's "Start again".
  */
 export function canAutoStartComfy(
   runtimes: RuntimeInstall[],
@@ -57,6 +56,20 @@ export function canAutoStartComfy(
   return true
 }
 
+/** First wait before an automatic start may run again after a failed start. */
+export const AUTO_START_BACKOFF_BASE_MS = 5_000
+/** Longest wait between automatic start attempts. */
+export const AUTO_START_BACKOFF_MAX_MS = 5 * 60_000
+
+/** How long automatic starts wait after `failures` failed starts in a row: doubles, capped. */
+export function autoStartBackoffMs(failures: number): number {
+  if (failures <= 0) return 0
+  return Math.min(
+    AUTO_START_BACKOFF_MAX_MS,
+    AUTO_START_BACKOFF_BASE_MS * 2 ** (failures - 1)
+  )
+}
+
 /** ComfyUI install/start/stop and GPU status for the studio store. */
 export type RuntimeSlice = {
   runtimes: RuntimeInstall[]
@@ -64,15 +77,24 @@ export type RuntimeSlice = {
   runtimeBusy: boolean
   runtimeMessage: string | null
   comfyHealthy: boolean
+  /** The user pressed Stop; no automatic start runs until they start ComfyUI themselves. */
+  comfyStoppedByUser: boolean
   setRuntimes: Dispatch<SetStateAction<RuntimeInstall[]>>
   setGpu: Dispatch<SetStateAction<GpuInfo | null>>
   setRuntimeBusy: Dispatch<SetStateAction<boolean>>
   setRuntimeMessage: Dispatch<SetStateAction<string | null>>
   setComfyHealthy: Dispatch<SetStateAction<boolean>>
   handleInstallComfy: () => Promise<void>
-  handleStartComfy: (opts?: { quiet?: boolean }) => Promise<void>
+  /**
+   * Start ComfyUI. Single-flight: a call while a start is in progress joins it. `auto` is a
+   * warm start (no spinner toast) that respects a user Stop and backs off after failed starts.
+   */
+  handleStartComfy: (opts?: { auto?: boolean }) => Promise<void>
   handleStopComfy: () => Promise<void>
-  /** Warm ComfyUI when installed and idle (app start / post-install). */
+  /**
+   * Warm ComfyUI when installed and idle. Called only at app launch and when a runtime install
+   * finishes, never from download snapshots, so a stopped ComfyUI stays stopped.
+   */
   maybeAutoStartComfy: () => void
 }
 
@@ -82,109 +104,142 @@ export const createRuntimeSlice: StateCreator<
   [],
   [],
   RuntimeSlice
-> = (set, get) => ({
-  runtimes: [],
-  gpu: null,
-  runtimeBusy: false,
-  runtimeMessage: null,
-  comfyHealthy: false,
+> = (set, get) => {
+  // Per store: the start call in progress, and the failure backoff for automatic starts.
+  let startInFlight: Promise<void> | null = null
+  let startFailures = 0
+  let autoStartRetryAt = 0
 
-  setRuntimes: (next) => set((s) => ({ runtimes: applySet(s.runtimes, next) })),
-  setGpu: (next) => set((s) => ({ gpu: applySet(s.gpu, next) })),
-  setRuntimeBusy: (next) =>
-    set((s) => ({ runtimeBusy: applySet(s.runtimeBusy, next) })),
-  setRuntimeMessage: (next) =>
-    set((s) => ({ runtimeMessage: applySet(s.runtimeMessage, next) })),
-  setComfyHealthy: (next) =>
-    set((s) => ({ comfyHealthy: applySet(s.comfyHealthy, next) })),
-
-  handleInstallComfy: async () => {
-    const s = get()
-    const gpu = s.gpu
-    if (gpu?.needsVendorChoice) {
-      const settings = await listSettings().catch(
-        () => ({}) as Record<string, string>
-      )
-      if (!settings[SETTING_GPU_VENDOR]?.trim()) {
-        s.setGpuVendorDialogOpen(true)
-        const err = new Error(
-          "Choose which GPU to use before installing the runtime"
-        )
-        notifyError(err.message, "GPU required")
-        throw err
-      }
-    }
-    s.setRuntimeBusy(true)
-    s.setRuntimeMessage("Queued ComfyUI install…")
-    const ver = await comfyInstallVersion(s.runtimes)
-    notifyInfo(
-      "Installing Runtime",
-      ver ? `Installing ComfyUI ${ver}` : "Installing ComfyUI…",
-      "runtime-install"
-    )
-    try {
-      // Force reinstall so GPU vendor / portable pin changes replace the old build.
-      await startCatalogInstall(
-        { kind: "runtime", engine: "comfyui" },
-        { ensureDownload, installRuntime: installComfyui }
-      )
-      // Don't rely only on the event race — pull the snapshot so First-run
-      // sees the queued runtime job immediately.
-      const snap = await listDownloads().catch(() => null)
-      if (snap) s.setDownloadSnapshot(snap)
-    } catch (e) {
-      s.setRuntimeBusy(false)
-      s.setRuntimeMessage(null)
-      const message = e instanceof Error ? e.message : String(e)
-      notifyError(message, "ComfyUI install failed")
-      throw e instanceof Error ? e : new Error(message)
-    }
-  },
-
-  handleStartComfy: async (opts) => {
+  const runStart = async (auto: boolean) => {
     const s = get()
     s.setRuntimeBusy(true)
     s.setRuntimeMessage("Starting runtime…")
-    if (!opts?.quiet) {
+    if (!auto) {
       notifyProgress(RUNTIME_TOAST_ID, "Starting runtime")
     }
     try {
       await startComfyui()
     } catch (e) {
+      startFailures += 1
+      autoStartRetryAt = Date.now() + autoStartBackoffMs(startFailures)
       s.setRuntimeBusy(false)
       s.setComfyHealthy(false)
-      // Replaces the spinner (or opens one for a quiet start) instead of leaving it spinning.
+      // Same id as the spinner: replaces it (or the last failure) instead of stacking toasts.
       notifyError(
         e instanceof Error ? e.message : String(e),
         "Failed to start runtime",
         RUNTIME_TOAST_ID
       )
     }
-  },
+  }
 
-  handleStopComfy: async () => {
-    const s = get()
-    s.setRuntimeBusy(true)
-    try {
-      await stopComfyui()
-      s.setComfyHealthy(false)
-      s.setRuntimeMessage("ComfyUI stopped")
-      // A start still waiting for health is abandoned; don't leave its spinner up.
-      notifyDismiss(RUNTIME_TOAST_ID)
-      notifySuccess("ComfyUI stopped")
-    } catch (e) {
-      notifyError(
-        e instanceof Error ? e.message : String(e),
-        "Failed to stop ComfyUI"
+  return {
+    runtimes: [],
+    gpu: null,
+    runtimeBusy: false,
+    runtimeMessage: null,
+    comfyHealthy: false,
+    comfyStoppedByUser: false,
+
+    setRuntimes: (next) =>
+      set((s) => ({ runtimes: applySet(s.runtimes, next) })),
+    setGpu: (next) => set((s) => ({ gpu: applySet(s.gpu, next) })),
+    setRuntimeBusy: (next) =>
+      set((s) => ({ runtimeBusy: applySet(s.runtimeBusy, next) })),
+    setRuntimeMessage: (next) =>
+      set((s) => ({ runtimeMessage: applySet(s.runtimeMessage, next) })),
+    setComfyHealthy: (next) =>
+      set((s) => ({ comfyHealthy: applySet(s.comfyHealthy, next) })),
+
+    handleInstallComfy: async () => {
+      const s = get()
+      const gpu = s.gpu
+      if (gpu?.needsVendorChoice) {
+        const settings = await listSettings().catch(
+          () => ({}) as Record<string, string>
+        )
+        if (!settings[SETTING_GPU_VENDOR]?.trim()) {
+          s.setGpuVendorDialogOpen(true)
+          const err = new Error(
+            "Choose which GPU to use before installing the runtime"
+          )
+          notifyError(err.message, "GPU required")
+          throw err
+        }
+      }
+      s.setRuntimeBusy(true)
+      s.setRuntimeMessage("Queued ComfyUI install…")
+      const ver = await comfyInstallVersion(s.runtimes)
+      notifyInfo(
+        "Installing Runtime",
+        ver ? `Installing ComfyUI ${ver}` : "Installing ComfyUI…",
+        "runtime-install"
       )
-    } finally {
-      s.setRuntimeBusy(false)
-    }
-  },
+      try {
+        // Force reinstall so GPU vendor / portable pin changes replace the old build.
+        await startCatalogInstall(
+          { kind: "runtime", engine: "comfyui" },
+          { ensureDownload, installRuntime: installComfyui }
+        )
+        // Don't rely only on the event race — pull the snapshot so First-run
+        // sees the queued runtime job immediately.
+        const snap = await listDownloads().catch(() => null)
+        if (snap) s.setDownloadSnapshot(snap)
+      } catch (e) {
+        s.setRuntimeBusy(false)
+        s.setRuntimeMessage(null)
+        const message = e instanceof Error ? e.message : String(e)
+        notifyError(message, "ComfyUI install failed")
+        throw e instanceof Error ? e : new Error(message)
+      }
+    },
 
-  maybeAutoStartComfy: () => {
-    const s = get()
-    if (!canAutoStartComfy(s.runtimes, s.downloadSnapshot)) return
-    void s.handleStartComfy({ quiet: true })
-  },
-})
+    handleStartComfy: (opts) => {
+      if (startInFlight) return startInFlight
+      const auto = opts?.auto === true
+      if (auto) {
+        if (get().comfyStoppedByUser) return Promise.resolve()
+        if (Date.now() < autoStartRetryAt) return Promise.resolve()
+      } else {
+        // The user's own Start lifts a remembered Stop and the failure backoff.
+        startFailures = 0
+        autoStartRetryAt = 0
+        set({ comfyStoppedByUser: false })
+      }
+      const run = runStart(auto).finally(() => {
+        startInFlight = null
+      })
+      startInFlight = run
+      return run
+    },
+
+    handleStopComfy: async () => {
+      const s = get()
+      // Remember the Stop before the call returns, so nothing warms ComfyUI up meanwhile.
+      set({ comfyStoppedByUser: true })
+      s.setRuntimeBusy(true)
+      try {
+        await stopComfyui()
+        s.setComfyHealthy(false)
+        s.setRuntimeMessage("ComfyUI stopped")
+        // A start still waiting for health is abandoned; don't leave its spinner up.
+        notifyDismiss(RUNTIME_TOAST_ID)
+        notifySuccess("ComfyUI stopped")
+      } catch (e) {
+        notifyError(
+          e instanceof Error ? e.message : String(e),
+          "Failed to stop ComfyUI"
+        )
+      } finally {
+        s.setRuntimeBusy(false)
+      }
+    },
+
+    maybeAutoStartComfy: () => {
+      const s = get()
+      if (s.comfyStoppedByUser) return
+      if (!canAutoStartComfy(s.runtimes, s.downloadSnapshot)) return
+      void s.handleStartComfy({ auto: true })
+    },
+  }
+}

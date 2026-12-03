@@ -10,6 +10,7 @@ export type {
   DataDirInfo,
   DownloadJobView,
   DownloadProgress,
+  DownloadProgressStatus,
   DownloadSnapshot,
   DownloadSpec,
   DownloadStepView,

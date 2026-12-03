@@ -13,7 +13,8 @@ pub use controls::{
 };
 #[allow(unused_imports)]
 pub use http::{remote_content_length, resolve_download_url, url_is_gated};
+pub(crate) use local::finished_file_matches;
 #[allow(unused_imports)]
 pub use local::{local_file_complete, local_file_len, local_file_usable};
 #[allow(unused_imports)]
-pub use transfer::{download_file, DownloadProgress};
+pub use transfer::{already_downloaded, download_file, part_path, DownloadProgress};

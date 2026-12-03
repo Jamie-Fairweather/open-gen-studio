@@ -106,7 +106,7 @@ pub fn install_models(app: &AppHandle, blueprint_id: &str) -> Result<(), String>
         let local = download::local_file_len(&dest).unwrap_or(0);
 
         if let Some(expected) = remote {
-            if local == expected && download::local_file_usable(&dest) {
+            if download::finished_file_matches(&dest, Some(expected), model.sha256.as_deref()) {
                 bytes_done += local;
                 emit_progress(
                     app,
@@ -125,10 +125,8 @@ pub fn install_models(app: &AppHandle, blueprint_id: &str) -> Result<(), String>
                 );
                 continue;
             }
-            // Size matched but file is HTML/corrupt (classic HF resume bug) - re-download.
-            if local == expected && !download::local_file_usable(&dest) {
-                let _ = fs::remove_file(&dest);
-            }
+            // Anything else (missing, partial, corrupt, wrong hash) is re-downloaded via
+            // `.part` and only replaces `dest` once it passes its checks.
             // Offset before this file - UI adds live per-file downloaded on top.
             emit_progress(
                 app,
@@ -249,8 +247,9 @@ pub(crate) fn model_is_ready(model: &ModelEntry, models_root: &Path) -> bool {
             } else if let Some(remote) = cached_remote_size(&model.url) {
                 n == remote
             } else {
-                // Cache miss (cold start / probe in flight): trust a usable file.
-                download::local_file_usable(&dest)
+                // Cache miss (cold start / probe in flight): downloads land via `.part`,
+                // so a complete file under the final name is a finished one.
+                download::local_file_complete(&dest)
             }
         }
         _ => false,

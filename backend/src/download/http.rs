@@ -102,6 +102,15 @@ pub(crate) fn remote_content_length_direct(url: &str) -> Result<Option<u64>, Str
     Ok(None)
 }
 
+/// First byte of a `Content-Range: bytes <start>-<end>/<total>` reply, i.e. where the
+/// server's body actually starts. `None` for unparseable or unsatisfied (`bytes */N`) ranges.
+pub(crate) fn parse_content_range_start(header: Option<&str>) -> Option<u64> {
+    let value = header?.trim();
+    let range = value.strip_prefix("bytes")?.trim_start();
+    let (start, _) = range.split_once('-')?;
+    start.trim().parse().ok()
+}
+
 pub(crate) fn parse_content_range_total(header: Option<&str>) -> Option<u64> {
     // e.g. "bytes 0-0/123456789"
     let value = header?;
@@ -110,4 +119,26 @@ pub(crate) fn parse_content_range_total(header: Option<&str>) -> Option<u64> {
         return None;
     }
     total.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn content_range_start_and_total() {
+        assert_eq!(
+            parse_content_range_start(Some("bytes 100-199/200")),
+            Some(100)
+        );
+        assert_eq!(
+            parse_content_range_total(Some("bytes 100-199/200")),
+            Some(200)
+        );
+        assert_eq!(parse_content_range_start(Some("bytes 0-0/*")), Some(0));
+        assert_eq!(parse_content_range_total(Some("bytes 0-0/*")), None);
+        assert_eq!(parse_content_range_start(Some("bytes */200")), None);
+        assert_eq!(parse_content_range_total(Some("bytes */200")), Some(200));
+        assert_eq!(parse_content_range_start(None), None);
+    }
 }

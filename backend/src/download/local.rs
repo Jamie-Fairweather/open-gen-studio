@@ -1,36 +1,55 @@
+use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::Path;
 
+/// How many leading bytes the error-page sniff reads. Enough to get past a BOM,
+/// leading whitespace and an XML prolog, and to see that a body is plain text.
+const SNIFF_LEN: usize = 512;
+
+/// Extensions whose real contents are text, so a JSON / XML body is not an error page there.
+const TEXT_EXTENSIONS: &[&str] = &[
+    "json", "txt", "py", "xml", "yaml", "yml", "md", "csv", "toml", "jinja", "cfg", "ini",
+];
+
+/// Size of a local file, or `None` when it does not exist.
 pub fn local_file_len(path: &Path) -> Option<u64> {
     fs::metadata(path).ok().map(|m| m.len())
 }
 
-/// True when a local model file looks like real weights (not an HTML error page).
+/// True when a local model file looks like real weights (not an HTML / XML / JSON error page).
 /// Size-only skip is unsafe: a resumed HF HTML gate + Range can match remote length.
 /// Note: truncated safetensors still pass - use [`local_file_complete`] before skipping downloads.
 pub fn local_file_usable(path: &Path) -> bool {
-    let Ok(mut file) = File::open(path) else {
+    file_usable_as(path, path)
+}
+
+/// [`local_file_usable`] for a file whose contents are judged by another name's extension,
+/// e.g. `model.safetensors.part` checked as `model.safetensors`.
+pub(crate) fn file_usable_as(path: &Path, name: &Path) -> bool {
+    let Ok(file) = File::open(path) else {
         return false;
     };
-    let mut head = [0u8; 16];
-    let Ok(n) = file.read(&mut head) else {
-        return false;
-    };
-    if n == 0 {
+    let mut head = Vec::with_capacity(SNIFF_LEN);
+    if file.take(SNIFF_LEN as u64).read_to_end(&mut head).is_err() || head.is_empty() {
         return false;
     }
-    if looks_like_html(&head[..n]) {
-        return false;
-    }
-    let is_st = path
+    let ext = name
         .extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("safetensors"));
-    if !is_st {
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    // Configs, tokenizers and scripts are legitimately JSON / XML; only an HTML page is wrong.
+    if TEXT_EXTENSIONS.contains(&ext.as_str()) {
+        return !looks_like_html(&head);
+    }
+    if looks_like_error_body(&head) {
+        return false;
+    }
+    if ext != "safetensors" {
         return true;
     }
-    if n < 8 {
+    if head.len() < 9 {
         return false;
     }
     let header_len = u64::from_le_bytes(head[0..8].try_into().unwrap());
@@ -38,20 +57,21 @@ pub fn local_file_usable(path: &Path) -> bool {
     if !(2..=16 * 1024 * 1024).contains(&header_len) {
         return false;
     }
-    // JSON starts at byte 8 - already in `head` when we read ≥9 bytes.
-    if n > 8 {
-        return head[8] == b'{';
-    }
-    let mut first = [0u8; 1];
-    matches!(file.read_exact(&mut first), Ok(())) && first[0] == b'{'
+    // The JSON header starts at byte 8.
+    head[8] == b'{'
 }
 
 /// Usable **and** fully present. Truncated safetensors keep a valid header but miss tensor bytes.
 pub fn local_file_complete(path: &Path) -> bool {
-    if !local_file_usable(path) {
+    file_complete_as(path, path)
+}
+
+/// [`local_file_complete`] for a file judged by another name's extension (see [`file_usable_as`]).
+pub(crate) fn file_complete_as(path: &Path, name: &Path) -> bool {
+    if !file_usable_as(path, name) {
         return false;
     }
-    let is_st = path
+    let is_st = name
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("safetensors"));
@@ -59,6 +79,52 @@ pub fn local_file_complete(path: &Path) -> bool {
         return true;
     }
     safetensors_payload_complete(path)
+}
+
+/// True when `dest` is a finished copy of a remote file: complete on disk, the remote size
+/// is known and equal, and (when given) the SHA-256 matches. A file that fails its hash
+/// is deleted so the next attempt downloads it again instead of trusting it.
+///
+/// An unknown remote size (offline, HEAD blocked) never counts as a match.
+pub(crate) fn finished_file_matches(
+    dest: &Path,
+    remote_len: Option<u64>,
+    expected_sha256: Option<&str>,
+) -> bool {
+    if !local_file_complete(dest) {
+        return false;
+    }
+    let Some(remote_len) = remote_len else {
+        return false;
+    };
+    if local_file_len(dest) != Some(remote_len) {
+        return false;
+    }
+    if let Some(expected) = expected_sha256 {
+        let matches = sha256_file(dest)
+            .map(|actual| actual.eq_ignore_ascii_case(expected.trim()))
+            .unwrap_or(false);
+        if !matches {
+            let _ = fs::remove_file(dest);
+            return false;
+        }
+    }
+    true
+}
+
+/// Hex SHA-256 of a file's contents.
+pub(crate) fn sha256_file(path: &Path) -> Result<String, String> {
+    let mut file = File::open(path).map_err(|e| e.to_string())?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
 }
 
 /// Verify file length covers every tensor listed in the safetensors JSON header.
@@ -108,8 +174,43 @@ pub(crate) fn safetensors_payload_complete(path: &Path) -> bool {
     file_len >= 8 + header_len + max_end
 }
 
+/// Drop a UTF-8 BOM and leading ASCII whitespace so the sniffers see the first real byte.
+fn strip_text_preamble(bytes: &[u8]) -> &[u8] {
+    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    let start = bytes
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .unwrap_or(bytes.len());
+    &bytes[start..]
+}
+
+/// UTF-16 text behind a BOM, re-read as the single-byte characters it carries,
+/// so `<html` in a UTF-16 page still matches. `None` without a UTF-16 BOM.
+fn utf16_as_ascii(bytes: &[u8]) -> Option<Vec<u8>> {
+    let (body, little_endian) = match bytes.strip_prefix(&[0xFF, 0xFE]) {
+        Some(rest) => (rest, true),
+        None => (bytes.strip_prefix(&[0xFE, 0xFF])?, false),
+    };
+    Some(
+        body.chunks_exact(2)
+            .map(|pair| if little_endian { pair[0] } else { pair[1] })
+            .collect(),
+    )
+}
+
+/// True when the bytes are plausibly text: no NULs or control characters other than whitespace.
+fn is_plain_text(bytes: &[u8]) -> bool {
+    bytes
+        .iter()
+        .all(|&b| b >= 0x20 || matches!(b, b'\t' | b'\n' | b'\r'))
+}
+
+/// True when the bytes start like an HTML page (after any BOM or leading whitespace).
 pub(crate) fn looks_like_html(bytes: &[u8]) -> bool {
-    let lower: Vec<u8> = bytes
+    if let Some(ascii) = utf16_as_ascii(bytes) {
+        return looks_like_html(&ascii);
+    }
+    let lower: Vec<u8> = strip_text_preamble(bytes)
         .iter()
         .map(|b| b.to_ascii_lowercase())
         .take(64)
@@ -119,15 +220,46 @@ pub(crate) fn looks_like_html(bytes: &[u8]) -> bool {
         || lower.windows(6).any(|w| w == b"<html ")
 }
 
+/// True when the bytes look like an HTML, XML or JSON error body rather than binary weights.
+/// Catches BOM-prefixed pages, S3/R2 `<?xml …><Error>` bodies and `{"error": …}` API replies.
+pub(crate) fn looks_like_error_body(bytes: &[u8]) -> bool {
+    if let Some(ascii) = utf16_as_ascii(bytes) {
+        return looks_like_error_body(&ascii);
+    }
+    if looks_like_html(bytes) {
+        return true;
+    }
+    let text = strip_text_preamble(bytes);
+    let markup_or_json = matches!(text.first(), Some(b'<' | b'{' | b'['));
+    // Binary weights / archives may start with one of these bytes, but never stay
+    // plain text for the whole sniffed window.
+    markup_or_json && is_plain_text(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Write;
+    use std::path::PathBuf;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("oga-dl-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn minimal_safetensors() -> Vec<u8> {
+        let header = br#"{"a":{"dtype":"F32","shape":[1],"data_offsets":[0,4]}}"#;
+        let mut out = (header.len() as u64).to_le_bytes().to_vec();
+        out.extend_from_slice(header);
+        out.extend_from_slice(&[0u8; 4]);
+        out
+    }
 
     #[test]
     fn rejects_html_prefix_as_unusable() {
-        let dir = std::env::temp_dir().join(format!("oga-dl-html-{}", std::process::id()));
-        let _ = fs::create_dir_all(&dir);
+        let dir = temp_dir("html");
         let path = dir.join("fake.safetensors");
         let mut f = File::create(&path).unwrap();
         f.write_all(b"<!doctype html><html><body>login</body></html>")
@@ -139,15 +271,9 @@ mod tests {
 
     #[test]
     fn accepts_minimal_safetensors_header() {
-        let dir = std::env::temp_dir().join(format!("oga-dl-ok-{}", std::process::id()));
-        let _ = fs::create_dir_all(&dir);
+        let dir = temp_dir("ok");
         let path = dir.join("ok.safetensors");
-        let header = br#"{"a":{"dtype":"F32","shape":[1],"data_offsets":[0,4]}}"#;
-        let mut f = File::create(&path).unwrap();
-        f.write_all(&(header.len() as u64).to_le_bytes()).unwrap();
-        f.write_all(header).unwrap();
-        f.write_all(&[0u8; 4]).unwrap();
-        drop(f);
+        fs::write(&path, minimal_safetensors()).unwrap();
         assert!(local_file_usable(&path));
         assert!(local_file_complete(&path));
         let _ = fs::remove_dir_all(&dir);
@@ -155,17 +281,107 @@ mod tests {
 
     #[test]
     fn rejects_truncated_safetensors_payload() {
-        let dir = std::env::temp_dir().join(format!("oga-dl-trunc-{}", std::process::id()));
-        let _ = fs::create_dir_all(&dir);
+        let dir = temp_dir("trunc");
         let path = dir.join("trunc.safetensors");
-        let header = br#"{"a":{"dtype":"F32","shape":[1],"data_offsets":[0,4]}}"#;
-        let mut f = File::create(&path).unwrap();
-        f.write_all(&(header.len() as u64).to_le_bytes()).unwrap();
-        f.write_all(header).unwrap();
+        let mut bytes = minimal_safetensors();
         // Missing the 4 payload bytes.
-        drop(f);
+        bytes.truncate(bytes.len() - 4);
+        fs::write(&path, bytes).unwrap();
         assert!(local_file_usable(&path));
         assert!(!local_file_complete(&path));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn judges_part_file_by_final_name() {
+        let dir = temp_dir("part-as");
+        let part = dir.join("ok.safetensors.part");
+        fs::write(&part, minimal_safetensors()).unwrap();
+        assert!(file_complete_as(&part, &dir.join("ok.safetensors")));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sniff_catches_bom_xml_and_json_error_bodies() {
+        let mut bom_html = vec![0xEF, 0xBB, 0xBF];
+        bom_html.extend_from_slice(b"\r\n  <!DOCTYPE html><html><body>gate</body></html>");
+        assert!(looks_like_error_body(&bom_html));
+
+        let xml =
+            b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>AccessDenied</Code></Error>";
+        assert!(looks_like_error_body(xml));
+
+        let json = b"{\"error\":\"Repository not found\"}";
+        assert!(looks_like_error_body(json));
+        assert!(looks_like_error_body(b"  [{\"message\":\"rate limited\"}]"));
+
+        let utf16: Vec<u8> = [0xFF, 0xFE]
+            .into_iter()
+            .chain("<html><body>x</body></html>".bytes().flat_map(|b| [b, 0]))
+            .collect();
+        assert!(looks_like_error_body(&utf16));
+    }
+
+    #[test]
+    fn sniff_accepts_binary_formats() {
+        assert!(!looks_like_error_body(&minimal_safetensors()));
+        assert!(!looks_like_error_body(b"PK\x03\x04\x14\x00\x00\x00archive"));
+        assert!(!looks_like_error_body(b"GGUF\x03\x00\x00\x00\x00\x00"));
+        // A binary file that happens to start with `{` still has non-text bytes.
+        assert!(!looks_like_error_body(b"{\x00\x01\x02\x7f\xff"));
+    }
+
+    #[test]
+    fn non_safetensors_error_bodies_are_unusable() {
+        let dir = temp_dir("json-body");
+        let pth = dir.join("model.pth");
+        fs::write(&pth, b"{\"error\":\"Unauthorized\"}").unwrap();
+        assert!(!local_file_usable(&pth));
+        let gguf = dir.join("model.gguf");
+        fs::write(&gguf, b"\xEF\xBB\xBF<?xml version=\"1.0\"?><Error/>").unwrap();
+        assert!(!local_file_usable(&gguf));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn text_files_may_be_json_but_not_html() {
+        let dir = temp_dir("text-ext");
+        let config = dir.join("config.json");
+        fs::write(&config, b"{\"model_type\":\"qwen\"}").unwrap();
+        assert!(local_file_complete(&config));
+        fs::write(&config, b"<!doctype html><html></html>").unwrap();
+        assert!(!local_file_usable(&config));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn finished_file_needs_known_matching_remote_size() {
+        let dir = temp_dir("finished");
+        let path = dir.join("m.safetensors");
+        let bytes = minimal_safetensors();
+        fs::write(&path, &bytes).unwrap();
+        let len = bytes.len() as u64;
+        assert!(finished_file_matches(&path, Some(len), None));
+        assert!(!finished_file_matches(&path, None, None));
+        assert!(!finished_file_matches(&path, Some(len + 1), None));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn finished_file_with_wrong_hash_is_deleted() {
+        let dir = temp_dir("finished-hash");
+        let path = dir.join("m.safetensors");
+        let bytes = minimal_safetensors();
+        fs::write(&path, &bytes).unwrap();
+        let len = bytes.len() as u64;
+        let good = sha256_file(&path).unwrap();
+        assert!(finished_file_matches(&path, Some(len), Some(&good)));
+        assert!(!finished_file_matches(
+            &path,
+            Some(len),
+            Some(&"0".repeat(64))
+        ));
+        assert!(!path.exists());
         let _ = fs::remove_dir_all(&dir);
     }
 }

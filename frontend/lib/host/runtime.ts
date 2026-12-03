@@ -84,6 +84,11 @@ export async function stopComfyui(): Promise<RuntimeInstall> {
   return commands.stopComfyui()
 }
 
+/** Reveal ComfyUI's log in the OS file manager via `reveal_comfyui_log`; returns its path. */
+export async function revealComfyuiLog(): Promise<string> {
+  return commands.revealComfyuiLog()
+}
+
 /** Live ComfyUI health / port via `comfyui_status`. */
 export async function comfyuiStatus(): Promise<ComfyStatus> {
   return commands.comfyuiStatus()

@@ -215,8 +215,8 @@ fn read_blueprint(dir: &Path, models_root: &Path, probe_remote: bool) -> Option<
             if local == remote {
                 models_ready += 1;
             }
-        } else if local > 0 && download::local_file_usable(&dest) {
-            // No cached remote size yet - still treat a usable local file as ready
+        } else if local > 0 && download::local_file_complete(&dest) {
+            // No cached remote size yet - still treat a complete local file as ready
             // so Generate works before the background size probe finishes.
             models_ready += 1;
         }

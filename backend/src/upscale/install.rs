@@ -51,7 +51,9 @@ pub(crate) fn ensure_supir_sdxl(app: &AppHandle) -> Result<(), String> {
     let dest = comfy::models_dir(app)?
         .join("checkpoints")
         .join(SUPIR_SDXL_FILENAME);
-    if download::local_file_usable(&dest) {
+    // Skip only when the remote size is known and matches; never trust a file offline.
+    download::sync_provider_tokens(app);
+    if download::already_downloaded(SUPIR_SDXL_URL, &dest, None) {
         return Ok(());
     }
 

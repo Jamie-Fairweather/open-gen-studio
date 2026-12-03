@@ -2,6 +2,7 @@
 
 mod api;
 mod plan;
+mod runtime_job;
 mod steps;
 mod types;
 mod worker;

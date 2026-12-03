@@ -12,7 +12,7 @@ const host = await vi.hoisted(async () => {
     })),
     runtimePinsStatus: vi.fn(async () => pins("v9")),
     installComfyui: vi.fn(async () =>
-      makeRuntimeInstall({ status: "installing" })
+      makeRuntimeInstall({ installState: "installing" })
     ),
     startComfyui: vi.fn(async () => makeRuntimeInstall({ status: "running" })),
     stopComfyui: vi.fn(async () => makeRuntimeInstall({ status: "stopped" })),
@@ -37,65 +37,65 @@ vi.mock("@/lib/notify", async () => {
   return createNotifyMock()
 })
 
-import { notifyError, notifyInfo, notifyProgress } from "@/lib/notify"
+import type { RuntimeInstall } from "@/lib/host"
+import {
+  notifyDismiss,
+  notifyError,
+  notifyInfo,
+  notifyProgress,
+} from "@/lib/notify"
 import { createTestStudioStore } from "@/test/create-test-store"
 import { canAutoStartComfy } from "./runtime"
 
 beforeEach(() => vi.clearAllMocks())
 
+function comfy(partial: Partial<RuntimeInstall> = {}): RuntimeInstall {
+  return {
+    id: "comfy",
+    engine: "comfyui",
+    version: "v1",
+    installPath: "C:/comfy",
+    port: 8188,
+    installState: "installed",
+    status: "stopped",
+    error: null,
+    lastStartError: null,
+    createdAt: 0,
+    updatedAt: 0,
+    ...partial,
+  }
+}
+
 describe("canAutoStartComfy", () => {
-  it("requires installed ready runtime and no runtime download job", () => {
+  it("requires installed stopped runtime and no runtime download job", () => {
     expect(canAutoStartComfy([])).toBe(false)
+    expect(canAutoStartComfy([comfy({ installPath: "" })])).toBe(false)
+    expect(canAutoStartComfy([comfy({ status: "running" })])).toBe(false)
+    expect(canAutoStartComfy([comfy({ installState: "installing" })])).toBe(
+      false
+    )
+    expect(canAutoStartComfy([comfy({ installState: "failed" })])).toBe(false)
+    expect(canAutoStartComfy([comfy()])).toBe(true)
     expect(
-      canAutoStartComfy([
-        {
-          engine: "comfyui",
-          status: "ready",
-          installPath: "",
-        } as never,
-      ])
+      canAutoStartComfy([comfy()], {
+        active: { kind: "runtime" },
+        queued: [],
+      })
     ).toBe(false)
     expect(
-      canAutoStartComfy([
-        {
-          engine: "comfyui",
-          status: "running",
-          installPath: "C:/comfy",
-        } as never,
-      ])
+      canAutoStartComfy([comfy()], {
+        active: null,
+        queued: [{ kind: "runtime" }],
+      })
     ).toBe(false)
+  })
+
+  it("waits for Start again after a failed start instead of retrying", () => {
     expect(
-      canAutoStartComfy([
-        {
-          engine: "comfyui",
-          status: "ready",
-          installPath: "C:/comfy",
-        } as never,
-      ])
-    ).toBe(true)
-    expect(
-      canAutoStartComfy(
-        [
-          {
-            engine: "comfyui",
-            status: "ready",
-            installPath: "C:/comfy",
-          } as never,
-        ],
-        { active: { kind: "runtime" }, queued: [] }
-      )
-    ).toBe(false)
-    expect(
-      canAutoStartComfy(
-        [
-          {
-            engine: "comfyui",
-            status: "ready",
-            installPath: "C:/comfy",
-          } as never,
-        ],
-        { active: null, queued: [{ kind: "runtime" }] }
-      )
+      canAutoStartComfy([comfy({ lastStartError: "did not become healthy" })], {
+        active: null,
+        queued: [],
+      })
     ).toBe(false)
   })
 })
@@ -173,17 +173,17 @@ describe("createRuntimeSlice", () => {
     host.startComfyui.mockRejectedValueOnce(new Error("bad"))
     await store.getState().handleStartComfy()
     expect(store.getState().comfyHealthy).toBe(false)
+    // The "Starting runtime" spinner becomes the error (same toast id), not a second toast.
+    expect(notifyError).toHaveBeenLastCalledWith(
+      "bad",
+      "Failed to start runtime",
+      "runtime"
+    )
     host.startComfyui.mockRejectedValueOnce("plain-start")
     await store.getState().handleStartComfy()
 
     store.setState({
-      runtimes: [
-        {
-          engine: "comfyui",
-          status: "ready",
-          installPath: "C:/comfy",
-        } as never,
-      ],
+      runtimes: [comfy()],
       downloadSnapshot: { active: null, queued: [], history: [] },
     })
     host.startComfyui.mockClear()
@@ -192,6 +192,7 @@ describe("createRuntimeSlice", () => {
 
     await store.getState().handleStopComfy()
     expect(store.getState().comfyHealthy).toBe(false)
+    expect(notifyDismiss).toHaveBeenCalledWith("runtime")
     host.stopComfyui.mockRejectedValueOnce(new Error("stop"))
     await store.getState().handleStopComfy()
     expect(store.getState().runtimeBusy).toBe(false)

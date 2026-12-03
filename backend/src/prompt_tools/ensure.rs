@@ -5,7 +5,7 @@ use super::types::{
     QWENVL_MODEL_ID, QWENVL_MODEL_NAME,
 };
 use crate::comfy::{self, ProcessState};
-use crate::db::{Db, RuntimeInstall};
+use crate::db::{Db, RuntimeInstall, RuntimeStatus};
 use crate::download;
 use crate::upscale;
 use serde_json::Value;
@@ -303,7 +303,7 @@ fn ensure_qwenvl_weights(app: &AppHandle) -> Result<bool, String> {
         if download::local_file_complete(&dest) {
             continue;
         }
-        let resume = dest.is_file();
+        let resume = download::part_path(&dest).is_file();
         emit_progress(
             app,
             "download",
@@ -419,9 +419,12 @@ pub(crate) fn ensure_comfy_running(
         comfy::start(app, processes, runtime, port)?;
         comfy::wait_until_healthy(processes, port, 90)?;
         if let Ok(db) = db.lock() {
-            if let Ok(updated) =
-                db.update_runtime_status(&runtime.id, "running", Some(port as i64), None)
-            {
+            if let Ok(updated) = db.update_runtime_status(
+                &runtime.id,
+                RuntimeStatus::Running,
+                Some(port as i64),
+                None,
+            ) {
                 let _ = app.emit("runtimes://updated", &updated);
             }
         }

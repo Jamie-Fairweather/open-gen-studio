@@ -5,6 +5,7 @@ import Link from "next/link"
 import type { ReactNode } from "react"
 import { BrandMark } from "@/components/brand/brand-mark"
 import { JobQueueRail } from "@/components/job-queue-chrome"
+import { RuntimeStartBanner } from "@/components/studio/runtime-start-banner"
 import { StudioDialogs } from "@/components/studio/studio-dialogs"
 import { useStudioStore } from "@/components/studio/store"
 import {
@@ -118,6 +119,8 @@ export function StudioChrome({ children }: { children: ReactNode }) {
           </div>
         </nav>
       </Titlebar>
+
+      <RuntimeStartBanner />
 
       <div className="relative min-h-0 flex-1 overflow-hidden">{children}</div>
 

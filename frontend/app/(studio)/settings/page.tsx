@@ -13,6 +13,7 @@ export default function SettingsStudioPage() {
       comfyHealthy: s.comfyHealthy,
       runtimeMessage: s.runtimeMessage,
       runtimeBusy: s.runtimeBusy,
+      activeJobCount: s.jobQueue.length,
       onInstallComfy: s.handleInstallComfy,
       onStartComfy: s.handleStartComfy,
       onStopComfy: s.handleStopComfy,
@@ -44,6 +45,7 @@ export default function SettingsStudioPage() {
         comfyHealthy={settings.comfyHealthy}
         runtimeMessage={settings.runtimeMessage}
         runtimeBusy={settings.runtimeBusy}
+        activeJobCount={settings.activeJobCount}
         onInstallComfy={() => void settings.onInstallComfy()}
         onStartComfy={() => void settings.onStartComfy()}
         onStopComfy={() => void settings.onStopComfy()}

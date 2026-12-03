@@ -198,11 +198,13 @@ function readyComfy() {
   return {
     id: "r1",
     engine: "comfyui",
-    status: "ready",
+    installState: "installed",
+    status: "stopped",
     installPath: "C:/comfy",
     version: "v1",
     port: 8188,
     error: null,
+    lastStartError: null as string | null,
     createdAt: 0,
     updatedAt: 0,
   }
@@ -896,6 +898,67 @@ describe("OnboardingOverlay", () => {
     }
   })
 
+  it("stays up until the runtime job ends, even with a Blueprint already installed", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      host.listSettings.mockResolvedValue({
+        ui_onboarding_v1: JSON.stringify({
+          step: "install",
+          blueprintId: "krea2-turbo",
+          hfSkipped: true,
+        }),
+      })
+      store.blueprints = [{ ...store.blueprints[0], modelsReady: 1 }] as never[]
+      // First install: placeholder row, no path yet.
+      store.runtimes = [
+        { ...readyComfy(), installPath: "", installState: "installing" },
+      ] as never[]
+      const { rerender } = render(<OnboardingOverlay />)
+      expect(await screen.findByText("Installing ComfyUI")).toBeInTheDocument()
+
+      // Configure wrote the path; extensions are still installing.
+      store.runtimes = [
+        { ...readyComfy(), installState: "installing" },
+      ] as never[]
+      rerender(<OnboardingOverlay />)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500)
+      })
+      expect(
+        screen.getByRole("dialog", { name: "Set up Open Gen Studio" })
+      ).toBeInTheDocument()
+
+      // Job finished.
+      store.runtimes = [readyComfy()] as never[]
+      rerender(<OnboardingOverlay />)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500)
+      })
+      await waitFor(() => {
+        expect(
+          screen.queryByRole("dialog", { name: "Set up Open Gen Studio" })
+        ).toBeNull()
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("does not come back for a failed start", () => {
+    store.blueprints = [{ ...store.blueprints[0], modelsReady: 1 }] as never[]
+    store.runtimes = [
+      {
+        ...readyComfy(),
+        lastStartError: "ComfyUI did not become healthy on port 8188 in time.",
+      },
+    ] as never[]
+    render(<OnboardingOverlay />)
+    expect(
+      screen.queryByRole("dialog", { name: "Set up Open Gen Studio" })
+    ).toBeNull()
+    expect(store.handleInstallComfy).not.toHaveBeenCalled()
+  })
+
   it("shows retry for Comfy install errors", async () => {
     const user = userEvent.setup()
     host.listSettings.mockResolvedValue({
@@ -908,7 +971,7 @@ describe("OnboardingOverlay", () => {
     store.runtimes = [
       {
         ...readyComfy(),
-        status: "error",
+        installState: "failed",
         error: "boom",
       },
     ] as never[]
@@ -932,7 +995,7 @@ describe("OnboardingOverlay", () => {
     store.runtimes = [
       {
         ...readyComfy(),
-        status: "error",
+        installState: "failed",
         error: "boom",
       },
     ] as never[]
@@ -1187,7 +1250,7 @@ describe("OnboardingOverlay", () => {
     expect(store.handleInstallComfy).not.toHaveBeenCalled()
   })
 
-  it("keeps ComfyUI title while extensions run after runtime is marked ready", async () => {
+  it("keeps ComfyUI title while extensions run after configure wrote the path", async () => {
     host.listSettings.mockResolvedValue({
       ui_onboarding_v1: JSON.stringify({
         step: "install",
@@ -1195,8 +1258,10 @@ describe("OnboardingOverlay", () => {
         hfSkipped: true,
       }),
     })
-    // Configure step marks DB status ready before the extensions step finishes.
-    store.runtimes = [readyComfy()] as never[]
+    // Configure wrote the install path; the row stays "installing" until the job ends.
+    store.runtimes = [
+      { ...readyComfy(), installState: "installing" },
+    ] as never[]
     store.downloadSnapshot = {
       active: {
         kind: "runtime",

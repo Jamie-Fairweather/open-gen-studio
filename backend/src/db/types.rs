@@ -24,6 +24,71 @@ pub struct GalleryItem {
     pub created_at: i64,
 }
 
+/// Whether the runtime files on disk are usable. Only `failed` / `installing` gate the studio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum RuntimeInstallState {
+    /// Files are in place; the runtime can be started.
+    Installed,
+    /// A runtime download job is running (or paused) and may be wiping the folder.
+    Installing,
+    /// The last install job failed; `RuntimeInstall::error` says why.
+    Failed,
+}
+
+impl RuntimeInstallState {
+    /// Value stored in `runtime_installs.install_state`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Installed => "installed",
+            Self::Installing => "installing",
+            Self::Failed => "failed",
+        }
+    }
+
+    /// Parse the stored column; unknown values read as `Failed` so they never pass as usable.
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "installed" => Self::Installed,
+            "installing" => Self::Installing,
+            _ => Self::Failed,
+        }
+    }
+}
+
+/// ComfyUI process state. Kept apart from install state so a failed start never looks like a broken install.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum RuntimeStatus {
+    /// Not running (never started, stopped, or the last start failed).
+    Stopped,
+    /// Spawned and waiting for `/system_stats`.
+    Starting,
+    /// Healthy.
+    Running,
+}
+
+impl RuntimeStatus {
+    /// Value stored in `runtime_installs.status`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stopped => "stopped",
+            Self::Starting => "starting",
+            Self::Running => "running",
+        }
+    }
+
+    /// Parse the stored column; unknown values read as `Stopped`.
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "starting" => Self::Starting,
+            "running" => Self::Running,
+            _ => Self::Stopped,
+        }
+    }
+}
+
+/// One installed runtime engine (ComfyUI): install state plus a separate process state.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeInstall {
@@ -32,10 +97,35 @@ pub struct RuntimeInstall {
     pub version: String,
     pub install_path: String,
     pub port: Option<i64>,
-    pub status: String,
+    pub install_state: RuntimeInstallState,
+    pub status: RuntimeStatus,
+    /// Why the last install failed. Only set while `install_state` is `failed`.
     pub error: Option<String>,
+    /// Why the last start failed. Cleared by the next start; never gates the studio.
+    pub last_start_error: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+impl RuntimeInstall {
+    /// `Ok` when the install can run jobs or be started.
+    ///
+    /// # Errors
+    /// A user-facing reason when there is no install path, an install is running, or it failed.
+    pub fn ensure_installed(&self) -> Result<(), String> {
+        match self.install_state {
+            RuntimeInstallState::Installing => {
+                Err("ComfyUI is being installed - wait for it to finish (see Downloads)".into())
+            }
+            RuntimeInstallState::Failed => {
+                Err("ComfyUI install failed - open Settings to reinstall".into())
+            }
+            RuntimeInstallState::Installed if self.install_path.is_empty() => {
+                Err("ComfyUI install is not ready - open Settings".into())
+            }
+            RuntimeInstallState::Installed => Ok(()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

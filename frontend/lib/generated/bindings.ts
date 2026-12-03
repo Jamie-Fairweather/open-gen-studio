@@ -80,9 +80,14 @@ export const commands = {
    *  Already-downloaded archives still appear as a completed download step.
    */
   installComfyui: () => __TAURI_INVOKE<RuntimeInstall>("install_comfyui"),
-  /**  Spawns ComfyUI and returns immediately; health wait runs in a background thread. */
+  /**
+   *  Spawns ComfyUI and returns immediately; health wait runs in a background thread.
+   *  A failed start only sets `last_start_error`; the install stays usable.
+   */
   startComfyui: () => __TAURI_INVOKE<RuntimeInstall>("start_comfyui"),
   stopComfyui: () => __TAURI_INVOKE<RuntimeInstall>("stop_comfyui"),
+  /**  Reveal ComfyUI's stdout/stderr log in the OS file manager (Start-failed banner → View log). */
+  revealComfyuiLog: () => __TAURI_INVOKE<string>("reveal_comfyui_log"),
   comfyuiStatus: () => __TAURI_INVOKE<ComfyStatus>("comfyui_status"),
   /**  Expected vs installed pins for ComfyUI + managed custom nodes (Settings). */
   runtimePinsStatus: () =>
@@ -710,17 +715,31 @@ export type RunPromptEnhanceArgs = {
   mode: string | null
 }
 
+/**  One installed runtime engine (ComfyUI): install state plus a separate process state. */
 export type RuntimeInstall = {
   id: string
   engine: string
   version: string
   installPath: string
   port: number | null
-  status: string
+  installState: RuntimeInstallState
+  status: RuntimeStatus
+  /**  Why the last install failed. Only set while `install_state` is `failed`. */
   error: string | null
+  /**  Why the last start failed. Cleared by the next start; never gates the studio. */
+  lastStartError: string | null
   createdAt: number
   updatedAt: number
 }
+
+/**  Whether the runtime files on disk are usable. Only `failed` / `installing` gate the studio. */
+export type RuntimeInstallState =
+  /**  Files are in place; the runtime can be started. */
+  | "installed"
+  /**  A runtime download job is running (or paused) and may be wiping the folder. */
+  | "installing"
+  /**  The last install job failed; `RuntimeInstall::error` says why. */
+  | "failed"
 
 export type RuntimePinsStatus = {
   comfy: PinStatus
@@ -732,6 +751,15 @@ export type RuntimeProgress = {
   stage: string
   message: string
 }
+
+/**  ComfyUI process state. Kept apart from install state so a failed start never looks like a broken install. */
+export type RuntimeStatus =
+  /**  Not running (never started, stopped, or the last start failed). */
+  | "stopped"
+  /**  Spawned and waiting for `/system_stats`. */
+  | "starting"
+  /**  Healthy. */
+  | "running"
 
 export type SaveUserBlueprintArgs = {
   id: string
@@ -746,6 +774,11 @@ export type SaveUserBlueprintArgs = {
   scheduler?: string
   capabilities?: RecipeCapabilities
   defaults?: any
+  /**
+   *  True when saving a new blueprint: the save is refused if the id is already
+   *  used (ignoring case) instead of overwriting that pack. False when editing.
+   */
+  createNew: boolean
 }
 
 export type SaveUserLoraArgs = {
@@ -757,6 +790,11 @@ export type SaveUserLoraArgs = {
   strengthMin?: number | null
   strengthMax?: number | null
   variants: LoraVariant[]
+  /**
+   *  True when saving a new pack: the save is refused if the id is already used
+   *  (ignoring case) instead of overwriting that pack. False when editing.
+   */
+  createNew: boolean
 }
 
 export type SetDataDirResult = {

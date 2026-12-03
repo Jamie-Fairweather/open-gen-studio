@@ -206,6 +206,7 @@ describe("app pages", () => {
       navigateTab: vi.fn(),
       comfyHealthy: false,
       runtimeBusy: false,
+      jobQueue: [],
       handleInstallComfy: vi.fn(async () => {}),
       handleStartComfy: vi.fn(async () => {}),
       handleStopComfy: vi.fn(async () => {}),

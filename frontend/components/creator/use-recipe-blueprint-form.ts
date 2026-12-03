@@ -1,12 +1,12 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import type { PendingThumbnail } from "./creator-thumbnail-field"
+import { cleanIdInput, slugify } from "./pack-id"
 import {
   draftsForArch,
   filenameFromUrl,
   needsProviderResolve,
-  slugify,
   type ModelDraft,
 } from "./recipe-form-helpers"
 import {
@@ -32,6 +32,8 @@ export function useRecipeBlueprintForm({
   onEditCleared,
 }: UseRecipeBlueprintFormArgs) {
   const [busy, setBusy] = useState(false)
+  // Set synchronously so a second click before the re-render cannot start another save.
+  const savingRef = useRef(false)
   const [loadingEdit, setLoadingEdit] = useState(() => Boolean(editBlueprintId))
   const [name, setName] = useState("")
   const [idManual, setIdManual] = useState("")
@@ -59,7 +61,11 @@ export function useRecipeBlueprintForm({
     () => ARCHES.find((a) => a.id === archId) ?? ARCHES[0],
     [archId]
   )
-  const id = editing || idTouched ? idManual : slugify(name)
+  const id = editing || idTouched ? idManual : slugify(name, "blueprint")
+
+  function setIdFromInput(raw: string) {
+    setIdManual(cleanIdInput(raw))
+  }
 
   function applyArch(nextId: ArchId) {
     const next = ARCHES.find((a) => a.id === nextId) ?? ARCHES[0]
@@ -191,13 +197,28 @@ export function useRecipeBlueprintForm({
     }
   }
 
+  /** Save once: the button stays disabled from the first click until the save finishes. */
   async function handleSave() {
+    if (savingRef.current) return
     const trimmedId = id.trim()
     if (!trimmedId || !name.trim()) {
       notifyError("Name and id are required")
       return
     }
 
+    savingRef.current = true
+    setBusy(true)
+    try {
+      await saveBlueprint(trimmedId)
+    } catch (e) {
+      notifyError(e instanceof Error ? e.message : String(e), "Save failed")
+    } finally {
+      savingRef.current = false
+      setBusy(false)
+    }
+  }
+
+  async function saveBlueprint(trimmedId: string) {
     // Resolve provider page URLs (CivitAI, …) so filenames are real file names.
     const resolvedFilenames = new Map<string, string>()
     for (const m of models) {
@@ -299,45 +320,37 @@ export function useRecipeBlueprintForm({
       defaults.cfgOverrideEnd = arch.defaults.cfgOverrideEnd
     }
 
-    setBusy(true)
-    try {
-      await saveUserBlueprint({
-        id: trimmedId,
-        name: name.trim(),
-        category: "image",
-        description: description.trim(),
-        runtime: "comfyui",
-        flowType: "txt2img",
-        arch: arch.id,
-        sampler: sampler.trim() || arch.sampler,
-        scheduler: scheduler.trim() || arch.scheduler,
-        capabilities: {
-          ...arch.capabilities,
-          negative: arch.capabilities.negative ? allowNegative : false,
-        },
-        defaults,
-        models: modelEntries,
-      })
-      if (pendingThumb) {
-        const path = await setUserBlueprintThumbnail(
-          trimmedId,
-          pendingThumb.bytes,
-          pendingThumb.ext
-        )
-        URL.revokeObjectURL(pendingThumb.previewUrl)
-        setPendingThumb(null)
-        setThumbnailPath(path)
-      }
-      notifySuccess(
-        editing ? "Blueprint updated" : "Blueprint saved",
-        trimmedId
+    await saveUserBlueprint({
+      id: trimmedId,
+      name: name.trim(),
+      category: "image",
+      description: description.trim(),
+      runtime: "comfyui",
+      flowType: "txt2img",
+      arch: arch.id,
+      sampler: sampler.trim() || arch.sampler,
+      scheduler: scheduler.trim() || arch.scheduler,
+      capabilities: {
+        ...arch.capabilities,
+        negative: arch.capabilities.negative ? allowNegative : false,
+      },
+      defaults,
+      models: modelEntries,
+      // A new blueprint must never replace an existing one with the same id.
+      createNew: !editing,
+    })
+    if (pendingThumb) {
+      const path = await setUserBlueprintThumbnail(
+        trimmedId,
+        pendingThumb.bytes,
+        pendingThumb.ext
       )
-      onSaved(trimmedId)
-    } catch (e) {
-      notifyError(e instanceof Error ? e.message : String(e), "Save failed")
-    } finally {
-      setBusy(false)
+      URL.revokeObjectURL(pendingThumb.previewUrl)
+      setPendingThumb(null)
+      setThumbnailPath(path)
     }
+    notifySuccess(editing ? "Blueprint updated" : "Blueprint saved", trimmedId)
+    onSaved(trimmedId)
   }
 
   const missingSlots = arch.slots.filter((slot) => {
@@ -372,7 +385,7 @@ export function useRecipeBlueprintForm({
     name,
     setName,
     id,
-    setIdManual,
+    setIdManual: setIdFromInput,
     setIdTouched,
     description,
     setDescription,

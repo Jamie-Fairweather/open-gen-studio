@@ -1,7 +1,8 @@
 use crate::blueprints;
 use crate::comfy;
+use crate::comfy_queue;
 use crate::commands::AppState;
-use crate::db::DownloadStepRow;
+use crate::db::{DownloadStepRow, RuntimeInstall, RuntimeStatus};
 use crate::download;
 use crate::loras;
 use crate::prompt_tools;
@@ -32,13 +33,9 @@ pub(crate) fn seed_http_totals(app: &AppHandle, job_id: &str) {
         let Some(url) = spec.get("url").and_then(|v| v.as_str()) else {
             continue;
         };
-        let dest = spec.get("dest").and_then(|v| v.as_str()).map(PathBuf::from);
-        let total = blueprints::probe_remote_size(url).or_else(|| {
-            dest.as_ref()
-                .and_then(|p| p.metadata().ok().map(|m| m.len()))
-                .filter(|&n| n > 0)
-        });
-        let Some(total) = total else {
+        // Remote size only: a local file may be a leftover partial, and using its
+        // length as the total makes the job jump to ~100% early.
+        let Some(total) = blueprints::probe_remote_size(url) else {
             continue;
         };
         let state = app.state::<AppState>();
@@ -78,33 +75,29 @@ pub(crate) fn run_step(
                     .and_then(|v| v.as_str())
                     .ok_or("http step missing dest")?,
             );
-            if download::local_file_complete(&dest) {
+            let sha256 = spec.get("sha256").and_then(|v| v.as_str());
+            download::sync_provider_tokens(app);
+            // Skip only when the remote size is known and matches (and the hash, when
+            // given). Offline, an existing file is re-fetched rather than trusted.
+            if download::already_downloaded(url, &dest, sha256) {
                 let len = dest.metadata().map(|m| m.len()).unwrap_or(0);
-                // When remote size is known, only skip if the file fully matches
-                // (avoids treating a partial .7z / binary as done).
-                let remote = download::remote_content_length(url).ok().flatten();
-                let complete = match remote {
-                    Some(r) => len == r,
-                    None => true,
-                };
-                if complete {
-                    // Already on disk — mark complete so Downloads shows the step as done.
-                    let state = app.state::<AppState>();
-                    let db = state.db.lock().map_err(|e| e.to_string())?;
-                    let _ = db.update_download_step_status(
-                        &step.id,
-                        "done",
-                        None,
-                        Some(len as i64),
-                        Some(len as i64),
-                    );
-                    return Ok(());
-                }
+                // Already on disk — mark complete so Downloads shows the step as done.
+                let state = app.state::<AppState>();
+                let db = state.db.lock().map_err(|e| e.to_string())?;
+                let _ = db.update_download_step_status(
+                    &step.id,
+                    "done",
+                    None,
+                    Some(len as i64),
+                    Some(len as i64),
+                );
+                return Ok(());
             }
 
             // Probe size up front so the UI can show "done / total" and %.
-            download::sync_provider_tokens(app);
-            let existing = dest.metadata().map(|m| m.len() as i64).unwrap_or(0);
+            // Bytes so far live in the `.part` file until the download is verified.
+            let part = download::part_path(&dest);
+            let existing = part.metadata().map(|m| m.len() as i64).unwrap_or(0);
             let total = download::remote_content_length(url)
                 .ok()
                 .flatten()
@@ -127,10 +120,10 @@ pub(crate) fn run_step(
             let stop_t = stop.clone();
             let app_tick = app.clone();
             let sid = step.id.clone();
-            let dest_tick = dest.clone();
+            let part_tick = part.clone();
             let tick = thread::spawn(move || {
                 while !stop_t.load(Ordering::SeqCst) {
-                    if let Ok(meta) = std::fs::metadata(&dest_tick) {
+                    if let Ok(meta) = std::fs::metadata(&part_tick) {
                         let state = app_tick.state::<AppState>();
                         if let Ok(db) = state.db.lock() {
                             let _ = db.update_download_step_status(
@@ -147,12 +140,7 @@ pub(crate) fn run_step(
                 }
             });
 
-            let result = download::download_file(
-                app,
-                url,
-                &dest,
-                spec.get("sha256").and_then(|v| v.as_str()),
-            );
+            let result = download::download_file(app, url, &dest, sha256);
             stop.store(true, Ordering::SeqCst);
             let _ = tick.join();
             result?;
@@ -248,13 +236,7 @@ pub(crate) fn run_step(
                     } else {
                         comfy::install_portable_core(app, existing.as_ref(), false)?
                     };
-                    {
-                        let state = app.state::<AppState>();
-                        let db = state.db.lock().map_err(|e| e.to_string())?;
-                        let _ = db.upsert_runtime(&runtime);
-                    }
-                    let _ = app.emit("runtimes://updated", &runtime);
-                    Ok(())
+                    record_runtime_path(app, &runtime)
                 }
                 "runtime_extract" => {
                     let engine = spec
@@ -271,10 +253,40 @@ pub(crate) fn run_step(
                         let db = state.db.lock().map_err(|e| e.to_string())?;
                         db.get_runtime_by_engine(comfy::ENGINE)?
                     };
+                    // The GPU lane is held for this job; let a job already running finish
+                    // before ComfyUI is stopped under it.
+                    if comfy_queue::has_running_job() {
+                        comfy::emit_runtime_progress(
+                            app,
+                            "extract",
+                            "Waiting for the current job to finish…",
+                        );
+                    }
+                    comfy_queue::wait_for_running_job(|| {
+                        if download::is_cancelled() {
+                            Some("cancelled".into())
+                        } else if download::is_paused() {
+                            Some("paused".into())
+                        } else {
+                            None
+                        }
+                    })?;
                     // Stop any running Comfy before wipe/extract (Windows file locks).
                     {
                         let state = app.state::<AppState>();
                         let _ = comfy::stop(&state.processes);
+                        if let Some(ref rt) = existing {
+                            if rt.status != RuntimeStatus::Stopped {
+                                let db = state.db.lock().map_err(|e| e.to_string())?;
+                                let row = db.update_runtime_status(
+                                    &rt.id,
+                                    RuntimeStatus::Stopped,
+                                    rt.port,
+                                    None,
+                                )?;
+                                let _ = app.emit("runtimes://updated", &row);
+                            }
+                        }
                     }
                     if let Some(ref rt) = existing {
                         if !rt.install_path.is_empty() {
@@ -299,13 +311,7 @@ pub(crate) fn run_step(
                         db.get_runtime_by_engine(comfy::ENGINE)?
                     };
                     let runtime = comfy::configure_portable_core(app, existing.as_ref(), force)?;
-                    {
-                        let state = app.state::<AppState>();
-                        let db = state.db.lock().map_err(|e| e.to_string())?;
-                        let _ = db.upsert_runtime(&runtime);
-                    }
-                    let _ = app.emit("runtimes://updated", &runtime);
-                    Ok(())
+                    record_runtime_path(app, &runtime)
                 }
                 "runtime_python_deps" => {
                     let engine = spec
@@ -355,4 +361,19 @@ pub(crate) fn run_step(
         }
         other => Err(format!("unknown step kind: {other}")),
     }
+}
+
+/// Save the configured install path / version and emit the stored row. The row keeps
+/// reading "installing" until the whole runtime job ends (see `runtime_job`).
+fn record_runtime_path(app: &AppHandle, runtime: &RuntimeInstall) -> Result<(), String> {
+    let row = {
+        let state = app.state::<AppState>();
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.upsert_runtime(runtime)?;
+        db.get_runtime_by_engine(comfy::ENGINE)?
+    };
+    if let Some(row) = row {
+        let _ = app.emit("runtimes://updated", &row);
+    }
+    Ok(())
 }

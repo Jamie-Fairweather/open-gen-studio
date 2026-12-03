@@ -14,7 +14,10 @@ use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub use types::{DownloadJobRow, DownloadStepRow, GalleryItem, Job, RuntimeInstall};
+pub use types::{
+    DownloadJobRow, DownloadStepRow, GalleryItem, Job, RuntimeInstall, RuntimeInstallState,
+    RuntimeStatus,
+};
 
 pub struct Db {
     conn: Connection,

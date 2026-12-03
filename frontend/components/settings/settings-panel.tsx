@@ -38,6 +38,8 @@ type SettingsPanelProps = {
   comfyHealthy: boolean
   runtimeMessage: string | null
   runtimeBusy: boolean
+  /** Generate / Prompt Tools jobs on the GPU lane; Settings warns before Reinstall / Stop. */
+  activeJobCount?: number
   onInstallComfy: () => void
   onStartComfy: () => void
   onStopComfy: () => void
@@ -66,6 +68,7 @@ export function SettingsPanel({
   comfyHealthy,
   runtimeMessage,
   runtimeBusy,
+  activeJobCount,
   onInstallComfy,
   onStartComfy,
   onStopComfy,
@@ -174,6 +177,7 @@ export function SettingsPanel({
             comfyHealthy={comfyHealthy}
             runtimeMessage={runtimeMessage}
             runtimeBusy={runtimeBusy}
+            activeJobCount={activeJobCount}
             pins={pins}
             onInstallComfy={onInstallComfy}
             onStartComfy={onStartComfy}

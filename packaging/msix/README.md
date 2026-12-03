@@ -74,9 +74,11 @@ internet:
    - `.oga_node_pin` marker; `git` only as fallback.
 3. **Long paths** — MSIX AppData under `Packages\…\LocalCache\…` exceeds
    Windows MAX_PATH for pip (junctions are not enough — Python resolves them).
-   Default library root is `%USERPROFILE%\Open Gen Studio`. If a portable
-   install is already under Packages, it is relocated to
-   `%USERPROFILE%\.ogs\cui` before pip, with a junction left at the old path.
+   Default library root is `%USERPROFILE%\Open Gen Studio`. If the library
+   root is still under Packages, install unpacks the portable straight into a
+   short folder, `%USERPROFILE%\.ogs\cui-<hash>` (`cui-dev-<hash>` for Dev
+   builds, one per data root), and leaves a junction at `runtimes\comfyui\portable`.
+   Reinstall deletes that folder (and the old shared `.ogs\cui`) and unpacks fresh.
 
 Before Store resubmit, sideload the MSIX on a **clean VM without git** and
 confirm first-run completes through both steps.

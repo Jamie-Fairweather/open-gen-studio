@@ -2,12 +2,11 @@ use super::types::DownloadSpec;
 use crate::blueprints;
 use crate::comfy;
 use crate::commands::AppState;
-use crate::db::{DownloadJobRow, DownloadStepRow};
+use crate::db::{DownloadJobRow, DownloadStepRow, RuntimeInstallState};
 use crate::loras;
 use crate::prompt_tools;
 use crate::upscale;
 use serde_json::{json, Value};
-use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
@@ -96,15 +95,10 @@ pub(crate) fn is_ready(app: &AppHandle, spec: &DownloadSpec) -> Result<bool, Str
             let state = app.state::<AppState>();
             let db = state.db.lock().map_err(|e| e.to_string())?;
             match db.get_runtime_by_engine(comfy::ENGINE)? {
+                // A failed *start* doesn't count against the install; only its install state does.
                 Some(rt) => {
-                    let path = PathBuf::from(&rt.install_path);
-                    !rt.install_path.is_empty()
-                        && rt.status != "error"
-                        && rt.status != "installing"
-                        && comfy::portable_python_exe(&path).is_ok()
-                        && comfy::portable_pin_matches(&path, kind.as_str())
-                        // A CPU torch on NVIDIA isn't installed; the extract step repairs it.
-                        && !comfy::torch_replaced_by_cpu_build(&path, kind)
+                    rt.install_state == RuntimeInstallState::Installed
+                        && comfy::portable_install_usable(&rt.install_path, kind)
                 }
                 None => false,
             }
@@ -126,14 +120,9 @@ fn http_step(
     dest: &std::path::Path,
     sha256: Option<&str>,
 ) -> PlannedStep {
-    // Local size only — never HEAD the network here. Blocking probes during
-    // enqueue freeze the UI; the worker fills bytes_total via seed_http_totals.
-    let bytes_total = dest
-        .metadata()
-        .ok()
-        .map(|m| m.len())
-        .filter(|&n| n > 0)
-        .map(|n| n as i64);
+    // Never HEAD the network here: blocking probes during enqueue freeze the UI.
+    // The worker fills bytes_total from the remote size via seed_http_totals.
+    // A local file's length is no total either - it may be a leftover partial.
     PlannedStep {
         step_kind: "http".into(),
         label,
@@ -143,7 +132,7 @@ fn http_step(
             "filename": dest.file_name().and_then(|n| n.to_str()).unwrap_or(""),
             "sha256": sha256,
         }),
-        bytes_total,
+        bytes_total: None,
     }
 }
 

@@ -69,7 +69,8 @@ function defaultImpls() {
       },
       nodes: [],
     }),
-    installComfyui: async () => makeRuntimeInstall({ status: "installing" }),
+    installComfyui: async () =>
+      makeRuntimeInstall({ installState: "installing" }),
     startComfyui: async () => makeRuntimeInstall({ status: "running" }),
     stopComfyui: async () => makeRuntimeInstall({ status: "stopped" }),
     usduNodeReady: async () => false,

@@ -28,6 +28,9 @@ pub struct ProcessState {
     pub port: Option<u16>,
     /// Last ComfyUI stdout/stderr log (kept after crash for error messages).
     pub log_path: Option<PathBuf>,
+    /// Bumped by every spawn and every stop. A health thread holding an older token is stale
+    /// and must not change status or stop the process.
+    pub start_token: u64,
 }
 
 impl Default for ProcessState {
@@ -37,6 +40,7 @@ impl Default for ProcessState {
             runtime_id: None,
             port: None,
             log_path: None,
+            start_token: 0,
         }
     }
 }
@@ -209,7 +213,7 @@ pub fn stage_requirements_for_pip(root: &Path, reqs: &Path) -> Result<PathBuf, S
     if !reqs.is_file() {
         return Err(format!("requirements file missing: {}", reqs.display()));
     }
-    let root = process_portable_root(root)?;
+    let root = process_portable_root(root);
     let embed = root.join("python_embeded");
     if !embed.is_dir() {
         return Err("python_embeded missing - cannot stage requirements".into());
@@ -233,181 +237,36 @@ pub fn path_too_long_for_pip(root: &Path) -> bool {
         .join("site-packages")
         .join("antlr4_python3_runtime-4.9.3.dist-info")
         .join("INSTALLERxxxxxxxx.tmp");
-    probe.to_string_lossy().len() >= 260
+    path_len_chars(&probe) >= 260
 }
 
-fn paths_same_target(a: &Path, b: &Path) -> bool {
-    if a == b {
-        return true;
-    }
-    match (fs::canonicalize(a), fs::canonicalize(b)) {
-        (Ok(ca), Ok(cb)) => ca == cb,
-        _ => false,
-    }
-}
-
-/// Short on-disk portable root for MSIX (`%USERPROFILE%\.ogs\cui`).
-///
-/// Junctions / subst are not enough: Python and pip resolve reparse points back to
-/// the long Packages path and still hit MAX_PATH. The tree must actually live here.
-fn short_portable_home() -> Result<PathBuf, String> {
-    let home = env::var_os("USERPROFILE")
-        .map(PathBuf::from)
-        .ok_or_else(|| "USERPROFILE not set - cannot create short runtime path".to_string())?;
-    Ok(home.join(".ogs").join("cui"))
-}
-
-/// The real tree behind `root` when [`process_portable_root`] moved it to the short path
-/// and left `root` as a junction (MSIX). `None` when `root` is the tree itself.
-///
-/// Deleting `root` only drops the junction, so a re-extract must delete this tree too;
-/// otherwise relocation finds it again and swaps the fresh extract for the old files.
-pub(crate) fn relocated_portable_tree(root: &Path) -> Option<PathBuf> {
-    let short = short_portable_home().ok()?;
-    (root != short.as_path() && paths_same_target(root, &short)).then_some(short)
-}
-
-/// When the portable root is too deep for pip, relocate it to a real short directory
-/// and leave a junction at the old path so existing install_path lookups keep working.
-pub fn process_portable_root(root: &Path) -> Result<PathBuf, String> {
-    let real = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    if !path_too_long_for_pip(&real) {
-        return Ok(real);
-    }
-
+/// Path length the way MAX_PATH counts it: UTF-16 units on Windows, not UTF-8 bytes
+/// (a profile name like `José` or `山田` would otherwise look longer than it is).
+fn path_len_chars(path: &Path) -> usize {
     #[cfg(windows)]
     {
-        relocate_portable_to_short_path(&real)
+        use std::os::windows::ffi::OsStrExt;
+        path.as_os_str().encode_wide().count()
     }
     #[cfg(not(windows))]
     {
-        Ok(real)
+        path.to_string_lossy().chars().count()
     }
 }
 
-#[cfg(windows)]
-fn relocate_portable_to_short_path(long_root: &Path) -> Result<PathBuf, String> {
-    let dest = short_portable_home()?;
-    if paths_same_target(long_root, &dest) {
-        return Ok(fs::canonicalize(&dest).unwrap_or(dest));
-    }
-
-    // Already relocated on a prior run — prefer the short tree.
-    if looks_like_portable_root(&dest) {
-        if path_too_long_for_pip(&dest) {
-            return Err(format!(
-                "short runtime path is still too long for pip: {}",
-                dest.display()
-            ));
-        }
-        // Ensure the old location (if it still exists as a real dir) is a junction.
-        let _ = ensure_junction_at(long_root, &dest);
-        return Ok(fs::canonicalize(&dest).unwrap_or(dest));
-    }
-
-    if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
-    }
-    if dest.exists() {
-        fs::remove_dir_all(&dest)
-            .map_err(|e| format!("failed to clear {}: {e}", dest.display()))?;
-    }
-
-    // Drop any python.exe locks before moving the tree.
-    crate::comfy::process::kill_portable_python(long_root);
-
-    // Move the ~2GB portable tree out of Packages\… into a short profile path.
-    match fs::rename(long_root, &dest) {
-        Ok(()) => {}
-        Err(rename_err) => {
-            copy_dir_recursive(long_root, &dest).map_err(|e| {
-                format!(
-                    "failed to relocate ComfyUI portable to {}: rename ({rename_err}); copy ({e})",
-                    dest.display()
-                )
-            })?;
-            fs::remove_dir_all(long_root).map_err(|e| {
-                format!(
-                    "relocated portable to {} but failed to remove old tree {}: {e}",
-                    dest.display(),
-                    long_root.display()
-                )
-            })?;
-        }
-    }
-
-    ensure_junction_at(long_root, &dest)?;
-
-    let short = fs::canonicalize(&dest).unwrap_or(dest);
-    if path_too_long_for_pip(&short) {
-        return Err(format!(
-            "Windows path is still too long for pip after relocate to {}. \
-             Choose a shorter data folder in Settings.",
-            short.display()
-        ));
-    }
-    Ok(short)
-}
-
-#[cfg(windows)]
-fn ensure_junction_at(link: &Path, target: &Path) -> Result<(), String> {
-    if paths_same_target(link, target) {
-        return Ok(());
-    }
-    if link.exists() || fs::symlink_metadata(link).is_ok() {
-        let _ = fs::remove_dir(link);
-        let _ = fs::remove_file(link);
-        if link.exists() {
-            fs::remove_dir_all(link)
-                .map_err(|e| format!("failed to replace {} with junction: {e}", link.display()))?;
-        }
-    }
-    if let Some(parent) = link.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let link_s = link.to_string_lossy();
-    let target_s = target.to_string_lossy();
-    let output = process_cmd::new("cmd")
-        .args(["/C", "mklink", "/J", link_s.as_ref(), target_s.as_ref()])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .output()
-        .map_err(|e| format!("failed to create junction at {}: {e}", link.display()))?;
-    if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr);
-        return Err(format!(
-            "failed to create junction {} -> {}: {}",
-            link.display(),
-            target.display(),
-            err.trim()
-        ));
-    }
-    Ok(())
-}
-
-#[cfg(windows)]
-fn copy_dir_recursive(src: &Path, dest: &Path) -> Result<(), String> {
-    fs::create_dir_all(dest).map_err(|e| e.to_string())?;
-    for entry in fs::read_dir(src).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let from = entry.path();
-        let to = dest.join(entry.file_name());
-        if from.is_dir() {
-            copy_dir_recursive(&from, &to)?;
-        } else {
-            if let Some(parent) = to.parent() {
-                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            fs::copy(&from, &to).map_err(|e| e.to_string())?;
-        }
-    }
-    Ok(())
+/// The real on-disk portable root behind `root`.
+///
+/// A pure lookup: it follows the junction install may have left at
+/// `{runtimes}/portable` (when the portable was unpacked into a short folder because
+/// the data root is too deep for pip) and never moves, creates or deletes anything.
+/// Where the portable lives is decided once, at install time.
+pub fn process_portable_root(root: &Path) -> PathBuf {
+    fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf())
 }
 
 /// Spawn helper: canonical python.exe, cwd = portable root, PATH includes embed + Scripts.
 pub fn command_portable_python(root: &Path) -> Result<Command, String> {
-    let root = process_portable_root(root)?;
+    let root = process_portable_root(root);
     let python = portable_python_exe(&root)?;
     // Re-stat immediately before spawn — AV can quarantine between earlier checks.
     let required = required_python_dll_name(&python)
@@ -424,7 +283,7 @@ pub fn command_portable_python(root: &Path) -> Result<Command, String> {
         ));
     }
     unblock_embedded_python(&root);
-    // `process_portable_root` returns a real short directory (not a junction).
+    // `process_portable_root` returns the real directory behind any junction.
     let cwd = root.clone();
     let mut cmd = process_cmd::new(&python);
     // Official portable .bat uses portable root as cwd (ComfyUI\… relative paths).
@@ -530,8 +389,8 @@ pub fn find_portable_root(extract_dir: &Path) -> Result<PathBuf, String> {
 
 /// Portable tree Comfy `start` loads.
 ///
-/// `install_path` is the runtime-row path (may be `%USERPROFILE%\.ogs\cui` after a
-/// MAX_PATH relocate). `{runtimes}/portable` is the extract hint. Extensions must
+/// `install_path` is the runtime-row path (may be a short `%USERPROFILE%\.ogs\cui-…`
+/// tree when the data root is too deep for pip). `{runtimes}/portable` is the extract hint. Extensions must
 /// install into the same tree `start` uses, or Comfy returns `missing_node_type`.
 pub fn live_portable_root(
     install_path: Option<&Path>,
@@ -539,11 +398,11 @@ pub fn live_portable_root(
 ) -> Result<PathBuf, String> {
     if let Some(p) = install_path {
         if p.join("ComfyUI").join("main.py").is_file() {
-            return process_portable_root(p);
+            return Ok(process_portable_root(p));
         }
     }
     let found = find_portable_root(&runtimes_dir.join("portable"))?;
-    process_portable_root(&found)
+    Ok(process_portable_root(&found))
 }
 
 pub fn live_portable_root_for_app(app: &AppHandle) -> Result<PathBuf, String> {
@@ -680,7 +539,7 @@ mod tests {
         .unwrap();
 
         let live = live_portable_root(Some(&start_tree), &runtimes).unwrap();
-        let start = process_portable_root(&start_tree).unwrap();
+        let start = process_portable_root(&start_tree);
         assert_eq!(
             live,
             start,
@@ -705,9 +564,41 @@ mod tests {
         let runtimes = root.join("runtimes").join("comfyui");
         fake_portable(&runtimes.join("portable"));
         let live = live_portable_root(None, &runtimes).unwrap();
-        let expected = process_portable_root(&runtimes.join("portable")).unwrap();
+        let expected = process_portable_root(&runtimes.join("portable"));
         assert_eq!(live, expected);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pip_path_length_counts_characters_not_bytes() {
+        // ~100 two-byte characters: well under 260 characters, over 260 UTF-8 bytes.
+        let accented = Path::new("C:\\").join("é".repeat(100));
+        assert!(accented.to_string_lossy().len() + 95 > 260);
+        assert!(!path_too_long_for_pip(&accented));
+
+        assert!(path_too_long_for_pip(
+            &Path::new("C:\\").join("a".repeat(170))
+        ));
+    }
+
+    #[test]
+    fn resolving_a_long_portable_root_moves_nothing() {
+        let root = std::env::temp_dir()
+            .join(format!("oga_pure_root_{}", std::process::id()))
+            .join("d".repeat(200));
+        let _ = fs::remove_dir_all(root.parent().unwrap());
+        fake_portable(&root);
+        assert!(path_too_long_for_pip(&root));
+
+        let resolved = process_portable_root(&root);
+
+        assert_eq!(resolved, fs::canonicalize(&root).unwrap());
+        assert!(root.join("ComfyUI").join("main.py").is_file());
+        assert!(
+            fs::symlink_metadata(&root).unwrap().is_dir(),
+            "left in place"
+        );
+        let _ = fs::remove_dir_all(root.parent().unwrap());
     }
 
     #[test]

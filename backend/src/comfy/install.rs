@@ -2,9 +2,11 @@
 mod install_archive;
 #[path = "install_fs.rs"]
 mod install_fs;
+#[path = "install_placement.rs"]
+mod install_placement;
 
 use crate::commands::AppState;
-use crate::db::RuntimeInstall;
+use crate::db::{RuntimeInstall, RuntimeInstallState, RuntimeStatus};
 use crate::download;
 use crate::gpu::{
     self, GpuVendor, NvidiaVariant, PortableKind, SETTING_GPU_VENDOR,
@@ -16,6 +18,7 @@ use crate::pins::{
 };
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use tauri::{AppHandle, Manager};
 
 use install_archive::{archive_looks_complete, extract_7z};
@@ -23,6 +26,11 @@ use install_fs::{
     backup_custom_nodes, custom_nodes_backup_path, purge_managed_custom_nodes_in_backup,
     remove_dir_retries, restore_custom_nodes,
 };
+use install_placement::PortableLayout;
+
+/// Held while an extract decides where the portable lives and (re)creates it, so two
+/// extracts can never delete or link each other's trees.
+static PLACEMENT_LOCK: Mutex<()> = Mutex::new(());
 
 pub fn pinned_version() -> &'static str {
     COMFY_PINNED_VERSION
@@ -154,22 +162,21 @@ fn runtime_row_ids(existing: Option<&RuntimeInstall>) -> (String, i64) {
 }
 
 fn ready_runtime(id: String, created_at: i64, root: &Path) -> RuntimeInstall {
-    // Prefer a short on-disk root under MSIX (relocates out of Packages\… when needed)
-    // so pip/Python stay under Windows MAX_PATH. Falls back to canonicalize.
-    let install_path = match super::paths::process_portable_root(root) {
-        Ok(p) => p,
-        Err(_) => fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()),
-    }
-    .display()
-    .to_string();
+    // The real tree (the short folder when extract placed it there), so pip/Python
+    // stay under Windows MAX_PATH.
+    let install_path = super::paths::process_portable_root(root)
+        .display()
+        .to_string();
     RuntimeInstall {
         id,
         engine: super::paths::ENGINE.into(),
         version: COMFY_PINNED_VERSION.into(),
         install_path,
         port: Some(super::paths::DEFAULT_PORT as i64),
-        status: "ready".into(),
+        install_state: RuntimeInstallState::Installed,
+        status: RuntimeStatus::Stopped,
         error: None,
+        last_start_error: None,
         created_at,
         updated_at: super::paths::now_secs(),
     }
@@ -181,11 +188,18 @@ pub fn extract_portable_core(
     _existing: Option<&RuntimeInstall>,
     force: bool,
 ) -> Result<(), String> {
+    let _placement = PLACEMENT_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     let kind = portable_kind_for_app(app)?;
     let base = super::paths::runtimes_dir(app)?;
     let archive = portable_archive_path(app, kind)?;
-    let extract_to = base.join("portable");
+    // Exists before the short-folder name is derived from its real path.
+    fs::create_dir_all(&base).map_err(|e| format!("failed to create {}: {e}", base.display()))?;
+    let layout = PortableLayout::for_runtimes_dir(&base);
+    let extract_to = layout.extract_to().to_path_buf();
     let backup_path = custom_nodes_backup_path(&base);
+    let mut misplaced = false;
 
     if let Ok(root) = super::paths::find_portable_root(&extract_to) {
         if super::paths::portable_ready(&root) {
@@ -193,7 +207,10 @@ pub fn extract_portable_core(
             // Older installs ran `pip --upgrade` over custom-node requirements, which swapped
             // the CUDA torch for PyPI's CPU build. pip can't get it back; a fresh extract can.
             let cpu_torch = super::pip_guard::torch_replaced_by_cpu_build(&root, kind);
-            if pin_matches && !force && !cpu_torch {
+            // Still under a path too deep for pip (an older relocate failed): unpack
+            // again into the short folder rather than moving 2 GB around.
+            misplaced = layout.misplaced(&root);
+            if pin_matches && !force && !cpu_torch && !misplaced {
                 super::paths::emit_progress(
                     app,
                     "extract",
@@ -210,14 +227,16 @@ pub fn extract_portable_core(
                 "extract",
                 if force {
                     "Reinstalling pinned ComfyUI - backing up custom nodes…"
-                } else if pin_matches {
+                } else if pin_matches && cpu_torch {
                     "PyTorch was replaced by a CPU-only build - re-extracting ComfyUI to restore it…"
+                } else if pin_matches {
+                    "ComfyUI folder path is too long for pip - re-extracting it to a short folder…"
                 } else {
                     "Updating ComfyUI to the version required by this app - backing up custom nodes…"
                 },
             );
             // Release file locks before wipe (tracked stop happens in enqueue; catch orphans).
-            super::process::kill_portable_python(&root);
+            kill_layout_python(&layout, &root);
             if backup_path.exists() {
                 let _ = remove_dir_retries(&backup_path, 3);
             }
@@ -229,14 +248,9 @@ pub fn extract_portable_core(
                     fs::rename(&backup, &backup_path).map_err(|e| e.to_string())?;
                 }
             }
-            // MSIX: `root` may only be a junction to the relocated tree; wipe that too,
-            // or relocation reuses the old files (e.g. the CPU torch this re-extract fixes).
-            let relocated = super::paths::relocated_portable_tree(&root);
-            remove_dir_retries(&extract_to, 8)?;
-            if let Some(tree) = relocated {
-                super::process::kill_portable_python(&tree);
-                remove_dir_retries(&tree, 8)?;
-            }
+            // `root` may only be a junction to a short tree; the old tree goes too, so
+            // the fresh extract can never be swapped for old files.
+            layout.clear()?;
         }
     }
 
@@ -247,14 +261,23 @@ pub fn extract_portable_core(
         ));
     }
 
-    if extract_to.exists() {
+    if layout.has_leftovers() {
         super::paths::emit_progress(app, "extract", "Removing incomplete extract…");
-        if let Ok(root) = super::paths::find_portable_root(&extract_to) {
-            super::process::kill_portable_python(&root);
-        }
-        remove_dir_retries(&extract_to, 8)?;
+        let root = super::paths::find_portable_root(&extract_to).unwrap_or(extract_to.clone());
+        kill_layout_python(&layout, &root);
+        layout.clear()?;
     }
-    extract_7z(app, &archive, &extract_to)?;
+    // Decided once, here: unpack in place, or straight into the short folder when
+    // `{runtimes}/portable` is too deep for pip (leaving a junction behind).
+    let short = misplaced || layout.needs_short_path();
+    if short {
+        super::paths::emit_progress(
+            app,
+            "extract",
+            "Data folder path is too long for pip - extracting ComfyUI to a short folder…",
+        );
+    }
+    layout.unpack_fresh(short, |dest| extract_7z(app, &archive, dest))?;
 
     let root = super::paths::find_portable_root(&extract_to)?;
     if !super::paths::portable_ready(&root) {
@@ -263,13 +286,21 @@ pub fn extract_portable_core(
             Err(e) => e,
             Ok(_) => "ComfyUI/main.py missing".into(),
         };
-        let _ = remove_dir_retries(&extract_to, 4);
+        let _ = layout.clear();
         return Err(format!(
             "extract finished but ComfyUI portable looks incomplete ({detail})"
         ));
     }
     super::paths::unblock_embedded_python(&root);
     Ok(())
+}
+
+/// Stop any python.exe running from the extract or a short tree it links to.
+fn kill_layout_python(layout: &PortableLayout, root: &Path) {
+    super::process::kill_portable_python(root);
+    for tree in layout.linked_short_trees() {
+        super::process::kill_portable_python(&tree);
+    }
 }
 
 /// Configure extracted portable: model paths, Manager, restore custom nodes, pin.
@@ -342,6 +373,21 @@ pub fn install_portable(
     // Never report a runtime that can't use the GPU as installed.
     super::pip_guard::verify_torch_cuda(app, &root)?;
     Ok(runtime)
+}
+
+/// The portable at `install_path` can run: Python + ComfyUI present, pinned to `kind`, and
+/// still on a GPU torch build. Says nothing about whether ComfyUI starts.
+pub fn portable_install_usable(install_path: &str, kind: PortableKind) -> bool {
+    if install_path.is_empty() {
+        return false;
+    }
+    let path = Path::new(install_path);
+    path.join("ComfyUI").is_dir()
+        && super::paths::portable_python_exe(path).is_ok()
+        && super::paths::portable_pin_matches(path, kind.as_str())
+        // An old `pip --upgrade` swapped the NVIDIA portable's CUDA torch for CPU torch;
+        // the install's extract step re-extracts to repair it.
+        && !super::pip_guard::torch_replaced_by_cpu_build(path, kind)
 }
 
 /// Status for Settings: expected pin vs installed marker / DB version.

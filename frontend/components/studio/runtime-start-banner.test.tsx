@@ -1,0 +1,143 @@
+/** @vitest-environment jsdom */
+import { act, cleanup, render, screen } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { Blueprint, RuntimeInstall } from "@/lib/host"
+
+const host = await vi.hoisted(async () => {
+  const { makeRuntimeInstall } = await import("@/test/fixtures")
+  return {
+    startComfyui: vi.fn(async () => makeRuntimeInstall({ status: "starting" })),
+    revealComfyuiLog: vi.fn(async () => "C:/comfy/oga-comfyui.log"),
+  }
+})
+
+vi.mock("@/lib/host", async () => {
+  const { createHostMock } = await import("@/test/mocks/host")
+  return createHostMock(host)
+})
+
+vi.mock("@/lib/notify", async () => {
+  const { createNotifyMock } = await import("@/test/mocks/notify")
+  return createNotifyMock()
+})
+
+const store = vi.hoisted(() => ({
+  current: null as ReturnType<
+    typeof import("@/test/create-test-store").createTestStudioStore
+  > | null,
+}))
+
+vi.mock("@/components/studio/store", async () => {
+  const { createTestStudioStore } = await import("@/test/create-test-store")
+  const { useShallow } = await import("zustand/react/shallow")
+  const useStore = createTestStudioStore()
+  store.current = useStore
+  return {
+    useStudioStore: useStore,
+    useStudioSelector: <T,>(
+      sel: (s: ReturnType<typeof useStore.getState>) => T
+    ) => useStore(useShallow(sel)),
+  }
+})
+
+import { notifyError } from "@/lib/notify"
+import { needsOnboarding } from "@/lib/onboarding"
+import { canAutoStartComfy } from "./slices/runtime"
+import { RuntimeStartBanner, runtimeStartError } from "./runtime-start-banner"
+
+const TIMEOUT =
+  "ComfyUI did not become healthy on port 8188 in time.\n\nLog (C:/comfy/oga-comfyui.log):\nTraceback…"
+
+function comfy(partial: Partial<RuntimeInstall> = {}): RuntimeInstall {
+  return {
+    id: "comfy",
+    engine: "comfyui",
+    version: "v1",
+    installPath: "C:/comfy",
+    port: 8188,
+    installState: "installed",
+    status: "stopped",
+    error: null,
+    lastStartError: null,
+    createdAt: 0,
+    updatedAt: 0,
+    ...partial,
+  }
+}
+
+const installedBlueprint = {
+  id: "krea2-turbo",
+  source: "official",
+  modelCount: 1,
+  modelsReady: 1,
+} as Blueprint
+
+beforeEach(() => {
+  cleanup()
+  vi.clearAllMocks()
+  store.current!.setState({ runtimes: [], runtimeBusy: false })
+})
+
+describe("RuntimeStartBanner", () => {
+  it("start timeout keeps the studio usable and offers Start again", async () => {
+    const user = userEvent.setup()
+    const s = store.current!
+    s.setState({ runtimes: [comfy({ status: "starting" })] })
+    render(<RuntimeStartBanner />)
+    expect(screen.queryByText("ComfyUI didn't start")).toBeNull()
+
+    // Health wait timed out: backend stops the process and records only a start error.
+    act(() => {
+      s.getState().setRuntimes([comfy({ lastStartError: TIMEOUT })])
+    })
+    const runtimes = s.getState().runtimes
+    expect(needsOnboarding(runtimes, [installedBlueprint])).toBe(false)
+    expect(canAutoStartComfy(runtimes)).toBe(false)
+
+    expect(screen.getByText("ComfyUI didn't start")).toBeInTheDocument()
+    expect(
+      screen.getByText("ComfyUI did not become healthy on port 8188 in time.")
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "Start again" }))
+    expect(host.startComfyui).toHaveBeenCalledTimes(1)
+
+    await user.click(screen.getByRole("button", { name: "View log" }))
+    expect(host.revealComfyuiLog).toHaveBeenCalledTimes(1)
+
+    // The next start clears the error, so the banner goes away.
+    act(() => {
+      s.getState().setRuntimes([comfy({ status: "starting" })])
+    })
+    expect(screen.queryByText("ComfyUI didn't start")).toBeNull()
+  })
+
+  it("reports a missing log instead of failing silently", async () => {
+    const user = userEvent.setup()
+    host.revealComfyuiLog.mockRejectedValueOnce(new Error("No ComfyUI log yet"))
+    store.current!.setState({ runtimes: [comfy({ lastStartError: TIMEOUT })] })
+    render(<RuntimeStartBanner />)
+    await user.click(screen.getByRole("button", { name: "View log" }))
+    await vi.waitFor(() =>
+      expect(notifyError).toHaveBeenCalledWith(
+        "No ComfyUI log yet",
+        "Couldn't open the ComfyUI log"
+      )
+    )
+  })
+
+  it("stays out of the way of installs", () => {
+    expect(runtimeStartError(null)).toBeNull()
+    expect(runtimeStartError(comfy())).toBeNull()
+    expect(
+      runtimeStartError(comfy({ installState: "failed", lastStartError: "x" }))
+    ).toBeNull()
+    expect(
+      runtimeStartError(
+        comfy({ installState: "installing", lastStartError: "x" })
+      )
+    ).toBeNull()
+    expect(runtimeStartError(comfy({ lastStartError: "  boom " }))).toBe("boom")
+  })
+})

@@ -40,9 +40,12 @@ pub fn comfy_needs_install(app: &AppHandle, state: &AppState) -> Result<bool, St
                 && path.join("ComfyUI").is_dir()
                 && comfy::portable_python_exe(path).is_ok();
             let pin_ok = path_ok && comfy::portable_pin_matches(path, kind.as_str());
+            // An old `pip --upgrade` swapped the NVIDIA portable's CUDA torch for CPU torch;
+            // the install's extract step re-extracts to repair it.
+            let cpu_torch = path_ok && comfy::torch_replaced_by_cpu_build(path, kind);
             // "installing" after a crash means a stalled job - retry.
             // Pin mismatch → migrate to the version this app release requires.
-            Ok(!path_ok || !pin_ok || r.status == "error" || r.status == "installing")
+            Ok(!path_ok || !pin_ok || cpu_torch || r.status == "error" || r.status == "installing")
         }
         None => Ok(true),
     }

@@ -229,7 +229,14 @@ pub fn extract_portable_core(
                     fs::rename(&backup, &backup_path).map_err(|e| e.to_string())?;
                 }
             }
+            // MSIX: `root` may only be a junction to the relocated tree; wipe that too,
+            // or relocation reuses the old files (e.g. the CPU torch this re-extract fixes).
+            let relocated = super::paths::relocated_portable_tree(&root);
             remove_dir_retries(&extract_to, 8)?;
+            if let Some(tree) = relocated {
+                super::process::kill_portable_python(&tree);
+                remove_dir_retries(&tree, 8)?;
+            }
         }
     }
 

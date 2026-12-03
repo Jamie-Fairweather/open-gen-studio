@@ -257,6 +257,16 @@ fn short_portable_home() -> Result<PathBuf, String> {
     Ok(home.join(".ogs").join("cui"))
 }
 
+/// The real tree behind `root` when [`process_portable_root`] moved it to the short path
+/// and left `root` as a junction (MSIX). `None` when `root` is the tree itself.
+///
+/// Deleting `root` only drops the junction, so a re-extract must delete this tree too;
+/// otherwise relocation finds it again and swaps the fresh extract for the old files.
+pub(crate) fn relocated_portable_tree(root: &Path) -> Option<PathBuf> {
+    let short = short_portable_home().ok()?;
+    (root != short.as_path() && paths_same_target(root, &short)).then_some(short)
+}
+
 /// When the portable root is too deep for pip, relocate it to a real short directory
 /// and leave a junction at the old path so existing install_path lookups keep working.
 pub fn process_portable_root(root: &Path) -> Result<PathBuf, String> {

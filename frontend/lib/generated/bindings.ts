@@ -655,6 +655,12 @@ export type PinStatus = {
   matches: boolean
 }
 
+/**
+ *  GPU build of the ComfyUI portable. [`Self::as_str`] is its archive / pin id
+ *  (`nvidia`, `nvidia_cu126`, `amd`, `intel`).
+ */
+export type PortableKind = "nvidiaModern" | "nvidiaCu126" | "amd" | "intel"
+
 export type PromptFormat = "general" | "structured" | "graphicDesign" | "json"
 
 export type PromptTarget =
@@ -799,6 +805,13 @@ export type RuntimeInstallState =
 export type RuntimePinsStatus = {
   comfy: PinStatus
   nodes: PinStatus[]
+  /**
+   *  GPU build the next ComfyUI install uses (saved choice, override, or detection);
+   *  empty until a GPU vendor can be chosen.
+   */
+  comfyBuildExpected: PortableKind | null
+  /**  GPU build of the installed ComfyUI, read from its pin marker; empty when not installed. */
+  comfyBuildInstalled: PortableKind | null
 }
 
 export type RuntimeProgress = {

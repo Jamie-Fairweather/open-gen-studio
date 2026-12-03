@@ -161,6 +161,11 @@ pub struct PinStatus {
 pub struct RuntimePinsStatus {
     pub comfy: PinStatus,
     pub nodes: Vec<PinStatus>,
+    /// GPU build the next ComfyUI install uses (saved choice, override, or detection);
+    /// empty until a GPU vendor can be chosen.
+    pub comfy_build_expected: Option<crate::gpu::PortableKind>,
+    /// GPU build of the installed ComfyUI, read from its pin marker; empty when not installed.
+    pub comfy_build_installed: Option<crate::gpu::PortableKind>,
 }
 
 /// Pin ids required by a compiled Comfy graph (each managed class_type once).

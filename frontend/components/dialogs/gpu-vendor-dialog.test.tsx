@@ -134,6 +134,39 @@ describe("GpuVendorDialog", () => {
     expect(screen.queryByText(/ · /)).toBeNull()
   })
 
+  it("starts each opening from the current initial vendor", async () => {
+    const user = userEvent.setup()
+    const options = [
+      { vendor: "nvidia" as const, adapter: adapter("nvidia", "24 GB") },
+      { vendor: "amd" as const, adapter: adapter("amd", "16 GB") },
+    ]
+    const dialog = (open: boolean, initialVendor: "nvidia" | "amd" | null) => (
+      <GpuVendorDialog
+        open={open}
+        dismissible
+        onOpenChange={() => {}}
+        options={options}
+        initialVendor={initialVendor}
+        onConfirm={async () => {}}
+      />
+    )
+    const selected = (name: RegExp) =>
+      screen.getByRole("button", { name }).classList.contains("border-primary")
+
+    // Mounted closed before the saved vendor loaded.
+    const { rerender } = render(dialog(false, null))
+    rerender(dialog(false, "amd"))
+    rerender(dialog(true, "amd"))
+    expect(selected(/AMD/)).toBe(true)
+    expect(selected(/NVIDIA/)).toBe(false)
+
+    await user.click(screen.getByRole("button", { name: /NVIDIA/ }))
+    expect(selected(/NVIDIA/)).toBe(true)
+    rerender(dialog(false, "amd"))
+    rerender(dialog(true, "amd"))
+    expect(selected(/AMD/)).toBe(true)
+  })
+
   it("no-ops confirm when nothing is selected", async () => {
     const onConfirm = vi.fn(async () => {})
     render(

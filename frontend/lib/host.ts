@@ -21,6 +21,7 @@ export type {
   GpuInfo,
   GpuVendor,
   NvidiaVariant,
+  PortableKind,
   SystemSpecs,
   Job,
   JobHistoryItem,

@@ -5,6 +5,11 @@ use specta::Type;
 
 pub const SETTING_GPU_VENDOR: &str = "gpu_vendor";
 pub const SETTING_NVIDIA_PORTABLE_OVERRIDE: &str = "nvidia_portable_override";
+/// NVIDIA build detected for this PC, saved next to [`SETTING_GPU_VENDOR`] by the backend.
+///
+/// Installs read it instead of re-probing; it is cleared when the vendor changes so the next
+/// install probes again.
+pub const SETTING_NVIDIA_VARIANT: &str = "gpu_nvidia_variant";
 
 /// Compute capability below this → cu126 portable (GTX 10-series and older).
 pub const NVIDIA_MODERN_MIN_COMPUTE_CAP: f32 = 7.5;
@@ -71,8 +76,10 @@ impl NvidiaVariant {
     }
 }
 
-/// Archive / pin id: `nvidia`, `nvidia_cu126`, `amd`, `intel`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// GPU build of the ComfyUI portable. [`Self::as_str`] is its archive / pin id
+/// (`nvidia`, `nvidia_cu126`, `amd`, `intel`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub enum PortableKind {
     NvidiaModern,
     NvidiaCu126,

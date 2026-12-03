@@ -23,6 +23,8 @@ const host = await vi.hoisted(async () => {
     return {
       comfy: { id: "comfy", expected, installed: null, matches: false },
       nodes: [],
+      comfyBuildExpected: null,
+      comfyBuildInstalled: null,
     }
   }
 })
@@ -168,6 +170,8 @@ describe("createRuntimeSlice", () => {
     host.runtimePinsStatus.mockResolvedValueOnce({
       comfy: { id: "comfy", expected: "v2", installed: null, matches: false },
       nodes: [],
+      comfyBuildExpected: null,
+      comfyBuildInstalled: null,
     })
     await store.getState().handleInstallComfy()
 

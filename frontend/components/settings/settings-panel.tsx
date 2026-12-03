@@ -101,9 +101,13 @@ export function SettingsPanel({
 }: SettingsPanelProps) {
   const [pins, setPins] = useState<RuntimePinsStatus | null>(null)
   const [savedVendor, setSavedVendor] = useState<GpuVendor | null>(null)
+  // "Change GPU…" waits for the saved vendor, so the dialog never starts from a stale one.
+  const [settingsLoaded, setSettingsLoaded] = useState(false)
   const [nvidiaOverride, setNvidiaOverride] = useState<"" | NvidiaVariant>("")
   const [changeGpuOpen, setChangeGpuOpen] = useState(false)
   const [overrideBusy, setOverrideBusy] = useState(false)
+  // Bumped when a GPU setting changes, so the expected build is re-read.
+  const [pinsReload, setPinsReload] = useState(0)
 
   useEffect(() => {
     if (!isTauri()) return
@@ -124,23 +128,23 @@ export function SettingsPanel({
         )
         const ov = settings[SETTING_NVIDIA_PORTABLE_OVERRIDE]?.trim()
         setNvidiaOverride(ov === "modern" || ov === "cu126" ? ov : "")
+        setSettingsLoaded(true)
       })
-      .catch(() => {})
+      .catch(() => {
+        if (!cancelled) setSettingsLoaded(true)
+      })
     return () => {
       cancelled = true
     }
-  }, [comfy?.version, comfy?.status, runtimeBusy])
+  }, [comfy?.version, comfy?.status, runtimeBusy, pinsReload])
 
   const vendorOptions = gpu ? vendorOptionsFromAdapters(gpu.adapters) : []
-  const canChangeVendor = vendorOptions.length >= 2
+  const canChangeVendor =
+    vendorOptions.length >= 2 && (settingsLoaded || !isTauri())
   const activeVendor = savedVendor ?? gpu?.vendor ?? null
   const activeAdapter =
     (activeVendor && gpu?.adapters.find((a) => a.vendor === activeVendor)) ||
     gpu?.adapters[0] ||
-    null
-  const effectiveVariant =
-    nvidiaOverride ||
-    (activeVendor === "nvidia" ? gpu?.nvidiaVariant : null) ||
     null
 
   async function saveNvidiaOverride(next: "" | NvidiaVariant) {
@@ -148,6 +152,7 @@ export function SettingsPanel({
     try {
       await setSetting(SETTING_NVIDIA_PORTABLE_OVERRIDE, next)
       setNvidiaOverride(next)
+      setPinsReload((n) => n + 1)
       notifySuccess(
         next
           ? `NVIDIA portable override set to ${next}`
@@ -172,7 +177,8 @@ export function SettingsPanel({
             gpu={gpu}
             activeVendor={activeVendor}
             activeAdapter={activeAdapter}
-            effectiveVariant={effectiveVariant}
+            installedBuild={pins?.comfyBuildInstalled ?? null}
+            expectedBuild={pins?.comfyBuildExpected ?? null}
             nvidiaOverride={nvidiaOverride}
             canChangeVendor={canChangeVendor}
             overrideBusy={overrideBusy}
@@ -253,8 +259,14 @@ export function SettingsPanel({
         options={vendorOptions}
         initialVendor={savedVendor ?? gpu?.vendor}
         onConfirm={async (vendor) => {
+          // Same GPU: nothing to save, and no multi-GB reinstall.
+          if (vendor === savedVendor) {
+            setChangeGpuOpen(false)
+            return
+          }
           await setSetting(SETTING_GPU_VENDOR, vendor)
           setSavedVendor(vendor)
+          setPinsReload((n) => n + 1)
           setChangeGpuOpen(false)
           notifySuccess(
             "GPU updated",

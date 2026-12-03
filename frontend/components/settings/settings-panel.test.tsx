@@ -2,7 +2,12 @@
 import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { GpuAdapter, GpuInfo, RuntimeInstall } from "@/lib/host"
+import type {
+  GpuAdapter,
+  GpuInfo,
+  RuntimeInstall,
+  RuntimePinsStatus,
+} from "@/lib/host"
 import {
   SETTING_GPU_VENDOR,
   SETTING_NVIDIA_PORTABLE_OVERRIDE,
@@ -10,11 +15,13 @@ import {
 
 const host = vi.hoisted(() => ({
   isTauri: vi.fn(() => false),
-  runtimePinsStatus: vi.fn(async () => ({
+  runtimePinsStatus: vi.fn<() => Promise<RuntimePinsStatus>>(async () => ({
     comfy: { id: "comfy", expected: "v1", installed: "v1", matches: true },
     nodes: [],
+    comfyBuildExpected: null,
+    comfyBuildInstalled: null,
   })),
-  listSettings: vi.fn(async () => ({})),
+  listSettings: vi.fn<() => Promise<Record<string, string>>>(async () => ({})),
   setSetting: vi.fn(async () => {}),
   openExternalUrl: vi.fn(async () => {}),
 }))
@@ -116,6 +123,8 @@ describe("SettingsPanel", () => {
     host.runtimePinsStatus.mockReset().mockResolvedValue({
       comfy: { id: "comfy", expected: "v1", installed: "v1", matches: true },
       nodes: [],
+      comfyBuildExpected: "nvidiaModern",
+      comfyBuildInstalled: "nvidiaModern",
     })
     host.listSettings.mockReset().mockResolvedValue({})
     host.setSetting.mockReset().mockResolvedValue(undefined)
@@ -228,6 +237,8 @@ describe("SettingsPanel", () => {
     host.runtimePinsStatus.mockResolvedValue({
       comfy: { id: "comfy", expected: "v1", installed: "v1", matches: true },
       nodes: [],
+      comfyBuildExpected: null,
+      comfyBuildInstalled: null,
     })
     host.listSettings.mockResolvedValue({})
     render(<SettingsPanel {...props({ gpu: null })} />)
@@ -249,6 +260,68 @@ describe("SettingsPanel", () => {
     render(<SettingsPanel {...props({ gpu: amdGpu })} />)
     await waitFor(() => expect(host.listSettings).toHaveBeenCalled())
     expect(screen.queryByText(/\(override\)/)).toBeNull()
+  })
+
+  it("waits for the saved vendor, starts the dialog from it, and does nothing when it is kept", async () => {
+    const user = userEvent.setup()
+    host.isTauri.mockReturnValue(true)
+    let resolveSettings!: (v: Record<string, string>) => void
+    host.listSettings.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSettings = resolve
+        })
+    )
+    const p = props()
+    render(<SettingsPanel {...p} />)
+
+    // Detection prefers NVIDIA, but the saved choice is AMD and hasn't loaded yet.
+    expect(screen.queryByRole("button", { name: /Change GPU/i })).toBeNull()
+    resolveSettings({ [SETTING_GPU_VENDOR]: "amd" })
+    await user.click(await screen.findByRole("button", { name: /Change GPU/i }))
+    expect(screen.getByRole("button", { name: /AMD/i })).toHaveClass(
+      "border-primary"
+    )
+
+    await user.click(screen.getByRole("button", { name: "Continue" }))
+    await waitFor(() =>
+      expect(screen.queryByText("Choose your GPU")).toBeNull()
+    )
+    expect(host.setSetting).not.toHaveBeenCalled()
+    expect(p.onInstallComfy).not.toHaveBeenCalled()
+    expect(p.onGpuVendorChanged).not.toHaveBeenCalled()
+
+    // A pick left over from a cancelled opening doesn't survive the next one.
+    await user.click(screen.getByRole("button", { name: /Change GPU/i }))
+    await user.click(screen.getByRole("button", { name: /NVIDIA/i }))
+    await user.click(screen.getByRole("button", { name: "Cancel" }))
+    await waitFor(() =>
+      expect(screen.queryByText("Choose your GPU")).toBeNull()
+    )
+    await user.click(screen.getByRole("button", { name: /Change GPU/i }))
+    expect(screen.getByRole("button", { name: /AMD/i })).toHaveClass(
+      "border-primary"
+    )
+    expect(screen.getByRole("button", { name: /NVIDIA/i })).not.toHaveClass(
+      "border-primary"
+    )
+  })
+
+  it("shows the installed portable build from the backend, not detection", async () => {
+    host.isTauri.mockReturnValue(true)
+    host.listSettings.mockResolvedValue({ [SETTING_GPU_VENDOR]: "nvidia" })
+    host.runtimePinsStatus.mockResolvedValue({
+      comfy: { id: "comfy", expected: "v1", installed: "v1", matches: true },
+      nodes: [],
+      comfyBuildExpected: "nvidiaCu126",
+      comfyBuildInstalled: "nvidiaCu126",
+    })
+    // Detection alone would say "modern"; the GTX card has cu126 installed.
+    render(<SettingsPanel {...props()} />)
+    expect(await screen.findByText(/Installed portable:/)).toHaveTextContent(
+      "Installed portable: NVIDIA cu126"
+    )
+    expect(screen.queryByText(/NVIDIA modern/)).toBeNull()
   })
 
   it("falls back to first adapter when saved vendor is missing", async () => {

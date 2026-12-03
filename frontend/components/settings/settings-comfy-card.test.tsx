@@ -50,6 +50,8 @@ describe("SettingsComfyCard", () => {
           matches: true,
         },
       ],
+      comfyBuildExpected: "nvidiaModern",
+      comfyBuildInstalled: "nvidiaModern",
     }
 
     const { rerender } = render(
@@ -105,6 +107,8 @@ describe("SettingsComfyCard", () => {
             matches: true,
           },
           nodes: [],
+          comfyBuildExpected: null,
+          comfyBuildInstalled: null,
         }}
         onInstallComfy={onInstallComfy}
         onStartComfy={onStartComfy}

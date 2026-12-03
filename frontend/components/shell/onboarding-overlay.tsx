@@ -215,11 +215,14 @@ export function OnboardingOverlay() {
     }
     let cancelled = false
     void (async () => {
+      // Startup already asked for the GPU; reuse it. If that answer hasn't landed yet,
+      // the backend shares its single probe with this call rather than probing again.
+      const knownGpu = useStudioStore.getState().gpu
       const [settings, dataDir, specsRaw, gpuInfo] = await Promise.all([
         listSettings().catch(() => ({}) as Record<string, string>),
         getDataDirInfo().catch(() => null),
         getSystemSpecs().catch(() => null),
-        detectGpu().catch(() => null),
+        knownGpu ? null : detectGpu().catch(() => null),
       ])
       if (cancelled) return
       if (dataDir) setStorageInfo(dataDir)

@@ -286,9 +286,15 @@ pub async fn runtime_pins_status(app: AppHandle) -> Result<crate::pins::RuntimeP
             let db = state.db.lock().map_err(|e| e.to_string())?;
             db.get_runtime_by_engine(comfy::ENGINE)?
         };
+        let comfy_build_installed = runtime
+            .as_ref()
+            .filter(|r| !r.install_path.is_empty())
+            .and_then(|r| comfy::installed_portable_kind(Path::new(&r.install_path)));
         Ok(crate::pins::RuntimePinsStatus {
             comfy: comfy::comfy_pin_status(&app, runtime.as_ref()),
             nodes: upscale::managed_nodes_pin_status(&app),
+            comfy_build_expected: comfy::portable_kind_for_app(&app).ok(),
+            comfy_build_installed,
         })
     })
     .await

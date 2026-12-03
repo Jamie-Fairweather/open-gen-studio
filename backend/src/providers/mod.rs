@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 pub use civitai::{expand_lora_url, CivitaiLoraExpand, SETTING_CIVITAI_TOKEN};
-pub use huggingface::SETTING_HF_TOKEN;
+pub use huggingface::{cached_gated as hf_cached_gated, SETTING_HF_TOKEN};
 
 static RESOLVE_CACHE: OnceLock<Mutex<HashMap<String, ResolvedModelUrl>>> = OnceLock::new();
 

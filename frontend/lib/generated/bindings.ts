@@ -60,6 +60,10 @@ export const commands = {
   /**  Copy a gallery image (full resolution) to the system clipboard. */
   copyGalleryImageToClipboard: (id: string) =>
     __TAURI_INVOKE<null>("copy_gallery_image_to_clipboard", { id }),
+  /**
+   *  GPU adapters and vendor. Slow on a cold PC (nvidia-smi + PowerShell WMI), so it runs off the
+   *  main thread.
+   */
   detectGpu: () => __TAURI_INVOKE<GpuInfo>("detect_gpu"),
   /**  RAM + VRAM snapshot for first-run hardware gating. */
   getSystemSpecs: () => __TAURI_INVOKE<SystemSpecs>("get_system_specs"),
@@ -83,13 +87,20 @@ export const commands = {
    */
   installComfyui: () => __TAURI_INVOKE<RuntimeInstall>("install_comfyui"),
   /**
-   *  Spawns ComfyUI and returns immediately; health wait runs in a background thread.
-   *  A failed start only sets `last_start_error`; the install stays usable.
+   *  Marks ComfyUI "starting" and returns at once. The preflight (VC++ check, Manager deps, torch
+   *  probe), the spawn and the health wait all run in a background thread, after the "already
+   *  running?" check and under the start lock. A failed start only sets `last_start_error` (the
+   *  install stays usable) and is reported by `runtimes://updated` + `runtimes://progress` "error".
    */
   startComfyui: () => __TAURI_INVOKE<RuntimeInstall>("start_comfyui"),
+  /**
+   *  Kill ComfyUI (taskkill on Windows) and record "stopped". Also cancels a start still in its
+   *  preflight.
+   */
   stopComfyui: () => __TAURI_INVOKE<RuntimeInstall>("stop_comfyui"),
   /**  Reveal ComfyUI's stdout/stderr log in the OS file manager (Start-failed banner → View log). */
   revealComfyuiLog: () => __TAURI_INVOKE<string>("reveal_comfyui_log"),
+  /**  Process + `/system_stats` health (an HTTP probe of up to 3 s). */
   comfyuiStatus: () => __TAURI_INVOKE<ComfyStatus>("comfyui_status"),
   /**  Expected vs installed pins for ComfyUI + managed custom nodes (Settings). */
   runtimePinsStatus: () =>
@@ -174,6 +185,7 @@ export const commands = {
     __TAURI_INVOKE<Job>("generate_image", { blueprintId, values }),
   cancelJob: (id: string) => __TAURI_INVOKE<Job>("cancel_job", { id }),
   listJobQueue: () => __TAURI_INVOKE<JobQueueSnapshot>("list_job_queue"),
+  /**  `POST /free` to ComfyUI (up to 60 s). */
   freeComfyVram: () => __TAURI_INVOKE<null>("free_comfy_vram"),
   listPromptToolWeights: () =>
     __TAURI_INVOKE<PromptToolWeightInfo[]>("list_prompt_tool_weights"),
@@ -183,7 +195,6 @@ export const commands = {
   ensureDownload: (
     spec: DownloadSpec,
     opts: {
-      wait?: boolean
       /**
        *  Skip the ready check and re-run install steps (e.g. GPU vendor change / Reinstall).
        *  HTTP steps still skip when the archive is already on disk (shown as done).
@@ -434,8 +445,11 @@ export type EmbeddedModel = {
   directory?: string
 }
 
+/**
+ *  How to queue a managed download. There is deliberately no "wait until done" option: a
+ *  command that blocked on a download would hold its thread for as long as the download runs.
+ */
 export type EnsureOpts = {
-  wait?: boolean
   /**
    *  Skip the ready check and re-run install steps (e.g. GPU vendor change / Reinstall).
    *  HTTP steps still skip when the archive is already on disk (shown as done).

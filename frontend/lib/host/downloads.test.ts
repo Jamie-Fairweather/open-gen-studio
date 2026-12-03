@@ -45,9 +45,9 @@ describe("downloads host wrappers", () => {
 
     const spec = { url: "https://x", relativePath: "a" } as never
     await ensureDownload(spec)
-    expect(commands.ensureDownload).toHaveBeenCalledWith(spec, { wait: false })
-    await ensureDownload(spec, { wait: true })
-    expect(commands.ensureDownload).toHaveBeenCalledWith(spec, { wait: true })
+    expect(commands.ensureDownload).toHaveBeenCalledWith(spec, null)
+    await ensureDownload(spec, { force: true })
+    expect(commands.ensureDownload).toHaveBeenCalledWith(spec, { force: true })
 
     await listDownloads()
     await pauseDownload("j1")

@@ -4,8 +4,6 @@ use super::types::{
 use crate::commands::AppState;
 use crate::db::{Db, DownloadJobRow};
 use crate::download;
-use std::thread;
-use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::plan::{enqueue_job, is_ready, spec_job_key};
@@ -99,7 +97,8 @@ pub(crate) fn emit_snapshot(app: &AppHandle) {
     }
 }
 
-/// Shared ensure: ready → return; else enqueue. Optionally block until terminal.
+/// Shared ensure: ready → return; else enqueue and return the job at once. Progress and the
+/// outcome arrive as download-manager events.
 pub fn ensure(
     app: &AppHandle,
     spec: DownloadSpec,
@@ -134,68 +133,18 @@ pub fn ensure(
     notify_worker();
     emit_snapshot(app);
 
-    if !opts.wait {
-        let status = {
-            let state = app.state::<AppState>();
-            let db = state.db.lock().map_err(|e| e.to_string())?;
-            db.get_download_job(&job_id)?
-                .map(|j| j.status)
-                .unwrap_or_else(|| "queued".into())
-        };
-        return Ok(EnsureResult {
-            status,
-            job_id: Some(job_id),
-            message: None,
-        });
-    }
-
-    // Wait until terminal or ready on disk.
-    let deadline = std::time::Instant::now() + Duration::from_secs(60 * 60 * 6);
-    loop {
-        if is_ready(app, &spec)? {
-            return Ok(EnsureResult {
-                status: "ready".into(),
-                job_id: Some(job_id),
-                message: None,
-            });
-        }
-        let status = {
-            let state = app.state::<AppState>();
-            let db = state.db.lock().map_err(|e| e.to_string())?;
-            db.get_download_job(&job_id)?
-                .map(|j| j.status)
-                .unwrap_or_else(|| "error".into())
-        };
-        match status.as_str() {
-            "done" => {
-                return Ok(EnsureResult {
-                    status: "ready".into(),
-                    job_id: Some(job_id),
-                    message: None,
-                });
-            }
-            "error" | "cancelled" => {
-                let message = {
-                    let state = app.state::<AppState>();
-                    let db = state.db.lock().map_err(|e| e.to_string())?;
-                    db.get_download_job(&job_id)?.and_then(|j| j.error)
-                };
-                return Ok(EnsureResult {
-                    status,
-                    job_id: Some(job_id),
-                    message,
-                });
-            }
-            "paused" => {
-                // Soft-wait: still blocked until user resumes and finishes.
-            }
-            _ => {}
-        }
-        if std::time::Instant::now() > deadline {
-            return Err("timed out waiting for download".into());
-        }
-        thread::sleep(Duration::from_millis(500));
-    }
+    let status = {
+        let state = app.state::<AppState>();
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.get_download_job(&job_id)?
+            .map(|j| j.status)
+            .unwrap_or_else(|| "queued".into())
+    };
+    Ok(EnsureResult {
+        status,
+        job_id: Some(job_id),
+        message: None,
+    })
 }
 
 pub fn pause_job(app: &AppHandle, job_id: &str) -> Result<(), String> {

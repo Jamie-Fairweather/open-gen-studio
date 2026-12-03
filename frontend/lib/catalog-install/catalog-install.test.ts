@@ -168,16 +168,17 @@ describe("startCatalogInstall", () => {
   it("maps each Catalog row to Downloads or Runtime", async () => {
     const h = host()
     await startCatalogInstall({ kind: "blueprint", id: "bp1" }, h)
-    expect(h.ensureDownload).toHaveBeenCalledWith(
-      { kind: "blueprint", id: "bp1" },
-      { wait: false }
-    )
+    expect(h.ensureDownload).toHaveBeenCalledWith({
+      kind: "blueprint",
+      id: "bp1",
+    })
 
     await startCatalogInstall({ kind: "lora", id: "l1", arch: "flux" }, h)
-    expect(h.ensureDownload).toHaveBeenCalledWith(
-      { kind: "lora", id: "l1", arch: "flux" },
-      { wait: false }
-    )
+    expect(h.ensureDownload).toHaveBeenCalledWith({
+      kind: "lora",
+      id: "l1",
+      arch: "flux",
+    })
 
     await startCatalogInstall({ kind: "upscale", id: "u1" }, h)
     await startCatalogInstall({ kind: "promptTools", provider: "qwenvl" }, h)

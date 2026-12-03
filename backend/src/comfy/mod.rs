@@ -27,6 +27,7 @@ pub fn emit_runtime_progress(app: &tauri::AppHandle, stage: &str, message: &str)
 }
 #[allow(unused_imports)]
 pub use process::{
-    health, is_current_start, is_process_alive, kill_portable_python, last_log_path, start, stop,
-    stop_if_current, wait_until_healthy, LOG_FILE_NAME,
+    health, is_current_start, is_process_alive, kill_portable_python, last_log_path, start,
+    start_unless_stopped, stop, stop_count, stop_if_current, stopped_since, wait_until_healthy,
+    LOG_FILE_NAME, START_STOPPED,
 };

@@ -459,10 +459,10 @@ describe("createSettingsSlice", () => {
       status: "queued",
       jobId: "d1",
     })
-    expect(host.ensureDownload).toHaveBeenCalledWith(
-      { kind: "blueprint", id: "bp1" },
-      { wait: false }
-    )
+    expect(host.ensureDownload).toHaveBeenCalledWith({
+      kind: "blueprint",
+      id: "bp1",
+    })
 
     // Failure: resolves (never rejects) with the message, and toasts by default.
     host.ensureDownload.mockRejectedValueOnce(new Error("disk full"))

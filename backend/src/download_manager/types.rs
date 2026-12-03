@@ -19,11 +19,11 @@ pub enum DownloadSpec {
     Runtime { engine: String },
 }
 
+/// How to queue a managed download. There is deliberately no "wait until done" option: a
+/// command that blocked on a download would hold its thread for as long as the download runs.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct EnsureOpts {
-    #[serde(default)]
-    pub wait: bool,
     /// Skip the ready check and re-run install steps (e.g. GPU vendor change / Reinstall).
     /// HTTP steps still skip when the archive is already on disk (shown as done).
     #[serde(default)]

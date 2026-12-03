@@ -1,4 +1,5 @@
 use super::state::AppState;
+use super::util::run_blocking;
 use crate::comfy_queue;
 use crate::db::Job;
 use crate::download_manager::{self, DownloadSpec, EnsureOpts};
@@ -8,35 +9,38 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 #[tauri::command]
 #[specta::specta]
-pub fn list_prompt_tool_weights(app: AppHandle) -> Result<Vec<PromptToolWeightInfo>, String> {
-    prompt_tools::list_weights(&app)
+pub async fn list_prompt_tool_weights(app: AppHandle) -> Result<Vec<PromptToolWeightInfo>, String> {
+    run_blocking(move || prompt_tools::list_weights(&app)).await
 }
 
 /// Enqueue Prompt Tools provider install via Download Manager.
 #[tauri::command]
 #[specta::specta]
-pub fn ensure_prompt_tools_provider(
+pub async fn ensure_prompt_tools_provider(
     app: AppHandle,
-    _state: State<'_, AppState>,
     provider_id: String,
 ) -> Result<(), String> {
-    let _ = download_manager::ensure(
-        &app,
-        DownloadSpec::PromptTools {
-            provider: provider_id,
-        },
-        EnsureOpts {
-            wait: false,
-            ..Default::default()
-        },
-    )?;
-    Ok(())
+    run_blocking(move || {
+        let _ = download_manager::ensure(
+            &app,
+            DownloadSpec::PromptTools {
+                provider: provider_id,
+            },
+            EnsureOpts::default(),
+        )?;
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn save_temp_tool_image(app: AppHandle, bytes: Vec<u8>, ext: String) -> Result<String, String> {
-    prompt_tools::save_temp_image(&app, bytes, &ext)
+pub async fn save_temp_tool_image(
+    app: AppHandle,
+    bytes: Vec<u8>,
+    ext: String,
+) -> Result<String, String> {
+    run_blocking(move || prompt_tools::save_temp_image(&app, bytes, &ext)).await
 }
 
 /// Queue image→prompt utility job; returns job immediately; result via jobs://progress.

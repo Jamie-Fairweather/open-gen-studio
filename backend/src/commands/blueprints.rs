@@ -1,4 +1,4 @@
-use super::state::AppState;
+use super::util::run_blocking;
 use crate::blueprints::{
     self, Blueprint, BlueprintDetail, ModelEntry, ModelFileEntry, RecipeCapabilities,
     UninstallSummary,
@@ -7,33 +7,36 @@ use crate::download;
 use crate::download_manager::{self, DownloadSpec, EnsureOpts};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, State};
+use tauri::AppHandle;
 
 #[tauri::command]
 #[specta::specta]
-pub fn list_official_blueprints(app: AppHandle) -> Result<Vec<Blueprint>, String> {
-    list_blueprints(app)
+pub async fn list_official_blueprints(app: AppHandle) -> Result<Vec<Blueprint>, String> {
+    list_blueprints(app).await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn list_blueprints(app: AppHandle) -> Result<Vec<Blueprint>, String> {
-    // Instant: manifests + local sizes (+ cached remote sizes). Network probe is async.
-    let list = blueprints::list_blueprints(&app, false)?;
-    blueprints::enqueue_size_probe(&app);
-    Ok(list)
+pub async fn list_blueprints(app: AppHandle) -> Result<Vec<Blueprint>, String> {
+    run_blocking(move || {
+        // Instant: manifests + local sizes (+ cached remote sizes). Network probe is async.
+        let list = blueprints::list_blueprints(&app, false)?;
+        blueprints::enqueue_size_probe(&app);
+        Ok(list)
+    })
+    .await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn get_official_blueprint(app: AppHandle, id: String) -> Result<BlueprintDetail, String> {
-    blueprints::get_detail(&app, &id)
+pub async fn get_official_blueprint(app: AppHandle, id: String) -> Result<BlueprintDetail, String> {
+    run_blocking(move || blueprints::get_detail(&app, &id)).await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn get_blueprint(app: AppHandle, id: String) -> Result<BlueprintDetail, String> {
-    blueprints::get_detail(&app, &id)
+pub async fn get_blueprint(app: AppHandle, id: String) -> Result<BlueprintDetail, String> {
+    run_blocking(move || blueprints::get_detail(&app, &id)).await
 }
 
 #[derive(Debug, Deserialize, Serialize, specta::Type)]
@@ -67,87 +70,90 @@ pub struct SaveUserBlueprintArgs {
 
 #[tauri::command]
 #[specta::specta]
-pub fn save_user_blueprint(app: AppHandle, args: SaveUserBlueprintArgs) -> Result<String, String> {
-    let dir = blueprints::save_user_blueprint(
-        &app,
-        &args.id,
-        &args.name,
-        &args.category,
-        &args.description,
-        &args.runtime,
-        args.models,
-        &args.flow_type,
-        args.arch.as_str(),
-        &args.sampler,
-        &args.scheduler,
-        args.capabilities,
-        args.defaults,
-        args.create_new,
-    )?;
-    Ok(dir.display().to_string())
+pub async fn save_user_blueprint(
+    app: AppHandle,
+    args: SaveUserBlueprintArgs,
+) -> Result<String, String> {
+    run_blocking(move || {
+        let dir = blueprints::save_user_blueprint(
+            &app,
+            &args.id,
+            &args.name,
+            &args.category,
+            &args.description,
+            &args.runtime,
+            args.models,
+            &args.flow_type,
+            args.arch.as_str(),
+            &args.sampler,
+            &args.scheduler,
+            args.capabilities,
+            args.defaults,
+            args.create_new,
+        )?;
+        Ok(dir.display().to_string())
+    })
+    .await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn delete_user_blueprint(app: AppHandle, id: String) -> Result<(), String> {
-    blueprints::delete_user_blueprint(&app, &id)
+pub async fn delete_user_blueprint(app: AppHandle, id: String) -> Result<(), String> {
+    run_blocking(move || blueprints::delete_user_blueprint(&app, &id)).await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn open_user_blueprints_dir(app: AppHandle) -> Result<String, String> {
-    blueprints::open_user_blueprints_dir(&app)
+pub async fn open_user_blueprints_dir(app: AppHandle) -> Result<String, String> {
+    run_blocking(move || blueprints::open_user_blueprints_dir(&app)).await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn set_user_blueprint_thumbnail(
+pub async fn set_user_blueprint_thumbnail(
     app: AppHandle,
     id: String,
     bytes: Vec<u8>,
     ext: String,
 ) -> Result<String, String> {
-    blueprints::set_user_blueprint_thumbnail(&app, &id, bytes, &ext)
+    run_blocking(move || blueprints::set_user_blueprint_thumbnail(&app, &id, bytes, &ext)).await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn clear_user_blueprint_thumbnail(app: AppHandle, id: String) -> Result<(), String> {
-    blueprints::clear_user_blueprint_thumbnail(&app, &id)
+pub async fn clear_user_blueprint_thumbnail(app: AppHandle, id: String) -> Result<(), String> {
+    run_blocking(move || blueprints::clear_user_blueprint_thumbnail(&app, &id)).await
 }
 
 /// Enqueue blueprint install via Download Manager (soft / non-blocking).
 #[tauri::command]
 #[specta::specta]
-pub fn install_official_blueprint(
-    app: AppHandle,
-    _state: State<'_, AppState>,
-    id: String,
-) -> Result<(), String> {
-    let _ = download_manager::ensure(
-        &app,
-        DownloadSpec::Blueprint { id },
-        EnsureOpts {
-            wait: false,
-            ..Default::default()
-        },
-    )?;
-    Ok(())
+pub async fn install_official_blueprint(app: AppHandle, id: String) -> Result<(), String> {
+    run_blocking(move || {
+        let _ =
+            download_manager::ensure(&app, DownloadSpec::Blueprint { id }, EnsureOpts::default())?;
+        Ok(())
+    })
+    .await
 }
 
 /// Remove weight files for a blueprint that are unused by other installed packs.
 #[tauri::command]
 #[specta::specta]
-pub fn uninstall_blueprint(app: AppHandle, id: String) -> Result<UninstallSummary, String> {
-    blueprints::uninstall_models(&app, &id)
+pub async fn uninstall_blueprint(app: AppHandle, id: String) -> Result<UninstallSummary, String> {
+    run_blocking(move || blueprints::uninstall_models(&app, &id)).await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn cancel_blueprint_install(app: AppHandle) -> Result<(), String> {
-    if let Ok(snap) = download_manager::snapshot(&app) {
+pub async fn cancel_blueprint_install(app: AppHandle) -> Result<(), String> {
+    run_blocking(move || cancel_active_install(&app)).await
+}
+
+fn cancel_active_install(app: &AppHandle) -> Result<(), String> {
+    if let Ok(snap) = download_manager::snapshot(app) {
         if let Some(active) = snap.active {
-            return download_manager::cancel_job(&app, &active.id);
+            return download_manager::cancel_job(app, &active.id);
         }
     }
     download::request_cancel();
@@ -156,12 +162,12 @@ pub fn cancel_blueprint_install(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 #[specta::specta]
-pub fn list_model_files(app: AppHandle) -> Result<Vec<ModelFileEntry>, String> {
-    blueprints::list_model_files(&app)
+pub async fn list_model_files(app: AppHandle) -> Result<Vec<ModelFileEntry>, String> {
+    run_blocking(move || blueprints::list_model_files(&app)).await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn open_models_dir(app: AppHandle) -> Result<String, String> {
-    blueprints::open_models_dir(&app)
+pub async fn open_models_dir(app: AppHandle) -> Result<String, String> {
+    run_blocking(move || blueprints::open_models_dir(&app)).await
 }

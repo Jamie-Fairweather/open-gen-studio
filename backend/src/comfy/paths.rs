@@ -31,6 +31,9 @@ pub struct ProcessState {
     /// Bumped by every spawn and every stop. A health thread holding an older token is stale
     /// and must not change status or stop the process.
     pub start_token: u64,
+    /// Bumped only by a stop. A start still in its preflight compares it with the value its
+    /// caller saw, so a Stop pressed mid-preflight keeps ComfyUI from being spawned.
+    pub stops: u64,
 }
 
 impl Default for ProcessState {
@@ -41,6 +44,7 @@ impl Default for ProcessState {
             port: None,
             log_path: None,
             start_token: 0,
+            stops: 0,
         }
     }
 }

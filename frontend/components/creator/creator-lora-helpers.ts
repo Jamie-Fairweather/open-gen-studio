@@ -7,14 +7,6 @@ export type VariantRow = {
   url: string
 }
 
-/** Lowercase kebab-id; strips leading/trailing hyphens. */
-export function slugify(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "")
-}
-
 /** True for civitai.com or civitai.red URLs (page or download). */
 export function looksLikeCivitai(url: string): boolean {
   const u = url.trim().toLowerCase()

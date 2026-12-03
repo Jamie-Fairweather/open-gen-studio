@@ -81,6 +81,24 @@ describe("buildGenerateValues", () => {
     })
   })
 
+  it.each(["flux2", "ideogram4"])(
+    "sends usdu steps/denoise for guider arch %s",
+    (arch) => {
+      const v = buildGenerateValues({
+        ...base,
+        activeDetail: detail({ arch }),
+        activeArch: arch,
+        usduSteps: 6,
+        usduDenoise: 0.35,
+      })
+      expect(v.upscale).toMatchObject({
+        usdu: true,
+        usduSteps: 6,
+        usduDenoise: 0.35,
+      })
+    }
+  )
+
   it("strips negative/loras/upscale on unsupported paths", () => {
     const v = buildGenerateValues({
       ...base,

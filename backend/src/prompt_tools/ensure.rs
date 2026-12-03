@@ -303,7 +303,7 @@ fn ensure_qwenvl_weights(app: &AppHandle) -> Result<bool, String> {
         if download::local_file_complete(&dest) {
             continue;
         }
-        let resume = dest.is_file();
+        let resume = download::part_path(&dest).is_file();
         emit_progress(
             app,
             "download",

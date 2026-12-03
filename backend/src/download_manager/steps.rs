@@ -33,13 +33,9 @@ pub(crate) fn seed_http_totals(app: &AppHandle, job_id: &str) {
         let Some(url) = spec.get("url").and_then(|v| v.as_str()) else {
             continue;
         };
-        let dest = spec.get("dest").and_then(|v| v.as_str()).map(PathBuf::from);
-        let total = blueprints::probe_remote_size(url).or_else(|| {
-            dest.as_ref()
-                .and_then(|p| p.metadata().ok().map(|m| m.len()))
-                .filter(|&n| n > 0)
-        });
-        let Some(total) = total else {
+        // Remote size only: a local file may be a leftover partial, and using its
+        // length as the total makes the job jump to ~100% early.
+        let Some(total) = blueprints::probe_remote_size(url) else {
             continue;
         };
         let state = app.state::<AppState>();
@@ -79,33 +75,29 @@ pub(crate) fn run_step(
                     .and_then(|v| v.as_str())
                     .ok_or("http step missing dest")?,
             );
-            if download::local_file_complete(&dest) {
+            let sha256 = spec.get("sha256").and_then(|v| v.as_str());
+            download::sync_provider_tokens(app);
+            // Skip only when the remote size is known and matches (and the hash, when
+            // given). Offline, an existing file is re-fetched rather than trusted.
+            if download::already_downloaded(url, &dest, sha256) {
                 let len = dest.metadata().map(|m| m.len()).unwrap_or(0);
-                // When remote size is known, only skip if the file fully matches
-                // (avoids treating a partial .7z / binary as done).
-                let remote = download::remote_content_length(url).ok().flatten();
-                let complete = match remote {
-                    Some(r) => len == r,
-                    None => true,
-                };
-                if complete {
-                    // Already on disk — mark complete so Downloads shows the step as done.
-                    let state = app.state::<AppState>();
-                    let db = state.db.lock().map_err(|e| e.to_string())?;
-                    let _ = db.update_download_step_status(
-                        &step.id,
-                        "done",
-                        None,
-                        Some(len as i64),
-                        Some(len as i64),
-                    );
-                    return Ok(());
-                }
+                // Already on disk — mark complete so Downloads shows the step as done.
+                let state = app.state::<AppState>();
+                let db = state.db.lock().map_err(|e| e.to_string())?;
+                let _ = db.update_download_step_status(
+                    &step.id,
+                    "done",
+                    None,
+                    Some(len as i64),
+                    Some(len as i64),
+                );
+                return Ok(());
             }
 
             // Probe size up front so the UI can show "done / total" and %.
-            download::sync_provider_tokens(app);
-            let existing = dest.metadata().map(|m| m.len() as i64).unwrap_or(0);
+            // Bytes so far live in the `.part` file until the download is verified.
+            let part = download::part_path(&dest);
+            let existing = part.metadata().map(|m| m.len() as i64).unwrap_or(0);
             let total = download::remote_content_length(url)
                 .ok()
                 .flatten()
@@ -128,10 +120,10 @@ pub(crate) fn run_step(
             let stop_t = stop.clone();
             let app_tick = app.clone();
             let sid = step.id.clone();
-            let dest_tick = dest.clone();
+            let part_tick = part.clone();
             let tick = thread::spawn(move || {
                 while !stop_t.load(Ordering::SeqCst) {
-                    if let Ok(meta) = std::fs::metadata(&dest_tick) {
+                    if let Ok(meta) = std::fs::metadata(&part_tick) {
                         let state = app_tick.state::<AppState>();
                         if let Ok(db) = state.db.lock() {
                             let _ = db.update_download_step_status(
@@ -148,12 +140,7 @@ pub(crate) fn run_step(
                 }
             });
 
-            let result = download::download_file(
-                app,
-                url,
-                &dest,
-                spec.get("sha256").and_then(|v| v.as_str()),
-            );
+            let result = download::download_file(app, url, &dest, sha256);
             stop.store(true, Ordering::SeqCst);
             let _ = tick.join();
             result?;

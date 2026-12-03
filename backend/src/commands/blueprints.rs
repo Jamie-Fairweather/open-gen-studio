@@ -60,6 +60,9 @@ pub struct SaveUserBlueprintArgs {
     #[serde(default)]
     #[specta(type = specta_typescript::Any)]
     pub defaults: serde_json::Map<String, Value>,
+    /// True when saving a new blueprint: the save is refused if the id is already
+    /// used (ignoring case) instead of overwriting that pack. False when editing.
+    pub create_new: bool,
 }
 
 #[tauri::command]
@@ -79,6 +82,7 @@ pub fn save_user_blueprint(app: AppHandle, args: SaveUserBlueprintArgs) -> Resul
         &args.scheduler,
         args.capabilities,
         args.defaults,
+        args.create_new,
     )?;
     Ok(dir.display().to_string())
 }

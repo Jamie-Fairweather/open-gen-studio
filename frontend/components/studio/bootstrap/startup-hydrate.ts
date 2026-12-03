@@ -12,6 +12,8 @@ import {
   listUpscalers,
   setSetting,
   usduNodeReady,
+  type Blueprint,
+  type BlueprintDetail,
   type UpscaleModelInfo,
 } from "@/lib/host"
 import { pickDefaultBlueprintId } from "@/lib/blueprint-helpers"
@@ -32,6 +34,7 @@ import {
 } from "@/components/studio/slices/session-persist"
 import { useStudioStore } from "@/components/studio/store"
 import { studioRefs } from "@/components/studio/studio-refs"
+import { applyLoadedBlueprintDetail } from "@/lib/blueprint-session/apply-detail"
 import { blueprintSession } from "@/lib/blueprint-session/state"
 
 /** Dismiss-gate for the splash: session + catalog must be applied first. */
@@ -45,40 +48,90 @@ export function tryMarkStartupHydrated() {
 }
 
 type Store = ReturnType<typeof useStudioStore.getState>
+type StudioSession = NonNullable<ReturnType<typeof parseStudioSession>>
+
+/** Start the bootstrap detail prefetch for `id`, unless one for it is already out. */
+function ensureDetailPrefetch(id: string | null) {
+  if (!id) return
+  if (blueprintSession.detailPrefetch?.id === id) return
+  blueprintSession.detailPrefetch = {
+    id,
+    promise: getOfficialBlueprint(id),
+  }
+}
+
+/** Fetch a Blueprint detail, reusing the bootstrap prefetch when it is for `id`. */
+function fetchDetail(id: string): Promise<BlueprintDetail> {
+  const prefetch = blueprintSession.detailPrefetch
+  return prefetch?.id === id ? prefetch.promise : getOfficialBlueprint(id)
+}
+
+/** Copy a restored session's page fields into the store; controls wait for detail. */
+function restoreSessionFields(s: Store, session: StudioSession) {
+  s.setPrompt(session.prompt)
+  studioRefs.aspectId = session.aspectId
+  studioRefs.sideLength = session.sideLength
+  s.setAspectId(session.aspectId)
+  s.setSideLength(session.sideLength)
+  s.setUpscaleEnabled(session.upscaleEnabled)
+  s.setUsduEnabled(session.usduEnabled)
+  s.setUsduScale(session.usduScale)
+  s.setUsduSteps(session.usduSteps)
+  s.setUsduDenoise(session.usduDenoise)
+  s.setImageToPrompt((prev) => ({
+    ...prev,
+    ...session.imageToPrompt,
+    busy: false,
+    status: null,
+    error: null,
+    jobId: null,
+  }))
+  s.setPromptEnhance((prev) => ({
+    ...prev,
+    ...session.promptEnhance,
+    busy: false,
+    status: null,
+    error: null,
+    jobId: null,
+  }))
+}
+
+/**
+ * Merge the restored session into its Blueprint's detail, or drop it when
+ * that Blueprint is gone. The detail-load effect usually merges it first; this
+ * covers routes that load no Blueprint (e.g. reopening on /tools), so the
+ * image-persist gate and the splash never wait on a merge that cannot happen.
+ */
+async function settlePendingSession(
+  bps: Blueprint[],
+  selected: string | null
+): Promise<void> {
+  const pending = blueprintSession.pendingSession
+  if (!pending) return
+  const target = pending.blueprintId ?? selected
+  if (target && bps.some((bp) => bp.id === target)) {
+    // A failed load drops the session below; the detail-load effect reports
+    // the error when its page needs that Blueprint.
+    const detail = await fetchDetail(target).catch(() => null)
+    if (detail && blueprintSession.pendingSession === pending) {
+      applyLoadedBlueprintDetail(detail)
+      return
+    }
+  }
+  if (blueprintSession.pendingSession === pending) {
+    blueprintSession.pendingSession = null
+    blueprintSession.suppressImagePersist = false
+  }
+}
 
 /** Tiered initial load: settings/blueprints/gallery first, catalog second, GPU/downloads async. */
 export async function runStartupLoad(
   router: AppRouterInstance,
   getStore: () => Store = () => useStudioStore.getState()
 ) {
-  const ensureDetailPrefetch = (id: string | null) => {
-    if (!id) return
-    if (blueprintSession.detailPrefetch?.id === id) return
-    blueprintSession.detailPrefetch = {
-      id,
-      promise: getOfficialBlueprint(id),
-    }
-  }
-
   studioRefs.startupCatalogReady = false
 
-  let settingsReady = false
-  let session: ReturnType<typeof parseStudioSession> = null
-
-  const releaseSuppressIfReady = (selected: string | null) => {
-    if (!session) {
-      blueprintSession.suppressImagePersist = false
-      tryMarkStartupHydrated()
-      return
-    }
-    if (!selected) {
-      // No blueprint to load detail for — release suppress so later edits persist.
-      blueprintSession.pendingSession = null
-      blueprintSession.suppressImagePersist = false
-      tryMarkStartupHydrated()
-    }
-    // else: keep suppress until blueprint-detail effect merges controlValues
-  }
+  let session: StudioSession | null = null
 
   const applyGallerySelection = (
     items: Awaited<ReturnType<typeof listGallery>>
@@ -101,105 +154,69 @@ export async function runStartupLoad(
     }
   }
 
-  const settingsP = listSettings().then(async (settings) => {
+  // Everything the session gates depend on is set in this one synchronous
+  // block, before any await, and `sessionLoaded` last: until then nothing
+  // writes the session and no Blueprint detail is applied.
+  const settingsP = listSettings().then((settings) => {
     const preferred = settings[SETTING_SELECTED_BLUEPRINT]?.trim() || null
+    const restored = parseStudioSession(settings[SETTING_STUDIO_SESSION])
+    session = restored
     blueprintSession.preferredBlueprintId = preferred
-    session = parseStudioSession(settings[SETTING_STUDIO_SESSION])
-    settingsReady = true
+    blueprintSession.pendingSession = restored
+    blueprintSession.suppressImagePersist = restored !== null
+    ensureDetailPrefetch(preferred)
 
     const s = getStore()
-    await s.refreshProviderTokenStatus()
+    if (settings[SETTING_GALLERY_OPEN] === "1") s.setGalleryOpen(true)
+    if (settings[SETTING_ADVANCED_OPEN] === "1") s.setAdvancedOpen(true)
+    if (restored) {
+      restoreSessionFields(s, restored)
+      // Catalogs that arrived first: their own handlers saw no session yet.
+      const live = getStore()
+      if (live.galleryLoaded) applyGallerySelection(live.gallery)
+      if (live.loraPacks.length > 0) {
+        const knownLoraIds = new Set(live.loraPacks.map((p) => p.id))
+        live.setLoraStack(filterSessionLoras(restored.loraStack, knownLoraIds))
+      }
+      if (live.upscaleModels.length > 0) {
+        const knownUpscaleIds = new Set(live.upscaleModels.map((u) => u.id))
+        live.setUpscaleModelId(
+          resolveSessionUpscaleModelId(restored.upscaleModelId, knownUpscaleIds)
+        )
+      }
+      if (isKnownToolsPath(restored.toolsPath)) {
+        router.replace(restored.toolsPath)
+      }
+    }
+    s.setSessionLoaded(true)
+    return settings
+  })
+
+  const tokensP = settingsP.then(async () => {
+    await getStore().refreshProviderTokenStatus()
+    const s = getStore()
     s.setHfToken("")
     s.setHfTokenDirty(false)
     s.setCivitaiToken("")
     s.setCivitaiTokenDirty(false)
-    if (settings[SETTING_GALLERY_OPEN] === "1") s.setGalleryOpen(true)
-    if (settings[SETTING_ADVANCED_OPEN] === "1") s.setAdvancedOpen(true)
-
-    if (preferred) ensureDetailPrefetch(preferred)
-
-    if (session) {
-      blueprintSession.suppressImagePersist = true
-      blueprintSession.pendingSession = session
-
-      s.setPrompt(session.prompt)
-      studioRefs.aspectId = session.aspectId
-      studioRefs.sideLength = session.sideLength
-      s.setAspectId(session.aspectId)
-      s.setSideLength(session.sideLength)
-      s.setUpscaleEnabled(session.upscaleEnabled)
-      s.setUsduEnabled(session.usduEnabled)
-      s.setUsduScale(session.usduScale)
-      s.setUsduSteps(session.usduSteps)
-      s.setUsduDenoise(session.usduDenoise)
-
-      s.setImageToPrompt((prev) => ({
-        ...prev,
-        ...session!.imageToPrompt,
-        busy: false,
-        status: null,
-        error: null,
-        jobId: null,
-      }))
-      s.setPromptEnhance((prev) => ({
-        ...prev,
-        ...session!.promptEnhance,
-        busy: false,
-        status: null,
-        error: null,
-        jobId: null,
-      }))
-
-      if (isKnownToolsPath(session.toolsPath)) {
-        router.replace(session.toolsPath)
-      }
-
-      if (s.galleryLoaded) applyGallerySelection(s.gallery)
-      if (s.loraPacks.length > 0) {
-        const knownLoraIds = new Set(s.loraPacks.map((p) => p.id))
-        s.setLoraStack(filterSessionLoras(session.loraStack, knownLoraIds))
-      }
-      if (s.upscaleModels.length > 0) {
-        const knownUpscaleIds = new Set(s.upscaleModels.map((u) => u.id))
-        s.setUpscaleModelId(
-          resolveSessionUpscaleModelId(session.upscaleModelId, knownUpscaleIds)
-        )
-      }
-    }
-
-    if (s.blueprintsLoaded) {
-      const nextId = pickDefaultBlueprintId(s.blueprints, preferred)
-      s.setSelectedId((prev) =>
-        pickDefaultBlueprintId(s.blueprints, prev ?? preferred)
-      )
-      ensureDetailPrefetch(nextId)
-      releaseSuppressIfReady(nextId)
-    }
-
-    return settings
   })
 
   const blueprintsP = listBlueprints().then((bps) => {
     const s = getStore()
     s.setBlueprints(bps)
     s.setBlueprintsLoaded(true)
-    // Wait for settings so session/preferred id exist before selecting
-    // (avoids detail load racing ahead of pendingSession).
-    if (settingsReady) {
-      const nextBlueprintId = pickDefaultBlueprintId(
-        bps,
-        blueprintSession.preferredBlueprintId
-      )
-      s.setSelectedId((prev) =>
-        pickDefaultBlueprintId(
-          bps,
-          prev ?? blueprintSession.preferredBlueprintId
-        )
-      )
-      ensureDetailPrefetch(nextBlueprintId)
-      releaseSuppressIfReady(nextBlueprintId)
-    }
     return bps
+  })
+
+  // Select once both are in, so the preferred id and session exist first.
+  const selectionP = Promise.all([settingsP, blueprintsP]).then(([, bps]) => {
+    const preferred = blueprintSession.preferredBlueprintId
+    getStore().setSelectedId((prev) =>
+      pickDefaultBlueprintId(bps, prev ?? preferred)
+    )
+    const selected = getStore().selectedId
+    ensureDetailPrefetch(selected)
+    return { bps, selected }
   })
 
   const galleryP = listGallery().then((items) => {
@@ -304,11 +321,19 @@ export async function runStartupLoad(
     .catch(() => {})
 
   // Surface Tier A failures; later tiers notify independently.
-  await Promise.all([settingsP, blueprintsP, galleryP])
+  const [{ bps, selected }] = await Promise.all([
+    selectionP,
+    settingsP,
+    tokensP,
+    blueprintsP,
+    galleryP,
+  ])
+  const settledP = settlePendingSession(bps, selected)
   // Catalog (LoRAs/upscalers) is part of restored session — hold overlay.
   await Promise.all([lorasP, upscalersP, usduP]).catch((e) => {
     notifyError(e instanceof Error ? e.message : String(e))
   })
+  await settledP
   studioRefs.startupCatalogReady = true
   tryMarkStartupHydrated()
   void runtimesP.catch(() => {})
@@ -319,15 +344,6 @@ export async function runStartupLoadSafe(
   router: AppRouterInstance,
   getStore: () => Store = () => useStudioStore.getState()
 ) {
-  const ensureDetailPrefetch = (id: string | null) => {
-    if (!id) return
-    if (blueprintSession.detailPrefetch?.id === id) return
-    blueprintSession.detailPrefetch = {
-      id,
-      promise: getOfficialBlueprint(id),
-    }
-  }
-
   try {
     await runStartupLoad(router, getStore)
   } catch (e) {
@@ -337,14 +353,18 @@ export async function runStartupLoadSafe(
     s.setGalleryLoaded(true)
     blueprintSession.pendingSession = null
     blueprintSession.suppressImagePersist = false
+    // Settings may never have been read; let edits from here on save and
+    // the detail-load effect run, as when there was nothing to restore.
+    s.setSessionLoaded(true)
     studioRefs.startupCatalogReady = true
     // Settings may have failed before selection — still pick a default.
-    if (!s.selectedId && s.blueprints.length > 0) {
+    const live = getStore()
+    if (!live.selectedId && live.blueprints.length > 0) {
       const nextId = pickDefaultBlueprintId(
-        s.blueprints,
+        live.blueprints,
         blueprintSession.preferredBlueprintId
       )
-      s.setSelectedId(nextId)
+      live.setSelectedId(nextId)
       ensureDetailPrefetch(nextId)
     }
     tryMarkStartupHydrated()

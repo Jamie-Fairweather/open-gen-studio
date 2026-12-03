@@ -774,6 +774,11 @@ export type SaveUserBlueprintArgs = {
   scheduler?: string
   capabilities?: RecipeCapabilities
   defaults?: any
+  /**
+   *  True when saving a new blueprint: the save is refused if the id is already
+   *  used (ignoring case) instead of overwriting that pack. False when editing.
+   */
+  createNew: boolean
 }
 
 export type SaveUserLoraArgs = {
@@ -785,6 +790,11 @@ export type SaveUserLoraArgs = {
   strengthMin?: number | null
   strengthMax?: number | null
   variants: LoraVariant[]
+  /**
+   *  True when saving a new pack: the save is refused if the id is already used
+   *  (ignoring case) instead of overwriting that pack. False when editing.
+   */
+  createNew: boolean
 }
 
 export type SetDataDirResult = {

@@ -120,14 +120,9 @@ fn http_step(
     dest: &std::path::Path,
     sha256: Option<&str>,
 ) -> PlannedStep {
-    // Local size only — never HEAD the network here. Blocking probes during
-    // enqueue freeze the UI; the worker fills bytes_total via seed_http_totals.
-    let bytes_total = dest
-        .metadata()
-        .ok()
-        .map(|m| m.len())
-        .filter(|&n| n > 0)
-        .map(|n| n as i64);
+    // Never HEAD the network here: blocking probes during enqueue freeze the UI.
+    // The worker fills bytes_total from the remote size via seed_http_totals.
+    // A local file's length is no total either - it may be a leftover partial.
     PlannedStep {
         step_kind: "http".into(),
         label,
@@ -137,7 +132,7 @@ fn http_step(
             "filename": dest.file_name().and_then(|n| n.to_str()).unwrap_or(""),
             "sha256": sha256,
         }),
-        bytes_total,
+        bytes_total: None,
     }
 }
 

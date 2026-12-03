@@ -84,7 +84,7 @@ fn installed_kind(app: &AppHandle, root: &Path) -> Option<PortableKind> {
 /// When `python_embeded` is missing, site-packages can't be read, or (on NVIDIA) torch
 /// is already a CPU-only build — pinning that would lock the broken state in.
 pub fn ensure_pip_constraints(app: &AppHandle, root: &Path) -> Result<PipConstraints, String> {
-    let root = super::paths::process_portable_root(root)?;
+    let root = super::paths::process_portable_root(root);
     let embed = root.join("python_embeded");
     if !embed.is_dir() {
         return Err("python_embeded missing - cannot pin PyTorch for pip".into());

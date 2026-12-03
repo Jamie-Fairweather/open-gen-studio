@@ -11,7 +11,7 @@ export {
 export {
   serializeImageSession,
   parseImageSessionFields,
-  applyImageFieldsToSource,
+  sessionFitsBlueprint,
 } from "./image-persist"
 export {
   applyLoadedBlueprintDetail,

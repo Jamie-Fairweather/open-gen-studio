@@ -48,6 +48,27 @@ import {
   type JobHistoryItem,
 } from "@/lib/host"
 import { notifyError, notifySuccess } from "@/lib/notify"
+import { isDeletePending, scheduleUndoableDelete } from "@/lib/undo-delete"
+
+function historyDeleteKey(jobId: string) {
+  return `history:${jobId}`
+}
+
+/** "image" or "3 images". */
+function imagesNoun(count: number) {
+  return count === 1 ? "image" : `${count} images`
+}
+
+/** Put a row back in the newest-first order the host lists history in. */
+function insertByUpdatedAt(
+  history: JobHistoryItem[],
+  row: JobHistoryItem
+): JobHistoryItem[] {
+  const at = history.findIndex((h) => h.updatedAt < row.updatedAt)
+  return at < 0
+    ? [...history, row]
+    : [...history.slice(0, at), row, ...history.slice(at)]
+}
 
 /** Full-size queue: sortable active lane plus finished-job history. */
 export function JobQueueExpandDialog() {
@@ -63,6 +84,7 @@ export function JobQueueExpandDialog() {
   const [confirmDelete, setConfirmDelete] = useState<{
     id: string
     clearAll?: boolean
+    imageCount?: number
   } | null>(null)
   const historyRefreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -76,7 +98,11 @@ export function JobQueueExpandDialog() {
 
   const refreshHistory = useEffectEvent(() => {
     void listJobHistory()
-      .then((items) => {
+      .then((all) => {
+        // Rows waiting out their Undo window stay hidden across refreshes.
+        const items = all.filter(
+          (i) => !isDeletePending(historyDeleteKey(i.jobId))
+        )
         setHistory(items)
         setSelectedId((prev) => {
           if (prev && items.some((i) => i.jobId === prev)) return prev
@@ -123,26 +149,67 @@ export function JobQueueExpandDialog() {
   const purgeableCount = history.filter(
     (h) => h.status === "cancelled" || h.status === "failed"
   ).length
+  const confirmImages = confirmDelete?.imageCount ?? 0
+  const confirmThem = confirmImages === 1 ? "it" : "them"
 
-  const deleteHistory = async (id: string, shiftKey: boolean) => {
-    const row = history.find((h) => h.jobId === id)
-    const hasGallery = Boolean(row?.galleryItems.length)
-    if (hasGallery && !shiftKey) {
-      setConfirmDelete({ id })
-      return
+  // Same flow as the gallery: hide now, Undo toast, then the real delete.
+  const removeHistory = (id: string, deleteImages: boolean) => {
+    const index = history.findIndex((h) => h.jobId === id)
+    if (index < 0) return
+    const row = history[index]!
+    const next = history.filter((h) => h.jobId !== id)
+    setHistory(next)
+    if (selectedId === id) {
+      setSelectedId((next[index] ?? next[index - 1])?.jobId ?? null)
     }
+    const images = row.galleryItems.length
+    scheduleUndoableDelete({
+      key: historyDeleteKey(id),
+      title: deleteImages
+        ? `Job and ${imagesNoun(images)} deleted`
+        : "Removed from history",
+      description:
+        !deleteImages && images > 0
+          ? `Kept the ${imagesNoun(images)} in the gallery`
+          : undefined,
+      commit: () => deleteJobHistoryItem(id, deleteImages),
+      restore: () => {
+        setHistory((prev) =>
+          prev.some((h) => h.jobId === id) ? prev : insertByUpdatedAt(prev, row)
+        )
+      },
+    })
+  }
+
+  // Bulk purge has no Undo, so it always confirms first.
+  const purgeHistory = async () => {
     try {
-      await deleteJobHistoryItem(id, hasGallery)
+      await clearJobHistory(true)
       setHistory((prev) => {
-        const next = prev.filter((h) => h.jobId !== id)
-        if (selectedId !== id) return next
-        setSelectedId(next[0]?.jobId ?? null)
+        const next = prev.filter(
+          (h) => h.status !== "cancelled" && h.status !== "failed"
+        )
+        setSelectedId((sel) => {
+          if (sel && next.some((h) => h.jobId === sel)) return sel
+          return next[0]?.jobId ?? null
+        })
         return next
       })
-      notifySuccess("Removed from history")
+      notifySuccess("Purged cancelled & failed")
     } catch (e) {
       notifyError(e instanceof Error ? e.message : String(e))
     }
+  }
+
+  // Rows with images ask whether to keep them; Shift+click keeps them, no prompt.
+  const deleteHistory = (id: string, shiftKey: boolean) => {
+    const row = history.find((h) => h.jobId === id)
+    const imageCount = row?.galleryItems.length ?? 0
+    if (imageCount > 0 && !shiftKey) {
+      setConfirmDelete({ id, imageCount })
+      return
+    }
+    removeHistory(id, false)
   }
 
   return (
@@ -252,9 +319,7 @@ export function JobQueueExpandDialog() {
                           item={item}
                           selected={item.jobId === selectedId}
                           onSelect={() => setSelectedId(item.jobId)}
-                          onDelete={(shift) =>
-                            void deleteHistory(item.jobId, shift)
-                          }
+                          onDelete={(shift) => deleteHistory(item.jobId, shift)}
                         />
                       ))}
                     </ul>
@@ -302,56 +367,48 @@ export function JobQueueExpandDialog() {
             </AlertDialogTitle>
             <AlertDialogDescription>
               {confirmDelete?.clearAll
-                ? "Removes cancelled and failed jobs from history. Completed jobs stay — delete those one at a time."
-                : "This also deletes the linked gallery image. Tip: hold Shift while clicking delete to skip this warning."}
+                ? "Removes cancelled and failed jobs from history. Any images they made go to the Recycle Bin. Completed jobs stay — delete those one at a time."
+                : `This job made ${confirmImages === 1 ? "an image" : `${confirmImages} images`}. Keep ${confirmThem} in the gallery, or delete ${confirmThem} too? Deleted images go to the Recycle Bin. Tip: Shift+click removes from history and keeps images.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogClose render={<Button variant="outline" />}>
               Cancel
             </AlertDialogClose>
-            <AlertDialogClose
-              render={<Button variant="destructive" />}
-              onClick={() => {
-                const target = confirmDelete!
-                setConfirmDelete(null)
-                void (async () => {
-                  try {
-                    if (target.clearAll) {
-                      await clearJobHistory(true)
-                      setHistory((prev) => {
-                        const next = prev.filter(
-                          (h) =>
-                            h.status !== "cancelled" && h.status !== "failed"
-                        )
-                        setSelectedId((sel) => {
-                          if (sel && next.some((h) => h.jobId === sel)) {
-                            return sel
-                          }
-                          return next[0]?.jobId ?? null
-                        })
-                        return next
-                      })
-                      notifySuccess("Purged cancelled & failed")
-                    } else {
-                      await deleteJobHistoryItem(target.id, true)
-                      setHistory((prev) => {
-                        const next = prev.filter((h) => h.jobId !== target.id)
-                        if (selectedId === target.id) {
-                          setSelectedId(next[0]?.jobId ?? null)
-                        }
-                        return next
-                      })
-                      notifySuccess("Removed from history")
-                    }
-                  } catch (e) {
-                    notifyError(e instanceof Error ? e.message : String(e))
-                  }
-                })()
-              }}
-            >
-              Delete
-            </AlertDialogClose>
+            {confirmDelete?.clearAll ? (
+              <AlertDialogClose
+                render={<Button variant="destructive" />}
+                onClick={() => {
+                  setConfirmDelete(null)
+                  void purgeHistory()
+                }}
+              >
+                Delete
+              </AlertDialogClose>
+            ) : (
+              <>
+                <AlertDialogClose
+                  render={<Button variant="outline" />}
+                  onClick={() => {
+                    const target = confirmDelete!
+                    setConfirmDelete(null)
+                    removeHistory(target.id, false)
+                  }}
+                >
+                  Keep {confirmImages === 1 ? "image" : "images"}
+                </AlertDialogClose>
+                <AlertDialogClose
+                  render={<Button variant="destructive" />}
+                  onClick={() => {
+                    const target = confirmDelete!
+                    setConfirmDelete(null)
+                    removeHistory(target.id, true)
+                  }}
+                >
+                  Delete {confirmImages === 1 ? "image" : "images"}
+                </AlertDialogClose>
+              </>
+            )}
           </AlertDialogFooter>
         </AlertDialogPopup>
       </AlertDialog>

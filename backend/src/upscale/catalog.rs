@@ -120,8 +120,9 @@ pub(crate) fn dest_for(app: &AppHandle, entry: &CatalogEntry) -> Result<PathBuf,
     Ok(dir.join(entry.filename))
 }
 
+/// Downloads land via `.part`, so only a complete file under the final name counts.
 pub(crate) fn file_ready(models_root: &Path, entry: &CatalogEntry) -> bool {
-    download::local_file_usable(
+    download::local_file_complete(
         &models_root
             .join(model_subdir(entry.kind))
             .join(entry.filename),
@@ -129,7 +130,7 @@ pub(crate) fn file_ready(models_root: &Path, entry: &CatalogEntry) -> bool {
 }
 
 pub(crate) fn sdxl_ready(models_root: &Path) -> bool {
-    download::local_file_usable(&models_root.join("checkpoints").join(SUPIR_SDXL_FILENAME))
+    download::local_file_complete(&models_root.join("checkpoints").join(SUPIR_SDXL_FILENAME))
 }
 
 pub fn list_upscalers(app: &AppHandle) -> Result<Vec<UpscaleModelInfo>, String> {

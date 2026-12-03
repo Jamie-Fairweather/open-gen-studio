@@ -44,7 +44,6 @@ describe("deriveRefineState", () => {
       outW: 1024,
       outH: 512,
       turboArch: true,
-      guiderUsdu: false,
       modelBusy: false,
       usduBusy: false,
     })
@@ -61,7 +60,6 @@ describe("deriveRefineState", () => {
     })
     expect(supir.isSupir).toBe(true)
     expect(supir.effectiveScale).toBe(2)
-    expect(supir.guiderUsdu).toBe(true)
     expect(supir.modelInstalling).toBe(true)
 
     const queued = deriveRefineState({
@@ -103,7 +101,6 @@ describe("deriveRefineState", () => {
       pendingIds: [],
     })
     expect(ideogram.turboArch).toBe(true)
-    expect(ideogram.guiderUsdu).toBe(true)
     expect(ideogram.effectiveScale).toBe(4)
 
     const missing = deriveRefineState({

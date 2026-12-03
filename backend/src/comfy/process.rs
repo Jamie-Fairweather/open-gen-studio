@@ -24,8 +24,8 @@ pub fn start(
     if !stored_root.join("ComfyUI").join("main.py").is_file() {
         return Err("ComfyUI portable install is incomplete".into());
     }
-    // Relocate out of long MSIX paths before VC/torch probes.
-    let root = super::paths::process_portable_root(&stored_root)?;
+    // Real tree behind any install-time junction (short path on deep data roots).
+    let root = super::paths::process_portable_root(&stored_root);
     super::paths::portable_python_exe(&root)?;
     super::paths::unblock_embedded_python(&root);
     super::vc_redist::ensure_vc_runtime(app, &root)?;
@@ -234,18 +234,29 @@ fn stop_locked(guard: &mut ProcessState) {
 /// Kill orphaned `python.exe` processes whose executable lives under `root`
 /// (e.g. after a crash, or when AppState lost the child handle). Needed so
 /// Settings → Reinstall can delete the portable tree on Windows.
+///
+/// `root` may be a junction or a canonical `\\?\C:\…` path; both it and the real
+/// `C:\…` folder behind it are matched, since that is what Windows reports.
 pub fn kill_portable_python(root: &std::path::Path) {
     #[cfg(windows)]
     {
-        let root_s = root.to_string_lossy().replace('/', "\\");
-        if root_s.is_empty() {
+        let given = root.to_string_lossy().replace('/', "\\");
+        if given.is_empty() {
             return;
         }
-        // Escape single quotes for PowerShell single-quoted string.
-        let root_ps = root_s.replace('\'', "''");
+        let real = crate::app_paths::path_visible_outside_msix(root)
+            .to_string_lossy()
+            .replace('/', "\\");
+        // Escape single quotes for PowerShell single-quoted strings.
+        let prefixes = [given, real]
+            .iter()
+            .map(|p| format!("'{}'", p.replace('\'', "''")))
+            .collect::<Vec<_>>()
+            .join(",");
         let script = format!(
-            "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | \
-             Where-Object {{ $_.ExecutablePath -and $_.ExecutablePath.StartsWith('{root_ps}', [StringComparison]::OrdinalIgnoreCase) }} | \
+            "$roots = @({prefixes}); \
+             Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | \
+             Where-Object {{ $exe = $_.ExecutablePath; $exe -and ($roots | Where-Object {{ $exe.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }}) }} | \
              ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}"
         );
         let _ = process_cmd::new("powershell")

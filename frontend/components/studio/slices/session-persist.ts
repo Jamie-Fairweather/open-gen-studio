@@ -1,6 +1,5 @@
 import { isTauri, setSetting } from "@/lib/host"
 import {
-  applyImageFieldsToSource,
   parseImageSessionFields,
   serializeImageSession,
 } from "@/lib/blueprint-session/image-persist"
@@ -45,12 +44,18 @@ export type StudioSessionV1 = ImageSessionV1 & {
 /** Minimal store shape needed to serialize a session. */
 export type StudioSessionSource = ImageSessionSource & ToolsSessionSource
 
+/** Live store shape the writer reads: session fields plus the load gate. */
+export type SessionPersistSource = StudioSessionSource & {
+  /** False until startup has read the saved session; nothing is written before. */
+  sessionLoaded: boolean
+}
+
 let debounceImage: ReturnType<typeof setTimeout> | null = null
 let debounceTools: ReturnType<typeof setTimeout> | null = null
-let getSource: (() => StudioSessionSource) | null = null
+let getSource: (() => SessionPersistSource) | null = null
 
 /** Wire the persist writer to the live store getter. */
-export function bindSessionPersist(get: () => StudioSessionSource) {
+export function bindSessionPersist(get: () => SessionPersistSource) {
   getSource = get
 }
 
@@ -87,27 +92,30 @@ export function parseStudioSession(
   }
 }
 
-function writeComposed(state: StudioSessionSource) {
-  const payload = JSON.stringify(serializeStudioSession(state))
-  void setSetting(SETTING_STUDIO_SESSION, payload).catch(() => {})
+/** Store to write from, or null when writes are off (web build, or saved session not read yet). */
+function liveSource(): SessionPersistSource | null {
+  if (!isTauri() || !getSource) return null
+  const src = getSource()
+  return src?.sessionLoaded ? src : null
 }
 
-/** Image persist is gated; tools persist during the gate keeps pending image fields. */
-function sourceForWrite(page: "image" | "tools"): StudioSessionSource | null {
-  const src = getSource?.()
+/**
+ * Write the session now. While a restored session waits for its Blueprint
+ * detail, image writes are skipped and tools writes keep its image fields.
+ * Returns the write, or null when nothing was written.
+ */
+function persistNow(page: "image" | "tools"): Promise<void> | null {
+  const src = liveSource()
   if (!src) return null
-  if (page === "image") return src
-  if (!blueprintSession.suppressImagePersist) return src
-  const pending = blueprintSession.pendingSession
-  if (!pending) return src
-  return applyImageFieldsToSource(src, pending)
-}
-
-function persistNow(page: "image" | "tools") {
-  if (!isTauri() || !getSource) return
-  if (page === "image" && blueprintSession.suppressImagePersist) return
-  const src = sourceForWrite(page)
-  if (src) writeComposed(src)
+  const gated = blueprintSession.suppressImagePersist
+  if (page === "image" && gated) return null
+  const pending = gated ? blueprintSession.pendingSession : null
+  const session: StudioSessionV1 = pending
+    ? { ...pending, ...serializeToolsSession(src) }
+    : serializeStudioSession(src)
+  return setSetting(SETTING_STUDIO_SESSION, JSON.stringify(session)).catch(
+    () => {}
+  )
 }
 
 function clearTimer(which: "image" | "tools") {
@@ -121,38 +129,42 @@ function clearTimer(which: "image" | "tools") {
   }
 }
 
-/** Debounced image-session write; no-ops while the hydrate persist gate is on. */
+function canWriteImage() {
+  return liveSource() !== null && !blueprintSession.suppressImagePersist
+}
+
+/** Debounced image-session write; no-ops until the session is loaded and merged. */
 export function schedulePersistImageSession() {
-  if (!isTauri() || blueprintSession.suppressImagePersist || !getSource) return
+  if (!canWriteImage()) return
   clearTimer("image")
   debounceImage = setTimeout(() => {
     debounceImage = null
-    persistNow("image")
+    void persistNow("image")
   }, DEBOUNCE_MS)
 }
 
-/** Immediate image-session write; no-ops while the hydrate persist gate is on. */
+/** Immediate image-session write; no-ops until the session is loaded and merged. */
 export function flushPersistImageSession() {
-  if (!isTauri() || blueprintSession.suppressImagePersist || !getSource) return
+  if (!canWriteImage()) return
   clearTimer("image")
-  persistNow("image")
+  void persistNow("image")
 }
 
-/** Debounced tools-session write (path + prompt-tool drafts). */
+/** Debounced tools-session write (path + prompt-tool drafts); no-ops until loaded. */
 export function schedulePersistToolsSession() {
-  if (!isTauri() || !getSource) return
+  if (!liveSource()) return
   clearTimer("tools")
   debounceTools = setTimeout(() => {
     debounceTools = null
-    persistNow("tools")
+    void persistNow("tools")
   }, DEBOUNCE_MS)
 }
 
-/** Immediate tools-session write (path + prompt-tool drafts). */
+/** Immediate tools-session write (path + prompt-tool drafts); no-ops until loaded. */
 export function flushPersistToolsSession() {
-  if (!isTauri() || !getSource) return
+  if (!liveSource()) return
   clearTimer("tools")
-  persistNow("tools")
+  void persistNow("tools")
 }
 
 /** Image + tools. Image writes no-op while the persist gate is on. */
@@ -165,4 +177,19 @@ export function schedulePersistSession() {
 export function flushPersistSession() {
   flushPersistImageSession()
   flushPersistToolsSession()
+}
+
+/**
+ * Write any edit still waiting in a debounce timer, for the window close.
+ * Resolves once the write has landed, or at once when nothing is waiting.
+ */
+export async function flushPendingSessionWrites(): Promise<void> {
+  const image = debounceImage !== null
+  const tools = debounceTools !== null
+  clearTimer("image")
+  clearTimer("tools")
+  // Every write stores the whole session, so one write covers both timers.
+  const write =
+    (image ? persistNow("image") : null) ?? (tools ? persistNow("tools") : null)
+  await write
 }

@@ -19,7 +19,10 @@ import type { RecipeArch } from "@/lib/arch"
 import { notifyError, notifySuccess } from "@/lib/notify"
 import type { StudioStore } from "../studio-store-types"
 import { applySet, DEFAULT_UPSCALE_MODEL_ID } from "./helpers"
-import { flushPersistImageSession } from "./session-persist"
+import {
+  flushPersistImageSession,
+  schedulePersistImageSession,
+} from "./session-persist"
 
 const catalogHost = {
   ensureDownload,
@@ -67,9 +70,11 @@ export const createRefineSlice: StateCreator<
   usduDenoise: 0.15,
   pendingUpscaleIds: [],
 
+  // LoRA strength and the USDU steps/denoise sliders call their setters on
+  // every tick, so those writes are debounced; toggles and pickers flush.
   setLoraStack: (next) => {
     set((s) => ({ loraStack: applySet(s.loraStack, next) }))
-    flushPersistImageSession()
+    schedulePersistImageSession()
   },
   setUpscaleEnabled: (next) => {
     set((s) => ({ upscaleEnabled: applySet(s.upscaleEnabled, next) }))
@@ -89,11 +94,11 @@ export const createRefineSlice: StateCreator<
   },
   setUsduSteps: (next) => {
     set((s) => ({ usduSteps: applySet(s.usduSteps, next) }))
-    flushPersistImageSession()
+    schedulePersistImageSession()
   },
   setUsduDenoise: (next) => {
     set((s) => ({ usduDenoise: applySet(s.usduDenoise, next) }))
-    flushPersistImageSession()
+    schedulePersistImageSession()
   },
 
   beginLoraInstall: async (id, arch) => {

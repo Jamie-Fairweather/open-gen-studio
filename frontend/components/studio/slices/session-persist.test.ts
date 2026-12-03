@@ -3,7 +3,7 @@ import { blueprintSession } from "@/lib/blueprint-session/state"
 
 const host = vi.hoisted(() => ({
   isTauri: vi.fn(() => true),
-  setSetting: vi.fn(async () => {}),
+  setSetting: vi.fn(async (_key: string, _value: string) => {}),
 }))
 
 vi.mock("@/lib/host", async () => {
@@ -27,13 +27,16 @@ import {
   schedulePersistSession,
   schedulePersistToolsSession,
   serializeStudioSession,
-  type StudioSessionSource,
+  flushPendingSessionWrites,
+  type SessionPersistSource,
 } from "./session-persist"
 
 function source(
-  partial: Partial<StudioSessionSource> = {}
-): StudioSessionSource {
+  partial: Partial<SessionPersistSource> = {}
+): SessionPersistSource {
   return {
+    sessionLoaded: true,
+    detail: null,
     prompt: "p",
     aspectId: "1:1",
     sideLength: 1024,
@@ -74,6 +77,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.useFakeTimers()
   blueprintSession.suppressImagePersist = false
+  blueprintSession.pendingSession = null
   host.isTauri.mockReturnValue(true)
   bindSessionPersist(() => source())
 })
@@ -233,12 +237,57 @@ describe("session-persist", () => {
     vi.advanceTimersByTime(400)
   })
 
+  it("writes nothing until the saved session has been loaded", () => {
+    let loaded = false
+    bindSessionPersist(() => source({ sessionLoaded: loaded, prompt: "" }))
+    flushPersistToolsSession()
+    flushPersistImageSession()
+    schedulePersistSession()
+    vi.advanceTimersByTime(400)
+    expect(host.setSetting).not.toHaveBeenCalled()
+
+    loaded = true
+    flushPersistToolsSession()
+    expect(host.setSetting).toHaveBeenCalledTimes(1)
+  })
+
+  it("records the loaded Blueprint id with its controls", () => {
+    bindSessionPersist(() => source({ detail: { id: "bp-7" } }))
+    flushPersistImageSession()
+    const payload = JSON.parse(String(host.setSetting.mock.calls[0]?.[1]))
+    expect(payload).toMatchObject({
+      blueprintId: "bp-7",
+      controlValues: { seed: 1 },
+    })
+  })
+
+  it("flushes a debounced edit on close, once, and nothing when idle", async () => {
+    await flushPendingSessionWrites()
+    expect(host.setSetting).not.toHaveBeenCalled()
+
+    schedulePersistImageSession()
+    schedulePersistToolsSession()
+    await flushPendingSessionWrites()
+    expect(host.setSetting).toHaveBeenCalledTimes(1)
+    // Timers were cleared: nothing else lands later.
+    vi.advanceTimersByTime(400)
+    expect(host.setSetting).toHaveBeenCalledTimes(1)
+
+    // Image gated by a pending session: the tools write still goes out.
+    blueprintSession.suppressImagePersist = true
+    blueprintSession.pendingSession = null
+    schedulePersistToolsSession()
+    await flushPendingSessionWrites()
+    expect(host.setSetting).toHaveBeenCalledTimes(2)
+  })
+
   it("gates image persist and still writes tools from pending image", () => {
     host.setSetting.mockClear()
     blueprintSession.suppressImagePersist = true
     blueprintSession.pendingSession = parseStudioSession(
       JSON.stringify({
         v: 1,
+        blueprintId: "bp-saved",
         prompt: "pending-prompt",
         aspectId: "16:9",
         sideLength: 768,
@@ -255,6 +304,9 @@ describe("session-persist", () => {
     )
     expect(payload.prompt).toBe("pending-prompt")
     expect(payload.aspectId).toBe("16:9")
+    expect(payload.blueprintId).toBe("bp-saved")
+    // Tools fields still come from the live store.
+    expect(payload.promptEnhance).toMatchObject({ mode: "expand" })
 
     host.setSetting.mockClear()
     schedulePersistToolsSession()

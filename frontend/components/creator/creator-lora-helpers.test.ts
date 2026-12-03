@@ -1,16 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { RECIPE_ARCHES } from "@/lib/arch"
-import { looksLikeCivitai, newRow, slugify } from "./creator-lora-helpers"
+import { looksLikeCivitai, newRow } from "./creator-lora-helpers"
 
 afterEach(() => {
   vi.restoreAllMocks()
-})
-
-describe("slugify", () => {
-  it("lowercases and collapses non-alnum runs", () => {
-    expect(slugify("My LoRA Pack")).toBe("my-lora-pack")
-    expect(slugify("-edge-")).toBe("edge")
-  })
 })
 
 describe("looksLikeCivitai", () => {

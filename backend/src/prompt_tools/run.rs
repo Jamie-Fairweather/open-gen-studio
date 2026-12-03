@@ -39,6 +39,27 @@ fn reject_model_error_text(text: &str) -> Result<String, String> {
     Ok(cleaned)
 }
 
+/// True when a paragraph opens with a meta label such as `Note:`, `**Important:**` or
+/// `(Disclaimer -`. Prose that merely starts with those words ("Notebooks…",
+/// "Important landmarks…") is not a label.
+fn starts_with_meta_label(paragraph: &str) -> bool {
+    let lower = paragraph.to_ascii_lowercase();
+    let body = lower.trim_start_matches(['*', '#', '-', '_', '(', '[', ' ']);
+    let word_len = body
+        .find(|c: char| !c.is_ascii_alphabetic())
+        .unwrap_or(body.len());
+    let (word, rest) = body.split_at(word_len);
+    if !matches!(word, "note" | "notes" | "disclaimer" | "important") {
+        return false;
+    }
+    // `Note: …`, `**Note:**`, `(Note: …`, or a spaced dash (`Note - …`).
+    // "Note-worthy" or "Notes on the desk" stay prose.
+    rest.trim_start_matches(['*', '_', ')', ']', ' '])
+        .starts_with(':')
+        || rest.starts_with(" - ")
+        || rest.starts_with(" — ")
+}
+
 /// Drop trailing model chatter (Notes / disclaimers) that sometimes follows the real prompt.
 fn strip_meta_tail(text: &str) -> String {
     let parts: Vec<&str> = text.split("\n\n").collect();
@@ -49,10 +70,7 @@ fn strip_meta_tail(text: &str) -> String {
     while end > 1 {
         let last = parts[end - 1].trim();
         let lower = last.to_ascii_lowercase();
-        let stripped = lower.trim_start_matches(['*', '#', '-', ' ']);
-        let is_meta = stripped.starts_with("note")
-            || stripped.starts_with("disclaimer")
-            || stripped.starts_with("important")
+        let is_meta = starts_with_meta_label(last)
             || lower.contains("original query specifically")
             || lower.contains("remains compliant")
             || lower.contains("visually verifiable");
@@ -225,4 +243,63 @@ pub fn run_prompt_enhance(
         format: "enhance".into(),
         target: target.as_str().into(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{reject_model_error_text, strip_meta_tail};
+
+    #[test]
+    fn strips_trailing_meta_paragraphs() {
+        let text =
+            "A red fox in snow.\n\nNote: I avoided naming the brand.\n\n**Disclaimer:** generated.";
+        assert_eq!(strip_meta_tail(text), "A red fox in snow.");
+        assert_eq!(
+            strip_meta_tail("Prompt body.\n\n(Important - keep the flash look)"),
+            "Prompt body."
+        );
+        assert_eq!(
+            strip_meta_tail("Prompt body.\n\nNotes - shot on film."),
+            "Prompt body."
+        );
+        assert_eq!(
+            strip_meta_tail("Prompt body.\n\n**Note**: shot on film."),
+            "Prompt body."
+        );
+        assert_eq!(
+            strip_meta_tail("Prompt body.\n\nThis remains compliant with the request."),
+            "Prompt body."
+        );
+    }
+
+    #[test]
+    fn keeps_real_paragraphs_that_start_with_note_or_important() {
+        for text in [
+            "A cluttered desk.\n\nNotebooks and pens are scattered across the left side.",
+            "A cluttered desk.\n\nNoted architect's sketches pinned to the wall.",
+            "A city street.\n\nImportant landmarks: a clock tower behind the tram.",
+            "A city street.\n\nImportantly, the tram sits in the near foreground.",
+            "A studio shot.\n\nNote-worthy detail: chipped red nail polish.",
+        ] {
+            assert_eq!(strip_meta_tail(text), text);
+        }
+    }
+
+    #[test]
+    fn single_paragraph_is_untouched() {
+        assert_eq!(
+            strip_meta_tail("Note: just one paragraph"),
+            "Note: just one paragraph"
+        );
+    }
+
+    #[test]
+    fn rejects_model_errors_and_empty_output() {
+        assert!(reject_model_error_text("Error loading model: boom").is_err());
+        assert!(reject_model_error_text("   ").is_err());
+        assert_eq!(
+            reject_model_error_text("  Subject: cat\nNotebook: none  ").unwrap(),
+            "Subject: cat\nNotebook: none"
+        );
+    }
 }

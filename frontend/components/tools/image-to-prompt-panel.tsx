@@ -10,7 +10,6 @@ import {
 import { useEffect, useRef, type ChangeEvent, type DragEvent } from "react"
 import { selectActiveArch } from "@/components/studio/selectors"
 import { useStudioSelector, useStudioStore } from "@/components/studio/store"
-import { displayImageToPrompt } from "@/components/studio/slices/tools"
 import { ToolModelGate } from "@/components/tools/tool-model-gate"
 import { ToolPanelChrome } from "@/components/tools/tool-panel-chrome"
 import { ToolResultActions } from "@/components/tools/tool-result-actions"
@@ -58,6 +57,7 @@ export function ImageToPromptPanel() {
   const consumeToolsHandoff = useStudioStore((s) => s.consumeToolsHandoff)
   const state = useStudioStore((s) => s.imageToPrompt)
   const patch = useStudioStore((s) => s.patchImageToPrompt)
+  const editField = useStudioStore((s) => s.editImageToPromptField)
   const run = useStudioStore((s) => s.runImageToPromptTool)
   const cancel = useStudioStore((s) => s.cancelImageToPromptTool)
   const activeArch = useStudioSelector(selectActiveArch)
@@ -156,13 +156,10 @@ export function ImageToPromptPanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-once paste listener
   }, [])
 
-  const displayPrompt = displayImageToPrompt(state)
-  const showStructured =
-    format === "structured" || format === "json" || format === "graphicDesign"
   const imageGallery = gallery.filter(
     (item) => galleryItemCategory(item) === "image"
   )
-  const hasResult = Boolean(result.trim() || (fields && showStructured))
+  const hasResult = Boolean(result.trim() || fields)
 
   const pickGallery = (item: GalleryItem) => {
     patch({ galleryOpen: false })
@@ -332,10 +329,10 @@ export function ImageToPromptPanel() {
             title="Prompt"
             actions={
               <ToolResultActions
-                copyText={displayPrompt}
-                copyDisabled={!displayPrompt.trim()}
-                useInStudioDisabled={!displayPrompt.trim()}
-                onUseInStudio={() => sendToStudio(displayPrompt, negative)}
+                copyText={result}
+                copyDisabled={!result.trim()}
+                useInStudioDisabled={!result.trim()}
+                onUseInStudio={() => sendToStudio(result, negative)}
               />
             }
           />
@@ -345,21 +342,14 @@ export function ImageToPromptPanel() {
                 Generated prompts appear here. Edit freely before sending to
                 Image Studio.
               </p>
-            ) : fields && showStructured ? (
+            ) : fields ? (
               <div className="flex flex-col gap-3">
                 {STRUCTURED_FIELDS.map((key) => (
                   <label key={key} className="flex flex-col gap-1.5">
                     <ToolFieldLabel>{key}</ToolFieldLabel>
                     <Textarea
                       value={fields[key]}
-                      onChange={(e) =>
-                        patch({
-                          fields: {
-                            ...fields,
-                            [key]: e.target.value,
-                          },
-                        })
-                      }
+                      onChange={(e) => editField(key, e.target.value)}
                       rows={2}
                       className="min-h-16 resize-y"
                     />

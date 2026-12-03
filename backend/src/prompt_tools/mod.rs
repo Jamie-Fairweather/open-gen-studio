@@ -5,6 +5,7 @@ mod ensure;
 mod io;
 mod prompts;
 mod run;
+mod sections;
 mod types;
 mod workflows;
 
@@ -15,6 +16,7 @@ pub use ensure::{
 };
 pub use io::{free_comfy_vram, save_temp_image};
 pub use run::{run_image_to_prompt, run_prompt_enhance};
+pub use sections::typescript_sections_const;
 #[allow(unused_imports)]
 pub use types::{
     EnsureOutcome, PromptFormat, PromptTarget, PromptToolResult, PromptToolWeightInfo,

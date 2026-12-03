@@ -1,6 +1,10 @@
 /** Shared Format × Target helpers for Prompt Tools UI. */
 
-import type { PromptFormat, PromptTarget } from "@/lib/generated/bindings"
+import {
+  IMAGE_TO_PROMPT_SECTIONS,
+  type PromptFormat,
+  type PromptTarget,
+} from "@/lib/generated/bindings"
 import { isRecipeArch } from "@/lib/arch"
 
 /** Prompt Tools format id — same closed set as the IPC `PromptFormat` enum. */
@@ -58,93 +62,146 @@ export function enhanceModePayload(
   return mode
 }
 
-export const STRUCTURED_FIELDS = [
-  "Subject",
-  "Setting",
-  "Style",
-  "Lighting",
-  "Camera",
-  "Mood",
-  "Colors",
-  "Details",
-] as const
+export { IMAGE_TO_PROMPT_SECTIONS }
 
-/** Labeled-section editors for Structured format; keys are display labels, not snake_case. */
-export type StructuredFields = Record<
-  (typeof STRUCTURED_FIELDS)[number],
-  string
->
+/** Section label (`Medium`, `Pose`, …); the Rust prompt asks for exactly these. */
+export type StructuredFieldLabel =
+  (typeof IMAGE_TO_PROMPT_SECTIONS)[number]["label"]
 
-/** Empty labeled-section editors for Structured format. */
+/** Section labels in display order, from the Rust-owned section list. */
+export const STRUCTURED_FIELDS: readonly StructuredFieldLabel[] =
+  IMAGE_TO_PROMPT_SECTIONS.map((s) => s.label)
+
+/** Section editors for Structured / JSON output; keys are display labels, not JSON keys. */
+export type StructuredFields = Record<StructuredFieldLabel, string>
+
+/** Empty section editors, one per Rust section. */
 export function emptyStructuredFields(): StructuredFields {
-  return {
-    Subject: "",
-    Setting: "",
-    Style: "",
-    Lighting: "",
-    Camera: "",
-    Mood: "",
-    Colors: "",
-    Details: "",
+  const fields = {} as StructuredFields
+  for (const label of STRUCTURED_FIELDS) fields[label] = ""
+  return fields
+}
+
+function parseJsonObject(text: string): Record<string, unknown> | null {
+  const trimmed = text.trim()
+  if (!trimmed.startsWith("{")) return null
+  try {
+    const value: unknown = JSON.parse(trimmed)
+    return typeof value === "object" && value !== null && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null
+  } catch {
+    return null
   }
 }
 
-/** Parse labeled sections or JSON into field editors. */
-export function parseStructuredPrompt(text: string): StructuredFields | null {
-  const trimmed = text.trim()
-  if (!trimmed) return null
+function isListOfText(v: unknown): v is (string | number)[] {
+  return (
+    Array.isArray(v) &&
+    v.every((x) => typeof x === "string" || typeof x === "number")
+  )
+}
 
-  if (trimmed.startsWith("{")) {
-    try {
-      const obj = JSON.parse(trimmed) as Record<string, unknown>
-      const fields = emptyStructuredFields()
-      const map: Record<string, keyof StructuredFields> = {
-        subject: "Subject",
-        setting: "Setting",
-        style: "Style",
-        lighting: "Lighting",
-        camera: "Camera",
-        mood: "Mood",
-        colors: "Colors",
-        details: "Details",
-      }
-      let hit = false
-      for (const [k, field] of Object.entries(map)) {
-        const v = obj[k]
-        if (typeof v === "string" && v.trim()) {
-          fields[field] = v.trim()
-          hit = true
-        } else if (Array.isArray(v)) {
-          fields[field] = v.map(String).join(", ")
-          hit = true
-        }
-      }
-      return hit ? fields : null
-    } catch {
-      /* fall through to labeled parse */
-    }
-  }
-
+function parseJsonSections(obj: Record<string, unknown>) {
   const fields = emptyStructuredFields()
   let hit = false
-  const re =
-    /^(Subject|Setting|Style|Lighting|Camera|Mood|Colors|Details)\s*:\s*(.*)$/gim
-  let m: RegExpExecArray | null
-  while ((m = re.exec(trimmed)) !== null) {
-    const label = STRUCTURED_FIELDS.find(
-      (f) => f.toLowerCase() === m![1].toLowerCase()
-    )!
-    fields[label] = m[2].trim()
+  for (const { label, jsonKey } of IMAGE_TO_PROMPT_SECTIONS) {
+    const v = obj[jsonKey]
+    if (v === undefined || v === null) continue
+    if (typeof v === "string") fields[label] = v.trim()
+    else if (isListOfText(v)) fields[label] = v.map(String).join(", ")
+    // Nested objects etc. can't round-trip through a text box.
+    else return null
     hit = true
   }
   return hit ? fields : null
 }
 
-/** Join filled structured fields back to labeled prompt text. */
+const SECTION_LINE = new RegExp(
+  `^(${STRUCTURED_FIELDS.join("|")})\\s*:\\s*(.*)$`,
+  "i"
+)
+
+function parseLabeledSections(text: string) {
+  const fields = emptyStructuredFields()
+  let current: StructuredFieldLabel | null = null
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim()
+    if (!line) continue
+    const m = SECTION_LINE.exec(line)
+    if (m) {
+      current = STRUCTURED_FIELDS.find(
+        (f) => f.toLowerCase() === m[1].toLowerCase()
+      )!
+      const value = m[2].trim()
+      fields[current] = fields[current] ? `${fields[current]}\n${value}` : value
+    } else if (current) {
+      // Wrapped or extra lines stay with the section above so nothing is lost.
+      fields[current] = fields[current] ? `${fields[current]}\n${line}` : line
+    } else {
+      // Text before the first label would be lost in the editors.
+      return null
+    }
+  }
+  return current ? fields : null
+}
+
+/**
+ * Split Structured (`Label: …` lines) or JSON output into section editors.
+ * Returns null unless every bit of the text lands in a section, so callers
+ * fall back to the raw text instead of silently dropping content.
+ */
+export function parseStructuredPrompt(text: string): StructuredFields | null {
+  const trimmed = text.trim()
+  if (!trimmed) return null
+  const obj = parseJsonObject(trimmed)
+  if (obj) return parseJsonSections(obj)
+  return parseLabeledSections(trimmed)
+}
+
+/**
+ * Section editors for an Image-to-Prompt result, or null to edit the raw text.
+ * Only Structured and JSON ask for sections; Graphic design is one prose prompt.
+ */
+export function imageToPromptFields(
+  text: string,
+  format: PromptFormatId
+): StructuredFields | null {
+  if (format !== "structured" && format !== "json") return null
+  return parseStructuredPrompt(text)
+}
+
+/** Join filled section editors back to `Label: value` lines, in section order. */
 export function flattenStructuredFields(fields: StructuredFields): string {
   return STRUCTURED_FIELDS.filter((k) => fields[k].trim())
     .map((k) => `${k}: ${fields[k].trim()}`)
     .join("\n")
+}
+
+/**
+ * Rebuild prompt text after a section edit, keeping the shape of `previous`.
+ * JSON keeps every other key (e.g. `negative_suggestions`) and list values stay
+ * lists; labeled text is re-flattened.
+ */
+export function renderStructuredFields(
+  previous: string,
+  fields: StructuredFields
+): string {
+  const obj = parseJsonObject(previous)
+  if (!obj) return flattenStructuredFields(fields)
+  const next: Record<string, unknown> = { ...obj }
+  for (const { label, jsonKey } of IMAGE_TO_PROMPT_SECTIONS) {
+    const value = fields[label].trim()
+    if (Array.isArray(obj[jsonKey])) {
+      next[jsonKey] = value
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+    } else if (value || jsonKey in obj) {
+      next[jsonKey] = value
+    }
+  }
+  return JSON.stringify(next, null, 2)
 }
 
 /** Map a recipe arch (or loose alias) onto a Prompt Tools target. */

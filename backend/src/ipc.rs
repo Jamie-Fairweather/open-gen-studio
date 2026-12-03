@@ -154,19 +154,23 @@ pub struct JobHistoryItem {
     pub gallery_items: Vec<crate::db::GalleryItem>,
 }
 
-/// Append `RECIPE_ARCHES` const to a Specta-generated TypeScript file.
+/// First line of the consts appended after the Specta output; everything from here is ours.
+const GENERATED_CONSTS_MARKER: &str = "/** Closed set of recipe arch ids";
+
+/// Append Rust-owned consts (`RECIPE_ARCHES`, `IMAGE_TO_PROMPT_SECTIONS`) to a
+/// Specta-generated TypeScript file.
 ///
 /// # Errors
 ///
 /// Returns an error if the file cannot be read or rewritten.
-pub fn append_recipe_arches_const(ts_path: &std::path::Path) -> Result<(), String> {
+pub fn append_generated_consts(ts_path: &std::path::Path) -> Result<(), String> {
     use crate::recipe::RecipeArch;
     use std::fs;
     use std::io::Write;
 
     let mut body = fs::read_to_string(ts_path).map_err(|e| e.to_string())?;
     // Drop a previous stamp if regenerating over an existing file.
-    if let Some(idx) = body.find("\nexport const RECIPE_ARCHES") {
+    if let Some(idx) = body.find(GENERATED_CONSTS_MARKER) {
         body.truncate(idx);
     } else if let Some(idx) = body.find("export const RECIPE_ARCHES") {
         body.truncate(idx);
@@ -190,13 +194,15 @@ pub fn append_recipe_arches_const(ts_path: &std::path::Path) -> Result<(), Strin
         file,
         "{body}\n\
          /** Closed set of recipe arch ids - generated from `RecipeArch::ALL`. */\n\
-         export const RECIPE_ARCHES = [\n{items}\n] as const satisfies readonly RecipeArch[]\n"
+         export const RECIPE_ARCHES = [\n{items}\n] as const satisfies readonly RecipeArch[]\n\n\
+         {sections}",
+        sections = crate::prompt_tools::typescript_sections_const().trim_end()
     )
     .map_err(|e| e.to_string())?;
     Ok(())
 }
 
-/// Export TypeScript bindings (commands + types + RECIPE_ARCHES).
+/// Export TypeScript bindings (commands + types + generated consts).
 ///
 /// # Errors
 ///
@@ -218,7 +224,7 @@ pub fn export_typescript_bindings() -> Result<(), String> {
         .export(Typescript::default(), &out)
         .map_err(|e| e.to_string())?;
 
-    append_recipe_arches_const(&out)?;
+    append_generated_consts(&out)?;
 
     // Keep legacy path as a thin re-export so old imports keep working during migration.
     let ipc = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../frontend/lib/generated/ipc.ts");
@@ -235,10 +241,17 @@ pub fn export_typescript_bindings() -> Result<(), String> {
 
 use std::fs;
 
+/// Serializes tests that rewrite or read `bindings.ts` so a reader never sees a half-written file.
+#[cfg(test)]
+pub(crate) static BINDINGS_FILE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod export_tests {
     #[test]
     fn export_ipc_types() {
+        let _guard = super::BINDINGS_FILE_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         super::export_typescript_bindings().expect("export TypeScript IPC bindings");
     }
 }

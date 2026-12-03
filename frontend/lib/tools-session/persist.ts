@@ -1,9 +1,7 @@
 import {
-  emptyStructuredFields,
-  STRUCTURED_FIELDS,
+  imageToPromptFields,
   type PromptFormatId,
   type PromptTargetId,
-  type StructuredFields,
 } from "@/lib/prompt-tools"
 import type {
   PersistedImageToPrompt,
@@ -64,26 +62,20 @@ function parseTarget(v: unknown): PromptTargetId {
   return "auto"
 }
 
-function parseFields(raw: unknown): StructuredFields | null {
-  if (!isRecord(raw)) return null
-  const next = emptyStructuredFields()
-  for (const key of STRUCTURED_FIELDS) {
-    const v = raw[key]
-    if (typeof v === "string") next[key] = v
-  }
-  return next
-}
-
 function parseImageToPrompt(raw: unknown): PersistedImageToPrompt {
   const o = isRecord(raw) ? raw : {}
+  const format = parseFormat(o.format)
+  const result = asString(o.result)
   return {
     imagePath: typeof o.imagePath === "string" ? o.imagePath : null,
     previewUrl: typeof o.previewUrl === "string" ? o.previewUrl : null,
-    format: parseFormat(o.format),
+    format,
     target: parseTarget(o.target),
-    result: asString(o.result),
+    result,
     negative: typeof o.negative === "string" ? o.negative : null,
-    fields: parseFields(o.fields),
+    // `result` is the source of truth; stored `fields` from older builds could
+    // disagree with it (edits never reached the text, missing sections).
+    fields: imageToPromptFields(result, format),
     galleryOpen: asBool(o.galleryOpen),
   }
 }

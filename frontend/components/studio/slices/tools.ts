@@ -10,11 +10,12 @@ import {
 import { notifyError, notifySuccess } from "@/lib/notify"
 import {
   enhanceModePayload,
-  flattenStructuredFields,
-  parseStructuredPrompt,
+  imageToPromptFields,
+  renderStructuredFields,
   targetFromArch,
   type PromptFormatId,
   type PromptTargetId,
+  type StructuredFieldLabel,
   type StructuredFields,
   emptyStructuredFields,
 } from "@/lib/prompt-tools"
@@ -30,7 +31,11 @@ import {
   schedulePersistToolsSession,
 } from "./session-persist"
 
-/** Draft + job state for Image-to-Prompt; `fields` is set only for structured formats. */
+/**
+ * Draft + job state for Image-to-Prompt. `result` is always what Copy and Use in
+ * Studio send; `fields` is an editing view over it, set only when Structured / JSON
+ * output split cleanly into sections (edits rewrite `result`).
+ */
 export type ImageToPromptToolState = {
   imagePath: string | null
   previewUrl: string | null
@@ -69,6 +74,8 @@ export type ToolsSlice = {
   patchPromptEnhance: (patch: Partial<PromptEnhanceToolState>) => void
   setImageToPrompt: Dispatch<SetStateAction<ImageToPromptToolState>>
   setPromptEnhance: Dispatch<SetStateAction<PromptEnhanceToolState>>
+  /** Edit one section and rewrite `result` to match; no-op without section editors. */
+  editImageToPromptField: (label: StructuredFieldLabel, value: string) => void
   /** Fresh session from studio Enhance — clears prior result and seeds input. */
   seedPromptEnhance: (prompt: string) => void
   runImageToPromptTool: () => Promise<void>
@@ -108,31 +115,6 @@ const initialPromptEnhance = (): PromptEnhanceToolState => ({
   seeded: false,
 })
 
-function applyResultText(
-  text: string,
-  format: PromptFormatId
-): Pick<ImageToPromptToolState, "result" | "fields"> {
-  if (
-    format === "structured" ||
-    format === "json" ||
-    format === "graphicDesign"
-  ) {
-    return { result: text, fields: parseStructuredPrompt(text) }
-  }
-  return { result: text, fields: null }
-}
-
-/** Flatten structured Image-to-Prompt fields for display; otherwise the raw result text. */
-export function displayImageToPrompt(state: ImageToPromptToolState): string {
-  if (
-    state.fields &&
-    (state.format === "structured" || state.format === "json")
-  ) {
-    return flattenStructuredFields(state.fields)
-  }
-  return state.result
-}
-
 export { emptyStructuredFields }
 
 function activeArchOf(get: () => StudioStore): string | undefined {
@@ -170,6 +152,16 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
   setPromptEnhance: (next) => {
     set((s) => ({ promptEnhance: applySet(s.promptEnhance, next) }))
     schedulePersistToolsSession()
+  },
+
+  editImageToPromptField: (label, value) => {
+    const cur = get().imageToPrompt
+    if (!cur.fields) return
+    const fields = { ...cur.fields, [label]: value }
+    get().patchImageToPrompt({
+      fields,
+      result: renderStructuredFields(cur.result, fields),
+    })
   },
 
   seedPromptEnhance: (prompt) => {
@@ -222,11 +214,11 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
           notifyError("No prompt returned")
           return true
         }
-        const applied = applyResultText(text, cur.format)
         set({
           imageToPrompt: {
             ...cur,
-            ...applied,
+            result: text,
+            fields: imageToPromptFields(text, cur.format),
             negative: p.result?.negative ?? null,
             busy: false,
             jobId: null,

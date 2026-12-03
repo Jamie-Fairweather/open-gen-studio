@@ -373,14 +373,30 @@ export type DownloadJobView = {
   total: number | null
 }
 
+/**  `downloads://progress` payload for one file transfer. */
 export type DownloadProgress = {
   url: string
   dest: string
   downloaded: number
   total: number | null
-  done: boolean
+  /**  How the transfer stands; anything but `downloading` is the last event for this file. */
+  status: DownloadProgressStatus
+  /**  Why it failed; set only when `status` is `failed`. */
   error: string | null
 }
+
+/**  Where one file transfer stands, so a pause or cancel never reads as "complete". */
+export type DownloadProgressStatus =
+  /**  Bytes are still arriving. */
+  | "downloading"
+  /**  Finished, checked and moved into place. */
+  | "done"
+  /**  Stopped by Pause; the `.part` is kept so the next attempt resumes. */
+  | "paused"
+  /**  Stopped by Cancel; the `.part` is deleted. */
+  | "cancelled"
+  /**  Ended with an error (network, HTTP or a failed check). */
+  | "failed"
 
 export type DownloadSnapshot = {
   active: DownloadJobView | null

@@ -147,36 +147,42 @@ describe("registerHostListeners", () => {
     cbs.bpUpdated.emit()
     await vi.waitFor(() => expect(notifyError).toHaveBeenCalledWith("bp-str"))
 
-    cbs.dlManager.emit({ active: null, queued: [], history: [] })
+    cbs.dlManager.emit({
+      active: { kind: "runtime", jobKey: "runtime:comfyui" },
+      queued: [],
+      history: [],
+    })
     const perf = vi.spyOn(performance, "now")
     perf.mockReturnValueOnce(0)
     cbs.dlProgress.emit({
       downloaded: 0,
       total: 1_000_000,
-      done: false,
+      status: "downloading",
       url: "https://a/file",
     })
     perf.mockReturnValueOnce(6_000)
     cbs.dlProgress.emit({
       downloaded: 500_000,
       total: 1_000_000,
-      done: false,
+      status: "downloading",
       url: "https://a/file",
     })
     expect(store.getState().runtimeMessage).toContain("ETA")
     cbs.dlProgress.emit({
       downloaded: 100,
       total: 100,
-      done: true,
+      status: "done",
       url: "https://a/file",
     })
+    expect(store.getState().runtimeMessage).toBe("Download complete")
     cbs.dlProgress.emit({
       downloaded: 10,
       total: null,
-      done: false,
+      status: "downloading",
       url: "https://a/file",
     })
     perf.mockRestore()
+    cbs.dlManager.emit({ active: null, queued: [], history: [] })
 
     const rt = {
       id: "r1",
@@ -448,24 +454,24 @@ describe("registerHostListeners", () => {
     cleanupHostListeners(handles)
   })
 
-  it("auto-starts Comfy when download snapshot clears a finished runtime job", async () => {
+  const comfyRow = (status: "stopped" | "running") => ({
+    id: "r1",
+    engine: "comfyui",
+    installState: "installed" as const,
+    status,
+    installPath: "C:/comfy",
+    version: "v1",
+    port: 8188,
+    error: null,
+    lastStartError: null,
+    createdAt: 0,
+    updatedAt: 0,
+  })
+
+  it("never warm-starts from a download snapshot, only when the install finishes", async () => {
     const store = createTestStudioStore()
     store.setState({
-      runtimes: [
-        {
-          id: "r1",
-          engine: "comfyui",
-          installState: "installed",
-          status: "stopped",
-          installPath: "C:/comfy",
-          version: "v1",
-          port: 8188,
-          error: null,
-          lastStartError: null,
-          createdAt: 0,
-          updatedAt: 0,
-        },
-      ],
+      runtimes: [comfyRow("stopped")],
       downloadSnapshot: {
         active: { kind: "runtime", jobKey: "runtime:comfyui" } as never,
         queued: [],
@@ -476,17 +482,96 @@ describe("registerHostListeners", () => {
     await vi.waitFor(() => expect(cbs.dlManager.get()).toBeTruthy())
     await vi.waitFor(() => expect(cbs.rtProgress.get()).toBeTruthy())
 
-    // Mimic the old race: install "done" while the UI still sees a runtime job.
-    cbs.rtProgress.emit({ stage: "done", message: "ComfyUI installed" })
-    expect(cbs.startComfyui).not.toHaveBeenCalled()
-
-    // Snapshot clears the runtime job (or advances to blueprint) — warm-start.
+    // The backend clears the runtime job from the snapshot before it sends "done".
     cbs.dlManager.emit({
       active: { kind: "blueprint", jobKey: "blueprint:krea2-turbo" },
       queued: [],
       history: [],
     })
-    await vi.waitFor(() => expect(cbs.startComfyui).toHaveBeenCalled())
+    cbs.dlManager.emit({ active: null, queued: [], history: [] })
+    expect(cbs.startComfyui).not.toHaveBeenCalled()
+
+    cbs.rtProgress.emit({ stage: "done", message: "ComfyUI installed" })
+    await vi.waitFor(() => expect(cbs.startComfyui).toHaveBeenCalledTimes(1))
+    cleanupHostListeners(handles)
+  })
+
+  it("keeps ComfyUI stopped after a user Stop during an active download", async () => {
+    const store = createTestStudioStore()
+    const loraJob = { kind: "lora", jobKey: "lora:x:flux" } as never
+    store.setState({
+      runtimes: [comfyRow("running")],
+      downloadSnapshot: { active: loraJob, queued: [], history: [] },
+    })
+    const handles = registerHostListeners(() => store.getState())
+    await vi.waitFor(() => expect(cbs.dlManager.get()).toBeTruthy())
+    await vi.waitFor(() => expect(cbs.runtimes.get()).toBeTruthy())
+    await vi.waitFor(() => expect(cbs.dlProgress.get()).toBeTruthy())
+
+    await store.getState().handleStopComfy()
+    cbs.runtimes.emit(comfyRow("stopped"))
+    expect(store.getState().comfyStoppedByUser).toBe(true)
+
+    // Snapshots (every ~800 ms) and progress keep coming while the LoRA downloads.
+    for (let i = 0; i < 5; i++) {
+      cbs.dlManager.emit({ active: loraJob, queued: [], history: [] })
+      cbs.dlProgress.emit({
+        downloaded: i * 100,
+        total: 1_000,
+        status: "downloading",
+        url: "https://a/lora",
+      })
+    }
+    cbs.dlProgress.emit({
+      downloaded: 1_000,
+      total: 1_000,
+      status: "done",
+      url: "https://a/lora",
+    })
+    cbs.dlManager.emit({ active: null, queued: [], history: [] })
+    // Even a finished runtime install doesn't override the Stop.
+    cbs.rtProgress.emit({ stage: "done", message: "ComfyUI installed" })
+    await Promise.resolve()
+    expect(cbs.startComfyui).not.toHaveBeenCalled()
+    // LoRA progress never lands on the ComfyUI card.
+    expect(store.getState().runtimeMessage).not.toMatch(/Download/)
+
+    // Starting it again by hand works, and lifts the Stop.
+    await store.getState().handleStartComfy()
+    expect(cbs.startComfyui).toHaveBeenCalledTimes(1)
+    expect(store.getState().comfyStoppedByUser).toBe(false)
+    cleanupHostListeners(handles)
+  })
+
+  it("says paused, cancelled or failed instead of complete on the ComfyUI card", async () => {
+    const store = createTestStudioStore()
+    store.setState({
+      downloadSnapshot: {
+        active: { kind: "runtime", jobKey: "runtime:comfyui" } as never,
+        queued: [],
+        history: [],
+      },
+    })
+    const handles = registerHostListeners(() => store.getState())
+    await vi.waitFor(() => expect(cbs.dlProgress.get()).toBeTruthy())
+    const ended = (status: string, error: string | null = null) => {
+      cbs.dlProgress.emit({
+        downloaded: 10,
+        total: 100,
+        status,
+        error,
+        url: "https://a/comfy.7z",
+      })
+      return store.getState().runtimeMessage
+    }
+
+    expect(ended("paused")).toBe("Download paused")
+    expect(ended("cancelled")).toBe("Download cancelled")
+    expect(ended("failed", "connection reset")).toBe(
+      "Download failed: connection reset"
+    )
+    expect(ended("failed")).toBe("Download failed")
+    expect(ended("done")).toBe("Download complete")
     cleanupHostListeners(handles)
   })
 })

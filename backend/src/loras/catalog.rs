@@ -98,7 +98,8 @@ pub(crate) fn variant_ready(models_root: &Path, v: &LoraVariant) -> bool {
         v.path.trim()
     };
     let dest = models_root.join(path).join(&v.filename);
-    download::local_file_usable(&dest)
+    // Downloads land via `.part`, so only a complete file under the final name counts.
+    download::local_file_complete(&dest)
 }
 
 fn read_pack(dir: &Path, source: &str, models_root: &Path) -> Option<LoraPack> {

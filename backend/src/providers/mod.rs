@@ -166,6 +166,8 @@ fn urlencoding_decode(s: &str) -> String {
     percent_encoding_decode(s).unwrap_or_else(|| s.to_string())
 }
 
+/// Decode `%XX` escapes in a URL path segment. `+` stays a literal plus: only
+/// form-encoded query strings use it for a space, never paths.
 fn percent_encoding_decode(s: &str) -> Option<String> {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -176,13 +178,32 @@ fn percent_encoding_decode(s: &str) -> Option<String> {
             let b = u8::from_str_radix(h, 16).ok()?;
             out.push(b);
             i += 3;
-        } else if bytes[i] == b'+' {
-            out.push(b' ');
-            i += 1;
         } else {
             out.push(bytes[i]);
             i += 1;
         }
     }
     String::from_utf8(out).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filename_keeps_plus_in_path() {
+        assert_eq!(
+            filename_from_url_path("https://example.com/files/model+v2.safetensors").as_deref(),
+            Some("model+v2.safetensors")
+        );
+    }
+
+    #[test]
+    fn filename_decodes_percent_escapes() {
+        assert_eq!(
+            filename_from_url_path("https://example.com/files/my%20model%2Bv2.safetensors")
+                .as_deref(),
+            Some("my model+v2.safetensors")
+        );
+    }
 }

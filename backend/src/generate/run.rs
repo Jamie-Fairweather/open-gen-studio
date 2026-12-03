@@ -1,6 +1,6 @@
 use crate::blueprints;
 use crate::comfy::{self, ProcessState};
-use crate::db::{Db, GalleryItem, Job, RuntimeInstall};
+use crate::db::{Db, GalleryItem, Job, RuntimeInstall, RuntimeStatus};
 use crate::generate::api::{download_view, queue_prompt};
 use crate::generate::gallery::{
     gallery_day_dir, next_gallery_dest, remove_comfy_output, write_gallery_thumbnail,
@@ -163,9 +163,12 @@ pub fn run_generate(
         // Mark runtime running so UI clears the "Starting runtime…" toast.
         {
             let db = db.lock().map_err(|e| e.to_string())?;
-            if let Ok(updated) =
-                db.update_runtime_status(&runtime.id, "running", Some(port as i64), None)
-            {
+            if let Ok(updated) = db.update_runtime_status(
+                &runtime.id,
+                RuntimeStatus::Running,
+                Some(port as i64),
+                None,
+            ) {
                 let _ = app.emit("runtimes://updated", &updated);
             }
         }

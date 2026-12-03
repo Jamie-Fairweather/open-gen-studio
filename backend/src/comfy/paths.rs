@@ -28,6 +28,9 @@ pub struct ProcessState {
     pub port: Option<u16>,
     /// Last ComfyUI stdout/stderr log (kept after crash for error messages).
     pub log_path: Option<PathBuf>,
+    /// Bumped by every spawn and every stop. A health thread holding an older token is stale
+    /// and must not change status or stop the process.
+    pub start_token: u64,
 }
 
 impl Default for ProcessState {
@@ -37,6 +40,7 @@ impl Default for ProcessState {
             runtime_id: None,
             port: None,
             log_path: None,
+            start_token: 0,
         }
     }
 }

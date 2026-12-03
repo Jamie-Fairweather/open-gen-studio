@@ -101,7 +101,9 @@ import {
   notifyDismiss,
   notifyError,
   notifyInfo,
+  notifyProgress,
   notifySuccess,
+  notifyUpdate,
 } from "@/lib/notify"
 import { createTestStudioStore } from "@/test/create-test-store"
 import { cleanupHostListeners, registerHostListeners } from "./host-listeners"
@@ -172,14 +174,28 @@ describe("registerHostListeners", () => {
     const rt = {
       id: "r1",
       engine: "comfyui",
-      status: "installing",
+      installState: "installing",
+      status: "stopped",
       error: null,
+      lastStartError: null,
     }
     cbs.runtimes.emit(rt)
     expect(store.getState().runtimeBusy).toBe(true)
-    cbs.runtimes.emit({ ...rt, status: "ready" })
-    cbs.runtimes.emit({ ...rt, status: "running" })
-    cbs.runtimes.emit({ ...rt, status: "error", error: "boom" })
+    cbs.runtimes.emit({ ...rt, installState: "installed" })
+    expect(store.getState().runtimeBusy).toBe(false)
+    cbs.runtimes.emit({ ...rt, installState: "installed", status: "running" })
+    expect(store.getState().comfyHealthy).toBe(true)
+    // Start timed out: process down, install untouched, no install-failed state.
+    cbs.runtimes.emit({
+      ...rt,
+      installState: "installed",
+      status: "stopped",
+      lastStartError: "boom",
+    })
+    expect(store.getState().comfyHealthy).toBe(false)
+    expect(store.getState().runtimeMessage).toBe("ComfyUI didn't start")
+    cbs.runtimes.emit({ ...rt, installState: "failed", error: "bad" })
+    expect(store.getState().runtimeBusy).toBe(false)
     store.setState({
       downloadSnapshot: {
         active: { kind: "runtime" } as never,
@@ -187,13 +203,26 @@ describe("registerHostListeners", () => {
         history: [],
       },
     })
-    cbs.runtimes.emit({ ...rt, id: "r2", status: "ready" })
+    cbs.runtimes.emit({ ...rt, id: "r2", installState: "installed" })
 
     cbs.rtProgress.emit({ stage: "download", message: "d" })
     cbs.rtProgress.emit({ stage: "done", message: "ok" })
-    cbs.rtProgress.emit({ stage: "ready", message: "r" })
-    cbs.rtProgress.emit({ stage: "error", message: "e" })
+    vi.mocked(notifyProgress).mockClear()
     cbs.rtProgress.emit({ stage: "start", message: "s" })
+    // A quiet auto-start opens no spinner; the starter owns it.
+    expect(notifyProgress).not.toHaveBeenCalled()
+    cbs.rtProgress.emit({ stage: "ready", message: "r" })
+    expect(notifyUpdate).toHaveBeenCalledWith("runtime", {
+      title: "Runtime ready",
+      description: "r",
+      type: "success",
+    })
+    cbs.rtProgress.emit({ stage: "error", message: "e" })
+    expect(notifyError).toHaveBeenLastCalledWith(
+      "e",
+      "Runtime error",
+      "runtime"
+    )
 
     cbs.jobs.emit({
       id: "j1",
@@ -290,7 +319,7 @@ describe("registerHostListeners", () => {
     cbs.upscaleProgress.emit({ stage: "progress", message: "p" })
     store.setState({
       downloadSnapshot: { active: null, queued: [], history: [] },
-      runtimes: [{ engine: "comfyui", status: "installing" } as never],
+      runtimes: [{ engine: "comfyui", installState: "installing" } as never],
     })
     cbs.upscaleProgress.emit({
       stage: "done",
@@ -419,11 +448,13 @@ describe("registerHostListeners", () => {
         {
           id: "r1",
           engine: "comfyui",
-          status: "ready",
+          installState: "installed",
+          status: "stopped",
           installPath: "C:/comfy",
           version: "v1",
           port: 8188,
           error: null,
+          lastStartError: null,
           createdAt: 0,
           updatedAt: 0,
         },

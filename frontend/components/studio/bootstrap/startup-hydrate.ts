@@ -278,7 +278,7 @@ export async function runStartupLoad(
         snap.active?.kind === "runtime" ||
         snap.queued.some((j) => j.kind === "runtime")
       const installingDb = rts.some(
-        (r) => r.engine === "comfyui" && r.status === "installing"
+        (r) => r.engine === "comfyui" && r.installState === "installing"
       )
       const installing = installingDb || runtimeJob
       s.setRuntimeBusy(installing)

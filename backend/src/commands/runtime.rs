@@ -1,12 +1,17 @@
 use super::state::AppState;
 use super::util::now_secs;
+use crate::blueprints::open_path_in_os;
 use crate::comfy;
-use crate::db::RuntimeInstall;
+use crate::db::{RuntimeInstall, RuntimeInstallState, RuntimeStatus};
 use crate::download_manager::{self, DownloadSpec, EnsureOpts};
 use crate::prompt_tools;
 use crate::upscale;
 use std::path::Path;
 use tauri::{AppHandle, Emitter, Manager, State};
+
+/// Health polls (2 s apart) before a start counts as failed.
+/// Cold start: CUDA + Manager + custom nodes can exceed 2 minutes on VMs.
+const START_HEALTH_ATTEMPTS: u32 = 90;
 
 #[tauri::command]
 #[specta::specta]
@@ -26,6 +31,8 @@ pub fn install_comfyui(
     enqueue_comfy_install(&app, &state, true)
 }
 
+/// Whether launch should queue a (non-forced) install. Only the install state and the files on
+/// disk count: a failed *start* never queues a reinstall.
 pub fn comfy_needs_install(app: &AppHandle, state: &AppState) -> Result<bool, String> {
     let kind = match comfy::portable_kind_for_app(app) {
         Ok(k) => k,
@@ -34,19 +41,10 @@ pub fn comfy_needs_install(app: &AppHandle, state: &AppState) -> Result<bool, St
     };
     let db = state.db.lock().map_err(|e| e.to_string())?;
     match db.get_runtime_by_engine(comfy::ENGINE)? {
-        Some(r) => {
-            let path = Path::new(&r.install_path);
-            let path_ok = !r.install_path.is_empty()
-                && path.join("ComfyUI").is_dir()
-                && comfy::portable_python_exe(path).is_ok();
-            let pin_ok = path_ok && comfy::portable_pin_matches(path, kind.as_str());
-            // An old `pip --upgrade` swapped the NVIDIA portable's CUDA torch for CPU torch;
-            // the install's extract step re-extracts to repair it.
-            let cpu_torch = path_ok && comfy::torch_replaced_by_cpu_build(path, kind);
-            // "installing" after a crash means a stalled job - retry.
-            // Pin mismatch → migrate to the version this app release requires.
-            Ok(!path_ok || !pin_ok || cpu_torch || r.status == "error" || r.status == "installing")
-        }
+        // "installing" after a crash means a stalled job - retry. Pin mismatch → migrate to
+        // the version this app release requires.
+        Some(r) => Ok(r.install_state != RuntimeInstallState::Installed
+            || !comfy::portable_install_usable(&r.install_path, kind)),
         None => Ok(true),
     }
 }
@@ -69,21 +67,24 @@ pub fn enqueue_comfy_install(
     if let Some(r) = db.get_runtime_by_engine(comfy::ENGINE)? {
         return Ok(r);
     }
-    // Row may appear after install completes; return a placeholder installing row.
+    // The worker writes the row when the job starts; until then return an unsaved placeholder.
     Ok(RuntimeInstall {
         id: uuid::Uuid::new_v4().to_string(),
         engine: comfy::ENGINE.into(),
         version: comfy::pinned_version().into(),
         install_path: String::new(),
         port: Some(comfy::DEFAULT_PORT as i64),
-        status: "installing".into(),
+        install_state: RuntimeInstallState::Installing,
+        status: RuntimeStatus::Stopped,
         error: None,
+        last_start_error: None,
         created_at: now_secs(),
         updated_at: now_secs(),
     })
 }
 
 /// Spawns ComfyUI and returns immediately; health wait runs in a background thread.
+/// A failed start only sets `last_start_error`; the install stays usable.
 #[tauri::command]
 #[specta::specta]
 pub fn start_comfyui(app: AppHandle, state: State<'_, AppState>) -> Result<RuntimeInstall, String> {
@@ -92,24 +93,32 @@ pub fn start_comfyui(app: AppHandle, state: State<'_, AppState>) -> Result<Runti
         db.get_runtime_by_engine(comfy::ENGINE)?
             .ok_or_else(|| "ComfyUI is not installed".to_string())?
     };
-    if runtime.install_path.is_empty()
-        || runtime.status == "error"
-        || runtime.status == "installing"
-    {
-        return Err("ComfyUI install is not ready - run install first".into());
-    }
-    if (runtime.status == "starting" || runtime.status == "running")
-        && comfy::is_process_alive(&state.processes)?
+    runtime.ensure_installed()?;
+    if matches!(
+        runtime.status,
+        RuntimeStatus::Starting | RuntimeStatus::Running
+    ) && comfy::is_process_alive(&state.processes)?
     {
         return Ok(runtime);
     }
 
     let port = runtime.port.unwrap_or(comfy::DEFAULT_PORT as i64) as u16;
-    comfy::start(&app, &state.processes, &runtime, port)?;
+    let token = match comfy::start(&app, &state.processes, &runtime, port) {
+        Ok(token) => token,
+        Err(err) => {
+            record_start_failure(&app, &state, &runtime.id, port, &err);
+            return Err(err);
+        }
+    };
 
     let starting = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
-        db.update_runtime_status(&runtime.id, "starting", Some(port as i64), None)?
+        db.update_runtime_status(
+            &runtime.id,
+            RuntimeStatus::Starting,
+            Some(port as i64),
+            None,
+        )?
     };
     let _ = app.emit("runtimes://updated", &starting);
     let _ = app.emit(
@@ -125,13 +134,20 @@ pub fn start_comfyui(app: AppHandle, state: State<'_, AppState>) -> Result<Runti
     let runtime_id = runtime.id.clone();
     std::thread::spawn(move || {
         let state = app_bg.state::<AppState>();
-        // Cold start: CUDA + Manager + custom nodes can exceed 2 minutes on VMs.
-        match comfy::wait_until_healthy(&state.processes, port, 90) {
+        let result = comfy::wait_until_healthy(&state.processes, port, START_HEALTH_ATTEMPTS);
+        // Stopped or restarted while we waited: this thread no longer speaks for the process.
+        if !comfy::is_current_start(&state.processes, token) {
+            return;
+        }
+        match result {
             Ok(()) => {
                 if let Ok(db) = state.db.lock() {
-                    if let Ok(updated) =
-                        db.update_runtime_status(&runtime_id, "running", Some(port as i64), None)
-                    {
+                    if let Ok(updated) = db.update_runtime_status(
+                        &runtime_id,
+                        RuntimeStatus::Running,
+                        Some(port as i64),
+                        None,
+                    ) {
                         let _ = app_bg.emit("runtimes://updated", &updated);
                     }
                 }
@@ -145,17 +161,11 @@ pub fn start_comfyui(app: AppHandle, state: State<'_, AppState>) -> Result<Runti
                 );
             }
             Err(err) => {
-                let _ = comfy::stop(&state.processes);
-                if let Ok(db) = state.db.lock() {
-                    if let Ok(updated) = db.update_runtime_status(
-                        &runtime_id,
-                        "error",
-                        Some(port as i64),
-                        Some(&err),
-                    ) {
-                        let _ = app_bg.emit("runtimes://updated", &updated);
-                    }
+                // Only kill the process this start spawned, never a newer one.
+                if !comfy::stop_if_current(&state.processes, token).unwrap_or(false) {
+                    return;
                 }
+                record_start_failure(&app_bg, &state, &runtime_id, port, &err);
                 let _ = app_bg.emit(
                     "runtimes://progress",
                     comfy::RuntimeProgress {
@@ -171,6 +181,21 @@ pub fn start_comfyui(app: AppHandle, state: State<'_, AppState>) -> Result<Runti
     Ok(starting)
 }
 
+/// Process is down after a failed start; keep the install as-is and remember why.
+fn record_start_failure(app: &AppHandle, state: &AppState, runtime_id: &str, port: u16, err: &str) {
+    let Ok(db) = state.db.lock() else {
+        return;
+    };
+    if let Ok(updated) = db.update_runtime_status(
+        runtime_id,
+        RuntimeStatus::Stopped,
+        Some(port as i64),
+        Some(err),
+    ) {
+        let _ = app.emit("runtimes://updated", &updated);
+    }
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn stop_comfyui(app: AppHandle, state: State<'_, AppState>) -> Result<RuntimeInstall, String> {
@@ -182,10 +207,28 @@ pub fn stop_comfyui(app: AppHandle, state: State<'_, AppState>) -> Result<Runtim
     };
     let updated = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
-        db.update_runtime_status(&runtime.id, "ready", runtime.port, None)?
+        db.update_runtime_status(&runtime.id, RuntimeStatus::Stopped, runtime.port, None)?
     };
     let _ = app.emit("runtimes://updated", &updated);
     Ok(updated)
+}
+
+/// Reveal ComfyUI's stdout/stderr log in the OS file manager (Start-failed banner → View log).
+#[tauri::command]
+#[specta::specta]
+pub fn reveal_comfyui_log(state: State<'_, AppState>) -> Result<String, String> {
+    let fallback = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.get_runtime_by_engine(comfy::ENGINE)?
+            .filter(|r| !r.install_path.is_empty())
+            .map(|r| Path::new(&r.install_path).join(comfy::LOG_FILE_NAME))
+    };
+    let path = comfy::last_log_path(&state.processes)
+        .filter(|p| p.is_file())
+        .or(fallback.filter(|p| p.is_file()))
+        .ok_or_else(|| "No ComfyUI log yet - start ComfyUI first".to_string())?;
+    open_path_in_os(&path)?;
+    Ok(path.display().to_string())
 }
 
 #[tauri::command]

@@ -4,7 +4,7 @@ mod install_archive;
 mod install_fs;
 
 use crate::commands::AppState;
-use crate::db::RuntimeInstall;
+use crate::db::{RuntimeInstall, RuntimeInstallState, RuntimeStatus};
 use crate::download;
 use crate::gpu::{
     self, GpuVendor, NvidiaVariant, PortableKind, SETTING_GPU_VENDOR,
@@ -168,8 +168,10 @@ fn ready_runtime(id: String, created_at: i64, root: &Path) -> RuntimeInstall {
         version: COMFY_PINNED_VERSION.into(),
         install_path,
         port: Some(super::paths::DEFAULT_PORT as i64),
-        status: "ready".into(),
+        install_state: RuntimeInstallState::Installed,
+        status: RuntimeStatus::Stopped,
         error: None,
+        last_start_error: None,
         created_at,
         updated_at: super::paths::now_secs(),
     }
@@ -342,6 +344,21 @@ pub fn install_portable(
     // Never report a runtime that can't use the GPU as installed.
     super::pip_guard::verify_torch_cuda(app, &root)?;
     Ok(runtime)
+}
+
+/// The portable at `install_path` can run: Python + ComfyUI present, pinned to `kind`, and
+/// still on a GPU torch build. Says nothing about whether ComfyUI starts.
+pub fn portable_install_usable(install_path: &str, kind: PortableKind) -> bool {
+    if install_path.is_empty() {
+        return false;
+    }
+    let path = Path::new(install_path);
+    path.join("ComfyUI").is_dir()
+        && super::paths::portable_python_exe(path).is_ok()
+        && super::paths::portable_pin_matches(path, kind.as_str())
+        // An old `pip --upgrade` swapped the NVIDIA portable's CUDA torch for CPU torch;
+        // the install's extract step re-extracts to repair it.
+        && !super::pip_guard::torch_replaced_by_cpu_build(path, kind)
 }
 
 /// Status for Settings: expected pin vs installed marker / DB version.

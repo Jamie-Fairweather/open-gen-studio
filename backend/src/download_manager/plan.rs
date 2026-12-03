@@ -2,12 +2,11 @@ use super::types::DownloadSpec;
 use crate::blueprints;
 use crate::comfy;
 use crate::commands::AppState;
-use crate::db::{DownloadJobRow, DownloadStepRow};
+use crate::db::{DownloadJobRow, DownloadStepRow, RuntimeInstallState};
 use crate::loras;
 use crate::prompt_tools;
 use crate::upscale;
 use serde_json::{json, Value};
-use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
@@ -96,15 +95,10 @@ pub(crate) fn is_ready(app: &AppHandle, spec: &DownloadSpec) -> Result<bool, Str
             let state = app.state::<AppState>();
             let db = state.db.lock().map_err(|e| e.to_string())?;
             match db.get_runtime_by_engine(comfy::ENGINE)? {
+                // A failed *start* doesn't count against the install; only its install state does.
                 Some(rt) => {
-                    let path = PathBuf::from(&rt.install_path);
-                    !rt.install_path.is_empty()
-                        && rt.status != "error"
-                        && rt.status != "installing"
-                        && comfy::portable_python_exe(&path).is_ok()
-                        && comfy::portable_pin_matches(&path, kind.as_str())
-                        // A CPU torch on NVIDIA isn't installed; the extract step repairs it.
-                        && !comfy::torch_replaced_by_cpu_build(&path, kind)
+                    rt.install_state == RuntimeInstallState::Installed
+                        && comfy::portable_install_usable(&rt.install_path, kind)
                 }
                 None => false,
             }

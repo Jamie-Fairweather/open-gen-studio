@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const toastManager = vi.hoisted(() => ({
   add: vi.fn(),
+  update: vi.fn(),
   close: vi.fn(),
 }))
 
@@ -14,6 +15,8 @@ import {
   notifyInfo,
   notifyProgress,
   notifySuccess,
+  notifyUpdate,
+  RUNTIME_TOAST_ID,
 } from "./notify"
 
 beforeEach(() => {
@@ -32,7 +35,7 @@ describe("notify", () => {
 
     notifyError("boom")
     expect(toastManager.add).toHaveBeenCalledWith({
-      id: "error",
+      id: undefined,
       title: "Something went wrong",
       description: "boom",
       type: "error",
@@ -44,7 +47,7 @@ describe("notify", () => {
 
     notifySuccess("ok", "done")
     expect(toastManager.add).toHaveBeenCalledWith({
-      id: "success",
+      id: undefined,
       title: "ok",
       description: "done",
       type: "success",
@@ -75,5 +78,36 @@ describe("notify", () => {
 
     notifyDismiss("p1")
     expect(toastManager.close).toHaveBeenCalledWith("p1")
+  })
+
+  it("gives two errors (and two successes) their own toasts", () => {
+    notifyError("first")
+    notifyError("second")
+    notifySuccess("a")
+    notifySuccess("b")
+    // No shared id: the toast manager makes a fresh one per call, so none replaces another
+    // and each runs its own timeout.
+    const ids = toastManager.add.mock.calls.map(([t]) => t.id)
+    expect(ids).toEqual([undefined, undefined, undefined, undefined])
+  })
+
+  it("turns the runtime spinner into the error instead of leaving it", () => {
+    notifyProgress(RUNTIME_TOAST_ID, "Starting runtime")
+    notifyError("did not become healthy", "Runtime error", RUNTIME_TOAST_ID)
+    expect(toastManager.add).toHaveBeenLastCalledWith({
+      id: RUNTIME_TOAST_ID,
+      title: "Runtime error",
+      description: "did not become healthy",
+      type: "error",
+    })
+  })
+
+  it("updates only an existing toast", () => {
+    notifyUpdate(RUNTIME_TOAST_ID, { title: "Runtime ready", type: "success" })
+    expect(toastManager.update).toHaveBeenCalledWith(RUNTIME_TOAST_ID, {
+      title: "Runtime ready",
+      type: "success",
+    })
+    expect(toastManager.add).not.toHaveBeenCalled()
   })
 })

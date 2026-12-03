@@ -9,12 +9,17 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tauri::AppHandle;
 
+/// ComfyUI stdout/stderr log, written in the portable root on every spawn.
+pub const LOG_FILE_NAME: &str = "oga-comfyui.log";
+
+/// Spawn ComfyUI (or reuse the live child). Returns the start token for this process:
+/// pass it to [`is_current_start`] / [`stop_if_current`] from health-wait threads.
 pub fn start(
     app: &AppHandle,
     processes: &Mutex<ProcessState>,
     runtime: &RuntimeInstall,
     port: u16,
-) -> Result<(), String> {
+) -> Result<u64, String> {
     let stored_root = PathBuf::from(&runtime.install_path);
     if !stored_root.join("ComfyUI").join("main.py").is_file() {
         return Err("ComfyUI portable install is incomplete".into());
@@ -39,7 +44,7 @@ pub fn start(
     if let Some(child) = guard.child.as_mut() {
         match child.try_wait() {
             // Already spawned (e.g. app auto-start) — callers wait for health.
-            Ok(None) => return Ok(()),
+            Ok(None) => return Ok(guard.start_token),
             Ok(Some(_)) => {
                 guard.child = None;
             }
@@ -49,7 +54,7 @@ pub fn start(
 
     super::paths::emit_progress(app, "start", "Starting runtime…");
 
-    let log_path = root.join("oga-comfyui.log");
+    let log_path = root.join(LOG_FILE_NAME);
     let log = OpenOptions::new()
         .create(true)
         .write(true)
@@ -101,7 +106,8 @@ pub fn start(
     guard.runtime_id = Some(runtime.id.clone());
     guard.port = Some(port);
     guard.log_path = Some(log_path);
-    Ok(())
+    guard.start_token = guard.start_token.wrapping_add(1);
+    Ok(guard.start_token)
 }
 
 /// Probe `import torch` so we surface WinError 126 before a long health timeout.
@@ -170,8 +176,40 @@ fn probe_torch_import(root: &Path) -> Result<(), String> {
     })
 }
 
+/// Kill the tracked ComfyUI process. Also invalidates the current start token, so a health
+/// thread still waiting on that start can't report it.
 pub fn stop(processes: &Mutex<ProcessState>) -> Result<(), String> {
     let mut guard = processes.lock().map_err(|e| e.to_string())?;
+    stop_locked(&mut guard);
+    Ok(())
+}
+
+/// Stop only if `token` is still the current start. Returns `false` (and does nothing) for a
+/// stale token, so an old health thread can't kill a newer process.
+pub fn stop_if_current(processes: &Mutex<ProcessState>, token: u64) -> Result<bool, String> {
+    let mut guard = processes.lock().map_err(|e| e.to_string())?;
+    if guard.start_token != token {
+        return Ok(false);
+    }
+    stop_locked(&mut guard);
+    Ok(true)
+}
+
+/// ComfyUI's stdout/stderr log for the last spawn this session (kept after a crash or stop).
+pub fn last_log_path(processes: &Mutex<ProcessState>) -> Option<PathBuf> {
+    processes.lock().ok().and_then(|g| g.log_path.clone())
+}
+
+/// True while `token` (from [`start`]) is still the latest start and nothing stopped it since.
+pub fn is_current_start(processes: &Mutex<ProcessState>, token: u64) -> bool {
+    processes
+        .lock()
+        .map(|g| g.start_token == token)
+        .unwrap_or(false)
+}
+
+fn stop_locked(guard: &mut ProcessState) {
+    guard.start_token = guard.start_token.wrapping_add(1);
     if let Some(mut child) = guard.child.take() {
         // Comfy spawns worker children - kill the whole tree on Windows.
         #[cfg(windows)]
@@ -191,7 +229,6 @@ pub fn stop(processes: &Mutex<ProcessState>) -> Result<(), String> {
     }
     guard.runtime_id = None;
     guard.port = None;
-    Ok(())
 }
 
 /// Kill orphaned `python.exe` processes whose executable lives under `root`
@@ -316,5 +353,43 @@ pub fn is_process_alive(processes: &Mutex<ProcessState>) -> Result<bool, String>
         }
     } else {
         Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_health_thread_cannot_stop_a_newer_start() {
+        let processes = Mutex::new(ProcessState::default());
+        // Start A, then the user stops and starts again (B).
+        let token_a = {
+            let mut g = processes.lock().unwrap();
+            g.start_token += 1;
+            g.start_token
+        };
+        stop(&processes).unwrap();
+        let token_b = {
+            let mut g = processes.lock().unwrap();
+            g.start_token += 1;
+            g.start_token
+        };
+        assert!(!is_current_start(&processes, token_a));
+        assert!(is_current_start(&processes, token_b));
+        // A's health thread times out: it must leave B alone.
+        assert!(!stop_if_current(&processes, token_a).unwrap());
+        assert!(is_current_start(&processes, token_b));
+        // B's own thread may still stop B.
+        assert!(stop_if_current(&processes, token_b).unwrap());
+        assert!(!is_current_start(&processes, token_b));
+    }
+
+    #[test]
+    fn stop_invalidates_pending_start() {
+        let processes = Mutex::new(ProcessState::default());
+        let token = processes.lock().unwrap().start_token;
+        stop(&processes).unwrap();
+        assert!(!is_current_start(&processes, token));
     }
 }

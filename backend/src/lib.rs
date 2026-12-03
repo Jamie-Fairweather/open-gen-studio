@@ -47,8 +47,8 @@ fn shutdown_comfy(app: &tauri::AppHandle) {
     let Ok(Some(rt)) = db.get_runtime_by_engine(comfy::ENGINE) else {
         return;
     };
-    if rt.status == "running" || rt.status == "starting" {
-        let _ = db.update_runtime_status(&rt.id, "ready", rt.port, None);
+    if rt.status != db::RuntimeStatus::Stopped {
+        let _ = db.update_runtime_status(&rt.id, db::RuntimeStatus::Stopped, rt.port, None);
     }
 }
 
@@ -102,6 +102,10 @@ pub fn run() {
                 data_dir.display()
             );
             let db = Db::open(&data_dir)?;
+            // A crash skips `shutdown_comfy`; no ComfyUI process survives a restart anyway.
+            if let Err(e) = db.reset_runtime_processes_on_startup() {
+                log::warn!("runtime status reset: {e}");
+            }
             download::migrate_and_load_provider_tokens(&db);
             app.manage(AppState {
                 db: Mutex::new(db),

@@ -2,6 +2,7 @@ use super::state::AppState;
 use crate::app_paths::{self, DataDirInfo, DataDirProgress, SetDataDirResult};
 use crate::comfy;
 use crate::comfy_queue;
+use crate::db::RuntimeStatus;
 use crate::download_manager;
 use crate::generate;
 use std::path::PathBuf;
@@ -104,10 +105,10 @@ fn stop_runtime(app: &AppHandle, state: &AppState) -> Result<(), String> {
         db.get_runtime_by_engine(comfy::ENGINE)?
     };
     if let Some(rt) = runtime {
-        if matches!(rt.status.as_str(), "running" | "starting") {
+        if rt.status != RuntimeStatus::Stopped {
             let updated = {
                 let db = state.db.lock().map_err(|e| e.to_string())?;
-                db.update_runtime_status(&rt.id, "ready", rt.port, None)?
+                db.update_runtime_status(&rt.id, RuntimeStatus::Stopped, rt.port, None)?
             };
             let _ = app.emit("runtimes://updated", &updated);
         }

@@ -38,7 +38,7 @@ export function registerModelListeners(
     const installingRuntime =
       getStore().downloadSnapshot.active?.kind === "runtime" ||
       getStore().runtimes.some(
-        (r) => r.engine === "comfyui" && r.status === "installing"
+        (r) => r.engine === "comfyui" && r.installState === "installing"
       )
     if (installingRuntime && p.message) {
       getStore().setRuntimeMessage(p.message)

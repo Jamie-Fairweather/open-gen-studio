@@ -93,25 +93,32 @@ export function serializeOnboardingState(state: OnboardingState): string {
   return JSON.stringify(state)
 }
 
-/** ComfyUI runtime is install-complete and usable (ready / running / starting). */
+/**
+ * ComfyUI's install job finished (including extensions). Process state is ignored: a
+ * failed or stopped start never sends the user back to first-run.
+ */
 export function isComfyReady(
   runtimes: RuntimeInstall[] | null | undefined
 ): boolean {
   const comfy = runtimes?.find((r) => r.engine === "comfyui")
   if (!comfy?.installPath?.trim()) return false
-  return (
-    comfy.status === "ready" ||
-    comfy.status === "running" ||
-    comfy.status === "starting"
-  )
+  return comfy.installState === "installed"
 }
 
-/** ComfyUI runtime row is mid-install (not ready yet). */
+/** A runtime install job is running or paused (the folder may be mid-wipe). */
 export function isComfyInstalling(
   runtimes: RuntimeInstall[] | null | undefined
 ): boolean {
   const comfy = runtimes?.find((r) => r.engine === "comfyui")
-  return comfy?.status === "installing"
+  return comfy?.installState === "installing"
+}
+
+/** The last ComfyUI install job failed; only this (not a failed start) means "install broken". */
+export function isComfyInstallFailed(
+  runtimes: RuntimeInstall[] | null | undefined
+): boolean {
+  const comfy = runtimes?.find((r) => r.engine === "comfyui")
+  return comfy?.installState === "failed"
 }
 
 /** At least one Official Blueprint has all model files on disk. */
@@ -123,13 +130,28 @@ export function hasInstalledOfficialBlueprint(
   )
 }
 
+/**
+ * Runtime half of the studio gate: no install yet, or the last install failed. A failed
+ * start never gates, and neither does a Settings reinstall of an existing install (the
+ * overlay itself waits out a first install it is already showing).
+ */
+export function runtimeGatesStudio(
+  runtimes: RuntimeInstall[] | null | undefined
+): boolean {
+  const comfy = runtimes?.find((r) => r.engine === "comfyui")
+  if (!comfy?.installPath?.trim()) return true
+  return comfy.installState === "failed"
+}
+
 /** Studio stays gated until Runtime + at least one Official Blueprint are ready. */
 export function needsOnboarding(
   runtimes: RuntimeInstall[] | null | undefined,
   blueprints: Blueprint[] | null | undefined
 ): boolean {
   if (forceOnboardingSpecs()) return true
-  return !isComfyReady(runtimes) || !hasInstalledOfficialBlueprint(blueprints)
+  return (
+    runtimeGatesStudio(runtimes) || !hasInstalledOfficialBlueprint(blueprints)
+  )
 }
 
 /** Product name for the studio gate. Same check as `needsOnboarding`. */

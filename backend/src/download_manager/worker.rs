@@ -8,6 +8,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::api::emit_snapshot;
+use super::runtime_job;
 use super::steps::run_step;
 use super::HISTORY_KEEP;
 
@@ -190,6 +191,13 @@ pub(crate) fn run_next_job(app: &AppHandle) {
     }
     emit_snapshot(app);
 
+    let is_runtime = job.kind == "runtime";
+    if is_runtime {
+        if let Err(e) = runtime_job::begin(app) {
+            log::warn!("runtime install state: {e}");
+        }
+    }
+
     let steps = {
         let state = app.state::<AppState>();
         let Ok(db) = state.db.lock() else {
@@ -211,6 +219,9 @@ pub(crate) fn run_next_job(app: &AppHandle) {
             if let Ok(Some(j)) = db.get_download_job(&job.id) {
                 if j.status == "paused" || j.status == "cancelled" {
                     drop(db);
+                    if is_runtime && j.status == "cancelled" {
+                        runtime_job::finish(app, runtime_job::Outcome::Cancelled);
+                    }
                     emit_snapshot(app);
                     return;
                 }
@@ -270,6 +281,9 @@ pub(crate) fn run_next_job(app: &AppHandle) {
                     let _ = db.prune_download_history(HISTORY_KEEP);
                 }
                 download::clear_transfer_controls();
+                if is_runtime {
+                    runtime_job::finish(app, runtime_job::Outcome::Cancelled);
+                }
                 emit_snapshot(app);
                 return;
             }
@@ -285,6 +299,9 @@ pub(crate) fn run_next_job(app: &AppHandle) {
                     let _ = db.prune_download_history(HISTORY_KEEP);
                 }
                 download::clear_transfer_controls();
+                if is_runtime {
+                    runtime_job::finish(app, runtime_job::Outcome::Failed(&err));
+                }
                 emit_kind_failure(app, &job.kind, &job.job_key, &err);
                 emit_snapshot(app);
                 return;
@@ -302,6 +319,10 @@ pub(crate) fn run_next_job(app: &AppHandle) {
         let _ = db.prune_download_history(HISTORY_KEEP);
     }
     download::clear_transfer_controls();
+    // Row reads "installed" only now, after the extensions step (not at configure).
+    if is_runtime {
+        runtime_job::finish(app, runtime_job::Outcome::Done);
+    }
     // Snapshot first so the UI clears the active runtime job before "done".
     // Otherwise maybeAutoStartComfy sees active.kind === "runtime" and skips.
     emit_snapshot(app);

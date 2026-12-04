@@ -31,6 +31,7 @@ import {
   parseGalleryRecipe,
 } from "@/lib/host"
 import { imageInfo } from "@/lib/image-info"
+import { inpaintSupported } from "@/lib/inpaint"
 
 /** Stage, prompt bar, and side rails for a media route. The tab comes from the store, which reads it from the pathname. */
 export function MediaWorkspace() {
@@ -57,6 +58,8 @@ export function MediaWorkspace() {
   // The gallery image on stage; a live frame is not one yet (no info, nothing to reuse).
   const stageItem = stage.showLiveStage ? null : stage.previewItem
   const stageRecipe = stageItem ? parseGalleryRecipe(stageItem) : null
+  // Inpaint is offered only where the Blueprint's arch has a path for it.
+  const canInpaint = inpaintSupported(activeArch)
 
   return (
     <>
@@ -308,6 +311,11 @@ export function MediaWorkspace() {
           onVary={
             stageItem && studioTab === "image"
               ? () => gallery.onVary(stageItem)
+              : undefined
+          }
+          onInpaint={
+            stageItem && studioTab === "image" && canInpaint
+              ? () => gallery.onInpaint(stageItem)
               : undefined
           }
           info={stageRecipe ? imageInfo(stageRecipe, advanced.loraPacks) : null}

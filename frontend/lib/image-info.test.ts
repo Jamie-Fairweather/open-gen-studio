@@ -66,6 +66,7 @@ describe("imageInfo", () => {
         { name: "removed-pack", strength: 0.5 },
       ],
       varyStrength: null,
+      varyMode: null,
       controlNet: null,
       source: null,
     })
@@ -148,10 +149,31 @@ describe("imageInfo", () => {
       []
     )
     expect(info.varyStrength).toBe(0.35)
+    expect(info.varyMode).toBe("vary")
     expect(imageInfoRows(info)).toContainEqual({
       label: "Vary",
       value: "35% changed",
     })
+  })
+
+  it("names an inpaint and an outpaint instead of a Vary", () => {
+    const rows = (img2img: Record<string, unknown>) =>
+      imageInfoRows(imageInfo(makeGalleryRecipe({ values: { img2img } }), []))
+    expect(
+      rows({ path: "C:/gallery/a.png", denoise: 1, maskPath: "C:/up/m.png" })
+    ).toContainEqual({ label: "Inpaint", value: "100% changed" })
+    expect(
+      rows({
+        path: "C:/gallery/a.png",
+        denoise: 0.8,
+        maskPath: "C:/up/m.png",
+        outpaint: { left: 64 },
+      })
+    ).toContainEqual({ label: "Outpaint", value: "80% changed" })
+    // An outpaint of nothing is a plain Vary.
+    expect(
+      rows({ path: "C:/gallery/a.png", denoise: 0.5, outpaint: { left: 0 } })
+    ).toContainEqual({ label: "Vary", value: "50% changed" })
   })
 
   it("leaves out what an older image never stored instead of guessing", () => {

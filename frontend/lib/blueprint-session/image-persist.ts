@@ -1,7 +1,17 @@
 import type { LoraStackEntry } from "@/lib/host"
 import { DEFAULT_UPSCALE_MODEL_ID } from "@/lib/setting-keys"
 import { clampBatchCount } from "@/lib/generate-lane/batch-count"
-import type { ImageSessionSource, ImageSessionV1 } from "./types"
+import { clampOutpaint, outpaintGrows } from "@/lib/inpaint"
+import {
+  IMG2IMG_DENOISE_DEFAULT,
+  clampVaryStrength,
+  type StartImage,
+} from "@/lib/vary"
+import type {
+  ImageSessionSource,
+  ImageSessionV1,
+  PersistedStartImage,
+} from "./types"
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v)
@@ -32,6 +42,40 @@ function parseLoraStack(raw: unknown): LoraStackEntry[] {
   return out
 }
 
+/** A text field, or null when it is missing, blank or not text. */
+function asPath(v: unknown): string | null {
+  return typeof v === "string" && v.trim() ? v : null
+}
+
+/** The start image as the session saves it: what it shows, not how it was fitted. */
+function persistStartImage(
+  image: StartImage | null
+): PersistedStartImage | null {
+  if (!image) return null
+  return {
+    path: image.path,
+    sourceId: image.sourceId,
+    maskPath: asPath(image.maskPath),
+    outpaint: outpaintGrows(image.outpaint)
+      ? clampOutpaint(image.outpaint)
+      : null,
+  }
+}
+
+/** Coerce a saved start image; null when there is none or it names no file. */
+function parseStartImage(raw: unknown): PersistedStartImage | null {
+  if (!isRecord(raw)) return null
+  const path = asPath(raw.path)
+  if (!path) return null
+  const outpaint = isRecord(raw.outpaint) ? raw.outpaint : null
+  return {
+    path,
+    sourceId: asPath(raw.sourceId),
+    maskPath: asPath(raw.maskPath),
+    outpaint: outpaintGrows(outpaint) ? clampOutpaint(outpaint) : null,
+  }
+}
+
 /** Snapshot image-page controls for SQLite (omits schema `v`). */
 export function serializeImageSession(
   state: ImageSessionSource
@@ -55,6 +99,8 @@ export function serializeImageSession(
     selectedGalleryId: state.selectedGalleryId,
     followLive: state.followLive,
     batchCount: state.batchCount,
+    startImage: persistStartImage(state.startImage),
+    varyStrength: state.varyStrength,
   }
 }
 
@@ -86,6 +132,10 @@ export function parseImageSessionFields(
         : null,
     followLive: asBool(data.followLive, true),
     batchCount: clampBatchCount(data.batchCount),
+    startImage: parseStartImage(data.startImage),
+    varyStrength: clampVaryStrength(
+      asNumber(data.varyStrength, IMG2IMG_DENOISE_DEFAULT)
+    ),
   }
 }
 

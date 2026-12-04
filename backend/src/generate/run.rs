@@ -146,8 +146,9 @@ pub(super) fn check_lora_support(
 
 /// Refuse a generate from a Blueprint that doesn't make images, or whose number settings
 /// are out of range, whose LoRA, upscale or ControlNet model files are not installed, whose
-/// Vary start image or ControlNet control image can't be read (or that an img2img Blueprint
-/// gets without a start image), or that asks for a ControlNet its arch can't take, so it
+/// Vary start image, inpaint mask or ControlNet control image can't be read (or that an
+/// img2img or inpaint Blueprint gets without what it needs), or that asks for a ControlNet or
+/// an inpaint its arch can't take, so it
 /// fails when it is queued instead of after waiting its turn on the GPU. The run checks
 /// again (`recipe::compile` checks the settings; a file can go while the job waits) and
 /// installs any custom nodes it needs itself.
@@ -161,7 +162,7 @@ pub fn check_before_queue(
 ) -> Result<(), String> {
     let (_dir, manifest) = blueprints::load_manifest(app, blueprint_id)?;
     crate::recipe::check_makes_images(&manifest)?;
-    crate::recipe::RecipeFlow::of_job(&manifest.flow_type, values)?;
+    crate::recipe::check_flow(&manifest, values)?;
     check_start_image(app, values)?;
     check_control_image(app, &manifest, values)?;
     crate::recipe::check_values(&manifest, values)?;
@@ -239,8 +240,9 @@ pub fn run_generate(
     if values.contains_key("upscale") {
         crate::upscale::resolve_for_generate(app, &mut values)?;
     }
-    // A Vary's start image, copied into ComfyUI's input folder for this run only: deleted
-    // when `_start_image` drops, however the run ends. The stored values keep its path.
+    // A Vary's start image (and inpaint mask), copied into ComfyUI's input folder for this
+    // run only: deleted when `_start_image` drops, however the run ends. The stored values
+    // keep their paths.
     let mut compile_values = values.clone();
     let _start_image = stage_start_image(app, &mut compile_values)?;
     // The same for a ControlNet's control image.

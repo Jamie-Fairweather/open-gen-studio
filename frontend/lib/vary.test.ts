@@ -4,7 +4,10 @@ import {
   IMG2IMG_DENOISE_MAX,
   IMG2IMG_DENOISE_MIN,
   clampVaryStrength,
+  flowNeeds,
   formatVaryStrength,
+  varyMode,
+  varyModeOf,
   varyRequest,
   varyStrengthOf,
 } from "./vary"
@@ -73,5 +76,78 @@ describe("varyStrengthOf", () => {
     expect(varyStrengthOf({ img2img: "a.png" })).toBeNull()
     expect(varyStrengthOf({ img2img: [] })).toBeNull()
     expect(varyStrengthOf({ img2img: { denoise: 0.5 } })).toBeNull()
+  })
+})
+
+describe("inpaint and outpaint", () => {
+  const masked = {
+    path: "C:/gallery/a.png",
+    sourceId: "g1",
+    fitted: true,
+    maskPath: "C:/up/upload_mask.png",
+    outpaint: { left: 64, right: 0, feathering: 16 },
+  }
+
+  it("sends the mask and outpaint to an arch that can inpaint", () => {
+    expect(
+      varyRequest({
+        startImage: masked,
+        varyStrength: 1,
+        studioTab: "image",
+        activeArch: "sdxl",
+      })
+    ).toEqual({
+      path: "C:/gallery/a.png",
+      denoise: 1,
+      sourceId: "g1",
+      maskPath: "C:/up/upload_mask.png",
+      outpaint: { left: 64, top: 0, right: 0, bottom: 0, feathering: 16 },
+    })
+    // An outpaint of nothing, or a blank mask, is not sent.
+    expect(
+      varyRequest({
+        startImage: { ...masked, maskPath: " ", outpaint: { left: 0 } },
+        studioTab: "image",
+        activeArch: "flux2",
+      })
+    ).toEqual({ path: "C:/gallery/a.png", denoise: 0.6, sourceId: "g1" })
+  })
+
+  it("varies the whole image where the Blueprint can't inpaint", () => {
+    for (const activeArch of [null, "dalle"]) {
+      expect(
+        varyRequest({ startImage: masked, studioTab: "image", activeArch })
+      ).toEqual({ path: "C:/gallery/a.png", denoise: 0.6, sourceId: "g1" })
+    }
+  })
+
+  it("names what a start image does", () => {
+    const plain = { path: "a.png", sourceId: null, fitted: true }
+    expect(varyMode(plain)).toBe("vary")
+    expect(varyMode({ ...plain, maskPath: "m.png" })).toBe("inpaint")
+    expect(varyMode({ ...plain, outpaint: { top: 32 } })).toBe("outpaint")
+    expect(varyMode(masked)).toBe("outpaint")
+    expect(varyModeOf({ img2img: { path: "a.png", maskPath: "m.png" } })).toBe(
+      "inpaint"
+    )
+    expect(varyModeOf({ img2img: { path: "a.png", outpaint: "wide" } })).toBe(
+      "vary"
+    )
+    expect(varyModeOf({})).toBeNull()
+  })
+
+  it("says what an img2img or inpaint Blueprint still needs", () => {
+    const vary = { path: "a.png", denoise: 0.6 }
+    const inpaint = { ...vary, maskPath: "m.png" }
+    expect(flowNeeds(undefined, null)).toBeNull()
+    expect(flowNeeds("txt2img", null)).toBeNull()
+    expect(flowNeeds("img2img", null)).toBe("start-image")
+    expect(flowNeeds("img2img", vary)).toBeNull()
+    expect(flowNeeds("inpaint", null)).toBe("start-image")
+    expect(flowNeeds("inpaint", vary)).toBe("mask")
+    expect(flowNeeds(" inpaint ", inpaint)).toBeNull()
+    expect(
+      flowNeeds("inpaint", { ...vary, outpaint: { bottom: 64 } })
+    ).toBeNull()
   })
 })

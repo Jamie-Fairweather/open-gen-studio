@@ -556,6 +556,7 @@ pub fn append_generated_consts(ts_path: &std::path::Path) -> Result<(), String> 
          /** Most images one Generate can queue - generated from `generate::BATCH_MAX`. */\n\
          export const GENERATE_BATCH_MAX = {batch_max}\n\n\
          {img2img}\n\n\
+         {inpaint}\n\n\
          {controlnet}\n\n\
          {sections}",
         defaults = crate::recipe::typescript_defaults_consts().trim_end(),
@@ -563,6 +564,7 @@ pub fn append_generated_consts(ts_path: &std::path::Path) -> Result<(), String> 
         saved_ranges = crate::recipe::typescript_saved_default_ranges_const().trim_end(),
         batch_max = crate::generate::BATCH_MAX,
         img2img = crate::recipe::typescript_img2img_consts().trim_end(),
+        inpaint = crate::recipe::typescript_inpaint_consts().trim_end(),
         controlnet = crate::recipe::typescript_controlnet_consts().trim_end(),
         sections = crate::prompt_tools::typescript_sections_const().trim_end()
     )

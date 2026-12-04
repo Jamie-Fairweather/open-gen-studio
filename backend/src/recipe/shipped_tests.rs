@@ -1,6 +1,7 @@
 //! Every shipped Blueprint in `content/blueprints` compiles to a valid graph: as the UI
 //! first opens it, with a LoRA stack, with each upscaler, starting from an image (img2img),
-//! steered by a ControlNet image, and as an upscale-only graph for an existing image. Plus
+//! repainting part of one (inpaint and outpaint), steered by a ControlNet image, and as an
+//! upscale-only graph for an existing image. Plus
 //! the compiler's error paths (missing model roles, bad manifests, broken LoRA wiring).
 
 use super::controlnet::{ControlType, CONTROLNET_STRENGTH_DEFAULT};
@@ -712,21 +713,32 @@ fn assert_img2img(label: &str, graph: &Value, txt2img: &Value, denoise: f64) {
         "{label}: encode and decode with the same VAE"
     );
 
+    let sampler = assert_sampler_denoise(label, graph, txt2img, denoise);
+    assert_eq!(
+        link_of(graph, sampler, "latent_image"),
+        Some((latent, 0)),
+        "{label}: the sampler starts from the encoded image"
+    );
+}
+
+/// Check `graph`'s one sampler (`txt2img` compiled the same from noise) redraws only
+/// `denoise` of its schedule; returns its id.
+fn assert_sampler_denoise<'a>(
+    label: &str,
+    graph: &'a Value,
+    txt2img: &Value,
+    denoise: f64,
+) -> &'a str {
     let samplers: Vec<&str> = ["KSampler", "SamplerCustomAdvanced"]
         .iter()
         .flat_map(|class| nodes_of_class(graph, class))
         .collect();
     assert_eq!(samplers.len(), 1, "{label}: want one sampler");
     let sampler = samplers[0];
-    assert_eq!(
-        link_of(graph, sampler, "latent_image"),
-        Some((latent, 0)),
-        "{label}: the sampler starts from the encoded image"
-    );
     if class_of(graph, sampler) == "KSampler" {
         assert_eq!(graph[sampler]["inputs"]["denoise"], denoise, "{label}");
         assert_eq!(txt2img[sampler]["inputs"]["denoise"], 1.0, "{label}");
-        return;
+        return sampler;
     }
     // Custom sampling: the low-noise end of a longer schedule, so Steps still runs.
     let (split, slot) = link_of(graph, sampler, "sigmas").unwrap();
@@ -745,6 +757,7 @@ fn assert_img2img(label: &str, graph: &Value, txt2img: &Value, denoise: f64) {
         json!(denoise_schedule_steps(steps, denoise)),
         "{label}"
     );
+    sampler
 }
 
 #[test]
@@ -817,6 +830,358 @@ fn a_vary_needs_its_image_staged_and_an_img2img_blueprint_needs_a_vary() {
     values.insert("upscale".into(), upscale);
     let graph = compile_upscale(Some(&manifest), &values).unwrap();
     assert_valid_graph("img2img Blueprint refine", &graph);
+}
+
+/// The painted mask's copy in ComfyUI's input folder, as a run names it.
+const MASK_IMAGE: &str = "oga_mask_start.png";
+
+/// The outpaint the tests ask for: two sides grown, with its own feathering.
+fn test_outpaint() -> Value {
+    json!({ "left": 128, "bottom": 64, "feathering": 24 })
+}
+
+/// `values` with an inpaint the run has staged: start from `START_IMAGE`, repaint under
+/// `MASK_IMAGE` (when `mask`) and in `outpaint`'s new border (when set).
+fn with_inpaint(
+    mut values: HashMap<String, Value>,
+    denoise: f64,
+    mask: bool,
+    outpaint: Option<Value>,
+) -> HashMap<String, Value> {
+    let mut request =
+        json!({ "path": "C:/gallery/start.png", "denoise": denoise, "image": START_IMAGE });
+    if mask {
+        request["maskPath"] = json!("C:/uploads/upload_mask.png");
+        request["maskImage"] = json!(MASK_IMAGE);
+    }
+    if let Some(o) = outpaint {
+        request["outpaint"] = o;
+    }
+    values.insert("img2img".into(), request);
+    values
+}
+
+/// The one node of `class` whose `input` links to `from`.
+fn one_fed_by<'a>(
+    label: &str,
+    graph: &'a Value,
+    class: &str,
+    input: &str,
+    from: (&str, usize),
+) -> &'a str {
+    let found: Vec<&str> = nodes_of_class(graph, class)
+        .into_iter()
+        .filter(|id| link_of(graph, id, input) == Some(from))
+        .collect();
+    assert_eq!(found.len(), 1, "{label}: want one {class} reading {from:?}");
+    found[0]
+}
+
+/// Check `graph` repaints only part of its start image. `txt2img` is the Blueprint compiled
+/// from noise (for the job's size); `plain` is the same job without the inpaint (its
+/// sampler's conditioning is what the inpaint must take). With `mask`, `MASK_IMAGE` is read
+/// from its red channel; with `outpaint`, the start image is padded and the pad's border mask
+/// is repainted too (the painted mask laid over it where the image now sits). Image and mask
+/// are scaled to the job's size with the same crop. A `KSampler` gets them through
+/// `InpaintModelConditioning`; custom sampling through `SetLatentNoiseMask`.
+fn assert_inpaint(
+    label: &str,
+    graph: &Value,
+    txt2img: &Value,
+    plain: &Value,
+    denoise: f64,
+    mask: bool,
+    outpaint: Option<&Value>,
+) {
+    let empty: Vec<&str> = EMPTY_LATENT_CLASSES
+        .iter()
+        .flat_map(|class| nodes_of_class(txt2img, class))
+        .collect();
+    let latent = empty[0];
+    for class in EMPTY_LATENT_CLASSES {
+        assert!(
+            nodes_of_class(graph, class).is_empty(),
+            "{label}: an inpaint still starts from an empty {class}"
+        );
+    }
+    let loads: Vec<&str> = nodes_of_class(graph, "LoadImage")
+        .into_iter()
+        .filter(|id| graph[*id]["inputs"]["image"] == START_IMAGE)
+        .collect();
+    assert_eq!(
+        loads.len(),
+        1,
+        "{label}: want one LoadImage of the start image"
+    );
+    let load = loads[0];
+
+    let pads = nodes_of_class(graph, "ImagePadForOutpaint");
+    let (pixels, border) = match outpaint {
+        Some(o) => {
+            assert_eq!(pads.len(), 1, "{label}: want the start image padded once");
+            let pad = pads[0];
+            assert_eq!(link_of(graph, pad, "image"), Some((load, 0)), "{label}");
+            for side in ["left", "top", "right", "bottom"] {
+                let want = o.get(side).cloned().unwrap_or(json!(0));
+                assert_eq!(graph[pad]["inputs"][side], want, "{label}: pad {side}");
+            }
+            assert_eq!(
+                graph[pad]["inputs"]["feathering"], o["feathering"],
+                "{label}: feathering"
+            );
+            (pad, Some((pad, 1)))
+        }
+        None => {
+            assert!(pads.is_empty(), "{label}: nothing to outpaint");
+            (load, None)
+        }
+    };
+
+    let painted = nodes_of_class(graph, "LoadImageMask");
+    let repaint: (&str, usize) = if mask {
+        assert_eq!(painted.len(), 1, "{label}: want one LoadImageMask");
+        let painted = painted[0];
+        assert_eq!(graph[painted]["inputs"]["image"], MASK_IMAGE, "{label}");
+        assert_eq!(graph[painted]["inputs"]["channel"], "red", "{label}");
+        match border {
+            None => (painted, 0),
+            Some(border) => {
+                let both = one_fed_by(label, graph, "MaskComposite", "source", (painted, 0));
+                assert_eq!(link_of(graph, both, "destination"), Some(border), "{label}");
+                let o = outpaint.unwrap();
+                assert_eq!(graph[both]["inputs"]["x"], o["left"], "{label}");
+                assert_eq!(graph[both]["inputs"]["y"], json!(0), "{label}: no top pad");
+                assert_eq!(graph[both]["inputs"]["operation"], "add", "{label}");
+                (both, 0)
+            }
+        }
+    } else {
+        assert!(painted.is_empty(), "{label}: no painted mask to load");
+        assert!(nodes_of_class(graph, "MaskComposite").is_empty(), "{label}");
+        border.expect("an inpaint has a mask or an outpaint")
+    };
+
+    let scale = one_fed_by(label, graph, "ImageScale", "image", (pixels, 0));
+    let to_image = one_fed_by(label, graph, "MaskToImage", "mask", repaint);
+    let mask_scale = one_fed_by(label, graph, "ImageScale", "image", (to_image, 0));
+    for node in [scale, mask_scale] {
+        for side in ["width", "height"] {
+            assert_eq!(
+                graph[node]["inputs"][side], txt2img[latent]["inputs"][side],
+                "{label}: scaled to the job's {side}"
+            );
+        }
+        assert_eq!(graph[node]["inputs"]["crop"], "center", "{label}");
+    }
+    let to_mask = one_fed_by(label, graph, "ImageToMask", "image", (mask_scale, 0));
+    assert_eq!(graph[to_mask]["inputs"]["channel"], "red", "{label}");
+
+    let decode = nodes_of_class(graph, "VAEDecode")[0];
+    let decode_vae = link_of(graph, decode, "vae");
+    let sampler = assert_sampler_denoise(label, graph, txt2img, denoise);
+    if class_of(graph, sampler) == "KSampler" {
+        let imcs = nodes_of_class(graph, "InpaintModelConditioning");
+        assert_eq!(imcs.len(), 1, "{label}: want one InpaintModelConditioning");
+        let imc = imcs[0];
+        assert_eq!(link_of(graph, imc, "pixels"), Some((scale, 0)), "{label}");
+        assert_eq!(link_of(graph, imc, "mask"), Some((to_mask, 0)), "{label}");
+        assert_eq!(
+            link_of(graph, imc, "vae"),
+            decode_vae,
+            "{label}: decode's VAE"
+        );
+        assert_eq!(graph[imc]["inputs"]["noise_mask"], true, "{label}");
+        for (input, slot) in [("positive", 0), ("negative", 1)] {
+            assert_eq!(
+                link_of(graph, imc, input),
+                link_of(plain, sampler, input),
+                "{label}: the inpaint takes the sampler's own {input}"
+            );
+            assert_eq!(link_of(graph, sampler, input), Some((imc, slot)), "{label}");
+        }
+        assert_eq!(
+            link_of(graph, sampler, "latent_image"),
+            Some((imc, 2)),
+            "{label}: the sampler starts from the masked image"
+        );
+        assert!(
+            graph.get(latent).is_none(),
+            "{label}: the empty latent is gone"
+        );
+        return;
+    }
+    assert!(
+        nodes_of_class(graph, "InpaintModelConditioning").is_empty(),
+        "{label}"
+    );
+    assert_eq!(class_of(graph, latent), "SetLatentNoiseMask", "{label}");
+    assert_eq!(
+        link_of(graph, latent, "mask"),
+        Some((to_mask, 0)),
+        "{label}"
+    );
+    let (encode, _) = link_of(graph, latent, "samples").unwrap();
+    assert_eq!(class_of(graph, encode), "VAEEncode", "{label}");
+    assert_eq!(
+        link_of(graph, encode, "pixels"),
+        Some((scale, 0)),
+        "{label}"
+    );
+    assert_eq!(
+        link_of(graph, encode, "vae"),
+        decode_vae,
+        "{label}: decode's VAE"
+    );
+    assert_eq!(
+        link_of(graph, sampler, "latent_image"),
+        Some((latent, 0)),
+        "{label}: the sampler starts from the masked image"
+    );
+    // The guider keeps its own conditioning.
+    for input in ["guider", "noise", "sampler"] {
+        assert_eq!(
+            link_of(graph, sampler, input),
+            link_of(plain, sampler, input),
+            "{label}: {input}"
+        );
+    }
+}
+
+/// The inpaint shapes every family must compile: a mask, an outpaint, and both.
+fn inpaint_cases() -> [(&'static str, bool, Option<Value>); 3] {
+    [
+        ("mask", true, None),
+        ("outpaint", false, Some(test_outpaint())),
+        ("mask + outpaint", true, Some(test_outpaint())),
+    ]
+}
+
+#[test]
+fn every_shipped_blueprint_compiles_an_inpaint_graph() {
+    let mut families = HashSet::new();
+    for id in shipped_ids() {
+        let manifest = load(&id);
+        let arch = RecipeArch::parse(&manifest.arch).expect("shipped arch");
+        // Every family has an inpaint path; drop this when one doesn't.
+        assert!(arch_profile(arch).inpaint, "{id}: {arch} has no inpaint");
+        families.insert(arch);
+        let txt2img = compile_ok(&id, &manifest, &ui_values(&manifest));
+        for (name, mask, outpaint) in inpaint_cases() {
+            for denoise in [0.5, 1.0] {
+                let label = format!("{id} inpaint {name} {denoise}");
+                let values = with_inpaint(ui_values(&manifest), denoise, mask, outpaint.clone());
+                let graph = compile_ok(&label, &manifest, &values);
+                assert_inpaint(
+                    &label,
+                    &graph,
+                    &txt2img,
+                    &txt2img,
+                    denoise,
+                    mask,
+                    outpaint.as_ref(),
+                );
+            }
+        }
+    }
+    assert_eq!(
+        families.len(),
+        RecipeArch::ALL.len(),
+        "a shipped Blueprint for every family inpaints"
+    );
+}
+
+#[test]
+fn every_shipped_blueprint_inpaints_with_loras_and_each_upscaler() {
+    for id in shipped_ids() {
+        let manifest = load(&id);
+        let txt2img = compile_ok(&id, &manifest, &ui_values(&manifest));
+        for (name, upscale) in upscale_options() {
+            let label = format!("{id} inpaint + {name}");
+            let mut values = with_inpaint(ui_values(&manifest), 1.0, true, Some(test_outpaint()));
+            if manifest.capabilities.loras {
+                values = with_loras(values);
+            }
+            values.insert("upscale".into(), upscale);
+            let graph = compile_ok(&label, &manifest, &values);
+            assert_inpaint(
+                &label,
+                &graph,
+                &txt2img,
+                &txt2img,
+                1.0,
+                true,
+                Some(&test_outpaint()),
+            );
+            if manifest.capabilities.loras {
+                assert_lora_chain(&label, &graph);
+            }
+        }
+    }
+}
+
+#[test]
+fn an_inpaint_needs_its_mask_staged_and_an_inpaint_blueprint_needs_one() {
+    let mut manifest = load("sdxl-base");
+    let mut values = with_inpaint(ui_values(&manifest), 1.0, true, None);
+    // The Studio's request: the start image staged, the mask not yet.
+    values
+        .get_mut("img2img")
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .remove("maskImage");
+    let err = compile(&manifest, &values).unwrap_err();
+    assert!(err.contains("inpaint mask was not loaded"), "{err}");
+    let values = with_inpaint(
+        ui_values(&manifest),
+        1.0,
+        false,
+        Some(json!({ "left": 4096 })),
+    );
+    let err = compile(&manifest, &values).unwrap_err();
+    assert!(err.contains("at most 2048 pixels"), "{err}");
+
+    // An inpaint Blueprint compiles like any other once it has a mask or an outpaint, and
+    // refuses a plain Vary or nothing at all.
+    manifest.flow_type = "inpaint".into();
+    let txt2img = compile_ok("sdxl-base", &load("sdxl-base"), &ui_values(&manifest));
+    for (name, mask, outpaint) in inpaint_cases() {
+        let label = format!("inpaint Blueprint {name}");
+        let values = with_inpaint(ui_values(&manifest), 1.0, mask, outpaint.clone());
+        let graph = compile_ok(&label, &manifest, &values);
+        assert_inpaint(
+            &label,
+            &graph,
+            &txt2img,
+            &txt2img,
+            1.0,
+            mask,
+            outpaint.as_ref(),
+        );
+    }
+    let err = compile(&manifest, &with_img2img(ui_values(&manifest), 0.5)).unwrap_err();
+    assert!(err.contains("repaints part of an image"), "{err}");
+    let err = compile(&manifest, &ui_values(&manifest)).unwrap_err();
+    assert!(err.contains("starts from an image"), "{err}");
+
+    // Its images still refine: the refine works on the image, not the start image or mask.
+    let (_, usdu) = &upscale_options()[1];
+    let mut upscale = usdu.clone();
+    upscale["sourceImage"] = json!("in.png");
+    let mut values = with_inpaint(ui_values(&manifest), 1.0, true, Some(test_outpaint()));
+    values.insert("upscale".into(), upscale);
+    let graph = compile_upscale(Some(&manifest), &values).unwrap();
+    assert_valid_graph("inpaint Blueprint refine", &graph);
+    for class in [
+        "InpaintModelConditioning",
+        "LoadImageMask",
+        "ImagePadForOutpaint",
+    ] {
+        assert!(
+            nodes_of_class(&graph, class).is_empty(),
+            "refine has {class}"
+        );
+    }
 }
 
 /// The control image's copy in ComfyUI's input folder, as a run names it.
@@ -1026,6 +1391,47 @@ fn a_controlnet_works_with_a_vary_loras_and_each_upscaler() {
 }
 
 #[test]
+fn an_inpaint_takes_the_controlnet_conditioning() {
+    for id in shipped_ids() {
+        let manifest = load(&id);
+        if !takes_controlnet(&manifest) {
+            continue;
+        }
+        let txt2img = compile_ok(&id, &manifest, &ui_values(&manifest));
+        let steered = with_controlnet(ui_values(&manifest), ControlType::Canny, Some(0.7));
+        let plain = compile_ok(&id, &manifest, &steered);
+        for (name, mask, outpaint) in inpaint_cases() {
+            let label = format!("{id} controlnet + inpaint {name}");
+            let values = with_inpaint(steered.clone(), 1.0, mask, outpaint.clone());
+            let graph = compile_ok(&label, &manifest, &values);
+            // The ControlNet steers the conditioning the inpaint then masks.
+            assert_inpaint(
+                &label,
+                &graph,
+                &txt2img,
+                &plain,
+                1.0,
+                mask,
+                outpaint.as_ref(),
+            );
+            let apply = nodes_of_class(&graph, "ControlNetApplyAdvanced");
+            assert_eq!(apply.len(), 1, "{label}");
+            let imc = nodes_of_class(&graph, "InpaintModelConditioning")[0];
+            assert_eq!(
+                link_of(&graph, imc, "positive"),
+                Some((apply[0], 0)),
+                "{label}"
+            );
+            assert_eq!(
+                link_of(&graph, imc, "negative"),
+                Some((apply[0], 1)),
+                "{label}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_controlnet_is_refused_where_it_has_no_code_path_or_is_not_staged() {
     let mut refused = 0;
     for id in shipped_ids() {
@@ -1118,13 +1524,10 @@ fn one_text_encoder_is_never_wired_into_every_slot() {
 #[test]
 fn rejects_unsupported_flows_and_arches() {
     let cases = [
-        (
-            "flowType",
-            json!("inpaint"),
-            "unsupported flowType 'inpaint'",
-        ),
-        // An img2img Blueprint with nothing to start from.
+        ("flowType", json!("edit"), "unsupported flowType 'edit'"),
+        // An img2img or inpaint Blueprint with nothing to start from.
         ("flowType", json!("img2img"), "starts from an image"),
+        ("flowType", json!("inpaint"), "starts from an image"),
         ("arch", json!(""), "blueprint missing arch"),
         ("arch", json!("dalle"), "unsupported arch 'dalle'"),
     ];

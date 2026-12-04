@@ -103,6 +103,8 @@ const gallery = {
   onReuseSettings: vi.fn(),
   onImageToPrompt: vi.fn(),
   openImageToPrompt: vi.fn(),
+  onVary: vi.fn(),
+  onInpaint: vi.fn(),
   hasMore: false,
   total: 1,
   onLoadMore: vi.fn(async () => false),
@@ -298,6 +300,7 @@ vi.mock("@/components/shell", () => ({
 }))
 vi.mock("@/lib/arch", () => ({
   isRecipeArch: (a: string) => a === "z-image",
+  RECIPE_ARCH_PROFILES: { "z-image": { inpaint: true } },
 }))
 
 import { MediaWorkspace } from "./media-workspace"
@@ -567,6 +570,20 @@ describe("MediaWorkspace", () => {
     expect(lightboxProps.info).toBeNull()
     expect(lightboxProps.onReusePrompt).toBeUndefined()
     expect(lightboxProps.onReuseSettings).toBeUndefined()
+  })
+
+  it("lets the lightbox inpaint a gallery image on the Image tab", () => {
+    const item = { id: "g2", path: "/b.png", metadataJson: "{}" }
+    stage.previewItem = item
+    stage.lightboxKey = "g2"
+    const { rerender } = render(<MediaWorkspace />)
+    ;(lightboxProps.onInpaint as () => void)()
+    expect(gallery.onInpaint).toHaveBeenCalledWith(item)
+
+    // A live frame is not a gallery image yet.
+    stage.showLiveStage = true
+    rerender(<MediaWorkspace />)
+    expect(lightboxProps.onInpaint).toBeUndefined()
   })
 
   it("counts every image on the tab, older pages still on the host included", () => {

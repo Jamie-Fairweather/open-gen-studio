@@ -126,6 +126,10 @@ pub struct ArchProfile {
     /// `ControlNetApplyAdvanced`), or `None` when the graph takes no ControlNet. Like
     /// LoRAs, Pony and Illustrious run SDXL ControlNets.
     pub controlnet: Option<RecipeArch>,
+    /// The graph can repaint part of a start image: under a painted mask, or in an
+    /// outpaint's new border (`InpaintModelConditioning` on a `KSampler`,
+    /// `SetLatentNoiseMask` on custom sampling). `false` hides Inpaint in the Studio.
+    pub inpaint: bool,
     /// Prompt dialect Prompt Tools write for this arch on "Auto".
     pub prompt_target: PromptTarget,
     /// The graph samples with a named ComfyUI scheduler (`KSampler`'s `scheduler`).
@@ -239,6 +243,9 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
         capabilities: BOTH,
         lora_family: arch,
         controlnet: None,
+        // Every graph's sampler starts from a latent the mask can go on (see
+        // `recipe::inpaint`), so every arch inpaints unless its row says otherwise.
+        inpaint: true,
         prompt_target: PromptTarget::StableDiffusion,
         named_scheduler: true,
         clip_skip: false,

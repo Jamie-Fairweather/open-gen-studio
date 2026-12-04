@@ -1,4 +1,19 @@
 import type { BlueprintDetail, LoraStackEntry } from "@/lib/host"
+import type { OutpaintRequest } from "@/lib/inpaint"
+import type { StartImage } from "@/lib/vary"
+
+/**
+ * The Vary start image as the session saves it. The host stores `path` and
+ * `maskPath` relative to the library folder (`db::settings`), and its upload
+ * sweep keeps the files a saved session names, so a dropped image and a painted
+ * mask are still there after a restart.
+ */
+export type PersistedStartImage = {
+  path: string
+  sourceId: string | null
+  maskPath: string | null
+  outpaint: OutpaintRequest | null
+}
 
 /** Image-page fields restored after Blueprint detail merge. */
 export type ImageSessionV1 = {
@@ -24,6 +39,10 @@ export type ImageSessionV1 = {
   followLive: boolean
   /** Images per Generate (1 when saved by builds without a batch count). */
   batchCount: number
+  /** The Vary start image, mask and outpaint (null when saved by older builds). */
+  startImage: PersistedStartImage | null
+  /** How much of it a Vary redraws (the default when saved by older builds). */
+  varyStrength: number
 }
 
 /** Minimal store shape needed to serialize the image page. */
@@ -44,4 +63,6 @@ export type ImageSessionSource = {
   selectedGalleryId: string | null
   followLive: boolean
   batchCount: number
+  startImage: StartImage | null
+  varyStrength: number
 }

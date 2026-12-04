@@ -246,157 +246,125 @@ describe("gallery delete with undo", () => {
   })
 })
 
-describe("createGallerySlice", () => {
-  it("ingest/patch/delete/reveal/copy/reuse cover branches", async () => {
+describe("new and updated images", () => {
+  it("picking an image stops following live", () => {
     const store = createTestStudioStore()
-    const s = store.getState()
+    store.setState({ gallery: [item("g1")], followLive: true })
+    store.getState().selectGalleryItem("g1")
+    expect(store.getState()).toMatchObject({
+      selectedGalleryId: "g1",
+      followLive: false,
+    })
+  })
 
-    s.setGallery([item("g1")])
-    s.setGalleryLoaded(true)
-    s.setSelectedGalleryId("g1")
-    s.selectGalleryItem("g1")
-    expect(store.getState().followLive).toBe(false)
+  it("a new image goes on top once, and is shown while following live", () => {
+    const store = createTestStudioStore()
+    store.setState({ gallery: [item("old", 1)], followLive: true })
 
-    store.setState({ followLive: true, gallery: [] })
-    s.ingestGalleryItem(item("g2"))
+    store.getState().ingestGalleryItem(item("g2", 2))
+    expect(ids(store)).toEqual(["g2", "old"])
     expect(store.getState().selectedGalleryId).toBe("g2")
-    s.ingestGalleryItem(item("g2"))
-    store.setState({ followLive: false })
-    s.ingestGalleryItem(item("g3"))
 
-    s.patchGalleryItem(item("g2"))
-    s.patchGalleryItem(item("g4"))
+    // The same image again (a second host event) is not listed twice.
+    store.getState().ingestGalleryItem(item("g2", 2))
+    expect(ids(store)).toEqual(["g2", "old"])
+  })
 
-    store.setState({ followLive: true, selectedGalleryId: "g5" })
-    await s.handleRevealGalleryItem()
-    expect(host.revealGalleryItem).toHaveBeenCalledWith(null)
-    store.setState({ followLive: false, selectedGalleryId: "g5" })
-    host.revealGalleryItem.mockRejectedValueOnce(new Error("reveal"))
-    await s.handleRevealGalleryItem()
-    host.revealGalleryItem.mockRejectedValueOnce("r")
-    await s.handleRevealGalleryItem()
+  it("a new image while browsing leaves the picked image on stage", () => {
+    const store = createTestStudioStore()
+    store.setState({
+      gallery: [item("old", 1)],
+      followLive: false,
+      selectedGalleryId: "old",
+    })
+    store.getState().ingestGalleryItem(item("g3", 2))
+    expect(ids(store)).toEqual(["g3", "old"])
+    expect(store.getState().selectedGalleryId).toBe("old")
+  })
+
+  it("an update changes a listed image but never adds one", () => {
+    const store = createTestStudioStore()
+    store.setState({ gallery: [item("g2")] })
+
+    const thumbed: GalleryItem = {
+      ...(item("g2") as GalleryItem),
+      thumbnailPath: "g2.thumb.png",
+    }
+    store.getState().patchGalleryItem(thumbed)
+    expect(store.getState().gallery[0]).toMatchObject({
+      id: "g2",
+      thumbnailPath: "g2.thumb.png",
+    })
+
+    store.getState().patchGalleryItem(item("g4"))
+    expect(ids(store)).toEqual(["g2"])
+  })
+})
+
+describe("show in folder and copy", () => {
+  it("shows the image on stage in its folder, and says when it can't", async () => {
+    const store = createTestStudioStore()
+    store.setState({
+      gallery: [item("g5")],
+      followLive: false,
+      selectedGalleryId: "g5",
+    })
+    await store.getState().handleRevealGalleryItem()
+    expect(host.revealGalleryItem).toHaveBeenCalledWith("g5")
+    expect(notifyHostError).not.toHaveBeenCalled()
+
+    host.revealGalleryItem.mockRejectedValueOnce(new Error("gone"))
+    await store.getState().handleRevealGalleryItem()
     expect(notifyHostError).toHaveBeenCalledWith(
-      withErrorText("r"),
+      withErrorText("gone"),
       "Couldn't show the file"
     )
+  })
 
-    await s.handleCopyGalleryImage("g5")
-    host.copyGalleryImageToClipboard.mockRejectedValueOnce(new Error("c"))
-    await s.handleCopyGalleryImage("g5")
-    host.copyGalleryImageToClipboard.mockRejectedValueOnce("plain-copy")
-    await s.handleCopyGalleryImage("g5")
+  it("copies an image to the clipboard, and says when it can't", async () => {
+    const store = createTestStudioStore()
+    await store.getState().handleCopyGalleryImage("g5")
+    expect(host.copyGalleryImageToClipboard).toHaveBeenCalledWith("g5")
+    expect(notifySuccess).toHaveBeenCalledWith("Copied to clipboard")
 
-    s.handleReuseGalleryPrompt(item("g5"))
-    expect(notifyInfo).toHaveBeenCalled()
+    host.copyGalleryImageToClipboard.mockRejectedValueOnce(new Error("busy"))
+    await store.getState().handleCopyGalleryImage("g5")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("busy"),
+      "Couldn't copy the image"
+    )
+  })
+})
+
+describe("reuse prompt", () => {
+  it("says when an image has no prompt, and changes nothing", () => {
+    const store = createTestStudioStore()
+    store.setState({ followLive: true })
+    store.getState().handleReuseGalleryPrompt(item("g5"))
+    expect(notifyInfo).toHaveBeenCalledWith(
+      "No prompt",
+      expect.any(String),
+      "reuse"
+    )
+    expect(store.getState()).toMatchObject({ prompt: "", followLive: true })
+  })
+
+  it("loads the image's prompt and shows that image", () => {
+    const store = createTestStudioStore()
+    store.setState({ followLive: true })
     host.parseGalleryRecipe.mockReturnValueOnce(
       makeGalleryRecipe({ prompt: "hello" })
     )
-    s.handleReuseGalleryPrompt(item("g5"))
-    expect(store.getState().prompt).toBe("hello")
-
-    s.handleReuseGallerySettings(item("g5"))
-    expect(notifyInfo).toHaveBeenCalled()
-
-    host.parseGalleryRecipe.mockReturnValueOnce(
-      makeGalleryRecipe({
-        category: "image",
-        blueprintId: "bp1",
-        blueprintName: "BP",
-        values: { width: 512, height: 512, seed: 1 },
-      })
-    )
-    store.setState({
-      blueprintsLoaded: true,
-      blueprints: [
-        {
-          id: "bp1",
-          category: "image",
-          modelsReady: 1,
-          modelCount: 1,
-        } as never,
-      ],
-      selectedId: "bp1",
-      detail: {
-        id: "bp1",
-        arch: "flux",
-        controls: [{ id: "seed" }],
-      } as never,
-      loraPacks: [],
+    store.getState().handleReuseGalleryPrompt(item("g5"))
+    expect(store.getState()).toMatchObject({
+      prompt: "hello",
+      selectedGalleryId: "g5",
+      followLive: false,
     })
-    store.getState().handleReuseGallerySettings(item("g5"))
-    expect(notifySuccess).toHaveBeenCalled()
-
-    host.parseGalleryRecipe.mockReturnValueOnce(
-      makeGalleryRecipe({
-        prompt: "p",
-        category: "image",
-        values: { width: 512, height: 512 },
-      })
+    expect(notifySuccess).toHaveBeenCalledWith(
+      "Prompt loaded",
+      "From gallery image"
     )
-    store.setState({
-      detail: {
-        id: "bp1",
-        controls: [],
-      } as never,
-    })
-    store.getState().handleReuseGallerySettings(item("g5"))
-
-    host.parseGalleryRecipe.mockReturnValueOnce(
-      makeGalleryRecipe({
-        prompt: "p",
-        category: "image",
-        blueprintId: "bp1",
-        blueprintName: "BP",
-        values: { width: 512, height: 512, seed: 1 },
-      })
-    )
-    store.setState({
-      blueprintsLoaded: true,
-      blueprints: [
-        {
-          id: "bp1",
-          category: "image",
-          modelsReady: 1,
-          modelCount: 1,
-        } as never,
-      ],
-      selectedId: "bp1",
-      detail: {
-        id: "bp1",
-        arch: "flux",
-        controls: [{ id: "seed", default: 0 }],
-      } as never,
-      loraPacks: [],
-    })
-    store.getState().handleReuseGallerySettings(item("g5"))
-    expect(notifySuccess).toHaveBeenCalled()
-
-    host.parseGalleryRecipe.mockReturnValueOnce(
-      makeGalleryRecipe({
-        category: "image",
-        blueprintId: "other",
-        values: {},
-      })
-    )
-    store.setState((st) => ({
-      blueprints: [
-        ...st.blueprints,
-        { id: "other", category: "image", modelsReady: 1, modelCount: 1 },
-      ] as never,
-    }))
-    store.getState().handleReuseGallerySettings(item("g5"))
-    expect(blueprintSession.pendingRecipe).toMatchObject({
-      blueprintId: "other",
-    })
-    expect(store.getState().selectedId).toBe("other")
-
-    host.parseGalleryRecipe.mockReturnValueOnce(
-      makeGalleryRecipe({
-        category: "image",
-        values: { width: "x", height: "y" },
-      })
-    )
-    store.getState().handleReuseGallerySettings(item("g5"))
   })
 })
 
@@ -528,6 +496,68 @@ describe("reuse all settings", () => {
       prompt: "",
     })
     expect(notifySuccess).not.toHaveBeenCalled()
+  })
+
+  it("says when an image has no settings", () => {
+    const store = createTestStudioStore()
+    store.setState({ controlValues: { steps: 8 } })
+    store.getState().handleReuseGallerySettings(item("g1"))
+    expect(notifyInfo).toHaveBeenCalledWith(
+      "No settings",
+      expect.any(String),
+      "reuse"
+    )
+    expect(store.getState().controlValues).toEqual({ steps: 8 })
+  })
+
+  it("picks the recipe's Blueprint first when another one is loaded, and keeps the recipe for it", () => {
+    const store = createTestStudioStore()
+    store.setState({
+      blueprintsLoaded: true,
+      blueprints: [bp("bp1"), bp("other")],
+      selectedId: "bp1",
+      detail: { id: "bp1", arch: "flux", controls: [] } as never,
+    })
+    host.parseGalleryRecipe.mockReturnValueOnce(
+      makeGalleryRecipe({ category: "image", blueprintId: "other", values: {} })
+    )
+    store.getState().handleReuseGallerySettings(item("g1"))
+    expect(store.getState().selectedId).toBe("other")
+    expect(blueprintSession.pendingRecipe).toMatchObject({
+      blueprintId: "other",
+    })
+  })
+
+  it("sets the prompt bar to the recipe's shape and area, and leaves it alone when the size is not a number", () => {
+    const store = createTestStudioStore()
+    store.setState({ detail: { id: "bp1", controls: [] } as never })
+    const before = {
+      aspectId: store.getState().aspectId,
+      sideLength: store.getState().sideLength,
+    }
+
+    host.parseGalleryRecipe.mockReturnValueOnce(
+      makeGalleryRecipe({
+        category: "image",
+        values: { width: "x", height: "y" },
+      })
+    )
+    store.getState().handleReuseGallerySettings(item("g1"))
+    expect(store.getState()).toMatchObject(before)
+
+    host.parseGalleryRecipe.mockReturnValueOnce(
+      makeGalleryRecipe({
+        prompt: "p",
+        category: "image",
+        values: { width: 1024, height: 576 },
+      })
+    )
+    store.getState().handleReuseGallerySettings(item("g1"))
+    expect(store.getState()).toMatchObject({
+      prompt: "p",
+      aspectId: "16:9",
+      sideLength: 768,
+    })
   })
 })
 

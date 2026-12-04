@@ -17,6 +17,7 @@ vi.mock("./controlnet-controls", () => ({
 }))
 
 import { AdvancedControls } from "./advanced-controls"
+import { notifySuccess } from "@/lib/notify"
 import type { BlueprintControl } from "@/lib/host"
 import { makeControl } from "@/test/fixtures"
 
@@ -356,5 +357,35 @@ describe("AdvancedControls number validation", () => {
     expect(
       screen.getAllByText("No advanced controls for this blueprint.")
     ).toHaveLength(1)
+  })
+})
+
+describe("AdvancedControls seed buttons and notes", () => {
+  it("Random seed sets the seed to 0, random each generate", async () => {
+    const seen = renderControls([seed], { seed: 1234 })
+    await userEvent.click(screen.getByLabelText("Random seed"))
+    expect(seen.values.seed).toBe(0)
+  })
+
+  it("Use seed from selected image locks that image's seed and says so", async () => {
+    const seen = renderControls([seed], { seed: 0 })
+    await userEvent.click(screen.getByLabelText("Use seed from selected image"))
+    expect(seen.values.seed).toBe(42)
+    expect(notifySuccess).toHaveBeenCalledWith(
+      "Seed locked",
+      expect.stringContaining("Seed 42 is now locked")
+    )
+  })
+
+  it("Use seed from selected image is off when no image is picked", () => {
+    renderControls([seed], { seed: 1 }, { gallerySeed: null })
+    expect(
+      screen.getByLabelText("Use seed from selected image")
+    ).toHaveAttribute("aria-disabled", "true")
+  })
+
+  it("says when the Blueprint's models are not installed yet", () => {
+    renderControls([seed], { seed: 1 }, { showInstallHint: true })
+    expect(screen.getByText(/Models not installed yet/i)).toBeInTheDocument()
   })
 })

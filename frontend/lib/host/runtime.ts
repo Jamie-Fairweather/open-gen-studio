@@ -173,6 +173,11 @@ export async function openLogsDir(): Promise<string> {
   return commands.openLogsDir()
 }
 
+/** Plain-text bug-report block via `collect_diagnostics`: build, OS, GPU, ComfyUI state, log tails. */
+export async function collectDiagnostics(): Promise<string> {
+  return commands.collectDiagnostics()
+}
+
 /** Restart the desktop app via `relaunch_app`. */
 export async function relaunchApp(): Promise<void> {
   await commands.relaunchApp()

@@ -1,3 +1,4 @@
+use crate::generate::comfy_error::prompt_rejection_summary;
 use crate::generate::types::ComfyImageRef;
 use reqwest::blocking::Client;
 use serde_json::{json, Value};
@@ -32,12 +33,15 @@ pub fn queue_prompt(port: u16, workflow: &Value, client_id: &str) -> Result<Stri
         .map_err(|e| e.to_string())?;
     let status = res.status();
     let text = res.text().map_err(|e| e.to_string())?;
+    // The raw reply (node_errors, every installed model name) goes to the log only.
     if !status.is_success() {
-        return Err(format!("Comfy /prompt failed ({status}): {text}"));
+        log::error!("ComfyUI /prompt refused the job ({status}): {text}");
+        return Err(prompt_rejection_summary(status.as_u16(), &text));
     }
     let parsed: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    if let Some(err) = parsed.get("error") {
-        return Err(format!("Comfy rejected prompt: {err}"));
+    if parsed.get("error").is_some() {
+        log::error!("ComfyUI /prompt refused the job: {text}");
+        return Err(prompt_rejection_summary(status.as_u16(), &text));
     }
     parsed
         .get("prompt_id")

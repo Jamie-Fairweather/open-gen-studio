@@ -5,6 +5,7 @@ import {
   onBlueprintSizes,
   onBlueprintsUpdated,
 } from "@/lib/host"
+import { notifyHostError } from "@/lib/host-error"
 import { notifyDismiss, notifyError, notifySuccess } from "@/lib/notify"
 import { pickDefaultBlueprintId } from "@/lib/blueprint-helpers"
 import { blueprintSession } from "@/lib/blueprint-session/state"
@@ -40,7 +41,7 @@ export function registerBlueprintListeners(
       return
     }
     if (p.stage === "error") {
-      notifyError(p.message, "Blueprint install failed")
+      notifyHostError(p.message, "Blueprint install failed")
       return
     }
     if (p.stage === "cancelled") {

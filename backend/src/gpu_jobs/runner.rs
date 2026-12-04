@@ -204,7 +204,10 @@ fn finish(app: &AppHandle, job: &Job, ending: Ending<JobOutput>) {
                 ..JobProgress::new(&job.id, "done", message)
             }
         }
-        Ending::Failed(err) => JobProgress::new(&job.id, "error", err),
+        Ending::Failed(err) => {
+            log::error!("{} job {} failed: {err}", job.kind, job.id);
+            JobProgress::new(&job.id, "error", err)
+        }
         Ending::Stopped => return,
     };
     let _ = progress.emit(app);

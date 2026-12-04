@@ -28,6 +28,28 @@ type ToastData = {
     "children" | "className" | "swipeDirection" | "toast"
   >
   tooltipStyle?: boolean
+  actions?: ToastAction[]
+}
+
+/** A button under a toast's text (e.g. "Copy diagnostics"); clicking it leaves the toast open. */
+export type ToastAction = { label: string; onClick: () => void }
+
+function ToastActions({ actions }: { actions?: ToastAction[] }) {
+  if (!actions?.length) return null
+  return (
+    <div className="mt-1.5 flex flex-wrap gap-1.5" data-slot="toast-actions">
+      {actions.map((action) => (
+        <button
+          key={action.label}
+          type="button"
+          className={buttonVariants({ size: "xs", variant: "outline" })}
+          onClick={action.onClick}
+        >
+          {action.label}
+        </button>
+      ))}
+    </div>
+  )
 }
 
 function getSwipeDirection(position: ToastPosition): SwipeDirection[] {
@@ -161,6 +183,7 @@ function Toasts({
                       className="text-muted-foreground"
                       data-slot="toast-description"
                     />
+                    <ToastActions actions={toastData?.actions} />
                   </div>
                 </div>
                 {toast.actionProps && (

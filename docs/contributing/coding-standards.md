@@ -62,6 +62,7 @@ bun run ipc:check   # after IPC/DTO changes - fail if generated bindings drift
 ## Frontend
 
 - Prefer existing `lib/host.ts` wrappers over raw `invoke` in components.
+- Errors from the host or ComfyUI go through `notifyHostError` (`lib/host-error.ts`): it sorts them into a known kind (`lib/explain-error.ts`), says them in plain words with a next step, and adds Open logs / Copy diagnostics. Keep `notifyError` for the app's own messages (form checks and the like). On the Rust side, log raw ComfyUI payloads and return a short line (`generate/comfy_error.rs`).
 - Match neighboring file style (imports, naming, coss UI primitives).
 - Do not add `useMemo` / `useCallback` by default; follow React Compiler guidance in the project skills.
 - Exported functions and types (`type` / `interface` / `enum`) under `frontend/lib/**` and `frontend/components/**` need a JSDoc description (`jsdoc/require-jsdoc` + `require-description`). Say intent, an invariant, or a trap — not the name. Skip `components/ui` (coss wrappers) and `lib/generated`. Field-level comments only when a field is a trap.

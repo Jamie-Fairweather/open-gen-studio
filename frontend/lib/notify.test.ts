@@ -102,12 +102,40 @@ describe("notify", () => {
     })
   })
 
+  it("passes buttons and a timeout through, and clears old buttons on reuse", () => {
+    const onClick = vi.fn()
+    notify({
+      id: "e1",
+      title: "Failed",
+      type: "error",
+      actions: [{ label: "Copy diagnostics", onClick }],
+      timeout: 12_000,
+    })
+    expect(toastManager.add).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        id: "e1",
+        data: { actions: [{ label: "Copy diagnostics", onClick }] },
+        timeout: 12_000,
+      })
+    )
+    // Same id without actions: `data` is set (to nothing), so the buttons go away.
+    notify({ id: "e1", title: "Retrying" })
+    const [last] = toastManager.add.mock.calls.at(-1)!
+    expect(last).toHaveProperty("data", undefined)
+    expect(last).not.toHaveProperty("timeout")
+  })
+
   it("updates only an existing toast", () => {
     notifyUpdate(RUNTIME_TOAST_ID, { title: "Runtime ready", type: "success" })
     expect(toastManager.update).toHaveBeenCalledWith(RUNTIME_TOAST_ID, {
       title: "Runtime ready",
       type: "success",
     })
+    // A runtime error's Open logs / Copy diagnostics buttons do not stay on "ready".
+    expect(toastManager.update.mock.calls[0]![1]).toHaveProperty(
+      "data",
+      undefined
+    )
     expect(toastManager.add).not.toHaveBeenCalled()
   })
 })

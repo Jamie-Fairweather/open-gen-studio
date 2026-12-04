@@ -25,6 +25,13 @@ vi.mock("@/lib/notify", () => ({
   notifyError: (...a: Parameters<typeof notifyError>) => notifyError(...a),
 }))
 
+const copyDiagnostics = vi.fn(async (_error?: unknown) => {})
+const openLogs = vi.fn(async () => {})
+vi.mock("@/lib/host-error", () => ({
+  copyDiagnostics: (error?: unknown) => copyDiagnostics(error),
+  openLogs: () => openLogs(),
+}))
+
 vi.mock(
   "@/components/studio/slices/session-persist",
   async (importOriginal) => {
@@ -364,6 +371,9 @@ describe("HistoryDetail", () => {
     expect(screen.getByText(note).className).toContain(
       "text-warning-foreground"
     )
+    expect(
+      screen.getByRole("button", { name: /Copy diagnostics/ })
+    ).toBeTruthy()
     rerender(
       <HistoryDetail
         item={hist({
@@ -374,7 +384,40 @@ describe("HistoryDetail", () => {
         })}
       />
     )
-    expect(screen.getByText("boom").className).toContain("text-destructive")
+    expect(screen.getByText("Generate failed").className).toContain(
+      "text-destructive"
+    )
+    expect(screen.getByText("boom")).toBeTruthy()
+  })
+
+  it("explains a failed job in plain words with diagnostics and logs", async () => {
+    const user = userEvent.setup()
+    const { isTauri } = await import("@/lib/host")
+    vi.mocked(isTauri).mockReturnValue(true)
+    const raw =
+      "ComfyUI failed in KSampler: torch.OutOfMemoryError: Allocation on device"
+    render(
+      <HistoryDetail
+        item={hist({
+          jobId: "oom-1",
+          updatedAt: 300,
+          status: "failed",
+          error: raw,
+        })}
+      />
+    )
+    expect(screen.getByText("Your GPU ran out of memory")).toBeTruthy()
+    expect(screen.getByText(/smaller image size/)).toBeTruthy()
+    // The raw ComfyUI line is for diagnostics only.
+    expect(screen.queryByText(raw)).toBeNull()
+
+    await user.click(screen.getByRole("button", { name: /Copy diagnostics/ }))
+    expect(copyDiagnostics).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "out-of-memory", detail: raw })
+    )
+    await user.click(screen.getByRole("button", { name: /Open logs/ }))
+    expect(openLogs).toHaveBeenCalled()
+    vi.mocked(isTauri).mockReturnValue(false)
   })
 
   it("clears history parse cache after many entries", () => {

@@ -7,6 +7,7 @@ mod comfy;
 mod commands;
 mod creator;
 mod db;
+mod diagnostics;
 mod download;
 mod download_manager;
 mod generate;
@@ -39,7 +40,7 @@ use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 
 /// Log file name inside the OS log dir. Dev builds get their own file, the way
 /// they get their own data folder.
-const LOG_FILE_NAME: &str = if cfg!(debug_assertions) {
+pub(crate) const LOG_FILE_NAME: &str = if cfg!(debug_assertions) {
     "open-gen-studio-dev"
 } else {
     "open-gen-studio"

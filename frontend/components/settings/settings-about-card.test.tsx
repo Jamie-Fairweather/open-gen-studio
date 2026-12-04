@@ -14,16 +14,25 @@ const isTauri = vi.hoisted(() => vi.fn(() => false))
 const notifyError = vi.hoisted(() => vi.fn())
 const getVersion = vi.hoisted(() => vi.fn(async () => "9.9.9"))
 const openLogsDir = vi.hoisted(() => vi.fn(async () => "C:/logs"))
+const collectDiagnostics = vi.hoisted(() =>
+  vi.fn(async () => "Open Gen Studio diagnostics")
+)
+const notifySuccess = vi.hoisted(() => vi.fn())
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
-  return createHostMock({ openExternalUrl, isTauri, openLogsDir })
+  return createHostMock({
+    openExternalUrl,
+    isTauri,
+    openLogsDir,
+    collectDiagnostics,
+  })
 })
 
 vi.mock("@/lib/notify", () => ({
   notifyError,
   notify: vi.fn(),
-  notifySuccess: vi.fn(),
+  notifySuccess,
   notifyInfo: vi.fn(),
   notifyProgress: vi.fn(),
   notifyDismiss: vi.fn(),
@@ -161,6 +170,27 @@ describe("SettingsAboutCard", () => {
     expect(notifyError).toHaveBeenCalledWith(
       "no explorer",
       "Could not open logs folder"
+    )
+  })
+
+  it("copies diagnostics for a bug report", async () => {
+    const user = userEvent.setup()
+    isTauri.mockReturnValue(true)
+    const writeText = vi.fn(async () => {})
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    })
+    render(<SettingsAboutCard />)
+
+    await user.click(screen.getByRole("button", { name: "Copy diagnostics" }))
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith("Open Gen Studio diagnostics")
+    )
+    expect(collectDiagnostics).toHaveBeenCalledTimes(1)
+    expect(notifySuccess).toHaveBeenCalledWith(
+      "Diagnostics copied",
+      expect.any(String)
     )
   })
 })

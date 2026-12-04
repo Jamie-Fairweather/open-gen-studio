@@ -6,6 +6,7 @@ import {
   onUpscaleProgress,
   onUpscalersUpdated,
 } from "@/lib/host"
+import { notifyHostError } from "@/lib/host-error"
 import { notifyError, notifySuccess } from "@/lib/notify"
 import {
   refreshUpscaleCatalog,
@@ -44,7 +45,7 @@ export function registerModelListeners(
       getStore().setRuntimeMessage(p.message)
     }
     if (p.stage === "error") {
-      notifyError(p.message, "Upscale install failed")
+      notifyHostError(p.message, "Upscale install failed")
     } else if (p.stage === "done") {
       // Runtime install also pins managed nodes — skip per-node toasts there.
       if (!installingRuntime) {
@@ -67,7 +68,7 @@ export function registerModelListeners(
   void onPromptToolsProgress((p) => {
     if (p.message) getStore().handlePromptToolsStatus(p.message)
     if (p.stage === "error") {
-      notifyError(p.message, "Prompt Tools install failed")
+      notifyHostError(p.message, "Prompt Tools install failed")
     }
   }).then((u) => {
     handles.unlistenPromptToolsProgress = u
@@ -75,7 +76,7 @@ export function registerModelListeners(
 
   void onLoraProgress((p) => {
     if (p.stage === "error") {
-      notifyError(p.message, "LoRA install failed")
+      notifyHostError(p.message, "LoRA install failed")
     } else if (p.stage === "done") {
       notifySuccess("LoRA ready", `${p.loraId} · ${p.arch}`)
       void listLoras()

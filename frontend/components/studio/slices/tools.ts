@@ -7,6 +7,7 @@ import {
   runPromptEnhance,
   type JobProgress,
 } from "@/lib/host"
+import { notifyHostError } from "@/lib/host-error"
 import { notifyError, notifySuccess } from "@/lib/notify"
 import {
   enhanceModePayload,
@@ -229,7 +230,11 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
         flushPersistToolsSession()
         notifySuccess("Prompt ready")
       } else if (p.stage === "error") {
-        const msg = p.message || "Prompt tool failed"
+        // The panel shows the plain-words message; the raw text goes to Copy diagnostics.
+        const { message: msg } = notifyHostError(
+          p.message ?? "",
+          "Prompt tool failed"
+        )
         set({
           imageToPrompt: {
             ...get().imageToPrompt,
@@ -239,7 +244,6 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
             error: msg,
           },
         })
-        notifyError(msg)
       } else if (p.stage === "cancelled") {
         set({
           imageToPrompt: {
@@ -287,7 +291,10 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
         flushPersistToolsSession()
         notifySuccess("Enhanced prompt ready")
       } else if (p.stage === "error") {
-        const msg = p.message || "Enhance failed"
+        const { message: msg } = notifyHostError(
+          p.message ?? "",
+          "Enhance failed"
+        )
         set({
           promptEnhance: {
             ...get().promptEnhance,
@@ -297,7 +304,6 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
             error: msg,
           },
         })
-        notifyError(msg)
       } else if (p.stage === "cancelled") {
         set({
           promptEnhance: {
@@ -356,7 +362,7 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
         },
       })
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e)
+      const { message: msg } = notifyHostError(e, "Prompt tool failed")
       set({
         imageToPrompt: {
           ...get().imageToPrompt,
@@ -366,7 +372,6 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
           error: msg,
         },
       })
-      notifyError(msg)
     }
   },
 
@@ -412,7 +417,7 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
         },
       })
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e)
+      const { message: msg } = notifyHostError(e, "Enhance failed")
       set({
         promptEnhance: {
           ...get().promptEnhance,
@@ -422,7 +427,6 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
           error: msg,
         },
       })
-      notifyError(msg)
     }
   },
 

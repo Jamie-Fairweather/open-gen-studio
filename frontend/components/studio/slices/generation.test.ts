@@ -17,6 +17,11 @@ vi.mock("@/lib/host", async () => {
   return createHostMock(host)
 })
 
+vi.mock("@/lib/host-error", async () => {
+  const { createHostErrorMock } = await import("@/test/mocks/host-error")
+  return createHostErrorMock()
+})
+
 vi.mock("@/lib/notify", async () => {
   const { createNotifyMock } = await import("@/test/mocks/notify")
   return createNotifyMock()
@@ -27,7 +32,8 @@ vi.mock("./session-persist", () => ({
   schedulePersistImageSession: vi.fn(),
 }))
 
-import { notifyError, notifyInfo } from "@/lib/notify"
+import { notifyHostError } from "@/lib/host-error"
+import { notifyInfo } from "@/lib/notify"
 import { createTestStudioStore } from "@/test/create-test-store"
 
 function readyBp(partial: Record<string, unknown> = {}) {
@@ -167,7 +173,10 @@ describe("createGenerationSlice", () => {
     })
     host.generateImage.mockRejectedValueOnce("plain-gen")
     await store.getState().handleGenerate()
-    expect(notifyError).toHaveBeenCalledWith("plain-gen", "Generation failed")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      "plain-gen",
+      "Generation failed"
+    )
     expect(store.getState().activeJobId).toBe("run1")
 
     store.setState({

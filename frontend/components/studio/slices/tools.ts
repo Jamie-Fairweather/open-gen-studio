@@ -9,8 +9,8 @@ import {
   runPromptEnhance,
   type Job,
   type JobProgress,
-  type PromptToolResult,
-  type PromptToolWeightInfo,
+  type PromptToolsResult,
+  type PromptToolsWeightInfo,
 } from "@/lib/host"
 import { notifyHostError } from "@/lib/host-error"
 import { notify, notifyError, notifyInfo, notifySuccess } from "@/lib/notify"
@@ -75,12 +75,12 @@ export type ToolsSlice = {
   imageToPrompt: ImageToPromptToolState
   promptEnhance: PromptEnhanceToolState
   /**
-   * The last `list_prompt_tool_weights` answer, or null before the first one. Kept so the
+   * The last `list_prompt_tools_weights` answer, or null before the first one. Kept so the
    * model gate shows a tool at once on later visits instead of "Checking model…" each time.
    */
-  promptToolWeights: PromptToolWeightInfo[] | null
+  promptToolsWeights: PromptToolsWeightInfo[] | null
   /** Keep the latest weight check (memory only: never saved with the session). */
-  setPromptToolWeights: (weights: PromptToolWeightInfo[]) => void
+  setPromptToolsWeights: (weights: PromptToolsWeightInfo[]) => void
   patchImageToPrompt: (patch: Partial<ImageToPromptToolState>) => void
   patchPromptEnhance: (patch: Partial<PromptEnhanceToolState>) => void
   setImageToPrompt: Dispatch<SetStateAction<ImageToPromptToolState>>
@@ -197,7 +197,7 @@ function holdUnclaimed(p: JobProgress) {
 }
 
 /** The result a finished Prompt Tools job saved on its row (`paramsJson.result`). */
-function savedResult(job: Job): PromptToolResult | null {
+function savedResult(job: Job): PromptToolsResult | null {
   try {
     const params: unknown = JSON.parse(job.paramsJson)
     const result =
@@ -206,8 +206,8 @@ function savedResult(job: Job): PromptToolResult | null {
         : null
     return typeof result === "object" &&
       result !== null &&
-      typeof (result as PromptToolResult).prompt === "string"
-      ? (result as PromptToolResult)
+      typeof (result as PromptToolsResult).prompt === "string"
+      ? (result as PromptToolsResult)
       : null
   } catch {
     return null
@@ -378,9 +378,9 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
   return {
     imageToPrompt: initialImageToPrompt(),
     promptEnhance: initialPromptEnhance(),
-    promptToolWeights: null,
+    promptToolsWeights: null,
 
-    setPromptToolWeights: (weights) => set({ promptToolWeights: weights }),
+    setPromptToolsWeights: (weights) => set({ promptToolsWeights: weights }),
 
     patchImageToPrompt: (patch) =>
       updateTool("imageToPrompt", (cur) => ({ ...cur, ...patch })),
@@ -470,7 +470,7 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
         // A restored panel is idle until now; a busy one started a new run while the job
         // list was loading, and that list may not have its job yet.
         if (!id || busy) continue
-        const job = jobs.find((j) => j.id === id && j.kind === "prompt-tool")
+        const job = jobs.find((j) => j.id === id && j.kind === "prompt-tools")
         if (!job) {
           patchTool(key, IDLE)
           flushPersistToolsSession()

@@ -732,7 +732,8 @@ mod tests {
     #[test]
     fn clearing_the_queue_asks_the_running_job_and_cancels_the_rest() {
         let lane = Lane::new();
-        let (t, ids) = shared_db_with(&[JobKind::Generate, JobKind::Generate, JobKind::PromptTool]);
+        let (t, ids) =
+            shared_db_with(&[JobKind::Generate, JobKind::Generate, JobKind::PromptTools]);
         let db = &t.db;
         let (job, token) = lane.take_next(db).unwrap();
 
@@ -751,7 +752,8 @@ mod tests {
     #[test]
     fn clearing_waiting_only_keeps_the_running_job() {
         let lane = Lane::new();
-        let (t, ids) = shared_db_with(&[JobKind::Generate, JobKind::Generate, JobKind::PromptTool]);
+        let (t, ids) =
+            shared_db_with(&[JobKind::Generate, JobKind::Generate, JobKind::PromptTools]);
         let db = &t.db;
         let (job, token) = lane.take_next(db).unwrap();
 

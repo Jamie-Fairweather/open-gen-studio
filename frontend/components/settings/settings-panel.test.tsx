@@ -20,7 +20,7 @@ import {
 import {
   SETTING_EXPORT_PARAMETERS,
   SETTING_NOTIFY_WHEN_DONE,
-} from "@/components/studio/slices/setting-keys"
+} from "@/lib/setting-keys"
 
 const host = vi.hoisted(() => ({
   isTauri: vi.fn(() => false),

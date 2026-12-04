@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { blueprintSession } from "@/lib/blueprint-session/state"
-import { studioRefs } from "../studio-refs"
+import { bindStudioRouter } from "../studio-router"
+
+const push = vi.fn()
 
 const host = await vi.hoisted(async () => {
   const { makeBlueprint } = await import("@/test/fixtures")
@@ -42,7 +44,7 @@ beforeEach(() => {
   blueprintSession.forceDefaultsId = null
   blueprintSession.controlValuesByBlueprintId = {}
   blueprintSession.pendingSession = null
-  studioRefs.pushPath = vi.fn()
+  bindStudioRouter({ push })
 })
 
 describe("createCatalogSlice", () => {
@@ -86,7 +88,7 @@ describe("createCatalogSlice", () => {
     s.setBlueprints([{ id: "a" } as never])
     s.setSelectedId("x")
     s.setLoraPacks([{ id: "l1" } as never])
-    expect(studioRefs.loraPacks).toEqual([{ id: "l1" }])
+    expect(store.getState().loraPacks).toEqual([{ id: "l1" }])
     s.setDetail({ id: "d" } as never)
     s.setBlueprintsLoaded(true)
     s.setUpscaleModels([{ id: "u" } as never])
@@ -101,11 +103,7 @@ describe("createCatalogSlice", () => {
 
     s.openCreatorEdit("edit1")
     expect(store.getState().editBlueprintId).toBe("edit1")
-    expect(studioRefs.pushPath).toHaveBeenCalledWith("/creator?edit=edit1")
-
-    expect(s.listLoras).toBe(host.listLoras)
-    expect(s.deleteUserLora).toBe(host.deleteUserLora)
-    expect(typeof s.isInstalled).toBe("function")
+    expect(push).toHaveBeenCalledWith("/creator?edit=edit1")
   })
   it("reloadBlueprints keeps the load error for the caller, without a toast", async () => {
     const store = createTestStudioStore()

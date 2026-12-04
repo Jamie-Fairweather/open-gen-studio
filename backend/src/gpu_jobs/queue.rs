@@ -95,7 +95,7 @@ mod tests {
 
     #[test]
     fn kinds_round_trip() {
-        for kind in [JobKind::Generate, JobKind::PromptTool] {
+        for kind in [JobKind::Generate, JobKind::PromptTools] {
             assert_eq!(JobKind::parse(kind.as_str()), Some(kind));
         }
         assert_eq!(JobKind::parse("gen"), None);

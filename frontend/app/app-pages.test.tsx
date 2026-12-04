@@ -37,8 +37,8 @@ vi.mock("@/components/shell", () => ({
 vi.mock("@/components/shell/startup-overlay", () => ({
   StartupOverlay: () => <div>startup</div>,
 }))
-vi.mock("@/components/shell/onboarding-overlay", () => ({
-  OnboardingOverlay: () => null,
+vi.mock("@/components/shell/first-run-overlay", () => ({
+  FirstRunOverlay: () => null,
 }))
 vi.mock("@/components/ui/toast", () => ({
   ToastProvider: ({ children }: { children: React.ReactNode }) => children,
@@ -121,7 +121,7 @@ vi.mock("@/components/settings", () => ({
     </div>
   ),
 }))
-vi.mock("@/components/libraries", () => ({
+vi.mock("@/components/catalog", () => ({
   DownloadsPanel: (p: {
     banner: React.ReactNode
     onPause: (id: string) => void

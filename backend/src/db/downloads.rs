@@ -463,11 +463,11 @@ mod tests {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .unwrap();
-        assert_eq!((kind.as_str(), status.as_str()), ("promptTools", "queued"));
-        assert_eq!(spec, r#"{"kind":"promptTools","provider":"qwenvl"}"#);
+        assert_eq!((kind.as_str(), status.as_str()), ("prompt-tools", "queued"));
+        assert_eq!(spec, r#"{"kind":"prompt-tools","provider":"qwenvl"}"#);
         assert_eq!(
             serde_json::to_value(DownloadKind::PromptTools).unwrap(),
-            "promptTools"
+            "prompt-tools"
         );
         assert_eq!(
             serde_json::to_value(DownloadStepKind::GitNode).unwrap(),

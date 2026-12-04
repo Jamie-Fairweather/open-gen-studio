@@ -261,7 +261,7 @@ fn pause_and_drain(
             host.running_job_kind() != Some(JobKind::Generate)
         }),
         WorkerProbe::new("Prompt Tools", || {
-            host.running_job_kind() != Some(JobKind::PromptTool)
+            host.running_job_kind() != Some(JobKind::PromptTools)
         }),
         WorkerProbe::new("image upscaling", || {
             host.running_job_kind() != Some(JobKind::Upscale)

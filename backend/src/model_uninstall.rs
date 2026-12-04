@@ -873,7 +873,7 @@ mod tests {
         assert!(!all.owns_download(&lora("style:x", Flux)));
         assert!(!all.owns_download(&blueprint("style")));
 
-        use gpu_jobs::JobKind::{Generate, PromptTool};
+        use gpu_jobs::JobKind::{Generate, PromptTools};
         let job = |kind, params: &str| Job {
             id: "j".into(),
             status: crate::db::JobStatus::Queued,
@@ -895,7 +895,7 @@ mod tests {
             arch: None
         }
         .used_by(&generate));
-        assert!(!bp.used_by(&job(PromptTool, r#"{"blueprintId":"flux-dev"}"#)));
+        assert!(!bp.used_by(&job(PromptTools, r#"{"blueprintId":"flux-dev"}"#)));
         assert!(!bp.used_by(&job(Generate, "not json")));
     }
 }

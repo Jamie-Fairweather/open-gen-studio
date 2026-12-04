@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { studioRefs } from "../studio-refs"
 
 const host = await vi.hoisted(async () => {
   const { makeJob } = await import("@/test/fixtures")
@@ -67,8 +66,6 @@ function readyBp(partial: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  studioRefs.livePreviewSrc = null
-  studioRefs.pendingPreviewSrc = null
 })
 
 describe("createGenerationSlice", () => {
@@ -84,7 +81,6 @@ describe("createGenerationSlice", () => {
 
     s.queueLivePreview("/a.png")
     expect(store.getState().livePreviewSrc).toContain("asset://")
-    studioRefs.livePreviewSrc = store.getState().livePreviewSrc
     store.setState({ followLive: true })
     store.getState().queueLivePreview("/b.png")
     expect(store.getState().pendingPreviewSrc).toContain("asset://")
@@ -192,7 +188,6 @@ describe("createGenerationSlice", () => {
     s.setAspectId("1:1")
     s.setSideLength(512)
     store.setState({ followLive: false, livePreviewSrc: null })
-    studioRefs.livePreviewSrc = null
     store.getState().queueLivePreview("/c.png")
   })
 
@@ -489,7 +484,7 @@ describe("cancelling the image being made", () => {
       jobQueue: [
         makeQueueItem({
           jobId: "tool",
-          kind: "prompt-tool",
+          kind: "prompt-tools",
           status: "running",
         }),
         makeQueueItem({ jobId: "waiting" }),

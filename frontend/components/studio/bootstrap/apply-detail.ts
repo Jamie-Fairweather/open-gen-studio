@@ -11,35 +11,38 @@ import {
   syncSizeControls,
 } from "@/lib/image-size"
 import { notifyHostError } from "@/lib/host-error"
+import {
+  blueprintSession,
+  defaultsFromBlueprintDetail,
+  overlayControlValues,
+  overlaySessionControls,
+  persistPreferredBlueprint,
+  sessionFitsBlueprint,
+} from "@/lib/blueprint-session"
 import { flushPersistImageSession } from "@/components/studio/slices/session-persist"
 import { computeTabBlueprints } from "@/components/studio/slices/tab-compute"
 import { useStudioStore } from "@/components/studio/store"
-import { studioRefs } from "@/components/studio/studio-refs"
-import { defaultsFromBlueprintDetail } from "./defaults"
-import { sessionFitsBlueprint } from "./image-persist"
-import { overlayControlValues, overlaySessionControls } from "./overlay"
-import { persistPreferredBlueprint } from "./pick"
-import { blueprintSession } from "./state"
 
 type Store = ReturnType<typeof useStudioStore.getState>
 
 /** Parse width/height from control values and sync aspect/side length into the store. */
 export function applySyncedSizeFromValues(
   store: Store,
-  values: Record<string, unknown>,
-  options: { persistToRefs: boolean }
+  values: Record<string, unknown>
 ): { width: number; height: number } | null {
   const width = Number(values.width)
   const height = Number(values.height)
   if (!Number.isFinite(width) || !Number.isFinite(height)) return null
   const synced = syncSizeControls(width, height)
-  if (options.persistToRefs) {
-    studioRefs.aspectId = synced.aspectId
-    studioRefs.sideLength = synced.sideLength
-  }
   store.setAspectId(synced.aspectId)
   store.setSideLength(synced.sideLength)
   return { width, height }
+}
+
+/** The size the studio shows now, read live (not from a snapshot taken before a set). */
+function currentSize(): { width: number; height: number } {
+  const { aspectId, sideLength } = useStudioStore.getState()
+  return sizeFromAspectAndSide(aspectId, sideLength || SIDE_LENGTH_DEFAULT)
 }
 
 function resolveSizeControls(
@@ -58,13 +61,11 @@ function resolveSizeControls(
 
   const { recipe, session, restoredControls } = opts
   if (recipe) {
-    applySyncedSizeFromValues(store, values, { persistToRefs: false })
+    applySyncedSizeFromValues(store, values)
     return values
   }
   if (restoredControls) {
-    const synced = applySyncedSizeFromValues(store, values, {
-      persistToRefs: true,
-    })
+    const synced = applySyncedSizeFromValues(store, values)
     if (synced) {
       return { ...values, width: synced.width, height: synced.height }
     }
@@ -75,24 +76,12 @@ function resolveSizeControls(
       )
       return { ...values, ...sized }
     }
-    const { width: w, height: h } = sizeFromAspectAndSide(
-      studioRefs.aspectId,
-      studioRefs.sideLength || SIDE_LENGTH_DEFAULT
-    )
-    return { ...values, width: w, height: h }
+    return { ...values, ...currentSize() }
   }
   // Fresh pick: the pack's own size (SD 1.5 is 512x512), shown on the size
   // picker. Only a pack with no size defaults falls back to the global size.
-  if (
-    applySyncedSizeFromValues(store, values, { persistToRefs: true }) !== null
-  ) {
-    return values
-  }
-  const { width, height } = sizeFromAspectAndSide(
-    studioRefs.aspectId,
-    studioRefs.sideLength || SIDE_LENGTH_DEFAULT
-  )
-  return { ...values, width, height }
+  if (applySyncedSizeFromValues(store, values) !== null) return values
+  return { ...values, ...currentSize() }
 }
 
 /**
@@ -140,7 +129,7 @@ export function applyLoadedBlueprintDetail(detail: BlueprintDetail): void {
   let values = recipe ? applyReuseAllSettings(next, recipe) : next
   let restoredControls = false
   if (recipe) {
-    store.setLoraStack(lorasFromRecipe(recipe, studioRefs.loraPacks))
+    store.setLoraStack(lorasFromRecipe(recipe, store.loraPacks))
     const up = upscaleFromRecipe(recipe, detail.arch)
     store.setUpscaleEnabled(up.enabled)
     store.setUpscaleModelId(up.modelId)
@@ -150,8 +139,6 @@ export function applyLoadedBlueprintDetail(detail: BlueprintDetail): void {
     store.setUsduDenoise(up.usduDenoise)
   } else if (session) {
     values = overlaySessionControls(next, session, controlIds)
-    studioRefs.aspectId = session.aspectId
-    studioRefs.sideLength = session.sideLength
     store.setAspectId(session.aspectId)
     store.setSideLength(session.sideLength)
     restoredControls = true

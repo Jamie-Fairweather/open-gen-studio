@@ -196,7 +196,7 @@ pub(crate) fn provider_for_format(_format: PromptFormat) -> Provider {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
-pub struct PromptToolWeightInfo {
+pub struct PromptToolsWeightInfo {
     pub id: String,
     pub name: String,
     pub description: String,
@@ -206,7 +206,7 @@ pub struct PromptToolWeightInfo {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
-pub struct PromptToolResult {
+pub struct PromptToolsResult {
     pub prompt: String,
     pub negative: Option<String>,
     pub provider: String,

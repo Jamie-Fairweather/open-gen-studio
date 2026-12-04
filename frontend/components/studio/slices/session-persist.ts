@@ -34,7 +34,7 @@ const DEBOUNCE_MS = 400
 
 export type { PersistedImageToPrompt, PersistedPromptEnhance }
 
-/** Persisted v1 studio session: image fields plus tools path and prompt-tool drafts. */
+/** Persisted v1 studio session: image fields plus tools path and Prompt Tools drafts. */
 export type StudioSessionV1 = ImageSessionV1 & {
   toolsPath: string | null
   imageToPrompt: PersistedImageToPrompt
@@ -156,7 +156,7 @@ export function flushPersistImageSession() {
   persistInBackground("image")
 }
 
-/** Debounced tools-session write (path + prompt-tool drafts); no-ops until loaded. */
+/** Debounced tools-session write (path + Prompt Tools drafts); no-ops until loaded. */
 export function schedulePersistToolsSession() {
   if (!liveSource()) return
   clearTimer("tools")
@@ -166,7 +166,7 @@ export function schedulePersistToolsSession() {
   }, DEBOUNCE_MS)
 }
 
-/** Immediate tools-session write (path + prompt-tool drafts); no-ops until loaded. */
+/** Immediate tools-session write (path + Prompt Tools drafts); no-ops until loaded. */
 export function flushPersistToolsSession() {
   if (!liveSource()) return
   clearTimer("tools")

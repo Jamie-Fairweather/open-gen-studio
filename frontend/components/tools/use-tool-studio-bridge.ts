@@ -6,7 +6,7 @@ import { useStudioSelector, useStudioStore } from "@/components/studio/store"
 import { applyPromptToStudio } from "@/components/tools/apply-prompt-to-studio"
 
 /**
- * Shared Image Studio handoff for prompt-tool panels. On /tools the store keeps the active
+ * Shared Image Studio handoff for the Prompt Tools panels. On /tools the store keeps the active
  * Image Blueprint loaded, so its negative control is known here (and receives the tool's
  * negative).
  */

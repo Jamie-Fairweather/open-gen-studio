@@ -15,7 +15,7 @@ import {
 import { blueprintSession } from "@/lib/blueprint-session/state"
 import { selectActiveSelectedId } from "@/components/studio/selectors"
 import { useStudioSelector, useStudioStore } from "@/components/studio/store"
-import { studioRefs } from "@/components/studio/studio-refs"
+import { bindStudioRouter } from "@/components/studio/studio-router"
 import { tabFromPath } from "@/components/studio/studio-tabs"
 import {
   applyLoadedBlueprintDetail,
@@ -31,7 +31,7 @@ import { runStartupLoadSafe } from "@/components/studio/bootstrap/startup-hydrat
 const subscribeNoop = () => () => {}
 
 /**
- * Mounts once under the studio layout: wires Next router into studioRefs,
+ * Mounts once under the studio layout: hands store actions the Next router,
  * hydrates host data, and keeps store in sync with Tauri events.
  */
 export function StudioBootstrap({ children }: { children: ReactNode }) {
@@ -56,12 +56,8 @@ export function StudioBootstrap({ children }: { children: ReactNode }) {
   }, [pathname])
 
   useEffect(() => {
-    studioRefs.navigateTab = (tab) => {
-      router.push(`/${tab}`)
-    }
-    studioRefs.pushPath = (path) => {
-      router.push(path)
-    }
+    bindStudioRouter(router)
+    return () => bindStudioRouter(null)
   }, [router])
 
   // Drop selection only when the item is gone entirely. Keep it across

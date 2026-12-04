@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 const store = vi.hoisted(() => ({
   startupHydrated: false,
   blueprintsLoaded: true,
-  onboardingCoverReady: false,
+  firstRunCoverReady: false,
   firstRunComplete: true as boolean | null,
 }))
 
@@ -58,14 +58,14 @@ function stubMatchMedia(reduced: boolean) {
 }
 
 describe("canDismissStartupOverlay", () => {
-  it("waits for onboarding cover when first-run is required", () => {
+  it("waits for first-run cover when first-run is required", () => {
     expect(
       canDismissStartupOverlay({
         startupHydrated: true,
         blueprintsLoaded: true,
-        onboardingCoverReady: false,
+        firstRunCoverReady: false,
         firstRunComplete: false,
-        needsOnboarding: true,
+        needsFirstRun: true,
         tauri: true,
       })
     ).toBe(false)
@@ -73,22 +73,22 @@ describe("canDismissStartupOverlay", () => {
       canDismissStartupOverlay({
         startupHydrated: true,
         blueprintsLoaded: true,
-        onboardingCoverReady: true,
+        firstRunCoverReady: true,
         firstRunComplete: false,
-        needsOnboarding: true,
+        needsFirstRun: true,
         tauri: true,
       })
     ).toBe(true)
   })
 
-  it("dismisses after hydrate when onboarding is not needed", () => {
+  it("dismisses after hydrate when first-run is not needed", () => {
     expect(
       canDismissStartupOverlay({
         startupHydrated: true,
         blueprintsLoaded: true,
-        onboardingCoverReady: false,
+        firstRunCoverReady: false,
         firstRunComplete: true,
-        needsOnboarding: false,
+        needsFirstRun: false,
         tauri: true,
       })
     ).toBe(true)
@@ -99,9 +99,9 @@ describe("canDismissStartupOverlay", () => {
       canDismissStartupOverlay({
         startupHydrated: true,
         blueprintsLoaded: true,
-        onboardingCoverReady: false,
+        firstRunCoverReady: false,
         firstRunComplete: null,
-        needsOnboarding: false,
+        needsFirstRun: false,
         tauri: true,
       })
     ).toBe(false)
@@ -112,9 +112,9 @@ describe("canDismissStartupOverlay", () => {
       canDismissStartupOverlay({
         startupHydrated: true,
         blueprintsLoaded: false,
-        onboardingCoverReady: false,
+        firstRunCoverReady: false,
         firstRunComplete: false,
-        needsOnboarding: true,
+        needsFirstRun: true,
         tauri: true,
       })
     ).toBe(false)
@@ -126,28 +126,28 @@ describe("canForceDismissStartupOverlay", () => {
     expect(
       canForceDismissStartupOverlay({
         firstRunComplete: true,
-        needsOnboarding: false,
+        needsFirstRun: false,
         tauri: true,
       })
     ).toBe(true)
     expect(
       canForceDismissStartupOverlay({
         firstRunComplete: null,
-        needsOnboarding: false,
+        needsFirstRun: false,
         tauri: true,
       })
     ).toBe(false)
     expect(
       canForceDismissStartupOverlay({
         firstRunComplete: false,
-        needsOnboarding: true,
+        needsFirstRun: true,
         tauri: true,
       })
     ).toBe(false)
     expect(
       canForceDismissStartupOverlay({
         firstRunComplete: null,
-        needsOnboarding: false,
+        needsFirstRun: false,
         tauri: false,
       })
     ).toBe(true)
@@ -158,7 +158,7 @@ describe("StartupOverlay", () => {
   beforeEach(() => {
     store.startupHydrated = false
     store.blueprintsLoaded = true
-    store.onboardingCoverReady = false
+    store.firstRunCoverReady = false
     store.firstRunComplete = true
     vi.mocked(useMediaQuery).mockReturnValue(false)
     vi.mocked(isTauri).mockReturnValue(true)
@@ -206,10 +206,10 @@ describe("StartupOverlay", () => {
     vi.useRealTimers()
   })
 
-  it("stays up until onboarding cover is ready when setup is required", async () => {
+  it("stays up until first-run cover is ready when setup is required", async () => {
     store.firstRunComplete = false
     store.startupHydrated = true
-    store.onboardingCoverReady = false
+    store.firstRunCoverReady = false
     const { rerender } = render(<StartupOverlay />)
     expect(
       screen.getByLabelText("Open Gen Studio is starting")
@@ -222,7 +222,7 @@ describe("StartupOverlay", () => {
       screen.getByLabelText("Open Gen Studio is starting")
     ).toBeInTheDocument()
 
-    store.onboardingCoverReady = true
+    store.firstRunCoverReady = true
     rerender(<StartupOverlay />)
     await waitFor(() => {
       expect(screen.queryByLabelText("Open Gen Studio is starting")).toBeNull()
@@ -236,7 +236,7 @@ describe("StartupOverlay", () => {
         store.firstRunComplete = firstRunComplete
         // Slow GPU detection: the setup cover isn't ready yet.
         store.startupHydrated = true
-        store.onboardingCoverReady = false
+        store.firstRunCoverReady = false
         const { unmount } = render(<StartupOverlay />)
         await act(async () => {
           vi.advanceTimersByTime(25_000)

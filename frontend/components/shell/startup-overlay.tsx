@@ -8,7 +8,7 @@ import { Titlebar } from "@/components/shell/titlebar"
 import { useStudioStore } from "@/components/studio/store"
 import { useMediaQuery } from "@/hooks/use-media-query"
 import { isTauri } from "@/lib/host"
-import { needsOnboarding } from "@/lib/first-run"
+import { needsFirstRun } from "@/lib/first-run"
 import { cn } from "@/lib/utils"
 
 const MIN_MS = 500
@@ -21,22 +21,22 @@ const EXIT_MS = 350
 
 type Phase = "enter" | "run" | "exit" | "gone"
 
-/** Keep covering until hydrate is done — and until onboarding owns the screen if needed. */
+/** Keep covering until hydrate is done — and until first-run owns the screen if needed. */
 export function canDismissStartupOverlay(opts: {
   startupHydrated: boolean
   blueprintsLoaded: boolean
-  onboardingCoverReady: boolean
+  firstRunCoverReady: boolean
   /** The saved first-run flag; `null` until startup has read it. */
   firstRunComplete: boolean | null
-  needsOnboarding: boolean
+  needsFirstRun: boolean
   tauri: boolean
 }): boolean {
   if (!opts.startupHydrated) return false
   if (!opts.tauri) return true
   // Catalog still loading — the wizard's Blueprint step needs it.
   if (!opts.blueprintsLoaded) return false
-  if (opts.needsOnboarding) return opts.onboardingCoverReady
-  // Flag not read yet — we don't know whether onboarding is required.
+  if (opts.needsFirstRun) return opts.firstRunCoverReady
+  // Flag not read yet — we don't know whether first-run is required.
   if (opts.firstRunComplete === null) return false
   return true
 }
@@ -49,15 +49,15 @@ export function canDismissStartupOverlay(opts: {
 export function canForceDismissStartupOverlay(opts: {
   /** The saved first-run flag; `null` until startup has read it. */
   firstRunComplete: boolean | null
-  needsOnboarding: boolean
+  needsFirstRun: boolean
   tauri: boolean
 }): boolean {
   if (!opts.tauri) return true
-  return opts.firstRunComplete !== null && !opts.needsOnboarding
+  return opts.firstRunComplete !== null && !opts.needsFirstRun
 }
 
 /**
- * Splash cover until session/catalog hydrate — and until onboarding is opaque if first-run
+ * Splash cover until session/catalog hydrate — and until first-run is opaque if first-run
  * is required. It carries its own titlebar so the window can be moved or closed while it
  * covers the studio (a slow start can keep it up for a while).
  */
@@ -66,26 +66,26 @@ export function StartupOverlay() {
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)")
   const startupHydrated = useStudioStore((s) => s.startupHydrated)
   const blueprintsLoaded = useStudioStore((s) => s.blueprintsLoaded)
-  const onboardingCoverReady = useStudioStore((s) => s.onboardingCoverReady)
+  const firstRunCoverReady = useStudioStore((s) => s.firstRunCoverReady)
   const firstRunComplete = useStudioStore((s) => s.firstRunComplete)
   const dismissRef = useRef<(() => void) | null>(null)
   const [safetyElapsed, setSafetyElapsed] = useState(false)
 
   const tauri = isTauri()
-  const mustOnboard = tauri && needsOnboarding(firstRunComplete)
+  const mustOnboard = tauri && needsFirstRun(firstRunComplete)
   const canDismiss =
     canDismissStartupOverlay({
       startupHydrated,
       blueprintsLoaded,
-      onboardingCoverReady,
+      firstRunCoverReady,
       firstRunComplete,
-      needsOnboarding: mustOnboard,
+      needsFirstRun: mustOnboard,
       tauri,
     }) ||
     (safetyElapsed &&
       canForceDismissStartupOverlay({
         firstRunComplete,
-        needsOnboarding: mustOnboard,
+        needsFirstRun: mustOnboard,
         tauri,
       }))
 

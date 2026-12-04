@@ -109,7 +109,7 @@ const store = vi.hoisted(() => ({
         : (next as typeof store.gpu)
   }),
   setGpuVendorDialogOpen: vi.fn(),
-  setOnboardingCoverReady: vi.fn(),
+  setFirstRunCoverReady: vi.fn(),
 }))
 
 const host = await vi.hoisted(async () => {
@@ -202,15 +202,15 @@ vi.mock("@/components/shell/titlebar", () => ({
   ),
 }))
 
-vi.mock("@/components/shell/onboarding-install-progress", () => ({
-  OnboardingInstallProgress: ({ error }: { error: string | null }) => (
+vi.mock("@/components/shell/first-run-install-progress", () => ({
+  FirstRunInstallProgress: ({ error }: { error: string | null }) => (
     <div data-testid="install-progress">
       {error ? `error:${error}` : "progress"}
     </div>
   ),
 }))
 
-import { OnboardingOverlay } from "./onboarding-overlay"
+import { FirstRunOverlay } from "./first-run-overlay"
 
 function readyComfy() {
   return {
@@ -228,7 +228,7 @@ function readyComfy() {
   }
 }
 
-describe("OnboardingOverlay", () => {
+describe("FirstRunOverlay", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     useMediaQuery.mockReturnValue(false)
@@ -321,7 +321,7 @@ describe("OnboardingOverlay", () => {
 
   it("does not render outside Tauri", async () => {
     host.isTauri.mockReturnValue(false)
-    const { container } = render(<OnboardingOverlay />)
+    const { container } = render(<FirstRunOverlay />)
     await waitFor(() => {
       expect(container.firstChild).toBeNull()
     })
@@ -336,7 +336,7 @@ describe("OnboardingOverlay", () => {
       defaultPath: "C:/Users/test/Open Gen Studio",
       storageChosen: false,
     })
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(await screen.findByText("Choose data folder")).toBeInTheDocument()
     expect(screen.getByText("Setup · Storage")).toBeInTheDocument()
     expect(
@@ -361,7 +361,7 @@ describe("OnboardingOverlay", () => {
       defaultPath: "C:/Users/test/Open Gen Studio",
       storageChosen: false,
     })
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(await screen.findByText("Choose data folder")).toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: "Continue" }))
     expect(
@@ -383,7 +383,7 @@ describe("OnboardingOverlay", () => {
       defaultPath: "C:/Users/test/Open Gen Studio",
       storageChosen: false,
     })
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(
       await screen.findByText("This PC may be under-powered")
     ).toBeInTheDocument()
@@ -395,7 +395,7 @@ describe("OnboardingOverlay", () => {
     expect(await screen.findByText("Choose data folder")).toBeInTheDocument()
     await waitFor(() => {
       expect(host.setSetting).toHaveBeenCalledWith(
-        "ui_onboarding_v1",
+        "ui_first_run_v1",
         expect.stringContaining('"specsBypassed":true')
       )
     })
@@ -439,7 +439,7 @@ describe("OnboardingOverlay", () => {
       defaultPath: "C:/Users/test/Open Gen Studio",
       storageChosen: false,
     })
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     // RAM unknown + 16GB VRAM still fails the 16GB RAM floor → hardware step.
     expect(
       await screen.findByText("This PC may be under-powered")
@@ -464,7 +464,7 @@ describe("OnboardingOverlay", () => {
       defaultPath: "C:/Users/test/Open Gen Studio",
       storageChosen: false,
     })
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(
       await screen.findByText("This PC may be under-powered")
     ).toBeInTheDocument()
@@ -495,7 +495,7 @@ describe("OnboardingOverlay", () => {
         ],
       })
     )
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     // Enough RAM and (shared) memory, but the GPU itself can't run the build.
     expect(
       await screen.findByText("This GPU can't run local models")
@@ -504,7 +504,7 @@ describe("OnboardingOverlay", () => {
       screen.getByText((text) => text.startsWith(reason))
     ).toBeInTheDocument()
     expect(host.setSetting).not.toHaveBeenCalledWith(
-      "ui_onboarding_v1",
+      "ui_first_run_v1",
       expect.stringContaining('"step":"install"')
     )
     await user.click(screen.getByRole("button", { name: "Continue anyway" }))
@@ -515,7 +515,7 @@ describe("OnboardingOverlay", () => {
 
   it("returns from blueprint to storage when GPU is not required", async () => {
     const user = userEvent.setup()
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(
       await screen.findByText("Pick your first Blueprint")
     ).toBeInTheDocument()
@@ -530,12 +530,12 @@ describe("OnboardingOverlay", () => {
       adapters: [{ vendor: "nvidia", name: "RTX", memoryTotal: "12 GB" }],
     }
     host.listSettings.mockResolvedValue({
-      ui_onboarding_v1: JSON.stringify({
+      ui_first_run_v1: JSON.stringify({
         step: "gpu",
         blueprintId: null,
       }),
     })
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(await screen.findByText("Choose your GPU")).toBeInTheDocument()
     expect(host.detectGpu).not.toHaveBeenCalled()
     expect(store.setGpu).not.toHaveBeenCalled()
@@ -555,7 +555,7 @@ describe("OnboardingOverlay", () => {
       storageChosen: true,
     })
     host.listSettings.mockResolvedValue({
-      ui_onboarding_v1: JSON.stringify({
+      ui_first_run_v1: JSON.stringify({
         step: "gpu",
         blueprintId: null,
       }),
@@ -566,7 +566,7 @@ describe("OnboardingOverlay", () => {
       needsRestart: true,
       migrated: true,
     })
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(await screen.findByText("Choose your GPU")).toBeInTheDocument()
     await waitForEnabled("Back")
     await user.click(screen.getByRole("button", { name: "Back" }))
@@ -590,7 +590,7 @@ describe("OnboardingOverlay", () => {
       defaultPath: "C:/Users/test/Open Gen Studio",
       storageChosen: false,
     })
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(await screen.findByText("Choose data folder")).toBeInTheDocument()
 
     host.pickDataDir.mockResolvedValueOnce(null)
@@ -651,7 +651,7 @@ describe("OnboardingOverlay", () => {
         storageChosen: true,
       })
     host.listSettings.mockResolvedValue({
-      ui_onboarding_v1: JSON.stringify({
+      ui_first_run_v1: JSON.stringify({
         step: "gpu",
         blueprintId: null,
       }),
@@ -662,7 +662,7 @@ describe("OnboardingOverlay", () => {
       needsRestart: false,
       migrated: true,
     })
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(await screen.findByText("Choose your GPU")).toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: "Back" }))
     expect(await screen.findByText("Choose data folder")).toBeInTheDocument()
@@ -693,14 +693,14 @@ describe("OnboardingOverlay", () => {
       storageChosen: true,
     })
     host.listSettings.mockResolvedValue({
-      ui_onboarding_v1: JSON.stringify({
+      ui_first_run_v1: JSON.stringify({
         step: "gpu",
         blueprintId: null,
       }),
     })
     host.pickDataDir.mockResolvedValueOnce("D:/New")
     host.setDataDir.mockRejectedValueOnce(new Error("copy failed"))
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(await screen.findByText("Choose your GPU")).toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: "Back" }))
     expect(await screen.findByText("Choose data folder")).toBeInTheDocument()
@@ -717,13 +717,13 @@ describe("OnboardingOverlay", () => {
 
   it("goes from Blueprint straight to Install, never asking for a Hugging Face token", async () => {
     const user = userEvent.setup()
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
 
     const dialog = await screen.findByRole("dialog", {
       name: "Set up Open Gen Studio",
     })
     expect(dialog).toBeInTheDocument()
-    expect(dialog).toHaveClass("z-(--z-onboarding)")
+    expect(dialog).toHaveClass("z-(--z-first-run)")
     expect(screen.getByText("Open Gen Studio")).toBeInTheDocument()
     expect(screen.getByText("Setup · Blueprint")).toBeInTheDocument()
     expect(screen.getByText("Pick your first Blueprint")).toBeInTheDocument()
@@ -737,7 +737,7 @@ describe("OnboardingOverlay", () => {
     expect(await screen.findByText("Installing ComfyUI")).toBeInTheDocument()
     expect(screen.queryByText(/Hugging Face/)).toBeNull()
     expect(host.setSetting).toHaveBeenCalledWith(
-      "ui_onboarding_v1",
+      "ui_first_run_v1",
       JSON.stringify({
         step: "install",
         blueprintId: "other-official",
@@ -747,7 +747,7 @@ describe("OnboardingOverlay", () => {
   })
 
   it("starts the ComfyUI download on the Blueprint step, before Install", async () => {
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(
       await screen.findByText("Pick your first Blueprint")
     ).toBeInTheDocument()
@@ -774,7 +774,7 @@ describe("OnboardingOverlay", () => {
       storageChosen: false,
     })
     const user = userEvent.setup()
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(await screen.findByText("Choose data folder")).toBeInTheDocument()
     await waitForEnabled("Continue")
     await user.click(screen.getByRole("button", { name: "Continue" }))
@@ -802,7 +802,7 @@ describe("OnboardingOverlay", () => {
     }
     host.listSettings.mockResolvedValue({
       gpu_vendor: "nvidia",
-      ui_onboarding_v1: JSON.stringify({
+      ui_first_run_v1: JSON.stringify({
         step: "blueprint",
         blueprintId: null,
       }),
@@ -827,7 +827,7 @@ describe("OnboardingOverlay", () => {
         history: [],
       }
     })
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(
       await screen.findByText("Pick your first Blueprint")
     ).toBeInTheDocument()
@@ -860,7 +860,7 @@ describe("OnboardingOverlay", () => {
     }
     host.listSettings.mockResolvedValue({
       gpu_vendor: "nvidia",
-      ui_onboarding_v1: JSON.stringify({
+      ui_first_run_v1: JSON.stringify({
         step: "blueprint",
         blueprintId: null,
       }),
@@ -876,7 +876,7 @@ describe("OnboardingOverlay", () => {
       queued: [],
       history: [],
     }
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     await waitForEnabled("Back")
     await user.click(screen.getByRole("button", { name: "Back" }))
     expect(await screen.findByText("Choose your GPU")).toBeInTheDocument()
@@ -892,7 +892,7 @@ describe("OnboardingOverlay", () => {
   describe("Install step controls", () => {
     function resumeOnInstall() {
       host.listSettings.mockResolvedValue({
-        ui_onboarding_v1: JSON.stringify({
+        ui_first_run_v1: JSON.stringify({
           step: "install",
           blueprintId: "krea2-turbo",
         }),
@@ -921,7 +921,7 @@ describe("OnboardingOverlay", () => {
         active: { ...store.downloadSnapshot.active!, status: "paused" },
       }
       host.listDownloads.mockResolvedValue(paused as never)
-      const { rerender } = render(<OnboardingOverlay />)
+      const { rerender } = render(<FirstRunOverlay />)
       expect(await screen.findByText("Installing ComfyUI")).toBeInTheDocument()
 
       await waitForEnabled("Pause")
@@ -929,7 +929,7 @@ describe("OnboardingOverlay", () => {
       expect(store.pauseDownload).toHaveBeenCalledWith("rt-1")
       expect(store.cancelDownload).not.toHaveBeenCalled()
 
-      rerender(<OnboardingOverlay />)
+      rerender(<FirstRunOverlay />)
       expect(
         await screen.findByText("Installing ComfyUI (paused)")
       ).toBeInTheDocument()
@@ -953,7 +953,7 @@ describe("OnboardingOverlay", () => {
         queued: [],
         history: [],
       }
-      render(<OnboardingOverlay />)
+      render(<FirstRunOverlay />)
       expect(
         await screen.findByText("Installing Krea 2 Turbo")
       ).toBeInTheDocument()
@@ -991,7 +991,7 @@ describe("OnboardingOverlay", () => {
         ],
       }
       host.listDownloads.mockResolvedValue(afterCancel)
-      render(<OnboardingOverlay />)
+      render(<FirstRunOverlay />)
       expect(
         await screen.findByText("Installing Krea 2 Turbo")
       ).toBeInTheDocument()
@@ -1005,7 +1005,7 @@ describe("OnboardingOverlay", () => {
       expect(store.cancelDownload).toHaveBeenCalledTimes(1)
       expect(store.cancelDownload).toHaveBeenCalledWith("bp-job")
       expect(host.setSetting).toHaveBeenCalledWith(
-        "ui_onboarding_v1",
+        "ui_first_run_v1",
         JSON.stringify({
           step: "blueprint",
           blueprintId: "krea2-turbo",
@@ -1053,7 +1053,7 @@ describe("OnboardingOverlay", () => {
           }),
         ],
       })
-      render(<OnboardingOverlay />)
+      render(<FirstRunOverlay />)
       await waitForEnabled("Change Blueprint")
       await user.click(screen.getByRole("button", { name: "Change Blueprint" }))
       expect(
@@ -1087,7 +1087,7 @@ describe("OnboardingOverlay", () => {
             land = resolve
           })
       )
-      render(<OnboardingOverlay />)
+      render(<FirstRunOverlay />)
       await waitFor(() => {
         expect(store.requestBlueprintInstall).toHaveBeenCalledWith(
           "krea2-turbo",
@@ -1124,7 +1124,7 @@ describe("OnboardingOverlay", () => {
         queued: [],
         history: [],
       }
-      render(<OnboardingOverlay />)
+      render(<FirstRunOverlay />)
       expect(await screen.findByText("Installing ComfyUI")).toBeInTheDocument()
       await waitForEnabled("Change Blueprint")
       await user.click(screen.getByRole("button", { name: "Change Blueprint" }))
@@ -1151,7 +1151,7 @@ describe("OnboardingOverlay", () => {
         history: [],
       }
       store.cancelDownload.mockRejectedValueOnce(new Error("db locked"))
-      render(<OnboardingOverlay />)
+      render(<FirstRunOverlay />)
       await waitForEnabled("Change Blueprint")
       await user.click(screen.getByRole("button", { name: "Change Blueprint" }))
       expect(
@@ -1173,12 +1173,12 @@ describe("OnboardingOverlay", () => {
       ],
     }
     host.listSettings.mockResolvedValue({
-      ui_onboarding_v1: JSON.stringify({
+      ui_first_run_v1: JSON.stringify({
         step: "gpu",
         blueprintId: null,
       }),
     })
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(await screen.findByText("Choose your GPU")).toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: /AMD/i }))
     await waitForEnabled("Continue")
@@ -1215,9 +1215,9 @@ describe("OnboardingOverlay", () => {
     // A saved vendor resumes past GPU; Back still reaches it.
     host.listSettings.mockResolvedValue({
       gpu_vendor: "amd",
-      ui_onboarding_v1: JSON.stringify({ step: "gpu", blueprintId: null }),
+      ui_first_run_v1: JSON.stringify({ step: "gpu", blueprintId: null }),
     })
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(
       await screen.findByText("Pick your first Blueprint")
     ).toBeInTheDocument()
@@ -1234,7 +1234,7 @@ describe("OnboardingOverlay", () => {
     render(
       <>
         <button type="button">Generate</button>
-        <OnboardingOverlay />
+        <FirstRunOverlay />
       </>
     )
     const heading = await screen.findByRole("heading", {
@@ -1250,7 +1250,7 @@ describe("OnboardingOverlay", () => {
 
   it("moves focus to the new step's heading after a step change", async () => {
     const user = userEvent.setup()
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     await screen.findByText("Pick your first Blueprint")
     await waitForEnabled("Continue")
     await user.click(screen.getByRole("button", { name: "Continue" }))
@@ -1269,7 +1269,7 @@ describe("OnboardingOverlay", () => {
       storageChosen: false,
     })
     host.pickDataDir.mockResolvedValueOnce("D:/Open Gen Studio")
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(await screen.findByText("Choose data folder")).toBeInTheDocument()
     const defaultCard = screen.getByRole("button", {
       name: /Default location/i,
@@ -1289,7 +1289,7 @@ describe("OnboardingOverlay", () => {
 
   it("marks the picked Blueprint card as pressed", async () => {
     const user = userEvent.setup()
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     const krea = await screen.findByRole("button", { name: /Krea 2 Turbo/i })
     const other = screen.getByRole("button", { name: /Other Pack/i })
     expect(krea).toHaveAttribute("aria-pressed", "true")
@@ -1309,7 +1309,7 @@ describe("OnboardingOverlay", () => {
       ],
     }
     host.listSettings.mockResolvedValue({
-      ui_onboarding_v1: JSON.stringify({
+      ui_first_run_v1: JSON.stringify({
         step: "gpu",
         blueprintId: null,
       }),
@@ -1317,7 +1317,7 @@ describe("OnboardingOverlay", () => {
     host.setSetting.mockImplementation(async (key) => {
       if (key === "gpu_vendor") throw new Error("GPU vendor write failed")
     })
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(await screen.findByText("Choose your GPU")).toBeInTheDocument()
     await waitForEnabled("Continue")
     await user.click(screen.getByRole("button", { name: "Continue" }))
@@ -1334,7 +1334,7 @@ describe("OnboardingOverlay", () => {
   it("uses reduced-motion stage handoff and Change Blueprint", async () => {
     const user = userEvent.setup()
     useMediaQuery.mockReturnValue(true)
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     await waitForEnabled("Continue")
     await user.click(screen.getByRole("button", { name: "Continue" }))
     expect(await screen.findByText("Installing ComfyUI")).toBeInTheDocument()
@@ -1347,12 +1347,12 @@ describe("OnboardingOverlay", () => {
 
   it("resumes on install step from persisted state", async () => {
     host.listSettings.mockResolvedValue({
-      ui_onboarding_v1: JSON.stringify({
+      ui_first_run_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
       }),
     })
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(await screen.findByText("Installing ComfyUI")).toBeInTheDocument()
     await waitFor(() => {
       expect(store.handleInstallComfy).toHaveBeenCalled()
@@ -1362,26 +1362,26 @@ describe("OnboardingOverlay", () => {
 
   it("resumes a save on the old Hugging Face step at Install, with its pick", async () => {
     host.listSettings.mockResolvedValue({
-      ui_onboarding_v1: JSON.stringify({
+      ui_first_run_v1: JSON.stringify({
         step: "hf",
         blueprintId: "other-official",
       }),
     })
     store.runtimes = [readyComfy()] as never[]
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(await screen.findByText("Installing Other Pack")).toBeInTheDocument()
     expect(screen.queryByText(/Hugging Face/)).toBeNull()
   })
 
   it("enqueues blueprint only after Comfy is ready", async () => {
     host.listSettings.mockResolvedValue({
-      ui_onboarding_v1: JSON.stringify({
+      ui_first_run_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
       }),
     })
     store.runtimes = [readyComfy()] as never[]
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     await waitFor(() => {
       expect(store.requestBlueprintInstall).toHaveBeenCalledWith(
         "krea2-turbo",
@@ -1393,13 +1393,13 @@ describe("OnboardingOverlay", () => {
 
   it("finishes when Comfy and blueprint become installed", async () => {
     host.listSettings.mockResolvedValue({
-      ui_onboarding_v1: JSON.stringify({
+      ui_first_run_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
       }),
     })
     store.runtimes = [readyComfy()] as never[]
-    const { rerender } = render(<OnboardingOverlay />)
+    const { rerender } = render(<FirstRunOverlay />)
     await waitFor(() => {
       expect(store.requestBlueprintInstall).toHaveBeenCalled()
     })
@@ -1409,23 +1409,23 @@ describe("OnboardingOverlay", () => {
         modelsReady: 1,
       },
     ] as never[]
-    rerender(<OnboardingOverlay />)
+    rerender(<FirstRunOverlay />)
     await waitFor(() => {
       expect(store.selectBlueprint).toHaveBeenCalledWith("krea2-turbo")
     })
     expect(store.markFirstRunComplete).toHaveBeenCalledTimes(1)
   })
 
-  it("exits once onboarding is no longer needed", async () => {
+  it("exits once first-run is no longer needed", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       host.listSettings.mockResolvedValue({
-        ui_onboarding_v1: JSON.stringify({
+        ui_first_run_v1: JSON.stringify({
           step: "install",
           blueprintId: "krea2-turbo",
         }),
       })
-      const { rerender } = render(<OnboardingOverlay />)
+      const { rerender } = render(<FirstRunOverlay />)
       expect(await screen.findByText("Installing ComfyUI")).toBeInTheDocument()
 
       store.runtimes = [readyComfy()] as never[]
@@ -1435,12 +1435,12 @@ describe("OnboardingOverlay", () => {
           modelsReady: 1,
         },
       ] as never[]
-      rerender(<OnboardingOverlay />)
+      rerender(<FirstRunOverlay />)
       await waitFor(() => {
         expect(store.markFirstRunComplete).toHaveBeenCalled()
       })
       // The store flag flipped; re-render like a real subscription would.
-      rerender(<OnboardingOverlay />)
+      rerender(<FirstRunOverlay />)
       await act(async () => {
         await vi.advanceTimersByTimeAsync(500)
       })
@@ -1458,7 +1458,7 @@ describe("OnboardingOverlay", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       host.listSettings.mockResolvedValue({
-        ui_onboarding_v1: JSON.stringify({
+        ui_first_run_v1: JSON.stringify({
           step: "install",
           blueprintId: "krea2-turbo",
         }),
@@ -1468,14 +1468,14 @@ describe("OnboardingOverlay", () => {
       store.runtimes = [
         { ...readyComfy(), installPath: "", installState: "installing" },
       ] as never[]
-      const { rerender } = render(<OnboardingOverlay />)
+      const { rerender } = render(<FirstRunOverlay />)
       expect(await screen.findByText("Installing ComfyUI")).toBeInTheDocument()
 
       // Configure wrote the path; extensions are still installing.
       store.runtimes = [
         { ...readyComfy(), installState: "installing" },
       ] as never[]
-      rerender(<OnboardingOverlay />)
+      rerender(<FirstRunOverlay />)
       await act(async () => {
         await vi.advanceTimersByTimeAsync(500)
       })
@@ -1485,11 +1485,11 @@ describe("OnboardingOverlay", () => {
 
       // Job finished: first-run completes and saves the flag.
       store.runtimes = [readyComfy()] as never[]
-      rerender(<OnboardingOverlay />)
+      rerender(<FirstRunOverlay />)
       await waitFor(() => {
         expect(store.markFirstRunComplete).toHaveBeenCalled()
       })
-      rerender(<OnboardingOverlay />)
+      rerender(<FirstRunOverlay />)
       await act(async () => {
         await vi.advanceTimersByTimeAsync(500)
       })
@@ -1512,7 +1512,7 @@ describe("OnboardingOverlay", () => {
         lastStartError: "ComfyUI did not become healthy on port 8188 in time.",
       },
     ] as never[]
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(
       screen.queryByRole("dialog", { name: "Set up Open Gen Studio" })
     ).toBeNull()
@@ -1522,7 +1522,7 @@ describe("OnboardingOverlay", () => {
   it("shows retry for Comfy install errors", async () => {
     const user = userEvent.setup()
     host.listSettings.mockResolvedValue({
-      ui_onboarding_v1: JSON.stringify({
+      ui_first_run_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
       }),
@@ -1534,7 +1534,7 @@ describe("OnboardingOverlay", () => {
         error: "boom",
       },
     ] as never[]
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(await screen.findByRole("button", { name: "Retry" })).toBeTruthy()
     await user.click(screen.getByRole("button", { name: "Retry" }))
     await waitFor(() => {
@@ -1545,7 +1545,7 @@ describe("OnboardingOverlay", () => {
   it("records Comfy retry failures from host calls", async () => {
     const user = userEvent.setup()
     host.listSettings.mockResolvedValue({
-      ui_onboarding_v1: JSON.stringify({
+      ui_first_run_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
       }),
@@ -1558,7 +1558,7 @@ describe("OnboardingOverlay", () => {
       },
     ] as never[]
     store.handleInstallComfy.mockRejectedValueOnce(new Error("retry-fail"))
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(await screen.findByRole("button", { name: "Retry" })).toBeTruthy()
     await user.click(screen.getByRole("button", { name: "Retry" }))
     await waitFor(() => {
@@ -1572,7 +1572,7 @@ describe("OnboardingOverlay", () => {
   it("shows retry when Comfy extract failed after app restart", async () => {
     const user = userEvent.setup()
     host.listSettings.mockResolvedValue({
-      ui_onboarding_v1: JSON.stringify({
+      ui_first_run_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
       }),
@@ -1591,7 +1591,7 @@ describe("OnboardingOverlay", () => {
         },
       ],
     }
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(await screen.findByRole("button", { name: "Retry" })).toBeTruthy()
     expect(screen.getByTestId("install-progress")).toHaveTextContent(
       "extract interrupted"
@@ -1606,7 +1606,7 @@ describe("OnboardingOverlay", () => {
   it("shows retry for blueprint job errors and allows requeue", async () => {
     const user = userEvent.setup()
     host.listSettings.mockResolvedValue({
-      ui_onboarding_v1: JSON.stringify({
+      ui_first_run_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
       }),
@@ -1623,7 +1623,7 @@ describe("OnboardingOverlay", () => {
       queued: [],
       history: [],
     }
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(await screen.findByRole("button", { name: "Retry" })).toBeTruthy()
     await user.click(screen.getByRole("button", { name: "Retry" }))
     await waitFor(() => {
@@ -1639,7 +1639,7 @@ describe("OnboardingOverlay", () => {
   it("records blueprint retry failures from host calls", async () => {
     const user = userEvent.setup()
     host.listSettings.mockResolvedValue({
-      ui_onboarding_v1: JSON.stringify({
+      ui_first_run_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
       }),
@@ -1660,7 +1660,7 @@ describe("OnboardingOverlay", () => {
       ok: false,
       error: "bp-retry",
     })
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(await screen.findByRole("button", { name: "Retry" })).toBeTruthy()
     await user.click(screen.getByRole("button", { name: "Retry" }))
     await waitFor(() => {
@@ -1678,7 +1678,7 @@ describe("OnboardingOverlay", () => {
 
   it("errors when Comfy install does not queue a runtime job", async () => {
     host.listSettings.mockResolvedValue({
-      ui_onboarding_v1: JSON.stringify({
+      ui_first_run_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
       }),
@@ -1699,7 +1699,7 @@ describe("OnboardingOverlay", () => {
       ],
       history: [],
     })
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     await waitFor(() => {
       expect(store.handleInstallComfy).toHaveBeenCalled()
     })
@@ -1711,7 +1711,7 @@ describe("OnboardingOverlay", () => {
 
   it("accepts a runtime job that is queued rather than active", async () => {
     host.listSettings.mockResolvedValue({
-      ui_onboarding_v1: JSON.stringify({
+      ui_first_run_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
       }),
@@ -1732,7 +1732,7 @@ describe("OnboardingOverlay", () => {
       ],
       history: [],
     })
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     await waitFor(() => {
       expect(store.handleInstallComfy).toHaveBeenCalled()
     })
@@ -1744,13 +1744,13 @@ describe("OnboardingOverlay", () => {
 
   it("records install failures from host calls", async () => {
     host.listSettings.mockResolvedValue({
-      ui_onboarding_v1: JSON.stringify({
+      ui_first_run_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
       }),
     })
     store.handleInstallComfy.mockRejectedValue(new Error("install-fail"))
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     await waitFor(() => {
       expect(store.handleInstallComfy).toHaveBeenCalled()
     })
@@ -1762,7 +1762,7 @@ describe("OnboardingOverlay", () => {
 
   it("records blueprint enqueue failures", async () => {
     host.listSettings.mockResolvedValue({
-      ui_onboarding_v1: JSON.stringify({
+      ui_first_run_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
       }),
@@ -1772,7 +1772,7 @@ describe("OnboardingOverlay", () => {
       ok: false,
       error: "bp-fail",
     })
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     await waitFor(() => {
       expect(store.requestBlueprintInstall).toHaveBeenCalled()
     })
@@ -1782,7 +1782,7 @@ describe("OnboardingOverlay", () => {
 
   it("treats an already-queued blueprint job as started", async () => {
     host.listSettings.mockResolvedValue({
-      ui_onboarding_v1: JSON.stringify({
+      ui_first_run_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
       }),
@@ -1799,7 +1799,7 @@ describe("OnboardingOverlay", () => {
       queued: [],
       history: [],
     }
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(
       await screen.findByText(/Installing Krea 2 Turbo/)
     ).toBeInTheDocument()
@@ -1808,7 +1808,7 @@ describe("OnboardingOverlay", () => {
 
   it("waits while a runtime job is already pending", async () => {
     host.listSettings.mockResolvedValue({
-      ui_onboarding_v1: JSON.stringify({
+      ui_first_run_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
       }),
@@ -1825,14 +1825,14 @@ describe("OnboardingOverlay", () => {
       queued: [],
       history: [],
     }
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(await screen.findByText("Installing ComfyUI")).toBeInTheDocument()
     expect(store.handleInstallComfy).not.toHaveBeenCalled()
   })
 
   it("keeps ComfyUI title while extensions run after configure wrote the path", async () => {
     host.listSettings.mockResolvedValue({
-      ui_onboarding_v1: JSON.stringify({
+      ui_first_run_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
       }),
@@ -1852,7 +1852,7 @@ describe("OnboardingOverlay", () => {
       queued: [],
       history: [],
     }
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(await screen.findByText("Installing ComfyUI")).toBeInTheDocument()
     expect(screen.queryByText(/Installing Krea 2 Turbo/)).toBeNull()
     expect(store.requestBlueprintInstall).not.toHaveBeenCalled()
@@ -1860,7 +1860,7 @@ describe("OnboardingOverlay", () => {
 
   it("treats a queued runtime job as pending", async () => {
     host.listSettings.mockResolvedValue({
-      ui_onboarding_v1: JSON.stringify({
+      ui_first_run_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
       }),
@@ -1876,22 +1876,22 @@ describe("OnboardingOverlay", () => {
       ],
       history: [],
     }
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(await screen.findByText("Installing ComfyUI")).toBeInTheDocument()
     expect(store.handleInstallComfy).not.toHaveBeenCalled()
   })
 
   it("does not treat runtimeBusy alone as an in-flight install", async () => {
-    // A busy flag without a download job used to leave onboarding stuck on
+    // A busy flag without a download job used to leave first-run stuck on
     // "Starting ComfyUI install…" forever — kick install again instead.
     host.listSettings.mockResolvedValue({
-      ui_onboarding_v1: JSON.stringify({
+      ui_first_run_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
       }),
     })
     store.runtimeBusy = true
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(await screen.findByText("Installing ComfyUI")).toBeInTheDocument()
     await waitFor(() => {
       expect(store.handleInstallComfy).toHaveBeenCalled()
@@ -1900,7 +1900,7 @@ describe("OnboardingOverlay", () => {
 
   it("handles listSettings failure during bootstrap", async () => {
     host.listSettings.mockRejectedValueOnce(new Error("settings"))
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(
       await screen.findByText("Pick your first Blueprint")
     ).toBeInTheDocument()
@@ -1908,7 +1908,7 @@ describe("OnboardingOverlay", () => {
 
   it("handles getDataDirInfo failure during bootstrap", async () => {
     host.getDataDirInfo.mockRejectedValueOnce(new Error("data dir"))
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
     expect(
       await screen.findByText("Pick your first Blueprint")
     ).toBeInTheDocument()
@@ -1922,7 +1922,7 @@ describe("OnboardingOverlay", () => {
           resolveSettings = resolve
         })
     )
-    const { unmount } = render(<OnboardingOverlay />)
+    const { unmount } = render(<FirstRunOverlay />)
     unmount()
     await act(async () => {
       resolveSettings({})
@@ -1934,7 +1934,7 @@ describe("OnboardingOverlay", () => {
       // Uninstalling the last Official Blueprint later must not re-gate the studio.
       store.firstRunComplete = true
       store.runtimes = []
-      render(<OnboardingOverlay />)
+      render(<FirstRunOverlay />)
       await act(async () => {})
       expect(
         screen.queryByRole("dialog", { name: "Set up Open Gen Studio" })
@@ -1945,7 +1945,7 @@ describe("OnboardingOverlay", () => {
 
     it("waits for the saved flag before showing anything", async () => {
       store.firstRunComplete = null
-      render(<OnboardingOverlay />)
+      render(<FirstRunOverlay />)
       await act(async () => {})
       expect(
         screen.queryByRole("dialog", { name: "Set up Open Gen Studio" })
@@ -1956,13 +1956,13 @@ describe("OnboardingOverlay", () => {
       vi.useFakeTimers({ shouldAdvanceTime: true })
       try {
         host.listSettings.mockResolvedValue({
-          ui_onboarding_v1: JSON.stringify({
+          ui_first_run_v1: JSON.stringify({
             step: "install",
             blueprintId: "krea2-turbo",
           }),
         })
         store.runtimes = [readyComfy()] as never[]
-        const { rerender } = render(<OnboardingOverlay />)
+        const { rerender } = render(<FirstRunOverlay />)
         await waitFor(() => {
           expect(store.requestBlueprintInstall).toHaveBeenCalledTimes(1)
         })
@@ -1972,11 +1972,11 @@ describe("OnboardingOverlay", () => {
         store.blueprints = [
           { ...store.blueprints[0], modelsReady: 1 },
         ] as never[]
-        rerender(<OnboardingOverlay />)
+        rerender(<FirstRunOverlay />)
         await waitFor(() => {
           expect(store.markFirstRunComplete).toHaveBeenCalled()
         })
-        rerender(<OnboardingOverlay />)
+        rerender(<FirstRunOverlay />)
         await act(async () => {
           await vi.advanceTimersByTimeAsync(500)
         })
@@ -1988,7 +1988,7 @@ describe("OnboardingOverlay", () => {
         // on a stale "already started" install with no buttons.
         store.firstRunComplete = false
         store.blueprints = notInstalled
-        rerender(<OnboardingOverlay />)
+        rerender(<FirstRunOverlay />)
         await waitFor(() => {
           expect(host.listSettings).toHaveBeenCalledTimes(2)
         })
@@ -2016,7 +2016,7 @@ describe("OnboardingOverlay", () => {
     it("going Back keeps a custom library where it is", async () => {
       const user = userEvent.setup()
       host.getDataDirInfo.mockResolvedValue(customInfo)
-      render(<OnboardingOverlay />)
+      render(<FirstRunOverlay />)
       expect(
         await screen.findByText("Pick your first Blueprint")
       ).toBeInTheDocument()
@@ -2043,7 +2043,7 @@ describe("OnboardingOverlay", () => {
         path: "C:/Users/test/Open Gen Studio",
         isCustom: false,
       })
-      render(<OnboardingOverlay />)
+      render(<FirstRunOverlay />)
       await waitForEnabled("Back")
       await user.click(screen.getByRole("button", { name: "Back" }))
       expect(await screen.findByText("Choose data folder")).toBeInTheDocument()
@@ -2066,7 +2066,7 @@ describe("OnboardingOverlay", () => {
         freeBytes: 20 * 1024 ** 3,
         totalBytes: 256 * 1024 ** 3,
       })
-      render(<OnboardingOverlay />)
+      render(<FirstRunOverlay />)
       await waitForEnabled("Back")
       await user.click(screen.getByRole("button", { name: "Back" }))
       expect(
@@ -2105,7 +2105,7 @@ describe("OnboardingOverlay", () => {
           migrated: true,
         }
       })
-      render(<OnboardingOverlay />)
+      render(<FirstRunOverlay />)
       await waitForEnabled("Back")
       await user.click(screen.getByRole("button", { name: "Back" }))
       expect(await screen.findByText("Choose data folder")).toBeInTheDocument()
@@ -2133,7 +2133,7 @@ describe("OnboardingOverlay", () => {
         store.blueprintsError = null
         return true
       })
-      render(<OnboardingOverlay />)
+      render(<FirstRunOverlay />)
       expect(
         await screen.findByText("Pick your first Blueprint")
       ).toBeInTheDocument()
@@ -2167,7 +2167,7 @@ describe("OnboardingOverlay", () => {
             }
           })
       )
-      render(<OnboardingOverlay />)
+      render(<FirstRunOverlay />)
       await waitForEnabled("Retry")
       await user.click(screen.getByRole("button", { name: "Retry" }))
       await waitForEnabled("Back")
@@ -2187,7 +2187,7 @@ describe("OnboardingOverlay", () => {
       store.blueprints = []
       store.blueprintsError = "catalog unreadable"
       store.reloadBlueprints.mockResolvedValueOnce(false)
-      render(<OnboardingOverlay />)
+      render(<FirstRunOverlay />)
       await waitForEnabled("Retry")
       await user.click(screen.getByRole("button", { name: "Retry" }))
       await waitForEnabled("Retry")
@@ -2196,14 +2196,14 @@ describe("OnboardingOverlay", () => {
 
     it("sends a saved install step back to Blueprint when the Catalog is empty", async () => {
       host.listSettings.mockResolvedValue({
-        ui_onboarding_v1: JSON.stringify({
+        ui_first_run_v1: JSON.stringify({
           step: "install",
           blueprintId: "krea2-turbo",
         }),
       })
       store.blueprints = []
       store.blueprintsError = "catalog unreadable"
-      render(<OnboardingOverlay />)
+      render(<FirstRunOverlay />)
       expect(
         await screen.findByText("Pick your first Blueprint")
       ).toBeInTheDocument()
@@ -2214,7 +2214,7 @@ describe("OnboardingOverlay", () => {
   describe("Blueprint install errors", () => {
     function resumeInstall() {
       host.listSettings.mockResolvedValue({
-        ui_onboarding_v1: JSON.stringify({
+        ui_first_run_v1: JSON.stringify({
           step: "install",
           blueprintId: "krea2-turbo",
         }),
@@ -2238,7 +2238,7 @@ describe("OnboardingOverlay", () => {
           },
         ],
       }
-      render(<OnboardingOverlay />)
+      render(<FirstRunOverlay />)
       expect(await screen.findByRole("button", { name: "Retry" })).toBeTruthy()
       expect(screen.getByTestId("install-progress")).toHaveTextContent(
         "checksum mismatch"
@@ -2268,7 +2268,7 @@ describe("OnboardingOverlay", () => {
           },
         ],
       }
-      render(<OnboardingOverlay />)
+      render(<FirstRunOverlay />)
       await waitFor(() => {
         expect(store.requestBlueprintInstall).toHaveBeenCalled()
       })
@@ -2288,7 +2288,7 @@ describe("OnboardingOverlay", () => {
           queued: [],
           history: [],
         })
-        render(<OnboardingOverlay />)
+        render(<FirstRunOverlay />)
         await waitFor(() => {
           expect(store.requestBlueprintInstall).toHaveBeenCalledTimes(1)
         })
@@ -2323,7 +2323,7 @@ describe("OnboardingOverlay", () => {
           queued: [],
           history: [],
         } as never)
-        render(<OnboardingOverlay />)
+        render(<FirstRunOverlay />)
         await waitFor(() => {
           expect(store.requestBlueprintInstall).toHaveBeenCalledTimes(1)
         })
@@ -2346,7 +2346,7 @@ describe("OnboardingOverlay", () => {
         status: "ready",
         jobId: null,
       })
-      render(<OnboardingOverlay />)
+      render(<FirstRunOverlay />)
       await waitFor(() => {
         expect(store.reloadBlueprints).toHaveBeenCalled()
       })

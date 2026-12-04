@@ -1,6 +1,6 @@
 "use client"
 
-import { OnboardingErrorAlert } from "@/components/shell/onboarding-error-alert"
+import { FirstRunErrorAlert } from "@/components/shell/first-run-error-alert"
 import { Button } from "@/components/ui/button"
 import {
   bytesToGb,
@@ -13,7 +13,7 @@ import {
 import { hasAtLeastGb } from "@/lib/hardware-fit"
 import type { SystemSpecs } from "@/lib/host"
 import { cn } from "@/lib/utils"
-import { OnboardingStepFrame, useStageBusy } from "./step-frame"
+import { FirstRunStepFrame, useStageBusy } from "./step-frame"
 
 /**
  * Hardware step: warns an under-powered PC, or one whose GPU can't run the ComfyUI build
@@ -34,7 +34,7 @@ export function SpecsStep({
   const vramGb = bytesToGb(systemSpecs?.vramBytes)
 
   return (
-    <OnboardingStepFrame
+    <FirstRunStepFrame
       step="specs"
       title={
         gpuProblem
@@ -54,7 +54,7 @@ export function SpecsStep({
           unavailable.
         </p>
         {gpuProblem ? (
-          <OnboardingErrorAlert
+          <FirstRunErrorAlert
             title="Unsupported GPU"
             description={`${gpuProblem} If you continue, setup still downloads a ComfyUI build, but it is unlikely to run on this GPU.`}
           />
@@ -98,7 +98,7 @@ export function SpecsStep({
           results on this hardware.
         </p>
       </div>
-    </OnboardingStepFrame>
+    </FirstRunStepFrame>
   )
 }
 

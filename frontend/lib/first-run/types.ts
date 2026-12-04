@@ -1,9 +1,9 @@
 import type { GpuInfo, SystemSpecs } from "@/lib/host"
-import type { OnboardingState, OnboardingStep } from "./helpers"
+import type { FirstRunState, FirstRunStep } from "./helpers"
 
 /** First-run overlay flags `planFirstRunInstall` reads to start Comfy / Blueprint. */
 export type PlanFirstRunInstallInput = {
-  step: OnboardingStep
+  step: FirstRunStep
   blueprintId: string | null
   hidden: boolean
   runtimeReady: boolean
@@ -35,9 +35,9 @@ export type PlanFirstRunInstallResult =
   | { action: "start-runtime" }
   | { action: "start-blueprint" }
 
-/** Persisted onboarding + host facts used to pick the resume step. */
+/** Persisted first-run + host facts used to pick the resume step. */
 export type ResumeFirstRunInput = {
-  persisted: OnboardingState | null
+  persisted: FirstRunState | null
   gpu: GpuInfo | null
   savedVendor: string | null | undefined
   storageChosen: boolean
@@ -52,4 +52,4 @@ export type FirstRunCatalogRow = {
 }
 
 /** Step / Blueprint / skip flags after a cold start or settings reopen. */
-export type ResumeFirstRunResult = OnboardingState
+export type ResumeFirstRunResult = FirstRunState

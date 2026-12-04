@@ -9,7 +9,7 @@ vi.mock("@/lib/host", async () => {
   return createHostMock(host)
 })
 
-import { SETTING_SELECTED_BLUEPRINT } from "@/components/studio/slices/setting-keys"
+import { SETTING_SELECTED_BLUEPRINT } from "@/lib/setting-keys"
 import {
   defaultsFromBlueprintDetail,
   filterSessionLoras,
@@ -161,6 +161,7 @@ describe("defaultsFromBlueprintDetail", () => {
         name: "K",
         category: "image",
         description: "",
+        source: "official",
         runtime: "comfy",
         minimumVramGb: null,
         modelCount: 1,

@@ -35,6 +35,7 @@ function detail(partial: Partial<BlueprintDetail> = {}): BlueprintDetail {
     name: "BP",
     category: "image",
     description: "",
+    source: "official",
     runtime: "comfy",
     minimumVramGb: null,
     modelCount: 1,

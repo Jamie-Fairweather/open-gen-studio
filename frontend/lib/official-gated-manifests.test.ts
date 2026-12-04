@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 
-/** Packs that must stay off first-run onboarding (HF gated). */
+/** Packs that must stay off first-run (HF gated). */
 const KNOWN_GATED_IDS = ["sd35-large", "sd35-large-turbo", "flux-dev"] as const
 
 describe("official gated manifests", () => {

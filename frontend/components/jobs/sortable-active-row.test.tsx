@@ -104,7 +104,7 @@ describe("SortableActiveRow", () => {
     rerender(
       <ul>
         <SortableActiveRow
-          item={item({ status: "paused", kind: "prompt-tool" })}
+          item={item({ status: "paused", kind: "prompt-tools" })}
           index={0}
           total={1}
           stepLabel={null}

@@ -335,7 +335,7 @@ fn write_file_atomic(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String>
 /// True when the user confirmed a storage location, or legacy library data exists.
 ///
 /// Do **not** treat `open-gen-studio.db` alone as chosen — `Db::open` creates it on
-/// every cold start before onboarding can ask, which would skip the storage step.
+/// every cold start before first-run can ask, which would skip the storage step.
 pub fn storage_chosen(locator: &Path) -> bool {
     if pointer_path(locator).is_file() {
         return true;

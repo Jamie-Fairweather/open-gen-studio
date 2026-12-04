@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useEffectEvent, useState } from "react"
-import type { OnboardingStep } from "@/lib/first-run"
+import type { FirstRunStep } from "@/lib/first-run"
 import type { StageAnim } from "./step-frame"
 
 const EXIT_MS = 350
@@ -76,14 +76,14 @@ export function useStageHandoff({
   step,
   reducedMotion,
 }: {
-  step: OnboardingStep
+  step: FirstRunStep
   reducedMotion: boolean
 }): {
-  stageStep: OnboardingStep
+  stageStep: FirstRunStep
   anim: StageAnim
-  jumpTo: (step: OnboardingStep) => void
+  jumpTo: (step: FirstRunStep) => void
 } {
-  const [stageStep, setStageStep] = useState<OnboardingStep>(step)
+  const [stageStep, setStageStep] = useState<FirstRunStep>(step)
   const [anim, setAnim] = useState<StageAnim>("shown")
 
   useEffect(() => {
@@ -119,7 +119,7 @@ export function useStageHandoff({
     return () => window.clearTimeout(enterAt)
   }, [anim, reducedMotion])
 
-  function jumpTo(next: OnboardingStep) {
+  function jumpTo(next: FirstRunStep) {
     setStageStep(next)
     setAnim("shown")
   }

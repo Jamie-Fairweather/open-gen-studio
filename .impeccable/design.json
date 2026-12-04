@@ -249,7 +249,7 @@
       },
       "label": {
         "displayName": "Label",
-        "purpose": "Small uppercase tracked stamps on full-page form and list sections (Creator, onboarding, Downloads, History) and the image viewer's info panel."
+        "purpose": "Small uppercase tracked stamps on full-page form and list sections (Creator, first-run, Downloads, History) and the image viewer's info panel."
       },
       "mono": {
         "displayName": "Mono",
@@ -396,7 +396,7 @@
       },
       {
         "name": "The Label Stamp Rule",
-        "body": "Form and list sections on full-page surfaces (Creator, onboarding, Downloads, History), and the image viewer's info panel, take small uppercase tracked labels in Zinc Mute — not oversized title case banners. Rail and panel titles in the studio stay sentence case at Title size.",
+        "body": "Form and list sections on full-page surfaces (Creator, first-run, Downloads, History), and the image viewer's info panel, take small uppercase tracked labels in Zinc Mute — not oversized title case banners. Rail and panel titles in the studio stay sentence case at Title size.",
         "section": "typography"
       },
       {

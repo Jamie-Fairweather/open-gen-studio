@@ -38,7 +38,7 @@ vi.mock("@/lib/host", async () => {
       discardTempToolImage(...a),
     pasteToolImage: () => pasteToolImage(),
     gallerySrc: (p: string) => `asset://${p}`,
-    listPromptToolWeights: vi.fn(async () => [
+    listPromptToolsWeights: vi.fn(async () => [
       {
         id: "qwenvl",
         provider: "qwenvl",
@@ -190,6 +190,7 @@ describe("ImageToPromptPanel", () => {
         name: "BP",
         category: "image",
         description: "",
+        source: "official",
         runtime: "comfy",
         minimumVramGb: null,
         modelCount: 1,

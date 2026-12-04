@@ -4,6 +4,7 @@
 //! Official one share an id, the Mine pack keeps the plain id and the Official copy is
 //! listed and loaded as `official@<id>` (see [`crate::user_packs::official_ref`]).
 
+use crate::ipc::CatalogOrigin;
 use crate::model_assets::{InstalledModels, KnownFile};
 use crate::model_uninstall::{PackFiles, PackRef};
 use crate::recipe::RecipeArch;
@@ -147,7 +148,7 @@ pub(crate) fn read_manifest(dir: &Path, id: &str) -> Result<LoraManifestFile, St
 struct ListEntry {
     /// Id the rest of the app uses for this pack (plain, or `official@<id>`).
     id: String,
-    source: &'static str,
+    source: CatalogOrigin,
     dir: PathBuf,
     manifest: LoraManifestFile,
 }
@@ -167,14 +168,14 @@ fn list_entries(
         };
         ListEntry {
             id,
-            source: "official",
+            source: CatalogOrigin::Official,
             dir,
             manifest,
         }
     });
     let user = user.into_iter().map(|(dir, manifest)| ListEntry {
         id: manifest.id.clone(),
-        source: "user",
+        source: CatalogOrigin::Mine,
         dir,
         manifest,
     });
@@ -216,7 +217,7 @@ fn read_pack(entry: ListEntry, installed: &InstalledModels) -> LoraPack {
         id,
         name: m.name,
         description: m.description,
-        source: source.into(),
+        source,
         trigger_words: m.trigger_words,
         strength_min: m.strength_min,
         strength_max: m.strength_max,
@@ -244,7 +245,8 @@ fn list_packs(
         a.name
             .to_lowercase()
             .cmp(&b.name.to_lowercase())
-            .then_with(|| (a.source != "user").cmp(&(b.source != "user")))
+            // Mine before Official on a name tie.
+            .then_with(|| b.source.cmp(&a.source))
             .then_with(|| a.id.cmp(&b.id))
     });
     out
@@ -261,7 +263,7 @@ struct ScannedRoot {
 /// Every pack folder under `root`, checked with the same [`read_manifest`] every load
 /// uses. A pack that fails it is left out of `packs` and reported in `broken` (and the
 /// log), never silently dropped; `_template` folders are skipped quietly.
-fn scan_root(root: &Path, source: &str) -> ScannedRoot {
+fn scan_root(root: &Path, source: CatalogOrigin) -> ScannedRoot {
     let mut out = ScannedRoot::default();
     let Ok(entries) = fs::read_dir(root) else {
         return out;
@@ -285,7 +287,7 @@ fn scan_root(root: &Path, source: &str) -> ScannedRoot {
                 log::warn!("skipping LoRA {}: {reason}", path.display());
                 out.broken.push(BrokenLoraPack {
                     folder,
-                    source: source.into(),
+                    source,
                     reason,
                 });
             }
@@ -297,10 +299,10 @@ fn scan_root(root: &Path, source: &str) -> ScannedRoot {
 /// Valid packs in the Official folder (none when it can't be found) and the Mine folder.
 fn scan_both(app: &AppHandle) -> (ScannedRoot, ScannedRoot) {
     let official = official_dir(app)
-        .map(|d| scan_root(&d, "official"))
+        .map(|d| scan_root(&d, CatalogOrigin::Official))
         .unwrap_or_default();
     let user = user_dir(app)
-        .map(|d| scan_root(&d, "user"))
+        .map(|d| scan_root(&d, CatalogOrigin::Mine))
         .unwrap_or_default();
     (official, user)
 }
@@ -313,9 +315,9 @@ fn scan_both(app: &AppHandle) -> (ScannedRoot, ScannedRoot) {
 pub fn list_loras(app: &AppHandle) -> Result<Vec<LoraPack>, String> {
     let installed = InstalledModels::load(app)?;
     let official = official_dir(app)
-        .map(|d| scan_root(&d, "official").packs)
+        .map(|d| scan_root(&d, CatalogOrigin::Official).packs)
         .unwrap_or_default();
-    let user = scan_root(&user_dir(app)?, "user").packs;
+    let user = scan_root(&user_dir(app)?, CatalogOrigin::Mine).packs;
     Ok(list_packs(official, user, &installed))
 }
 
@@ -326,9 +328,9 @@ pub fn list_loras(app: &AppHandle) -> Result<Vec<LoraPack>, String> {
 /// When the Mine folder can't be opened.
 pub fn list_broken_loras(app: &AppHandle) -> Result<Vec<BrokenLoraPack>, String> {
     let mut out = official_dir(app)
-        .map(|d| scan_root(&d, "official").broken)
+        .map(|d| scan_root(&d, CatalogOrigin::Official).broken)
         .unwrap_or_default();
-    out.extend(scan_root(&user_dir(app)?, "user").broken);
+    out.extend(scan_root(&user_dir(app)?, CatalogOrigin::Mine).broken);
     out.sort_by(|a, b| {
         a.folder
             .to_lowercase()
@@ -350,15 +352,18 @@ pub(crate) fn unreadable_packs(app: &AppHandle) -> Vec<String> {
         Ok(dir) => dir,
         Err(e) => return vec![e],
     };
-    [(official, "official"), (user, "user")]
-        .iter()
-        .flat_map(|(dir, source)| {
-            scan_root(dir, source)
-                .broken
-                .into_iter()
-                .map(move |b| dir.join(b.folder).display().to_string())
-        })
-        .collect()
+    [
+        (official, CatalogOrigin::Official),
+        (user, CatalogOrigin::Mine),
+    ]
+    .iter()
+    .flat_map(|(dir, source)| {
+        scan_root(dir, *source)
+            .broken
+            .into_iter()
+            .map(move |b| dir.join(b.folder).display().to_string())
+    })
+    .collect()
 }
 
 /// Every downloadable variant file of an Official or Mine pack, for the install ledger's
@@ -421,16 +426,15 @@ pub fn get_lora(app: &AppHandle, id: &str) -> Result<LoraPack, String> {
         .ok_or_else(|| format!("LoRA not found: {id}"))
 }
 
-/// Load a pack's folder, manifest and side (`"user"` | `"official"`) by list id (see
+/// Load a pack's folder, manifest and origin by list id (see
 /// [`locate_in`]).
 pub(crate) fn load_manifest(
     app: &AppHandle,
     id: &str,
-) -> Result<(PathBuf, LoraManifestFile, String), String> {
+) -> Result<(PathBuf, LoraManifestFile, CatalogOrigin), String> {
     let user = user_dir(app).ok();
     let official = official_dir(app).ok();
-    let (dir, manifest, source) = locate_in(user.as_deref(), official.as_deref(), id)?;
-    Ok((dir, manifest, source.into()))
+    locate_in(user.as_deref(), official.as_deref(), id)
 }
 
 /// Find a pack by list id: Mine first, then Official; `official@<id>` only looks at
@@ -440,12 +444,15 @@ fn locate_in(
     user: Option<&Path>,
     official: Option<&Path>,
     lora_ref: &str,
-) -> Result<(PathBuf, LoraManifestFile, &'static str), String> {
+) -> Result<(PathBuf, LoraManifestFile, CatalogOrigin), String> {
     let (id, official_only) = split_ref(lora_ref);
     validate_id(id)?;
     let user = if official_only { None } else { user };
     let mut first_error = None;
-    for (root, source) in [(user, "user"), (official, "official")] {
+    for (root, source) in [
+        (user, CatalogOrigin::Mine),
+        (official, CatalogOrigin::Official),
+    ] {
         let Some(root) = root else { continue };
         let dir = root.join(id);
         if !dir.join("manifest.json").is_file() {
@@ -567,7 +574,7 @@ mod tests {
             r#"{"id":"official@good","name":"x","variants":[{"arch":"flux","filename":"a"}]}"#,
         );
 
-        let scanned = scan_root(&root, "user");
+        let scanned = scan_root(&root, CatalogOrigin::Mine);
         // Every broken folder is reported with the same reason a load gives.
         let mut reported: Vec<(&str, &str)> = scanned
             .broken
@@ -575,8 +582,8 @@ mod tests {
             .map(|b| (b.folder.as_str(), b.source.as_str()))
             .collect();
         reported.sort();
-        let mut want: Vec<(&str, &str)> = broken.iter().map(|(f, _, _)| (*f, "user")).collect();
-        want.push(("official@good", "user"));
+        let mut want: Vec<(&str, &str)> = broken.iter().map(|(f, _, _)| (*f, "mine")).collect();
+        want.push(("official@good", "mine"));
         want.sort();
         assert_eq!(reported, want);
         for b in &scanned.broken {
@@ -704,8 +711,8 @@ mod tests {
         );
 
         let packs = list_packs(
-            scan_root(&official, "official").packs,
-            scan_root(&user, "user").packs,
+            scan_root(&official, CatalogOrigin::Official).packs,
+            scan_root(&user, CatalogOrigin::Mine).packs,
             &InstalledModels::empty(&root),
         );
         let rows: Vec<(&str, &str, &str)> = packs
@@ -722,7 +729,7 @@ mod tests {
         assert_eq!(
             rows,
             vec![
-                ("detail", "user", "mine.safetensors"),
+                ("detail", "mine", "mine.safetensors"),
                 ("official@detail", "official", "official.safetensors"),
                 ("grain", "official", "grain.safetensors"),
             ]
@@ -747,8 +754,8 @@ mod tests {
         // Each copy protects its own files: removing Mine's variant is not removing
         // Official's, because their pack refs differ.
         let entries = list_entries(
-            scan_root(&official, "official").packs,
-            scan_root(&user, "user").packs,
+            scan_root(&official, CatalogOrigin::Official).packs,
+            scan_root(&user, CatalogOrigin::Mine).packs,
         );
         let mut refs: Vec<String> = pack_files_of(entries)
             .into_iter()
@@ -776,11 +783,11 @@ mod tests {
         );
         write_pack(&user, "shared", "oops");
 
-        let user_scan = scan_root(&user, "user");
+        let user_scan = scan_root(&user, CatalogOrigin::Mine);
         assert_eq!(user_scan.broken.len(), 1);
         assert!(user_scan.broken[0].reason.contains("invalid manifest.json"));
         let packs = list_packs(
-            scan_root(&official, "official").packs,
+            scan_root(&official, CatalogOrigin::Official).packs,
             user_scan.packs,
             &InstalledModels::empty(&root),
         );
@@ -790,7 +797,7 @@ mod tests {
             .collect();
         assert_eq!(ids, vec![("shared", "official")]);
         let (_, _, source) = locate_in(Some(&user), Some(&official), "shared").unwrap();
-        assert_eq!(source, "official");
+        assert_eq!(source, CatalogOrigin::Official);
 
         // With no Official copy, the load reports why the Mine one is broken.
         let err = locate_in(Some(&user), None, "shared").unwrap_err();

@@ -30,7 +30,7 @@ vi.mock("./refine-controls", () => ({
     <div data-disabled={String(Boolean(disabled))}>refine</div>
   ),
 }))
-vi.mock("@/components/libraries", () => ({
+vi.mock("@/components/catalog", () => ({
   LoraStack: ({ disabled }: { disabled?: boolean }) => (
     <div data-disabled={String(Boolean(disabled))}>loras</div>
   ),

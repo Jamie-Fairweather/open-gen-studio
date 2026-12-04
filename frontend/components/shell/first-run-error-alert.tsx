@@ -4,7 +4,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { explainError } from "@/lib/explain-error"
 
 /** First-run error alert (title + description). Shared by overlay steps. */
-export function OnboardingErrorAlert({
+export function FirstRunErrorAlert({
   title,
   description,
 }: {
@@ -25,7 +25,7 @@ export function OnboardingErrorAlert({
  * step, plus Open logs / Copy diagnostics, the same as a host error toast. `fallbackTitle`
  * says what was being done, for an error that is not a known kind.
  */
-export function OnboardingHostErrorAlert({
+export function FirstRunHostErrorAlert({
   error,
   fallbackTitle,
 }: {

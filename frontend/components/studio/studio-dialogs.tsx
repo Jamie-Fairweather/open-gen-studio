@@ -6,7 +6,7 @@ import {
   BlueprintPickerDialog,
   LoraPickerDialog,
   ModelsLibraryDialog,
-} from "@/components/libraries"
+} from "@/components/catalog"
 import {
   CivitaiTokenDialog,
   GatedModelDialog,
@@ -33,7 +33,7 @@ import {
 import { useStudioSelector, useStudioStore } from "@/components/studio/store"
 import {
   bytesToGb,
-  needsOnboarding,
+  needsFirstRun,
   soleInstalledOfficialBlueprintId,
   vramBytesFromGpu,
 } from "@/lib/first-run"
@@ -109,7 +109,7 @@ export function StudioDialogs() {
   const setGpuVendorDialogOpen = useStudioStore((s) => s.setGpuVendorDialogOpen)
   const handleInstallComfy = useStudioStore((s) => s.handleInstallComfy)
   const gpuVendorOptions = gpu ? vendorOptionsFromAdapters(gpu.adapters) : []
-  const onboardingOwnsGpu = needsOnboarding(firstRunComplete)
+  const firstRunOwnsGpu = needsFirstRun(firstRunComplete)
   // Warn before removing the last Official Blueprint (the wizard won't come back).
   const soleOfficialId = soleInstalledOfficialBlueprintId(tokens.blueprints)
 
@@ -204,7 +204,7 @@ export function StudioDialogs() {
       />
 
       <GpuVendorDialog
-        open={gpuVendorDialogOpen && !onboardingOwnsGpu}
+        open={gpuVendorDialogOpen && !firstRunOwnsGpu}
         onOpenChange={setGpuVendorDialogOpen}
         options={gpuVendorOptions}
         onConfirm={async (vendor) => {

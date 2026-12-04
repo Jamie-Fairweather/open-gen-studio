@@ -177,15 +177,16 @@ export function HistoryRow({
             className="size-9 shrink-0 rounded-md object-cover"
           />
         ) : (
-          <div className="flex size-9 shrink-0 items-center justify-center rounded-md bg-white/[0.04]">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-white/[0.04]">
             <KindGlyph kind={item.kind} />
-          </div>
+          </span>
         )}
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-baseline gap-2">
-            <p className="truncate text-sm font-medium tracking-tight">
+        {/* Spans, not divs or paragraphs: a button may only hold phrasing content. */}
+        <span className="block min-w-0 flex-1">
+          <span className="flex min-w-0 items-baseline gap-2">
+            <span className="truncate text-sm font-medium tracking-tight">
               {item.label}
-            </p>
+            </span>
             <span
               className={cn(
                 "shrink-0 text-[11px] capitalize",
@@ -194,12 +195,12 @@ export function HistoryRow({
             >
               {item.status}
             </span>
-          </div>
-          <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+          </span>
+          <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
             {kindLabel(item.kind)}
             {metaLine ? ` · ${metaLine}` : ""}
-          </p>
-        </div>
+          </span>
+        </span>
       </button>
       <WithTooltip label="Remove (Shift+click keeps images)">
         <Button

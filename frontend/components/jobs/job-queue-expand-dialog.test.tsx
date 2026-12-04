@@ -158,7 +158,11 @@ async function reopen() {
 function rowLabels() {
   return screen
     .getAllByLabelText(/^Remove .* from history$/)
-    .map((btn) => btn.closest("li")!.querySelector("p")!.textContent)
+    .map((btn) =>
+      btn
+        .getAttribute("aria-label")!
+        .replace(/^Remove (.*) from history$/, "$1")
+    )
 }
 
 function removeButtonFor(label: string) {

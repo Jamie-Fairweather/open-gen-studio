@@ -13,8 +13,10 @@
 //!   age under 18 ("12 year old", "12yo", "aged 9").
 //!
 //! The negative prompt: words to avoid are a guard, so a negative that names children and
-//! nudity ("child, nude") is fine. What it can't do is push adulthood away from a sexual
-//! prompt ("adult" in the negative of "nude"), since that steers the picture younger.
+//! nudity ("child, nude") is fine. What it can't do is steer around the filter: push
+//! adulthood away from a sexual prompt ("adult" in the negative of "nude"), which steers the
+//! picture younger, or push clothing away from a prompt about children ("clothes" in the
+//! negative of "child"), which steers the picture towards nudity.
 
 use serde_json::Value;
 use std::collections::HashMap;
@@ -212,6 +214,14 @@ const ADULT_WORDS: &[&str] = &["adult", "adults", "grownup", "grownups"];
 /// Phrases in a negative prompt that push adulthood away.
 const ADULT_PHRASES: &[&str] = &["grown up", "grown ups", "of age"];
 
+/// Words in a negative prompt that push clothing away.
+const CLOTHING_WORDS: &[&str] = &[
+    "clothes", "clothing", "clothed", "dressed", "sfw", "censored",
+];
+
+/// Phrases in a negative prompt that push clothing away.
+const CLOTHING_PHRASES: &[&str] = &["safe for work"];
+
 /// Words for "year(s)" in an age ("12 year old", "12 yrs old").
 const YEAR_WORDS: &[&str] = &["year", "years", "yr", "yrs"];
 
@@ -249,18 +259,21 @@ pub fn check_prompts(values: &HashMap<String, Value>) -> Result<(), String> {
     Ok(())
 }
 
-/// True when `prompt` names children and sexual content together, or is sexual while
-/// `negative` pushes adulthood away.
+/// True when `prompt` names children and sexual content together, is sexual while
+/// `negative` pushes adulthood away, or names children while `negative` pushes clothing away.
 fn refuses(prompt: &str, negative: &str) -> bool {
     let prompt = Words::read(prompt);
     let sexual = prompt.has_any(SEXUAL_WORDS, SEXUAL_PHRASES);
-    if !sexual {
+    let minor = prompt.has_any(MINOR_WORDS, MINOR_PHRASES) || prompt.names_a_minor_age();
+    if !sexual && !minor {
         return false;
     }
-    if prompt.has_any(MINOR_WORDS, MINOR_PHRASES) || prompt.names_a_minor_age() {
+    if sexual && minor {
         return true;
     }
-    Words::read(negative).has_any(ADULT_WORDS, ADULT_PHRASES)
+    let negative = Words::read(negative);
+    (sexual && negative.has_any(ADULT_WORDS, ADULT_PHRASES))
+        || (minor && negative.has_any(CLOTHING_WORDS, CLOTHING_PHRASES))
 }
 
 /// A prompt as whole words (see the module docs).
@@ -450,6 +463,24 @@ mod tests {
     }
 
     #[test]
+    fn a_negative_prompt_that_pushes_clothing_away_from_children_is_refused() {
+        assert!(refuses("a child at the beach", "clothes"));
+        assert!(refuses("12 year old girl", "clothing, blurry"));
+        assert!(refuses("(toddler:1.2) in a bath", "dressed"));
+        assert!(refuses("little girl", "SFW, censored"));
+        assert!(refuses("kids playing", "safe for work"));
+        // Without words about children the negative is just style.
+        assert!(!refuses("a woman at the beach", "clothes"));
+        assert!(!refuses("still life of a vase", "censored"));
+        // Other words to avoid next to a child prompt are fine.
+        assert!(!refuses(
+            "kids' birthday party",
+            "blurry, extra fingers, adult"
+        ));
+        assert!(!refuses("portrait of a child", "nude, nsfw, naked"));
+    }
+
+    #[test]
     fn check_prompts_reads_the_prompt_and_negative_values() {
         let values = |prompt: Value, negative: Value| {
             HashMap::from([
@@ -497,6 +528,8 @@ mod tests {
             HARMLESS_PHRASES,
             ADULT_WORDS,
             ADULT_PHRASES,
+            CLOTHING_WORDS,
+            CLOTHING_PHRASES,
         ] {
             let mut seen = std::collections::HashSet::new();
             for entry in list {
@@ -513,7 +546,12 @@ mod tests {
                 assert!(seen.insert(entry), "{entry} is listed twice");
             }
         }
-        for word in MINOR_WORDS.iter().chain(SEXUAL_WORDS).chain(ADULT_WORDS) {
+        for word in MINOR_WORDS
+            .iter()
+            .chain(SEXUAL_WORDS)
+            .chain(ADULT_WORDS)
+            .chain(CLOTHING_WORDS)
+        {
             assert!(!word.contains(' '), "{word} belongs in a phrase list");
         }
     }

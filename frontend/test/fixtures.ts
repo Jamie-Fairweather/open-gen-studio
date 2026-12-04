@@ -166,6 +166,7 @@ export function makeGalleryItem(
     thumbnailPath: null,
     metadataJson: "{}",
     createdAt: 0,
+    favorite: false,
     ...partial,
   }
 }

@@ -54,7 +54,10 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             jobs::delete_job_history_item,
             jobs::clear_job_history,
             gallery::list_gallery,
-            gallery::delete_gallery_item,
+            gallery::delete_gallery_items,
+            gallery::set_gallery_favorite,
+            gallery::list_gallery_blueprints,
+            gallery::export_gallery_items,
             gallery::reveal_gallery_item,
             gallery::copy_gallery_image_to_clipboard,
             util::detect_gpu,
@@ -118,6 +121,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             crate::ipc::JobHistoryChanged,
             crate::download::DownloadProgress,
             crate::download_manager::DownloadSnapshot,
+            crate::ipc::GalleryAdded,
             crate::ipc::GalleryUpdated,
             crate::ipc::GalleryDeleted,
             crate::ipc::LoraProgress,
@@ -152,13 +156,14 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
 mod tests {
     /// Commands that may stay plain `fn`, which Tauri runs on the window's main thread. Each one
     /// only touches memory or makes a quick SQLite read/write, and staying on the main thread
-    /// keeps rapid calls (setting toggles, queue reorders) in the order they were sent.
+    /// keeps rapid calls (setting toggles, favourite stars, queue reorders) in the order they were
+    /// sent.
     /// `pick_data_dir` shows a modal folder picker, which belongs on the main thread.
     /// Everything else does disk, network, process or GPU work and must be `async` +
     /// [`super::util::run_blocking`].
     const MAIN_THREAD_COMMANDS: &[&str] = &[
         "clear_job_history",
-        "delete_gallery_item",
+        "delete_gallery_items",
         "delete_job_history_item",
         "is_data_dir_moving",
         "list_downloads",
@@ -172,6 +177,7 @@ mod tests {
         "resume_download",
         "run_image_to_prompt",
         "run_prompt_enhance",
+        "set_gallery_favorite",
         "set_setting",
     ];
 

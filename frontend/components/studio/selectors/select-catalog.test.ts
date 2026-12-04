@@ -103,6 +103,7 @@ describe("select-catalog", () => {
       thumbnailPath: null,
       metadataJson: JSON.stringify({ category: "image", values: { seed: 7 } }),
       createdAt: 0,
+      favorite: false,
     }
     expect(selectTabGallery(s({ gallery: [g] }))).toEqual([g])
     expect(
@@ -337,6 +338,7 @@ describe("select-catalog", () => {
       thumbnailPath: null,
       metadataJson: JSON.stringify({ category: "image", values: { seed } }),
       createdAt: 0,
+      favorite: false,
     })
     const gallery = [img("newest", 111), img("older", 222), img("random", 0)]
     expect(selectGallerySeed(s({ gallery, selectedGalleryId: "older" }))).toBe(
@@ -357,6 +359,7 @@ describe("select-catalog", () => {
       thumbnailPath: null,
       metadataJson: JSON.stringify({ category, prompt: id }),
       createdAt: 0,
+      favorite: false,
     })
     const gallery = [row("i1", "image"), row("v1", "video"), row("i2", "image")]
     const parse = vi.spyOn(JSON, "parse")

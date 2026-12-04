@@ -297,6 +297,7 @@ mod tests {
             thumbnail_path: None,
             metadata_json: metadata_json.into(),
             created_at: 0,
+            favorite: false,
         }
     }
 

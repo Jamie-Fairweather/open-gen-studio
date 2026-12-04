@@ -11,6 +11,12 @@ export const UNDO_DELETE_MS = 6000
 export type UndoableDelete = {
   /** Unique per deleted thing, e.g. `gallery:<id>`. Also keys the toast. */
   key: string
+  /**
+   * Keys of the things a bulk delete holds (e.g. each `gallery:<id>` of a
+   * selection): `isDeletePending` is true for every one of them until the delete
+   * commits or is undone, as if each had its own delete.
+   */
+  members?: string[]
   /** Toast title, e.g. "Image deleted". */
   title: string
   description?: string
@@ -26,14 +32,37 @@ export type UndoableDelete = {
 type Pending = {
   timer: ReturnType<typeof setTimeout>
   toastId: string
+  members: string[]
   restore: () => void
   run: () => Promise<void>
 }
 
 const pending = new Map<string, Pending>()
+/** Member key → how many pending deletes hold it. */
+const pendingMembers = new Map<string, number>()
 
 function toastIdFor(key: string) {
   return `undo-delete:${key}`
+}
+
+function holdMembers(members: string[]) {
+  for (const m of members)
+    pendingMembers.set(m, (pendingMembers.get(m) ?? 0) + 1)
+}
+
+/** Take `key` out of the pending set (and its members with it), closing its toast. */
+function release(key: string, closeToast = true): Pending | undefined {
+  const entry = pending.get(key)
+  if (!entry) return undefined
+  clearTimeout(entry.timer)
+  pending.delete(key)
+  for (const m of entry.members) {
+    const left = (pendingMembers.get(m) ?? 1) - 1
+    if (left > 0) pendingMembers.set(m, left)
+    else pendingMembers.delete(m)
+  }
+  if (closeToast) toastManager.close(entry.toastId)
+  return entry
 }
 
 /**
@@ -43,6 +72,7 @@ function toastIdFor(key: string) {
  */
 export function scheduleUndoableDelete({
   key,
+  members = [],
   title,
   description,
   commit,
@@ -51,16 +81,13 @@ export function scheduleUndoableDelete({
   delayMs = UNDO_DELETE_MS,
 }: UndoableDelete): void {
   // A second delete of the same key replaces the first (its toast too).
-  const existing = pending.get(key)
-  if (existing) clearTimeout(existing.timer)
+  release(key, false)
 
   const toastId = toastIdFor(key)
   const run = async () => {
     const entry = pending.get(key)
     if (!entry || entry.run !== run) return
-    clearTimeout(entry.timer)
-    pending.delete(key)
-    toastManager.close(toastId)
+    release(key)
     try {
       await commit()
     } catch (e) {
@@ -69,7 +96,8 @@ export function scheduleUndoableDelete({
     }
   }
   const timer = setTimeout(() => void run(), delayMs)
-  pending.set(key, { timer, toastId, restore, run })
+  pending.set(key, { timer, toastId, members, restore, run })
+  holdMembers(members)
 
   toastManager.add({
     id: toastId,
@@ -89,16 +117,16 @@ export function scheduleUndoableDelete({
 
 /** Cancel a pending delete and restore it. Returns false when nothing was pending. */
 export function undoDelete(key: string): boolean {
-  const entry = pending.get(key)
+  const entry = release(key)
   if (!entry) return false
-  clearTimeout(entry.timer)
-  pending.delete(key)
-  toastManager.close(entry.toastId)
   entry.restore()
   return true
 }
 
-/** True while `key` is hidden in the UI but not yet deleted on the host. */
+/**
+ * True while `key` is hidden in the UI but not yet deleted on the host: its own
+ * delete is pending, or it is a member of a pending bulk delete.
+ */
 export function isDeletePending(key: string): boolean {
-  return pending.has(key)
+  return pending.has(key) || pendingMembers.has(key)
 }

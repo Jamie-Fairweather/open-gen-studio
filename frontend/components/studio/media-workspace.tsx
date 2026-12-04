@@ -23,7 +23,7 @@ import { useGalleryRailProps } from "@/components/studio/use-gallery-rail-props"
 import { useMediaStageProps } from "@/components/studio/use-media-stage-props"
 import { StudioGenerationStatus } from "@/components/studio/generation-status"
 import { isRecipeArch } from "@/lib/arch"
-import { parseGalleryRecipe } from "@/lib/host"
+import { listGalleryBlueprints, parseGalleryRecipe } from "@/lib/host"
 import { imageInfo } from "@/lib/image-info"
 
 /** Stage, prompt bar, and side rails for a media route. The tab comes from the store, which reads it from the pathname. */
@@ -224,6 +224,13 @@ export function MediaWorkspace() {
             onImageToPrompt={gallery.onImageToPrompt}
             hasMore={gallery.hasMore}
             onLoadMore={gallery.onLoadMore}
+            filter={gallery.filter}
+            onFilterChange={gallery.onFilterChange}
+            loadBlueprints={listGalleryBlueprints}
+            category={gallery.category}
+            onFavorite={gallery.onFavorite}
+            onDeleteMany={gallery.onDeleteMany}
+            onExport={gallery.onExport}
             showLive={stage.showLiveGhost}
             livePreviewSrc={stage.livePreviewSrc ?? stage.pendingPreviewSrc}
             followLive={stage.followLive}

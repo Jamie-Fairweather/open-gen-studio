@@ -170,6 +170,40 @@ pub struct GalleryItem {
     pub thumbnail_path: Option<String>,
     pub metadata_json: String,
     pub created_at: i64,
+    /// Starred by the user; the gallery can show only these.
+    pub favorite: bool,
+}
+
+/// Which gallery rows `list_gallery` returns. Every field narrows the list; the default
+/// (all empty) lists every row. Each one is answered from an index, never a full scan.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GalleryFilter {
+    /// Words the prompt must hold, each matched as the start of a word, in any order and
+    /// any case ("red ca" finds "a red car"). Blank means any prompt.
+    pub query: Option<String>,
+    /// Only images made with this Blueprint id.
+    pub blueprint_id: Option<String>,
+    /// Only images saved at or after this time (unix seconds).
+    pub since: Option<i64>,
+    /// Only images saved before this time (unix seconds).
+    pub until: Option<i64>,
+    /// Only favourite images.
+    pub favorites_only: bool,
+}
+
+/// One Blueprint the gallery holds images from, for the gallery's Blueprint filter.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GalleryBlueprint {
+    /// Blueprint id the images store (it may no longer be installed).
+    pub id: String,
+    /// Blueprint name saved with its newest image.
+    pub name: String,
+    /// Category saved with its newest image (`image`, `video`, `audio`), when known.
+    pub category: Option<String>,
+    /// How many gallery images it made.
+    pub count: u32,
 }
 
 /// Whether the runtime files on disk are usable. Only `failed` / `installing` gate the studio.

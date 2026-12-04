@@ -90,8 +90,9 @@ export const commands = {
   clearJobHistory: (deleteGallery: boolean) =>
     __TAURI_INVOKE<null>("clear_job_history", { deleteGallery }),
   /**
-   *  One page of the gallery, newest first. `before` is the previous page's `next`;
-   *  `None` starts at the newest image. Thumbnails are backfilled for this page only.
+   *  One page of the gallery images `filter` keeps (all of them when `None`), newest
+   *  first. `before` is the previous page's `next`, from the same filter; `None` starts
+   *  at the newest image. Thumbnails are backfilled for this page only.
    */
   listGallery: (
     before: {
@@ -100,10 +101,55 @@ export const commands = {
       /**  SQLite `rowid`, which breaks ties between rows written in the same second. */
       seq: number
     } | null,
-    limit: number | null
-  ) => __TAURI_INVOKE<GalleryPage>("list_gallery", { before, limit }),
-  deleteGalleryItem: (id: string) =>
-    __TAURI_INVOKE<null>("delete_gallery_item", { id }),
+    limit: number | null,
+    filter: {
+      /**
+       *  Words the prompt must hold, each matched as the start of a word, in any order and
+       *  any case ("red ca" finds "a red car"). Blank means any prompt.
+       */
+      query?: string | null
+      /**  Only images made with this Blueprint id. */
+      blueprintId?: string | null
+      /**  Only images saved at or after this time (unix seconds). */
+      since?: number | null
+      /**  Only images saved before this time (unix seconds). */
+      until?: number | null
+      /**  Only favourite images. */
+      favoritesOnly?: boolean
+    } | null
+  ) => __TAURI_INVOKE<GalleryPage>("list_gallery", { before, limit, filter }),
+  /**
+   *  Delete the gallery images in `ids` (one, or a whole selection). Each image goes to
+   *  the OS Recycle Bin / Trash; ids that are already gone are skipped.
+   */
+  deleteGalleryItems: (ids: string[]) =>
+    __TAURI_INVOKE<null>("delete_gallery_items", { ids }),
+  /**
+   *  Star (or unstar) the gallery images in `ids`. Runs on the main thread, in call
+   *  order, so quick toggles of one image land in the order they were made.
+   */
+  setGalleryFavorite: (ids: string[], favorite: boolean) =>
+    __TAURI_INVOKE<null>("set_gallery_favorite", { ids, favorite }),
+  /**
+   *  The Blueprints the gallery holds images from, for its Blueprint filter. Includes
+   *  Blueprints that are no longer installed.
+   */
+  listGalleryBlueprints: () =>
+    __TAURI_INVOKE<GalleryBlueprint[]>("list_gallery_blueprints"),
+  /**
+   *  Copy the gallery images in `ids` (full resolution, as saved) into a folder the user
+   *  picks. `None` when the picker is cancelled. Nothing in that folder is overwritten: a
+   *  name already there gets ` (2)`, ` (3)` … added.
+   */
+  exportGalleryItems: (ids: string[]) =>
+    __TAURI_INVOKE<{
+      /**  The folder the images were copied into. */
+      folder: string
+      /**  Images copied. */
+      exported: number
+      /**  Images that could not be copied (missing, or outside the gallery folder), with why. */
+      failed: string[]
+    } | null>("export_gallery_items", { ids }),
   /**  Reveal a gallery file in the OS file manager, or open the gallery folder. */
   revealGalleryItem: (id: string | null) =>
     __TAURI_INVOKE<string>("reveal_gallery_item", { id }),
@@ -302,6 +348,7 @@ export const events = {
   dataDirProgress: makeEvent<DataDirProgress>("data-dir://progress"),
   downloadsManager: makeEvent<DownloadSnapshot>("downloads://manager"),
   downloadsProgress: makeEvent<DownloadProgress>("downloads://progress"),
+  galleryAdded: makeEvent<GalleryAdded>("gallery://added"),
   galleryDeleted: makeEvent<GalleryDeleted>("gallery://deleted"),
   galleryUpdated: makeEvent<GalleryUpdated>("gallery://updated"),
   jobsHistory: makeEvent<JobHistoryChanged>("jobs://history"),
@@ -876,8 +923,56 @@ export type EnsureStatus =
    */
   | "queued"
 
+/**
+ *  `gallery://added` payload: a gallery row a generate just saved. It belongs at the top of
+ *  the gallery whatever the gallery is filtered to, so the stage can show it.
+ */
+export type GalleryAdded = GalleryItem
+
+/**  One Blueprint the gallery holds images from, for the gallery's Blueprint filter. */
+export type GalleryBlueprint = {
+  /**  Blueprint id the images store (it may no longer be installed). */
+  id: string
+  /**  Blueprint name saved with its newest image. */
+  name: string
+  /**  Category saved with its newest image (`image`, `video`, `audio`), when known. */
+  category: string | null
+  /**  How many gallery images it made. */
+  count: number
+}
+
 /**  `gallery://deleted` payload: the id of a gallery row that was removed. */
 export type GalleryDeleted = string
+
+/**  What `export_gallery_items` copied into the folder the user picked. */
+export type GalleryExport = {
+  /**  The folder the images were copied into. */
+  folder: string
+  /**  Images copied. */
+  exported: number
+  /**  Images that could not be copied (missing, or outside the gallery folder), with why. */
+  failed: string[]
+}
+
+/**
+ *  Which gallery rows `list_gallery` returns. Every field narrows the list; the default
+ *  (all empty) lists every row. Each one is answered from an index, never a full scan.
+ */
+export type GalleryFilter = {
+  /**
+   *  Words the prompt must hold, each matched as the start of a word, in any order and
+   *  any case ("red ca" finds "a red car"). Blank means any prompt.
+   */
+  query?: string | null
+  /**  Only images made with this Blueprint id. */
+  blueprintId?: string | null
+  /**  Only images saved at or after this time (unix seconds). */
+  since?: number | null
+  /**  Only images saved before this time (unix seconds). */
+  until?: number | null
+  /**  Only favourite images. */
+  favoritesOnly?: boolean
+}
 
 export type GalleryItem = {
   id: string
@@ -886,6 +981,8 @@ export type GalleryItem = {
   thumbnailPath: string | null
   metadataJson: string
   createdAt: number
+  /**  Starred by the user; the gallery can show only these. */
+  favorite: boolean
 }
 
 /**
@@ -927,7 +1024,10 @@ export type GalleryPage = {
   next: PageCursor | null
 }
 
-/**  `gallery://updated` payload: a gallery row that was added or rewritten. */
+/**
+ *  `gallery://updated` payload: a gallery row that was rewritten (e.g. its thumbnail was
+ *  made). Only patches a row the screen already lists, never adds one.
+ */
 export type GalleryUpdated = GalleryItem
 
 /**

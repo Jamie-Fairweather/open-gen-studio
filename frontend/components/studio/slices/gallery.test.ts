@@ -5,7 +5,9 @@ import { studioRefs } from "../studio-refs"
 
 const host = vi.hoisted(() => ({
   parseGalleryRecipe: vi.fn<HostFns["parseGalleryRecipe"]>(() => null),
-  deleteGalleryItem: vi.fn(async () => {}),
+  deleteGalleryItems: vi.fn(async () => {}),
+  setGalleryFavorite: vi.fn(async () => {}),
+  exportGalleryItems: vi.fn<HostFns["exportGalleryItems"]>(async () => null),
   revealGalleryItem: vi.fn(async () => ""),
   copyGalleryImageToClipboard: vi.fn(async () => {}),
   listGallery: vi.fn<HostFns["listGallery"]>(async () => ({
@@ -24,6 +26,11 @@ vi.mock("@/lib/notify", async () => {
   return createNotifyMock()
 })
 
+vi.mock("@/lib/host-error", async () => {
+  const { createHostErrorMock } = await import("@/test/mocks/host-error")
+  return createHostErrorMock()
+})
+
 vi.mock("./session-persist", () => ({
   flushPersistImageSession: vi.fn(),
   schedulePersistImageSession: vi.fn(),
@@ -34,6 +41,7 @@ vi.mock("@/components/ui/toast", () => ({ toastManager }))
 
 import { notify, notifyError, notifyInfo, notifySuccess } from "@/lib/notify"
 import { UNDO_DELETE_MS, isDeletePending } from "@/lib/undo-delete"
+import { notifyHostError } from "@/lib/host-error"
 import { createTestStudioStore } from "@/test/create-test-store"
 import { makeGalleryRecipe } from "@/test/fixtures"
 
@@ -45,6 +53,7 @@ const item = (id: string, createdAt = 0) =>
     thumbnailPath: null,
     metadataJson: "{}",
     createdAt,
+    favorite: false,
   }) as never
 
 /** Click Undo on the most recent toast. */
@@ -83,10 +92,10 @@ describe("gallery delete with undo", () => {
     expect(toastManager.add).toHaveBeenCalledWith(
       expect.objectContaining({ title: "Image deleted" })
     )
-    expect(host.deleteGalleryItem).not.toHaveBeenCalled()
+    expect(host.deleteGalleryItems).not.toHaveBeenCalled()
 
     await vi.advanceTimersByTimeAsync(UNDO_DELETE_MS)
-    expect(host.deleteGalleryItem).toHaveBeenCalledWith("b")
+    expect(host.deleteGalleryItems).toHaveBeenCalledWith(["b"])
     expect(ids(store)).toEqual(["a", "c"])
   })
 
@@ -128,7 +137,7 @@ describe("gallery delete with undo", () => {
     expect(isDeletePending("gallery:b")).toBe(false)
 
     await vi.advanceTimersByTimeAsync(UNDO_DELETE_MS * 2)
-    expect(host.deleteGalleryItem).not.toHaveBeenCalled()
+    expect(host.deleteGalleryItems).not.toHaveBeenCalled()
   })
 
   it("Undo keeps a selection the user made in the meantime", () => {
@@ -144,7 +153,7 @@ describe("gallery delete with undo", () => {
   it("a failed delete restores the image and shows an error toast", async () => {
     const store = createTestStudioStore()
     store.setState({ gallery: three(), selectedGalleryId: "a" })
-    host.deleteGalleryItem.mockRejectedValueOnce(new Error("locked"))
+    host.deleteGalleryItems.mockRejectedValueOnce(new Error("locked"))
 
     store.getState().handleDeleteGalleryItem("a")
     expect(store.getState().selectedGalleryId).toBe("b")
@@ -437,7 +446,7 @@ describe("gallery paging", () => {
     })
 
     await expect(store.getState().loadMoreGallery()).resolves.toBe(true)
-    expect(host.listGallery).toHaveBeenCalledWith(cursor(2))
+    expect(host.listGallery).toHaveBeenCalledWith(cursor(2), 200, null)
     expect(ids(store)).toEqual(["n1", "n2", "n3"])
     expect(store.getState().galleryNext).toBeNull()
 
@@ -612,5 +621,324 @@ describe("the image on stage", () => {
     await store.getState().stepStage(1)
     expect(store.getState().selectedGalleryId).toBeNull()
     expect(host.listGallery).not.toHaveBeenCalled()
+  })
+})
+
+describe("gallery search and filters", () => {
+  type Page = Awaited<ReturnType<HostFns["listGallery"]>>
+  const cursor = (seq: number) => ({ at: seq, seq })
+
+  it("loads the first matching page and pages on under the same filter", async () => {
+    const store = createTestStudioStore()
+    store.setState({
+      gallery: [item("a", 3), item("b", 2)],
+      galleryNext: cursor(2),
+      selectedGalleryId: "m1",
+    })
+    host.listGallery
+      .mockResolvedValueOnce({ items: [item("m1", 3)], next: cursor(3) })
+      .mockResolvedValueOnce({ items: [item("m2", 1)], next: null })
+
+    const filter = { query: " castle ", favoritesOnly: true }
+    const sent = {
+      query: "castle",
+      blueprintId: null,
+      since: null,
+      until: null,
+      favoritesOnly: true,
+    }
+    await store.getState().setGalleryFilter(filter)
+    expect(host.listGallery).toHaveBeenLastCalledWith(null, 200, sent)
+    expect(ids(store)).toEqual(["m1"])
+    expect(store.getState().galleryFilter).toBe(filter)
+
+    await store.getState().loadMoreGallery()
+    expect(host.listGallery).toHaveBeenLastCalledWith(cursor(3), 200, sent)
+    expect(ids(store)).toEqual(["m1", "m2"])
+  })
+
+  it("sends no filter when nothing is narrowed (blank search included)", async () => {
+    const store = createTestStudioStore()
+    await store.getState().setGalleryFilter({ query: "   " })
+    expect(host.listGallery).toHaveBeenLastCalledWith(null, 200, null)
+  })
+
+  it("keeps only the newest filter's answer when typing outruns the host", async () => {
+    const store = createTestStudioStore()
+    let slow!: (page: Page) => void
+    host.listGallery
+      .mockReturnValueOnce(new Promise((r) => (slow = r)))
+      .mockResolvedValueOnce({ items: [item("cat", 1)], next: null })
+
+    const first = store.getState().setGalleryFilter({ query: "ca" })
+    await store.getState().setGalleryFilter({ query: "cat" })
+    slow({ items: [item("car", 2)], next: cursor(2) })
+    await first
+    expect(ids(store)).toEqual(["cat"])
+    expect(store.getState().galleryNext).toBeNull()
+  })
+
+  it("stops paging the old list as soon as the filter changes", async () => {
+    const store = createTestStudioStore()
+    store.setState({ gallery: [item("a", 2)], galleryNext: cursor(2) })
+    host.listGallery.mockReturnValueOnce(new Promise(() => {}))
+    void store.getState().setGalleryFilter({ favoritesOnly: true })
+    await expect(store.getState().loadMoreGallery()).resolves.toBe(false)
+    expect(host.listGallery).toHaveBeenCalledTimes(1)
+  })
+
+  it("drops an older page that lands after the filter changed", async () => {
+    const store = createTestStudioStore()
+    store.setState({ gallery: [item("a", 2)], galleryNext: cursor(2) })
+    let older!: (page: Page) => void
+    host.listGallery
+      .mockReturnValueOnce(new Promise((r) => (older = r)))
+      .mockResolvedValueOnce({ items: [item("f", 1)], next: cursor(1) })
+
+    const paging = store.getState().loadMoreGallery()
+    await store.getState().setGalleryFilter({ favoritesOnly: true })
+    older({ items: [item("old", 1)], next: null })
+    await expect(paging).resolves.toBe(false)
+    expect(ids(store)).toEqual(["f"])
+    expect(store.getState().galleryNext).toEqual(cursor(1))
+  })
+
+  it("moves the stage to the top match when its image is filtered out", async () => {
+    const store = createTestStudioStore()
+    store.setState({ gallery: [item("a", 3)], selectedGalleryId: "a" })
+    const video = { ...(item("v", 5) as object), path: "clip-video.mp4" }
+    host.listGallery.mockResolvedValueOnce({
+      items: [video as never, item("m", 4)],
+      next: null,
+    })
+    await store.getState().setGalleryFilter({ query: "m" })
+    // The top match on this (image) tab, not the video above it.
+    expect(store.getState().selectedGalleryId).toBe("m")
+
+    // No match at all: the selection stays for when the filter is cleared.
+    host.listGallery.mockResolvedValueOnce({ items: [], next: null })
+    await store.getState().setGalleryFilter({ query: "zzz" })
+    expect(store.getState().selectedGalleryId).toBe("m")
+  })
+
+  it("keeps rows waiting out their Undo window hidden from results", async () => {
+    vi.useFakeTimers()
+    try {
+      const store = createTestStudioStore()
+      store.setState({ gallery: [item("a", 2), item("b", 1)] })
+      store.getState().handleDeleteGalleryItem("a")
+      host.listGallery.mockResolvedValueOnce({
+        items: [item("a", 2), item("b", 1)],
+        next: null,
+      })
+      await store.getState().setGalleryFilter({ query: "x" })
+      expect(ids(store)).toEqual(["b"])
+      // Let the delete finish so no other test sees it pending.
+      await vi.advanceTimersByTimeAsync(UNDO_DELETE_MS)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("says so when the search fails", async () => {
+    const store = createTestStudioStore()
+    host.listGallery.mockRejectedValueOnce(new Error("db locked"))
+    await store.getState().setGalleryFilter({ query: "x" })
+    expect(notifyHostError).toHaveBeenCalledWith(
+      expect.any(Error),
+      "Couldn't search the gallery",
+      "gallery-filter"
+    )
+  })
+
+  it("a freshly generated image shows even under a filter; a rewrite of a hidden one does not", () => {
+    const store = createTestStudioStore()
+    store.setState({
+      gallery: [item("m", 1)],
+      galleryFilter: { favoritesOnly: true },
+      followLive: true,
+    })
+    store.getState().patchGalleryItem(item("hidden", 0))
+    expect(ids(store)).toEqual(["m"])
+    store.getState().ingestGalleryItem(item("new", 2))
+    expect(ids(store)).toEqual(["new", "m"])
+    expect(store.getState().selectedGalleryId).toBe("new")
+  })
+})
+
+describe("favourites", () => {
+  const fav = (store: ReturnType<typeof createTestStudioStore>) =>
+    store
+      .getState()
+      .gallery.filter((g) => g.favorite)
+      .map((g) => g.id)
+
+  it("stars at once and tells the host", async () => {
+    const store = createTestStudioStore()
+    store.setState({ gallery: [item("a"), item("b"), item("c")] })
+    const pending = store
+      .getState()
+      .handleFavoriteGalleryItems(["a", "c"], true)
+    expect(fav(store)).toEqual(["a", "c"])
+    await pending
+    expect(host.setGalleryFavorite).toHaveBeenCalledWith(["a", "c"], true)
+
+    await store.getState().handleFavoriteGalleryItems(["a"], false)
+    expect(fav(store)).toEqual(["c"])
+  })
+
+  it("puts the stars back when the host fails", async () => {
+    const store = createTestStudioStore()
+    store.setState({
+      gallery: [
+        { ...(item("a") as object), favorite: true } as never,
+        item("b"),
+      ],
+    })
+    host.setGalleryFavorite.mockRejectedValueOnce(new Error("locked"))
+    await store.getState().handleFavoriteGalleryItems(["a", "b"], false)
+    expect(fav(store)).toEqual(["a"])
+    expect(notifyHostError).toHaveBeenCalledWith(
+      expect.any(Error),
+      "Couldn't remove from favourites"
+    )
+  })
+
+  it("a thumbnail backfill read before a star doesn't unstar the row", async () => {
+    const store = createTestStudioStore()
+    store.setState({ gallery: [item("a"), item("b")] })
+    await store.getState().handleFavoriteGalleryItems(["a"], true)
+    // The backfill carries the row as listed: unstarred, now with its thumbnail.
+    store.getState().patchGalleryItem({
+      ...(item("a") as object),
+      thumbnailPath: "a.jpg",
+    } as never)
+    expect(fav(store)).toEqual(["a"])
+    expect(store.getState().gallery[0]?.thumbnailPath).toBe("a.jpg")
+  })
+})
+
+describe("bulk delete with undo", () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const five = () => [
+    item("a", 5),
+    item("b", 4),
+    item("c", 3),
+    item("d", 2),
+    item("e", 1),
+  ]
+
+  it("hides them all, shows one toast, and deletes them in one call", async () => {
+    const store = createTestStudioStore()
+    store.setState({ gallery: five(), selectedGalleryId: "b" })
+
+    store.getState().handleDeleteGalleryItems(["b", "c", "missing"])
+    expect(ids(store)).toEqual(["a", "d", "e"])
+    // The first image after the selection that stays.
+    expect(store.getState().selectedGalleryId).toBe("d")
+    expect(toastManager.add).toHaveBeenCalledTimes(1)
+    expect(toastManager.add).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "2 images deleted" })
+    )
+    // Late host events must not bring them back during the Undo window.
+    store.getState().ingestGalleryItem(item("c", 3))
+    expect(ids(store)).toEqual(["a", "d", "e"])
+
+    await vi.advanceTimersByTimeAsync(UNDO_DELETE_MS)
+    expect(host.deleteGalleryItems).toHaveBeenCalledTimes(1)
+    expect(host.deleteGalleryItems).toHaveBeenCalledWith(["b", "c"])
+  })
+
+  it("selects the nearest image before when nothing after it stays", () => {
+    const store = createTestStudioStore()
+    store.setState({ gallery: five(), selectedGalleryId: "d" })
+    store.getState().handleDeleteGalleryItems(["d", "e"])
+    expect(store.getState().selectedGalleryId).toBe("c")
+  })
+
+  it("Undo puts every image back in order and reselects", async () => {
+    const store = createTestStudioStore()
+    store.setState({ gallery: five(), selectedGalleryId: "c" })
+    store.getState().handleDeleteGalleryItems(["e", "a", "c"])
+    expect(ids(store)).toEqual(["b", "d"])
+
+    clickUndo()
+    expect(ids(store)).toEqual(["a", "b", "c", "d", "e"])
+    expect(store.getState().selectedGalleryId).toBe("c")
+    expect(isDeletePending("gallery:a")).toBe(false)
+    await vi.advanceTimersByTimeAsync(UNDO_DELETE_MS * 2)
+    expect(host.deleteGalleryItems).not.toHaveBeenCalled()
+  })
+
+  it("a failed delete puts them all back", async () => {
+    const store = createTestStudioStore()
+    store.setState({ gallery: five() })
+    host.deleteGalleryItems.mockRejectedValueOnce(new Error("locked"))
+    store.getState().handleDeleteGalleryItems(["a", "b"])
+    await vi.advanceTimersByTimeAsync(UNDO_DELETE_MS)
+    expect(ids(store)).toEqual(["a", "b", "c", "d", "e"])
+    expect(notifyError).toHaveBeenCalledWith("locked", "Delete failed")
+  })
+
+  it("one image uses the single delete and its toast", () => {
+    const store = createTestStudioStore()
+    store.setState({ gallery: five() })
+    store.getState().handleDeleteGalleryItems(["c"])
+    expect(toastManager.add).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Image deleted" })
+    )
+    store.getState().handleDeleteGalleryItems([])
+    expect(toastManager.add).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("export", () => {
+  it("reports what was copied, and where", async () => {
+    const store = createTestStudioStore()
+    host.exportGalleryItems.mockResolvedValueOnce({
+      folder: "D:/out",
+      exported: 2,
+      failed: [],
+    })
+    await store.getState().handleExportGalleryItems(["a", "b"])
+    expect(host.exportGalleryItems).toHaveBeenCalledWith(["a", "b"])
+    expect(notifySuccess).toHaveBeenCalledWith("Exported 2 images", "D:/out")
+  })
+
+  it("warns about images that could not be copied", async () => {
+    const store = createTestStudioStore()
+    host.exportGalleryItems.mockResolvedValueOnce({
+      folder: "D:/out",
+      exported: 1,
+      failed: ["gallery path missing"],
+    })
+    await store.getState().handleExportGalleryItems(["a", "b"])
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "warning",
+        title: "Exported 1 of 2 images",
+        description: "1 image could not be copied: gallery path missing",
+      })
+    )
+  })
+
+  it("does nothing when the picker is cancelled, and reports failures", async () => {
+    const store = createTestStudioStore()
+    await store.getState().handleExportGalleryItems(["a"])
+    expect(notifySuccess).not.toHaveBeenCalled()
+    await store.getState().handleExportGalleryItems([])
+    expect(host.exportGalleryItems).toHaveBeenCalledTimes(1)
+    host.exportGalleryItems.mockRejectedValueOnce(new Error("denied"))
+    await store.getState().handleExportGalleryItems(["a"])
+    expect(notifyHostError).toHaveBeenCalledWith(
+      expect.any(Error),
+      "Export failed"
+    )
   })
 })

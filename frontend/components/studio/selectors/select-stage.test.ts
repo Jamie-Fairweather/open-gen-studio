@@ -69,6 +69,7 @@ describe("select-stage", () => {
         values: { width: 800, height: 600, seed: 1 },
       }),
       createdAt: 0,
+      favorite: false,
     }
     expect(
       selectStageDims(

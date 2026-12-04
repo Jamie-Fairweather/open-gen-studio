@@ -16,6 +16,7 @@ import {
   onBlueprintsUpdated,
   onDownloadManager,
   onDownloadProgress,
+  onGalleryAdded,
   onGalleryDeleted,
   onGalleryUpdated,
   onJobHistory,
@@ -47,6 +48,7 @@ describe("host event listeners", () => {
     }> = [
       { fn: onGalleryDeleted, event: "gallery://deleted", withPayload: true },
       { fn: onJobsUpdated, event: "jobs://updated", withPayload: true },
+      { fn: onGalleryAdded, event: "gallery://added", withPayload: true },
       { fn: onGalleryUpdated, event: "gallery://updated", withPayload: true },
       {
         fn: onDownloadProgress,

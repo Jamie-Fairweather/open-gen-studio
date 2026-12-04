@@ -144,7 +144,10 @@ export const createRefineSlice: StateCreator<
     try {
       const summary = await uninstallLoraVariant(id, arch)
       // Its file is gone: leaving it on the stack would send a job that fails.
-      get().setLoraStack((prev) => prev.filter((entry) => entry.id !== id))
+      // A file another installed LoRA shares is kept, so this one still works.
+      if (summary.kept === 0) {
+        get().setLoraStack((prev) => prev.filter((entry) => entry.id !== id))
+      }
       const name = get().loraPacks.find((p) => p.id === id)?.name ?? id
       notifySuccess(name, uninstallToastDescription(summary))
     } catch (e) {

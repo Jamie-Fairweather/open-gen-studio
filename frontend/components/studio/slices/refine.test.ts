@@ -143,7 +143,7 @@ describe("createRefineSlice", () => {
     )
   })
 
-  it("takes an uninstalled LoRA off the stack, and keeps it when uninstall fails", async () => {
+  it("takes an uninstalled LoRA off the stack, and keeps it when uninstall fails or its file is kept", async () => {
     const store = createTestStudioStore()
     store.setState({
       loraPacks: [{ id: "detail", name: "Detail" } as never],
@@ -154,6 +154,15 @@ describe("createRefineSlice", () => {
     })
 
     host.uninstallLoraVariant.mockRejectedValueOnce(new Error("locked"))
+    await store.getState().beginLoraUninstall("detail", "flux")
+    expect(store.getState().loraStack.map((e) => e.id)).toEqual([
+      "detail",
+      "style",
+    ])
+
+    // Its file is shared with another installed LoRA, so it is kept and
+    // this LoRA still works: it stays on the stack.
+    host.uninstallLoraVariant.mockResolvedValueOnce({ removed: 0, kept: 1 })
     await store.getState().beginLoraUninstall("detail", "flux")
     expect(store.getState().loraStack.map((e) => e.id)).toEqual([
       "detail",

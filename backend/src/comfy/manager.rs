@@ -1,7 +1,7 @@
 use crate::pins::COMFY_MANAGER_PIP_SPEC;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Output};
 use tauri::AppHandle;
 
 /// Install ComfyUI-Manager deps (official portable flow) once per install.
@@ -188,10 +188,12 @@ fn find_manager_requirements(root: &Path) -> Option<PathBuf> {
     None
 }
 
+/// Run the portable Python with `args`, killed (with what it started) when the current job is
+/// paused or cancelled.
 fn run_python(root: &Path, args: &[&str]) -> Result<Output, String> {
     let mut cmd: Command = super::paths::command_portable_python(root)?;
-    cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
-    cmd.output().map_err(|e| {
+    cmd.args(args);
+    crate::download::run_output(&mut cmd).map_err(|e| {
         let embed = root.join("python_embeded");
         // ERROR_MOD_NOT_FOUND — usually python3*.dll missing next to python.exe.
         if e.raw_os_error() == Some(126) {

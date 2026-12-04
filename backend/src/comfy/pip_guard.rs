@@ -16,7 +16,6 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use tauri::AppHandle;
 
 /// Prints one JSON line describing the torch build and whether CUDA works.
@@ -137,12 +136,12 @@ pub fn verify_torch_cuda(app: &AppHandle, root: &Path) -> Result<(), String> {
     }
     // Same VC++ / DLL repair ComfyUI start uses, so a fixable DLL issue isn't fatal here.
     super::process::ensure_torch_imports(app, root)?;
-    let output = super::paths::command_portable_python(root)?
-        .args(["-s", "-c", TORCH_CUDA_PROBE])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| format!("failed to run the PyTorch CUDA check: {e}"))?;
+    let output = crate::download::run_output(super::paths::command_portable_python(root)?.args([
+        "-s",
+        "-c",
+        TORCH_CUDA_PROBE,
+    ]))
+    .map_err(|e| format!("failed to run the PyTorch CUDA check: {e}"))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);

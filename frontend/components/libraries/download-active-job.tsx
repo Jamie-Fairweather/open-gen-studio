@@ -4,73 +4,57 @@ import { PauseIcon, PlayIcon, XIcon } from "lucide-react"
 import type { DownloadJobView } from "@/lib/host"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
-import { MIN_ETA_SPEED_BPS } from "@/lib/download-thresholds"
-import { formatBytes, formatEta } from "@/lib/format"
-import { cn } from "@/lib/utils"
 import {
+  activeStepOf,
   detailPct,
   formatPct,
   jobPct,
-  statusLabel,
-  stepStatusIcon,
+  transferLine,
+  withoutTrailingPct,
 } from "./download-progress"
-import { TransferRail } from "./transfer-rail"
+import { DownloadStepList, TransferSummary } from "./download-progress-view"
 
 /** In-progress download job plus pause/resume/cancel handlers and queue count. */
 export type DownloadActiveJobProps = {
   active: DownloadJobView
-  pendingCount: number
+  /** Jobs in the queue, this one included; named in the title when more than one. */
+  pendingCount?: number
   speedBps: number
   /** No bytes have arrived for a while: say so instead of a frozen speed and ETA. */
   stalled?: boolean
-  activeDetail: string | null
+  /** The live status line of a non-download step ("Extracting… 20%"). */
+  activeDetail?: string | null
   onPause: (jobId: string) => void
   onResume: (jobId: string) => void
   onCancel: (jobId: string) => void
+  /** `li` as a row of the Downloads list (default); `div` on its own, as in Tools. */
+  as?: "li" | "div"
 }
 
-/** In-progress download card: transfer rail, ETA, and per-step status. */
+/**
+ * In-progress download card: transfer rail, ETA, and per-step status, with Pause / Resume
+ * and Cancel. Downloads and a tool's model card both show a running job with it.
+ */
 export function DownloadActiveJob({
   active,
-  pendingCount,
+  pendingCount = 0,
   speedBps,
   stalled = false,
-  activeDetail,
+  activeDetail = null,
   onPause,
   onResume,
   onCancel,
+  as: Tag = "li",
 }: DownloadActiveJobProps) {
-  const activeStep = active.steps.find(
-    (s) => s.status === "running" || s.status === "paused"
-  )
+  const activeStep = activeStepOf(active)
   const isTransfer = activeStep?.stepKind === "http"
   const pct = isTransfer ? jobPct(active) : detailPct(activeDetail)
-  const bytesDone = isTransfer
-    ? active.total != null
-      ? active.downloaded
-      : (activeStep?.bytesDone ?? 0)
-    : 0
-  const bytesTotal = isTransfer
-    ? (active.total ?? activeStep?.bytesTotal ?? null)
-    : null
-  const remain =
-    bytesTotal != null && bytesTotal > bytesDone ? bytesTotal - bytesDone : 0
-  const transferring = active.status === "running" && isTransfer
-  const showEta =
-    transferring && !stalled && speedBps > MIN_ETA_SPEED_BPS && remain > 0
-  const etaLabel =
-    transferring && stalled
-      ? " · stalled, waiting for data…"
-      : showEta
-        ? ` · ${formatBytes(speedBps)}/s · ETA ${formatEta(remain / speedBps)}`
-        : ""
   const workLabel =
-    activeDetail?.trim() ||
-    (activeStep ? `${activeStep.label}…` : null) ||
-    "Working…"
+    (pct != null ? withoutTrailingPct(activeDetail) : activeDetail?.trim()) ||
+    (activeStep ? `${activeStep.label}…` : "Working…")
 
   return (
-    <li className="overflow-hidden rounded-2xl border border-primary/30 bg-card/80">
+    <Tag className="overflow-hidden rounded-2xl border border-primary/30 bg-card/80">
       <div className="space-y-4 p-4 md:p-5">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -121,82 +105,21 @@ export function DownloadActiveJob({
           </div>
         </div>
 
-        <div className="space-y-2">
-          <TransferRail value={pct ?? 0} label={`${active.title} progress`} />
-          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 font-mono text-[11px] text-muted-foreground tabular-nums">
-            <span>
-              {isTransfer && bytesTotal != null
-                ? `${formatBytes(bytesDone)} / ${formatBytes(bytesTotal)}${etaLabel}`
-                : isTransfer && bytesDone > 0
-                  ? `${formatBytes(bytesDone)}${etaLabel}`
-                  : isTransfer
-                    ? "Preparing…"
-                    : pct != null
-                      ? activeDetail
-                          ?.replace(/\s*\d+(?:\.\d+)?\s*%\s*$/, "")
-                          .trim() ||
-                        (activeStep ? `${activeStep.label}…` : "Working…")
-                      : workLabel}
-            </span>
-            <span className="text-foreground/85">
-              {pct != null ? formatPct(pct) : "-"}
-            </span>
-          </div>
-        </div>
+        <TransferSummary
+          value={pct ?? 0}
+          label={`${active.title} progress`}
+          detail={transferLine(active, speedBps, { stalled }) ?? workLabel}
+          status={pct != null ? formatPct(pct) : "-"}
+        />
 
         {active.steps.length > 1 ? (
-          <ul className="space-y-1.5 border-t border-border/50 pt-3">
-            {active.steps.map((step) => {
-              const isActive =
-                step.status === "running" || step.status === "paused"
-              const stepPct =
-                step.bytesTotal &&
-                step.bytesTotal > 0 &&
-                (isActive || step.status === "done" || step.bytesDone > 0)
-                  ? Math.min(100, (step.bytesDone / step.bytesTotal) * 100)
-                  : null
-              const livePct =
-                isActive && step.stepKind !== "http"
-                  ? detailPct(activeDetail)
-                  : null
-              const rightPct = stepPct ?? livePct
-              return (
-                <li
-                  key={step.id}
-                  className={cn(
-                    "flex items-center justify-between gap-3 font-mono text-[11px]",
-                    isActive
-                      ? "text-foreground"
-                      : step.status === "done"
-                        ? "text-muted-foreground"
-                        : "text-muted-foreground/80"
-                  )}
-                >
-                  <span className="min-w-0 truncate">
-                    <span className="mr-2 inline-block w-3 text-center">
-                      {stepStatusIcon(step.status)}
-                    </span>
-                    {step.label}
-                  </span>
-                  <span className="shrink-0 tabular-nums">
-                    {step.bytesTotal != null && step.bytesTotal > 0
-                      ? isActive || step.bytesDone > 0
-                        ? `${formatBytes(step.bytesDone)} / ${formatBytes(step.bytesTotal)}`
-                        : formatBytes(step.bytesTotal)
-                      : null}
-                    {step.bytesTotal != null && step.bytesTotal > 0
-                      ? " · "
-                      : null}
-                    {rightPct != null
-                      ? formatPct(rightPct)
-                      : statusLabel(step.status)}
-                  </span>
-                </li>
-              )
-            })}
-          </ul>
+          <DownloadStepList
+            items={active.steps.map((step) => ({ key: step.id, step }))}
+            activeJob={active}
+            activeDetail={activeDetail}
+          />
         ) : null}
       </div>
-    </li>
+    </Tag>
   )
 }

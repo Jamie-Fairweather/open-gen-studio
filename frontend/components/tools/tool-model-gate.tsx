@@ -1,16 +1,13 @@
 "use client"
 
-import { DownloadIcon, PauseIcon, PlayIcon, XIcon } from "lucide-react"
+import { DownloadIcon } from "lucide-react"
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { isPromptToolsJob } from "@/lib/catalog-install"
 import { useStudioStore } from "@/components/studio/store"
+import { DownloadActiveJob } from "@/components/libraries/download-active-job"
 import { ToolSurface } from "@/components/tools/tool-shell"
+import { SectionLabel } from "@/components/shell/section-label"
 import { Button } from "@/components/ui/button"
-import {
-  Progress,
-  ProgressIndicator,
-  ProgressTrack,
-} from "@/components/ui/progress"
 import { Spinner } from "@/components/ui/spinner"
 import {
   cancelDownload,
@@ -21,11 +18,8 @@ import {
   type DownloadJobView,
   type PromptToolWeightInfo,
 } from "@/lib/host"
-import { MIN_ETA_SPEED_BPS } from "@/lib/download-thresholds"
-import { formatBytes, formatEta } from "@/lib/format"
 import { explainError } from "@/lib/explain-error"
 import { notifyHostError } from "@/lib/host-error"
-import { cn } from "@/lib/utils"
 
 /** Prompt-tool weight readiness: checking, missing, installing, queued, ready, or failed. */
 export type ToolModelPhase =
@@ -35,20 +29,6 @@ export type ToolModelPhase =
 function plainError(e: unknown, title: string): string {
   const { message, action } = explainError(e, title)
   return `${message} ${action}`
-}
-
-function jobPct(job: DownloadJobView): number | null {
-  if (job.total != null && job.total > 0) {
-    return Math.min(100, (job.downloaded / job.total) * 100)
-  }
-  const active = job.steps.find(
-    (s) => s.status === "running" || s.status === "paused"
-  )
-  if (active?.bytesTotal && active.bytesTotal > 0) {
-    return Math.min(100, (active.bytesDone / active.bytesTotal) * 100)
-  }
-  if (active && active.stepKind !== "http") return null
-  return null
 }
 
 /**
@@ -255,9 +235,7 @@ function ToolModelGatePanel({
     return (
       <ToolSurface>
         <div className="p-4 md:p-5">
-          <p className="mb-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">
-            {toolLabel}
-          </p>
+          <SectionLabel className="mb-1">{toolLabel}</SectionLabel>
           <PromptToolsDownloadCard
             job={job}
             queued={phase === "queued"}
@@ -272,9 +250,7 @@ function ToolModelGatePanel({
     <ToolSurface>
       <div className="flex flex-col gap-4 p-4 md:p-5">
         <div className="min-w-0">
-          <p className="mb-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">
-            {toolLabel}
-          </p>
+          <SectionLabel className="mb-1">{toolLabel}</SectionLabel>
           <h2 className="font-heading text-sm font-semibold tracking-tight">
             Install {modelName}
           </h2>
@@ -310,7 +286,7 @@ function ToolModelGatePanel({
   )
 }
 
-/** Same transfer language as Downloads panel — one job, second viewpoint. */
+/** The tool's model download: the same card Downloads shows for this job, or a Queued row. */
 function PromptToolsDownloadCard({
   job,
   queued,
@@ -320,163 +296,39 @@ function PromptToolsDownloadCard({
   queued: boolean
   speedBps: number
 }) {
-  const pct = jobPct(job)
-  const activeStep = job.steps.find(
-    (s) => s.status === "running" || s.status === "paused"
-  )
-  const bytesDone =
-    job.total != null ? job.downloaded : (activeStep?.bytesDone ?? 0)
-  const bytesTotal = job.total ?? activeStep?.bytesTotal ?? null
-  const remain =
-    bytesTotal != null && speedBps > 0 ? (bytesTotal - bytesDone) / speedBps : 0
-  const etaLabel =
-    job.status === "running" && speedBps > MIN_ETA_SPEED_BPS && remain > 0
-      ? ` · ${formatEta(remain)}`
-      : ""
-
   if (queued) {
     return (
       <div className="overflow-hidden rounded-2xl border border-border/60 bg-card/40">
         <div className="flex items-center justify-between gap-3 px-4 py-3.5">
           <p className="truncate font-mono text-sm font-medium">{job.title}</p>
-          <span className="shrink-0 font-mono text-[11px] text-muted-foreground uppercase">
+          <SectionLabel mono as="span" className="shrink-0">
             Queued
-          </span>
+          </SectionLabel>
         </div>
       </div>
     )
   }
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-primary/30 bg-card/80">
-      <div className="space-y-4 p-4">
-        <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <p className="flex items-center gap-1.5 truncate font-mono text-sm font-medium">
-              {job.status === "paused" ? (
-                <PauseIcon className="size-3.5 shrink-0 text-primary" />
-              ) : (
-                <Spinner className="size-3.5 shrink-0 text-primary" />
-              )}
-              {job.title}
-            </p>
-          </div>
-          <div className="flex shrink-0 gap-2">
-            {job.status === "paused" ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="rounded-full before:hidden"
-                onClick={() =>
-                  void resumeDownload(job.id).catch((e: unknown) =>
-                    notifyHostError(e, "Could not resume")
-                  )
-                }
-              >
-                <PlayIcon />
-                Resume
-              </Button>
-            ) : (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="rounded-full before:hidden"
-                onClick={() =>
-                  void pauseDownload(job.id).catch((e: unknown) =>
-                    notifyHostError(e, "Could not pause")
-                  )
-                }
-              >
-                <PauseIcon />
-                Pause
-              </Button>
-            )}
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="rounded-full before:hidden"
-              onClick={() =>
-                void cancelDownload(job.id).catch((e: unknown) =>
-                  notifyHostError(e, "Could not cancel")
-                )
-              }
-            >
-              <XIcon />
-              Cancel
-            </Button>
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          <div className="relative">
-            <Progress value={pct ?? 0} className="gap-0">
-              <ProgressTrack
-                className={cn(
-                  "h-3 rounded-full bg-white/[0.06]",
-                  pct == null && "border border-white/[0.06]"
-                )}
-              >
-                <ProgressIndicator
-                  className={cn(
-                    "rounded-full",
-                    pct == null ? "opacity-0" : "duration-300"
-                  )}
-                />
-              </ProgressTrack>
-            </Progress>
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 font-mono text-[11px] text-muted-foreground tabular-nums">
-            <span>
-              {bytesTotal != null
-                ? `${formatBytes(bytesDone)} / ${formatBytes(bytesTotal)}${etaLabel}`
-                : bytesDone > 0
-                  ? `${formatBytes(bytesDone)}${etaLabel}`
-                  : activeStep?.stepKind === "http"
-                    ? "Preparing…"
-                    : "Working…"}
-            </span>
-            <span className="text-foreground/85">
-              {pct != null ? `${Math.min(100, pct).toFixed(2)}%` : "-"}
-            </span>
-          </div>
-        </div>
-
-        {job.steps.length > 1 ? (
-          <ul className="space-y-1.5 border-t border-border/50 pt-3">
-            {job.steps.map((step) => {
-              const isActive =
-                step.status === "running" || step.status === "paused"
-              return (
-                <li
-                  key={step.id}
-                  className={cn(
-                    "flex items-center justify-between gap-3 font-mono text-[11px]",
-                    isActive
-                      ? "text-foreground"
-                      : step.status === "done"
-                        ? "text-muted-foreground"
-                        : "text-muted-foreground/80"
-                  )}
-                >
-                  <span className="min-w-0 truncate">{step.label}</span>
-                  <span className="shrink-0 tabular-nums">
-                    {step.status === "done"
-                      ? "Ready"
-                      : step.status === "error"
-                        ? "Failed"
-                        : isActive
-                          ? "Running"
-                          : "Waiting"}
-                  </span>
-                </li>
-              )
-            })}
-          </ul>
-        ) : null}
-      </div>
-    </div>
+    <DownloadActiveJob
+      as="div"
+      active={job}
+      speedBps={speedBps}
+      onPause={(id) =>
+        void pauseDownload(id).catch((e: unknown) =>
+          notifyHostError(e, "Could not pause")
+        )
+      }
+      onResume={(id) =>
+        void resumeDownload(id).catch((e: unknown) =>
+          notifyHostError(e, "Could not resume")
+        )
+      }
+      onCancel={(id) =>
+        void cancelDownload(id).catch((e: unknown) =>
+          notifyHostError(e, "Could not cancel")
+        )
+      }
+    />
   )
 }

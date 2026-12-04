@@ -379,7 +379,7 @@ describe("CreatorPanel", () => {
     await userEvent.click(screen.getByRole("tab", { name: "LoRA" }))
     await waitFor(() => expect(screen.getByText("Empty")).toBeInTheDocument())
     await waitFor(() =>
-      expect(screen.getByText("5 arches")).toBeInTheDocument()
+      expect(screen.getByText("5 model families")).toBeInTheDocument()
     )
 
     await userEvent.click(screen.getByRole("tab", { name: "Blueprint" }))

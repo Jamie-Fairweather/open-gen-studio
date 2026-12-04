@@ -55,6 +55,12 @@ describe("DownloadHistoryList", () => {
     expect(screen.getAllByText("Failed").length).toBeGreaterThan(0)
     expect(screen.getAllByText("Cancelled").length).toBeGreaterThan(0)
     expect(screen.getAllByText("Paused").length).toBeGreaterThan(0)
+    // Done is green, not the lime kept for actions and selection (DESIGN.md).
+    const ready = screen
+      .getAllByText("Ready")
+      .find((el) => el.classList.contains("font-medium"))!
+    expect(ready).toHaveClass("text-success-foreground")
+    expect(ready).not.toHaveClass("text-primary")
   })
 
   it("says a failed download in plain words, with Copy diagnostics", () => {

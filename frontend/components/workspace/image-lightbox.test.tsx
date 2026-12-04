@@ -392,7 +392,10 @@ describe("ImageLightbox keys and stepping", () => {
     rerender(
       <ImageLightbox open onOpenChange={vi.fn()} src="/g1.png" viewKey="g1" />
     )
-    expect(screen.getByLabelText("Fit to screen")).toBeDisabled()
+    expect(screen.getByLabelText("Fit to screen")).toHaveAttribute(
+      "aria-disabled",
+      "true"
+    )
   })
 })
 
@@ -471,7 +474,10 @@ describe("ImageLightbox info panel and actions", () => {
     const before = screen.getByText(/^\d+%$/).textContent
     fireEvent.wheel(panel, { deltaY: -100 })
     expect(screen.getByText(/^\d+%$/).textContent).toBe(before)
-    expect(screen.getByLabelText("Fit to screen")).toBeDisabled()
+    expect(screen.getByLabelText("Fit to screen")).toHaveAttribute(
+      "aria-disabled",
+      "true"
+    )
   })
 
   it("reuses the prompt or all settings and closes; Delete is a button too", async () => {

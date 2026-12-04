@@ -61,7 +61,7 @@ export function SpecsStep({
         ) : null}
         <div className="overflow-hidden rounded-lg border border-border">
           <table className="w-full text-left text-sm">
-            <thead className="bg-muted/40 text-[0.6875rem] font-medium tracking-[0.06em] text-muted-foreground uppercase">
+            <thead className="bg-muted/40 text-2xs font-medium tracking-label text-muted-foreground uppercase">
               <tr>
                 <th className="px-3 py-2 font-medium"> </th>
                 <th className="px-3 py-2 font-medium">This PC</th>

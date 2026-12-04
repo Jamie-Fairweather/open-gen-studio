@@ -26,14 +26,29 @@ type GatedModelDialogProps = {
   onConfirm: () => Promise<void>
 }
 
-/** Ask the user to accept Hugging Face gated-model licenses, then continue. */
+/**
+ * Ask the user to accept Hugging Face gated-model licenses, then continue. Its state lives
+ * in the popup's content, which mounts per opening and stays through the close animation.
+ */
 export function GatedModelDialog({
   open,
   onOpenChange,
+  ...content
+}: GatedModelDialogProps) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogPopup className="max-w-md" showCloseButton>
+        <GatedModelDialogContent {...content} />
+      </DialogPopup>
+    </Dialog>
+  )
+}
+
+function GatedModelDialogContent({
   blueprintName,
   repos,
   onConfirm,
-}: GatedModelDialogProps) {
+}: Omit<GatedModelDialogProps, "open" | "onOpenChange">) {
   const [busy, setBusy] = useState(false)
 
   async function handleConfirm() {
@@ -52,66 +67,64 @@ export function GatedModelDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogPopup className="max-w-md" showCloseButton>
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <ShieldAlertIcon className="size-5 text-amber-500" />
-            Accept model terms
-          </DialogTitle>
-          <DialogDescription>
-            {blueprintName
-              ? `${blueprintName} uses gated Hugging Face models.`
-              : "This blueprint uses gated Hugging Face models."}{" "}
-            Open each model page, accept the license while signed in, then come
-            back here to continue downloading.
-          </DialogDescription>
-        </DialogHeader>
-        <DialogPanel className="flex flex-col gap-2">
-          {repos.length > 0 ? (
-            repos.map((repo) => (
-              <Button
-                key={repo.id}
-                type="button"
-                variant="outline"
-                size="sm"
-                className="w-full justify-between font-mono text-xs"
-                onClick={() => openUrl(repo.pageUrl)}
-              >
-                <span className="truncate">{repo.id}</span>
-                <ExternalLinkIcon className="size-3.5 shrink-0 opacity-70" />
-              </Button>
-            ))
-          ) : (
+    <>
+      <DialogHeader>
+        <DialogTitle className="flex items-center gap-2">
+          <ShieldAlertIcon className="size-5 text-warning" />
+          Accept model terms
+        </DialogTitle>
+        <DialogDescription>
+          {blueprintName
+            ? `${blueprintName} uses gated Hugging Face models.`
+            : "This blueprint uses gated Hugging Face models."}{" "}
+          Open each model page, accept the license while signed in, then come
+          back here to continue downloading.
+        </DialogDescription>
+      </DialogHeader>
+      <DialogPanel className="flex flex-col gap-2">
+        {repos.length > 0 ? (
+          repos.map((repo) => (
             <Button
+              key={repo.id}
               type="button"
               variant="outline"
               size="sm"
-              className="w-full justify-between"
-              onClick={() => openUrl("https://huggingface.co")}
+              className="w-full justify-between font-mono text-xs"
+              onClick={() => openUrl(repo.pageUrl)}
             >
-              Open Hugging Face
-              <ExternalLinkIcon className="size-3.5 opacity-70" />
+              <span className="truncate">{repo.id}</span>
+              <ExternalLinkIcon className="size-3.5 shrink-0 opacity-70" />
             </Button>
-          )}
-          <p className="text-[11px] text-muted-foreground">
-            Use the same Hugging Face account that owns the access token saved
-            in Settings.
-          </p>
-        </DialogPanel>
-        <DialogFooter>
-          <DialogClose render={<Button type="button" variant="outline" />}>
-            Cancel
-          </DialogClose>
+          ))
+        ) : (
           <Button
             type="button"
-            disabled={busy}
-            onClick={() => void handleConfirm()}
+            variant="outline"
+            size="sm"
+            className="w-full justify-between"
+            onClick={() => openUrl("https://huggingface.co")}
           >
-            {busy ? "Continuing…" : "I've accepted - continue"}
+            Open Hugging Face
+            <ExternalLinkIcon className="size-3.5 opacity-70" />
           </Button>
-        </DialogFooter>
-      </DialogPopup>
-    </Dialog>
+        )}
+        <p className="text-2xs text-muted-foreground">
+          Use the same Hugging Face account that owns the access token saved in
+          Settings.
+        </p>
+      </DialogPanel>
+      <DialogFooter>
+        <DialogClose render={<Button type="button" variant="outline" />}>
+          Cancel
+        </DialogClose>
+        <Button
+          type="button"
+          disabled={busy}
+          onClick={() => void handleConfirm()}
+        >
+          {busy ? "Continuing…" : "I've accepted - continue"}
+        </Button>
+      </DialogFooter>
+    </>
   )
 }

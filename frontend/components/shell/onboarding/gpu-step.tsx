@@ -2,15 +2,13 @@
 
 import { useState } from "react"
 import {
-  GpuVendorOptionDetails,
-  isRecommendedOption,
+  GpuVendorOptionList,
   vendorOptionsFromAdapters,
 } from "@/components/dialogs/gpu-vendor-dialog"
 import { OnboardingHostErrorAlert } from "@/components/shell/onboarding-error-alert"
 import { SETTING_GPU_VENDOR } from "@/components/studio/slices/setting-keys"
 import { Button } from "@/components/ui/button"
 import { setSetting, type GpuInfo, type GpuVendor } from "@/lib/host"
-import { OptionCard } from "./option-card"
 import { OnboardingStepFrame, useStageBusy } from "./step-frame"
 
 /**
@@ -79,21 +77,12 @@ export function GpuStep({
           <br />
           You can change your GPU selection later in Settings.
         </p>
-        <div className="flex flex-col gap-2">
-          {options.map((option, index) => (
-            <OptionCard
-              key={option.vendor}
-              selected={choice === option.vendor}
-              disabled={busy}
-              onSelect={() => setSelected(option.vendor)}
-            >
-              <GpuVendorOptionDetails
-                option={option}
-                recommended={isRecommendedOption(options, index)}
-              />
-            </OptionCard>
-          ))}
-        </div>
+        <GpuVendorOptionList
+          options={options}
+          selected={choice}
+          disabled={busy}
+          onSelect={setSelected}
+        />
         {error ? (
           <OnboardingHostErrorAlert
             fallbackTitle="Could not save GPU"

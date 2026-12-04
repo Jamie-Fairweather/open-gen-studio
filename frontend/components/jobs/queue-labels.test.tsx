@@ -73,7 +73,7 @@ describe("queue-labels", () => {
   })
 
   it("statusTone covers completed/failed/cancelled/default", () => {
-    expect(statusTone("completed")).toContain("emerald")
+    expect(statusTone("completed")).toContain("success")
     expect(statusTone("failed")).toContain("destructive")
     expect(statusTone("cancelled")).toContain("destructive")
     expect(statusTone("queued")).toContain("muted")

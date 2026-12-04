@@ -1,4 +1,10 @@
-import type { DownloadJobView, DownloadStatus } from "@/lib/host"
+import { MIN_ETA_SPEED_BPS } from "@/lib/download-thresholds"
+import { formatBytes, formatEta } from "@/lib/format"
+import type {
+  DownloadJobView,
+  DownloadStatus,
+  DownloadStepView,
+} from "@/lib/host"
 
 /**
  * Soften technical install status lines (git SHAs, repo folder names) for UI.
@@ -103,4 +109,46 @@ export function stepStatusIcon(status: DownloadStatus) {
   if (status === "error") return "!"
   if (status === "running" || status === "paused") return "●"
   return "○"
+}
+
+/** The step a job is working on (running, or paused mid-way), if any. */
+export function activeStepOf(
+  job: Pick<DownloadJobView, "steps"> | null | undefined
+): DownloadStepView | undefined {
+  return job?.steps.find((s) => s.status === "running" || s.status === "paused")
+}
+
+/** A live status line without its trailing percent ("Extracting… 20%" → "Extracting…"). */
+export function withoutTrailingPct(detail: string | null | undefined): string {
+  return detail?.replace(/\s*\d+(?:\.\d+)?\s*%\s*$/, "").trim() ?? ""
+}
+
+/**
+ * The bytes line under a job's progress bar: "1.2 GB / 4 GB · 12 MB/s · ETA 3m", or
+ * "Preparing…" before the first byte. Null while the active step is not a download
+ * (extract, configure, Python), so the caller shows its own work label. Speed and ETA
+ * show only while bytes are moving; a stalled transfer says so instead.
+ */
+export function transferLine(
+  job: DownloadJobView | null | undefined,
+  speedBps: number,
+  { stalled = false }: { stalled?: boolean } = {}
+): string | null {
+  const step = activeStepOf(job)
+  if (!job || step?.stepKind !== "http") return null
+  const bytesDone = job.total != null ? job.downloaded : step.bytesDone
+  const bytesTotal = job.total ?? step.bytesTotal ?? null
+  const remain =
+    bytesTotal != null && bytesTotal > bytesDone ? bytesTotal - bytesDone : 0
+  const transferring = job.status === "running"
+  const rate =
+    transferring && stalled
+      ? " · stalled, waiting for data…"
+      : transferring && speedBps > MIN_ETA_SPEED_BPS && remain > 0
+        ? ` · ${formatBytes(speedBps)}/s · ETA ${formatEta(remain / speedBps)}`
+        : ""
+  if (bytesTotal != null) {
+    return `${formatBytes(bytesDone)} / ${formatBytes(bytesTotal)}${rate}`
+  }
+  return bytesDone > 0 ? `${formatBytes(bytesDone)}${rate}` : "Preparing…"
 }

@@ -63,7 +63,7 @@ export function RefineUsduControls({
           <p className="text-sm font-medium tracking-tight">
             Ultimate SD Upscale
           </p>
-          <p className="text-[10px] text-muted-foreground">
+          <p className="text-3xs text-muted-foreground">
             {turboArch
               ? "Redraws the enlarged image tile by tile to add detail. Fast models overdo it easily, so keep Denoise low."
               : "Redraws the enlarged image tile by tile to add detail."}
@@ -130,7 +130,7 @@ export function RefineUsduControls({
 
           <div className="flex w-full flex-col gap-1.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] text-muted-foreground">Steps</span>
+              <span className="text-3xs text-muted-foreground">Steps</span>
               <span className="font-mono text-xs text-foreground tabular-nums">
                 {Math.round(usduSteps)}
               </span>
@@ -153,7 +153,7 @@ export function RefineUsduControls({
 
           <div className="flex w-full flex-col gap-1.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] text-muted-foreground">Denoise</span>
+              <span className="text-3xs text-muted-foreground">Denoise</span>
               <span className="font-mono text-xs text-foreground tabular-nums">
                 {usduDenoise.toFixed(2)}
               </span>

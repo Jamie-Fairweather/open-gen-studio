@@ -3,6 +3,7 @@
 import { RotateCcwIcon } from "lucide-react"
 import type { DownloadJobView } from "@/lib/host"
 import { HostErrorDetails } from "@/components/shell/host-error-details"
+import { SectionLabel } from "@/components/shell/section-label"
 import { Button } from "@/components/ui/button"
 import { explainError } from "@/lib/explain-error"
 import { cn } from "@/lib/utils"
@@ -32,9 +33,7 @@ export function DownloadHistoryList({
   return (
     <li className="pt-2">
       <div className="mb-2 flex items-center justify-between gap-3">
-        <p className="font-mono text-[11px] tracking-wide text-muted-foreground uppercase">
-          Recent
-        </p>
+        <SectionLabel mono>Recent</SectionLabel>
         {onClear ? (
           <Button
             type="button"
@@ -79,7 +78,7 @@ export function DownloadHistoryList({
               <span
                 className={cn(
                   "text-xs font-medium",
-                  job.status === "done" && "text-primary",
+                  job.status === "done" && "text-success-foreground",
                   job.status === "error" && "text-destructive",
                   (job.status === "cancelled" || job.status === "paused") &&
                     "text-muted-foreground"

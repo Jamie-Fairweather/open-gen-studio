@@ -3,6 +3,7 @@
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import { useEffect, useRef, useState } from "react"
 import { BrandMark } from "@/components/brand/brand-mark"
+import { SectionLabel } from "@/components/shell/section-label"
 import { Titlebar } from "@/components/shell/titlebar"
 import { useStudioStore } from "@/components/studio/store"
 import { useMediaQuery } from "@/hooks/use-media-query"
@@ -160,7 +161,7 @@ export function StartupOverlay() {
       <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center">
         <div
           aria-hidden
-          className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_60%_45%_at_50%_48%,#141416_0%,transparent_70%)]"
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_60%_45%_at_50%_48%,var(--card)_0%,transparent_70%)]"
         />
 
         <div
@@ -173,7 +174,7 @@ export function StartupOverlay() {
               : "translate-y-0 opacity-100"
           )}
         >
-          <div className="mb-7 flex size-14 items-center justify-center rounded-2xl border border-primary/25 bg-primary/10 shadow-[0_0_40px_-12px] shadow-primary/40">
+          <div className="mb-7 flex size-14 items-center justify-center rounded-2xl border border-border bg-card">
             <BrandMark className="size-7" />
           </div>
 
@@ -181,9 +182,7 @@ export function StartupOverlay() {
             Open Gen Studio
           </h1>
 
-          <p className="mt-3 text-[0.6875rem] font-medium tracking-[0.08em] text-muted-foreground uppercase">
-            Starting
-          </p>
+          <SectionLabel className="mt-3">Starting</SectionLabel>
         </div>
       </div>
     </div>

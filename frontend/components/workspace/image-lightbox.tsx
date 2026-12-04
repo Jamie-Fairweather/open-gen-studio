@@ -356,7 +356,7 @@ export function ImageLightbox({
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Backdrop
-          className="fixed inset-x-0 top-(--titlebar-height) bottom-0 z-50 bg-black/92 transition-opacity duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0 supports-backdrop-filter:backdrop-blur-sm"
+          className="fixed inset-x-0 top-(--titlebar-height) bottom-0 z-50 bg-background/92 transition-opacity duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0 supports-backdrop-filter:backdrop-blur-sm"
           data-slot="image-lightbox-backdrop"
         />
         <DialogPrimitive.Popup

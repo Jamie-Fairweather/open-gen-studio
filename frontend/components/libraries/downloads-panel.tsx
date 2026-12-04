@@ -7,6 +7,7 @@ import {
   StudioPanelBody,
   StudioPanelHeader,
 } from "@/components/shell"
+import { SectionLabel } from "@/components/shell/section-label"
 import { DownloadActiveJob } from "./download-active-job"
 import { DownloadHistoryList } from "./download-history-list"
 import { DownloadQueueList } from "./download-queue-list"
@@ -98,15 +99,13 @@ export function DownloadsPanel({
           <div className="flex flex-1 flex-col justify-center gap-10 py-6">
             <div className="space-y-4">
               <div className="flex items-end justify-between gap-4">
-                <p className="font-mono text-[11px] tracking-wide text-muted-foreground uppercase">
-                  Transfer
-                </p>
-                <p className="font-mono text-[11px] text-muted-foreground/80 tabular-nums">
+                <SectionLabel mono>Transfer</SectionLabel>
+                <p className="font-mono text-2xs text-muted-foreground/80 tabular-nums">
                   0 B / -
                 </p>
               </div>
               <TransferRail value={0} label="Download progress" idle />
-              <p className="font-mono text-[11px] text-muted-foreground/80">
+              <p className="font-mono text-2xs text-muted-foreground/80">
                 Waiting for a model download
               </p>
             </div>

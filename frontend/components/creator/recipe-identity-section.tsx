@@ -1,5 +1,6 @@
 "use client"
 
+import { SectionLabel } from "@/components/shell/section-label"
 import { Input } from "@/components/ui/input"
 import {
   Select,
@@ -18,9 +19,7 @@ import {
 import type { IdSuggestion } from "./pack-id"
 import { ARCH_ITEMS, type ArchKey } from "@/lib/creator-arches"
 
-const fieldLabel = "text-[11px] font-medium text-muted-foreground"
-const sectionTitle =
-  "text-[11px] font-semibold tracking-[0.08em] text-muted-foreground uppercase"
+const fieldLabel = "text-2xs font-medium text-muted-foreground"
 
 /** Blueprint name, id, architecture, description, and thumbnail — id is locked while editing. */
 export type RecipeIdentitySectionProps = {
@@ -77,9 +76,9 @@ export function RecipeIdentitySection({
 }: RecipeIdentitySectionProps) {
   return (
     <section className="space-y-2.5 rounded-xl border border-border/50 bg-muted/10 p-4">
-      <h2 className={sectionTitle}>
+      <SectionLabel as="h2">
         {editing ? "Edit blueprint" : "New blueprint"}
-      </h2>
+      </SectionLabel>
       <div className="space-y-1.5">
         <span className={fieldLabel}>Thumbnail</span>
         <CreatorThumbnailField
@@ -155,7 +154,7 @@ export function RecipeIdentitySection({
             </SelectPopup>
           </Select>
           {archHint ? (
-            <p className="text-[11px] leading-snug text-muted-foreground">
+            <p className="text-2xs leading-snug text-muted-foreground">
               {archHint}
             </p>
           ) : null}

@@ -147,7 +147,7 @@ export function SortableChip({
             {chipText(item)}
           </span>
           {item.prompt ? (
-            <span className="truncate text-[10px] leading-[12px] text-muted-foreground">
+            <span className="truncate text-3xs leading-[12px] text-muted-foreground">
               {item.label}
             </span>
           ) : null}
@@ -155,7 +155,7 @@ export function SortableChip({
         {isBlocked ? (
           <WithTooltip label={BLOCKED_BY_PAUSED_HINT}>
             <span
-              className="shrink-0 cursor-default font-mono text-[11px] leading-none text-warning-foreground tabular-nums"
+              className="shrink-0 cursor-default font-mono text-2xs leading-none text-warning-foreground tabular-nums"
               style={{ width: `${statusCh}ch` }}
             >
               {statusLabel(item, stepLabel, { blocked: true })}
@@ -166,7 +166,7 @@ export function SortableChip({
         ) : (
           <span
             className={cn(
-              "shrink-0 font-mono text-[11px] leading-none text-muted-foreground tabular-nums",
+              "shrink-0 font-mono text-2xs leading-none text-muted-foreground tabular-nums",
               running && !stopping && "text-primary",
               paused && "text-foreground/80"
             )}

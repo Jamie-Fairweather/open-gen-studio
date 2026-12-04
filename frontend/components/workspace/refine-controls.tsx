@@ -123,7 +123,7 @@ export function RefineControls({
             />
 
             {derived.isSupir ? (
-              <p className="text-[10px] text-muted-foreground">
+              <p className="text-3xs text-muted-foreground">
                 SUPIR downloads about 2.5 GB, plus the SDXL model it builds on
                 (about 7 GB), and needs a GPU with roughly 12 GB of VRAM or
                 more. Its license doesn&apos;t allow commercial use.

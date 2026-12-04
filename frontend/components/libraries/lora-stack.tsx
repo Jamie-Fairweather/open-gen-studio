@@ -118,7 +118,7 @@ export function LoraStack({
                         {formatStrength(entry.strength)}
                       </span>
                     ) : (
-                      <span className="shrink-0 text-[10px] text-muted-foreground">
+                      <span className="shrink-0 text-3xs text-muted-foreground">
                         {busy
                           ? "Downloading…"
                           : queued
@@ -148,7 +148,7 @@ export function LoraStack({
                       type="button"
                       size="sm"
                       variant="secondary"
-                      className="mt-0.5 h-8 w-full rounded-lg text-[11px]"
+                      className="mt-0.5 h-8 w-full rounded-lg text-2xs"
                       disabled={disabled || busy || queued}
                       onClick={() => {
                         if (!isRecipeArch(variantArch)) return
@@ -202,7 +202,7 @@ export function LoraStack({
             type="button"
             size="sm"
             variant="secondary"
-            className="h-8 w-full gap-1 rounded-lg text-[11px]"
+            className="h-8 w-full gap-1 rounded-lg text-2xs"
             disabled={disabled}
             onClick={onOpenLibrary}
           >

@@ -1,10 +1,14 @@
 import { RECIPE_ARCHES } from "@/lib/arch"
 
-/** One architecture row in a LoRA pack: arch id and download URL. */
+/**
+ * One architecture row in a LoRA pack: arch id, download URL, and the trigger words for
+ * that arch's file as typed (comma-separated; empty means the pack's words apply).
+ */
 export type VariantRow = {
   key: string
   arch: string
   url: string
+  triggerWords: string
 }
 
 /** Trigger words typed as a comma-separated list: trimmed, blanks and repeats dropped. */
@@ -16,12 +20,31 @@ export function parseTriggerWords(text: string): string[] {
   return [...new Set(words)]
 }
 
+/** Saved trigger words as the form shows them. */
+export function formatTriggerWords(words: readonly string[]): string {
+  return words.join(", ")
+}
+
+/**
+ * Trigger words to save from the typed `text`. When the text is exactly how `saved` was
+ * shown, `saved` comes back as it was (even a word holding a comma); otherwise the text
+ * is parsed.
+ */
+export function triggerWordsForSave(
+  text: string,
+  saved: readonly string[] | null | undefined
+): string[] {
+  if (saved != null && text === formatTriggerWords(saved)) return [...saved]
+  return parseTriggerWords(text)
+}
+
 /** Fresh variant row with a unique key; defaults to the first recipe arch. */
 export function newRow(partial?: Partial<VariantRow>): VariantRow {
   return {
     key: crypto.randomUUID(),
     arch: partial?.arch ?? RECIPE_ARCHES[0] ?? "krea2",
     url: partial?.url ?? "",
+    triggerWords: partial?.triggerWords ?? "",
   }
 }
 

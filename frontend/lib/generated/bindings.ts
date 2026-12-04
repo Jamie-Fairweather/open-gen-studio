@@ -157,6 +157,11 @@ export const commands = {
   uninstallBlueprint: (id: string) =>
     __TAURI_INVOKE<UninstallSummary>("uninstall_blueprint", { id }),
   listLoras: () => __TAURI_INVOKE<LoraPack[]>("list_loras"),
+  /**
+   *  LoRA pack folders the library leaves out because their manifest can't be used, each
+   *  with the reason, so the picker can say why a pack is missing.
+   */
+  listBrokenLoras: () => __TAURI_INVOKE<BrokenLoraPack[]>("list_broken_loras"),
   getLora: (id: string) => __TAURI_INVOKE<LoraPack>("get_lora", { id }),
   /**  Remove a LoRA variant's downloaded weight file if no other pack needs it. */
   uninstallLoraVariant: (id: string, arch: RecipeArch) =>
@@ -446,6 +451,16 @@ export type BlueprintSizes = Blueprint[]
 
 /**  `blueprints://updated` payload: the id of a Blueprint that was installed, saved or removed. */
 export type BlueprintsUpdated = string
+
+/**  A LoRA pack folder the library leaves out because its manifest can't be used. */
+export type BrokenLoraPack = {
+  /**  The pack's folder name (the id it would have). */
+  folder: string
+  /**  `"official"` | `"user"` */
+  source: string
+  /**  What is wrong with it, e.g. invalid JSON or an id that doesn't match the folder. */
+  reason: string
+}
 
 /**  One downloadable file suggested for a RecipeArch (latest published version). */
 export type CivitaiExpandedVariant = {
@@ -1031,6 +1046,10 @@ export type JobStopRequest =
 export type JobUpdated = Job
 
 export type LoraPack = {
+  /**
+   *  Id the app uses for this pack: the folder id, or `official@<id>` for an Official
+   *  pack whose id a Mine pack also uses (the Mine pack keeps the plain id).
+   */
   id: string
   name: string
   description: string

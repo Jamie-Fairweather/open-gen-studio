@@ -1,12 +1,20 @@
 use super::util::run_blocking;
 use crate::blueprints::UninstallSummary;
-use crate::loras::{self, LoraPack, SaveUserLoraArgs};
+use crate::loras::{self, BrokenLoraPack, LoraPack, SaveUserLoraArgs};
 use tauri::AppHandle;
 
 #[tauri::command]
 #[specta::specta]
 pub async fn list_loras(app: AppHandle) -> Result<Vec<LoraPack>, String> {
     run_blocking(move || loras::list_loras(&app)).await
+}
+
+/// LoRA pack folders the library leaves out because their manifest can't be used, each
+/// with the reason, so the picker can say why a pack is missing.
+#[tauri::command]
+#[specta::specta]
+pub async fn list_broken_loras(app: AppHandle) -> Result<Vec<BrokenLoraPack>, String> {
+    run_blocking(move || loras::list_broken_loras(&app)).await
 }
 
 #[tauri::command]

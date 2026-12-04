@@ -135,8 +135,8 @@ describe("creator lora sections", () => {
 
   it("variants add/remove, and never expand on paste or blur", async () => {
     let variants = [
-      { key: "k1", arch: "z-image", url: "" },
-      { key: "k2", arch: "custom-arch", url: "https://x" },
+      { key: "k1", arch: "z-image", url: "", triggerWords: "" },
+      { key: "k2", arch: "custom-arch", url: "https://x", triggerWords: "" },
     ]
     const setVariants = vi.fn((fn) => {
       variants = typeof fn === "function" ? fn(variants) : fn
@@ -186,6 +186,97 @@ describe("creator lora sections", () => {
     expect(variants).toHaveLength(2)
   })
 
+  it("identity offers the suggested free id after a taken id", async () => {
+    const onUseSuggestedId = vi.fn()
+    const props = {
+      editing: false,
+      busy: false,
+      loadingEdit: false,
+      thumbnailPath: null,
+      pendingThumb: null,
+      onPickThumbnail: vi.fn(),
+      onClearThumbnail: vi.fn(),
+      name: "Detail",
+      setName: vi.fn(),
+      id: "detail",
+      setIdTouched: vi.fn(),
+      setIdManual: vi.fn(),
+      triggerWords: "",
+      setTriggerWords: vi.fn(),
+      onUseSuggestedId,
+    }
+    const { rerender } = render(<CreatorLoraIdentitySection {...props} />)
+    expect(screen.queryByRole("button", { name: /^Use / })).toBeNull()
+
+    rerender(
+      <CreatorLoraIdentitySection
+        {...props}
+        idSuggestion={{ taken: "detail", suggestion: "detail-2" }}
+      />
+    )
+    expect(screen.getByText(/is taken/)).toHaveTextContent("detail is taken.")
+    await userEvent.click(screen.getByRole("button", { name: "Use detail-2" }))
+    expect(onUseSuggestedId).toHaveBeenCalledTimes(1)
+
+    rerender(
+      <CreatorLoraIdentitySection
+        {...props}
+        busy
+        idSuggestion={{ taken: "detail", suggestion: "detail-2" }}
+      />
+    )
+    expect(screen.getByRole("button", { name: "Use detail-2" })).toBeDisabled()
+  })
+
+  it("each variant row edits its own trigger words", () => {
+    const updateVariant = vi.fn()
+    render(
+      <CreatorLoraVariantsSection
+        variants={[
+          {
+            key: "k1",
+            arch: "flux",
+            url: "https://x/f",
+            triggerWords: "f_word",
+          },
+          { key: "k2", arch: "sdxl", url: "https://x/s", triggerWords: "" },
+        ]}
+        setVariants={vi.fn()}
+        usedArches={new Set(["flux", "sdxl"])}
+        busy={false}
+        loadingEdit={false}
+        expanding={false}
+        updateVariant={updateVariant}
+        fillFromCivitai={vi.fn()}
+      />
+    )
+    const flux = screen.getByLabelText("flux trigger words")
+    expect(flux).toHaveValue("f_word")
+    expect(screen.getByLabelText("sdxl trigger words")).toHaveValue("")
+    fireEvent.change(screen.getByLabelText("sdxl trigger words"), {
+      target: { value: "s_word, crisp" },
+    })
+    expect(updateVariant).toHaveBeenCalledWith("k2", {
+      triggerWords: "s_word, crisp",
+    })
+  })
+
+  it("trigger word inputs wait while a pack loads or CivitAI fills", () => {
+    render(
+      <CreatorLoraVariantsSection
+        variants={[{ key: "k1", arch: "flux", url: "", triggerWords: "" }]}
+        setVariants={vi.fn()}
+        usedArches={new Set(["flux"])}
+        busy={false}
+        loadingEdit
+        expanding={false}
+        updateVariant={vi.fn()}
+        fillFromCivitai={vi.fn()}
+      />
+    )
+    expect(screen.getByLabelText("flux trigger words")).toBeDisabled()
+  })
+
   it("shows Fill only for a CivitAI model page row", async () => {
     const fillFromCivitai = vi.fn(async () => {})
     const props = {
@@ -201,16 +292,23 @@ describe("creator lora sections", () => {
         {...props}
         expanding={false}
         variants={[
-          { key: "page", arch: "sdxl", url: "https://civitai.com/models/5/x" },
+          {
+            key: "page",
+            arch: "sdxl",
+            url: "https://civitai.com/models/5/x",
+            triggerWords: "",
+          },
           {
             key: "version",
             arch: "flux",
             url: "https://civitai.com/models/5/x?modelVersionId=9",
+            triggerWords: "",
           },
           {
             key: "dl",
             arch: "pony",
             url: "https://civitai.com/api/download/models/9",
+            triggerWords: "",
           },
         ]}
       />
@@ -225,7 +323,12 @@ describe("creator lora sections", () => {
         {...props}
         expanding
         variants={[
-          { key: "page", arch: "sdxl", url: "https://civitai.com/models/5/x" },
+          {
+            key: "page",
+            arch: "sdxl",
+            url: "https://civitai.com/models/5/x",
+            triggerWords: "",
+          },
         ]}
       />
     )
@@ -233,7 +336,7 @@ describe("creator lora sections", () => {
   })
 
   it("single row hides remove and caps add at recipe arch count", async () => {
-    let variants = [{ key: "only", arch: "z-image", url: "" }]
+    let variants = [{ key: "only", arch: "z-image", url: "", triggerWords: "" }]
     const setVariants = vi.fn((fn) => {
       variants = typeof fn === "function" ? fn(variants) : fn
     })
@@ -261,6 +364,7 @@ describe("creator lora sections", () => {
       key: `k${i}`,
       arch,
       url: "",
+      triggerWords: "",
     }))
     rerender(
       <CreatorLoraVariantsSection
@@ -280,7 +384,7 @@ describe("creator lora sections", () => {
   })
 
   it("add architecture uses first arch when all are used", async () => {
-    let variants = [{ key: "only", arch: "z-image", url: "" }]
+    let variants = [{ key: "only", arch: "z-image", url: "", triggerWords: "" }]
     const setVariants = vi.fn((fn) => {
       variants = typeof fn === "function" ? fn(variants) : fn
     })
@@ -311,7 +415,7 @@ describe("creator lora sections", () => {
     }))
     const { CreatorLoraVariantsSection: Section } =
       await import("./creator-lora-variants-section")
-    let variants = [{ key: "only", arch: "legacy", url: "" }]
+    let variants = [{ key: "only", arch: "legacy", url: "", triggerWords: "" }]
     const setVariants = vi.fn((fn) => {
       variants = typeof fn === "function" ? fn(variants) : fn
     })
@@ -338,7 +442,9 @@ describe("creator lora sections", () => {
   it("shows legacy arch option when row arch is not a recipe arch", () => {
     render(
       <CreatorLoraVariantsSection
-        variants={[{ key: "legacy", arch: "legacy-arch", url: "" }]}
+        variants={[
+          { key: "legacy", arch: "legacy-arch", url: "", triggerWords: "" },
+        ]}
         setVariants={vi.fn()}
         usedArches={new Set(["legacy-arch"])}
         busy={false}

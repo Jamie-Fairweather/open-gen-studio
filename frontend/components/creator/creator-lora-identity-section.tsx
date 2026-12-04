@@ -1,9 +1,11 @@
 "use client"
 
+import { CreatorIdSuggestion } from "./creator-id-suggestion"
 import {
   CreatorThumbnailField,
   type PendingThumbnail,
 } from "./creator-thumbnail-field"
+import type { IdSuggestion } from "./pack-id"
 import { Input } from "@/components/ui/input"
 
 /** Props for the Creator LoRA identity fields (name, id, trigger words, thumbnail). */
@@ -23,6 +25,11 @@ export type CreatorLoraIdentitySectionProps = {
   id: string
   setIdTouched: (touched: boolean) => void
   setIdManual: (id: string) => void
+  /** Set after a save refused the id as taken: offers the suggested free id. */
+  idSuggestion?: IdSuggestion | null
+  /** Put the suggested free id in the Id field. */
+  onUseSuggestedId?: () => void
+  /** The pack's trigger words, used for every arch without its own. */
   triggerWords: string
   setTriggerWords: (text: string) => void
 }
@@ -41,6 +48,8 @@ export function CreatorLoraIdentitySection({
   id,
   setIdTouched,
   setIdManual,
+  idSuggestion = null,
+  onUseSuggestedId,
   triggerWords,
   setTriggerWords,
 }: CreatorLoraIdentitySectionProps) {
@@ -77,8 +86,16 @@ export function CreatorLoraIdentitySection({
         }}
         className="font-mono text-sm"
       />
+      {idSuggestion && onUseSuggestedId ? (
+        <CreatorIdSuggestion
+          taken={idSuggestion.taken}
+          suggestion={idSuggestion.suggestion}
+          disabled={busy}
+          onUse={onUseSuggestedId}
+        />
+      ) : null}
       <Input
-        placeholder="Trigger words, separated by commas (optional)"
+        placeholder="Trigger words for every architecture, separated by commas (optional)"
         aria-label="Trigger words"
         value={triggerWords}
         disabled={loadingEdit}

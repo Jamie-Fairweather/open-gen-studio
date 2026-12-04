@@ -9,7 +9,7 @@ use tauri_specta::Event;
 use crate::blueprints::UninstallSummary;
 use crate::model_uninstall::{self, Target};
 
-use super::catalog::{load_manifest, validate_id, variant_for_arch, variant_rel_path};
+use super::catalog::{load_manifest, validate_ref, variant_for_arch, variant_rel_path};
 use super::types::LoraVariant;
 
 /// The files `variants` name, as paths under the models folder. A variant that could point
@@ -31,7 +31,7 @@ pub fn uninstall_variant(
     id: &str,
     arch: &str,
 ) -> Result<UninstallSummary, String> {
-    validate_id(id)?;
+    validate_ref(id)?;
     let (_dir, manifest, _source) = load_manifest(app, id)?;
     let variant = variant_for_arch(&manifest, arch)?;
     let summary = model_uninstall::uninstall(
@@ -52,7 +52,7 @@ pub fn uninstall_variant(
 /// # Errors
 /// When the pack is not found, or removal is refused (see [`model_uninstall::uninstall`]).
 pub fn uninstall_all_variants(app: &AppHandle, id: &str) -> Result<UninstallSummary, String> {
-    validate_id(id)?;
+    validate_ref(id)?;
     let (_dir, manifest, _source) = load_manifest(app, id)?;
     let summary = model_uninstall::uninstall(
         app,

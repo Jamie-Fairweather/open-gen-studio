@@ -57,6 +57,7 @@ commands.allow = [
   "list_blueprints",
   "uninstall_blueprint",
   "list_loras",
+  "list_broken_loras",
   "get_lora",
   "uninstall_lora_variant",
   "save_user_lora",

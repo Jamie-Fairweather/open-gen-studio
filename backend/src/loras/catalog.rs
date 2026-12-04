@@ -1,13 +1,19 @@
 //! LoRA catalog listing and manifest loading.
+//!
+//! Packs are keyed by origin and id, the same way Blueprints are: when a Mine pack and an
+//! Official one share an id, the Mine pack keeps the plain id and the Official copy is
+//! listed and loaded as `official@<id>` (see [`crate::user_packs::official_ref`]).
 
 use crate::model_assets::{InstalledModels, KnownFile};
 use crate::model_uninstall::{PackFiles, PackRef};
 use crate::safe_path;
+use crate::user_packs::{official_ref, split_ref};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::{path::BaseDirectory, AppHandle, Manager};
 
-use super::types::{LoraManifestFile, LoraPack, LoraVariant, LoraVariantInfo};
+use super::types::{BrokenLoraPack, LoraManifestFile, LoraPack, LoraVariant, LoraVariantInfo};
 
 pub fn official_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let mut candidates: Vec<PathBuf> = Vec::new();
@@ -57,12 +63,19 @@ pub fn open_user_loras_dir(app: &AppHandle) -> Result<String, String> {
     Ok(crate::blueprints::path_for_asset_protocol(dir))
 }
 
+/// Errors unless `id` can be a LoRA pack folder name.
 pub(crate) fn validate_id(id: &str) -> Result<(), String> {
-    // A pack id is a folder name; `.` or `C:x` would name a different folder.
-    if id.starts_with('_') || safe_path::safe_file_name(id).is_err() {
+    // A pack id is a folder name; `.` or `C:x` would name a different folder. `@` is
+    // kept for `official@<id>` references, so no real id may hold it.
+    if id.starts_with('_') || id.contains('@') || safe_path::safe_file_name(id).is_err() {
         return Err(format!("invalid LoRA id: {id}"));
     }
     Ok(())
+}
+
+/// Errors unless `lora_ref` is a valid list id: a plain id or `official@<id>`.
+pub(crate) fn validate_ref(lora_ref: &str) -> Result<(), String> {
+    validate_id(split_ref(lora_ref).0)
 }
 
 /// Folder a variant's file lives in, relative to the models folder (`loras` by default).
@@ -96,9 +109,10 @@ pub(crate) fn variant_ready(installed: &InstalledModels, v: &LoraVariant) -> boo
 
 /// Read and check the pack in `dir`, whose folder name is `id`. Every list and load goes
 /// through here, so a pack the list shows is one generate can load. Errors name the pack
-/// and say what is wrong (unreadable, invalid JSON, id not matching its folder, no
-/// variants, an empty strength range, or a malformed `sha256`).
+/// and say what is wrong (a folder name that can't be an id, unreadable, invalid JSON, id
+/// not matching its folder, no variants, an empty strength range, or a malformed `sha256`).
 pub(crate) fn read_manifest(dir: &Path, id: &str) -> Result<LoraManifestFile, String> {
+    validate_id(id)?;
     let raw = fs::read_to_string(dir.join("manifest.json"))
         .map_err(|e| format!("LoRA '{id}': could not read manifest.json ({e})"))?;
     let m: LoraManifestFile = serde_json::from_str(&raw)
@@ -128,12 +142,51 @@ pub(crate) fn read_manifest(dir: &Path, id: &str) -> Result<LoraManifestFile, St
     Ok(m)
 }
 
-fn read_pack(
-    dir: &Path,
-    m: LoraManifestFile,
-    source: &str,
-    installed: &InstalledModels,
-) -> LoraPack {
+/// A valid pack found on disk, ready to be turned into a list row.
+struct ListEntry {
+    /// Id the rest of the app uses for this pack (plain, or `official@<id>`).
+    id: String,
+    source: &'static str,
+    dir: PathBuf,
+    manifest: LoraManifestFile,
+}
+
+/// Every valid pack from both sides. Nothing is hidden on an id clash: the Mine pack keeps
+/// the plain id (as loads do) and the Official copy gets its `official@` id.
+fn list_entries(
+    official: Vec<(PathBuf, LoraManifestFile)>,
+    user: Vec<(PathBuf, LoraManifestFile)>,
+) -> Vec<ListEntry> {
+    let user_ids: HashSet<String> = user.iter().map(|(_, m)| m.id.clone()).collect();
+    let official = official.into_iter().map(|(dir, manifest)| {
+        let id = if user_ids.contains(&manifest.id) {
+            official_ref(&manifest.id)
+        } else {
+            manifest.id.clone()
+        };
+        ListEntry {
+            id,
+            source: "official",
+            dir,
+            manifest,
+        }
+    });
+    let user = user.into_iter().map(|(dir, manifest)| ListEntry {
+        id: manifest.id.clone(),
+        source: "user",
+        dir,
+        manifest,
+    });
+    official.chain(user).collect()
+}
+
+fn read_pack(entry: ListEntry, installed: &InstalledModels) -> LoraPack {
+    let ListEntry {
+        id,
+        source,
+        dir,
+        manifest: m,
+    } = entry;
     let variants: Vec<LoraVariantInfo> = m
         .variants
         .iter()
@@ -159,7 +212,7 @@ fn read_pack(
     arches.dedup();
     LoraPack {
         default_strength: m.clamp_strength(m.default_strength),
-        id: m.id,
+        id,
         name: m.name,
         description: m.description,
         source: source.into(),
@@ -170,60 +223,123 @@ fn read_pack(
         variant_count: variants.len() as u32,
         variants_ready: variants_ready as u32,
         variants,
-        thumbnail_path: crate::thumbnails::find_in_dir(dir)
+        thumbnail_path: crate::thumbnails::find_in_dir(&dir)
             .map(crate::blueprints::path_for_asset_protocol),
     }
 }
 
-/// Valid packs under `root`, as list rows.
-fn scan_root(root: &Path, source: &str, installed: &InstalledModels) -> Vec<LoraPack> {
-    scan_manifests(root)
+/// List rows for every valid pack, sorted by name. On a name tie Mine comes before
+/// Official, then by id, so the order never depends on folder order on disk.
+fn list_packs(
+    official: Vec<(PathBuf, LoraManifestFile)>,
+    user: Vec<(PathBuf, LoraManifestFile)>,
+    installed: &InstalledModels,
+) -> Vec<LoraPack> {
+    let mut out: Vec<LoraPack> = list_entries(official, user)
         .into_iter()
-        .map(|(dir, manifest)| read_pack(&dir, manifest, source, installed))
-        .collect()
+        .map(|entry| read_pack(entry, installed))
+        .collect();
+    out.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| (a.source != "user").cmp(&(b.source != "user")))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    out
 }
 
-/// Every valid pack folder under `root` with its manifest. A pack that fails
-/// [`read_manifest`] is left out and logged (never silently dropped); `_template` folders
-/// are skipped quietly.
-fn scan_manifests(root: &Path) -> Vec<(PathBuf, LoraManifestFile)> {
-    scan_manifests_with_failures(root).0
+/// What one root (Official or Mine) holds: the packs that load, and the folders that
+/// don't with the reason.
+#[derive(Default)]
+struct ScannedRoot {
+    packs: Vec<(PathBuf, LoraManifestFile)>,
+    broken: Vec<BrokenLoraPack>,
 }
 
-/// [`scan_manifests`], plus the pack folders it left out because they couldn't be read.
-fn scan_manifests_with_failures(root: &Path) -> (Vec<(PathBuf, LoraManifestFile)>, Vec<PathBuf>) {
+/// Every pack folder under `root`, checked with the same [`read_manifest`] every load
+/// uses. A pack that fails it is left out of `packs` and reported in `broken` (and the
+/// log), never silently dropped; `_template` folders are skipped quietly.
+fn scan_root(root: &Path, source: &str) -> ScannedRoot {
+    let mut out = ScannedRoot::default();
     let Ok(entries) = fs::read_dir(root) else {
-        return (Vec::new(), Vec::new());
+        return out;
     };
-    let mut out = Vec::new();
-    let mut failed = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
         if !path.join("manifest.json").is_file() {
             continue;
         }
-        let Some(folder) = path.file_name().and_then(|s| s.to_str()) else {
-            log::warn!("skipping LoRA {}: folder name is not UTF-8", path.display());
-            failed.push(path);
-            continue;
-        };
+        let folder = entry.file_name().to_string_lossy().into_owned();
         if folder.starts_with('_') {
             continue;
         }
-        match read_manifest(&path, folder) {
-            Ok(manifest) => out.push((path, manifest)),
-            Err(e) => {
-                log::warn!("skipping LoRA {}: {e}", path.display());
-                failed.push(path);
+        let read = match path.file_name().and_then(|s| s.to_str()) {
+            Some(id) => read_manifest(&path, id),
+            None => Err(format!("LoRA folder '{folder}': name is not UTF-8")),
+        };
+        match read {
+            Ok(manifest) => out.packs.push((path, manifest)),
+            Err(reason) => {
+                log::warn!("skipping LoRA {}: {reason}", path.display());
+                out.broken.push(BrokenLoraPack {
+                    folder,
+                    source: source.into(),
+                    reason,
+                });
             }
         }
     }
-    (out, failed)
+    out
 }
 
-/// LoRA pack folders that couldn't be read, or the Official folder when it can't be found.
-/// Their files are missing from [`pack_files`], so a clean-up that deletes the files no pack
-/// lists must not run while this is non-empty.
+/// Valid packs in the Official folder (none when it can't be found) and the Mine folder.
+fn scan_both(app: &AppHandle) -> (ScannedRoot, ScannedRoot) {
+    let official = official_dir(app)
+        .map(|d| scan_root(&d, "official"))
+        .unwrap_or_default();
+    let user = user_dir(app)
+        .map(|d| scan_root(&d, "user"))
+        .unwrap_or_default();
+    (official, user)
+}
+
+/// Official + Mine LoRA packs. When both have a pack with the same id, both are listed:
+/// the Mine pack keeps the plain id and the Official one is listed as `official@<id>`.
+///
+/// # Errors
+/// When the install ledger or the Mine folder can't be opened.
+pub fn list_loras(app: &AppHandle) -> Result<Vec<LoraPack>, String> {
+    let installed = InstalledModels::load(app)?;
+    let official = official_dir(app)
+        .map(|d| scan_root(&d, "official").packs)
+        .unwrap_or_default();
+    let user = scan_root(&user_dir(app)?, "user").packs;
+    Ok(list_packs(official, user, &installed))
+}
+
+/// Pack folders [`list_loras`] leaves out because their manifest can't be used, each with
+/// the reason, sorted by folder name.
+///
+/// # Errors
+/// When the Mine folder can't be opened.
+pub fn list_broken_loras(app: &AppHandle) -> Result<Vec<BrokenLoraPack>, String> {
+    let mut out = official_dir(app)
+        .map(|d| scan_root(&d, "official").broken)
+        .unwrap_or_default();
+    out.extend(scan_root(&user_dir(app)?, "user").broken);
+    out.sort_by(|a, b| {
+        a.folder
+            .to_lowercase()
+            .cmp(&b.folder.to_lowercase())
+            .then_with(|| a.source.cmp(&b.source))
+    });
+    Ok(out)
+}
+
+/// LoRA pack folders that couldn't be read, or the Official or Mine folder when it can't be
+/// found. Their files are missing from [`pack_files`], so a clean-up that deletes the files
+/// no pack lists must not run while this is non-empty.
 pub(crate) fn unreadable_packs(app: &AppHandle) -> Vec<String> {
     let official = match official_dir(app) {
         Ok(dir) => dir,
@@ -233,38 +349,25 @@ pub(crate) fn unreadable_packs(app: &AppHandle) -> Vec<String> {
         Ok(dir) => dir,
         Err(e) => return vec![e],
     };
-    scan_manifests_with_failures(&official)
-        .1
-        .into_iter()
-        .chain(scan_manifests_with_failures(&user).1)
-        .map(|p| p.display().to_string())
+    [(official, "official"), (user, "user")]
+        .iter()
+        .flat_map(|(dir, source)| {
+            scan_root(dir, source)
+                .broken
+                .into_iter()
+                .map(move |b| dir.join(b.folder).display().to_string())
+        })
         .collect()
-}
-
-pub fn list_loras(app: &AppHandle) -> Result<Vec<LoraPack>, String> {
-    let installed = InstalledModels::load(app)?;
-    let mut out = Vec::new();
-    if let Ok(official) = official_dir(app) {
-        out.extend(scan_root(&official, "official", &installed));
-    }
-    out.extend(scan_root(&user_dir(app)?, "user", &installed));
-    out.sort_by_key(|p| p.name.to_lowercase());
-    Ok(out)
 }
 
 /// Every downloadable variant file of an Official or Mine pack, for the install ledger's
 /// one-time back-fill. Variants with no URL or an unsafe path are left out.
 pub(crate) fn download_files(app: &AppHandle) -> Vec<KnownFile> {
-    let mut roots = Vec::new();
-    if let Ok(dir) = official_dir(app) {
-        roots.push(dir);
-    }
-    if let Ok(dir) = user_dir(app) {
-        roots.push(dir);
-    }
-    roots
-        .iter()
-        .flat_map(|root| scan_manifests(root))
+    let (official, user) = scan_both(app);
+    official
+        .packs
+        .into_iter()
+        .chain(user.packs)
         .flat_map(|(_, manifest)| manifest.variants)
         .filter(|v| !v.url.trim().is_empty())
         .filter_map(|v| {
@@ -276,25 +379,23 @@ pub(crate) fn download_files(app: &AppHandle) -> Vec<KnownFile> {
         .collect()
 }
 
-/// Every variant of every Official and Mine pack as its own pack of one file, for the
-/// uninstall protect set. Variants with an unsafe path are left out (never installed).
+/// Every variant of every listed pack (by its list id) as its own pack of one file, for
+/// the uninstall protect set. Variants with an unsafe path are left out (never installed).
 pub(crate) fn pack_files(app: &AppHandle) -> Vec<PackFiles> {
-    let mut roots = Vec::new();
-    if let Ok(dir) = official_dir(app) {
-        roots.push(dir);
-    }
-    if let Ok(dir) = user_dir(app) {
-        roots.push(dir);
-    }
+    let (official, user) = scan_both(app);
+    pack_files_of(list_entries(official.packs, user.packs))
+}
+
+fn pack_files_of(entries: Vec<ListEntry>) -> Vec<PackFiles> {
     let mut out = Vec::new();
-    for (_, manifest) in roots.iter().flat_map(|root| scan_manifests(root)) {
-        for v in &manifest.variants {
+    for entry in entries {
+        for v in &entry.manifest.variants {
             let Ok(rel) = variant_rel_path(v) else {
                 continue;
             };
             out.push(PackFiles {
                 pack: PackRef::Lora {
-                    id: manifest.id.clone(),
+                    id: entry.id.clone(),
                     arch: v.arch.clone(),
                 },
                 files: vec![KnownFile {
@@ -307,30 +408,56 @@ pub(crate) fn pack_files(app: &AppHandle) -> Vec<PackFiles> {
     out
 }
 
+/// One pack by list id (plain, or `official@<id>`), exactly as [`list_loras`] shows it.
+///
+/// # Errors
+/// The id is invalid or no listed pack has it.
 pub fn get_lora(app: &AppHandle, id: &str) -> Result<LoraPack, String> {
-    validate_id(id)?;
+    validate_ref(id)?;
     list_loras(app)?
         .into_iter()
         .find(|p| p.id == id)
         .ok_or_else(|| format!("LoRA not found: {id}"))
 }
 
+/// Load a pack's folder, manifest and side (`"user"` | `"official"`) by list id (see
+/// [`locate_in`]).
 pub(crate) fn load_manifest(
     app: &AppHandle,
     id: &str,
 ) -> Result<(PathBuf, LoraManifestFile, String), String> {
+    let user = user_dir(app).ok();
+    let official = official_dir(app).ok();
+    let (dir, manifest, source) = locate_in(user.as_deref(), official.as_deref(), id)?;
+    Ok((dir, manifest, source.into()))
+}
+
+/// Find a pack by list id: Mine first, then Official; `official@<id>` only looks at
+/// Official. A folder whose manifest fails [`read_manifest`] is skipped exactly like the
+/// list skips it, so a plain id falls through to the Official copy the list shows.
+fn locate_in(
+    user: Option<&Path>,
+    official: Option<&Path>,
+    lora_ref: &str,
+) -> Result<(PathBuf, LoraManifestFile, &'static str), String> {
+    let (id, official_only) = split_ref(lora_ref);
     validate_id(id)?;
-    let user = user_dir(app)?.join(id);
-    if user.join("manifest.json").is_file() {
-        let m = read_manifest(&user, id)?;
-        return Ok((user, m, "user".into()));
+    let user = if official_only { None } else { user };
+    let mut first_error = None;
+    for (root, source) in [(user, "user"), (official, "official")] {
+        let Some(root) = root else { continue };
+        let dir = root.join(id);
+        if !dir.join("manifest.json").is_file() {
+            continue;
+        }
+        match read_manifest(&dir, id) {
+            Ok(manifest) => return Ok((dir, manifest, source)),
+            Err(e) => {
+                first_error.get_or_insert(e);
+            }
+        }
     }
-    let official = official_dir(app)?.join(id);
-    if official.join("manifest.json").is_file() {
-        let m = read_manifest(&official, id)?;
-        return Ok((official, m, "official".into()));
-    }
-    Err(format!("LoRA not found: {id}"))
+    Err(first_error.unwrap_or_else(|| format!("LoRA not found: {lora_ref}")))
 }
 
 pub(crate) fn variant_for_arch<'a>(
@@ -393,13 +520,39 @@ mod tests {
                 "the flux variant has an invalid sha256",
             ),
         ];
-        for (folder, manifest, want) in broken {
+        for (folder, manifest, want) in &broken {
             write_pack(&root, folder, manifest);
             let err = read_manifest(&root.join(folder), folder).unwrap_err();
             assert!(err.contains(want), "{folder}: {err}");
         }
+        // `@` is kept for `official@` references, so a folder holding it is no pack.
+        write_pack(
+            &root,
+            "official@good",
+            r#"{"id":"official@good","name":"x","variants":[{"arch":"flux","filename":"a"}]}"#,
+        );
 
-        let packs = scan_root(&root, "user", &InstalledModels::empty(&root));
+        let scanned = scan_root(&root, "user");
+        // Every broken folder is reported with the same reason a load gives.
+        let mut reported: Vec<(&str, &str)> = scanned
+            .broken
+            .iter()
+            .map(|b| (b.folder.as_str(), b.source.as_str()))
+            .collect();
+        reported.sort();
+        let mut want: Vec<(&str, &str)> = broken.iter().map(|(f, _, _)| (*f, "user")).collect();
+        want.push(("official@good", "user"));
+        want.sort();
+        assert_eq!(reported, want);
+        for b in &scanned.broken {
+            let expected = broken
+                .iter()
+                .find(|(f, _, _)| *f == b.folder)
+                .map_or("invalid LoRA id", |(_, _, want)| want);
+            assert!(b.reason.contains(expected), "{}: {}", b.folder, b.reason);
+        }
+
+        let packs = list_packs(Vec::new(), scanned.packs, &InstalledModels::empty(&root));
         let ids: Vec<&str> = packs.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(ids, vec!["good"]);
         let pack = &packs[0];
@@ -409,18 +562,6 @@ mod tests {
         // Each variant carries only its own words; empty means the pack's apply.
         assert!(pack.variants[0].trigger_words.is_empty());
         assert_eq!(pack.variants[1].trigger_words, vec!["k_word"]);
-
-        // The broken ones are reported, so Storage won't treat their files as unused.
-        let mut failed: Vec<String> = scan_manifests_with_failures(&root)
-            .1
-            .iter()
-            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
-            .collect();
-        failed.sort();
-        assert_eq!(
-            failed,
-            ["bad-hash", "empty", "not-json", "renamed", "upside-down"]
-        );
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -474,10 +615,144 @@ mod tests {
             assert!(validate_id(ok).is_ok(), "{ok}");
         }
         for bad in [
-            "", ".", "..", "_example", "a/b", "a\\b", "C:x", "a:b", "\\x",
+            "", ".", "..", "_example", "a/b", "a\\b", "C:x", "a:b", "\\x", "a@b",
         ] {
             assert!(validate_id(bad).is_err(), "{bad:?}");
         }
+        // A list id may name the Official copy, but only of a valid id.
+        assert!(validate_ref("official@detail-boost").is_ok());
+        for bad in [
+            "official@",
+            "official@../x",
+            "official@official@x",
+            "mine@x",
+        ] {
+            assert!(validate_ref(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    fn flux_manifest(id: &str, name: &str, filename: &str) -> String {
+        serde_json::json!({
+            "id": id,
+            "name": name,
+            "variants": [{ "arch": "flux", "filename": filename }],
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn mine_and_official_with_the_same_id_are_both_listed_and_loadable() {
+        let root = crate::user_packs::tests::temp_root("lora-list-clash");
+        let (user, official) = (root.join("user"), root.join("official"));
+        write_pack(
+            &official,
+            "detail",
+            &flux_manifest("detail", "Detail", "official.safetensors"),
+        );
+        write_pack(
+            &official,
+            "grain",
+            &flux_manifest("grain", "Grain", "grain.safetensors"),
+        );
+        write_pack(
+            &user,
+            "detail",
+            &flux_manifest("detail", "Detail", "mine.safetensors"),
+        );
+
+        let packs = list_packs(
+            scan_root(&official, "official").packs,
+            scan_root(&user, "user").packs,
+            &InstalledModels::empty(&root),
+        );
+        let rows: Vec<(&str, &str, &str)> = packs
+            .iter()
+            .map(|p| {
+                (
+                    p.id.as_str(),
+                    p.source.as_str(),
+                    p.variants[0].filename.as_str(),
+                )
+            })
+            .collect();
+        // Same name: Mine first. Each copy keeps its own variant files.
+        assert_eq!(
+            rows,
+            vec![
+                ("detail", "user", "mine.safetensors"),
+                ("official@detail", "official", "official.safetensors"),
+                ("grain", "official", "grain.safetensors"),
+            ]
+        );
+
+        // Every listed id loads the same pack the list showed.
+        for pack in &packs {
+            let (_, manifest, source) = locate_in(Some(&user), Some(&official), &pack.id)
+                .unwrap_or_else(|e| panic!("{}: {e}", pack.id));
+            assert_eq!(source, pack.source, "{}", pack.id);
+            assert_eq!(
+                manifest.variants[0].filename, pack.variants[0].filename,
+                "{}",
+                pack.id
+            );
+        }
+        assert!(locate_in(Some(&user), Some(&official), "official@../x").is_err());
+        assert!(locate_in(Some(&user), Some(&official), "missing").is_err());
+        // `official@` never falls back to the Mine copy.
+        assert!(locate_in(Some(&user), None, "official@detail").is_err());
+
+        // Each copy protects its own files: removing Mine's variant is not removing
+        // Official's, because their pack refs differ.
+        let entries = list_entries(
+            scan_root(&official, "official").packs,
+            scan_root(&user, "user").packs,
+        );
+        let mut refs: Vec<String> = pack_files_of(entries)
+            .into_iter()
+            .map(|p| match p.pack {
+                PackRef::Lora { id, arch } => format!("{id}:{arch}"),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        refs.sort();
+        assert_eq!(
+            refs,
+            vec!["detail:flux", "grain:flux", "official@detail:flux"]
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_broken_mine_copy_does_not_hide_the_official_pack() {
+        let root = crate::user_packs::tests::temp_root("lora-list-ghost");
+        let (user, official) = (root.join("user"), root.join("official"));
+        write_pack(
+            &official,
+            "shared",
+            &flux_manifest("shared", "Shared", "s.safetensors"),
+        );
+        write_pack(&user, "shared", "oops");
+
+        let user_scan = scan_root(&user, "user");
+        assert_eq!(user_scan.broken.len(), 1);
+        assert!(user_scan.broken[0].reason.contains("invalid manifest.json"));
+        let packs = list_packs(
+            scan_root(&official, "official").packs,
+            user_scan.packs,
+            &InstalledModels::empty(&root),
+        );
+        let ids: Vec<(&str, &str)> = packs
+            .iter()
+            .map(|p| (p.id.as_str(), p.source.as_str()))
+            .collect();
+        assert_eq!(ids, vec![("shared", "official")]);
+        let (_, _, source) = locate_in(Some(&user), Some(&official), "shared").unwrap();
+        assert_eq!(source, "official");
+
+        // With no Official copy, the load reports why the Mine one is broken.
+        let err = locate_in(Some(&user), None, "shared").unwrap_err();
+        assert!(err.contains("invalid manifest.json"), "{err}");
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

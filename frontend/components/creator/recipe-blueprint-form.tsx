@@ -73,6 +73,8 @@ export function RecipeBlueprintForm({
                   id={form.id}
                   setIdTouched={form.setIdTouched}
                   setIdManual={form.setIdManual}
+                  idSuggestion={form.idSuggestion}
+                  onUseSuggestedId={form.applySuggestedId}
                   archId={form.archId}
                   applyArch={form.applyArch}
                   archHint={form.arch.hint}

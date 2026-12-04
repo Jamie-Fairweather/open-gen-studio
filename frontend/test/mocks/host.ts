@@ -50,6 +50,7 @@ function defaultImpls() {
       history: [],
     }),
     listLoras: async () => [],
+    listBrokenLoras: async () => [],
     listUpscalers: async () => [],
     listRuntimes: async () => [],
     listSettings: async () => ({}),

@@ -842,6 +842,41 @@ describe("useRecipeBlueprintForm ids and single-shot save", () => {
     )
     expect(onSaved).not.toHaveBeenCalled()
     expect(result.current.busy).toBe(false)
+
+    // One click puts the suggested id in the field; Save then uses it.
+    expect(result.current.idSuggestion).toEqual({
+      taken: "my-flux",
+      suggestion: "my-flux-2",
+    })
+    act(() => result.current.applySuggestedId())
+    expect(result.current.id).toBe("my-flux-2")
+    expect(result.current.idSuggestion).toBeNull()
+    await act(async () => {
+      await result.current.handleSave()
+    })
+    expect(host.saveUserBlueprint).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: "my-flux-2", createNew: true })
+    )
+    expect(onSaved).toHaveBeenCalledWith("my-flux-2")
+  })
+
+  it("offers no id when the save failed for another reason", async () => {
+    host.saveUserBlueprint.mockRejectedValueOnce(new Error("disk full"))
+    const { result } = renderHook(() =>
+      useRecipeBlueprintForm({ onSaved: vi.fn() })
+    )
+    act(() => {
+      result.current.applyArch("z-image")
+      result.current.setName("My Flux")
+      for (let i = 0; i < result.current.arch.slots.length; i++) {
+        result.current.updateModelUrl(i, `https://x/m${i}.safetensors`)
+      }
+    })
+    await act(async () => {
+      await result.current.handleSave()
+    })
+    expect(host.saveUserBlueprint).toHaveBeenCalled()
+    expect(result.current.idSuggestion).toBeNull()
   })
 })
 

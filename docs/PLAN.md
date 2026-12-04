@@ -361,7 +361,7 @@ Today the UI calls image-specific commands (generate, Prompt Tools) and the host
 
 ## Other platforms
 
-**Linux / macOS:** prefer **git clone + isolated venv (uv/pip)** or, if stable enough, Comfy-Org [Standalone Environments](https://github.com/Comfy-Org/ComfyUI-Standalone-Environments) (what Comfy Desktop provisions). GPU detection would add ROCm / Metal. Today GPU detection and the portable install are Windows-only.
+**Linux / macOS:** prefer **git clone + isolated venv (uv/pip)** or, if stable enough, Comfy-Org [Standalone Environments](https://github.com/Comfy-Org/ComfyUI-Standalone-Environments) (what Comfy Desktop provisions). GPU detection would add ROCm / Metal. Today GPU detection and the portable install are Windows-only, so on any other system the app stops at launch with a plain "Windows only" message.
 
 ## Registry and catalog cache
 

@@ -29,6 +29,9 @@ function persistBool(key: SettingKey, value: boolean) {
  */
 export type StageView = "single" | "grid"
 
+/** The two side rails of a media page. */
+export type RailId = "advanced" | "gallery"
+
 const FRESH_CHIP_MS = 2000
 let freshChipTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -46,8 +49,17 @@ export type UiSlice = {
   gpuVendorDialogOpen: boolean
   modelsOpen: boolean
   loraPickerOpen: boolean
+  /** The user's choice for the gallery rail; `selectGalleryRailOpen` is what shows. */
   galleryOpen: boolean
+  /** The user's choice for the advanced rail; `selectAdvancedRailOpen` is what shows. */
   advancedOpen: boolean
+  /**
+   * True while the window is too narrow for both rails beside the stage. Only the rail
+   * opened last then shows; the other comes back when the window widens.
+   */
+  narrowWindow: boolean
+  /** The rail most recently opened: the one that stays when the window is narrow. */
+  lastRailOpened: RailId | null
   queueExpandOpen: boolean
   stageView: StageView
   /**
@@ -92,6 +104,7 @@ export type UiSlice = {
   setLoraPickerOpen: Dispatch<SetStateAction<boolean>>
   setGalleryOpen: Dispatch<SetStateAction<boolean>>
   setAdvancedOpen: Dispatch<SetStateAction<boolean>>
+  setNarrowWindow: (narrow: boolean) => void
   setQueueExpandOpen: Dispatch<SetStateAction<boolean>>
   setStageView: Dispatch<SetStateAction<StageView>>
   setStartupHydrated: Dispatch<SetStateAction<boolean>>
@@ -133,6 +146,8 @@ export const createUiSlice: StateCreator<StudioStore, [], [], UiSlice> = (
   loraPickerOpen: false,
   galleryOpen: false,
   advancedOpen: false,
+  narrowWindow: false,
+  lastRailOpened: null,
   queueExpandOpen: false,
   stageView: "single",
   startupHydrated: false,
@@ -182,14 +197,19 @@ export const createUiSlice: StateCreator<StudioStore, [], [], UiSlice> = (
     set((s) => {
       const galleryOpen = applySet(s.galleryOpen, next)
       persistBool(SETTING_GALLERY_OPEN, galleryOpen)
-      return { galleryOpen }
+      return galleryOpen
+        ? { galleryOpen, lastRailOpened: "gallery" }
+        : { galleryOpen }
     }),
   setAdvancedOpen: (next) =>
     set((s) => {
       const advancedOpen = applySet(s.advancedOpen, next)
       persistBool(SETTING_ADVANCED_OPEN, advancedOpen)
-      return { advancedOpen }
+      return advancedOpen
+        ? { advancedOpen, lastRailOpened: "advanced" }
+        : { advancedOpen }
     }),
+  setNarrowWindow: (narrowWindow) => set({ narrowWindow }),
   setQueueExpandOpen: (next) =>
     set((s) => ({ queueExpandOpen: applySet(s.queueExpandOpen, next) })),
   setStageView: (next) =>

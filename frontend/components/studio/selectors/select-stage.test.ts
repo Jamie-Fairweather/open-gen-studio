@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest"
 import type { GalleryItem } from "@/lib/host"
 import type { StudioStore } from "../studio-store-types"
 import {
+  selectAdvancedRailOpen,
+  selectGalleryRailOpen,
   selectResolvedSize,
   selectSizeLabel,
   selectStageDims,
@@ -23,6 +25,8 @@ function s(partial: Partial<StudioStore>): StudioStore {
     pendingPreviewSrc: null,
     advancedOpen: false,
     galleryOpen: false,
+    narrowWindow: false,
+    lastRailOpened: null,
     selectedGalleryId: null,
     gallery: [],
     studioTab: "image",
@@ -108,5 +112,64 @@ describe("select-stage", () => {
       selectStageInsetRight(s({ galleryOpen: true, studioTab: "image" }))
     ).toBe("min(20rem, 40vw)")
     expect(selectStageInsetRight(s({ galleryOpen: false }))).toBeUndefined()
+  })
+
+  describe("rails on a narrow window", () => {
+    const RAIL = "min(20rem, 40vw)"
+    const both = {
+      advancedOpen: true,
+      galleryOpen: true,
+      studioTab: "image",
+    } as const
+
+    it("shows both rails when the window is wide enough", () => {
+      const st = s({ ...both, lastRailOpened: "advanced" })
+      expect(selectAdvancedRailOpen(st)).toBe(true)
+      expect(selectGalleryRailOpen(st)).toBe(true)
+      expect(selectStageInsetLeft(st)).toBe(RAIL)
+      expect(selectStageInsetRight(st)).toBe(RAIL)
+    })
+
+    it("keeps only the rail opened last", () => {
+      const advancedLast = s({
+        ...both,
+        narrowWindow: true,
+        lastRailOpened: "advanced",
+      })
+      expect(selectAdvancedRailOpen(advancedLast)).toBe(true)
+      expect(selectGalleryRailOpen(advancedLast)).toBe(false)
+      expect(selectStageInsetLeft(advancedLast)).toBe(RAIL)
+      expect(selectStageInsetRight(advancedLast)).toBeUndefined()
+
+      for (const lastRailOpened of ["gallery", null] as const) {
+        const galleryKept = s({ ...both, narrowWindow: true, lastRailOpened })
+        expect(selectAdvancedRailOpen(galleryKept)).toBe(false)
+        expect(selectGalleryRailOpen(galleryKept)).toBe(true)
+        expect(selectStageInsetLeft(galleryKept)).toBeUndefined()
+        expect(selectStageInsetRight(galleryKept)).toBe(RAIL)
+      }
+    })
+
+    it("leaves a lone open rail alone", () => {
+      const onlyAdvanced = s({
+        advancedOpen: true,
+        galleryOpen: false,
+        studioTab: "image",
+        narrowWindow: true,
+        lastRailOpened: "gallery",
+      })
+      expect(selectAdvancedRailOpen(onlyAdvanced)).toBe(true)
+      expect(selectGalleryRailOpen(onlyAdvanced)).toBe(false)
+
+      // The advanced rail isn't on this page, so the gallery has room.
+      const noAdvancedRail = s({
+        ...both,
+        studioTab: "video",
+        narrowWindow: true,
+        lastRailOpened: "advanced",
+      })
+      expect(selectGalleryRailOpen(noAdvancedRail)).toBe(true)
+      expect(selectStageInsetLeft(noAdvancedRail)).toBeUndefined()
+    })
   })
 })

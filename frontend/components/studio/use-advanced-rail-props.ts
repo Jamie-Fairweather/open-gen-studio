@@ -3,6 +3,7 @@
 import { useShallow } from "zustand/react/shallow"
 import {
   selectActiveArch,
+  selectAdvancedRailOpen,
   selectActiveLoraStack,
   selectSkippedLoraStack,
   selectAdvancedControls,
@@ -24,7 +25,8 @@ export function useAdvancedRailProps() {
 
   const advanced = useStudioStore(
     useShallow((s) => ({
-      open: s.advancedOpen,
+      // What shows: a narrow window can collapse an open rail.
+      open: selectAdvancedRailOpen(s),
       setOpen: s.setAdvancedOpen,
       controlValues: s.controlValues,
       setControlValues: s.setControlValues,

@@ -192,8 +192,9 @@ export async function runStartupLoad(
     ensureDetailPrefetch(preferred)
 
     const s = getStore()
-    if (settings[SETTING_GALLERY_OPEN] === "1") s.setGalleryOpen(true)
+    // Gallery last: on a window too narrow for both rails, the rail opened last shows.
     if (settings[SETTING_ADVANCED_OPEN] === "1") s.setAdvancedOpen(true)
+    if (settings[SETTING_GALLERY_OPEN] === "1") s.setGalleryOpen(true)
     if (restored) {
       restoreSessionFields(s, restored)
       // Catalogs that arrived first: their own handlers saw no session yet.

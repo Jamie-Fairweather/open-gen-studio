@@ -82,6 +82,7 @@ commands.allow = [
   "set_user_blueprint_thumbnail",
   "clear_user_blueprint_thumbnail",
   "open_external_url",
+  "show_snap_layouts",
   "resolve_model_url",
   "expand_civitai_lora_url",
   "generate_images",

@@ -22,6 +22,8 @@ export {
   selectGallerySeed,
 } from "./select-catalog"
 export {
+  selectAdvancedRailOpen,
+  selectGalleryRailOpen,
   selectResolvedSize,
   selectSizeLabel,
   selectStageDims,

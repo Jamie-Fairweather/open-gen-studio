@@ -96,6 +96,16 @@ function defaultImpls() {
       makeRuntimeInstall({ installState: "installing" }),
     startComfyui: async () => makeRuntimeInstall({ status: "running" }),
     stopComfyui: async () => makeRuntimeInstall({ status: "stopped" }),
+    comfyLaunchOptions: async () => ({
+      saved: { lowVram: false, cudaDevice: null, disableMetadata: false },
+      running: null,
+      restartNeeded: false,
+    }),
+    setComfyLaunchOptions: async (options: Host.LaunchOptions) => ({
+      saved: options,
+      running: null,
+      restartNeeded: false,
+    }),
     usduNodeReady: async () => false,
     defaultUsduSteps: () => 8,
     defaultUsduDenoise: () => 0.15,
@@ -121,6 +131,8 @@ function defaultImpls() {
     cancelDownload: async () => {},
     clearDownloadHistory: async () => {},
     retryJob: async (_id: string) => makeJob({ id: "job-retry" }),
+    upscaleGalleryImage: async () =>
+      makeJob({ id: "job-upscale", kind: "upscale" }),
     generateImages: async (_id: string, _values: unknown, count: number) =>
       Array.from({ length: count }, (_, i) => makeJob({ id: `job-${i + 1}` })),
     cancelJob: async (id: string) => makeJob({ id, status: "cancelled" }),
@@ -166,6 +178,7 @@ function defaultImpls() {
     listPromptToolWeights: async () => [],
     ensurePromptToolsProvider: async () => {},
     saveTempToolImage: async () => "/tmp/img.png",
+    pasteToolImage: async () => null,
     discardTempToolImage: async () => {},
     getStorageReport: async () => ({
       libraryPath: "C:/data",

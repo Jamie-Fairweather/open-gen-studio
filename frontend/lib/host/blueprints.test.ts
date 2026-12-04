@@ -23,13 +23,14 @@ const commands = vi.hoisted(() => ({
     failed: ["vae/locked.safetensors"],
   })),
   openUserBlueprintsDir: vi.fn(async () => "/user-bps"),
-  setUserBlueprintThumbnail: vi.fn(async () => "/thumb.png"),
   clearUserBlueprintThumbnail: vi.fn(async () => {}),
 }))
 
 vi.mock("@/lib/generated/bindings", () => ({ commands }))
+const invoke = vi.hoisted(() => vi.fn(async (): Promise<unknown> => "/t.png"))
 vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (p: string) => `asset://${p}`,
+  invoke,
 }))
 
 import {
@@ -89,12 +90,12 @@ describe("blueprints host wrappers", () => {
     })
     await openUserBlueprintsDir()
     const srcBefore = packThumbnailSrc("/thumb.png")
-    await setUserBlueprintThumbnail("u1", [1, 2], "png")
-    expect(commands.setUserBlueprintThumbnail).toHaveBeenCalledWith(
-      "u1",
-      [1, 2],
-      "png"
-    )
+    const bytes = new Uint8Array([1, 2])
+    await setUserBlueprintThumbnail("my pack é", bytes)
+    // Raw binary body, the id in a URI-encoded header: never a JSON number array.
+    expect(invoke).toHaveBeenCalledWith("set_user_blueprint_thumbnail", bytes, {
+      headers: { "ogs-pack-id": "my%20pack%20%C3%A9" },
+    })
     // Same path, new image: thumbnail URLs must change so it shows.
     const srcAfterSet = packThumbnailSrc("/thumb.png")
     expect(srcAfterSet).not.toBe(srcBefore)

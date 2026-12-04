@@ -1,5 +1,8 @@
+import type { SettingKey } from "@/lib/host"
+
 /** Setting that remembers which gated Hugging Face repos the user said they accepted. */
-export const SETTING_HF_TERMS_ACCEPTED = "hf_gated_terms_accepted"
+export const SETTING_HF_TERMS_ACCEPTED =
+  "hf_gated_terms_accepted" satisfies SettingKey
 
 /** Repo ids from the saved setting; anything unreadable counts as none. */
 export function parseAcceptedRepos(raw: string | null | undefined): string[] {

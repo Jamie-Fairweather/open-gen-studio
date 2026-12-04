@@ -1,3 +1,4 @@
+use super::raw_body::{RawBody, PACK_ID_HEADER};
 use super::util::run_blocking;
 use crate::blueprints::UninstallSummary;
 use crate::download_manager::{self, DownloadSpec};
@@ -53,15 +54,17 @@ pub async fn open_user_loras_dir(app: AppHandle) -> Result<String, String> {
     run_blocking(move || loras::open_user_loras_dir(&app)).await
 }
 
+/// Write or replace a user LoRA's thumbnail; returns its path. PNG, JPEG or WebP up to
+/// 50 MB, judged by the bytes. The image is the raw request body and the pack id the
+/// `ogs-pack-id` header: call `setUserLoraThumbnail` in `lib/host`, not this binding.
 #[tauri::command]
 #[specta::specta]
-pub async fn set_user_lora_thumbnail(
-    app: AppHandle,
-    id: String,
-    bytes: Vec<u8>,
-    ext: String,
-) -> Result<String, String> {
-    run_blocking(move || loras::set_user_lora_thumbnail(&app, &id, bytes, &ext)).await
+pub async fn set_user_lora_thumbnail(app: AppHandle, body: RawBody) -> Result<String, String> {
+    run_blocking(move || {
+        let id = body.header(PACK_ID_HEADER)?;
+        loras::set_user_lora_thumbnail(&app, &id, &body.into_image_bytes()?)
+    })
+    .await
 }
 
 #[tauri::command]

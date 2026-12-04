@@ -1,10 +1,11 @@
 use super::state::AppState;
 use super::util::run_blocking;
 use crate::blueprints;
-use crate::db::Db;
+use crate::comfy::LaunchOptions;
+use crate::db::{Db, SettingKey};
 use crate::gpu::{
-    GpuVendor, NvidiaVariant, SETTING_GPU_VENDOR, SETTING_NVIDIA_PORTABLE_OVERRIDE,
-    SETTING_NVIDIA_VARIANT, SETTING_NVIDIA_VARIANT_CARD,
+    GpuVendor, NvidiaVariant, SETTING_GPU_VENDOR, SETTING_NVIDIA_VARIANT,
+    SETTING_NVIDIA_VARIANT_CARD,
 };
 use crate::providers::{
     HfAccess, ProviderKind, TokenCheck, SETTING_CIVITAI_TOKEN, SETTING_HF_TOKEN,
@@ -88,45 +89,47 @@ pub fn list_settings(state: State<'_, AppState>) -> Result<HashMap<String, Strin
         .collect())
 }
 
+/// Save one screen-owned setting. `key` is a [`SettingKey`], so a key the screens don't own
+/// (a provider token, the backend's own rows) is refused before this runs.
 #[tauri::command]
 #[specta::specta]
-pub fn set_setting(state: State<'_, AppState>, key: String, value: String) -> Result<(), String> {
-    if SECRET_SETTING_KEYS.contains(&key.as_str()) {
-        return Err(
-            "Provider tokens must be saved with set_provider_token (OS credential store)".into(),
-        );
-    }
+pub fn set_setting(
+    state: State<'_, AppState>,
+    key: SettingKey,
+    value: String,
+) -> Result<(), String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    save_setting(&db, key, &value)
+}
 
-    if key == SETTING_GPU_VENDOR {
+/// Check and store `value` (trimmed) under `key`.
+fn save_setting(db: &Db, key: SettingKey, value: &str) -> Result<(), String> {
+    let value = value.trim();
+    match key {
         // Don't re-probe hardware here: a cold WMI/nvidia-smi detect blocks the
         // UI on "Saving…" (and can hang if another detect is already running).
-        if GpuVendor::parse(&value).is_none() {
-            return Err(format!("Invalid gpu_vendor: {value}"));
+        SettingKey::GpuVendor => {
+            let vendor =
+                GpuVendor::parse(value).ok_or_else(|| format!("Invalid gpu_vendor: {value}"))?;
+            return save_gpu_vendor(db, vendor.as_str());
         }
-    } else if key == SETTING_NVIDIA_PORTABLE_OVERRIDE {
-        let trimmed = value.trim();
-        if !trimmed.is_empty() {
-            let parsed = NvidiaVariant::parse(trimmed).ok_or_else(|| {
-                format!(
-                    "Invalid nvidia_portable_override: {value} (use {}, {}, or empty)",
-                    NvidiaVariant::Modern.as_str(),
-                    NvidiaVariant::Cu126.as_str()
-                )
-            })?;
-            let _ = parsed.as_str();
+        SettingKey::NvidiaPortableOverride
+            if !value.is_empty() && NvidiaVariant::parse(value).is_none() =>
+        {
+            return Err(format!(
+                "Invalid nvidia_portable_override: {value} (use {}, {}, or empty)",
+                NvidiaVariant::Modern.as_str(),
+                NvidiaVariant::Cu126.as_str()
+            ));
         }
+        _ => {}
     }
-
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    if key == SETTING_GPU_VENDOR {
-        return save_gpu_vendor(&db, &value);
-    }
-    db.set_setting(&key, &value)?;
-    Ok(())
+    db.set_setting(key.as_str(), value)
 }
 
 /// Save `gpu_vendor`; a different vendor drops the saved NVIDIA build (and its card) so the
-/// next install probes the card again instead of reusing another vendor's answer. A new card
+/// next install probes the card again instead of reusing another vendor's answer, and drops
+/// the GPU picked for ComfyUI, whose number meant one of the old vendor's cards. A new card
 /// from the same vendor is caught at install time by comparing the saved card.
 fn save_gpu_vendor(db: &Db, value: &str) -> Result<(), String> {
     let previous = db
@@ -136,6 +139,7 @@ fn save_gpu_vendor(db: &Db, value: &str) -> Result<(), String> {
     if previous != GpuVendor::parse(value) {
         db.delete_setting(SETTING_NVIDIA_VARIANT)?;
         db.delete_setting(SETTING_NVIDIA_VARIANT_CARD)?;
+        LaunchOptions::forget_cuda_device(db)?;
     }
     db.set_setting(SETTING_GPU_VENDOR, value)
 }
@@ -267,6 +271,73 @@ mod tests {
             db.get_setting(SETTING_GPU_VENDOR).unwrap().as_deref(),
             Some("amd")
         );
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn temp_db(name: &str) -> (Db, std::path::PathBuf) {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("ogs-{name}-{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        (Db::open(&dir).unwrap(), dir)
+    }
+
+    #[test]
+    fn changing_gpu_vendor_forgets_the_gpu_picked_for_comfy() {
+        let (db, dir) = temp_db("vendor-cuda");
+        save_setting(&db, SettingKey::GpuVendor, "nvidia").unwrap();
+        let picked = LaunchOptions {
+            low_vram: true,
+            cuda_device: Some(1),
+            disable_metadata: false,
+        };
+        picked.save(&db).unwrap();
+
+        save_setting(&db, SettingKey::GpuVendor, "nvidia").unwrap();
+        assert_eq!(LaunchOptions::load(&db).unwrap(), picked);
+
+        save_setting(&db, SettingKey::GpuVendor, "amd").unwrap();
+        assert_eq!(
+            LaunchOptions::load(&db).unwrap(),
+            LaunchOptions {
+                cuda_device: None,
+                ..picked
+            }
+        );
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saved_values_are_trimmed_and_checked() {
+        let (db, dir) = temp_db("save-setting");
+        let get = |key: SettingKey| db.get_setting(key.as_str()).unwrap();
+
+        save_setting(&db, SettingKey::SelectedBlueprint, "  official@flux \n").unwrap();
+        assert_eq!(
+            get(SettingKey::SelectedBlueprint).as_deref(),
+            Some("official@flux")
+        );
+
+        save_setting(&db, SettingKey::GpuVendor, " NVIDIA ").unwrap();
+        assert_eq!(get(SettingKey::GpuVendor).as_deref(), Some("nvidia"));
+        let err = save_setting(&db, SettingKey::GpuVendor, "voodoo").unwrap_err();
+        assert!(err.contains("Invalid gpu_vendor"), "{err}");
+        assert_eq!(get(SettingKey::GpuVendor).as_deref(), Some("nvidia"));
+
+        save_setting(&db, SettingKey::NvidiaPortableOverride, " cu126 ").unwrap();
+        assert_eq!(
+            get(SettingKey::NvidiaPortableOverride).as_deref(),
+            Some("cu126")
+        );
+        save_setting(&db, SettingKey::NvidiaPortableOverride, "  ").unwrap();
+        assert_eq!(get(SettingKey::NvidiaPortableOverride).as_deref(), Some(""));
+        let err = save_setting(&db, SettingKey::NvidiaPortableOverride, "cu999").unwrap_err();
+        assert!(err.contains("Invalid nvidia_portable_override"), "{err}");
 
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);

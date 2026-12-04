@@ -6,8 +6,10 @@ import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { expectNoAxeViolations } from "@/test/axe"
 import type {
+  ComfyLaunchState,
   GpuAdapter,
   GpuInfo,
+  LaunchOptions,
   RuntimeInstall,
   RuntimePinsStatus,
 } from "@/lib/host"
@@ -15,6 +17,7 @@ import {
   SETTING_GPU_VENDOR,
   SETTING_NVIDIA_PORTABLE_OVERRIDE,
 } from "@/components/studio/slices/helpers"
+import { SETTING_NOTIFY_WHEN_DONE } from "@/components/studio/slices/setting-keys"
 
 const host = vi.hoisted(() => ({
   isTauri: vi.fn(() => false),
@@ -33,6 +36,14 @@ const host = vi.hoisted(() => ({
   listSettings: vi.fn<() => Promise<Record<string, string>>>(async () => ({})),
   setSetting: vi.fn(async () => {}),
   openExternalUrl: vi.fn(async () => {}),
+  comfyLaunchOptions: vi.fn<() => Promise<ComfyLaunchState>>(async () => ({
+    saved: { lowVram: false, cudaDevice: null, disableMetadata: false },
+    running: null,
+    restartNeeded: false,
+  })),
+  setComfyLaunchOptions: vi.fn<
+    (options: LaunchOptions) => Promise<ComfyLaunchState>
+  >(async (saved) => ({ saved, running: null, restartNeeded: false })),
 }))
 
 const notify = vi.hoisted(() => ({
@@ -66,6 +77,7 @@ const nvidia: GpuAdapter = {
   computeCap: null,
   cudaVersion: null,
   integrated: false,
+  cudaIndex: null,
   unsupportedReason: null,
 }
 const amd: GpuAdapter = {
@@ -76,6 +88,7 @@ const amd: GpuAdapter = {
   computeCap: null,
   cudaVersion: null,
   integrated: false,
+  cudaIndex: null,
   unsupportedReason: null,
 }
 
@@ -116,6 +129,7 @@ function props(overrides: Record<string, unknown> = {}) {
     onInstallComfy: vi.fn(),
     onStartComfy: vi.fn(),
     onStopComfy: vi.fn(),
+    onRestartComfy: vi.fn(),
     hasHfToken: false,
     hfToken: "",
     onHfTokenChange: vi.fn(),
@@ -152,6 +166,8 @@ describe("SettingsPanel", () => {
     })
     host.listSettings.mockReset().mockResolvedValue({})
     host.setSetting.mockReset().mockResolvedValue(undefined)
+    host.comfyLaunchOptions.mockClear()
+    host.setComfyLaunchOptions.mockClear()
     notify.notifyError.mockReset()
     notify.notifySuccess.mockReset()
   })
@@ -397,6 +413,99 @@ describe("SettingsPanel", () => {
       "ComfyUI build: NVIDIA, for older cards (CUDA 12.6)"
     )
     expect(screen.queryByText(/newer cards/)).toBeNull()
+  })
+
+  it("saves a launch option and offers a restart while ComfyUI runs the old ones", async () => {
+    const user = userEvent.setup()
+    host.isTauri.mockReturnValue(true)
+    const old: LaunchOptions = {
+      lowVram: false,
+      cudaDevice: null,
+      disableMetadata: false,
+    }
+    host.comfyLaunchOptions.mockResolvedValueOnce({
+      saved: old,
+      running: old,
+      restartNeeded: false,
+    })
+    host.setComfyLaunchOptions.mockImplementationOnce(async (saved) => ({
+      saved,
+      running: old,
+      restartNeeded: true,
+    }))
+    const p = props({ comfy: { ...comfy, status: "running" } })
+    render(<SettingsPanel {...p} />)
+
+    await user.click(
+      await screen.findByRole("switch", { name: "Low-VRAM mode" })
+    )
+    expect(host.setComfyLaunchOptions).toHaveBeenCalledWith({
+      ...old,
+      lowVram: true,
+    })
+    expect(
+      await screen.findByText(/still running with the old options/)
+    ).toBeInTheDocument()
+    await user.click(
+      screen.getByRole("button", { name: "Restart ComfyUI now" })
+    )
+    expect(p.onRestartComfy).toHaveBeenCalled()
+  })
+
+  it("re-reads the launch options after a GPU vendor change forgets the chosen card", async () => {
+    const user = userEvent.setup()
+    host.isTauri.mockReturnValue(true)
+    host.listSettings.mockResolvedValue({ [SETTING_GPU_VENDOR]: "nvidia" })
+    const picked: LaunchOptions = {
+      lowVram: false,
+      cudaDevice: 1,
+      disableMetadata: false,
+    }
+    host.comfyLaunchOptions.mockResolvedValueOnce({
+      saved: picked,
+      running: null,
+      restartNeeded: false,
+    })
+    render(<SettingsPanel {...props()} />)
+    await screen.findByRole("switch", { name: "Low-VRAM mode" })
+    const reads = host.comfyLaunchOptions.mock.calls.length
+
+    await user.click(screen.getByRole("button", { name: /Change GPU/i }))
+    await user.click(screen.getByRole("button", { name: /AMD/i }))
+    await user.click(screen.getByRole("button", { name: "Continue" }))
+    await waitFor(() =>
+      expect(host.comfyLaunchOptions.mock.calls.length).toBeGreaterThan(reads)
+    )
+
+    // The next toggle sends the forgotten card as gone, not the stale pick.
+    await user.click(screen.getByRole("switch", { name: "Low-VRAM mode" }))
+    expect(host.setComfyLaunchOptions).toHaveBeenLastCalledWith({
+      ...picked,
+      cudaDevice: null,
+      lowVram: true,
+    })
+  })
+
+  it("turns the work-finished notification off and reads it back", async () => {
+    const user = userEvent.setup()
+    host.isTauri.mockReturnValue(true)
+    const { unmount } = render(<SettingsPanel {...props()} />)
+    const toggle = await screen.findByRole("switch", {
+      name: "Notify me when work finishes",
+    })
+    await waitFor(() => expect(toggle).toBeEnabled())
+    expect(toggle).toBeChecked()
+    await user.click(toggle)
+    expect(host.setSetting).toHaveBeenCalledWith(SETTING_NOTIFY_WHEN_DONE, "0")
+    await waitFor(() => expect(toggle).not.toBeChecked())
+    unmount()
+
+    host.listSettings.mockResolvedValue({ [SETTING_NOTIFY_WHEN_DONE]: "0" })
+    render(<SettingsPanel {...props()} />)
+    const reread = await screen.findByRole("switch", {
+      name: "Notify me when work finishes",
+    })
+    await waitFor(() => expect(reread).not.toBeChecked())
   })
 
   it("falls back to first adapter when saved vendor is missing", async () => {

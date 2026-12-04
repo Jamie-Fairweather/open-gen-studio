@@ -144,8 +144,7 @@ describe("useCreatorLoraForm", () => {
         },
       ])
       result.current.pickThumbnail({
-        bytes: [1],
-        ext: "png",
+        bytes: new Uint8Array([1]),
         previewUrl: "blob:p",
       })
     })
@@ -347,8 +346,7 @@ describe("useCreatorLoraForm", () => {
     )
     act(() => {
       r3.current.pickThumbnail({
-        bytes: [1],
-        ext: "png",
+        bytes: new Uint8Array([1]),
         previewUrl: "blob:pending",
       })
     })
@@ -1015,8 +1013,7 @@ describe("useCreatorLoraForm edits keep what the form does not show", () => {
 
     act(() =>
       result.current.pickThumbnail({
-        bytes: [9],
-        ext: "webp",
+        bytes: new Uint8Array([9]),
         previewUrl: "blob:new",
       })
     )
@@ -1026,8 +1023,7 @@ describe("useCreatorLoraForm edits keep what the form does not show", () => {
     })
     expect(host.setUserLoraThumbnail).toHaveBeenCalledWith(
       "detail",
-      [9],
-      "webp"
+      new Uint8Array([9])
     )
     expect(onSaved).toHaveBeenLastCalledWith(
       expect.objectContaining({ thumbnailPath: "/lt.png" })
@@ -1057,8 +1053,7 @@ describe("useCreatorLoraForm edits keep what the form does not show", () => {
 
     act(() =>
       result.current.pickThumbnail({
-        bytes: [1],
-        ext: "png",
+        bytes: new Uint8Array([1]),
         previewUrl: "blob:x",
       })
     )

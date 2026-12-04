@@ -165,6 +165,34 @@ pub async fn stop_comfyui(app: AppHandle) -> Result<RuntimeInstall, String> {
     .await
 }
 
+/// The ComfyUI launch options saved in Settings, and the ones the running ComfyUI started
+/// with.
+#[tauri::command]
+#[specta::specta]
+pub async fn comfy_launch_options(app: AppHandle) -> Result<comfy::ComfyLaunchState, String> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        comfy::supervisor::launch_state(&state.db, &state.processes)
+    })
+    .await
+}
+
+/// Save the ComfyUI launch options. They apply on the next start: a running ComfyUI restarts
+/// with them before the next GPU job (the returned state says whether it still has to).
+#[tauri::command]
+#[specta::specta]
+pub async fn set_comfy_launch_options(
+    app: AppHandle,
+    options: comfy::LaunchOptions,
+) -> Result<comfy::ComfyLaunchState, String> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        options.save(&*state.db.lock().map_err(|e| e.to_string())?)?;
+        comfy::supervisor::launch_state(&state.db, &state.processes)
+    })
+    .await
+}
+
 /// Reveal ComfyUI's stdout/stderr log in the OS file manager (Start-failed banner → View log).
 #[tauri::command]
 #[specta::specta]

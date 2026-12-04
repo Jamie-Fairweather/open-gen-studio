@@ -5,8 +5,9 @@ use super::control::emit_snapshot;
 use super::lane;
 use super::runner;
 use crate::commands::AppState;
-use crate::db::{Db, JobStatus};
+use crate::db::{Db, JobKind, JobStatus};
 use crate::ipc::JobUpdated;
+use crate::notify::{self, GenerationRun};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -25,6 +26,9 @@ pub fn start_worker(app: AppHandle) {
             let lane = lane::global();
             loop {
                 let state = app.state::<AppState>();
+                // Generations that ended since the queue last emptied: one notification each
+                // time it empties, not one per job.
+                let mut generations = GenerationRun::default();
                 while let Some((job, cancel)) = lane.take_next(&state.db) {
                     let _ = JobUpdated(job.clone()).emit(&app);
                     emit_snapshot(&app);
@@ -37,12 +41,30 @@ pub fn start_worker(app: AppHandle) {
                     }
                     lane.finish(&job.id);
                     emit_snapshot(&app);
+                    if job.kind == JobKind::Generate {
+                        count_ending(&state.db, &job.id, &mut generations);
+                    }
                 }
+                notify::generations_ended(&app, generations);
                 lane.wait_for_wake(IDLE_RECHECK);
             }
         });
     if let Err(e) = spawned {
         log::error!("could not start the GPU worker: {e}");
+    }
+}
+
+/// Add how `job_id` ended to `run`. Paused and cancelled jobs don't count.
+fn count_ending(db: &Mutex<Db>, job_id: &str, run: &mut GenerationRun) {
+    let status = db
+        .lock()
+        .ok()
+        .and_then(|db| db.get_job(job_id).ok().flatten())
+        .map(|job| job.status);
+    match status {
+        Some(JobStatus::Completed) => run.completed += 1,
+        Some(JobStatus::Failed) => run.failed += 1,
+        _ => {}
     }
 }
 
@@ -71,6 +93,17 @@ mod tests {
         }
         fail_if_still_running(&t.db, &ids[0]);
         fail_if_still_running(&t.db, &ids[1]);
+
+        let mut run = GenerationRun::default();
+        count_ending(&t.db, &ids[0], &mut run);
+        count_ending(&t.db, &ids[1], &mut run);
+        assert_eq!(
+            run,
+            GenerationRun {
+                completed: 1,
+                failed: 1
+            }
+        );
 
         let db = t.db.lock().unwrap();
         let crashed = db.get_job(&ids[0]).unwrap().unwrap();

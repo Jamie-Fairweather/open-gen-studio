@@ -135,6 +135,8 @@ export {
   installComfyui,
   startComfyui,
   stopComfyui,
+  comfyLaunchOptions,
+  setComfyLaunchOptions,
   revealComfyuiLog,
   comfyuiStatus,
   runtimePinsStatus,
@@ -151,7 +153,10 @@ export {
   relaunchApp,
 } from "./host/runtime"
 export type {
+  ComfyLaunchState,
   HfAccess,
+  LaunchOptions,
+  SettingKey,
   TokenSaveCheck,
   ProviderTokenStatus,
 } from "./host/runtime"
@@ -212,6 +217,7 @@ export {
   listPromptToolWeights,
   ensurePromptToolsProvider,
   saveTempToolImage,
+  pasteToolImage,
   discardTempToolImage,
   runImageToPrompt,
   runPromptEnhance,
@@ -237,5 +243,6 @@ export {
   defaultUsduSteps,
   defaultUsduDenoise,
   listUpscalers,
+  upscaleGalleryImage,
   usduNodeReady,
 } from "./host/upscale"

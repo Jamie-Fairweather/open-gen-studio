@@ -50,8 +50,7 @@ vi.mock("./creator-thumbnail-field", () => ({
     onClear,
   }: {
     onPick: (p: {
-      bytes: number[]
-      ext: string
+      bytes: Uint8Array
       previewUrl: string
     }) => void | Promise<void>
     onClear: () => void | Promise<void>
@@ -60,7 +59,7 @@ vi.mock("./creator-thumbnail-field", () => ({
       <button
         type="button"
         onClick={() =>
-          void onPick({ bytes: [2], ext: "png", previewUrl: "blob:n" })
+          void onPick({ bytes: new Uint8Array([2]), previewUrl: "blob:n" })
         }
       >
         pick
@@ -126,7 +125,7 @@ describe("recipe sections", () => {
         busy={false}
         loadingEdit={false}
         thumbnailPath={null}
-        pendingThumb={{ bytes: [1], ext: "png", previewUrl: "blob:old" }}
+        pendingThumb={{ bytes: new Uint8Array([1]), previewUrl: "blob:old" }}
         onPickThumbnail={onPickThumbnail}
         onClearThumbnail={onClearThumbnail}
         name=""
@@ -167,7 +166,7 @@ describe("recipe sections", () => {
         busy={false}
         loadingEdit={false}
         thumbnailPath="/t.png"
-        pendingThumb={{ bytes: [1], ext: "png", previewUrl: "blob:old" }}
+        pendingThumb={{ bytes: new Uint8Array([1]), previewUrl: "blob:old" }}
         onPickThumbnail={onPickThumbnail}
         onClearThumbnail={onClearThumbnail}
         name="N"

@@ -3,18 +3,23 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 const commands = vi.hoisted(() => ({
   listPromptToolWeights: vi.fn(async () => []),
   ensurePromptToolsProvider: vi.fn(async () => {}),
-  saveTempToolImage: vi.fn(async () => "/tmp/x.png"),
+  pasteToolImage: vi.fn(async () => "/tmp/pasted.png"),
   discardTempToolImage: vi.fn(async () => null),
   runImageToPrompt: vi.fn(async () => ({ id: "j1" })),
   runPromptEnhance: vi.fn(async () => ({ id: "j2" })),
 }))
 
 vi.mock("@/lib/generated/bindings", () => ({ commands }))
+const invoke = vi.hoisted(() =>
+  vi.fn(async (): Promise<unknown> => "/tmp/x.png")
+)
+vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 
 import {
   discardTempToolImage,
   ensurePromptToolsProvider,
   listPromptToolWeights,
+  pasteToolImage,
   runImageToPrompt,
   runPromptEnhance,
   saveTempToolImage,
@@ -29,10 +34,13 @@ describe("prompt-tools host wrappers", () => {
     await listPromptToolWeights()
     await ensurePromptToolsProvider("local")
 
-    await saveTempToolImage(new Uint8Array([1, 2, 3]))
-    expect(commands.saveTempToolImage).toHaveBeenCalledWith([1, 2, 3])
-    await saveTempToolImage([4, 5])
-    expect(commands.saveTempToolImage).toHaveBeenCalledWith([4, 5])
+    // The image goes as a raw binary body, not a JSON number array.
+    const bytes = new Uint8Array([1, 2, 3])
+    await expect(saveTempToolImage(bytes)).resolves.toBe("/tmp/x.png")
+    expect(invoke).toHaveBeenCalledWith("save_temp_tool_image", bytes, {
+      headers: {},
+    })
+    await expect(pasteToolImage()).resolves.toBe("/tmp/pasted.png")
     await discardTempToolImage("/data/prompt-tools/upload_1.png")
     expect(commands.discardTempToolImage).toHaveBeenCalledWith(
       "/data/prompt-tools/upload_1.png"

@@ -3,6 +3,7 @@ import {
   onJobProgress,
   onJobQueue,
   onJobsUpdated,
+  type JobKind,
 } from "@/lib/host"
 import {
   finishGenerateJob,
@@ -25,6 +26,11 @@ export function jobErrorToastId(jobId: string): string {
   return `job-error:${jobId}`
 }
 
+/** Toast title for a generate-lane Job that failed: an upscale says so, not "Generation". */
+export function laneFailureTitle(kind: JobKind): string {
+  return kind === "upscale" ? "Upscale failed" : "Generation failed"
+}
+
 /** Bind job-updated, job-progress, and job-queue host events; writes generate-lane state into the store. */
 export function registerJobListeners(
   handles: HostListenerHandles,
@@ -41,7 +47,7 @@ export function registerJobListeners(
       }
       finishGenerateJob(getStore, job.id)
       if (plan.notify === "failed") {
-        notifyHostError(plan.message, "Generation failed", {
+        notifyHostError(plan.message, laneFailureTitle(job.kind), {
           id: jobErrorToastId(job.id),
         })
       }
@@ -54,7 +60,13 @@ export function registerJobListeners(
         })
       }
       if (plan.notify === "cancelled") {
-        notifyInfo("Cancelled", "Generation was cancelled", "job")
+        notifyInfo(
+          "Cancelled",
+          job.kind === "upscale"
+            ? "Upscale was cancelled"
+            : "Generation was cancelled",
+          "job"
+        )
       }
     })
   )
@@ -109,7 +121,7 @@ export function registerJobListeners(
         notifyInfo("Cancelled", plan.message, "job")
       }
       if (plan.notify === "error") {
-        notifyHostError(plan.message, "Generation failed", {
+        notifyHostError(plan.message, laneFailureTitle(p.kind), {
           id: jobErrorToastId(p.jobId),
         })
       }

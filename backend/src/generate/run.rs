@@ -97,11 +97,7 @@ pub fn resolve_random_seeds(values: &mut HashMap<String, Value>) -> bool {
 /// the toggle is on, SUPIR) into the same portable tree ComfyUI loads. This is the only place
 /// a generate installs nodes. Each install marks ComfyUI for a restart, so
 /// [`comfy::supervisor::ensure_running`] restarts it before the graph is submitted.
-fn ensure_workflow_extensions(
-    app: &AppHandle,
-    job_id: &str,
-    workflow: &Value,
-) -> Result<(), String> {
+fn ensure_workflow_extensions(app: &AppHandle, job: &Job, workflow: &Value) -> Result<(), String> {
     for id in crate::pins::managed_pin_ids_for_workflow(workflow) {
         let ready = match id {
             "supir" => crate::upscale::supir_ready(app),
@@ -112,8 +108,8 @@ fn ensure_workflow_extensions(
         }
         let label = crate::pins::node_pin(id).map_or(id, |pin| pin.label);
         let _ = JobProgress::new(
-            job_id,
-            JobKind::Generate,
+            &job.id,
+            job.kind,
             JobStage::Upscale,
             format!("Installing {label}…"),
         )
@@ -132,7 +128,10 @@ fn ensure_workflow_extensions(
 }
 
 /// Error when `values` sends LoRAs to a Blueprint that does not take them.
-fn check_lora_support(takes_loras: bool, values: &HashMap<String, Value>) -> Result<(), String> {
+pub(super) fn check_lora_support(
+    takes_loras: bool,
+    values: &HashMap<String, Value>,
+) -> Result<(), String> {
     let sends_loras = values
         .get("loras")
         .and_then(|v| v.as_array())
@@ -172,6 +171,24 @@ fn persist_generate_values(db: &Mutex<Db>, job: &Job, values: &HashMap<String, V
     if let Ok(db) = db.lock() {
         let _ = db.update_job_params(&job.id, &params.to_json());
     }
+}
+
+/// One GPU job's run: the app and its state, the job, its stop token and the runtime.
+pub(super) struct JobRun<'a> {
+    pub(super) app: &'a AppHandle,
+    pub(super) db: &'a Mutex<Db>,
+    pub(super) processes: &'a Mutex<ProcessState>,
+    pub(super) cancel: &'a CancelToken,
+    pub(super) job: &'a Job,
+    pub(super) runtime: &'a RuntimeInstall,
+}
+
+/// What ComfyUI made for one job's graph.
+pub(super) struct ComfyRun {
+    port: u16,
+    /// ComfyUI's id for the prompt, stored with each saved image.
+    pub(super) prompt_id: String,
+    images: Vec<ComfyImageRef>,
 }
 
 /// Full generate pipeline (blocking) - the GPU worker calls it through the job runner.
@@ -220,73 +237,15 @@ pub fn run_generate(
         (manifest, workflow)
     };
 
-    // Node installs (git, pip, downloads) run under the job's control and stop on Pause or
-    // Cancel; this check covers the gap before ComfyUI is started or reloaded.
-    ensure_workflow_extensions(app, &job.id, &workflow)?;
-    if cancel.stop_requested() {
-        return Err("cancelled".into());
-    }
-
-    // Only the ComfyUI we spawned counts; any other server (e.g. the user's own on 8188) is
-    // never sent jobs or photos. It restarts here when nodes were installed since it started.
-    let port = comfy::supervisor::ensure_running(app, db, processes, runtime, |reason| {
-        let message = match reason {
-            StartReason::NotRunning => "Starting runtime…",
-            StartReason::NodesChanged => "Restarting runtime to load new nodes…",
-        };
-        let _ = JobProgress::new(&job.id, JobKind::Generate, JobStage::Start, message).emit(app);
-    })?;
-
-    if cancel.stop_requested() {
-        return Err("cancelled".into());
-    }
-    check_nodes_loaded(port, &workflow)?;
-
-    let client_id = Uuid::new_v4().to_string();
-    // Subscribe before /prompt so Comfy routes progress + latent previews here.
-    let socket = connect_comfy_ws(port, &client_id).ok();
-    let _ = JobProgress::new(
-        &job.id,
-        JobKind::Generate,
-        JobStage::Queue,
-        "Submitting prompt to ComfyUI…",
-    )
-    .emit(app);
-
-    let prompt_id = queue_prompt(port, &workflow, &client_id)?;
-    let _ = JobProgress::new(&job.id, JobKind::Generate, JobStage::Run, "Generating…").emit(app);
-
-    let images = match wait_for_outputs(
+    let run = JobRun {
         app,
-        socket,
-        port,
-        &prompt_id,
-        GENERATE_IDLE_TIMEOUT,
+        db,
+        processes,
         cancel,
-        &job.id,
-    ) {
-        Ok(images) => images,
-        Err(err) => {
-            // ComfyUI died under the job (out of memory, say): say that, with its log tail,
-            // instead of the socket error it left behind.
-            if let Some(crash) = comfy::crash_message(processes) {
-                log::warn!("generate wait failed after ComfyUI exited: {err}");
-                return Err(crash);
-            }
-            // Whatever went wrong (no progress, error, cancel), take the prompt off ComfyUI so
-            // it does not keep the GPU and leave the next job stuck at 0%.
-            if let Err(cleanup) = cancel_prompt(port, &prompt_id) {
-                log::warn!("could not take prompt {prompt_id} off ComfyUI: {cleanup}");
-            }
-            return Err(err);
-        }
+        job,
+        runtime,
     };
-    if images.is_empty() {
-        return Err("Comfy finished but returned no images".into());
-    }
-
-    let dir = gallery_day_dir(app)?;
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let comfy = run_workflow(&run, &workflow)?;
 
     let prompt = values
         .get("prompt")
@@ -302,32 +261,145 @@ pub fn run_generate(
         .and_then(|u| u.get("usdu"))
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
+    save_run_images(&run, &comfy, blueprint_id, |image| GalleryMetadata {
+        version: GALLERY_METADATA_VERSION,
+        blueprint_id: blueprint_id.to_string(),
+        blueprint_name: manifest.name.clone(),
+        category: manifest.category.clone(),
+        runtime: manifest.runtime.clone(),
+        prompt: prompt.clone(),
+        prompt_id: comfy.prompt_id.clone(),
+        filename: image.filename.clone(),
+        upscale_model: upscale_model.clone(),
+        usdu_enabled,
+        values: values.clone().into(),
+        batch: batch.cloned(),
+        source_id: None,
+    })
+}
+
+/// Install the custom nodes `workflow` needs, start ComfyUI (or restart it to load them),
+/// submit the graph and wait for its images. On any failure the prompt is taken off ComfyUI,
+/// so it never keeps the GPU.
+pub(super) fn run_workflow(run: &JobRun, workflow: &Value) -> Result<ComfyRun, String> {
+    let JobRun {
+        app,
+        db,
+        processes,
+        cancel,
+        job,
+        runtime,
+    } = *run;
+    // Node installs (git, pip, downloads) run under the job's control and stop on Pause or
+    // Cancel; this check covers the gap before ComfyUI is started or reloaded.
+    ensure_workflow_extensions(app, job, workflow)?;
+    if cancel.stop_requested() {
+        return Err("cancelled".into());
+    }
+
+    // Only the ComfyUI we spawned counts; any other server (e.g. the user's own on 8188) is
+    // never sent jobs or photos. It restarts here when nodes were installed or the Settings
+    // launch options changed since it started.
+    let port = comfy::supervisor::ensure_running(app, db, processes, runtime, |reason| {
+        let message = match reason {
+            StartReason::NotRunning => "Starting runtime…",
+            StartReason::NodesChanged => "Restarting runtime to load new nodes…",
+            StartReason::LaunchOptionsChanged => "Restarting runtime with your new settings…",
+        };
+        let _ = JobProgress::new(&job.id, job.kind, JobStage::Start, message).emit(app);
+    })?;
+
+    if cancel.stop_requested() {
+        return Err("cancelled".into());
+    }
+    check_nodes_loaded(port, workflow)?;
+
+    let client_id = Uuid::new_v4().to_string();
+    // Subscribe before /prompt so Comfy routes progress + latent previews here.
+    let socket = connect_comfy_ws(port, &client_id).ok();
+    let _ = JobProgress::new(
+        &job.id,
+        job.kind,
+        JobStage::Queue,
+        "Submitting prompt to ComfyUI…",
+    )
+    .emit(app);
+
+    let prompt_id = queue_prompt(port, workflow, &client_id)?;
+    let running = if job.kind == JobKind::Upscale {
+        "Upscaling…"
+    } else {
+        "Generating…"
+    };
+    let _ = JobProgress::new(&job.id, job.kind, JobStage::Run, running).emit(app);
+
+    let images = match wait_for_outputs(
+        app,
+        socket,
+        port,
+        &prompt_id,
+        GENERATE_IDLE_TIMEOUT,
+        cancel,
+        job,
+    ) {
+        Ok(images) => images,
+        Err(err) => {
+            // ComfyUI died under the job (out of memory, say): say that, with its log tail,
+            // instead of the socket error it left behind.
+            if let Some(crash) = comfy::crash_message(processes) {
+                log::warn!("job {} wait failed after ComfyUI exited: {err}", job.id);
+                return Err(crash);
+            }
+            // Whatever went wrong (no progress, error, cancel), take the prompt off ComfyUI so
+            // it does not keep the GPU and leave the next job stuck at 0%.
+            if let Err(cleanup) = cancel_prompt(port, &prompt_id) {
+                log::warn!("could not take prompt {prompt_id} off ComfyUI: {cleanup}");
+            }
+            return Err(err);
+        }
+    };
+    if images.is_empty() {
+        return Err("Comfy finished but returned no images".into());
+    }
+    Ok(ComfyRun {
+        port,
+        prompt_id,
+        images,
+    })
+}
+
+/// Move every image of `comfy` into today's gallery folder (named `{file_prefix}_NNNNN_`),
+/// record it with the metadata `record` writes for it, and announce it. One bad image never
+/// throws away the rest of a batch; nothing is saved once the job is cancelled.
+pub(super) fn save_run_images(
+    run: &JobRun,
+    comfy: &ComfyRun,
+    file_prefix: &str,
+    record: impl Fn(&ComfyImageRef) -> GalleryMetadata,
+) -> Result<GenerateOutput, String> {
+    let JobRun {
+        app,
+        db,
+        cancel,
+        job,
+        runtime,
+        ..
+    } = *run;
+    let dir = gallery_day_dir(app)?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+
     let save_one = |image: &ComfyImageRef| -> Result<GalleryItem, String> {
         let ext = Path::new(&image.filename)
             .extension()
             .and_then(|s| s.to_str())
             .unwrap_or("png");
-        let dest = next_gallery_dest(&dir, blueprint_id, ext);
-        download_view(port, image, &dest)?;
+        let dest = next_gallery_dest(&dir, file_prefix, ext);
+        download_view(comfy.port, image, &dest)?;
         // Only drop Comfy's copy after we have a non-empty gallery file.
         if fs::metadata(&dest).map(|m| m.len() > 0).unwrap_or(false) {
             remove_comfy_output(runtime, image);
         }
-        let meta = serde_json::to_string(&GalleryMetadata {
-            version: GALLERY_METADATA_VERSION,
-            blueprint_id: blueprint_id.to_string(),
-            blueprint_name: manifest.name.clone(),
-            category: manifest.category.clone(),
-            runtime: manifest.runtime.clone(),
-            prompt: prompt.clone(),
-            prompt_id: prompt_id.clone(),
-            filename: image.filename.clone(),
-            upscale_model: upscale_model.clone(),
-            usdu_enabled,
-            values: values.clone().into(),
-            batch: batch.cloned(),
-        })
-        .map_err(|e| e.to_string())?;
+        let meta = serde_json::to_string(&record(image)).map_err(|e| e.to_string())?;
         let thumb_path = write_gallery_thumbnail(app, &dest)
             .ok()
             .map(|p| p.display().to_string());
@@ -340,10 +412,9 @@ pub fn run_generate(
         )
     };
 
-    // One bad image must not throw away the rest of the batch.
     let mut saved = Vec::new();
     let mut failures = Vec::new();
-    for image in images.iter() {
+    for image in comfy.images.iter() {
         // Cancel may land while the images are saved: the user gave up on the job, so nothing
         // more goes into the gallery. Pause does not stop this: the GPU work is already done,
         // so a pause now is a no-op and the job completes (parking it would run it again on
@@ -365,7 +436,7 @@ pub fn run_generate(
     let (items, warning) = batch_outcome(saved, failures)?;
 
     let message = if warning.is_some() {
-        format!("Saved {} of {} image(s)", items.len(), images.len())
+        format!("Saved {} of {} image(s)", items.len(), comfy.images.len())
     } else {
         format!("Saved {} image(s)", items.len())
     };

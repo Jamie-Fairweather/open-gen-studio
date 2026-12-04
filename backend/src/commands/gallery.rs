@@ -2,7 +2,7 @@ use super::state::AppState;
 use super::util::run_blocking;
 use crate::blueprints::{open_path_in_os, path_for_asset_protocol};
 use crate::db::{GalleryBlueprint, GalleryFilter, GalleryItem, PageCursor};
-use crate::generate;
+use crate::generate::{self, ensure_under_gallery};
 use crate::ipc::{GalleryDeleted, GalleryExport, GalleryPage, GalleryUpdated};
 use std::collections::HashSet;
 use std::fs;
@@ -14,20 +14,6 @@ fn gallery_root(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = generate::gallery_dir(app)?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(dir)
-}
-
-/// Ensure `path` resolves inside the gallery directory (not arbitrary FS).
-fn ensure_under_gallery(app: &AppHandle, path: &Path) -> Result<PathBuf, String> {
-    let root = gallery_root(app)?
-        .canonicalize()
-        .map_err(|e| format!("gallery dir: {e}"))?;
-    let resolved = path
-        .canonicalize()
-        .map_err(|e| format!("gallery path missing: {e}"))?;
-    if !resolved.starts_with(&root) {
-        return Err("path is outside the gallery folder".into());
-    }
-    Ok(resolved)
 }
 
 fn repair_stale_gallery_paths(app: &AppHandle, items: &mut [GalleryItem]) -> Result<(), String> {

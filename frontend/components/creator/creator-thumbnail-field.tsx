@@ -4,31 +4,16 @@ import { ImageIcon, Trash2Icon, UploadIcon } from "lucide-react"
 import { useRef, useState, type ChangeEvent } from "react"
 import { Button } from "@/components/ui/button"
 import { packThumbnailSrc } from "@/lib/host"
+import { ACCEPTED_IMAGE_TYPES, imageFileProblem } from "@/lib/host/raw-image"
 import { isTauri } from "@/lib/host/runtime"
 import { notifyHostError } from "@/lib/host-error"
 import { notifyError } from "@/lib/notify"
 import { cn } from "@/lib/utils"
 
-async function bytesFromFile(
-  file: File
-): Promise<{ bytes: number[]; ext: string }> {
-  const buf = await file.arrayBuffer()
-  const bytes = Array.from(new Uint8Array(buf))
-  const name = file.name.toLowerCase()
-  const ext = name.includes(".")
-    ? name.split(".").pop() || "png"
-    : file.type === "image/jpeg"
-      ? "jpg"
-      : file.type === "image/webp"
-        ? "webp"
-        : "png"
-  return { bytes, ext }
-}
-
 /** Unsaved thumbnail bytes plus a blob URL for preview before the pack is written. */
 export type PendingThumbnail = {
-  bytes: number[]
-  ext: string
+  /** The file as picked; the host judges its type (PNG, JPEG or WebP) from these bytes. */
+  bytes: Uint8Array
   previewUrl: string
 }
 
@@ -62,11 +47,17 @@ export function CreatorThumbnailField({
       notifyError("Thumbnails require the desktop app", "Thumbnail")
       return
     }
+    // Wrong type or too large: say so now, not when the pack is saved.
+    const problem = imageFileProblem(file)
+    if (problem) {
+      notifyError(problem, "Thumbnail")
+      return
+    }
     setBusy(true)
     try {
-      const { bytes, ext } = await bytesFromFile(file)
+      const bytes = new Uint8Array(await file.arrayBuffer())
       const previewUrl = URL.createObjectURL(file)
-      await onPick({ bytes, ext, previewUrl })
+      await onPick({ bytes, previewUrl })
     } catch (e) {
       notifyHostError(e, "Couldn't change the thumbnail")
     } finally {
@@ -85,7 +76,7 @@ export function CreatorThumbnailField({
       <input
         ref={inputRef}
         type="file"
-        accept="image/png,image/jpeg,image/webp"
+        accept={ACCEPTED_IMAGE_TYPES.join(",")}
         className="sr-only"
         disabled={disabled || busy}
         onChange={onChange}

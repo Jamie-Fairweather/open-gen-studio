@@ -285,7 +285,6 @@ describe("applyLoadedBlueprintDetail", () => {
         target: "auto",
         mode: "expand",
         styleLook: "cinematic",
-        seeded: false,
         jobId: null,
       },
     }
@@ -511,7 +510,6 @@ describe("applyLoadedBlueprintDetail", () => {
         target: "auto",
         mode: "expand",
         styleLook: "cinematic",
-        seeded: false,
         jobId: null,
       },
     }

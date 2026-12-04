@@ -5,6 +5,7 @@ import {
   setSetting,
   type JobQueueItem,
   type JobQueueSnapshot,
+  type SettingKey,
   type StudioTab,
   type ToolsHandoff,
 } from "@/lib/host"
@@ -18,7 +19,7 @@ import {
   SETTING_GALLERY_OPEN,
 } from "./helpers"
 
-function persistBool(key: string, value: boolean) {
+function persistBool(key: SettingKey, value: boolean) {
   void setSetting(key, value ? "1" : "0").catch(() => {})
 }
 
@@ -246,8 +247,8 @@ export const createUiSlice: StateCreator<StudioStore, [], [], UiSlice> = (
 
   openPromptEnhancer: (handoff) => {
     if (handoff?.prompt != null) {
-      // Apply immediately — panel only seeds once on mount, so revisits
-      // must not rely on toolsHandoff alone.
+      // Apply now: the panel may already be showing, and it reads handoffs only when it
+      // mounts.
       get().seedPromptEnhance(handoff.prompt)
     } else if (handoff) {
       studioRefs.toolsHandoff = handoff

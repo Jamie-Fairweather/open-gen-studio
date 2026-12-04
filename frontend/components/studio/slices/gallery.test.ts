@@ -15,6 +15,9 @@ const host = vi.hoisted(() => ({
     items: [],
     next: null,
   })),
+  upscaleGalleryImage: vi.fn<HostFns["upscaleGalleryImage"]>(async () =>
+    makeJob({ id: "up1", kind: "upscale" })
+  ),
 }))
 
 vi.mock("@/lib/host", async () => {
@@ -44,7 +47,7 @@ import { notify, notifyInfo, notifySuccess } from "@/lib/notify"
 import { UNDO_DELETE_MS, isDeletePending } from "@/lib/undo-delete"
 import { notifyHostError } from "@/lib/host-error"
 import { createTestStudioStore } from "@/test/create-test-store"
-import { makeGalleryRecipe } from "@/test/fixtures"
+import { makeGalleryRecipe, makeJob } from "@/test/fixtures"
 
 const item = (id: string, createdAt = 0) =>
   ({
@@ -524,6 +527,75 @@ describe("gallery paging", () => {
     store.setState({ openImageToPrompt: open })
     store.getState().handleGalleryImageToPrompt(item("n1"))
     expect(open).toHaveBeenCalledWith({ imagePath: "n1.png" })
+  })
+})
+
+describe("upscale a gallery image", () => {
+  const request = { modelId: "4x-ultrasharp", usdu: false }
+
+  it("opens and closes the Upscale dialog for one image", () => {
+    const store = createTestStudioStore()
+    store.getState().openUpscaleDialog(item("u1"))
+    expect(store.getState().upscaleTarget?.id).toBe("u1")
+    store.getState().closeUpscaleDialog()
+    expect(store.getState().upscaleTarget).toBeNull()
+  })
+
+  it("queues the job and follows it live when the lane is free", async () => {
+    const store = createTestStudioStore()
+    const clearLivePreview = vi.fn()
+    store.setState({
+      upscaleTarget: item("u1"),
+      followLive: false,
+      jobQueue: [],
+      clearLivePreview,
+    })
+    await store.getState().handleUpscaleGalleryImage(item("u1"), request)
+    expect(host.upscaleGalleryImage).toHaveBeenCalledWith("u1", request)
+    expect(store.getState().upscaleTarget).toBeNull()
+    expect(store.getState().followLive).toBe(true)
+    expect(store.getState().stageView).toBe("single")
+    expect(clearLivePreview).toHaveBeenCalled()
+    expect(store.getState().lastQueuedJobId).toBe("up1")
+  })
+
+  it("keeps browsing when another job holds the lane", async () => {
+    const store = createTestStudioStore()
+    const clearLivePreview = vi.fn()
+    store.setState({
+      followLive: false,
+      clearLivePreview,
+      jobQueue: [
+        {
+          jobId: "g",
+          kind: "generate",
+          label: "G",
+          status: "running",
+          stopping: null,
+          prompt: null,
+          meta: null,
+          batch: null,
+        },
+      ],
+    })
+    await store.getState().handleUpscaleGalleryImage(item("u1"), request)
+    expect(host.upscaleGalleryImage).toHaveBeenCalled()
+    expect(store.getState().followLive).toBe(false)
+    expect(clearLivePreview).not.toHaveBeenCalled()
+  })
+
+  it("says why when the host refuses, and leaves the stage alone", async () => {
+    const store = createTestStudioStore()
+    store.setState({ followLive: false, jobQueue: [] })
+    host.upscaleGalleryImage.mockRejectedValueOnce(
+      new Error("Upscale model '4x UltraSharp' is not installed")
+    )
+    await store.getState().handleUpscaleGalleryImage(item("u1"), request)
+    expect(notifyHostError).toHaveBeenCalledWith(
+      expect.any(Error),
+      "Couldn't upscale the image"
+    )
+    expect(store.getState().followLive).toBe(false)
   })
 })
 

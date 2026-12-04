@@ -4,7 +4,7 @@ use crate::blueprints;
 use crate::db::{Job, JobStatus};
 use crate::generate;
 use crate::gpu_jobs::{self, JobKind};
-use crate::ipc::GenerateParams;
+use crate::ipc::{GenerateParams, UpscaleImageParams};
 use tauri::{AppHandle, Manager};
 
 /// Queue `count` generate jobs (a batch count from the prompt bar), each with the next seed.
@@ -62,10 +62,10 @@ fn queue_generate(
         .collect()
 }
 
-/// Queue a failed or cancelled generate job again, as a new job with the same Blueprint and
-/// values (its seed included, so it makes the same image). The old job stays in History. Runs
-/// the same checks as a new Generate, so a Blueprint whose models are gone fails here, not
-/// once the job's turn comes.
+/// Queue a failed or cancelled generate or upscale job again, as a new job with the same
+/// params (a generate keeps its seed, so it makes the same image). The old job stays in
+/// History. Runs the same checks as a new job, so a Blueprint or model that is gone fails
+/// here, not once the job's turn comes.
 #[tauri::command]
 #[specta::specta]
 pub async fn retry_job(app: AppHandle, id: String) -> Result<Job, String> {
@@ -76,24 +76,39 @@ pub async fn retry_job(app: AppHandle, id: String) -> Result<Job, String> {
             db.get_job(&id)?
                 .ok_or_else(|| "That job is no longer in History.".to_string())?
         };
-        let params = retry_params(&job)?;
-        // One job with the stored values: not part of the old job's batch any more.
-        queue_generate(&app, params.blueprint_id, params.values, 1)?
-            .pop()
-            .ok_or_else(|| "Nothing was queued.".to_string())
+        match retry_params(&job)? {
+            // One job with the stored values: not part of the old job's batch any more.
+            Retry::Generate(params) => queue_generate(&app, params.blueprint_id, params.values, 1)?
+                .pop()
+                .ok_or_else(|| "Nothing was queued.".to_string()),
+            Retry::Upscale(params) => {
+                generate::queue_upscale(&app, &params.source_id, params.upscale)
+            }
+        }
     })
     .await
 }
 
-/// The params to queue `job` again with: only a failed or cancelled generate can be retried.
-fn retry_params(job: &Job) -> Result<GenerateParams, String> {
-    if job.kind != JobKind::Generate {
+/// What a retried job queues again.
+#[derive(Debug)]
+enum Retry {
+    Generate(GenerateParams),
+    Upscale(UpscaleImageParams),
+}
+
+/// The params to queue `job` again with: only a failed or cancelled image job (generate or
+/// upscale) can be retried.
+fn retry_params(job: &Job) -> Result<Retry, String> {
+    if !matches!(job.kind, JobKind::Generate | JobKind::Upscale) {
         return Err("Only image jobs can be retried.".into());
     }
     if !matches!(job.status, JobStatus::Failed | JobStatus::Cancelled) {
         return Err("Only a failed or cancelled job can be retried.".into());
     }
-    GenerateParams::parse(&job.params_json)
+    match job.kind {
+        JobKind::Upscale => UpscaleImageParams::parse(&job.params_json).map(Retry::Upscale),
+        _ => GenerateParams::parse(&job.params_json).map(Retry::Generate),
+    }
 }
 
 /// Cancel a queued, running or paused GPU job. A finished job is returned unchanged.
@@ -131,7 +146,11 @@ mod tests {
     #[test]
     fn a_failed_or_cancelled_generate_is_retried_with_its_stored_params() {
         for status in [JobStatus::Failed, JobStatus::Cancelled] {
-            let params = retry_params(&job(JobKind::Generate, status, PARAMS)).unwrap();
+            let Retry::Generate(params) =
+                retry_params(&job(JobKind::Generate, status, PARAMS)).unwrap()
+            else {
+                panic!("a generate is retried as a generate");
+            };
             assert_eq!(params.blueprint_id, "b");
             assert_eq!(params.values.0["prompt"], "a fox");
             // The seed it was queued with, so the retry makes the same image.
@@ -151,5 +170,23 @@ mod tests {
         }
         assert!(retry_params(&job(JobKind::PromptTool, JobStatus::Failed, PARAMS)).is_err());
         assert!(retry_params(&job(JobKind::Generate, JobStatus::Failed, "{}")).is_err());
+        assert!(retry_params(&job(JobKind::Upscale, JobStatus::Completed, UPSCALE)).is_err());
+        assert!(retry_params(&job(JobKind::Upscale, JobStatus::Failed, PARAMS)).is_err());
+    }
+
+    const UPSCALE: &str = r#"{"sourceId":"g1","sourcePath":"a.png","upscale":{"modelId":"4x-ultrasharp","usdu":true}}"#;
+
+    #[test]
+    fn a_failed_or_cancelled_upscale_is_retried_on_the_same_image() {
+        for status in [JobStatus::Failed, JobStatus::Cancelled] {
+            let Retry::Upscale(params) =
+                retry_params(&job(JobKind::Upscale, status, UPSCALE)).unwrap()
+            else {
+                panic!("an upscale is retried as an upscale");
+            };
+            assert_eq!(params.source_id, "g1");
+            assert_eq!(params.upscale.model_id, "4x-ultrasharp");
+            assert!(params.upscale.usdu);
+        }
     }
 }

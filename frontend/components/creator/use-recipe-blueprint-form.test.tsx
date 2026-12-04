@@ -109,8 +109,7 @@ describe("useRecipeBlueprintForm", () => {
     })
 
     const thumb = {
-      bytes: [1],
-      ext: "png",
+      bytes: new Uint8Array([1]),
       previewUrl: "blob:x",
     }
     const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
@@ -469,8 +468,7 @@ describe("useRecipeBlueprintForm", () => {
     )
     act(() => {
       r2.current.pickThumbnail({
-        bytes: [1],
-        ext: "png",
+        bytes: new Uint8Array([1]),
         previewUrl: "blob:x",
       })
     })
@@ -1081,8 +1079,7 @@ describe("useRecipeBlueprintForm edits keep what the form does not show", () => 
 
     act(() =>
       result.current.pickThumbnail({
-        bytes: [1, 2],
-        ext: "png",
+        bytes: new Uint8Array([1, 2]),
         previewUrl: "blob:new",
       })
     )
@@ -1094,8 +1091,7 @@ describe("useRecipeBlueprintForm edits keep what the form does not show", () => 
     })
     expect(host.setUserBlueprintThumbnail).toHaveBeenCalledWith(
       "hand-edited",
-      [1, 2],
-      "png"
+      new Uint8Array([1, 2])
     )
     // The manifest is saved first, then the image.
     expect(host.saveUserBlueprint.mock.invocationCallOrder[0]).toBeLessThan(
@@ -1118,8 +1114,7 @@ describe("useRecipeBlueprintForm edits keep what the form does not show", () => 
     const { result, unmount } = await loadEdit()
     act(() => {
       result.current.pickThumbnail({
-        bytes: [1],
-        ext: "png",
+        bytes: new Uint8Array([1]),
         previewUrl: "blob:x",
       })
     })

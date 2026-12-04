@@ -303,11 +303,7 @@ export function useCreatorLoraForm({
         createNew: !editing,
       })
       if (pendingThumb) {
-        const path = await setUserLoraThumbnail(
-          trimmedId,
-          pendingThumb.bytes,
-          pendingThumb.ext
-        )
+        const path = await setUserLoraThumbnail(trimmedId, pendingThumb.bytes)
         pack = { ...pack, thumbnailPath: path }
       } else if (removeThumb && thumbnailPath) {
         await clearUserLoraThumbnail(trimmedId)

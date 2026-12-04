@@ -1,19 +1,22 @@
-//! Image staging for Prompt Tools.
+//! Image staging for Prompt Tools and Upscale jobs.
 //!
 //! Two kinds of copies exist, and neither is kept for long (they can be personal photos):
 //! - An *upload* (`{library}/prompt-tools/upload_*`): an image the user dropped, pasted or
 //!   picked from disk, saved so the panel can show it and run on it. It is deleted when the
 //!   panel lets go of it ([`discard_upload`]) and at launch ([`sweep`]), unless a job in
 //!   the queue still reads it.
-//! - A *staged input* (`ComfyUI/input/oga_prompt_*`): the copy ComfyUI loads for one run.
-//!   [`StagedInput`] deletes it when the run ends, whatever the outcome.
+//! - A *staged input* (`ComfyUI/input/oga_prompt_*`, or `oga_upscale_*` for an Upscale job):
+//!   the copy ComfyUI loads for one run. [`StagedInput`] deletes it when the run ends,
+//!   whatever the outcome.
 //!
-//! Only PNG, JPEG and WebP are accepted, decided from the bytes rather than the file name.
+//! Only PNG, JPEG and WebP are accepted, decided from the bytes rather than the file name
+//! ([`crate::image_bytes`]).
 
 use crate::comfy;
 use crate::commands::AppState;
 use crate::db::Job;
 use crate::gpu_jobs::{self, JobKind};
+use crate::image_bytes::{self, format_extension, UNSUPPORTED_IMAGE};
 use image::imageops::FilterType;
 use image::{GenericImageView, ImageFormat};
 use std::collections::HashSet;
@@ -29,20 +32,12 @@ const PROMPT_INPUT_MAX_EDGE: u32 = 1920;
 const UPLOADS_DIR: &str = "prompt-tools";
 /// File name prefix of an upload.
 const UPLOAD_PREFIX: &str = "upload_";
-/// File name prefix of a staged input in ComfyUI's input folder.
+/// File name prefix of a Prompt Tools input staged in ComfyUI's input folder.
 const STAGED_PREFIX: &str = "oga_prompt_";
-/// Said when an upload is not an image type the tools read.
-const UNSUPPORTED_IMAGE: &str = "That file isn't a PNG, JPEG or WebP image. Use one of those.";
-
-/// File extension for an image of `format`, or `None` for a type Prompt Tools doesn't take.
-fn image_extension(format: ImageFormat) -> Option<&'static str> {
-    match format {
-        ImageFormat::Png => Some("png"),
-        ImageFormat::Jpeg => Some("jpg"),
-        ImageFormat::WebP => Some("webp"),
-        _ => None,
-    }
-}
+/// File name prefix of an Upscale job's input staged in ComfyUI's input folder.
+const UPSCALE_STAGED_PREFIX: &str = "oga_upscale_";
+/// Every staged-input prefix, for the leftover sweep.
+const STAGED_PREFIXES: [&str; 2] = [STAGED_PREFIX, UPSCALE_STAGED_PREFIX];
 
 /// True for a file name with an extension Prompt Tools writes.
 fn has_image_extension(name: &str) -> bool {
@@ -95,10 +90,35 @@ impl Drop for StagedInput {
 /// When the image is missing, isn't a PNG, JPEG or WebP image, or can't be written.
 pub(crate) fn stage_input_image(app: &AppHandle, image_path: &str) -> Result<StagedInput, String> {
     let input_dir = comfy_input_dir(app)?;
-    stage_into(Path::new(image_path), &input_dir)
+    stage_into(
+        Path::new(image_path),
+        &input_dir,
+        STAGED_PREFIX,
+        Some(PROMPT_INPUT_MAX_EDGE),
+    )
 }
 
-fn stage_into(src: &Path, input_dir: &Path) -> Result<StagedInput, String> {
+/// Copy `image_path` into ComfyUI's input folder for one Upscale run, at full size: the job
+/// enlarges exactly the image the user picked.
+///
+/// # Errors
+/// When the image is missing, isn't a PNG, JPEG or WebP image, or can't be written.
+pub(crate) fn stage_upscale_input(
+    app: &AppHandle,
+    image_path: &Path,
+) -> Result<StagedInput, String> {
+    let input_dir = comfy_input_dir(app)?;
+    stage_into(image_path, &input_dir, UPSCALE_STAGED_PREFIX, None)
+}
+
+/// Copy `src` into `input_dir` as `{prefix}<id>.<ext>`. An image with a side longer than
+/// `max_edge` is shrunk to a JPEG first.
+fn stage_into(
+    src: &Path,
+    input_dir: &Path,
+    prefix: &str,
+    max_edge: Option<u32>,
+) -> Result<StagedInput, String> {
     if !src.is_file() {
         return Err(format!("image not found: {}", src.display()));
     }
@@ -107,7 +127,7 @@ fn stage_into(src: &Path, input_dir: &Path) -> Result<StagedInput, String> {
         .map_err(|e| format!("open input image: {e}"))?;
     let ext = reader
         .format()
-        .and_then(image_extension)
+        .and_then(format_extension)
         .ok_or_else(|| UNSUPPORTED_IMAGE.to_string())?;
     let img = reader
         .decode()
@@ -116,21 +136,17 @@ fn stage_into(src: &Path, input_dir: &Path) -> Result<StagedInput, String> {
     fs::create_dir_all(input_dir).map_err(|e| e.to_string())?;
     let id = Uuid::new_v4().simple();
 
-    if w <= PROMPT_INPUT_MAX_EDGE && h <= PROMPT_INPUT_MAX_EDGE {
+    let Some(max_edge) = max_edge.filter(|max| w > *max || h > *max) else {
         let staged = StagedInput {
-            path: input_dir.join(format!("{STAGED_PREFIX}{id}.{ext}")),
+            path: input_dir.join(format!("{prefix}{id}.{ext}")),
         };
         fs::copy(src, &staged.path).map_err(|e| format!("failed to stage image: {e}"))?;
         return Ok(staged);
-    }
+    };
 
-    let resized = img.resize(
-        PROMPT_INPUT_MAX_EDGE,
-        PROMPT_INPUT_MAX_EDGE,
-        FilterType::Triangle,
-    );
+    let resized = img.resize(max_edge, max_edge, FilterType::Triangle);
     let staged = StagedInput {
-        path: input_dir.join(format!("{STAGED_PREFIX}{id}.jpg")),
+        path: input_dir.join(format!("{prefix}{id}.jpg")),
     };
     resized
         .to_rgb8()
@@ -143,20 +159,66 @@ fn stage_into(src: &Path, input_dir: &Path) -> Result<StagedInput, String> {
 /// its path. Its type comes from its bytes.
 ///
 /// # Errors
-/// When `bytes` is empty or not a PNG, JPEG or WebP image, or the file can't be written.
-pub fn save_temp_image(app: &AppHandle, bytes: Vec<u8>) -> Result<String, String> {
-    let path = save_upload(&uploads_dir(app)?, &bytes)?;
+/// When `bytes` is empty, too large or not a PNG, JPEG or WebP image, or the file can't be
+/// written.
+pub fn save_temp_image(app: &AppHandle, bytes: &[u8]) -> Result<String, String> {
+    let path = save_upload(&uploads_dir(app)?, bytes)?;
     Ok(path.display().to_string())
 }
 
-fn save_upload(dir: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
-    if bytes.is_empty() {
-        return Err("empty image data".into());
-    }
-    let ext = image::guess_format(bytes)
+/// Save the image on the system clipboard as an upload and return its path, or `None` when
+/// the clipboard holds no image. A copied image file (File Explorer's Copy) is taken as is;
+/// a copied picture (a browser's Copy image, a screenshot) is saved as a PNG.
+///
+/// # Errors
+/// When the clipboard can't be opened, the copied file can't be read or isn't a PNG, JPEG
+/// or WebP image, or the upload can't be written.
+pub fn paste_clipboard_image(app: &AppHandle) -> Result<Option<String>, String> {
+    let mut clipboard =
+        arboard::Clipboard::new().map_err(|e| format!("clipboard unavailable: {e}"))?;
+    let bytes = if let Some(file) = clipboard
+        .get()
+        .file_list()
         .ok()
-        .and_then(image_extension)
-        .ok_or_else(|| UNSUPPORTED_IMAGE.to_string())?;
+        .and_then(|files| files.into_iter().next())
+    {
+        read_copied_file(&file)?
+    } else {
+        match clipboard.get_image() {
+            Ok(image) => clipboard_png(image.width, image.height, &image.bytes)?,
+            Err(arboard::Error::ContentNotAvailable) => return Ok(None),
+            Err(e) => return Err(format!("couldn't read the clipboard: {e}")),
+        }
+    };
+    let path = save_upload(&uploads_dir(app)?, &bytes)?;
+    Ok(Some(path.display().to_string()))
+}
+
+/// The bytes of a file copied in the file manager, refused before reading when too large.
+fn read_copied_file(path: &Path) -> Result<Vec<u8>, String> {
+    let len = fs::metadata(path)
+        .map_err(|e| format!("couldn't read the copied file: {e}"))?
+        .len();
+    image_bytes::check_size(usize::try_from(len).unwrap_or(usize::MAX))?;
+    fs::read(path).map_err(|e| format!("couldn't read the copied file: {e}"))
+}
+
+/// Encode a clipboard picture (`width` x `height`, RGBA) as a PNG.
+fn clipboard_png(width: usize, height: usize, rgba: &[u8]) -> Result<Vec<u8>, String> {
+    let (Ok(w), Ok(h)) = (u32::try_from(width), u32::try_from(height)) else {
+        return Err("the clipboard image is too large".into());
+    };
+    let image = image::RgbaImage::from_raw(w, h, rgba.to_vec())
+        .ok_or_else(|| "the clipboard image is damaged".to_string())?;
+    let mut out = std::io::Cursor::new(Vec::new());
+    image
+        .write_to(&mut out, ImageFormat::Png)
+        .map_err(|e| format!("couldn't save the clipboard image: {e}"))?;
+    Ok(out.into_inner())
+}
+
+fn save_upload(dir: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
+    let ext = image_bytes::image_extension(bytes)?;
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let path = dir.join(format!("{UPLOAD_PREFIX}{}.{ext}", Uuid::new_v4().simple()));
     fs::write(&path, bytes).map_err(|e| e.to_string())?;
@@ -228,9 +290,9 @@ fn staged_inputs(input_dir: &Path) -> Vec<PathBuf> {
         .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .filter(|e| {
-            e.file_name()
-                .to_str()
-                .is_some_and(|n| n.starts_with(STAGED_PREFIX) && has_image_extension(n))
+            e.file_name().to_str().is_some_and(|n| {
+                STAGED_PREFIXES.iter().any(|p| n.starts_with(p)) && has_image_extension(n)
+            })
         })
         .map(|e| e.path())
         .collect()
@@ -256,14 +318,17 @@ pub fn discard_upload(app: &AppHandle, path: &str) -> Result<(), String> {
     }
 }
 
-/// Image-to-Prompt copies that may be deleted now: uploads no queued job reads, and staged
-/// inputs while no Prompt Tools run is using one.
+/// Image copies that may be deleted now: uploads no queued job reads, and staged inputs while
+/// no Prompt Tools or Upscale run is using one.
 ///
 /// # Errors
 /// When the library or the queue can't be read.
 pub(crate) fn leftover_files(app: &AppHandle) -> Result<Vec<PathBuf>, String> {
     let mut out = unused_uploads(&uploads_dir(app)?, &paths_in_use(&active_jobs(app)?));
-    if gpu_jobs::running_kind() != Some(JobKind::PromptTool) {
+    if !matches!(
+        gpu_jobs::running_kind(),
+        Some(JobKind::PromptTool | JobKind::Upscale)
+    ) {
         if let Ok(input) = comfy_input_dir(app) {
             out.extend(staged_inputs(&input));
         }
@@ -291,7 +356,7 @@ pub fn sweep(app: &AppHandle) {
 mod tests {
     use super::*;
     use crate::db::JobStatus;
-    use std::io::Cursor;
+    use crate::image_bytes::tests::encoded;
 
     fn tmp(name: &str) -> PathBuf {
         let p = std::env::temp_dir().join(format!(
@@ -304,14 +369,6 @@ mod tests {
         ));
         fs::create_dir_all(&p).unwrap();
         p
-    }
-
-    fn encoded(format: ImageFormat, w: u32, h: u32) -> Vec<u8> {
-        let mut out = Cursor::new(Vec::new());
-        image::DynamicImage::new_rgb8(w, h)
-            .write_to(&mut out, format)
-            .unwrap();
-        out.into_inner()
     }
 
     fn job(kind: JobKind, image: &str) -> Job {
@@ -349,6 +406,31 @@ mod tests {
     }
 
     #[test]
+    fn a_clipboard_picture_is_saved_as_a_png() {
+        let dir = tmp("paste");
+        // 2 x 1 RGBA: one red and one see-through pixel.
+        let png = clipboard_png(2, 1, &[255, 0, 0, 255, 0, 0, 0, 0]).unwrap();
+        let saved = save_upload(&dir, &png).unwrap();
+        assert!(saved.to_string_lossy().ends_with(".png"));
+        let back = image::open(&saved).unwrap().to_rgba8();
+        assert_eq!(back.dimensions(), (2, 1));
+        assert_eq!(back.get_pixel(0, 0).0, [255, 0, 0, 255]);
+        // Too few bytes for the size it claims.
+        assert!(clipboard_png(4, 4, &[0; 3]).is_err());
+
+        // A copied file is read as it is, and refused when it isn't an image we take.
+        let file = dir.join("copied.jfif");
+        fs::write(&file, encoded(ImageFormat::Jpeg, 2, 2)).unwrap();
+        let bytes = read_copied_file(&file).unwrap();
+        assert!(save_upload(&dir, &bytes)
+            .unwrap()
+            .to_string_lossy()
+            .ends_with(".jpg"));
+        assert!(read_copied_file(&dir.join("missing.png")).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn only_unused_uploads_are_cleaned() {
         let dir = tmp("unused");
         let kept = save_upload(&dir, &encoded(ImageFormat::Png, 2, 2)).unwrap();
@@ -377,7 +459,7 @@ mod tests {
         fs::write(&src, encoded(ImageFormat::WebP, 8, 8)).unwrap();
         fs::write(base.join("user.png"), b"x").unwrap();
 
-        let staged = stage_into(&src, &input).unwrap();
+        let staged = stage_into(&src, &input, STAGED_PREFIX, Some(PROMPT_INPUT_MAX_EDGE)).unwrap();
         let name = staged.filename();
         assert!(name.starts_with(STAGED_PREFIX) && name.ends_with(".webp"));
         assert_eq!(staged_inputs(&input), vec![input.join(&name)]);
@@ -387,15 +469,27 @@ mod tests {
         // A large image is shrunk to a JPEG; that copy goes too.
         let big = base.join("big.png");
         fs::write(&big, encoded(ImageFormat::Png, 2000, 10)).unwrap();
-        let staged = stage_into(&big, &input).unwrap();
+        let staged = stage_into(&big, &input, STAGED_PREFIX, Some(PROMPT_INPUT_MAX_EDGE)).unwrap();
         assert!(staged.filename().ends_with(".jpg"));
         drop(staged);
         assert_eq!(fs::read_dir(&input).unwrap().count(), 0);
 
+        // An Upscale input keeps its full size and type, and is swept like the others.
+        let staged = stage_into(&big, &input, UPSCALE_STAGED_PREFIX, None).unwrap();
+        let name = staged.filename();
+        assert!(name.starts_with(UPSCALE_STAGED_PREFIX) && name.ends_with(".png"));
+        assert_eq!(
+            fs::read(input.join(&name)).unwrap(),
+            fs::read(&big).unwrap()
+        );
+        assert_eq!(staged_inputs(&input), vec![input.join(&name)]);
+        drop(staged);
+        assert!(staged_inputs(&input).is_empty());
+
         // Not an accepted image type.
         let text = base.join("notes.png");
         fs::write(&text, b"just text").unwrap();
-        assert!(stage_into(&text, &input).is_err());
+        assert!(stage_into(&text, &input, STAGED_PREFIX, None).is_err());
         let _ = fs::remove_dir_all(&base);
     }
 }

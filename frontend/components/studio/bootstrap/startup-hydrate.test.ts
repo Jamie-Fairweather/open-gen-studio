@@ -222,7 +222,6 @@ describe("startup-hydrate", () => {
           target: "auto",
           mode: "expand",
           styleLook: "cinematic",
-          seeded: false,
         },
       }),
     })
@@ -364,7 +363,6 @@ describe("startup-hydrate", () => {
           target: "auto",
           mode: "expand",
           styleLook: "cinematic",
-          seeded: false,
         },
       }),
     })
@@ -530,7 +528,6 @@ describe("startup-hydrate", () => {
           target: "auto",
           mode: "expand",
           styleLook: "cinematic",
-          seeded: false,
         },
       }),
     })

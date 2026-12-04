@@ -8,6 +8,7 @@ mod generate;
 mod jobs;
 mod loras;
 mod prompt_tools;
+mod raw_body;
 mod runtime;
 mod settings;
 mod state;
@@ -67,6 +68,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             runtime::install_comfyui,
             runtime::start_comfyui,
             runtime::stop_comfyui,
+            runtime::comfy_launch_options,
+            runtime::set_comfy_launch_options,
             runtime::reveal_comfyui_log,
             runtime::comfyui_status,
             runtime::runtime_pins_status,
@@ -84,6 +87,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             loras::clear_user_lora_thumbnail,
             upscale::list_upscalers,
             upscale::usdu_node_ready,
+            upscale::upscale_gallery_image,
             blueprints::list_model_files,
             blueprints::open_models_dir,
             blueprints::get_blueprint,
@@ -108,6 +112,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             downloads::cancel_download,
             downloads::clear_download_history,
             prompt_tools::save_temp_tool_image,
+            prompt_tools::paste_tool_image,
             prompt_tools::discard_temp_tool_image,
             prompt_tools::run_image_to_prompt,
             prompt_tools::run_prompt_enhance,

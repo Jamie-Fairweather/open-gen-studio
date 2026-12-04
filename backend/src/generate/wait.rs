@@ -1,4 +1,4 @@
-use crate::db::JobKind;
+use crate::db::Job;
 use crate::generate::api::{comfy_client, write_then_rename};
 use crate::generate::comfy_error::{
     execution_error_log, execution_error_summary, history_error_log, history_error_summary,
@@ -424,11 +424,11 @@ pub fn wait_for_outputs(
     prompt_id: &str,
     idle_timeout: Duration,
     cancel: &CancelToken,
-    job_id: &str,
+    job: &Job,
 ) -> Result<Vec<ComfyImageRef>, String> {
     let idle = IdleTimer::new(idle_timeout);
     match socket {
-        Some(socket) => wait_via_ws(app, socket, port, prompt_id, idle, cancel, job_id),
+        Some(socket) => wait_via_ws(app, socket, port, prompt_id, idle, cancel, job),
         None => wait_via_history(port, prompt_id, idle, cancel),
     }
 }
@@ -440,8 +440,9 @@ fn wait_via_ws(
     prompt_id: &str,
     mut idle: IdleTimer,
     cancel: &CancelToken,
-    job_id: &str,
+    job: &Job,
 ) -> Result<Vec<ComfyImageRef>, String> {
+    let job_id = job.id.as_str();
     let mut last_step_emit = Instant::now()
         .checked_sub(Duration::from_secs(1))
         .unwrap_or_else(Instant::now);
@@ -485,7 +486,7 @@ fn wait_via_ws(
                         let _ = JobProgress {
                             step: Some(value as u32),
                             max: Some(max as u32),
-                            ..JobProgress::new(job_id, JobKind::Generate, JobStage::Step, message)
+                            ..JobProgress::new(job_id, job.kind, JobStage::Step, message)
                         }
                         .emit(app);
                     }
@@ -532,7 +533,7 @@ fn wait_via_ws(
                     preview_slot ^= 1;
                     let _ = JobProgress {
                         preview_path: Some(path.display().to_string()),
-                        ..JobProgress::new(job_id, JobKind::Generate, JobStage::Preview, "Preview")
+                        ..JobProgress::new(job_id, job.kind, JobStage::Preview, "Preview")
                     }
                     .emit(app);
                 }

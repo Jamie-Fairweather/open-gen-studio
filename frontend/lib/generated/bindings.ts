@@ -7,7 +7,11 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event"
 export const commands = {
   listSettings: () =>
     __TAURI_INVOKE<{ [key in string]: string }>("list_settings"),
-  setSetting: (key: string, value: string) =>
+  /**
+   *  Save one screen-owned setting. `key` is a [`SettingKey`], so a key the screens don't own
+   *  (a provider token, the backend's own rows) is refused before this runs.
+   */
+  setSetting: (key: SettingKey, value: string) =>
     __TAURI_INVOKE<null>("set_setting", { key, value }),
   setProviderToken: (provider: ProviderKind, value: string) =>
     __TAURI_INVOKE<TokenSaveCheck>("set_provider_token", { provider, value }),
@@ -185,6 +189,18 @@ export const commands = {
    *  ComfyUI again; resuming or cancelling that job lets the queue go on.
    */
   stopComfyui: () => __TAURI_INVOKE<RuntimeInstall>("stop_comfyui"),
+  /**
+   *  The ComfyUI launch options saved in Settings, and the ones the running ComfyUI started
+   *  with.
+   */
+  comfyLaunchOptions: () =>
+    __TAURI_INVOKE<ComfyLaunchState>("comfy_launch_options"),
+  /**
+   *  Save the ComfyUI launch options. They apply on the next start: a running ComfyUI restarts
+   *  with them before the next GPU job (the returned state says whether it still has to).
+   */
+  setComfyLaunchOptions: (options: LaunchOptions) =>
+    __TAURI_INVOKE<ComfyLaunchState>("set_comfy_launch_options", { options }),
   /**  Reveal ComfyUI's stdout/stderr log in the OS file manager (Start-failed banner → View log). */
   revealComfyuiLog: () => __TAURI_INVOKE<string>("reveal_comfyui_log"),
   /**  Process + `/system_stats` health of the ComfyUI this app spawned (an HTTP probe of up to 3 s). */
@@ -217,8 +233,12 @@ export const commands = {
   deleteUserLora: (id: string) =>
     __TAURI_INVOKE<UninstallSummary>("delete_user_lora", { id }),
   openUserLorasDir: () => __TAURI_INVOKE<string>("open_user_loras_dir"),
-  setUserLoraThumbnail: (id: string, bytes: number[], ext: string) =>
-    __TAURI_INVOKE<string>("set_user_lora_thumbnail", { id, bytes, ext }),
+  /**
+   *  Write or replace a user LoRA's thumbnail; returns its path. PNG, JPEG or WebP up to
+   *  50 MB, judged by the bytes. The image is the raw request body and the pack id the
+   *  `ogs-pack-id` header: call `setUserLoraThumbnail` in `lib/host`, not this binding.
+   */
+  setUserLoraThumbnail: () => __TAURI_INVOKE<string>("set_user_lora_thumbnail"),
   clearUserLoraThumbnail: (id: string) =>
     __TAURI_INVOKE<null>("clear_user_lora_thumbnail", { id }),
   listUpscalers: () => __TAURI_INVOKE<UpscaleModelInfo[]>("list_upscalers"),
@@ -227,6 +247,14 @@ export const commands = {
    *  whether its folder exists.
    */
   usduNodeReady: () => __TAURI_INVOKE<boolean>("usdu_node_ready"),
+  /**
+   *  Queue an Upscale job for gallery image `id`: enlarge it with `upscale`'s model, and refine
+   *  it with Ultimate SD Upscale when asked, without generating it again. The result is saved
+   *  as a new gallery image linked to this one. Refused at once when the image, the model, or
+   *  (for a refine) the Blueprint that made the image is missing.
+   */
+  upscaleGalleryImage: (id: string, upscale: UpscaleRequest) =>
+    __TAURI_INVOKE<Job>("upscale_gallery_image", { id, upscale }),
   listModelFiles: () => __TAURI_INVOKE<ModelFileEntry[]>("list_model_files"),
   openModelsDir: () => __TAURI_INVOKE<string>("open_models_dir"),
   getBlueprint: (id: string) =>
@@ -237,8 +265,13 @@ export const commands = {
     __TAURI_INVOKE<UninstallSummary>("delete_user_blueprint", { id }),
   openUserBlueprintsDir: () =>
     __TAURI_INVOKE<string>("open_user_blueprints_dir"),
-  setUserBlueprintThumbnail: (id: string, bytes: number[], ext: string) =>
-    __TAURI_INVOKE<string>("set_user_blueprint_thumbnail", { id, bytes, ext }),
+  /**
+   *  Write or replace a user Blueprint's thumbnail; returns its path. PNG, JPEG or WebP up to
+   *  50 MB, judged by the bytes. The image is the raw request body and the pack id the
+   *  `ogs-pack-id` header: call `setUserBlueprintThumbnail` in `lib/host`, not this binding.
+   */
+  setUserBlueprintThumbnail: () =>
+    __TAURI_INVOKE<string>("set_user_blueprint_thumbnail"),
   clearUserBlueprintThumbnail: (id: string) =>
     __TAURI_INVOKE<null>("clear_user_blueprint_thumbnail", { id }),
   /**  Open an http(s) URL in the user's default system browser. */
@@ -279,10 +312,10 @@ export const commands = {
   generateImages: (blueprintId: string, values: any, count: number) =>
     __TAURI_INVOKE<Job[]>("generate_images", { blueprintId, values, count }),
   /**
-   *  Queue a failed or cancelled generate job again, as a new job with the same Blueprint and
-   *  values (its seed included, so it makes the same image). The old job stays in History. Runs
-   *  the same checks as a new Generate, so a Blueprint whose models are gone fails here, not
-   *  once the job's turn comes.
+   *  Queue a failed or cancelled generate or upscale job again, as a new job with the same
+   *  params (a generate keeps its seed, so it makes the same image). The old job stays in
+   *  History. Runs the same checks as a new job, so a Blueprint or model that is gone fails
+   *  here, not once the job's turn comes.
    */
   retryJob: (id: string) => __TAURI_INVOKE<Job>("retry_job", { id }),
   /**  Cancel a queued, running or paused GPU job. A finished job is returned unchanged. */
@@ -318,10 +351,15 @@ export const commands = {
   clearDownloadHistory: () => __TAURI_INVOKE<null>("clear_download_history"),
   /**
    *  Save an image the user dropped, pasted or picked for Image to Prompt; returns its path.
-   *  Only PNG, JPEG and WebP are accepted, judged by the bytes.
+   *  Only PNG, JPEG and WebP up to 50 MB are accepted, judged by the bytes. The image is the
+   *  raw request body: call `saveTempToolImage` in `lib/host`, not this binding.
    */
-  saveTempToolImage: (bytes: number[]) =>
-    __TAURI_INVOKE<string>("save_temp_tool_image", { bytes }),
+  saveTempToolImage: () => __TAURI_INVOKE<string>("save_temp_tool_image"),
+  /**
+   *  Save the image on the system clipboard for Image to Prompt; returns its path, or null
+   *  when the clipboard holds no image.
+   */
+  pasteToolImage: () => __TAURI_INVOKE<string | null>("paste_tool_image"),
   /**
    *  Delete an Image to Prompt upload the panel no longer shows. Paths that aren't uploads,
    *  and uploads a queued job still reads, are left alone.
@@ -684,6 +722,22 @@ export type CleanupResult = {
   failed: string[]
 }
 
+/**
+ *  The launch options Settings shows: the saved ones, and the ones the running ComfyUI started
+ *  with.
+ */
+export type ComfyLaunchState = {
+  /**  What the next start uses. */
+  saved: LaunchOptions
+  /**  What the running ComfyUI started with; `None` while it isn't running. */
+  running: LaunchOptions | null
+  /**
+   *  ComfyUI runs with other options than the saved ones. It restarts with the saved ones
+   *  before the next GPU job, or now if the user asks.
+   */
+  restartNeeded: boolean
+}
+
 /**  Return type of `comfyui_status`. */
 export type ComfyStatus = {
   /**  The ComfyUI process this app spawned is running (may still be booting). */
@@ -1014,6 +1068,12 @@ export type GalleryMetadata = {
   values: any
   /**  The batch this image belongs to, when it was made with a batch count above 1. */
   batch?: GenerateBatch | null
+  /**
+   *  The gallery image this one was upscaled from, when an Upscale job made it. The other
+   *  fields are copied from that image, with `upscale_model`, `usdu_enabled` and
+   *  `values.upscale` set to what this run used.
+   */
+  sourceId?: string | null
 }
 
 /**  One page of the gallery (`list_gallery`), newest first. */
@@ -1066,6 +1126,12 @@ export type GpuAdapter = {
   cudaVersion: string | null
   /**  Built into the CPU (shares system memory). Setup prefers a discrete card over it. */
   integrated: boolean
+  /**
+   *  The card's `nvidia-smi` index, which is its PCI bus order: what ComfyUI's
+   *  `--cuda-device` means when ComfyUI is started with `CUDA_DEVICE_ORDER=PCI_BUS_ID`.
+   *  Unset for cards `nvidia-smi` didn't list (every AMD and Intel card).
+   */
+  cudaIndex: number | null
   /**  Why no ComfyUI build can run on this card; unset when one can or the name is unknown. */
   unsupportedReason: string | null
 }
@@ -1193,7 +1259,7 @@ export type JobHistorySummary = {
   inputPrompt: string | null
   /**  Prompt Tools output (the enhanced prompt, or Image to Prompt's prompt). */
   outputPrompt: string | null
-  /**  Image to Prompt's source image. */
+  /**  Image to Prompt's or an Upscale job's source image. */
   inputImagePath: string | null
   /**  A Prompt Enhancer run, shown as its input and output. */
   isEnhance: boolean
@@ -1203,7 +1269,10 @@ export type JobHistorySummary = {
   seedLabel: string | null
   /**  One-line settings for the row (`1024×768 · seed 7`, `general · expand`). */
   metaLine: string | null
-  /**  A failed or cancelled generate whose params can be queued again with `retry_job`. */
+  /**
+   *  A failed or cancelled generate or upscale whose params can be queued again with
+   *  `retry_job`.
+   */
   canRetry: boolean
 }
 
@@ -1216,8 +1285,10 @@ export type JobKind =
   | "generate"
   /**  Image to Prompt or Prompt Enhancer. */
   | "prompt-tool"
+  /**  Upscale (and optionally refine) an image already in the gallery. */
+  | "upscale"
 
-/**  `jobs://progress` payload (generate + prompt tools). */
+/**  `jobs://progress` payload (generate, upscale and Prompt Tools). */
 export type JobProgress = {
   /**  Host job id this event belongs to. */
   jobId: string
@@ -1265,7 +1336,10 @@ export type JobQueueItem = {
   batch: GenerateBatch | null
 }
 
-/**  `jobs://queue` payload: generate + Prompt Tools jobs waiting for / holding the GPU lane. */
+/**
+ *  `jobs://queue` payload: generate, upscale and Prompt Tools jobs waiting for / holding the GPU
+ *  lane.
+ */
 export type JobQueueSnapshot = {
   /**
    *  Rises with every snapshot the host takes. The `jobs://queue` event and a command's
@@ -1337,6 +1411,25 @@ export type JobStopRequest =
 
 /**  `jobs://updated` payload: a GPU job row after its status or fields changed. */
 export type JobUpdated = Job
+
+/**  ComfyUI start-up options from Settings. The default is ComfyUI's own behaviour. */
+export type LaunchOptions = {
+  /**
+   *  `--lowvram`: keep less of each model on the GPU at once. Slower, but lets 6-8 GB
+   *  cards run models that otherwise run out of memory.
+   */
+  lowVram: boolean
+  /**
+   *  `--cuda-device`: the only NVIDIA card ComfyUI may use, by its `nvidia-smi` index
+   *  (`GpuAdapter.cudaIndex`). `None` lets ComfyUI pick.
+   */
+  cudaDevice: number | null
+  /**
+   *  `--disable-metadata`: saved PNGs don't carry the prompt and node graph. The gallery
+   *  keeps its own copy in the library, so Reuse and the info panel still work.
+   */
+  disableMetadata: boolean
+}
 
 export type LoraPack = {
   /**
@@ -1738,6 +1831,37 @@ export type SetDataDirResult = {
   needsRestart: boolean
   migrated: boolean
 }
+
+/**
+ *  Every setting the screens may write with `set_setting`. Anything else is refused at the
+ *  IPC boundary: the backend's own rows (the saved NVIDIA build, the install-ledger marker,
+ *  ComfyUI launch options) have their own commands, and provider tokens live in the OS
+ *  credential store.
+ */
+export type SettingKey =
+  /**  GPU vendor ComfyUI is installed for (`nvidia`, `amd`, `intel`). */
+  | "gpu_vendor"
+  /**  Forced NVIDIA portable build (`modern`, `cu126`), or empty for automatic. */
+  | "nvidia_portable_override"
+  /**  Blueprint the Studio last had open. */
+  | "selected_blueprint_id"
+  /**  Gallery rail open (`1`) or closed (`0`). */
+  | "ui_gallery_open"
+  /**  Advanced settings section open (`1`) or closed (`0`). */
+  | "ui_advanced_open"
+  /**  The Studio's last session (JSON). */
+  | "ui_studio_session_v1"
+  /**  Where the first-run wizard was left (JSON), or empty once it is done. */
+  | "ui_onboarding_v1"
+  /**  `1` once the first-run wizard has finished. */
+  | "first_run_complete"
+  /**  Gated Hugging Face repos whose terms the user said they accepted (JSON list). */
+  | "hf_gated_terms_accepted"
+  /**
+   *  `0` turns off the OS notification when work finishes in the background; anything else
+   *  (or no row) leaves it on.
+   */
+  | "notify_when_done"
 
 /**  Space one part of the library takes. */
 export type StorageCategory = {

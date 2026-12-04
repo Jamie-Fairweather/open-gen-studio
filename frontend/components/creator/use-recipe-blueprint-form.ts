@@ -485,8 +485,7 @@ export function useRecipeBlueprintForm({
     if (pendingThumb) {
       const path = await setUserBlueprintThumbnail(
         trimmedId,
-        pendingThumb.bytes,
-        pendingThumb.ext
+        pendingThumb.bytes
       )
       URL.revokeObjectURL(pendingThumb.previewUrl)
       setPendingThumb(null)

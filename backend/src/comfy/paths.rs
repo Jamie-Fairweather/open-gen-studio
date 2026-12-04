@@ -93,6 +93,9 @@ pub struct ProcessState {
     /// spawned. ComfyUI loads custom nodes only when it starts, so a higher count since then
     /// means it has to restart before it can run them.
     pub nodes_seen: u64,
+    /// The saved launch options `child` was spawned with (`comfy::launch`). Different saved
+    /// options mean it has to restart before they apply.
+    pub launch: super::LaunchOptions,
 }
 
 pub(crate) fn now_secs() -> i64 {

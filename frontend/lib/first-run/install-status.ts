@@ -123,14 +123,14 @@ export function deriveFirstRunInstall(
         : failedBlueprintJob
           ? failedBlueprintJob.error || "Blueprint install failed"
           : null,
-    // Configure marks the runtime ready before the extensions step finishes, so keep
-    // the ComfyUI title while a runtime job is still running or queued.
+    // One title for the whole setup install: the bar under it tracks ComfyUI and the
+    // Blueprint together, and the step list names each part. Configure marks the
+    // runtime ready before the extensions step finishes, so a running or queued runtime
+    // job still counts as installing.
     title:
-      !runtimeReady || runtimeJobPending
-        ? "Installing ComfyUI"
-        : blueprint && !blueprintInstalled
-          ? `Installing ${blueprint.name}`
-          : "Finishing setup",
+      !runtimeReady || runtimeJobPending || (blueprint && !blueprintInstalled)
+        ? "Installing"
+        : "Finishing setup",
   }
 }
 

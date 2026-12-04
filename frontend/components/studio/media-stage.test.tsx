@@ -1,7 +1,8 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it, vi } from "vitest"
 import { render, screen } from "@testing-library/react"
-import { MediaStage } from "./media-stage"
+import userEvent from "@testing-library/user-event"
+import { EXAMPLE_PROMPTS, MediaStage } from "./media-stage"
 
 vi.mock("@/components/workspace", () => ({
   StageImage: ({
@@ -93,6 +94,36 @@ describe("MediaStage", () => {
       />
     )
     expect(screen.getByText("Video Studio")).toBeInTheDocument()
+    expect(
+      screen.getByText(/Video generation isn.t available yet/)
+    ).toBeInTheDocument()
+    expect(screen.queryByText(EXAMPLE_PROMPTS[0])).toBeNull()
+  })
+
+  it("empty stage gives a hint and puts a clicked example in the prompt box", async () => {
+    const user = userEvent.setup()
+    const onUseExample = vi.fn()
+    render(
+      <MediaStage
+        showLiveStage={false}
+        livePreviewSrc={null}
+        pendingPreviewSrc={null}
+        previewSrc={null}
+        stageWidth={512}
+        stageHeight={512}
+        studioLabel="Image"
+        canGenerate
+        onUseExample={onUseExample}
+        onOpenLightbox={vi.fn()}
+        onPromotePending={vi.fn()}
+      />
+    )
+    expect(
+      screen.getByText(/Describe what you want to see/)
+    ).toBeInTheDocument()
+    expect(screen.getAllByRole("button")).toHaveLength(EXAMPLE_PROMPTS.length)
+    await user.click(screen.getByRole("button", { name: EXAMPLE_PROMPTS[1] }))
+    expect(onUseExample).toHaveBeenCalledWith(EXAMPLE_PROMPTS[1])
   })
 
   it("fades the old still while a new image has no frame yet", () => {

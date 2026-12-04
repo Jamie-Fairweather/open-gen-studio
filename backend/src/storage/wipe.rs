@@ -15,7 +15,7 @@
 //! [`REMOVE_APP_DATA_ARG`] ([`run_from_command_line`]): from Settings it waits for the app to
 //! quit first; the Windows uninstaller runs it once the app is closed.
 
-use crate::app_paths::{self, APP_DATA_FOLDER, MIGRATE_NAMES};
+use crate::app_paths::{self, APP_DATA_FOLDER, BUNDLE_ID, MIGRATE_NAMES};
 use crate::providers::ProviderKind;
 use crate::{comfy, secrets};
 use std::path::{Path, PathBuf};
@@ -26,10 +26,6 @@ use std::time::{Duration, Instant};
 pub const REMOVE_APP_DATA_ARG: &str = "--remove-app-data";
 /// Followed by a process id: wait for that process (the app) to exit first.
 pub const WAIT_PID_ARG: &str = "--wait-pid";
-
-/// Tauri's bundle identifier (`tauri.conf.json`): the name of Tauri's own folders under
-/// Roaming and Local app data.
-pub(crate) const BUNDLE_ID: &str = "studio.opengen";
 
 /// Longest the removal waits for the app to quit before going ahead anyway.
 const WAIT_FOR_APP: Duration = Duration::from_secs(60);
@@ -311,7 +307,9 @@ mod tests {
     fn bundle_id_matches_tauri_conf() {
         let conf: serde_json::Value =
             serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
-        assert_eq!(conf["identifier"], BUNDLE_ID);
+        assert_eq!(conf["identifier"], app_paths::RELEASE_BUNDLE_ID);
+        // Tests are debug builds, which run (and clean up) under their own identifier.
+        assert_ne!(BUNDLE_ID, app_paths::RELEASE_BUNDLE_ID);
     }
 
     #[test]

@@ -61,6 +61,18 @@ pub const APP_DATA_FOLDER: &str = if cfg!(debug_assertions) {
     "Open Gen Studio"
 };
 
+/// Tauri's bundle identifier in `tauri.conf.json`, which release builds run under.
+pub const RELEASE_BUNDLE_ID: &str = "studio.opengen";
+
+/// The bundle identifier this build runs under. It names Tauri's own folders (logs, WebView
+/// data, window state) and the one-copy lock, so debug builds get their own: a dev build
+/// can run beside an installed release and never shares its WebView data.
+pub const BUNDLE_ID: &str = if cfg!(debug_assertions) {
+    "studio.opengen.dev"
+} else {
+    RELEASE_BUNDLE_ID
+};
+
 const POINTER_FILE: &str = "data-root.json";
 
 /// Top-level names moved when relocating the data root. Everything the app writes into a

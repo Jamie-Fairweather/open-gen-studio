@@ -69,7 +69,9 @@ fn open_library_with_recovery(
     }
 }
 
-/// Native Retry / Use default folder / Choose folder dialog. Closing it quits.
+/// Native Retry / Use default folder / Choose folder dialog. Closing it quits. Only shown on
+/// Windows (other systems stop at [`exit_if_unsupported_platform`] first), where the dialog
+/// has a close button; macOS and Linux show three buttons and no way to quit.
 fn ask_native(locator: &Path, error: &str) -> Recovery {
     let default = app_paths::preferred_default_root(locator);
     let text = format!(
@@ -116,6 +118,33 @@ pub(crate) fn show_fatal(message: &str) {
         .set_description(message)
         .set_buttons(MessageButtons::Ok)
         .show();
+}
+
+/// What to tell someone who starts the app on `os` (a [`std::env::consts::OS`] name), or
+/// `None` on Windows, the only system it runs on so far.
+fn unsupported_platform_message(os: &str) -> Option<String> {
+    if os == "windows" {
+        return None;
+    }
+    Some(
+        "Open Gen Studio only runs on Windows for now.\n\n\
+         It sets up and runs ComfyUI from the official Windows portable build, which has no \
+         version for this system yet, so it can't make images here."
+            .into(),
+    )
+}
+
+/// Stop at launch with a plain "Windows only" message on any other system (UX-36), before
+/// the library opens or ComfyUI is queued. Without it the app opens and then fails deep in
+/// the ComfyUI install with a raw error.
+pub(crate) fn exit_if_unsupported_platform(app: &AppHandle) {
+    let Some(message) = unsupported_platform_message(std::env::consts::OS) else {
+        return;
+    };
+    show_fatal(&message);
+    log::logger().flush();
+    app.cleanup_before_exit();
+    std::process::exit(1);
 }
 
 /// Open the library for `setup`, showing the recovery dialog on failure.
@@ -178,6 +207,15 @@ mod tests {
     /// Point the locator at `folder` the way a confirmed custom location does.
     fn choose(loc: &Path, folder: &Path) {
         app_paths::use_existing_data_dir(loc, folder).unwrap();
+    }
+
+    #[test]
+    fn only_windows_runs_and_others_get_a_plain_message() {
+        assert_eq!(unsupported_platform_message("windows"), None);
+        for os in ["macos", "linux"] {
+            let message = unsupported_platform_message(os).expect("stops");
+            assert!(message.contains("only runs on Windows"), "{message}");
+        }
     }
 
     #[test]

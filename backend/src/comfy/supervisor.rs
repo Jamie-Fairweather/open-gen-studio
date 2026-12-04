@@ -15,6 +15,7 @@ use crate::db::{Db, RuntimeInstall, RuntimeStatus};
 use crate::gpu_jobs::{self, LaneHold};
 use crate::ipc::RuntimeUpdated;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
@@ -98,11 +99,29 @@ pub fn ensure_running(
     finish_start(app, db, processes, runtime, stops_seen).map_err(StartError::into_message)
 }
 
+/// Open [`PipWindow`]s. While any is open the Start button refuses, so ComfyUI can't load
+/// the packages pip is replacing.
+static PIP_WINDOWS: AtomicUsize = AtomicUsize::new(0);
+
+/// Error from [`start_in_background`] while pip runs.
+const PIP_RUNNING: &str =
+    "Python packages for a custom node are installing. ComfyUI can start once that is done.";
+
 /// Keeps ComfyUI stopped for a pip run; see [`stop_for_pip`]. Dropping it lets GPU jobs
-/// start ComfyUI again.
+/// and the Start button start ComfyUI again.
 #[must_use = "ComfyUI may start again as soon as this is dropped"]
 pub struct PipWindow {
     holds_lane: bool,
+}
+
+impl PipWindow {
+    fn open(holds_lane: bool) -> Self {
+        PIP_WINDOWS.fetch_add(1, Ordering::SeqCst);
+        if holds_lane {
+            gpu_jobs::set_hold(LaneHold::Packages, true);
+        }
+        Self { holds_lane }
+    }
 }
 
 impl Drop for PipWindow {
@@ -110,7 +129,13 @@ impl Drop for PipWindow {
         if self.holds_lane {
             gpu_jobs::set_hold(LaneHold::Packages, false);
         }
+        PIP_WINDOWS.fetch_sub(1, Ordering::SeqCst);
     }
+}
+
+/// True while pip runs with ComfyUI stopped (a [`PipWindow`] is open).
+fn pip_running() -> bool {
+    PIP_WINDOWS.load(Ordering::SeqCst) > 0
 }
 
 /// Stop ComfyUI before pip changes the packages its nodes import: on Windows pip can't
@@ -124,11 +149,9 @@ impl Drop for PipWindow {
 /// The download job was paused or cancelled while it waited, or ComfyUI could not be stopped.
 pub fn stop_for_pip(app: &AppHandle) -> Result<PipWindow, String> {
     let holds_lane = !gpu_jobs::on_job_thread();
-    if holds_lane {
-        gpu_jobs::set_hold(LaneHold::Packages, true);
-    }
-    // From here on, dropping it (on any error too) releases the hold.
-    let window = PipWindow { holds_lane };
+    // From here on the Start button refuses, and dropping it (on any error too) releases the
+    // hold. A start that got in just before is cancelled by the stop below.
+    let window = PipWindow::open(holds_lane);
     if holds_lane {
         if gpu_jobs::has_running_job() {
             log::info!("waiting for the running GPU job before pip stops ComfyUI");
@@ -146,7 +169,8 @@ pub fn stop_for_pip(app: &AppHandle) -> Result<PipWindow, String> {
 /// `runtimes://updated` + `runtimes://progress` "error".
 ///
 /// # Errors
-/// A data-folder move is running, or ComfyUI isn't installed.
+/// A data-folder move is running, pip is installing a custom node's packages
+/// ([`stop_for_pip`]), or ComfyUI isn't installed.
 pub fn start_in_background(app: &AppHandle) -> Result<RuntimeInstall, String> {
     // Refuse before the row reads "starting": the launch auto-start must not touch a folder
     // that is being moved. The start checks again under its start lock.
@@ -160,6 +184,9 @@ pub fn start_in_background(app: &AppHandle) -> Result<RuntimeInstall, String> {
     ) && process::is_process_alive(&state.processes)?
     {
         return Ok(runtime);
+    }
+    if pip_running() {
+        return Err(PIP_RUNNING.into());
     }
 
     let (starting, stops_seen) = mark_starting(app, &state.db, &state.processes, &runtime.id)?;
@@ -419,4 +446,21 @@ fn report_exit(app: &AppHandle, db: &Mutex<Db>, processes: &Mutex<ProcessState>,
         }
     }
     emit_progress(app, RuntimeStage::Exited, &message);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_start_button_waits_until_every_pip_run_is_done() {
+        assert!(!pip_running());
+        let first = PipWindow::open(false);
+        let second = PipWindow::open(false);
+        assert!(pip_running(), "pip is running");
+        drop(first);
+        assert!(pip_running(), "one pip run is still going");
+        drop(second);
+        assert!(!pip_running());
+    }
 }

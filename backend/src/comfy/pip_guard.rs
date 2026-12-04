@@ -85,8 +85,8 @@ pub fn run_pip_install(
     cmd.args(["-s", "-m", "pip", "install", "--disable-pip-version-check"])
         .args(args);
     let output = crate::download::run_output(&mut cmd);
-    // Even a failed or stopped run may have changed packages. Should anything have started
-    // ComfyUI meanwhile (the Start button), the next job restarts it.
+    // Even a failed or stopped run may have changed packages. Nothing should have started
+    // ComfyUI meanwhile, but if anything did, the next job restarts it.
     super::process::mark_nodes_changed();
     let output = output.map_err(|e| format!("failed to run pip for {what}: {e}"))?;
     if output.status.success() {
@@ -95,9 +95,7 @@ pub fn run_pip_install(
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     log::error!(
-        "pip install for {what} failed ({}):
-{stdout}
-{stderr}",
+        "pip install for {what} failed ({}):\n{stdout}\n{stderr}",
         output.status
     );
     Err(pip_failure_message(what, &stdout, &stderr))
@@ -115,10 +113,7 @@ fn pip_failure_message(what: &str, stdout: &str, stderr: &str) -> String {
     if tail.is_empty() {
         format!("pip could not install the Python packages for {what} (it printed nothing)")
     } else {
-        format!(
-            "pip could not install the Python packages for {what}:
-{tail}"
-        )
+        format!("pip could not install the Python packages for {what}:\n{tail}")
     }
 }
 
@@ -385,51 +380,16 @@ mod tests {
 
     #[test]
     fn a_pip_failure_keeps_the_end_of_what_pip_said() {
-        let stderr: String = (1..=30)
-            .map(|i| {
-                format!(
-                    "line {i}
-"
-                )
-            })
-            .collect();
-        let message = pip_failure_message(
-            "SUPIR",
-            "Collecting x
-",
-            &stderr,
-        );
-        assert!(message.starts_with(
-            "pip could not install the Python packages for SUPIR:
-"
-        ));
+        let stderr: String = (1..=30).map(|i| format!("line {i}\n")).collect();
+        let message = pip_failure_message("SUPIR", "Collecting x\n", &stderr);
+        assert!(message.starts_with("pip could not install the Python packages for SUPIR:\n"));
         assert!(message.ends_with("line 30"), "{message}");
-        assert!(message.contains(
-            "line 11
-"
-        ));
-        assert!(
-            !message.contains(
-                "line 10
-"
-            ),
-            "only the last lines"
-        );
+        assert!(message.contains("line 11\n"));
+        assert!(!message.contains("line 10\n"), "only the last lines");
 
         // Nothing on stderr: stdout is all there is.
-        let message = pip_failure_message(
-            "QwenVL",
-            "ERROR: no matching dist
-",
-            "  ",
-        );
-        assert!(
-            message.ends_with(
-                ":
-ERROR: no matching dist"
-            ),
-            "{message}"
-        );
+        let message = pip_failure_message("QwenVL", "ERROR: no matching dist\n", "  ");
+        assert!(message.ends_with(":\nERROR: no matching dist"), "{message}");
 
         assert_eq!(
             pip_failure_message("QwenVL", "", ""),

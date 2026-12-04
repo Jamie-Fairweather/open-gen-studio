@@ -270,12 +270,13 @@ pub fn extract_portable_core(
     if let Some(root) = live {
         let pin_matches = super::paths::portable_pin_matches(&root, kind.as_str());
         // Older installs ran `pip --upgrade` over custom-node requirements, which swapped
-        // the CUDA torch for PyPI's CPU build. pip can't get it back; a fresh extract can.
-        let cpu_torch = super::pip_guard::torch_replaced_by_cpu_build(&root, kind);
+        // the GPU torch (CUDA, ROCm or XPU) for PyPI's CPU build. pip can't get it back; a
+        // fresh extract can.
+        let wrong_torch = super::pip_guard::torch_build_mismatch(&root, kind);
         // Still under a path too deep for pip (an older relocate failed): unpack
         // again into the short folder rather than moving 2 GB around.
         misplaced = layout.misplaced(&root);
-        if pin_matches && !force && !cpu_torch && !misplaced {
+        if pin_matches && !force && !wrong_torch && !misplaced {
             super::paths::emit_progress(
                 app,
                 RuntimeStage::Extract,
@@ -291,8 +292,8 @@ pub fn extract_portable_core(
             RuntimeStage::Extract,
             if force {
                 "Reinstalling pinned ComfyUI - your current copy stays until the new one is ready…"
-            } else if pin_matches && cpu_torch {
-                "PyTorch was replaced by a CPU-only build - re-extracting ComfyUI to restore it…"
+            } else if pin_matches && wrong_torch {
+                "PyTorch is no longer the GPU build ComfyUI came with - re-extracting ComfyUI to restore it…"
             } else if pin_matches {
                 "ComfyUI folder path is too long for pip - re-extracting it to a short folder…"
             } else {
@@ -599,9 +600,9 @@ pub fn portable_install_usable(install_path: &str, kind: PortableKind) -> bool {
     path.join("ComfyUI").is_dir()
         && super::paths::portable_python_exe(path).is_ok()
         && super::paths::portable_pin_matches(path, kind.as_str())
-        // An old `pip --upgrade` swapped the NVIDIA portable's CUDA torch for CPU torch;
-        // the install's extract step re-extracts to repair it.
-        && !super::pip_guard::torch_replaced_by_cpu_build(path, kind)
+        // An old `pip --upgrade` swapped the portable's GPU torch (CUDA, ROCm or XPU) for
+        // CPU torch; the install's extract step re-extracts to repair it.
+        && !super::pip_guard::torch_build_mismatch(path, kind)
 }
 
 /// Status for Settings: expected pin vs installed marker / DB version.
@@ -715,6 +716,41 @@ mod replace_tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.dir);
         }
+    }
+
+    #[test]
+    fn a_runtime_whose_torch_is_not_its_gpu_build_is_not_usable() {
+        let dir = tmp("torch-build");
+        fake_unpack(&dir, "v1").unwrap();
+        let root = dir.join("ComfyUI_windows_portable");
+        let install_path = root.to_str().unwrap();
+        let version_py = super::super::pip_guard::site_packages(&root)
+            .join("torch")
+            .join("version.py");
+        fs::create_dir_all(version_py.parent().unwrap()).unwrap();
+
+        for (kind, gpu_build) in [
+            (
+                PortableKind::Amd,
+                "__version__ = '2.9.1+rocmsdk20260116'\nhip: Optional[str] = '7.2.26015'\n",
+            ),
+            (
+                PortableKind::Intel,
+                "__version__ = '2.9.0+xpu'\nxpu: Optional[str] = '20250101'\n",
+            ),
+            (
+                PortableKind::NvidiaModern,
+                "__version__ = '2.9.0+cu130'\ncuda: Optional[str] = '13.0'\n",
+            ),
+        ] {
+            super::super::paths::write_pin_marker(&root, kind.as_str()).unwrap();
+            fs::write(&version_py, gpu_build).unwrap();
+            assert!(portable_install_usable(install_path, kind), "{kind:?}");
+            // pip swapped in PyPI's CPU torch: launch and the catalog see it as not installed.
+            fs::write(&version_py, "__version__ = '2.9.1+cpu'\ncuda = None\n").unwrap();
+            assert!(!portable_install_usable(install_path, kind), "{kind:?}");
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// v1 installed and configured, with the user's own node in it.

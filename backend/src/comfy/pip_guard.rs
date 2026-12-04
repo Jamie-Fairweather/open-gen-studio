@@ -1,14 +1,18 @@
 //! Keep third-party `pip install`s from replacing the portable's GPU PyTorch.
 //!
-//! The ComfyUI portable ships a GPU build of torch (CUDA on NVIDIA) plus the
-//! torchvision / torchaudio / numpy it was built against. PyPI only has CPU torch
-//! for Windows, so a custom node's bare `torch` line (worse with `--upgrade`) makes
-//! pip swap the CUDA build for a CPU one and ComfyUI can no longer generate.
+//! The ComfyUI portable ships a GPU build of torch (CUDA on NVIDIA, ROCm on AMD, XPU on
+//! Intel) plus the torchvision / torchaudio / numpy it was built against. PyPI only has CPU
+//! torch for Windows, so a custom node's bare `torch` line (worse with `--upgrade`) makes
+//! pip swap the GPU build for a CPU one and ComfyUI can no longer generate.
 //!
 //! Every pip run over requirements we don't own goes through three guards:
 //! 1. [`super::paths::stage_requirements_for_pip`] comments out portable-owned lines,
 //! 2. pip gets `-c` [`PipConstraints`] pinning those packages to the portable's versions,
-//! 3. [`verify_torch_cuda`] proves `torch.cuda.is_available()` afterwards on NVIDIA.
+//! 3. [`verify_torch_gpu`] proves afterwards that torch is still the portable's GPU build
+//!    and can see the GPU.
+//!
+//! A runtime pip already broke is caught by [`torch_build_mismatch`]: install planning then
+//! reports it as not installed, and the extract step unpacks a fresh portable.
 //!
 //! And every such run goes through [`run_pip_install`], which stops ComfyUI first and keeps
 //! pip's output for the error.
@@ -21,11 +25,17 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::AppHandle;
 
-/// Prints one JSON line describing the torch build and whether CUDA works.
-const TORCH_CUDA_PROBE: &str = "import json, torch; print(json.dumps({\
+/// Prints one JSON line ([`TorchProbe`]) describing the torch build and whether it sees a
+/// GPU: through `torch.cuda` (CUDA and ROCm builds) or `torch.xpu` (Intel XPU builds).
+const TORCH_GPU_PROBE: &str = "import json, torch; \
+xpu = getattr(torch, 'xpu', None); \
+print(json.dumps({\
 'version': str(torch.__version__), \
 'cuda': torch.version.cuda, \
-'available': bool(torch.cuda.is_available())}))";
+'hip': getattr(torch.version, 'hip', None), \
+'xpu': getattr(torch.version, 'xpu', None), \
+'cudaAvailable': bool(torch.cuda.is_available()), \
+'xpuAvailable': bool(xpu is not None and xpu.is_available())}))";
 
 /// The constraints file pip must honour, plus its content hash for deps markers.
 #[derive(Debug, Clone)]
@@ -51,7 +61,7 @@ impl PipConstraints {
     /// True when `marker` was written by a pip run under these exact constraints.
     ///
     /// Legacy `ok` markers (written by the old `--upgrade` runs that could swap torch)
-    /// never match, so those installs re-run pip once under constraints + the CUDA check.
+    /// never match, so those installs re-run pip once under constraints + the GPU check.
     pub fn marker_current(&self, marker: &Path) -> bool {
         fs::read_to_string(marker)
             .map(|s| s.trim() == self.marker_value())
@@ -139,8 +149,8 @@ pub(super) fn installed_kind(app: &AppHandle, root: &Path) -> Option<PortableKin
 /// touched site-packages, so it captures the versions the pinned portable shipped.
 ///
 /// # Errors
-/// When `python_embeded` is missing, site-packages can't be read, or (on NVIDIA) torch
-/// is already a CPU-only build — pinning that would lock the broken state in.
+/// When `python_embeded` is missing, site-packages can't be read, or torch is already not
+/// the portable's GPU build (e.g. CPU-only) — pinning that would lock the broken state in.
 pub fn ensure_pip_constraints(app: &AppHandle, root: &Path) -> Result<PipConstraints, String> {
     let root = super::paths::process_portable_root(root);
     let embed = root.join("python_embeded");
@@ -149,9 +159,10 @@ pub fn ensure_pip_constraints(app: &AppHandle, root: &Path) -> Result<PipConstra
     }
     let path = embed.join(PIP_CONSTRAINTS_FILE);
     if !path.is_file() {
-        if let Some(build) = installed_kind(app, &root).and_then(|k| cpu_build_on_nvidia(&root, k))
-        {
-            return Err(cpu_torch_message(&build.version));
+        if let Some(kind) = installed_kind(app, &root) {
+            if let Some(build) = wrong_torch_build(&root, kind) {
+                return Err(wrong_torch_message(kind, &build));
+            }
         }
         let names: Vec<String> = fs::read_dir(site_packages(&root))
             .map_err(|e| format!("failed to read python_embeded site-packages: {e}"))?
@@ -189,40 +200,42 @@ pub fn pip_deps_current(root: &Path, marker: &Path) -> bool {
     .marker_current(marker)
 }
 
-/// True when an NVIDIA portable's torch is a CPU-only build (pip replaced it).
+/// True when the portable's torch is not the GPU build its `kind` ships: pip replaced it with
+/// a CPU-only build (or another vendor's). The install's extract step re-extracts to repair it.
 ///
 /// Reads `torch/version.py` only — no Python spawn — so install planning can call it.
-pub fn torch_replaced_by_cpu_build(root: &Path, kind: PortableKind) -> bool {
-    cpu_build_on_nvidia(root, kind).is_some()
+pub fn torch_build_mismatch(root: &Path, kind: PortableKind) -> bool {
+    wrong_torch_build(root, kind).is_some()
 }
 
-fn cpu_build_on_nvidia(root: &Path, kind: PortableKind) -> Option<TorchBuild> {
-    if !kind.is_nvidia() {
-        return None;
-    }
+/// The installed torch build when it isn't the one `kind`'s portable ships, else `None`
+/// (also when there is no torch to read).
+fn wrong_torch_build(root: &Path, kind: PortableKind) -> Option<TorchBuild> {
     let src = fs::read_to_string(site_packages(root).join("torch").join("version.py")).ok()?;
-    parse_torch_version_py(&src).filter(|b| b.cuda.is_none())
+    parse_torch_version_py(&src).filter(|b| b.backend() != Some(TorchBackend::for_kind(kind)))
 }
 
-/// After a Python step on NVIDIA: `import torch` and require `torch.cuda.is_available()`.
+/// After a Python step: `import torch` and require that it can see the GPU its build targets
+/// (`torch.cuda.is_available()` for CUDA and ROCm, `torch.xpu.is_available()` for Intel XPU).
 ///
 /// # Errors
-/// With an actionable message when torch won't import, is a CPU-only build, or is a
-/// CUDA build that can't see the GPU (driver missing / too old).
-pub fn verify_torch_cuda(app: &AppHandle, root: &Path) -> Result<(), String> {
-    if !installed_kind(app, root).is_some_and(PortableKind::is_nvidia) {
+/// With an actionable message when torch won't import, isn't the portable's GPU build (pip
+/// replaced it), or can't see the GPU (driver missing / too old, card not supported).
+pub fn verify_torch_gpu(app: &AppHandle, root: &Path) -> Result<(), String> {
+    let Some(kind) = installed_kind(app, root) else {
         return Ok(());
-    }
+    };
+    let gpu = vendor_name(kind);
     // Same VC++ / DLL repair ComfyUI start uses, so a fixable DLL issue isn't fatal here.
     super::torch_probe::ensure_torch_imports(app, root)?;
     let output = crate::download::run_output(super::paths::command_portable_python(root)?.args([
         "-s",
         "-c",
-        TORCH_CUDA_PROBE,
+        TORCH_GPU_PROBE,
     ]))
     .map_err(|e| match crate::download::stop_reason(&e) {
         Some(stop) => stop.to_string(),
-        None => format!("failed to run the PyTorch CUDA check: {e}"),
+        None => format!("failed to run the PyTorch GPU check: {e}"),
     })?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     if !output.status.success() {
@@ -233,32 +246,106 @@ pub fn verify_torch_cuda(app: &AppHandle, root: &Path) -> Result<(), String> {
             stderr.trim().to_string()
         };
         return Err(format!(
-            "PyTorch CUDA check failed, so ComfyUI can't use your NVIDIA GPU: {detail}"
+            "PyTorch GPU check failed, so ComfyUI can't use your {gpu} GPU: {detail}"
         ));
     }
     let probe = stdout
         .lines()
         .rev()
         .find_map(|line| serde_json::from_str::<TorchProbe>(line.trim()).ok())
-        .ok_or_else(|| format!("PyTorch CUDA check gave no result: {}", stdout.trim()))?;
-    match torch_cuda_problem(&probe) {
+        .ok_or_else(|| format!("PyTorch GPU check gave no result: {}", stdout.trim()))?;
+    match torch_gpu_problem(kind, &probe) {
         Some(message) => Err(message),
         None => Ok(()),
     }
 }
 
-/// What `torch/version.py` says about the installed build.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct TorchBuild {
-    version: String,
-    /// `None` for CPU-only builds.
-    cuda: Option<String>,
+/// GPU backend a torch build is compiled for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TorchBackend {
+    /// NVIDIA CUDA (`torch.version.cuda`).
+    Cuda,
+    /// AMD ROCm / HIP (`torch.version.hip`); it reports the GPU through `torch.cuda`.
+    Rocm,
+    /// Intel XPU (`torch.version.xpu`, `torch.xpu`).
+    Xpu,
 }
 
-/// Parse `__version__` and `cuda` from torch's generated `version.py`.
+impl TorchBackend {
+    /// The backend of the torch that `kind`'s ComfyUI portable ships.
+    fn for_kind(kind: PortableKind) -> Self {
+        match kind {
+            PortableKind::NvidiaModern | PortableKind::NvidiaCu126 => Self::Cuda,
+            PortableKind::Amd => Self::Rocm,
+            PortableKind::Intel => Self::Xpu,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Cuda => "CUDA",
+            Self::Rocm => "ROCm",
+            Self::Xpu => "XPU",
+        }
+    }
+}
+
+/// The card maker a portable is built for, as messages name it.
+fn vendor_name(kind: PortableKind) -> &'static str {
+    match kind {
+        PortableKind::NvidiaModern | PortableKind::NvidiaCu126 => "NVIDIA",
+        PortableKind::Amd => "AMD",
+        PortableKind::Intel => "Intel",
+    }
+}
+
+/// What `torch/version.py` (or the GPU probe) says about the installed build.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TorchBuild {
+    /// `__version__`, e.g. `2.9.0+cu130`, `2.9.1+rocmsdk20260116`, `2.9.0+xpu`, `2.9.1+cpu`.
+    version: String,
+    /// CUDA version; `None` unless an NVIDIA build.
+    cuda: Option<String>,
+    /// HIP version; `None` unless an AMD ROCm build.
+    hip: Option<String>,
+    /// SYCL bundle version; `None` unless an Intel XPU build (and on torch before 2.5).
+    xpu: Option<String>,
+}
+
+impl TorchBuild {
+    /// The GPU backend this torch targets, `None` for a CPU-only build.
+    ///
+    /// The `cuda` / `hip` / `xpu` fields decide; a build without them (an older torch has no
+    /// `xpu` field) falls back to the local version tag (`+cu130`, `+rocm…`, `+xpu`).
+    fn backend(&self) -> Option<TorchBackend> {
+        if self.cuda.is_some() {
+            return Some(TorchBackend::Cuda);
+        }
+        if self.hip.is_some() {
+            return Some(TorchBackend::Rocm);
+        }
+        if self.xpu.is_some() {
+            return Some(TorchBackend::Xpu);
+        }
+        let local = self.version.split_once('+')?.1.to_ascii_lowercase();
+        if local.starts_with("cu") {
+            Some(TorchBackend::Cuda)
+        } else if local.starts_with("rocm") {
+            Some(TorchBackend::Rocm)
+        } else if local.starts_with("xpu") {
+            Some(TorchBackend::Xpu)
+        } else {
+            None
+        }
+    }
+}
+
+/// Parse `__version__`, `cuda`, `hip` and `xpu` from torch's generated `version.py`.
 fn parse_torch_version_py(src: &str) -> Option<TorchBuild> {
     let mut version = None;
     let mut cuda = None;
+    let mut hip = None;
+    let mut xpu = None;
     for line in src.lines() {
         let Some((lhs, rhs)) = line.split_once('=') else {
             continue;
@@ -267,12 +354,16 @@ fn parse_torch_version_py(src: &str) -> Option<TorchBuild> {
         match lhs.split(':').next().unwrap_or_default().trim() {
             "__version__" => version = py_str_literal(rhs),
             "cuda" => cuda = py_str_literal(rhs),
+            "hip" => hip = py_str_literal(rhs),
+            "xpu" => xpu = py_str_literal(rhs),
             _ => {}
         }
     }
     Some(TorchBuild {
         version: version?,
         cuda,
+        hip,
+        xpu,
     })
 }
 
@@ -285,30 +376,81 @@ fn py_str_literal(rhs: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// One line of [`TORCH_GPU_PROBE`] output.
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct TorchProbe {
     version: String,
     cuda: Option<String>,
-    available: bool,
+    #[serde(default)]
+    hip: Option<String>,
+    #[serde(default)]
+    xpu: Option<String>,
+    /// `torch.cuda.is_available()`: the GPU check for CUDA and ROCm builds.
+    cuda_available: bool,
+    /// `torch.xpu.is_available()`: the GPU check for Intel XPU builds.
+    #[serde(default)]
+    xpu_available: bool,
 }
 
-fn torch_cuda_problem(probe: &TorchProbe) -> Option<String> {
-    match probe.cuda.as_deref() {
-        None => Some(cpu_torch_message(&probe.version)),
-        Some(cuda) if !probe.available => Some(format!(
-            "PyTorch {} (CUDA {cuda}) is installed, but torch.cuda.is_available() is False, \
-             so ComfyUI can't use your NVIDIA GPU. Update the NVIDIA driver (inside the VM \
-             if you use one), restart the PC, then retry.",
-            probe.version
-        )),
-        Some(_) => None,
+impl TorchProbe {
+    fn build(&self) -> TorchBuild {
+        TorchBuild {
+            version: self.version.clone(),
+            cuda: self.cuda.clone(),
+            hip: self.hip.clone(),
+            xpu: self.xpu.clone(),
+        }
     }
 }
 
-fn cpu_torch_message(version: &str) -> String {
+/// Why the torch the probe found can't run ComfyUI on `kind`'s GPU, or `None` when it can.
+fn torch_gpu_problem(kind: PortableKind, probe: &TorchProbe) -> Option<String> {
+    let build = probe.build();
+    let expected = TorchBackend::for_kind(kind);
+    if build.backend() != Some(expected) {
+        return Some(wrong_torch_message(kind, &build));
+    }
+    let version = &probe.version;
+    match expected {
+        TorchBackend::Cuda if !probe.cuda_available => Some(format!(
+            "PyTorch {version} (CUDA {}) is installed, but torch.cuda.is_available() is False, \
+             so ComfyUI can't use your NVIDIA GPU. Update the NVIDIA driver (inside the VM \
+             if you use one), restart the PC, then retry.",
+            probe.cuda.as_deref().unwrap_or("?")
+        )),
+        TorchBackend::Rocm if !probe.cuda_available => Some(format!(
+            "PyTorch {version} (ROCm{}) is installed, but it can't see your AMD GPU \
+             (torch.cuda.is_available() is False), so ComfyUI can't use it. Update the AMD \
+             Radeon (Adrenalin) driver, restart the PC, then retry. ComfyUI's AMD build needs \
+             a Radeon RX 7000-series card or newer.",
+            probe
+                .hip
+                .as_deref()
+                .map(|h| format!(", HIP {h}"))
+                .unwrap_or_default()
+        )),
+        TorchBackend::Xpu if !probe.xpu_available => Some(format!(
+            "PyTorch {version} (XPU) is installed, but torch.xpu.is_available() is False, so \
+             ComfyUI can't use your Intel GPU. Update the Intel Arc graphics driver, restart \
+             the PC, then retry. ComfyUI's Intel build needs Arc graphics."
+        )),
+        _ => None,
+    }
+}
+
+/// The torch at hand isn't the build `kind`'s portable shipped: pip replaced it.
+fn wrong_torch_message(kind: PortableKind, build: &TorchBuild) -> String {
+    let what = match build.backend() {
+        None => "a CPU-only build".to_string(),
+        Some(other) => format!("a {} build", other.label()),
+    };
     format!(
-        "ComfyUI's PyTorch was replaced by a CPU-only build ({version}), so it can't use your \
-         NVIDIA GPU. Use Settings → Reinstall ComfyUI to restore the CUDA build."
+        "ComfyUI's PyTorch was replaced by {what} ({}), so it can't use your {} GPU. Use \
+         Settings → Reinstall ComfyUI to restore the {} build.",
+        build.version,
+        vendor_name(kind),
+        TorchBackend::for_kind(kind).label()
     )
 }
 
@@ -410,12 +552,46 @@ __version__ = '2.9.0+cu130'\n\
 debug = False\n\
 cuda: Optional[str] = '13.0'\n\
 git_version = 'abc'\n\
-hip: Optional[str] = None\n";
+hip: Optional[str] = None\n\
+xpu: Optional[str] = None\n";
+
+    /// AMD's ROCm 7.2 Windows wheel (what the AMD portable ships).
+    const ROCM_VERSION_PY: &str = "from typing import Optional\n\n\
+__all__ = ['__version__', 'debug', 'cuda', 'git_version', 'hip', 'xpu']\n\
+__version__ = '2.9.1+rocmsdk20260116'\n\
+debug = False\n\
+cuda: Optional[str] = None\n\
+git_version = 'abc'\n\
+hip: Optional[str] = '7.2.26015-fc0010cf6a'\n\
+xpu: Optional[str] = None\n";
+
+    /// PyTorch's XPU wheel (what the Intel portable ships).
+    const XPU_VERSION_PY: &str = "from typing import Optional\n\n\
+__all__ = ['__version__', 'debug', 'cuda', 'git_version', 'hip', 'xpu']\n\
+__version__ = '2.9.0+xpu'\n\
+debug = False\n\
+cuda: Optional[str] = None\n\
+git_version = 'abc'\n\
+hip: Optional[str] = None\n\
+xpu: Optional[str] = '20250101'\n";
 
     const CPU_VERSION_PY: &str = "__version__ = '2.15.0+cpu'\n\
 debug = False\n\
 cuda: Optional[str] = None\n\
 hip: Optional[str] = None\n";
+
+    /// PyPI's default Windows wheel: CPU-only, with no local version tag at all.
+    const PYPI_VERSION_PY: &str = "__version__ = '2.9.1'\n\
+cuda: Optional[str] = None\n\
+hip: Optional[str] = None\n\
+xpu: Optional[str] = None\n";
+
+    const ALL_KINDS: [PortableKind; 4] = [
+        PortableKind::NvidiaModern,
+        PortableKind::NvidiaCu126,
+        PortableKind::Amd,
+        PortableKind::Intel,
+    ];
 
     fn temp_root(name: &str) -> PathBuf {
         let nanos = SystemTime::now()
@@ -427,45 +603,120 @@ hip: Optional[str] = None\n";
         root
     }
 
+    fn build(version: &str) -> TorchBuild {
+        TorchBuild {
+            version: version.into(),
+            cuda: None,
+            hip: None,
+            xpu: None,
+        }
+    }
+
     #[test]
-    fn parses_cuda_and_cpu_torch_builds() {
+    fn parses_each_vendors_torch_build() {
         assert_eq!(
             parse_torch_version_py(CUDA_VERSION_PY),
             Some(TorchBuild {
-                version: "2.9.0+cu130".into(),
                 cuda: Some("13.0".into()),
+                ..build("2.9.0+cu130")
+            })
+        );
+        assert_eq!(
+            parse_torch_version_py(ROCM_VERSION_PY),
+            Some(TorchBuild {
+                hip: Some("7.2.26015-fc0010cf6a".into()),
+                ..build("2.9.1+rocmsdk20260116")
+            })
+        );
+        assert_eq!(
+            parse_torch_version_py(XPU_VERSION_PY),
+            Some(TorchBuild {
+                xpu: Some("20250101".into()),
+                ..build("2.9.0+xpu")
             })
         );
         assert_eq!(
             parse_torch_version_py(CPU_VERSION_PY),
-            Some(TorchBuild {
-                version: "2.15.0+cpu".into(),
-                cuda: None,
-            })
+            Some(build("2.15.0+cpu"))
+        );
+        assert_eq!(
+            parse_torch_version_py(PYPI_VERSION_PY),
+            Some(build("2.9.1"))
         );
         assert_eq!(parse_torch_version_py("cuda = '12.6'\n"), None);
     }
 
     #[test]
-    fn detects_cpu_torch_only_on_nvidia_portables() {
+    fn each_build_names_its_gpu_backend() {
+        let backend = |src: &str| parse_torch_version_py(src).unwrap().backend();
+        assert_eq!(backend(CUDA_VERSION_PY), Some(TorchBackend::Cuda));
+        assert_eq!(backend(ROCM_VERSION_PY), Some(TorchBackend::Rocm));
+        assert_eq!(backend(XPU_VERSION_PY), Some(TorchBackend::Xpu));
+        assert_eq!(backend(CPU_VERSION_PY), None);
+        assert_eq!(backend(PYPI_VERSION_PY), None);
+    }
+
+    #[test]
+    fn the_version_tag_names_the_backend_when_the_fields_are_missing() {
+        // An older torch has no `xpu` field; a stripped version.py may lack `hip` too.
+        assert_eq!(build("2.4.1+cu124").backend(), Some(TorchBackend::Cuda));
+        assert_eq!(
+            build("2.9.1+rocmsdk20260116").backend(),
+            Some(TorchBackend::Rocm)
+        );
+        assert_eq!(build("2.9.1+rocm7.2.1").backend(), Some(TorchBackend::Rocm));
+        assert_eq!(build("2.9.0+xpu").backend(), Some(TorchBackend::Xpu));
+        assert_eq!(build("2.9.0+XPU").backend(), Some(TorchBackend::Xpu));
+        assert_eq!(build("2.15.0+cpu").backend(), None);
+        assert_eq!(build("2.9.1").backend(), None);
+    }
+
+    #[test]
+    fn detects_a_torch_that_does_not_match_the_portable_on_every_vendor() {
         let root = temp_root("detect");
         let version_py = site_packages(&root).join("torch").join("version.py");
-        fs::write(&version_py, CPU_VERSION_PY).unwrap();
-        assert!(torch_replaced_by_cpu_build(
-            &root,
-            PortableKind::NvidiaModern
-        ));
-        assert!(torch_replaced_by_cpu_build(
-            &root,
-            PortableKind::NvidiaCu126
-        ));
-        assert!(!torch_replaced_by_cpu_build(&root, PortableKind::Amd));
-        fs::write(&version_py, CUDA_VERSION_PY).unwrap();
-        assert!(!torch_replaced_by_cpu_build(
-            &root,
-            PortableKind::NvidiaModern
-        ));
+        // No torch to read: nothing to say (the portable checks catch a missing tree).
+        for kind in ALL_KINDS {
+            assert!(!torch_build_mismatch(&root, kind), "{kind:?}");
+        }
+        for (src, matches) in [
+            (CUDA_VERSION_PY, [true, true, false, false]),
+            (ROCM_VERSION_PY, [false, false, true, false]),
+            (XPU_VERSION_PY, [false, false, false, true]),
+            (CPU_VERSION_PY, [false; 4]),
+            (PYPI_VERSION_PY, [false; 4]),
+        ] {
+            fs::write(&version_py, src).unwrap();
+            for (kind, ok) in ALL_KINDS.into_iter().zip(matches) {
+                assert_eq!(torch_build_mismatch(&root, kind), !ok, "{kind:?}:\n{src}");
+            }
+        }
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_wrong_build_names_what_replaced_it_and_what_to_restore() {
+        let cpu = wrong_torch_message(PortableKind::Amd, &build("2.9.1+cpu"));
+        assert!(cpu.contains("a CPU-only build (2.9.1+cpu)"), "{cpu}");
+        assert!(cpu.contains("your AMD GPU"), "{cpu}");
+        assert!(cpu.contains("restore the ROCm build"), "{cpu}");
+
+        let cuda_on_intel = wrong_torch_message(
+            PortableKind::Intel,
+            &TorchBuild {
+                cuda: Some("13.0".into()),
+                ..build("2.9.0+cu130")
+            },
+        );
+        assert!(cuda_on_intel.contains("a CUDA build"), "{cuda_on_intel}");
+        assert!(
+            cuda_on_intel.contains("restore the XPU build"),
+            "{cuda_on_intel}"
+        );
+
+        let nvidia = wrong_torch_message(PortableKind::NvidiaCu126, &build("2.15.0+cpu"));
+        assert!(nvidia.contains("CPU-only build"), "{nvidia}");
+        assert!(nvidia.contains("restore the CUDA build"), "{nvidia}");
     }
 
     #[test]
@@ -541,38 +792,114 @@ torch @ https://example.com/torch.whl\ntransformers\naccelerate>=0.20\nPillow\n\
         let _ = fs::remove_dir_all(&root);
     }
 
+    fn probe(version: &str, sees_gpu: bool) -> TorchProbe {
+        TorchProbe {
+            version: version.into(),
+            cuda: None,
+            hip: None,
+            xpu: None,
+            cuda_available: sees_gpu,
+            xpu_available: false,
+        }
+    }
+
     #[test]
     fn cuda_check_fails_for_cpu_build_and_unavailable_gpu() {
-        let cpu = TorchProbe {
-            version: "2.15.0+cpu".into(),
-            cuda: None,
-            available: false,
-        };
-        assert!(torch_cuda_problem(&cpu).unwrap().contains("CPU-only build"));
+        let cpu = probe("2.15.0+cpu", false);
+        assert!(torch_gpu_problem(PortableKind::NvidiaModern, &cpu)
+            .unwrap()
+            .contains("CPU-only build"));
         let no_gpu = TorchProbe {
-            version: "2.9.0+cu130".into(),
             cuda: Some("13.0".into()),
-            available: false,
+            ..probe("2.9.0+cu130", false)
         };
-        assert!(torch_cuda_problem(&no_gpu)
+        assert!(torch_gpu_problem(PortableKind::NvidiaModern, &no_gpu)
             .unwrap()
             .contains("torch.cuda.is_available() is False"));
         let ok = TorchProbe {
-            version: "2.9.0+cu130".into(),
             cuda: Some("13.0".into()),
-            available: true,
+            ..probe("2.9.0+cu130", true)
         };
-        assert_eq!(torch_cuda_problem(&ok), None);
+        assert_eq!(torch_gpu_problem(PortableKind::NvidiaModern, &ok), None);
+        assert_eq!(torch_gpu_problem(PortableKind::NvidiaCu126, &ok), None);
+    }
+
+    #[test]
+    fn rocm_check_needs_a_hip_build_that_sees_the_gpu() {
+        let ok = TorchProbe {
+            hip: Some("7.2.26015".into()),
+            ..probe("2.9.1+rocmsdk20260116", true)
+        };
+        assert_eq!(torch_gpu_problem(PortableKind::Amd, &ok), None);
+
+        let no_gpu = TorchProbe {
+            cuda_available: false,
+            ..ok
+        };
+        let message = torch_gpu_problem(PortableKind::Amd, &no_gpu).unwrap();
+        assert!(message.contains("can't see your AMD GPU"), "{message}");
+        assert!(message.contains("HIP 7.2.26015"), "{message}");
+        assert!(message.contains("Adrenalin"), "{message}");
+        assert!(!message.contains("NVIDIA"), "{message}");
+
+        // pip swapped the ROCm build for PyPI's CPU one: it can't see the GPU either.
+        let cpu = probe("2.9.1", false);
+        let message = torch_gpu_problem(PortableKind::Amd, &cpu).unwrap();
+        assert!(message.contains("CPU-only build"), "{message}");
+        assert!(message.contains("restore the ROCm build"), "{message}");
+    }
+
+    #[test]
+    fn xpu_check_needs_an_xpu_build_that_sees_the_gpu() {
+        let ok = TorchProbe {
+            xpu: Some("20250101".into()),
+            xpu_available: true,
+            ..probe("2.9.0+xpu", false)
+        };
+        assert_eq!(torch_gpu_problem(PortableKind::Intel, &ok), None);
+
+        let no_gpu = TorchProbe {
+            xpu_available: false,
+            // torch.cuda says nothing about an Intel GPU.
+            cuda_available: true,
+            ..ok
+        };
+        let message = torch_gpu_problem(PortableKind::Intel, &no_gpu).unwrap();
+        assert!(
+            message.contains("torch.xpu.is_available() is False"),
+            "{message}"
+        );
+        assert!(message.contains("Intel Arc"), "{message}");
+        assert!(!message.contains("NVIDIA"), "{message}");
+
+        let cpu = probe("2.9.1+cpu", false);
+        let message = torch_gpu_problem(PortableKind::Intel, &cpu).unwrap();
+        assert!(message.contains("CPU-only build"), "{message}");
+        assert!(message.contains("restore the XPU build"), "{message}");
     }
 
     #[test]
     fn probe_output_parses() {
         let p: TorchProbe = serde_json::from_str(
-            r#"{"version": "2.9.0+cu130", "cuda": "13.0", "available": true}"#,
+            r#"{"version": "2.9.0+cu130", "cuda": "13.0", "hip": null, "xpu": null, "cudaAvailable": true, "xpuAvailable": false}"#,
         )
         .unwrap();
-        assert!(p.available);
+        assert!(p.cuda_available);
         assert_eq!(p.cuda.as_deref(), Some("13.0"));
+        assert_eq!(p.build().backend(), Some(TorchBackend::Cuda));
+
+        let p: TorchProbe = serde_json::from_str(
+            r#"{"version": "2.9.1+rocmsdk20260116", "cuda": null, "hip": "7.2.26015", "xpu": null, "cudaAvailable": true, "xpuAvailable": false}"#,
+        )
+        .unwrap();
+        assert_eq!(p.build().backend(), Some(TorchBackend::Rocm));
+
+        let p: TorchProbe = serde_json::from_str(
+            r#"{"version": "2.9.0+xpu", "cuda": null, "hip": null, "xpu": "20250101", "cudaAvailable": false, "xpuAvailable": true}"#,
+        )
+        .unwrap();
+        assert!(p.xpu_available);
+        assert_eq!(p.build().backend(), Some(TorchBackend::Xpu));
     }
 
     #[test]

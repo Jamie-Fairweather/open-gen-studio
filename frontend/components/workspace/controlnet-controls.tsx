@@ -206,7 +206,7 @@ export function ControlNetControls({
             </div>
 
             <div className="flex flex-col gap-1">
-              <span className="text-[10px] text-muted-foreground">
+              <span className="text-3xs text-muted-foreground">
                 The image shows
               </span>
               <Select
@@ -231,14 +231,14 @@ export function ControlNetControls({
                   ))}
                 </SelectPopup>
               </Select>
-              <p className="text-[10px] text-muted-foreground">
+              <p className="text-3xs text-muted-foreground">
                 {CONTROL_TYPE_INFO[controlType].hint}
               </p>
             </div>
 
             <div className="flex flex-col gap-1">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] text-muted-foreground">
+                <span className="text-3xs text-muted-foreground">
                   ControlNet model
                 </span>
                 <div className="flex items-center gap-1">
@@ -290,7 +290,7 @@ export function ControlNetControls({
                   </SelectPopup>
                 </Select>
               ) : null}
-              <p className="text-[10px] text-muted-foreground">
+              <p className="text-3xs text-muted-foreground">
                 {models === null
                   ? "Looking for ControlNet models…"
                   : modelItems.length === 0
@@ -301,9 +301,7 @@ export function ControlNetControls({
 
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] text-muted-foreground">
-                  Strength
-                </span>
+                <span className="text-3xs text-muted-foreground">Strength</span>
                 <span className="font-mono text-xs text-foreground tabular-nums">
                   {formatControlStrength(strength)}
                 </span>
@@ -319,7 +317,7 @@ export function ControlNetControls({
                   if (typeof next === "number") onStrengthChange(next)
                 }}
               />
-              <p className="text-[10px] text-muted-foreground">
+              <p className="text-3xs text-muted-foreground">
                 Low leaves the prompt more room. High follows the image closely.
               </p>
             </div>

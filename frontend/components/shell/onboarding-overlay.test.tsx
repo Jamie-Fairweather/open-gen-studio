@@ -1039,6 +1039,41 @@ describe("OnboardingOverlay", () => {
       expect(screen.queryByText(/error:/)).toBeNull()
     })
 
+    it("Change Blueprint cancels the job a still-pending Blueprint request queues", async () => {
+      const user = userEvent.setup()
+      resumeOnInstall()
+      store.runtimes = [readyComfy()] as never[]
+      let land: (r: {
+        ok: true
+        status: string
+        jobId: string
+      }) => void = () => {}
+      store.requestBlueprintInstall.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            land = resolve
+          })
+      )
+      render(<OnboardingOverlay />)
+      await waitFor(() => {
+        expect(store.requestBlueprintInstall).toHaveBeenCalledWith(
+          "krea2-turbo",
+          { notify: false }
+        )
+      })
+      await waitForEnabled("Change Blueprint")
+      await user.click(screen.getByRole("button", { name: "Change Blueprint" }))
+      // Still waiting on the request: nothing to cancel yet, and Install stays up.
+      expect(store.cancelDownload).not.toHaveBeenCalled()
+      expect(screen.queryByText("Pick your first Blueprint")).toBeNull()
+
+      land({ ok: true, status: "queued", jobId: "bp-late" })
+      expect(
+        await screen.findByText("Pick your first Blueprint")
+      ).toBeInTheDocument()
+      expect(store.cancelDownload).toHaveBeenCalledWith("bp-late")
+    })
+
     it("Change Blueprint while ComfyUI installs leaves ComfyUI running", async () => {
       const user = userEvent.setup()
       resumeOnInstall()

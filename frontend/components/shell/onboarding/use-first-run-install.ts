@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useEffectEvent, useRef, useState } from "react"
+import type { BlueprintInstallRequest } from "@/components/studio/slices/settings"
 import { useStudioStore } from "@/components/studio/store"
 import { isInstalled } from "@/lib/blueprint-helpers"
 import {
@@ -106,6 +107,11 @@ export function useFirstRunInstall({
   // Bumped per Blueprint request and on reset, so a late answer from an older
   // request never overwrites newer state.
   const blueprintAttemptRef = useRef(0)
+  // The Blueprint request still on its way, if any. Change Blueprint waits for it: once
+  // it lands it has queued a job, and that job must be cancelled too.
+  const blueprintInFlightRef = useRef<Promise<BlueprintInstallRequest> | null>(
+    null
+  )
   // Bumped on reset and on a restart, so an older ComfyUI request's answer is ignored.
   const runtimeAttemptRef = useRef(0)
   /** The last accepted Blueprint request; arms the "no job appeared" watchdog. */
@@ -251,7 +257,12 @@ export function useFirstRunInstall({
     blueprintAttemptRef.current += 1
     const attempt = blueprintAttemptRef.current
     installStartedRef.current.blueprint = true
-    const result = await requestBlueprintInstall(id, { notify: false })
+    const request = requestBlueprintInstall(id, { notify: false })
+    blueprintInFlightRef.current = request
+    const result = await request
+    if (blueprintInFlightRef.current === request) {
+      blueprintInFlightRef.current = null
+    }
     // A newer request or a reset happened meanwhile — its state wins.
     if (attempt !== blueprintAttemptRef.current) return
     if (!result.ok) {
@@ -390,14 +401,21 @@ export function useFirstRunInstall({
   async function changeBlueprint(leave: () => void) {
     if (controlBusy) return
     const job = status.pendingBlueprintJob
+    const inFlight = blueprintInFlightRef.current
     // Drop any answer still on its way for the current request.
     blueprintAttemptRef.current += 1
     setControlBusy(true)
     setChangingBlueprint(true)
     try {
-      if (job) {
-        await cancelDownload(job.id)
-        await waitForJobToStop(job.id)
+      const jobIds = new Set<string>()
+      if (job) jobIds.add(job.id)
+      // A request still on its way queues its job when it lands: cancel that one too,
+      // or it would download in the background after the user picked another.
+      const landed = inFlight ? await inFlight : null
+      if (landed?.ok && landed.jobId) jobIds.add(landed.jobId)
+      for (const jobId of jobIds) {
+        await cancelDownload(jobId)
+        await waitForJobToStop(jobId)
       }
     } catch (e) {
       setRequestError(

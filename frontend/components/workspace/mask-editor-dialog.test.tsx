@@ -49,9 +49,15 @@ vi.mock("@/components/ui/slider", () => ({
   ),
 }))
 
+/** The canvas can't be read back, as when a cross-origin image tainted it. */
+let tainted = false
+/** The browser can't encode the canvas as a PNG. */
+let blobFails = false
+
 /**
  * jsdom has no canvas. A stroke paints every pixel (an eraser stroke clears
- * them), which is all the editor's wiring needs.
+ * them), which is all the editor's wiring needs. A drawn image is a mask
+ * that is white all over.
  */
 class FakeContext {
   data = new Uint8ClampedArray(0)
@@ -69,7 +75,9 @@ class FakeContext {
   beginPath() {}
   moveTo() {}
   lineTo() {}
-  drawImage() {}
+  drawImage() {
+    this.sized().fill(255)
+  }
   stroke() {
     const data = this.sized()
     const alpha = this.globalCompositeOperation === "destination-out" ? 0 : 255
@@ -81,6 +89,8 @@ class FakeContext {
     this.sized().fill(0)
   }
   getImageData(_x: number, _y: number, width: number, height: number) {
+    if (tainted)
+      throw new DOMException("The canvas is tainted", "SecurityError")
     return { data: new Uint8ClampedArray(this.sized()), width, height }
   }
   putImageData(image: { data: Uint8ClampedArray }) {
@@ -94,7 +104,10 @@ const real = {
   getContext: HTMLCanvasElement.prototype.getContext,
   toBlob: HTMLCanvasElement.prototype.toBlob,
   ImageData: globalThis.ImageData,
+  Image: globalThis.Image,
 }
+/** Every `new Image()` made, so a test can load or fail one by hand. */
+const images: HTMLImageElement[] = []
 
 beforeAll(() => {
   HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement) {
@@ -109,10 +122,20 @@ beforeAll(() => {
     this: HTMLCanvasElement,
     done: BlobCallback
   ) {
+    if (blobFails) {
+      done(null)
+      return
+    }
     encoded(contexts.get(this)!.getImageData(0, 0, 0, 0).data)
     done({
       arrayBuffer: async () => new Uint8Array([137, 80, 78, 71]).buffer,
     } as Blob)
+  }
+  globalThis.Image = class extends real.Image {
+    constructor(width?: number, height?: number) {
+      super(width, height)
+      images.push(this)
+    }
   }
   globalThis.ImageData = class {
     constructor(
@@ -127,8 +150,10 @@ afterAll(() => {
   HTMLCanvasElement.prototype.getContext = real.getContext
   HTMLCanvasElement.prototype.toBlob = real.toBlob
   globalThis.ImageData = real.ImageData
+  globalThis.Image = real.Image
 })
 
+import { notifyError } from "@/lib/notify"
 import { MaskEditorDialog } from "./mask-editor-dialog"
 
 function open(extra: Partial<Parameters<typeof MaskEditorDialog>[0]> = {}) {
@@ -166,7 +191,21 @@ function paint(canvas: Element) {
 
 beforeEach(() => {
   encoded.mockClear()
+  vi.mocked(notifyError).mockClear()
+  images.length = 0
+  tainted = false
+  blobFails = false
 })
+
+/** The mask painted before, as the editor asked the webview for it. */
+function maskImage(): HTMLImageElement {
+  // jsdom rewrites the asset URL (C: becomes C), so match by file name.
+  const img = images.find((i) => i.src.endsWith("/upload_mask.png"))
+  if (!img) throw new Error("the editor never loaded the mask")
+  return img
+}
+
+const MASK_SRC = "asset://C:/up/upload_mask.png"
 
 describe("MaskEditorDialog", () => {
   it("paints a mask and hands it back as a grey PNG, with the outpaint", async () => {
@@ -245,6 +284,104 @@ describe("MaskEditorDialog", () => {
     expect(screen.getByRole("button", { name: /Clear/ })).toBeEnabled()
     await userEvent.click(screen.getByRole("button", { name: "Apply" }))
     expect(onApply.mock.calls[0][0].mask).toBeInstanceOf(Uint8Array)
+  })
+
+  it("puts back the mask painted before, ready to keep painting", async () => {
+    const { onApply } = open({ maskSrc: MASK_SRC })
+    await loadPicture()
+    expect(screen.getByRole("button", { name: /Clear/ })).toBeDisabled()
+
+    // The webview's own copy, readable back from the canvas.
+    expect(maskImage().crossOrigin).toBe("anonymous")
+    fireEvent.load(maskImage())
+    expect(screen.getByRole("button", { name: /Clear/ })).toBeEnabled()
+
+    await userEvent.click(screen.getByRole("button", { name: "Apply" }))
+    // Untouched, it is kept as it is rather than encoded again.
+    expect(onApply.mock.calls[0][0]).not.toHaveProperty("mask")
+  })
+
+  it("says when the mask painted before can't be loaded, and Apply keeps it", async () => {
+    const { onApply } = open({ maskSrc: MASK_SRC })
+    await loadPicture()
+    fireEvent.error(maskImage())
+    expect(
+      screen.getByText(/The mask painted before couldn't be loaded/)
+    ).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole("button", { name: "Apply" }))
+    expect(onApply.mock.calls[0][0]).not.toHaveProperty("mask")
+  })
+
+  it("starts blank, saying so, when the mask painted before can't be read back", async () => {
+    open({ maskSrc: MASK_SRC })
+    await loadPicture()
+    tainted = true
+    fireEvent.load(maskImage())
+    expect(
+      screen.getByText(/The mask painted before couldn't be loaded/)
+    ).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /Clear/ })).toBeDisabled()
+  })
+
+  it("says so, and sends nothing, when a painted mask can't be encoded", async () => {
+    const { onApply, onOpenChange } = open()
+    paint(await loadPicture())
+    blobFails = true
+
+    await userEvent.click(screen.getByRole("button", { name: "Apply" }))
+    expect(notifyError).toHaveBeenCalledWith(
+      "The mask couldn't be read from the editor. Try painting it again.",
+      "Couldn't apply the mask",
+      "inpaint-mask"
+    )
+    // Never "no mask" in its place, and the editor stays open to try again.
+    expect(onApply).not.toHaveBeenCalled()
+    expect(onOpenChange).not.toHaveBeenCalled()
+    expect(screen.getByRole("button", { name: "Apply" })).toBeEnabled()
+  })
+
+  it("paints only with the main button held down", async () => {
+    open()
+    const canvas = await loadPicture()
+    fireEvent.pointerMove(canvas, { clientX: 3, clientY: 2, pointerId: 1 })
+    fireEvent.pointerDown(canvas, { button: 2, clientX: 1, clientY: 1 })
+    expect(screen.getByRole("button", { name: /Clear/ })).toBeDisabled()
+
+    // The pressed tool stays picked when clicked again.
+    await userEvent.click(screen.getByRole("button", { name: "Brush" }))
+    expect(screen.getByRole("button", { name: "Brush" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    )
+  })
+
+  it("starts afresh each time it opens", async () => {
+    const props = {
+      onOpenChange: vi.fn(),
+      src: "asset://C:/gallery/fox.png",
+      maskSrc: null,
+      outpaint: null,
+      onApply: vi.fn(),
+    }
+    const { rerender } = render(<MaskEditorDialog open {...props} />)
+    paint(await loadPicture())
+    expect(screen.getByRole("button", { name: /Clear/ })).toBeEnabled()
+
+    rerender(<MaskEditorDialog open={false} {...props} />)
+    rerender(<MaskEditorDialog open {...props} />)
+    await screen.findByRole("dialog", { name: "Inpaint and outpaint" })
+    expect(screen.getByText("Loading the picture…")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /Clear/ })).toBeDisabled()
+
+    // A new picture while open replaces the one shown.
+    rerender(
+      <MaskEditorDialog {...props} open src="asset://C:/gallery/owl.png" />
+    )
+    expect(document.querySelector("img.hidden")).toHaveAttribute(
+      "src",
+      "asset://C:/gallery/owl.png"
+    )
   })
 
   it("opens nothing without a picture", () => {

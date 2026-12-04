@@ -259,9 +259,12 @@ pub fn save_user_blueprint(
             }
         }
         pin_model_url(model, recipe_arch)?;
-        // Re-probe anonymously so the flag stays correct even if the UI skipped it.
-        model.gated = download::url_is_gated(&model.url);
+        // Re-probe anonymously so the flag stays correct even if the UI skipped it. When
+        // the check gets no answer (offline), keep the flag the UI sent.
+        model.gated = download::url_is_gated(&model.url).unwrap_or(model.gated);
     }
+    // Keep any new gated answers for the next start.
+    super::cache::save_probe_caches(app);
 
     // Editing replaces only these keys; anything else in the saved manifest (hand-added
     // fields) is kept by `write_manifest`.

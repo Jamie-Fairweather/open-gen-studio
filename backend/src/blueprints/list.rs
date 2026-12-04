@@ -4,13 +4,13 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter};
 
-use crate::comfy;
 use crate::download;
+use crate::model_assets::{InstalledModels, KnownFile};
 use crate::providers::{self, ProviderKind};
 
 use super::cache::{cached_remote_size, probe_remote_size, save_remote_size_cache};
 use super::crud::read_manifest;
-use super::install::model_rel_path;
+use super::install::{model_is_ready, model_rel_path};
 use super::paths::{official_dir, official_ref, path_for_asset_protocol, user_dir};
 use super::types::{Blueprint, BlueprintProgress, ManifestFile};
 
@@ -22,13 +22,13 @@ static SIZE_PROBE_PENDING: AtomicBool = AtomicBool::new(false);
 /// When a Mine pack and an Official one share an id, both are listed: the Mine pack keeps
 /// the plain id and the Official one is listed as `official@<id>` (see `paths::official_ref`).
 pub fn list_blueprints(app: &AppHandle, probe_remote: bool) -> Result<Vec<Blueprint>, String> {
-    let models_root = comfy::models_dir(app)?;
+    let installed = InstalledModels::load(app)?;
     let official = official_dir(app).map(|d| scan_root(&d)).unwrap_or_default();
     let user = user_dir(app).map(|d| scan_root(&d)).unwrap_or_default();
 
     let mut merged: Vec<Blueprint> = list_entries(official, user)
         .into_iter()
-        .map(|entry| read_blueprint(entry, &models_root, probe_remote))
+        .map(|entry| read_blueprint(entry, &installed, probe_remote))
         .collect();
     merged.sort_by(|a, b| {
         let by_name = a.name.to_lowercase().cmp(&b.name.to_lowercase());
@@ -43,6 +43,25 @@ pub fn list_blueprints(app: &AppHandle, probe_remote: bool) -> Result<Vec<Bluepr
         by_source.then_with(|| a.id.cmp(&b.id))
     });
     Ok(merged)
+}
+
+/// Every downloadable model file an Official or Mine Blueprint names, for the install
+/// ledger's one-time back-fill. Entries with an unsafe path are left out.
+pub(crate) fn download_files(app: &AppHandle) -> Vec<KnownFile> {
+    let official = official_dir(app).map(|d| scan_root(&d)).unwrap_or_default();
+    let user = user_dir(app).map(|d| scan_root(&d)).unwrap_or_default();
+    official
+        .into_iter()
+        .chain(user)
+        .flat_map(|(_, manifest)| manifest.models)
+        .filter(|m| !m.url.trim().is_empty())
+        .filter_map(|m| {
+            Some(KnownFile {
+                rel: model_rel_path(&m).ok()?,
+                url: m.url,
+            })
+        })
+        .collect()
 }
 
 /// A valid pack found on disk, ready to be turned into a list row.
@@ -179,7 +198,7 @@ pub fn enqueue_size_probe(app: &AppHandle) {
     });
 }
 
-fn read_blueprint(entry: ListEntry, models_root: &Path, probe_remote: bool) -> Blueprint {
+fn read_blueprint(entry: ListEntry, installed: &InstalledModels, probe_remote: bool) -> Blueprint {
     let ListEntry {
         id,
         source,
@@ -194,12 +213,13 @@ fn read_blueprint(entry: ListEntry, models_root: &Path, probe_remote: bool) -> B
 
     for model in &manifest.models {
         // An entry that could point outside the library has no local file.
-        let dest = model_rel_path(model).ok().map(|rel| models_root.join(rel));
-        let local = dest
-            .as_deref()
-            .and_then(download::local_file_len)
+        local_size_bytes += model_rel_path(model)
+            .ok()
+            .and_then(|rel| download::local_file_len(&installed.root().join(rel)))
             .unwrap_or(0);
-        local_size_bytes += local;
+        if model_is_ready(model, installed) {
+            models_ready += 1;
+        }
 
         if !model.url.trim().is_empty()
             && matches!(providers::detect(&model.url), ProviderKind::CivitAi)
@@ -219,27 +239,17 @@ fn read_blueprint(entry: ListEntry, models_root: &Path, probe_remote: bool) -> B
         }
 
         if model.url.trim().is_empty() {
-            if local > 0 {
-                models_ready += 1;
-            }
             continue;
         }
 
+        // Remote sizes are for showing the download size only, never for readiness.
         let remote = if probe_remote {
             probe_remote_size(&model.url)
         } else {
             cached_remote_size(&model.url)
         };
-
         if let Some(remote) = remote {
             remote_sizes.push(remote);
-            if local == remote {
-                models_ready += 1;
-            }
-        } else if local > 0 && dest.as_deref().is_some_and(download::local_file_complete) {
-            // No cached remote size yet - still treat a complete local file as ready
-            // so Generate works before the background size probe finishes.
-            models_ready += 1;
         }
     }
 

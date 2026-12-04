@@ -4,9 +4,9 @@ use tauri::AppHandle;
 
 use crate::comfy;
 use crate::download;
+use crate::model_assets::InstalledModels;
 use crate::safe_path;
 
-use super::cache::cached_remote_size;
 use super::types::{CustomNodeDep, ModelEntry};
 
 pub(crate) fn install_custom_nodes(app: &AppHandle, nodes: &[CustomNodeDep]) -> Result<(), String> {
@@ -65,26 +65,10 @@ pub(crate) fn model_dest(models_root: &Path, model: &ModelEntry) -> Result<PathB
     safe_path::contained_join(models_root, &model_rel_path(model)?)
 }
 
-pub(crate) fn model_is_ready(model: &ModelEntry, models_root: &Path) -> bool {
-    // An entry that could point outside the library never counts as installed.
-    let Ok(rel) = model_rel_path(model) else {
-        return false;
-    };
-    let dest = models_root.join(rel);
-    match download::local_file_len(&dest) {
-        Some(n) if n > 0 => {
-            if model.url.trim().is_empty() {
-                true
-            } else if let Some(remote) = cached_remote_size(&model.url) {
-                n == remote
-            } else {
-                // Cache miss (cold start / probe in flight): downloads land via `.part`,
-                // so a complete file under the final name is a finished one.
-                download::local_file_complete(&dest)
-            }
-        }
-        _ => false,
-    }
+/// Whether `model` is installed: [`InstalledModels::file_ready`] for its file. An entry that
+/// could point outside the library never counts as installed.
+pub(crate) fn model_is_ready(model: &ModelEntry, installed: &InstalledModels) -> bool {
+    model_rel_path(model).is_ok_and(|rel| installed.file_ready(&rel, &model.url))
 }
 
 pub(crate) fn validate_model_paths(model: &ModelEntry) -> Result<(), String> {
@@ -159,7 +143,10 @@ mod tests {
                 "{path:?} + {filename:?}"
             );
             assert!(model_dest(Path::new("."), &model).is_err());
-            assert!(!model_is_ready(&model, Path::new(".")));
+            assert!(!model_is_ready(
+                &model,
+                &InstalledModels::empty(Path::new("."))
+            ));
         }
     }
 }

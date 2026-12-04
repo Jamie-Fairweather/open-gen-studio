@@ -1,5 +1,5 @@
 use crate::comfy;
-use crate::download;
+use crate::model_assets::{InstalledModels, KnownFile};
 use crate::upscale::types::{UpscaleKind, UpscaleModelInfo, SUPIR_SDXL_FILENAME, SUPIR_SDXL_URL};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -120,27 +120,49 @@ pub(crate) fn dest_for(app: &AppHandle, entry: &CatalogEntry) -> Result<PathBuf,
     Ok(dir.join(entry.filename))
 }
 
-/// Downloads land via `.part`, so only a complete file under the final name counts.
-pub(crate) fn file_ready(models_root: &Path, entry: &CatalogEntry) -> bool {
-    download::local_file_complete(
-        &models_root
-            .join(model_subdir(entry.kind))
-            .join(entry.filename),
-    )
+/// `entry`'s file relative to the models folder.
+fn rel_path(entry: &CatalogEntry) -> PathBuf {
+    Path::new(model_subdir(entry.kind)).join(entry.filename)
 }
 
-pub(crate) fn sdxl_ready(models_root: &Path) -> bool {
-    download::local_file_complete(&models_root.join("checkpoints").join(SUPIR_SDXL_FILENAME))
+/// The SUPIR companion SDXL checkpoint, relative to the models folder.
+fn sdxl_rel_path() -> PathBuf {
+    Path::new("checkpoints").join(SUPIR_SDXL_FILENAME)
+}
+
+/// Whether `entry`'s weights are installed ([`InstalledModels::file_ready`]).
+pub(crate) fn file_ready(installed: &InstalledModels, entry: &CatalogEntry) -> bool {
+    installed.file_ready(&rel_path(entry), entry.url)
+}
+
+/// Whether the SUPIR companion SDXL checkpoint is installed.
+pub(crate) fn sdxl_ready(installed: &InstalledModels) -> bool {
+    installed.file_ready(&sdxl_rel_path(), SUPIR_SDXL_URL)
+}
+
+/// Every catalog file plus the SUPIR companion SDXL, for the install ledger's back-fill.
+pub(crate) fn download_files() -> Vec<KnownFile> {
+    CATALOG
+        .iter()
+        .map(|e| KnownFile {
+            rel: rel_path(e),
+            url: e.url.into(),
+        })
+        .chain(std::iter::once(KnownFile {
+            rel: sdxl_rel_path(),
+            url: SUPIR_SDXL_URL.into(),
+        }))
+        .collect()
 }
 
 pub fn list_upscalers(app: &AppHandle) -> Result<Vec<UpscaleModelInfo>, String> {
-    let models_root = comfy::models_dir(app)?;
+    let installed = InstalledModels::load(app)?;
     Ok(CATALOG
         .iter()
         .map(|e| {
-            let mut ready = file_ready(&models_root, e);
+            let mut ready = file_ready(&installed, e);
             if e.kind == UpscaleKind::Supir {
-                ready = ready && sdxl_ready(&models_root) && super::nodes::supir_installed(app);
+                ready = ready && sdxl_ready(&installed) && super::nodes::supir_installed(app);
             }
             UpscaleModelInfo {
                 id: e.id.into(),
@@ -179,12 +201,33 @@ pub fn http_files(app: &AppHandle, id: &str) -> Result<Vec<(String, String, Path
         files.push((
             SUPIR_SDXL_FILENAME.into(),
             SUPIR_SDXL_URL.into(),
-            comfy::models_dir(app)?
-                .join("checkpoints")
-                .join(SUPIR_SDXL_FILENAME),
+            comfy::models_dir(app)?.join(sdxl_rel_path()),
         ));
     }
     let dest = dest_for(app, entry)?;
     files.push((entry.filename.into(), entry.url.into(), dest));
     Ok(files)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_catalog_file_has_a_ledger_key() {
+        let files = download_files();
+        assert_eq!(
+            files.len(),
+            CATALOG.len() + 1,
+            "catalog plus the SUPIR SDXL"
+        );
+        for file in &files {
+            let key = crate::db::asset_key(file.rel.to_str().unwrap()).unwrap();
+            assert!(
+                key.starts_with("upscale_models/") || key.starts_with("checkpoints/"),
+                "{key}"
+            );
+            assert!(!file.url.is_empty(), "{key}");
+        }
+    }
 }

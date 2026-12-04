@@ -6,8 +6,11 @@ use tauri::AppHandle;
 
 use crate::download;
 
-/// Process-local cache of URL → Content-Length (from HEAD / Range probe).
-/// Also persisted to app data so cold start knows installed models immediately.
+/// Process-local cache of URL → Content-Length (from HEAD / Range probe), for showing
+/// download sizes and progress totals. Persisted to app data so cold start shows sizes
+/// without probing. It never decides whether a file is installed: that is the install
+/// ledger (`model_assets`). A download step's fresh probe refreshes it
+/// ([`remember_remote_size`]), so a file re-uploaded upstream shows its new size.
 static REMOTE_SIZE_CACHE: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
 
 fn remote_size_cache() -> &'static Mutex<HashMap<String, u64>> {
@@ -66,13 +69,42 @@ pub(crate) fn cached_remote_size(url: &str) -> Option<u64> {
         .and_then(|cache| cache.get(url).copied())
 }
 
+/// Store a size just measured for `url` (a fresh probe, or a finished download), replacing
+/// whatever an older probe saved.
+pub(crate) fn remember_remote_size(url: &str, size: u64) {
+    if let Ok(mut cache) = remote_size_cache().lock() {
+        cache.insert(url.to_string(), size);
+    }
+}
+
+/// Cached size of `url`, probing the network on a miss. A failed probe (offline, a URL that
+/// won't resolve, an HTML page) caches nothing.
 pub(crate) fn probe_remote_size(url: &str) -> Option<u64> {
     if let Some(n) = cached_remote_size(url) {
         return Some(n);
     }
     let size = download::remote_content_length(url).ok().flatten()?;
-    if let Ok(mut cache) = remote_size_cache().lock() {
-        cache.insert(url.to_string(), size);
-    }
+    remember_remote_size(url, size);
     Some(size)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_resolve_caches_nothing() {
+        let url = "https://civitai.com/models/2?modelVersionId=not-a-number";
+        assert_eq!(probe_remote_size(url), None);
+        assert_eq!(cached_remote_size(url), None);
+    }
+
+    #[test]
+    fn a_fresh_size_replaces_an_old_one() {
+        let url = "https://example.com/cache-test/reuploaded.safetensors";
+        remember_remote_size(url, 100);
+        remember_remote_size(url, 250);
+        assert_eq!(cached_remote_size(url), Some(250));
+        assert_eq!(probe_remote_size(url), Some(250));
+    }
 }

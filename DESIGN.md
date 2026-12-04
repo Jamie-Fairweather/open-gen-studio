@@ -158,7 +158,7 @@ A near-black neutral field with one electric accent and quiet semantic status co
 
 ### Primary
 
-- **Acid Lime** (`#d4ff00`): Primary actions (Generate, Save recipe), focus ring, active tab underline, gallery selection border, status dots, brand icon tint. Rarity is the point.
+- **Acid Lime** (`#d4ff00`): Primary actions (Generate, Save blueprint), focus ring, active tab underline, gallery selection border, status dots, brand icon tint. Rarity is the point.
 - **Acid Lime Foreground** (`#121212`): Text/icons on primary fills for contrast.
 
 ### Neutral

@@ -42,6 +42,7 @@ commands.allow = [
   "reveal_comfyui_log",
   "comfyui_status",
   "runtime_pins_status",
+  "comfyui_update_check",
   "list_blueprints",
   "uninstall_blueprint",
   "list_loras",

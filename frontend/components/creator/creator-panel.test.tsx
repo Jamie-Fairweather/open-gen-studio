@@ -325,7 +325,8 @@ describe("CreatorPanel", () => {
     )
   })
 
-  it("covers mode guard, cards, delete cancel, and deep link", async () => {
+  /** A user Blueprint whose arch the app doesn't know, and two user LoRAs. */
+  function mockOddLibrary() {
     host.listBlueprints.mockResolvedValue([
       {
         id: "bp-no-arch",
@@ -356,36 +357,43 @@ describe("CreatorPanel", () => {
         thumbnailPath: null,
       },
     ])
-    const onBlueprintsChanged = vi.fn()
-    const onEditCleared = vi.fn()
+  }
+
+  it("a deep link opens that Blueprint for editing, even one with an unknown arch", async () => {
+    mockOddLibrary()
+    const props = { onBlueprintsChanged: vi.fn(), onEditCleared: vi.fn() }
     const { rerender } = render(
-      <CreatorPanel
-        onBlueprintsChanged={onBlueprintsChanged}
-        editBlueprintId="bp-no-arch"
-        onEditCleared={onEditCleared}
-      />
+      <CreatorPanel {...props} editBlueprintId="bp-no-arch" />
     )
     await waitFor(() => expect(screen.getByText("save-bp")).toBeInTheDocument())
     await userEvent.click(screen.getByRole("button", { name: /Back/i }))
-
-    rerender(
-      <CreatorPanel
-        onBlueprintsChanged={onBlueprintsChanged}
-        onEditCleared={onEditCleared}
-      />
-    )
+    rerender(<CreatorPanel {...props} />)
     await waitFor(() => expect(screen.getByText("NoArch")).toBeInTheDocument())
+  })
 
+  it("LoRA cards show a LoRA with no model families and count the families of one with many", async () => {
+    mockOddLibrary()
+    render(
+      <CreatorPanel onBlueprintsChanged={vi.fn()} onEditCleared={vi.fn()} />
+    )
     await userEvent.click(screen.getByRole("tab", { name: "LoRA" }))
     await waitFor(() => expect(screen.getByText("Empty")).toBeInTheDocument())
-    await waitFor(() =>
-      expect(screen.getByText("5 arches")).toBeInTheDocument()
+    expect(await screen.findByText("5 model families")).toBeInTheDocument()
+
+    await userEvent.click(screen.getByText("Create new"))
+    expect(screen.getByText("save-lora")).toBeInTheDocument()
+  })
+
+  it("deleting a Blueprint: Cancel keeps it, a failure shows, and a file still in use is named", async () => {
+    mockOddLibrary()
+    const onBlueprintsChanged = vi.fn()
+    render(
+      <CreatorPanel
+        onBlueprintsChanged={onBlueprintsChanged}
+        onEditCleared={vi.fn()}
+      />
     )
-
-    await userEvent.click(screen.getByRole("tab", { name: "Blueprint" }))
-    await waitFor(() => expect(screen.getByText("NoArch")).toBeInTheDocument())
-
-    await userEvent.click(screen.getByText("NoArch"))
+    await userEvent.click(await screen.findByText("NoArch"))
     await userEvent.click(screen.getAllByText("del-bp")[0]!)
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }))
     expect(host.deleteUserBlueprint).not.toHaveBeenCalled()
@@ -416,10 +424,6 @@ describe("CreatorPanel", () => {
         "Couldn't delete 1 file still in use: unet/noarch.safetensors. They stay in your models folder."
       )
     )
-
-    await userEvent.click(screen.getByRole("tab", { name: "LoRA" }))
-    await userEvent.click(screen.getByText("Create new"))
-    expect(screen.getByText("save-lora")).toBeInTheDocument()
   })
 
   it("asks before Back throws away unsaved changes", async () => {

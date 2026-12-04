@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { emptyStructuredFields } from "@/lib/prompt-tools"
 
@@ -405,7 +405,8 @@ describe("ImageToPromptPanel", () => {
     window.dispatchEvent(paste)
   })
 
-  it("covers file ext fallback, paste without items, and structured null fields", async () => {
+  /** The panel with no image picked yet and one gallery image, `/only-path.png`. */
+  async function renderEmptyPanel() {
     useStudioStore.getState().setToolsHandoff(null)
     useStudioStore.setState({
       gallery: [
@@ -425,23 +426,33 @@ describe("ImageToPromptPanel", () => {
         imagePath: null,
         previewUrl: null,
         busy: false,
+        error: null,
         target: "auto",
       },
     })
     render(<ImageToPromptPanel />)
     await waitFor(() => expect(screen.getByText(/Drop, paste/)).toBeTruthy())
+    return document.querySelector('input[type="file"]') as HTMLInputElement
+  }
 
-    const fileNoExt = new File(["x"], "", { type: "image/jpeg" })
+  /** Paste `clipboardData` on the window, as Ctrl+V does. */
+  function pasteData(clipboardData: unknown) {
+    const paste = new Event("paste", { bubbles: true, cancelable: true })
+    Object.defineProperty(paste, "clipboardData", { value: clipboardData })
+    window.dispatchEvent(paste)
+  }
+
+  it("an image without a file name is still used; the host tells its type from the bytes", async () => {
+    const input = await renderEmptyPanel()
     saveTempToolImage.mockResolvedValueOnce("/tmp/jpeg.png")
-    const input = document.querySelector(
-      'input[type="file"]'
-    ) as HTMLInputElement
-    await userEvent.upload(input, fileNoExt)
-    // The host decides the type from the bytes; no extension is sent.
+    await userEvent.upload(input, new File(["x"], "", { type: "image/jpeg" }))
     await waitFor(() =>
       expect(saveTempToolImage).toHaveBeenCalledWith(expect.any(Uint8Array))
     )
+  })
 
+  it("an upload the host refuses shows why", async () => {
+    const input = await renderEmptyPanel()
     saveTempToolImage.mockRejectedValueOnce("upload str")
     await userEvent.upload(
       input,
@@ -450,10 +461,10 @@ describe("ImageToPromptPanel", () => {
     await waitFor(() =>
       expect(useStudioStore.getState().imageToPrompt.error).toBe("upload str")
     )
+  })
 
-    await userEvent.click(screen.getByLabelText("Clear image"))
-    await waitFor(() => expect(screen.getByText(/Drop, paste/)).toBeTruthy())
-
+  it("a dropped file that isn't an image is refused with a reason", async () => {
+    await renderEmptyPanel()
     const dropZone =
       screen.getByText(/Drop, paste/).parentElement!.parentElement!
     fireEvent.drop(dropZone, {
@@ -461,49 +472,51 @@ describe("ImageToPromptPanel", () => {
         files: [new File(["x"], "doc.txt", { type: "text/plain" })],
       },
     })
+    expect(useStudioStore.getState().imageToPrompt.error).toBeTruthy()
+    expect(saveTempToolImage).not.toHaveBeenCalled()
+  })
 
-    const emptyPaste = new Event("paste", { bubbles: true, cancelable: true })
-    Object.defineProperty(emptyPaste, "clipboardData", { value: { items: [] } })
-    window.dispatchEvent(emptyPaste)
+  it("a paste with no image in it changes nothing", async () => {
+    await renderEmptyPanel()
+    pasteData({ items: [] })
+    pasteData(null)
+    pasteData({ items: [{ type: "text/plain", getAsFile: () => null }] })
+    expect(saveTempToolImage).not.toHaveBeenCalled()
+    expect(useStudioStore.getState().imageToPrompt.imagePath).toBeNull()
+    expect(useStudioStore.getState().imageToPrompt.error).toBeNull()
+  })
 
-    const noClipboard = new Event("paste", { bubbles: true, cancelable: true })
-    Object.defineProperty(noClipboard, "clipboardData", { value: null })
-    window.dispatchEvent(noClipboard)
-
-    const textPaste = new Event("paste", { bubbles: true, cancelable: true })
-    Object.defineProperty(textPaste, "clipboardData", {
-      value: { items: [{ type: "text/plain", getAsFile: () => null }] },
-    })
-    window.dispatchEvent(textPaste)
-
+  it("an image from the gallery can be the source", async () => {
+    await renderEmptyPanel()
     await userEvent.click(screen.getByRole("button", { name: /Gallery/i }))
     const galleryBtn = screen
       .getAllByRole("button")
       .find((b) => b.querySelector('img[src="asset:///only-path.png"]'))
     expect(galleryBtn).toBeTruthy()
     await userEvent.click(galleryBtn!)
-
-    useStudioStore.setState({
-      imageToPrompt: {
-        ...useStudioStore.getState().imageToPrompt,
-        format: "json",
-        fields: { ...emptyStructuredFields(), Subject: "" },
-        result: "seed",
-        busy: false,
-      },
-    })
-    await waitFor(() => expect(screen.getByText("Subject")).toBeTruthy())
-    await userEvent.type(screen.getAllByRole("textbox")[0]!, "z")
-
-    useStudioStore.setState({
-      imageToPrompt: {
-        ...useStudioStore.getState().imageToPrompt,
-        format: "graphicDesign",
-        fields: { ...emptyStructuredFields(), Subject: "" },
-      },
-    })
-    await waitFor(() => expect(screen.getByText("Subject")).toBeTruthy())
+    expect(useStudioStore.getState().imageToPrompt.imagePath).toBe(
+      "/only-path.png"
+    )
   })
+
+  it("structured results show every field, even an empty one", async () => {
+    await renderEmptyPanel()
+    for (const format of ["json", "graphicDesign"] as const) {
+      act(() => {
+        useStudioStore.setState({
+          imageToPrompt: {
+            ...useStudioStore.getState().imageToPrompt,
+            format,
+            fields: { ...emptyStructuredFields(), Subject: "" },
+            result: "seed",
+            busy: false,
+          },
+        })
+      })
+      await waitFor(() => expect(screen.getByText("Subject")).toBeTruthy())
+    }
+  })
+
   it("keeps the image while a run is active: drop, paste, handoff and late uploads are refused", async () => {
     useStudioStore.getState().setToolsHandoff(null)
     render(<ImageToPromptPanel />)

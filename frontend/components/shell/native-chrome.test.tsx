@@ -435,50 +435,74 @@ describe("NativeChrome", () => {
     fireEvent.click(document.body)
   })
 
-  it("covers selection expansion, caret on whitespace, and suggestion mismatch", async () => {
+  /** A focused textarea holding `text`, with `start`..`end` selected, right-clicked. */
+  function rightClickArea(text: string, start: number, end: number) {
+    const area = screen.getByTestId("area") as HTMLTextAreaElement
+    area.value = text
+    area.focus()
+    area.setSelectionRange(start, end)
+    fireContext(area)
+    return area
+  }
+
+  it("spell check looks up the whole word around a part-selected one", async () => {
     render(
       <>
         <NativeChrome />
-        <textarea data-testid="area" defaultValue="hello world" />
-        <input data-testid="text" defaultValue="ab" />
+        <textarea data-testid="area" defaultValue="" />
       </>
     )
-
-    const area = screen.getByTestId("area") as HTMLTextAreaElement
-    area.focus()
-    area.setSelectionRange(1, 4)
-    fireContext(area)
+    rightClickArea("hello world", 1, 4)
     await waitFor(() =>
       expect(spellcheckSuggestions).toHaveBeenCalledWith("hello")
     )
+  })
 
-    area.value = "word next"
-    area.focus()
-    area.setSelectionRange(4, 5)
-    fireContext(area)
+  it("a selection of only the space after a word looks up that word", async () => {
+    render(
+      <>
+        <NativeChrome />
+        <textarea data-testid="area" defaultValue="" />
+      </>
+    )
+    rightClickArea("word next", 4, 5)
     await waitFor(() =>
       expect(spellcheckSuggestions).toHaveBeenCalledWith("word")
     )
+  })
 
+  it("suggestions still show for the word that was right-clicked after the text changes", async () => {
+    render(
+      <>
+        <NativeChrome />
+        <textarea data-testid="area" defaultValue="" />
+      </>
+    )
     spellcheckSuggestions.mockResolvedValueOnce(["other"])
-    area.value = "typo"
-    area.focus()
-    area.setSelectionRange(0, 4)
-    fireContext(area)
+    const area = rightClickArea("typo", 0, 4)
     area.value = "changed"
     area.setSelectionRange(0, 7)
     await waitFor(() =>
       expect(spellcheckSuggestions).toHaveBeenCalledWith("typo")
     )
-    await screen.findByRole("menuitem", { name: "other" })
+    expect(await screen.findByRole("menuitem", { name: "other" })).toBeTruthy()
+  })
 
+  it("with nothing selected, Cut is off and Paste is offered", async () => {
+    render(
+      <>
+        <NativeChrome />
+        <input data-testid="text" defaultValue="ab" />
+      </>
+    )
     const input = screen.getByTestId("text") as HTMLInputElement
     input.focus()
     input.setSelectionRange(1, 1)
     fireContext(input)
     const cut = await screen.findByRole("menuitem", { name: /^Cut/i })
     expect(cut).toHaveAttribute("aria-disabled", "true")
-    fireEvent.click(await screen.findByRole("menuitem", { name: /^Paste/i }))
+    const paste = await screen.findByRole("menuitem", { name: /^Paste/i })
+    expect(paste).not.toHaveAttribute("aria-disabled", "true")
   })
 
   it("uses null selection indices and textarea suggestion replace", async () => {

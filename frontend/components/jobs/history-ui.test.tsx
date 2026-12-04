@@ -198,19 +198,18 @@ describe("HistoryDetail", () => {
     } as never)
   })
 
-  it("covers generate prompt copy / reuse / enhance branches", async () => {
+  it("a finished image job shows its error, size and seed; Copy prompt copies and Reuse all settings reuses", async () => {
     const reuse = vi.fn()
     const setOpen = vi.fn()
     useStudioStore.setState({
       handleReuseGallerySettings: reuse,
       setQueueExpandOpen: setOpen,
     } as never)
-
     parseGalleryRecipe.mockReturnValue(
       makeGalleryRecipe({ values: { seed: 9 } })
     )
-
-    const { rerender } = render(
+    vi.stubGlobal("navigator", { ...navigator, clipboard })
+    render(
       <HistoryDetail
         item={hist({
           jobId: "hist-detail-1",
@@ -229,24 +228,37 @@ describe("HistoryDetail", () => {
     expect(screen.getByText("boom")).toBeTruthy()
     expect(screen.getByText(/512/)).toBeTruthy()
     expect(screen.getByText(/seed/)).toBeTruthy()
-    // Force clipboard API used by copyText()
-    vi.stubGlobal("navigator", {
-      ...navigator,
-      clipboard,
-    })
+
     fireEvent.click(screen.getByRole("button", { name: /Copy prompt/i }))
     await vi.waitFor(() => {
       expect(notifySuccess).toHaveBeenCalledWith("Copied")
     })
+    expect(clipboard.writeText).toHaveBeenCalledWith("hello prompt")
+
     fireEvent.click(screen.getByRole("button", { name: /Reuse all settings/i }))
     expect(reuse).toHaveBeenCalled()
+    // Reusing closes the queue dialog so the studio shows the settings.
     expect(setOpen).toHaveBeenCalledWith(false)
+  })
 
+  it("a copy the clipboard refuses says so", async () => {
+    vi.stubGlobal("navigator", { ...navigator, clipboard })
     clipboard.writeText.mockRejectedValueOnce(undefined)
+    render(
+      <HistoryDetail
+        item={hist({
+          jobId: "copy-fails",
+          updatedAt: 99,
+          summary: makeHistorySummary({ prompt: "hello prompt" }),
+        })}
+      />
+    )
     fireEvent.click(screen.getByRole("button", { name: /Copy prompt/i }))
     await waitForNotify()
+  })
 
-    rerender(
+  it("a Prompt Enhancer job shows input and output, or says no output was stored", () => {
+    const { rerender } = render(
       <HistoryDetail
         item={hist({
           jobId: "enhance-1",
@@ -280,44 +292,7 @@ describe("HistoryDetail", () => {
     )
     expect(screen.getByText(/No enhanced prompt stored/)).toBeTruthy()
 
-    rerender(
-      <HistoryDetail
-        item={hist({
-          jobId: "i2p-1",
-          updatedAt: 102,
-          kind: "prompt-tool",
-          summary: makeHistorySummary({
-            inputImagePath: "/in.png",
-            outputPrompt: "from img",
-            prompt: "from img",
-          }),
-        })}
-      />
-    )
-    expect(screen.getByText("Prompt")).toBeTruthy()
-    fireEvent.click(screen.getByLabelText("Copy prompt"))
-
-    rerender(
-      <HistoryDetail item={hist({ jobId: "empty-1", updatedAt: 103 })} />
-    )
-    expect(screen.getByText(/No prompt stored/)).toBeTruthy()
-
-    parseGalleryRecipe.mockReturnValueOnce(
-      makeGalleryRecipe({ prompt: "", values: { width: 1, height: 1 } })
-    )
-    rerender(
-      <HistoryDetail
-        item={hist({
-          jobId: "reuse-only",
-          updatedAt: 104,
-          galleryItems: [image],
-          summary: makeHistorySummary({ sizeLabel: "1×1" }),
-        })}
-      />
-    )
-    expect(screen.queryByRole("button", { name: /Copy prompt/i })).toBeNull()
-    fireEvent.click(screen.getByRole("button", { name: /Reuse all settings/i }))
-
+    // No stored input: only the output is shown.
     rerender(
       <HistoryDetail
         item={hist({
@@ -333,20 +308,52 @@ describe("HistoryDetail", () => {
       />
     )
     expect(screen.queryByText("Input")).toBeNull()
-    parseGalleryRecipe.mockReturnValue(null)
-    rerender(
+  })
+
+  it("an image-to-prompt job shows the prompt it wrote; a job with none says so", () => {
+    const { rerender } = render(
       <HistoryDetail
         item={hist({
-          jobId: "settings-off",
-          updatedAt: 107,
-          galleryItems: [image],
+          jobId: "i2p-1",
+          updatedAt: 102,
+          kind: "prompt-tool",
+          summary: makeHistorySummary({
+            inputImagePath: "/in.png",
+            outputPrompt: "from img",
+            prompt: "from img",
+          }),
         })}
       />
     )
-    expect(
-      screen.queryByRole("button", { name: /Reuse all settings/i })
-    ).toBeNull()
+    expect(screen.getByText("Prompt")).toBeTruthy()
+    expect(screen.getByLabelText("Copy prompt")).toBeTruthy()
 
+    rerender(
+      <HistoryDetail item={hist({ jobId: "empty-1", updatedAt: 103 })} />
+    )
+    expect(screen.getByText(/No prompt stored/)).toBeTruthy()
+  })
+
+  it("offers Copy prompt only with a prompt, and Reuse all settings only with saved settings", () => {
+    parseGalleryRecipe.mockReturnValueOnce(
+      makeGalleryRecipe({ prompt: "", values: { width: 1, height: 1 } })
+    )
+    const { rerender } = render(
+      <HistoryDetail
+        item={hist({
+          jobId: "reuse-only",
+          updatedAt: 104,
+          galleryItems: [image],
+          summary: makeHistorySummary({ sizeLabel: "1×1" }),
+        })}
+      />
+    )
+    expect(screen.queryByRole("button", { name: /Copy prompt/i })).toBeNull()
+    expect(
+      screen.getByRole("button", { name: /Reuse all settings/i })
+    ).toBeTruthy()
+
+    parseGalleryRecipe.mockReturnValue(null)
     rerender(
       <HistoryDetail
         item={hist({

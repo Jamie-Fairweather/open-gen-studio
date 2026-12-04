@@ -46,7 +46,7 @@ import {
   upscaleFromRecipe,
 } from "@/lib/blueprint-helpers"
 import { normalizeControlValues } from "@/lib/control-values"
-import { syncSizeControls } from "@/lib/image-size"
+import { aspectIdFromSize, syncSizeControls } from "@/lib/image-size"
 import { defaultsFromBlueprintDetail } from "@/lib/blueprint-session/defaults"
 import { blueprintSession } from "@/lib/blueprint-session/state"
 import { notify, notifyDismiss, notifyInfo, notifySuccess } from "@/lib/notify"
@@ -213,6 +213,12 @@ export type GallerySlice = {
   handleReuseGallerySettings: (item: GalleryItem) => void
   /** Send a gallery image to Image to Prompt (a stable callback for every tile). */
   handleGalleryImageToPrompt: (item: GalleryItem) => void
+  /**
+   * Vary a gallery image (a stable callback for every tile): the next Generate
+   * starts from it, with its prompt when it has one and the size matched to its
+   * shape. The active Blueprint stays; Generate when ready.
+   */
+  handleVaryGalleryImage: (item: GalleryItem) => void
   /** The gallery image the Upscale dialog is open for; null while it is closed. */
   upscaleTarget: GalleryItem | null
   /** Open the Upscale dialog for a gallery image (a stable callback for every tile). */
@@ -770,6 +776,27 @@ export const createGallerySlice: StateCreator<
 
   handleGalleryImageToPrompt: (item) => {
     get().openImageToPrompt({ imagePath: item.path })
+  },
+
+  handleVaryGalleryImage: (item) => {
+    if (item.category !== "image") return
+    const state = get()
+    state.navigateTab("image")
+    const recipe = parseGalleryRecipe(item)
+    // Its own size says its shape at once; without one, the prompt bar matches
+    // it when the picture loads.
+    const width = Number(recipe?.values.width)
+    const height = Number(recipe?.values.height)
+    const known = width > 0 && height > 0
+    state.setStartImage({ path: item.path, sourceId: item.id, fitted: known })
+    if (known)
+      state.applySize(aspectIdFromSize(width, height), state.sideLength)
+    if (recipe?.prompt) state.setPrompt(recipe.prompt)
+    notifySuccess(
+      "Varying this image",
+      "Set how much to change in the prompt bar, then Generate.",
+      REUSE_TOAST_ID
+    )
   },
 
   openUpscaleDialog: (item) => set({ upscaleTarget: item }),

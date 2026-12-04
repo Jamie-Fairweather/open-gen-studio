@@ -170,7 +170,7 @@ export function JobQueueRail() {
                 type="button"
                 aria-label={`${overflow} more ${overflow === 1 ? "job" : "jobs"}: open full queue`}
                 onClick={() => setQueueExpandOpen(true)}
-                className="flex h-8 shrink-0 items-center rounded-lg border border-border/50 bg-white/[0.03] px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:border-border hover:text-foreground"
+                className="flex h-8 shrink-0 items-center rounded-lg border border-border/50 bg-accent/60 px-2 text-2xs font-medium text-muted-foreground transition-colors hover:border-border hover:text-foreground"
               >
                 +{overflow}
               </button>

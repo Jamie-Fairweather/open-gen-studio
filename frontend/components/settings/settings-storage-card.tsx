@@ -143,7 +143,7 @@ export function SettingsStorageCard({
                   </div>
                   <div className="h-1.5 overflow-hidden rounded-full bg-muted">
                     <div
-                      className="h-full rounded-full bg-primary/70"
+                      className="h-full rounded-full bg-muted-foreground/70"
                       style={{ width: `${categoryShare(c.bytes, total)}%` }}
                     />
                   </div>
@@ -218,7 +218,8 @@ export function SettingsStorageCard({
             <AlertDialogClose
               render={<Button variant="destructive" />}
               onClick={() => {
-                if (confirming) void clean(confirming.kind)
+                // clean shows its own failure.
+                if (confirming) clean(confirming.kind).catch(() => {})
               }}
             >
               {confirming ? CLEANUP_COPY[confirming.kind].action : "Delete"}
@@ -245,7 +246,7 @@ export function SettingsStorageCard({
             </AlertDialogDescription>
           </AlertDialogHeader>
           {report && report.dataLocations.length > 0 ? (
-            <ul className="mx-6 mb-2 flex flex-col gap-1 font-mono text-[11px] break-all text-muted-foreground select-text">
+            <ul className="mx-6 mb-2 flex flex-col gap-1 font-mono text-2xs break-all text-muted-foreground select-text">
               {report.dataLocations.map((path) => (
                 <li key={path}>{path}</li>
               ))}
@@ -318,7 +319,7 @@ function CleanupRow({
           <summary className="cursor-pointer text-muted-foreground">
             Show {itemCount(cleanup.items.length)}
           </summary>
-          <ul className="mt-1 flex flex-col gap-0.5 font-mono text-[11px] break-all text-muted-foreground select-text">
+          <ul className="mt-1 flex flex-col gap-0.5 font-mono text-2xs break-all text-muted-foreground select-text">
             {shown.map((item) => (
               <li key={item}>{item}</li>
             ))}

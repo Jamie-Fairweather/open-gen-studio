@@ -1,6 +1,7 @@
 "use client"
 
 import { CopyIcon } from "lucide-react"
+import { SectionLabel } from "@/components/shell/section-label"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { WithTooltip } from "@/components/ui/tooltip"
@@ -34,9 +35,9 @@ function PromptText({ label, text }: { label: string; text: string }) {
   return (
     <section className="min-w-0">
       <div className="mb-1 flex items-center justify-between gap-2">
-        <h3 className="font-mono text-[10px] tracking-wide text-muted-foreground uppercase">
+        <SectionLabel mono as="h3">
           {label}
-        </h3>
+        </SectionLabel>
         <CopyButton what={label.toLowerCase()} text={text} />
       </div>
       <p className="text-sm leading-relaxed break-words whitespace-pre-wrap text-foreground/90 select-text">

@@ -471,6 +471,22 @@ describe("GalleryPanel multi-select", () => {
     expect(actions.onFavorite).toHaveBeenLastCalledWith(["g1"], false)
   })
 
+  it("keeps the tile buttons neutral, not lime", () => {
+    // DESIGN.md: lime is for primary actions and selection. A hovered tile shows up to
+    // eight buttons; in lime they lit up every tile under the pointer.
+    render(panel(rows(1), { ...bulk(), onUpscale: vi.fn() }))
+    for (const name of [
+      "Copy to clipboard",
+      "Upscale or refine",
+      "Reuse prompt",
+      "Favourite",
+    ]) {
+      const button = screen.getAllByRole("button", { name })[0]!
+      expect(button).not.toHaveClass("bg-primary")
+      expect(button).toHaveClass("bg-popover")
+    }
+  })
+
   it("offers Upscale on each tile when the rail can upscale", () => {
     const items = rows(2)
     const { rerender } = render(panel(items))
@@ -484,6 +500,19 @@ describe("GalleryPanel multi-select", () => {
     expect(buttons).toHaveLength(2)
     fireEvent.click(buttons[1]!)
     expect(onUpscale).toHaveBeenCalledWith(items[1])
+  })
+
+  it("offers Vary on each tile when the rail can vary", () => {
+    const items = rows(2)
+    const { rerender } = render(panel(items))
+    expect(screen.queryByRole("button", { name: "Vary" })).toBe(null)
+
+    const onVary = vi.fn()
+    rerender(panel(items, { onVary }))
+    const buttons = screen.getAllByRole("button", { name: "Vary" })
+    expect(buttons).toHaveLength(2)
+    fireEvent.click(buttons[0]!)
+    expect(onVary).toHaveBeenCalledWith(items[0])
   })
 })
 

@@ -40,16 +40,22 @@ vi.mock("./creator-lora-variants-section", () => ({
 
 import { CreatorLoraForm } from "./creator-lora-form"
 
+/** Form state the hook reports; anything not given is idle and new. */
+function setForm(patch: Partial<typeof formState>) {
+  Object.assign(formState, {
+    busy: false,
+    loadingEdit: false,
+    expanding: false,
+    editing: false,
+    ...patch,
+  })
+}
+
 describe("CreatorLoraForm", () => {
-  it("covers footer states", async () => {
-    Object.assign(formState, {
-      busy: false,
-      loadingEdit: false,
-      expanding: false,
-      editing: true,
-    })
+  it("an edited LoRA shows where it lives, and Delete and Save changes act on it", async () => {
+    setForm({ editing: true })
     const onDelete = vi.fn()
-    const { rerender } = render(
+    render(
       <CreatorLoraForm editLoraId="l1" onSaved={vi.fn()} onDelete={onDelete} />
     )
     expect(screen.getByText(/Editing · My LoRAs\/l1/)).toBeInTheDocument()
@@ -57,41 +63,26 @@ describe("CreatorLoraForm", () => {
     expect(onDelete).toHaveBeenCalled()
     await userEvent.click(screen.getByRole("button", { name: /Save changes/i }))
     expect(handleSave).toHaveBeenCalled()
+  })
 
-    Object.assign(formState, {
-      busy: false,
-      loadingEdit: true,
-      expanding: false,
-      editing: false,
-    })
-    rerender(<CreatorLoraForm onSaved={vi.fn()} />)
-    expect(screen.getByText("Loading LoRA…")).toBeInTheDocument()
-
-    Object.assign(formState, {
-      busy: false,
-      loadingEdit: false,
-      expanding: true,
-      editing: false,
-    })
-    rerender(<CreatorLoraForm onSaved={vi.fn()} />)
-    expect(screen.getByText("Reading CivitAI model…")).toBeInTheDocument()
-
-    Object.assign(formState, {
-      busy: true,
-      loadingEdit: false,
-      expanding: false,
-      editing: false,
-    })
-    rerender(<CreatorLoraForm onSaved={vi.fn()} />)
-    expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled()
-
-    Object.assign(formState, {
-      busy: false,
-      loadingEdit: false,
-      expanding: false,
-      editing: false,
-    })
-    rerender(<CreatorLoraForm onSaved={vi.fn()} />)
+  it("a new LoRA shows the folder it will be saved to", () => {
+    setForm({})
+    render(<CreatorLoraForm onSaved={vi.fn()} />)
     expect(screen.getByText(/New · My LoRAs\/n/)).toBeInTheDocument()
+  })
+
+  it.each([
+    [{ loadingEdit: true }, "Loading LoRA…"],
+    [{ expanding: true }, "Reading CivitAI model…"],
+  ] as const)("says what it is waiting for (%o)", (state, message) => {
+    setForm(state)
+    render(<CreatorLoraForm onSaved={vi.fn()} />)
+    expect(screen.getByText(message)).toBeInTheDocument()
+  })
+
+  it("Save can't be pressed twice while a save is running", () => {
+    setForm({ busy: true })
+    render(<CreatorLoraForm onSaved={vi.fn()} />)
+    expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled()
   })
 })

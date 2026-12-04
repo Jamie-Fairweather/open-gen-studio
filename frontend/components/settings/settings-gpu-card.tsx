@@ -203,7 +203,7 @@ export function SettingsGpuCard({
               ))}
             </SelectPopup>
           </Select>
-          <span className="text-[11px] text-muted-foreground">
+          <span className="text-2xs text-muted-foreground">
             Only change this if ComfyUI won&apos;t start on your card. A new
             choice applies after ComfyUI is reinstalled.
           </span>

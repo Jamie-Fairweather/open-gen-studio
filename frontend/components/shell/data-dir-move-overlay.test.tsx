@@ -84,7 +84,7 @@ describe("DataDirMoveOverlay", () => {
     endDataDirMove()
   })
 
-  it("renders nothing when inactive and covers SSR snapshots", () => {
+  it("renders nothing, on the server or in the app, while no move is running", () => {
     expect(renderToString(<DataDirMoveOverlay />)).toBe("")
     const { container } = render(<DataDirMoveOverlay />)
     expect(container.firstChild).toBeNull()

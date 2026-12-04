@@ -62,8 +62,8 @@ export function SortableActiveRow({
       className={cn(
         "group flex items-start gap-2 rounded-lg px-2 py-2",
         item.status === "running" && "bg-primary/[0.06]",
-        item.status === "paused" && "bg-white/[0.03]",
-        isDragging && "bg-white/[0.06] opacity-90 shadow-lg"
+        item.status === "paused" && "bg-accent/60",
+        isDragging && "bg-secondary opacity-90 shadow-lg"
       )}
     >
       <div className="flex h-5 w-4 shrink-0 items-center justify-center pt-0.5">
@@ -87,7 +87,7 @@ export function SortableActiveRow({
         <p className="truncate text-sm font-medium tracking-tight">
           {item.label}
         </p>
-        <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">
+        <p className="mt-0.5 truncate font-mono text-2xs text-muted-foreground">
           {metaLine}
         </p>
         {item.prompt ? (

@@ -7,4 +7,20 @@ describe("cn", () => {
       "px-4 text-sm"
     )
   })
+
+  it("treats the app's small text sizes as sizes, not colours", () => {
+    expect(cn("text-sm text-muted-foreground", "text-2xs")).toBe(
+      "text-muted-foreground text-2xs"
+    )
+    expect(cn("text-2xs", "text-3xs text-foreground")).toBe(
+      "text-3xs text-foreground"
+    )
+  })
+
+  it("merges the label tracking with other letter-spacing", () => {
+    expect(cn("tracking-label uppercase", "tracking-wide")).toBe(
+      "uppercase tracking-wide"
+    )
+    expect(cn("tracking-tight", "tracking-label")).toBe("tracking-label")
+  })
 })

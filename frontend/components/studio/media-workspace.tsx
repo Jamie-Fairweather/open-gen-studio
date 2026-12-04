@@ -149,7 +149,8 @@ export function MediaWorkspace() {
               onOpenLoraLibrary={() => advanced.setLoraPickerOpen(true)}
               onInstallLoraVariant={(id, arch) => {
                 if (!isRecipeArch(arch)) return
-                void advanced.beginLoraInstall(id, arch)
+                // The begin…Install actions show their own failures.
+                advanced.beginLoraInstall(id, arch).catch(() => {})
               }}
               showInstallHint={Boolean(
                 selected && !advanced.isInstalled(selected)
@@ -177,10 +178,10 @@ export function MediaWorkspace() {
               upscaleQueuedIds={upscaleQueuedIds}
               upscalePendingIds={upscalePendingIds}
               onInstallUpscaler={(id) => {
-                void advanced.beginUpscaleInstall(id)
+                advanced.beginUpscaleInstall(id).catch(() => {})
               }}
               onEnsureUsdu={() => {
-                void advanced.beginUsduInstall()
+                advanced.beginUsduInstall().catch(() => {})
               }}
               refineWidth={
                 Number(advanced.controlValues.width) || stage.stageDims.width
@@ -225,6 +226,7 @@ export function MediaWorkspace() {
             onReuseSettings={gallery.onReuseSettings}
             onImageToPrompt={gallery.onImageToPrompt}
             onUpscale={studioTab === "image" ? gallery.onUpscale : undefined}
+            onVary={studioTab === "image" ? gallery.onVary : undefined}
             hasMore={gallery.hasMore}
             total={gallery.total}
             onLoadMore={gallery.onLoadMore}
@@ -274,6 +276,11 @@ export function MediaWorkspace() {
           onUpscale={
             stageItem && studioTab === "image"
               ? () => gallery.onUpscale(stageItem)
+              : undefined
+          }
+          onVary={
+            stageItem && studioTab === "image"
+              ? () => gallery.onVary(stageItem)
               : undefined
           }
           info={stageRecipe ? imageInfo(stageRecipe, advanced.loraPacks) : null}

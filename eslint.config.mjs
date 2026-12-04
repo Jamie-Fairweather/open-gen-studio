@@ -61,21 +61,11 @@ const eslintConfig = defineConfig([
     },
   },
   {
-    // A failed action must show, not vanish as an unhandled rejection: every promise in
-    // these files is awaited, returned, or given a rejection handler. `void` alone does
-    // not count. Type-aware, so it runs only on the files listed here (issue #50).
-    files: [
-      "frontend/app/(studio)/settings/page.tsx",
-      "frontend/components/studio/bootstrap/startup-hydrate.ts",
-      "frontend/components/studio/slices/refine.ts",
-      "frontend/components/settings/settings-panel.tsx",
-      "frontend/components/dialogs/token-dialog.tsx",
-      "frontend/components/dialogs/gpu-vendor-dialog.tsx",
-      "frontend/components/tools/tool-model-gate.tsx",
-      "frontend/components/tools/tool-result-actions.tsx",
-      "frontend/components/jobs/job-queue-expand-dialog.tsx",
-      "frontend/components/libraries/downloads-panel.tsx",
-    ],
+    // A failed action must show, not vanish as an unhandled rejection: every promise is
+    // awaited, returned, or given a rejection handler. `void` alone does not count. A call
+    // whose function already shows its own failure ends in `.catch(() => {})` with a note
+    // saying so (issues #50, #90).
+    files: ["frontend/**/*.{ts,tsx}"],
     languageOptions: {
       parserOptions: {
         projectService: true,

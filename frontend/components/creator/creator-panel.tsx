@@ -10,6 +10,12 @@ import {
 import { useCallback, useEffect, useState } from "react"
 import { CreatorLoraForm } from "./creator-lora-form"
 import { RecipeBlueprintForm } from "./recipe-blueprint-form"
+import {
+  CatalogBadge,
+  CatalogCardFacts,
+  CatalogCardPicture,
+  catalogCardClassName,
+} from "@/components/libraries/catalog-card"
 import { useStudioStore } from "@/components/studio/store"
 import {
   DiscardChangesDialog,
@@ -26,7 +32,6 @@ import {
   AlertDialogPopup,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsList, TabsTab } from "@/components/ui/tabs"
@@ -388,7 +393,7 @@ export function CreatorPanel({
                       <button
                         type="button"
                         onClick={openCreate}
-                        className="flex flex-col overflow-hidden rounded-xl border border-dashed border-border/80 bg-card/40 text-left transition-colors hover:border-white/25 hover:bg-card/70"
+                        className="flex flex-col overflow-hidden rounded-xl border border-dashed border-border/80 bg-card/40 text-left transition-colors hover:border-foreground/25 hover:bg-card/70"
                       >
                         {/* A button holds phrasing content only: spans, no heading. */}
                         <span className="relative flex aspect-[4/3] w-full items-center justify-center bg-muted/40">
@@ -483,12 +488,14 @@ export function CreatorPanel({
   )
 }
 
-/** Card frame. `relative` anchors the title button's whole-card hit area. */
-const CREATOR_CARD =
-  "group relative flex flex-col overflow-hidden rounded-xl border border-border bg-card text-left transition-colors hover:border-white/20 has-focus-visible:ring-[3px] has-focus-visible:ring-ring/40"
-/** Picture area of a card: decorative, so it is not a control of its own. */
-const CREATOR_CARD_THUMB =
-  "relative aspect-[4/3] w-full overflow-hidden bg-muted"
+/**
+ * Card frame: the shared catalog card, plus `relative` to anchor the title button's
+ * whole-card hit area and a ring while that button has keyboard focus.
+ */
+const CREATOR_CARD = catalogCardClassName(
+  false,
+  "group relative has-focus-visible:ring-[3px] has-focus-visible:ring-ring/40"
+)
 
 /**
  * The card's one control: a button inside its heading, named by the pack's name. Its
@@ -524,35 +531,16 @@ function CreatorBlueprintCard({
 }) {
   return (
     <article className={CREATOR_CARD}>
-      <div className={CREATOR_CARD_THUMB}>
-        {bp.thumbnailPath ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={packThumbnailSrc(bp.thumbnailPath)}
-            alt=""
-            className="absolute inset-0 size-full object-cover motion-safe:transition-transform motion-safe:duration-300 motion-safe:group-hover:scale-[1.02]"
-          />
-        ) : (
-          <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-zinc-800 to-zinc-950">
-            <ImageIcon className="size-10 text-muted-foreground opacity-40 transition-opacity group-hover:opacity-70" />
-          </div>
-        )}
-        <div className="absolute inset-x-0 bottom-0 flex flex-wrap gap-1.5 p-2">
-          {bp.arch ? (
-            <Badge
-              variant="secondary"
-              className="rounded-md bg-black/55 text-[10px] text-white backdrop-blur-sm"
-            >
-              {archLabel(bp.arch)}
-            </Badge>
-          ) : null}
-        </div>
-      </div>
+      <CatalogCardPicture
+        src={bp.thumbnailPath ? packThumbnailSrc(bp.thumbnailPath) : null}
+        fallbackIcon={ImageIcon}
+        badges={
+          bp.arch ? <CatalogBadge>{archLabel(bp.arch)}</CatalogBadge> : null
+        }
+      />
       <div className="flex flex-1 flex-col gap-1 p-3">
         <CreatorCardTitle name={bp.name} onSelect={onSelect} />
-        <p className="truncate font-mono text-[11px] text-muted-foreground">
-          {bp.id}
-        </p>
+        <CatalogCardFacts className="truncate">{bp.id}</CatalogCardFacts>
         {bp.description ? (
           <p className="line-clamp-2 text-xs leading-snug text-muted-foreground">
             {bp.description}
@@ -570,45 +558,25 @@ function CreatorLoraCard({
   pack: LoraPack
   onSelect: () => void
 }) {
-  const archLabelText =
+  // Same wording as the LoRA picker's family badge.
+  const familyText =
     pack.arches.length <= 3
-      ? pack.arches.join(", ")
-      : `${pack.arches.length} arches`
+      ? pack.arches.map(archLabel).join(", ")
+      : `${pack.arches.length} model families`
 
   return (
     <article className={CREATOR_CARD}>
-      <div className={CREATOR_CARD_THUMB}>
-        {pack.thumbnailPath ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={packThumbnailSrc(pack.thumbnailPath)}
-            alt=""
-            className="absolute inset-0 size-full object-cover motion-safe:transition-transform motion-safe:duration-300 motion-safe:group-hover:scale-[1.02]"
-          />
-        ) : (
-          <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-zinc-800 to-zinc-950">
-            <LayersIcon className="size-10 text-muted-foreground opacity-40 transition-opacity group-hover:opacity-70" />
-          </div>
-        )}
-        <div className="absolute inset-x-0 bottom-0 flex flex-wrap gap-1.5 p-2">
-          {archLabelText ? (
-            <Badge
-              variant="secondary"
-              className="rounded-md bg-black/55 text-[10px] text-white backdrop-blur-sm"
-            >
-              {archLabelText}
-            </Badge>
-          ) : null}
-        </div>
-      </div>
+      <CatalogCardPicture
+        src={pack.thumbnailPath ? packThumbnailSrc(pack.thumbnailPath) : null}
+        fallbackIcon={LayersIcon}
+        badges={familyText ? <CatalogBadge>{familyText}</CatalogBadge> : null}
+      />
       <div className="flex flex-1 flex-col gap-1 p-3">
         <CreatorCardTitle name={pack.name} onSelect={onSelect} />
-        <p className="truncate font-mono text-[11px] text-muted-foreground">
-          {pack.id}
-        </p>
-        <p className="font-mono text-[11px] text-muted-foreground">
+        <CatalogCardFacts className="truncate">{pack.id}</CatalogCardFacts>
+        <CatalogCardFacts>
           {pack.variantsReady}/{pack.variantCount} files
-        </p>
+        </CatalogCardFacts>
       </div>
     </article>
   )

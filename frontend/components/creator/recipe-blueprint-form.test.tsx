@@ -65,10 +65,10 @@ vi.mock("./recipe-defaults-section", () => ({
 import { RecipeBlueprintForm } from "./recipe-blueprint-form"
 
 describe("RecipeBlueprintForm", () => {
-  it("covers editing, loading, and create footer labels", async () => {
+  it("an edited Blueprint offers Delete and Save changes, and both act", async () => {
     Object.assign(formState, { busy: false, loadingEdit: false, editing: true })
     const onDelete = vi.fn()
-    const { rerender } = render(
+    render(
       <RecipeBlueprintForm
         onSaved={vi.fn()}
         editBlueprintId="bp1"
@@ -80,18 +80,22 @@ describe("RecipeBlueprintForm", () => {
     expect(onDelete).toHaveBeenCalled()
     await userEvent.click(screen.getByRole("button", { name: /Save changes/i }))
     expect(handleSave).toHaveBeenCalled()
+  })
 
+  it("while loading or saving it says so and Save can't be pressed again", () => {
     Object.assign(formState, { busy: true, loadingEdit: true, editing: false })
-    rerender(<RecipeBlueprintForm onSaved={vi.fn()} />)
+    render(<RecipeBlueprintForm onSaved={vi.fn()} />)
     expect(screen.getByText("Loading blueprint…")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled()
+  })
 
+  it("a new Blueprint's button says Save blueprint", () => {
     Object.assign(formState, {
       busy: false,
       loadingEdit: false,
       editing: false,
     })
-    rerender(<RecipeBlueprintForm onSaved={vi.fn()} />)
+    render(<RecipeBlueprintForm onSaved={vi.fn()} />)
     expect(
       screen.getByRole("button", { name: "Save blueprint" })
     ).toBeInTheDocument()

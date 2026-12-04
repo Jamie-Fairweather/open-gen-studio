@@ -70,7 +70,7 @@ export function ImageToPromptPanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per visit
   }, [])
 
-  const ingestFile = async (file: File) => {
+  const ingestFile = (file: File) => {
     if (useStudioStore.getState().imageToPrompt.busy) return
     if (!isTauri()) {
       patch({ error: "Image upload requires the desktop app." })
@@ -82,12 +82,13 @@ export function ImageToPromptPanel() {
       patch({ error: problem })
       return
     }
-    try {
-      const bytes = new Uint8Array(await file.arrayBuffer())
-      setImage(await saveTempToolImage(bytes))
-    } catch (e) {
-      patch({ error: explainError(e, "Couldn't use this image").message })
-    }
+    file
+      .arrayBuffer()
+      .then((buffer) => saveTempToolImage(new Uint8Array(buffer)))
+      .then(setImage)
+      .catch((e: unknown) =>
+        patch({ error: explainError(e, "Couldn't use this image").message })
+      )
   }
 
   const pasteFromClipboard = async () => {
@@ -107,7 +108,7 @@ export function ImageToPromptPanel() {
   const onFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     e.target.value = ""
-    if (file) void ingestFile(file)
+    if (file) ingestFile(file)
   }
 
   const onDragOver = (e: DragEvent) => {
@@ -130,7 +131,7 @@ export function ImageToPromptPanel() {
     if (busy) return
     patch({ galleryOpen: false })
     const file = e.dataTransfer.files?.[0]
-    if (file) void ingestFile(file)
+    if (file) ingestFile(file)
   }
 
   useEffect(() => {
@@ -143,7 +144,7 @@ export function ImageToPromptPanel() {
           const file = item.getAsFile()
           if (file) {
             e.preventDefault()
-            void ingestFile(file)
+            ingestFile(file)
           }
           break
         }

@@ -16,34 +16,6 @@ vi.mock("@/lib/host", () => ({
   ) => clearUserBlueprintThumbnail(...a),
   packThumbnailSrc: (p: string) => `asset://${p}`,
 }))
-vi.mock("@/components/ui/select", () => ({
-  Select: ({
-    onValueChange,
-    disabled,
-    children,
-  }: {
-    onValueChange?: (item: { value: string } | null) => void
-    disabled?: boolean
-    children?: React.ReactNode
-  }) => (
-    <div data-testid="mock-select" data-disabled={disabled ? "" : undefined}>
-      <button type="button" onClick={() => onValueChange?.(null)}>
-        mock-sel-null
-      </button>
-      {children}
-    </div>
-  ),
-  SelectTrigger: ({ children }: { children?: React.ReactNode }) => (
-    <div>{children}</div>
-  ),
-  SelectValue: () => null,
-  SelectPopup: ({ children }: { children?: React.ReactNode }) => (
-    <div>{children}</div>
-  ),
-  SelectItem: ({ children }: { children?: React.ReactNode }) => (
-    <div>{children}</div>
-  ),
-}))
 vi.mock("./creator-thumbnail-field", () => ({
   CreatorThumbnailField: ({
     onPick,
@@ -312,31 +284,7 @@ describe("recipe sections", () => {
     expect(screen.getByText("Guidance")).toBeInTheDocument()
   })
 
-  it("handles select null and optional model slots", async () => {
-    const setSampler = vi.fn()
-    const arch = ARCHES[0]
-    const { unmount: u1 } = render(
-      <RecipeDefaultsSection
-        archId={arch.id}
-        arch={arch}
-        sampler={arch.sampler}
-        setSampler={setSampler}
-        scheduler={arch.scheduler}
-        setScheduler={vi.fn()}
-        steps={10}
-        setSteps={vi.fn()}
-        cfg={5}
-        setCfg={vi.fn()}
-        guidance={3}
-        setGuidance={vi.fn()}
-        allowNegative={false}
-        setAllowNegative={vi.fn()}
-      />
-    )
-    await userEvent.click(screen.getAllByText("mock-sel-null")[0]!)
-    expect(setSampler).not.toHaveBeenCalled()
-    u1()
-
+  it("an optional model slot still gets a download URL field", () => {
     const optionalArch = ARCHES.find((a) => a.slots.some((s) => !s.required))!
     const models = optionalArch.slots.map((s) => ({
       role: s.role,
@@ -344,7 +292,7 @@ describe("recipe sections", () => {
       filename: s.required ? "req.safetensors" : "",
       url: s.required ? "https://x/req.safetensors" : "",
     }))
-    const { unmount: u2 } = render(
+    render(
       <RecipeModelsSection
         arch={optionalArch}
         models={models}
@@ -352,32 +300,9 @@ describe("recipe sections", () => {
         resolveModelRow={vi.fn(async () => {})}
       />
     )
-    expect(screen.getAllByLabelText(/download URL/i).length).toBeGreaterThan(0)
-    u2()
-
-    const applyArch = vi.fn()
-    render(
-      <RecipeIdentitySection
-        editing={false}
-        busy={false}
-        loadingEdit={false}
-        thumbnailPath={null}
-        pendingThumb={null}
-        onPickThumbnail={vi.fn()}
-        onClearThumbnail={vi.fn()}
-        name=""
-        setName={vi.fn()}
-        id=""
-        setIdTouched={vi.fn()}
-        setIdManual={vi.fn()}
-        archId={"not-in-items" as typeof arch.id}
-        applyArch={applyArch}
-        description=""
-        setDescription={vi.fn()}
-      />
+    expect(screen.getAllByLabelText(/download URL/i)).toHaveLength(
+      optionalArch.slots.length
     )
-    await userEvent.click(screen.getAllByText("mock-sel-null")[0]!)
-    expect(applyArch).not.toHaveBeenCalled()
   })
 
   it("renders unknown sampler and scheduler values", () => {
@@ -426,13 +351,13 @@ describe("recipe sections", () => {
         setDescription={vi.fn()}
       />
     )
-    const picker = () => screen.getByTestId("mock-select")
+    const picker = () => screen.getByRole("combobox")
     const { rerender } = render(identity({ busy: false, loadingEdit: true }))
-    expect(picker().hasAttribute("data-disabled")).toBe(true)
+    expect(picker()).toBeDisabled()
     rerender(identity({ busy: true, loadingEdit: false }))
-    expect(picker().hasAttribute("data-disabled")).toBe(true)
+    expect(picker()).toBeDisabled()
     rerender(identity({ busy: false, loadingEdit: false }))
-    expect(picker().hasAttribute("data-disabled")).toBe(false)
+    expect(picker()).toBeEnabled()
     expect(screen.getByText(/pick SDXL instead/)).toBeTruthy()
   })
 

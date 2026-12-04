@@ -255,7 +255,7 @@ describe("LoraPickerDialog", () => {
     expect(screen.getByText(/No LoRA packs match/)).toBeTruthy()
   })
 
-  it("covers variant fallbacks and arch label branches", () => {
+  it("a LoRA made for many model families shows how many, and its trigger words", () => {
     render(
       <LoraPickerDialog
         open

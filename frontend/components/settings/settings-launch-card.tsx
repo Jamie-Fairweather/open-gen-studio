@@ -84,7 +84,7 @@ export function SettingsLaunchCard({
   return (
     <div className="rounded-xl border p-4">
       <p className="font-medium">ComfyUI launch options</p>
-      <p className="mt-1 text-[11px] text-muted-foreground">
+      <p className="mt-1 text-2xs text-muted-foreground">
         These apply when ComfyUI starts.
       </p>
 
@@ -131,7 +131,7 @@ export function SettingsLaunchCard({
               ))}
             </SelectPopup>
           </Select>
-          <span className="text-[11px] text-muted-foreground">
+          <span className="text-2xs text-muted-foreground">
             ComfyUI uses only this card. Numbered as nvidia-smi lists them.
           </span>
         </div>

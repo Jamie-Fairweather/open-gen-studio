@@ -1128,9 +1128,10 @@ export type GalleryMetadata = {
   /**  The batch this image belongs to, when it was made with a batch count above 1. */
   batch?: GenerateBatch | null
   /**
-   *  The gallery image this one was upscaled from, when an Upscale job made it. The other
-   *  fields are copied from that image, with `upscale_model`, `usdu_enabled` and
-   *  `values.upscale` set to what this run used.
+   *  The gallery image this one came from. An Upscale job's image copies the other fields
+   *  from it, with `upscale_model`, `usdu_enabled` and `values.upscale` set to what this run
+   *  used. A Vary started from it (`values.img2img`, when the start image was a gallery
+   *  image).
    */
   sourceId?: string | null
 }
@@ -1256,6 +1257,25 @@ export type HfAccess =
    *  is not Hugging Face's gated-repo refusal).
    */
   | "unknown"
+
+/**  What the Studio sends as `values.img2img` to start a generate from an image ("Vary"). */
+export type Img2ImgRequest = {
+  /**
+   *  The image to start from: a gallery image, or an image the user dropped, pasted or
+   *  picked (saved by `save_temp_tool_image`). Nothing else on disk is read.
+   */
+  path: string
+  /**
+   *  How much of the image is redrawn, from [`IMG2IMG_DENOISE_MIN`] to
+   *  [`IMG2IMG_DENOISE_MAX`]. Missing means [`IMG2IMG_DENOISE_DEFAULT`].
+   */
+  denoise?: number | null
+  /**
+   *  The gallery row of the image, when it came from the gallery. The new image's record
+   *  links back to it.
+   */
+  sourceId?: string | null
+}
 
 /**
  *  How a LoRA, upscale or Blueprint install ended (`loras://progress`, `upscale://progress`,
@@ -2927,6 +2947,15 @@ export const RECIPE_ARCH_PROFILES = {
 
 /** Most images one Generate can queue - generated from `generate::BATCH_MAX`. */
 export const GENERATE_BATCH_MAX = 8
+
+/** Lowest Vary strength (img2img denoise) - generated from `recipe::IMG2IMG_DENOISE_MIN`. */
+export const IMG2IMG_DENOISE_MIN = 0.05
+
+/** Highest Vary strength (1 redraws the whole image) - generated from `recipe::IMG2IMG_DENOISE_MAX`. */
+export const IMG2IMG_DENOISE_MAX = 1.0
+
+/** Vary strength a start image begins at - generated from `recipe::IMG2IMG_DENOISE_DEFAULT`. */
+export const IMG2IMG_DENOISE_DEFAULT = 0.6
 
 /** Structured / JSON Image-to-Prompt sections - generated from `IMAGE_TO_PROMPT_SECTIONS`. */
 export const IMAGE_TO_PROMPT_SECTIONS = [

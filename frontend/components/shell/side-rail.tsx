@@ -169,7 +169,7 @@ export function SideRailHandle({
         {icon}
         {children}
         {count != null ? (
-          <span className="font-mono text-[10px] font-medium text-primary tabular-nums">
+          <span className="font-mono text-3xs font-medium text-muted-foreground tabular-nums">
             {count}
           </span>
         ) : null}

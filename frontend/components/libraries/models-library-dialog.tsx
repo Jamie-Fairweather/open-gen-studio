@@ -146,7 +146,7 @@ function ModelsLibraryBody({
                         <p className="truncate text-sm font-medium">
                           {pack.name}
                         </p>
-                        <p className="mt-0.5 text-[11px] text-muted-foreground">
+                        <p className="mt-0.5 text-2xs text-muted-foreground">
                           {pack.source === "official" ? "Official" : "Mine"}
                           {" · "}
                           {pack.variantsReady}/{pack.variantCount} files
@@ -212,12 +212,12 @@ function ModelsLibraryBody({
                           <p className="truncate text-sm font-medium">
                             {model.name}
                           </p>
-                          <p className="mt-0.5 text-[11px] text-muted-foreground">
+                          <p className="mt-0.5 text-2xs text-muted-foreground">
                             Official · {model.kind === "supir" ? "SUPIR" : "SR"}{" "}
                             · {model.scale}× · {model.filename}
                           </p>
                           {model.description ? (
-                            <p className="mt-1 text-[11px] text-muted-foreground">
+                            <p className="mt-1 text-2xs text-muted-foreground">
                               {model.description}
                             </p>
                           ) : null}
@@ -240,7 +240,7 @@ function ModelsLibraryBody({
                   })}
                 </ul>
               )}
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-2xs text-muted-foreground">
                 Used from Advanced → Refine on any image blueprint. Ultimate SD
                 Upscale is a separate custom node installed from Refine.
               </p>
@@ -255,7 +255,7 @@ function ModelsLibraryBody({
                 weights here.
               </p>
             ) : (
-              <ul className="space-y-1.5 font-mono text-[11px] select-text">
+              <ul className="space-y-1.5 font-mono text-2xs select-text">
                 {list.map((f) => (
                   <li
                     key={f.relativePath}
@@ -295,7 +295,11 @@ function ModelsLibraryBody({
   )
 }
 
-/** Shared weights browser: LoRA variants, upscalers, and on-disk files. */
+/**
+ * Shared weights browser: LoRA variants, upscalers, and on-disk files. The popup only
+ * mounts while the dialog is open or closing, so the body loads fresh lists on each
+ * opening and keeps its content through the close animation.
+ */
 export function ModelsLibraryDialog({
   open,
   onOpenChange,
@@ -304,7 +308,7 @@ export function ModelsLibraryDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogPopup className="max-w-lg">
-        {open ? <ModelsLibraryBody {...body} /> : null}
+        <ModelsLibraryBody {...body} />
       </DialogPopup>
     </Dialog>
   )

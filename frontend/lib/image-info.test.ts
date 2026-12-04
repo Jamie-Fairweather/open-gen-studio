@@ -65,6 +65,22 @@ describe("imageInfo", () => {
         { name: "Ink Lines", strength: 1 },
         { name: "removed-pack", strength: 0.5 },
       ],
+      varyStrength: null,
+    })
+  })
+
+  it("says how much a Vary changed its start image", () => {
+    const info = imageInfo(
+      makeGalleryRecipe({
+        blueprintId: "sdxl-base",
+        values: { img2img: { path: "C:/gallery/a.png", denoise: 0.35 } },
+      }),
+      []
+    )
+    expect(info.varyStrength).toBe(0.35)
+    expect(imageInfoRows(info)).toContainEqual({
+      label: "Vary",
+      value: "35% changed",
     })
   })
 

@@ -49,7 +49,15 @@ export function applyReuseAllSettings(
 ): Record<string, unknown> {
   const next = { ...base }
   for (const [key, value] of Object.entries(recipe.values)) {
-    if (key === "prompt" || key === "loras" || key === "upscale") continue
+    // LoRAs, Refine and the Vary start image have their own controls.
+    if (
+      key === "prompt" ||
+      key === "loras" ||
+      key === "upscale" ||
+      key === "img2img"
+    ) {
+      continue
+    }
     next[key] = value
   }
   return next

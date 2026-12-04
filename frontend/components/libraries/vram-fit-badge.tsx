@@ -20,7 +20,7 @@ export function VramFitBadge({
   return (
     <Badge
       variant={fit === "fits" ? "success" : "warning"}
-      className={cn("rounded-md text-[10px]", className)}
+      className={cn("rounded-md text-3xs", className)}
     >
       {fit === "fits" ? (
         <CheckIcon className="size-3" aria-hidden />

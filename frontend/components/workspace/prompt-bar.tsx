@@ -11,7 +11,7 @@ import {
   SparklesIcon,
   WandSparklesIcon,
 } from "lucide-react"
-import type { CSSProperties, KeyboardEvent } from "react"
+import type { CSSProperties, DragEvent, KeyboardEvent } from "react"
 import { useEffect, useId, useState } from "react"
 import { useShallow } from "zustand/react/shallow"
 import {
@@ -37,10 +37,12 @@ import {
   type AspectRatio,
 } from "@/lib/image-size"
 import { GENERATE_BATCH_MAX, type GenerateLaneView } from "@/lib/generate-lane"
-import type { PromptEntry } from "@/lib/host"
+import { gallerySrc, type PromptEntry } from "@/lib/host"
 import { hasStyle, PROMPT_STYLES, toggleStyle } from "@/lib/prompt-styles"
 import { cn } from "@/lib/utils"
+import { IMG2IMG_DENOISE_DEFAULT } from "@/lib/vary"
 import { PromptLibrary } from "./prompt-library"
+import { StartImageControl } from "./start-image-control"
 
 /** Batch counts the picker offers: 1 to the host's limit. */
 const BATCH_COUNTS = Array.from({ length: GENERATE_BATCH_MAX }, (_, i) => i + 1)
@@ -86,6 +88,24 @@ type PromptBarProps = {
   onOpenPromptEnhancer?: () => void
   /** Put a prompt from the library in the bar. Omitted: no Prompts button. */
   onUsePrompt?: (entry: PromptEntry) => void
+  /**
+   * Start from a picked or dropped image file (Vary). Omitted: no Vary control,
+   * and the bar takes no dropped images.
+   */
+  onStartImageFile?: (file: File) => void
+  /** The start image as the webview loads it; null starts from noise. */
+  startImageSrc?: string | null
+  /** How much of the start image a Vary redraws. */
+  varyStrength?: number
+  onVaryStrengthChange?: (strength: number) => void
+  onClearStartImage?: () => void
+  /** The start image's pixel size, once it has loaded. */
+  onStartImageSize?: (width: number, height: number) => void
+}
+
+/** True when a drag carries files (not text or a link). */
+function dragHasFiles(e: DragEvent): boolean {
+  return Array.from(e.dataTransfer?.types ?? []).includes("Files")
 }
 
 /** Presentational generate bar. Does not subscribe to the store — pair with StudioPromptBar. */
@@ -113,6 +133,12 @@ export function PromptBar({
   onOpenImageToPrompt,
   onOpenPromptEnhancer,
   onUsePrompt,
+  onStartImageFile,
+  startImageSrc = null,
+  varyStrength = IMG2IMG_DENOISE_DEFAULT,
+  onVaryStrengthChange,
+  onClearStartImage,
+  onStartImageSize,
 }: PromptBarProps) {
   const promptEmpty = !prompt.trim()
   // Any generate on the lane (running, paused or waiting): a new one queues behind it.
@@ -133,6 +159,30 @@ export function PromptBar({
   const [pending, setPending] = useState(false)
   const [liveMessage, setLiveMessage] = useState("")
   const [libraryOpen, setLibraryOpen] = useState(false)
+  const [dropping, setDropping] = useState(false)
+  const takesDrop = Boolean(onStartImageFile) && canGenerate
+
+  function onDragOver(e: DragEvent<HTMLDivElement>) {
+    if (!takesDrop || !dragHasFiles(e)) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = "copy"
+    if (!dropping) setDropping(true)
+  }
+
+  function onDragLeave(e: DragEvent<HTMLDivElement>) {
+    // Moving onto a child of the bar is not leaving it.
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+      setDropping(false)
+    }
+  }
+
+  function onDrop(e: DragEvent<HTMLDivElement>) {
+    if (!takesDrop || !dragHasFiles(e)) return
+    e.preventDefault()
+    setDropping(false)
+    const file = e.dataTransfer.files?.[0]
+    if (file) onStartImageFile?.(file)
+  }
 
   if (queuePulseToken !== pulseEpoch) {
     setPulseEpoch(queuePulseToken)
@@ -160,7 +210,11 @@ export function PromptBar({
   function generate() {
     if (!canGenerate || pending) return
     setPending(true)
-    void Promise.resolve(onGenerate()).finally(() => setPending(false))
+    // Generate reports its own failures; this only re-enables the button.
+    Promise.resolve(onGenerate()).then(
+      () => setPending(false),
+      () => setPending(false)
+    )
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
@@ -177,7 +231,8 @@ export function PromptBar({
       e.target instanceof HTMLTextAreaElement
     ) {
       e.preventDefault()
-      void onCancelGenerate?.()
+      // Cancel reports its own failure.
+      Promise.resolve(onCancelGenerate?.()).catch(() => {})
     }
   }
 
@@ -191,11 +246,26 @@ export function PromptBar({
           ? "Ctrl+Enter generates. Escape cancels the image being made."
           : "Ctrl+Enter generates."}
       </p>
-      {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- catches Ctrl+Enter / Escape bubbling up from the prompt fields */}
+      {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- catches Ctrl+Enter / Escape bubbling up from the prompt fields, and image files dropped to start from */}
       <div
-        className="pointer-events-auto mx-auto max-w-3xl overflow-hidden rounded-3xl border border-border bg-card shadow-2xl ring-ring/24 backdrop-blur-xl transition-shadow has-[textarea:focus-visible]:border-ring has-[textarea:focus-visible]:ring-[3px]"
+        className={cn(
+          "pointer-events-auto relative mx-auto max-w-3xl overflow-hidden rounded-3xl border border-border bg-card shadow-2xl ring-ring/24 backdrop-blur-xl transition-shadow has-[textarea:focus-visible]:border-ring has-[textarea:focus-visible]:ring-[3px]",
+          dropping && "border-dashed border-primary/70 ring-[3px]"
+        )}
         onKeyDown={onKeyDown}
+        onDragEnter={onDragOver}
+        onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
+        onDrop={onDrop}
       >
+        {dropping ? (
+          <div
+            role="status"
+            className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-background/70 px-4 text-center text-sm font-medium"
+          >
+            Drop to start from this image
+          </div>
+        ) : null}
         <div className="bg-background/50 px-4 pt-3.5 pb-3 md:px-5">
           <textarea
             aria-label="Prompt"
@@ -233,7 +303,7 @@ export function PromptBar({
               disabled={!canGenerate}
               rows={2}
               className={cn(
-                "mt-2 min-h-10 w-full resize-none overflow-y-auto border-t border-white/8 bg-transparent pt-2 text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/80 disabled:opacity-60",
+                "mt-2 min-h-10 w-full resize-none overflow-y-auto border-t border-border bg-transparent pt-2 text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/80 disabled:opacity-60",
                 "[scrollbar-width:thin] [scrollbar-color:color-mix(in_oklab,var(--foreground)_20%,transparent)_transparent]",
                 "[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar]:bg-transparent",
                 "[&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-foreground/20",
@@ -247,7 +317,7 @@ export function PromptBar({
             a progressbar while a generate is on the lane; at rest it is decor. */}
         <div
           className={cn(
-            "relative w-full bg-white/8 transition-[height] duration-300 ease-out",
+            "relative w-full bg-foreground/8 transition-[height] duration-300 ease-out",
             running ? "h-1" : "h-px"
           )}
           {...(generating
@@ -315,7 +385,7 @@ export function PromptBar({
                       <p className="font-mono text-xl leading-none font-medium tracking-tight tabular-nums">
                         {sizeLabel}
                       </p>
-                      <p className="mt-1.5 text-[11px] text-muted-foreground">
+                      <p className="mt-1.5 text-2xs text-muted-foreground">
                         {aspectMeta.name}
                       </p>
                     </div>
@@ -357,7 +427,7 @@ export function PromptBar({
                                 style={aspectFrameStyle(aspect)}
                               />
                             </span>
-                            <span className="text-[10px] font-medium tracking-tight">
+                            <span className="text-3xs font-medium tracking-tight">
                               {aspect.label}
                             </span>
                           </button>
@@ -368,7 +438,7 @@ export function PromptBar({
 
                   <div className="flex flex-col gap-2.5 border-t border-border/60 pt-3">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-medium text-muted-foreground">
+                      <span className="text-2xs font-medium text-muted-foreground">
                         Size
                       </span>
                       <span className="font-mono text-xs text-foreground tabular-nums">
@@ -385,7 +455,7 @@ export function PromptBar({
                             aria-pressed={selected}
                             onClick={() => onApplySize(aspectId, preset)}
                             className={cn(
-                              "rounded-md px-2 py-1 font-mono text-[11px] tabular-nums transition-colors",
+                              "rounded-md px-2 py-1 font-mono text-2xs tabular-nums transition-colors",
                               selected
                                 ? "bg-primary text-primary-foreground"
                                 : "bg-muted/45 text-muted-foreground hover:bg-muted/70 hover:text-foreground"
@@ -442,7 +512,7 @@ export function PromptBar({
                 <div className="flex flex-col gap-3">
                   <div>
                     <p className="text-sm font-medium">Images per Generate</p>
-                    <p className="mt-1 text-[11px] text-muted-foreground">
+                    <p className="mt-1 text-2xs text-muted-foreground">
                       Each image uses the next seed, so any of them can be made
                       again.
                     </p>
@@ -475,6 +545,18 @@ export function PromptBar({
                 </div>
               </PopoverPopup>
             </Popover>
+          ) : null}
+
+          {onStartImageFile ? (
+            <StartImageControl
+              src={startImageSrc}
+              strength={varyStrength}
+              disabled={!canGenerate}
+              onStrengthChange={(n) => onVaryStrengthChange?.(n)}
+              onFile={onStartImageFile}
+              onClear={() => onClearStartImage?.()}
+              onImageSize={onStartImageSize}
+            />
           ) : null}
 
           <div className="ms-auto flex items-center gap-2">
@@ -540,7 +622,7 @@ export function PromptBar({
                 <div className="flex flex-col gap-3">
                   <div>
                     <p className="text-sm font-medium">Styles</p>
-                    <p className="mt-1 text-[11px] text-muted-foreground">
+                    <p className="mt-1 text-2xs text-muted-foreground">
                       A style adds its words to the end of the prompt. Click it
                       again to take them out.
                     </p>
@@ -573,7 +655,7 @@ export function PromptBar({
                       )
                     })}
                   </div>
-                  <p className="border-t border-border/60 pt-3 text-[11px] text-muted-foreground">
+                  <p className="border-t border-border/60 pt-3 text-2xs text-muted-foreground">
                     Tip: write{" "}
                     <code className="font-mono text-foreground">
                       {"{red|blue|green}"}
@@ -672,8 +754,17 @@ export function StudioPromptBar() {
       setPickerOpen: s.setPickerOpen,
       openImageToPrompt: s.openImageToPrompt,
       openPromptEnhancer: s.openPromptEnhancer,
+      // Only images vary for now.
+      canVary: s.studioTab === "image",
+      startImage: s.startImage,
+      varyStrength: s.varyStrength,
+      setVaryStrength: s.setVaryStrength,
+      setStartImage: s.setStartImage,
+      fitSizeToStartImage: s.fitSizeToStartImage,
+      handleStartImageFile: s.handleStartImageFile,
     }))
   )
+  const startImage = prompt.canVary ? prompt.startImage : null
 
   return (
     <PromptBar
@@ -707,6 +798,20 @@ export function StudioPromptBar() {
         prompt.openPromptEnhancer({ prompt: prompt.value })
       }
       onUsePrompt={prompt.applyLibraryPrompt}
+      onStartImageFile={
+        prompt.canVary
+          ? (file) => void prompt.handleStartImageFile(file)
+          : undefined
+      }
+      startImageSrc={startImage ? gallerySrc(startImage.path) : null}
+      varyStrength={prompt.varyStrength}
+      onVaryStrengthChange={prompt.setVaryStrength}
+      onClearStartImage={() => prompt.setStartImage(null)}
+      onStartImageSize={(width, height) => {
+        if (startImage) {
+          prompt.fitSizeToStartImage(startImage.path, width, height)
+        }
+      }}
     />
   )
 }

@@ -896,12 +896,18 @@ describe("gallery search and filters", () => {
       galleryPaging: imagePaging(cursor(2)),
     })
     host.listGallery.mockReturnValue(new Promise(() => {}))
-    void store.getState().setGalleryFilter({ favoritesOnly: true })
+    const filtering = store.getState().setGalleryFilter({ favoritesOnly: true })
     await expect(store.getState().loadMoreGallery()).resolves.toBe(false)
     // Only the new filter's first pages were asked for.
     expect(
       host.listGallery.mock.calls.every(([before]) => before === null)
     ).toBe(true)
+    // The new filter's first pages are still on their way; paging didn't wait for them.
+    const settled = await Promise.race([
+      filtering.then(() => true),
+      Promise.resolve(false),
+    ])
+    expect(settled).toBe(false)
   })
 
   it("drops an older page that lands after the filter changed", async () => {

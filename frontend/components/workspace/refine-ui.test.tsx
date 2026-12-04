@@ -452,4 +452,75 @@ describe("refine ui", () => {
     expect(trigger).toHaveFocus()
     expect(onUsduScaleChange).not.toHaveBeenCalled()
   })
+
+  it("turning USDU on downloads its model only when it isn't there yet", async () => {
+    const user = userEvent.setup()
+    const onUsduEnabledChange = vi.fn()
+    const onEnsureUsdu = vi.fn()
+    const usdu = (usduReady: boolean) => (
+      <RefineUsduControls
+        usduEnabled={false}
+        onUsduEnabledChange={onUsduEnabledChange}
+        usduScale={2}
+        onUsduScaleChange={vi.fn()}
+        usduSteps={8}
+        onUsduStepsChange={vi.fn()}
+        usduDenoise={0.15}
+        onUsduDenoiseChange={vi.fn()}
+        usduReady={usduReady}
+        usduInstalling={false}
+        usduQueued={false}
+        usduBusy={false}
+        turboArch={false}
+        onEnsureUsdu={onEnsureUsdu}
+      />
+    )
+    const { rerender } = render(usdu(true))
+    await user.click(
+      screen.getByRole("switch", { name: /Ultimate SD Upscale/ })
+    )
+    expect(onUsduEnabledChange).toHaveBeenLastCalledWith(true)
+    expect(onEnsureUsdu).not.toHaveBeenCalled()
+
+    rerender(usdu(false))
+    await user.click(
+      screen.getByRole("switch", { name: /Ultimate SD Upscale/ })
+    )
+    expect(onEnsureUsdu).toHaveBeenCalledTimes(1)
+  })
+
+  it("a model picked from the list is the one used, and Download asks for that model", async () => {
+    const user = userEvent.setup()
+    const onModelIdChange = vi.fn()
+    const onInstallModel = vi.fn()
+    const select = (selected: (typeof models)[number]) => (
+      <RefineModelSelect
+        models={models}
+        selected={selected}
+        installingId={null}
+        queuedIds={[]}
+        pendingIds={[]}
+        modelInstalling={false}
+        modelQueued={false}
+        modelBusy={false}
+        onModelIdChange={onModelIdChange}
+        onInstallModel={onInstallModel}
+        width={512}
+        height={512}
+        outW={1024}
+        outH={1024}
+        isSupir={false}
+        usduEnabled={false}
+        effectiveScale={2}
+      />
+    )
+    const { rerender } = render(select(models[0]!))
+    await user.click(screen.getByRole("combobox", { name: "Upscale model" }))
+    await user.click(screen.getByRole("option", { name: /Need/ }))
+    expect(onModelIdChange).toHaveBeenCalledWith("need")
+
+    rerender(select(models[1]!))
+    await user.click(screen.getByRole("button", { name: /Download Need/ }))
+    expect(onInstallModel).toHaveBeenCalledWith("need")
+  })
 })

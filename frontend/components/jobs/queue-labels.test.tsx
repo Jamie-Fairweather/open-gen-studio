@@ -26,14 +26,14 @@ const item = (partial: Partial<JobQueueItem>): JobQueueItem => ({
 })
 
 describe("queue-labels", () => {
-  it("kindLabel covers known and unknown kinds", () => {
+  it("kindLabel names each job kind, and shows an unknown kind as it is", () => {
     expect(kindLabel("generate")).toBe("Generate")
     expect(kindLabel("prompt-tool")).toBe("Prompt Tools")
     expect(kindLabel("upscale")).toBe("Upscale")
     expect(kindLabel("other")).toBe("other")
   })
 
-  it("statusLabel covers running/paused/waiting", () => {
+  it("statusLabel shows the step while running, else Running, Paused or Waiting", () => {
     expect(statusLabel(item({ status: "running" }), "1/10")).toBe("1/10")
     expect(statusLabel(item({ status: "running" }), null)).toBe("Running")
     expect(statusLabel(item({ status: "paused" }), null)).toBe("Paused")
@@ -72,8 +72,8 @@ describe("queue-labels", () => {
     ).toBe(true)
   })
 
-  it("statusTone covers completed/failed/cancelled/default", () => {
-    expect(statusTone("completed")).toContain("emerald")
+  it("statusTone is green when done, red when failed or cancelled, muted otherwise", () => {
+    expect(statusTone("completed")).toContain("success")
     expect(statusTone("failed")).toContain("destructive")
     expect(statusTone("cancelled")).toContain("destructive")
     expect(statusTone("queued")).toContain("muted")

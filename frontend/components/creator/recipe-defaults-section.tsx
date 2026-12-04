@@ -1,6 +1,7 @@
 "use client"
 
 import { useId } from "react"
+import { SectionLabel } from "@/components/shell/section-label"
 import {
   DEFAULT_RANGES,
   defaultFieldError,
@@ -25,9 +26,7 @@ import {
 } from "@/lib/comfy-samplers"
 import type { ArchDef, ArchId } from "@/lib/creator-arches"
 
-const fieldLabel = "text-[11px] font-medium text-muted-foreground"
-const sectionTitle =
-  "text-[11px] font-semibold tracking-[0.08em] text-muted-foreground uppercase"
+const fieldLabel = "text-2xs font-medium text-muted-foreground"
 
 /** Sampler, scheduler, steps, and CFG or guidance defaults for the chosen architecture. */
 export type RecipeDefaultsSectionProps = {
@@ -68,7 +67,7 @@ export function RecipeDefaultsSection({
   const shown = editedDefaultKeys(arch)
   return (
     <section className="space-y-2.5 rounded-xl border border-border/50 bg-muted/10 p-4">
-      <h2 className={sectionTitle}>Generate defaults</h2>
+      <SectionLabel as="h2">Generate defaults</SectionLabel>
       <div
         className={
           archId === "flux2" || archId === "ideogram4"
@@ -98,11 +97,11 @@ export function RecipeDefaultsSection({
           </Select>
         </div>
         {archId === "flux2" ? (
-          <p className="text-[11px] leading-snug text-muted-foreground">
+          <p className="text-2xs leading-snug text-muted-foreground">
             Scheduler: Flux2Scheduler (built-in)
           </p>
         ) : archId === "ideogram4" ? (
-          <p className="text-[11px] leading-snug text-muted-foreground">
+          <p className="text-2xs leading-snug text-muted-foreground">
             Scheduler: Ideogram4Scheduler (built-in)
           </p>
         ) : (
@@ -205,7 +204,7 @@ function DefaultNumberField({
         </NumberFieldGroup>
       </NumberField>
       {error ? (
-        <span id={errorId} className="text-[11px] text-destructive">
+        <span id={errorId} className="text-2xs text-destructive">
           {error}
         </span>
       ) : null}

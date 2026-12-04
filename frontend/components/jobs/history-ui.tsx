@@ -7,6 +7,7 @@ import {
   SlidersHorizontalIcon,
   Trash2Icon,
 } from "lucide-react"
+import { SectionLabel } from "@/components/shell/section-label"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { WithTooltip } from "@/components/ui/tooltip"
@@ -50,9 +51,7 @@ function PromptBlock({
   return (
     <div className="min-h-0">
       <div className="mb-1.5 flex items-center justify-between gap-2">
-        <p className="font-mono text-[10px] tracking-wide text-muted-foreground uppercase">
-          {label}
-        </p>
+        <SectionLabel mono>{label}</SectionLabel>
         {showCopy ? (
           <WithTooltip label={`Copy ${label.toLowerCase()}`}>
             <Button
@@ -68,7 +67,7 @@ function PromptBlock({
           </WithTooltip>
         ) : null}
       </div>
-      <div className="h-40 overflow-hidden rounded-lg border border-border/40 bg-white/[0.03]">
+      <div className="h-40 overflow-hidden rounded-lg border border-border/40 bg-accent/60">
         <ScrollArea className="h-full w-full" scrollFade>
           <p className="px-3 py-2.5 text-sm leading-relaxed whitespace-pre-wrap text-foreground/90">
             {text}
@@ -129,8 +128,8 @@ export function HistoryRow({
     <li
       className={cn(
         "group flex items-center gap-1 rounded-lg pe-1 transition-colors [contain-intrinsic-size:auto_52px] [content-visibility:auto]",
-        "hover:bg-white/[0.04]",
-        selected && "bg-white/[0.06] ring-1 ring-border/80"
+        "hover:bg-accent/80",
+        selected && "bg-secondary ring-1 ring-border/80"
       )}
     >
       <button
@@ -153,7 +152,7 @@ export function HistoryRow({
             className="size-9 shrink-0 rounded-md object-cover"
           />
         ) : (
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-white/[0.04]">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-accent/80">
             <KindGlyph kind={item.kind} />
           </span>
         )}
@@ -165,14 +164,14 @@ export function HistoryRow({
             </span>
             <span
               className={cn(
-                "shrink-0 text-[11px] capitalize",
+                "shrink-0 text-2xs capitalize",
                 statusTone(item.status)
               )}
             >
               {item.status}
             </span>
           </span>
-          <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
+          <span className="mt-0.5 block truncate text-2xs text-muted-foreground">
             {kindLabel(item.kind)}
             {metaLine ? ` · ${metaLine}` : ""}
           </span>
@@ -252,7 +251,7 @@ export function HistoryDetail({ item }: { item: JobHistoryItem }) {
   return (
     <div className="flex h-full min-h-0 flex-col gap-4 pe-3">
       {!isEnhance && previewSrc ? (
-        <div className="overflow-hidden rounded-xl border border-border/50 bg-black/40">
+        <div className="overflow-hidden rounded-xl border border-border/50 bg-background/40">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={previewSrc}

@@ -18,6 +18,7 @@ mod generate;
 mod git;
 mod gpu;
 mod gpu_jobs;
+mod http_client;
 mod image_bytes;
 pub mod ipc;
 mod json_any;
@@ -118,7 +119,6 @@ pub fn run_command_line_task() -> Option<i32> {
 }
 
 /// Start the desktop app: window, DB, ComfyUI worker, and command handlers.
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Avoid Windows "python313.dll was not found" message boxes hanging install.
     process_cmd::suppress_win32_error_dialogs();

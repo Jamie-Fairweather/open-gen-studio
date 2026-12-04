@@ -1,0 +1,247 @@
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
+const host = await vi.hoisted(async () => {
+  const { makeJob } = await import("@/test/fixtures")
+  return {
+    isTauri: vi.fn(() => true),
+    generateImages: vi.fn(async () => [makeJob({ id: "vary-job" })]),
+    saveTempToolImage: vi.fn(async () => "C:/data/prompt-tools/upload_1.png"),
+    discardTempToolImage: vi.fn(async () => {}),
+    parseGalleryRecipe: vi.fn((): unknown => null),
+  }
+})
+
+vi.mock("@/lib/host", async () => {
+  const { createHostMock } = await import("@/test/mocks/host")
+  return createHostMock(host as never)
+})
+
+vi.mock("@/lib/host-error", async () => {
+  const { createHostErrorMock } = await import("@/test/mocks/host-error")
+  return createHostErrorMock()
+})
+
+vi.mock("@/lib/notify", async () => {
+  const { createNotifyMock } = await import("@/test/mocks/notify")
+  return createNotifyMock()
+})
+
+vi.mock("./session-persist", () => ({
+  flushPersistImageSession: vi.fn(),
+  schedulePersistImageSession: vi.fn(),
+}))
+
+import { notifyHostError } from "@/lib/host-error"
+import { notifyError, notifyInfo, notifySuccess } from "@/lib/notify"
+import { IMG2IMG_DENOISE_DEFAULT } from "@/lib/vary"
+import { createTestStudioStore } from "@/test/create-test-store"
+import { makeGalleryItem, makeGalleryRecipe } from "@/test/fixtures"
+import { studioRefs } from "../studio-refs"
+
+/** A store ready to Generate with Blueprint `bp1` (detail as given). */
+function readyStore(detail: Record<string, unknown> = {}) {
+  const store = createTestStudioStore()
+  store.setState({
+    blueprintsLoaded: true,
+    blueprints: [
+      { id: "bp1", category: "image", modelsReady: 1, modelCount: 1 } as never,
+    ],
+    selectedId: "bp1",
+    detail: { id: "bp1", arch: "sdxl", controls: [], ...detail } as never,
+    prompt: "a red fox",
+    jobQueue: [],
+    studioTab: "image",
+  })
+  return store
+}
+
+function pngFile(name = "photo.png") {
+  return new File([new Uint8Array([137, 80, 78, 71])], name, {
+    type: "image/png",
+  })
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  host.isTauri.mockReturnValue(true)
+  studioRefs.navigateTab = vi.fn()
+})
+
+describe("Vary in the studio store", () => {
+  it("sends the start image and strength with a Generate, and nothing without one", async () => {
+    const store = readyStore()
+    expect(store.getState().varyStrength).toBe(IMG2IMG_DENOISE_DEFAULT)
+
+    await store.getState().handleGenerate()
+    expect(host.generateImages).toHaveBeenLastCalledWith(
+      "bp1",
+      expect.not.objectContaining({ img2img: expect.anything() }),
+      1
+    )
+
+    store.getState().setStartImage({
+      path: "C:/gallery/fox.png",
+      sourceId: "g1",
+      fitted: true,
+    })
+    store.getState().setVaryStrength(0.333)
+    expect(store.getState().varyStrength).toBe(0.35)
+    await store.getState().handleGenerate()
+    expect(host.generateImages).toHaveBeenLastCalledWith(
+      "bp1",
+      expect.objectContaining({
+        prompt: "a red fox",
+        img2img: { path: "C:/gallery/fox.png", denoise: 0.35, sourceId: "g1" },
+      }),
+      1
+    )
+
+    // Off the Image tab, nothing varies.
+    store.setState({ studioTab: "video" })
+    store.getState().setVaryStrength(5)
+    expect(store.getState().varyStrength).toBe(1)
+  })
+
+  it("asks for an image before an img2img Blueprint generates", async () => {
+    const store = readyStore({ flowType: "img2img" })
+    await store.getState().handleGenerate()
+    expect(host.generateImages).not.toHaveBeenCalled()
+    expect(notifyInfo).toHaveBeenLastCalledWith(
+      "Pick an image first",
+      expect.any(String),
+      "generate"
+    )
+
+    store.getState().setStartImage({
+      path: "C:/gallery/fox.png",
+      sourceId: "g1",
+      fitted: true,
+    })
+    await store.getState().handleGenerate()
+    expect(host.generateImages).toHaveBeenCalledTimes(1)
+  })
+
+  it("saves a dropped image and starts from it, refusing files it can't use", async () => {
+    const store = readyStore()
+    await store.getState().handleStartImageFile(pngFile())
+    expect(host.saveTempToolImage).toHaveBeenCalledWith(expect.any(Uint8Array))
+    expect(store.getState().startImage).toEqual({
+      path: "C:/data/prompt-tools/upload_1.png",
+      sourceId: null,
+      fitted: false,
+    })
+
+    // Not an image the host takes: said now, nothing saved.
+    await store
+      .getState()
+      .handleStartImageFile(new File(["x"], "a.heic", { type: "image/heic" }))
+    expect(notifyError).toHaveBeenCalledWith(
+      expect.any(String),
+      "Can't start from that image",
+      "start-image"
+    )
+    expect(host.saveTempToolImage).toHaveBeenCalledTimes(1)
+
+    host.saveTempToolImage.mockRejectedValueOnce(new Error("too big"))
+    await store.getState().handleStartImageFile(pngFile())
+    expect(notifyHostError).toHaveBeenCalledWith(
+      expect.any(Error),
+      "Can't start from that image",
+      { id: "start-image" }
+    )
+
+    // The browser preview has no host to save it to.
+    host.isTauri.mockReturnValue(false)
+    await store.getState().handleStartImageFile(pngFile())
+    expect(host.saveTempToolImage).toHaveBeenCalledTimes(2)
+  })
+
+  it("deletes a dropped image it lets go of, never a gallery image", () => {
+    const store = readyStore()
+    const upload = {
+      path: "C:/data/prompt-tools/upload_1.png",
+      sourceId: null,
+      fitted: false,
+    }
+    store.getState().setStartImage(upload)
+    store.getState().setStartImage({
+      path: "C:/gallery/fox.png",
+      sourceId: "g1",
+      fitted: false,
+    })
+    expect(host.discardTempToolImage).toHaveBeenCalledWith(upload.path)
+
+    store.getState().setStartImage(null)
+    expect(host.discardTempToolImage).toHaveBeenCalledTimes(1)
+  })
+
+  it("matches the size's shape to the start image once", () => {
+    const store = readyStore()
+    store.getState().applySize("1:1", 1024)
+    store.getState().setStartImage({
+      path: "C:/a.png",
+      sourceId: null,
+      fitted: false,
+    })
+
+    // Another image's size (a late load) changes nothing.
+    store.getState().fitSizeToStartImage("C:/other.png", 1920, 1080)
+    expect(store.getState().aspectId).toBe("1:1")
+
+    store.getState().fitSizeToStartImage("C:/a.png", 1920, 1080)
+    expect(store.getState().aspectId).toBe("16:9")
+    expect(store.getState().sideLength).toBe(1024)
+    expect(store.getState().startImage?.fitted).toBe(true)
+
+    // After that the user's pick stays.
+    store.getState().applySize("1:1", 1024)
+    store.getState().fitSizeToStartImage("C:/a.png", 1920, 1080)
+    expect(store.getState().aspectId).toBe("1:1")
+  })
+
+  it("varies a gallery image with its prompt and shape", () => {
+    const store = readyStore()
+    store.getState().setPrompt("")
+    host.parseGalleryRecipe.mockReturnValue(
+      makeGalleryRecipe({
+        prompt: "a fox at dusk",
+        values: { width: 832, height: 1216 },
+      })
+    )
+    const item = makeGalleryItem({ id: "g7", path: "C:/gallery/g7.png" })
+    store.getState().handleVaryGalleryImage(item)
+
+    expect(studioRefs.navigateTab).toHaveBeenCalledWith("image")
+    expect(store.getState().startImage).toEqual({
+      path: "C:/gallery/g7.png",
+      sourceId: "g7",
+      fitted: true,
+    })
+    expect(store.getState().aspectId).toBe("2:3")
+    expect(store.getState().prompt).toBe("a fox at dusk")
+    expect(notifySuccess).toHaveBeenCalledWith(
+      "Varying this image",
+      expect.any(String),
+      "reuse"
+    )
+
+    // No stored size or prompt: the prompt stays, the shape waits for the picture.
+    host.parseGalleryRecipe.mockReturnValue(null)
+    store.getState().setPrompt("keep me")
+    store
+      .getState()
+      .handleVaryGalleryImage(makeGalleryItem({ id: "g8", path: "C:/g8.png" }))
+    expect(store.getState().startImage?.fitted).toBe(false)
+    expect(store.getState().prompt).toBe("keep me")
+
+    // Videos don't vary.
+    store.getState().handleVaryGalleryImage(
+      makeGalleryItem({
+        id: "v1",
+        path: "C:/gallery/video.mp4",
+        category: "video",
+      })
+    )
+    expect(store.getState().startImage?.path).toBe("C:/g8.png")
+  })
+})

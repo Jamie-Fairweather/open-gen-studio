@@ -115,6 +115,20 @@ fn size_and_seed<'a>(
     (size, seed)
 }
 
+/// A generate's `values.img2img` when it started from an image (a Vary), else `None`.
+fn img2img_of<'a>(field: impl Fn(&str) -> Option<&'a Value>) -> Option<&'a Value> {
+    field(crate::recipe::IMG2IMG_KEY).filter(|v| v.is_object())
+}
+
+/// `vary 60%`: how much of its start image a Vary redrew.
+fn vary_label(img2img: &Value) -> String {
+    let denoise = img2img
+        .get("denoise")
+        .and_then(Value::as_f64)
+        .unwrap_or(crate::recipe::IMG2IMG_DENOISE_DEFAULT);
+    format!("vary {}%", (denoise * 100.0).round() as i64)
+}
+
 /// `parts` joined with ` · `, or `None` when there are none.
 fn meta_line(parts: Vec<String>) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" · "))
@@ -141,6 +155,7 @@ pub(super) fn summarize_params(
         if let Some(seed) = seed {
             parts.push(format!("seed {seed}"));
         }
+        parts.extend(img2img_of(|id| values.get(id)).map(vary_label));
         if let Some(batch) = batch {
             parts.push(format!("{} of {}", batch.index + 1, batch.count));
         }
@@ -260,13 +275,20 @@ fn generate_history(
         .map(str::to_string);
     let values = source.get("values");
     let (size_label, seed_label) = size_and_seed(|id| values?.get(id));
+    let img2img = img2img_of(|id| values?.get(id));
     let mut parts = Vec::new();
     parts.extend(size_label.clone());
     parts.extend(seed_label.as_ref().map(|s| format!("seed {s}")));
+    parts.extend(img2img.map(vary_label));
     JobHistorySummary {
         prompt,
         size_label,
         seed_label,
+        // A Vary shows the image it started from.
+        input_image_path: img2img
+            .and_then(|v| v.get("path")?.as_str())
+            .filter(|p| !p.is_empty())
+            .map(str::to_string),
         meta_line: meta_line(parts),
         can_retry: params.is_some() && matches!(status, JobStatus::Failed | JobStatus::Cancelled),
         ..JobHistorySummary::default()
@@ -328,6 +350,34 @@ mod tests {
         assert_eq!(prompt.as_deref(), Some("a cat"));
         assert_eq!(meta.as_deref(), Some("1024×768 · seed 7"));
         assert_eq!(generate_batch(JobKind::Generate, params), None);
+    }
+
+    #[test]
+    fn a_vary_says_how_much_it_redraws_and_shows_its_start_image() {
+        let params = r#"{"blueprintId":"b","values":{"prompt":"a cat","seed":7,"img2img":{"path":"C:/gallery/start.png","denoise":0.35}}}"#;
+        let (_, meta) = summarize_params(JobKind::Generate, params);
+        assert_eq!(meta.as_deref(), Some("seed 7 · vary 35%"));
+
+        let failed = history_summary(JobKind::Generate, JobStatus::Failed, params, None);
+        assert_eq!(failed.meta_line.as_deref(), Some("seed 7 · vary 35%"));
+        assert_eq!(
+            failed.input_image_path.as_deref(),
+            Some("C:/gallery/start.png")
+        );
+
+        // No denoise sent: the default. A cleared start image (null) is no Vary.
+        let default = r#"{"blueprintId":"b","values":{"img2img":{"path":"a.png"}}}"#;
+        assert_eq!(
+            summarize_params(JobKind::Generate, default).1.as_deref(),
+            Some("vary 60%")
+        );
+        let cleared = r#"{"blueprintId":"b","values":{"seed":1,"img2img":null}}"#;
+        assert_eq!(
+            summarize_params(JobKind::Generate, cleared).1.as_deref(),
+            Some("seed 1")
+        );
+        let plain = history_summary(JobKind::Generate, JobStatus::Failed, cleared, None);
+        assert_eq!(plain.input_image_path, None);
     }
 
     #[test]

@@ -21,7 +21,7 @@ export function CreatorIdSuggestion({
   disabled = false,
 }: CreatorIdSuggestionProps) {
   return (
-    <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+    <div className="flex flex-wrap items-center gap-2 text-2xs text-muted-foreground">
       <span>
         <span className="font-mono">{taken}</span> is taken.
       </span>

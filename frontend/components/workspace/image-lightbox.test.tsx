@@ -1,6 +1,13 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it, vi, beforeEach } from "vitest"
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { ImageInfo } from "@/lib/image-info"
 import { ImageLightbox } from "./image-lightbox"
@@ -59,247 +66,147 @@ describe("ImageLightbox", () => {
     } as unknown as typeof ResizeObserver
   })
 
-  it("returns null without src and covers zoom/pan/wheel", async () => {
-    const onOpenChange = vi.fn()
-    const onImageToPrompt = vi.fn()
-    const { rerender, container } = render(
-      <ImageLightbox open onOpenChange={onOpenChange} src={null} />
-    )
-    expect(container).toBeEmptyDOMElement()
-
-    rerender(
-      <ImageLightbox
-        open
-        onOpenChange={onOpenChange}
-        src="/img.png"
-        onImageToPrompt={onImageToPrompt}
-      />
+  /** Open the viewer on an image of `natural` size in a window area of `viewport` size. */
+  async function openViewer(
+    natural: { w: number; h: number } = { w: 200, h: 200 },
+    viewport: { w: number; h: number } = { w: 800, h: 600 },
+    props: Partial<React.ComponentProps<typeof ImageLightbox>> = {}
+  ) {
+    render(
+      <ImageLightbox open onOpenChange={vi.fn()} src="/img.png" {...props} />
     )
     const img = await screen.findByAltText("Generated image")
-    const viewport = img.parentElement as HTMLElement
-    prepViewport(viewport)
-    prepImg(img, 400, 300)
+    const vp = img.parentElement as HTMLElement
+    prepViewport(vp, viewport.w, viewport.h)
+    act(() => resizeCallback?.([], {} as ResizeObserver))
+    prepImg(img, natural.w, natural.h)
     fireEvent.load(img)
+    return { img, vp }
+  }
 
-    // Re-open so ResizeObserver effect runs with viewportRef attached
-    rerender(
-      <ImageLightbox
-        open={false}
-        onOpenChange={onOpenChange}
-        src="/img.png"
-        onImageToPrompt={onImageToPrompt}
-      />
-    )
-    rerender(
-      <ImageLightbox
-        open
-        onOpenChange={onOpenChange}
-        src="/img.png"
-        onImageToPrompt={onImageToPrompt}
-      />
-    )
-    const imgReady = await screen.findByAltText("Generated image")
-    const vpReady = imgReady.parentElement as HTMLElement
-    prepViewport(vpReady)
-    prepImg(imgReady, 400, 300)
-    fireEvent.load(imgReady)
-    resizeCallback?.([], {} as ResizeObserver)
+  /** The zoom the toolbar reads out, e.g. `112%`. */
+  const zoom = () => screen.getByText(/^\d+%$/).textContent
 
+  /** A wheel turn over `target` (`deltaY` < 0 zooms in). */
+  function wheel(target: Element, deltaY: number) {
+    fireEvent(
+      target,
+      new WheelEvent("wheel", {
+        deltaY,
+        clientX: 400,
+        clientY: 300,
+        bubbles: true,
+        cancelable: true,
+      })
+    )
+  }
+
+  it("shows nothing without an image", () => {
+    const { container } = render(
+      <ImageLightbox open onOpenChange={vi.fn()} src={null} />
+    )
+    expect(container).toBeEmptyDOMElement()
+  })
+
+  it("a small image opens at 100%; Zoom in, Zoom out and Fit change the zoom", async () => {
+    await openViewer()
+    expect(zoom()).toBe("100%")
     await userEvent.click(screen.getByLabelText("Zoom in"))
+    expect(zoom()).toBe("112%")
     await userEvent.click(screen.getByLabelText("Zoom in"))
     await userEvent.click(screen.getByLabelText("Zoom out"))
+    expect(zoom()).toBe("112%")
     await userEvent.click(screen.getByLabelText("Fit to screen"))
-    await userEvent.click(screen.getByLabelText("Image to Prompt"))
-    expect(onImageToPrompt).toHaveBeenCalled()
-    expect(onOpenChange).toHaveBeenCalledWith(false)
+    expect(zoom()).toBe("100%")
+  })
 
-    rerender(<ImageLightbox open onOpenChange={onOpenChange} src="/img2.png" />)
-    const img2 = await screen.findByAltText("Generated image")
-    const vp = img2.parentElement as HTMLElement
-    prepViewport(vp)
-    prepImg(img2, 200, 200)
-    fireEvent.load(img2)
+  it("a big image opens fitted to the window, and a double-click toggles 1:1 pixels", async () => {
+    const { vp } = await openViewer({ w: 1600, h: 1200 })
+    expect(zoom()).toBe("50%")
+    fireEvent.doubleClick(vp, { clientX: 400, clientY: 300 })
+    expect(zoom()).toBe("100%")
+    fireEvent.doubleClick(vp, { clientX: 400, clientY: 300 })
+    expect(zoom()).toBe("50%")
+  })
+
+  it("the wheel zooms over the viewer and nowhere else", async () => {
+    await openViewer()
+    wheel(document.body, -100)
+    expect(zoom()).toBe("100%")
+    const root = document.querySelector('[data-slot="image-lightbox"]')!
+    wheel(root, -100)
+    expect(zoom()).toBe("112%")
+    wheel(root, 100)
+    expect(zoom()).toBe("100%")
+  })
+
+  it("a left-button drag pans a zoomed image; a fitted image and other buttons don't move", async () => {
+    const { img, vp } = await openViewer()
+    const drag = (button: number, pointerId: number) => {
+      fireEvent.pointerDown(vp, { button, pointerId, clientX: 50, clientY: 50 })
+      fireEvent.pointerMove(vp, { pointerId, clientX: 70, clientY: 80 })
+      fireEvent.pointerUp(vp, { pointerId, clientX: 70, clientY: 80 })
+    }
+    drag(0, 1)
+    expect(img.style.transform).toContain("translate(0px, 0px)")
 
     await userEvent.click(screen.getByLabelText("Zoom in"))
-    fireEvent.pointerDown(vp, {
-      button: 0,
-      pointerId: 1,
-      clientX: 100,
-      clientY: 100,
-    })
-    fireEvent.pointerMove(vp, { pointerId: 1, clientX: 120, clientY: 130 })
-    fireEvent.pointerUp(vp, { pointerId: 1, clientX: 120, clientY: 130 })
-    fireEvent.pointerCancel(vp, { pointerId: 1, clientX: 120, clientY: 130 })
+    drag(2, 2)
+    expect(img.style.transform).toContain("translate(0px, 0px)")
+    drag(0, 3)
+    expect(img.style.transform).toContain("translate(20px, 30px)")
+  })
 
-    fireEvent.doubleClick(vp, { clientX: 400, clientY: 300 })
-    fireEvent.doubleClick(vp, { clientX: 400, clientY: 300 })
-
-    const root = document.querySelector('[data-slot="image-lightbox"]')!
-    fireEvent(
-      root,
-      new WheelEvent("wheel", {
-        deltaY: -100,
-        clientX: 400,
-        clientY: 300,
-        bubbles: true,
-        cancelable: true,
-      })
-    )
-    document.dispatchEvent(
-      new WheelEvent("wheel", {
-        deltaY: -100,
-        clientX: 400,
-        clientY: 300,
-        bubbles: true,
-        cancelable: true,
-      })
-    )
-    document.dispatchEvent(
-      new WheelEvent("wheel", {
-        deltaY: 100,
-        clientX: 400,
-        clientY: 300,
-        bubbles: true,
-        cancelable: true,
-      })
-    )
-    document.dispatchEvent(
-      new WheelEvent("wheel", {
-        deltaY: -10,
-        clientX: 0,
-        clientY: 0,
-        bubbles: true,
-        cancelable: true,
-      })
-    )
-
-    await waitFor(() => expect(screen.getByText(/%/)).toBeInTheDocument())
-
+  it("a drag ends even when the pointer was already released", async () => {
+    const { img, vp } = await openViewer()
     await userEvent.click(screen.getByLabelText("Zoom in"))
     vp.releasePointerCapture = vi.fn(() => {
       throw new Error("already released")
     })
     fireEvent.pointerDown(vp, {
       button: 0,
-      pointerId: 9,
+      pointerId: 7,
       clientX: 10,
       clientY: 10,
     })
-    fireEvent.pointerUp(vp, { pointerId: 9, clientX: 10, clientY: 10 })
+    fireEvent.pointerUp(vp, { pointerId: 7, clientX: 10, clientY: 10 })
+    // Moving after the release no longer pans.
+    fireEvent.pointerMove(vp, { pointerId: 7, clientX: 60, clientY: 60 })
+    expect(img.style.transform).toContain("translate(0px, 0px)")
   })
 
-  it("covers resize observer, wheel before load, and pointer guards", async () => {
-    const onOpenChange = vi.fn()
-    render(<ImageLightbox open onOpenChange={onOpenChange} src="/wheel.png" />)
-    const img = await screen.findByAltText("Generated image")
-    const vp = img.parentElement as HTMLElement
-    prepViewport(vp)
-    resizeCallback?.([], {} as ResizeObserver)
-
-    const root = document.querySelector('[data-slot="image-lightbox"]')!
-    document.dispatchEvent(
-      new WheelEvent("wheel", {
-        deltaY: 120,
-        clientX: 400,
-        clientY: 300,
-        bubbles: true,
-        cancelable: true,
-      })
-    )
-    fireEvent(
-      root,
-      new WheelEvent("wheel", {
-        deltaY: -50,
-        clientX: 400,
-        clientY: 300,
-        bubbles: true,
-        cancelable: true,
-      })
-    )
-    fireEvent(
-      root,
-      new WheelEvent("wheel", {
-        deltaY: 50,
-        clientX: 400,
-        clientY: 300,
-        bubbles: true,
-        cancelable: true,
-      })
-    )
-    fireEvent.pointerDown(vp, {
-      button: 2,
-      pointerId: 1,
-      clientX: 0,
-      clientY: 0,
-    })
-    fireEvent.pointerMove(vp, { pointerId: 99, clientX: 5, clientY: 5 })
-    fireEvent.doubleClick(vp, { clientX: 1, clientY: 1 })
-
-    prepImg(img, 400, 300)
-    fireEvent.load(img)
-    await userEvent.click(screen.getByLabelText("Zoom in"))
-    fireEvent.pointerDown(vp, {
-      button: 0,
-      pointerId: 2,
-      clientX: 50,
-      clientY: 50,
-    })
-    fireEvent.pointerMove(vp, { pointerId: 2, clientX: 70, clientY: 80 })
-    fireEvent.pointerUp(vp, { pointerId: 2, clientX: 70, clientY: 80 })
-
-    Object.defineProperty(img, "naturalWidth", {
-      configurable: true,
-      value: 0,
-    })
-    Object.defineProperty(img, "naturalHeight", {
-      configurable: true,
-      value: 0,
-    })
-    fireEvent.load(img)
+  it("an image or window with no size reads 100%", async () => {
+    await openViewer({ w: 0, h: 0 })
+    expect(zoom()).toBe("100%")
+    cleanup()
+    await openViewer({ w: 200, h: 200 }, { w: 0, h: 0 })
+    expect(zoom()).toBe("100%")
   })
 
-  it("covers detached viewport nudge and zero fit scale", async () => {
-    const onOpenChange = vi.fn()
-    const { unmount } = render(
-      <ImageLightbox open onOpenChange={onOpenChange} src="/a.png" />
-    )
-    const img = await screen.findByAltText("Generated image")
-    const vp = img.parentElement as HTMLElement
-    prepViewport(vp)
-    prepImg(img, 100, 100)
-    fireEvent.load(img)
-    await userEvent.click(screen.getByLabelText("Zoom in"))
-    vp.remove()
-    await userEvent.click(screen.getByLabelText("Zoom out"))
-    unmount()
-
-    render(<ImageLightbox open onOpenChange={onOpenChange} src="/b.png" />)
-    const img2 = await screen.findByAltText("Generated image")
-    const vp2 = img2.parentElement as HTMLElement
-    prepViewport(vp2, 0, 0)
-    prepImg(img2, 200, 200)
-    fireEvent.load(img2)
-    expect(screen.getByText("100%")).toBeInTheDocument()
-  })
-
-  it("invokes ResizeObserver measureViewport callback", async () => {
-    const onOpenChange = vi.fn()
-    const { rerender } = render(
-      <ImageLightbox open onOpenChange={onOpenChange} src="/ro.png" />
-    )
-    await screen.findByAltText("Generated image")
-    rerender(<ImageLightbox open onOpenChange={onOpenChange} src="/ro2.png" />)
-    await waitFor(() => expect(resizeCallback).toBeTruthy())
-    act(() => {
-      resizeCallback?.([], {} as ResizeObserver)
-    })
-  })
-
-  it("zooms before natural size is known", async () => {
+  it("the zoom buttons work before the image has loaded, and after its area is gone", async () => {
     render(<ImageLightbox open onOpenChange={vi.fn()} src="/pre.png" />)
-    await screen.findByAltText("Generated image")
+    const img = await screen.findByAltText("Generated image")
     await userEvent.click(screen.getByLabelText("Zoom in"))
+    expect(zoom()).toBe("112%")
+    img.parentElement!.remove()
     await userEvent.click(screen.getByLabelText("Zoom out"))
+    expect(zoom()).toBe("100%")
+  })
+
+  it("Image to Prompt closes the viewer and hands the image over", async () => {
+    const onOpenChange = vi.fn()
+    const onImageToPrompt = vi.fn()
+    render(
+      <ImageLightbox
+        open
+        onOpenChange={onOpenChange}
+        src="/img.png"
+        onImageToPrompt={onImageToPrompt}
+      />
+    )
+    await userEvent.click(await screen.findByLabelText("Image to Prompt"))
+    expect(onImageToPrompt).toHaveBeenCalled()
+    expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 })
 
@@ -392,7 +299,10 @@ describe("ImageLightbox keys and stepping", () => {
     rerender(
       <ImageLightbox open onOpenChange={vi.fn()} src="/g1.png" viewKey="g1" />
     )
-    expect(screen.getByLabelText("Fit to screen")).toBeDisabled()
+    expect(screen.getByLabelText("Fit to screen")).toHaveAttribute(
+      "aria-disabled",
+      "true"
+    )
   })
 })
 
@@ -410,6 +320,7 @@ describe("ImageLightbox info panel and actions", () => {
     sampler: "dpmpp_2m",
     scheduler: "karras",
     loras: [{ name: "Film Grain", strength: 0.8 }],
+    varyStrength: null,
   }
 
   beforeEach(() => {
@@ -470,7 +381,10 @@ describe("ImageLightbox info panel and actions", () => {
     const before = screen.getByText(/^\d+%$/).textContent
     fireEvent.wheel(panel, { deltaY: -100 })
     expect(screen.getByText(/^\d+%$/).textContent).toBe(before)
-    expect(screen.getByLabelText("Fit to screen")).toBeDisabled()
+    expect(screen.getByLabelText("Fit to screen")).toHaveAttribute(
+      "aria-disabled",
+      "true"
+    )
   })
 
   it("reuses the prompt or all settings and closes; Delete is a button too", async () => {
@@ -528,13 +442,31 @@ describe("ImageLightbox info panel and actions", () => {
     expect(onOpenChange).toHaveBeenLastCalledWith(false)
   })
 
-  it("offers no Reuse, Upscale or Delete without the actions", async () => {
+  it("hands the image to Vary and closes", async () => {
+    const onOpenChange = vi.fn()
+    const onVary = vi.fn()
+    render(
+      <ImageLightbox
+        open
+        onOpenChange={onOpenChange}
+        src="/a.png"
+        info={info}
+        onVary={onVary}
+      />
+    )
+    await userEvent.click(await screen.findByRole("button", { name: "Vary" }))
+    expect(onVary).toHaveBeenCalledTimes(1)
+    expect(onOpenChange).toHaveBeenLastCalledWith(false)
+  })
+
+  it("offers no Reuse, Upscale, Vary or Delete without the actions", async () => {
     render(<ImageLightbox open onOpenChange={vi.fn()} src="/a.png" />)
     await screen.findByAltText("Generated image")
     for (const name of [
       "Reuse prompt",
       "Reuse all settings",
       "Upscale or refine",
+      "Vary",
       "Delete image",
     ]) {
       expect(screen.queryByRole("button", { name })).toBeNull()

@@ -11,6 +11,7 @@ import { describe, expect, it, vi } from "vitest"
 import type { GpuAdapter } from "@/lib/host"
 import {
   GpuVendorDialog,
+  GpuVendorOptionList,
   isExperimentalVendor,
   isRecommendedOption,
   parseMemoryMib,
@@ -34,6 +35,38 @@ function adapter(
     unsupportedReason: null,
   }
 }
+
+describe("GpuVendorOptionList", () => {
+  it("lists one card per vendor, marks the choice and the recommended one", () => {
+    const onSelect = vi.fn()
+    const options = vendorOptionsFromAdapters([
+      adapter("amd", "16 GB"),
+      adapter("nvidia", "8 GB"),
+    ])
+    render(
+      <GpuVendorOptionList
+        options={options}
+        selected="amd"
+        onSelect={onSelect}
+      />
+    )
+    const nvidia = screen.getByRole("button", { name: /NVIDIA/ })
+    const amd = screen.getByRole("button", { name: /AMD/ })
+    expect(nvidia).toHaveAttribute("aria-pressed", "false")
+    expect(amd).toHaveAttribute("aria-pressed", "true")
+    expect(within(nvidia).getByText("Recommended")).toBeInTheDocument()
+    expect(within(amd).getByText("Experimental")).toBeInTheDocument()
+    // The tags are label stamps, and Recommended isn't lime (DESIGN.md).
+    expect(within(nvidia).getByText("Recommended")).toHaveClass(
+      "tracking-label"
+    )
+    expect(within(nvidia).getByText("Recommended")).not.toHaveClass(
+      "text-primary"
+    )
+    fireEvent.click(nvidia)
+    expect(onSelect).toHaveBeenCalledWith("nvidia")
+  })
+})
 
 describe("parseMemoryMib", () => {
   it("parses units and rejects junk", () => {

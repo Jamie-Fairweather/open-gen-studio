@@ -143,7 +143,7 @@ function UpscaleForm({
           effectiveScale={derived.effectiveScale}
         />
         {derived.isSupir ? (
-          <p className="text-[10px] text-muted-foreground">
+          <p className="text-3xs text-muted-foreground">
             SUPIR refines as it upscales and needs roughly 12 GB+ VRAM.
             Non-commercial license.
           </p>

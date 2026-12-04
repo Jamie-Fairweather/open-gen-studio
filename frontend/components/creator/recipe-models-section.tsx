@@ -1,12 +1,10 @@
 "use client"
 
+import { SectionLabel } from "@/components/shell/section-label"
 import { Input } from "@/components/ui/input"
 import { WithTooltip } from "@/components/ui/tooltip"
 import type { ModelDraft } from "./recipe-form-helpers"
 import type { ArchDef } from "@/lib/creator-arches"
-
-const sectionTitle =
-  "text-[11px] font-semibold tracking-[0.08em] text-muted-foreground uppercase"
 
 /** Per-slot download URLs and filename resolve for the chosen architecture. */
 export type RecipeModelsSectionProps = {
@@ -26,11 +24,11 @@ export function RecipeModelsSection({
   return (
     <section className="space-y-2.5 rounded-xl border border-border/50 bg-muted/10 p-4">
       <div className="flex items-baseline justify-between gap-3">
-        <h2 className={sectionTitle}>Models</h2>
-        <p className="text-[11px] text-muted-foreground">Filename from URL</p>
+        <SectionLabel as="h2">Models</SectionLabel>
+        <p className="text-2xs text-muted-foreground">Filename from URL</p>
       </div>
       {arch.modelsHint ? (
-        <p className="text-[11px] leading-snug text-muted-foreground">
+        <p className="text-2xs leading-snug text-muted-foreground">
           {arch.modelsHint}
         </p>
       ) : null}
@@ -54,7 +52,7 @@ export function RecipeModelsSection({
                 <WithTooltip
                   label={`Saved in the ${slot.path} folder of your models folder`}
                 >
-                  <span className="font-mono text-[10px] text-muted-foreground/80">
+                  <span className="font-mono text-3xs text-muted-foreground/80">
                     {slot.path}/
                   </span>
                 </WithTooltip>

@@ -24,7 +24,7 @@ describe("CrashScreen", () => {
     vi.restoreAllMocks()
   })
 
-  it("covers the window with a titlebar, the error text and Reload", () => {
+  it("fills the window with a titlebar, the error text and Reload", () => {
     const error = Object.assign(new Error("Cannot read 'seed' of undefined"), {
       digest: "abc123",
     })

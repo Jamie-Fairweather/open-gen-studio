@@ -1,12 +1,15 @@
 import { describe, expect, it, vi } from "vitest"
 import type { DownloadJobView, DownloadStepView } from "@/lib/host"
 import {
+  activeStepOf,
   detailPct,
   formatPct,
   friendlyInstallStatus,
   jobPct,
   statusLabel,
   stepStatusIcon,
+  transferLine,
+  withoutTrailingPct,
 } from "./download-progress"
 
 describe("friendlyInstallStatus", () => {
@@ -198,5 +201,73 @@ describe("stepStatusIcon", () => {
     expect(stepStatusIcon("paused")).toBe("●")
     expect(stepStatusIcon("queued")).toBe("○")
     expect(stepStatusIcon("cancelled")).toBe("○")
+  })
+})
+
+describe("activeStepOf", () => {
+  it("finds the running or paused step", () => {
+    const paused = step({ id: "b", status: "paused" })
+    expect(
+      activeStepOf(job({ steps: [step({ status: "done" }), paused] }))
+    ).toBe(paused)
+    expect(activeStepOf(job({ steps: [step({ status: "queued" })] }))).toBe(
+      undefined
+    )
+    expect(activeStepOf(null)).toBe(undefined)
+  })
+})
+
+describe("withoutTrailingPct", () => {
+  it("drops a trailing percent from a status line", () => {
+    expect(withoutTrailingPct("Extracting… 20%")).toBe("Extracting…")
+    expect(withoutTrailingPct("Extracting 12.5 %")).toBe("Extracting")
+    expect(withoutTrailingPct("Configuring")).toBe("Configuring")
+    expect(withoutTrailingPct(null)).toBe("")
+  })
+})
+
+describe("transferLine", () => {
+  const MB = 1024 ** 2
+
+  it("is null while the active step is not a download", () => {
+    expect(
+      transferLine(job({ steps: [step({ stepKind: "action" })] }), 10 * MB)
+    ).toBeNull()
+    expect(transferLine(job({ steps: [] }), 10 * MB)).toBeNull()
+    expect(transferLine(null, 0)).toBeNull()
+  })
+
+  it("shows bytes, speed and ETA while bytes move", () => {
+    const running = job({
+      downloaded: 10 * MB,
+      total: 40 * MB,
+      steps: [step()],
+    })
+    expect(transferLine(running, 10 * MB)).toBe(
+      "10.0 MB / 40.0 MB · 10.0 MB/s · ETA ~5s"
+    )
+    // Too slow to trust an ETA.
+    expect(transferLine(running, 1)).toBe("10.0 MB / 40.0 MB")
+    expect(transferLine(running, 10 * MB, { stalled: true })).toBe(
+      "10.0 MB / 40.0 MB · stalled, waiting for data…"
+    )
+    expect(
+      transferLine({ ...running, status: "paused" }, 10 * MB, {
+        stalled: true,
+      })
+    ).toBe("10.0 MB / 40.0 MB")
+  })
+
+  it("falls back to the step's bytes, then to Preparing…", () => {
+    expect(
+      transferLine(
+        job({ steps: [step({ bytesDone: 2048, bytesTotal: 4096 })] }),
+        0
+      )
+    ).toBe("2.0 KB / 4.0 KB")
+    expect(transferLine(job({ steps: [step({ bytesDone: 2048 })] }), 0)).toBe(
+      "2.0 KB"
+    )
+    expect(transferLine(job({ steps: [step()] }), 0)).toBe("Preparing…")
   })
 })

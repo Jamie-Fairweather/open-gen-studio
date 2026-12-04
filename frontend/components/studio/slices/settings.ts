@@ -292,7 +292,7 @@ export const createSettingsSlice: StateCreator<
         return
       }
       // Every gate runs again from the top. The row stays put meanwhile, so the open
-      // dialog keeps its key and state; a gate that still blocks swaps in a new row
+      // dialog keeps its state; a gate that still blocks swaps in a new row
       // object, and Cancel clears it.
       const stillWaiting = () => get().pendingInstall === pending
       if (pending.kind === "blueprint") {

@@ -136,7 +136,7 @@ export function StartImageControl({
             </div>
             <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-medium text-muted-foreground">
+                <span className="text-2xs font-medium text-muted-foreground">
                   How much to change
                 </span>
                 <span className="font-mono text-xs text-foreground tabular-nums">
@@ -154,7 +154,7 @@ export function StartImageControl({
                   if (typeof next === "number") onStrengthChange(next)
                 }}
               />
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-2xs text-muted-foreground">
                 Low keeps the picture close to this one. High redraws most of
                 it.
               </p>

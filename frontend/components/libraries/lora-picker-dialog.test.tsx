@@ -335,4 +335,69 @@ describe("LoraPickerDialog", () => {
     )
     expect(screen.getByText("Bare")).toBeTruthy()
   })
+
+  it("with no arch, install, readiness and Downloading/Queued all use the same variant", async () => {
+    const user = userEvent.setup()
+    const onInstall = vi.fn()
+    const variant = (arch: string, ready: boolean) => ({
+      arch,
+      filename: `${arch}.safetensors`,
+      path: "",
+      url: "u",
+      ready,
+      triggerWords: [],
+    })
+    // `arches` lists sdxl first, but the first variant (the one shown) is flux.
+    const mixed = (id: string, name: string) =>
+      pack({
+        id,
+        name,
+        description: "",
+        arches: ["sdxl", "flux"],
+        variants: [variant("flux", false), variant("sdxl", true)],
+        variantsReady: 1,
+        variantCount: 2,
+      })
+    const props = {
+      open: true,
+      onOpenChange: () => {},
+      onSelect: () => {},
+      onInstall,
+      onUninstall: () => {},
+    }
+
+    const view = render(
+      <LoraPickerDialog {...props} packs={[mixed("a", "Alpha")]} />
+    )
+    // The flux file is not installed, so the card is not installed either.
+    expect(
+      screen.queryByRole("heading", { level: 3, name: "Installed" })
+    ).toBeNull()
+    await user.click(screen.getByRole("button", { name: /^Install$/i }))
+    expect(onInstall).toHaveBeenCalledWith("a", "flux")
+
+    view.rerender(
+      <LoraPickerDialog
+        {...props}
+        packs={[mixed("a", "Alpha"), mixed("b", "Beta")]}
+        installingKey="a:flux"
+        queuedKeys={["b:flux"]}
+      />
+    )
+    expect(screen.getByText("Downloading")).toBeTruthy()
+    expect(screen.getByText("Queued")).toBeTruthy()
+    expect(screen.queryByRole("button", { name: /^Install$/i })).toBeNull()
+
+    // Keys for another variant (or the old `id:null`) do not count.
+    view.rerender(
+      <LoraPickerDialog
+        {...props}
+        packs={[mixed("a", "Alpha")]}
+        installingKey="a:null"
+        queuedKeys={["a:sdxl"]}
+      />
+    )
+    expect(screen.queryByText("Downloading")).toBeNull()
+    expect(screen.queryByText("Queued")).toBeNull()
+  })
 })

@@ -51,14 +51,14 @@ pub struct UpscaleModelInfo {
     pub ready: bool,
 }
 
-/// `upscale://progress` payload: an upscale model or node install.
+/// `upscale://progress` payload: how an upscale model or node install ended.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
 #[tauri_specta(event_name = "upscale://progress")]
 #[serde(rename_all = "camelCase")]
 pub struct UpscaleProgress {
     /// Catalog id (`usdu` / `supir` for the nodes).
     pub model_id: String,
-    /// Where the install is.
+    /// How the install ended.
     pub stage: crate::ipc::InstallStage,
     /// Status line (the error text when `stage` is `error`).
     pub message: String,

@@ -39,12 +39,12 @@ export function registerBlueprintListeners(
   )
 
   handles.add(
+    // One per Blueprint job, when it ends (`message` is its name when done). A cancel
+    // needs no toast; Downloads shows it.
     onBlueprintProgress((p) => {
       if (p.stage === "done") {
         notifySuccess("Blueprint ready", p.message)
-        return
-      }
-      if (p.stage === "error") {
+      } else if (p.stage === "error") {
         notifyHostError(p.message, "Blueprint install failed")
       }
     })

@@ -442,15 +442,15 @@ export type BlueprintProbe = {
 }
 
 /**
- *  `blueprints://progress` payload: a Blueprint install (its bytes and steps are on the
- *  download-manager events).
+ *  `blueprints://progress` payload: how a Blueprint install ended (its bytes and steps are on
+ *  the download-manager events).
  */
 export type BlueprintProgress = {
   /**  Blueprint being installed. */
   blueprintId: string
-  /**  Where the install is. */
+  /**  How the install ended. */
   stage: InstallStage
-  /**  Status line (the error text when `stage` is `error`). */
+  /**  The Blueprint's name when `stage` is `done`, the error text when it is `error`. */
   message: string
 }
 
@@ -895,16 +895,17 @@ export type HfAccess =
   | "unknown"
 
 /**
- *  Where a LoRA, upscale or Blueprint install is (`loras://progress`, `upscale://progress`,
- *  `blueprints://progress`).
+ *  How a LoRA, upscale or Blueprint install ended (`loras://progress`, `upscale://progress`,
+ *  `blueprints://progress`). Its job's row sends exactly one, when the job ends; the bytes
+ *  and steps along the way are on the download-manager events.
  */
 export type InstallStage =
-  /**  Fetching or installing files. */
-  | "download"
   /**  Installed and ready. */
   | "done"
   /**  The install failed; `message` says why. */
   | "error"
+  /**  The install was cancelled. Steps it finished stay installed. */
+  | "cancelled"
 
 export type Job = {
   id: string
@@ -1113,7 +1114,7 @@ export type LoraProgress = {
   loraId: string
   /**  Recipe arch this variant is installing for. */
   arch: RecipeArch
-  /**  Where the install is. */
+  /**  How the install ended. */
   stage: InstallStage
   /**  Status line (the error text when `stage` is `error`). */
   message: string
@@ -1587,11 +1588,11 @@ export type UpscaleModelInfo = {
   ready: boolean
 }
 
-/**  `upscale://progress` payload: an upscale model or node install. */
+/**  `upscale://progress` payload: how an upscale model or node install ended. */
 export type UpscaleProgress = {
   /**  Catalog id (`usdu` / `supir` for the nodes). */
   modelId: string
-  /**  Where the install is. */
+  /**  How the install ended. */
   stage: InstallStage
   /**  Status line (the error text when `stage` is `error`). */
   message: string

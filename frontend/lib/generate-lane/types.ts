@@ -89,13 +89,15 @@ export type PlanGenerateJobUpdateInput = {
 
 /**
  * Terminal generate updates finish the lane; other kinds only prune
- * themselves from the queue.
+ * themselves from the queue. `partial` is a completed batch where some
+ * images could not be saved.
  */
 export type PlanGenerateJobUpdateResult =
   | { action: "ignore" }
   | { action: "prune" }
   | { action: "finish"; notify: null }
   | { action: "finish"; notify: "failed"; message: string }
+  | { action: "finish"; notify: "partial"; message: string }
   | { action: "finish"; notify: "cancelled" }
 
 /** Studio controls compiled into the host `generate_image` values map. */

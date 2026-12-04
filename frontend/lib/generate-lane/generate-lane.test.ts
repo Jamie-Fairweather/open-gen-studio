@@ -291,4 +291,19 @@ describe("planGenerateJobUpdate", () => {
       })
     ).toEqual({ action: "finish", notify: null })
   })
+
+  it("warns when a batch finished with only some images saved", () => {
+    expect(
+      planGenerateJobUpdate({
+        id: "j",
+        kind: "generate",
+        status: "completed",
+        error: "Saved 3 of 4 images. Not saved: b.png: HTTP 404",
+      })
+    ).toEqual({
+      action: "finish",
+      notify: "partial",
+      message: "Saved 3 of 4 images. Not saved: b.png: HTTP 404",
+    })
+  })
 })

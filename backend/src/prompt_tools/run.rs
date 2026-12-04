@@ -19,6 +19,22 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 use uuid::Uuid;
 
+/// Wait for a text prompt. On any failure (timeout, error, cancel) take it off ComfyUI, so it
+/// does not keep the GPU and leave the next job stuck at 0%.
+fn wait_for_text_or_cancel(
+    port: u16,
+    prompt_id: &str,
+    timeout: Duration,
+    cancelled: &Mutex<HashSet<String>>,
+    job_id: &str,
+) -> Result<String, String> {
+    generate::wait_for_text(port, prompt_id, timeout, cancelled, job_id).inspect_err(|_| {
+        if let Err(e) = generate::cancel_prompt(port, prompt_id) {
+            log::warn!("could not take prompt {prompt_id} off ComfyUI: {e}");
+        }
+    })
+}
+
 fn reject_model_error_text(text: &str) -> Result<String, String> {
     let t = text.trim();
     let lower = t.to_ascii_lowercase();
@@ -144,7 +160,7 @@ pub fn run_image_to_prompt(
     let client_id = Uuid::new_v4().to_string();
     emit_progress(app, "queue", "Running image→prompt…", None, None);
     let prompt_id = generate::queue_prompt(port, &workflow, &client_id)?;
-    let text = reject_model_error_text(&generate::wait_for_text(
+    let text = reject_model_error_text(&wait_for_text_or_cancel(
         port,
         &prompt_id,
         Duration::from_secs(20 * 60),
@@ -215,7 +231,7 @@ pub fn run_prompt_enhance(
     let client_id = Uuid::new_v4().to_string();
     emit_progress(app, "queue", "Enhancing prompt…", None, None);
     let prompt_id = generate::queue_prompt(port, &workflow, &client_id)?;
-    let text = reject_model_error_text(&generate::wait_for_text(
+    let text = reject_model_error_text(&wait_for_text_or_cancel(
         port,
         &prompt_id,
         Duration::from_secs(15 * 60),

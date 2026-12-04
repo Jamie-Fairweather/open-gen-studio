@@ -61,3 +61,27 @@ pub fn compile(manifest: &ManifestFile, values: &HashMap<String, Value>) -> Resu
         }
     }
 }
+
+/// Give every save node in a compiled graph the `filename_prefix` `{blueprint_id}_{job_id}`.
+///
+/// ComfyUI caches each node by its inputs. Two runs of the exact same graph (fixed seed, same
+/// settings) would make it skip `SaveImage` and report the first run's file, which we already
+/// moved to the gallery and deleted, so `/view` fails. A per-job prefix makes every job's save
+/// node new (only the save re-runs; the sampled image still comes from the cache) and makes
+/// stray files in `ComfyUI/output` traceable to their job.
+pub fn stamp_output_prefix(workflow: &mut Value, blueprint_id: &str, job_id: &str) {
+    let prefix = format!("{blueprint_id}_{job_id}");
+    let Some(nodes) = workflow.as_object_mut() else {
+        return;
+    };
+    for node in nodes.values_mut() {
+        if let Some(slot) = node
+            .get_mut("inputs")
+            .and_then(|inputs| inputs.get_mut("filename_prefix"))
+        {
+            if slot.is_string() {
+                *slot = Value::String(prefix.clone());
+            }
+        }
+    }
+}

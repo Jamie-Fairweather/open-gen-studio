@@ -382,6 +382,16 @@ const V15: &str = r#"
     DELETE FROM settings WHERE key = 'ui_onboarding_v1';
 "#;
 
+/// `user_version` 16: Prompt Tools runs Qwen3.5 on ComfyUI's built-in node, so an unfinished
+/// install of the old Qwen3-VL model (its custom node, pip step and weights, under the one
+/// key older builds used) can never finish: it would fail on a node pin and a pip step that
+/// are gone. It is cancelled, and stays in Downloads' history like any cancelled job.
+const V16: &str = r#"
+    UPDATE download_jobs SET status = 'cancelled'
+      WHERE job_key = 'prompt-tools:qwen3-vl-8b'
+        AND status IN ('queued', 'running', 'paused');
+"#;
+
 /// Pass every non-null `table.column` text through `store`, writing back the ones it
 /// changes.
 fn store_column(
@@ -430,6 +440,7 @@ const MIGRATIONS: &[Step<'static>] = &[
     Step::Sql(V13),
     Step::Sql(V14),
     Step::Sql(V15),
+    Step::Sql(V16),
 ];
 
 impl Db {
@@ -1054,6 +1065,36 @@ mod tests {
         let spec: DownloadSpec =
             serde_json::from_str(&q("SELECT spec_json FROM download_jobs WHERE id = 'd'")).unwrap();
         assert_eq!(spec.kind(), DownloadKind::PromptTools);
+    }
+
+    #[test]
+    fn upgrade_to_v16_cancels_an_unfinished_qwen3_vl_install() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn, &MIGRATIONS[..15], &lib()).unwrap();
+        conn.execute_batch(
+            r#"
+            INSERT INTO download_jobs
+              (id, job_key, title, kind, status, created_at, updated_at, spec_json) VALUES
+              ('old', 'prompt-tools:qwen3-vl-8b', 'Qwen3-VL-8B', 'prompt-tools', 'paused', 1, 1,
+               '{"kind":"prompt-tools","provider":"qwenvl"}'),
+              ('new', 'prompt-tools:qwen3.5-4b', 'Qwen3.5 4B', 'prompt-tools', 'queued', 1, 1,
+               '{"kind":"prompt-tools","provider":"qwen3.5-4b"}'),
+              ('u', 'upscale:x', 'x', 'upscale', 'running', 1, 1, '{"kind":"upscale","id":"x"}');
+            "#,
+        )
+        .unwrap();
+
+        run_migrations(&conn, MIGRATIONS, &lib()).unwrap();
+
+        let status = |id: &str| {
+            one(
+                &conn,
+                &format!("SELECT status FROM download_jobs WHERE id = '{id}'"),
+            )
+        };
+        assert_eq!(status("old"), "cancelled");
+        assert_eq!(status("new"), "queued");
+        assert_eq!(status("u"), "running");
     }
 
     #[test]

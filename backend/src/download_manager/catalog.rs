@@ -1,6 +1,6 @@
 //! The Catalog's shape in code. Every installable thing (a Blueprint, one arch variant of a
 //! LoRA, an upscale model, Ultimate SD Upscale, SUPIR, a ControlNet or style reference model,
-//! the custom nodes those install on first use, Prompt Tools, the ComfyUI runtime) is
+//! the custom nodes those install on first use, each Prompt Tools model, the ComfyUI runtime) is
 //! one [`CatalogRow`]: the key of its download job, its title, how to tell it is installed,
 //! the steps that install it, how it is uninstalled, and what the screens hear when its job
 //! ends.
@@ -27,7 +27,7 @@ use crate::ipc::{
 };
 use crate::loras;
 use crate::model_assets::InstalledModels;
-use crate::prompt_tools;
+use crate::prompt_tools::{self, PromptToolsModelId};
 use crate::recipe::RecipeArch;
 use crate::upscale;
 use serde_json::json;
@@ -147,11 +147,13 @@ pub(crate) fn row(spec: &DownloadSpec) -> Result<Box<dyn CatalogRow>, String> {
             let (id, name) = control_models::custom_node(id)?;
             Box::new(CustomNode { id, name })
         }
+        DownloadSpec::PromptTools { provider } if provider == prompt_tools::LEGACY_PROVIDER_ID => {
+            Box::new(LegacyPromptTools)
+        }
         DownloadSpec::PromptTools { provider } => {
-            if !prompt_tools::is_qwenvl_provider(provider) {
-                return Err(format!("Unknown Prompt Tools provider: {provider}"));
-            }
-            Box::new(PromptTools)
+            let model = PromptToolsModelId::from_provider(provider)
+                .ok_or_else(|| format!("Unknown Prompt Tools provider: {provider}"))?;
+            Box::new(PromptToolsModel { model })
         }
         DownloadSpec::Runtime { engine } => {
             if engine != comfy::ENGINE {
@@ -265,8 +267,7 @@ impl CatalogRow for LoraVariant {
 
 /// What else an upscale row tells the screens when its job ends, under its upscale `id`.
 /// Its [`CatalogProgress`] is the only end event an install sends: the custom-node steps
-/// inside it (SUPIR's node in a weights job, QwenVL's in Prompt Tools) report nothing of
-/// their own.
+/// inside it (SUPIR's node in a weights job) report nothing of their own.
 fn upscale_on_done(app: &AppHandle, id: &str) {
     // A weights job cancelled after its SUPIR node step leaves SUPIR installed: reload.
     let _ = UpscaleUpdated(id.into()).emit(app);
@@ -478,42 +479,82 @@ impl CatalogRow for SupirNode {
     }
 }
 
-/// The Prompt Tools model (QwenVL): its node, Python packages and weights. Every tool's
-/// provider id asks for this one row.
-struct PromptTools;
+/// One Prompt Tools model: its one file. A provider id older builds used asks for the
+/// model it now names ([`PromptToolsModelId::from_provider`]).
+struct PromptToolsModel {
+    model: PromptToolsModelId,
+}
 
-impl CatalogRow for PromptTools {
+impl CatalogRow for PromptToolsModel {
     fn spec(&self) -> DownloadSpec {
         DownloadSpec::PromptTools {
-            provider: "qwenvl".into(),
+            provider: self.model.as_str().into(),
         }
     }
 
     fn key(&self) -> String {
-        format!("prompt-tools:{}", prompt_tools::QWENVL_MODEL_ID)
+        format!("prompt-tools:{}", self.model.as_str())
     }
 
     fn title(&self, _app: &AppHandle) -> String {
-        "Qwen3-VL-8B (Prompt Tools)".into()
+        format!("{} (Prompt Tools)", self.model.name())
     }
 
     fn is_ready(&self, app: &AppHandle) -> Result<bool, String> {
-        Ok(prompt_tools::provider_ready(app, "qwenvl"))
+        Ok(prompt_tools::model_ready(app, self.model))
     }
 
     fn plan(&self, app: &AppHandle, _force: bool) -> Result<Vec<PlannedStep>, String> {
-        Ok(prompt_tools_steps(prompt_tools::qwenvl_http_files(app)?))
+        Ok(prompt_tools_steps(prompt_tools::http_files(
+            app, self.model,
+        )?))
     }
 
     fn uninstall(&self, app: &AppHandle) -> Result<UninstallSummary, String> {
-        prompt_tools::uninstall(app)
+        prompt_tools::uninstall(app, self.model)
     }
 
-    // The job's steps install the node, its deps and the weights directly, so its
-    // CatalogProgress is the only end the screens hear (a tool run only checks that the
-    // install is there). The tools re-check readiness when the job leaves the queue.
+    // The job's step downloads the file directly, so its CatalogProgress is the only end
+    // the screens hear (a tool run only checks that the file is there). The tools re-check
+    // readiness when the job leaves the queue.
     fn ready_message(&self, _app: &AppHandle) -> String {
-        "Qwen3-VL-8B ready".into()
+        format!("{} ready", self.model.name())
+    }
+}
+
+/// The Prompt Tools model older builds installed (Qwen3-VL and its custom node). Storage
+/// lists it while its files are there; it can only be uninstalled.
+struct LegacyPromptTools;
+
+impl CatalogRow for LegacyPromptTools {
+    fn spec(&self) -> DownloadSpec {
+        DownloadSpec::PromptTools {
+            provider: prompt_tools::LEGACY_PROVIDER_ID.into(),
+        }
+    }
+
+    fn key(&self) -> String {
+        format!("prompt-tools:{}", prompt_tools::LEGACY_PROVIDER_ID)
+    }
+
+    fn title(&self, _app: &AppHandle) -> String {
+        prompt_tools::LEGACY_NAME.into()
+    }
+
+    fn is_ready(&self, _app: &AppHandle) -> Result<bool, String> {
+        Ok(false)
+    }
+
+    fn plan(&self, _app: &AppHandle, _force: bool) -> Result<Vec<PlannedStep>, String> {
+        Err(
+            "The old Prompt Tools model can't be installed any more. Install Qwen3.5 from \
+             Image to Prompt or Prompt Enhancer instead."
+                .into(),
+        )
+    }
+
+    fn uninstall(&self, app: &AppHandle) -> Result<UninstallSummary, String> {
+        prompt_tools::uninstall_legacy(app)
     }
 }
 
@@ -703,16 +744,13 @@ fn upscale_model_steps(needs_supir: bool, files: Vec<HttpFile>) -> Vec<PlannedSt
     steps
 }
 
-/// Steps for Prompt Tools: the QwenVL node, its Python dependencies, then the weight `files`.
+/// Steps for a Prompt Tools model: its weight `files`. `TextGenerate` is built into
+/// ComfyUI, so there is no custom node or Python package to install.
 fn prompt_tools_steps(files: Vec<HttpFile>) -> Vec<PlannedStep> {
-    let mut steps = vec![
-        git_node_step("Prompt Tools", "qwenvl"),
-        pip_step("Python dependencies", "qwenvl_deps"),
-    ];
-    for (label, url, dest, sha256) in files {
-        steps.push(http_step(label, &url, &dest, Some(sha256)));
-    }
-    steps
+    files
+        .into_iter()
+        .map(|(label, url, dest, sha256)| http_step(label, &url, &dest, Some(sha256)))
+        .collect()
 }
 
 /// Steps for the ComfyUI runtime: `download` the pinned portable, unpack it, configure it,
@@ -848,7 +886,12 @@ mod tests {
                 },
                 "custom-node:ipadapter",
             ),
-            (prompt_tools("qwenvl"), "prompt-tools:qwen3-vl-8b"),
+            (prompt_tools("qwen3.5-9b"), "prompt-tools:qwen3.5-9b"),
+            (prompt_tools("qwen3.5-4b"), "prompt-tools:qwen3.5-4b"),
+            (
+                prompt_tools("qwen3-vl-8b-old"),
+                "prompt-tools:qwen3-vl-8b-old",
+            ),
             (
                 DownloadSpec::Runtime {
                     engine: "comfyui".into(),
@@ -865,7 +908,7 @@ mod tests {
     }
 
     #[test]
-    fn every_prompt_tools_provider_id_is_the_one_install() {
+    fn old_prompt_tools_provider_ids_resolve_to_a_new_row() {
         for provider in [
             "qwenvl",
             "qwen3-vl-8b",
@@ -874,12 +917,19 @@ mod tests {
             "joycaption",
         ] {
             let row = row(&prompt_tools(provider)).unwrap();
-            assert_eq!(row.key(), "prompt-tools:qwen3-vl-8b", "{provider}");
-            assert_eq!(row.spec(), prompt_tools("qwenvl"), "{provider}");
+            assert_eq!(row.key(), "prompt-tools:qwen3.5-4b", "{provider}");
+            assert_eq!(row.spec(), prompt_tools("qwen3.5-4b"), "{provider}");
         }
-        // It used to queue the QwenVL install under a key of its own.
         let err = row(&prompt_tools("llava")).err().unwrap();
         assert!(err.contains("Unknown Prompt Tools provider"), "{err}");
+    }
+
+    #[test]
+    fn each_prompt_tools_model_is_a_row_of_its_own() {
+        let nine = row(&prompt_tools("qwen3.5-9b")).unwrap();
+        let four = row(&prompt_tools("qwen3.5-4b")).unwrap();
+        assert_ne!(nine.key(), four.key());
+        assert_ne!(nine.spec(), four.spec());
     }
 
     #[test]
@@ -892,7 +942,8 @@ mod tests {
 
     #[test]
     fn only_the_first_use_nodes_are_custom_node_rows() {
-        // Ultimate SD Upscale, SUPIR and Prompt Tools' node have rows of their own.
+        // Ultimate SD Upscale and SUPIR have rows of their own; the old Prompt Tools node
+        // goes with the old model's row.
         for id in ["usdu", "supir", "qwenvl", "nope"] {
             let err = row(&DownloadSpec::CustomNode { id: id.into() })
                 .err()
@@ -1146,22 +1197,14 @@ mod tests {
     }
 
     #[test]
-    fn prompt_tools_install_node_then_deps_then_weights() {
-        let steps = prompt_tools_steps(vec![file("config.json", "ef")]);
-        assert_eq!(
-            kinds(&steps),
-            [
-                DownloadStepKind::GitNode,
-                DownloadStepKind::Pip,
-                DownloadStepKind::Http
-            ]
-        );
-        assert_eq!(steps[0].spec["pinId"], "qwenvl");
-        assert_eq!(steps[1].spec["action"], "qwenvl_deps");
+    fn a_prompt_tools_model_installs_its_file_and_nothing_else() {
+        // No custom node and no pip step: TextGenerate is built into ComfyUI.
+        let steps = prompt_tools_steps(vec![file("qwen3.5_4b_bf16.safetensors", "ef")]);
+        assert_eq!(kinds(&steps), [DownloadStepKind::Http]);
     }
 
     /// One spec for every kind of row.
-    fn every_row() -> [DownloadSpec; 9] {
+    fn every_row() -> [DownloadSpec; 10] {
         [
             DownloadSpec::Blueprint {
                 id: "official@krea2".into(),
@@ -1179,7 +1222,8 @@ mod tests {
             DownloadSpec::CustomNode {
                 id: "ipadapter".into(),
             },
-            prompt_tools("qwenvl"),
+            prompt_tools("qwen3.5-9b"),
+            prompt_tools("qwen3-vl-8b-old"),
             DownloadSpec::Runtime {
                 engine: "comfyui".into(),
             },

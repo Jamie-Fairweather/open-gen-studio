@@ -459,6 +459,8 @@ pub(crate) mod tests {
             format: "general".into(),
             target: "auto".into(),
             arch: None,
+            model: None,
+            thinking: false,
         })
         .unwrap();
         let mut values = std::collections::HashMap::new();

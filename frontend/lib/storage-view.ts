@@ -58,8 +58,8 @@ export const CLEANUP_COPY: Record<CleanupKind, CleanupCopy> = {
 }
 
 /**
- * A stable key for the Catalog row a Storage extra uninstalls. Every Prompt Tools provider
- * id names the one install, so they share a key.
+ * A stable key for the Catalog row a Storage extra uninstalls. Each Prompt Tools model
+ * (and the old one older builds installed) is a row of its own.
  */
 export function extraKey(spec: DownloadSpec): string {
   switch (spec.kind) {
@@ -71,7 +71,7 @@ export function extraKey(spec: DownloadSpec): string {
     case "lora":
       return `lora:${spec.id}:${spec.arch}`
     case "prompt-tools":
-      return "prompt-tools"
+      return `prompt-tools:${spec.provider}`
     case "runtime":
       return `runtime:${spec.engine}`
   }

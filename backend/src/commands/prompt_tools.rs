@@ -3,19 +3,30 @@ use super::util::run_blocking;
 use crate::db::Job;
 use crate::download_manager::{self, DownloadSpec, EnsureOpts};
 use crate::gpu_jobs::{self, JobKind};
-use crate::prompt_tools::{self, PromptToolsWeightInfo};
+use crate::prompt_tools::{self, PromptToolsModelId, PromptToolsModels};
 use serde::Serialize;
 use tauri::AppHandle;
 
+/// The Prompt Tools models (Qwen3.5 9B and 4B) with their size, GPU memory need and whether
+/// each is installed, the one that suits this PC's GPU, and the one runs use.
 #[tauri::command]
 #[specta::specta]
-pub async fn list_prompt_tools_weights(
-    app: AppHandle,
-) -> Result<Vec<PromptToolsWeightInfo>, String> {
-    run_blocking(move || prompt_tools::list_weights(&app)).await
+pub async fn list_prompt_tools_models(app: AppHandle) -> Result<PromptToolsModels, String> {
+    run_blocking(move || prompt_tools::list_models(&app)).await
 }
 
-/// Enqueue Prompt Tools provider install via Download Manager.
+/// Save `model` as the one Prompt Tools runs use. Refused while it isn't installed.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_prompt_tools_model(
+    app: AppHandle,
+    model: PromptToolsModelId,
+) -> Result<(), String> {
+    run_blocking(move || prompt_tools::set_active_model(&app, model)).await
+}
+
+/// Enqueue the install of the Prompt Tools model `provider_id` names (`qwen3.5-9b`,
+/// `qwen3.5-4b`; an id older builds used asks for the 4B) via the Download Manager.
 #[tauri::command]
 #[specta::specta]
 pub async fn ensure_prompt_tools_provider(
@@ -70,21 +81,33 @@ fn enqueue_tool_job(app: &AppHandle, args: &impl Serialize, label: &str) -> Resu
 }
 
 /// Queue image→prompt utility job; returns job immediately; result via jobs://progress.
+/// The job names the model it runs: `args.model`, or the active one. Refused in plain words
+/// when that model, or any, isn't installed.
 #[tauri::command]
 #[specta::specta]
-pub fn run_image_to_prompt(
+pub async fn run_image_to_prompt(
     app: AppHandle,
-    args: prompt_tools::RunImageToPromptArgs,
+    mut args: prompt_tools::RunImageToPromptArgs,
 ) -> Result<Job, String> {
-    enqueue_tool_job(&app, &args, "Image to Prompt")
+    run_blocking(move || {
+        args.model = Some(prompt_tools::model_for_run(&app, args.model)?);
+        enqueue_tool_job(&app, &args, "Image to Prompt")
+    })
+    .await
 }
 
 /// Queue a Prompt Enhancer job; returns job immediately; result via jobs://progress.
+/// The job names the model it runs: `args.model`, or the active one. Refused in plain words
+/// when that model, or any, isn't installed.
 #[tauri::command]
 #[specta::specta]
-pub fn run_prompt_enhance(
+pub async fn run_prompt_enhance(
     app: AppHandle,
-    args: prompt_tools::RunPromptEnhanceArgs,
+    mut args: prompt_tools::RunPromptEnhanceArgs,
 ) -> Result<Job, String> {
-    enqueue_tool_job(&app, &args, "Prompt Enhancer")
+    run_blocking(move || {
+        args.model = Some(prompt_tools::model_for_run(&app, args.model)?);
+        enqueue_tool_job(&app, &args, "Prompt Enhancer")
+    })
+    .await
 }

@@ -21,16 +21,18 @@ import { Spinner } from "@/components/ui/spinner"
 import {
   cancelDownload,
   isTauri,
-  listPromptToolsWeights,
+  listPromptToolsModels,
   pauseDownload,
   resumeDownload,
   type DownloadJobView,
-  type PromptToolsWeightInfo,
+  type PromptToolsModelInfo,
+  type PromptToolsModels,
 } from "@/lib/host"
 import { explainError } from "@/lib/explain-error"
+import { formatBytes } from "@/lib/format"
 import { notifyHostError } from "@/lib/host-error"
 
-/** Prompt-tool weight readiness: checking, missing, installing, queued, ready, or failed. */
+/** Prompt-tool model readiness: checking, missing, installing, queued, ready, or failed. */
 export type ToolModelPhase =
   "checking" | "missing" | "installing" | "queued" | "ready" | "failed"
 
@@ -63,38 +65,51 @@ function findPromptToolsJob(
   return null
 }
 
+/** The row for model `id` in `models`, or null when it isn't listed. */
+function modelInfo(
+  models: PromptToolsModels | null,
+  id: string | null | undefined
+): PromptToolsModelInfo | null {
+  return models?.models.find((m) => m.id === id) ?? null
+}
+
 /**
- * Track Prompt Tools weight readiness and the shared install job. Tool UI stays locked until
- * ready. The answer is kept in the store, so a later visit shows the tool at once while a
+ * Track which Prompt Tools model is installed and the install job. Tool UI stays locked
+ * until a model is (the host's `active` one); Install gets the model recommended for this
+ * GPU. The answer is kept in the store, so a later visit shows the tool at once while a
  * quiet re-check runs; only the very first check shows "Checking model…".
  */
-export function useToolModelGate(providerId: string) {
+export function useToolModelGate() {
   const downloadSnapshot = useStudioStore((s) => s.downloadSnapshot)
   const downloadSpeedBps = useStudioStore((s) => s.downloadSpeedBps)
   const beginPromptToolsInstall = useStudioStore(
     (s) => s.beginPromptToolsInstall
   )
-  const weights = useStudioStore((s) => s.promptToolsWeights)
-  const setWeights = useStudioStore((s) => s.setPromptToolsWeights)
+  const models = useStudioStore((s) => s.promptToolsModels)
+  const setModels = useStudioStore((s) => s.setPromptToolsModels)
   const [installError, setInstallError] = useState<string | null>(null)
   // The failed download the user already answered with Install, so its error goes away
   // while the new job is being queued.
   const [retriedJobId, setRetriedJobId] = useState<string | null>(null)
   const [checkFailed, setCheckFailed] = useState(false)
 
-  const weight: PromptToolsWeightInfo | null = weights
-    ? (weights.find((w) => w.provider === providerId) ?? weights[0] ?? null)
-    : null
+  const active = modelInfo(models, models?.active)
+  const recommended = modelInfo(models, models?.recommended)
   // Only before the first answer; a failed first check shows its error instead.
-  const checking = weights === null && !checkFailed
+  const checking = models === null && !checkFailed
 
   const refresh = async () => {
     if (!isTauri()) {
-      setWeights([])
+      setModels({
+        models: [],
+        recommended: "qwen3.5-4b",
+        active: null,
+        vramBytes: null,
+      })
       return
     }
     try {
-      setWeights(await listPromptToolsWeights())
+      setModels(await listPromptToolsModels())
     } catch (e) {
       setCheckFailed(true)
       setInstallError(plainError(e, "Couldn't check the model"))
@@ -105,8 +120,8 @@ export function useToolModelGate(providerId: string) {
     // Defer so setState in refresh() is not synchronous in the effect body. refresh()
     // shows its own failure (installError), so it never rejects.
     queueMicrotask(() => void refresh())
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- provider-scoped mount refresh
-  }, [providerId])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one check per mount
+  }, [])
 
   const matched = findPromptToolsJob(
     downloadSnapshot.active,
@@ -141,7 +156,7 @@ export function useToolModelGate(providerId: string) {
       : null
   const error = installError ?? jobError
 
-  const ready = Boolean(weight?.ready)
+  const ready = Boolean(active?.ready)
   const phase: ToolModelPhase = ready
     ? "ready"
     : matched?.place === "active"
@@ -158,7 +173,7 @@ export function useToolModelGate(providerId: string) {
     setInstallError(null)
     setRetriedJobId(failedJob?.id ?? null)
     try {
-      await beginPromptToolsInstall(providerId)
+      await beginPromptToolsInstall(models?.recommended ?? "qwen3.5-4b")
     } catch (e) {
       // The store already showed a toast; keep the reason next to the button too.
       setInstallError(plainError(e, "Install failed"))
@@ -168,7 +183,10 @@ export function useToolModelGate(providerId: string) {
   return {
     phase,
     ready,
-    weight,
+    /** The model the tools run; null until one is installed. */
+    active,
+    /** The model Install gets: the one that suits this GPU. */
+    recommended,
     job: matched?.job ?? null,
     place: matched?.place ?? null,
     speedBps: downloadSpeedBps,
@@ -180,27 +198,22 @@ export function useToolModelGate(providerId: string) {
 }
 
 type ToolModelGateProps = {
-  providerId: string
   toolLabel: string
   children: ReactNode
 }
 
 /**
- * Hard gate: tool UI only renders when the provider model is ready, followed by the
- * installed model with its Uninstall.
+ * Hard gate: tool UI only renders once a Prompt Tools model is installed, followed by that
+ * model with its Uninstall.
  */
-export function ToolModelGate({
-  providerId,
-  toolLabel,
-  children,
-}: ToolModelGateProps) {
-  const gate = useToolModelGate(providerId)
+export function ToolModelGate({ toolLabel, children }: ToolModelGateProps) {
+  const gate = useToolModelGate()
 
-  if (gate.ready) {
+  if (gate.ready && gate.active) {
     return (
       <>
         {children}
-        <InstalledToolModel weight={gate.weight} />
+        <InstalledToolModel model={gate.active} />
       </>
     )
   }
@@ -209,7 +222,7 @@ export function ToolModelGate({
     <ToolModelGatePanel
       toolLabel={toolLabel}
       phase={gate.phase}
-      weight={gate.weight}
+      model={gate.recommended}
       job={gate.job}
       speedBps={gate.speedBps}
       installError={gate.installError}
@@ -221,7 +234,7 @@ export function ToolModelGate({
 function ToolModelGatePanel({
   toolLabel,
   phase,
-  weight,
+  model,
   job,
   speedBps,
   installError,
@@ -229,15 +242,16 @@ function ToolModelGatePanel({
 }: {
   toolLabel: string
   phase: ToolModelPhase
-  weight: PromptToolsWeightInfo | null
+  model: PromptToolsModelInfo | null
   job: DownloadJobView | null
   speedBps: number
   installError: string | null
   onInstall: () => void
 }) {
-  const modelName = weight?.name ?? "Prompt Tools model"
-  const description =
-    weight?.description ?? `Required before you can use ${toolLabel}.`
+  const modelName = model?.name ?? "Prompt Tools model"
+  const description = model
+    ? `Required before you can use ${toolLabel}: a ${formatBytes(model.downloadBytes)} download that needs about ${model.vramGb} GB of GPU memory, picked for your GPU.`
+    : `Required before you can use ${toolLabel}.`
 
   if (phase === "checking") {
     return (
@@ -306,25 +320,22 @@ function ToolModelGatePanel({
 }
 
 /**
- * The installed Prompt Tools model and its Uninstall. Both tools share the model, so the
- * confirm says so; once it is gone the gate shows Install again.
+ * The Prompt Tools model the tools run and its Uninstall. Both tools share the model, so
+ * the confirm says so; once it is gone the gate shows the other installed model, or
+ * Install again.
  */
-function InstalledToolModel({
-  weight,
-}: {
-  weight: PromptToolsWeightInfo | null
-}) {
+function InstalledToolModel({ model }: { model: PromptToolsModelInfo }) {
   const beginPromptToolsUninstall = useStudioStore(
     (s) => s.beginPromptToolsUninstall
   )
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [uninstalling, setUninstalling] = useState(false)
-  const modelName = weight?.name ?? "Prompt Tools model"
+  const modelName = model.name
 
   const uninstall = async () => {
     setUninstalling(true)
     try {
-      await beginPromptToolsUninstall()
+      await beginPromptToolsUninstall(model.id)
     } finally {
       setUninstalling(false)
     }
@@ -354,8 +365,10 @@ function InstalledToolModel({
           <AlertDialogHeader>
             <AlertDialogTitle>Uninstall {modelName}?</AlertDialogTitle>
             <AlertDialogDescription>
-              This deletes its weight files (about 17 GB). Image to Prompt and
-              Prompt Enhancer both stop working until you install it again.
+              This deletes its weight file (about{" "}
+              {formatBytes(model.downloadBytes)}). Image to Prompt and Prompt
+              Enhancer then use your other Qwen3.5 model, or stop working until
+              you install one again.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

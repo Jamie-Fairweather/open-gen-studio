@@ -346,7 +346,6 @@ export function ImageToPromptPanel() {
       tool="imageToPrompt"
       title="Image to Prompt"
       description="Caption a reference for your target model."
-      providerId="qwenvl"
       runLabel="Generate"
       canRun={Boolean(imagePath)}
       resultTitle="Prompt"

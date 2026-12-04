@@ -1,5 +1,5 @@
 //! Safe removal of a pack's model files, shared by Uninstall and Delete of Blueprints and
-//! LoRAs, and by Uninstall of upscale models and Prompt Tools.
+//! LoRAs, and by Uninstall of upscale models and the Prompt Tools models (and the old one).
 //!
 //! A file is deleted only when all of these hold:
 //! - it is a plain path inside the models folder, also when links are followed
@@ -33,6 +33,7 @@ use crate::commands::AppState;
 use crate::db::Job;
 use crate::download_manager::DownloadSpec;
 use crate::model_assets::{self, file_identity, InstalledModels, KnownFile};
+use crate::prompt_tools::PromptToolsModelId;
 use crate::{comfy, download_manager, generate, gpu_jobs, loras, prompt_tools, relocating};
 use crate::{safe_path, upscale};
 
@@ -59,8 +60,10 @@ pub(crate) enum PackRef {
     Upscale(&'static str),
     /// A ControlNet or style reference catalog entry.
     ControlModel(&'static str),
-    /// The Prompt Tools model.
-    PromptTools,
+    /// One Prompt Tools model.
+    PromptTools(PromptToolsModelId),
+    /// The Prompt Tools model older builds installed (Qwen3-VL), while its files are there.
+    LegacyPromptTools,
 }
 
 /// A pack and every model file it needs. The pack is installed when all of them are.
@@ -88,8 +91,10 @@ pub(crate) enum Target<'a> {
     Upscale(&'a str),
     /// A ControlNet or style reference catalog entry, by its catalog id.
     ControlModel(&'a str),
-    /// The Prompt Tools model.
-    PromptTools,
+    /// One Prompt Tools model.
+    PromptTools(PromptToolsModelId),
+    /// The Prompt Tools model older builds installed (Qwen3-VL).
+    LegacyPromptTools,
 }
 
 impl Target<'_> {
@@ -102,7 +107,8 @@ impl Target<'_> {
             }
             (Target::Upscale(id), PackRef::Upscale(other)) => id == other,
             (Target::ControlModel(id), PackRef::ControlModel(other)) => id == other,
-            (Target::PromptTools, PackRef::PromptTools) => true,
+            (Target::PromptTools(model), PackRef::PromptTools(other)) => model == other,
+            (Target::LegacyPromptTools, PackRef::LegacyPromptTools) => true,
             _ => false,
         }
     }
@@ -116,8 +122,10 @@ impl Target<'_> {
             }
             (Target::Upscale(id), DownloadSpec::Upscale { id: other }) => id == other,
             (Target::ControlModel(id), DownloadSpec::ControlModel { id: other }) => id == other,
-            // Every Prompt Tools provider id asks for the one install.
-            (Target::PromptTools, DownloadSpec::PromptTools { .. }) => true,
+            // A provider id older builds used asks for the model it now names.
+            (Target::PromptTools(model), DownloadSpec::PromptTools { provider }) => {
+                PromptToolsModelId::from_provider(provider) == Some(*model)
+            }
             _ => false,
         }
     }
@@ -128,7 +136,12 @@ impl Target<'_> {
             Target::Blueprint(_) | Target::Lora { .. } => self.generate_uses(job),
             Target::Upscale(id) => job_upscale_model(job).is_some_and(|model| model == *id),
             Target::ControlModel(id) => job_control_models(job).contains(id),
-            Target::PromptTools => job.kind == gpu_jobs::JobKind::PromptTools,
+            Target::PromptTools(model) => {
+                job.kind == gpu_jobs::JobKind::PromptTools
+                    && job_prompt_tools_model(job).is_none_or(|m| m == *model)
+            }
+            // Nothing runs the old model any more.
+            Target::LegacyPromptTools => false,
         }
     }
 
@@ -151,9 +164,23 @@ impl Target<'_> {
                         .iter()
                         .any(|entry| entry.get("id").and_then(Value::as_str) == Some(id))
                 }),
-            Target::Upscale(_) | Target::ControlModel(_) | Target::PromptTools => false,
+            Target::Upscale(_)
+            | Target::ControlModel(_)
+            | Target::PromptTools(_)
+            | Target::LegacyPromptTools => false,
         }
     }
+}
+
+/// The Prompt Tools model the GPU job `job` runs, from its params' `model`. `None` for
+/// another kind of job, or a Prompt Tools job queued before runs named their model (which
+/// could run either, so both count as used).
+pub(crate) fn job_prompt_tools_model(job: &Job) -> Option<PromptToolsModelId> {
+    if job.kind != gpu_jobs::JobKind::PromptTools {
+        return None;
+    }
+    let params = serde_json::from_str::<Value>(&job.params_json).ok()?;
+    PromptToolsModelId::parse(params.get("model")?.as_str()?)
 }
 
 /// The ControlNet and style reference catalog ids the GPU job `job` will load: a
@@ -386,10 +413,18 @@ fn all_packs(app: &AppHandle) -> Vec<PackFiles> {
     packs.extend(loras::pack_files(app));
     packs.extend(upscale::pack_files());
     packs.extend(crate::control_models::pack_files());
-    packs.push(PackFiles {
-        pack: PackRef::PromptTools,
-        files: prompt_tools::download_files(),
-    });
+    packs.extend(PromptToolsModelId::ALL.into_iter().map(|model| PackFiles {
+        pack: PackRef::PromptTools(model),
+        files: vec![model.known_file()],
+    }));
+    // Listed so "unused model files" leaves the old model to its own Storage row.
+    match InstalledModels::load(app) {
+        Ok(installed) => packs.push(PackFiles {
+            pack: PackRef::LegacyPromptTools,
+            files: prompt_tools::legacy_pack_files(&installed),
+        }),
+        Err(e) => log::warn!("uninstall: couldn't list the old Prompt Tools files: {e}"),
+    }
     packs
 }
 
@@ -1126,18 +1161,30 @@ mod tests {
         let sr = Target::Upscale("4x-ultrasharp");
         assert!(sr.owns(&PackRef::Upscale("4x-ultrasharp")));
         assert!(!sr.owns(&PackRef::Upscale("supir-v0q")));
-        assert!(!sr.owns(&PackRef::PromptTools));
+        assert!(!sr.owns(&PackRef::PromptTools(PromptToolsModelId::Qwen4B)));
         assert!(sr.owns_download(&upscale("4x-ultrasharp")));
         assert!(!sr.owns_download(&upscale("usdu")));
         assert!(!sr.owns_download(&tools("qwenvl")));
 
-        let pt = Target::PromptTools;
-        assert!(pt.owns(&PackRef::PromptTools));
+        let pt = Target::PromptTools(PromptToolsModelId::Qwen4B);
+        let nine = Target::PromptTools(PromptToolsModelId::Qwen9B);
+        assert!(pt.owns(&PackRef::PromptTools(PromptToolsModelId::Qwen4B)));
+        assert!(!pt.owns(&PackRef::PromptTools(PromptToolsModelId::Qwen9B)));
+        assert!(!pt.owns(&PackRef::LegacyPromptTools));
         assert!(!pt.owns(&PackRef::Upscale("4x-ultrasharp")));
-        // Every provider id asks for the one install.
+        // Each model owns its own download; the old provider ids name the 4B.
+        assert!(pt.owns_download(&tools("qwen3.5-4b")));
+        assert!(!pt.owns_download(&tools("qwen3.5-9b")));
+        assert!(nine.owns_download(&tools("qwen3.5-9b")));
         assert!(pt.owns_download(&tools("qwenvl")));
         assert!(pt.owns_download(&tools("enhancer")));
+        assert!(!nine.owns_download(&tools("qwenvl")));
+        assert!(!pt.owns_download(&tools(prompt_tools::LEGACY_PROVIDER_ID)));
         assert!(!pt.owns_download(&upscale("4x-ultrasharp")));
+        let old = Target::LegacyPromptTools;
+        assert!(old.owns(&PackRef::LegacyPromptTools));
+        assert!(!old.owns(&PackRef::PromptTools(PromptToolsModelId::Qwen4B)));
+        assert!(!old.owns_download(&tools("qwenvl")));
 
         let job = |kind, params: &str| Job {
             id: "j".into(),
@@ -1170,7 +1217,18 @@ mod tests {
         assert!(Target::Upscale(upscale::DEFAULT_UPSCALE_ID).used_by(&default));
         assert!(!Target::Blueprint("flux-dev").used_by(&upscale_job));
 
+        // A job that names its model uses only that one; one queued before runs named
+        // their model could run either.
+        let runs_9b = job(PromptTools, r#"{"prompt":"a","model":"qwen3.5-9b"}"#);
+        assert!(nine.used_by(&runs_9b));
+        assert!(!pt.used_by(&runs_9b));
+        assert_eq!(
+            job_prompt_tools_model(&runs_9b),
+            Some(PromptToolsModelId::Qwen9B)
+        );
         assert!(pt.used_by(&job(PromptTools, "{}")));
+        assert!(nine.used_by(&job(PromptTools, "{}")));
+        assert!(!Target::LegacyPromptTools.used_by(&job(PromptTools, "{}")));
         assert!(!pt.used_by(&refine));
         assert!(!sr.used_by(&job(
             PromptTools,

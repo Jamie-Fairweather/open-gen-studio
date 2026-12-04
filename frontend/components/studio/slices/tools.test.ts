@@ -36,7 +36,12 @@ import { discardTempToolImage, type Job, type JobProgress } from "@/lib/host"
 import { notifyHostError } from "@/lib/host-error"
 import { notify, notifyError, notifyInfo, notifySuccess } from "@/lib/notify"
 import { createTestStudioStore } from "@/test/create-test-store"
-import { makeBlueprint, makeBlueprintDetail, makeJob } from "@/test/fixtures"
+import {
+  makeBlueprint,
+  makeBlueprintDetail,
+  makeJob,
+  makePromptToolsModels,
+} from "@/test/fixtures"
 import { emptyStructuredFields } from "./tools"
 
 beforeEach(() => {
@@ -522,6 +527,41 @@ describe("Prompt Tools runs", () => {
     await store.getState().runImageToPromptTool()
     expect(host.runImageToPrompt).toHaveBeenCalledWith(
       expect.objectContaining({ arch: "sdxl" })
+    )
+  })
+
+  it("name the active model, or none before the models were checked", async () => {
+    host.isTauri.mockReturnValue(true)
+    const both = makePromptToolsModels({
+      installed: ["qwen3.5-9b", "qwen3.5-4b"],
+      active: "qwen3.5-9b",
+    })
+    const store = createTestStudioStore()
+    store.getState().patchPromptEnhance({ input: "a cat" })
+    // Not checked yet: the host runs its own active model.
+    await store.getState().runPromptEnhanceTool()
+    expect(host.runPromptEnhance).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: null })
+    )
+
+    store.setState({
+      promptToolsModels: both,
+      imageToPrompt: {
+        ...store.getState().imageToPrompt,
+        imagePath: "/i.png",
+      },
+    })
+    await store.getState().runImageToPromptTool()
+    expect(host.runImageToPrompt).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "qwen3.5-9b" })
+    )
+
+    const other = createTestStudioStore()
+    other.setState({ promptToolsModels: both })
+    other.getState().patchPromptEnhance({ input: "a dog" })
+    await other.getState().runPromptEnhanceTool()
+    expect(host.runPromptEnhance).toHaveBeenLastCalledWith(
+      expect.objectContaining({ prompt: "a dog", model: "qwen3.5-9b" })
     )
   })
 

@@ -59,7 +59,9 @@ export type {
   PromptToolsResult,
   PromptEntry,
   PromptList,
-  PromptToolsWeightInfo,
+  PromptToolsModelId,
+  PromptToolsModelInfo,
+  PromptToolsModels,
   RecipeCapabilities,
   ResolvedModelUrl,
   RuntimeInstall,
@@ -220,7 +222,8 @@ export {
 } from "./host/downloads"
 
 export {
-  listPromptToolsWeights,
+  listPromptToolsModels,
+  setPromptToolsModel,
   ensurePromptToolsProvider,
   saveTempToolImage,
   pasteToolImage,

@@ -60,7 +60,7 @@ pub(super) fn git_node_step(label: &str, pin_id: &str) -> PlannedStep {
     }
 }
 
-/// Run the pip `action` (`qwenvl_deps`, `supir_deps`).
+/// Run the pip `action` (`supir_deps`).
 pub(super) fn pip_step(label: &str, action: &str) -> PlannedStep {
     PlannedStep {
         step_kind: DownloadStepKind::Pip,
@@ -171,10 +171,10 @@ mod tests {
             (node.step_kind, node.spec["pinId"].as_str()),
             (DownloadStepKind::GitNode, Some("supir"))
         );
-        let pip = pip_step("deps", "qwenvl_deps");
+        let pip = pip_step("deps", "supir_deps");
         assert_eq!(
             (pip.step_kind, pip.spec["action"].as_str()),
-            (DownloadStepKind::Pip, Some("qwenvl_deps"))
+            (DownloadStepKind::Pip, Some("supir_deps"))
         );
         let action = action_step("Extract", json!({ "action": "runtime_extract" }));
         assert_eq!(action.step_kind, DownloadStepKind::Action);

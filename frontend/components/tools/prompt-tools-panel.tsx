@@ -40,7 +40,6 @@ export function PromptToolsPanel({
   tool,
   title,
   description,
-  providerId,
   runLabel,
   canRun,
   controls,
@@ -52,8 +51,6 @@ export function PromptToolsPanel({
   tool: ToolKey
   title: string
   description: string
-  /** The model the tool needs (`ToolModelGate`). */
-  providerId: string
   runLabel: string
   /** False while the tool lacks its input (no image, no idea yet). */
   canRun: boolean
@@ -80,7 +77,7 @@ export function PromptToolsPanel({
 
   return (
     <ToolPanelChrome title={title} description={description}>
-      <ToolModelGate providerId={providerId} toolLabel={title}>
+      <ToolModelGate toolLabel={title}>
         <ToolSurface>
           <div className="flex flex-col gap-4 p-4">
             {controls}

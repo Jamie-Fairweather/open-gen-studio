@@ -5,13 +5,13 @@ import {
   discardTempToolImage,
   gallerySrc,
   isTauri,
-  listPromptToolsWeights,
+  listPromptToolsModels,
   runImageToPrompt,
   runPromptEnhance,
   type Job,
   type JobProgress,
+  type PromptToolsModels,
   type PromptToolsResult,
-  type PromptToolsWeightInfo,
 } from "@/lib/host"
 import { notifyHostError } from "@/lib/host-error"
 import { notify, notifyError, notifyInfo, notifySuccess } from "@/lib/notify"
@@ -76,17 +76,17 @@ export type ToolsSlice = {
   imageToPrompt: ImageToPromptToolState
   promptEnhance: PromptEnhanceToolState
   /**
-   * The last `list_prompt_tools_weights` answer, or null before the first one. Kept so the
+   * The last `list_prompt_tools_models` answer, or null before the first one. Kept so the
    * model gate shows a tool at once on later visits instead of "Checking model…" each time.
    */
-  promptToolsWeights: PromptToolsWeightInfo[] | null
-  /** Keep the latest weight check (memory only: never saved with the session). */
-  setPromptToolsWeights: (weights: PromptToolsWeightInfo[]) => void
+  promptToolsModels: PromptToolsModels | null
+  /** Keep the latest model check (memory only: never saved with the session). */
+  setPromptToolsModels: (models: PromptToolsModels) => void
   /**
-   * Check the Prompt Tools model again, after it was uninstalled. A failed check keeps the
-   * last answer; the model gate checks again whenever a tool opens.
+   * Check the Prompt Tools models again, after one was installed or uninstalled. A failed
+   * check keeps the last answer; the model gate checks again whenever a tool opens.
    */
-  refreshPromptToolsWeights: () => Promise<void>
+  refreshPromptToolsModels: () => Promise<void>
   patchImageToPrompt: (patch: Partial<ImageToPromptToolState>) => void
   patchPromptEnhance: (patch: Partial<PromptEnhanceToolState>) => void
   setImageToPrompt: Dispatch<SetStateAction<ImageToPromptToolState>>
@@ -384,14 +384,14 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
   return {
     imageToPrompt: initialImageToPrompt(),
     promptEnhance: initialPromptEnhance(),
-    promptToolsWeights: null,
+    promptToolsModels: null,
 
-    setPromptToolsWeights: (weights) => set({ promptToolsWeights: weights }),
+    setPromptToolsModels: (models) => set({ promptToolsModels: models }),
 
-    refreshPromptToolsWeights: async () => {
+    refreshPromptToolsModels: async () => {
       if (!isTauri()) return
       try {
-        set({ promptToolsWeights: await listPromptToolsWeights() })
+        set({ promptToolsModels: await listPromptToolsModels() })
       } catch {
         // Keep the last answer: the gate's own check reports a failure when a tool opens.
       }
@@ -532,6 +532,7 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
             format: cur.format,
             target: cur.target,
             arch: selectPromptToolsArch(get()),
+            model: get().promptToolsModels?.active ?? null,
           })
       )
     },
@@ -548,6 +549,7 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
             target: cur.target,
             arch: selectPromptToolsArch(get()),
             mode: enhanceModePayload(cur.mode, cur.styleLook),
+            model: get().promptToolsModels?.active ?? null,
           })
       )
     },

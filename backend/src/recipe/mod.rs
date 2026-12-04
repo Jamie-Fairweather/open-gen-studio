@@ -16,7 +16,7 @@ mod upscale_tail;
 mod values;
 
 #[cfg(test)]
-mod graph_check;
+pub(crate) mod graph_check;
 #[cfg(test)]
 mod shipped_tests;
 #[cfg(test)]

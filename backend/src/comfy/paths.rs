@@ -246,12 +246,9 @@ fn bytes_contains_ignore_ascii_case(haystack: &[u8], needle: &[u8]) -> bool {
     if needle.is_empty() || haystack.len() < needle.len() {
         return false;
     }
-    haystack.windows(needle.len()).any(|window| {
-        window
-            .iter()
-            .zip(needle.iter())
-            .all(|(a, b)| a.to_ascii_lowercase() == b.to_ascii_lowercase())
-    })
+    haystack
+        .windows(needle.len())
+        .any(|window| window.eq_ignore_ascii_case(needle))
 }
 
 fn dll_usable(path: &Path, min_bytes: u64) -> bool {
@@ -535,6 +532,19 @@ open_gen_studio:
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn python_dll_import_is_found_whatever_its_case() {
+        let exe = b"MZ\0\0...KERNEL32.dll\0PYTHON312.DLL\0VCRUNTIME140.dll";
+        assert!(bytes_contains_ignore_ascii_case(exe, b"python312.dll"));
+        assert!(!bytes_contains_ignore_ascii_case(exe, b"python313.dll"));
+        // Too short to hold the name, or an empty name, is never a match.
+        assert!(!bytes_contains_ignore_ascii_case(
+            b"python3",
+            b"python312.dll"
+        ));
+        assert!(!bytes_contains_ignore_ascii_case(exe, b""));
+    }
 
     #[test]
     fn installed_kind_comes_from_the_pin_marker() {

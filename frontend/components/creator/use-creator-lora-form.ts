@@ -269,13 +269,24 @@ export function useCreatorLoraForm({
               triggerWords: variantWords,
             }
           }
-          // With the row's arch, a model page pins to its newest version for that arch.
+          const fallbackName = `${trimmedId}-${v.arch}.safetensors`
+          // The save pins a model page itself, to its newest version that runs on the
+          // row's arch: its own, else one of the same family (SDXL for Pony). It also
+          // replaces this stand-in file name with that version's.
+          if (isCivitaiModelPage(v.url)) {
+            return {
+              arch: v.arch,
+              filename: fallbackName,
+              path: "loras",
+              url: v.url,
+              triggerWords: variantWords,
+            }
+          }
           const resolved = await resolveModelUrl(
             v.url,
             isRecipeArch(v.arch) ? v.arch : null
           )
-          const filename =
-            resolved.filename?.trim() || `${trimmedId}-${v.arch}.safetensors`
+          const filename = resolved.filename?.trim() || fallbackName
           return {
             arch: v.arch,
             filename,

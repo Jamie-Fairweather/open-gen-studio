@@ -123,6 +123,32 @@ describe("fillVariantRows", () => {
     expect(result.filled).toEqual([])
     expect(result.kept).toEqual(["flux"])
   })
+
+  it("brings each version's trigger words into the rows it fills", () => {
+    vi.spyOn(crypto, "randomUUID").mockReturnValue("new")
+    const result = fillVariantRows(
+      [
+        { key: "src", arch: "sdxl", url: page, triggerWords: "" },
+        { key: "typed", arch: "flux", url: "", triggerWords: "my_word" },
+        { key: "kept", arch: "krea2", url: dl(1), triggerWords: "" },
+      ],
+      "src",
+      [
+        { arch: "flux", url: dl(10), triggerWords: ["flx_style"] },
+        { arch: "krea2", url: dl(11), triggerWords: ["k2_style"] },
+        { arch: "pony", url: dl(12), triggerWords: ["pny", "score_9"] },
+        { arch: "sdxl", url: dl(13), triggerWords: ["xl_style"] },
+      ]
+    )
+    expect(result.rows).toEqual([
+      { key: "src", arch: "sdxl", url: dl(13), triggerWords: "xl_style" },
+      // Words typed on the row stay.
+      { key: "typed", arch: "flux", url: dl(10), triggerWords: "my_word" },
+      // A kept link keeps its row as it was.
+      { key: "kept", arch: "krea2", url: dl(1), triggerWords: "" },
+      { key: "new", arch: "pony", url: dl(12), triggerWords: "pny, score_9" },
+    ])
+  })
 })
 
 describe("newRow", () => {

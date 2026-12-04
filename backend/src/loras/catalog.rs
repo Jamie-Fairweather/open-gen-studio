@@ -7,6 +7,7 @@
 use crate::ipc::CatalogOrigin;
 use crate::model_assets::{InstalledModels, KnownFile};
 use crate::model_uninstall::{PackFiles, PackRef};
+use crate::providers::{self, ResolvedModelUrl};
 use crate::recipe::RecipeArch;
 use crate::safe_path;
 use crate::user_packs::{official_ref, split_ref};
@@ -101,6 +102,36 @@ pub(crate) fn validate_variant(v: &LoraVariant) -> Result<(), String> {
         return Err("variant missing arch".into());
     }
     variant_rel_path(v).map(|_| ())
+}
+
+/// The one version a bare CivitAI model page in `v` means: `resolve` (in the app,
+/// [`providers::resolve_lora_for_arch`]) is asked for the page's newest version that runs
+/// on `v`'s arch, its own or one of the same LoRA family. A page alone would download
+/// whatever is newest, maybe built for another base model.
+///
+/// `Ok(None)` for a link that already names its file (a version or download link, Hugging
+/// Face, a direct URL), with no lookup.
+///
+/// # Errors
+/// The page could not be resolved to a version; the error names the variant's arch and
+/// passes the CivitAI error through.
+pub(crate) fn resolve_model_page(
+    v: &LoraVariant,
+    resolve: impl FnOnce(&str, Option<RecipeArch>) -> Result<ResolvedModelUrl, String>,
+) -> Result<Option<ResolvedModelUrl>, String> {
+    if !providers::needs_version_pin(&v.url) {
+        return Ok(None);
+    }
+    let resolved = resolve(v.url.trim(), RecipeArch::parse(v.arch.trim()))
+        .map_err(|e| format!("{} variant: {e}", v.arch))?;
+    let download_url = resolved.download_url.trim();
+    if download_url.is_empty() || providers::needs_version_pin(download_url) {
+        return Err(format!(
+            "{} variant: CivitAI did not give a version for {} - paste a version link",
+            v.arch, v.url
+        ));
+    }
+    Ok(Some(resolved))
 }
 
 /// Whether `v`'s file is installed: [`InstalledModels::file_ready`] for it. A variant that

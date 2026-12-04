@@ -57,28 +57,46 @@ export type FilledRows = {
   kept: string[]
 }
 
+/** One arch CivitAI offers for a model page: its download link and trigger words. */
+export type OfferedVariant = {
+  arch: string
+  url: string
+  /** The version's own trigger words on CivitAI. */
+  triggerWords?: readonly string[]
+}
+
 /**
  * Put the per-arch download URLs from expanding the model page in row `sourceKey` into
  * the rows, filling only empty ones: a row that already has a URL (a pinned version or a
  * hand-typed link) is never replaced. The source row's page link counts as empty, since
  * it is what was expanded. An arch without a row takes a blank row CivitAI has nothing
- * for, else a new row. When nothing could be filled, the rows come back unchanged.
+ * for, else a new row. A filled row also takes that version's trigger words, unless it
+ * already has words typed. When nothing could be filled, the rows come back unchanged.
  */
 export function fillVariantRows(
   rows: VariantRow[],
   sourceKey: string,
-  variants: { arch: string; url: string }[]
+  variants: readonly OfferedVariant[]
 ): FilledRows {
   const next = rows.map((r) => (r.key === sourceKey ? { ...r, url: "" } : r))
   const offered = new Set(variants.map((v) => v.arch))
   const filled: string[] = []
   const kept: string[] = []
   const isEmpty = (r: VariantRow) => !r.url.trim()
+  /** `row` filled with `v`: its link, and its words when the row has none typed. */
+  const fill = (row: VariantRow, v: OfferedVariant): VariantRow => ({
+    ...row,
+    arch: v.arch,
+    url: v.url,
+    triggerWords: row.triggerWords.trim()
+      ? row.triggerWords
+      : formatTriggerWords(v.triggerWords ?? []),
+  })
   for (const v of variants) {
     const index = next.findIndex((r) => r.arch === v.arch)
     if (index >= 0) {
       if (isEmpty(next[index])) {
-        next[index] = { ...next[index], url: v.url }
+        next[index] = fill(next[index], v)
         filled.push(v.arch)
       } else {
         kept.push(v.arch)
@@ -87,9 +105,9 @@ export function fillVariantRows(
     }
     const free = next.findIndex((r) => isEmpty(r) && !offered.has(r.arch))
     if (free >= 0) {
-      next[free] = { ...next[free], arch: v.arch, url: v.url }
+      next[free] = fill(next[free], v)
     } else {
-      next.push(newRow({ arch: v.arch, url: v.url }))
+      next.push(fill(newRow(), v))
     }
     filled.push(v.arch)
   }

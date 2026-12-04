@@ -1,0 +1,218 @@
+/** @vitest-environment jsdom */
+import { describe, expect, it, vi } from "vitest"
+import { render, screen, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { useState } from "react"
+
+vi.mock("@/lib/notify", async () => {
+  const { createNotifyMock } = await import("@/test/mocks/notify")
+  return createNotifyMock()
+})
+vi.mock("./refine-controls", () => ({ RefineControls: () => null }))
+vi.mock("@/components/libraries", () => ({ LoraStack: () => null }))
+
+import { AdvancedControls } from "./advanced-controls"
+import type { BlueprintControl } from "@/lib/host"
+import { makeControl } from "@/test/fixtures"
+
+// Shapes as Rust sends them for a turbo Blueprint (see `recipe::controls`).
+const seed = makeControl({
+  id: "seed",
+  type: "number",
+  label: "Seed (0 = random)",
+  group: "core",
+  default: 0,
+  min: 0,
+  max: Number.MAX_SAFE_INTEGER,
+  step: 1,
+  integer: true,
+})
+const steps = makeControl({
+  id: "steps",
+  type: "number",
+  label: "Steps",
+  group: "core",
+  default: 8,
+  min: 1,
+  max: 16,
+  step: 1,
+  integer: true,
+})
+const cfg = makeControl({
+  id: "cfg",
+  type: "number",
+  label: "CFG",
+  group: "core",
+  default: 1,
+  min: 1,
+  max: 10,
+  step: 0.1,
+  integer: false,
+})
+const guidance = makeControl({
+  id: "guidance",
+  type: "number",
+  label: "Guidance",
+  group: "core",
+  default: 3.5,
+  min: 1,
+  max: 10,
+  step: 0.1,
+  integer: false,
+})
+const width = makeControl({
+  id: "width",
+  type: "number",
+  label: "Width",
+  group: "core",
+  default: 1024,
+  min: 64,
+  max: 16384,
+  step: 8,
+  integer: true,
+})
+
+/** Renders the rail with real state, so typed values round-trip like in the app. */
+function renderControls(
+  controls: BlueprintControl[],
+  initial: Record<string, unknown>
+) {
+  const seen: { values: Record<string, unknown> } = { values: initial }
+  function Harness() {
+    const [values, setValues] = useState(initial)
+    seen.values = values
+    return (
+      <AdvancedControls
+        controls={controls}
+        controlValues={values}
+        setControlValues={setValues}
+        gallerySeed={42}
+        supportsLoras={false}
+        activeArch={null}
+        loraPacks={[]}
+        loraStack={[]}
+        onLoraStackChange={vi.fn()}
+        loraInstallingKey={null}
+        loraQueuedKeys={[]}
+        onOpenLoraLibrary={vi.fn()}
+        onInstallLoraVariant={vi.fn()}
+        showInstallHint={false}
+        showRefine={false}
+        upscaleEnabled={false}
+        onUpscaleEnabledChange={vi.fn()}
+        upscaleModelId=""
+        onUpscaleModelIdChange={vi.fn()}
+        usduEnabled={false}
+        onUsduEnabledChange={vi.fn()}
+        usduScale={2}
+        onUsduScaleChange={vi.fn()}
+        usduSteps={8}
+        onUsduStepsChange={vi.fn()}
+        usduDenoise={0.15}
+        onUsduDenoiseChange={vi.fn()}
+        upscaleModels={[]}
+        usduReady={false}
+        upscaleInstallingId={null}
+        upscaleQueuedIds={[]}
+        upscalePendingIds={[]}
+        onInstallUpscaler={vi.fn()}
+        onEnsureUsdu={vi.fn()}
+      />
+    )
+  }
+  render(<Harness />)
+  return seen
+}
+
+/** The range input inside the slider group named `name` (Base UI hides the thumb in jsdom). */
+function sliderInput(name: string): HTMLInputElement {
+  const group = screen.getByRole("group", { name })
+  return within(group).getByRole("slider", { hidden: true })
+}
+
+describe("AdvancedControls number validation", () => {
+  it("a click on the Seed caption focuses the input and keeps a pinned seed", async () => {
+    const seen = renderControls([seed], { seed: 1234 })
+    await userEvent.click(screen.getByText("Seed (0 = random)"))
+    expect(seen.values.seed).toBe(1234)
+    expect(screen.getByLabelText("Seed (0 = random)")).toHaveFocus()
+    expect(screen.getByLabelText("Seed (0 = random)").tagName).toBe("INPUT")
+  })
+
+  it("the seed takes only non-negative whole numbers", async () => {
+    const seen = renderControls([seed], { seed: 1234 })
+    const input = screen.getByLabelText("Seed (0 = random)")
+
+    // With min 0 the field refuses the minus sign outright.
+    await userEvent.clear(input)
+    await userEvent.type(input, "-5")
+    await userEvent.tab()
+    expect(seen.values.seed).toBe(5)
+    expect(input).toHaveValue("5")
+
+    await userEvent.clear(input)
+    await userEvent.type(input, "12.7")
+    await userEvent.tab()
+    expect(seen.values.seed).toBe(13)
+    expect(input).toHaveValue("13")
+  })
+
+  it("clearing a number field restores its default, not 0", async () => {
+    const seen = renderControls([seed, width], { seed: 77, width: 640 })
+    const widthInput = screen.getByLabelText("Width")
+    await userEvent.clear(widthInput)
+    await userEvent.tab()
+    expect(seen.values.width).toBe(1024)
+    expect(widthInput).toHaveValue("1,024")
+
+    const seedInput = screen.getByLabelText("Seed (0 = random)")
+    await userEvent.clear(seedInput)
+    await userEvent.tab()
+    expect(seen.values.seed).toBe(0)
+    expect(seedInput).toHaveValue("0")
+  })
+
+  it("a typed number past the range is clamped to it", async () => {
+    const seen = renderControls([width], { width: 1024 })
+    const input = screen.getByLabelText("Width")
+    await userEvent.clear(input)
+    await userEvent.type(input, "99999")
+    await userEvent.tab()
+    expect(seen.values.width).toBe(16384)
+    await userEvent.clear(input)
+    await userEvent.type(input, "10")
+    await userEvent.tab()
+    expect(seen.values.width).toBe(64)
+  })
+
+  it("sliders use the model's range and show what is stored", async () => {
+    renderControls([steps, cfg], { steps: 30, cfg: 0.8 })
+    const stepsSlider = sliderInput("Steps")
+    expect(stepsSlider).toHaveAttribute("max", "16")
+    expect(stepsSlider).toHaveAttribute("min", "1")
+    // Out-of-range values display at the bound they are clamped to.
+    expect(stepsSlider).toHaveValue("16")
+    expect(screen.getByText("16")).toBeInTheDocument()
+    const cfgSlider = sliderInput("CFG")
+    expect(cfgSlider).toHaveAttribute("step", "0.1")
+    expect(cfgSlider).toHaveAttribute("max", "10")
+    expect(cfgSlider).toHaveValue("1")
+  })
+
+  it("a slider stores only in-range values", async () => {
+    const seen = renderControls([steps], { steps: 16 })
+    sliderInput("Steps").focus()
+    await userEvent.keyboard("{ArrowRight}")
+    expect(seen.values.steps).toBe(16)
+    await userEvent.keyboard("{Home}")
+    expect(seen.values.steps).toBe(1)
+  })
+
+  it("Flux guidance is a decimal slider in Sampling, not a whole-number box", () => {
+    renderControls([seed, guidance], { guidance: 3.5 })
+    const slider = sliderInput("Guidance")
+    expect(slider).toHaveAttribute("step", "0.1")
+    expect(screen.getByText("3.5")).toBeInTheDocument()
+    expect(screen.queryByText("More")).not.toBeInTheDocument()
+  })
+})

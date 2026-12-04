@@ -57,11 +57,17 @@ export function applyReuseAllSettings(
 
 /**
  * A seed taken from a gallery image, as a number that pins every Generate to
- * it. Null when missing or 0 (0 means a new random seed each time).
+ * it. Null when missing, 0 (0 means a new random seed each time), or not a
+ * seed the Seed control takes (negative, fractional, past the safe integers).
  */
 export function lockedSeed(value: unknown): number | null {
-  const seed = Number(value)
-  return Number.isFinite(seed) && seed !== 0 ? seed : null
+  const seed =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && value.trim() !== ""
+        ? Number(value)
+        : NaN
+  return Number.isSafeInteger(seed) && seed > 0 ? seed : null
 }
 
 /** Toast line telling the user a reused seed now stays fixed. */

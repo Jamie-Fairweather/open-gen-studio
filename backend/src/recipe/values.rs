@@ -52,10 +52,13 @@ pub(crate) fn i64_val(values: &HashMap<String, Value>, key: &str, fallback: i64)
     values.get(key).and_then(value_i64).unwrap_or(fallback)
 }
 
-/// A whole number from a JSON number or numeric string (floats truncate).
+/// A whole number from a JSON number or numeric string (floats truncate). A `u64` too
+/// big for `i64` is `None`, never wrapped negative.
 pub(crate) fn value_i64(v: &Value) -> Option<i64> {
+    if let Some(n) = v.as_u64() {
+        return i64::try_from(n).ok();
+    }
     v.as_i64()
-        .or_else(|| v.as_u64().map(|n| n as i64))
         .or_else(|| v.as_f64().map(|n| n as i64))
         .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
 }

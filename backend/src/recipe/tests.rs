@@ -1,5 +1,6 @@
 use crate::blueprints::ManifestFile;
 use crate::recipe::upscale_tail::usdu_schedule_steps;
+use crate::recipe::values::value_i64;
 use crate::recipe::{compile, stamp_output_prefix};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -914,4 +915,44 @@ fn stamping_leaves_wired_prefixes_and_other_nodes_alone() {
     assert_eq!(g["2"]["inputs"]["filename_prefix"], "bp_job");
     assert_eq!(g["3"]["inputs"]["filename_prefix"], json!(["9", 0]));
     assert_eq!(g["1"]["inputs"], json!({ "seed": 1 }));
+}
+
+#[test]
+fn compile_refuses_out_of_range_settings() {
+    let m = manifest_from(json!({
+        "id": "z-image-turbo",
+        "name": "Z-Image Turbo",
+        "category": "image",
+        "runtime": "comfyui",
+        "arch": "z-image",
+        "defaults": { "steps": 8, "cfg": 1 },
+        "models": [
+            { "filename": "z.safetensors", "path": "diffusion_models", "role": "unet" },
+            { "filename": "q.safetensors", "path": "text_encoders", "role": "text_encoder" },
+            { "filename": "v.safetensors", "path": "vae", "role": "vae" }
+        ]
+    }));
+    let with = |key: &str, value: Value| {
+        HashMap::from([
+            ("prompt".to_string(), json!("a cat")),
+            (key.to_string(), value),
+        ])
+    };
+    assert!(compile(&m, &with("seed", json!(5))).is_ok());
+    let err = compile(&m, &with("seed", json!(-5))).unwrap_err();
+    assert!(err.starts_with("Seed must be between 0 and"), "{err}");
+    // A u64 past i64::MAX used to wrap negative on its way to ComfyUI.
+    let err = compile(&m, &with("seed", json!(u64::MAX))).unwrap_err();
+    assert!(err.starts_with("Seed must be between 0 and"), "{err}");
+    let err = compile(&m, &with("steps", json!(40))).unwrap_err();
+    assert_eq!(err, "Steps must be between 1 and 16, not 40");
+}
+
+#[test]
+fn whole_number_values_never_wrap() {
+    assert_eq!(value_i64(&json!(u64::MAX)), None);
+    assert_eq!(value_i64(&json!(i64::MAX as u64)), Some(i64::MAX));
+    assert_eq!(value_i64(&json!(-3)), Some(-3));
+    assert_eq!(value_i64(&json!(7.9)), Some(7));
+    assert_eq!(value_i64(&json!(" 12 ")), Some(12));
 }

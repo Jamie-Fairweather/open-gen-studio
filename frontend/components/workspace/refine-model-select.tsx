@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/select"
 import type { UpscaleModelInfo } from "@/lib/host"
 import { RefineInstallButton } from "./refine-install-button"
+import { RefineSelectLabel } from "./refine-select-label"
 
 /** Upscale-model picker props: catalog, install status, and output-size readout. */
 export type RefineModelSelectProps = {
@@ -87,17 +88,18 @@ export function RefineModelSelect({
 
   return (
     <>
-      <label className="flex flex-col gap-1">
-        <span className="text-[10px] text-muted-foreground">Upscale model</span>
-        <div className="flex items-center gap-1.5">
-          <Select
-            items={selectItems}
-            value={selectValue}
-            onValueChange={(item) => {
-              if (item) onModelIdChange(item.value)
-            }}
-            disabled={disabled || models.length === 0}
-          >
+      {/* A div, not a label: a wrapping label sent caption clicks to the first button inside. */}
+      <div className="flex flex-col gap-1">
+        <Select
+          items={selectItems}
+          value={selectValue}
+          onValueChange={(item) => {
+            if (item) onModelIdChange(item.value)
+          }}
+          disabled={disabled || models.length === 0}
+        >
+          <RefineSelectLabel>Upscale model</RefineSelectLabel>
+          <div className="flex items-center gap-1.5">
             <SelectTrigger size="sm" className="min-w-0 flex-1">
               <SelectValue />
             </SelectTrigger>
@@ -108,27 +110,27 @@ export function RefineModelSelect({
                 </SelectItem>
               ))}
             </SelectPopup>
-          </Select>
-          {selected && !selected.ready ? (
-            <RefineInstallButton
-              installing={modelInstalling}
-              queued={modelQueued}
-              busy={modelBusy}
-              disabled={disabled}
-              downloadLabel={`Download ${selected.name}`}
-              downloadAriaLabel={`Download ${selected.name}`}
-              queuedAriaLabel={`${selected.name} queued`}
-              installingAriaLabel={`Downloading ${selected.name}`}
-              onInstall={() => onInstallModel(selected.id)}
-            />
-          ) : null}
-        </div>
+            {selected && !selected.ready ? (
+              <RefineInstallButton
+                installing={modelInstalling}
+                queued={modelQueued}
+                busy={modelBusy}
+                disabled={disabled}
+                downloadLabel={`Download ${selected.name}`}
+                downloadAriaLabel={`Download ${selected.name}`}
+                queuedAriaLabel={`${selected.name} queued`}
+                installingAriaLabel={`Downloading ${selected.name}`}
+                onInstall={() => onInstallModel(selected.id)}
+              />
+            ) : null}
+          </div>
+        </Select>
         {selected?.description ? (
           <span className="text-[10px] text-muted-foreground">
             {selected.description}
           </span>
         ) : null}
-      </label>
+      </div>
 
       {outW && outH && width && height ? (
         <p className="font-mono text-[10px] text-muted-foreground tabular-nums">

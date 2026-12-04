@@ -10,6 +10,7 @@ import {
 import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { RefineInstallButton } from "./refine-install-button"
+import { RefineSelectLabel } from "./refine-select-label"
 
 /** USDU toggle/scale/steps props; install kicks when enabling a missing node. */
 export type RefineUsduControlsProps = {
@@ -103,8 +104,7 @@ export function RefineUsduControls({
 
       {usduEnabled ? (
         <div className="flex flex-col gap-3">
-          <label className="flex flex-col gap-1">
-            <span className="text-[10px] text-muted-foreground">Scale</span>
+          <div className="flex flex-col gap-1">
             <Select
               items={scaleItems}
               value={scaleValue}
@@ -114,6 +114,7 @@ export function RefineUsduControls({
               }}
               disabled={disabled}
             >
+              <RefineSelectLabel>Scale</RefineSelectLabel>
               <SelectTrigger size="sm" className="w-full">
                 <SelectValue />
               </SelectTrigger>
@@ -125,7 +126,7 @@ export function RefineUsduControls({
                 ))}
               </SelectPopup>
             </Select>
-          </label>
+          </div>
 
           <div className="flex w-full flex-col gap-1.5">
             <div className="flex items-center justify-between gap-2">

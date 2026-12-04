@@ -1,4 +1,5 @@
 import { DEFAULT_UPSCALE_MODEL_ID } from "@/components/studio/slices/setting-keys"
+import { normalizeControlValues } from "@/lib/control-values"
 import type { LoraStackEntry } from "@/lib/host"
 import type { BuildGenerateValuesInput } from "./types"
 
@@ -36,13 +37,18 @@ export function sentUpscaleModelId(
 export function buildGenerateValues(
   input: BuildGenerateValuesInput
 ): Record<string, unknown> {
+  // Last guard: every number sent is in the Blueprint's range, never junk.
+  const controlValues = normalizeControlValues(
+    input.activeDetail?.controls ?? [],
+    input.controlValues
+  )
   const values: Record<string, unknown> = {
-    ...input.controlValues,
+    ...controlValues,
     prompt: input.prompt.trim(),
   }
 
   const cfgValue = Number(
-    input.controlValues.cfg ??
+    controlValues.cfg ??
       input.activeDetail?.controls?.find((c) => c.id === "cfg")?.default ??
       1
   )

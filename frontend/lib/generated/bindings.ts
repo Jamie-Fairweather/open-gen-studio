@@ -317,6 +317,10 @@ export type Blueprint = {
   requiresCivitaiToken?: boolean
 }
 
+/**
+ *  One Studio control for a Blueprint setting. Number controls carry the range the UI
+ *  enforces and `recipe::compile` checks, so the two never disagree.
+ */
 export type BlueprintControl = {
   id: string
   type: string
@@ -325,6 +329,14 @@ export type BlueprintControl = {
   label?: string
   group?: string
   default?: any
+  /**  Smallest value a number control takes; `None` for text controls. */
+  min?: number | null
+  /**  Largest value a number control takes; `None` for text controls. */
+  max?: number | null
+  /**  Slider and stepper increment of a number control; `None` for text controls. */
+  step?: number | null
+  /**  Whether a number control takes whole numbers only (seed, steps, size). */
+  integer?: boolean
 }
 
 export type BlueprintDetail = {

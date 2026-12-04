@@ -23,6 +23,7 @@ use std::collections::HashMap;
 
 pub use arch_id::RecipeArch;
 pub use controls::synthetic_controls;
+pub(crate) use controls::{check_values, SEED_MAX};
 pub use defaults::{typescript_defaults_consts, ArchDefaults};
 
 use arch::{
@@ -31,6 +32,9 @@ use arch::{
 };
 
 /// Compile a Comfy API workflow from a recipe + live User Mode values.
+///
+/// Number settings are checked against the Blueprint's control ranges first
+/// ([`check_values`]), so a negative seed or 0 steps fails here, not in ComfyUI.
 pub fn compile(manifest: &ManifestFile, values: &HashMap<String, Value>) -> Result<Value, String> {
     let flow = if manifest.flow_type.is_empty() {
         "txt2img"
@@ -52,6 +56,8 @@ pub fn compile(manifest: &ManifestFile, values: &HashMap<String, Value>) -> Resu
             RecipeArch::supported_list()
         ));
     };
+
+    check_values(manifest, values)?;
 
     match arch {
         RecipeArch::ZImage => compile_z_image(manifest, values),

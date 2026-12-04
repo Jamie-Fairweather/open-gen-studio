@@ -129,6 +129,52 @@ describe("buildGenerateValues", () => {
     expect(v.negative).toBe("")
   })
 
+  it("never sends a number outside the control's range, or junk", () => {
+    const v = buildGenerateValues({
+      ...base,
+      controlValues: { cfg: 0.4, seed: -3.2, steps: "" },
+      activeDetail: detail({
+        controls: [
+          {
+            id: "cfg",
+            type: "number",
+            nodeId: "",
+            input: "",
+            default: 3,
+            min: 1,
+            max: 20,
+            step: 0.1,
+          },
+          {
+            id: "seed",
+            type: "number",
+            nodeId: "",
+            input: "",
+            default: 0,
+            min: 0,
+            max: Number.MAX_SAFE_INTEGER,
+            step: 1,
+            integer: true,
+          },
+          {
+            id: "steps",
+            type: "number",
+            nodeId: "",
+            input: "",
+            default: 8,
+            min: 1,
+            max: 16,
+            step: 1,
+            integer: true,
+          },
+        ],
+      }),
+    })
+    expect(v).toMatchObject({ cfg: 1, seed: 0, steps: 8 })
+    // CFG 1 after clamping: the negative is not sent.
+    expect(v.negative).toBeUndefined()
+  })
+
   it("omits usdu fields when usdu disabled", () => {
     const v = buildGenerateValues({
       ...base,

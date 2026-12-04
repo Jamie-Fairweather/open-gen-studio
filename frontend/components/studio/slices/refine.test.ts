@@ -19,7 +19,7 @@ const host = vi.hoisted(() => ({
     removed: 1,
     kept: 0,
     skipped: 0,
-    failed: [],
+    failed: [] as string[],
   })),
 }))
 
@@ -172,7 +172,25 @@ describe("createRefineSlice", () => {
 
     // Its file is shared with another installed LoRA, so it is kept and
     // this LoRA still works: it stays on the stack.
-    host.uninstallLoraVariant.mockResolvedValueOnce({ removed: 0, kept: 1 })
+    host.uninstallLoraVariant.mockResolvedValueOnce({
+      removed: 0,
+      kept: 1,
+      skipped: 0,
+      failed: [],
+    })
+    await store.getState().beginLoraUninstall("detail", "flux")
+    expect(store.getState().loraStack.map((e) => e.id)).toEqual([
+      "detail",
+      "style",
+    ])
+
+    // Its file couldn't be deleted (locked), so it is still there too.
+    host.uninstallLoraVariant.mockResolvedValueOnce({
+      removed: 0,
+      kept: 0,
+      skipped: 0,
+      failed: ["loras/flux/detail.safetensors"],
+    })
     await store.getState().beginLoraUninstall("detail", "flux")
     expect(store.getState().loraStack.map((e) => e.id)).toEqual([
       "detail",

@@ -73,6 +73,7 @@ mod tests {
             filename: filename.into(),
             path: path.into(),
             url: String::new(),
+            sha256: None,
             trigger_words: Vec::new(),
         }
     }

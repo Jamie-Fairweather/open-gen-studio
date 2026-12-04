@@ -499,6 +499,63 @@ mod tests {
     }
 
     #[test]
+    fn the_shipped_flux_1_blueprints_ask_for_a_token_then_the_makers_license() {
+        // Both download from Black Forest Labs' own gated repos (HTTP 401 without a token),
+        // so the app must ask for a token and send the user to accept on BFL's page.
+        let official = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("content")
+            .join("blueprints");
+        let root = temp_root("bp-list-flux1-gate");
+        let installed = InstalledModels::empty(&root.join("models"));
+        let rows: Vec<Blueprint> = list_entries(scan_root(&official), Vec::new())
+            .into_iter()
+            .map(|entry| read_blueprint(entry, &installed, false))
+            .collect();
+
+        for (id, repo) in [
+            ("flux-schnell", "black-forest-labs/FLUX.1-schnell"),
+            ("flux-dev", "black-forest-labs/FLUX.1-dev"),
+        ] {
+            let row = rows.iter().find(|b| b.id == id).unwrap();
+            assert!(row.requires_hf_token, "{id}: the token is asked for first");
+
+            let found = super::super::crud::locate_in(None, Some(&official), id).unwrap();
+            let pending = super::super::install::pending_acceptances(&found.manifest, &installed);
+            assert_eq!(pending.len(), 1, "{id}: one license to accept");
+            let gate = pending[0].gate();
+            assert_eq!(gate.repo, repo);
+            assert_eq!(gate.page_url, format!("https://huggingface.co/{repo}"));
+            // The check asks the repo, at the commit, the unet downloads from.
+            let unet = found
+                .manifest
+                .models
+                .iter()
+                .find(|m| m.role == "unet")
+                .unwrap();
+            let check_dir = gate.check_url.rsplit_once('/').unwrap().0;
+            assert!(
+                unet.url.starts_with(&format!("{check_dir}/")),
+                "{id}: {} is checked at {}",
+                unet.url,
+                gate.check_url
+            );
+
+            // No token, then not accepted, then accepted.
+            let verdict = |answer| super::super::install::check_acceptances(&pending, |_| answer);
+            let no_token = verdict(providers::HfAccess::NoToken).unwrap_err();
+            assert!(no_token.contains("token"), "{id}: {no_token}");
+            let not_accepted = verdict(providers::HfAccess::TermsNotAccepted).unwrap_err();
+            assert!(
+                not_accepted.contains(&gate.page_url),
+                "{id}: {not_accepted}"
+            );
+            assert_eq!(verdict(providers::HfAccess::Granted), Ok(()));
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn a_license_to_accept_on_an_open_mirror_still_lets_its_size_be_read() {
         let mut mirror = model(
             "https://huggingface.co/Comfy-Org/Krea-2/resolve/abc/m.safetensors",

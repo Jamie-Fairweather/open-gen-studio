@@ -9,6 +9,8 @@ const host = vi.hoisted(() => ({
   deleteGalleryItems: vi.fn(async () => {}),
   setGalleryFavorite: vi.fn(async () => {}),
   exportGalleryItems: vi.fn<HostFns["exportGalleryItems"]>(async () => null),
+  saveGalleryItemAs: vi.fn<HostFns["saveGalleryItemAs"]>(async () => null),
+  startGalleryDrag: vi.fn<HostFns["startGalleryDrag"]>(async () => {}),
   revealGalleryItem: vi.fn(async () => ""),
   copyGalleryImageToClipboard: vi.fn(async () => {}),
   listGallery: vi.fn<HostFns["listGallery"]>(async () => ({
@@ -1021,6 +1023,52 @@ describe("export", () => {
     expect(notifyHostError).toHaveBeenCalledWith(
       expect.any(Error),
       "Export failed"
+    )
+  })
+})
+
+describe("save as", () => {
+  it("says where the copy went, and nothing when the dialog is cancelled", async () => {
+    const store = createTestStudioStore()
+    await store.getState().handleSaveGalleryItemAs("a")
+    expect(host.saveGalleryItemAs).toHaveBeenCalledWith("a")
+    expect(notifySuccess).not.toHaveBeenCalled()
+
+    host.saveGalleryItemAs.mockResolvedValueOnce("C:/Pictures/fox.png")
+    await store.getState().handleSaveGalleryItemAs("a")
+    expect(notifySuccess).toHaveBeenCalledWith(
+      "Image saved",
+      "C:/Pictures/fox.png"
+    )
+  })
+
+  it("reports a failed save", async () => {
+    const store = createTestStudioStore()
+    host.saveGalleryItemAs.mockRejectedValueOnce(new Error("disk full"))
+    await store.getState().handleSaveGalleryItemAs("a")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      expect.any(Error),
+      "Couldn't save the image"
+    )
+  })
+})
+
+describe("drag-out", () => {
+  it("hands the images to the host drag", async () => {
+    const store = createTestStudioStore()
+    await store.getState().handleDragOutGalleryItems(["a", "b"])
+    expect(host.startGalleryDrag).toHaveBeenCalledWith(["a", "b"])
+    await store.getState().handleDragOutGalleryItems([])
+    expect(host.startGalleryDrag).toHaveBeenCalledTimes(1)
+  })
+
+  it("reports a drag that could not start", async () => {
+    const store = createTestStudioStore()
+    host.startGalleryDrag.mockRejectedValueOnce(new Error("missing"))
+    await store.getState().handleDragOutGalleryItems(["a"])
+    expect(notifyHostError).toHaveBeenCalledWith(
+      expect.any(Error),
+      "Couldn't drag the image out"
     )
   })
 })

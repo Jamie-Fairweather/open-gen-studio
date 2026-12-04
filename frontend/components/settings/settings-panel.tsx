@@ -18,8 +18,8 @@ import {
 } from "@/components/settings/settings-gpu-card"
 import { SettingsLaunchCard } from "@/components/settings/settings-launch-card"
 import { SettingsModelsCard } from "@/components/settings/settings-models-card"
-import { SettingsNotificationsCard } from "@/components/settings/settings-notifications-card"
 import { SettingsStorageCard } from "@/components/settings/settings-storage-card"
+import { SettingsSwitchCard } from "@/components/settings/settings-switch-card"
 import { SettingsTokenCard } from "@/components/settings/settings-token-card"
 import {
   comfyLaunchOptions,
@@ -43,7 +43,10 @@ import {
   SETTING_GPU_VENDOR,
   SETTING_NVIDIA_PORTABLE_OVERRIDE,
 } from "@/components/studio/slices/helpers"
-import { SETTING_NOTIFY_WHEN_DONE } from "@/components/studio/slices/setting-keys"
+import {
+  SETTING_EXPORT_PARAMETERS,
+  SETTING_NOTIFY_WHEN_DONE,
+} from "@/components/studio/slices/setting-keys"
 
 type SettingsPanelProps = {
   onBrowseModels: () => void
@@ -136,6 +139,9 @@ export function SettingsPanel({
   // On until the user turns it off (no row reads as on).
   const [notifyWhenDone, setNotifyWhenDone] = useState(true)
   const [notifySaving, setNotifySaving] = useState(false)
+  // On until the user turns it off (no row reads as on).
+  const [exportParameters, setExportParameters] = useState(true)
+  const [exportParametersSaving, setExportParametersSaving] = useState(false)
 
   // Re-read when ComfyUI starts or stops: "still running the old options" depends on it.
   // Also after a GPU vendor change, which forgets the chosen card in Rust: a stale copy
@@ -173,6 +179,7 @@ export function SettingsPanel({
         const ov = settings[SETTING_NVIDIA_PORTABLE_OVERRIDE]?.trim()
         setNvidiaOverride(ov === "modern" || ov === "cu126" ? ov : "")
         setNotifyWhenDone(settings[SETTING_NOTIFY_WHEN_DONE] !== "0")
+        setExportParameters(settings[SETTING_EXPORT_PARAMETERS] !== "0")
         setSettingsLoaded(true)
       })
       .catch(() => {
@@ -236,6 +243,18 @@ export function SettingsPanel({
     }
   }
 
+  async function saveExportParameters(next: boolean) {
+    setExportParametersSaving(true)
+    try {
+      await setSetting(SETTING_EXPORT_PARAMETERS, next ? "1" : "0")
+      setExportParameters(next)
+    } catch (e) {
+      notifyHostError(e, "Couldn't save the export setting")
+    } finally {
+      setExportParametersSaving(false)
+    }
+  }
+
   return (
     <>
       <StudioPanel>
@@ -280,10 +299,19 @@ export function SettingsPanel({
               onRestart={onRestartComfy}
             />
           ) : null}
-          <SettingsNotificationsCard
+          <SettingsSwitchCard
+            title="Notify me when work finishes"
+            description="Shows a system notification when images or installs finish while Open Gen Studio is in the background."
             enabled={notifyWhenDone}
             saving={notifySaving || (isTauri() && !settingsLoaded)}
             onChange={(next) => void saveNotifyWhenDone(next)}
+          />
+          <SettingsSwitchCard
+            title="Add prompt and settings to saved images"
+            description="When you export, save as or drag out a PNG, its prompt, negative prompt, seed, steps and other settings go into the file, in the same form as Automatic1111. Sites like Civitai read them from there. Your gallery copy is never changed."
+            enabled={exportParameters}
+            saving={exportParametersSaving || (isTauri() && !settingsLoaded)}
+            onChange={(next) => void saveExportParameters(next)}
           />
           <SettingsTokenCard
             title="Hugging Face"

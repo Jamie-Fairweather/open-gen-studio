@@ -196,6 +196,8 @@ function defaultImpls() {
     setGalleryFavorite: async () => {},
     listGalleryBlueprints: async () => [],
     exportGalleryItems: async () => null,
+    saveGalleryItemAs: async () => null,
+    startGalleryDrag: async () => {},
     revealGalleryItem: async () => "",
     copyGalleryImageToClipboard: async () => {},
     listPrompts: async () => [],

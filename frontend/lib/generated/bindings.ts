@@ -143,7 +143,8 @@ export const commands = {
   /**
    *  Copy the gallery images in `ids` (full resolution, as saved) into a folder the user
    *  picks. `None` when the picker is cancelled. Nothing in that folder is overwritten: a
-   *  name already there gets ` (2)`, ` (3)` … added.
+   *  name already there gets ` (2)`, ` (3)` … added. PNG copies get the prompt and settings
+   *  as A1111-style `parameters` text unless Settings turned that off.
    */
   exportGalleryItems: (ids: string[]) =>
     __TAURI_INVOKE<{
@@ -154,6 +155,26 @@ export const commands = {
       /**  Images that could not be copied (missing, or outside the gallery folder), with why. */
       failed: string[]
     } | null>("export_gallery_items", { ids }),
+  /**
+   *  Save a copy of one gallery image wherever the user picks in a Save dialog, under any
+   *  name (the dialog asks before replacing a file). Returns where it went, or `None` when
+   *  the dialog is cancelled. A PNG gets the prompt and settings as A1111-style
+   *  `parameters` text unless Settings turned that off.
+   */
+  saveGalleryItemAs: (id: string) =>
+    __TAURI_INVOKE<string | null>("save_gallery_item_as", { id }),
+  /**
+   *  Drag the gallery images in `ids` out of the window to Explorer, the desktop or another
+   *  app, as files. Call it from a tile's `dragstart` (with the webview's own drag cancelled)
+   *  while the mouse button is still down; it returns once the images are dropped or the
+   *  drag is cancelled.
+   *
+   *  Only gallery files can be dragged, and only as a copy, so a drop never takes an image
+   *  out of the gallery. A PNG that gets the prompt and settings (see [`gallery_export`])
+   *  is dragged as a copy holding them, written under `tmp/drag-out/` in the data folder.
+   */
+  startGalleryDrag: (ids: string[]) =>
+    __TAURI_INVOKE<null>("start_gallery_drag", { ids }),
   /**  Reveal a gallery file in the OS file manager, or open the gallery folder. */
   revealGalleryItem: (id: string | null) =>
     __TAURI_INVOKE<string>("reveal_gallery_item", { id }),
@@ -1904,6 +1925,11 @@ export type SettingKey =
    *  (or no row) leaves it on.
    */
   | "notify_when_done"
+  /**
+   *  `0` stops Export, Save as and drag-out from writing the prompt and settings into
+   *  PNG copies (A1111-style `parameters` text); anything else (or no row) writes them.
+   */
+  | "export_parameters"
 
 /**  Space one part of the library takes. */
 export type StorageCategory = {

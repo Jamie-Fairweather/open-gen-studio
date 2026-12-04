@@ -40,7 +40,7 @@ function defaultImpls() {
     packThumbnailSrc: (p: string) => `asset://${p}`,
     parseGalleryRecipe: () => null,
     listBlueprints: async () => [],
-    listGallery: async () => [],
+    listGallery: async () => ({ items: [], next: null }),
     listJobs: async () => [],
     listJobQueue: async () => ({ items: [] }),
     listDownloads: async () => ({ active: null, queued: [], history: [] }),
@@ -101,7 +101,12 @@ function defaultImpls() {
     resumeJob: async (id: string) => makeJob({ id }),
     clearJobQueue: async () => {},
     reorderJobQueue: async () => ({ items: [] }),
-    listJobHistory: async () => [],
+    listJobHistory: async () => ({
+      items: [],
+      next: null,
+      total: 0,
+      purgeable: 0,
+    }),
     deleteJobHistoryItem: async () => {},
     clearJobHistory: async () => {},
     listModelFiles: async () => [],
@@ -161,6 +166,12 @@ function defaultImpls() {
   } satisfies Partial<HostFns>
 }
 
+/** Plain values `@/lib/host` exports beside its functions (type-checked against the real ones). */
+const HOST_CONSTANTS = {
+  GALLERY_PAGE_SIZE: 200,
+  HISTORY_PAGE_SIZE: 100,
+} as const satisfies Partial<HostModule>
+
 type DefaultMocks = {
   [K in keyof ReturnType<typeof defaultImpls>]: HostFnMock<K & HostFnName>
 }
@@ -171,9 +182,9 @@ type DefaultMocks = {
  */
 export function createHostMock<O extends Partial<HostFns> = object>(
   overrides: HostOverrides<O> = {} as HostOverrides<O>
-): Omit<DefaultMocks, keyof O> & O {
+): Omit<DefaultMocks, keyof O> & O & typeof HOST_CONSTANTS {
   const mocks = Object.fromEntries(
     Object.entries(defaultImpls()).map(([name, impl]) => [name, vi.fn(impl)])
   ) as unknown as DefaultMocks
-  return { ...mocks, ...overrides }
+  return { ...HOST_CONSTANTS, ...mocks, ...overrides }
 }

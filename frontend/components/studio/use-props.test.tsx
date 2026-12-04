@@ -150,10 +150,51 @@ describe("studio use-*-props", () => {
     expect(result.current.stageSrc).toBeNull()
     expect(result.current.showLiveGhost).toBe(false)
 
+    // Nothing on stage: the lightbox can't open.
     act(() => {
       result.current.setLightboxOpen(true)
     })
+    expect(result.current.lightboxOpen).toBe(false)
+  })
+
+  it("keys the lightbox on what it shows, not on each live frame's URL", () => {
+    const { result, rerender } = renderHook(() => useMediaStageProps())
+    expect(result.current.lightboxKey).toBe("g1")
+
+    act(() => {
+      result.current.setLightboxOpen(true)
+      storeApi.setState({ followLive: true, livePreviewSrc: "/f1.png?t=1" })
+    })
+    rerender()
+    expect(result.current.lightboxKey).toBe("live")
     expect(result.current.lightboxOpen).toBe(true)
+
+    // A new preview frame changes the URL but not the key, so zoom survives.
+    act(() => storeApi.setState({ livePreviewSrc: "/f2.png?t=2" }))
+    rerender()
+    expect(result.current.stageSrc).toBe("/f2.png?t=2")
+    expect(result.current.lightboxKey).toBe("live")
+    expect(result.current.lightboxOpen).toBe(true)
+  })
+
+  it("closes the lightbox for good when the stage empties (a failed job)", () => {
+    previewItem.current = null
+    storeApi.setState({ followLive: true, livePreviewSrc: "/f1.png?t=1" })
+    const { result, rerender } = renderHook(() => useMediaStageProps())
+    act(() => result.current.setLightboxOpen(true))
+    expect(result.current.lightboxOpen).toBe(true)
+
+    // The job fails: live preview cleared, nothing selected.
+    act(() => storeApi.setState({ livePreviewSrc: null }))
+    rerender()
+    expect(result.current.stageSrc).toBeNull()
+    expect(result.current.lightboxOpen).toBe(false)
+
+    // The next run's first frame must not pop the lightbox open by itself.
+    act(() => storeApi.setState({ livePreviewSrc: "/g1.png?t=3" }))
+    rerender()
+    expect(result.current.stageSrc).toBe("/g1.png?t=3")
+    expect(result.current.lightboxOpen).toBe(false)
   })
 
   it("advanced and gallery rail props", () => {

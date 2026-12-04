@@ -2,6 +2,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest"
 import { cleanup, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { useEffect } from "react"
 
 const stage = {
   showLiveStage: false,
@@ -26,6 +27,7 @@ const stage = {
   enterFollowLive: vi.fn(),
   stageSrc: "asset:///a.png" as string | null,
   lightboxOpen: false,
+  lightboxKey: "g1" as string | null,
 }
 
 const advanced = {
@@ -70,8 +72,15 @@ const gallery = {
   onReveal: vi.fn(),
   onReusePrompt: vi.fn(),
   onReuseSettings: vi.fn(),
+  onImageToPrompt: vi.fn(),
   openImageToPrompt: vi.fn(),
+  hasMore: false,
+  onLoadMore: vi.fn(async () => false),
 }
+/** Props of the last GalleryPanel render. */
+let galleryProps: Record<string, unknown> = {}
+/** How many times an ImageLightbox has mounted (a key change remounts it). */
+let lightboxMounts = 0
 
 vi.mock("./use-media-stage-props", () => ({
   useMediaStageProps: () => stage,
@@ -168,7 +177,7 @@ vi.mock("@/components/workspace", () => ({
     <div>{children}</div>
   ),
   GalleryPanel: (props: Record<string, unknown>) => (
-    <div>
+    <div ref={() => void (galleryProps = props)}>
       <button
         type="button"
         onClick={() =>
@@ -187,20 +196,25 @@ vi.mock("@/components/workspace", () => ({
       </button>
     </div>
   ),
-  ImageLightbox: (props: {
+  ImageLightbox: function ImageLightbox(props: {
     onImageToPrompt?: () => void
     onOpenChange: (o: boolean) => void
-  }) => (
-    <button
-      type="button"
-      onClick={() => {
-        props.onImageToPrompt?.()
-        props.onOpenChange(false)
-      }}
-    >
-      lightbox
-    </button>
-  ),
+  }) {
+    useEffect(() => {
+      lightboxMounts += 1
+    }, [])
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          props.onImageToPrompt?.()
+          props.onOpenChange(false)
+        }}
+      >
+        lightbox
+      </button>
+    )
+  },
   StudioPromptBar: () => <div>prompt</div>,
 }))
 vi.mock("./media-stage", () => ({
@@ -214,13 +228,20 @@ vi.mock("@/components/shell", () => ({
   SideRailHandle: ({
     children,
     onClick,
+    count,
     "aria-label": label,
   }: {
     children: React.ReactNode
     onClick: () => void
+    count?: number | string
     "aria-label"?: string
   }) => (
-    <button type="button" onClick={onClick} aria-label={label}>
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={label}
+      data-count={count}
+    >
       {children}
     </button>
   ),
@@ -241,8 +262,10 @@ describe("MediaWorkspace", () => {
     stage.showGalleryRail = true
     stage.previewItem = { id: "g1", path: "/a.png" }
     stage.stageSrc = "asset:///a.png"
+    stage.lightboxKey = "g1"
     advanced.open = true
     gallery.open = true
+    gallery.hasMore = false
     advanced.isInstalled = vi.fn(() => false)
     advanced.controlValues = { width: 512, height: 512 }
   })
@@ -295,7 +318,10 @@ describe("MediaWorkspace", () => {
     expect(advanced.setLoraPickerOpen).toHaveBeenCalledWith(true)
 
     await userEvent.click(r1b.getByText("tip"))
-    expect(gallery.openImageToPrompt).toHaveBeenCalled()
+    expect(gallery.onImageToPrompt).toHaveBeenCalledWith({ path: "/a.png" })
+    // The store's own action, not a fresh arrow each render (tiles stay memoised).
+    expect(galleryProps.onImageToPrompt).toBe(gallery.onImageToPrompt)
+    expect(galleryProps.onLoadMore).toBe(gallery.onLoadMore)
     await userEvent.click(r1b.getByText("live"))
     expect(stage.enterFollowLive).toHaveBeenCalled()
     await userEvent.click(r1b.getByText("lightbox"))
@@ -325,5 +351,39 @@ describe("MediaWorkspace", () => {
     const rMinimal = render(<MediaWorkspace category="image" />)
     expect(rMinimal.queryByText("install-lora")).toBeNull()
     expect(rMinimal.queryByText("lightbox")).toBeNull()
+  })
+
+  it("keeps one lightbox across live frames and remounts it for another image", () => {
+    stage.showLiveStage = true
+    stage.stageSrc = "asset:///live.png?t=1"
+    stage.lightboxKey = "live"
+    lightboxMounts = 0
+    const { rerender } = render(<MediaWorkspace category="image" />)
+    expect(lightboxMounts).toBe(1)
+
+    stage.stageSrc = "asset:///live.png?t=2"
+    rerender(<MediaWorkspace category="image" />)
+    expect(lightboxMounts).toBe(1)
+
+    stage.showLiveStage = false
+    stage.stageSrc = "asset:///a.png"
+    stage.lightboxKey = "g1"
+    rerender(<MediaWorkspace category="image" />)
+    expect(lightboxMounts).toBe(2)
+  })
+
+  it("shows a + on the gallery count while older pages remain", () => {
+    gallery.hasMore = true
+    const { rerender } = render(<MediaWorkspace category="image" />)
+    expect(screen.getByLabelText("Close gallery")).toHaveAttribute(
+      "data-count",
+      "1+"
+    )
+    gallery.hasMore = false
+    rerender(<MediaWorkspace category="image" />)
+    expect(screen.getByLabelText("Close gallery")).toHaveAttribute(
+      "data-count",
+      "1"
+    )
   })
 })

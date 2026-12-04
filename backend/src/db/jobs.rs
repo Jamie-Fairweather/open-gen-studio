@@ -1,6 +1,6 @@
 use rusqlite::{params, OptionalExtension, Row};
 
-use super::{now_secs, Db, GalleryItem, Job, JobStatus};
+use super::{finish_page, now_secs, page_fetch, Db, GalleryItem, Job, JobStatus, PageCursor};
 
 const JOB_COLUMNS: &str = "id, status, kind, params_json, error, created_at, updated_at";
 
@@ -60,8 +60,67 @@ impl Db {
         self.query_jobs(&format!(
             "SELECT {JOB_COLUMNS} FROM jobs
              WHERE status IN ('completed', 'failed', 'cancelled')
-             ORDER BY updated_at DESC, created_at DESC"
+             ORDER BY updated_at DESC, rowid DESC"
         ))
+    }
+
+    /// One page of finished jobs, last finished first (same second: last created first).
+    /// `before` is the previous page's `next` cursor; `None` starts at the newest. Returns
+    /// the jobs and where the following page starts (`None` on the last page).
+    pub fn list_history_page(
+        &self,
+        before: Option<PageCursor>,
+        limit: u32,
+    ) -> Result<(Vec<Job>, Option<PageCursor>), String> {
+        let finished = "status IN ('completed', 'failed', 'cancelled')";
+        let order = "ORDER BY updated_at DESC, rowid DESC";
+        let fetch = page_fetch(limit);
+        let page_row = |row: &Row<'_>| {
+            let job = job_from_row(row)?;
+            let cursor = PageCursor {
+                at: job.updated_at,
+                seq: row.get(7)?,
+            };
+            Ok((job, cursor))
+        };
+        let rows = match before {
+            Some(c) => {
+                let sql = format!(
+                    "SELECT {JOB_COLUMNS}, rowid FROM jobs
+                     WHERE {finished} AND (updated_at, rowid) < (?1, ?2) {order} LIMIT ?3"
+                );
+                let mut stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
+                let rows = stmt
+                    .query_map(params![c.at, c.seq, fetch], page_row)
+                    .map_err(|e| e.to_string())?;
+                rows.collect::<Result<Vec<_>, _>>()
+            }
+            None => {
+                let sql = format!(
+                    "SELECT {JOB_COLUMNS}, rowid FROM jobs WHERE {finished} {order} LIMIT ?1"
+                );
+                let mut stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
+                let rows = stmt
+                    .query_map(params![fetch], page_row)
+                    .map_err(|e| e.to_string())?;
+                rows.collect::<Result<Vec<_>, _>>()
+            }
+        }
+        .map_err(|e| e.to_string())?;
+        Ok(finish_page(rows, limit))
+    }
+
+    /// How many finished jobs there are, and how many of them failed or were cancelled
+    /// (what "Purge cancelled & failed" would remove), across every page.
+    pub fn count_history(&self) -> Result<(u32, u32), String> {
+        self.conn
+            .query_row(
+                "SELECT COUNT(*), COALESCE(SUM(status IN ('failed', 'cancelled')), 0)
+                 FROM jobs WHERE status IN ('completed', 'failed', 'cancelled')",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(|e| e.to_string())
     }
 
     pub fn get_job(&self, id: &str) -> Result<Option<Job>, String> {
@@ -470,5 +529,49 @@ pub(crate) mod tests {
                 .map(|j| j.id)
                 .collect();
         assert_eq!(order, vec![a, c, b]);
+    }
+
+    /// A job walked to `status`, last updated at `updated_at`.
+    fn finished(db: &Db, status: JobStatus, updated_at: i64) -> String {
+        let id = db.create_job("generate", "{}").unwrap().id;
+        walk(db, &id, &[JobStatus::Running, status]);
+        db.conn
+            .execute(
+                "UPDATE jobs SET updated_at = ?1 WHERE id = ?2",
+                params![updated_at, id],
+            )
+            .unwrap();
+        id
+    }
+
+    #[test]
+    fn history_pages_newest_first_skip_active_jobs_and_count_every_page() {
+        let t = temp_db();
+        let done = finished(&t.db, JobStatus::Completed, 300);
+        let failed = finished(&t.db, JobStatus::Failed, 200);
+        // Same second as `failed`, written later: comes first.
+        let cancelled = finished(&t.db, JobStatus::Cancelled, 200);
+        let oldest = finished(&t.db, JobStatus::Completed, 100);
+        t.db.create_job("generate", "{}").unwrap();
+
+        let (first, next) = t.db.list_history_page(None, 2).unwrap();
+        let ids: Vec<_> = first.into_iter().map(|j| j.id).collect();
+        assert_eq!(ids, vec![done, cancelled]);
+
+        let (second, next) = t.db.list_history_page(next, 2).unwrap();
+        let ids: Vec<_> = second.into_iter().map(|j| j.id).collect();
+        assert_eq!(ids, vec![failed, oldest]);
+        assert!(next.is_none(), "the queued job is not history");
+
+        assert_eq!(t.db.count_history().unwrap(), (4, 2));
+    }
+
+    #[test]
+    fn empty_history_counts_zero() {
+        let t = temp_db();
+        assert_eq!(t.db.count_history().unwrap(), (0, 0));
+        let (items, next) = t.db.list_history_page(None, 10).unwrap();
+        assert!(items.is_empty());
+        assert!(next.is_none());
     }
 }

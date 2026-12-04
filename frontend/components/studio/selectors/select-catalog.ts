@@ -19,16 +19,38 @@ export function selectTabBlueprints(s: StudioStore): Blueprint[] {
   return computeTabBlueprints(s.blueprints, s.studioTab)
 }
 
-/** Gallery items for the active studio tab; empty on Creator, Downloads, and Tools. */
+const NO_GALLERY: GalleryItem[] = []
+
+// Per gallery array, per tab. The store swaps in a new array whenever a row changes,
+// so a cached list is never stale, and other store changes (typing, progress ticks)
+// get the same array back without filtering again.
+const tabGalleryCache = new WeakMap<GalleryItem[], Map<string, GalleryItem[]>>()
+
+/**
+ * Gallery items for the active studio tab; empty on Creator, Downloads, and Tools.
+ * Returns the same array until the gallery or the tab changes.
+ */
 export function selectTabGallery(s: StudioStore): GalleryItem[] {
   if (
     s.studioTab === "creator" ||
     s.studioTab === "downloads" ||
-    s.studioTab === "tools"
+    s.studioTab === "tools" ||
+    s.studioTab === "settings"
   ) {
-    return []
+    return NO_GALLERY
   }
-  return s.gallery.filter((item) => galleryItemCategory(item) === s.studioTab)
+  let byTab = tabGalleryCache.get(s.gallery)
+  if (!byTab) {
+    byTab = new Map()
+    tabGalleryCache.set(s.gallery, byTab)
+  }
+  let items = byTab.get(s.studioTab)
+  if (!items) {
+    const tab = s.studioTab
+    items = s.gallery.filter((item) => galleryItemCategory(item) === tab)
+    byTab.set(tab, items)
+  }
+  return items
 }
 
 /** Selected blueprint id if it exists in the tab list; otherwise the tab fallback. */

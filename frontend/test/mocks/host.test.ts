@@ -3,10 +3,14 @@ import * as realHost from "@/lib/host"
 import { createHostMock } from "./host"
 
 describe("createHostMock", () => {
-  it("only mocks functions that @/lib/host still exports", () => {
+  it("only mocks what @/lib/host still exports, keeping each export's kind", () => {
     const real = realHost as Record<string, unknown>
-    for (const name of Object.keys(createHostMock())) {
-      expect(typeof real[name], name).toBe("function")
+    const mock = createHostMock() as Record<string, unknown>
+    for (const name of Object.keys(mock)) {
+      expect(typeof real[name], name).toBe(typeof mock[name])
+      if (typeof mock[name] !== "function") {
+        expect(mock[name], name).toBe(real[name])
+      }
     }
   })
 

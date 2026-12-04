@@ -1,9 +1,10 @@
 use super::gallery::{gallery_file_roots, remove_gallery_files};
 use super::state::AppState;
 use super::util::run_blocking;
-use crate::db::{Job, JobStatus};
+use crate::db::{GalleryItem, Job, JobStatus, PageCursor};
 use crate::gpu_jobs;
-use crate::ipc::JobHistoryItem;
+use crate::ipc::{JobHistoryItem, JobHistoryPage};
+use std::collections::HashMap;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 #[tauri::command]
@@ -13,45 +14,79 @@ pub fn list_jobs(state: State<'_, AppState>) -> Result<Vec<Job>, String> {
     db.list_jobs()
 }
 
+/// Rows a History page holds when the caller does not ask for a size.
+const HISTORY_PAGE: u32 = 100;
+
+/// One page of finished jobs, newest first, each with only its own gallery rows.
+/// `before` is the previous page's `next`; `None` starts at the newest job.
 #[tauri::command]
 #[specta::specta]
-pub async fn list_job_history(app: AppHandle) -> Result<Vec<JobHistoryItem>, String> {
-    run_blocking(move || job_history(&app, &app.state::<AppState>())).await
+pub async fn list_job_history(
+    app: AppHandle,
+    before: Option<PageCursor>,
+    limit: Option<u32>,
+) -> Result<JobHistoryPage, String> {
+    run_blocking(move || {
+        job_history(
+            &app,
+            &app.state::<AppState>(),
+            before,
+            limit.unwrap_or(HISTORY_PAGE),
+        )
+    })
+    .await
 }
 
-fn job_history(app: &AppHandle, state: &AppState) -> Result<Vec<JobHistoryItem>, String> {
-    let (jobs, gallery_by_job) = {
+fn job_history(
+    app: &AppHandle,
+    state: &AppState,
+    before: Option<PageCursor>,
+    limit: u32,
+) -> Result<JobHistoryPage, String> {
+    let (jobs, next, gallery, (total, purgeable)) = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
-        let jobs = db.list_history_jobs()?;
-        let mut gallery_by_job: std::collections::HashMap<String, Vec<_>> =
-            std::collections::HashMap::new();
-        for item in db.list_gallery_with_job()? {
-            if let Some(job_id) = item.job_id.clone() {
-                gallery_by_job.entry(job_id).or_default().push(item);
-            }
-        }
-        (jobs, gallery_by_job)
+        let (jobs, next) = db.list_history_page(before, limit)?;
+        let ids: Vec<String> = jobs.iter().map(|j| j.id.clone()).collect();
+        let gallery = db.list_gallery_for_jobs(&ids)?;
+        (jobs, next, gallery, db.count_history()?)
     };
-    let mut gallery_by_job = gallery_by_job;
-    let mut label_cache: std::collections::HashMap<String, String> =
-        std::collections::HashMap::new();
-    let mut out = Vec::with_capacity(jobs.len());
-    for job in jobs {
-        let gallery_items = gallery_by_job.remove(&job.id).unwrap_or_default();
-        let label = gpu_jobs::label_for_job_cached(app, &job, &mut label_cache);
-        out.push(JobHistoryItem {
+    let mut label_cache = HashMap::new();
+    let items = pair_history_gallery(jobs, gallery, |job| {
+        gpu_jobs::label_for_job_cached(app, job, &mut label_cache)
+    });
+    Ok(JobHistoryPage {
+        items,
+        next,
+        total,
+        purgeable,
+    })
+}
+
+/// Give each job its own gallery rows (kept in the order given) and a `label`.
+fn pair_history_gallery(
+    jobs: Vec<Job>,
+    gallery: Vec<GalleryItem>,
+    mut label: impl FnMut(&Job) -> String,
+) -> Vec<JobHistoryItem> {
+    let mut gallery_by_job: HashMap<String, Vec<GalleryItem>> = HashMap::new();
+    for item in gallery {
+        if let Some(job_id) = item.job_id.clone() {
+            gallery_by_job.entry(job_id).or_default().push(item);
+        }
+    }
+    jobs.into_iter()
+        .map(|job| JobHistoryItem {
+            label: label(&job),
+            gallery_items: gallery_by_job.remove(&job.id).unwrap_or_default(),
             job_id: job.id,
             kind: job.kind,
-            label,
             status: job.status,
             error: job.error,
             params_json: job.params_json,
             created_at: job.created_at,
             updated_at: job.updated_at,
-            gallery_items,
-        });
-    }
-    Ok(out)
+        })
+        .collect()
 }
 
 /// Pause the running GPU job. It holds the lane until resumed or cancelled.

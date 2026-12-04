@@ -14,6 +14,7 @@ import {
   usduNodeReady,
   type Blueprint,
   type BlueprintDetail,
+  type GalleryItem,
   type RuntimeInstall,
   type UpscaleModelInfo,
 } from "@/lib/host"
@@ -138,25 +139,26 @@ export async function runStartupLoad(
 
   let session: StudioSession | null = null
 
-  const applyGallerySelection = (
-    items: Awaited<ReturnType<typeof listGallery>>
-  ) => {
+  const applyGallerySelection = (items: GalleryItem[]) => {
     if (!session) return
-    const galleryIds = new Set(items.map((item) => item.id))
-    if (
-      session.selectedGalleryId &&
-      galleryIds.has(session.selectedGalleryId)
-    ) {
-      useStudioStore.setState({
-        selectedGalleryId: session.selectedGalleryId,
-        followLive: session.followLive,
-      })
-    } else {
-      useStudioStore.setState({
-        selectedGalleryId: null,
-        followLive: true,
-      })
+    const wanted = session.selectedGalleryId
+    const followLive = session.followLive
+    if (wanted && items.some((item) => item.id === wanted)) {
+      useStudioStore.setState({ selectedGalleryId: wanted, followLive })
+      return
     }
+    useStudioStore.setState({ selectedGalleryId: null, followLive: true })
+    // Only the newest page is loaded: an older saved selection is fetched page by
+    // page, and applied only if the user has not picked something in the meantime.
+    if (!wanted || !getStore().galleryNext) return
+    void getStore()
+      .loadGalleryUntil(wanted)
+      .then((found) => {
+        const s = getStore()
+        if (found && s.selectedGalleryId === null && s.followLive) {
+          useStudioStore.setState({ selectedGalleryId: wanted, followLive })
+        }
+      })
   }
 
   // Everything the session gates depend on is set in this one synchronous
@@ -232,9 +234,10 @@ export async function runStartupLoad(
     return { bps, selected }
   })
 
-  const galleryP = listGallery().then((items) => {
+  const galleryP = listGallery().then(({ items, next }) => {
     const s = getStore()
     s.setGallery(items)
+    s.setGalleryNext(next)
     s.setGalleryLoaded(true)
     applyGallerySelection(items)
     tryMarkStartupHydrated()

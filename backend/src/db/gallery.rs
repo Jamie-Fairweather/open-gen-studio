@@ -1,30 +1,78 @@
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, params_from_iter, OptionalExtension, Row};
 
-use super::{now_secs, Db, GalleryItem};
+use super::{finish_page, now_secs, page_fetch, Db, GalleryItem, PageCursor};
+
+const GALLERY_COLUMNS: &str = "id, job_id, path, thumbnail_path, metadata_json, created_at";
+
+fn gallery_from_row(row: &Row<'_>) -> rusqlite::Result<GalleryItem> {
+    Ok(GalleryItem {
+        id: row.get(0)?,
+        job_id: row.get(1)?,
+        path: row.get(2)?,
+        thumbnail_path: row.get(3)?,
+        metadata_json: row.get(4)?,
+        created_at: row.get(5)?,
+    })
+}
+
+/// A gallery row plus its page cursor; the query selects `rowid` as column 6.
+fn gallery_page_row(row: &Row<'_>) -> rusqlite::Result<(GalleryItem, PageCursor)> {
+    let item = gallery_from_row(row)?;
+    let cursor = PageCursor {
+        at: item.created_at,
+        seq: row.get(6)?,
+    };
+    Ok((item, cursor))
+}
 
 impl Db {
-    pub fn list_gallery(&self) -> Result<Vec<GalleryItem>, String> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT id, job_id, path, thumbnail_path, metadata_json, created_at
-                 FROM gallery_items ORDER BY created_at DESC",
-            )
-            .map_err(|e| e.to_string())?;
+    fn query_gallery<P: rusqlite::Params>(
+        &self,
+        sql: &str,
+        params: P,
+    ) -> Result<Vec<GalleryItem>, String> {
+        let mut stmt = self.conn.prepare(sql).map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map([], |row| {
-                Ok(GalleryItem {
-                    id: row.get(0)?,
-                    job_id: row.get(1)?,
-                    path: row.get(2)?,
-                    thumbnail_path: row.get(3)?,
-                    metadata_json: row.get(4)?,
-                    created_at: row.get(5)?,
-                })
-            })
+            .query_map(params, gallery_from_row)
             .map_err(|e| e.to_string())?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())
+    }
+
+    /// One page of the gallery, newest first (rows from the same second: last written
+    /// first). `before` is the previous page's `next` cursor; `None` starts at the newest
+    /// row. Returns the rows and where the following page starts (`None` on the last page).
+    pub fn list_gallery_page(
+        &self,
+        before: Option<PageCursor>,
+        limit: u32,
+    ) -> Result<(Vec<GalleryItem>, Option<PageCursor>), String> {
+        let order = "ORDER BY created_at DESC, rowid DESC";
+        let fetch = page_fetch(limit);
+        let rows = match before {
+            Some(c) => {
+                let sql = format!(
+                    "SELECT {GALLERY_COLUMNS}, rowid FROM gallery_items
+                     WHERE (created_at, rowid) < (?1, ?2) {order} LIMIT ?3"
+                );
+                let mut stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
+                let rows = stmt
+                    .query_map(params![c.at, c.seq, fetch], gallery_page_row)
+                    .map_err(|e| e.to_string())?;
+                rows.collect::<Result<Vec<_>, _>>()
+            }
+            None => {
+                let sql =
+                    format!("SELECT {GALLERY_COLUMNS}, rowid FROM gallery_items {order} LIMIT ?1");
+                let mut stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
+                let rows = stmt
+                    .query_map(params![fetch], gallery_page_row)
+                    .map_err(|e| e.to_string())?;
+                rows.collect::<Result<Vec<_>, _>>()
+            }
+        }
+        .map_err(|e| e.to_string())?;
+        Ok(finish_page(rows, limit))
     }
 
     pub fn add_gallery_item(
@@ -56,19 +104,9 @@ impl Db {
     pub fn get_gallery_item(&self, id: &str) -> Result<Option<GalleryItem>, String> {
         self.conn
             .query_row(
-                "SELECT id, job_id, path, thumbnail_path, metadata_json, created_at
-                 FROM gallery_items WHERE id = ?1",
+                &format!("SELECT {GALLERY_COLUMNS} FROM gallery_items WHERE id = ?1"),
                 params![id],
-                |row| {
-                    Ok(GalleryItem {
-                        id: row.get(0)?,
-                        job_id: row.get(1)?,
-                        path: row.get(2)?,
-                        thumbnail_path: row.get(3)?,
-                        metadata_json: row.get(4)?,
-                        created_at: row.get(5)?,
-                    })
-                },
+                gallery_from_row,
             )
             .optional()
             .map_err(|e| e.to_string())
@@ -105,54 +143,31 @@ impl Db {
     }
 
     pub fn list_gallery_by_job(&self, job_id: &str) -> Result<Vec<GalleryItem>, String> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT id, job_id, path, thumbnail_path, metadata_json, created_at
-                 FROM gallery_items WHERE job_id = ?1 ORDER BY created_at DESC",
-            )
-            .map_err(|e| e.to_string())?;
-        let rows = stmt
-            .query_map(params![job_id], |row| {
-                Ok(GalleryItem {
-                    id: row.get(0)?,
-                    job_id: row.get(1)?,
-                    path: row.get(2)?,
-                    thumbnail_path: row.get(3)?,
-                    metadata_json: row.get(4)?,
-                    created_at: row.get(5)?,
-                })
-            })
-            .map_err(|e| e.to_string())?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())
+        self.query_gallery(
+            &format!(
+                "SELECT {GALLERY_COLUMNS} FROM gallery_items
+                 WHERE job_id = ?1 ORDER BY created_at DESC, rowid DESC"
+            ),
+            params![job_id],
+        )
     }
 
-    /// All gallery rows that still point at a job (for history list join).
-    pub fn list_gallery_with_job(&self) -> Result<Vec<GalleryItem>, String> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT id, job_id, path, thumbnail_path, metadata_json, created_at
-                 FROM gallery_items
-                 WHERE job_id IS NOT NULL
-                 ORDER BY created_at DESC",
-            )
-            .map_err(|e| e.to_string())?;
-        let rows = stmt
-            .query_map([], |row| {
-                Ok(GalleryItem {
-                    id: row.get(0)?,
-                    job_id: row.get(1)?,
-                    path: row.get(2)?,
-                    thumbnail_path: row.get(3)?,
-                    metadata_json: row.get(4)?,
-                    created_at: row.get(5)?,
-                })
-            })
-            .map_err(|e| e.to_string())?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())
+    /// Gallery rows that point at any of `job_ids`, newest first: only the rows one
+    /// History page shows, never the whole gallery.
+    pub fn list_gallery_for_jobs(&self, job_ids: &[String]) -> Result<Vec<GalleryItem>, String> {
+        let mut out = Vec::new();
+        // Stays well under SQLite's bound-parameter limit whatever the page size.
+        for chunk in job_ids.chunks(500) {
+            let marks = vec!["?"; chunk.len()].join(", ");
+            out.extend(self.query_gallery(
+                &format!(
+                    "SELECT {GALLERY_COLUMNS} FROM gallery_items
+                     WHERE job_id IN ({marks}) ORDER BY created_at DESC, rowid DESC"
+                ),
+                params_from_iter(chunk),
+            )?);
+        }
+        Ok(out)
     }
 
     pub fn set_gallery_thumbnail(&self, id: &str, thumbnail_path: &str) -> Result<(), String> {
@@ -222,6 +237,109 @@ mod tests {
         db.add_gallery_item(job_id, &format!("{name}.png"), None, "{}")
             .unwrap()
             .id
+    }
+
+    fn set_created(db: &Db, id: &str, at: i64) {
+        db.conn
+            .execute(
+                "UPDATE gallery_items SET created_at = ?1 WHERE id = ?2",
+                params![at, id],
+            )
+            .unwrap();
+    }
+
+    /// Every page from the newest, `limit` rows at a time, as id lists.
+    fn all_pages(db: &Db, limit: u32) -> Vec<Vec<String>> {
+        let mut pages = Vec::new();
+        let mut before = None;
+        loop {
+            let (items, next) = db.list_gallery_page(before, limit).unwrap();
+            pages.push(items.into_iter().map(|i| i.id).collect());
+            match next {
+                Some(c) => before = Some(c),
+                None => return pages,
+            }
+        }
+    }
+
+    #[test]
+    fn gallery_pages_newest_first_and_break_same_second_ties_by_write_order() {
+        let t = temp_db();
+        // a, b, c share one second; d is older; e is newest.
+        let a = image(&t.db, None, "a");
+        let b = image(&t.db, None, "b");
+        let c = image(&t.db, None, "c");
+        let d = image(&t.db, None, "d");
+        let e = image(&t.db, None, "e");
+        for id in [&a, &b, &c] {
+            set_created(&t.db, id, 100);
+        }
+        set_created(&t.db, &d, 50);
+        set_created(&t.db, &e, 200);
+
+        assert_eq!(
+            all_pages(&t.db, 2),
+            vec![
+                vec![e.clone(), c.clone()],
+                vec![b.clone(), a.clone()],
+                vec![d.clone()]
+            ]
+        );
+        // Exactly one full page: no empty trailing page.
+        assert_eq!(all_pages(&t.db, 5), vec![vec![e, c, b, a, d]]);
+    }
+
+    #[test]
+    fn gallery_page_cursor_ignores_rows_added_after_the_first_page() {
+        let t = temp_db();
+        let old = image(&t.db, None, "old");
+        let older = image(&t.db, None, "older");
+        set_created(&t.db, &old, 20);
+        set_created(&t.db, &older, 10);
+
+        let (first, next) = t.db.list_gallery_page(None, 1).unwrap();
+        assert_eq!(first[0].id, old);
+        // A new image lands while the user scrolls: the next page neither repeats nor skips.
+        image(&t.db, None, "new");
+        let (second, next) = t.db.list_gallery_page(next, 1).unwrap();
+        assert_eq!(second[0].id, older);
+        assert!(next.is_none());
+    }
+
+    #[test]
+    fn gallery_page_limit_is_clamped() {
+        let t = temp_db();
+        image(&t.db, None, "a");
+        image(&t.db, None, "b");
+        let (items, next) = t.db.list_gallery_page(None, 0).unwrap();
+        assert_eq!(items.len(), 1, "a zero limit still returns one row");
+        assert!(next.is_some());
+        let (items, _) = t.db.list_gallery_page(None, u32::MAX).unwrap();
+        assert_eq!(items.len(), 2);
+    }
+
+    #[test]
+    fn list_gallery_for_jobs_returns_only_those_jobs_rows() {
+        let t = temp_db();
+        let j1 = job(&t.db, JobStatus::Completed);
+        let j2 = job(&t.db, JobStatus::Completed);
+        let j3 = job(&t.db, JobStatus::Completed);
+        let a = image(&t.db, Some(&j1), "a");
+        let b = image(&t.db, Some(&j2), "b");
+        image(&t.db, Some(&j3), "c");
+        image(&t.db, None, "loose");
+
+        let mut ids: Vec<_> =
+            t.db.list_gallery_for_jobs(&[j1, j2])
+                .unwrap()
+                .into_iter()
+                .map(|i| i.id)
+                .collect();
+        ids.sort();
+        let mut want = vec![a, b];
+        want.sort();
+        assert_eq!(ids, want);
+        assert!(t.db.list_gallery_for_jobs(&[]).unwrap().is_empty());
     }
 
     #[test]

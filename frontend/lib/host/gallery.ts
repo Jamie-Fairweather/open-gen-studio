@@ -1,21 +1,52 @@
 import { convertFileSrc } from "@tauri-apps/api/core"
 import { commands } from "@/lib/generated/bindings"
-import type { GalleryItem, GalleryRecipe, MediaCategory } from "./types"
+import type {
+  GalleryItem,
+  GalleryPage,
+  GalleryRecipe,
+  MediaCategory,
+  PageCursor,
+} from "./types"
 
-/** Category for tab-scoped galleries. Defaults via metadata, then file extension. */
-export function galleryItemCategory(item: GalleryItem): MediaCategory {
-  const recipe = parseGalleryRecipe(item)
-  if (recipe) return recipe.category
-  const path = item.path.toLowerCase()
+type GalleryInfo = { recipe: GalleryRecipe | null; category: MediaCategory }
+
+// Selectors read every row's recipe on every store change, so each row's metadata is
+// parsed once. Rows are never edited in place (a patch swaps in a new object), so the
+// row object is a safe key, and a dropped row frees its entry.
+const infoCache = new WeakMap<GalleryItem, GalleryInfo>()
+
+function galleryInfo(item: GalleryItem): GalleryInfo {
+  let info = infoCache.get(item)
+  if (!info) {
+    const recipe = readRecipe(item.metadataJson)
+    info = { recipe, category: recipe?.category ?? categoryFromPath(item.path) }
+    infoCache.set(item, info)
+  }
+  return info
+}
+
+function categoryFromPath(path: string): MediaCategory {
   if (/\.(mp4|webm|mov|mkv)$/i.test(path)) return "video"
   if (/\.(mp3|wav|flac|ogg|m4a|aac)$/i.test(path)) return "audio"
   return "image"
 }
 
-/** Parse regenerate settings from a gallery item, if present. */
+/** Category for tab-scoped galleries. Defaults via metadata, then file extension. */
+export function galleryItemCategory(item: GalleryItem): MediaCategory {
+  return galleryInfo(item).category
+}
+
+/**
+ * Regenerate settings from a gallery item, if present. Parsed once per row and
+ * shared by every caller, so the result is frozen: copy it before changing it.
+ */
 export function parseGalleryRecipe(item: GalleryItem): GalleryRecipe | null {
+  return galleryInfo(item).recipe
+}
+
+function readRecipe(metadataJson: string): GalleryRecipe | null {
   try {
-    const meta = JSON.parse(item.metadataJson) as {
+    const meta = JSON.parse(metadataJson) as {
       blueprintId?: unknown
       blueprintName?: unknown
       category?: unknown
@@ -54,15 +85,15 @@ export function parseGalleryRecipe(item: GalleryItem): GalleryRecipe | null {
       return null
     }
 
-    return {
+    return Object.freeze({
       blueprintId,
       blueprintName:
         typeof meta.blueprintName === "string" ? meta.blueprintName : null,
       category,
       runtime: typeof meta.runtime === "string" ? meta.runtime : null,
       prompt,
-      values,
-    }
+      values: Object.freeze(values),
+    })
   } catch {
     return null
   }
@@ -91,9 +122,18 @@ export function bumpPackThumbnails(): void {
   thumbnailVersion += 1
 }
 
-/** Catalog of saved generations via `list_gallery`. */
-export async function listGallery(): Promise<GalleryItem[]> {
-  return commands.listGallery()
+/** Rows per gallery page: a few screens of the rail, small enough to send at once. */
+export const GALLERY_PAGE_SIZE = 200
+
+/**
+ * One page of saved generations via `list_gallery`, newest first. Pass the previous
+ * page's `next` as `before` for the page after it; `next` is null on the last page.
+ */
+export async function listGallery(
+  before: PageCursor | null = null,
+  limit: number = GALLERY_PAGE_SIZE
+): Promise<GalleryPage> {
+  return commands.listGallery(before, limit)
 }
 
 /** Remove a gallery item and its files via `delete_gallery_item`. */

@@ -105,6 +105,52 @@ describe("Vary in the studio store", () => {
     expect(store.getState().varyStrength).toBe(1)
   })
 
+  it("sends the start image to edit in Edit mode, only on a Blueprint that can edit", async () => {
+    const store = readyStore({ arch: "flux2" })
+    store.getState().setStartImage({
+      path: "C:/gallery/sky.png",
+      sourceId: "g1",
+      fitted: true,
+      maskPath: "C:/data/prompt-tools/upload_mask.png",
+    })
+    store.getState().setEditMode(true)
+    store.getState().setPrompt("make the sky purple")
+    await store.getState().handleGenerate()
+    // No strength, mask or outpaint: the prompt says what changes.
+    expect(host.generateImages).toHaveBeenLastCalledWith(
+      "bp1",
+      expect.objectContaining({
+        prompt: "make the sky purple",
+        img2img: { path: "C:/gallery/sky.png", edit: true, sourceId: "g1" },
+      }),
+      1
+    )
+
+    // An edit needs its words, unlike a Vary.
+    store.getState().setPrompt("  ")
+    await store.getState().handleGenerate()
+    expect(host.generateImages).toHaveBeenCalledTimes(1)
+    expect(notifyInfo).toHaveBeenLastCalledWith(
+      "Prompt required",
+      expect.stringContaining("make the sky purple"),
+      "generate"
+    )
+
+    // A Blueprint whose arch can't edit varies the picture instead.
+    store.setState({
+      detail: { id: "bp1", arch: "sdxl", controls: [] } as never,
+      prompt: "a red fox",
+    })
+    await store.getState().handleGenerate()
+    expect(host.generateImages).toHaveBeenLastCalledWith(
+      "bp1",
+      expect.objectContaining({
+        img2img: expect.not.objectContaining({ edit: true }),
+      }),
+      1
+    )
+  })
+
   it("asks for an image before an img2img Blueprint generates", async () => {
     const store = readyStore({ flowType: "img2img" })
     await store.getState().handleGenerate()
@@ -212,8 +258,11 @@ describe("Vary in the studio store", () => {
       })
     )
     const item = makeGalleryItem({ id: "g7", path: "C:/gallery/g7.png" })
+    store.getState().setEditMode(true)
     store.getState().handleVaryGalleryImage(item)
 
+    // Vary was asked for, so Edit mode goes off.
+    expect(store.getState().editMode).toBe(false)
     expect(push).toHaveBeenCalledWith("/image")
     expect(store.getState().startImage).toEqual({
       path: "C:/gallery/g7.png",

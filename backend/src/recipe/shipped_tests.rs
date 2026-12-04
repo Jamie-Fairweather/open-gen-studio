@@ -2473,10 +2473,19 @@ fn one_text_encoder_is_never_wired_into_every_slot() {
 #[test]
 fn rejects_unsupported_flows_and_arches() {
     let cases = [
-        ("flowType", json!("edit"), "unsupported flowType 'edit'"),
-        // An img2img or inpaint Blueprint with nothing to start from.
+        (
+            "flowType",
+            json!("outpaint"),
+            "unsupported flowType 'outpaint'",
+        ),
+        // An img2img, inpaint or edit Blueprint with nothing to start from.
         ("flowType", json!("img2img"), "starts from an image"),
         ("flowType", json!("inpaint"), "starts from an image"),
+        (
+            "flowType",
+            json!("edit"),
+            "edits a picture. Pick one to edit first",
+        ),
         ("arch", json!(""), "blueprint missing arch"),
         ("arch", json!("dalle"), "unsupported arch 'dalle'"),
     ];
@@ -2490,6 +2499,163 @@ fn rejects_unsupported_flows_and_arches() {
         let err = compile(&manifest, &ui_values(&manifest)).unwrap_err();
         assert!(err.contains(want), "{field}: {err}");
     }
+}
+
+/// `values` with an edit the run has staged: edit `START_IMAGE` (of `START_SIZE`) as the
+/// prompt says.
+fn with_edit(mut values: HashMap<String, Value>) -> HashMap<String, Value> {
+    values.insert(
+        "img2img".into(),
+        json!({
+            "path": "C:/gallery/start.png",
+            "edit": true,
+            "image": START_IMAGE,
+            "imageSize": { "width": START_SIZE.0, "height": START_SIZE.1 }
+        }),
+    );
+    values
+}
+
+#[test]
+fn a_flux2_edit_compiles_to_the_official_template_graph() {
+    // Comfy-Org/workflow_templates `templates/image_flux2.json` (e0f5574): LoadImage ->
+    // ImageScaleToTotalPixels (lanczos, 1 megapixel, resolution steps 1) -> VAEEncode ->
+    // ReferenceLatent on FluxGuidance's conditioning -> BasicGuider, and GetImageSize of the
+    // scaled picture sizes EmptyFlux2LatentImage and Flux2Scheduler. Everything else is the
+    // text-to-image graph: a new image sampled from noise, not a partial denoise.
+    let manifest = load("flux2-dev");
+    let txt2img = compile_ok("flux2-dev", &manifest, &ui_values(&manifest));
+    let graph = compile_ok(
+        "flux2-dev edit",
+        &manifest,
+        &with_edit(ui_values(&manifest)),
+    );
+
+    let mut want = txt2img.clone();
+    want["600"] = json!({ "class_type": "LoadImage", "inputs": { "image": START_IMAGE } });
+    want["601"] = json!({
+        "class_type": "ImageScaleToTotalPixels",
+        "inputs": {
+            "upscale_method": "lanczos",
+            "megapixels": 1.0,
+            "resolution_steps": 1,
+            "image": ["600", 0]
+        }
+    });
+    want["602"] = json!({ "class_type": "GetImageSize", "inputs": { "image": ["601", 0] } });
+    want["603"] = json!({
+        "class_type": "VAEEncode",
+        "inputs": { "pixels": ["601", 0], "vae": ["3", 0] }
+    });
+    want["604"] = json!({
+        "class_type": "ReferenceLatent",
+        "inputs": { "conditioning": ["5", 0], "latent": ["603", 0] }
+    });
+    want["8"]["inputs"]["conditioning"] = json!(["604", 0]);
+    for sized in ["6", "10"] {
+        want[sized]["inputs"]["width"] = json!(["602", 0]);
+        want[sized]["inputs"]["height"] = json!(["602", 1]);
+    }
+    assert_eq!(graph, want);
+
+    // The template's sampling: the shipped Blueprint already matches it.
+    assert_eq!(class_of(&graph, "5"), "FluxGuidance");
+    assert_eq!(graph["5"]["inputs"]["guidance"].as_f64(), Some(4.0));
+    assert_eq!(class_of(&graph, "8"), "BasicGuider");
+    assert_eq!(graph["9"]["inputs"]["sampler_name"], "euler");
+    assert_eq!(graph["10"]["inputs"]["steps"].as_i64(), Some(20));
+    assert_eq!(link_of(&graph, "11", "latent_image"), Some(("6", 0)));
+    assert_eq!(class_of(&graph, "6"), "EmptyFlux2LatentImage");
+    for class in ["ImageScale", "SplitSigmasDenoise", "SetLatentNoiseMask"] {
+        assert!(nodes_of_class(&graph, class).is_empty(), "{class}");
+    }
+}
+
+#[test]
+fn a_flux2_edit_works_with_loras_and_each_upscaler() {
+    let manifest = load("flux2-dev");
+    for (name, upscale) in upscale_options() {
+        let label = format!("flux2-dev edit + {name}");
+        let mut values = with_loras(with_edit(ui_values(&manifest)));
+        values.insert("upscale".into(), upscale);
+        let graph = compile_ok(&label, &manifest, &values);
+        let tip = assert_lora_chain(&label, &graph);
+
+        // The sampler's guider reads the picture, with the LoRA'd model.
+        let (guider, _) = link_of(&graph, "11", "guider").expect("sampler guider");
+        let (reference, _) = link_of(&graph, guider, "conditioning").expect("conditioning");
+        assert_eq!(class_of(&graph, reference), "ReferenceLatent", "{label}");
+        assert_eq!(link_of(&graph, reference, "conditioning"), Some(("5", 0)));
+        assert_eq!(link_of(&graph, guider, "model"), Some((tip.as_str(), 0)));
+        assert_eq!(
+            nodes_of_class(&graph, "ReferenceLatent").len(),
+            1,
+            "{label}"
+        );
+
+        // Ultimate SD Upscale refines each tile with the plain conditioning, never steered
+        // toward the whole picture; its own schedule keeps the tile size.
+        for usdu in nodes_of_class(&graph, "UltimateSDUpscaleGuider") {
+            let (tiles, _) = link_of(&graph, usdu, "guider").expect("usdu guider");
+            assert_ne!(tiles, guider, "{label}");
+            assert_eq!(link_of(&graph, tiles, "conditioning"), Some(("5", 0)));
+            assert_eq!(link_of(&graph, tiles, "model"), Some((tip.as_str(), 0)));
+            let (split, _) = link_of(&graph, usdu, "sigmas").expect("usdu sigmas");
+            let (scheduler, _) = link_of(&graph, split, "sigmas").expect("tile schedule");
+            assert!(graph[scheduler]["inputs"]["width"].is_number(), "{label}");
+        }
+    }
+}
+
+#[test]
+fn an_edit_needs_an_arch_that_edits_and_a_staged_picture() {
+    // Every other shipped arch refuses an edit, saying which models can't.
+    for id in shipped_ids() {
+        let manifest = load(&id);
+        let profile = arch_profile(RecipeArch::parse(&manifest.arch).expect("shipped arch"));
+        let values = with_edit(ui_values(&manifest));
+        if profile.edit.is_some() {
+            compile_ok(&id, &manifest, &values);
+            continue;
+        }
+        let err = compile(&manifest, &values).expect_err(&format!("{id} compiled an edit"));
+        assert!(
+            err.contains("Edit doesn't work with") && err.contains(profile.label),
+            "{id}: {err}"
+        );
+        // Checked with the flow too, so a queued job fails at once.
+        assert_eq!(super::check_flow(&manifest, &values).unwrap_err(), err);
+    }
+
+    let mut manifest = load("flux2-dev");
+    // The Studio's request, not yet staged by the run.
+    let mut values = ui_values(&manifest);
+    values.insert(
+        "img2img".into(),
+        json!({ "path": "C:/gallery/start.png", "edit": true }),
+    );
+    let err = compile(&manifest, &values).unwrap_err();
+    assert!(err.contains("not loaded into ComfyUI"), "{err}");
+    // An edit with a mask is refused, not quietly turned into an inpaint.
+    values.insert(
+        "img2img".into(),
+        json!({ "path": "a.png", "edit": true, "maskPath": "C:/uploads/m.png" }),
+    );
+    let err = compile(&manifest, &values).unwrap_err();
+    assert!(err.contains("can't use a mask or an outpaint"), "{err}");
+
+    // An edit Blueprint needs a picture sent to edit; with one it compiles like any other.
+    manifest.flow_type = "edit".into();
+    let err = compile(&manifest, &ui_values(&manifest)).unwrap_err();
+    assert!(err.contains("Pick one to edit first"), "{err}");
+    let err = compile(&manifest, &with_img2img(ui_values(&manifest), 0.5)).unwrap_err();
+    assert!(err.contains("Switch the picture to Edit"), "{err}");
+    let graph = compile_ok(
+        "edit Blueprint",
+        &manifest,
+        &with_edit(ui_values(&manifest)),
+    );
+    assert_eq!(nodes_of_class(&graph, "ReferenceLatent").len(), 1);
 }
 
 #[test]

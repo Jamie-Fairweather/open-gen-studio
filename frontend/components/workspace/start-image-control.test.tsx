@@ -217,6 +217,69 @@ describe("StartImageControl", () => {
     ).toBeInTheDocument()
   })
 
+  it("offers Edit only where the Blueprint can edit", async () => {
+    const onEditingChange = vi.fn()
+    const props = {
+      ...controlProps(),
+      src: "asset://C:/gallery/a.png",
+      onEditMask: vi.fn(),
+    }
+    const { rerender } = render(<StartImageControl {...props} />)
+    // A Blueprint that can't edit offers Vary alone.
+    expect(
+      screen.queryByRole("group", { name: "Vary or edit" })
+    ).not.toBeInTheDocument()
+
+    rerender(<StartImageControl {...props} onEditingChange={onEditingChange} />)
+    const vary = screen.getByRole("button", { name: "Vary" })
+    const edit = screen.getByRole("button", { name: "Edit" })
+    expect(vary).toHaveAttribute("aria-pressed", "true")
+    expect(edit).toHaveAttribute("aria-pressed", "false")
+    await userEvent.click(edit)
+    expect(onEditingChange).toHaveBeenCalledWith(true)
+  })
+
+  it("in Edit mode asks for words, with no strength or mask", async () => {
+    const onEditingChange = vi.fn()
+    render(
+      <StartImageControl
+        {...controlProps()}
+        src="asset://C:/gallery/a.png"
+        mode="inpaint"
+        onEditMask={vi.fn()}
+        onClearMask={vi.fn()}
+        onInpaintAreaChange={vi.fn()}
+        editing
+        onEditingChange={onEditingChange}
+      />
+    )
+    // The chip says Edit, with no strength: an edit redraws nothing.
+    expect(screen.getByText("Edit", { selector: "span" })).toBeInTheDocument()
+    expect(screen.queryByText(/%/)).not.toBeInTheDocument()
+    expect(screen.getByText(/make the sky purple/)).toBeInTheDocument()
+    for (const hidden of [
+      "How much to change",
+      "Edit mask and canvas",
+      "Vary the whole image",
+    ]) {
+      expect(screen.queryByText(hidden)).not.toBeInTheDocument()
+    }
+    expect(
+      screen.queryByRole("group", { name: "Inpaint area" })
+    ).not.toBeInTheDocument()
+    // Change, Paste and Remove still work on the picture.
+    expect(screen.getByRole("button", { name: /Change/ })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole("button", { name: "Vary" }))
+    expect(onEditingChange).toHaveBeenCalledWith(false)
+  })
+
+  it("picks a picture to edit when there is none in Edit mode", () => {
+    render(<StartImageControl {...controlProps()} editing />)
+    expect(
+      screen.getByRole("button", { name: "Pick a picture to edit" })
+    ).toHaveTextContent("Edit")
+  })
+
   it("pastes an image to start from with Paste, or Ctrl+V on the control", async () => {
     const onPasteImage = vi.fn()
     const { rerender } = render(
@@ -297,6 +360,16 @@ describe("StartImageControl", () => {
         mode="outpaint"
         onEditMask={vi.fn()}
         onClearMask={vi.fn()}
+      />
+    )
+    await expectNoAxeViolations()
+    cleanup()
+    render(
+      <StartImageControl
+        {...controlProps()}
+        src="asset://C:/gallery/a.png"
+        editing
+        onEditingChange={vi.fn()}
       />
     )
     await expectNoAxeViolations()
@@ -433,5 +506,35 @@ describe("PromptBar start image", () => {
     const bar = screen.getByLabelText("Prompt").closest(".rounded-3xl")!
     dropOn(bar, [png()])
     expect(onStartImageFile).not.toHaveBeenCalled()
+  })
+
+  it("asks what to change while editing a picture", () => {
+    const props = {
+      ...barProps(),
+      onStartImageFile: vi.fn(),
+      onEditingChange: vi.fn(),
+    }
+    const { rerender } = render(
+      <PromptBar {...props} startImageSrc="asset://C:/gallery/a.png" editing />
+    )
+    expect(screen.getByLabelText("Prompt")).toHaveAttribute(
+      "placeholder",
+      "Say what to change, like “make the sky purple”."
+    )
+    expect(
+      screen.getByRole("group", { name: "Vary or edit" })
+    ).toBeInTheDocument()
+
+    // A Vary, or Edit mode with no picture yet, describes a whole image.
+    for (const extra of [
+      { startImageSrc: "asset://C:/gallery/a.png", editing: false },
+      { startImageSrc: null, editing: true },
+    ]) {
+      rerender(<PromptBar {...props} {...extra} />)
+      expect(screen.getByLabelText("Prompt")).toHaveAttribute(
+        "placeholder",
+        "Describe the image you want to create."
+      )
+    }
   })
 })

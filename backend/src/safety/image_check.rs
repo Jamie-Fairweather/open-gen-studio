@@ -64,7 +64,8 @@ pub(crate) fn applies(source: CatalogOrigin, uses_a_picture: bool) -> bool {
 }
 
 /// True when a generate's values start it from a picture: a Vary start image (with an
-/// inpaint mask or an outpaint, or neither), a ControlNet control image or a style reference.
+/// inpaint mask or an outpaint, or neither, or sent to edit), a ControlNet control image or
+/// a style reference.
 ///
 /// # Errors
 /// When one of those settings is not valid (the queue check refuses it first).
@@ -219,12 +220,13 @@ pub(crate) mod tests {
             "img2img",
             json!({ "path": "C:/g/a.png", "outpaint": { "top": 64, "right": 0, "bottom": 0, "left": 0 } }),
         );
+        let edit = picture("img2img", json!({ "path": "C:/g/a.png", "edit": true }));
         let style = picture("styleReference", json!({ "path": "C:/g/s.png" }));
         let control = picture(
             "controlnet",
             json!({ "path": "C:/g/c.png", "controlType": "canny", "model": "canny.safetensors" }),
         );
-        for job in [&vary, &inpaint, &outpaint, &style, &control] {
+        for job in [&vary, &inpaint, &outpaint, &edit, &style, &control] {
             assert_eq!(uses_a_picture(job), Ok(true), "{job:?}");
         }
 

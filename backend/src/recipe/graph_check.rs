@@ -28,6 +28,7 @@ const STYLE_MODEL: &str = "STYLE_MODEL";
 const IPADAPTER: &str = "IPADAPTER";
 const POSE_KEYPOINT: &str = "POSE_KEYPOINT";
 const STRING: &str = "STRING";
+const INT: &str = "INT";
 /// A link input that takes any type (`*` in ComfyUI), such as PreviewAny's `source`.
 const ANY: &str = "*";
 
@@ -91,6 +92,12 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         "ConditioningZeroOut" | "FluxGuidance" => {
             spec(&[CONDITIONING], &[("conditioning", CONDITIONING)])
         }
+        // `latent` is optional in ComfyUI (without it the node passes the conditioning
+        // through); an edit always wires it.
+        "ReferenceLatent" => spec(
+            &[CONDITIONING],
+            &[("conditioning", CONDITIONING), ("latent", LATENT)],
+        ),
         "CLIPVisionEncode" => spec(
             &[CLIP_VISION_OUTPUT],
             &[("clip_vision", CLIP_VISION), ("image", IMAGE)],
@@ -125,9 +132,13 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
             ],
         ),
         // Latents.
-        "EmptyLatentImage" | "EmptySD3LatentImage" | "EmptyFlux2LatentImage" => {
-            spec(&[LATENT], &[])
-        }
+        "EmptyLatentImage" | "EmptySD3LatentImage" => spec(&[LATENT], &[]),
+        // An edit links the size to its picture's (`GetImageSize`).
+        "EmptyFlux2LatentImage" => Some(NodeSpec {
+            outputs: &[LATENT],
+            links: &[],
+            optional_links: &[("width", INT), ("height", INT)],
+        }),
         "SetLatentNoiseMask" => spec(&[LATENT], &[("samples", LATENT), ("mask", MASK)]),
         // Sampling.
         "KSampler" => spec(
@@ -141,7 +152,13 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         ),
         "RandomNoise" => spec(&[NOISE], &[]),
         "KSamplerSelect" => spec(&[SAMPLER], &[]),
-        "Flux2Scheduler" | "Ideogram4Scheduler" => spec(&[SIGMAS], &[]),
+        "Ideogram4Scheduler" => spec(&[SIGMAS], &[]),
+        // An edit links the size to its picture's, as on the empty latent.
+        "Flux2Scheduler" => Some(NodeSpec {
+            outputs: &[SIGMAS],
+            links: &[],
+            optional_links: &[("width", INT), ("height", INT)],
+        }),
         "SplitSigmasDenoise" => spec(&[SIGMAS, SIGMAS], &[("sigmas", SIGMAS)]),
         "BasicGuider" => spec(
             &[GUIDER],
@@ -168,7 +185,11 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         ),
         // Images.
         "LoadImage" => spec(&[IMAGE, MASK], &[]),
-        "ImageScale" | "ImageCrop" | "ImageBlur" | "Canny" => spec(&[IMAGE], &[("image", IMAGE)]),
+        "ImageScale" | "ImageScaleToTotalPixels" | "ImageCrop" | "ImageBlur" | "Canny" => {
+            spec(&[IMAGE], &[("image", IMAGE)])
+        }
+        // width, height, batch_size.
+        "GetImageSize" => spec(&[INT, INT, INT], &[("image", IMAGE)]),
         // `mask` is optional in ComfyUI; the compiler always wires it.
         "ImageCompositeMasked" => spec(
             &[IMAGE],

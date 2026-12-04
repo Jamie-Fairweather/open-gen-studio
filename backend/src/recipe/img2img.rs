@@ -5,7 +5,8 @@
 //! the job's size, and encodes it in that latent's place. The sampler then only redraws the
 //! last `denoise` part of its schedule, so the result keeps the start image's layout and
 //! colours; at denoise 1 it is a new image. A Vary with a painted mask or an outpaint
-//! repaints only part of the image ([`super::inpaint`]).
+//! repaints only part of the image ([`super::inpaint`]). An Edit sends its picture the same
+//! way, but the picture goes into the conditioning instead ([`super::edit`]).
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -61,6 +62,10 @@ pub enum RecipeFlow {
     /// An existing image, redrawn only under a painted mask or in an outpaint's new border
     /// ([`Img2ImgRequest::repaints`]).
     Inpaint,
+    /// A new image made from an existing one and an instruction in the prompt ("make the
+    /// sky purple"), on archs whose profile edits ([`Img2ImgRequest::edit`],
+    /// [`super::edit`]).
+    Edit,
 }
 
 impl RecipeFlow {
@@ -69,6 +74,7 @@ impl RecipeFlow {
         RecipeFlow::Txt2Img,
         RecipeFlow::Img2Img,
         RecipeFlow::Inpaint,
+        RecipeFlow::Edit,
     ];
 
     /// The `flowType` id.
@@ -77,6 +83,7 @@ impl RecipeFlow {
             RecipeFlow::Txt2Img => "txt2img",
             RecipeFlow::Img2Img => "img2img",
             RecipeFlow::Inpaint => "inpaint",
+            RecipeFlow::Edit => "edit",
         }
     }
 
@@ -86,6 +93,7 @@ impl RecipeFlow {
             "" | "txt2img" => Some(RecipeFlow::Txt2Img),
             "img2img" => Some(RecipeFlow::Img2Img),
             "inpaint" => Some(RecipeFlow::Inpaint),
+            "edit" => Some(RecipeFlow::Edit),
             _ => None,
         }
     }
@@ -100,9 +108,11 @@ impl RecipeFlow {
     }
 
     /// The flow a job compiles as. Any recipe can start from an image, so a job that sends
-    /// `values.img2img` is img2img whatever its Blueprint's `flowType`, and inpaint when that
-    /// image has a mask or an outpaint. A Blueprint whose `flowType` is `img2img` needs an
-    /// image; one whose `flowType` is `inpaint` needs an image with a mask or an outpaint.
+    /// `values.img2img` is img2img whatever its Blueprint's `flowType`, inpaint when that
+    /// image has a mask or an outpaint, and edit when it is sent to edit. A Blueprint whose
+    /// `flowType` is `img2img` needs an image; one whose `flowType` is `inpaint` needs an
+    /// image with a mask or an outpaint; one whose `flowType` is `edit` needs an image to
+    /// edit. Whether the Blueprint's arch can edit is checked with it ([`super::check_flow`]).
     ///
     /// # Errors
     /// When `flow_type` is not a supported flow, `values.img2img` is not valid, or the
@@ -116,16 +126,24 @@ impl RecipeFlow {
             )
         })?;
         let flow = match read_img2img(values)? {
+            Some(request) if request.edit => RecipeFlow::Edit,
             Some(request) if request.repaints() => RecipeFlow::Inpaint,
             Some(_) => RecipeFlow::Img2Img,
             None => RecipeFlow::Txt2Img,
         };
         match (declared, flow) {
+            (RecipeFlow::Edit, RecipeFlow::Txt2Img) => {
+                Err("This Blueprint edits a picture. Pick one to edit first.".into())
+            }
             (RecipeFlow::Img2Img | RecipeFlow::Inpaint, RecipeFlow::Txt2Img) => Err(
                 "This Blueprint starts from an image. Pick one to start from first.".into(),
             ),
-            (RecipeFlow::Inpaint, RecipeFlow::Img2Img) => Err(
+            (RecipeFlow::Inpaint, RecipeFlow::Img2Img | RecipeFlow::Edit) => Err(
                 "This Blueprint repaints part of an image. Paint a mask or extend the canvas first."
+                    .into(),
+            ),
+            (RecipeFlow::Edit, RecipeFlow::Img2Img | RecipeFlow::Inpaint) => Err(
+                "This Blueprint edits a picture from your words. Switch the picture to Edit first."
                     .into(),
             ),
             _ => Ok(flow),
@@ -133,7 +151,8 @@ impl RecipeFlow {
     }
 }
 
-/// What the Studio sends as `values.img2img` to start a generate from an image ("Vary").
+/// What the Studio sends as `values.img2img` to start a generate from an image ("Vary"), or
+/// to edit one ("Edit", with [`Img2ImgRequest::edit`] set).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Img2ImgRequest {
@@ -161,6 +180,13 @@ pub struct Img2ImgRequest {
     /// outpaint always samples the whole canvas.
     #[serde(default)]
     pub inpaint_area: Option<InpaintArea>,
+    /// Edit: make a new image from this one as the prompt says ("make the sky purple")
+    /// rather than redraw it ([`RecipeFlow::Edit`]). The image goes into the conditioning as
+    /// a reference and the new image is sampled from noise at its shape, so `denoise` is not
+    /// used and a mask or an outpaint is refused. Missing or false is a Vary. Only archs
+    /// whose profile edits take it ([`super::ArchProfile::edit`]).
+    #[serde(default)]
+    pub edit: bool,
 }
 
 impl Img2ImgRequest {
@@ -207,6 +233,12 @@ pub fn read_img2img(values: &HashMap<String, Value>) -> Result<Option<Img2ImgReq
     }
     if let Some(outpaint) = &request.outpaint {
         outpaint.check()?;
+    }
+    if request.edit && request.repaints() {
+        return Err(
+            "Edit changes the picture from your words, so it can't use a mask or an outpaint. Remove them, or switch back to Vary."
+                .into(),
+        );
     }
     Ok(Some(request))
 }
@@ -274,7 +306,7 @@ pub fn inpaint_output_size(values: &HashMap<String, Value>) -> Option<(u32, u32)
 }
 
 /// The start image's size the run staged, if any.
-fn staged_size(values: &HashMap<String, Value>) -> Option<(u32, u32)> {
+pub(crate) fn staged_size(values: &HashMap<String, Value>) -> Option<(u32, u32)> {
     let size = values.get(IMG2IMG_KEY)?.get(STAGED_SIZE_KEY)?;
     let side = |key: &str| {
         size.get(key)
@@ -310,17 +342,26 @@ fn staged_file(
         .ok_or_else(|| missing.to_string())
 }
 
+/// The start image's copy in ComfyUI's `input` folder, as the run staged it for a job that
+/// sends `values.img2img` (an Edit reads its picture from it too).
+///
+/// # Errors
+/// When the run has not staged it.
+pub(crate) fn staged_start_image(values: &HashMap<String, Value>) -> Result<String, String> {
+    staged_file(
+        values,
+        STAGED_IMAGE_KEY,
+        "The image to start from was not loaded into ComfyUI.",
+    )
+}
+
 /// The request and its staged image (and mask) an img2img job compiles with; `None` for
 /// txt2img.
 fn staged_img2img(values: &HashMap<String, Value>) -> Result<Option<StagedImg2Img>, String> {
     let Some(request) = read_img2img(values)? else {
         return Ok(None);
     };
-    let image = staged_file(
-        values,
-        STAGED_IMAGE_KEY,
-        "The image to start from was not loaded into ComfyUI.",
-    )?;
+    let image = staged_start_image(values)?;
     let mask = match request.mask() {
         Some(_) => Some(staged_file(
             values,
@@ -371,7 +412,8 @@ pub(crate) fn inpaint_plan(values: &HashMap<String, Value>) -> Result<Option<Inp
 /// With a mask or an outpaint, only the masked part is repainted and pasted back onto the
 /// start image at its own size ([`super::inpaint`]; the empty latent already has the
 /// inpaint's working size, [`super::inpaint::fit_job_to_inpaint`]). A txt2img job's graph
-/// is returned unchanged.
+/// is returned unchanged, and so is an edit's: its picture is a reference, not a start
+/// latent ([`super::edit::finish_with_edit`]).
 ///
 /// # Errors
 /// When `values.img2img` is not valid or not staged, or the wiring names a missing node.
@@ -380,7 +422,7 @@ pub(crate) fn finish_with_img2img(
     values: &HashMap<String, Value>,
     wiring: &RecipeWiring,
 ) -> Result<Value, String> {
-    let Some(staged) = staged_img2img(values)? else {
+    let Some(staged) = staged_img2img(values)?.filter(|s| !s.request.edit) else {
         return Ok(graph);
     };
     let plan = inpaint_plan(values)?;
@@ -557,11 +599,52 @@ mod tests {
             Ok(RecipeFlow::Txt2Img)
         );
 
-        let err = RecipeFlow::of_job("edit", &vary).unwrap_err();
+        let err = RecipeFlow::of_job("outpaint", &vary).unwrap_err();
         assert_eq!(
             err,
-            "unsupported flowType 'edit' (supported: txt2img, img2img, inpaint)"
+            "unsupported flowType 'outpaint' (supported: txt2img, img2img, inpaint, edit)"
         );
+    }
+
+    #[test]
+    fn an_edit_request_makes_the_job_an_edit() {
+        let edit = with(json!({ "path": "C:/gallery/a.png", "edit": true }));
+        let vary = with(json!({ "path": "C:/gallery/a.png", "edit": false }));
+        // Any recipe can be sent an edit; whether its arch edits is checked with it.
+        for declared in ["", "txt2img", "img2img", "edit"] {
+            assert_eq!(RecipeFlow::of_job(declared, &edit), Ok(RecipeFlow::Edit));
+        }
+        assert_eq!(RecipeFlow::of_job("", &vary), Ok(RecipeFlow::Img2Img));
+
+        // An edit Blueprint needs a picture, sent to edit.
+        let err = RecipeFlow::of_job("edit", &HashMap::new()).unwrap_err();
+        assert_eq!(
+            err,
+            "This Blueprint edits a picture. Pick one to edit first."
+        );
+        let err =
+            RecipeFlow::of_job("edit", &with(json!({ "path": " ", "edit": true }))).unwrap_err();
+        assert!(err.contains("No image to start from"), "{err}");
+        let err = RecipeFlow::of_job("edit", &vary).unwrap_err();
+        assert!(err.contains("Switch the picture to Edit"), "{err}");
+        // An inpaint Blueprint repaints under a mask, which an edit never has.
+        let err = RecipeFlow::of_job("inpaint", &edit).unwrap_err();
+        assert!(err.contains("repaints part of an image"), "{err}");
+
+        // An edit changes the whole picture: a mask or an outpaint is refused.
+        for bad in [
+            json!({ "path": "a.png", "edit": true, "maskPath": "C:/uploads/m.png" }),
+            json!({ "path": "a.png", "edit": true, "outpaint": { "top": 64 } }),
+        ] {
+            let err = RecipeFlow::of_job("", &with(bad.clone())).unwrap_err();
+            assert!(
+                err.contains("can't use a mask or an outpaint"),
+                "{bad}: {err}"
+            );
+        }
+        // A blank mask and an outpaint of nothing are none.
+        let blank = with(json!({ "path": "a.png", "edit": true, "maskPath": "", "outpaint": {} }));
+        assert_eq!(RecipeFlow::of_job("", &blank), Ok(RecipeFlow::Edit));
     }
 
     #[test]
@@ -713,6 +796,7 @@ mod tests {
             mask_path: None,
             outpaint: None,
             inpaint_area: None,
+            edit: false,
         };
         let sent = serde_json::to_value(&request).unwrap();
         assert_eq!(
@@ -723,7 +807,8 @@ mod tests {
                 "sourceId": null,
                 "maskPath": null,
                 "outpaint": null,
-                "inpaintArea": null
+                "inpaintArea": null,
+                "edit": false
             })
         );
         assert_eq!(read_img2img(&with(sent)), Ok(Some(request.clone())));
@@ -751,6 +836,15 @@ mod tests {
         let read = read_img2img(&with(around)).unwrap().unwrap();
         assert_eq!(read.inpaint_area, Some(InpaintArea::Mask));
         let junk = json!({ "path": "a.png", "inpaintArea": "everything" });
+        assert!(read_img2img(&with(junk)).is_err());
+
+        // The Studio sends an edit with no strength: it doesn't redraw the picture.
+        let edit = json!({ "path": "C:/gallery/a.png", "sourceId": "g1", "edit": true });
+        let read = read_img2img(&with(edit)).unwrap().unwrap();
+        assert!(read.edit);
+        assert!(!read.repaints());
+        assert_eq!(read.source_id.as_deref(), Some("g1"));
+        let junk = json!({ "path": "a.png", "edit": "yes" });
         assert!(read_img2img(&with(junk)).is_err());
     }
 

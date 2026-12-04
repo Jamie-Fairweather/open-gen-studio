@@ -3,6 +3,7 @@
 //! user dropped, pasted or picked (an upload) is read, never any other file on disk.
 
 use super::gallery::ensure_under_gallery;
+use crate::blueprints::ManifestFile;
 use crate::prompt_tools::StagedInput;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -109,14 +110,18 @@ pub(super) fn stage_start_image(
 
 /// The values a generate's images are saved with: `values` as the job ran them, except
 /// that an inpaint records its real size (the start image plus the outpaint, from the
-/// staged `compile_values`) rather than the size its repainted part was sampled at, so the
-/// info panel and the exported parameters say what the file is.
+/// staged `compile_values`) rather than the size its repainted part was sampled at, and an
+/// edit of `manifest` the size of its picture as scaled (not the size picked in the
+/// Studio), so the info panel and the exported parameters say what the file is.
 pub(super) fn saved_values(
+    manifest: &ManifestFile,
     values: &HashMap<String, serde_json::Value>,
     compile_values: &HashMap<String, serde_json::Value>,
 ) -> HashMap<String, serde_json::Value> {
     let mut saved = values.clone();
-    if let Some((width, height)) = crate::recipe::inpaint_output_size(compile_values) {
+    let size = crate::recipe::inpaint_output_size(compile_values)
+        .or_else(|| crate::recipe::edit_output_size(manifest, compile_values));
+    if let Some((width, height)) = size {
         saved.insert("width".into(), serde_json::json!(width));
         saved.insert("height".into(), serde_json::json!(height));
     }
@@ -158,8 +163,23 @@ mod tests {
         assert_eq!(start_image_source_id(&HashMap::new()), None);
     }
 
+    /// A Blueprint of `arch` with no models: enough for the saved size, which reads only
+    /// the arch.
+    fn blueprint(arch: &str) -> ManifestFile {
+        serde_json::from_value(json!({
+            "id": "t", "name": "T", "category": "image", "runtime": "comfyui", "arch": arch
+        }))
+        .unwrap()
+    }
+
     #[test]
     fn an_inpaint_is_saved_at_the_start_image_size_plus_the_outpaint() {
+        let sdxl = blueprint("sdxl");
+        let saved_values =
+            |values: &HashMap<String, serde_json::Value>,
+             compile: &HashMap<String, serde_json::Value>| {
+                saved_values(&sdxl, values, compile)
+            };
         let job = |img2img| {
             HashMap::from([
                 ("width".to_string(), json!(1168)),
@@ -195,5 +215,27 @@ mod tests {
         assert_eq!(saved_values(&vary, &staged(vary.clone())), vary);
         let noise = HashMap::from([("width".to_string(), json!(1024))]);
         assert_eq!(saved_values(&noise, &noise), noise);
+    }
+
+    #[test]
+    fn an_edit_is_saved_at_its_picture_size_as_scaled() {
+        let job = HashMap::from([
+            ("width".to_string(), json!(1024)),
+            ("height".to_string(), json!(1024)),
+            (
+                "img2img".to_string(),
+                json!({ "path": "a.png", "sourceId": "g1", "edit": true }),
+            ),
+        ]);
+        let mut staged = job.clone();
+        crate::recipe::set_img2img_image(&mut staged, "oga_img2img_1.png", (4000, 3000)).unwrap();
+        let saved = saved_values(&blueprint("flux2"), &job, &staged);
+        // 4000 x 3000 at about a megapixel, on Flux.2's 16-pixel grid.
+        assert_eq!(
+            (saved["width"].clone(), saved["height"].clone()),
+            (json!(1168), json!(880))
+        );
+        assert_eq!(saved["img2img"], job["img2img"]);
+        assert_eq!(start_image_source_id(&job), Some("g1".into()));
     }
 }

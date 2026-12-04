@@ -244,6 +244,42 @@ describe("ControlNetControls", () => {
     await expectNoAxeViolations(container)
   })
 
+  it("offers the preprocessors' Uninstall while they are on disk", async () => {
+    const onUninstall = vi.fn(async () => {})
+    const preprocessors = {
+      name: "ControlNet preprocessors",
+      description: "Installs again with the next photo.",
+      onUninstall,
+    }
+    const { container, rerender } = render(
+      <ControlNetControls {...props({ preprocessors })} />
+    )
+    await userEvent.click(
+      screen.getByRole("button", { name: "Uninstall ControlNet preprocessors" })
+    )
+    expect(
+      await screen.findByText("Installs again with the next photo.")
+    ).toBeInTheDocument()
+    await userEvent.click(screen.getByRole("button", { name: "Uninstall" }))
+    expect(onUninstall).toHaveBeenCalled()
+    await expectNoAxeViolations(container)
+
+    // A disabled panel disables it too.
+    rerender(
+      <ControlNetControls {...props({ preprocessors, disabled: true })} />
+    )
+    expect(
+      screen.getByRole("button", { name: "Uninstall ControlNet preprocessors" })
+    ).toBeDisabled()
+
+    rerender(<ControlNetControls {...props({ preprocessors: null })} />)
+    expect(
+      screen.queryByRole("button", {
+        name: "Uninstall ControlNet preprocessors",
+      })
+    ).toBeNull()
+  })
+
   it("lists the catalog the first time a ControlNet Blueprint shows", () => {
     const onLoadCatalog = vi.fn()
     const { rerender } = render(

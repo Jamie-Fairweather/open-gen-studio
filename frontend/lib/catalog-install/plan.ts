@@ -46,6 +46,15 @@ export async function planCatalogInstall(
     return { action: "proceed" }
   }
 
+  if (row.kind === "control-model") {
+    // Same token and terms gates as a gated Blueprint (SD 3.5 ControlNets, Flux Redux).
+    if (!input.controlModel?.gatedUrls.length) return { action: "proceed" }
+    if (!tokens.huggingface) {
+      return { action: "gate", need: { type: "hf-token" } }
+    }
+    return planGatedTerms(row.id, input)
+  }
+
   if (row.kind !== "blueprint") return { action: "proceed" }
 
   const blueprint = input.blueprint
@@ -56,10 +65,18 @@ export async function planCatalogInstall(
     return { action: "gate", need: { type: "civitai-token" } }
   }
   if (!blueprint?.requiresHfToken) return { action: "proceed" }
+  return planGatedTerms(row.id, input)
+}
 
-  const repos = input.collectGatedRepos
-    ? await input.collectGatedRepos(row.id)
-    : []
+/**
+ * The gated-terms gate for row `id`, once a HF token is there: ask Hugging Face about each
+ * of its gated repos and stop at the ones it hasn't let in.
+ */
+async function planGatedTerms(
+  id: string,
+  input: PlanCatalogInstallInput
+): Promise<PlanCatalogInstallResult> {
+  const repos = input.collectGatedRepos ? await input.collectGatedRepos(id) : []
   // Nothing identifiable to accept: the download itself reports what went wrong.
   if (repos.length === 0) return { action: "proceed" }
   const access: HfAccess[] = input.checkGatedAccess

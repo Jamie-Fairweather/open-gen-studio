@@ -38,6 +38,7 @@ const cbs = await vi.hoisted(async () => {
     galleryDel: make(),
     loras: make(),
     upscalers: make(),
+    customNodes: make(),
     listBlueprints: vi.fn(async () => [makeBlueprint({ id: "bp1" })]),
     listLoras: vi.fn(async () => [makeLoraPack({ id: "l1" })]),
     listUpscalers: vi.fn(async () => [makeUpscaler({ id: "u1" })]),
@@ -72,6 +73,7 @@ vi.mock("@/lib/host", async () => {
     onGalleryDeleted: cbs.galleryDel.on,
     onLorasUpdated: cbs.loras.on,
     onUpscalersUpdated: cbs.upscalers.on,
+    onCustomNodesUpdated: cbs.customNodes.on,
     listBlueprints: cbs.listBlueprints,
     listLoras: cbs.listLoras,
     listUpscalers: cbs.listUpscalers,
@@ -502,6 +504,35 @@ describe("registerHostListeners", () => {
     // Other rows leave the ControlNet lists alone.
     cbs.catalog.emit({ spec: BLUEPRINT, stage: "done", message: "Flux" })
     expect(refreshControlModels).toHaveBeenCalledTimes(3)
+    cleanupHostListeners(handles)
+  })
+
+  it("lists the custom nodes again when one is installed or removed", async () => {
+    const store = createTestStudioStore()
+    const loadCustomNodes = vi.fn(async () => {})
+    store.setState({ loadCustomNodes })
+    const handles = registerHostListeners(() => store.getState())
+    await vi.waitFor(() => expect(cbs.customNodes.get()).toBeTruthy())
+
+    cbs.customNodes.emit("ipadapter")
+    expect(loadCustomNodes).toHaveBeenCalledTimes(1)
+
+    // A Retry from Downloads ends like any other row.
+    const spec = { kind: "custom-node", id: "controlnet_aux" } as const
+    cbs.catalog.emit({
+      spec,
+      stage: "done",
+      message: "ControlNet preprocessors",
+    })
+    expect(notifySuccess).toHaveBeenLastCalledWith(
+      "Ready",
+      "ControlNet preprocessors"
+    )
+    cbs.catalog.emit({ spec, stage: "error", message: "pip failed" })
+    expect(notifyHostError).toHaveBeenLastCalledWith(
+      "pip failed",
+      "Install failed"
+    )
     cleanupHostListeners(handles)
   })
 

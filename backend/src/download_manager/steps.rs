@@ -86,6 +86,8 @@ enum StepWork {
     QwenVlDeps,
     /// Install SUPIR's Python packages.
     SupirDeps,
+    /// Install the ControlNet preprocessors' Python packages and weights (after their node).
+    ControlNetAuxPrepare,
     /// Install the custom nodes Blueprint `id` needs.
     BlueprintNodes {
         /// The Blueprint.
@@ -144,6 +146,7 @@ impl StepWork {
                     "blueprint_nodes" => Ok(Self::BlueprintNodes {
                         id: text("id").ok_or("blueprint id missing")?.to_string(),
                     }),
+                    "controlnet_aux_prepare" => Ok(Self::ControlNetAuxPrepare),
                     "runtime_extract" => {
                         runtime_engine().map(|()| Self::RuntimeExtract { force: force() })
                     }
@@ -264,6 +267,7 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
         StepWork::GitNode { pin_id } => upscale::ensure_pinned_node(app, &pin_id),
         StepWork::QwenVlDeps => prompt_tools::install_qwenvl_python_deps(app),
         StepWork::SupirDeps => upscale::prepare_supir(app),
+        StepWork::ControlNetAuxPrepare => crate::control_models::ensure_preprocessors(app),
         StepWork::BlueprintNodes { id } => {
             // Checked again here: the pack on disk may have changed (or a Mine pack now
             // shadows the Official one) since the job was planned.
@@ -560,6 +564,13 @@ mod tests {
             Ok(StepWork::BlueprintNodes {
                 id: "flux-dev".into()
             })
+        );
+        assert_eq!(
+            parse(
+                DownloadStepKind::Action,
+                json!({ "action": "controlnet_aux_prepare" })
+            ),
+            Ok(StepWork::ControlNetAuxPrepare)
         );
         let runtime = |action: &str, force: Option<bool>| {
             let mut spec = json!({ "action": action, "engine": comfy::ENGINE });

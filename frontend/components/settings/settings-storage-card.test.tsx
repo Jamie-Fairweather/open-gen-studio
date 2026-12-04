@@ -106,7 +106,7 @@ describe("SettingsStorageCard", () => {
     const onExtraUninstalled = vi.fn()
     render(<SettingsStorageCard onExtraUninstalled={onExtraUninstalled} />)
     const list = await screen.findByRole("list", {
-      name: "Upscalers and Prompt Tools",
+      name: "Optional add-ons",
     })
     expect(within(list).getByText("4x UltraSharp")).toBeTruthy()
     expect(within(list).getByText("· 17.00 GB")).toBeTruthy()
@@ -185,7 +185,7 @@ describe("SettingsStorageCard", () => {
   it("leaves the section out when nothing is installed", async () => {
     render(<SettingsStorageCard />)
     await screen.findByText("49.00 GB used by your library.")
-    expect(screen.queryByText("Upscalers and Prompt Tools")).toBeNull()
+    expect(screen.queryByText("Optional add-ons")).toBeNull()
   })
 
   it("shows space by category and what can be freed", async () => {

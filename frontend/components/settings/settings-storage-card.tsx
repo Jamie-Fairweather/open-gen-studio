@@ -202,14 +202,14 @@ export function SettingsStorageCard({
 
           {report.extras.length > 0 ? (
             <div className="mt-4">
-              <p className="text-xs font-medium">Upscalers and Prompt Tools</p>
+              <p className="text-xs font-medium">Optional add-ons</p>
               <p className="mt-1 text-xs text-muted-foreground">
                 Kept until you uninstall them. Files another Blueprint or tool
                 still needs stay, and you can install any of them again later.
               </p>
               <ul
                 className="mt-2 flex flex-col gap-2"
-                aria-label="Upscalers and Prompt Tools"
+                aria-label="Optional add-ons"
               >
                 {report.extras.map((extra) => (
                   <ExtraRow

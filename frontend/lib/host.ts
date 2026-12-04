@@ -71,6 +71,7 @@ export type {
   UpscaleModelInfo,
   UpscaleRequest,
   ControlModelInfo,
+  CustomNodeInfo,
   StyleReference,
   StyleReferenceRequest,
   OfficialBlueprint,
@@ -109,6 +110,7 @@ export {
   onDownloadManager,
   onLorasUpdated,
   onUpscalersUpdated,
+  onCustomNodesUpdated,
   onJobProgress,
   onJobQueue,
   onJobHistory,
@@ -259,4 +261,4 @@ export {
   usduNodeReady,
 } from "./host/upscale"
 
-export { listControlModels } from "./host/control-models"
+export { listControlModels, listCustomNodes } from "./host/control-models"

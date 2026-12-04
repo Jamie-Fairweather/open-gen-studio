@@ -9,9 +9,10 @@
 //! - old copies a library move couldn't delete (`app_paths::move_leftovers`);
 //! - the ComfyUI archive kept for Reinstall, while no runtime install runs.
 //!
-//! Upscalers, the SUPIR node and the Prompt Tools model are listed on their own
-//! ([`StorageExtra`]): their catalogs always list their files, so they are never "unused",
-//! and each one is removed by its Catalog row's Uninstall.
+//! Upscalers, ControlNet and style reference models, the app's optional custom nodes and
+//! the Prompt Tools model are listed on their own ([`StorageExtra`]): their catalogs always
+//! list their files, so they are never "unused", and each one is removed by its Catalog
+//! row's Uninstall.
 
 mod scan;
 pub mod wipe;
@@ -87,8 +88,8 @@ pub struct StorageCleanup {
     pub items: Vec<String>,
 }
 
-/// An installed upscaler, the SUPIR node or the Prompt Tools model, which Storage offers to
-/// uninstall (see the module docs).
+/// An installed upscaler, ControlNet or style reference model, optional custom node or the
+/// Prompt Tools model, which Storage offers to uninstall (see the module docs).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct StorageExtra {
@@ -113,8 +114,9 @@ pub struct StorageReport {
     pub total_bytes: u64,
     /// What can be freed now; only kinds with something to free.
     pub cleanups: Vec<StorageCleanup>,
-    /// Installed upscalers, a left-over SUPIR node and the Prompt Tools model, each with
-    /// its own Uninstall.
+    /// Installed upscalers, ControlNet and style reference models, optional custom nodes
+    /// (a left-over SUPIR node, Ultimate SD Upscale, the ControlNet preprocessors,
+    /// IP-Adapter) and the Prompt Tools model, each with its own Uninstall.
     pub extras: Vec<StorageExtra>,
     /// Every place "Remove all app data" deletes from.
     pub data_locations: Vec<String>,
@@ -309,23 +311,31 @@ fn doomed(app: &AppHandle, kind: CleanupKind, library: &Path) -> Result<Vec<Doom
 /// What Storage calls the Prompt Tools model.
 const PROMPT_TOOLS_NAME: &str = "Prompt Tools (Qwen3-VL-8B)";
 
-/// Installed upscalers, the SUPIR node and the Prompt Tools model in the open library.
+/// The extras in the open library.
 fn extras(app: &AppHandle) -> Result<Vec<StorageExtra>, String> {
     let installed = InstalledModels::load(app)?;
-    let supir_node = upscale::managed_node_dir(app, upscale::SUPIR_NODE_ID);
-    Ok(extra_rows(&installed, supir_node.as_deref()))
+    Ok(extra_rows(&installed, |pin_id| {
+        upscale::managed_node_dir(app, pin_id)
+    }))
 }
 
-/// The extras to list, given the ledger `installed` and where the SUPIR node is installed
-/// (`supir_node`, whether or not it is there):
+/// The extras to list, given the ledger `installed` and where each managed custom node is
+/// installed (`node_dir` by pin id, whether or not it is there; `None` without a ComfyUI):
 /// - each upscaler whose weights are installed;
-/// - each ControlNet or style reference row that is installed, or partly installed with a
-///   download no installed row shares ([`crate::control_models::installed_entries`]);
 /// - the SUPIR node when it is on disk with no SUPIR model installed (a SUPIR model's own
 ///   Uninstall takes it otherwise);
+/// - Ultimate SD Upscale when its node is on disk;
+/// - each ControlNet or style reference row that is installed, or partly installed with a
+///   download no installed row shares ([`crate::control_models::installed_entries`]);
+/// - the ControlNet preprocessors and the IP-Adapter node when on disk (their weights live
+///   in the node folder, so its size counts them);
 /// - the Prompt Tools model while any of its recorded downloads is on disk, so a partial
 ///   install can be freed too.
-fn extra_rows(installed: &InstalledModels, supir_node: Option<&Path>) -> Vec<StorageExtra> {
+fn extra_rows(
+    installed: &InstalledModels,
+    node_dir: impl Fn(&str) -> Option<PathBuf>,
+) -> Vec<StorageExtra> {
+    let on_disk = |pin_id: &str| node_dir(pin_id).filter(|dir| dir.exists());
     let models = installed.root();
     let mut rows: Vec<StorageExtra> = upscale::installed_models(installed)
         .into_iter()
@@ -337,16 +347,25 @@ fn extra_rows(installed: &InstalledModels, supir_node: Option<&Path>) -> Vec<Sto
             bytes: scan::tree_size(&models.join(rel)),
         })
         .collect();
-    if let Some(dir) = supir_node.filter(|d| d.exists()) {
+    if let Some(dir) = on_disk(upscale::SUPIR_NODE_ID) {
         if upscale::supir_node_left_over(installed, true) {
             rows.push(StorageExtra {
                 spec: DownloadSpec::Upscale {
                     id: upscale::SUPIR_NODE_ID.into(),
                 },
                 name: "SUPIR node".into(),
-                bytes: scan::tree_size(dir),
+                bytes: scan::tree_size(&dir),
             });
         }
+    }
+    if let Some(dir) = on_disk(upscale::USDU_NODE_ID) {
+        rows.push(StorageExtra {
+            spec: DownloadSpec::Upscale {
+                id: upscale::USDU_NODE_ID.into(),
+            },
+            name: "Ultimate SD Upscale".into(),
+            bytes: scan::tree_size(&dir),
+        });
     }
     // ControlNet and style reference models: installed rows and partial ones. A shared
     // encoder counts in the size of each installed row that lists it.
@@ -363,6 +382,15 @@ fn extra_rows(installed: &InstalledModels, supir_node: Option<&Path>) -> Vec<Sto
                 .map(|f| scan::tree_size(&models.join(f.rel_path())))
                 .sum(),
         });
+    }
+    for (id, name) in crate::control_models::custom_nodes() {
+        if let Some(dir) = on_disk(id) {
+            rows.push(StorageExtra {
+                spec: DownloadSpec::CustomNode { id: (*id).into() },
+                name: (*name).into(),
+                bytes: scan::tree_size(&dir),
+            });
+        }
     }
     let prompt_tools_bytes: u64 = prompt_tools::download_files()
         .iter()
@@ -425,7 +453,9 @@ pub fn report(app: &AppHandle) -> Result<StorageReport, String> {
         });
     }
     let extras = extras(app).unwrap_or_else(|e| {
-        log::warn!("storage: couldn't list upscalers and Prompt Tools: {e}");
+        log::warn!(
+            "storage: couldn't list upscalers, ControlNet models, nodes and Prompt Tools: {e}"
+        );
         Vec::new()
     });
     Ok(StorageReport {
@@ -580,8 +610,9 @@ mod tests {
         ];
         let installed = InstalledModels::new(models.clone(), rows.clone());
 
+        let nodes = |pin_id: &str| (pin_id == "supir").then(|| node.clone());
         // No SUPIR node on disk yet.
-        let extras = extra_rows(&installed, Some(&node));
+        let extras = extra_rows(&installed, nodes);
         let listed: Vec<(&str, u64)> = extras.iter().map(|e| (e.name.as_str(), e.bytes)).collect();
         assert_eq!(
             listed,
@@ -599,7 +630,7 @@ mod tests {
         // A SUPIR node with no SUPIR model is a left-over, listed with its size.
         fs::create_dir_all(&node).unwrap();
         fs::write(node.join("nodes.py"), vec![0u8; 5]).unwrap();
-        let extras = extra_rows(&installed, Some(&node));
+        let extras = extra_rows(&installed, nodes);
         let node_row = extras
             .iter()
             .find(|e| e.spec == DownloadSpec::Upscale { id: "supir".into() })
@@ -616,7 +647,7 @@ mod tests {
             9,
         ));
         let installed = InstalledModels::new(models.clone(), with_supir);
-        let ids: Vec<String> = extra_rows(&installed, Some(&node))
+        let ids: Vec<String> = extra_rows(&installed, nodes)
             .into_iter()
             .filter_map(|e| match e.spec {
                 DownloadSpec::Upscale { id } => Some(id),
@@ -627,7 +658,53 @@ mod tests {
 
         // Nothing installed, no ComfyUI: nothing listed.
         let empty = InstalledModels::empty(&base.join("nothing"));
-        assert!(extra_rows(&empty, None).is_empty());
+        assert!(extra_rows(&empty, |_| None).is_empty());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn extras_list_each_optional_node_that_is_on_disk() {
+        let base = crate::user_packs::tests::temp_root("storage-extra-nodes");
+        let custom_nodes = base.join("custom_nodes");
+        let dir =
+            |pin_id: &str| crate::pins::node_pin(pin_id).map(|pin| custom_nodes.join(pin.folder));
+        let installed = InstalledModels::empty(&base.join("models"));
+        // ComfyUI is there but none of the nodes is: nothing to list.
+        assert!(extra_rows(&installed, dir).is_empty());
+
+        for (pin_id, bytes) in [("usdu", 3), ("controlnet_aux", 11), ("ipadapter", 7)] {
+            let node = dir(pin_id).unwrap();
+            fs::create_dir_all(&node).unwrap();
+            fs::write(node.join("nodes.py"), vec![0u8; bytes]).unwrap();
+        }
+        let listed: Vec<(DownloadSpec, String, u64)> = extra_rows(&installed, dir)
+            .into_iter()
+            .map(|e| (e.spec, e.name, e.bytes))
+            .collect();
+        assert_eq!(
+            listed,
+            vec![
+                (
+                    DownloadSpec::Upscale { id: "usdu".into() },
+                    "Ultimate SD Upscale".into(),
+                    3
+                ),
+                (
+                    DownloadSpec::CustomNode {
+                        id: "controlnet_aux".into()
+                    },
+                    "ControlNet preprocessors".into(),
+                    11
+                ),
+                (
+                    DownloadSpec::CustomNode {
+                        id: "ipadapter".into()
+                    },
+                    "IP-Adapter node".into(),
+                    7
+                ),
+            ]
+        );
         let _ = fs::remove_dir_all(&base);
     }
 

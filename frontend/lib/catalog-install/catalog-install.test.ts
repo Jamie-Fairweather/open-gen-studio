@@ -6,7 +6,7 @@ import {
   withAcceptedRepos,
   withoutAcceptedRepos,
 } from "./gated-acks"
-import { collectGatedRepos } from "./gated-repos"
+import { collectGatedRepos, gatedReposFromUrls } from "./gated-repos"
 import { isCivitaiUrl, planCatalogInstall, tokenStatusFrom } from "./plan"
 import {
   addPendingUpscaleId,
@@ -227,6 +227,46 @@ describe("planCatalogInstall", () => {
     ).toEqual({ action: "proceed" })
   })
 
+  it("gates a ControlNet or style model with gated files like a gated Blueprint", async () => {
+    const controlNet = (
+      t: typeof tokens,
+      access: HfAccess[],
+      gatedUrls: string[] = [flux.fileUrl]
+    ) =>
+      planCatalogInstall({
+        row: { kind: "control-model", id: "sd35-large-canny" },
+        tokens: t,
+        controlModel: { gatedUrls },
+        collectGatedRepos: async () => gatedReposFromUrls(gatedUrls),
+        checkGatedAccess: async () => access,
+      })
+
+    // A HF token first, then the terms Hugging Face hasn't seen accepted.
+    expect(await controlNet(tokens, ["granted"])).toEqual({
+      action: "gate",
+      need: { type: "hf-token" },
+    })
+    expect(await controlNet(both, ["termsNotAccepted"])).toEqual({
+      action: "gate",
+      need: { type: "gated-terms", repos: [flux] },
+    })
+    expect(await controlNet(both, ["tokenRejected"])).toEqual({
+      action: "gate",
+      need: { type: "hf-token", rejected: true },
+    })
+    expect(await controlNet(both, ["granted"])).toEqual({ action: "proceed" })
+    // No gated file (or no catalog facts at all): nothing to ask, even without a token.
+    expect(await controlNet(tokens, ["unknown"], [])).toEqual({
+      action: "proceed",
+    })
+    expect(
+      await planCatalogInstall({
+        row: { kind: "control-model", id: "sd15-canny" },
+        tokens,
+      })
+    ).toEqual({ action: "proceed" })
+  })
+
   it("proceeds for upscaler, Prompt Tools, and Runtime", async () => {
     for (const row of [
       { kind: "upscale", id: "u1" },
@@ -322,6 +362,31 @@ describe("collectGatedRepos", () => {
         throw new Error("gb")
       })
     ).toEqual([])
+  })
+})
+
+describe("gatedReposFromUrls", () => {
+  it("dedupes repos, keeps the first file of each, and drops links that aren't HF files", () => {
+    expect(
+      gatedReposFromUrls([
+        "https://huggingface.co/org/model/resolve/abc/f.safetensors",
+        "https://huggingface.co/org/model/resolve/abc/g.safetensors",
+        "https://example.com/x.safetensors",
+        "",
+        "https://huggingface.co/org/vae/resolve/abc/ae.safetensors",
+      ])
+    ).toEqual([
+      {
+        id: "org/model",
+        pageUrl: "https://huggingface.co/org/model",
+        fileUrl: "https://huggingface.co/org/model/resolve/abc/f.safetensors",
+      },
+      {
+        id: "org/vae",
+        pageUrl: "https://huggingface.co/org/vae",
+        fileUrl: "https://huggingface.co/org/vae/resolve/abc/ae.safetensors",
+      },
+    ])
   })
 })
 

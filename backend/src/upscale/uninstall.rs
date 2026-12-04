@@ -7,6 +7,9 @@
 //! model takes the node too. The node's own row removes a node that is left over (a SUPIR
 //! install cancelled after its node step). Either way the node stays while a SUPIR model is
 //! installed or still downloading.
+//!
+//! Ultimate SD Upscale is only a node: its row removes it, refused while a queued job
+//! refines with it.
 
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
@@ -21,14 +24,14 @@ use crate::model_assets::InstalledModels;
 use crate::model_uninstall::{self, Target, DOWNLOAD_STOP_WAIT};
 use crate::relocating;
 
-use super::catalog::{
-    catalog_entry, file_ready, model_needs_supir, rel_path, sdxl_rel_path, CatalogEntry, CATALOG,
-};
+use super::catalog::{catalog_entry, file_ready, rel_path, sdxl_rel_path, CatalogEntry, CATALOG};
 use super::nodes;
 use super::types::UpscaleKind;
 
 /// Upscale id (and custom-node pin id) of the SUPIR node on its own.
 pub(crate) const SUPIR_NODE_ID: &str = "supir";
+/// Upscale id (and custom-node pin id) of Ultimate SD Upscale.
+pub(crate) const USDU_NODE_ID: &str = "usdu";
 
 /// The files `entry` downloads, under the models folder: its weights and, for a SUPIR
 /// model, the companion SDXL checkpoint (kept while the other SUPIR model or an SDXL
@@ -83,9 +86,26 @@ pub fn uninstall_supir_node(app: &AppHandle) -> Result<UninstallSummary, String>
     Ok(summary)
 }
 
+/// Remove the Ultimate SD Upscale custom node. Refine and Upscale install it again the next
+/// time they use it.
+///
+/// # Errors
+/// While the data folder moves, a queued job refines with it, or its download won't stop
+/// (see [`model_uninstall::uninstall_custom_node`]).
+pub fn uninstall_usdu(app: &AppHandle) -> Result<UninstallSummary, String> {
+    let summary = model_uninstall::uninstall_custom_node(
+        app,
+        USDU_NODE_ID,
+        "Ultimate SD Upscale",
+        |spec| matches!(spec, DownloadSpec::Upscale { id } if id == USDU_NODE_ID),
+    )?;
+    let _ = UpscaleUpdated(USDU_NODE_ID.into()).emit(app);
+    Ok(summary)
+}
+
 /// Whether the GPU job `job` upscales with a SUPIR model (and so runs the SUPIR node).
 fn job_uses_supir(job: &Job) -> bool {
-    model_uninstall::job_upscale_model(job).is_some_and(|id| model_needs_supir(&id))
+    model_uninstall::job_custom_nodes(job).contains(&SUPIR_NODE_ID)
 }
 
 /// Whether a download of `spec` is the SUPIR node's own.

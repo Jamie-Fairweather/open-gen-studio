@@ -146,6 +146,8 @@ type AdvancedControlsProps = {
   upscalePendingIds: string[]
   onInstallUpscaler: (id: string) => void
   onEnsureUsdu: () => void
+  /** Uninstall Ultimate SD Upscale; shows its own outcome. */
+  onUninstallUsdu?: () => Promise<void>
   refineWidth?: number
   refineHeight?: number
   /** The ControlNet frame's state and handlers; omitted: no ControlNet frame (not the Image tab). */
@@ -196,6 +198,7 @@ export function AdvancedControls({
   upscalePendingIds,
   onInstallUpscaler,
   onEnsureUsdu,
+  onUninstallUsdu,
   refineWidth,
   refineHeight,
   controlNet,
@@ -454,6 +457,7 @@ export function AdvancedControls({
           pendingIds={upscalePendingIds}
           onInstallModel={onInstallUpscaler}
           onEnsureUsdu={onEnsureUsdu}
+          onUninstallUsdu={onUninstallUsdu}
           width={refineWidth}
           height={refineHeight}
           arch={activeArch}

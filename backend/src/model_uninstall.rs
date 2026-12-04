@@ -200,6 +200,46 @@ pub(crate) fn job_upscale_model(job: &Job) -> Option<String> {
     })
 }
 
+/// The managed custom nodes (pin ids) the GPU job `job` will run: Ultimate SD Upscale when
+/// it refines with it, SUPIR when its upscale model is a SUPIR one, the ControlNet
+/// preprocessors when a generate makes its control image from a photo, and IP-Adapter when
+/// it sends a style reference (which node that runs depends on its Blueprint's arch, so it
+/// counts either way).
+pub(crate) fn job_custom_nodes(job: &Job) -> Vec<&'static str> {
+    let Ok(params) = serde_json::from_str::<Value>(&job.params_json) else {
+        return Vec::new();
+    };
+    let values = params.get("values");
+    let upscale = match job.kind {
+        gpu_jobs::JobKind::Generate => values.and_then(|v| v.get("upscale")),
+        gpu_jobs::JobKind::Upscale => params.get("upscale"),
+        gpu_jobs::JobKind::PromptTools => return Vec::new(),
+    };
+    let mut nodes = Vec::new();
+    if upscale.and_then(|u| u.get("usdu")).and_then(Value::as_bool) == Some(true) {
+        nodes.push(upscale::USDU_NODE_ID);
+    }
+    if job_upscale_model(job).is_some_and(|id| upscale::model_needs_supir(&id)) {
+        nodes.push(upscale::SUPIR_NODE_ID);
+    }
+    if job.kind == gpu_jobs::JobKind::Generate {
+        let preprocess = values
+            .and_then(|v| v.get(crate::recipe::CONTROLNET_KEY))
+            .and_then(|c| c.get("preprocess"))
+            .and_then(Value::as_bool);
+        if preprocess == Some(true) {
+            nodes.push(crate::pins::CONTROLNET_AUX_NODE_ID);
+        }
+        if values
+            .and_then(|v| v.get(crate::recipe::STYLE_REFERENCE_KEY))
+            .is_some_and(|s| !s.is_null())
+        {
+            nodes.push(crate::pins::IPADAPTER_NODE_ID);
+        }
+    }
+    nodes
+}
+
 /// Files no pack may lose, by [`file_identity`]: every file of each installed pack that is
 /// not the target (of any kind), and every file an unfinished download writes to.
 pub(crate) fn protected_files(
@@ -386,6 +426,30 @@ pub(crate) fn refuse_if_queued_jobs(
             "{name} is used by {n} jobs in the queue. Let them finish or cancel them, then try again."
         )),
     }
+}
+
+/// Remove managed custom node `pin_id` (called `name` in messages) from our ComfyUI. Refused
+/// while the data folder moves or a GPU job in the queue (waiting, running or paused) runs
+/// the node ([`job_custom_nodes`]); the node's own install (`own_download`) is cancelled
+/// first. A folder that can't be deleted is listed in [`UninstallSummary::failed`]. Its
+/// Python packages stay (see [`upscale::remove_managed_node`]).
+///
+/// # Errors
+/// While the data folder moves, a queued job runs the node, or its download won't stop; or
+/// when the library can't be read.
+pub(crate) fn uninstall_custom_node(
+    app: &AppHandle,
+    pin_id: &str,
+    name: &str,
+    own_download: impl Fn(&DownloadSpec) -> bool,
+) -> Result<UninstallSummary, String> {
+    relocating::ensure_not_relocating()?;
+    refuse_if_queued_jobs(app, name, |job| job_custom_nodes(job).contains(&pin_id))?;
+    download_manager::cancel_matching(app, own_download, DOWNLOAD_STOP_WAIT)
+        .map_err(|e| format!("Can't remove {name} yet. {e}"))?;
+    let mut summary = UninstallSummary::default();
+    upscale::remove_managed_node(app, pin_id, &mut summary);
+    Ok(summary)
 }
 
 /// Ask our ComfyUI (when it runs) to unload its models, so it lets go of their files.
@@ -981,6 +1045,75 @@ mod tests {
         .used_by(&generate));
         assert!(!bp.used_by(&job(PromptTools, r#"{"blueprintId":"flux-dev"}"#)));
         assert!(!bp.used_by(&job(Generate, "not json")));
+    }
+
+    #[test]
+    fn a_job_runs_the_custom_nodes_its_settings_need() {
+        use gpu_jobs::JobKind::{Generate, PromptTools, Upscale};
+        let job = |kind, params: &str| Job {
+            id: "j".into(),
+            status: crate::db::JobStatus::Queued,
+            kind,
+            params_json: params.into(),
+            error: None,
+            created_at: 0,
+            updated_at: 0,
+        };
+        let nodes = |kind, params: &str| job_custom_nodes(&job(kind, params));
+        let none: [&str; 0] = [];
+
+        assert_eq!(
+            nodes(Generate, r#"{"blueprintId":"flux-dev","values":{}}"#),
+            none
+        );
+        // Refine with Ultimate SD Upscale, on a generate and on an Upscale job.
+        assert_eq!(
+            nodes(
+                Generate,
+                r#"{"values":{"upscale":{"modelId":"4x-ultrasharp","usdu":true}}}"#
+            ),
+            ["usdu"]
+        );
+        assert_eq!(
+            nodes(
+                Upscale,
+                r#"{"sourceId":"g","upscale":{"modelId":"4x-ultrasharp","usdu":true}}"#
+            ),
+            ["usdu"]
+        );
+        assert_eq!(
+            nodes(
+                Upscale,
+                r#"{"upscale":{"modelId":"4x-ultrasharp","usdu":false}}"#
+            ),
+            none
+        );
+        assert_eq!(
+            nodes(Upscale, r#"{"upscale":{"modelId":"supir-v0q"}}"#),
+            ["supir"]
+        );
+        // A control image made from a photo runs the preprocessors; a ready-made map doesn't.
+        let control = |preprocess: bool| {
+            format!(
+                r#"{{"values":{{"controlnet":{{"path":"c.png","controlType":"depth","model":"m.safetensors","preprocess":{preprocess}}}}}}}"#
+            )
+        };
+        assert_eq!(nodes(Generate, &control(true)), ["controlnet_aux"]);
+        assert_eq!(nodes(Generate, &control(false)), none);
+        // Any style reference counts for IP-Adapter: the Blueprint's arch picks the node.
+        assert_eq!(
+            nodes(
+                Generate,
+                r#"{"values":{"styleReference":{"path":"s.png"},"upscale":{"usdu":true}}}"#
+            ),
+            ["usdu", "ipadapter"]
+        );
+        assert_eq!(
+            nodes(Generate, r#"{"values":{"styleReference":null}}"#),
+            none
+        );
+        assert_eq!(nodes(PromptTools, r#"{"upscale":{"usdu":true}}"#), none);
+        assert_eq!(nodes(Generate, "not json"), none);
     }
 
     #[test]

@@ -89,6 +89,7 @@ export function StudioDialogs() {
       pendingInstall: s.pendingInstall,
       dismissGate: s.dismissInstallGate,
       blueprints: s.blueprints,
+      controlModels: s.controlModelsCatalog,
       handleHfConfirm: s.handleHfTokenDialogConfirm,
       handleCivitaiConfirm: s.handleCivitaiTokenDialogConfirm,
     }))
@@ -98,7 +99,9 @@ export function StudioDialogs() {
     ? null
     : pending.kind === "blueprint"
       ? (tokens.blueprints.find((b) => b.id === pending.id)?.name ?? null)
-      : (lora.packs.find((p) => p.id === pending.id)?.name ?? null)
+      : pending.kind === "control-model"
+        ? (tokens.controlModels?.find((m) => m.id === pending.id)?.name ?? null)
+        : (lora.packs.find((p) => p.id === pending.id)?.name ?? null)
   // Closing a gate dialog (Cancel, Esc, ×) drops the waiting install; confirms close the
   // dialogs from the store instead, so they never come through here.
   const onGateOpenChange = (open: boolean) => {

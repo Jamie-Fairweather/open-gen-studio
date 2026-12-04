@@ -35,12 +35,23 @@ pub(crate) struct ModelFile {
     pub(crate) url: &'static str,
     /// SHA-256 the download must match.
     pub(crate) sha256: &'static str,
+    /// Its Hugging Face repo is gated: the download needs a token whose account accepted
+    /// the repo's terms, so Install asks for both first (like a gated Blueprint).
+    pub(crate) gated: bool,
 }
 
 impl ModelFile {
     /// The file relative to the models folder.
     pub(crate) fn rel_path(&self) -> PathBuf {
         Path::new(self.folder).join(self.filename)
+    }
+
+    /// This file, from a gated Hugging Face repo.
+    const fn gated(self) -> Self {
+        Self {
+            gated: true,
+            ..self
+        }
     }
 }
 
@@ -78,6 +89,7 @@ const fn controlnet(filename: &'static str, url: &'static str, sha256: &'static 
         filename,
         url,
         sha256,
+        gated: false,
     }
 }
 
@@ -87,6 +99,7 @@ const CLIP_VISION_VIT_H: ModelFile = ModelFile {
     filename: "CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors",
     url: "https://huggingface.co/h94/IP-Adapter/resolve/018e402774aeeddd60609b4ecdb7e298259dc729/models/image_encoder/model.safetensors",
     sha256: "6ca9667da1ca9e0b0f75e46bb030f7e011f44f86cbfb8d5a36590fcd7507b030",
+    gated: false,
 };
 
 /// IP-Adapter Plus for SD 1.5.
@@ -95,6 +108,7 @@ const IPADAPTER_PLUS_SD15: ModelFile = ModelFile {
     filename: "ip-adapter-plus_sd15.safetensors",
     url: "https://huggingface.co/h94/IP-Adapter/resolve/018e402774aeeddd60609b4ecdb7e298259dc729/models/ip-adapter-plus_sd15.safetensors",
     sha256: "a1c250be40455cc61a43da1201ec3f1edaea71214865fb47f57927e06cbe4996",
+    gated: false,
 };
 
 /// IP-Adapter Plus for SDXL (the ViT-H one, so it shares the SD 1.5 encoder).
@@ -103,6 +117,7 @@ const IPADAPTER_PLUS_SDXL: ModelFile = ModelFile {
     filename: "ip-adapter-plus_sdxl_vit-h.safetensors",
     url: "https://huggingface.co/h94/IP-Adapter/resolve/018e402774aeeddd60609b4ecdb7e298259dc729/sdxl_models/ip-adapter-plus_sdxl_vit-h.safetensors",
     sha256: "3f5062b8400c94b7159665b21ba5c62acdcd7682262743d7f2aefedef00e6581",
+    gated: false,
 };
 
 /// Flux Redux (a gated repo: Hugging Face asks for its terms and a token).
@@ -111,6 +126,7 @@ const FLUX_REDUX: ModelFile = ModelFile {
     filename: "flux1-redux-dev.safetensors",
     url: "https://huggingface.co/black-forest-labs/FLUX.1-Redux-dev/resolve/11deb8ffd0f117b9901605b34e2afaf33deb431f/flux1-redux-dev.safetensors",
     sha256: "a1b3bdcb4bdc58ce04874b9ca776d61fc3e914bb6beab41efb63e4e2694dca45",
+    gated: true,
 };
 
 /// The SigLIP image encoder Flux Redux reads.
@@ -119,6 +135,7 @@ const SIGCLIP_VISION: ModelFile = ModelFile {
     filename: "sigclip_vision_patch14_384.safetensors",
     url: "https://huggingface.co/Comfy-Org/sigclip_vision_384/resolve/5421dab31229df19801c8e3af446b5a8bc71a3bc/sigclip_vision_patch14_384.safetensors",
     sha256: "1fee501deabac72f0ed17610307d7131e3e9d1e838d0363aa3c2b97a6e03fb33",
+    gated: false,
 };
 
 /// Every control type: what a union ControlNet reads.
@@ -229,7 +246,8 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
             "sd3.5_large_controlnet_canny.safetensors",
             "https://huggingface.co/stabilityai/stable-diffusion-3.5-controlnets/resolve/0ef9181e00e9577948d37b23b43f443015a8fc44/sd3.5_large_controlnet_canny.safetensors",
             "4bc5cf949f6501a4bd125c6c1190e8fba0f1471f5ce36e9ebd1114867abedd4c",
-        )],
+        )
+        .gated()],
     },
     CatalogEntry {
         id: "sd35-large-depth",
@@ -244,7 +262,8 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
             "sd3.5_large_controlnet_depth.safetensors",
             "https://huggingface.co/stabilityai/stable-diffusion-3.5-controlnets/resolve/0ef9181e00e9577948d37b23b43f443015a8fc44/sd3.5_large_controlnet_depth.safetensors",
             "d6ded6aa4f60eda74ae48a8fdc1a9fa11b36f05488975916f1ecd4834fddffd0",
-        )],
+        )
+        .gated()],
     },
     CatalogEntry {
         id: "sd35-large-blur",
@@ -259,7 +278,8 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
             "sd3.5_large_controlnet_blur.safetensors",
             "https://huggingface.co/stabilityai/stable-diffusion-3.5-controlnets/resolve/0ef9181e00e9577948d37b23b43f443015a8fc44/sd3.5_large_controlnet_blur.safetensors",
             "43d71c6f570d93e04a2d00711c530c74dcd7eef5d322efaab967c2d8296854dc",
-        )],
+        )
+        .gated()],
     },
     CatalogEntry {
         id: "flux-canny",
@@ -432,6 +452,9 @@ pub struct ControlModelInfo {
     pub style_reference: Option<StyleReference>,
     /// ControlNet only: its file in the `controlnet` folder, as the model picker names it.
     pub filename: Option<String>,
+    /// Download links of its files from gated Hugging Face repos. Install asks for a token
+    /// and the repos' terms first when there are any.
+    pub gated_urls: Vec<String>,
     /// Every file is installed.
     pub ready: bool,
 }
@@ -448,6 +471,12 @@ fn info(installed: &InstalledModels, entry: &CatalogEntry) -> ControlModelInfo {
         control_types: Vec::new(),
         style_reference: None,
         filename: None,
+        gated_urls: entry
+            .files
+            .iter()
+            .filter(|f| f.gated)
+            .map(|f| f.url.into())
+            .collect(),
         ready,
     };
     match entry.uses {
@@ -688,6 +717,43 @@ mod tests {
             ["style-ipadapter-sd15", "style-ipadapter-sdxl"]
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn gated_rows_name_the_files_install_must_ask_a_token_for() {
+        let installed = InstalledModels::empty(Path::new("C:/nowhere"));
+        let gated: Vec<&str> = CATALOG
+            .iter()
+            .filter(|e| e.files.iter().any(|f| f.gated))
+            .map(|e| e.id)
+            .collect();
+        assert_eq!(
+            gated,
+            [
+                "sd35-large-canny",
+                "sd35-large-depth",
+                "sd35-large-blur",
+                "style-flux-redux"
+            ]
+        );
+        for entry in CATALOG {
+            let row = info(&installed, entry);
+            // The description says so exactly when Install will ask.
+            assert_eq!(
+                entry.description.contains("needs a Hugging Face token"),
+                !row.gated_urls.is_empty(),
+                "{}",
+                entry.id
+            );
+            for url in &row.gated_urls {
+                assert!(url.starts_with("https://huggingface.co/"), "{url}");
+            }
+        }
+        // Only Redux itself: its SigLIP encoder is an open repo.
+        let redux = info(&installed, catalog_entry("style-flux-redux").unwrap());
+        assert_eq!(redux.gated_urls, [FLUX_REDUX.url]);
+        let open = info(&installed, catalog_entry("sdxl-union-promax").unwrap());
+        assert!(open.gated_urls.is_empty());
     }
 
     #[test]

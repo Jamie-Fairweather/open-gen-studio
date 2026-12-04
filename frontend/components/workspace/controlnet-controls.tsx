@@ -26,6 +26,10 @@ import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { WithTooltip } from "@/components/ui/tooltip"
 import { ControlModelDownloads } from "@/components/workspace/control-model-downloads"
+import {
+  InstalledNode,
+  type InstalledNodeProps,
+} from "@/components/workspace/installed-node"
 import { archLabel } from "@/lib/arch"
 import {
   CONTROLNET_STRENGTH_MAX,
@@ -83,6 +87,11 @@ export type ControlNetControlsProps = {
   /** List the installed models again (after adding a file to the folder). */
   onRefreshModels: () => void
   onOpenModelsFolder: () => void
+  /**
+   * The preprocessors ("Make it from a photo"), with their Uninstall, while they
+   * are on disk; null when they aren't.
+   */
+  preprocessors?: InstalledNodeProps | null
   disabled?: boolean
 }
 
@@ -114,6 +123,7 @@ export function ControlNetControls({
   onClear,
   onRefreshModels,
   onOpenModelsFolder,
+  preprocessors = null,
   disabled = false,
 }: ControlNetControlsProps) {
   const fileRef = useRef<HTMLInputElement>(null)
@@ -388,6 +398,14 @@ export function ControlNetControls({
             </div>
           </div>
         )}
+        {preprocessors ? (
+          <div className="mt-3 border-t border-border/60 pt-2">
+            <InstalledNode
+              {...preprocessors}
+              disabled={disabled || preprocessors.disabled}
+            />
+          </div>
+        ) : null}
       </FramePanel>
     </Frame>
   )

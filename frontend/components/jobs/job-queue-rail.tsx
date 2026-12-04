@@ -15,8 +15,10 @@ import {
 } from "@dnd-kit/sortable"
 import { ExpandIcon, HistoryIcon, Trash2Icon } from "lucide-react"
 import { useEffect, useEffectEvent, useRef, useState } from "react"
+import { ClearQueueDialog } from "@/components/jobs/clear-queue-dialog"
 import {
   SortableChip,
+  chipText,
   chipWidthPx,
   labelSlotCh,
   statusSlotCh,
@@ -34,24 +36,32 @@ import { notifyError } from "@/lib/notify"
 
 /** Bottom strip of overflow-capped job chips with pause/cancel and expand. */
 export function JobQueueRail() {
-  const { jobQueue, waitingIds, clearQueue, reorderWaiting } =
-    useJobQueueActions()
+  const {
+    jobQueue,
+    waitingIds,
+    clearQueue,
+    requestClear,
+    clearConfirmOpen,
+    setClearConfirmOpen,
+    reorderWaiting,
+  } = useJobQueueActions()
   const setQueueExpandOpen = useStudioStore((s) => s.setQueueExpandOpen)
   const lastQueuedJobId = useStudioStore((s) => s.lastQueuedJobId)
   const genStep = useStudioStore((s) => s.genStep)
-  const controlValues = useStudioStore((s) => s.controlValues)
+  // Only the step count: a whole-object selector re-renders on every control edit.
+  const controlSteps = useStudioStore((s) => s.controlValues.steps)
   const stripRef = useRef<HTMLDivElement>(null)
   const [visibleCount, setVisibleCount] = useState(jobQueue.length)
 
   const maxSteps = (() => {
     if (genStep && genStep.max > 0) return genStep.max
-    const fromControls = Number(controlValues.steps)
+    const fromControls = Number(controlSteps)
     return Number.isFinite(fromControls) && fromControls > 0
       ? Math.floor(fromControls)
       : 0
   })()
   const statusCh = statusSlotCh(maxSteps)
-  const labelCh = labelSlotCh(jobQueue.map((i) => i.label))
+  const labelCh = labelSlotCh(jobQueue.map(chipText))
   const chipWidth = chipWidthPx(labelCh, statusCh)
   const runningStep = runningStepLabel(jobQueue, genStep)
   const blocked = queueBlockedByPause(jobQueue)
@@ -178,7 +188,7 @@ export function JobQueueRail() {
                 variant="ghost"
                 className="size-7"
                 aria-label="Clear queue"
-                onClick={clearQueue}
+                onClick={requestClear}
               >
                 <Trash2Icon className="size-3.5" />
               </Button>
@@ -198,6 +208,12 @@ export function JobQueueRail() {
           </div>
         </>
       )}
+      <ClearQueueDialog
+        open={clearConfirmOpen}
+        onOpenChange={setClearConfirmOpen}
+        queue={jobQueue}
+        onClear={(waitingOnly) => void clearQueue(waitingOnly)}
+      />
     </div>
   )
 }

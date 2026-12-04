@@ -47,11 +47,18 @@ export const commands = {
   pauseJob: (id: string) => __TAURI_INVOKE<Job>("pause_job", { id }),
   /**  Put a paused GPU job back at the front of the queue. */
   resumeJob: (id: string) => __TAURI_INVOKE<Job>("resume_job", { id }),
-  /**  Reorder the waiting GPU jobs; the order is stored for the whole queue. */
-  reorderJobQueue: (orderedIds: string[]) =>
-    __TAURI_INVOKE<JobQueueSnapshot>("reorder_job_queue", { orderedIds }),
-  /**  Cancel every queued, running and paused GPU job. */
-  clearJobQueue: () => __TAURI_INVOKE<null>("clear_job_queue"),
+  /**
+   *  Move one waiting GPU job to `to_index` among the waiting jobs and return the queue after
+   *  the move. Fails when the job is no longer waiting.
+   */
+  reorderJobQueue: (jobId: string, toIndex: number) =>
+    __TAURI_INVOKE<JobQueueSnapshot>("reorder_job_queue", { jobId, toIndex }),
+  /**
+   *  Cancel the waiting GPU jobs and, unless `waiting_only`, the running and paused job too.
+   *  Returns the queue after the clear.
+   */
+  clearJobQueue: (waitingOnly: boolean) =>
+    __TAURI_INVOKE<JobQueueSnapshot>("clear_job_queue", { waitingOnly }),
   deleteJobHistoryItem: (id: string, deleteGallery: boolean) =>
     __TAURI_INVOKE<null>("delete_job_history_item", { id, deleteGallery }),
   /**  Remove cancelled / failed history rows only. Completed jobs are never bulk-deleted. */
@@ -807,6 +814,12 @@ export type JobQueueItem = {
 
 /**  `jobs://queue` payload: generate + Prompt Tools jobs waiting for / holding the GPU lane. */
 export type JobQueueSnapshot = {
+  /**
+   *  Rises with every snapshot the host takes. The `jobs://queue` event and a command's
+   *  returned snapshot can arrive in either order, so a listener drops one older than what
+   *  it already shows.
+   */
+  seq: number
   /**  Queue in display order (running or paused first, then waiting in queue order). */
   items: JobQueueItem[]
 }

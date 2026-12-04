@@ -49,7 +49,7 @@ vi.mock("./selectors", () => ({
 vi.mock("./slices/helpers", () => ({
   SETTING_GPU_VENDOR: "gpu_vendor",
 }))
-vi.mock("@/components/job-queue-chrome", () => ({
+vi.mock("@/components/jobs/job-queue-expand-dialog", () => ({
   JobQueueExpandDialog: () => <div>job-expand</div>,
 }))
 vi.mock("@/components/libraries", () => ({

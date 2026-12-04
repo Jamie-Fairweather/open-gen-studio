@@ -105,21 +105,27 @@ pub async fn resume_job(app: AppHandle, id: String) -> Result<Job, String> {
     run_blocking(move || gpu_jobs::resume(&app, &id)).await
 }
 
-/// Reorder the waiting GPU jobs; the order is stored for the whole queue.
+/// Move one waiting GPU job to `to_index` among the waiting jobs and return the queue after
+/// the move. Fails when the job is no longer waiting.
 #[tauri::command]
 #[specta::specta]
 pub fn reorder_job_queue(
     app: AppHandle,
-    ordered_ids: Vec<String>,
+    job_id: String,
+    to_index: u32,
 ) -> Result<crate::ipc::JobQueueSnapshot, String> {
-    gpu_jobs::reorder(&app, &ordered_ids)
+    gpu_jobs::reorder(&app, &job_id, to_index as usize)
 }
 
-/// Cancel every queued, running and paused GPU job.
+/// Cancel the waiting GPU jobs and, unless `waiting_only`, the running and paused job too.
+/// Returns the queue after the clear.
 #[tauri::command]
 #[specta::specta]
-pub async fn clear_job_queue(app: AppHandle) -> Result<(), String> {
-    run_blocking(move || gpu_jobs::cancel_all(&app)).await
+pub async fn clear_job_queue(
+    app: AppHandle,
+    waiting_only: bool,
+) -> Result<crate::ipc::JobQueueSnapshot, String> {
+    run_blocking(move || gpu_jobs::clear(&app, waiting_only)).await
 }
 
 fn delete_history_inner(

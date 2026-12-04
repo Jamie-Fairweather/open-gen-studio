@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { render, screen } from "@testing-library/react"
+import { Profiler } from "react"
+import { act, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { JobQueueItem } from "@/lib/host"
 import { makeJob } from "@/test/fixtures"
@@ -12,6 +13,7 @@ const resumeJob = vi.fn<HostFns["resumeJob"]>(async (id) => makeJob({ id }))
 const cancelJob = vi.fn<HostFns["cancelJob"]>(async (id) =>
   makeJob({ id, status: "cancelled" })
 )
+const clearJobQueue = vi.fn<HostFns["clearJobQueue"]>()
 const notifyError = vi.fn()
 
 vi.mock("@/lib/host", async () => {
@@ -20,7 +22,8 @@ vi.mock("@/lib/host", async () => {
     pauseJob: (...a: Parameters<typeof pauseJob>) => pauseJob(...a),
     resumeJob: (...a: Parameters<typeof resumeJob>) => resumeJob(...a),
     cancelJob: (...a: Parameters<typeof cancelJob>) => cancelJob(...a),
-    clearJobQueue: vi.fn(async () => {}),
+    clearJobQueue: (...a: Parameters<typeof clearJobQueue>) =>
+      clearJobQueue(...a),
   })
 })
 
@@ -77,6 +80,7 @@ describe("JobQueueRail", () => {
     pauseJob.mockReset().mockResolvedValue(makeJob({ status: "paused" }))
     resumeJob.mockReset().mockResolvedValue(makeJob())
     cancelJob.mockReset().mockResolvedValue(makeJob({ status: "cancelled" }))
+    clearJobQueue.mockReset().mockResolvedValue({ seq: 1, items: [] })
     notifyError.mockReset()
     class RO {
       cb: ResizeObserverCallback
@@ -190,7 +194,17 @@ describe("JobQueueRail", () => {
     await user.click(cancels[0]!)
     expect(notifyError).toHaveBeenCalledWith("cx")
 
+    // A job is running, so Clear asks first instead of cancelling everything.
     await user.click(screen.getByLabelText("Clear queue"))
+    const confirm = await screen.findByRole("alertdialog")
+    expect(
+      within(confirm).getByText(
+        "This stops the running job and cancels 1 waiting job."
+      )
+    ).toBeTruthy()
+    expect(clearJobQueue).not.toHaveBeenCalled()
+    await user.click(within(confirm).getByRole("button", { name: "Clear all" }))
+    expect(clearJobQueue).toHaveBeenCalledWith(false)
 
     // Overflow chip with tiny strip
     Object.defineProperty(HTMLElement.prototype, "clientWidth", {
@@ -243,5 +257,60 @@ describe("JobQueueRail", () => {
     })
     render(<JobQueueRail />)
     expect(screen.getByText("Gen")).toBeTruthy()
+  })
+
+  it("shows each chip's prompt snippet over its Blueprint label", () => {
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+      configurable: true,
+      get() {
+        return 2000
+      },
+    })
+    useStudioStore.setState({
+      jobQueue: [
+        q({ jobId: "a", label: "Krea 2 Turbo", prompt: "a red fox" }),
+        q({ jobId: "b", label: "Krea 2 Turbo", prompt: "a blue whale" }),
+        q({ jobId: "c", label: "Prompt Tools" }),
+      ],
+    })
+    render(<JobQueueRail />)
+    resizeCallback?.([], {} as ResizeObserver)
+    expect(screen.getByText("a red fox")).toBeTruthy()
+    expect(screen.getByText("a blue whale")).toBeTruthy()
+    expect(screen.getAllByText("Krea 2 Turbo")).toHaveLength(2)
+    // No prompt: the label is the main line.
+    expect(screen.getByText("Prompt Tools")).toBeTruthy()
+    expect(screen.getAllByText("Waiting")).toHaveLength(3)
+  })
+
+  it("clears a lone waiting job without asking", async () => {
+    const user = userEvent.setup()
+    useStudioStore.setState({ jobQueue: [q({ jobId: "only" })] })
+    render(<JobQueueRail />)
+    await user.click(screen.getByLabelText("Clear queue"))
+    expect(screen.queryByRole("alertdialog")).toBeNull()
+    expect(clearJobQueue).toHaveBeenCalledWith(false)
+  })
+
+  it("re-renders for the step count only, not other control edits", () => {
+    useStudioStore.setState({
+      jobQueue: [q({ jobId: "a" })],
+      controlValues: { steps: 20, cfg: 4 },
+    })
+    const onRender = vi.fn()
+    render(
+      <Profiler id="rail" onRender={onRender}>
+        <JobQueueRail />
+      </Profiler>
+    )
+    const renders = onRender.mock.calls.length
+    act(() => {
+      useStudioStore.setState({ controlValues: { steps: 20, cfg: 7 } })
+    })
+    expect(onRender.mock.calls.length).toBe(renders)
+    act(() => {
+      useStudioStore.setState({ controlValues: { steps: 30, cfg: 7 } })
+    })
+    expect(onRender.mock.calls.length).toBeGreaterThan(renders)
   })
 })

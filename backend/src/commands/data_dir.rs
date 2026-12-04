@@ -48,8 +48,8 @@ fn pause_and_drain(app: &AppHandle, state: &AppState, paused: &mut Paused) -> Re
     // The lane is already held, so no other job can start meanwhile.
     paused.job = gpu_jobs::pause_running(app);
     pause_running_downloads(app, state, &mut paused.downloads)?;
-    // Transfers, pip and git outside the download manager (a Generate job fetching a node,
-    // ComfyUI start-up bootstrapping pip) stop too.
+    // Transfers, pip and git outside the download manager (e.g. a Settings start bootstrapping
+    // pip) stop too. A GPU job's own node installs stop on its token, paused above.
     download::pause_unmanaged();
     stop_runtime(app, state)?;
 

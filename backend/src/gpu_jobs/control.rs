@@ -90,8 +90,9 @@ fn interrupt_comfy(state: &AppState) {
 #[derive(Debug)]
 enum StopOutcome {
     /// The running job was asked to stop. It stays `running`, and keeps the lane, until its
-    /// worker confirms it stopped and records how it ended.
-    Asked(Job),
+    /// worker confirms it stopped and records how it ended. The request is what the job is
+    /// now doing: a Pause asked after a Cancel stays a Cancel.
+    Asked(Job, JobStopRequest),
     /// A job with no live run (waiting or paused) changed status right away.
     Moved(Job),
     /// Nothing to do: the job already finished, or is already paused. The row as it is.
@@ -120,7 +121,10 @@ fn ask_running(
         JobStopRequest::Pause => token.pause(),
         JobStopRequest::Cancel => token.cancel(),
     }
-    Ok(Some(StopOutcome::Asked(job)))
+    Ok(Some(StopOutcome::Asked(
+        job,
+        token.request().unwrap_or(request),
+    )))
 }
 
 /// Cancel `id`: the running job is asked to stop (the worker records `cancelled` once it has),
@@ -182,7 +186,7 @@ fn cancel_all_in(lane: &Lane, db: &Mutex<Db>) -> Result<(Option<Job>, Vec<Job>),
         let mut cancelled = Vec::new();
         for job in active {
             if let Some(outcome) = ask_running(running, db, &job.id, JobStopRequest::Cancel)? {
-                if let StopOutcome::Asked(job) = outcome {
+                if let StopOutcome::Asked(job, _) = outcome {
                     asked = Some(job);
                 }
                 continue;
@@ -222,8 +226,8 @@ fn announce_stopping(app: &AppHandle, job: &Job, request: JobStopRequest) {
 pub fn cancel(app: &AppHandle, id: &str) -> Result<Job, String> {
     let state = app.state::<AppState>();
     match cancel_in(global(), &state.db, id)? {
-        StopOutcome::Asked(job) => {
-            announce_stopping(app, &job, JobStopRequest::Cancel);
+        StopOutcome::Asked(job, request) => {
+            announce_stopping(app, &job, request);
             Ok(job)
         }
         StopOutcome::Moved(job) => {
@@ -247,13 +251,18 @@ pub fn cancel(app: &AppHandle, id: &str) -> Result<Job, String> {
 /// # Errors
 /// When the job is not running or paused, does not exist, or on a DB error.
 pub fn pause(app: &AppHandle, id: &str) -> Result<Job, String> {
+    pause_and_announce(app, id).map(|(job, _)| job)
+}
+
+/// [`pause`], also saying what the running job is now doing (`None` when it was not asked).
+fn pause_and_announce(app: &AppHandle, id: &str) -> Result<(Job, Option<JobStopRequest>), String> {
     let state = app.state::<AppState>();
     match pause_in(global(), &state.db, id)? {
-        StopOutcome::Asked(job) => {
-            announce_stopping(app, &job, JobStopRequest::Pause);
-            Ok(job)
+        StopOutcome::Asked(job, request) => {
+            announce_stopping(app, &job, request);
+            Ok((job, Some(request)))
         }
-        StopOutcome::Moved(job) | StopOutcome::Unchanged(job) => Ok(job),
+        StopOutcome::Moved(job) | StopOutcome::Unchanged(job) => Ok((job, None)),
     }
 }
 
@@ -262,9 +271,9 @@ pub fn pause(app: &AppHandle, id: &str) -> Result<Job, String> {
 /// resuming it.
 pub fn pause_running(app: &AppHandle) -> Option<String> {
     let id = global().running_id()?;
-    match pause(app, &id) {
-        Ok(job) if job.status == JobStatus::Running => Some(id),
-        // It finished (or was cancelled) in the meantime: nothing to resume later.
+    match pause_and_announce(app, &id) {
+        Ok((_, Some(JobStopRequest::Pause))) => Some(id),
+        // It finished, or was cancelled (or is being cancelled): nothing to resume later.
         _ => None,
     }
 }
@@ -497,7 +506,9 @@ mod tests {
 
         // Cancel lands while the job is still starting ComfyUI.
         let outcome = cancel_in(&lane, db, &job.id).unwrap();
-        assert!(matches!(outcome, StopOutcome::Asked(ref j) if j.status == JobStatus::Running));
+        assert!(
+            matches!(outcome, StopOutcome::Asked(ref j, JobStopRequest::Cancel) if j.status == JobStatus::Running)
+        );
         assert!(token.cancel_requested());
         assert_eq!(lane.stop_request(&job.id), Some(JobStopRequest::Cancel));
         assert_eq!(
@@ -549,7 +560,7 @@ mod tests {
         // Pause lands while the images are being saved.
         assert!(matches!(
             pause_in(&lane, db, &job.id).unwrap(),
-            StopOutcome::Asked(_)
+            StopOutcome::Asked(_, JobStopRequest::Pause)
         ));
         assert_eq!(shared_status(db, &job.id), JobStatus::Running);
         // ...but the work finishes anyway.
@@ -596,6 +607,23 @@ mod tests {
             pause_in(&lane, db, &job.id).unwrap(),
             StopOutcome::Unchanged(ref j) if j.status == JobStatus::Paused
         ));
+    }
+
+    #[test]
+    fn a_pause_after_cancel_stays_a_cancel() {
+        let lane = Lane::new();
+        let (t, _) = shared_db_with(&["generate"]);
+        let db = &t.db;
+        let (job, token) = lane.take_next(db).unwrap();
+
+        cancel_in(&lane, db, &job.id).unwrap();
+        // e.g. Settings Stop or a data-folder move pausing the running job.
+        assert!(matches!(
+            pause_in(&lane, db, &job.id).unwrap(),
+            StopOutcome::Asked(_, JobStopRequest::Cancel)
+        ));
+        worker_records(&lane, db, &job.id, &token, Err("cancelled".into()));
+        assert_eq!(shared_status(db, &job.id), JobStatus::Cancelled);
     }
 
     #[test]

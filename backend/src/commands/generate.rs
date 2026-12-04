@@ -34,6 +34,8 @@ fn queue_generate(
             detail.models_ready, detail.model_count
         ));
     }
+    // A missing LoRA or upscaler would fail only once the job's turn came.
+    generate::check_models_installed(app, &blueprint_id, &values)?;
 
     let params = GenerateParams {
         blueprint_id,

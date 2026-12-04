@@ -2,13 +2,16 @@ use crate::blueprints::ManifestFile;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
+use crate::recipe::defaults::{cfg_val, size_val, steps_val};
 use crate::recipe::upscale_tail::{finish_recipe, UpscaleWiring, UsduSampling};
 use crate::recipe::values::{
-    f64_val, i64_val, model_by_role, model_by_roles, sampler_name, scheduler_name, str_val,
+    i64_val, model_by_role, model_by_roles, negative_conditioning, sampler_name, scheduler_name,
+    str_val,
 };
 
 /// Z-Image / Lumina2-style: UNET + CLIP(lumina2) + VAE + EmptySD3Latent + AuraFlow + KSampler.
-/// Negative is ConditioningZeroOut (no text negative).
+/// Turbo (CFG 1) zeroes the negative out; Base (CFG > 1, `capabilities.negative`) encodes
+/// the negative text, as the official Z-Image template does with an empty prompt.
 pub(crate) fn compile_z_image(
     manifest: &ManifestFile,
     values: &HashMap<String, Value>,
@@ -18,11 +21,10 @@ pub(crate) fn compile_z_image(
     let vae = model_by_role(&manifest.models, "vae")?;
 
     let prompt = str_val(values, "prompt", "");
-    let width = i64_val(values, "width", 1024);
-    let height = i64_val(values, "height", 1024);
+    let (width, height) = size_val(manifest, values);
     let seed = i64_val(values, "seed", 0);
-    let steps = i64_val(values, "steps", 8);
-    let cfg = f64_val(values, "cfg", 1.0);
+    let steps = steps_val(manifest, values);
+    let cfg = cfg_val(manifest, values);
     let batch = i64_val(values, "batch", 1).max(1);
 
     let clip_type = manifest
@@ -40,6 +42,14 @@ pub(crate) fn compile_z_image(
         .get("weightDtype")
         .and_then(|v| v.as_str())
         .unwrap_or("default");
+
+    let (negative_node, negative_reads_clip) =
+        negative_conditioning(manifest, values, cfg, ("2", 0), "4");
+    let clip_consumers: &[(&str, &str)] = if negative_reads_clip {
+        &[("4", "clip"), ("5", "clip")]
+    } else {
+        &[("4", "clip")]
+    };
 
     let graph = json!({
         "1": {
@@ -68,10 +78,7 @@ pub(crate) fn compile_z_image(
                 "clip": ["2", 0]
             }
         },
-        "5": {
-            "class_type": "ConditioningZeroOut",
-            "inputs": { "conditioning": ["4", 0] }
-        },
+        "5": negative_node,
         "6": {
             "class_type": "EmptySD3LatentImage",
             "inputs": {
@@ -124,7 +131,7 @@ pub(crate) fn compile_z_image(
         ("1", 0),
         ("2", 0),
         &[("7", "model")],
-        &[("4", "clip")],
+        clip_consumers,
         UpscaleWiring {
             vae: ("3", 0),
             decode_id: "9",

@@ -2,9 +2,11 @@ use crate::blueprints::ManifestFile;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
+use crate::recipe::defaults::{cfg_val, size_val, steps_val};
 use crate::recipe::upscale_tail::{finish_recipe, UpscaleWiring, UsduSampling};
 use crate::recipe::values::{
-    f64_val, i64_val, model_by_role, model_by_roles, sampler_name, scheduler_name, str_val,
+    i64_val, model_by_role, model_by_roles, negative_conditioning, sampler_name, scheduler_name,
+    str_val,
 };
 
 /// Qwen-Image: UNET + CLIP(qwen_image) + VAE + EmptySD3Latent + AuraFlow + KSampler.
@@ -18,12 +20,10 @@ pub(crate) fn compile_qwen_image(
     let vae = model_by_role(&manifest.models, "vae")?;
 
     let prompt = str_val(values, "prompt", "");
-    let negative = str_val(values, "negative", "");
-    let width = i64_val(values, "width", 1024);
-    let height = i64_val(values, "height", 1024);
+    let (width, height) = size_val(manifest, values);
     let seed = i64_val(values, "seed", 0);
-    let steps = i64_val(values, "steps", 30);
-    let cfg = f64_val(values, "cfg", 2.5);
+    let steps = steps_val(manifest, values);
+    let cfg = cfg_val(manifest, values);
     let batch = i64_val(values, "batch", 1).max(1);
 
     let clip_type = manifest
@@ -42,27 +42,9 @@ pub(crate) fn compile_qwen_image(
         .and_then(|v| v.as_f64())
         .unwrap_or(3.1);
 
-    let use_negative = manifest.capabilities.negative && cfg > 1.0;
-    let negative_text = if use_negative {
-        negative
-    } else {
-        String::new()
-    };
-    let negative_node = if use_negative {
-        json!({
-            "class_type": "CLIPTextEncode",
-            "inputs": {
-                "text": negative_text,
-                "clip": ["2", 0]
-            }
-        })
-    } else {
-        json!({
-            "class_type": "ConditioningZeroOut",
-            "inputs": { "conditioning": ["4", 0] }
-        })
-    };
-    let clip_consumers: &[(&str, &str)] = if use_negative {
+    let (negative_node, negative_reads_clip) =
+        negative_conditioning(manifest, values, cfg, ("2", 0), "4");
+    let clip_consumers: &[(&str, &str)] = if negative_reads_clip {
         &[("4", "clip"), ("5", "clip")]
     } else {
         &[("4", "clip")]

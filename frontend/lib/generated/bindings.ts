@@ -151,10 +151,31 @@ export const commands = {
   /**  Open an http(s) URL in the user's default system browser. */
   openExternalUrl: (url: string) =>
     __TAURI_INVOKE<null>("open_external_url", { url }),
-  /**  Resolve a model page/file URL (Hugging Face, CivitAI, direct) to a download URL + filename. */
-  resolveModelUrl: (url: string) =>
-    __TAURI_INVOKE<ResolvedModelUrl>("resolve_model_url", { url }),
-  /**  Expand a CivitAI model URL into latest download URLs per supported architecture. */
+  /**
+   *  Resolve a model page/file URL (Hugging Face, CivitAI, direct) to a download URL + filename.
+   *  With `arch`, a CivitAI model page resolves to its newest version for that architecture.
+   */
+  resolveModelUrl: (
+    url: string,
+    arch:
+      | "z-image"
+      | "krea2"
+      | "flux"
+      | "flux2"
+      | "ideogram4"
+      | "sdxl"
+      | "sd15"
+      | "pony"
+      | "qwen-image"
+      | "illustrious"
+      | "sd3.5"
+      | "chroma"
+      | null
+  ) => __TAURI_INVOKE<ResolvedModelUrl>("resolve_model_url", { url, arch }),
+  /**
+   *  Expand a CivitAI model page into latest download URLs per supported architecture.
+   *  A link to one version is refused, so it is never swapped for "latest".
+   */
   expandCivitaiLoraUrl: (url: string) =>
     __TAURI_INVOKE<CivitaiLoraExpand>("expand_civitai_lora_url", { url }),
   /**  Queue a generate job: returns immediately; the GPU worker runs it when its turn comes. */
@@ -226,6 +247,35 @@ export const events = {
 }
 
 /* Types */
+/**
+ *  Stock generate settings for one recipe arch, used whenever a Blueprint does not
+ *  set its own. Exported to TypeScript as `RECIPE_ARCH_DEFAULTS`.
+ */
+export type ArchDefaults = {
+  /**
+   *  Native square edge in pixels: the default width and height, and the
+   *  Ultimate SD Upscale tile size.
+   */
+  size: number
+  /**  Sampling steps. */
+  steps: number
+  /**  KSampler CFG. Always a float (Qwen-Image 2.5, Chroma 3.5, …). */
+  cfg: number | null
+  /**
+   *  Distilled guidance (`FluxGuidance`) for archs that use it instead of CFG;
+   *  `None` when the arch is steered by CFG.
+   */
+  guidance: number | null
+  /**  ComfyUI sampler name. */
+  sampler: string
+  /**  ComfyUI scheduler name. */
+  scheduler: string
+  /**  Most Ultimate SD Upscale steps used by default (the recipe's steps, capped here). */
+  usduSteps: number
+  /**  Ultimate SD Upscale denoise. Turbo / distilled models redraw hard above ~0.2. */
+  usduDenoise: number | null
+}
+
 export type Blueprint = {
   /**
    *  Id the app uses for this pack: the folder id, or `official@<id>` for an Official
@@ -1254,9 +1304,15 @@ export type UpscaleRequest = {
   usdu?: boolean
   /**  USDU enlarge factor: 2 or 4. Missing means 2×. */
   usduScale?: number | null
-  /**  USDU sampler steps (1–40). Missing means [`crate::recipe::usdu_default_steps`]. */
+  /**
+   *  USDU sampler steps (1–40). Missing means the arch's stock `usdu_steps`
+   *  ([`crate::recipe::ArchDefaults`]).
+   */
   usduSteps?: number | null
-  /**  USDU denoise (0.05–0.75). Missing means [`crate::recipe::usdu_default_denoise`]. */
+  /**
+   *  USDU denoise (0.05–0.75). Missing means the arch's stock `usdu_denoise`
+   *  ([`crate::recipe::ArchDefaults`]).
+   */
   usduDenoise?: number | null
 }
 
@@ -1325,6 +1381,145 @@ export const RECIPE_ARCHES = [
   "chroma",
 ] as const satisfies readonly RecipeArch[]
 
+/** Stock generate settings per recipe arch - generated from `recipe::arch_defaults`. */
+export const RECIPE_ARCH_DEFAULTS = {
+  "z-image": {
+    size: 1024,
+    steps: 8,
+    cfg: 1.0,
+    guidance: null,
+    sampler: "res_multistep",
+    scheduler: "simple",
+    usduSteps: 8,
+    usduDenoise: 0.15,
+  },
+  krea2: {
+    size: 1024,
+    steps: 8,
+    cfg: 1.0,
+    guidance: null,
+    sampler: "euler",
+    scheduler: "simple",
+    usduSteps: 8,
+    usduDenoise: 0.15,
+  },
+  flux: {
+    size: 1024,
+    steps: 20,
+    cfg: 1.0,
+    guidance: 3.5,
+    sampler: "euler",
+    scheduler: "simple",
+    usduSteps: 12,
+    usduDenoise: 0.2,
+  },
+  flux2: {
+    size: 1024,
+    steps: 20,
+    cfg: 1.0,
+    guidance: 4.0,
+    sampler: "euler",
+    scheduler: "simple",
+    usduSteps: 12,
+    usduDenoise: 0.2,
+  },
+  ideogram4: {
+    size: 1024,
+    steps: 20,
+    cfg: 7.0,
+    guidance: null,
+    sampler: "euler",
+    scheduler: "simple",
+    usduSteps: 12,
+    usduDenoise: 0.2,
+  },
+  sdxl: {
+    size: 1024,
+    steps: 28,
+    cfg: 7.0,
+    guidance: null,
+    sampler: "euler",
+    scheduler: "normal",
+    usduSteps: 12,
+    usduDenoise: 0.25,
+  },
+  sd15: {
+    size: 512,
+    steps: 20,
+    cfg: 7.0,
+    guidance: null,
+    sampler: "euler",
+    scheduler: "normal",
+    usduSteps: 12,
+    usduDenoise: 0.25,
+  },
+  pony: {
+    size: 1024,
+    steps: 25,
+    cfg: 7.0,
+    guidance: null,
+    sampler: "euler_ancestral",
+    scheduler: "karras",
+    usduSteps: 12,
+    usduDenoise: 0.25,
+  },
+  "qwen-image": {
+    size: 1024,
+    steps: 30,
+    cfg: 2.5,
+    guidance: null,
+    sampler: "euler",
+    scheduler: "simple",
+    usduSteps: 12,
+    usduDenoise: 0.25,
+  },
+  illustrious: {
+    size: 1024,
+    steps: 28,
+    cfg: 5.0,
+    guidance: null,
+    sampler: "euler",
+    scheduler: "normal",
+    usduSteps: 12,
+    usduDenoise: 0.25,
+  },
+  "sd3.5": {
+    size: 1024,
+    steps: 20,
+    cfg: 4.0,
+    guidance: null,
+    sampler: "euler",
+    scheduler: "sgm_uniform",
+    usduSteps: 12,
+    usduDenoise: 0.25,
+  },
+  chroma: {
+    size: 1024,
+    steps: 26,
+    cfg: 3.5,
+    guidance: null,
+    sampler: "euler",
+    scheduler: "beta",
+    usduSteps: 12,
+    usduDenoise: 0.25,
+  },
+} as const satisfies Record<RecipeArch, ArchDefaults>
+
+/** Settings for an unknown arch - generated from `FALLBACK_ARCH_DEFAULTS`. */
+export const FALLBACK_ARCH_DEFAULTS = {
+  size: 1024,
+  steps: 28,
+  cfg: 7.0,
+  guidance: null,
+  sampler: "euler",
+  scheduler: "normal",
+  usduSteps: 12,
+  usduDenoise: 0.25,
+} as const satisfies ArchDefaults
+
+/** Upscale model Refine picks first - generated from `upscale::DEFAULT_UPSCALE_ID`. */
+export const DEFAULT_UPSCALE_MODEL_ID = "4x-nomos2-hq-dat2"
+
 /** Structured / JSON Image-to-Prompt sections - generated from `IMAGE_TO_PROMPT_SECTIONS`. */
 export const IMAGE_TO_PROMPT_SECTIONS = [
   { label: "Medium", jsonKey: "medium" },
@@ -1340,22 +1535,3 @@ export const IMAGE_TO_PROMPT_SECTIONS = [
   { label: "Text", jsonKey: "visible_text" },
   { label: "Details", jsonKey: "details" },
 ] as const
-
-/** Ultimate SD Upscale steps / denoise per arch - generated from `usdu_default_steps` / `usdu_default_denoise`. */
-export const USDU_DEFAULTS = {
-  "z-image": { steps: 8, denoise: 0.15 },
-  krea2: { steps: 8, denoise: 0.15 },
-  flux: { steps: 12, denoise: 0.2 },
-  flux2: { steps: 12, denoise: 0.2 },
-  ideogram4: { steps: 12, denoise: 0.2 },
-  sdxl: { steps: 12, denoise: 0.25 },
-  sd15: { steps: 12, denoise: 0.25 },
-  pony: { steps: 12, denoise: 0.25 },
-  "qwen-image": { steps: 12, denoise: 0.25 },
-  illustrious: { steps: 12, denoise: 0.25 },
-  "sd3.5": { steps: 12, denoise: 0.25 },
-  chroma: { steps: 12, denoise: 0.25 },
-} as const satisfies Record<RecipeArch, { steps: number; denoise: number }>
-
-/** Ultimate SD Upscale steps / denoise for a Blueprint with no known arch. */
-export const USDU_FALLBACK_DEFAULTS = { steps: 12, denoise: 0.25 } as const

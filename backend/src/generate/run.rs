@@ -109,6 +109,34 @@ fn ensure_workflow_extensions(app: &AppHandle, workflow: &Value) -> Result<bool,
     Ok(changed)
 }
 
+/// Error when `values` sends LoRAs to a Blueprint that does not take them.
+fn check_lora_support(takes_loras: bool, values: &HashMap<String, Value>) -> Result<(), String> {
+    let sends_loras = values
+        .get("loras")
+        .and_then(|v| v.as_array())
+        .is_some_and(|a| !a.is_empty());
+    if sends_loras && !takes_loras {
+        return Err("This blueprint does not support LoRAs".into());
+    }
+    Ok(())
+}
+
+/// Refuse a generate whose LoRA or upscale model files are not installed, so it fails when it
+/// is queued instead of after waiting its turn on the GPU. The run checks again (a file can
+/// go while the job waits) and installs any custom nodes it needs itself.
+pub fn check_models_installed(
+    app: &AppHandle,
+    blueprint_id: &str,
+    values: &HashMap<String, Value>,
+) -> Result<(), String> {
+    let (_dir, manifest) = blueprints::load_manifest(app, blueprint_id)?;
+    check_lora_support(manifest.capabilities.loras, values)?;
+    if manifest.capabilities.loras {
+        crate::loras::check_stack_for_generate(app, &manifest.arch, values)?;
+    }
+    crate::upscale::check_installed(app, values)
+}
+
 fn persist_generate_values(db: &Mutex<Db>, job: &Job, values: &HashMap<String, Value>) {
     let Ok(mut params) = GenerateParams::parse(&job.params_json) else {
         return;
@@ -149,14 +177,9 @@ pub fn run_generate(
     }
     let (manifest, workflow) = {
         let (_dir, manifest) = blueprints::load_manifest(app, blueprint_id)?;
+        check_lora_support(manifest.capabilities.loras, &values)?;
         if manifest.capabilities.loras {
             crate::loras::resolve_stack_for_generate(app, &manifest.arch, &mut values)?;
-        } else if values
-            .get("loras")
-            .and_then(|v| v.as_array())
-            .is_some_and(|a| !a.is_empty())
-        {
-            return Err("This blueprint does not support LoRAs".into());
         }
         if values.get("upscale").is_some() {
             let usdu = values
@@ -348,7 +371,9 @@ pub fn run_generate(
 
 #[cfg(test)]
 mod tests {
-    use super::batch_outcome;
+    use super::{batch_outcome, check_lora_support};
+    use serde_json::json;
+    use std::collections::HashMap;
 
     #[test]
     fn a_fully_saved_batch_has_no_warning() {
@@ -376,5 +401,20 @@ mod tests {
             batch_outcome::<u8>(vec![], vec!["a.png: x".into(), "b.png: y".into()]),
             Err("None of the 2 images could be saved: a.png: x; b.png: y".into())
         );
+    }
+
+    #[test]
+    fn loras_only_go_to_a_blueprint_that_takes_them() {
+        let with = |loras: serde_json::Value| HashMap::from([("loras".to_string(), loras)]);
+        let stack = with(json!([{ "id": "detail", "strength": 1 }]));
+
+        assert!(check_lora_support(true, &stack).is_ok());
+        assert_eq!(
+            check_lora_support(false, &stack),
+            Err("This blueprint does not support LoRAs".into())
+        );
+        // No LoRAs (or an empty stack) is fine either way.
+        assert!(check_lora_support(false, &with(json!([]))).is_ok());
+        assert!(check_lora_support(false, &HashMap::new()).is_ok());
     }
 }

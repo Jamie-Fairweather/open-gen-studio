@@ -12,4 +12,14 @@ describe("TransferRail", () => {
     rerender(<TransferRail value={0} idle />)
     expect(indicator()?.className).toMatch(/opacity-0/)
   })
+
+  it("pulses the track while working", () => {
+    const { rerender, container } = render(<TransferRail value={30} />)
+    const track = () => container.querySelector('[data-slot="progress-track"]')
+
+    expect(track()).not.toHaveAttribute("data-working")
+    rerender(<TransferRail value={30} working />)
+    expect(track()).toHaveAttribute("data-working")
+    expect(track()?.className).toMatch(/animate-pulse/)
+  })
 })

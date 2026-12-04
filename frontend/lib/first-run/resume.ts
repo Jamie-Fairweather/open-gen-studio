@@ -48,16 +48,10 @@ export function resumeFirstRun(
     input.persisted?.blueprintId,
     bytesToGb(input.specs?.vramBytes)
   )
-  // HF and Install need a pick; with none (e.g. the Catalog failed to load) go back to
+  // Install needs a pick; with none (e.g. the Catalog failed to load) go back to
   // Blueprint, which shows the load error and Retry instead of waiting forever.
-  const needsPick = step === "hf" || step === "install"
   return {
-    step:
-      needsPick && !blueprintId
-        ? "blueprint"
-        : step === "hf" && input.hasHfToken
-          ? "install"
-          : step,
+    step: step === "install" && !blueprintId ? "blueprint" : step,
     blueprintId,
     specsBypassed: Boolean(input.persisted?.specsBypassed),
   }

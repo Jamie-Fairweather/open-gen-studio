@@ -47,7 +47,15 @@ describe("blueprints host wrappers", () => {
     expect(commands.listBlueprints).toHaveBeenCalledTimes(1)
 
     await resolveModelUrl("https://hf.co/x")
-    expect(commands.resolveModelUrl).toHaveBeenCalledWith("https://hf.co/x")
+    expect(commands.resolveModelUrl).toHaveBeenCalledWith(
+      "https://hf.co/x",
+      null
+    )
+    await resolveModelUrl("https://civitai.com/models/1", "sdxl")
+    expect(commands.resolveModelUrl).toHaveBeenCalledWith(
+      "https://civitai.com/models/1",
+      "sdxl"
+    )
 
     await expect(uninstallBlueprint("bp1")).resolves.toEqual({
       removed: 1,

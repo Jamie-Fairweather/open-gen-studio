@@ -373,33 +373,8 @@ pub struct GalleryPage {
 /// First line of the consts appended after the Specta output; everything from here is ours.
 const GENERATED_CONSTS_MARKER: &str = "/** Closed set of recipe arch ids";
 
-/// `USDU_DEFAULTS` (per arch) and `USDU_FALLBACK_DEFAULTS` (no known arch), from the same
-/// functions the compiler falls back to, so the Refine menu starts where Rust would.
-fn typescript_usdu_defaults_const() -> String {
-    use crate::recipe::{usdu_default_denoise, usdu_default_steps, RecipeArch};
-
-    let entry = |arch: Option<RecipeArch>| {
-        format!(
-            "{{ steps: {}, denoise: {} }}",
-            usdu_default_steps(arch),
-            usdu_default_denoise(arch)
-        )
-    };
-    let items = RecipeArch::ALL
-        .iter()
-        .map(|a| format!("  \"{}\": {}", a.as_str(), entry(Some(*a))))
-        .collect::<Vec<_>>()
-        .join(",\n");
-    format!(
-        "/** Ultimate SD Upscale steps / denoise per arch - generated from `usdu_default_steps` / `usdu_default_denoise`. */\n\
-         export const USDU_DEFAULTS = {{\n{items},\n}} as const satisfies Record<RecipeArch, {{ steps: number; denoise: number }}>\n\n\
-         /** Ultimate SD Upscale steps / denoise for a Blueprint with no known arch. */\n\
-         export const USDU_FALLBACK_DEFAULTS = {fallback} as const\n",
-        fallback = entry(None)
-    )
-}
-
-/// Append Rust-owned consts (`RECIPE_ARCHES`, `IMAGE_TO_PROMPT_SECTIONS`, `USDU_DEFAULTS`)
+/// Append Rust-owned consts (`RECIPE_ARCHES`, `RECIPE_ARCH_DEFAULTS`,
+/// `FALLBACK_ARCH_DEFAULTS`, `DEFAULT_UPSCALE_MODEL_ID`, `IMAGE_TO_PROMPT_SECTIONS`)
 /// to a Specta-generated TypeScript file.
 ///
 /// # Errors
@@ -437,10 +412,10 @@ pub fn append_generated_consts(ts_path: &std::path::Path) -> Result<(), String> 
         "{body}\n\
          /** Closed set of recipe arch ids - generated from `RecipeArch::ALL`. */\n\
          export const RECIPE_ARCHES = [\n{items}\n] as const satisfies readonly RecipeArch[]\n\n\
-         {sections}\n\n\
-         {usdu}",
-        sections = crate::prompt_tools::typescript_sections_const().trim_end(),
-        usdu = typescript_usdu_defaults_const().trim_end()
+         {defaults}\n\n\
+         {sections}",
+        defaults = crate::recipe::typescript_defaults_consts().trim_end(),
+        sections = crate::prompt_tools::typescript_sections_const().trim_end()
     )
     .map_err(|e| e.to_string())?;
     Ok(())
@@ -554,15 +529,25 @@ mod export_tests {
         assert!(bindings.contains("export const commands"));
         assert!(bindings.contains("export type RecipeArch"));
         assert_eq!(bindings.matches("export const RECIPE_ARCHES").count(), 1);
+        assert!(bindings.contains("export type ArchDefaults"));
+        assert_eq!(
+            bindings
+                .matches("export const RECIPE_ARCH_DEFAULTS")
+                .count(),
+            1
+        );
+        assert_eq!(
+            bindings
+                .matches("export const DEFAULT_UPSCALE_MODEL_ID")
+                .count(),
+            1
+        );
         assert_eq!(
             bindings
                 .matches("export const IMAGE_TO_PROMPT_SECTIONS")
                 .count(),
             1
         );
-        assert_eq!(bindings.matches("export const USDU_DEFAULTS").count(), 1);
-        assert!(bindings.contains("\"krea2\": { steps: 8, denoise: 0.15 }"));
-        assert!(bindings.contains("USDU_FALLBACK_DEFAULTS = { steps: 12, denoise: 0.25 }"));
         let ipc = fs::read_to_string(dir.join("ipc.ts")).expect("ipc.ts written");
         assert!(ipc.contains("export * from \"./bindings\""));
 
@@ -615,14 +600,16 @@ mod export_tests {
         names
     }
 
-    /// Host events only go out through typed `Event::emit`: a raw `Emitter::emit` with a
-    /// string name and a hand-built payload could drift from what the screens expect.
+    /// Host events only go out through typed `Event::emit`: tauri's raw emitter trait sends a
+    /// string name and a hand-built payload, which could drift from what the screens expect.
+    /// Any mention of that trait (however it is imported) or a string-named emit fails.
     #[test]
     fn no_event_is_emitted_by_a_string_name() {
         let raw = [
-            concat!("tauri::", "Emitter"),
-            concat!(", ", "Emitter"),
+            concat!("Emit", "ter"),
             concat!("emit", "(\""),
+            concat!("emit_to", "("),
+            concat!("emit_filter", "("),
         ];
         for (path, text) in sources() {
             for pattern in raw {

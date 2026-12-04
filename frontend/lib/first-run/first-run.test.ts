@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { GpuInfo, SystemSpecs } from "@/lib/host"
-import { planFirstRunInstall } from "./plan-install"
+import { parseOnboardingState } from "./helpers"
+import { comfyInstallCanStart, planFirstRunInstall } from "./plan-install"
 import { pickFirstRunBlueprintId, resumeFirstRun } from "./resume"
 import type { PlanFirstRunInstallInput } from "./types"
 
@@ -16,6 +17,7 @@ function plan(
     runtimeJobPending: false,
     runtimeInstalling: false,
     runtimeStarted: false,
+    runtimeRestart: false,
     blueprintFound: true,
     blueprintInstalled: false,
     blueprintJobError: false,
@@ -47,17 +49,70 @@ const gpu: GpuInfo = {
   error: null,
 }
 
+describe("comfyInstallCanStart", () => {
+  it("allows the ComfyUI download once storage and the GPU are chosen", () => {
+    expect(comfyInstallCanStart("specs")).toBe(false)
+    expect(comfyInstallCanStart("storage")).toBe(false)
+    expect(comfyInstallCanStart("gpu")).toBe(false)
+    expect(comfyInstallCanStart("blueprint")).toBe(true)
+    expect(comfyInstallCanStart("install")).toBe(true)
+  })
+})
+
 describe("planFirstRunInstall", () => {
-  it("waits until the install step is visible with a Blueprint", () => {
-    expect(planFirstRunInstall(plan({ step: "blueprint" }))).toEqual({
-      action: "wait",
-    })
-    expect(planFirstRunInstall(plan({ blueprintId: null }))).toEqual({
-      action: "wait",
-    })
+  it("does nothing before storage and the GPU are chosen, or while hidden", () => {
+    for (const step of ["specs", "storage", "gpu"] as const) {
+      expect(planFirstRunInstall(plan({ step }))).toEqual({ action: "wait" })
+    }
     expect(planFirstRunInstall(plan({ hidden: true }))).toEqual({
       action: "wait",
     })
+  })
+
+  it("starts ComfyUI on the Blueprint step, before a Blueprint is picked", () => {
+    expect(planFirstRunInstall(plan({ step: "blueprint" }))).toEqual({
+      action: "start-runtime",
+    })
+    expect(
+      planFirstRunInstall(plan({ step: "blueprint", blueprintId: null }))
+    ).toEqual({ action: "start-runtime" })
+    expect(planFirstRunInstall(plan({ blueprintId: null }))).toEqual({
+      action: "start-runtime",
+    })
+  })
+
+  it("starts the Blueprint download and finishes only on Install", () => {
+    const ready = { runtimeReady: true }
+    expect(planFirstRunInstall(plan({ ...ready, step: "blueprint" }))).toEqual({
+      action: "wait",
+    })
+    expect(
+      planFirstRunInstall(
+        plan({ ...ready, step: "blueprint", blueprintInstalled: true })
+      )
+    ).toEqual({ action: "wait" })
+    expect(planFirstRunInstall(plan({ ...ready, blueprintId: null }))).toEqual({
+      action: "wait",
+    })
+  })
+
+  it("installs ComfyUI again after a restart, ignoring the old install and its error", () => {
+    const restart = { runtimeRestart: true }
+    expect(
+      planFirstRunInstall(
+        plan({ ...restart, runtimeReady: true, blueprintInstalled: true })
+      )
+    ).toEqual({ action: "start-runtime" })
+    expect(
+      planFirstRunInstall(plan({ ...restart, runtimeError: true }))
+    ).toEqual({ action: "start-runtime" })
+    // The cancelled job is still stopping: wait for it first.
+    expect(
+      planFirstRunInstall(plan({ ...restart, runtimeJobPending: true }))
+    ).toEqual({ action: "wait" })
+    expect(
+      planFirstRunInstall(plan({ ...restart, runtimeInstalling: true }))
+    ).toEqual({ action: "wait" })
   })
 
   it("finishes when Runtime and the Official Blueprint are Installed", () => {
@@ -157,7 +212,6 @@ describe("resumeFirstRun", () => {
         savedVendor: "nvidia",
         storageChosen: true,
         specs: specs(),
-        hasHfToken: false,
         catalog: [{ id: "other-official" }, { id: "krea2-turbo" }],
       })
     ).toEqual({
@@ -172,7 +226,6 @@ describe("resumeFirstRun", () => {
         savedVendor: "nvidia",
         storageChosen: true,
         specs: specs(),
-        hasHfToken: false,
         catalog: [{ id: "flux2-dev" }, { id: "krea2-turbo" }],
       }).blueprintId
     ).toBe("krea2-turbo")
@@ -183,7 +236,6 @@ describe("resumeFirstRun", () => {
         savedVendor: "nvidia",
         storageChosen: true,
         specs: specs(),
-        hasHfToken: false,
         catalog: [{ id: "only-pack" }],
       }).blueprintId
     ).toBe("only-pack")
@@ -194,18 +246,15 @@ describe("resumeFirstRun", () => {
         savedVendor: "nvidia",
         storageChosen: true,
         specs: specs(),
-        hasHfToken: false,
         catalog: [],
       }).blueprintId
     ).toBeNull()
   })
 
-  it("skips Hugging Face when a token already exists", () => {
-    const persisted = {
-      step: "hf" as const,
-      blueprintId: "krea2-turbo",
-      specsBypassed: false,
-    }
+  it("carries a save from the old Hugging Face step on to Install", () => {
+    const persisted = parseOnboardingState(
+      JSON.stringify({ step: "hf", blueprintId: "krea2-turbo" })
+    )
     expect(
       resumeFirstRun({
         persisted,
@@ -213,10 +262,10 @@ describe("resumeFirstRun", () => {
         savedVendor: "nvidia",
         storageChosen: true,
         specs: specs(),
-        hasHfToken: true,
         catalog: [{ id: "krea2-turbo" }],
       }).step
     ).toBe("install")
+    // Install needs a pick: with an empty Catalog it goes back to Blueprint.
     expect(
       resumeFirstRun({
         persisted,
@@ -224,33 +273,9 @@ describe("resumeFirstRun", () => {
         savedVendor: "nvidia",
         storageChosen: true,
         specs: specs(),
-        hasHfToken: true,
         catalog: [],
       }).step
     ).toBe("blueprint")
-    // Same without a token: HF needs a pick to continue to Install.
-    expect(
-      resumeFirstRun({
-        persisted,
-        gpu,
-        savedVendor: "nvidia",
-        storageChosen: true,
-        specs: specs(),
-        hasHfToken: false,
-        catalog: [],
-      }).step
-    ).toBe("blueprint")
-    expect(
-      resumeFirstRun({
-        persisted,
-        gpu,
-        savedVendor: "nvidia",
-        storageChosen: true,
-        specs: specs(),
-        hasHfToken: false,
-        catalog: [{ id: "krea2-turbo" }],
-      }).step
-    ).toBe("hf")
   })
 })
 
@@ -283,7 +308,6 @@ describe("pickFirstRunBlueprintId", () => {
         savedVendor: "nvidia",
         storageChosen: true,
         specs: { ...specs(), vramBytes: 8 * 1024 ** 3 },
-        hasHfToken: false,
         catalog,
       }).blueprintId
     ).toBe("sd15")

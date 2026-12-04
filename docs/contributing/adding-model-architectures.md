@@ -37,8 +37,8 @@ Flow type is `txt2img` only for v1.
 2. Add a `RecipeArch` variant in `arch_id.rs` (serde + specta renames).
 3. Add `backend/src/recipe/arch/<name>.rs` with `finish_recipe` (LoRA + upscale wiring).
 4. Register the module in `arch/mod.rs` and the match arm in `recipe/mod.rs`.
-5. Tune `controls.rs` and `values.rs` (defaults, sampler/scheduler, guidance vs CFG).
-6. Upscale / refine: `upscale_tail.rs`, mirror defaults in `lib/host/upscale.ts`, update `refine-controls.tsx` if needed.
+5. Add the arch's row to `arch_defaults` in `defaults.rs` (size, steps, CFG or guidance, sampler/scheduler, USDU steps/denoise), taken from its official ComfyUI template.
+6. Upscale / refine: `upscale_tail.rs` reads the same row; update `refine-controls.tsx` if needed.
 7. Run **`bun run ipc:types`** so `frontend/lib/generated/bindings.ts` picks up the new `RecipeArch` variant.
 8. Creator UI: add an `ARCHES` entry in `lib/creator-arches.ts` (id typed as `RecipeArch`). Run `bun run ipc:types` so `RECIPE_ARCHES` regenerates from Rust.
 9. Prompt tools: extend `PromptTarget::resolve` / `targetFromArch` if needed (new dialect only if needed).
@@ -115,16 +115,15 @@ If the arch uses a **guider** path for Ultimate SD Upscale, use `UsduSampling::G
 
 **`backend/src/recipe/mod.rs`** - match on `RecipeArch` (error string comes from `RecipeArch::supported_list()`).
 
-### Controls and sampler fallbacks
+### Stock defaults (one table)
 
-**`backend/src/recipe/controls.rs`**
+**`backend/src/recipe/defaults.rs`** - `arch_defaults` is the only place an arch's stock settings live. Copy them from the arch's official template in [Comfy-Org/workflow_templates](https://github.com/Comfy-Org/workflow_templates).
 
-- `synthetic_controls` - Flux-like arches use **Guidance** instead of CFG. Extend if your arch is guidance-based.
-- `default_steps` / `default_cfg` - add match arms for sensible fallbacks.
-
-**`backend/src/recipe/values.rs`**
-
-- `sampler_name` / `scheduler_name` - fallbacks when the manifest leaves them empty.
+- Compilers read steps / CFG / guidance / size through `steps_val`, `cfg_val`, `guidance_val` and `size_val` (live value, else the Blueprint's `defaults`, else the table). Don't hard-code fallbacks in a compiler.
+- `synthetic_controls` (`controls.rs`) shows **Guidance** instead of CFG when the row has `guidance`.
+- `sampler_name` / `scheduler_name` (`values.rs`) fall back to the row when the manifest leaves them empty.
+- The upscale tail reads `usdu_steps`, `usdu_denoise` and `size` (tile edge) from the row.
+- `bun run ipc:types` writes the table to `bindings.ts` as `RECIPE_ARCH_DEFAULTS`; the Creator (`lib/creator-arches.ts`) and `lib/host/upscale.ts` read it from there.
 
 Only touch `lib/comfy-samplers.ts` if Comfy exposes a **new** sampler/scheduler name the UI must list.
 
@@ -134,7 +133,7 @@ Only touch `lib/comfy-samplers.ts` if Comfy exposes a **new** sampler/scheduler 
 bun run ipc:types
 ```
 
-This regenerates `bindings.ts` (and `RECIPE_ARCHES` from `RecipeArch::ALL`).
+This regenerates `bindings.ts` (and `RECIPE_ARCHES` from `RecipeArch::ALL`, `RECIPE_ARCH_DEFAULTS` from `arch_defaults`).
 
 ---
 
@@ -147,14 +146,14 @@ Creator Mode authors recipes without embedding Comfy.
 1. `ArchId` is already `RecipeArch` - no union edit once the generated type + `RECIPE_ARCHES` are updated.
 2. Add a full `ArchDef` to `ARCHES`:
 
-| Field                   | Purpose                                                                                   |
-| ----------------------- | ----------------------------------------------------------------------------------------- |
-| `id` / `label`          | Arch id and display name                                                                  |
-| `slots[]`               | Model inputs: `role`, `path` (library folder), `label`, `required`, optional `defaultUrl` |
-| `sampler` / `scheduler` | Written into the saved manifest                                                           |
-| `capabilities`          | `negative`, `loras`, `controlnet`, `upscale`                                              |
-| `usesGuidance`          | Optional - Flux-style guidance UI                                                         |
-| `defaults`              | Size, steps, cfg/guidance, plus arch keys (`clipType`, `auraShift`, `mu`, …)              |
+| Field                   | Purpose                                                                                     |
+| ----------------------- | ------------------------------------------------------------------------------------------- |
+| `id` / `label`          | Arch id and display name                                                                    |
+| `slots[]`               | Model inputs: `role`, `path` (library folder), `label`, `required`, optional `defaultUrl`   |
+| `sampler` / `scheduler` | Written into the saved manifest (`...stockSettings(id)` reads them from Rust)               |
+| `capabilities`          | `negative`, `loras`, `controlnet`, `upscale`                                                |
+| `usesGuidance`          | Optional - Flux-style guidance UI                                                           |
+| `defaults`              | `...stockDefaults(id)` (size, steps, cfg/guidance from Rust) plus arch keys (`clipType`, …) |
 
 `creator-panel.tsx` only hosts the form - usually no change. Slots/roles must match what the Rust compiler expects.
 
@@ -208,8 +207,9 @@ Panels already call `targetFromArch(studio.activeArch)`.
 
 | File                                 | What                                                               |
 | ------------------------------------ | ------------------------------------------------------------------ |
-| `backend/src/recipe/upscale_tail.rs` | `usdu_denoise` / `usdu_steps` / `usdu_tile_size`; guider sigmas    |
-| `lib/host/upscale.ts`                | `defaultUsduSteps` / `defaultUsduDenoise` - keep aligned with Rust |
+| `backend/src/recipe/defaults.rs`     | `usdu_steps` / `usdu_denoise` / `size` (tile edge) in the arch row |
+| `backend/src/recipe/upscale_tail.rs` | USDU wiring; guider sigmas                                         |
+| `lib/host/upscale.ts`                | `defaultUsduSteps` / `defaultUsduDenoise` read the generated row   |
 | `components/refine-controls.tsx`     | `turboArch` caution                                                |
 
 ---

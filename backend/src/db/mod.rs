@@ -2,6 +2,7 @@ mod downloads;
 mod gallery;
 mod jobs;
 mod migrate;
+mod model_assets;
 mod path_rewrite;
 mod runtimes;
 mod settings;
@@ -11,6 +12,7 @@ mod types;
 #[cfg(test)]
 pub(crate) use jobs::tests as job_tests;
 pub use jobs::Transition;
+pub use model_assets::{asset_key, ModelAsset, BACKFILL_SETTING};
 pub use path_rewrite::{remap_gallery_file, rewrite_data_root_paths_at};
 
 use rusqlite::Connection;

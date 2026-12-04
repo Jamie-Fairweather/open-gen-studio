@@ -10,7 +10,7 @@
   "sampler": "res_multistep",
   "scheduler": "simple",
   "capabilities": {
-    "negative": false,
+    "negative": true,
     "loras": true,
     "controlnet": false,
     "upscale": false
@@ -18,7 +18,7 @@
   "defaults": {
     "width": 1024,
     "height": 1024,
-    "steps": 40,
+    "steps": 30,
     "cfg": 4,
     "seed": 0,
     "clipType": "lumina2",

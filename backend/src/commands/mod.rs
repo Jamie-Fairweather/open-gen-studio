@@ -125,6 +125,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         ])
         // Not all of these appear in command signatures (allowlists, stored JSON).
         .typ::<crate::recipe::RecipeArch>()
+        .typ::<crate::recipe::ArchDefaults>()
         .typ::<crate::prompt_tools::PromptFormat>()
         .typ::<crate::prompt_tools::PromptTarget>()
         .typ::<crate::ipc::JobQueueItem>()

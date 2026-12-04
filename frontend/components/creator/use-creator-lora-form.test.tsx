@@ -75,34 +75,51 @@ describe("useCreatorLoraForm", () => {
         url: "https://civitai.com/models/1",
       })
     })
+    // Loading an edit never expands anything.
+    expect(host.expandCivitaiLoraUrl).not.toHaveBeenCalled()
     await act(async () => {
-      await result.current.tryExpandFromUrl("https://civitai.com/models/1")
+      await result.current.fillFromCivitai(result.current.variants[0].key)
     })
+    expect(host.expandCivitaiLoraUrl).toHaveBeenCalledWith(
+      "https://civitai.com/models/1"
+    )
     expect(notify.notifySuccess).toHaveBeenCalled()
     expect(result.current.name).toBe("Expanded")
+    expect(result.current.variants.map((v) => [v.arch, v.url])).toEqual([
+      ["z-image", "https://civitai.com/dl/1"],
+    ])
 
+    // The row now holds a download link, which is never expanded.
+    host.expandCivitaiLoraUrl.mockClear()
     await act(async () => {
-      await result.current.tryExpandFromUrl("https://civitai.com/models/1")
+      await result.current.fillFromCivitai(result.current.variants[0].key)
     })
+    expect(host.expandCivitaiLoraUrl).not.toHaveBeenCalled()
 
+    const key = result.current.variants[0].key
+    act(() => {
+      result.current.updateVariant(key, {
+        url: "https://civitai.com/models/99",
+      })
+    })
     host.expandCivitaiLoraUrl.mockRejectedValueOnce(new Error("expand fail"))
     await act(async () => {
-      await result.current.tryExpandFromUrl(
-        "https://civitai.com/models/99?modelVersionId=1"
-      )
+      await result.current.fillFromCivitai(key)
     })
-    expect(notify.notifyError).toHaveBeenCalled()
+    expect(notify.notifyError).toHaveBeenCalledWith(
+      "expand fail",
+      "CivitAI expand"
+    )
 
     host.expandCivitaiLoraUrl.mockRejectedValueOnce("expand str")
     await act(async () => {
-      await result.current.tryExpandFromUrl(
-        "https://civitai.com/models/88?modelVersionId=2"
-      )
+      await result.current.fillFromCivitai(key)
     })
     expect(notify.notifyError).toHaveBeenCalledWith(
       "expand str",
       "CivitAI expand"
     )
+    expect(result.current.variants[0].url).toBe("https://civitai.com/models/99")
 
     const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
     act(() => {
@@ -221,7 +238,7 @@ describe("useCreatorLoraForm", () => {
       })
     })
     await act(async () => {
-      await result.current.tryExpandFromUrl("https://civitai.com/models/1")
+      await result.current.fillFromCivitai(result.current.variants[0].key)
     })
     expect(result.current.name).toBe("Keep")
     expect(notify.notifySuccess).toHaveBeenCalledWith(
@@ -229,13 +246,19 @@ describe("useCreatorLoraForm", () => {
       "z-image"
     )
 
-    host.expandCivitaiLoraUrl.mockRejectedValueOnce(new Error("nope"))
-    await act(async () => {
-      await result.current.tryExpandFromUrl("https://civitai.com/download/1")
+    // A link to one version is never expanded.
+    host.expandCivitaiLoraUrl.mockClear()
+    act(() => {
+      result.current.updateVariant(result.current.variants[0].key, {
+        url: "https://civitai.com/models/1/x?modelVersionId=5",
+      })
     })
-    expect(notify.notifyError).not.toHaveBeenCalledWith(
-      expect.anything(),
-      "CivitAI expand"
+    await act(async () => {
+      await result.current.fillFromCivitai(result.current.variants[0].key)
+    })
+    expect(host.expandCivitaiLoraUrl).not.toHaveBeenCalled()
+    expect(result.current.variants[0].url).toBe(
+      "https://civitai.com/models/1/x?modelVersionId=5"
     )
 
     host.getLora.mockImplementationOnce(
@@ -274,7 +297,7 @@ describe("useCreatorLoraForm", () => {
       })
     })
     await act(async () => {
-      await result.current.tryExpandFromUrl("https://civitai.com/models/9")
+      await result.current.fillFromCivitai(result.current.variants[0].key)
     })
     expect(notify.notifySuccess).toHaveBeenCalledWith(
       "Filled 1 arch",
@@ -337,16 +360,101 @@ describe("useCreatorLoraForm", () => {
     unmount()
   })
 
+  it("fills only empty rows and keeps pinned or typed links", async () => {
+    const { result } = renderHook(() =>
+      useCreatorLoraForm({ onSaved: vi.fn() })
+    )
+    act(() => {
+      result.current.setVariants([
+        { key: "src", arch: "sdxl", url: "https://civitai.com/models/5" },
+        {
+          key: "pinned",
+          arch: "flux",
+          url: "https://civitai.com/api/download/models/111",
+        },
+        { key: "typed", arch: "pony", url: "https://x/my-pony.safetensors" },
+      ])
+    })
+    host.expandCivitaiLoraUrl.mockResolvedValueOnce({
+      name: "Many",
+      variants: [
+        { arch: "flux", url: "https://civitai.com/api/download/models/999" },
+        { arch: "pony", url: "https://civitai.com/api/download/models/998" },
+        { arch: "sdxl", url: "https://civitai.com/api/download/models/997" },
+      ],
+      skippedBaseModels: [],
+    })
+    await act(async () => {
+      await result.current.fillFromCivitai("src")
+    })
+    expect(result.current.variants.map((v) => [v.arch, v.url])).toEqual([
+      ["sdxl", "https://civitai.com/api/download/models/997"],
+      ["flux", "https://civitai.com/api/download/models/111"],
+      ["pony", "https://x/my-pony.safetensors"],
+    ])
+    expect(notify.notifySuccess).toHaveBeenCalledWith(
+      "Filled 1 arch",
+      "sdxl · kept your links for flux, pony"
+    )
+
+    // Nothing left to fill: the page link stays and the user is told why.
+    act(() => {
+      result.current.updateVariant("src", {
+        url: "https://civitai.com/models/5",
+      })
+      result.current.updateVariant(result.current.variants[0].key, {
+        arch: "sdxl",
+      })
+    })
+    host.expandCivitaiLoraUrl.mockResolvedValueOnce({
+      name: "Many",
+      variants: [
+        { arch: "flux", url: "https://civitai.com/api/download/models/999" },
+      ],
+      skippedBaseModels: [],
+    })
+    await act(async () => {
+      await result.current.fillFromCivitai(result.current.variants[0].key)
+    })
+    expect(result.current.variants[0].url).toBe("https://civitai.com/models/5")
+    expect(notify.notifyError).toHaveBeenCalledWith(
+      "kept your links for flux",
+      "Nothing to fill: every architecture already has a link"
+    )
+  })
+
+  it("resolves a model page for the row's arch on save", async () => {
+    const onSaved = vi.fn()
+    const { result } = renderHook(() => useCreatorLoraForm({ onSaved }))
+    act(() => {
+      result.current.setName("Arch")
+      result.current.setVariants([
+        { key: "a", arch: "sdxl", url: "https://civitai.com/models/5" },
+      ])
+    })
+    await act(async () => {
+      await result.current.handleSave()
+    })
+    expect(host.resolveModelUrl).toHaveBeenCalledWith(
+      "https://civitai.com/models/5",
+      "sdxl"
+    )
+  })
+
   it("ignores expand no-ops and reports plural arch fill", async () => {
     const onSaved = vi.fn()
     const { result } = renderHook(() => useCreatorLoraForm({ onSaved }))
 
-    await act(async () => {
-      await result.current.tryExpandFromUrl("")
-      await result.current.tryExpandFromUrl(
-        "https://example.com/file.safetensors"
-      )
+    act(() => {
+      result.current.updateVariant(result.current.variants[0].key, {
+        url: "https://example.com/file.safetensors",
+      })
     })
+    await act(async () => {
+      await result.current.fillFromCivitai("missing-row")
+      await result.current.fillFromCivitai(result.current.variants[0].key)
+    })
+    expect(host.expandCivitaiLoraUrl).not.toHaveBeenCalled()
 
     host.expandCivitaiLoraUrl.mockResolvedValueOnce({
       name: "Multi",
@@ -359,20 +467,20 @@ describe("useCreatorLoraForm", () => {
     })
     act(() => {
       result.current.updateVariant(result.current.variants[0].key, {
-        url: "https://civitai.com/models/multi",
+        url: "https://civitai.com/models/77",
       })
     })
     await act(async () => {
-      await result.current.tryExpandFromUrl("https://civitai.com/models/multi")
+      await result.current.fillFromCivitai(result.current.variants[0].key)
     })
     expect(notify.notifySuccess).toHaveBeenCalledWith(
       "Filled 2 arches",
       "z-image, flux"
     )
-
-    await act(async () => {
-      await result.current.tryExpandFromUrl("https://civitai.com/models/multi")
-    })
+    expect(result.current.variants.map((v) => [v.arch, v.url])).toEqual([
+      ["z-image", "https://civitai.com/dl/1"],
+      ["flux", "https://civitai.com/dl/2"],
+    ])
 
     host.saveUserLora.mockRejectedValueOnce("save str")
     act(() => {

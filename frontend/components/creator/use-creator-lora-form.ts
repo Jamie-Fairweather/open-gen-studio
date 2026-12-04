@@ -2,13 +2,15 @@
 
 import { useEffect, useRef, useState } from "react"
 import type { PendingThumbnail } from "./creator-thumbnail-field"
+import { isCivitaiModelPage } from "./civitai-links"
 import {
-  looksLikeCivitai,
+  fillVariantRows,
   newRow,
   parseTriggerWords,
   type VariantRow,
 } from "./creator-lora-helpers"
 import { cleanIdInput, slugify } from "./pack-id"
+import { isRecipeArch } from "@/lib/arch"
 import {
   clearUserLoraThumbnail,
   expandCivitaiLoraUrl,
@@ -57,7 +59,6 @@ export function useCreatorLoraForm({
     null
   )
   const [removeThumb, setRemoveThumb] = useState(false)
-  const lastExpandedUrl = useRef("")
   const editing = Boolean(editLoraId)
   const id = editing || idTouched ? idManual : slugify(name, "lora")
 
@@ -125,7 +126,6 @@ export function useCreatorLoraForm({
       .then((pack) => {
         if (cancelled) return
         applyPack(pack)
-        lastExpandedUrl.current = ""
         setLoadingEdit(false)
       })
       .catch((e) => {
@@ -141,38 +141,47 @@ export function useCreatorLoraForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- onEditCleared is error-path only
   }, [editLoraId])
 
-  async function tryExpandFromUrl(raw: string) {
-    const url = raw.trim()
-    if (!url || !looksLikeCivitai(url) || url === lastExpandedUrl.current) {
-      return
-    }
+  /**
+   * Expand the CivitAI model page in row `key` into one row per arch, filling empty rows
+   * only. Runs only when the user asks (never on paste or blur, never on load), and only
+   * for a bare model page: a version or download link already names its file.
+   */
+  async function fillFromCivitai(key: string) {
+    const url = variants.find((r) => r.key === key)?.url.trim() ?? ""
+    if (!isCivitaiModelPage(url)) return
     setExpanding(true)
     try {
       const expanded = await expandCivitaiLoraUrl(url)
-      lastExpandedUrl.current = url
-      setVariants(
-        expanded.variants.map((v) => newRow({ arch: v.arch, url: v.url }))
-      )
+      // Every input is disabled while expanding, so the rows are still `variants`.
+      const result = fillVariantRows(variants, key, expanded.variants)
+      setVariants(result.rows)
       if (!name.trim() && expanded.name.trim()) {
         setName(expanded.name.trim())
       }
-      const archList = expanded.variants.map((v) => v.arch).join(", ")
-      const skipped =
+      const details = [
+        result.filled.join(", "),
+        result.kept.length > 0
+          ? `kept your links for ${result.kept.join(", ")}`
+          : "",
         expanded.skippedBaseModels.length > 0
-          ? ` · skipped ${expanded.skippedBaseModels.join(", ")}`
-          : ""
+          ? `skipped ${expanded.skippedBaseModels.join(", ")}`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" · ")
+      if (result.filled.length === 0) {
+        notifyError(
+          details || "CivitAI had no new architectures for this LoRA",
+          "Nothing to fill: every architecture already has a link"
+        )
+        return
+      }
       notifySuccess(
-        `Filled ${expanded.variants.length} arch${expanded.variants.length === 1 ? "" : "es"}`,
-        `${archList}${skipped}`
+        `Filled ${result.filled.length} arch${result.filled.length === 1 ? "" : "es"}`,
+        details
       )
     } catch (e) {
-      // Leave the row as-is; user may have pasted a direct download URL.
-      if (/\/models\//i.test(url) || /modelVersionId=/i.test(url)) {
-        notifyError(
-          e instanceof Error ? e.message : String(e),
-          "CivitAI expand"
-        )
-      }
+      notifyError(e instanceof Error ? e.message : String(e), "CivitAI expand")
     } finally {
       setExpanding(false)
     }
@@ -228,7 +237,11 @@ export function useCreatorLoraForm({
               triggerWords: before.triggerWords,
             }
           }
-          const resolved = await resolveModelUrl(v.url)
+          // With the row's arch, a model page pins to its newest version for that arch.
+          const resolved = await resolveModelUrl(
+            v.url,
+            isRecipeArch(v.arch) ? v.arch : null
+          )
           const filename =
             resolved.filename?.trim() || `${trimmedId}-${v.arch}.safetensors`
           return {
@@ -304,7 +317,7 @@ export function useCreatorLoraForm({
     pickThumbnail,
     clearThumbnail,
     usedArches,
-    tryExpandFromUrl,
+    fillFromCivitai,
     updateVariant,
     handleSave,
   }

@@ -26,4 +26,34 @@ describe("hfRepoFromModelUrl", () => {
     expect(hfRepoFromModelUrl("https://huggingface.co/only-org")).toBeNull()
     expect(hfRepoFromModelUrl("not a url")).toBeNull()
   })
+
+  it("keeps real repo ids with dots, dashes and underscores", () => {
+    expect(
+      hfRepoFromModelUrl(
+        "https://huggingface.co/black-forest-labs/FLUX.1-dev/resolve/main/flux1-dev.safetensors"
+      )
+    ).toEqual({
+      id: "black-forest-labs/FLUX.1-dev",
+      pageUrl: "https://huggingface.co/black-forest-labs/FLUX.1-dev",
+    })
+    expect(
+      hfRepoFromModelUrl("https://huggingface.co/Org_1/repo_v2.5/x")?.id
+    ).toBe("Org_1/repo_v2.5")
+  })
+
+  it("refuses repo paths with characters a repo id never has", () => {
+    // `&` used to reach `cmd /C start` through the page link and run `calc`.
+    expect(
+      hfRepoFromModelUrl("https://huggingface.co/a&calc&/b/resolve/main/x")
+    ).toBeNull()
+    expect(
+      hfRepoFromModelUrl("https://huggingface.co/org/re|po/resolve/main/x")
+    ).toBeNull()
+    expect(
+      hfRepoFromModelUrl("https://huggingface.co/org/a%20b/resolve/main/x")
+    ).toBeNull()
+    expect(
+      hfRepoFromModelUrl("https://huggingface.co/.hidden/repo/x")
+    ).toBeNull()
+  })
 })

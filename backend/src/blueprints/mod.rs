@@ -7,7 +7,9 @@ mod paths;
 mod types;
 mod uninstall;
 
-pub(crate) use cache::probe_remote_size;
+pub(crate) use cache::{
+    cached_remote_size, probe_remote_size, remember_remote_size, save_remote_size_cache,
+};
 #[allow(unused_imports)]
 pub use cache::{clear_remote_size_cache, load_remote_size_cache};
 pub(crate) use crud::load_manifest;
@@ -20,7 +22,8 @@ pub use crud::{
 };
 pub(crate) use install::format_bytes;
 pub(crate) use install::install_custom_nodes;
-pub(crate) use install::model_dest;
+pub(crate) use install::{model_dest, model_is_ready};
+pub(crate) use list::download_files;
 #[allow(unused_imports)]
 pub use list::{enqueue_size_probe, list_blueprints};
 #[allow(unused_imports)]

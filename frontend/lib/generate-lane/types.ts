@@ -7,6 +7,7 @@ import type {
   LoraPack,
   LoraStackEntry,
   StudioTab,
+  UpscaleModelInfo,
 } from "@/lib/host"
 
 /** Studio state a Generate click needs before it can submit. */
@@ -22,6 +23,11 @@ export type PlanGenerateSubmitInput = {
    */
   detailState: "ready" | "loading" | "failed"
   prompt: string
+  /**
+   * LoRAs and upscale model the payload would send that are not installed.
+   * Omitted means nothing is missing.
+   */
+  missingModels?: MissingModels
 }
 
 /** Why Generate cannot submit yet, or the Blueprint id to send. */
@@ -31,6 +37,7 @@ export type PlanGenerateSubmitResult =
   | { action: "install-first" }
   | { action: "wait-detail" }
   | { action: "retry-detail" }
+  | { action: "install-models-first"; missing: MissingModels }
   | { action: "need-prompt" }
   | { action: "submit"; blueprintId: string }
 
@@ -125,4 +132,24 @@ export type BuildGenerateValuesInput = {
   usduScale: number
   usduSteps: number
   usduDenoise: number
+}
+
+/** Install state the missing-models check reads, on top of the payload input. */
+export type FindMissingModelsInput = BuildGenerateValuesInput & {
+  upscaleModels: UpscaleModelInfo[]
+}
+
+/** A LoRA on the stack whose file for the Blueprint's arch is not installed. */
+export type MissingLora = { id: string; name: string; arch: string }
+
+/** The Refine upscale model, when it is turned on but not installed. */
+export type MissingUpscaler = { id: string; name: string }
+
+/**
+ * Extra models a generate would use that are not installed. A job sent with
+ * any of these waits its turn in the GPU queue and then fails.
+ */
+export type MissingModels = {
+  loras: MissingLora[]
+  upscaler: MissingUpscaler | null
 }

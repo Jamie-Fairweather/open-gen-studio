@@ -6,10 +6,11 @@ mod compile;
 mod nodes;
 mod types;
 
+pub(crate) use catalog::download_files;
 #[allow(unused_imports)]
 pub use catalog::{http_files, list_upscalers, node_pin_for_download};
 #[allow(unused_imports)]
-pub use compile::{parse_upscale_opts, resolve_for_generate};
+pub use compile::{check_installed, parse_upscale_opts, resolve_for_generate};
 #[allow(unused_imports)]
 pub use nodes::{
     ensure_managed_nodes, ensure_pinned_custom_node, ensure_pinned_node, ensure_supir_custom_node,

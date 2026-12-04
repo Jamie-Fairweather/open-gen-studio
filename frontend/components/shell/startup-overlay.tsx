@@ -10,7 +10,10 @@ import { needsOnboarding } from "@/lib/first-run"
 import { cn } from "@/lib/utils"
 
 const MIN_MS = 500
-/** Safety only — normally dismisses when session/catalog hydrate finishes. */
+/**
+ * Safety only — normally dismisses when session/catalog hydrate finishes. It never cuts
+ * the splash short while setup may still be needed (see `canForceDismissStartupOverlay`).
+ */
 const SAFETY_MS = 20_000
 const EXIT_MS = 350
 
@@ -36,6 +39,21 @@ export function canDismissStartupOverlay(opts: {
   return true
 }
 
+/**
+ * The safety timer may lift the splash before hydrate finishes only when that can't show
+ * an un-set-up studio: outside the desktop app, or once the saved flag says first-run is
+ * done. While setup is needed or not known yet, the splash waits for the setup cover.
+ */
+export function canForceDismissStartupOverlay(opts: {
+  /** The saved first-run flag; `null` until startup has read it. */
+  firstRunComplete: boolean | null
+  needsOnboarding: boolean
+  tauri: boolean
+}): boolean {
+  if (!opts.tauri) return true
+  return opts.firstRunComplete !== null && !opts.needsOnboarding
+}
+
 /** Splash cover until session/catalog hydrate — and until onboarding is opaque if first-run is required. */
 export function StartupOverlay() {
   const [phase, setPhase] = useState<Phase>("enter")
@@ -45,17 +63,25 @@ export function StartupOverlay() {
   const onboardingCoverReady = useStudioStore((s) => s.onboardingCoverReady)
   const firstRunComplete = useStudioStore((s) => s.firstRunComplete)
   const dismissRef = useRef<(() => void) | null>(null)
+  const [safetyElapsed, setSafetyElapsed] = useState(false)
 
   const tauri = isTauri()
   const mustOnboard = tauri && needsOnboarding(firstRunComplete)
-  const canDismiss = canDismissStartupOverlay({
-    startupHydrated,
-    blueprintsLoaded,
-    onboardingCoverReady,
-    firstRunComplete,
-    needsOnboarding: mustOnboard,
-    tauri,
-  })
+  const canDismiss =
+    canDismissStartupOverlay({
+      startupHydrated,
+      blueprintsLoaded,
+      onboardingCoverReady,
+      firstRunComplete,
+      needsOnboarding: mustOnboard,
+      tauri,
+    }) ||
+    (safetyElapsed &&
+      canForceDismissStartupOverlay({
+        firstRunComplete,
+        needsOnboarding: mustOnboard,
+        tauri,
+      }))
 
   useEffect(() => {
     // Belt-and-suspenders with Rust setup show() — fresh Store installs start hidden.
@@ -90,7 +116,7 @@ export function StartupOverlay() {
     }
     dismissRef.current = dismiss
 
-    const safetyAt = window.setTimeout(dismiss, SAFETY_MS)
+    const safetyAt = window.setTimeout(() => setSafetyElapsed(true), SAFETY_MS)
 
     return () => {
       dismissRef.current = null

@@ -7,10 +7,10 @@ use crate::db::{
     RuntimeInstallState,
 };
 use crate::loras;
+use crate::model_assets::InstalledModels;
 use crate::prompt_tools;
 use crate::upscale;
 use serde_json::{json, Value};
-use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
@@ -168,7 +168,7 @@ pub(crate) fn plan_steps(
         }
         DownloadSpec::Blueprint { id } => {
             let (_dir, manifest) = blueprints::load_manifest(app, id)?;
-            blueprint_steps(id, &manifest, &comfy::models_dir(app)?)
+            blueprint_steps(id, &manifest, &InstalledModels::load(app)?)
         }
         DownloadSpec::Lora { id, arch } => {
             let plan = loras::variant_download(app, id, arch.as_str())?;
@@ -258,12 +258,14 @@ pub(crate) fn plan_steps(
 /// Steps for a Blueprint install: clone its custom nodes (when it has any), then one http
 /// step per model that has a download URL.
 ///
-/// A Blueprint whose files all lack a URL has nothing to fetch, so it is refused with the
-/// files the user must place by hand rather than queued as a job that does nothing.
+/// A file with no URL is one the user places by hand. When any such file is missing the
+/// install is refused, naming the files to put in place: otherwise the job would finish
+/// and the Blueprint would still never be ready. A Blueprint with nothing else to do is
+/// refused rather than queued as a job that does nothing.
 fn blueprint_steps(
     id: &str,
     manifest: &ManifestFile,
-    models_root: &Path,
+    installed: &InstalledModels,
 ) -> Result<Vec<PlannedStep>, String> {
     let mut steps = Vec::new();
     if !manifest.custom_nodes.is_empty() {
@@ -274,17 +276,19 @@ fn blueprint_steps(
             bytes_total: None,
         });
     }
-    let mut local_only = Vec::new();
+    let mut missing_local = Vec::new();
     for model in &manifest.models {
         if model.url.trim().is_empty() {
-            local_only.push(format!(
-                "models/{}/{}",
-                model.path.trim_end_matches(['/', '\\']),
-                model.filename
-            ));
+            if !blueprints::model_is_ready(model, installed) {
+                missing_local.push(format!(
+                    "models/{}/{}",
+                    model.path.trim_end_matches(['/', '\\']),
+                    model.filename
+                ));
+            }
             continue;
         }
-        let dest = blueprints::model_dest(models_root, model)?;
+        let dest = blueprints::model_dest(installed.root(), model)?;
         steps.push(http_step(
             model.filename.clone(),
             &model.url,
@@ -292,16 +296,21 @@ fn blueprint_steps(
             model.sha256.as_deref(),
         ));
     }
-    if steps.is_empty() {
-        return Err(if local_only.is_empty() {
-            format!("{} has nothing to install", manifest.name)
+    if !missing_local.is_empty() {
+        let (these, files) = if missing_local.len() == 1 {
+            ("this file", "it")
         } else {
-            format!(
-                "{} has nothing to download. Put these files in place yourself: {}",
-                manifest.name,
-                local_only.join(", ")
-            )
-        });
+            ("these files", "them")
+        };
+        return Err(format!(
+            "{} needs {these} that it can't download: {}. Put {files} in place yourself, \
+             then install again.",
+            manifest.name,
+            missing_local.join(", ")
+        ));
+    }
+    if steps.is_empty() {
+        return Err(format!("{} has nothing to install", manifest.name));
     }
     Ok(steps)
 }
@@ -409,9 +418,19 @@ mod tests {
         json!({ "path": path, "filename": filename, "url": url })
     }
 
-    /// A models folder that does not exist, so nothing on disk affects the plan.
-    fn root() -> std::path::PathBuf {
-        std::env::temp_dir().join("ogs-plan-missing-models-root")
+    /// An empty ledger for a models folder that does not exist, so nothing on disk affects
+    /// the plan.
+    fn empty() -> InstalledModels {
+        InstalledModels::empty(&std::env::temp_dir().join("ogs-plan-missing-models-root"))
+    }
+
+    /// A models folder holding the user-placed file `loras/local.safetensors`.
+    fn with_local_file(tag: &str) -> (std::path::PathBuf, InstalledModels) {
+        let root = crate::user_packs::tests::temp_root(tag);
+        std::fs::create_dir_all(root.join("loras")).unwrap();
+        std::fs::write(root.join("loras").join("local.safetensors"), b"mine").unwrap();
+        let installed = InstalledModels::empty(&root);
+        (root, installed)
     }
 
     #[test]
@@ -424,8 +443,9 @@ mod tests {
                 model("unet", "b.safetensors", "https://example.com/b"),
             ]),
         );
+        let (root, installed) = with_local_file("plan-steps");
 
-        let steps = blueprint_steps("pack", &m, &root()).unwrap();
+        let steps = blueprint_steps("pack", &m, &installed).unwrap();
 
         let kinds: Vec<_> = steps.iter().map(|s| s.step_kind).collect();
         assert_eq!(
@@ -439,24 +459,63 @@ mod tests {
         assert_eq!(steps[0].spec["action"], "blueprint_nodes");
         assert_eq!(steps[1].spec["url"], "https://example.com/a");
         assert_eq!(steps[2].spec["url"], "https://example.com/b");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
-    fn local_only_blueprint_is_refused_with_the_files_to_place() {
+    fn missing_local_only_file_fails_the_install_even_with_downloads() {
+        // BP-18: this used to queue the downloads, "finish", and never be ready.
         let m = manifest(
             json!([]),
-            json!([model("checkpoints/", "mine.safetensors", "  ")]),
+            json!([
+                model("vae", "a.safetensors", "https://example.com/a"),
+                model("checkpoints/", "mine.safetensors", "  "),
+            ]),
         );
 
-        let err = blueprint_steps("pack", &m, &root()).unwrap_err();
+        let err = blueprint_steps("pack", &m, &empty()).unwrap_err();
 
-        assert!(err.contains("Test Pack has nothing to download"), "{err}");
-        assert!(err.contains("models/checkpoints/mine.safetensors"), "{err}");
+        assert_eq!(
+            err,
+            "Test Pack needs this file that it can't download: \
+             models/checkpoints/mine.safetensors. Put it in place yourself, then install again."
+        );
     }
 
     #[test]
-    fn blueprint_with_no_files_or_nodes_is_refused() {
-        let err = blueprint_steps("pack", &manifest(json!([]), json!([])), &root()).unwrap_err();
+    fn local_only_blueprint_is_refused_with_every_missing_file() {
+        let m = manifest(
+            json!([]),
+            json!([
+                model("checkpoints/", "mine.safetensors", ""),
+                model("loras", "local.safetensors", ""),
+                model("vae", "also.safetensors", ""),
+            ]),
+        );
+        let (root, installed) = with_local_file("plan-local-only");
+
+        let err = blueprint_steps("pack", &m, &installed).unwrap_err();
+
+        assert!(err.contains("needs these files"), "{err}");
+        assert!(err.contains("models/checkpoints/mine.safetensors"), "{err}");
+        assert!(err.contains("models/vae/also.safetensors"), "{err}");
+        assert!(
+            !err.contains("local.safetensors"),
+            "present file listed: {err}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn blueprint_with_nothing_left_to_do_is_refused() {
+        let err = blueprint_steps("pack", &manifest(json!([]), json!([])), &empty()).unwrap_err();
         assert_eq!(err, "Test Pack has nothing to install");
+
+        // Every file is user-placed and already there.
+        let (root, installed) = with_local_file("plan-nothing");
+        let m = manifest(json!([]), json!([model("loras", "local.safetensors", "")]));
+        let err = blueprint_steps("pack", &m, &installed).unwrap_err();
+        assert_eq!(err, "Test Pack has nothing to install");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

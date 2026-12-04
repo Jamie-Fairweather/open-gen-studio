@@ -4,11 +4,11 @@
 use crate::ipc::BlueprintsUpdated;
 use std::collections::HashSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tauri::AppHandle;
 use tauri_specta::Event;
 
-use crate::comfy;
+use crate::model_assets::{self, InstalledModels};
 use crate::safe_path;
 
 use super::crud::load_manifest;
@@ -21,14 +21,17 @@ pub(crate) fn file_key(path: &str, filename: &str) -> String {
     format!("{path}/{filename}")
 }
 
-/// Delete candidate weight files that are not in `protected`.
+/// Delete candidate weight files that are not in `protected`. Also returns the deleted
+/// files' paths under `models_root`, so the caller can drop them from the install ledger
+/// ([`model_assets::forget`]).
 pub(crate) fn gc_model_files(
     models_root: &Path,
     candidates: impl IntoIterator<Item = (String, String)>,
     protected: &HashSet<String>,
-) -> Result<UninstallSummary, String> {
+) -> Result<(UninstallSummary, Vec<PathBuf>), String> {
     let mut removed = 0u32;
     let mut kept = 0u32;
+    let mut removed_paths = Vec::new();
     let mut seen = HashSet::new();
     for (path, filename) in candidates {
         let key = file_key(&path, &filename);
@@ -37,9 +40,10 @@ pub(crate) fn gc_model_files(
         }
         // Never delete outside the library: skip entries that could leave it, directly
         // or through a link inside it.
-        let Ok(dest) = safe_path::model_file(&path, &filename)
-            .and_then(|rel| safe_path::contained_join(models_root, &rel))
-        else {
+        let Ok((rel, dest)) = safe_path::model_file(&path, &filename).and_then(|rel| {
+            let dest = safe_path::contained_join(models_root, &rel)?;
+            Ok((rel, dest))
+        }) else {
             continue;
         };
         if !dest.is_file() {
@@ -51,8 +55,9 @@ pub(crate) fn gc_model_files(
         }
         fs::remove_file(&dest).map_err(|e| format!("failed to remove {}: {e}", dest.display()))?;
         removed += 1;
+        removed_paths.push(rel);
     }
-    Ok(UninstallSummary { removed, kept })
+    Ok((UninstallSummary { removed, kept }, removed_paths))
 }
 
 fn model_candidates(manifest: &ManifestFile) -> Vec<(String, String)> {
@@ -64,7 +69,7 @@ fn model_candidates(manifest: &ManifestFile) -> Vec<(String, String)> {
 }
 
 fn protect_keys_for_installed(
-    models_root: &Path,
+    installed: &InstalledModels,
     exclude_id: &str,
     packs: &[(String, ManifestFile)],
 ) -> HashSet<String> {
@@ -77,7 +82,7 @@ fn protect_keys_for_installed(
         let models_ready = manifest
             .models
             .iter()
-            .filter(|m| model_is_ready(m, models_root))
+            .filter(|m| model_is_ready(m, installed))
             .count() as u32;
         // Match frontend `isInstalled`: empty model list counts as installed.
         if model_count == 0 || models_ready >= model_count {
@@ -93,7 +98,7 @@ fn protect_keys_for_installed(
 /// `blueprint_id` is a list id (plain, or `official@<id>`); `load_manifest` checks it.
 pub fn uninstall_models(app: &AppHandle, blueprint_id: &str) -> Result<UninstallSummary, String> {
     let (_dir, target) = load_manifest(app, blueprint_id)?;
-    let models_root = comfy::models_dir(app)?;
+    let installed = InstalledModels::load(app)?;
 
     let listed = list_blueprints(app, false)?;
     let mut packs: Vec<(String, ManifestFile)> = Vec::new();
@@ -106,8 +111,10 @@ pub fn uninstall_models(app: &AppHandle, blueprint_id: &str) -> Result<Uninstall
         }
     }
 
-    let protected = protect_keys_for_installed(&models_root, blueprint_id, &packs);
-    let summary = gc_model_files(&models_root, model_candidates(&target), &protected)?;
+    let protected = protect_keys_for_installed(&installed, blueprint_id, &packs);
+    let (summary, removed) =
+        gc_model_files(installed.root(), model_candidates(&target), &protected)?;
+    model_assets::forget(app, &removed);
     let _ = BlueprintsUpdated(blueprint_id.to_string()).emit(app);
     Ok(summary)
 }
@@ -170,7 +177,7 @@ mod tests {
         let mut protected = HashSet::new();
         protected.insert(file_key("vae", "ae.safetensors"));
 
-        let summary = gc_model_files(
+        let (summary, removed) = gc_model_files(
             &root,
             vec![
                 ("vae".into(), "ae.safetensors".into()),
@@ -182,6 +189,8 @@ mod tests {
 
         assert_eq!(summary.removed, 1);
         assert_eq!(summary.kept, 1);
+        // Only the deleted file is handed back, to be dropped from the install ledger.
+        assert_eq!(removed, vec![Path::new("unet").join("a.safetensors")]);
         assert!(shared.is_file());
         assert!(!unique.is_file());
         let _ = fs::remove_dir_all(&root);
@@ -213,7 +222,7 @@ mod tests {
 
         // Uninstalling a fictional pack C; only B is installed → ae protected.
         let packs = vec![("a".into(), a), ("b".into(), b)];
-        let protected = protect_keys_for_installed(&root, "c", &packs);
+        let protected = protect_keys_for_installed(&InstalledModels::empty(&root), "c", &packs);
         assert!(protected.contains(&file_key("vae", "ae.safetensors")));
         assert!(protected.contains(&file_key("unet", "b.safetensors")));
         assert!(!protected.contains(&file_key("unet", "a.safetensors")));
@@ -227,7 +236,7 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         let f = root.join("unet").join("solo.safetensors");
         touch(&f);
-        let summary = gc_model_files(
+        let (summary, _) = gc_model_files(
             &root,
             vec![("unet".into(), "solo.safetensors".into())],
             &HashSet::new(),
@@ -246,7 +255,7 @@ mod tests {
         let outside = base.join("outside.safetensors");
         touch(&outside);
         fs::create_dir_all(&root).unwrap();
-        let summary = gc_model_files(
+        let (summary, _) = gc_model_files(
             &root,
             vec![
                 ("..".into(), "outside.safetensors".into()),
@@ -282,7 +291,7 @@ mod tests {
             .status;
         assert!(status.success(), "mklink /J failed");
 
-        let summary = gc_model_files(
+        let (summary, _) = gc_model_files(
             &root,
             vec![("vae".into(), "ae.safetensors".into())],
             &HashSet::new(),

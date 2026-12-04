@@ -2,6 +2,7 @@
 
 mod app_paths;
 mod archive_zip;
+mod asset_scope;
 mod blueprints;
 mod comfy;
 mod commands;
@@ -15,6 +16,7 @@ mod gpu_jobs;
 pub mod ipc;
 mod json_any;
 mod loras;
+mod model_assets;
 mod pins;
 mod process_cmd;
 mod prompt_tools;
@@ -170,35 +172,21 @@ pub fn run() {
                 log::warn!("GPU job restore: {e}");
             }
 
-            // Restore remote model sizes so installed blueprints look ready immediately.
+            // Saved remote sizes, so the catalog shows download sizes without probing.
             blueprints::load_remote_size_cache(app.handle());
+            // Once per library: record models installed before the install ledger existed.
+            // Before anything lists the catalog or the download worker starts.
+            model_assets::backfill_once(app.handle());
 
             download_manager::start_worker(app.handle().clone());
 
-            // Gallery / previews / tmp / user blueprints live under the human-readable data dir.
-            let canonical_data = data_dir.canonicalize().unwrap_or(data_dir);
-            let _ = app
-                .asset_protocol_scope()
-                .allow_directory(&canonical_data, true);
+            // Only the image folders (and Official pack thumbnails), never the DB.
+            asset_scope::allow_app_assets(app.handle(), &data_dir);
 
             // Stale live-preview frames from crashed/interrupted jobs.
             generate::clear_live_previews(app.handle());
             // After the stale previews are gone: a job it starts writes fresh ones.
             gpu_jobs::start_worker(app.handle().clone());
-
-            // Blueprint thumbnails (Official + user app-data).
-            if let Ok(dir) = blueprints::official_dir(app.handle()) {
-                let canonical = dir.canonicalize().unwrap_or(dir);
-                let _ = app.asset_protocol_scope().allow_directory(&canonical, true);
-            }
-            if let Ok(dir) = blueprints::user_dir(app.handle()) {
-                let canonical = dir.canonicalize().unwrap_or(dir);
-                let _ = app.asset_protocol_scope().allow_directory(&canonical, true);
-            }
-            if let Ok(dir) = loras::user_dir(app.handle()) {
-                let canonical = dir.canonicalize().unwrap_or(dir);
-                let _ = app.asset_protocol_scope().allow_directory(&canonical, true);
-            }
 
             // Auto-install ComfyUI portable in the background - most Blueprints need it.
             // Skips when mixed GPU vendors and no gpu_vendor setting yet (user must pick).

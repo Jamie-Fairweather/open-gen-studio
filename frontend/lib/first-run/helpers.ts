@@ -14,7 +14,7 @@ export const SETTING_FIRST_RUN_COMPLETE = "first_run_complete"
 
 /** First-run wizard page; `resolveOnboardingStep` may skip GPU/Specs when they don't apply. */
 export type OnboardingStep =
-  "specs" | "storage" | "gpu" | "hf" | "blueprint" | "install"
+  "specs" | "storage" | "gpu" | "blueprint" | "install"
 
 /**
  * Persisted first-run snapshot (`ui_onboarding_v1`); invalid/unknown `step` parses as null.
@@ -66,10 +66,18 @@ const ONBOARDING_STEPS: OnboardingStep[] = [
   "specs",
   "storage",
   "gpu",
-  "hf",
   "blueprint",
   "install",
 ]
+
+/**
+ * Steps older versions saved that no longer exist, and where they resume now. First-run
+ * used to ask for a Hugging Face token between Blueprint and Install; gated Blueprints are
+ * hidden there, so that step is gone and a save on it carries on to Install.
+ */
+const RETIRED_STEPS: Partial<Record<string, OnboardingStep>> = {
+  hf: "install",
+}
 
 /** Parse persisted onboarding JSON; invalid / unknown step → null. */
 export function parseOnboardingState(
@@ -77,15 +85,15 @@ export function parseOnboardingState(
 ): OnboardingState | null {
   if (!raw?.trim()) return null
   try {
-    const parsed = JSON.parse(raw) as Partial<OnboardingState>
-    if (
-      typeof parsed.step !== "string" ||
-      !ONBOARDING_STEPS.includes(parsed.step as OnboardingStep)
-    ) {
-      return null
-    }
+    const parsed = JSON.parse(raw) as { step?: unknown } & Partial<
+      Omit<OnboardingState, "step">
+    >
+    if (typeof parsed.step !== "string") return null
+    const step = ONBOARDING_STEPS.find((s) => s === parsed.step)
+    const resumed = step ?? RETIRED_STEPS[parsed.step]
+    if (!resumed) return null
     return {
-      step: parsed.step as OnboardingStep,
+      step: resumed,
       blueprintId:
         typeof parsed.blueprintId === "string" && parsed.blueprintId.trim()
           ? parsed.blueprintId
@@ -298,8 +306,8 @@ export function stepAfterStorage(
 }
 
 /**
- * First-run order: Specs (if under min) → Storage → GPU (if needed) → Blueprint → HF → Install.
- * Gated blueprints stay out of the picker; HF is optional after they've seen one.
+ * First-run order: Specs (if under min) → Storage → GPU (if needed) → Blueprint → Install.
+ * Gated Blueprints stay out of the picker, so first-run never asks for a Hugging Face token.
  */
 export function resolveOnboardingStep(opts: {
   persisted: OnboardingState | null
@@ -315,15 +323,14 @@ export function resolveOnboardingStep(opts: {
     : Boolean(persisted?.specsBypassed)
   if (needsSpecsStep({ specs, gpu, specsBypassed })) return "specs"
   if (!storageChosen) return "storage"
-  if (persisted?.step === "install" && persisted.blueprintId) return "install"
   const afterStorage = stepAfterStorage(gpu, savedVendor)
-  // HF needs a pick (old flows could land there without one) and a saved GPU.
+  // Install needs a pick and a saved GPU: the ComfyUI download is built for that GPU.
   if (
-    persisted?.step === "hf" &&
+    persisted?.step === "install" &&
     persisted.blueprintId &&
     afterStorage === "blueprint"
   ) {
-    return "hf"
+    return "install"
   }
   // Everything else (Specs, Storage, GPU, Blueprint, nothing saved) resumes at the first
   // step after Storage that still applies.

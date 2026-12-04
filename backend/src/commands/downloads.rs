@@ -1,16 +1,22 @@
 use super::util::run_blocking;
 use crate::download_manager::{self, DownloadSnapshot, DownloadSpec, EnsureOpts, EnsureResult};
 use crate::providers::{self, CivitaiLoraExpand, ResolvedModelUrl};
+use crate::recipe::RecipeArch;
 use tauri::AppHandle;
 
 /// Resolve a model page/file URL (Hugging Face, CivitAI, direct) to a download URL + filename.
+/// With `arch`, a CivitAI model page resolves to its newest version for that architecture.
 #[tauri::command]
 #[specta::specta]
-pub async fn resolve_model_url(url: String) -> Result<ResolvedModelUrl, String> {
-    run_blocking(move || providers::resolve(&url)).await
+pub async fn resolve_model_url(
+    url: String,
+    arch: Option<RecipeArch>,
+) -> Result<ResolvedModelUrl, String> {
+    run_blocking(move || providers::resolve_for_arch(&url, arch)).await
 }
 
-/// Expand a CivitAI model URL into latest download URLs per supported architecture.
+/// Expand a CivitAI model page into latest download URLs per supported architecture.
+/// A link to one version is refused, so it is never swapped for "latest".
 #[tauri::command]
 #[specta::specta]
 pub async fn expand_civitai_lora_url(url: String) -> Result<CivitaiLoraExpand, String> {

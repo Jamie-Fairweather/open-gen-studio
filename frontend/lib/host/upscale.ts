@@ -1,25 +1,15 @@
-import { isRecipeArch } from "@/lib/arch"
-import {
-  commands,
-  USDU_DEFAULTS,
-  USDU_FALLBACK_DEFAULTS,
-} from "@/lib/generated/bindings"
+import { archDefaults } from "@/lib/arch"
+import { commands } from "@/lib/generated/bindings"
 import type { UpscaleModelInfo } from "./types"
 
-function usduDefaults(arch?: string | null) {
-  return arch && isRecipeArch(arch)
-    ? USDU_DEFAULTS[arch]
-    : USDU_FALLBACK_DEFAULTS
-}
-
-/** Default USDU steps for an arch: the value Rust compiles with when none is sent. */
+/** Default USDU steps for an arch, from the Rust stock table (turbo archs refine in fewer). */
 export function defaultUsduSteps(arch?: string | null): number {
-  return usduDefaults(arch).steps
+  return archDefaults(arch).usduSteps
 }
 
-/** Default USDU denoise for an arch: the value Rust compiles with when none is sent. */
+/** Default USDU denoise for an arch, from the Rust stock table (distilled archs stay low). */
 export function defaultUsduDenoise(arch?: string | null): number {
-  return usduDefaults(arch).denoise
+  return archDefaults(arch).usduDenoise
 }
 
 /** Installed + catalog upscale models via `list_upscalers`. */

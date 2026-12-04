@@ -26,7 +26,6 @@ function ctx(partial: Partial<FirstRunWizardContext> = {}) {
     gpu: makeGpuInfo({ needsVendorChoice: false }),
     specs: strongPc,
     storageChosen: true,
-    hasHfToken: false,
     ...partial,
   }
 }
@@ -75,12 +74,8 @@ describe("firstRunWizardTransition", () => {
       )
     })
 
-    it("goes Blueprint → HF, or straight to Install with a saved token", () => {
-      expect(next(state("blueprint"), CONTINUE).step).toBe("hf")
-      expect(
-        next(state("blueprint"), CONTINUE, ctx({ hasHfToken: true })).step
-      ).toBe("install")
-      expect(next(state("hf"), CONTINUE).step).toBe("install")
+    it("goes Blueprint straight to Install, never asking for a Hugging Face token", () => {
+      expect(next(state("blueprint"), CONTINUE).step).toBe("install")
     })
 
     it("needs a Blueprint pick to leave Blueprint", () => {
@@ -109,26 +104,25 @@ describe("firstRunWizardTransition", () => {
       )
     })
 
-    it("returns GPU → Storage, Blueprint → GPU or Storage, HF → Blueprint", () => {
+    it("returns GPU → Storage, Blueprint → GPU or Storage, Install → Blueprint", () => {
       expect(next(state("gpu"), BACK).step).toBe("storage")
       expect(next(state("blueprint"), BACK).step).toBe("storage")
       expect(next(state("blueprint"), BACK, ctx({ gpu: mixedGpu })).step).toBe(
         "gpu"
       )
-      expect(next(state("hf"), BACK).step).toBe("blueprint")
+      // "Change Blueprint" on Install.
+      expect(next(state("install"), BACK).step).toBe("blueprint")
     })
 
     it("keeps the Blueprint pick when going back", () => {
       expect(
-        next(state("hf", { blueprintId: "flux2-dev" }), BACK).blueprintId
+        next(state("install", { blueprintId: "flux2-dev" }), BACK).blueprintId
       ).toBe("flux2-dev")
     })
 
-    it("has no Back on Specs or Install", () => {
-      for (const step of ["specs", "install"] as const) {
-        const from = state(step)
-        expect(next(from, BACK, ctx({ specs: weakPc }))).toBe(from)
-      }
+    it("has no Back on Specs", () => {
+      const from = state("specs")
+      expect(next(from, BACK, ctx({ specs: weakPc }))).toBe(from)
     })
   })
 
@@ -150,7 +144,6 @@ describe("firstRunBackStep", () => {
       "storage",
       "gpu",
       "blueprint",
-      "hf",
       "install",
     ]
     for (const context of [ctx(), ctx({ specs: weakPc, gpu: mixedGpu })]) {

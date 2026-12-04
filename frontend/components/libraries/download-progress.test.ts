@@ -182,9 +182,11 @@ describe("detailPct", () => {
 })
 
 describe("formatPct", () => {
-  it("formats and clamps", () => {
-    expect(formatPct(12.345)).toBe("12.35%")
-    expect(formatPct(150)).toBe("100.00%")
+  it("formats whole numbers, rounding down, and clamps", () => {
+    expect(formatPct(12.345)).toBe("12%")
+    expect(formatPct(99.9)).toBe("99%")
+    expect(formatPct(150)).toBe("100%")
+    expect(formatPct(-3)).toBe("0%")
   })
 })
 

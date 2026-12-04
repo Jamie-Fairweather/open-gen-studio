@@ -72,10 +72,23 @@ pub fn resolve_download_url(url: &str) -> Result<String, String> {
 
 /// Probe remote object size via HEAD (Content-Length), with a Range GET fallback.
 /// Accepts page URLs (e.g. CivitAI model pages) - resolves first.
+///
+/// # Errors
+/// When the URL can't be resolved to a file: probing it as-is would measure the page it
+/// names (a CivitAI model page) and report, and cache, that page's size. Also on network
+/// errors and HTTP 401.
 pub fn remote_content_length(url: &str) -> Result<Option<u64>, String> {
-    let download_url =
-        resolve_download_url(url).unwrap_or_else(|_| providers::sanitize_url_for_storage(url));
+    let download_url = resolve_download_url(url)?;
     remote_content_length_direct(&download_url)
+}
+
+/// True when a reply is an HTML page (a login, gate or model page), whose length is not
+/// the size of any file.
+fn is_html_reply(headers: &reqwest::header::HeaderMap) -> bool {
+    headers
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.to_ascii_lowercase().contains("text/html"))
 }
 
 pub(crate) fn remote_content_length_direct(url: &str) -> Result<Option<u64>, String> {
@@ -87,7 +100,7 @@ pub(crate) fn remote_content_length_direct(url: &str) -> Result<Option<u64>, Str
     if head.status().as_u16() == 401 {
         return Err(http_status_error(head.status(), url));
     }
-    if head.status().is_success() {
+    if head.status().is_success() && !is_html_reply(head.headers()) {
         if let Some(len) = head.content_length().filter(|n| *n > 0) {
             return Ok(Some(len));
         }
@@ -99,6 +112,9 @@ pub(crate) fn remote_content_length_direct(url: &str) -> Result<Option<u64>, Str
         .map_err(|e| e.without_url().to_string())?;
     if ranged.status().as_u16() == 401 {
         return Err(http_status_error(ranged.status(), url));
+    }
+    if is_html_reply(ranged.headers()) {
+        return Ok(None);
     }
     if ranged.status().as_u16() == 206 {
         if let Some(total) = parse_content_range_total(
@@ -142,6 +158,70 @@ pub(crate) fn parse_content_range_total(header: Option<&str>) -> Option<u64> {
 mod tests {
     use super::*;
     use crate::providers::TEST_CIVITAI_KEY;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    /// A local server answering its connections in turn with `replies` (raw HTTP). Returns
+    /// a URL on it.
+    fn serve(replies: &[&'static str]) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let replies = replies.to_vec();
+        std::thread::spawn(move || {
+            for reply in replies {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
+                // Read the whole request first: closing with unread bytes resets the
+                // connection on Windows before the client sees the reply.
+                let mut request = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => request.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let _ = stream.write_all(reply.as_bytes());
+                let _ = stream.shutdown(std::net::Shutdown::Write);
+                // Wait for the client to hang up.
+                let _ = stream.read(&mut buf);
+            }
+        });
+        format!("http://{addr}/model.safetensors")
+    }
+
+    #[test]
+    fn size_probe_reads_a_file_size() {
+        // reqwest reads a HEAD reply's length as 0, so the Range GET gives the size.
+        let url = serve(&[
+            "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n\
+             Content-Length: 5000\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 206 Partial Content\r\nContent-Type: application/octet-stream\r\n\
+             Content-Range: bytes 0-0/5000\r\nContent-Length: 1\r\nConnection: close\r\n\r\nx",
+        ]);
+        assert_eq!(remote_content_length(&url), Ok(Some(5000)));
+    }
+
+    #[test]
+    fn size_probe_never_reports_an_html_page() {
+        // DL-16: a login / model page must not pass for the file's size.
+        let url = serve(&[
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\
+             Content-Length: 5000\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 206 Partial Content\r\nContent-Type: text/html\r\n\
+             Content-Range: bytes 0-0/5000\r\nContent-Length: 1\r\nConnection: close\r\n\r\n<",
+        ]);
+        assert_eq!(remote_content_length(&url), Ok(None));
+    }
+
+    #[test]
+    fn size_probe_of_an_unresolvable_url_fails_without_probing_the_page() {
+        // DL-16: this used to fall back to probing the page URL itself.
+        let err =
+            remote_content_length("https://civitai.com/models/1?modelVersionId=abc").unwrap_err();
+        assert!(err.contains("invalid modelVersionId"), "{err}");
+    }
 
     #[test]
     fn http_status_errors_never_show_the_token() {

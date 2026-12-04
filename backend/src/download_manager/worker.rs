@@ -25,7 +25,7 @@ use super::HISTORY_KEEP;
 
 /// The pack id and arch in a LoRA job key (`lora:{id}:{arch}`).
 fn parse_lora_job_key(job_key: &str) -> Option<(&str, RecipeArch)> {
-    let (id, arch) = job_key.strip_prefix("lora:")?.split_once(':')?;
+    let (id, arch) = job_key.strip_prefix("lora:")?.rsplit_once(':')?;
     Some((id, RecipeArch::parse(arch)?))
 }
 
@@ -692,6 +692,10 @@ mod tests {
         assert_eq!(
             parse_lora_job_key("lora:film-grain:flux"),
             Some(("film-grain", RecipeArch::Flux))
+        );
+        assert_eq!(
+            parse_lora_job_key("lora:a:b:flux"),
+            Some(("a:b", RecipeArch::Flux))
         );
         assert_eq!(parse_lora_job_key("lora:x:not-an-arch"), None);
         assert_eq!(parse_lora_job_key("upscale:x"), None);

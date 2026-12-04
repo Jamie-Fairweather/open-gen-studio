@@ -191,6 +191,26 @@ pub(crate) fn strip_verbatim_prefix(path: &str) -> String {
         .unwrap_or_else(|| path.to_string())
 }
 
+/// True for a whole drive or network share (`C:\`, `\\?\D:\`, `\\nas\share`, `/`):
+/// a path with no parent, as written or once resolved.
+fn is_drive_root(path: &Path) -> bool {
+    path.parent().is_none()
+        || fs::canonicalize(path).is_ok_and(|resolved| resolved.parent().is_none())
+}
+
+/// Refuse a whole drive as the library folder. The library would mix with
+/// everything else on the drive, and moving or cleaning it up would touch that too.
+fn ensure_not_drive_root(path: &Path) -> Result<(), String> {
+    if is_drive_root(path) {
+        return Err(format!(
+            "{} is a whole drive. Pick a folder on it instead, for example {}.",
+            path.display(),
+            path.join(APP_DATA_FOLDER).display()
+        ));
+    }
+    Ok(())
+}
+
 fn pointer_path(locator: &Path) -> PathBuf {
     locator.join(POINTER_FILE)
 }
@@ -327,6 +347,7 @@ pub fn use_existing_data_dir(locator: &Path, folder: &Path) -> Result<PathBuf, S
     if !folder.is_absolute() {
         return Err("Data directory must be an absolute path".into());
     }
+    ensure_not_drive_root(folder)?;
     if !folder.is_dir() {
         return Err(format!("Folder not found: {}", folder.display()));
     }
@@ -385,6 +406,7 @@ pub fn set_data_dir_destination(
             if !p.is_absolute() {
                 return Err("Data directory must be an absolute path".into());
             }
+            ensure_not_drive_root(p)?;
             Ok(p.to_path_buf())
         }
     }
@@ -451,13 +473,18 @@ pub fn set_data_dir(app: &AppHandle, requested: Option<&Path>) -> Result<SetData
     })
 }
 
+/// Ask the user for a library folder. A whole drive is refused with a message.
 pub fn pick_data_dir(app: &AppHandle) -> Result<Option<String>, String> {
     let start = app_data_dir(app).or_else(|_| locator_dir(app))?;
     let picked = rfd::FileDialog::new()
         .set_title("Choose Open Gen Studio data folder")
         .set_directory(&start)
         .pick_folder();
-    Ok(picked.map(|p| p.to_string_lossy().into_owned()))
+    let Some(picked) = picked else {
+        return Ok(None);
+    };
+    ensure_not_drive_root(&picked)?;
+    Ok(Some(picked.to_string_lossy().into_owned()))
 }
 
 pub fn open_data_dir(app: &AppHandle) -> Result<String, String> {
@@ -684,6 +711,58 @@ mod tests {
         assert!(use_existing_data_dir(&loc, Path::new("relative")).is_err());
         let _ = fs::remove_dir_all(&loc);
         let _ = fs::remove_dir_all(&moved);
+    }
+
+    /// The drive (or `/`) the temp folder lives on.
+    fn temp_drive_root() -> PathBuf {
+        std::env::temp_dir()
+            .ancestors()
+            .last()
+            .expect("temp dir has a root")
+            .to_path_buf()
+    }
+
+    #[test]
+    fn drive_roots_are_refused_as_the_library_folder() {
+        let loc = tmp("drive-root");
+        let root = temp_drive_root();
+        let err = set_data_dir_destination(&loc, Some(&root)).unwrap_err();
+        assert!(err.contains("whole drive"), "{err}");
+        assert!(use_existing_data_dir(&loc, &root)
+            .unwrap_err()
+            .contains("whole drive"));
+        // Nothing was pointed at the drive.
+        assert!(read_pointer(&loc).is_none());
+
+        // A folder on the drive is fine.
+        let folder = root.join(APP_DATA_FOLDER);
+        assert_eq!(
+            set_data_dir_destination(&loc, Some(&folder)).unwrap(),
+            folder
+        );
+        let _ = fs::remove_dir_all(&loc);
+    }
+
+    #[test]
+    fn drive_root_detection() {
+        let root = temp_drive_root();
+        assert!(is_drive_root(&root));
+        // `C:\.` / `/.` (and a `..` that climbs back to the root, once resolved).
+        assert!(is_drive_root(&root.join(".")));
+        let temp = std::env::temp_dir();
+        let ancestors: Vec<&Path> = temp.ancestors().collect();
+        let first = ancestors[ancestors.len() - 2].to_path_buf();
+        assert!(is_drive_root(&first.join("..")));
+        assert!(!is_drive_root(&first));
+        assert!(!is_drive_root(&std::env::temp_dir()));
+        #[cfg(windows)]
+        {
+            assert!(is_drive_root(Path::new(r"\\?\C:\")));
+            assert!(is_drive_root(Path::new(r"Z:\")));
+            assert!(is_drive_root(Path::new(r"\\nas\share\")));
+            assert!(!is_drive_root(Path::new(r"Z:\Open Gen Studio")));
+            assert!(!is_drive_root(Path::new(r"\\nas\share\library")));
+        }
     }
 
     #[test]

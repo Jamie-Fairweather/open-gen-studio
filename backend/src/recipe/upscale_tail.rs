@@ -3,11 +3,10 @@ use crate::upscale::{self, UpscaleCompileOpts};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
-use super::controls::default_cfg;
+use super::defaults::{cfg_val, manifest_arch_defaults};
 use super::graph::{link_from_input, next_node_id};
 use super::lora::finish_with_loras;
-use super::values::{f64_val, i64_val, sampler_name, scheduler_name, str_val};
-use super::RecipeArch;
+use super::values::{i64_val, sampler_name, scheduler_name, str_val};
 
 /// Where the shared upscale tail plugs into a compiled recipe graph.
 pub(crate) struct UpscaleWiring {
@@ -50,35 +49,6 @@ const USDU_SCHEDULE_STEPS_MAX: i64 = 200;
 /// Shortest schedule whose `SplitSigmasDenoise` low half (denoise ≤ 0.75, the
 /// `parse_upscale_opts` clamp) never includes the first, pure-noise sigma.
 const USDU_SCHEDULE_STEPS_MIN: i64 = 3;
-
-/// Ultimate SD Upscale denoise when the Studio sends none. The Studio's Refine menu starts
-/// from the same value (`USDU_DEFAULTS` in the generated bindings).
-pub fn usdu_default_denoise(arch: Option<RecipeArch>) -> f64 {
-    // Keep structure: turbo/distilled models rewrite hard above ~0.2.
-    match arch {
-        Some(RecipeArch::ZImage | RecipeArch::Krea2) => 0.15,
-        Some(RecipeArch::Flux | RecipeArch::Flux2 | RecipeArch::Ideogram4) => 0.2,
-        _ => 0.25,
-    }
-}
-
-/// Ultimate SD Upscale steps when the Studio sends none. The Studio's Refine menu starts
-/// from the same value (`USDU_DEFAULTS` in the generated bindings).
-pub fn usdu_default_steps(arch: Option<RecipeArch>) -> i64 {
-    match arch {
-        Some(RecipeArch::ZImage | RecipeArch::Krea2) => 8,
-        _ => 12,
-    }
-}
-
-/// USDU tile edge in pixels: the model's native resolution. Smaller tiles make
-/// 1024-native models sample off-distribution and leave visible seams.
-pub(crate) fn usdu_tile_size(arch: Option<RecipeArch>) -> i64 {
-    match arch {
-        Some(RecipeArch::Sd15) => 512,
-        _ => 1024,
-    }
-}
 
 /// Full schedule length for the guider path, so `SplitSigmasDenoise(denoise)`
 /// keeps about `steps` low-sigma steps. Same maths as KSampler's denoise
@@ -233,12 +203,13 @@ fn insert_usdu(
     loader_key: &str,
 ) -> Result<String, String> {
     let key = id.to_string();
-    let arch = RecipeArch::parse(&manifest.arch);
-    let steps = opts.usdu_steps.unwrap_or_else(|| usdu_default_steps(arch));
-    let denoise = opts
-        .usdu_denoise
-        .unwrap_or_else(|| usdu_default_denoise(arch));
-    let tile = usdu_tile_size(arch);
+    let stock = manifest_arch_defaults(manifest);
+    // Default: the stock refine steps / denoise, the same values the Studio's Refine menu
+    // starts from (`RECIPE_ARCH_DEFAULTS` in the generated bindings).
+    let steps = opts.usdu_steps.unwrap_or(i64::from(stock.usdu_steps));
+    let denoise = opts.usdu_denoise.unwrap_or(stock.usdu_denoise);
+    // The model's native resolution: smaller tiles sample off-distribution and seam.
+    let tile = i64::from(stock.size);
 
     // Inputs both USDU nodes share.
     let mut inputs = json!({
@@ -272,11 +243,12 @@ fn insert_usdu(
             negative,
         } => {
             let model = link_from_input(obj, model_from.0, model_from.1)?;
-            // Flux.1 bakes guidance into conditioning; real CFG must stay 1.
-            let cfg = if arch == Some(RecipeArch::Flux) {
+            // Guidance-distilled archs (Flux.1) bake guidance into conditioning;
+            // real CFG must stay 1.
+            let cfg = if stock.guidance.is_some() {
                 1.0
             } else {
-                f64_val(values, "cfg", default_cfg(arch) as f64)
+                cfg_val(manifest, values)
             };
             fields.insert("model".into(), json!([model.0, model.1]));
             fields.insert("positive".into(), json!([positive.0, positive.1]));

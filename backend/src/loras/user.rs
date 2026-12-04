@@ -1,7 +1,7 @@
 //! User LoRA CRUD and generate-time stack resolution.
 
-use crate::comfy;
 use crate::ipc::LorasUpdated;
+use crate::model_assets::InstalledModels;
 use crate::user_packs;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -159,12 +159,34 @@ pub fn resolve_stack_for_generate(
         return Ok(());
     }
 
-    let models_root = comfy::models_dir(app)?;
-    let resolved = resolve_stack(items, arch, &models_root, |id| {
+    let installed = InstalledModels::load(app)?;
+    let resolved = resolve_stack(items, arch, &installed, |id| {
         load_manifest(app, id).map(|(_dir, manifest, _source)| manifest)
     })?;
     values.insert("loras".into(), Value::Array(resolved));
     Ok(())
+}
+
+/// Error unless every LoRA in `values.loras` has its `arch` file installed (the same rules
+/// as [`resolve_stack_for_generate`]), so a generate that would fail is refused when it is
+/// queued instead of after waiting its turn.
+pub fn check_stack_for_generate(
+    app: &AppHandle,
+    arch: &str,
+    values: &HashMap<String, Value>,
+) -> Result<(), String> {
+    let Some(items) = values
+        .get("loras")
+        .and_then(|v| v.as_array())
+        .filter(|items| !items.is_empty())
+    else {
+        return Ok(());
+    };
+    let installed = InstalledModels::load(app)?;
+    resolve_stack(items, arch, &installed, |id| {
+        load_manifest(app, id).map(|(_dir, manifest, _source)| manifest)
+    })
+    .map(|_| ())
 }
 
 /// Resolve each stack entry by its pack `id` to the file of that pack's `arch` variant,
@@ -175,7 +197,7 @@ pub fn resolve_stack_for_generate(
 fn resolve_stack(
     items: &[Value],
     arch: &str,
-    models_root: &Path,
+    installed: &InstalledModels,
     load: impl Fn(&str) -> Result<LoraManifestFile, String>,
 ) -> Result<Vec<Value>, String> {
     items
@@ -198,7 +220,7 @@ fn resolve_stack(
             );
             let variant = variant_for_arch(&manifest, arch)?;
             validate_variant(variant)?;
-            if !variant_ready(models_root, variant) {
+            if !variant_ready(installed, variant) {
                 return Err(format!(
                     "LoRA '{id}' ({arch}) is not installed - install it from the LoRA library first"
                 ));
@@ -285,27 +307,55 @@ mod tests {
             "filename": "../../../Windows/evil.ckpt",
             "strength": 0.5,
         })];
-        let out = resolve_stack(&items, "flux", &root, load).unwrap();
+        let out = resolve_stack(&items, "flux", &InstalledModels::empty(&root), load).unwrap();
         assert_eq!(
             out,
             vec![json!({ "id": "detail", "filename": "detail.ckpt", "strength": 0.5 })]
         );
 
         // A bare filename is no longer trusted.
-        let err = resolve_stack(&[json!({ "filename": "detail.ckpt" })], "flux", &root, load)
-            .unwrap_err();
+        let err = resolve_stack(
+            &[json!({ "filename": "detail.ckpt" })],
+            "flux",
+            &InstalledModels::empty(&root),
+            load,
+        )
+        .unwrap_err();
         assert!(err.contains("missing id"), "{err}");
         // Wrong architecture.
-        let err = resolve_stack(&[json!({ "id": "detail" })], "sdxl", &root, load).unwrap_err();
+        let err = resolve_stack(
+            &[json!({ "id": "detail" })],
+            "sdxl",
+            &InstalledModels::empty(&root),
+            load,
+        )
+        .unwrap_err();
         assert!(err.contains("no variant for arch"), "{err}");
         // Not installed.
-        let err =
-            resolve_stack(&[json!({ "id": "missing-file" })], "flux", &root, load).unwrap_err();
+        let err = resolve_stack(
+            &[json!({ "id": "missing-file" })],
+            "flux",
+            &InstalledModels::empty(&root),
+            load,
+        )
+        .unwrap_err();
         assert!(err.contains("not installed"), "{err}");
         // Unsafe manifest filename.
-        assert!(resolve_stack(&[json!({ "id": "escape" })], "flux", &root, load).is_err());
+        assert!(resolve_stack(
+            &[json!({ "id": "escape" })],
+            "flux",
+            &InstalledModels::empty(&root),
+            load
+        )
+        .is_err());
         // Unsafe id never reaches the loader.
-        let err = resolve_stack(&[json!({ "id": "." })], "flux", &root, load).unwrap_err();
+        let err = resolve_stack(
+            &[json!({ "id": "." })],
+            "flux",
+            &InstalledModels::empty(&root),
+            load,
+        )
+        .unwrap_err();
         assert!(err.contains("invalid LoRA id"), "{err}");
 
         let _ = fs::remove_dir_all(&root);
@@ -328,8 +378,10 @@ mod tests {
             .unwrap()
         };
         let strength = |item: Value, min: f64, max: f64| {
-            resolve_stack(&[item], "flux", &root, |_| Ok(pack(min, max)))
-                .map(|out| out[0]["strength"].clone())
+            resolve_stack(&[item], "flux", &InstalledModels::empty(&root), |_| {
+                Ok(pack(min, max))
+            })
+            .map(|out| out[0]["strength"].clone())
         };
 
         assert_eq!(

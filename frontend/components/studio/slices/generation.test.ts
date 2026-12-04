@@ -33,7 +33,7 @@ vi.mock("./session-persist", () => ({
 }))
 
 import { notifyHostError } from "@/lib/host-error"
-import { notifyInfo } from "@/lib/notify"
+import { notify, notifyInfo } from "@/lib/notify"
 import { createTestStudioStore } from "@/test/create-test-store"
 
 function readyBp(partial: Record<string, unknown> = {}) {
@@ -227,8 +227,8 @@ describe("createGenerationSlice", () => {
       upscaleEnabled: true,
       upscaleModelId: "removed-model",
       upscaleModels: [
-        { id: "4x-UltraSharp" },
-        { id: "4x-nomos2-hq-dat2" },
+        { id: "4x-UltraSharp", ready: true },
+        { id: "4x-nomos2-hq-dat2", ready: true },
       ] as never,
     })
     await store.getState().handleGenerate()
@@ -236,6 +236,77 @@ describe("createGenerationSlice", () => {
       "bp1",
       expect.objectContaining({
         upscale: expect.objectContaining({ modelId: "4x-nomos2-hq-dat2" }),
+      })
+    )
+  })
+
+  it("offers Install first for a missing LoRA or upscaler instead of queueing", async () => {
+    const store = createTestStudioStore()
+    const install = vi.fn(async () => {})
+    store.setState({
+      blueprintsLoaded: true,
+      blueprints: [readyBp() as never],
+      selectedId: "bp1",
+      detail: {
+        id: "bp1",
+        arch: "flux",
+        controls: [],
+        capabilities: { loras: true },
+      } as never,
+      prompt: "cat",
+      loraStack: [{ id: "detail", strength: 1 }],
+      loraPacks: [
+        {
+          id: "detail",
+          name: "Detail",
+          variants: [{ arch: "flux", ready: false }],
+        },
+      ] as never,
+      upscaleEnabled: true,
+      upscaleModelId: "4x-ultrasharp",
+      upscaleModels: [
+        { id: "4x-ultrasharp", name: "4x UltraSharp", ready: false },
+      ] as never,
+      beginMissingModelsInstall: install,
+    })
+
+    await store.getState().handleGenerate()
+    expect(host.generateImage).not.toHaveBeenCalled()
+    expect(store.getState().generating).toBe(false)
+    const missing = {
+      loras: [{ id: "detail", name: "Detail", arch: "flux" }],
+      upscaler: { id: "4x-ultrasharp", name: "4x UltraSharp" },
+    }
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "generate",
+        title: "Install first",
+        action: expect.objectContaining({ label: "Install" }),
+      })
+    )
+    const toast = vi.mocked(notify).mock.calls.at(-1)![0]
+    toast.action!.onClick()
+    expect(install).toHaveBeenCalledWith(missing)
+
+    // Once both are installed, the same click queues the job.
+    store.setState({
+      loraPacks: [
+        {
+          id: "detail",
+          name: "Detail",
+          variants: [{ arch: "flux", ready: true }],
+        },
+      ] as never,
+      upscaleModels: [
+        { id: "4x-ultrasharp", name: "4x UltraSharp", ready: true },
+      ] as never,
+    })
+    await store.getState().handleGenerate()
+    expect(host.generateImage).toHaveBeenCalledWith(
+      "bp1",
+      expect.objectContaining({
+        loras: [{ id: "detail", strength: 1 }],
+        upscale: expect.objectContaining({ modelId: "4x-ultrasharp" }),
       })
     )
   })

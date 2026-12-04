@@ -73,10 +73,12 @@ pub struct UpscaleRequest {
     /// USDU enlarge factor: 2 or 4. Missing means 2×.
     #[serde(default)]
     pub usdu_scale: Option<u32>,
-    /// USDU sampler steps (1–40). Missing means [`crate::recipe::usdu_default_steps`].
+    /// USDU sampler steps (1–40). Missing means the arch's stock `usdu_steps`
+    /// ([`crate::recipe::ArchDefaults`]).
     #[serde(default)]
     pub usdu_steps: Option<i64>,
-    /// USDU denoise (0.05–0.75). Missing means [`crate::recipe::usdu_default_denoise`].
+    /// USDU denoise (0.05–0.75). Missing means the arch's stock `usdu_denoise`
+    /// ([`crate::recipe::ArchDefaults`]).
     #[serde(default)]
     pub usdu_denoise: Option<f64>,
 }

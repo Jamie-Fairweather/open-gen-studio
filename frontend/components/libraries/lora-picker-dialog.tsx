@@ -36,7 +36,11 @@ import {
   catalogOriginLabel,
   loraTriggerWords,
 } from "@/lib/blueprint-helpers"
-import { packThumbnailSrc, type LoraPack } from "@/lib/host"
+import {
+  packThumbnailSrc,
+  type LoraPack,
+  type LoraVariantInfo,
+} from "@/lib/host"
 import { cn } from "@/lib/utils"
 
 type LoraPickerDialogProps = {
@@ -55,7 +59,15 @@ type LoraPickerDialogProps = {
   onUninstall: (id: string, arch: RecipeArch) => void
 }
 
-function variantForArch(pack: LoraPack, arch: string | null | undefined) {
+/**
+ * The one variant a card shows, installs and uninstalls: the open arch's, or
+ * the pack's first variant when no arch is set. Readiness, the install target
+ * and the Downloading / Queued key all come from it, so they never disagree.
+ */
+function variantForArch(
+  pack: LoraPack,
+  arch: string | null | undefined
+): LoraVariantInfo | null {
   if (!arch) return pack.variants[0] ?? null
   return pack.variants.find((v) => v.arch === arch) ?? null
 }
@@ -63,6 +75,11 @@ function variantForArch(pack: LoraPack, arch: string | null | undefined) {
 function isReadyForArch(pack: LoraPack, arch: string | null | undefined) {
   const v = variantForArch(pack, arch)
   return v?.ready ?? false
+}
+
+/** Download-queue key (`id:arch`) for a pack's variant, or null with none. */
+function installKey(pack: LoraPack, variant: LoraVariantInfo | null) {
+  return variant ? `${pack.id}:${variant.arch}` : null
 }
 
 /** Catalog picker scoped to an arch: add to stack or install/uninstall files. */
@@ -107,15 +124,18 @@ export function LoraPickerDialog({
   const notInstalled = sorted.filter((p) => !isReadyForArch(p, arch))
 
   const renderCard = (pack: LoraPack) => {
-    const a = arch ?? pack.arches[0]
+    const variant = variantForArch(pack, arch)
+    const a = variant?.arch
+    const key = installKey(pack, variant)
     return (
       <LoraCard
         key={pack.id}
         pack={pack}
         arch={arch}
+        variant={variant}
         selected={selectedIds.includes(pack.id)}
-        installing={installingKey === `${pack.id}:${arch}`}
-        queued={queuedKeys.includes(`${pack.id}:${arch}`)}
+        installing={key != null && installingKey === key}
+        queued={key != null && queuedKeys.includes(key)}
         onSelect={() => {
           onSelect(pack.id)
           onOpenChange(false)
@@ -240,6 +260,7 @@ function LoraGridSection({
 function LoraCard({
   pack,
   arch,
+  variant,
   selected,
   installing,
   queued,
@@ -249,6 +270,8 @@ function LoraCard({
 }: {
   pack: LoraPack
   arch?: string | null
+  /** The variant this card installs and shows (see `variantForArch`). */
+  variant: LoraVariantInfo | null
   selected: boolean
   installing: boolean
   queued: boolean
@@ -256,9 +279,8 @@ function LoraCard({
   onInstall: () => void
   onRequestUninstall: () => void
 }) {
-  const variant = variantForArch(pack, arch)
   const ready = variant?.ready ?? false
-  const trigger = loraTriggerWords(pack, arch)[0]
+  const trigger = loraTriggerWords(pack, variant?.arch)[0]
   const archLabel = arch
     ? arch
     : pack.arches.length <= 3

@@ -23,7 +23,7 @@ pub(crate) use crud::{load_manifest, locate};
 pub(crate) use install::format_bytes;
 pub(crate) use install::{checked_custom_nodes, install_custom_nodes};
 pub(crate) use install::{model_dest, model_is_ready};
-pub(crate) use list::{download_files, pack_files};
+pub(crate) use list::{download_files, pack_files, unreadable_packs};
 #[allow(unused_imports)]
 pub use list::{enqueue_size_probe, list_blueprints};
 #[allow(unused_imports)]

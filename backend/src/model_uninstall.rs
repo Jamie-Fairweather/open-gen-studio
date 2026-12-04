@@ -392,8 +392,27 @@ fn plan_orphans(installed: &InstalledModels, packs: &[PackFiles], downloading: &
     plan
 }
 
+/// Refuse when some Blueprint or LoRA packs couldn't be read (`unreadable`): their files
+/// would look unused, and deleting them would break packs that are only unreadable for now
+/// (a hand-edited manifest, a pack from a newer version, a missing Official folder).
+fn refuse_unreadable_packs(unreadable: &[String]) -> Result<(), String> {
+    if unreadable.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "Some Blueprints or LoRAs couldn't be read, so unused model files can't be worked \
+         out safely. Fix or remove them first: {}",
+        unreadable.join(", ")
+    ))
+}
+
 /// The orphan plan for the open library: its ledger, packs and unfinished downloads.
 fn load_orphan_plan(app: &AppHandle) -> Result<Plan, String> {
+    let unreadable: Vec<String> = blueprints::unreadable_packs(app)
+        .into_iter()
+        .chain(loras::unreadable_packs(app))
+        .collect();
+    refuse_unreadable_packs(&unreadable)?;
     let installed = InstalledModels::load(app)?;
     let downloading = {
         let state = app.state::<AppState>();
@@ -804,6 +823,14 @@ mod tests {
             assert!(root.join(rel(kept)).is_file(), "{kept} kept");
         }
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn orphans_are_not_worked_out_while_a_pack_is_unreadable() {
+        assert!(refuse_unreadable_packs(&[]).is_ok());
+        let err = refuse_unreadable_packs(&["C:/lib/blueprints/user/broken".into()]).unwrap_err();
+        assert!(err.contains("couldn't be read"), "{err}");
+        assert!(err.contains("blueprints/user/broken"), "{err}");
     }
 
     #[test]

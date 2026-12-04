@@ -187,10 +187,16 @@ fn scan_root(root: &Path, source: &str, installed: &InstalledModels) -> Vec<Lora
 /// [`read_manifest`] is left out and logged (never silently dropped); `_template` folders
 /// are skipped quietly.
 fn scan_manifests(root: &Path) -> Vec<(PathBuf, LoraManifestFile)> {
+    scan_manifests_with_failures(root).0
+}
+
+/// [`scan_manifests`], plus the pack folders it left out because they couldn't be read.
+fn scan_manifests_with_failures(root: &Path) -> (Vec<(PathBuf, LoraManifestFile)>, Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(root) else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     let mut out = Vec::new();
+    let mut failed = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
         if !path.join("manifest.json").is_file() {
@@ -198,6 +204,7 @@ fn scan_manifests(root: &Path) -> Vec<(PathBuf, LoraManifestFile)> {
         }
         let Some(folder) = path.file_name().and_then(|s| s.to_str()) else {
             log::warn!("skipping LoRA {}: folder name is not UTF-8", path.display());
+            failed.push(path);
             continue;
         };
         if folder.starts_with('_') {
@@ -205,10 +212,33 @@ fn scan_manifests(root: &Path) -> Vec<(PathBuf, LoraManifestFile)> {
         }
         match read_manifest(&path, folder) {
             Ok(manifest) => out.push((path, manifest)),
-            Err(e) => log::warn!("skipping LoRA {}: {e}", path.display()),
+            Err(e) => {
+                log::warn!("skipping LoRA {}: {e}", path.display());
+                failed.push(path);
+            }
         }
     }
-    out
+    (out, failed)
+}
+
+/// LoRA pack folders that couldn't be read, or the Official folder when it can't be found.
+/// Their files are missing from [`pack_files`], so a clean-up that deletes the files no pack
+/// lists must not run while this is non-empty.
+pub(crate) fn unreadable_packs(app: &AppHandle) -> Vec<String> {
+    let official = match official_dir(app) {
+        Ok(dir) => dir,
+        Err(e) => return vec![e],
+    };
+    let user = match user_dir(app) {
+        Ok(dir) => dir,
+        Err(e) => return vec![e],
+    };
+    scan_manifests_with_failures(&official)
+        .1
+        .into_iter()
+        .chain(scan_manifests_with_failures(&user).1)
+        .map(|p| p.display().to_string())
+        .collect()
 }
 
 pub fn list_loras(app: &AppHandle) -> Result<Vec<LoraPack>, String> {
@@ -379,6 +409,18 @@ mod tests {
         // Each variant carries only its own words; empty means the pack's apply.
         assert!(pack.variants[0].trigger_words.is_empty());
         assert_eq!(pack.variants[1].trigger_words, vec!["k_word"]);
+
+        // The broken ones are reported, so Storage won't treat their files as unused.
+        let mut failed: Vec<String> = scan_manifests_with_failures(&root)
+            .1
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        failed.sort();
+        assert_eq!(
+            failed,
+            ["bad-hash", "empty", "not-json", "renamed", "upside-down"]
+        );
         let _ = fs::remove_dir_all(&root);
     }
 

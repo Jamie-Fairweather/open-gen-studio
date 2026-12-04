@@ -7,7 +7,6 @@
 <p>
   <img src="https://img.shields.io/badge/status-0.2.2-orange?style=for-the-badge" />
   <img src="https://img.shields.io/badge/platform-Windows-blue?style=for-the-badge" />
-  <img src="https://img.shields.io/badge/coverage-100%25%20lines-brightgreen?style=for-the-badge" />
   <img src="https://img.shields.io/badge/Built%20with-Tauri%202-7C3AED?style=for-the-badge" />
   <img src="https://img.shields.io/badge/license-Elastic%202.0-lightgrey?style=for-the-badge" />
 </p>
@@ -92,8 +91,8 @@ bun run desktop          # Tauri + Next (http://localhost:3000)
 ### Useful scripts
 
 ```bash
-bun run check            # typecheck + lint
-bun run test             # frontend Vitest (pure helpers)
+bun run check            # tsc + ESLint + Rust clippy + version check
+bun run test             # Vitest (frontend + scripts + doc links)
 bun run check:full       # check + all Rust tests (cargo test) + Vitest
 bun run ipc:types        # regenerate Specta bindings
 bun run ipc:check        # fail if frontend/lib/generated/ drifts
@@ -116,7 +115,7 @@ bun run desktop:pack:msix # unsigned MSIX for Microsoft Store (see packaging/msi
 | [Adding a model architecture](docs/contributing/adding-model-architectures.md) | New `RecipeArch` end-to-end        |
 | [Glossary](CONTEXT.md)                                                         | Product language                   |
 | [Language pass](docs/contributing/language-pass.md)                            | Docs vs later UI from the grill    |
-| [Product plan](docs/PLAN.md)                                                   | Vision, architecture, roadmap      |
+| [Product plan](docs/PLAN.md)                                                   | What ships today, then the roadmap |
 | [GPU support plan](docs/gpu-support-plan.md)                                   | NVIDIA / AMD / Intel roadmap       |
 | [Official Blueprints](content/blueprints/README.md)                            | Blueprint manifest layout          |
 | [Official LoRAs](content/loras/README.md)                                      | Multi-arch LoRA packs              |

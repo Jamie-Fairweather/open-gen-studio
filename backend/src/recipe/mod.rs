@@ -1,5 +1,5 @@
 //! Recipe Blueprints: compile Comfy API graphs at generate time.
-//! See docs/PLAN-RECIPE-BLUEPRINTS.md.
+//! See docs/contributing/adding-model-architectures.md.
 
 mod arch;
 mod arch_id;

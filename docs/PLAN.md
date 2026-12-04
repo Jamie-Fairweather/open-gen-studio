@@ -1,12 +1,12 @@
 ﻿# Open Gen Studio - Product & Architecture Plan
 
-> **Design history + product direction.** For how-tos and source of truth, prefer [`docs/contributing/`](./contributing/) - especially `RecipeArch::ALL` / generated `RECIPE_ARCHES` and Creator `ARCHES` in `lib/creator-arches.ts`.
+> **Two parts.** [Part 1](#part-1--the-app-today) describes the app as it ships today. [Part 2](#part-2--later-not-built-yet) is the direction: nothing in it exists yet. When the two disagree with the code, the code wins: prefer [`docs/contributing/`](./contributing/), `RecipeArch::ALL` / generated `RECIPE_ARCHES` and Creator `ARCHES` in [`frontend/lib/creator-arches.ts`](../frontend/lib/creator-arches.ts).
 
 ## Vision
 
 Build a **local AI runtime platform** - not “another ComfyUI frontend.”
 
-Think **Steam / Docker Desktop for local generative AI**: the app installs runtimes, models, and dependencies; queues jobs; manages the GPU; and exposes a simple UI. Inference always happens in external engines (ComfyUI, Whisper, Kokoro, Wan, Trellis2, vLLM/llama.cpp, etc.). Media modalities: **image → audio → video → 3D** (in that product order).
+Think **Steam / Docker Desktop for local generative AI**: the app installs runtimes, models, and dependencies; queues jobs; manages the GPU; and exposes a simple UI. Inference always happens in external engines. Media modalities: **image → audio → video → 3D** (in that product order). Today only image ships, on ComfyUI.
 
 **Day-one promise:** pick an Official Blueprint (e.g. Z-Image Turbo) → one-click install → generate. End users never touch GitHub, Python, or node packing by hand. (We may _host_ Official Blueprint manifests on GitHub for the app to fetch - that is an implementation detail, not a user workflow.)
 
@@ -15,29 +15,31 @@ Think **Steam / Docker Desktop for local generative AI**: the app installs runti
 ## Core Principles
 
 1. **The app never performs inference.** It orchestrates: install, start/stop services, queue jobs, unify results.
-2. **Runtimes are plugins.** ComfyUI, Whisper, Kokoro, etc. implement a common interface.
+2. **Engines stay outside the app.** Today the only engine is ComfyUI, driven by `backend/src/comfy/`. Other engines join later behind a shared runtime interface ([Part 2](#runtime-plugin-interface)).
 3. **Publish Blueprints, not workflows.** A Blueprint is arch + models + sampler + capabilities. The host **compiles** a Comfy API graph at generate time - we do not ship frozen `workflow.api.json` as the product path. The compiler lives in `backend/src/recipe/` (`RecipeArch`); that is a code name, not product copy.
-4. **Two data planes - never mix them.** Local app state (jobs, Catalog install state, gallery) vs Official manifests (read-only files; Official ships in-repo today).
+4. **Two data planes - never mix them.** Local app state (jobs, model install ledger, gallery) vs Official manifests (read-only files; Official ships in-repo today).
 5. **No hosted marketplace database.** Official manifests are files the app reads; not a public cloud DB. A later **Registry** adds extras into the user's **Catalog** — still not a hosted marketplace DB.
 6. **99% User Mode, 1% Creator Mode.** Most people never see a node graph. Creator is **New blueprint** / **Edit blueprint** - the app never embeds ComfyUI; people who want the node graph use ComfyUI itself.
 
 ---
 
+# Part 1 — The app today
+
 ## Mental Model (UI language)
 
 Canonical terms: [`CONTEXT.md`](../CONTEXT.md).
 
-| Layer             | Meaning                                                                | Examples                                         |
-| ----------------- | ---------------------------------------------------------------------- | ------------------------------------------------ |
-| **Engine**        | Underlying AI stack                                                    | ComfyUI, llama.cpp, Whisper                      |
-| **Runtime**       | Installed, managed instance of an Engine                               | Official ComfyUI Windows Portable under app data |
-| **Blueprint**     | Installable capability package                                         | “Z-Image Turbo”, “Wan 2.2”, “Kokoro”, “Trellis2” |
-| **Catalog**       | One set of installable things (Blueprints, LoRAs, upscalers, Runtimes) | Official + Mine + later Registry extras          |
-| **Not installed** | Catalog row you cannot use yet                                         | Official Z-Image before install                  |
-| **Installed**     | Catalog row that is ready                                              | Official Z-Image after Downloads finishes        |
-| **Downloads**     | Transfer queue while a Catalog row is installing                       | Runtime extract, model HTTP                      |
-| **Gallery**       | All outputs with metadata                                              | Lightroom-style library                          |
-| **Registry**      | Later: place to **Save to catalog** or **Save & install** extras       | Not in the app today                             |
+| Layer             | Meaning                                                                | Examples                                                     |
+| ----------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------ |
+| **Engine**        | Underlying AI stack                                                    | ComfyUI (the only one today)                                 |
+| **Runtime**       | Installed, managed instance of an Engine                               | Official ComfyUI Windows Portable under app data             |
+| **Blueprint**     | Installable capability package                                         | “Z-Image Turbo”, “Flux Dev”, “SDXL Base”                     |
+| **Catalog**       | One set of installable things (Blueprints, LoRAs, upscalers, Runtimes) | Official + Mine (later Registry extras)                      |
+| **Not installed** | Catalog row you cannot use yet                                         | Official Z-Image before install                              |
+| **Installed**     | Catalog row that is ready                                              | Official Z-Image after Downloads finishes                    |
+| **Downloads**     | Transfer queue while a Catalog row is installing                       | Runtime extract, model HTTP                                  |
+| **Gallery**       | All outputs with metadata                                              | Lightroom-style library                                      |
+| **Registry**      | Later: place to **Save to catalog** or **Save & install** extras       | Not in the app today ([Part 2](#registry-and-catalog-cache)) |
 
 Origin is a pill on the row (**Official**, **Mine**, **Registry**), not a list section. Do not say Preset, Projects, Resources, or Available.
 
@@ -49,14 +51,14 @@ Users install **capabilities** (“cinematic images”). Power users can still o
 
 Keep these mentally and in code as **two different systems**:
 
-| Plane                  | What it stores                                                                                    | Where it lives                           | Who reads/writes                                 |
-| ---------------------- | ------------------------------------------------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------ |
-| **Local store**        | Jobs, gallery, Catalog install state, runtime installs, model assets, settings, download progress | **SQLite owned by Rust**                 | Rust writes natively; UI via Tauri IPC / events  |
-| **Official manifests** | Official Blueprint / LoRA files, model download URLs/hashes                                       | **In-repo Official** today; GitHub later | App **reads** only; authors publish via git / PR |
+| Plane                  | What it stores                                                                  | Where it lives                           | Who reads/writes                                 |
+| ---------------------- | ------------------------------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------ |
+| **Local store**        | Jobs, gallery, model install ledger, runtime installs, download queue, settings | **SQLite owned by Rust**                 | Rust writes natively; UI via Tauri IPC / events  |
+| **Official manifests** | Official Blueprint / LoRA files, model download URLs/hashes                     | **In-repo Official** today; GitHub later | App **reads** only; authors publish via git / PR |
 
-The user's **Catalog** is the product set (Not installed / Installed). Official Not installed rows are listed from Official manifests. Install state lives in the local store. A later Registry writes extras into that same Catalog — still not a hosted marketplace DB.
+The user's **Catalog** is the product set (Not installed / Installed). Official rows are listed from Official manifests, Mine rows from `blueprints/user/` in the library folder. A row is Installed when every model file it needs is in the install ledger (`model_assets`) and still on disk; there is no separate "installed Blueprint" table.
 
-Do **not** put Official manifests into SQLite as source of truth. Optional: cache a fetched Registry index locally for offline browse — cache of the source, not the Catalog itself.
+Do **not** put Official manifests into SQLite as source of truth.
 
 There is **no** hosted Open Gen Studio database for Catalog rows.
 
@@ -78,48 +80,47 @@ Revisit only if we later build a real multi-user cloud product. Not for the loca
 ```
 +------------------------------------------------+
 |                  Next.js UI                    |
-|  Generate · Downloads · Creator · …            |
+|  Image · Tools · Creator · Downloads · …       |
 +----------------------|-------------------------+
                        |  Tauri IPC + events
                        |  (queries, commands, progress)
 +------------------------------------------------+
 |               Rust / Tauri host                |
 |  SQLite (local store)                          |
-|  Job queue · Model mgr · Runtime mgr           |
-|  GPU detect · Downloader · Process mgr         |
-|  Recipe compiler · Blueprint runner            |
+|  GPU job queue · Download Manager              |
+|  GPU detect · ComfyUI supervisor               |
+|  Recipe compiler · model install ledger        |
 +----------------------|-------------------------+
-          |            |            |
-       ComfyUI   Whisper   Kokoro / Wan / Trellis2 / …
-          +----------+----------+----------+
+                       |  HTTP + WebSocket on 127.0.0.1
+                    ComfyUI (Windows Portable)
                        |
-                  CUDA / ROCm / …
+                 CUDA / ROCm / XPU
                        |
                    Local GPU
 
-Official manifests (today): content/blueprints/ (bundled)
-Registry (later): public extras ──Save to catalog / Save & install──► Catalog
+Official manifests: content/blueprints/, content/loras/ (bundled)
 ```
 
-**Implication:** Next.js stays a **UI shell** (static export / Tauri `frontendDist` is fine). All durable local state and orchestration live in Rust. No Next.js API routes required for the local store.
+**Implication:** Next.js stays a **UI shell** (static export / Tauri `frontendDist`). All durable local state and orchestration live in Rust. No Next.js API routes.
 
 ### Stack (this repo)
 
-| Area               | Choice                                  | Notes                                       |
-| ------------------ | --------------------------------------- | ------------------------------------------- |
-| Shell              | **Tauri 2**                             | Already scaffolded (`backend/`)             |
-| UI                 | **Next.js 16 + React 19 + Tailwind 4**  | coss/Base UI; talks to Rust via IPC         |
-| Local store        | **SQLite in Rust** (`rusqlite`)         | Single writer next to the orchestrator      |
-| Host logic         | **Rust (Tauri)**                        | Processes, GPU, downloads, jobs             |
-| Official manifests | **Bundled Official** (+ Registry later) | Files; user Catalog install state is SQLite |
-| Realtime UI        | Tauri events + client state             | e.g. job progress / gallery inserts         |
-| Inference          | External runtimes only                  | GPU-first                                   |
+| Area               | Choice                                 | Notes                                     |
+| ------------------ | -------------------------------------- | ----------------------------------------- |
+| Shell              | **Tauri 2**                            | `backend/`                                |
+| UI                 | **Next.js 16 + React 19 + Tailwind 4** | coss/Base UI; talks to Rust via IPC       |
+| IPC types          | **Specta / tauri-specta**              | Generated into `frontend/lib/generated/`  |
+| Local store        | **SQLite in Rust** (`rusqlite`)        | Single writer next to the orchestrator    |
+| Host logic         | **Rust (Tauri)**                       | Processes, GPU, downloads, jobs           |
+| Official manifests | **Bundled Official**                   | Files; install state is the SQLite ledger |
+| Realtime UI        | Tauri events + client state (Zustand)  | e.g. job progress / gallery inserts       |
+| Inference          | ComfyUI only                           | GPU-first                                 |
 
 ### Local store access
 
-- Rust opens SQLite under the app data dir; owns migrations and writes.
+- Rust opens SQLite in the library folder; owns migrations (`backend/src/db/migrate.rs`) and writes.
 - UI uses Tauri **commands** for reads/writes it initiates (list gallery, enqueue job, update settings).
-- Long-running host work **emits events** (`job://updated`, `download://progress`) so the UI stays live without polling a HTTP API.
+- Long-running host work **emits typed events** (`jobs://updated`, `downloads://progress`, `gallery://updated`, …) so the UI stays live without polling.
 - Next.js does not own or proxy the database.
 
 ---
@@ -131,39 +132,40 @@ Registry (later): public extras ──Save to catalog / Save & install──► 
 Simple form synthesized from the Blueprint’s **arch + capabilities** (not a frozen per-node UI schema):
 
 - Prompt / negative prompt (when capable)
-- Size, seed, steps, CFG / guidance
+- Size, seed, steps, CFG / guidance, sampler / scheduler
 - LoRA stack + Refine (shared LoRAs / upscalers — not per-blueprint models)
-- Generate → job queue → Gallery
-- **Tools** (Image to Prompt, Prompt Enhancer) - Comfy utility jobs (QwenVL) that write back into Image Studio
+- Batch count (one job per image, increasing seeds) + variations grid
+- Generate → GPU job queue → Gallery
+- **Tools** (Image to Prompt, Prompt Enhancer) - Comfy utility jobs (QwenVL) that write back into the Image studio
 
-No graph. No nodes.
+No graph. No nodes. The Video and Audio tabs exist but say generation is not available yet.
 
 ### Creator Mode (advanced)
 
-**New blueprint / Edit blueprint:** choose arch → fill model slots → sampler/defaults/capabilities → save to the Catalog as Mine (`%APPDATA%/…/blueprints/user/<id>/`). No Comfy UI or capture in-app.
+**New blueprint / Edit blueprint:** choose arch → fill model slots → sampler/defaults/capabilities → save to the Catalog as Mine (`blueprints/user/<id>/` in the library folder). No Comfy UI or capture in-app.
 
 Promoting a user pack into `content/blueprints/` is a manual copy / PR - the app never writes Official.
 
 ---
 
-## Image Blueprints - current path
+## Image Blueprints
 
-A Blueprint is an immutable, versioned package. For **image / txt2img**, the compile payload lives in `backend/src/recipe/` — not a frozen Comfy graph.
+A Blueprint is a versioned package. For **image / txt2img**, the compile payload lives in `backend/src/recipe/` — not a frozen Comfy graph.
 
 ```
 Blueprint
 ├── Metadata          (name, category, tags, VRAM, license)
 ├── Arch + flowType   (e.g. z-image / txt2img)
-├── Models            (role, filename, path, URL)
+├── Models            (role, filename, path, URL, sha256)
 ├── Sampler / scheduler + defaults
 ├── Capabilities      (negative, loras)
-├── Runtime           (engine + constraints)
 ├── customNodes[]     (optional, Official only: name + https repo + pinned commit)
-├── Documentation / thumbnail / examples
-└── Tests             (compile smoke tests in Rust)
+└── Thumbnail / documentation
 ```
 
-Supported arches (v1): `z-image`, `krea2`, `flux`, `flux2`, `ideogram4`, `sdxl`, `sd15`, `pony`, `qwen-image`, `illustrious`, `sd3.5`, `chroma` - see [`architecture-catalog.md`](./contributing/architecture-catalog.md), [`content/blueprints/README.md`](../content/blueprints/README.md), and [`adding-model-architectures.md`](./contributing/adding-model-architectures.md).
+Every shipped Official Blueprint is compiled in Rust tests (`backend/src/recipe/shipped_tests.rs`).
+
+Supported arches: `z-image`, `krea2`, `flux`, `flux2`, `ideogram4`, `sdxl`, `sd15`, `pony`, `qwen-image`, `illustrious`, `sd3.5`, `chroma` - see [`architecture-catalog.md`](./contributing/architecture-catalog.md), [`content/blueprints/README.md`](../content/blueprints/README.md), and [`adding-model-architectures.md`](./contributing/adding-model-architectures.md).
 
 Official packs today: `z-image-turbo`, `z-image-base`, `krea2-turbo`, `krea2-raw`, `ideogram4`, `pony-v6`, `flux-dev`, `flux-schnell`, `flux2-dev`, `sdxl-base`, `sd15`, `qwen-image`, `qwen-image-distill`, `noobai-vpred`, `sd35-large`, `sd35-large-turbo`, `chroma`.
 
@@ -176,13 +178,14 @@ Official packs today: `z-image-turbo`, `z-image-base`, `krea2-turbo`, `krea2-raw
       "role": "unet",
       "filename": "z_image_turbo_bf16.safetensors",
       "path": "diffusion_models",
-      "url": "https://huggingface.co/Comfy-Org/z_image_turbo/resolve/main/split_files/diffusion_models/z_image_turbo_bf16.safetensors"
+      "url": "https://huggingface.co/Comfy-Org/z_image_turbo/resolve/<commit>/split_files/diffusion_models/z_image_turbo_bf16.safetensors",
+      "sha256": "<64 hex digits>"
     }
   ]
 }
 ```
 
-Install lands files in the shared library: `app_data/models/<path>/<filename>` (wired into Comfy via `extra_model_paths.yaml`). Completeness = local file size vs remote `Content-Length` (HEAD/Range probe) - not hardcoded sizes in the manifest. Every Official download pins a `sha256`, and its Hugging Face link names a commit rather than `main` (`bun scripts/pin-hashes.mjs` fills both in); a file that doesn't match is deleted and the step fails. User packs may add one.
+Install lands files in the shared library: `models/<path>/<filename>` in the library folder (wired into Comfy via `extra_model_paths.yaml`). A file counts as installed once it passed its checks and is recorded in the install ledger (`model_assets`); readiness is a ledger lookup plus a size check on disk (`model_assets::InstalledModels::file_ready`). Remote sizes (HEAD/Range probe) are only for display. Every Official download pins a `sha256`, and its Hugging Face link names a commit rather than `main` (`bun scripts/pin-hashes.mjs` fills both in); a file that doesn't match is deleted and the step fails. User packs may add one.
 
 ### Shared libraries (not blueprint `models[]`)
 
@@ -208,10 +211,10 @@ No `workflow.api.json`. No `controls[]`. See [`content/blueprints/README.md`](..
 ```
 Catalog (one set; dialogs filter by kind)
 ├── Not installed | Installed
-└── origin pill: Official | Mine | Registry (later)
+└── origin pill: Official | Mine
 ```
 
-**Registry** (later): browse extras; **Save to catalog** or **Save & install**. Install always goes through Downloads.
+Install always goes through Downloads.
 
 ### Install / generate flow (Official)
 
@@ -219,62 +222,49 @@ Catalog (one set; dialogs filter by kind)
 App lists Official manifests
   → User picks a Catalog Blueprint → ensure Comfy runtime + models (+ nodes)
   → Compile Comfy API graph from arch + Blueprint + live settings
-  → POST Comfy /prompt → poll → Gallery
+  → POST Comfy /prompt → follow progress → Gallery
 ```
 
-Incremental resolution (like npm): skip already-installed ComfyUI / shared models.
+Incremental, like npm: files already in the ledger (and ComfyUI, if installed) are skipped.
 
 ---
 
-## Runtime plugin interface
+## ComfyUI runtime
 
-Every engine implements roughly:
-
-```
-install() · update() · start() · stop() · health() · run(job)
-```
-
-Capabilities the UI adapts to (declared by plugins):
-
-`generateImage` · `generateAudio` · `generateVideo` · `generate3D` · `transcribe` · `tts` · `chat` · …
-
-First concrete runtime: **ComfyUI**. Others plug in without rewriting the host.
-
----
-
-## ComfyUI packaging decision
-
-How we ship/install ComfyUI under the host (researched against current Comfy-Org options).
+How we ship/install ComfyUI under the host (researched against Comfy-Org options).
 
 ### Options considered
 
-| Option                                                                                    | What it is                                                                                                                                                                                                                                                                                 | Verdict for Open Gen Studio                                      |
-| ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- |
-| **Official Windows Portable**                                                             | Self-contained folder: `python_embeded` + `ComfyUI` + run/update scripts. Published on [ComfyUI releases](https://github.com/comfyanonymous/ComfyUI/releases) / [portable docs](https://docs.comfy.org/installation/comfyui_portable_windows). GPU-specific builds (NVIDIA / AMD / Intel). | **Primary choice on Windows**                                    |
-| **Comfy Desktop** ([Comfy-Org/Comfy-Desktop](https://github.com/Comfy-Org/Comfy-Desktop)) | Official multi-install _launcher_ app; provisions “standalone” envs. Explicitly not for headless/server use.                                                                                                                                                                               | **Do not depend on it** - we _are_ the launcher                  |
-| **comfy-cli / git + venv**                                                                | Scriptable clone + pip/uv into a venv                                                                                                                                                                                                                                                      | Fallback for Linux/macOS; more CUDA/pip failure modes on Windows |
-| **Community mega-portables** (e.g. preloaded custom-node packs)                           | Third-party fat archives                                                                                                                                                                                                                                                                   | Avoid as default - size, trust, version drift                    |
+| Option                                                                                    | What it is                                                                                                                                                                                                                                                                                 | Verdict for Open Gen Studio                                             |
+| ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
+| **Official Windows Portable**                                                             | Self-contained folder: `python_embeded` + `ComfyUI` + run/update scripts. Published on [ComfyUI releases](https://github.com/comfyanonymous/ComfyUI/releases) / [portable docs](https://docs.comfy.org/installation/comfyui_portable_windows). GPU-specific builds (NVIDIA / AMD / Intel). | **Chosen on Windows**                                                   |
+| **Comfy Desktop** ([Comfy-Org/Comfy-Desktop](https://github.com/Comfy-Org/Comfy-Desktop)) | Official multi-install _launcher_ app; provisions “standalone” envs. Explicitly not for headless/server use.                                                                                                                                                                               | **Do not depend on it** - we _are_ the launcher                         |
+| **comfy-cli / git + venv**                                                                | Scriptable clone + pip/uv into a venv                                                                                                                                                                                                                                                      | Candidate for Linux/macOS later; more CUDA/pip failure modes on Windows |
+| **Community mega-portables** (e.g. preloaded custom-node packs)                           | Third-party fat archives                                                                                                                                                                                                                                                                   | Avoid as default - size, trust, version drift                           |
 
-### Decision
+### What ships
 
-**Windows:** install the **official ComfyUI Windows Portable** that matches detected GPU:
+**Windows only.** The app installs the **official ComfyUI Windows Portable** that matches the chosen GPU, from one pinned release (`COMFY_PINNED_VERSION` in [`backend/src/pins.rs`](../backend/src/pins.rs)):
 
 - NVIDIA (modern): `ComfyUI_windows_portable_nvidia.7z`
-- NVIDIA (older / CUDA 12.6): `ComfyUI_windows_portable_nvidia_cu126.7z`
-- AMD / Intel: matching official portable when we expand GPU support
+- NVIDIA (older drivers / CUDA 12.6): `ComfyUI_windows_portable_nvidia_cu126.7z`
+- AMD: `ComfyUI_windows_portable_amd.7z` (hardware QA pending)
+- Intel: `ComfyUI_windows_portable_intel.7z` (hardware QA pending)
 
-Detailed matrix, detection, and phased rollout: [`gpu-support-plan.md`](./gpu-support-plan.md).
+Detection, the vendor picker and the matrix: [`gpu-support-plan.md`](./gpu-support-plan.md).
 
 Flow:
 
 ```
-Detect GPU → pick release asset URL → download (.7z, resume+checksum)
-  → extract under app data (runtimes/comfyui/<version>/)
-  → write extra_model_paths.yaml → shared models dir
+Detect GPU (or use the saved vendor) → pinned archive URL + SHA-256
+  → download (.7z into a .part file; resumes with Range + If-Range; SHA-256 checked)
+  → extract next to the live tree, check it, then swap it into the library's runtimes/portable/
+       (a junction to a short folder under %USERPROFILE%\.ogs when that path is too deep for pip)
+  → write extra_model_paths.yaml → shared models folder
   → start: python_embeded\python.exe -s ComfyUI\main.py
-       --listen 127.0.0.1 --port <managed>
-       (no auto-browser; we own the UI)
-  → health-check HTTP → register runtime_installs row
+       --listen 127.0.0.1 --port <free port the OS picks for each launch>
+       --disable-auto-launch (we own the UI)
+  → wait until its HTTP API answers; the runtime_installs row tracks install and process state
 ```
 
 Why portable (not “build our own venv”):
@@ -282,76 +272,104 @@ Why portable (not “build our own venv”):
 - No system Python / Git / CUDA toolkit required
 - Official, relocatable, same artifact end users already trust
 - Matches our orchestrator model: download → extract → supervise process → talk HTTP API
-- Updates: use portable’s `update/` scripts or re-download a pinned release asset from Blueprints’ runtime pin
+- Updates: a pin bump downloads the new pinned archive and swaps the tree in; the portable's own `update/` scripts are never run
 
-**Linux / macOS (later):** prefer **git clone + isolated venv (uv/pip)** or, if stable enough, reuse Comfy-Org [Standalone Environments](https://github.com/Comfy-Org/ComfyUI-Standalone-Environments) (what Comfy Desktop provisions). Same Runtime trait; different `install()` implementation per OS.
-
-**Not bundling Comfy inside our installer by default** - too large; install on demand when the user (or a Blueprint) needs the Comfy runtime.
+**Not bundling Comfy inside our installer** - too large; installed on demand by first-run setup or the first Blueprint install.
 
 ### Host implications
 
-- Downloader must support **`.7z` extract** (portable is 7z, not zip). Pure Rust via **sevenz-rust2**, with extract progress from uncompressed bytes streamed (`Extracting… N%`).
-- Process manager launches `python_embeded\python.exe`, not `run_nvidia_gpu.bat` (bats are for humans; we pass flags ourselves).
-- Shared **model library** outside the portable tree via `extra_model_paths.yaml` so Blueprint installs don’t duplicate multi‑GB weights per Comfy copy.
+- The downloader extracts **`.7z`** (the portable is 7z, not zip) in pure Rust via **sevenz-rust2**, with progress from uncompressed bytes (`Extracting… N%`).
+- The supervisor (`backend/src/comfy/supervisor.rs`) launches `python_embeded\python.exe`, not `run_nvidia_gpu.bat` (bats are for humans; we pass flags ourselves), and restarts ComfyUI when custom nodes changed.
+- Shared **model library** outside the portable tree via `extra_model_paths.yaml`, so Blueprint installs don’t duplicate multi‑GB weights per Comfy copy.
 - Comfy HTTP is for the host/recipe runner only - not exposed as an in-app node editor.
 
 ---
 
 ## Host subsystems (Rust)
 
-| Subsystem       | Responsibility                                    |
-| --------------- | ------------------------------------------------- |
-| GPU detection   | NVIDIA (`nvidia-smi`) first; ROCm / Metal later   |
-| Downloader      | Resume, parallel, checksums, extract, retries     |
-| Process manager | Spawn/supervise runtime processes                 |
-| Job queue       | Queued → Running → Completed / Failed / Cancelled |
-| Runtime manager | Lifecycle + health of installed engines           |
-| Model manager   | Paths, versions, shared cache                     |
-| Recipe compiler | `arch` + settings → Comfy API JSON                |
-| Plugin loader   | `plugin.json` + dynamic runtime adapters          |
+| Subsystem          | Where                           | Responsibility                                                                                                                     |
+| ------------------ | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| GPU detection      | `backend/src/gpu/`              | Windows: WMI + DXGI + `nvidia-smi`; picks vendor and NVIDIA build. Other OSes report no GPU                                        |
+| Download Manager   | `backend/src/download_manager/` | SQLite-backed queue, one worker, one job at a time; pause / resume / cancel; history                                               |
+| File transfer      | `backend/src/download/`         | `.part` files, `Range` + `If-Range` resume, retries with backoff, SHA-256 checks, error-page rejection                             |
+| ComfyUI supervisor | `backend/src/comfy/`            | Install, start/stop, health, crash watch, custom nodes, logs                                                                       |
+| GPU job queue      | `backend/src/gpu_jobs/`         | Generate and Prompt Tools share one ComfyUI, so jobs run one at a time: Queued → Running → Paused / Completed / Failed / Cancelled |
+| Install ledger     | `backend/src/model_assets.rs`   | One row per installed model file; Blueprint / LoRA / upscaler / Prompt Tools readiness                                             |
+| Recipe compiler    | `backend/src/recipe/`           | `arch` + Blueprint + settings → Comfy API JSON                                                                                     |
 
-### Job record (conceptual)
+### Job record
 
-Prompt, negative, seed, cfg, runtime, Blueprint id/version, outputs, logs, timing, metadata → persisted in **local SQLite** by Rust; UI listens to Tauri events for live Gallery / job status.
+Prompt, negative, seed, cfg, Blueprint id, outputs, error, timing, metadata → persisted in **local SQLite** by Rust; UI listens to Tauri events for live Gallery / job status.
 
 ---
 
+## Local SQLite tables
+
+Tables are **machine-local**. Catalog Blueprints are not authoritative rows here.
+
+- **settings** - key/value: GPU vendor and NVIDIA build choice, one-off migration markers, … (provider tokens live in the OS credential store; which folder is the library lives in `data-root.json`)
+- **jobs** - GPU queue + status + params + queue order
+- **gallery_items** - outputs + thumbnails + generation metadata, a favourite flag, and Blueprint id and prompt read out of the metadata (generated columns) so the gallery filters from indexes; **gallery_search** is the FTS5 prompt index kept in step by triggers
+- **runtime_installs** - the installed ComfyUI: version, path, install state, process status, last start error
+- **download_jobs** / **download_steps** - the Downloads queue and each job's steps, with progress and errors
+- **model_assets** - the install ledger: one row per model file (path under the models folder, URL, size, SHA-256 when checked, completed time), written only after a download passed its checks and was renamed into place
+
+Migrations live in [`backend/src/db/migrate.rs`](../backend/src/db/migrate.rs) (versioned SQL, `user_version`).
+
+---
+
+## Shipped so far
+
+- Next UI + Tauri shell; SQLite in Rust; typed IPC + events
+- ComfyUI Windows Portable install (NVIDIA modern / cu126, AMD, Intel) + supervisor + shared models
+- First-run setup with hardware check and GPU vendor picker
+- Official Blueprints + runtime graph compiler (`backend/src/recipe/`)
+- Creator New/Edit blueprint; Mine in Catalog; generate from Blueprints only
+- LoRA library + Refine (SR / USDU / SUPIR)
+- Batch count + variations grid
+- Tools: Image to Prompt + Prompt Enhance (QwenVL via Comfy)
+- Settings: storage view, cleanup and full uninstall
+
+---
+
+# Part 2 — Later (not built yet)
+
+Everything below is direction, not code. Don't describe it as current in other docs.
+
+## Runtime plugin interface
+
+Once a second engine arrives, each engine would implement roughly:
+
+```
+install() · update() · start() · stop() · health() · run(job)
+```
+
+with capabilities the UI adapts to:
+
+`generateImage` · `generateAudio` · `generateVideo` · `generate3D` · `transcribe` · `tts` · `chat` · …
+
+Today ComfyUI is wired in directly (`backend/src/comfy/`); there is no plugin loader, no `plugin.json` and no dynamic adapters. Extracting the interface is part of the audio milestone, not before it.
+
 ## Unified capability API (app-facing)
 
-Internally route to the right runtime; UI never talks to Comfy HTTP directly for normal User Mode:
+Internally route to the right runtime; the UI never talks to an engine directly for normal User Mode:
 
 - `generateImage()` / `generateAudio()` / `generateVideo()` / `generate3D()`
 - `transcribe()` / `tts()` / `chat()`
 
----
+Today the UI calls image-specific commands (generate, Prompt Tools) and the host talks to ComfyUI.
 
-## Data model sketch (local SQLite)
+## Other platforms
 
-Tables are **machine-local**. Catalog Blueprints are not authoritative rows here.
+**Linux / macOS:** prefer **git clone + isolated venv (uv/pip)** or, if stable enough, Comfy-Org [Standalone Environments](https://github.com/Comfy-Org/ComfyUI-Standalone-Environments) (what Comfy Desktop provisions). GPU detection would add ROCm / Metal. Today GPU detection and the portable install are Windows-only.
 
-- **installed_presets** - Catalog install state for a Blueprint (id, version, source URL, install path, status). Table name is leftover; product word is Installed, not Preset.
-- **runtime_installs** - installed engine instances
-- **model_assets** - the install ledger: one row per model file (path under the models folder, URL, size, SHA-256 when checked, completed time), written only after a download passed its checks and was renamed into place. Blueprint, LoRA, upscaler and Prompt Tools readiness is a lookup here plus a size check on disk (`model_assets::InstalledModels::file_ready`); remote sizes are only for display
-- **jobs** - queue + status + params + links to outputs
-- **gallery_items** - outputs + thumbnails + generation metadata, a favourite flag, and Blueprint id and prompt read out of the metadata (generated columns) so the gallery filters from indexes; **gallery_search** is the FTS5 prompt index kept in step by triggers
-- **settings** - directories, GPU preference, update prefs, Official manifest / later Registry source URL
-- **catalog_cache** (optional) - last-fetched Registry index for offline browse
+## Registry and catalog cache
 
-Migrations live in the Rust host (versioned SQL / rusqlite).
+- **Registry:** browse public extras; **Save to catalog** or **Save & install** into the user's Catalog (origin pill **Registry**). Install still goes through Downloads. See [ADR 0001](./adr/0001-catalog-and-registry.md).
+- **catalog_cache** (optional table): last-fetched Registry index for offline browse — a cache of the source, not the Catalog itself.
+- Official manifests fetched from GitHub instead of only bundled.
 
----
-
-## Development roadmap
-
-### Done (image foundation)
-
-- Next UI + Tauri shell; SQLite in Rust; IPC + events
-- ComfyUI Windows Portable install + supervisor + shared models
-- Official Blueprints + runtime graph compiler (`backend/src/recipe/`)
-- Creator New/Edit blueprint; Mine in Catalog; generate from Blueprints only
-- LoRA library + Refine (SR / USDU / SUPIR)
-- Batch count (one job per image, increasing seeds) + variations grid
-- Tools: Image to Prompt + Prompt Enhance (QwenVL via Comfy)
+## Roadmap
 
 ### Next - ControlNet & polish
 
@@ -360,7 +378,7 @@ Migrations live in the Rust host (versioned SQL / rusqlite).
 
 ### Later - Audio
 
-- Whisper, Kokoro (+ optional MusicGen) on the same abstractions
+- Whisper, Kokoro (+ optional MusicGen) behind the runtime interface above
 
 ### Later - Video
 
@@ -369,7 +387,7 @@ Migrations live in the Rust host (versioned SQL / rusqlite).
 
 ### Later - 3D generation (after audio & video)
 
-- Runtime/plugin for **Trellis2** (and similar image/text → 3D models)
+- Runtime for **Trellis2** (and similar image/text → 3D models)
 - Official Blueprints in the Catalog → **3D**
 - Gallery support for mesh outputs (e.g. GLB / OBJ) + simple 3D preview in User Mode
 

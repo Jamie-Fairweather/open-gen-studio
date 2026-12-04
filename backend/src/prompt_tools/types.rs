@@ -159,14 +159,7 @@ impl PromptTarget {
         }
         let s = arch.unwrap_or("").to_ascii_lowercase();
         match RecipeArch::parse(&s) {
-            Some(RecipeArch::Flux | RecipeArch::Flux2 | RecipeArch::Chroma) => PromptTarget::Flux,
-            Some(
-                RecipeArch::Sdxl | RecipeArch::Sd15 | RecipeArch::Pony | RecipeArch::Illustrious,
-            ) => PromptTarget::StableDiffusion,
-            Some(RecipeArch::Ideogram4) => PromptTarget::Ideogram,
-            Some(RecipeArch::QwenImage) => PromptTarget::QwenImage,
-            Some(RecipeArch::ZImage | RecipeArch::Krea2) => PromptTarget::ZImageKrea,
-            Some(RecipeArch::Sd35) => PromptTarget::StableDiffusion,
+            Some(arch) => crate::recipe::arch_profile(arch).prompt_target,
             None => match s.as_str() {
                 "sd" => PromptTarget::StableDiffusion,
                 "ideogram" => PromptTarget::Ideogram,

@@ -4,6 +4,7 @@ import { useId } from "react"
 import {
   DEFAULT_RANGES,
   defaultFieldError,
+  editedDefaultKeys,
   type DefaultRange,
 } from "./recipe-form-helpers"
 import {
@@ -64,6 +65,7 @@ export function RecipeDefaultsSection({
   allowNegative,
   setAllowNegative,
 }: RecipeDefaultsSectionProps) {
+  const shown = editedDefaultKeys(arch)
   return (
     <section className="space-y-2.5 rounded-xl border border-border/50 bg-muted/10 p-4">
       <h2 className={sectionTitle}>Generate defaults</h2>
@@ -136,19 +138,21 @@ export function RecipeDefaultsSection({
           value={steps}
           onChange={setSteps}
         />
-        {arch.usesGuidance ? (
+        {/* Same fields Save checks: Guidance, CFG, or neither (Flux.1 Schnell). */}
+        {shown.includes("guidance") ? (
           <DefaultNumberField
             range={DEFAULT_RANGES.guidance}
             value={guidance}
             onChange={setGuidance}
           />
-        ) : (
+        ) : null}
+        {shown.includes("cfg") ? (
           <DefaultNumberField
             range={DEFAULT_RANGES.cfg}
             value={cfg}
             onChange={setCfg}
           />
-        )}
+        ) : null}
       </div>
       {arch.capabilities.negative ? (
         <label className="flex items-center gap-2 text-xs">

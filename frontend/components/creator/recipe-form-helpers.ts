@@ -127,9 +127,14 @@ export function defaultFieldError(
   return null
 }
 
-/** The fields this arch's form shows: Guidance for distilled-guidance archs, else CFG. */
+/**
+ * The fields this arch's form shows: Guidance for distilled-guidance archs, neither
+ * Guidance nor CFG for one that samples at CFG 1 without guidance (Flux.1 Schnell),
+ * else CFG.
+ */
 export function editedDefaultKeys(arch: ArchDef): (keyof EditedDefaults)[] {
-  return arch.usesGuidance ? ["steps", "guidance"] : ["steps", "cfg"]
+  if (arch.usesGuidance) return ["steps", "guidance"]
+  return arch.cfgFixed ? ["steps"] : ["steps", "cfg"]
 }
 
 /**
@@ -180,9 +185,11 @@ export function hasEnteredModelUrls(
 }
 
 /**
- * Defaults to save: the arch's product defaults, then the saved pack's own defaults
- * (only while the arch is unchanged, so a hand-set size, seed or extra key survives an
- * edit), then the values the form edits.
+ * Defaults to save: the arch's product defaults and arch settings (`clipType`, …, from
+ * the Rust profile), then the saved pack's own defaults (only while the arch is
+ * unchanged, so a hand-set size, seed or extra key survives an edit), then the values
+ * the form edits, then the picked variant's marker (`fluxVariant: "schnell"`), which
+ * replaces any other one.
  */
 export function defaultsForSave(
   arch: ArchDef,
@@ -194,26 +201,22 @@ export function defaultsForSave(
     width: arch.defaults.width,
     height: arch.defaults.height,
     seed: 0,
+    ...arch.tuning,
   }
-  const optional = [
-    "clipType",
-    "auraShift",
-    "sd3Shift",
-    "weightDtype",
-    "mu",
-    "std",
-    "cfgOverride",
-    "cfgOverrideStart",
-    "cfgOverrideEnd",
-  ] as const
-  for (const key of optional) {
-    const value = arch.defaults[key]
-    if (value != null && value !== "") fromArch[key] = value
+  let formValues: Record<string, unknown>
+  if (arch.usesGuidance) {
+    formValues = { steps: edited.steps, guidance: edited.guidance, cfg: 1 }
+  } else if (arch.cfgFixed) {
+    formValues = { steps: edited.steps, cfg: 1 }
+  } else {
+    formValues = { steps: edited.steps, cfg: edited.cfg }
   }
-  const formValues: Record<string, unknown> = arch.usesGuidance
-    ? { steps: edited.steps, guidance: edited.guidance, cfg: 1 }
-    : { steps: edited.steps, cfg: edited.cfg }
-  return { ...fromArch, ...(saved ?? {}), ...formValues }
+  const out = { ...fromArch, ...(saved ?? {}), ...formValues }
+  for (const key of arch.variantKeys) delete out[key]
+  if (arch.variant) out[arch.variant.key] = arch.variant.value
+  // No guidance input (Schnell): a guidance kept from the Dev pack would do nothing.
+  if (arch.cfgFixed && !arch.usesGuidance) delete out.guidance
+  return out
 }
 
 /** One model-slot draft per arch slot, filename guessed from the default URL. */

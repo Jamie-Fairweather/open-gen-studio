@@ -6,6 +6,7 @@ import {
   defaultsForSave,
   draftDefaultsError,
   draftsForArch,
+  editedDefaultKeys,
   filenameFromUrl,
   hasEnteredModelUrls,
   loadedDefault,
@@ -152,6 +153,53 @@ describe("defaultsForSave", () => {
       steps: 12,
       cfg: 4.5,
     })
+  })
+
+  it("writes the arch settings its compiler reads, from the Rust profile", () => {
+    const zImage = ARCHES.find((a) => a.key === "z-image")!
+    expect(defaultsForSave(zImage, null, edited)).toMatchObject({
+      clipType: "lumina2",
+      auraShift: 3,
+      weightDtype: "default",
+    })
+    // A hand-set value in the saved pack still wins.
+    expect(defaultsForSave(zImage, { auraShift: 6 }, edited).auraShift).toBe(6)
+  })
+
+  it("marks Flux.1 Schnell and clears the marker for Flux.1", () => {
+    const flux = ARCHES.find((a) => a.key === "flux")!
+    const schnell = ARCHES.find((a) => a.key === "flux:schnell")!
+    const fromDev = { guidance: 3.5, fluxVariant: "dev-ish", extra: 1 }
+    const saved = defaultsForSave(schnell, fromDev, edited)
+    expect(saved).toMatchObject({
+      fluxVariant: "schnell",
+      steps: 12,
+      cfg: 1,
+      extra: 1,
+    })
+    // No guidance input on Schnell: a Dev guidance is not carried over.
+    expect(saved).not.toHaveProperty("guidance")
+
+    const dev = defaultsForSave(flux, { fluxVariant: "schnell" }, edited)
+    expect(dev).not.toHaveProperty("fluxVariant")
+    expect(dev).toMatchObject({ guidance: 2.5, cfg: 1 })
+  })
+})
+
+describe("editedDefaultKeys", () => {
+  it("shows Guidance, CFG, or neither on Flux.1 Schnell", () => {
+    const key = (k: string) => ARCHES.find((a) => a.key === k)!
+    expect(editedDefaultKeys(key("flux"))).toEqual(["steps", "guidance"])
+    expect(editedDefaultKeys(key("sdxl"))).toEqual(["steps", "cfg"])
+    expect(editedDefaultKeys(key("flux:schnell"))).toEqual(["steps"])
+    // Hidden fields are never checked.
+    expect(
+      draftDefaultsError(key("flux:schnell"), {
+        steps: 4,
+        cfg: null,
+        guidance: null,
+      })
+    ).toBeNull()
   })
 })
 

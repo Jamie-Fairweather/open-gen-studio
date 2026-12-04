@@ -1,6 +1,11 @@
 "use client"
 
-import { isRecipeArch, type RecipeArch } from "@/lib/arch"
+import {
+  archLabel,
+  isRecipeArch,
+  loraVariantFor,
+  type RecipeArch,
+} from "@/lib/arch"
 import { DownloadIcon, PlusIcon, XIcon } from "lucide-react"
 import { Fragment, useMemo } from "react"
 import { Button } from "@/components/ui/button"
@@ -27,6 +32,8 @@ type LoraStackProps = {
   installingKey?: string | null
   queuedKeys?: string[]
   disabled?: boolean
+  /** Stack entries this arch leaves out (no variant runs on it): named, never dropped silently. */
+  skipped?: LoraStackEntry[]
 }
 
 function formatStrength(n: number): string {
@@ -46,9 +53,10 @@ export function LoraStack({
   installingKey,
   queuedKeys = [],
   disabled,
+  skipped = [],
 }: LoraStackProps) {
   const compatible = useMemo(
-    () => packs.filter((p) => p.variants.some((v) => v.arch === arch)),
+    () => packs.filter((p) => loraVariantFor(p.variants, arch) != null),
     [packs, arch]
   )
 
@@ -56,8 +64,10 @@ export function LoraStack({
     return packs.find((p) => p.id === id)
   }
 
-  function variantReady(id: string) {
-    return packFor(id)?.variants.find((v) => v.arch === arch)?.ready ?? false
+  /** The file this arch loads from the pack: its own variant, or its family's. */
+  function variantFor(id: string) {
+    const pack = packFor(id)
+    return pack ? loraVariantFor(pack.variants, arch) : null
   }
 
   return (
@@ -85,12 +95,16 @@ export function LoraStack({
         <FramePanel className="bg-card p-0">
           {stack.map((entry, index) => {
             const pack = packFor(entry.id)
-            const ready = variantReady(entry.id)
+            const variant = variantFor(entry.id)
+            const ready = variant?.ready ?? false
+            // Downloads are keyed by the variant's own arch (`sdxl` on Pony).
+            const variantArch = variant?.arch ?? arch
             const min = pack?.strengthMin ?? 0
             const max = pack?.strengthMax ?? 2
             const step = max - min > 4 ? 0.1 : 0.05
-            const busy = installingKey === `${entry.id}:${arch}`
-            const queued = !busy && queuedKeys.includes(`${entry.id}:${arch}`)
+            const busy = installingKey === `${entry.id}:${variantArch}`
+            const queued =
+              !busy && queuedKeys.includes(`${entry.id}:${variantArch}`)
             return (
               <Fragment key={entry.id}>
                 {index > 0 ? <Separator /> : null}
@@ -137,8 +151,8 @@ export function LoraStack({
                       className="mt-0.5 h-8 w-full rounded-lg text-[11px]"
                       disabled={disabled || busy || queued}
                       onClick={() => {
-                        if (!isRecipeArch(arch)) return
-                        onInstallVariant(entry.id, arch)
+                        if (!isRecipeArch(variantArch)) return
+                        onInstallVariant(entry.id, variantArch)
                       }}
                     >
                       <DownloadIcon className="size-3.5" />
@@ -170,6 +184,17 @@ export function LoraStack({
           })}
         </FramePanel>
       )}
+
+      {skipped.length > 0 ? (
+        <FramePanel className="bg-card px-3 py-2.5">
+          <FrameDescription className="text-xs text-warning-foreground">
+            Not used with {archLabel(arch)}:{" "}
+            {skipped.map((s) => packFor(s.id)?.name ?? s.id).join(", ")}.{" "}
+            {skipped.length === 1 ? "It has" : "They have"} no version for this
+            model.
+          </FrameDescription>
+        </FramePanel>
+      ) : null}
 
       {compatible.length > 0 ? (
         <FrameFooter className="p-2">

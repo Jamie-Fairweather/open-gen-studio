@@ -313,6 +313,14 @@ export const events = {
 }
 
 /* Types */
+/**  What a Blueprint of this arch can do. The Creator writes these into new Blueprints. */
+export type ArchCapabilities = {
+  /**  The graph can take a text negative (used when CFG > 1). */
+  negative: boolean
+  /**  The graph can take a LoRA stack. */
+  loras: boolean
+}
+
 /**
  *  Stock generate settings for one recipe arch, used whenever a Blueprint does not
  *  set its own. Exported to TypeScript as `RECIPE_ARCH_DEFAULTS`.
@@ -340,6 +348,113 @@ export type ArchDefaults = {
   usduSteps: number
   /**  Ultimate SD Upscale denoise. Turbo / distilled models redraw hard above ~0.2. */
   usduDenoise: number | null
+}
+
+/**
+ *  One model a Blueprint of this arch downloads, as the Creator shows it. The compiler
+ *  looks each one up by `role`.
+ */
+export type ArchModelSlot = {
+  /**  Role the compiler finds the model by (`unet`, `checkpoint`, `vae`, …). */
+  role: string
+  /**  ComfyUI models folder the file goes in. */
+  path: string
+  /**  Name shown in the Creator. */
+  label: string
+  /**  Whether a Blueprint must have this model to compile. */
+  required: boolean
+  /**  Stock companion file the Creator prefills; `None` when the user picks it. */
+  defaultUrl: string | null
+}
+
+/**  Everything the app knows about one recipe arch, apart from its stock settings. */
+export type ArchProfile = {
+  /**  Display name ("Flux.1"). */
+  label: string
+  /**  Shown under the Creator's Architecture picker: when to pick this arch. */
+  hint: string | null
+  /**  Shown above the Creator's model slots: what the default downloads need. */
+  modelsHint: string | null
+  /**  Models a Blueprint of this arch has, in the order the Creator shows them. */
+  slots: ArchModelSlot[]
+  /**  What new Blueprints of this arch can do. */
+  capabilities: ArchCapabilities
+  /**
+   *  The arch whose LoRA files this one loads. Archs with the same family share
+   *  LoRAs: Pony and Illustrious are SDXL finetunes, so an `sdxl` LoRA variant runs
+   *  on them when a pack has no variant of their own.
+   */
+  loraFamily: RecipeArch
+  /**  Prompt dialect Prompt Tools write for this arch on "Auto". */
+  promptTarget: PromptTarget
+  /**
+   *  The graph samples with a named ComfyUI scheduler (`KSampler`'s `scheduler`).
+   *  Flux.2 and Ideogram 4 use their own scheduler node, so a Scheduler pick would
+   *  do nothing there.
+   */
+  namedScheduler: boolean
+  /**  Checkpoint graphs: skip CLIP's last layer (`CLIPSetLastLayer` −2). */
+  clipSkip: boolean
+  /**  Checkpoint graphs: sample as v-prediction with zero terminal SNR. */
+  vPrediction: boolean
+  /**  Arch-specific graph settings. */
+  tuning: ArchTuning
+  /**  Variants picked by a manifest `defaults` entry (Flux.1 Schnell). */
+  variants: ArchVariant[]
+}
+
+/**
+ *  Arch-specific graph settings. Each field is the manifest `defaults` key of the same
+ *  name (`clipType`, `auraShift`, …): a Blueprint's own value wins, else the compiler
+ *  uses this one, and the Creator writes every set field into new Blueprints. `None`
+ *  means the arch's graph has no such setting.
+ */
+export type ArchTuning = {
+  /**  `CLIPLoader` type. */
+  clipType: string | null
+  /**  `UNETLoader` weight dtype. */
+  weightDtype: string | null
+  /**  `ModelSamplingAuraFlow` shift. */
+  auraShift: number | null
+  /**  `ModelSamplingSD3` shift. */
+  sd3Shift: number | null
+  /**  `ModelSamplingFlux` max shift. */
+  maxShift: number | null
+  /**  `ModelSamplingFlux` base shift. */
+  baseShift: number | null
+  /**  Ideogram 4 scheduler `mu`. */
+  mu: number | null
+  /**  Ideogram 4 scheduler `std`. */
+  std: number | null
+  /**  Ideogram 4 `DualModelGuider` late-step CFG. */
+  cfgOverride: number | null
+  /**  Where the late-step CFG starts (fraction of the schedule). */
+  cfgOverrideStart: number | null
+  /**  Where the late-step CFG ends (fraction of the schedule). */
+  cfgOverrideEnd: number | null
+}
+
+/**
+ *  A model of the same arch that samples differently, picked by one manifest
+ *  `defaults` entry (`{ "fluxVariant": "schnell" }`). Everything not set here comes
+ *  from its arch's profile and stock settings.
+ */
+export type ArchVariant = {
+  /**  Manifest `defaults` key that marks the variant. */
+  key: string
+  /**  Value of `key` that picks this variant. */
+  value: string
+  /**  Name shown in the Creator's Architecture picker. */
+  label: string
+  /**  Shown under the picker: when to pick this variant. */
+  hint: string | null
+  /**  Stock sampling steps, in place of the arch's. */
+  steps: number
+  /**
+   *  Whether the graph has the arch's distilled-guidance input. `false` drops it
+   *  (and the shift node that goes with it), as Flux.1 Schnell's template does.
+   */
+  guidance: boolean
 }
 
 export type Blueprint = {
@@ -1823,6 +1938,613 @@ export const FALLBACK_ARCH_DEFAULTS = {
 
 /** Upscale model Refine picks first - generated from `upscale::DEFAULT_UPSCALE_ID`. */
 export const DEFAULT_UPSCALE_MODEL_ID = "4x-nomos2-hq-dat2"
+
+/** Everything known about each recipe arch - generated from `recipe::arch_profile`. */
+export const RECIPE_ARCH_PROFILES = {
+  "z-image": {
+    label: "Z-Image",
+    hint: null,
+    modelsHint: null,
+    slots: [
+      {
+        role: "unet",
+        path: "diffusion_models",
+        label: "Diffusion model",
+        required: true,
+        defaultUrl: null,
+      },
+      {
+        role: "text_encoder",
+        path: "text_encoders",
+        label: "Text encoder",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/Comfy-Org/z_image_turbo/resolve/main/split_files/text_encoders/qwen_3_4b.safetensors",
+      },
+      {
+        role: "vae",
+        path: "vae",
+        label: "VAE",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/Comfy-Org/Lumina_Image_2.0_Repackaged/resolve/main/split_files/vae/ae.safetensors",
+      },
+    ],
+    capabilities: { negative: false, loras: true },
+    loraFamily: "z-image",
+    promptTarget: "zImageKrea",
+    namedScheduler: true,
+    clipSkip: false,
+    vPrediction: false,
+    tuning: {
+      clipType: "lumina2",
+      weightDtype: "default",
+      auraShift: 3.0,
+      sd3Shift: null,
+      maxShift: null,
+      baseShift: null,
+      mu: null,
+      std: null,
+      cfgOverride: null,
+      cfgOverrideStart: null,
+      cfgOverrideEnd: null,
+    },
+    variants: [],
+  },
+  krea2: {
+    label: "Krea 2",
+    hint: null,
+    modelsHint: null,
+    slots: [
+      {
+        role: "unet",
+        path: "diffusion_models",
+        label: "Diffusion model",
+        required: true,
+        defaultUrl: null,
+      },
+      {
+        role: "text_encoder",
+        path: "text_encoders",
+        label: "Text encoder",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors",
+      },
+      {
+        role: "vae",
+        path: "vae",
+        label: "VAE",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/vae/qwen_image_vae.safetensors",
+      },
+    ],
+    capabilities: { negative: false, loras: true },
+    loraFamily: "krea2",
+    promptTarget: "zImageKrea",
+    namedScheduler: true,
+    clipSkip: false,
+    vPrediction: false,
+    tuning: {
+      clipType: "krea2",
+      weightDtype: "default",
+      auraShift: null,
+      sd3Shift: null,
+      maxShift: null,
+      baseShift: null,
+      mu: null,
+      std: null,
+      cfgOverride: null,
+      cfgOverrideStart: null,
+      cfgOverrideEnd: null,
+    },
+    variants: [],
+  },
+  flux: {
+    label: "Flux.1",
+    hint: null,
+    modelsHint: null,
+    slots: [
+      {
+        role: "unet",
+        path: "diffusion_models",
+        label: "Diffusion model",
+        required: true,
+        defaultUrl: null,
+      },
+      {
+        role: "t5",
+        path: "text_encoders",
+        label: "T5 text encoder",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/t5xxl_fp16.safetensors",
+      },
+      {
+        role: "clip_l",
+        path: "text_encoders",
+        label: "CLIP-L",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/clip_l.safetensors",
+      },
+      {
+        role: "vae",
+        path: "vae",
+        label: "VAE",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/Comfy-Org/Lumina_Image_2.0_Repackaged/resolve/main/split_files/vae/ae.safetensors",
+      },
+    ],
+    capabilities: { negative: false, loras: true },
+    loraFamily: "flux",
+    promptTarget: "flux",
+    namedScheduler: true,
+    clipSkip: false,
+    vPrediction: false,
+    tuning: {
+      clipType: null,
+      weightDtype: "default",
+      auraShift: null,
+      sd3Shift: null,
+      maxShift: 1.15,
+      baseShift: 0.5,
+      mu: null,
+      std: null,
+      cfgOverride: null,
+      cfgOverrideStart: null,
+      cfgOverrideEnd: null,
+    },
+    variants: [
+      {
+        key: "fluxVariant",
+        value: "schnell",
+        label: "Flux.1 Schnell",
+        hint: "The fast, freely licensed Flux: about 4 steps and no guidance. For Dev-style models, pick Flux.1.",
+        steps: 4,
+        guidance: false,
+      },
+    ],
+  },
+  flux2: {
+    label: "Flux.2",
+    hint: null,
+    modelsHint: null,
+    slots: [
+      {
+        role: "unet",
+        path: "diffusion_models",
+        label: "Diffusion model",
+        required: true,
+        defaultUrl: null,
+      },
+      {
+        role: "clip",
+        path: "text_encoders",
+        label: "Text encoder",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/text_encoders/mistral_3_small_flux2_bf16.safetensors",
+      },
+      {
+        role: "vae",
+        path: "vae",
+        label: "VAE",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/vae/flux2-vae.safetensors",
+      },
+    ],
+    capabilities: { negative: false, loras: true },
+    loraFamily: "flux2",
+    promptTarget: "flux",
+    namedScheduler: false,
+    clipSkip: false,
+    vPrediction: false,
+    tuning: {
+      clipType: null,
+      weightDtype: "default",
+      auraShift: null,
+      sd3Shift: null,
+      maxShift: null,
+      baseShift: null,
+      mu: null,
+      std: null,
+      cfgOverride: null,
+      cfgOverrideStart: null,
+      cfgOverrideEnd: null,
+    },
+    variants: [],
+  },
+  ideogram4: {
+    label: "Ideogram 4",
+    hint: null,
+    modelsHint: null,
+    slots: [
+      {
+        role: "unet",
+        path: "diffusion_models",
+        label: "Diffusion model",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/Comfy-Org/Ideogram-4/resolve/main/diffusion_models/ideogram4_fp8_scaled.safetensors",
+      },
+      {
+        role: "unet_uncond",
+        path: "diffusion_models",
+        label: "Unconditional diffusion model",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/Comfy-Org/Ideogram-4/resolve/main/diffusion_models/ideogram4_unconditional_fp8_scaled.safetensors",
+      },
+      {
+        role: "text_encoder",
+        path: "text_encoders",
+        label: "Text encoder",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/Comfy-Org/Ideogram-4/resolve/main/text_encoders/qwen3vl_8b_fp8_scaled.safetensors",
+      },
+      {
+        role: "vae",
+        path: "vae",
+        label: "VAE (shared with Flux.2)",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/vae/flux2-vae.safetensors",
+      },
+    ],
+    capabilities: { negative: false, loras: true },
+    loraFamily: "ideogram4",
+    promptTarget: "ideogram",
+    namedScheduler: false,
+    clipSkip: false,
+    vPrediction: false,
+    tuning: {
+      clipType: null,
+      weightDtype: "default",
+      auraShift: null,
+      sd3Shift: null,
+      maxShift: null,
+      baseShift: null,
+      mu: 0.5,
+      std: 1.75,
+      cfgOverride: 3.0,
+      cfgOverrideStart: 0.7,
+      cfgOverrideEnd: 1.0,
+    },
+    variants: [],
+  },
+  sdxl: {
+    label: "SDXL",
+    hint: null,
+    modelsHint: null,
+    slots: [
+      {
+        role: "checkpoint",
+        path: "checkpoints",
+        label: "Checkpoint",
+        required: true,
+        defaultUrl: null,
+      },
+      {
+        role: "vae",
+        path: "vae",
+        label: "VAE (optional)",
+        required: false,
+        defaultUrl: null,
+      },
+    ],
+    capabilities: { negative: true, loras: true },
+    loraFamily: "sdxl",
+    promptTarget: "stableDiffusion",
+    namedScheduler: true,
+    clipSkip: false,
+    vPrediction: false,
+    tuning: {
+      clipType: null,
+      weightDtype: null,
+      auraShift: null,
+      sd3Shift: null,
+      maxShift: null,
+      baseShift: null,
+      mu: null,
+      std: null,
+      cfgOverride: null,
+      cfgOverrideStart: null,
+      cfgOverrideEnd: null,
+    },
+    variants: [],
+  },
+  sd15: {
+    label: "SD 1.5",
+    hint: null,
+    modelsHint: null,
+    slots: [
+      {
+        role: "checkpoint",
+        path: "checkpoints",
+        label: "Checkpoint",
+        required: true,
+        defaultUrl: null,
+      },
+      {
+        role: "vae",
+        path: "vae",
+        label: "VAE (optional)",
+        required: false,
+        defaultUrl: null,
+      },
+    ],
+    capabilities: { negative: true, loras: true },
+    loraFamily: "sd15",
+    promptTarget: "stableDiffusion",
+    namedScheduler: true,
+    clipSkip: false,
+    vPrediction: false,
+    tuning: {
+      clipType: null,
+      weightDtype: null,
+      auraShift: null,
+      sd3Shift: null,
+      maxShift: null,
+      baseShift: null,
+      mu: null,
+      std: null,
+      cfgOverride: null,
+      cfgOverrideStart: null,
+      cfgOverrideEnd: null,
+    },
+    variants: [],
+  },
+  pony: {
+    label: "Pony",
+    hint: null,
+    modelsHint: null,
+    slots: [
+      {
+        role: "checkpoint",
+        path: "checkpoints",
+        label: "Checkpoint",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/LyliaEngine/Pony_Diffusion_V6_XL/resolve/main/ponyDiffusionV6XL_v6StartWithThisOne.safetensors",
+      },
+      {
+        role: "vae",
+        path: "vae",
+        label: "VAE (optional)",
+        required: false,
+        defaultUrl:
+          "https://huggingface.co/stabilityai/sdxl-vae/resolve/main/sdxl_vae.safetensors",
+      },
+    ],
+    capabilities: { negative: true, loras: true },
+    loraFamily: "sdxl",
+    promptTarget: "stableDiffusion",
+    namedScheduler: true,
+    clipSkip: true,
+    vPrediction: false,
+    tuning: {
+      clipType: null,
+      weightDtype: null,
+      auraShift: null,
+      sd3Shift: null,
+      maxShift: null,
+      baseShift: null,
+      mu: null,
+      std: null,
+      cfgOverride: null,
+      cfgOverrideStart: null,
+      cfgOverrideEnd: null,
+    },
+    variants: [],
+  },
+  "qwen-image": {
+    label: "Qwen Image",
+    hint: null,
+    modelsHint: null,
+    slots: [
+      {
+        role: "unet",
+        path: "diffusion_models",
+        label: "Diffusion model",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/diffusion_models/qwen_image_fp8_e4m3fn.safetensors",
+      },
+      {
+        role: "text_encoder",
+        path: "text_encoders",
+        label: "Text encoder",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors",
+      },
+      {
+        role: "vae",
+        path: "vae",
+        label: "VAE",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/vae/qwen_image_vae.safetensors",
+      },
+    ],
+    capabilities: { negative: true, loras: true },
+    loraFamily: "qwen-image",
+    promptTarget: "qwenImage",
+    namedScheduler: true,
+    clipSkip: false,
+    vPrediction: false,
+    tuning: {
+      clipType: "qwen_image",
+      weightDtype: "default",
+      auraShift: 3.1,
+      sd3Shift: null,
+      maxShift: null,
+      baseShift: null,
+      mu: null,
+      std: null,
+      cfgOverride: null,
+      cfgOverrideStart: null,
+      cfgOverrideEnd: null,
+    },
+    variants: [],
+  },
+  illustrious: {
+    label: "Illustrious (v-pred)",
+    hint: "For v-prediction checkpoints such as NoobAI v-pred. For a regular (eps) Illustrious checkpoint, pick SDXL instead, or images come out washed out.",
+    modelsHint: null,
+    slots: [
+      {
+        role: "checkpoint",
+        path: "checkpoints",
+        label: "Checkpoint",
+        required: true,
+        defaultUrl: null,
+      },
+      {
+        role: "vae",
+        path: "vae",
+        label: "VAE (optional)",
+        required: false,
+        defaultUrl: null,
+      },
+    ],
+    capabilities: { negative: true, loras: true },
+    loraFamily: "sdxl",
+    promptTarget: "stableDiffusion",
+    namedScheduler: true,
+    clipSkip: true,
+    vPrediction: true,
+    tuning: {
+      clipType: null,
+      weightDtype: null,
+      auraShift: null,
+      sd3Shift: null,
+      maxShift: null,
+      baseShift: null,
+      mu: null,
+      std: null,
+      cfgOverride: null,
+      cfgOverrideStart: null,
+      cfgOverrideEnd: null,
+    },
+    variants: [],
+  },
+  "sd3.5": {
+    label: "SD 3.5",
+    hint: null,
+    modelsHint:
+      "The default checkpoint and CLIP-G come from Stability AI's gated Hugging Face repo. Accept the license on Hugging Face, then add a Hugging Face token in Settings before installing.",
+    slots: [
+      {
+        role: "checkpoint",
+        path: "checkpoints",
+        label: "Checkpoint",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/stabilityai/stable-diffusion-3.5-large/resolve/main/sd3.5_large.safetensors",
+      },
+      {
+        role: "clip_l",
+        path: "text_encoders",
+        label: "CLIP-L",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/clip_l.safetensors",
+      },
+      {
+        role: "clip_g",
+        path: "text_encoders",
+        label: "CLIP-G",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/stabilityai/stable-diffusion-3.5-large/resolve/main/text_encoders/clip_g.safetensors",
+      },
+      {
+        role: "t5",
+        path: "text_encoders",
+        label: "T5-XXL",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/t5xxl_fp8_e4m3fn_scaled.safetensors",
+      },
+    ],
+    capabilities: { negative: true, loras: true },
+    loraFamily: "sd3.5",
+    promptTarget: "stableDiffusion",
+    namedScheduler: true,
+    clipSkip: false,
+    vPrediction: false,
+    tuning: {
+      clipType: null,
+      weightDtype: null,
+      auraShift: null,
+      sd3Shift: 3.0,
+      maxShift: null,
+      baseShift: null,
+      mu: null,
+      std: null,
+      cfgOverride: null,
+      cfgOverrideStart: null,
+      cfgOverrideEnd: null,
+    },
+    variants: [],
+  },
+  chroma: {
+    label: "Chroma",
+    hint: null,
+    modelsHint: null,
+    slots: [
+      {
+        role: "unet",
+        path: "diffusion_models",
+        label: "Diffusion model",
+        required: true,
+        defaultUrl: null,
+      },
+      {
+        role: "text_encoder",
+        path: "text_encoders",
+        label: "T5 text encoder",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/t5xxl_fp16.safetensors",
+      },
+      {
+        role: "vae",
+        path: "vae",
+        label: "VAE",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/Comfy-Org/Lumina_Image_2.0_Repackaged/resolve/main/split_files/vae/ae.safetensors",
+      },
+    ],
+    capabilities: { negative: true, loras: true },
+    loraFamily: "chroma",
+    promptTarget: "flux",
+    namedScheduler: true,
+    clipSkip: false,
+    vPrediction: false,
+    tuning: {
+      clipType: "chroma",
+      weightDtype: "default",
+      auraShift: 1.0,
+      sd3Shift: null,
+      maxShift: null,
+      baseShift: null,
+      mu: null,
+      std: null,
+      cfgOverride: null,
+      cfgOverrideStart: null,
+      cfgOverrideEnd: null,
+    },
+    variants: [],
+  },
+} as const satisfies Record<RecipeArch, ArchProfile>
 
 /** Most images one Generate can queue - generated from `generate::BATCH_MAX`. */
 export const GENERATE_BATCH_MAX = 8

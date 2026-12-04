@@ -1,0 +1,699 @@
+//! One row per recipe arch (model family): what the compiler, the LoRA matcher, Prompt
+//! Tools and the Creator know about it. Stock generate settings sit beside it in
+//! [`super::defaults::arch_defaults`]. `bun run ipc:types` writes every row to the
+//! TypeScript bindings as `RECIPE_ARCH_PROFILES`, so the frontend never keeps a copy.
+
+use crate::blueprints::ManifestFile;
+use crate::prompt_tools::PromptTarget;
+use crate::recipe::RecipeArch;
+use serde::Serialize;
+use serde_json::Value;
+use specta::Type;
+
+/// One model a Blueprint of this arch downloads, as the Creator shows it. The compiler
+/// looks each one up by `role`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchModelSlot {
+    /// Role the compiler finds the model by (`unet`, `checkpoint`, `vae`, …).
+    pub role: &'static str,
+    /// ComfyUI models folder the file goes in.
+    pub path: &'static str,
+    /// Name shown in the Creator.
+    pub label: &'static str,
+    /// Whether a Blueprint must have this model to compile.
+    pub required: bool,
+    /// Stock companion file the Creator prefills; `None` when the user picks it.
+    pub default_url: Option<&'static str>,
+}
+
+/// What a Blueprint of this arch can do. The Creator writes these into new Blueprints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchCapabilities {
+    /// The graph can take a text negative (used when CFG > 1).
+    pub negative: bool,
+    /// The graph can take a LoRA stack.
+    pub loras: bool,
+}
+
+/// Arch-specific graph settings. Each field is the manifest `defaults` key of the same
+/// name (`clipType`, `auraShift`, …): a Blueprint's own value wins, else the compiler
+/// uses this one, and the Creator writes every set field into new Blueprints. `None`
+/// means the arch's graph has no such setting.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchTuning {
+    /// `CLIPLoader` type.
+    pub clip_type: Option<&'static str>,
+    /// `UNETLoader` weight dtype.
+    pub weight_dtype: Option<&'static str>,
+    /// `ModelSamplingAuraFlow` shift.
+    pub aura_shift: Option<f64>,
+    /// `ModelSamplingSD3` shift.
+    pub sd3_shift: Option<f64>,
+    /// `ModelSamplingFlux` max shift.
+    pub max_shift: Option<f64>,
+    /// `ModelSamplingFlux` base shift.
+    pub base_shift: Option<f64>,
+    /// Ideogram 4 scheduler `mu`.
+    pub mu: Option<f64>,
+    /// Ideogram 4 scheduler `std`.
+    pub std: Option<f64>,
+    /// Ideogram 4 `DualModelGuider` late-step CFG.
+    pub cfg_override: Option<f64>,
+    /// Where the late-step CFG starts (fraction of the schedule).
+    pub cfg_override_start: Option<f64>,
+    /// Where the late-step CFG ends (fraction of the schedule).
+    pub cfg_override_end: Option<f64>,
+}
+
+/// No arch-specific settings.
+const NO_TUNING: ArchTuning = ArchTuning {
+    clip_type: None,
+    weight_dtype: None,
+    aura_shift: None,
+    sd3_shift: None,
+    max_shift: None,
+    base_shift: None,
+    mu: None,
+    std: None,
+    cfg_override: None,
+    cfg_override_start: None,
+    cfg_override_end: None,
+};
+
+/// A model of the same arch that samples differently, picked by one manifest
+/// `defaults` entry (`{ "fluxVariant": "schnell" }`). Everything not set here comes
+/// from its arch's profile and stock settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchVariant {
+    /// Manifest `defaults` key that marks the variant.
+    pub key: &'static str,
+    /// Value of `key` that picks this variant.
+    pub value: &'static str,
+    /// Name shown in the Creator's Architecture picker.
+    pub label: &'static str,
+    /// Shown under the picker: when to pick this variant.
+    pub hint: Option<&'static str>,
+    /// Stock sampling steps, in place of the arch's.
+    pub steps: u32,
+    /// Whether the graph has the arch's distilled-guidance input. `false` drops it
+    /// (and the shift node that goes with it), as Flux.1 Schnell's template does.
+    pub guidance: bool,
+}
+
+/// Everything the app knows about one recipe arch, apart from its stock settings.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchProfile {
+    /// Display name ("Flux.1").
+    pub label: &'static str,
+    /// Shown under the Creator's Architecture picker: when to pick this arch.
+    pub hint: Option<&'static str>,
+    /// Shown above the Creator's model slots: what the default downloads need.
+    pub models_hint: Option<&'static str>,
+    /// Models a Blueprint of this arch has, in the order the Creator shows them.
+    pub slots: &'static [ArchModelSlot],
+    /// What new Blueprints of this arch can do.
+    pub capabilities: ArchCapabilities,
+    /// The arch whose LoRA files this one loads. Archs with the same family share
+    /// LoRAs: Pony and Illustrious are SDXL finetunes, so an `sdxl` LoRA variant runs
+    /// on them when a pack has no variant of their own.
+    pub lora_family: RecipeArch,
+    /// Prompt dialect Prompt Tools write for this arch on "Auto".
+    pub prompt_target: PromptTarget,
+    /// The graph samples with a named ComfyUI scheduler (`KSampler`'s `scheduler`).
+    /// Flux.2 and Ideogram 4 use their own scheduler node, so a Scheduler pick would
+    /// do nothing there.
+    pub named_scheduler: bool,
+    /// Checkpoint graphs: skip CLIP's last layer (`CLIPSetLastLayer` −2).
+    pub clip_skip: bool,
+    /// Checkpoint graphs: sample as v-prediction with zero terminal SNR.
+    pub v_prediction: bool,
+    /// Arch-specific graph settings.
+    pub tuning: ArchTuning,
+    /// Variants picked by a manifest `defaults` entry (Flux.1 Schnell).
+    pub variants: &'static [ArchVariant],
+}
+
+const UNET: ArchModelSlot = ArchModelSlot {
+    role: "unet",
+    path: "diffusion_models",
+    label: "Diffusion model",
+    required: true,
+    default_url: None,
+};
+
+const CHECKPOINT: ArchModelSlot = ArchModelSlot {
+    role: "checkpoint",
+    path: "checkpoints",
+    label: "Checkpoint",
+    required: true,
+    default_url: None,
+};
+
+const OPTIONAL_VAE: ArchModelSlot = ArchModelSlot {
+    role: "vae",
+    path: "vae",
+    label: "VAE (optional)",
+    required: false,
+    default_url: None,
+};
+
+/// A required text encoder in `text_encoders`.
+const fn text_encoder(role: &'static str, label: &'static str, url: &'static str) -> ArchModelSlot {
+    ArchModelSlot {
+        role,
+        path: "text_encoders",
+        label,
+        required: true,
+        default_url: Some(url),
+    }
+}
+
+/// A required VAE with a stock download.
+const fn vae(label: &'static str, url: &'static str) -> ArchModelSlot {
+    ArchModelSlot {
+        role: "vae",
+        path: "vae",
+        label,
+        required: true,
+        default_url: Some(url),
+    }
+}
+
+/// A required diffusion model with a stock download.
+const fn unet(role: &'static str, label: &'static str, url: &'static str) -> ArchModelSlot {
+    ArchModelSlot {
+        role,
+        path: "diffusion_models",
+        label,
+        required: true,
+        default_url: Some(url),
+    }
+}
+
+const FLUX_AE: &str = "https://huggingface.co/Comfy-Org/Lumina_Image_2.0_Repackaged/resolve/main/split_files/vae/ae.safetensors";
+const FLUX2_VAE: &str =
+    "https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/vae/flux2-vae.safetensors";
+const QWEN_VAE: &str = "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/vae/qwen_image_vae.safetensors";
+const T5XXL_FP16: &str =
+    "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/t5xxl_fp16.safetensors";
+const CLIP_L: &str =
+    "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/clip_l.safetensors";
+
+const BOTH: ArchCapabilities = ArchCapabilities {
+    negative: true,
+    loras: true,
+};
+const LORAS_ONLY: ArchCapabilities = ArchCapabilities {
+    negative: false,
+    loras: true,
+};
+
+/// Flux.1 Schnell: timestep-distilled without a guidance input, sampled at the model's
+/// own shift in about four steps (official `flux_schnell` template: no `FluxGuidance`,
+/// no `ModelSamplingFlux`).
+const FLUX_VARIANTS: &[ArchVariant] = &[ArchVariant {
+    key: "fluxVariant",
+    value: "schnell",
+    label: "Flux.1 Schnell",
+    hint: Some("The fast, freely licensed Flux: about 4 steps and no guidance. For Dev-style models, pick Flux.1."),
+    steps: 4,
+    guidance: false,
+}];
+
+/// The profile row for `arch`.
+pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
+    let base = ArchProfile {
+        label: "",
+        hint: None,
+        models_hint: None,
+        slots: &[],
+        capabilities: BOTH,
+        lora_family: arch,
+        prompt_target: PromptTarget::StableDiffusion,
+        named_scheduler: true,
+        clip_skip: false,
+        v_prediction: false,
+        tuning: NO_TUNING,
+        variants: &[],
+    };
+    match arch {
+        RecipeArch::ZImage => ArchProfile {
+            label: "Z-Image",
+            slots: const { &[
+                UNET,
+                text_encoder(
+                    "text_encoder",
+                    "Text encoder",
+                    "https://huggingface.co/Comfy-Org/z_image_turbo/resolve/main/split_files/text_encoders/qwen_3_4b.safetensors",
+                ),
+                vae("VAE", FLUX_AE),
+            ] },
+            capabilities: LORAS_ONLY,
+            prompt_target: PromptTarget::ZImageKrea,
+            tuning: ArchTuning {
+                clip_type: Some("lumina2"),
+                weight_dtype: Some("default"),
+                aura_shift: Some(3.0),
+                ..NO_TUNING
+            },
+            ..base
+        },
+        RecipeArch::Krea2 => ArchProfile {
+            label: "Krea 2",
+            slots: const { &[
+                UNET,
+                text_encoder(
+                    "text_encoder",
+                    "Text encoder",
+                    "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors",
+                ),
+                vae("VAE", QWEN_VAE),
+            ] },
+            capabilities: LORAS_ONLY,
+            prompt_target: PromptTarget::ZImageKrea,
+            tuning: ArchTuning {
+                clip_type: Some("krea2"),
+                weight_dtype: Some("default"),
+                ..NO_TUNING
+            },
+            ..base
+        },
+        RecipeArch::Flux => ArchProfile {
+            label: "Flux.1",
+            slots: const { &[
+                UNET,
+                text_encoder("t5", "T5 text encoder", T5XXL_FP16),
+                text_encoder("clip_l", "CLIP-L", CLIP_L),
+                vae("VAE", FLUX_AE),
+            ] },
+            capabilities: LORAS_ONLY,
+            prompt_target: PromptTarget::Flux,
+            tuning: ArchTuning {
+                weight_dtype: Some("default"),
+                max_shift: Some(1.15),
+                base_shift: Some(0.5),
+                ..NO_TUNING
+            },
+            variants: FLUX_VARIANTS,
+            ..base
+        },
+        RecipeArch::Flux2 => ArchProfile {
+            label: "Flux.2",
+            slots: const { &[
+                UNET,
+                text_encoder(
+                    "clip",
+                    "Text encoder",
+                    "https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/text_encoders/mistral_3_small_flux2_bf16.safetensors",
+                ),
+                vae("VAE", FLUX2_VAE),
+            ] },
+            capabilities: LORAS_ONLY,
+            prompt_target: PromptTarget::Flux,
+            named_scheduler: false,
+            tuning: ArchTuning {
+                weight_dtype: Some("default"),
+                ..NO_TUNING
+            },
+            ..base
+        },
+        RecipeArch::Ideogram4 => ArchProfile {
+            label: "Ideogram 4",
+            slots: const { &[
+                unet(
+                    "unet",
+                    "Diffusion model",
+                    "https://huggingface.co/Comfy-Org/Ideogram-4/resolve/main/diffusion_models/ideogram4_fp8_scaled.safetensors",
+                ),
+                unet(
+                    "unet_uncond",
+                    "Unconditional diffusion model",
+                    "https://huggingface.co/Comfy-Org/Ideogram-4/resolve/main/diffusion_models/ideogram4_unconditional_fp8_scaled.safetensors",
+                ),
+                text_encoder(
+                    "text_encoder",
+                    "Text encoder",
+                    "https://huggingface.co/Comfy-Org/Ideogram-4/resolve/main/text_encoders/qwen3vl_8b_fp8_scaled.safetensors",
+                ),
+                // Same bytes as Flux.2's: not Ideogram-4's similarly named file, which
+                // has another size and hash and would overwrite (and break) Flux.2's.
+                vae("VAE (shared with Flux.2)", FLUX2_VAE),
+            ] },
+            capabilities: LORAS_ONLY,
+            prompt_target: PromptTarget::Ideogram,
+            named_scheduler: false,
+            tuning: ArchTuning {
+                weight_dtype: Some("default"),
+                mu: Some(0.5),
+                std: Some(1.75),
+                cfg_override: Some(3.0),
+                cfg_override_start: Some(0.7),
+                cfg_override_end: Some(1.0),
+                ..NO_TUNING
+            },
+            ..base
+        },
+        RecipeArch::Sdxl => ArchProfile {
+            label: "SDXL",
+            slots: const { &[CHECKPOINT, OPTIONAL_VAE] },
+            ..base
+        },
+        RecipeArch::Sd15 => ArchProfile {
+            label: "SD 1.5",
+            slots: const { &[CHECKPOINT, OPTIONAL_VAE] },
+            ..base
+        },
+        RecipeArch::Pony => ArchProfile {
+            label: "Pony",
+            slots: const { &[
+                ArchModelSlot {
+                    default_url: Some("https://huggingface.co/LyliaEngine/Pony_Diffusion_V6_XL/resolve/main/ponyDiffusionV6XL_v6StartWithThisOne.safetensors"),
+                    ..CHECKPOINT
+                },
+                ArchModelSlot {
+                    default_url: Some("https://huggingface.co/stabilityai/sdxl-vae/resolve/main/sdxl_vae.safetensors"),
+                    ..OPTIONAL_VAE
+                },
+            ] },
+            lora_family: RecipeArch::Sdxl,
+            clip_skip: true,
+            ..base
+        },
+        RecipeArch::QwenImage => ArchProfile {
+            label: "Qwen Image",
+            slots: const { &[
+                unet(
+                    "unet",
+                    "Diffusion model",
+                    "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/diffusion_models/qwen_image_fp8_e4m3fn.safetensors",
+                ),
+                text_encoder(
+                    "text_encoder",
+                    "Text encoder",
+                    "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors",
+                ),
+                vae("VAE", QWEN_VAE),
+            ] },
+            prompt_target: PromptTarget::QwenImage,
+            tuning: ArchTuning {
+                clip_type: Some("qwen_image"),
+                weight_dtype: Some("default"),
+                aura_shift: Some(3.1),
+                ..NO_TUNING
+            },
+            ..base
+        },
+        // `illustrious` always samples as v-pred: say so, or eps Illustrious
+        // checkpoints get picked here and come out washed out.
+        RecipeArch::Illustrious => ArchProfile {
+            label: "Illustrious (v-pred)",
+            hint: Some("For v-prediction checkpoints such as NoobAI v-pred. For a regular (eps) Illustrious checkpoint, pick SDXL instead, or images come out washed out."),
+            slots: const { &[CHECKPOINT, OPTIONAL_VAE] },
+            lora_family: RecipeArch::Sdxl,
+            clip_skip: true,
+            v_prediction: true,
+            ..base
+        },
+        RecipeArch::Sd35 => ArchProfile {
+            label: "SD 3.5",
+            models_hint: Some("The default checkpoint and CLIP-G come from Stability AI's gated Hugging Face repo. Accept the license on Hugging Face, then add a Hugging Face token in Settings before installing."),
+            slots: const { &[
+                ArchModelSlot {
+                    default_url: Some("https://huggingface.co/stabilityai/stable-diffusion-3.5-large/resolve/main/sd3.5_large.safetensors"),
+                    ..CHECKPOINT
+                },
+                text_encoder("clip_l", "CLIP-L", CLIP_L),
+                text_encoder(
+                    "clip_g",
+                    "CLIP-G",
+                    "https://huggingface.co/stabilityai/stable-diffusion-3.5-large/resolve/main/text_encoders/clip_g.safetensors",
+                ),
+                text_encoder(
+                    "t5",
+                    "T5-XXL",
+                    "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/t5xxl_fp8_e4m3fn_scaled.safetensors",
+                ),
+            ] },
+            tuning: ArchTuning {
+                sd3_shift: Some(3.0),
+                ..NO_TUNING
+            },
+            ..base
+        },
+        RecipeArch::Chroma => ArchProfile {
+            label: "Chroma",
+            slots: const { &[
+                UNET,
+                text_encoder("text_encoder", "T5 text encoder", T5XXL_FP16),
+                vae("VAE", FLUX_AE),
+            ] },
+            prompt_target: PromptTarget::Flux,
+            tuning: ArchTuning {
+                clip_type: Some("chroma"),
+                weight_dtype: Some("default"),
+                aura_shift: Some(1.0),
+                ..NO_TUNING
+            },
+            ..base
+        },
+    }
+}
+
+/// Whether a LoRA made for `lora_arch` runs on a model of `model_arch`: the same arch,
+/// or two archs of one LoRA family (SDXL, Pony and Illustrious).
+pub fn loras_compatible(lora_arch: RecipeArch, model_arch: RecipeArch) -> bool {
+    lora_arch == model_arch
+        || arch_profile(lora_arch).lora_family == arch_profile(model_arch).lora_family
+}
+
+/// The variant a Blueprint picks with its `defaults` (Flux.1 Schnell), if any.
+pub(crate) fn manifest_variant(
+    manifest: &ManifestFile,
+    arch: RecipeArch,
+) -> Option<&'static ArchVariant> {
+    arch_profile(arch)
+        .variants
+        .iter()
+        .find(|v| manifest.defaults.get(v.key).and_then(Value::as_str) == Some(v.value))
+}
+
+/// A text setting from [`ArchTuning`]: the Blueprint's own `defaults[key]`, else `stock`.
+///
+/// # Errors
+/// Neither is set: the arch's profile is missing a setting its compiler reads.
+pub(crate) fn tuned_text<'a>(
+    manifest: &'a ManifestFile,
+    key: &str,
+    stock: Option<&'static str>,
+) -> Result<&'a str, String> {
+    manifest
+        .defaults
+        .get(key)
+        .and_then(Value::as_str)
+        .or(stock)
+        .ok_or_else(|| missing_tuning(manifest, key))
+}
+
+/// A number setting from [`ArchTuning`]: the Blueprint's own `defaults[key]`, else `stock`.
+///
+/// # Errors
+/// Neither is set: the arch's profile is missing a setting its compiler reads.
+pub(crate) fn tuned_number(
+    manifest: &ManifestFile,
+    key: &str,
+    stock: Option<f64>,
+) -> Result<f64, String> {
+    manifest
+        .defaults
+        .get(key)
+        .and_then(Value::as_f64)
+        .or(stock)
+        .ok_or_else(|| missing_tuning(manifest, key))
+}
+
+fn missing_tuning(manifest: &ManifestFile, key: &str) -> String {
+    format!(
+        "arch '{}' has no stock '{key}' - set defaults.{key} in the Blueprint",
+        manifest.arch
+    )
+}
+
+/// `RECIPE_ARCH_PROFILES` as TypeScript, appended to the generated bindings.
+pub fn typescript_profiles_const() -> String {
+    let rows = RecipeArch::ALL
+        .iter()
+        .map(|arch| {
+            let row = serde_json::to_string(&arch_profile(*arch)).unwrap_or_default();
+            format!("  {}: {row}", Value::from(arch.as_str()))
+        })
+        .collect::<Vec<_>>()
+        .join(",\n");
+    format!(
+        "/** Everything known about each recipe arch - generated from `recipe::arch_profile`. */\n\
+         export const RECIPE_ARCH_PROFILES = {{\n{rows},\n}} as const satisfies Record<RecipeArch, ArchProfile>\n"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn every_arch_has_a_label_and_required_slots() {
+        for arch in RecipeArch::ALL {
+            let p = arch_profile(*arch);
+            assert!(!p.label.is_empty(), "{arch}");
+            assert!(p.slots.iter().any(|s| s.required), "{arch}");
+            let mut roles: Vec<_> = p.slots.iter().map(|s| s.role).collect();
+            roles.sort_unstable();
+            roles.dedup();
+            assert_eq!(roles.len(), p.slots.len(), "{arch}: duplicate slot role");
+            // A family is named by the arch whose LoRAs it loads, which is its own.
+            assert_eq!(
+                arch_profile(p.lora_family).lora_family,
+                p.lora_family,
+                "{arch}"
+            );
+        }
+    }
+
+    #[test]
+    fn sdxl_family_shares_loras_and_nothing_else_does() {
+        use RecipeArch::*;
+        for model in [Sdxl, Pony, Illustrious] {
+            for lora in [Sdxl, Pony, Illustrious] {
+                assert!(loras_compatible(lora, model), "{lora} on {model}");
+            }
+        }
+        assert!(!loras_compatible(Sd15, Sdxl));
+        assert!(!loras_compatible(Flux, Flux2));
+        assert!(!loras_compatible(Flux, Chroma));
+        assert!(!loras_compatible(Sdxl, Sd35));
+        for arch in RecipeArch::ALL {
+            if !matches!(arch, Sdxl | Pony | Illustrious) {
+                let shared: Vec<_> = RecipeArch::ALL
+                    .iter()
+                    .filter(|other| loras_compatible(**other, *arch))
+                    .collect();
+                assert_eq!(shared, [arch], "{arch} shares LoRAs only with itself");
+            }
+        }
+    }
+
+    #[test]
+    fn schnell_is_picked_by_its_defaults_entry() {
+        let manifest = |defaults: Value| -> ManifestFile {
+            serde_json::from_value(json!({
+                "id": "t", "name": "T", "category": "image", "runtime": "comfyui",
+                "arch": "flux", "defaults": defaults
+            }))
+            .unwrap()
+        };
+        let schnell = manifest_variant(
+            &manifest(json!({ "fluxVariant": "schnell" })),
+            RecipeArch::Flux,
+        )
+        .expect("schnell");
+        assert_eq!(schnell.label, "Flux.1 Schnell");
+        assert_eq!((schnell.steps, schnell.guidance), (4, false));
+        assert!(manifest_variant(&manifest(json!({})), RecipeArch::Flux).is_none());
+        assert!(
+            manifest_variant(&manifest(json!({ "fluxVariant": "dev" })), RecipeArch::Flux)
+                .is_none()
+        );
+        // The key means nothing outside Flux.1.
+        assert!(manifest_variant(
+            &manifest(json!({ "fluxVariant": "schnell" })),
+            RecipeArch::Flux2
+        )
+        .is_none());
+    }
+
+    /// A Blueprint the Creator would save for `arch`: one file per profile slot and the
+    /// profile's capabilities, with no `defaults` of its own.
+    fn creator_blueprint(arch: RecipeArch) -> ManifestFile {
+        let p = arch_profile(arch);
+        let models: Vec<Value> = p
+            .slots
+            .iter()
+            .map(|s| json!({ "role": s.role, "path": s.path, "filename": format!("{}.safetensors", s.role) }))
+            .collect();
+        serde_json::from_value(json!({
+            "id": "t", "name": "T", "category": "image", "runtime": "comfyui",
+            "arch": arch.as_str(),
+            "capabilities": { "negative": p.capabilities.negative, "loras": p.capabilities.loras },
+            "models": models,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn every_profile_compiles_with_its_own_slots_and_tuning() {
+        let values = std::collections::HashMap::from([("prompt".to_string(), json!("a cat"))]);
+        for arch in RecipeArch::ALL {
+            let graph = crate::recipe::compile(&creator_blueprint(*arch), &values)
+                .unwrap_or_else(|e| panic!("{arch}: {e}"));
+            let nodes: Vec<&Value> = graph.as_object().unwrap().values().collect();
+            let has_input =
+                |name: &str, want: Value| nodes.iter().any(|n| n["inputs"][name] == want);
+            let t = arch_profile(*arch).tuning;
+            if let Some(clip_type) = t.clip_type {
+                assert!(has_input("type", json!(clip_type)), "{arch}: clip type");
+            }
+            if let Some(dtype) = t.weight_dtype {
+                assert!(has_input("weight_dtype", json!(dtype)), "{arch}: dtype");
+            }
+            if let Some(shift) = t.aura_shift.or(t.sd3_shift) {
+                assert!(has_input("shift", json!(shift)), "{arch}: shift");
+            }
+            let class = |c: &str| nodes.iter().any(|n| n["class_type"] == c);
+            let p = arch_profile(*arch);
+            assert_eq!(class("CLIPSetLastLayer"), p.clip_skip, "{arch}");
+            assert_eq!(class("ModelSamplingDiscrete"), p.v_prediction, "{arch}");
+        }
+    }
+
+    #[test]
+    fn schnell_variant_compiles_without_guidance() {
+        let mut bp = creator_blueprint(RecipeArch::Flux);
+        bp.defaults.insert("fluxVariant".into(), json!("schnell"));
+        let values = std::collections::HashMap::from([("prompt".to_string(), json!("a cat"))]);
+        let graph = crate::recipe::compile(&bp, &values).unwrap();
+        let classes: Vec<_> = graph
+            .as_object()
+            .unwrap()
+            .values()
+            .map(|n| n["class_type"].as_str().unwrap_or_default().to_string())
+            .collect();
+        assert!(!classes.iter().any(|c| c == "FluxGuidance"), "{classes:?}");
+        assert!(
+            !classes.iter().any(|c| c == "ModelSamplingFlux"),
+            "{classes:?}"
+        );
+        let sampler = graph
+            .as_object()
+            .unwrap()
+            .values()
+            .find(|n| n["class_type"] == "KSampler")
+            .unwrap();
+        assert_eq!(sampler["inputs"]["steps"], json!(4));
+    }
+
+    #[test]
+    fn typescript_const_covers_every_arch() {
+        let ts = typescript_profiles_const();
+        for arch in RecipeArch::ALL {
+            assert!(ts.contains(&format!("\"{}\": {{", arch.as_str())), "{arch}");
+        }
+        assert!(ts.contains("\"loraFamily\":\"sdxl\""), "{ts}");
+        assert!(ts.contains("\"promptTarget\":\"zImageKrea\""), "{ts}");
+        assert!(ts.contains("\"clipType\":\"lumina2\""), "{ts}");
+        assert!(ts.contains("\"fluxVariant\""), "{ts}");
+    }
+}

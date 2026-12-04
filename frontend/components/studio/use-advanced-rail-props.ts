@@ -4,6 +4,7 @@ import { useShallow } from "zustand/react/shallow"
 import {
   selectActiveArch,
   selectActiveLoraStack,
+  selectSkippedLoraStack,
   selectAdvancedControls,
   selectGallerySeed,
   selectLoraInstallingKey,
@@ -55,6 +56,7 @@ export function useAdvancedRailProps() {
   const supportsLoras = useStudioSelector(selectSupportsLoras)
   const activeArch = useStudioSelector(selectActiveArch)
   const activeLoraStack = useStudioSelector(selectActiveLoraStack)
+  const skippedLoraStack = useStudioSelector(selectSkippedLoraStack)
   const loraInstallingKey = useStudioSelector(selectLoraInstallingKey)
   const loraQueuedKeys = useStudioSelector(selectLoraQueuedKeys)
   const upscaleInstallingId = useStudioSelector(selectUpscaleInstallingId)
@@ -70,6 +72,7 @@ export function useAdvancedRailProps() {
     supportsLoras,
     activeArch,
     activeLoraStack,
+    skippedLoraStack,
     loraInstallingKey,
     loraQueuedKeys,
     upscaleInstallingId,

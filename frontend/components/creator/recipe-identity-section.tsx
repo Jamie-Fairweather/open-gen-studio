@@ -16,7 +16,7 @@ import {
   type PendingThumbnail,
 } from "./creator-thumbnail-field"
 import type { IdSuggestion } from "./pack-id"
-import { ARCH_ITEMS, type ArchId } from "@/lib/creator-arches"
+import { ARCH_ITEMS, type ArchKey } from "@/lib/creator-arches"
 
 const fieldLabel = "text-[11px] font-medium text-muted-foreground"
 const sectionTitle =
@@ -43,9 +43,10 @@ export type RecipeIdentitySectionProps = {
   idSuggestion?: IdSuggestion | null
   /** Put the suggested free id in the Id field. */
   onUseSuggestedId?: () => void
-  archId: ArchId
+  /** Architecture picker key: the arch id, or `flux:schnell` for a variant. */
+  archId: ArchKey
   /** Pick another arch; the picker is disabled while loading or saving. */
-  applyArch: (nextId: ArchId) => void
+  applyArch: (nextKey: ArchKey) => void
   /** When to pick the current arch (or another one), shown under the picker. */
   archHint?: string
   description: string

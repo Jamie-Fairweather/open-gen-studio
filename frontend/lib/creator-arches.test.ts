@@ -1,8 +1,12 @@
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { ARCHES, ARCH_ITEMS, isArchId } from "./creator-arches"
-import { RECIPE_ARCH_DEFAULTS, RECIPE_ARCHES } from "./arch"
+import { ARCHES, ARCH_ITEMS, archDefFor, isArchId } from "./creator-arches"
+import {
+  RECIPE_ARCH_DEFAULTS,
+  RECIPE_ARCH_PROFILES,
+  RECIPE_ARCHES,
+} from "./arch"
 import { draftDefaultsError } from "@/components/creator/recipe-form-helpers"
 
 /** `path/filename` → download URL for every file a shipped Blueprint downloads. */
@@ -32,7 +36,7 @@ describe("creator-arches", () => {
   it("exports arch registry, select items, and isArchId", () => {
     expect(ARCHES.length).toBeGreaterThan(0)
     expect(ARCH_ITEMS).toEqual(
-      ARCHES.map((a) => ({ label: a.label, value: a.id }))
+      ARCHES.map((a) => ({ label: a.label, value: a.key }))
     )
     for (const arch of ARCHES) {
       expect(isArchId(arch.id)).toBe(true)
@@ -41,10 +45,27 @@ describe("creator-arches", () => {
     }
     expect(isArchId("not-an-arch")).toBe(false)
     expect(ARCHES.every((a) => RECIPE_ARCHES.includes(a.id))).toBe(true)
+    expect(new Set(ARCHES.map((a) => a.key)).size).toBe(ARCHES.length)
+  })
+
+  it("has one row per Rust arch, plus one per variant, and nothing else", () => {
+    const expected = RECIPE_ARCHES.flatMap((id) => [
+      id,
+      ...RECIPE_ARCH_PROFILES[id].variants.map((v) => `${id}:${v.value}`),
+    ])
+    expect(ARCHES.map((a) => a.key)).toEqual(expected)
+    for (const arch of ARCHES) {
+      const profile = RECIPE_ARCH_PROFILES[arch.id]
+      expect(
+        arch.slots.map((s) => s.role),
+        arch.key
+      ).toEqual(profile.slots.map((s) => s.role))
+      expect(arch.capabilities, arch.key).toEqual(profile.capabilities)
+    }
   })
 
   it("takes sampler, scheduler and generate defaults from the Rust table", () => {
-    for (const arch of ARCHES) {
+    for (const arch of ARCHES.filter((a) => a.variant == null)) {
       const stock = RECIPE_ARCH_DEFAULTS[arch.id]
       expect(arch.sampler, arch.id).toBe(stock.sampler)
       expect(arch.scheduler, arch.id).toBe(stock.scheduler)
@@ -58,6 +79,38 @@ describe("creator-arches", () => {
       expect(arch.usesGuidance, arch.id).toBe(stock.guidance != null)
       expect(arch.defaults.guidance, arch.id).toBe(stock.guidance ?? undefined)
     }
+  })
+
+  it("offers Flux.1 Schnell with its own steps and no guidance", () => {
+    const schnell = ARCHES.find((a) => a.key === "flux:schnell")!
+    expect(schnell).toMatchObject({
+      id: "flux",
+      label: "Flux.1 Schnell",
+      usesGuidance: false,
+      cfgFixed: true,
+      variant: { key: "fluxVariant", value: "schnell" },
+    })
+    expect(schnell.defaults.steps).toBe(4)
+    expect(schnell.defaults.guidance).toBeUndefined()
+    expect(archDefFor("flux", { fluxVariant: "schnell" })?.key).toBe(
+      "flux:schnell"
+    )
+    expect(archDefFor("flux", { steps: 20 })?.key).toBe("flux")
+    expect(archDefFor("flux2", { fluxVariant: "schnell" })?.key).toBe("flux2")
+    expect(archDefFor("future-arch", {})).toBeNull()
+  })
+
+  it("gives every new Blueprint the arch settings its compiler reads", () => {
+    const zImage = ARCHES.find((a) => a.key === "z-image")!
+    expect(zImage.tuning).toEqual({
+      clipType: "lumina2",
+      weightDtype: "default",
+      auraShift: 3,
+    })
+    expect(ARCHES.find((a) => a.key === "sd3.5")!.tuning).toEqual({
+      sd3Shift: 3,
+    })
+    expect(ARCHES.find((a) => a.key === "sdxl")!.tuning).toEqual({})
   })
 
   it("stock Steps, CFG and Guidance fit the ranges the Creator form allows", () => {

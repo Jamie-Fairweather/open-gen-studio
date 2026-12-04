@@ -205,4 +205,72 @@ describe("LoraStack", () => {
       expect.objectContaining({ id: "p2", strength: 0.5 }),
     ])
   })
+
+  it("runs an SDXL LoRA on Pony and installs the SDXL file", async () => {
+    const user = userEvent.setup()
+    const onInstall = vi.fn()
+    const xl = pack({
+      arches: ["sdxl"],
+      variants: [
+        {
+          arch: "sdxl",
+          filename: "xl.safetensors",
+          path: "",
+          url: "u",
+          ready: false,
+          triggerWords: [],
+        },
+      ],
+    })
+    const { rerender } = render(
+      <LoraStack
+        arch="pony"
+        packs={[xl]}
+        stack={[{ id: "p1", strength: 1 }]}
+        onChange={vi.fn()}
+        onInstallVariant={onInstall}
+        onOpenLibrary={vi.fn()}
+      />
+    )
+    expect(screen.queryByText(/No LoRA packs/)).toBeNull()
+    await user.click(screen.getByRole("button", { name: /^Install$/i }))
+    expect(onInstall).toHaveBeenCalledWith("p1", "sdxl")
+
+    // The download in flight is keyed by the SDXL file it fetches.
+    rerender(
+      <LoraStack
+        arch="illustrious"
+        packs={[xl]}
+        stack={[{ id: "p1", strength: 1 }]}
+        onChange={vi.fn()}
+        onInstallVariant={onInstall}
+        onOpenLibrary={vi.fn()}
+        installingKey="p1:sdxl"
+      />
+    )
+    expect(screen.getAllByText(/Downloading/).length).toBeGreaterThan(0)
+  })
+
+  it("names the stacked LoRAs this model leaves out", () => {
+    render(
+      <LoraStack
+        arch="sdxl"
+        packs={[pack(), pack({ id: "p2", name: "Grain" })]}
+        stack={[]}
+        skipped={[
+          { id: "p1", strength: 1 },
+          { id: "p2", strength: 1 },
+          { id: "gone", strength: 1 },
+        ]}
+        onChange={vi.fn()}
+        onInstallVariant={vi.fn()}
+        onOpenLibrary={vi.fn()}
+      />
+    )
+    expect(
+      screen.getByText(
+        /Not used with SDXL: Style, Grain, gone\. They have no version for this model\./
+      )
+    ).toBeTruthy()
+  })
 })

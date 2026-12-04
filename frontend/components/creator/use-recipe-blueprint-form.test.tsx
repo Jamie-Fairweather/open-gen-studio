@@ -1345,6 +1345,48 @@ describe("useRecipeBlueprintForm Generate defaults", () => {
     )
   })
 
+  it("saves Flux.1 Schnell as Flux with its marker, keeping the models", async () => {
+    const { result } = newForm("flux")
+    const models = result.current.models
+    // Same slots: picking the variant never asks to drop the entered URLs.
+    act(() => result.current.applyArch("flux:schnell"))
+    expect(result.current.pendingArch).toBeNull()
+    expect(result.current.archId).toBe("flux:schnell")
+    expect(result.current.models).toEqual(models)
+    expect(result.current.steps).toBe(4)
+
+    await save(result)
+    const payload = host.saveUserBlueprint.mock.calls[0][0]
+    expect(payload.arch).toBe("flux")
+    expect(payload.defaults).toMatchObject({
+      fluxVariant: "schnell",
+      steps: 4,
+      cfg: 1,
+    })
+    expect(payload.defaults).not.toHaveProperty("guidance")
+  })
+
+  it("opens a saved Schnell Blueprint as Flux.1 Schnell", async () => {
+    host.getBlueprint.mockResolvedValue({
+      id: "fast",
+      name: "Fast",
+      description: "",
+      arch: "flux",
+      sampler: "euler",
+      scheduler: "simple",
+      capabilities: { negative: false, loras: true },
+      defaults: { steps: 4, cfg: 1, fluxVariant: "schnell" },
+      models: [],
+      thumbnailPath: null,
+    })
+    const { result } = renderHook(() =>
+      useRecipeBlueprintForm({ onSaved: vi.fn(), editBlueprintId: "fast" })
+    )
+    await waitFor(() => expect(result.current.loadingEdit).toBe(false))
+    expect(result.current.archId).toBe("flux:schnell")
+    expect(result.current.arch.label).toBe("Flux.1 Schnell")
+  })
+
   it("loads a saved 0, negative or missing default as the arch's own", async () => {
     const sdxl = ARCHES.find((a) => a.id === "sdxl")!
     host.getBlueprint.mockResolvedValue({

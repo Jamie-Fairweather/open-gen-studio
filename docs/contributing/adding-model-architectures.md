@@ -4,9 +4,9 @@ An **architecture** (`arch`) is a graph family the recipe compiler knows how to 
 
 **Closed id set:** `RecipeArch` in Rust (`backend/src/recipe/arch_id.rs`), exported to TypeScript via Specta (`frontend/lib/generated/bindings.ts`). Manifests still store a string; parse with `RecipeArch::parse` / `isRecipeArch`.
 
-**Creator metadata** (slots, default URLs, capabilities) is separate - still authored in `ARCHES` inside [`lib/creator-arches.ts`](../../lib/creator-arches.ts). That is product data, not an IPC DTO. See [Coding standards](./coding-standards.md).
+**Everything else about an arch** is one row in `recipe::arch_profile` (`backend/src/recipe/profile.rs`: label, model slots and default URLs, capabilities, LoRA family, prompt target, scheduler / clip-skip / v-pred flags, arch settings such as `clipType`, variants such as Flux.1 Schnell) plus one row in `recipe::arch_defaults` (`defaults.rs`: stock settings). The compiler reads both; `bun run ipc:types` writes them to the bindings as `RECIPE_ARCH_PROFILES` / `RECIPE_ARCH_DEFAULTS`, and the Creator's `ARCHES` (`lib/creator-arches.ts`) is built from them. See [Coding standards](./coding-standards.md).
 
-**Best copy target:** `z-image` - compiler `backend/src/recipe/arch/z_image.rs`, official recipe `content/blueprints/z-image-turbo/`, Creator entry in `lib/creator-arches.ts`.
+**Best copy target:** `z-image` - compiler `backend/src/recipe/arch/z_image.rs`, profile row in `profile.rs`, official recipe `content/blueprints/z-image-turbo/`.
 
 Related: [`architecture-catalog.md`](./architecture-catalog.md) (shipped vs candidates), [`PLAN.md`](../PLAN.md), [`content/blueprints/README.md`](../../content/blueprints/README.md), [`content/loras/README.md`](../../content/loras/README.md).
 
@@ -14,16 +14,18 @@ Related: [`architecture-catalog.md`](./architecture-catalog.md) (shipped vs cand
 
 ## Mental model
 
-| Piece                      | Role                                                          |
-| -------------------------- | ------------------------------------------------------------- |
-| **`RecipeArch`**           | Closed allowlist (Rust enum → generated TS union)             |
-| **Manifest `arch` string** | On-disk / IPC field; must parse as `RecipeArch` to generate   |
-| **Rust compiler**          | `recipe::compile` matches on `RecipeArch`                     |
-| **Creator `ARCHES`**       | Per-arch UI metadata - slots, defaults, capabilities          |
-| **`lib/arch.ts`**          | Re-exports generated `RECIPE_ARCHES` for pickers              |
-| **Official blueprint**     | Optional package under `content/blueprints/<id>/`             |
-| **LoRA variants**          | Packs declare per-arch files; stack filtered by active `arch` |
-| **Prompt tools**           | Map `arch` → prompt dialect (`PromptTarget`)                  |
+| Piece                      | Role                                                                                   |
+| -------------------------- | -------------------------------------------------------------------------------------- |
+| **`RecipeArch`**           | Closed allowlist (Rust enum → generated TS union)                                      |
+| **Manifest `arch` string** | On-disk / IPC field; must parse as `RecipeArch` to generate                            |
+| **`arch_profile`**         | One row per arch: slots, capabilities, LoRA family, prompt target, flags, settings     |
+| **`arch_defaults`**        | One row per arch: stock steps / CFG / guidance / sampler / size / USDU                 |
+| **Rust compiler**          | `recipe::compile` matches on `RecipeArch` to pick a graph and passes it the profile    |
+| **Creator `ARCHES`**       | Built from the two generated tables, one row per arch and per variant                  |
+| **`lib/arch.ts`**          | Re-exports the generated tables; `loraVariantFor`, `archLabel`                         |
+| **Official blueprint**     | Optional package under `content/blueprints/<id>/`                                      |
+| **LoRA variants**          | Packs declare per-arch files; a model loads its own or its LoRA family's (SDXL / Pony) |
+| **Prompt tools**           | `promptTarget` in the profile (`PromptTarget::resolve`, `targetFromArch`)              |
 
 Supported today: `z-image`, `krea2`, `flux`, `flux2`, `ideogram4`, `sdxl`, `sd15`, `pony`, `qwen-image`, `illustrious`, `sd3.5`, `chroma`.
 
@@ -38,14 +40,14 @@ Flow type is `txt2img` only for v1.
 3. Add `backend/src/recipe/arch/<name>.rs` with `finish_recipe` (LoRA + upscale wiring).
 4. Register the module in `arch/mod.rs` and the match arm in `recipe/mod.rs`.
 5. Add the arch's row to `arch_defaults` in `defaults.rs` (size, steps, CFG or guidance, sampler/scheduler, USDU steps/denoise), taken from its official ComfyUI template.
-6. Upscale / refine: `upscale_tail.rs` reads the same row; update `refine-controls.tsx` if needed.
-7. Run **`bun run ipc:types`** so `frontend/lib/generated/bindings.ts` picks up the new `RecipeArch` variant.
-8. Creator UI: add an `ARCHES` entry in `lib/creator-arches.ts` (id typed as `RecipeArch`). Run `bun run ipc:types` so `RECIPE_ARCHES` regenerates from Rust.
-9. Prompt tools: extend `PromptTarget::resolve` / `targetFromArch` if needed (new dialect only if needed).
+6. Add the arch's row to `arch_profile` in `profile.rs`: label, slots (roles the compiler looks up, default URLs), capabilities, `lora_family` (itself, unless its LoRAs are another arch's), `prompt_target`, flags, and the `tuning` values its compiler reads (`tuned_text` / `tuned_number`, never a hard-coded fallback). `profile::tests` compiles a Blueprint built from the row.
+7. Upscale / refine: `upscale_tail.rs` reads the defaults row; update `refine-controls.tsx` if needed.
+8. Run **`bun run ipc:types`**: the new `RecipeArch` variant, `RECIPE_ARCHES`, `RECIPE_ARCH_DEFAULTS` and `RECIPE_ARCH_PROFILES` regenerate, and the Creator picks the arch up with no TypeScript edit.
+9. Prompt tools: a new dialect only if no existing `PromptTarget` fits.
 10. Optional: official recipe + LoRA variants; update READMEs.
 11. Add compile tests in `recipe/tests.rs`; an official Blueprint is also checked by `recipe/shipped_tests.rs`.
 
-**Minimum viable (generate works):** steps 2–4 + any user/official manifest with that `arch`.  
+**Minimum viable (generate works):** steps 2–6 + any user/official manifest with that `arch`.  
 **Product-complete:** all of 1–11.
 
 LoRA “Add pack” uses `RECIPE_ARCHES` - no separate `ARCH_OPTIONS` list.
@@ -122,11 +124,26 @@ If the arch uses a **guider** path for Ultimate SD Upscale, use `UsduSampling::G
 - Compilers read steps / CFG / guidance / size through `steps_val`, `cfg_val`, `guidance_val` and `size_val` (live value, else the Blueprint's `defaults`, else the table). Don't hard-code fallbacks in a compiler.
 - `synthetic_controls` (`controls.rs`) shows **Guidance** instead of CFG when the row has `guidance`.
 - `sampler_name` / `scheduler_name` (`values.rs`) take the Studio's Sampler / Scheduler pick (`values.sampler` / `values.scheduler`), else the manifest's, else the row. Always call them with `values`, never read `manifest.sampler` in a compiler.
-- `synthetic_controls` offers a **Scheduler** pick only when `RecipeArch::uses_named_scheduler` (`arch_id.rs`) is true. An arch with its own scheduler node (Flux.2, Ideogram 4) must be listed there.
+- `synthetic_controls` offers a **Scheduler** pick only when the profile's `named_scheduler` is true. An arch with its own scheduler node (Flux.2, Ideogram 4) sets it to `false`.
 - The upscale tail reads `usdu_steps`, `usdu_denoise` and `size` (tile edge) from the row.
 - `bun run ipc:types` writes the table to `bindings.ts` as `RECIPE_ARCH_DEFAULTS`; the Creator (`lib/creator-arches.ts`) and `lib/host/upscale.ts` read it from there.
 
 Only touch `lib/comfy-samplers.ts` if Comfy exposes a **new** sampler/scheduler name the UI must list.
+
+### Profile (one table)
+
+**`backend/src/recipe/profile.rs`** - `arch_profile` is the only place everything else about an arch lives. `recipe::compile` passes the row to the compiler.
+
+| Field                                          | Used by                                                                                    |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `label`, `hint`, `models_hint`                 | Pickers and the Creator                                                                    |
+| `slots`                                        | Creator model rows; `role` must be what the compiler looks up                              |
+| `capabilities`                                 | Written into new Blueprints                                                                |
+| `lora_family`                                  | LoRA matching: archs with the same family share LoRAs (`loras_compatible`)                 |
+| `prompt_target`                                | Prompt Tools "Auto"                                                                        |
+| `named_scheduler`, `clip_skip`, `v_prediction` | Studio Scheduler control; checkpoint graph nodes                                           |
+| `tuning`                                       | Arch settings (`clipType`, `auraShift`, …): compiler fallback, written into new Blueprints |
+| `variants`                                     | A `defaults` entry that changes stock steps or drops guidance (Flux.1 Schnell)             |
 
 ### Regenerate IPC types
 
@@ -134,29 +151,15 @@ Only touch `lib/comfy-samplers.ts` if Comfy exposes a **new** sampler/scheduler 
 bun run ipc:types
 ```
 
-This regenerates `bindings.ts` (and `RECIPE_ARCHES` from `RecipeArch::ALL`, `RECIPE_ARCH_DEFAULTS` from `arch_defaults`).
+This regenerates `bindings.ts` (and `RECIPE_ARCHES` from `RecipeArch::ALL`, `RECIPE_ARCH_DEFAULTS` from `arch_defaults`, `RECIPE_ARCH_PROFILES` from `arch_profile`).
 
 ---
 
 ## 3. Creator page (recipe form)
 
-Creator Mode authors recipes without embedding Comfy.
+Creator Mode authors recipes without embedding Comfy. **`lib/creator-arches.ts`** builds `ARCHES` from `RECIPE_ARCH_PROFILES` and `RECIPE_ARCH_DEFAULTS`: one row per arch, plus one per variant (key `<arch>:<variant>`, e.g. `flux:schnell`). A new arch shows up after `bun run ipc:types` with no TypeScript edit; `creator-arches.test.ts` fails if a row is missing or differs from the Rust tables.
 
-**`lib/creator-arches.ts`**
-
-1. `ArchId` is already `RecipeArch` - no union edit once the generated type + `RECIPE_ARCHES` are updated.
-2. Add a full `ArchDef` to `ARCHES`:
-
-| Field                   | Purpose                                                                                     |
-| ----------------------- | ------------------------------------------------------------------------------------------- |
-| `id` / `label`          | Arch id and display name                                                                    |
-| `slots[]`               | Model inputs: `role`, `path` (library folder), `label`, `required`, optional `defaultUrl`   |
-| `sampler` / `scheduler` | Written into the saved manifest (`...stockSettings(id)` reads them from Rust)               |
-| `capabilities`          | `negative`, `loras`                                                                         |
-| `usesGuidance`          | Optional - Flux-style guidance UI                                                           |
-| `defaults`              | `...stockDefaults(id)` (size, steps, cfg/guidance from Rust) plus arch keys (`clipType`, …) |
-
-`creator-panel.tsx` only hosts the form - usually no change. Slots/roles must match what the Rust compiler expects.
+`creator-panel.tsx` only hosts the form - usually no change.
 
 ---
 
@@ -179,10 +182,12 @@ Update the supported-`arch` table in [`content/blueprints/README.md`](../../cont
 
 LoRAs are a **shared library**, not blueprint `models[]`. Generate resolves the stack with `resolve_stack_for_generate(…, &manifest.arch, …)` and the compiler inserts `LoraLoader` nodes via `finish_recipe` / `finish_with_loras`.
 
+A model loads a pack's variant for its own arch, else one of its LoRA family (`lora_family` in the profile; `variant_for_model` in Rust, `loraVariantFor` in TypeScript). Pony and Illustrious are in the SDXL family, so an `sdxl` LoRA runs on them. Stacked LoRAs with no variant for the family are left out of the generate, and the LoRA panel names them.
+
 | Touchpoint                | Change                                                                                                                  |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | Compiler                  | Call `finish_recipe` with correct model/clip consumers                                                                  |
-| `lib/creator-arches.ts`   | New `ARCHES` entry; `bun run ipc:types` refreshes `RECIPE_ARCHES`                                                       |
+| `profile.rs`              | `lora_family`: the arch itself, unless it loads another arch's LoRAs                                                    |
 | `content/loras/README.md` | Document the new `arch`                                                                                                 |
 | Official / user packs     | Optional: `{ "arch": "your-arch", "filename", "path", "url" }` variant (plus `triggerWords` when that file has its own) |
 
@@ -192,13 +197,9 @@ Enable `capabilities.loras: true` on recipes that should show the LoRA stack.
 
 ## 6. Prompt tools (Image to Prompt & Enhance)
 
-Keep TS and Rust mappings in sync.
+The arch's dialect is `prompt_target` in its profile row. `PromptTarget::resolve` (Rust) and `targetFromArch` (`lib/prompt-tools.ts`) both read it, so there is no map to keep in sync.
 
-**`lib/prompt-tools.ts`** - `targetFromArch` (ids are generated `PromptTarget`).
-
-**`backend/src/prompt_tools/types.rs`** - `PromptTarget::resolve` (prefer matching on `RecipeArch::parse`).
-
-If the arch needs a **new dialect**, add a `PromptTarget` variant + `#[derive(Type)]`, dialect text in `prompts.rs`, UI labels in `PROMPT_TARGETS`, then `bun run ipc:types`. If it fits an existing dialect, only extend the arch→target maps.
+If the arch needs a **new dialect**, add a `PromptTarget` variant + `#[derive(Type)]`, dialect text in `prompts.rs`, UI labels in `PROMPT_TARGETS`, then `bun run ipc:types`.
 
 Panels already call `targetFromArch(studio.activeArch)`.
 
@@ -230,7 +231,7 @@ Keep README / PLAN tables in sync. No database migration - recipes and LoRA pack
 | Area                    | Paths                                                                                                        |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------ |
 | Allowlist enum          | `backend/src/recipe/arch_id.rs` → `bun run ipc:types` → `frontend/lib/generated/bindings.ts` + `lib/arch.ts` |
-| Creator metadata        | `lib/creator-arches.ts` (`ARCHES`)                                                                           |
+| Arch profile            | `backend/src/recipe/profile.rs` → `RECIPE_ARCH_PROFILES` → `lib/creator-arches.ts` (`ARCHES`)                |
 | Compiler                | `backend/src/recipe/arch/*`, `recipe/mod.rs`                                                                 |
 | Finish / LoRA / upscale | `recipe/upscale_tail.rs`, `recipe/lora.rs`                                                                   |
 | Controls / values       | `recipe/controls.rs`, `recipe/values.rs`                                                                     |
@@ -245,29 +246,29 @@ Keep README / PLAN tables in sync. No database migration - recipes and LoRA pack
 
 ## End-to-end example: `z-image`
 
-| Step            | Location                                            |
-| --------------- | --------------------------------------------------- |
-| Enum            | `RecipeArch::ZImage` (`"z-image"`)                  |
-| Compiler        | `arch/z_image.rs` → `finish_recipe`                 |
-| Dispatch        | `recipe/mod.rs` match                               |
-| Creator         | `ARCHES` entry with unet / text_encoder / vae slots |
-| Official recipe | `content/blueprints/z-image-turbo/`                 |
-| LoRAs           | Variants with `"arch": "z-image"`                   |
-| Prompt tools    | Maps to `zImageKrea`                                |
-| Upscale         | Denoise 0.15, steps cap 8                           |
-| Tests           | `compiles_z_image_graph`                            |
+| Step            | Location                                         |
+| --------------- | ------------------------------------------------ |
+| Enum            | `RecipeArch::ZImage` (`"z-image"`)               |
+| Compiler        | `arch/z_image.rs` → `finish_recipe`              |
+| Dispatch        | `recipe/mod.rs` match                            |
+| Profile         | unet / text_encoder / vae slots, `clipType` etc. |
+| Official recipe | `content/blueprints/z-image-turbo/`              |
+| LoRAs           | Variants with `"arch": "z-image"`                |
+| Prompt tools    | `prompt_target: ZImageKrea`                      |
+| Upscale         | Denoise 0.15, steps cap 8                        |
+| Tests           | `compiles_z_image_graph`                         |
 
 **Secondary reference:** `flux` - DualCLIP, `usesGuidance: true`, PromptTarget `Flux`.  
-**Checkpoint family:** `sdxl` / `sd15` share `compile_checkpoint`; `pony` is the same path plus `CLIPSetLastLayer` (−2).
+**Checkpoint family:** `sdxl` / `sd15` share `compile_checkpoint`; `pony` is the same path plus `CLIPSetLastLayer` (−2) (`clip_skip` in its profile), and loads `sdxl` LoRAs (`lora_family: Sdxl`).
 
 ---
 
 ## Common pitfalls
 
 - Adding a compiler without a `RecipeArch` variant → generate rejects the arch.
-- Forgetting `bun run ipc:types` / `RECIPE_ARCHES` → Creator/LoRA pickers miss the id.
-- Creator slots/roles that don’t match `model_by_role` → “recipe missing model”.
+- Forgetting `bun run ipc:types` → Creator/LoRA pickers miss the id (`creator-arches.test.ts` fails).
+- Profile slot roles that don’t match `model_by_role` → “recipe missing model” (`profile::tests` fails).
 - Skipping `finish_recipe` → LoRAs and Refine never rewire.
-- Updating only TS or only Rust prompt-target maps → Auto dialect disagrees.
+- A `match` on `RecipeArch` or an arch string for a per-arch fact → it drifts from the profile; add a profile field instead.
 - Guider arches wired as `UsduSampling::KSampler` (or a `scheduler_id` that is not the base scheduler) → USDU breaks.
 - Hand-editing `frontend/lib/generated/bindings.ts` → overwritten on next export.

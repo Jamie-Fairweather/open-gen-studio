@@ -63,6 +63,19 @@ describe("reduced motion", () => {
     ).toEqual([])
   })
 
+  it("opens dialogs, popovers and tooltips with a fade alone", () => {
+    // The 98% zoom, and the slide-up of a dialog docked to the bottom on a small
+    // window, as a popup opens or closes.
+    const popupMove = /(^|:)data-(starting|ending)-style:-?(scale|translate)-/
+    expect(
+      offending((line) =>
+        tokens(line).some(
+          (t) => popupMove.test(t) && !t.startsWith("motion-safe:")
+        )
+      )
+    ).toEqual([])
+  })
+
   it.each([
     ["frontend/components/shell/side-rail.tsx", "transition-transform"],
     ["frontend/components/shell/side-rail.tsx", "transition-[transform,"],

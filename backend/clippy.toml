@@ -1,0 +1,8 @@
+disallowed-methods = [
+  { path = "reqwest::blocking::Client::builder", reason = "start clients from http_client::blocking_builder, which installs the TLS crypto provider first" },
+  { path = "reqwest::blocking::Client::new", reason = "start clients from http_client::blocking_builder, which installs the TLS crypto provider first" },
+  { path = "reqwest::Client::builder", reason = "start clients from http_client::blocking_builder, which installs the TLS crypto provider first" },
+  { path = "reqwest::Client::new", reason = "start clients from http_client::blocking_builder, which installs the TLS crypto provider first" },
+  { path = "reqwest::blocking::get", reason = "start clients from http_client::blocking_builder, which installs the TLS crypto provider first" },
+  { path = "reqwest::get", reason = "start clients from http_client::blocking_builder, which installs the TLS crypto provider first" },
+]

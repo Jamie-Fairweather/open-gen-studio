@@ -1122,7 +1122,7 @@ mod tests {
                 drop(conn);
             }
         });
-        let client = reqwest::blocking::Client::builder()
+        let client = crate::http_client::blocking_builder()
             .resolve("civitai.com", addr)
             .build()
             .unwrap();

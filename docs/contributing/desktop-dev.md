@@ -28,15 +28,17 @@ Pre-commit (husky) runs `lint:fix` (ESLint `--fix` on `frontend`), `typecheck` a
 
 ## Logs and single instance
 
-- Every build writes an Info-level rotating log (five 5 MB files at most) to the OS app log folder: on Windows `%LOCALAPPDATA%\studio.opengen\logs`. Dev builds write `open-gen-studio-dev.log` (and to the terminal), release builds `open-gen-studio.log`. **Settings → About → Open logs folder** opens it.
-- Only one copy of the app runs at a time; a second launch focuses the running window and exits. The lock follows the bundle identifier, so a dev build and an installed release build can't run side by side either. Close one first.
+- Dev (debug) builds run under their own bundle identifier, `studio.opengen.dev` (release builds keep `studio.opengen` from `tauri.conf.json`; see `BUNDLE_ID` in `backend/src/app_paths.rs`). So a dev build has its own logs, WebView data and window state, and can run beside an installed release.
+- Every build writes an Info-level rotating log (five 5 MB files at most) to the OS app log folder: on Windows `%LOCALAPPDATA%\studio.opengen\logs` (`studio.opengen.dev` for dev builds). Dev builds write `open-gen-studio-dev.log` (and to the terminal), release builds `open-gen-studio.log`. **Settings → About → Open logs folder** opens it.
+- Only one copy of each build runs at a time; a second launch focuses the running window and exits. The lock follows the bundle identifier, so one dev build and one release build can run side by side.
+- The app only runs on Windows. On macOS or Linux it stops at launch with a "Windows only" message (`startup::exit_if_unsupported_platform`); for UI work there, `bun run dev` serves the frontend in a browser.
 
 ## Where data lives
 
 - **Library** (models, ComfyUI, gallery, database): new installs default to `%LOCALAPPDATA%\Open Gen Studio` (`Open Gen Studio Dev` for dev builds), so tens of GB never sync with a roaming profile. Installs whose library already sits in `%APPDATA%\Open Gen Studio` keep it there. MSIX installs default to `%USERPROFILE%\Open Gen Studio`. Users can pick any folder in Settings.
 - **Locator** `%APPDATA%\Open Gen Studio`: `data-root.json` (which folder is the library) and `move-leftovers.json` (old copies a move couldn't delete).
 - **Short ComfyUI trees** `%USERPROFILE%\.ogs\cui-*`, only for installs too deep for pip.
-- **Tauri's own folders** `%APPDATA%\studio.opengen` and `%LOCALAPPDATA%\studio.opengen` (logs, WebView data, window state).
+- **Tauri's own folders** `%APPDATA%\studio.opengen` and `%LOCALAPPDATA%\studio.opengen` (logs, WebView data, window state; `studio.opengen.dev` for dev builds).
 
 **Settings → Storage** shows space by category, frees unused model files, unfinished downloads, old library copies, the kept ComfyUI installer and Image to Prompt uploads, and has **Remove all app data**. That quits the app and runs `open-gen-studio.exe --remove-app-data --wait-pid <pid>` to delete all of the above (only the app's own entries inside a folder the user picked) and the saved tokens. The NSIS uninstaller runs the same clean-up when "Delete the application data" is ticked (`packaging/nsis/hooks.nsh`). Never run it against your real data while testing.
 

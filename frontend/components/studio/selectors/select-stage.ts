@@ -65,14 +65,43 @@ export function selectStageDims(s: StudioStore): {
   )
 }
 
-/** Left inset when the advanced rail is open; undefined when that rail is hidden. */
+/**
+ * True when both rails are open on a window too narrow for them side by side. Then only
+ * the one opened last shows (the gallery after a restart), and the
+ * other comes back by itself once the window is wide enough.
+ */
+function railsCrowded(s: StudioStore): boolean {
+  return (
+    s.narrowWindow &&
+    s.advancedOpen &&
+    s.galleryOpen &&
+    selectShowAdvancedRail(s) &&
+    selectShowGalleryRail(s)
+  )
+}
+
+/** Whether the advanced rail is showing: open, and not collapsed for a narrow window. */
+export function selectAdvancedRailOpen(s: StudioStore): boolean {
+  if (!s.advancedOpen) return false
+  return !railsCrowded(s) || s.lastRailOpened === "advanced"
+}
+
+/** Whether the gallery rail is showing: open, and not collapsed for a narrow window. */
+export function selectGalleryRailOpen(s: StudioStore): boolean {
+  if (!s.galleryOpen) return false
+  return !railsCrowded(s) || s.lastRailOpened !== "advanced"
+}
+
+/** Left inset when the advanced rail is showing; undefined when it is closed or hidden. */
 export function selectStageInsetLeft(s: StudioStore): string | undefined {
-  return selectShowAdvancedRail(s) && s.advancedOpen
+  return selectShowAdvancedRail(s) && selectAdvancedRailOpen(s)
     ? SIDE_RAIL_WIDTH
     : undefined
 }
 
-/** Right inset when the gallery rail is open; undefined when that rail is hidden. */
+/** Right inset when the gallery rail is showing; undefined when it is closed or hidden. */
 export function selectStageInsetRight(s: StudioStore): string | undefined {
-  return selectShowGalleryRail(s) && s.galleryOpen ? SIDE_RAIL_WIDTH : undefined
+  return selectShowGalleryRail(s) && selectGalleryRailOpen(s)
+    ? SIDE_RAIL_WIDTH
+    : undefined
 }

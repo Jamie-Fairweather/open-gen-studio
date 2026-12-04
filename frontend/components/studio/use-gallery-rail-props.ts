@@ -1,7 +1,10 @@
 "use client"
 
 import { useShallow } from "zustand/react/shallow"
-import { selectTabGallery } from "@/components/studio/selectors"
+import {
+  selectGalleryRailOpen,
+  selectTabGallery,
+} from "@/components/studio/selectors"
 import { useStudioSelector, useStudioStore } from "@/components/studio/store"
 
 /**
@@ -11,7 +14,8 @@ import { useStudioSelector, useStudioStore } from "@/components/studio/store"
 export function useGalleryRailProps() {
   const gallery = useStudioStore(
     useShallow((s) => ({
-      open: s.galleryOpen,
+      // What shows: a narrow window can collapse an open rail.
+      open: selectGalleryRailOpen(s),
       setOpen: s.setGalleryOpen,
       selectedId: s.selectedGalleryId,
       selectItem: s.selectGalleryItem,

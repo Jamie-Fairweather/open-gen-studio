@@ -7,6 +7,11 @@ import { cn } from "@/lib/utils"
 
 export const SIDE_RAIL_BG = "bg-popover"
 export const SIDE_RAIL_WIDTH = "min(20rem, 40vw)"
+/**
+ * Narrowest window (px) that fits both rails beside a usable stage: two 320 px rails
+ * leave 384 px here. Below it only one rail shows at a time.
+ */
+export const RAILS_SIDE_BY_SIDE_MIN_WIDTH = 1024
 
 type SideRailProps = {
   open: boolean

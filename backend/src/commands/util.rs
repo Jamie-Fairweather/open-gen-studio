@@ -224,6 +224,14 @@ pub async fn spellcheck_suggestions(word: String) -> Result<Vec<String>, String>
     run_blocking(move || spellcheck::suggest(&word)).await
 }
 
+/// Open Windows 11's Snap Layouts flyout for the window, the way hovering a native
+/// maximize button does. A no-op where Snap Layouts don't exist.
+#[tauri::command]
+#[specta::specta]
+pub async fn show_snap_layouts(window: tauri::WebviewWindow) -> Result<(), String> {
+    crate::snap_layouts::show(&window)
+}
+
 /// Open an http(s) URL in the user's default system browser.
 #[tauri::command]
 #[specta::specta]

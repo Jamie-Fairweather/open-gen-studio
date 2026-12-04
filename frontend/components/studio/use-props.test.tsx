@@ -41,6 +41,9 @@ vi.mock("./selectors", () => ({
   selectCanGenerate: (s: Record<string, unknown>) => s.studioTab === "image",
   selectStageInsetLeft: () => 0,
   selectStageInsetRight: () => 0,
+  // A narrow window that keeps the gallery and collapses the advanced rail.
+  selectAdvancedRailOpen: () => false,
+  selectGalleryRailOpen: (s: Record<string, unknown>) => Boolean(s.galleryOpen),
   selectStageDims: () => ({ width: 512, height: 512 }),
   selectPreviewItem: () => previewItem.current,
   selectShowLiveStage: (s: Record<string, unknown>) =>
@@ -279,6 +282,8 @@ describe("studio use-*-props", () => {
     const { result: a } = renderHook(() => useAdvancedRailProps())
     expect(a.current.studioTab).toBe("image")
     expect(a.current.selected).toEqual({ id: "bp1" })
+    // Open in the store, but what shows is what the selector says.
+    expect(a.current.advanced.open).toBe(false)
 
     const { result: g } = renderHook(() => useGalleryRailProps())
     expect(g.current.tabGallery).toEqual([])

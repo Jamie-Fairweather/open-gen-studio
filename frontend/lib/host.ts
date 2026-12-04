@@ -171,6 +171,7 @@ export type {
   StorageCategory,
   StorageCategoryKind,
   StorageCleanup,
+  StorageExtra,
   StorageReport,
 } from "./host/storage"
 
@@ -205,6 +206,7 @@ export type { CivitaiLoraExpand } from "./host/loras"
 
 export {
   ensureDownload,
+  uninstallCatalogRow,
   listDownloads,
   pauseDownload,
   resumeDownload,

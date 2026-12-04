@@ -389,6 +389,14 @@ export const commands = {
       force?: boolean
     } | null
   ) => __TAURI_INVOKE<EnsureResult>("ensure_download", { spec, opts }),
+  /**
+   *  Remove what the Catalog row `spec` installed that nothing else needs: an upscale model
+   *  (and SUPIR's node with the last SUPIR model), the SUPIR node on its own, or the Prompt
+   *  Tools model. Blueprints and LoRAs work too, though their screens have their own
+   *  commands. Refused for the ComfyUI runtime and Ultimate SD Upscale.
+   */
+  uninstallCatalogRow: (spec: DownloadSpec) =>
+    __TAURI_INVOKE<UninstallSummary>("uninstall_catalog_row", { spec }),
   listDownloads: () => __TAURI_INVOKE<DownloadSnapshot>("list_downloads"),
   pauseDownload: (jobId: string) =>
     __TAURI_INVOKE<null>("pause_download", { jobId }),
@@ -2065,6 +2073,22 @@ export type StorageCleanup = {
   items: string[]
 }
 
+/**
+ *  An installed upscaler, the SUPIR node or the Prompt Tools model, which Storage offers to
+ *  uninstall (see the module docs).
+ */
+export type StorageExtra = {
+  /**  Its Catalog row; `uninstall_catalog_row` removes it. */
+  spec: DownloadSpec
+  /**  What it is called. */
+  name: string
+  /**
+   *  Space its own files take. A file it shares (SUPIR's SDXL checkpoint) isn't counted,
+   *  and Uninstall keeps that file while another pack needs it.
+   */
+  bytes: number
+}
+
 /**  The Storage view: space by category, what can be freed, and where the app keeps data. */
 export type StorageReport = {
   /**  The library folder. */
@@ -2075,6 +2099,11 @@ export type StorageReport = {
   totalBytes: number
   /**  What can be freed now; only kinds with something to free. */
   cleanups: StorageCleanup[]
+  /**
+   *  Installed upscalers, a left-over SUPIR node and the Prompt Tools model, each with
+   *  its own Uninstall.
+   */
+  extras: StorageExtra[]
   /**  Every place "Remove all app data" deletes from. */
   dataLocations: string[]
 }
@@ -2105,7 +2134,10 @@ export type TokenSaveCheck =
 
 /**  What an Uninstall or Delete did with the pack's model files. */
 export type UninstallSummary = {
-  /**  Weight files deleted from the shared models library. */
+  /**
+   *  Weight files deleted from the shared models library, plus a custom node folder an
+   *  upscaler or Prompt Tools no longer needs.
+   */
   removed: number
   /**
    *  Weight files left on disk because another pack (installed, or still downloading)
@@ -2118,8 +2150,9 @@ export type UninstallSummary = {
    */
   skipped: number
   /**
-   *  Files (path under the models folder) that should have been deleted but could not
-   *  be, usually because another program has them open. They are still installed.
+   *  Files (path under the models folder, or `custom_nodes/<folder>` for a custom node)
+   *  that should have been deleted but could not be, usually because another program has
+   *  them open. They are still installed.
    */
   failed: string[]
 }

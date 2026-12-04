@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { notifyHostError } from "@/lib/host-error"
 import { withErrorText } from "@/test/mocks/host-error"
-import { act, render, screen, waitFor } from "@testing-library/react"
+import { act, render, screen, waitFor, within } from "@testing-library/react"
 import { holdExitAnimations } from "@/test/exit-animations"
 import userEvent from "@testing-library/user-event"
 import type { LoraPack, UpscaleModelInfo } from "@/lib/host"
@@ -188,6 +188,62 @@ describe("ModelsLibraryDialog", () => {
     expect(notifyHostError).toHaveBeenCalledWith(
       withErrorText("folder fail"),
       "Could not open folder"
+    )
+  })
+
+  it("uninstalls an installed upscaler after asking, and reloads when it is gone", async () => {
+    const user = userEvent.setup()
+    const onUninstallUpscaler = vi.fn()
+    const supir = {
+      id: "supir-v0q",
+      name: "SUPIR v0Q",
+      kind: "supir",
+      scale: 2,
+      filename: "SUPIR-v0Q_fp16.safetensors",
+      ready: true,
+      description: "",
+    } as UpscaleModelInfo
+    const sr = {
+      id: "4x-ultrasharp",
+      name: "4x UltraSharp",
+      kind: "sr",
+      scale: 4,
+      filename: "4x-UltraSharp.pth",
+      ready: false,
+      description: "",
+    } as UpscaleModelInfo
+    listUpscalers.mockResolvedValue([supir, sr])
+    render(
+      <ModelsLibraryDialog
+        open
+        onOpenChange={() => {}}
+        onUninstallUpscaler={onUninstallUpscaler}
+      />
+    )
+    await user.click(screen.getByRole("tab", { name: /^Upscale$/i }))
+    // Only an installed model offers Uninstall; the other still offers Install.
+    await user.click(
+      await screen.findByRole("button", { name: "Uninstall SUPIR v0Q" })
+    )
+    expect(
+      screen.queryByRole("button", { name: "Uninstall 4x UltraSharp" })
+    ).toBeNull()
+    const dialog = await screen.findByRole("alertdialog")
+    expect(dialog).toHaveTextContent(/SUPIR node goes with the last SUPIR/)
+    expect(onUninstallUpscaler).not.toHaveBeenCalled()
+    await user.click(within(dialog).getByRole("button", { name: "Uninstall" }))
+    expect(onUninstallUpscaler).toHaveBeenCalledWith("supir-v0q")
+
+    // The host's `upscale://updated` reloads the list: it reads not installed.
+    listUpscalers.mockResolvedValue([{ ...supir, ready: false }, sr])
+    act(() => upscalersUpdated?.("supir-v0q"))
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Uninstall SUPIR v0Q" })
+      ).toBeNull()
+    )
+    expect(screen.getAllByRole("button", { name: /^Install$/i })).toHaveLength(
+      2
     )
   })
 

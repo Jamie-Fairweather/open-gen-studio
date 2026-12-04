@@ -12,14 +12,18 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
+import { notifyUninstallSummary } from "@/lib/catalog-install"
 import { formatBytes } from "@/lib/format"
 import {
   cleanStorage,
   getStorageReport,
   isTauri,
   removeAllAppData,
+  uninstallCatalogRow,
   type CleanupKind,
+  type DownloadSpec,
   type StorageCleanup,
+  type StorageExtra,
   type StorageReport,
 } from "@/lib/host"
 import { notifyHostError } from "@/lib/host-error"
@@ -28,6 +32,7 @@ import {
   categoryShare,
   CLEANUP_COPY,
   cleanupResultMessage,
+  extraKey,
   itemCount,
   STORAGE_CATEGORY_LABELS,
 } from "@/lib/storage-view"
@@ -36,14 +41,17 @@ import {
 const MAX_ITEMS_SHOWN = 20
 
 /**
- * Settings > Storage: space by category, clean-ups for what the app no longer needs, and
- * "Remove all app data" (which quits the app). `onUploadsCleaned` lets the Image to Prompt
- * panel drop an upload that was just deleted.
+ * Settings > Storage: space by category, clean-ups for what the app no longer needs,
+ * Uninstall for upscalers and Prompt Tools, and "Remove all app data" (which quits the
+ * app). `onUploadsCleaned` lets the Image to Prompt panel drop an upload that was just
+ * deleted; `onExtraUninstalled` lets screens that cached an extra's state check it again.
  */
 export function SettingsStorageCard({
   onUploadsCleaned,
+  onExtraUninstalled,
 }: {
   onUploadsCleaned?: () => void
+  onExtraUninstalled?: (spec: DownloadSpec) => void
 }) {
   const [report, setReport] = useState<StorageReport | null>(null)
   // Bumped to measure again; measuring until `measured` catches up.
@@ -52,6 +60,12 @@ export function SettingsStorageCard({
   const loading = measured !== reload
   const [cleaning, setCleaning] = useState<CleanupKind | null>(null)
   const [confirming, setConfirming] = useState<StorageCleanup | null>(null)
+  // The extra being uninstalled (by `extraKey`), and the one waiting for a confirm.
+  const [uninstalling, setUninstalling] = useState<string | null>(null)
+  const [confirmingExtra, setConfirmingExtra] = useState<StorageExtra | null>(
+    null
+  )
+  const busy = cleaning !== null || uninstalling !== null
   const [removeOpen, setRemoveOpen] = useState(false)
   const [removing, setRemoving] = useState(false)
 
@@ -89,6 +103,20 @@ export function SettingsStorageCard({
     }
   }
 
+  async function uninstallExtra(extra: StorageExtra) {
+    setUninstalling(extraKey(extra.spec))
+    try {
+      const summary = await uninstallCatalogRow(extra.spec)
+      notifyUninstallSummary(extra.name, summary)
+      onExtraUninstalled?.(extra.spec)
+    } catch (e) {
+      notifyHostError(e, `Couldn't uninstall ${extra.name}`)
+    } finally {
+      setUninstalling(null)
+      setReload((n) => n + 1)
+    }
+  }
+
   async function removeEverything() {
     setRemoving(true)
     try {
@@ -120,7 +148,7 @@ export function SettingsStorageCard({
           type="button"
           size="sm"
           variant="outline"
-          disabled={loading || cleaning !== null}
+          disabled={loading || busy}
           onClick={() => setReload((n) => n + 1)}
         >
           <RefreshCwIcon className={loading ? "animate-spin" : undefined} />
@@ -164,13 +192,37 @@ export function SettingsStorageCard({
                     key={c.kind}
                     cleanup={c}
                     busy={cleaning === c.kind}
-                    disabled={cleaning !== null || removing}
+                    disabled={busy || removing}
                     onClean={() => setConfirming(c)}
                   />
                 ))}
               </ul>
             )}
           </div>
+
+          {report.extras.length > 0 ? (
+            <div className="mt-4">
+              <p className="text-xs font-medium">Upscalers and Prompt Tools</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Kept until you uninstall them. Files another Blueprint or tool
+                still needs stay, and you can install any of them again later.
+              </p>
+              <ul
+                className="mt-2 flex flex-col gap-2"
+                aria-label="Upscalers and Prompt Tools"
+              >
+                {report.extras.map((extra) => (
+                  <ExtraRow
+                    key={extraKey(extra.spec)}
+                    extra={extra}
+                    busy={uninstalling === extraKey(extra.spec)}
+                    disabled={busy || removing}
+                    onUninstall={() => setConfirmingExtra(extra)}
+                  />
+                ))}
+              </ul>
+            </div>
+          ) : null}
         </>
       ) : null}
 
@@ -186,7 +238,7 @@ export function SettingsStorageCard({
           size="sm"
           variant="destructive-outline"
           className="mt-2"
-          disabled={removing || cleaning !== null}
+          disabled={removing || busy}
           onClick={() => setRemoveOpen(true)}
         >
           <Trash2Icon />
@@ -223,6 +275,41 @@ export function SettingsStorageCard({
               }}
             >
               {confirming ? CLEANUP_COPY[confirming.kind].action : "Delete"}
+            </AlertDialogClose>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
+
+      <AlertDialog
+        open={confirmingExtra !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmingExtra(null)
+        }}
+      >
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {confirmingExtra ? `Uninstall ${confirmingExtra.name}?` : ""}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {confirmingExtra
+                ? `This deletes its files (${formatBytes(confirmingExtra.bytes)}) that nothing else needs. You can install it again later.`
+                : ""}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="outline" />}>
+              Cancel
+            </AlertDialogClose>
+            <AlertDialogClose
+              render={<Button variant="destructive" />}
+              onClick={() => {
+                // uninstallExtra shows its own failure.
+                if (confirmingExtra)
+                  uninstallExtra(confirmingExtra).catch(() => {})
+              }}
+            >
+              Uninstall
             </AlertDialogClose>
           </AlertDialogFooter>
         </AlertDialogPopup>
@@ -271,6 +358,40 @@ export function SettingsStorageCard({
         </AlertDialogPopup>
       </AlertDialog>
     </div>
+  )
+}
+
+/** One upscaler, SUPIR node or Prompt Tools model: its name, size and Uninstall button. */
+function ExtraRow({
+  extra,
+  busy,
+  disabled,
+  onUninstall,
+}: {
+  extra: StorageExtra
+  busy: boolean
+  disabled: boolean
+  onUninstall: () => void
+}) {
+  return (
+    <li className="flex items-center justify-between gap-3 rounded-lg border p-3">
+      <p className="min-w-0 truncate text-xs font-medium">
+        {extra.name}{" "}
+        <span className="font-normal text-muted-foreground tabular-nums">
+          · {formatBytes(extra.bytes)}
+        </span>
+      </p>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={disabled}
+        onClick={onUninstall}
+        aria-label={`Uninstall ${extra.name}`}
+      >
+        {busy ? "Working…" : "Uninstall"}
+      </Button>
+    </li>
   )
 }
 

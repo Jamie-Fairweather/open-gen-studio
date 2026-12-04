@@ -25,6 +25,7 @@ function report(overrides: Partial<StorageReport> = {}): StorageReport {
       },
       { kind: "uploads", bytes: 2048, items: ["upload_1.png"] },
     ],
+    extras: [],
     dataLocations: [
       "C:/Users/test/AppData/Local/Open Gen Studio",
       "C:/Users/test/AppData/Roaming/Open Gen Studio",
@@ -38,6 +39,7 @@ const host = vi.hoisted(() => ({
   getStorageReport: vi.fn<HostFns["getStorageReport"]>(),
   cleanStorage: vi.fn<HostFns["cleanStorage"]>(),
   removeAllAppData: vi.fn<HostFns["removeAllAppData"]>(),
+  uninstallCatalogRow: vi.fn<HostFns["uninstallCatalogRow"]>(),
 }))
 
 const notify = vi.hoisted(() => ({
@@ -52,6 +54,8 @@ vi.mock("@/lib/host", () => ({
   cleanStorage: (...a: Parameters<HostFns["cleanStorage"]>) =>
     host.cleanStorage(...a),
   removeAllAppData: () => host.removeAllAppData(),
+  uninstallCatalogRow: (...a: Parameters<HostFns["uninstallCatalogRow"]>) =>
+    host.uninstallCatalogRow(...a),
 }))
 
 vi.mock("@/lib/notify", () => ({
@@ -76,6 +80,112 @@ describe("SettingsStorageCard", () => {
       failed: [],
     })
     host.removeAllAppData.mockResolvedValue(undefined)
+    host.uninstallCatalogRow.mockResolvedValue({
+      removed: 1,
+      kept: 0,
+      skipped: 0,
+      failed: [],
+    })
+  })
+
+  const EXTRAS: StorageReport["extras"] = [
+    {
+      spec: { kind: "upscale", id: "4x-ultrasharp" },
+      name: "4x UltraSharp",
+      bytes: 64 * 1024 ** 2,
+    },
+    {
+      spec: { kind: "prompt-tools", provider: "qwenvl" },
+      name: "Prompt Tools (Qwen3-VL-8B)",
+      bytes: 17 * GB,
+    },
+  ]
+
+  it("lists upscalers and Prompt Tools, and uninstalls one after asking", async () => {
+    host.getStorageReport.mockResolvedValue(report({ extras: EXTRAS }))
+    const onExtraUninstalled = vi.fn()
+    render(<SettingsStorageCard onExtraUninstalled={onExtraUninstalled} />)
+    const list = await screen.findByRole("list", {
+      name: "Upscalers and Prompt Tools",
+    })
+    expect(within(list).getByText("4x UltraSharp")).toBeTruthy()
+    expect(within(list).getByText("· 17.00 GB")).toBeTruthy()
+
+    await userEvent.click(
+      screen.getByRole("button", {
+        name: "Uninstall Prompt Tools (Qwen3-VL-8B)",
+      })
+    )
+    const dialog = await screen.findByRole("alertdialog")
+    expect(
+      within(dialog).getByText("Uninstall Prompt Tools (Qwen3-VL-8B)?")
+    ).toBeTruthy()
+    expect(host.uninstallCatalogRow).not.toHaveBeenCalled()
+    // Once it is gone the view no longer lists it.
+    host.getStorageReport.mockResolvedValue(
+      report({ extras: EXTRAS.slice(0, 1) })
+    )
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Uninstall" })
+    )
+
+    await waitFor(() =>
+      expect(host.uninstallCatalogRow).toHaveBeenCalledWith({
+        kind: "prompt-tools",
+        provider: "qwenvl",
+      })
+    )
+    await waitFor(() =>
+      expect(notify.notifySuccess).toHaveBeenCalledWith(
+        "Prompt Tools (Qwen3-VL-8B)",
+        "Removed 1 file(s)"
+      )
+    )
+    expect(onExtraUninstalled).toHaveBeenCalledWith({
+      kind: "prompt-tools",
+      provider: "qwenvl",
+    })
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", {
+          name: "Uninstall Prompt Tools (Qwen3-VL-8B)",
+        })
+      ).toBeNull()
+    )
+    expect(
+      screen.getByRole("button", { name: "Uninstall 4x UltraSharp" })
+    ).toBeTruthy()
+  })
+
+  it("explains a refused uninstall and keeps the row", async () => {
+    host.getStorageReport.mockResolvedValue(report({ extras: EXTRAS }))
+    host.uninstallCatalogRow.mockRejectedValueOnce(
+      new Error("4x UltraSharp is used by a job in the queue.")
+    )
+    const onExtraUninstalled = vi.fn()
+    render(<SettingsStorageCard onExtraUninstalled={onExtraUninstalled} />)
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Uninstall 4x UltraSharp" })
+    )
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Uninstall" })
+    )
+    await waitFor(() =>
+      expect(notify.notifyHostError).toHaveBeenCalledWith(
+        expect.any(Error),
+        "Couldn't uninstall 4x UltraSharp"
+      )
+    )
+    expect(onExtraUninstalled).not.toHaveBeenCalled()
+    expect(
+      await screen.findByRole("button", { name: "Uninstall 4x UltraSharp" })
+    ).toBeTruthy()
+  })
+
+  it("leaves the section out when nothing is installed", async () => {
+    render(<SettingsStorageCard />)
+    await screen.findByText("49.00 GB used by your library.")
+    expect(screen.queryByText("Upscalers and Prompt Tools")).toBeNull()
   })
 
   it("shows space by category and what can be freed", async () => {

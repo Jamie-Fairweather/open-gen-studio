@@ -1,10 +1,13 @@
+use crate::app_paths;
 use crate::archive_zip;
+use crate::blueprints::UninstallSummary;
 use crate::comfy;
 use crate::download::{self, StepError};
 use crate::git;
 use crate::pins::{self, NodePin, MANAGED_NODES, NODE_PIN_MARKER};
 use crate::upscale::types::SUPIR_NODE_NAME;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use tauri::AppHandle;
 
@@ -20,6 +23,47 @@ pub(crate) fn custom_nodes_dir(app: &AppHandle) -> Result<PathBuf, String> {
 pub(crate) fn portable_root(app: &AppHandle) -> Result<PathBuf, String> {
     comfy::live_portable_root_for_app(app)
         .map_err(|_| "ComfyUI portable not found - install the runtime first".to_string())
+}
+
+/// Where managed custom node `pin_id` is installed, whether or not it is there. `None`
+/// without a ComfyUI install or for an unknown pin id.
+pub(crate) fn managed_node_dir(app: &AppHandle, pin_id: &str) -> Option<PathBuf> {
+    let pin = pins::node_pin(pin_id)?;
+    let root = portable_root(app).ok()?;
+    Some(root.join("ComfyUI").join("custom_nodes").join(pin.folder))
+}
+
+/// Delete managed custom node `pin_id`'s folder from our ComfyUI and note it in `summary`:
+/// one more removed, or its folder in `failed` when something holds a file open. Nothing
+/// happens when it isn't installed. Its Python packages stay: they live in ComfyUI's own
+/// Python, which other nodes share, and a reinstall finds them there.
+pub(crate) fn remove_managed_node(app: &AppHandle, pin_id: &str, summary: &mut UninstallSummary) {
+    let Some(dest) = managed_node_dir(app, pin_id) else {
+        return;
+    };
+    match remove_node_dir(&dest) {
+        Ok(false) => {}
+        Ok(true) => summary.removed += 1,
+        Err(e) => {
+            log::warn!("uninstall: could not delete {}: {e}", dest.display());
+            let folder = dest.file_name().unwrap_or_default().to_string_lossy();
+            summary.failed.push(format!("custom_nodes/{folder}"));
+        }
+    }
+}
+
+/// Delete the custom node folder `dest` (a link is removed, never followed). Returns false
+/// when there was nothing there. A running ComfyUI still has the node loaded, so it is
+/// marked to restart before its next job, also when only part of the folder went.
+fn remove_node_dir(dest: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(dest) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+        Ok(_) => {}
+    }
+    let removed = app_paths::remove_path(dest);
+    comfy::mark_nodes_changed();
+    removed.map(|()| true)
 }
 
 /// True when USDU folder exists and HEAD matches the app pin.
@@ -440,6 +484,46 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("oga-node-{name}-{nanos}"));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn removing_a_node_deletes_its_whole_folder_and_only_once() {
+        let base = temp_dir("remove");
+        let node = base.join("ComfyUI-SUPIR");
+        fs::create_dir_all(node.join("sgm")).unwrap();
+        fs::write(node.join("sgm").join("util.py"), b"code").unwrap();
+        write_node_pin_marker(&node, "abcdef0123456789").unwrap();
+        fs::write(base.join("other-node.py"), b"keep").unwrap();
+
+        assert!(remove_node_dir(&node).unwrap());
+        assert!(!node.exists());
+        assert!(base.join("other-node.py").is_file(), "a neighbour stays");
+        // Gone already: nothing to report.
+        assert!(!remove_node_dir(&node).unwrap());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn removing_a_node_that_is_a_junction_keeps_what_it_points_to() {
+        let base = temp_dir("remove-junction");
+        let elsewhere = base.join("elsewhere");
+        fs::create_dir_all(&elsewhere).unwrap();
+        fs::write(elsewhere.join("mine.py"), b"the user's own").unwrap();
+        let node = base.join("ComfyUI-SUPIR");
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&node)
+            .arg(&elsewhere)
+            .output()
+            .unwrap()
+            .status;
+        assert!(status.success(), "mklink /J failed");
+
+        assert!(remove_node_dir(&node).unwrap());
+        assert!(!node.exists());
+        assert!(elsewhere.join("mine.py").is_file());
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

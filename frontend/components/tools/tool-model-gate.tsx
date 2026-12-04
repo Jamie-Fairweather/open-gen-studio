@@ -1,12 +1,21 @@
 "use client"
 
-import { DownloadIcon } from "lucide-react"
+import { DownloadIcon, Trash2Icon } from "lucide-react"
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { isPromptToolsJob } from "@/lib/catalog-install"
 import { useStudioStore } from "@/components/studio/store"
 import { DownloadActiveJob } from "@/components/catalog/download-active-job"
 import { ToolSurface } from "@/components/tools/tool-shell"
 import { SectionLabel } from "@/components/shell/section-label"
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import {
@@ -176,7 +185,10 @@ type ToolModelGateProps = {
   children: ReactNode
 }
 
-/** Hard gate: tool UI only renders when the provider model is ready. */
+/**
+ * Hard gate: tool UI only renders when the provider model is ready, followed by the
+ * installed model with its Uninstall.
+ */
 export function ToolModelGate({
   providerId,
   toolLabel,
@@ -184,7 +196,14 @@ export function ToolModelGate({
 }: ToolModelGateProps) {
   const gate = useToolModelGate(providerId)
 
-  if (gate.ready) return children
+  if (gate.ready) {
+    return (
+      <>
+        {children}
+        <InstalledToolModel weight={gate.weight} />
+      </>
+    )
+  }
 
   return (
     <ToolModelGatePanel
@@ -282,6 +301,79 @@ function ToolModelGatePanel({
           </p>
         ) : null}
       </div>
+    </ToolSurface>
+  )
+}
+
+/**
+ * The installed Prompt Tools model and its Uninstall. Both tools share the model, so the
+ * confirm says so; once it is gone the gate shows Install again.
+ */
+function InstalledToolModel({
+  weight,
+}: {
+  weight: PromptToolsWeightInfo | null
+}) {
+  const beginPromptToolsUninstall = useStudioStore(
+    (s) => s.beginPromptToolsUninstall
+  )
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [uninstalling, setUninstalling] = useState(false)
+  const modelName = weight?.name ?? "Prompt Tools model"
+
+  const uninstall = async () => {
+    setUninstalling(true)
+    try {
+      await beginPromptToolsUninstall()
+    } finally {
+      setUninstalling(false)
+    }
+  }
+
+  return (
+    <ToolSurface>
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+        <p className="min-w-0 text-xs text-muted-foreground">
+          <span className="font-medium text-foreground">{modelName}</span>{" "}
+          installed · shared by Image to Prompt and Prompt Enhancer
+        </p>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="gap-1.5"
+          disabled={uninstalling}
+          onClick={() => setConfirmOpen(true)}
+        >
+          <Trash2Icon className="size-3.5" />
+          {uninstalling ? "Uninstalling…" : "Uninstall model"}
+        </Button>
+      </div>
+      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Uninstall {modelName}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This deletes its weight files (about 17 GB). Image to Prompt and
+              Prompt Enhancer both stop working until you install it again.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="outline" />}>
+              Cancel
+            </AlertDialogClose>
+            <AlertDialogClose
+              render={<Button variant="destructive" />}
+              onClick={() => {
+                // The store shows the outcome, and any failure, itself.
+                uninstall().catch(() => {})
+              }}
+            >
+              Uninstall
+            </AlertDialogClose>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
     </ToolSurface>
   )
 }

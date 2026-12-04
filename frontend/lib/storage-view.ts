@@ -2,6 +2,7 @@ import { formatBytes } from "@/lib/format"
 import type {
   CleanupKind,
   CleanupResult,
+  DownloadSpec,
   StorageCategoryKind,
 } from "@/lib/host"
 
@@ -54,6 +55,24 @@ export const CLEANUP_COPY: Record<CleanupKind, CleanupCopy> = {
       "Copies of images you added to Image to Prompt. They are also deleted when you clear them and at the next launch.",
     action: "Delete",
   },
+}
+
+/**
+ * A stable key for the Catalog row a Storage extra uninstalls. Every Prompt Tools provider
+ * id names the one install, so they share a key.
+ */
+export function extraKey(spec: DownloadSpec): string {
+  switch (spec.kind) {
+    case "blueprint":
+    case "upscale":
+      return `${spec.kind}:${spec.id}`
+    case "lora":
+      return `lora:${spec.id}:${spec.arch}`
+    case "prompt-tools":
+      return "prompt-tools"
+    case "runtime":
+      return `runtime:${spec.engine}`
+  }
 }
 
 /** A category's share of the total, as a whole percent for a bar (0 when nothing is used). */

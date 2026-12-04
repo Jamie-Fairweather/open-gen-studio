@@ -652,6 +652,7 @@ describe("ImageToPromptPanel", () => {
       thumbnailPath: null,
       metadataJson: "{}",
       createdAt: n,
+      favorite: false,
     })
     const loadMoreGallery = vi.fn(async () => {
       useStudioStore.setState({

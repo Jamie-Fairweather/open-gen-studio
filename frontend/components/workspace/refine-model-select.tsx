@@ -138,8 +138,8 @@ export function RefineModelSelect({
           {isSupir
             ? ` · SUPIR ${effectiveScale}×`
             : usduEnabled
-              ? ` · USDU ${effectiveScale}×`
-              : ` · SR ${effectiveScale}×`}
+              ? ` · Ultimate SD Upscale ${effectiveScale}×`
+              : ` · ${effectiveScale}× upscale`}
         </p>
       ) : null}
     </>

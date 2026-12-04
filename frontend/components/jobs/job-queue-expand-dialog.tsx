@@ -365,7 +365,7 @@ export function JobQueueExpandDialog() {
           <DialogHeader className="gap-3 px-5 pt-5 pb-0 sm:px-5">
             <DialogTitle className="sr-only">Job queue</DialogTitle>
             <DialogDescription className="sr-only">
-              Active GPU lane and finished job history.
+              Running and waiting jobs, and finished job history.
             </DialogDescription>
             <Tabs
               value={tab}

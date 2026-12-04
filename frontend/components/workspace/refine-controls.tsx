@@ -94,8 +94,8 @@ export function RefineControls({
       {!enabled ? (
         <FramePanel className="bg-card px-3 py-3">
           <FrameDescription className="text-xs">
-            Optional upscale after generate. Pick a model, or add Ultimate SD
-            Upscale for tiled diffusion refine.
+            Make the image bigger after it is made. Pick an upscale model, and
+            add Ultimate SD Upscale to redraw fine detail as well.
           </FrameDescription>
         </FramePanel>
       ) : (
@@ -124,9 +124,9 @@ export function RefineControls({
 
             {derived.isSupir ? (
               <p className="text-[10px] text-muted-foreground">
-                SUPIR downloads ~2.5 GB weights plus SDXL base (~7 GB), installs
-                a custom node, and needs roughly 12 GB+ VRAM. Non-commercial
-                license. Restart Comfy after first install.
+                SUPIR downloads about 2.5 GB, plus the SDXL model it builds on
+                (about 7 GB), and needs a GPU with roughly 12 GB of VRAM or
+                more. Its license doesn&apos;t allow commercial use.
               </p>
             ) : (
               <RefineUsduControls

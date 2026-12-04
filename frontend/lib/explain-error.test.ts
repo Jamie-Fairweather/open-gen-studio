@@ -204,7 +204,7 @@ describe("explainError", () => {
 
   it("names the missing node and the missing model file", () => {
     expect(explainError(MISSING_NODE_SUMMARY).message).toBe(
-      "This job uses a ComfyUI node (Ultimate SD Upscale) that is not installed."
+      "This job uses a ComfyUI extension (Ultimate SD Upscale) that is not installed."
     )
     expect(explainError(MISSING_NODE_JSON).message).toContain(
       "(Ultimate SD Upscale)"
@@ -214,7 +214,7 @@ describe("explainError", () => {
         .message
     ).toContain("(SUPIR_Upscale)")
     expect(explainError(NODES_NOT_LOADED).message).toBe(
-      "This job uses a ComfyUI node (SUPIR_Upscale) that is not installed."
+      "This job uses a ComfyUI extension (SUPIR_Upscale) that is not installed."
     )
     expect(
       explainError("ComfyUI has not loaded these nodes: Foo. The custom node…")

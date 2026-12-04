@@ -2,6 +2,7 @@
 
 import { useState } from "react"
 import {
+  selectCanGenerate,
   selectCanStepStage,
   selectPreviewItem,
   selectShowAdvancedRail,
@@ -22,6 +23,8 @@ export function useMediaStageProps() {
   const showAdvancedRail = useStudioSelector(selectShowAdvancedRail)
   const showGalleryRail = useStudioSelector(selectShowGalleryRail)
   const studioLabel = useStudioSelector(selectStudioLabel)
+  const canGenerate = useStudioSelector(selectCanGenerate)
+  const setPrompt = useStudioStore((s) => s.setPrompt)
   const stageInsetLeft = useStudioSelector(selectStageInsetLeft)
   const stageInsetRight = useStudioSelector(selectStageInsetRight)
   const stageDims = useStudioSelector(selectStageDims)
@@ -68,6 +71,9 @@ export function useMediaStageProps() {
     showAdvancedRail,
     showGalleryRail,
     studioLabel,
+    canGenerate,
+    /** Put an example prompt from the empty stage in the prompt box. */
+    applyExamplePrompt: setPrompt,
     stageInsetLeft,
     stageInsetRight,
     stageDims,

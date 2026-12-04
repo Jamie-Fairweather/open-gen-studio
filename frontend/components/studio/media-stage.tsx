@@ -4,7 +4,15 @@ import { ImageIcon } from "lucide-react"
 import { StageImage } from "@/components/workspace"
 import { cn } from "@/lib/utils"
 
-/** Center canvas: live generation (with pending crossfade), selected still, or empty hero. */
+/** Starter prompts the empty stage offers; one click puts it in the prompt box. */
+export const EXAMPLE_PROMPTS = [
+  "A cozy cabin in a snowy pine forest at dusk, warm light in the windows",
+  "Close-up portrait of an old fisherman, soft window light, film photo",
+  "A red fox asleep on a mossy rock in morning mist",
+  "Flat vector poster of a city skyline at sunset, bold colors",
+] as const
+
+/** Center canvas: live generation (with pending crossfade), selected still, or an empty stage with a hint and example prompts. */
 export function MediaStage({
   showLiveStage,
   livePreviewSrc,
@@ -14,6 +22,8 @@ export function MediaStage({
   stageHeight,
   studioLabel,
   dimStill = false,
+  canGenerate = false,
+  onUseExample,
   onOpenLightbox,
   onPromotePending,
 }: {
@@ -29,6 +39,10 @@ export function MediaStage({
    * the still on stage is the old one.
    */
   dimStill?: boolean
+  /** This tab can make images; otherwise the empty stage says it isn't available yet. */
+  canGenerate?: boolean
+  /** Put an example prompt in the prompt box. */
+  onUseExample?: (prompt: string) => void
   onOpenLightbox: () => void
   onPromotePending: (src: string) => void
 }) {
@@ -77,13 +91,39 @@ export function MediaStage({
   }
 
   return (
-    <div className="flex flex-col items-center text-center">
-      <div className="relative mb-6 flex size-20 items-center justify-center rounded-2xl border border-primary/30 bg-primary/10 shadow-[0_0_48px_-8px] shadow-primary/40">
-        <ImageIcon className="size-9 text-primary" />
+    <div className="flex max-w-xl flex-col items-center text-center">
+      <div className="relative mb-5 flex size-16 items-center justify-center rounded-2xl border border-primary/30 bg-primary/10 shadow-[0_0_48px_-8px] shadow-primary/40">
+        <ImageIcon className="size-7 text-primary" />
       </div>
-      <h1 className="font-heading text-4xl font-semibold tracking-tight uppercase md:text-5xl">
+      <h1 className="font-heading text-2xl font-semibold tracking-tight md:text-3xl">
         {studioLabel} Studio
       </h1>
+      {canGenerate ? (
+        <>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Describe what you want to see in the box below, then press Generate
+            (or Ctrl+Enter). Not sure where to start? Try one of these:
+          </p>
+          <ul className="mt-5 flex flex-wrap justify-center gap-2">
+            {EXAMPLE_PROMPTS.map((example) => (
+              <li key={example}>
+                <button
+                  type="button"
+                  className="rounded-full border border-border bg-card/60 px-3 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                  onClick={() => onUseExample?.(example)}
+                >
+                  {example}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <p className="mt-2 text-sm text-muted-foreground">
+          {studioLabel} generation isn&apos;t available yet. Image Studio is
+          ready to use.
+        </p>
+      )}
     </div>
   )
 }

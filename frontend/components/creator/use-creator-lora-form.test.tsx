@@ -180,7 +180,7 @@ describe("useCreatorLoraForm", () => {
       await result.current.handleSave()
     })
     expect(notify.notifyError).toHaveBeenCalledWith(
-      "Add at least one architecture URL",
+      "Add a download URL for at least one model family",
       "Save LoRA"
     )
 
@@ -204,7 +204,7 @@ describe("useCreatorLoraForm", () => {
       await result.current.handleSave()
     })
     expect(notify.notifyError).toHaveBeenCalledWith(
-      "Each architecture can only appear once",
+      "Each model family can only appear once",
       "Save LoRA"
     )
 
@@ -260,8 +260,8 @@ describe("useCreatorLoraForm", () => {
     })
     expect(result.current.name).toBe("Keep")
     expect(notify.notifySuccess).toHaveBeenCalledWith(
-      "Filled 1 arch",
-      "z-image"
+      "Filled 1 model family",
+      "Z-Image"
     )
 
     // A link to one version is never expanded.
@@ -318,7 +318,7 @@ describe("useCreatorLoraForm", () => {
       await result.current.fillFromCivitai(result.current.variants[0].key)
     })
     expect(notify.notifySuccess).toHaveBeenCalledWith(
-      "Filled 1 arch",
+      "Filled 1 model family",
       expect.stringContaining("skipped SD1.5")
     )
 
@@ -429,8 +429,8 @@ describe("useCreatorLoraForm", () => {
       ["pony", "https://x/my-pony.safetensors"],
     ])
     expect(notify.notifySuccess).toHaveBeenCalledWith(
-      "Filled 1 arch",
-      "sdxl · kept your links for flux, pony"
+      "Filled 1 model family",
+      "SDXL · kept your links for Flux.1, Pony"
     )
 
     // Nothing left to fill: the page link stays and the user is told why.
@@ -454,8 +454,8 @@ describe("useCreatorLoraForm", () => {
     })
     expect(result.current.variants[0].url).toBe("https://civitai.com/models/5")
     expect(notify.notifyError).toHaveBeenCalledWith(
-      "kept your links for flux",
-      "Nothing to fill: every architecture already has a link"
+      "kept your links for Flux.1",
+      "Nothing to fill: every model family already has a link"
     )
   })
 
@@ -515,8 +515,8 @@ describe("useCreatorLoraForm", () => {
       await result.current.fillFromCivitai(result.current.variants[0].key)
     })
     expect(notify.notifySuccess).toHaveBeenCalledWith(
-      "Filled 2 arches",
-      "z-image, flux"
+      "Filled 2 model families",
+      "Z-Image, Flux.1"
     )
     expect(result.current.variants.map((v) => [v.arch, v.url])).toEqual([
       ["z-image", "https://civitai.com/dl/1"],

@@ -175,12 +175,12 @@ describe("creator lora sections", () => {
     expect(fillFromCivitai).not.toHaveBeenCalled()
     expect(screen.queryByRole("button", { name: /Fill/ })).toBeNull()
     await userEvent.click(
-      screen.getAllByRole("button", { name: /Remove architecture/i })[0]
+      screen.getAllByRole("button", { name: /Remove model family/i })[0]
     )
     expect(setVariants).toHaveBeenCalled()
     expect(variants.some((r) => r.key === "k1")).toBe(false)
     await userEvent.click(
-      screen.getByRole("button", { name: /Add architecture/i })
+      screen.getByRole("button", { name: /Add model family/i })
     )
     expect(setVariants).toHaveBeenCalled()
     expect(variants).toHaveLength(2)
@@ -250,10 +250,10 @@ describe("creator lora sections", () => {
         fillFromCivitai={vi.fn()}
       />
     )
-    const flux = screen.getByLabelText("flux trigger words")
+    const flux = screen.getByLabelText("Flux.1 trigger words")
     expect(flux).toHaveValue("f_word")
-    expect(screen.getByLabelText("sdxl trigger words")).toHaveValue("")
-    fireEvent.change(screen.getByLabelText("sdxl trigger words"), {
+    expect(screen.getByLabelText("SDXL trigger words")).toHaveValue("")
+    fireEvent.change(screen.getByLabelText("SDXL trigger words"), {
       target: { value: "s_word, crisp" },
     })
     expect(updateVariant).toHaveBeenCalledWith("k2", {
@@ -274,7 +274,7 @@ describe("creator lora sections", () => {
         fillFromCivitai={vi.fn()}
       />
     )
-    expect(screen.getByLabelText("flux trigger words")).toBeDisabled()
+    expect(screen.getByLabelText("Flux.1 trigger words")).toBeDisabled()
   })
 
   it("shows Fill only for a CivitAI model page row", async () => {
@@ -353,10 +353,10 @@ describe("creator lora sections", () => {
       />
     )
     expect(
-      screen.queryByRole("button", { name: /Remove architecture/i })
+      screen.queryByRole("button", { name: /Remove model family/i })
     ).toBeNull()
     await userEvent.click(
-      screen.getByRole("button", { name: /Add architecture/i })
+      screen.getByRole("button", { name: /Add model family/i })
     )
     expect(variants).toHaveLength(2)
 
@@ -379,7 +379,7 @@ describe("creator lora sections", () => {
       />
     )
     expect(
-      screen.getByRole("button", { name: /Add architecture/i })
+      screen.getByRole("button", { name: /Add model family/i })
     ).toBeDisabled()
   })
 
@@ -401,7 +401,7 @@ describe("creator lora sections", () => {
       />
     )
     await userEvent.click(
-      screen.getByRole("button", { name: /Add architecture/i })
+      screen.getByRole("button", { name: /Add model family/i })
     )
     expect(variants).toHaveLength(2)
     expect(variants[1]?.arch).toBe(RECIPE_ARCHES[0])
@@ -412,6 +412,7 @@ describe("creator lora sections", () => {
     vi.doMock("@/lib/arch", () => ({
       RECIPE_ARCHES: [] as string[],
       isRecipeArch: () => false,
+      archLabel: (a: string) => a,
     }))
     const { CreatorLoraVariantsSection: Section } =
       await import("./creator-lora-variants-section")
@@ -432,7 +433,7 @@ describe("creator lora sections", () => {
       />
     )
     await userEvent.click(
-      screen.getByRole("button", { name: /Add architecture/i })
+      screen.getByRole("button", { name: /Add model family/i })
     )
     expect(variants[1]?.arch).toBe("krea2")
     vi.doUnmock("@/lib/arch")

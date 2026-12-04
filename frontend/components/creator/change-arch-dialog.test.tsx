@@ -13,7 +13,7 @@ describe("ChangeArchDialog", () => {
         onClose={vi.fn()}
       />
     )
-    expect(screen.queryByText(/Change architecture/)).toBeNull()
+    expect(screen.queryByText(/Change model family/)).toBeNull()
   })
 
   it("names the arch and confirms the switch, or keeps the current one", async () => {
@@ -27,7 +27,7 @@ describe("ChangeArchDialog", () => {
       />
     )
     expect(
-      await screen.findByText("Change architecture to SDXL?")
+      await screen.findByText("Change model family to SDXL?")
     ).toBeInTheDocument()
     expect(screen.getByText(/model URLs you entered/)).toBeInTheDocument()
 

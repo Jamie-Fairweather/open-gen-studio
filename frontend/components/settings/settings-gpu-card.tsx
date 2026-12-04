@@ -22,9 +22,10 @@ const VENDOR_LABEL: Record<GpuVendor, string> = {
   intel: "Intel",
 }
 
+/** Plain name of each ComfyUI GPU build. */
 const BUILD_LABEL: Record<PortableKind, string> = {
-  nvidiaModern: "NVIDIA modern (CUDA 13)",
-  nvidiaCu126: "NVIDIA cu126",
+  nvidiaModern: "NVIDIA, for newer cards (CUDA 13)",
+  nvidiaCu126: "NVIDIA, for older cards (CUDA 12.6)",
   amd: "AMD",
   intel: "Intel",
 }
@@ -35,9 +36,9 @@ type NvidiaOverrideItem = {
 }
 
 const NVIDIA_OVERRIDE_ITEMS: NvidiaOverrideItem[] = [
-  { value: "auto", label: "Auto (recommended)" },
-  { value: "modern", label: "Force modern (CUDA 13)" },
-  { value: "cu126", label: "Force cu126" },
+  { value: "auto", label: "Automatic (recommended)" },
+  { value: "modern", label: "Newer cards (CUDA 13)" },
+  { value: "cu126", label: "Older cards (CUDA 12.6)" },
 ]
 
 function nvidiaOverrideItem(value: "" | NvidiaVariant): NvidiaOverrideItem {
@@ -47,7 +48,12 @@ function nvidiaOverrideItem(value: "" | NvidiaVariant): NvidiaOverrideItem {
   )
 }
 
-/** Settings card props: GPU readout and NVIDIA portable override. */
+/** Plain name of an NVIDIA build choice ("" is automatic), as the picker shows it. */
+export function nvidiaOverrideLabel(value: "" | NvidiaVariant): string {
+  return nvidiaOverrideItem(value).label
+}
+
+/** Settings card props: GPU readout and the NVIDIA build choice. */
 export type SettingsGpuCardProps = {
   gpu: GpuInfo | null
   activeVendor: GpuVendor | null
@@ -63,7 +69,11 @@ export type SettingsGpuCardProps = {
   onSaveNvidiaOverride: (next: "" | NvidiaVariant) => void
 }
 
-/** GPU readout and NVIDIA portable override. Vendor change is a callback and may require Comfy reinstall. */
+/**
+ * GPU readout and the NVIDIA build choice. A build that differs from the installed one is
+ * shown as "After reinstall", never as in use: it only applies once ComfyUI is reinstalled.
+ * Vendor change is a callback (it reinstalls ComfyUI).
+ */
 export function SettingsGpuCard({
   gpu,
   activeVendor,
@@ -80,7 +90,7 @@ export function SettingsGpuCard({
   const overrideNote =
     nvidiaOverride &&
     (expectedBuild === "nvidiaModern" || expectedBuild === "nvidiaCu126")
-      ? " (override)"
+      ? " (your choice)"
       : ""
   const pendingBuild =
     expectedBuild && expectedBuild !== installedBuild ? expectedBuild : null
@@ -104,7 +114,7 @@ export function SettingsGpuCard({
           ) : null}
           {installedBuild ? (
             <p>
-              Installed portable:{" "}
+              ComfyUI build:{" "}
               <span className="text-foreground">
                 {BUILD_LABEL[installedBuild]}
               </span>
@@ -113,11 +123,17 @@ export function SettingsGpuCard({
           ) : null}
           {pendingBuild ? (
             <p>
-              {installedBuild ? "Next install:" : "Portable:"}{" "}
+              {installedBuild ? "After reinstall:" : "ComfyUI build:"}{" "}
               <span className="text-foreground">
                 {BUILD_LABEL[pendingBuild]}
               </span>
               {overrideNote}
+            </p>
+          ) : null}
+          {pendingBuild && installedBuild ? (
+            <p className="text-warning-foreground">
+              Not in use yet. Reinstall ComfyUI below to switch. The app also
+              offers to switch the next time it starts.
             </p>
           ) : null}
         </div>
@@ -141,7 +157,7 @@ export function SettingsGpuCard({
       {activeVendor === "nvidia" ? (
         <div className="mt-3 flex flex-col gap-1.5 text-xs">
           <span id={overrideLabelId} className="text-muted-foreground">
-            NVIDIA portable override
+            NVIDIA build
           </span>
           <Select
             items={NVIDIA_OVERRIDE_ITEMS}
@@ -168,7 +184,8 @@ export function SettingsGpuCard({
             </SelectPopup>
           </Select>
           <span className="text-[11px] text-muted-foreground">
-            Changing vendor or portable may require Reinstall under ComfyUI.
+            Only change this if ComfyUI won&apos;t start on your card. A new
+            choice applies after ComfyUI is reinstalled.
           </span>
         </div>
       ) : null}

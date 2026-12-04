@@ -77,6 +77,7 @@ function defaultImpls() {
     runtimePinsStatus: async () => ({
       comfy: {
         id: "comfy",
+        label: "ComfyUI",
         expected: "v0.1.0",
         installed: null,
         matches: false,

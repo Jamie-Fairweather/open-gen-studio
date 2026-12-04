@@ -1,6 +1,11 @@
 "use client"
 
-import { isRecipeArch, loraVariantFor, type RecipeArch } from "@/lib/arch"
+import {
+  archLabel,
+  isRecipeArch,
+  loraVariantFor,
+  type RecipeArch,
+} from "@/lib/arch"
 import {
   CheckIcon,
   DownloadIcon,
@@ -205,8 +210,8 @@ export function LoraPickerDialog({
           <DialogTitle>LoRAs</DialogTitle>
           <DialogDescription>
             {arch
-              ? `Packs for ${arch}. Add to your stack, or install files first.`
-              : "Catalog LoRAs, split by installed. Official and Mine are pills. Progress lives in Downloads."}
+              ? `LoRA packs for ${archLabel(arch)}. Add one to your stack; one that isn't installed downloads first.`
+              : "LoRA packs steer the style and detail of your images. One that isn't installed downloads first; you can follow that in Downloads."}
           </DialogDescription>
           <div className="relative mt-2">
             <SearchIcon className="pointer-events-none absolute top-1/2 left-3 z-10 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -224,7 +229,7 @@ export function LoraPickerDialog({
             {sorted.length === 0 ? (
               <p className="py-12 text-center text-sm text-muted-foreground">
                 {arch
-                  ? `No LoRA packs for ${arch}`
+                  ? `No LoRA packs for ${archLabel(arch)}`
                   : "No LoRA packs match your search"}
               </p>
             ) : (
@@ -366,12 +371,12 @@ function LoraCard({
 }) {
   const ready = variant?.ready ?? false
   const trigger = loraTriggerWords(pack, variant?.arch)[0]
-  // The file's own arch: an SDXL LoRA picked for Pony says `sdxl`.
-  const archLabel = arch
-    ? (variant?.arch ?? arch)
+  // The file's own model family: an SDXL LoRA picked for Pony says SDXL.
+  const familyText = arch
+    ? archLabel(variant?.arch ?? arch)
     : pack.arches.length <= 3
-      ? pack.arches.join(", ")
-      : `${pack.arches.length} arches`
+      ? pack.arches.map(archLabel).join(", ")
+      : `${pack.arches.length} model families`
 
   return (
     <article
@@ -392,7 +397,7 @@ function LoraCard({
               variant="secondary"
               className="rounded-md bg-black/55 text-[10px] text-white backdrop-blur-sm"
             >
-              {archLabel}
+              {familyText}
             </Badge>
             <Badge
               variant="secondary"

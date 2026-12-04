@@ -93,7 +93,7 @@ describe("RecipeBlueprintForm", () => {
     })
     rerender(<RecipeBlueprintForm onSaved={vi.fn()} />)
     expect(
-      screen.getByRole("button", { name: "Save recipe" })
+      screen.getByRole("button", { name: "Save blueprint" })
     ).toBeInTheDocument()
   })
 

@@ -141,7 +141,7 @@ export function RecipeBlueprintForm({
               ? "Saving…"
               : form.editing
                 ? "Save changes"
-                : "Save recipe"}
+                : "Save blueprint"}
           </Button>
         </div>
       </StudioPanelFooter>

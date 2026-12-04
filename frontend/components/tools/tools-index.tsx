@@ -26,13 +26,13 @@ const TOOLS = [
   },
 ] as const
 
-/** Tools catalog — utility workflows that feed Image Studio. */
+/** Tools list — helpers that write and improve prompts for Image Studio. */
 export function ToolsIndex() {
   return (
     <StudioPanel className="min-h-0 flex-1">
       <StudioPanelHeader
         title="Tools"
-        description="Utility workflows that feed Image Studio."
+        description="Helpers that write and improve prompts for Image Studio."
       />
       <StudioPanelBody className="gap-0">
         <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border">

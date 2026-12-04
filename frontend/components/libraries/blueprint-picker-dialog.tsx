@@ -158,8 +158,8 @@ export function BlueprintPickerDialog({
         <DialogHeader>
           <DialogTitle>Blueprints</DialogTitle>
           <DialogDescription>
-            Catalog Blueprints, split by installed. Official and Mine are pills.
-            Progress lives in Downloads.
+            Pick a Blueprint to make images with. One that isn&apos;t installed
+            downloads its models first; you can follow that in Downloads.
           </DialogDescription>
           <div className="relative mt-2">
             <SearchIcon className="pointer-events-none absolute top-1/2 left-3 z-10 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -367,7 +367,7 @@ function BlueprintCard({
             <span className="truncate">{bp.name}</span>
           </h4>
           <p className="mt-1 line-clamp-4 text-xs leading-snug text-muted-foreground">
-            {bp.description || `${bp.runtime} blueprint`}
+            {bp.description || "No description."}
           </p>
         </div>
         <p className="font-mono text-[11px] text-muted-foreground">
@@ -419,7 +419,13 @@ function BlueprintCard({
               </Button>
             </WithTooltip>
           ) : (
-            <WithTooltip label="Download models">
+            <WithTooltip
+              label={
+                bp.modelsReady > 0
+                  ? "Download the models it is still missing"
+                  : "Download models"
+              }
+            >
               <Button
                 type="button"
                 size="sm"
@@ -427,7 +433,7 @@ function BlueprintCard({
                 onClick={onInstall}
               >
                 <DownloadIcon />
-                {bp.modelsReady > 0 ? "Resume" : "Install"}
+                Install
               </Button>
             </WithTooltip>
           )}

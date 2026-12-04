@@ -2,7 +2,8 @@
 
 import { SettingsIcon } from "lucide-react"
 import Link from "next/link"
-import type { ReactNode } from "react"
+import { useRouter } from "next/navigation"
+import { useState, type ReactNode } from "react"
 import { BrandMark } from "@/components/brand/brand-mark"
 import { JobQueueRail } from "@/components/job-queue-chrome"
 import { RuntimeStartBanner } from "@/components/studio/runtime-start-banner"
@@ -13,16 +14,33 @@ import {
   SETTINGS_TAB,
   UTILITY_TABS,
 } from "@/components/studio/studio-tabs"
-import { Titlebar } from "@/components/shell"
+import { DiscardChangesDialog, Titlebar } from "@/components/shell"
 import { Button } from "@/components/ui/button"
 import { WithTooltip } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 
-/** Desktop shell: titlebar tabs, job-queue rail, and store-wired dialogs. Browser visitors get a desktop-only notice. */
+/**
+ * Desktop shell: titlebar tabs, job-queue rail, and store-wired dialogs. Browser visitors
+ * get a desktop-only notice. While a page has unsaved edits, the tabs ask before leaving.
+ */
 export function StudioChrome({ children }: { children: ReactNode }) {
   const desktop = useStudioStore((s) => s.desktop)
   const studioTab = useStudioStore((s) => s.studioTab)
   const downloadSnapshot = useStudioStore((s) => s.downloadSnapshot)
+  const unsavedEdits = useStudioStore((s) => s.unsavedEdits)
+  const setUnsavedEdits = useStudioStore((s) => s.setUnsavedEdits)
+  const router = useRouter()
+  const [pendingHref, setPendingHref] = useState<string | null>(null)
+
+  /** Hold a tab switch until the user agrees to drop unsaved edits. */
+  function guardNavigate(href: string) {
+    return (e: { preventDefault: () => void }) => {
+      // The current tab's own link doesn't leave the page.
+      if (!unsavedEdits || href === `/${studioTab}`) return
+      e.preventDefault()
+      setPendingHref(href)
+    }
+  }
 
   if (!desktop) {
     return (
@@ -58,6 +76,7 @@ export function StudioChrome({ children }: { children: ReactNode }) {
               <Link
                 key={tab.id}
                 href={`/${tab.id}`}
+                onNavigate={guardNavigate(`/${tab.id}`)}
                 className={cn(
                   "relative shrink-0 px-2 py-1 transition-colors sm:px-2.5",
                   active
@@ -86,7 +105,12 @@ export function StudioChrome({ children }: { children: ReactNode }) {
                     className={cn("relative shrink-0", active && "bg-accent")}
                     aria-label={tab.label}
                     aria-current={active ? "page" : undefined}
-                    render={<Link href={`/${tab.id}`} />}
+                    render={
+                      <Link
+                        href={`/${tab.id}`}
+                        onNavigate={guardNavigate(`/${tab.id}`)}
+                      />
+                    }
                   >
                     <Icon />
                     {showDot ? (
@@ -111,7 +135,12 @@ export function StudioChrome({ children }: { children: ReactNode }) {
                 aria-current={
                   studioTab === SETTINGS_TAB.id ? "page" : undefined
                 }
-                render={<Link href="/settings" />}
+                render={
+                  <Link
+                    href="/settings"
+                    onNavigate={guardNavigate("/settings")}
+                  />
+                }
               >
                 <SettingsIcon />
               </Button>
@@ -127,6 +156,16 @@ export function StudioChrome({ children }: { children: ReactNode }) {
       <JobQueueRail />
 
       <StudioDialogs />
+
+      <DiscardChangesDialog
+        open={pendingHref != null}
+        onDiscard={() => {
+          if (!pendingHref) return
+          setUnsavedEdits(false)
+          router.push(pendingHref)
+        }}
+        onClose={() => setPendingHref(null)}
+      />
     </div>
   )
 }

@@ -15,5 +15,6 @@ export {
   StudioPanelFooter,
   StudioPanelHeader,
 } from "./studio-panel"
+export { DiscardChangesDialog } from "./discard-changes-dialog"
 export { NativeChrome } from "./native-chrome"
 export { Titlebar } from "./titlebar"

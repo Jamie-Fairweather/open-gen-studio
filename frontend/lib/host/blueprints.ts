@@ -1,4 +1,5 @@
 import { commands } from "@/lib/generated/bindings"
+import { bumpPackThumbnails } from "./gallery"
 import type {
   SaveUserBlueprintArgs,
   UninstallSummary,
@@ -90,10 +91,13 @@ export async function setUserBlueprintThumbnail(
   bytes: number[],
   ext: string
 ): Promise<string> {
-  return commands.setUserBlueprintThumbnail(id, bytes, ext)
+  const path = await commands.setUserBlueprintThumbnail(id, bytes, ext)
+  bumpPackThumbnails()
+  return path
 }
 
 /** Drop a user blueprint's custom thumbnail via `clear_user_blueprint_thumbnail`. */
 export async function clearUserBlueprintThumbnail(id: string): Promise<void> {
   await commands.clearUserBlueprintThumbnail(id)
+  bumpPackThumbnails()
 }

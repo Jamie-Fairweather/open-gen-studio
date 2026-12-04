@@ -64,6 +64,7 @@ export {
   galleryItemCategory,
   parseGalleryRecipe,
   gallerySrc,
+  packThumbnailSrc,
   listGallery,
   addGalleryItem,
   deleteGalleryItem,

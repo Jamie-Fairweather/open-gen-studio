@@ -3,7 +3,7 @@
 import { ImageIcon, Trash2Icon, UploadIcon } from "lucide-react"
 import { useRef, useState, type ChangeEvent } from "react"
 import { Button } from "@/components/ui/button"
-import { gallerySrc } from "@/lib/host"
+import { packThumbnailSrc } from "@/lib/host"
 import { isTauri } from "@/lib/host/runtime"
 import { notifyError } from "@/lib/notify"
 import { cn } from "@/lib/utils"
@@ -53,7 +53,7 @@ export function CreatorThumbnailField({
   const preview = pending?.previewUrl
     ? pending.previewUrl
     : savedPath
-      ? gallerySrc(savedPath.split("?")[0] ?? savedPath)
+      ? packThumbnailSrc(savedPath)
       : null
 
   async function handleFile(file: File) {

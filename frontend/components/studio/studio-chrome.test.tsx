@@ -1,12 +1,18 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it, vi, beforeEach } from "vitest"
-import { cleanup, render, screen } from "@testing-library/react"
+import { cleanup, render, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 
-const state = {
-  desktop: false,
-  studioTab: "image",
-  downloadSnapshot: { active: null as unknown, queued: [] as unknown[] },
-}
+const { state, push } = vi.hoisted(() => ({
+  state: {
+    desktop: false,
+    studioTab: "image",
+    downloadSnapshot: { active: null as unknown, queued: [] as unknown[] },
+    unsavedEdits: false,
+    setUnsavedEdits: vi.fn(),
+  },
+  push: vi.fn(),
+}))
 
 vi.mock("./store", () => ({
   useStudioStore: (sel: (s: typeof state) => unknown) => sel(state),
@@ -20,7 +26,13 @@ vi.mock("@/components/job-queue-chrome", () => ({
 vi.mock("@/components/studio/runtime-start-banner", () => ({
   RuntimeStartBanner: () => <div>start-banner</div>,
 }))
-vi.mock("@/components/shell", () => ({
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push }),
+}))
+vi.mock("@/components/shell", async () => ({
+  DiscardChangesDialog: (
+    await import("@/components/shell/discard-changes-dialog")
+  ).DiscardChangesDialog,
   Titlebar: ({
     children,
     leading,
@@ -34,20 +46,39 @@ vi.mock("@/components/shell", () => ({
     </div>
   ),
 }))
+// Mirrors next/link: `onNavigate` may cancel a client-side navigation.
 vi.mock("next/link", () => ({
   default: ({
     children,
     href,
+    onNavigate,
   }: {
     children: React.ReactNode
     href: string
-  }) => <a href={href}>{children}</a>,
+    onNavigate?: (e: { preventDefault: () => void }) => void
+  }) => (
+    <a
+      href={href}
+      onClick={(e) => {
+        e.preventDefault()
+        let cancelled = false
+        onNavigate?.({ preventDefault: () => (cancelled = true) })
+        if (!cancelled) push(href)
+      }}
+    >
+      {children}
+    </a>
+  ),
 }))
 
 import { StudioChrome } from "./studio-chrome"
 
 describe("StudioChrome", () => {
-  beforeEach(() => cleanup())
+  beforeEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+    state.unsavedEdits = false
+  })
 
   it("web gate and desktop chrome with download dot", () => {
     state.desktop = false
@@ -92,5 +123,45 @@ describe("StudioChrome", () => {
     expect(screen.getByText("dialogs")).toBeInTheDocument()
     expect(screen.getByText("queue")).toBeInTheDocument()
     expect(screen.getByText("start-banner")).toBeInTheDocument()
+  })
+
+  it("asks before a tab switch drops unsaved edits", async () => {
+    state.desktop = true
+    state.studioTab = "creator"
+    state.downloadSnapshot = { active: null, queued: [] }
+
+    render(
+      <StudioChrome>
+        <span>kid</span>
+      </StudioChrome>
+    )
+    await userEvent.click(screen.getByText("Video"))
+    expect(push).toHaveBeenCalledWith("/video")
+    expect(screen.queryByText("Discard changes?")).not.toBeInTheDocument()
+
+    push.mockClear()
+    state.unsavedEdits = true
+    cleanup()
+    render(
+      <StudioChrome>
+        <span>kid</span>
+      </StudioChrome>
+    )
+    await userEvent.click(screen.getByText("Video"))
+    expect(push).not.toHaveBeenCalled()
+    expect(await screen.findByText("Discard changes?")).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole("button", { name: "Keep editing" }))
+    await waitFor(() =>
+      expect(screen.queryByText("Discard changes?")).not.toBeInTheDocument()
+    )
+    expect(push).not.toHaveBeenCalled()
+
+    await userEvent.click(document.querySelector('a[href="/settings"]')!)
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard" })
+    )
+    expect(state.setUnsavedEdits).toHaveBeenCalledWith(false)
+    expect(push).toHaveBeenCalledWith("/settings")
   })
 })

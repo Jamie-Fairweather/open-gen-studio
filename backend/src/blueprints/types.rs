@@ -13,6 +13,8 @@ pub struct UninstallSummary {
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Blueprint {
+    /// Id the app uses for this pack: the folder id, or `official@<id>` for an Official
+    /// pack whose id a Mine pack also uses (both are listed).
     pub id: String,
     pub name: String,
     pub category: String,
@@ -100,6 +102,7 @@ pub struct BlueprintModelInfo {
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct BlueprintDetail {
+    /// The id this detail was asked for: the same id the list gives the pack.
     pub id: String,
     pub name: String,
     pub category: String,

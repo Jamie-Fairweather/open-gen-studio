@@ -5,7 +5,7 @@ import type { LoraPack } from "@/lib/host"
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
-  return createHostMock({ gallerySrc: (p: string) => `asset://${p}` })
+  return createHostMock({ packThumbnailSrc: (p: string) => `asset://${p}` })
 })
 
 import { LoraPickerDialog } from "./lora-picker-dialog"

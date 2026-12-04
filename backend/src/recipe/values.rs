@@ -101,8 +101,8 @@ pub(crate) fn model_by_roles<'a>(
         })
 }
 
-/// The Blueprint's sampler, else its arch's stock sampler.
-pub(crate) fn sampler_name(manifest: &ManifestFile) -> &str {
+/// The Blueprint's own sampler, else its arch's stock sampler: the Studio's default.
+pub(crate) fn default_sampler_name(manifest: &ManifestFile) -> &str {
     if manifest.sampler.is_empty() {
         manifest_arch_defaults(manifest).sampler
     } else {
@@ -110,11 +110,35 @@ pub(crate) fn sampler_name(manifest: &ManifestFile) -> &str {
     }
 }
 
-/// The Blueprint's scheduler, else its arch's stock scheduler.
-pub(crate) fn scheduler_name(manifest: &ManifestFile) -> &str {
+/// The Blueprint's own scheduler, else its arch's stock scheduler: the Studio's default.
+pub(crate) fn default_scheduler_name(manifest: &ManifestFile) -> &str {
     if manifest.scheduler.is_empty() {
         manifest_arch_defaults(manifest).scheduler
     } else {
         manifest.scheduler.as_str()
     }
+}
+
+/// A non-empty text setting, or `None` when it is missing, `null`, empty or not text.
+fn text_setting<'a>(values: &'a HashMap<String, Value>, key: &str) -> Option<&'a str> {
+    values
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+}
+
+/// The sampler the Studio picked (`values.sampler`), else the Blueprint's default.
+pub(crate) fn sampler_name<'a>(
+    manifest: &'a ManifestFile,
+    values: &'a HashMap<String, Value>,
+) -> &'a str {
+    text_setting(values, "sampler").unwrap_or_else(|| default_sampler_name(manifest))
+}
+
+/// The scheduler the Studio picked (`values.scheduler`), else the Blueprint's default.
+pub(crate) fn scheduler_name<'a>(
+    manifest: &'a ManifestFile,
+    values: &'a HashMap<String, Value>,
+) -> &'a str {
+    text_setting(values, "scheduler").unwrap_or_else(|| default_scheduler_name(manifest))
 }

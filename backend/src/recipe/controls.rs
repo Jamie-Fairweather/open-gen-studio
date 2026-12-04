@@ -1,6 +1,7 @@
 use crate::blueprints::{BlueprintControl, ManifestFile};
 use crate::recipe::defaults::{guidance_default, manifest_arch_defaults};
-use crate::recipe::values::value_f64;
+use crate::recipe::values::{default_sampler_name, default_scheduler_name, value_f64};
+use crate::recipe::RecipeArch;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
@@ -19,6 +20,14 @@ const FEW_STEP_MAX: f64 = 16.0;
 const LOW_CFG_DEFAULT: f64 = 2.0;
 /// Highest CFG a low-CFG Blueprint offers.
 const LOW_CFG_MAX: f64 = 10.0;
+
+/// Control type of a ComfyUI sampler pick. The Studio lists the names itself
+/// (`frontend/lib/comfy-samplers.ts`), as the Creator does.
+pub(crate) const SAMPLER_CONTROL: &str = "sampler";
+/// Control type of a ComfyUI scheduler pick (see [`SAMPLER_CONTROL`]).
+pub(crate) const SCHEDULER_CONTROL: &str = "scheduler";
+/// Longest sampler or scheduler name taken; ComfyUI's are far shorter.
+const CHOICE_NAME_MAX: usize = 64;
 
 /// The range of one number control.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -125,7 +134,47 @@ pub fn synthetic_controls(manifest: &ManifestFile) -> Vec<BlueprintControl> {
             json!(stock.cfg),
         ));
     }
+    out.push(choice_control(
+        SAMPLER_CONTROL,
+        "Sampler",
+        default_sampler_name(manifest),
+    ));
+    // Flux.2 and Ideogram 4 schedule with their own node: a scheduler pick would do nothing.
+    if RecipeArch::parse(&manifest.arch).is_none_or(RecipeArch::uses_named_scheduler) {
+        out.push(choice_control(
+            SCHEDULER_CONTROL,
+            "Scheduler",
+            default_scheduler_name(manifest),
+        ));
+    }
     out
+}
+
+/// A sampler or scheduler pick; its id is its type. The default is the Blueprint's own.
+fn choice_control(kind: &str, label: &str, default: &str) -> BlueprintControl {
+    BlueprintControl {
+        id: kind.into(),
+        control_type: kind.into(),
+        node_id: String::new(),
+        input: String::new(),
+        label: label.into(),
+        group: "core".into(),
+        default: Some(json!(default)),
+        min: None,
+        max: None,
+        step: None,
+        integer: false,
+    }
+}
+
+/// Whether `name` could be a ComfyUI sampler or scheduler id (`dpmpp_2m`, `karras`):
+/// lowercase snake_case. ComfyUI itself refuses a well-formed name it does not know.
+fn is_choice_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= CHOICE_NAME_MAX
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
 /// A prompt text area.
@@ -175,26 +224,39 @@ fn num_control(
     }
 }
 
-/// Check every number setting in `values` against the Blueprint's control ranges, so a
-/// bad value fails with a plain message before it reaches ComfyUI. A missing or `null`
-/// setting is fine: the compiler falls back to the Blueprint default.
+/// Check every number setting in `values` against the Blueprint's control ranges, and
+/// every sampler or scheduler pick for a ComfyUI-shaped name, so a bad value fails with
+/// a plain message before it reaches ComfyUI. A missing or `null` setting (or an empty
+/// pick) is fine: the compiler falls back to the Blueprint default.
 ///
 /// # Errors
-/// Names the first setting that is not a number, not whole when it must be, or out of
-/// range.
+/// Names the first setting that is not a number, not whole when it must be, out of
+/// range, or not a sampler or scheduler name.
 pub(crate) fn check_values(
     manifest: &ManifestFile,
     values: &HashMap<String, Value>,
 ) -> Result<(), String> {
     for control in synthetic_controls(manifest) {
-        let (Some(min), Some(max)) = (control.min, control.max) else {
-            continue;
-        };
         let Some(raw) = values.get(&control.id).filter(|v| !v.is_null()) else {
             continue;
         };
         // "Seed (0 = random)" reads as "Seed" in a message.
         let name = control.label.split(" (").next().unwrap_or(&control.id);
+        if control.control_type == SAMPLER_CONTROL || control.control_type == SCHEDULER_CONTROL {
+            if !raw
+                .as_str()
+                .is_some_and(|s| s.is_empty() || is_choice_name(s))
+            {
+                return Err(format!(
+                    "{name} must be a ComfyUI {} name, not {raw}",
+                    control.control_type
+                ));
+            }
+            continue;
+        }
+        let (Some(min), Some(max)) = (control.min, control.max) else {
+            continue;
+        };
         let Some(n) = value_f64(raw).filter(|n| n.is_finite()) else {
             return Err(format!("{name} must be a number, not {raw}"));
         };
@@ -372,6 +434,63 @@ mod tests {
                 .expect_err(&format!("{seed} should be refused"));
             assert!(err.starts_with(message), "{seed}: {err}");
         }
+    }
+
+    #[test]
+    fn sampler_and_scheduler_picks_start_at_the_blueprint_default() {
+        let pony = synthetic_controls(&manifest("pony", json!({})));
+        assert_eq!(control(&pony, "sampler"), Some(json!("euler_ancestral")));
+        assert_eq!(control(&pony, "scheduler"), Some(json!("karras")));
+        let pick = pony.iter().find(|c| c.id == "sampler").unwrap();
+        assert_eq!(
+            (pick.control_type.as_str(), pick.group.as_str()),
+            (SAMPLER_CONTROL, "core")
+        );
+        assert_eq!((pick.min, pick.max, pick.step), (None, None, None));
+
+        // The Blueprint's own sampler wins over the arch's.
+        let mut own = manifest("sdxl", json!({}));
+        own.sampler = "dpmpp_2m".into();
+        own.scheduler = "karras".into();
+        let controls = synthetic_controls(&own);
+        assert_eq!(control(&controls, "sampler"), Some(json!("dpmpp_2m")));
+        assert_eq!(control(&controls, "scheduler"), Some(json!("karras")));
+    }
+
+    #[test]
+    fn archs_with_their_own_scheduler_node_offer_no_scheduler() {
+        for arch in ["flux2", "ideogram4"] {
+            let controls = synthetic_controls(&manifest(arch, json!({})));
+            assert_eq!(
+                control(&controls, "sampler"),
+                Some(json!("euler")),
+                "{arch}"
+            );
+            assert_eq!(control(&controls, "scheduler"), None, "{arch}");
+        }
+    }
+
+    #[test]
+    fn check_values_takes_sampler_names_and_refuses_junk() {
+        let bp = manifest("sdxl", json!({}));
+        let ok = values(&[
+            ("sampler", json!("dpmpp_2m_sde_gpu")),
+            ("scheduler", json!("karras")),
+        ]);
+        assert_eq!(check_values(&bp, &ok), Ok(()));
+        // Empty or null falls back to the Blueprint's own.
+        let unset = values(&[("sampler", json!("")), ("scheduler", Value::Null)]);
+        assert_eq!(check_values(&bp, &unset), Ok(()));
+        for junk in [json!(3), json!("Euler A"), json!("euler\"; x"), json!(true)] {
+            let err = check_values(&bp, &values(&[("sampler", junk.clone())]))
+                .expect_err(&format!("{junk} should be refused"));
+            assert!(
+                err.starts_with("Sampler must be a ComfyUI sampler name"),
+                "{junk}: {err}"
+            );
+        }
+        let err = check_values(&bp, &values(&[("scheduler", json!("x".repeat(65)))])).unwrap_err();
+        assert!(err.starts_with("Scheduler must be a ComfyUI scheduler name"));
     }
 
     #[test]

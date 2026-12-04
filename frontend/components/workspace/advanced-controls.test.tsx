@@ -241,6 +241,51 @@ describe("AdvancedControls number validation", () => {
     expect(screen.getByLabelText("Steps")).toHaveValue("52")
   })
 
+  it("picks the sampler and scheduler from the ComfyUI lists, starting at the Blueprint's", async () => {
+    const user = userEvent.setup()
+    const sampler = makeControl({
+      id: "sampler",
+      type: "sampler",
+      label: "Sampler",
+      group: "core",
+      default: "euler_ancestral",
+    })
+    const scheduler = makeControl({
+      id: "scheduler",
+      type: "scheduler",
+      label: "Scheduler",
+      group: "core",
+      default: "karras",
+    })
+    const seen = renderControls([seed, steps, sampler, scheduler], {})
+    // In Sampling, as pickers: never a free-text box under More.
+    expect(screen.queryByText("More")).not.toBeInTheDocument()
+    const samplerPick = screen.getByRole("combobox", { name: "Sampler" })
+    expect(samplerPick).toHaveTextContent("Euler Ancestral")
+    expect(
+      screen.getByRole("combobox", { name: "Scheduler" })
+    ).toHaveTextContent("Karras")
+
+    await user.click(samplerPick)
+    await user.click(await screen.findByRole("option", { name: "DPM++ 2M" }))
+    expect(seen.values.sampler).toBe("dpmpp_2m")
+    expect(samplerPick).toHaveTextContent("DPM++ 2M")
+  })
+
+  it("keeps a Blueprint's own sampler that the list lacks", () => {
+    const custom = makeControl({
+      id: "sampler",
+      type: "sampler",
+      label: "Sampler",
+      group: "core",
+      default: "my_custom_sampler",
+    })
+    renderControls([custom], {})
+    expect(screen.getByRole("combobox", { name: "Sampler" })).toHaveTextContent(
+      "My Custom Sampler"
+    )
+  })
+
   it("Flux guidance is a decimal slider in Sampling, not a whole-number box", () => {
     renderControls([seed, guidance], { guidance: 3.5 })
     const slider = sliderInput("Guidance")

@@ -349,6 +349,10 @@ export type Blueprint = {
  */
 export type BlueprintControl = {
   id: string
+  /**
+   *  `textarea`, `number`, or `sampler` / `scheduler`: a ComfyUI sampler or scheduler
+   *  name, picked from the list the Studio keeps (`comfy-samplers.ts`).
+   */
   type: string
   nodeId: string
   input: string

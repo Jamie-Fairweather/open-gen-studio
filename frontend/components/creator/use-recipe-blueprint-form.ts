@@ -4,16 +4,21 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import type { PendingThumbnail } from "./creator-thumbnail-field"
 import { cleanIdInput, slugify } from "./pack-id"
 import {
+  defaultsForSave,
   draftsForArch,
   filenameFromUrl,
   needsProviderResolve,
+  savedModelEntry,
+  splitSavedModels,
   type ModelDraft,
 } from "./recipe-form-helpers"
 import {
+  clearUserBlueprintThumbnail,
   getBlueprint,
   resolveModelUrl,
   saveUserBlueprint,
   setUserBlueprintThumbnail,
+  type BlueprintDetail,
 } from "@/lib/host"
 import { notifyError, notifySuccess } from "@/lib/notify"
 import { ARCHES, isArchId, type ArchId } from "@/lib/creator-arches"
@@ -25,7 +30,13 @@ export type UseRecipeBlueprintFormArgs = {
   onEditCleared?: () => void
 }
 
-/** Load and save a user blueprint, resolving provider page URLs to filenames. */
+/**
+ * Load and save a user blueprint, resolving provider page URLs to filenames.
+ *
+ * Nothing touches disk before Save: a picked or removed thumbnail waits in form state.
+ * An edit keeps what the form doesn't show (extra models, hand-set defaults, category,
+ * …), and `dirty` says whether leaving now would lose changes.
+ */
 export function useRecipeBlueprintForm({
   onSaved,
   editBlueprintId = null,
@@ -35,6 +46,8 @@ export function useRecipeBlueprintForm({
   // Set synchronously so a second click before the re-render cannot start another save.
   const savingRef = useRef(false)
   const [loadingEdit, setLoadingEdit] = useState(() => Boolean(editBlueprintId))
+  // The pack as loaded for editing: the source for everything the form doesn't show.
+  const [saved, setSaved] = useState<BlueprintDetail | null>(null)
   const [name, setName] = useState("")
   const [idManual, setIdManual] = useState("")
   const [idTouched, setIdTouched] = useState(false)
@@ -51,10 +64,12 @@ export function useRecipeBlueprintForm({
   const [allowNegative, setAllowNegative] = useState(
     ARCHES[0].capabilities.negative
   )
+  // Thumbnail on disk, plus the unsaved pick or removal that Save applies.
   const [thumbnailPath, setThumbnailPath] = useState<string | null>(null)
   const [pendingThumb, setPendingThumb] = useState<PendingThumbnail | null>(
     null
   )
+  const [removeThumb, setRemoveThumb] = useState(false)
   const editing = Boolean(editBlueprintId)
 
   const arch = useMemo(
@@ -62,6 +77,31 @@ export function useRecipeBlueprintForm({
     [archId]
   )
   const id = editing || idTouched ? idManual : slugify(name, "blueprint")
+
+  // Unsaved-changes tracking: compare the form with a snapshot taken when it was
+  // loaded (or opened empty) and after each save.
+  const snapshot = JSON.stringify({
+    name,
+    id,
+    description,
+    archId,
+    sampler,
+    scheduler,
+    models,
+    steps,
+    cfg,
+    guidance,
+    allowNegative,
+    thumb: pendingThumb?.previewUrl ?? null,
+    removeThumb,
+  })
+  const [baseline, setBaseline] = useState<string | null>(null)
+  const [captureBaseline, setCaptureBaseline] = useState(!editBlueprintId)
+  if (captureBaseline) {
+    setCaptureBaseline(false)
+    setBaseline(snapshot)
+  }
+  const dirty = baseline != null && snapshot !== baseline
 
   function setIdFromInput(raw: string) {
     setIdManual(cleanIdInput(raw))
@@ -79,6 +119,20 @@ export function useRecipeBlueprintForm({
     setAllowNegative(next.capabilities.negative)
   }
 
+  /** Keep a picked image until Save. */
+  function pickThumbnail(next: PendingThumbnail) {
+    if (pendingThumb) URL.revokeObjectURL(pendingThumb.previewUrl)
+    setPendingThumb(next)
+    setRemoveThumb(false)
+  }
+
+  /** Drop the pick, and remove the saved image on Save. */
+  function clearThumbnail() {
+    if (pendingThumb) URL.revokeObjectURL(pendingThumb.previewUrl)
+    setPendingThumb(null)
+    setRemoveThumb(thumbnailPath != null)
+  }
+
   useEffect(() => {
     if (!editBlueprintId) return
     let cancelled = false
@@ -89,6 +143,7 @@ export function useRecipeBlueprintForm({
           ? (detail.arch as ArchId)
           : "z-image"
         const archDef = ARCHES.find((a) => a.id === nextArch) ?? ARCHES[0]
+        setSaved(detail)
         setName(detail.name)
         setIdManual(detail.id)
         setIdTouched(true)
@@ -112,12 +167,10 @@ export function useRecipeBlueprintForm({
             : (archDef.defaults.guidance ?? 3.5)
         )
 
-        const byRole = new Map(
-          (detail.models ?? []).map((m) => [m.role || "", m])
-        )
+        const { bySlot } = splitSavedModels(archDef, detail.models ?? [])
         setModels(
           archDef.slots.map((slot) => {
-            const entry = byRole.get(slot.role)
+            const entry = bySlot.get(slot.role)
             if (entry) {
               return {
                 role: slot.role,
@@ -140,6 +193,8 @@ export function useRecipeBlueprintForm({
           if (prev) URL.revokeObjectURL(prev.previewUrl)
           return null
         })
+        setRemoveThumb(false)
+        setCaptureBaseline(true)
       })
       .catch((e) => {
         if (!cancelled) {
@@ -269,64 +324,49 @@ export function useRecipeBlueprintForm({
       }
     }
 
-    const modelEntries = models
-      .map((m) => {
-        const url = m.url.trim()
-        return {
-          role: m.role,
-          filename:
-            resolvedFilenames.get(url) ||
-            m.filename.trim() ||
-            filenameFromUrl(m.url),
-          path: m.path,
-          url,
-          gated: false,
-        }
-      })
-      .filter((m) => m.url && m.filename)
+    // What the saved pack had that this form doesn't show. Only kept while the arch is
+    // unchanged: another arch's extra models or defaults would not fit.
+    const keep = saved && saved.arch === arch.id ? saved : null
+    const savedModels = splitSavedModels(arch, keep?.models ?? [])
 
-    // Size/seed are product defaults (arch size, seed always random=0) - not authorable here.
-    const defaults: Record<string, unknown> = {
-      width: arch.defaults.width,
-      height: arch.defaults.height,
-      steps,
-      seed: 0,
-    }
-    if (arch.usesGuidance) {
-      defaults.guidance = guidance
-      defaults.cfg = 1
-    } else {
-      defaults.cfg = cfg
-    }
-    if (arch.defaults.clipType) defaults.clipType = arch.defaults.clipType
-    if (arch.defaults.auraShift != null) {
-      defaults.auraShift = arch.defaults.auraShift
-    }
-    if (arch.defaults.sd3Shift != null) {
-      defaults.sd3Shift = arch.defaults.sd3Shift
-    }
-    if (arch.defaults.weightDtype) {
-      defaults.weightDtype = arch.defaults.weightDtype
-    }
-    if (arch.defaults.mu != null) defaults.mu = arch.defaults.mu
-    if (arch.defaults.std != null) defaults.std = arch.defaults.std
-    if (arch.defaults.cfgOverride != null) {
-      defaults.cfgOverride = arch.defaults.cfgOverride
-    }
-    if (arch.defaults.cfgOverrideStart != null) {
-      defaults.cfgOverrideStart = arch.defaults.cfgOverrideStart
-    }
-    if (arch.defaults.cfgOverrideEnd != null) {
-      defaults.cfgOverrideEnd = arch.defaults.cfgOverrideEnd
-    }
+    const modelEntries = [
+      ...models
+        .map((m) => {
+          const url = m.url.trim()
+          const before = savedModels.bySlot.get(m.role)
+          return {
+            role: m.role,
+            filename:
+              resolvedFilenames.get(url) ||
+              m.filename.trim() ||
+              filenameFromUrl(m.url),
+            path: m.path,
+            url,
+            // A checksum belongs to the file: keep it only while the URL is the same.
+            sha256:
+              before && (before.url ?? "") === url
+                ? (before.sha256 ?? null)
+                : null,
+            gated: false,
+          }
+        })
+        .filter((m) => m.url && m.filename),
+      ...savedModels.extras.map(savedModelEntry),
+    ]
+
+    const defaults = defaultsForSave(
+      arch,
+      (keep?.defaults as Record<string, unknown> | undefined) ?? null,
+      { steps, cfg, guidance }
+    )
 
     await saveUserBlueprint({
       id: trimmedId,
       name: name.trim(),
-      category: "image",
+      category: saved?.category?.trim() || "image",
       description: description.trim(),
-      runtime: "comfyui",
-      flowType: "txt2img",
+      runtime: saved?.runtime?.trim() || "comfyui",
+      flowType: saved?.flowType?.trim() || "txt2img",
       arch: arch.id,
       sampler: sampler.trim() || arch.sampler,
       scheduler: scheduler.trim() || arch.scheduler,
@@ -348,7 +388,12 @@ export function useRecipeBlueprintForm({
       URL.revokeObjectURL(pendingThumb.previewUrl)
       setPendingThumb(null)
       setThumbnailPath(path)
+    } else if (removeThumb && thumbnailPath) {
+      await clearUserBlueprintThumbnail(trimmedId)
+      setThumbnailPath(null)
     }
+    setRemoveThumb(false)
+    setCaptureBaseline(true)
     notifySuccess(editing ? "Blueprint updated" : "Blueprint saved", trimmedId)
     onSaved(trimmedId)
   }
@@ -382,6 +427,7 @@ export function useRecipeBlueprintForm({
     busy,
     loadingEdit,
     editing,
+    dirty,
     name,
     setName,
     id,
@@ -407,10 +453,10 @@ export function useRecipeBlueprintForm({
     setGuidance,
     allowNegative,
     setAllowNegative,
-    thumbnailPath,
-    setThumbnailPath,
+    thumbnailPath: removeThumb ? null : thumbnailPath,
     pendingThumb,
-    setPendingThumb,
+    pickThumbnail,
+    clearThumbnail,
     handleSave,
     footerStatus,
     missingSlots,

@@ -33,6 +33,11 @@ export type UiSlice = {
   studioTab: StudioTab
   pickerOpen: boolean
   editBlueprintId: string | null
+  /**
+   * True while the page holds edits that leaving it would throw away (the Creator
+   * editor sets it). The studio nav asks "Discard changes?" before leaving.
+   */
+  unsavedEdits: boolean
   gpuVendorDialogOpen: boolean
   modelsOpen: boolean
   loraPickerOpen: boolean
@@ -73,6 +78,7 @@ export type UiSlice = {
   setStudioTab: Dispatch<SetStateAction<StudioTab>>
   setPickerOpen: Dispatch<SetStateAction<boolean>>
   setEditBlueprintId: Dispatch<SetStateAction<string | null>>
+  setUnsavedEdits: Dispatch<SetStateAction<boolean>>
   setGpuVendorDialogOpen: Dispatch<SetStateAction<boolean>>
   setModelsOpen: Dispatch<SetStateAction<boolean>>
   setLoraPickerOpen: Dispatch<SetStateAction<boolean>>
@@ -106,6 +112,7 @@ export const createUiSlice: StateCreator<StudioStore, [], [], UiSlice> = (
   studioTab: "image",
   pickerOpen: false,
   editBlueprintId: null,
+  unsavedEdits: false,
   gpuVendorDialogOpen: false,
   modelsOpen: false,
   loraPickerOpen: false,
@@ -144,6 +151,8 @@ export const createUiSlice: StateCreator<StudioStore, [], [], UiSlice> = (
     set((s) => ({ pickerOpen: applySet(s.pickerOpen, next) })),
   setEditBlueprintId: (next) =>
     set((s) => ({ editBlueprintId: applySet(s.editBlueprintId, next) })),
+  setUnsavedEdits: (next) =>
+    set((s) => ({ unsavedEdits: applySet(s.unsavedEdits, next) })),
   setGpuVendorDialogOpen: (next) =>
     set((s) => ({
       gpuVendorDialogOpen: applySet(s.gpuVendorDialogOpen, next),

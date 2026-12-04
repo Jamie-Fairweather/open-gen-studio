@@ -243,6 +243,10 @@ export type BindableInput = {
 }
 
 export type Blueprint = {
+  /**
+   *  Id the app uses for this pack: the folder id, or `official@<id>` for an Official
+   *  pack whose id a Mine pack also uses (both are listed).
+   */
   id: string
   name: string
   category: string
@@ -279,6 +283,7 @@ export type BlueprintControl = {
 }
 
 export type BlueprintDetail = {
+  /**  The id this detail was asked for: the same id the list gives the pack. */
   id: string
   name: string
   category: string

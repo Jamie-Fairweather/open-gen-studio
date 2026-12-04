@@ -58,6 +58,8 @@ export type {
   PromptToolResult,
   PromptToolsProgress,
   PromptToolsStage,
+  PromptEntry,
+  PromptList,
   PromptToolWeightInfo,
   RecipeCapabilities,
   ResolvedModelUrl,

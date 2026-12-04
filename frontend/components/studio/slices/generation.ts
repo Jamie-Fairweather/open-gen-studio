@@ -67,6 +67,12 @@ export type GenerationSlice = {
   cancelGenerate: () => Promise<void>
   /** Forget the step and stage line of a Job that paused or finished. */
   dropGenProgress: (jobId: string) => void
+  /**
+   * Put a prompt from the prompt library in the prompt bar. Its negative replaces the
+   * current one only when it has one, so a prompt saved without a negative never wipes
+   * the one being used.
+   */
+  applyLibraryPrompt: (entry: { prompt: string; negative: string }) => void
   setPrompt: Dispatch<SetStateAction<string>>
   setControlValues: Dispatch<SetStateAction<Record<string, unknown>>>
   /** Set the batch count; out-of-range values are clamped. */
@@ -312,6 +318,16 @@ export const createGenerationSlice: StateCreator<
         genStep: s.genStep?.jobId === jobId ? null : s.genStep,
         genStatus: s.genStatus?.jobId === jobId ? null : s.genStatus,
       })),
+
+    applyLibraryPrompt: ({ prompt, negative }) => {
+      set((s) => ({
+        prompt,
+        controlValues: negative
+          ? { ...s.controlValues, negative }
+          : s.controlValues,
+      }))
+      schedulePersistImageSession()
+    },
 
     setPrompt: (next) => {
       set((s) => ({ prompt: applySet(s.prompt, next) }))

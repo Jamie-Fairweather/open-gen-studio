@@ -198,6 +198,16 @@ function defaultImpls() {
     exportGalleryItems: async () => null,
     revealGalleryItem: async () => "",
     copyGalleryImageToClipboard: async () => {},
+    listPrompts: async () => [],
+    savePrompt: async (prompt: string, negative = "") => ({
+      id: "saved-prompt",
+      prompt,
+      negative,
+      usedAt: null,
+      savedAt: 1,
+    }),
+    unsavePrompt: async () => {},
+    forgetPrompt: async () => {},
     deleteUserLora: async () => ({
       removed: 0,
       kept: 0,
@@ -233,6 +243,7 @@ function defaultImpls() {
 const HOST_CONSTANTS = {
   GALLERY_PAGE_SIZE: 200,
   HISTORY_PAGE_SIZE: 100,
+  PROMPT_LIBRARY_LIMIT: 100,
 } as const satisfies Partial<HostModule>
 
 type DefaultMocks = {

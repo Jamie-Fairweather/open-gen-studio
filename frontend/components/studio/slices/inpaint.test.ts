@@ -246,6 +246,47 @@ describe("Inpaint in the studio store", () => {
     expect(store.getState().inpaintEditorOpen).toBe(false)
   })
 
+  it("does nothing with a mask applied after the start image is gone", async () => {
+    const store = readyStore()
+    await store.getState().applyInpaint({
+      mask: maskPng,
+      outpaint: { ...NO_OUTPAINT, right: 256 },
+      imageSize: { width: 512, height: 512 },
+    })
+    expect(host.saveTempToolImage).not.toHaveBeenCalled()
+    expect(store.getState().startImage).toBeNull()
+  })
+
+  it("stays quiet when an upload or mask it lets go of can't be deleted", async () => {
+    const store = readyStore()
+    const dropped = {
+      path: "C:/data/prompt-tools/upload_1.png",
+      sourceId: null,
+      fitted: true,
+    }
+    store.getState().setStartImage(dropped)
+    await store.getState().applyInpaint({
+      mask: maskPng,
+      outpaint: null,
+      imageSize: null,
+    })
+
+    // Both files are locked; each is swept at the next launch instead.
+    host.discardTempToolImage
+      .mockRejectedValueOnce(new Error("locked"))
+      .mockRejectedValueOnce(new Error("locked"))
+    store.getState().setStartImage(fox)
+    await vi.waitFor(() =>
+      expect(host.discardTempToolImage).toHaveBeenCalledTimes(2)
+    )
+    expect(host.discardTempToolImage).toHaveBeenCalledWith(dropped.path)
+    expect(host.discardTempToolImage).toHaveBeenCalledWith(
+      "C:/data/prompt-tools/upload_mask.png"
+    )
+    expect(store.getState().startImage).toEqual(fox)
+    expect(notifyHostError).not.toHaveBeenCalled()
+  })
+
   it("asks for a mask before an inpaint Blueprint generates", async () => {
     const store = readyStore({ flowType: "inpaint" })
     await store.getState().handleGenerate()

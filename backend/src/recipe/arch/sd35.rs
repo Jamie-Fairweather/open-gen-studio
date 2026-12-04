@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 
 use crate::recipe::defaults::{cfg_val, size_val, steps_val};
+use crate::recipe::lora::LoraWiring;
 use crate::recipe::upscale_tail::{finish_recipe, RecipeWiring, UsduSampling};
 use crate::recipe::values::{
     i64_val, model_by_role, model_by_roles, sampler_name, scheduler_name, str_val,
@@ -111,10 +112,12 @@ pub(crate) fn compile_sd35(
         }),
         values,
         manifest,
-        ("1", 0),
-        ("2", 0),
-        &[("6", "model")],
-        &[("3", "clip"), ("4", "clip")],
+        LoraWiring {
+            model_src: ("1", 0),
+            clip_src: ("2", 0),
+            model_consumers: &[("6", "model")],
+            clip_consumers: &[("3", "clip"), ("4", "clip")],
+        },
         RecipeWiring {
             vae: ("1", 2),
             latent_id: "5",

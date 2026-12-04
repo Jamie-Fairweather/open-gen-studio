@@ -7,7 +7,7 @@ use super::controlnet::finish_with_controlnet;
 use super::defaults::{cfg_val, manifest_arch_defaults};
 use super::graph::{link_from_input, next_node_id, retain_save_inputs};
 use super::img2img::finish_with_img2img;
-use super::lora::finish_with_loras;
+use super::lora::{finish_with_loras, LoraWiring};
 use super::style_reference::finish_with_style_reference;
 use super::values::{i64_val, sampler_name, scheduler_name, str_val};
 use super::{arch_profile, RecipeArch};
@@ -398,22 +398,12 @@ pub(crate) fn finish_recipe(
     graph: Value,
     values: &HashMap<String, Value>,
     manifest: &ManifestFile,
-    model_src: (&str, u64),
-    clip_src: (&str, u64),
-    model_consumers: &[(&str, &str)],
-    clip_consumers: &[(&str, &str)],
+    loras: LoraWiring<'_>,
     wiring: RecipeWiring,
 ) -> Result<Value, String> {
     let graph = finish_with_controlnet(graph, values, &wiring)?;
     let graph = finish_with_img2img(graph, values, &wiring)?;
-    let graph = finish_with_loras(
-        graph,
-        values,
-        model_src,
-        clip_src,
-        model_consumers,
-        clip_consumers,
-    )?;
+    let graph = finish_with_loras(graph, values, &loras)?;
     let sampler_id = wiring.sampler_id;
     let graph = finish_with_upscale(graph, values, manifest, wiring)?;
     let arch = RecipeArch::parse(&manifest.arch)

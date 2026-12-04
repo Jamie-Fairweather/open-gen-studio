@@ -136,7 +136,7 @@ describe("RecipeBlueprintForm", () => {
     Object.assign(formState, { editing: true, unknownArch: "hidream" })
     render(<RecipeBlueprintForm onSaved={vi.fn()} editBlueprintId="bp1" />)
     await user.click(screen.getByRole("combobox", { name: "Convert to" }))
-    await user.click(screen.getByRole("option", { name: "SDXL" }))
+    await user.click(await screen.findByRole("option", { name: "SDXL" }))
     await user.click(screen.getByRole("button", { name: "Convert…" }))
     await user.click(await screen.findByRole("button", { name: "Convert" }))
     expect(convertUnknownArch).toHaveBeenCalledWith("sdxl")

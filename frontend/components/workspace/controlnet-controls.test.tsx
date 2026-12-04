@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { createContext, useContext } from "react"
 import { describe, expect, it, vi } from "vitest"
-import { render, screen } from "@testing-library/react"
+import { fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { expectNoAxeViolations } from "@/test/axe"
 
@@ -278,6 +278,43 @@ describe("ControlNetControls", () => {
         name: "Uninstall ControlNet preprocessors",
       })
     ).toBeNull()
+  })
+
+  it("Add a control image and Change both open the file picker", async () => {
+    const click = vi.spyOn(HTMLInputElement.prototype, "click")
+    const p = props()
+    const { rerender } = render(<ControlNetControls {...p} />)
+    await userEvent.click(
+      screen.getByRole("button", { name: "Add a control image" })
+    )
+    expect(click).toHaveBeenCalledTimes(1)
+    expect(click.mock.contexts[0]).toBe(screen.getByLabelText("Control image"))
+
+    rerender(<ControlNetControls {...p} imageSrc="asset://a.png" />)
+    await userEvent.click(screen.getByRole("button", { name: "Change" }))
+    expect(click).toHaveBeenCalledTimes(2)
+    click.mockRestore()
+  })
+
+  it("a file picker closed without a file changes nothing", () => {
+    const p = props()
+    render(<ControlNetControls {...p} />)
+    fireEvent.change(screen.getByLabelText("Control image"), {
+      target: { files: [] },
+    })
+    expect(p.onFile).not.toHaveBeenCalled()
+  })
+
+  it("says it is looking while the model list loads", () => {
+    render(
+      <ControlNetControls
+        {...props({ imageSrc: "asset://a.png", models: null })}
+      />
+    )
+    expect(
+      screen.getByText("Looking for ControlNet models…")
+    ).toBeInTheDocument()
+    expect(screen.queryByLabelText("ControlNet model")).not.toBeInTheDocument()
   })
 
   it("lists the catalog the first time a ControlNet Blueprint shows", () => {

@@ -31,13 +31,11 @@ pub(crate) type ComfySocket = WebSocket<MaybeTlsStream<TcpStream>>;
 pub(crate) fn connect_comfy_ws(port: u16, client_id: &str) -> Result<ComfySocket, String> {
     let url = format!("ws://127.0.0.1:{port}/ws?clientId={client_id}");
     let (mut socket, _) = connect(&url).map_err(|e| format!("Comfy /ws connect failed: {e}"))?;
-    match socket.get_mut() {
-        MaybeTlsStream::Plain(stream) => {
-            stream
-                .set_read_timeout(Some(Duration::from_millis(400)))
-                .map_err(|e| e.to_string())?;
-        }
-        _ => {}
+    // A `ws://` URL always gives a plain TCP stream.
+    if let MaybeTlsStream::Plain(stream) = socket.get_mut() {
+        stream
+            .set_read_timeout(Some(Duration::from_millis(400)))
+            .map_err(|e| e.to_string())?;
     }
     Ok(socket)
 }

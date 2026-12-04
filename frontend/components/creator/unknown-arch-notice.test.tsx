@@ -36,7 +36,7 @@ describe("UnknownArchNotice", () => {
     const user = userEvent.setup()
     const onConvert = renderNotice()
     await user.click(screen.getByRole("combobox", { name: "Convert to" }))
-    await user.click(screen.getByRole("option", { name: "SDXL" }))
+    await user.click(await screen.findByRole("option", { name: "SDXL" }))
     await user.click(screen.getByRole("button", { name: "Convert…" }))
 
     expect(

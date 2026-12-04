@@ -520,4 +520,87 @@ describe("ControlNet in the studio store", () => {
       "Couldn't open the models folder"
     )
   })
+
+  it("installs a first-use custom node, naming it when the install can't start", async () => {
+    const store = readyStore()
+    store.setState({
+      customNodes: [
+        { id: "controlnet_aux", name: "ControlNet preprocessors" } as never,
+      ],
+    })
+
+    await store.getState().beginCustomNodeInstall("controlnet_aux")
+    expect(host.ensureDownload).toHaveBeenCalledWith({
+      kind: "custom-node",
+      id: "controlnet_aux",
+    })
+
+    host.ensureDownload.mockRejectedValueOnce(new Error("offline"))
+    await store.getState().beginCustomNodeInstall("controlnet_aux")
+    expect(notifyHostError).toHaveBeenLastCalledWith(
+      expect.any(Error),
+      "Couldn't install ControlNet preprocessors"
+    )
+
+    // One the Studio hasn't listed yet goes by its id.
+    host.ensureDownload.mockRejectedValueOnce(new Error("offline"))
+    await store.getState().beginCustomNodeInstall("ipadapter_plus")
+    expect(notifyHostError).toHaveBeenLastCalledWith(
+      expect.any(Error),
+      "Couldn't install ipadapter_plus"
+    )
+  })
+
+  it("names an unlisted catalog row or custom node by its id when it won't uninstall", async () => {
+    const store = readyStore()
+    host.uninstallCatalogRow.mockRejectedValueOnce(new Error("queued"))
+    await store.getState().beginControlModelUninstall("sd15-canny")
+    expect(notifyHostError).toHaveBeenLastCalledWith(
+      expect.any(Error),
+      "Couldn't uninstall sd15-canny"
+    )
+
+    host.uninstallCatalogRow.mockRejectedValueOnce(new Error("queued"))
+    await store.getState().beginCustomNodeUninstall("controlnet_aux")
+    expect(notifyHostError).toHaveBeenLastCalledWith(
+      expect.any(Error),
+      "Couldn't uninstall controlnet_aux"
+    )
+  })
+
+  it("stops looking when the first add-on check fails", async () => {
+    const store = readyStore()
+    expect(store.getState().customNodes).toBeNull()
+    host.listCustomNodes.mockRejectedValueOnce(new Error("disk"))
+    await store.getState().loadCustomNodes()
+    // An empty list, not "still looking"; the toast says why.
+    expect(store.getState().customNodes).toEqual([])
+    expect(notifyHostError).toHaveBeenCalledWith(
+      expect.any(Error),
+      "Couldn't check the ControlNet add-ons",
+      { id: "control-image" }
+    )
+  })
+
+  it("lists no ControlNet downloads outside the desktop app", async () => {
+    host.isTauri.mockReturnValue(false)
+    const store = readyStore()
+    await store.getState().loadControlModels()
+    expect(store.getState().controlModelsCatalog).toEqual([])
+    expect(host.listControlModels).not.toHaveBeenCalled()
+  })
+
+  it("stays quiet when an upload it let go of can't be deleted", async () => {
+    const store = readyStore()
+    host.discardTempToolImage.mockRejectedValueOnce(new Error("locked"))
+    store.getState().setControlImage({ path: "C:/uploads/upload_1.png" })
+    store.getState().setControlImage(null)
+    await vi.waitFor(() =>
+      expect(host.discardTempToolImage).toHaveBeenCalledWith(
+        "C:/uploads/upload_1.png"
+      )
+    )
+    expect(store.getState().controlImage).toBeNull()
+    expect(notifyHostError).not.toHaveBeenCalled()
+  })
 })

@@ -56,14 +56,18 @@ describe("Blueprint defaults", () => {
       (i) => i.value !== cfgArch.sampler
     )!
     await user.click(samplerBox!)
-    await user.click(screen.getByRole("option", { name: sampler.label }))
+    // Base UI opens a Select on the animation frame after mousedown, so the
+    // list may not be there yet when the click resolves: wait for it.
+    await user.click(await screen.findByRole("option", { name: sampler.label }))
     expect(setSampler).toHaveBeenCalledWith(sampler.value)
 
     const scheduler = COMFY_SCHEDULER_ITEMS.find(
       (i) => i.value !== cfgArch.scheduler
     )!
     await user.click(schedulerBox!)
-    await user.click(screen.getByRole("option", { name: scheduler.label }))
+    await user.click(
+      await screen.findByRole("option", { name: scheduler.label })
+    )
     expect(setScheduler).toHaveBeenCalledWith(scheduler.value)
   })
 
@@ -155,7 +159,7 @@ describe("Blueprint model family", () => {
     )
     const next = ARCH_ITEMS.find((i) => i.value !== "z-image")!
     await user.click(screen.getByRole("combobox"))
-    const list = screen.getByRole("listbox")
+    const list = await screen.findByRole("listbox")
     await user.click(within(list).getByRole("option", { name: next.label }))
     expect(applyArch).toHaveBeenCalledWith(next.value)
   })

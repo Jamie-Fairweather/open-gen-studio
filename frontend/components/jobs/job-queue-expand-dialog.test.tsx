@@ -415,8 +415,8 @@ describe("JobQueueExpandDialog", () => {
     )
   })
 
-  it("purge cancelled & failed and error paths", async () => {
-    const user = userEvent.setup()
+  /** History with one failed and one completed job, opened on the History tab. */
+  async function openPurgeable() {
     listJobHistory.mockResolvedValue([
       hist({ jobId: "f1", status: "failed", label: "Fail", updatedAt: 4 }),
       hist({ jobId: "c1", status: "completed", label: "Ok", updatedAt: 5 }),
@@ -425,19 +425,62 @@ describe("JobQueueExpandDialog", () => {
     await waitFor(() =>
       expect(screen.getByText(/Purge cancelled/)).toBeTruthy()
     )
+  }
+
+  it("Purge cancelled & failed asks first, then removes only those jobs", async () => {
+    const user = userEvent.setup()
+    await openPurgeable()
+
+    await user.click(screen.getByText(/Purge cancelled/))
+    expect(screen.getByText("Purge cancelled & failed?")).toBeTruthy()
+    expect(clearJobHistory).not.toHaveBeenCalled()
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: /Delete/i,
+      })
+    )
+    await waitFor(() => expect(clearJobHistory).toHaveBeenCalledWith(true))
+    expect(notifySuccess).toHaveBeenCalledWith("Purged cancelled & failed")
+    expect(rowLabels()).toEqual(["Ok"])
+  })
+
+  it("cancelling the purge question deletes nothing", async () => {
+    const user = userEvent.setup()
+    await openPurgeable()
+    const before = rowLabels()
+
+    await user.click(screen.getByText(/Purge cancelled/))
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: /Cancel/i,
+      })
+    )
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull())
+    expect(clearJobHistory).not.toHaveBeenCalled()
+    expect(rowLabels()).toEqual(before)
+  })
+
+  it("a purge that fails says why and keeps every job", async () => {
+    const user = userEvent.setup()
+    await openPurgeable()
+    const before = rowLabels()
 
     clearJobHistory.mockRejectedValueOnce(new Error("purge fail"))
     await user.click(screen.getByText(/Purge cancelled/))
-    expect(screen.getByText("Purge cancelled & failed?")).toBeTruthy()
-    const confirm = screen.getByRole("alertdialog")
-    await user.click(within(confirm).getByRole("button", { name: /Delete/i }))
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: /Delete/i,
+      })
+    )
     await waitFor(() =>
       expect(notifyHostError).toHaveBeenCalledWith(
         withErrorText("purge fail"),
         "Couldn't clear cancelled and failed jobs"
       )
     )
+    expect(rowLabels()).toEqual(before)
 
+    // A rejection that isn't an Error is explained the same way.
     clearJobHistory.mockRejectedValueOnce("purge bad")
     await user.click(screen.getByText(/Purge cancelled/))
     await user.click(
@@ -451,22 +494,8 @@ describe("JobQueueExpandDialog", () => {
         "Couldn't clear cancelled and failed jobs"
       )
     )
-
-    await user.click(screen.getByText(/Purge cancelled/))
-    await user.click(
-      within(screen.getByRole("alertdialog")).getByRole("button", {
-        name: /Cancel/i,
-      })
-    )
-    await user.click(screen.getByText(/Purge cancelled/))
-    await user.click(
-      within(screen.getByRole("alertdialog")).getByRole("button", {
-        name: /Delete/i,
-      })
-    )
-    await waitFor(() => expect(clearJobHistory).toHaveBeenCalledWith(true))
-    expect(notifySuccess).toHaveBeenCalledWith("Purged cancelled & failed")
-    expect(rowLabels()).toEqual(["Ok"])
+    expect(rowLabels()).toEqual(before)
+    expect(notifySuccess).not.toHaveBeenCalled()
   })
 
   it("clears pending history timer on close and keeps selected after purge", async () => {

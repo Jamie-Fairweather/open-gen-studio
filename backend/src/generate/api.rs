@@ -206,7 +206,7 @@ pub fn free_vram(port: u16) -> Result<(), String> {
 /// Download one output through `/view` into `dest`. The bytes go to a `.part` file first and
 /// are renamed into place only when complete, so a dropped connection never leaves a truncated
 /// image under the final name.
-pub fn download_view(port: u16, image: &ComfyImageRef, dest: &PathBuf) -> Result<(), String> {
+pub fn download_view(port: u16, image: &ComfyImageRef, dest: &Path) -> Result<(), String> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }

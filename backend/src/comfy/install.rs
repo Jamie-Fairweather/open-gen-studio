@@ -7,7 +7,6 @@ mod install_placement;
 
 use crate::commands::AppState;
 use crate::db::{RuntimeInstall, RuntimeInstallState, RuntimeStatus};
-use crate::download;
 use crate::gpu::{
     self, GpuVendor, NvidiaVariant, PortableKind, SETTING_GPU_VENDOR,
     SETTING_NVIDIA_PORTABLE_OVERRIDE, SETTING_NVIDIA_VARIANT,
@@ -130,34 +129,6 @@ pub fn portable_archive_path(app: &AppHandle, kind: PortableKind) -> Result<Path
             "ComfyUI_windows_portable_{}_{COMFY_PINNED_VERSION}.7z",
             kind.as_str()
         )))
-}
-
-/// Download the pinned portable archive when missing/incomplete.
-pub fn download_portable_archive(app: &AppHandle) -> Result<PathBuf, String> {
-    let kind = portable_kind_for_app(app)?;
-    let url = resolve_portable_url(kind)?;
-    let archive = portable_archive_path(app, kind)?;
-    if archive_looks_complete(&archive) {
-        super::paths::emit_progress(
-            app,
-            "download",
-            &format!(
-                "Pinned archive {COMFY_PINNED_VERSION} ({}) already downloaded - skipping download",
-                kind.as_str()
-            ),
-        );
-        return Ok(archive);
-    }
-    super::paths::emit_progress(
-        app,
-        "download",
-        &format!(
-            "Downloading ComfyUI {COMFY_PINNED_VERSION} ({})…",
-            kind.as_str()
-        ),
-    );
-    download::download_file(app, url, &archive, None)?;
-    Ok(archive)
 }
 
 fn runtime_row_ids(existing: Option<&RuntimeInstall>) -> (String, i64) {
@@ -348,41 +319,6 @@ pub fn configure_portable_core(
     let kind = portable_kind_for_app(app)?;
     super::paths::write_pin_marker(&root, kind.as_str())?;
     Ok(ready_runtime(id, created_at, &root))
-}
-
-/// Extract + configure pinned portable (assumes archive already downloaded).
-/// Does not install managed custom-node extensions.
-pub fn install_portable_core(
-    app: &AppHandle,
-    existing: Option<&RuntimeInstall>,
-    force: bool,
-) -> Result<RuntimeInstall, String> {
-    extract_portable_core(app, existing, force)?;
-    configure_portable_core(app, existing, force)
-}
-
-/// Install or migrate to the pinned ComfyUI portable.
-/// `force` reinstalls even when the pin already matches (Settings → Reinstall).
-pub fn install_portable(
-    app: &AppHandle,
-    existing: Option<&RuntimeInstall>,
-    force: bool,
-) -> Result<RuntimeInstall, String> {
-    let _ = download_portable_archive(app)?;
-    let runtime = install_portable_core(app, existing, force)?;
-    let root = PathBuf::from(&runtime.install_path);
-    super::manager::ensure_comfy_manager(app, &root)?;
-    super::paths::emit_progress(
-        app,
-        "configure",
-        "Ensuring managed custom nodes match app pins…",
-    );
-    crate::upscale::ensure_managed_nodes(app)?;
-    // Fresh python_embeded has no Prompt Tools deps; marker was wiped with the portable.
-    let _ = crate::prompt_tools::install_qwenvl_python_deps(app)?;
-    // Never report a runtime that can't use the GPU as installed.
-    super::pip_guard::verify_torch_cuda(app, &root)?;
-    Ok(runtime)
 }
 
 /// The portable at `install_path` can run: Python + ComfyUI present, pinned to `kind`, and

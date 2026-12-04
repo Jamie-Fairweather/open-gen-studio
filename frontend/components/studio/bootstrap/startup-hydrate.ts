@@ -2,7 +2,7 @@ import type { AppRouterInstance } from "next/dist/shared/lib/app-router-context.
 import {
   comfyuiStatus,
   detectGpu,
-  getOfficialBlueprint,
+  getBlueprint,
   listBlueprints,
   listDownloads,
   listGallery,
@@ -61,14 +61,14 @@ function ensureDetailPrefetch(id: string | null) {
   if (blueprintSession.detailPrefetch?.id === id) return
   blueprintSession.detailPrefetch = {
     id,
-    promise: getOfficialBlueprint(id),
+    promise: getBlueprint(id),
   }
 }
 
 /** Fetch a Blueprint detail, reusing the bootstrap prefetch when it is for `id`. */
 function fetchDetail(id: string): Promise<BlueprintDetail> {
   const prefetch = blueprintSession.detailPrefetch
-  return prefetch?.id === id ? prefetch.promise : getOfficialBlueprint(id)
+  return prefetch?.id === id ? prefetch.promise : getBlueprint(id)
 }
 
 /** Copy a restored session's page fields into the store; controls wait for detail. */

@@ -5,16 +5,6 @@ const convertFileSrc = vi.fn((p: string) => `asset://${p}`)
 type Commands = typeof import("@/lib/generated/bindings").commands
 
 const listGalleryCmd = vi.fn<Commands["listGallery"]>(async () => [])
-const addGalleryItemCmd = vi.fn<Commands["addGalleryItem"]>(
-  async (path, jobId, thumbnailPath, metadataJson) =>
-    item({
-      id: "n",
-      path,
-      jobId,
-      thumbnailPath,
-      metadataJson: metadataJson ?? "{}",
-    })
-)
 const deleteGalleryItemCmd = vi.fn<Commands["deleteGalleryItem"]>(
   async () => null
 )
@@ -32,12 +22,6 @@ vi.mock("@tauri-apps/api/core", () => ({
 vi.mock("@/lib/generated/bindings", () => ({
   commands: {
     listGallery: () => listGalleryCmd(),
-    addGalleryItem: (
-      path: string,
-      jobId: string | null,
-      thumbnailPath: string | null,
-      metadataJson: string | null
-    ) => addGalleryItemCmd(path, jobId, thumbnailPath, metadataJson),
     deleteGalleryItem: (id: string) => deleteGalleryItemCmd(id),
     revealGalleryItem: (id: string | null) => revealGalleryItemCmd(id),
     copyGalleryImageToClipboard: (id: string) =>
@@ -46,7 +30,6 @@ vi.mock("@/lib/generated/bindings", () => ({
 }))
 
 import {
-  addGalleryItem,
   copyGalleryImageToClipboard,
   deleteGalleryItem,
   bumpPackThumbnails,
@@ -177,15 +160,6 @@ describe("gallery host wrappers", () => {
     expect(gallerySrc("/a.png")).toBe("asset:///a.png")
     await listGallery()
     expect(listGalleryCmd).toHaveBeenCalled()
-    await addGalleryItem({ path: "/p" })
-    expect(addGalleryItemCmd).toHaveBeenCalledWith("/p", null, null, null)
-    await addGalleryItem({
-      path: "/p",
-      jobId: "j",
-      thumbnailPath: "/t",
-      metadataJson: "{}",
-    })
-    expect(addGalleryItemCmd).toHaveBeenCalledWith("/p", "j", "/t", "{}")
     await deleteGalleryItem("id")
     expect(deleteGalleryItemCmd).toHaveBeenCalledWith("id")
     await revealGalleryItem()

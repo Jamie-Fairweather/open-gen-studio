@@ -100,26 +100,29 @@ fn list_gallery_items(app: &AppHandle, state: &AppState) -> Result<Vec<GalleryIt
     Ok(items)
 }
 
-#[tauri::command]
-#[specta::specta]
-pub fn add_gallery_item(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    path: String,
-    job_id: Option<String>,
-    thumbnail_path: Option<String>,
-    metadata_json: Option<String>,
-) -> Result<GalleryItem, String> {
-    let meta = metadata_json.unwrap_or_else(|| "{}".into());
-    let item = {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        db.add_gallery_item(job_id.as_deref(), &path, thumbnail_path.as_deref(), &meta)?
-    };
-    let _ = app.emit("gallery://updated", &item);
-    Ok(item)
+/// The only folders a gallery delete may remove files from: `gallery/` (images) and
+/// `previews/` (thumbnails). Resolve them before a delete starts and pass them to
+/// [`remove_gallery_files`].
+pub(crate) fn gallery_file_roots(app: &AppHandle) -> Result<Vec<PathBuf>, String> {
+    Ok(vec![
+        generate::gallery_dir(app)?,
+        generate::previews_dir(app)?,
+    ])
 }
 
-fn remove_empty_gallery_folder(path: &std::path::Path, job_id: Option<&str>) {
+/// True when `path` resolves (through any links) to something strictly inside one of
+/// `roots`. A path that is missing, or is a root itself, never counts.
+fn inside_roots(path: &Path, roots: &[PathBuf]) -> bool {
+    let Ok(resolved) = path.canonicalize() else {
+        return false;
+    };
+    roots
+        .iter()
+        .filter_map(|root| root.canonicalize().ok())
+        .any(|root| resolved != root && resolved.starts_with(&root))
+}
+
+fn remove_empty_gallery_folder(path: &Path, job_id: Option<&str>, roots: &[PathBuf]) {
     let Some(parent) = path.parent() else {
         return;
     };
@@ -129,7 +132,7 @@ fn remove_empty_gallery_folder(path: &std::path::Path, job_id: Option<&str>) {
         && name.as_bytes().get(4) == Some(&b'-')
         && name.as_bytes().get(7) == Some(&b'-')
         && name.bytes().all(|b| b.is_ascii_digit() || b == b'-');
-    if is_job_folder || is_day_folder {
+    if (is_job_folder || is_day_folder) && inside_roots(parent, roots) {
         let _ = fs::remove_dir(parent);
     }
 }
@@ -137,19 +140,34 @@ fn remove_empty_gallery_folder(path: &std::path::Path, job_id: Option<&str>) {
 /// Remove a deleted gallery row's files: the image goes to the OS Recycle Bin /
 /// Trash so it can still be recovered; generated thumbnails are plain deleted.
 ///
+/// Only files inside `roots` (see [`gallery_file_roots`]) are touched: a row that
+/// points anywhere else keeps its file, so a bad row can never delete outside the
+/// gallery.
+///
 /// Runs COM / shell work on Windows, so call it from a spawned thread rather
 /// than the main (UI) thread.
-pub(crate) fn remove_gallery_files(item: &GalleryItem) {
-    remove_gallery_files_with(item, |path| trash::delete(path).map_err(|e| e.to_string()));
+pub(crate) fn remove_gallery_files(item: &GalleryItem, roots: &[PathBuf]) {
+    remove_gallery_files_with(item, roots, |path| {
+        trash::delete(path).map_err(|e| e.to_string())
+    });
 }
 
 /// [`remove_gallery_files`] with the trash step injected (tests use a fake).
 /// If trashing fails the image is left where it is: never fall back to a
 /// permanent delete.
-fn remove_gallery_files_with(item: &GalleryItem, trash_file: impl Fn(&Path) -> Result<(), String>) {
+fn remove_gallery_files_with(
+    item: &GalleryItem,
+    roots: &[PathBuf],
+    trash_file: impl Fn(&Path) -> Result<(), String>,
+) {
     let path = PathBuf::from(&item.path);
     if path.is_file() {
-        if let Err(e) = trash_file(&path) {
+        if !inside_roots(&path, roots) {
+            log::warn!(
+                "gallery image is outside the gallery folder, leaving it in place: {}",
+                path.display()
+            );
+        } else if let Err(e) = trash_file(&path) {
             log::warn!(
                 "could not move gallery image to the trash, leaving it in place: {}: {e}",
                 path.display()
@@ -158,21 +176,21 @@ fn remove_gallery_files_with(item: &GalleryItem, trash_file: impl Fn(&Path) -> R
     }
     if let Some(thumb) = item.thumbnail_path.as_deref() {
         let thumb = PathBuf::from(thumb);
-        if thumb.is_file() {
+        if thumb.is_file() && inside_roots(&thumb, roots) {
             let _ = fs::remove_file(&thumb);
         }
-        remove_empty_gallery_folder(&thumb, item.job_id.as_deref());
+        remove_empty_gallery_folder(&thumb, item.job_id.as_deref(), roots);
     }
     // Legacy sidecar next to the image (before thumbs lived under `previews/`).
     let sidecar = path.with_file_name(format!(
         "{}.thumb.jpg",
         path.file_stem().and_then(|s| s.to_str()).unwrap_or("image")
     ));
-    if sidecar.is_file() {
+    if sidecar.is_file() && inside_roots(&sidecar, roots) {
         let _ = fs::remove_file(&sidecar);
     }
     // Remove empty day folder (YYYY-MM-DD) or legacy job folder (gallery/<job_id>/).
-    remove_empty_gallery_folder(&path, item.job_id.as_deref());
+    remove_empty_gallery_folder(&path, item.job_id.as_deref(), roots);
 }
 
 #[tauri::command]
@@ -182,6 +200,7 @@ pub fn delete_gallery_item(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<(), String> {
+    let roots = gallery_file_roots(&app)?;
     // One transaction: the image row, plus its job's history row once the job
     // has no images left (see `Db::delete_gallery_item`).
     let item = {
@@ -195,7 +214,7 @@ pub fn delete_gallery_item(
         }
         // Notify UI before disk I/O so deletes feel instant.
         let _ = app.emit("gallery://deleted", &id);
-        std::thread::spawn(move || remove_gallery_files(&item));
+        std::thread::spawn(move || remove_gallery_files(&item, &roots));
     }
     Ok(())
 }
@@ -269,15 +288,18 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
 
-    fn temp_dir() -> PathBuf {
+    /// A data folder with `gallery/` and `previews/` (each with a day folder), plus
+    /// those two as the delete roots.
+    fn temp_data_dir() -> (PathBuf, Vec<PathBuf>) {
         let dir = std::env::temp_dir().join(format!("ogs-gallery-files-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(dir.join("previews")).unwrap();
-        dir
+        let roots = vec![dir.join("gallery"), dir.join("previews")];
+        for root in &roots {
+            fs::create_dir_all(root.join("2026-12-04")).unwrap();
+        }
+        (dir, roots)
     }
 
-    fn item_in(dir: &Path) -> GalleryItem {
-        let image = dir.join("img.png");
-        let thumb = dir.join("previews").join("img.jpg");
+    fn item_with(image: PathBuf, thumb: PathBuf) -> GalleryItem {
         fs::write(&image, b"png").unwrap();
         fs::write(&thumb, b"jpg").unwrap();
         GalleryItem {
@@ -290,34 +312,139 @@ mod tests {
         }
     }
 
+    fn item_in(dir: &Path) -> GalleryItem {
+        item_with(
+            dir.join("gallery").join("2026-12-04").join("img.png"),
+            dir.join("previews")
+                .join("2026-12-04")
+                .join("img.thumb.jpg"),
+        )
+    }
+
+    /// Fake trash: record the path, then remove it like the real bin would.
+    fn recording_trash(
+        trashed: &RefCell<Vec<PathBuf>>,
+    ) -> impl Fn(&Path) -> Result<(), String> + '_ {
+        |p| {
+            trashed.borrow_mut().push(p.to_path_buf());
+            fs::remove_file(p).map_err(|e| e.to_string())
+        }
+    }
+
     #[test]
     fn image_goes_to_trash_and_thumbnail_is_removed() {
-        let dir = temp_dir();
+        let (dir, roots) = temp_data_dir();
         let item = item_in(&dir);
         let trashed = RefCell::new(Vec::new());
 
-        // Fake trash: record the path, then remove it like the real bin would.
-        remove_gallery_files_with(&item, |p| {
-            trashed.borrow_mut().push(p.to_path_buf());
-            fs::remove_file(p).map_err(|e| e.to_string())
-        });
+        remove_gallery_files_with(&item, &roots, recording_trash(&trashed));
 
         assert_eq!(*trashed.borrow(), vec![PathBuf::from(&item.path)]);
         assert!(!Path::new(item.thumbnail_path.as_deref().unwrap()).exists());
+        // The emptied day folders go too, but never the roots themselves.
+        assert!(!dir.join("gallery").join("2026-12-04").exists());
+        assert!(!dir.join("previews").join("2026-12-04").exists());
+        assert!(roots.iter().all(|r| r.is_dir()));
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn image_is_kept_when_trash_fails() {
-        let dir = temp_dir();
+        let (dir, roots) = temp_data_dir();
         let item = item_in(&dir);
 
-        remove_gallery_files_with(&item, |_| Err("no recycle bin".into()));
+        remove_gallery_files_with(&item, &roots, |_| Err("no recycle bin".into()));
 
         assert!(
             Path::new(&item.path).is_file(),
             "a failed trash must never become a permanent delete"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn files_outside_gallery_and_previews_are_never_removed() {
+        let (dir, roots) = temp_data_dir();
+        // A row pointing somewhere else in the data folder, inside a folder whose
+        // name looks like a gallery day folder.
+        let outside = dir.join("models").join("2026-12-04");
+        fs::create_dir_all(&outside).unwrap();
+        let item = item_with(outside.join("weights.png"), outside.join("notes.thumb.jpg"));
+        let sidecar = outside.join("weights.thumb.jpg");
+        fs::write(&sidecar, b"jpg").unwrap();
+        let trashed = RefCell::new(Vec::new());
+
+        remove_gallery_files_with(&item, &roots, recording_trash(&trashed));
+
+        assert!(
+            trashed.borrow().is_empty(),
+            "nothing outside the gallery is trashed"
+        );
+        assert!(Path::new(&item.path).is_file());
+        assert!(Path::new(item.thumbnail_path.as_deref().unwrap()).is_file());
+        assert!(sidecar.is_file());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn empty_day_or_job_folders_outside_the_gallery_are_kept() {
+        let (dir, roots) = temp_data_dir();
+        // Empty folders named like a day folder and a legacy job folder, outside the roots.
+        let day = dir.join("models").join("2026-12-04");
+        let job = dir.join("job-1");
+        fs::create_dir_all(&day).unwrap();
+        fs::create_dir_all(&job).unwrap();
+        let item = GalleryItem {
+            id: "g1".into(),
+            job_id: Some("job-1".into()),
+            path: job.join("gone.png").to_string_lossy().into_owned(),
+            thumbnail_path: Some(day.join("gone.thumb.jpg").to_string_lossy().into_owned()),
+            metadata_json: "{}".into(),
+            created_at: 0,
+        };
+
+        remove_gallery_files_with(&item, &roots, |_| Ok(()));
+
+        assert!(
+            day.is_dir(),
+            "an empty day folder outside the gallery stays"
+        );
+        assert!(
+            job.is_dir(),
+            "an empty job folder outside the gallery stays"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dot_dot_paths_that_leave_the_gallery_are_refused() {
+        let (dir, roots) = temp_data_dir();
+        fs::write(dir.join("app.db"), b"db").unwrap();
+        // Starts under gallery/ but climbs back out to the data folder.
+        let sneaky = dir.join("gallery").join("..").join("app.db");
+        let item = GalleryItem {
+            id: "g1".into(),
+            job_id: None,
+            path: sneaky.to_string_lossy().into_owned(),
+            thumbnail_path: None,
+            metadata_json: "{}".into(),
+            created_at: 0,
+        };
+        let trashed = RefCell::new(Vec::new());
+
+        remove_gallery_files_with(&item, &roots, recording_trash(&trashed));
+
+        assert!(trashed.borrow().is_empty());
+        assert!(dir.join("app.db").is_file());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_root_itself_is_not_inside_the_roots() {
+        let (dir, roots) = temp_data_dir();
+        assert!(!inside_roots(&roots[0], &roots));
+        assert!(inside_roots(&roots[0].join("2026-12-04"), &roots));
+        assert!(!inside_roots(&roots[0].join("missing.png"), &roots));
         let _ = fs::remove_dir_all(&dir);
     }
 }

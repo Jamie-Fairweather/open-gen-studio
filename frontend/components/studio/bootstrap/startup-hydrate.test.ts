@@ -43,8 +43,8 @@ const host = await vi.hoisted(async () => {
       runtime: null,
     })),
     detectGpu: vi.fn<HostFns["detectGpu"]>(async () => makeGpuInfo()),
-    getOfficialBlueprint: vi.fn<HostFns["getOfficialBlueprint"]>(
-      async (id: string) => makeBlueprintDetail({ id })
+    getBlueprint: vi.fn<HostFns["getBlueprint"]>(async (id: string) =>
+      makeBlueprintDetail({ id })
     ),
     setSetting: vi.fn<HostFns["setSetting"]>(async () => {}),
     providerTokenStatus: vi.fn<HostFns["providerTokenStatus"]>(async () =>
@@ -770,9 +770,7 @@ describe("startup session hand-off", () => {
       queued: [],
       history: [],
     })
-    host.getOfficialBlueprint.mockImplementation(async (id: string) =>
-      seedDetail(id)
-    )
+    host.getBlueprint.mockImplementation(async (id: string) => seedDetail(id))
     host.providerTokenStatus.mockResolvedValue(
       makeProviderTokenStatus({ huggingface: false, civitai: false })
     )
@@ -847,7 +845,7 @@ describe("startup session hand-off", () => {
       [SETTING_STUDIO_SESSION]: storedSession(),
     })
     let releaseDetail: () => void = () => {}
-    host.getOfficialBlueprint.mockImplementation(
+    host.getBlueprint.mockImplementation(
       (id: string) =>
         new Promise((resolve) => {
           releaseDetail = () => resolve(seedDetail(id))
@@ -877,7 +875,7 @@ describe("startup session hand-off", () => {
     expect(useStudioStore.getState().startupHydrated).toBe(true)
 
     useStudioStore.setState({ startupHydrated: false })
-    host.getOfficialBlueprint.mockRejectedValue(new Error("detail"))
+    host.getBlueprint.mockRejectedValue(new Error("detail"))
     host.listSettings.mockResolvedValueOnce({
       [SETTING_STUDIO_SESSION]: storedSession(),
     })

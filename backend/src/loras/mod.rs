@@ -10,7 +10,7 @@ mod user;
 #[allow(unused_imports)]
 pub use catalog::{get_lora, list_loras, official_dir, open_user_loras_dir, user_dir};
 #[allow(unused_imports)]
-pub use install::{install_variant, variant_download, VariantDownload};
+pub use install::{variant_download, VariantDownload};
 #[allow(unused_imports)]
 pub use types::{LoraPack, LoraVariant, LoraVariantInfo, SaveUserLoraArgs};
 #[allow(unused_imports)]

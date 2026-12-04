@@ -2,11 +2,10 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default desktop capabilities",
-  "windows": ["main", "creator-comfy"],
+  "windows": ["main"],
   "permissions": [
     "core:default",
     "core:event:default",
-    "core:webview:allow-create-webview-window",
     "core:window:allow-set-focus",
     "core:window:allow-close",
     "core:window:allow-destroy",

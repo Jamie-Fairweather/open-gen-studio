@@ -18,8 +18,6 @@ pub use crud::{
 };
 pub(crate) use install::format_bytes;
 pub(crate) use install::install_custom_nodes;
-#[allow(unused_imports)]
-pub use install::install_models;
 pub(crate) use install::model_dest;
 #[allow(unused_imports)]
 pub use list::{enqueue_size_probe, list_blueprints};

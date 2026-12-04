@@ -4,7 +4,6 @@ use crate::blueprints::open_path_in_os;
 use crate::comfy;
 use crate::db::{RuntimeInstall, RuntimeInstallState, RuntimeStatus};
 use crate::download_manager::{self, DownloadSpec, EnsureOpts};
-use crate::prompt_tools;
 use crate::relocating;
 use crate::upscale;
 use std::path::Path;
@@ -300,17 +299,6 @@ pub async fn runtime_pins_status(app: AppHandle) -> Result<crate::pins::RuntimeP
             comfy_build_expected: comfy::portable_kind_for_app(&app).ok(),
             comfy_build_installed,
         })
-    })
-    .await
-}
-
-/// `POST /free` to ComfyUI (up to 60 s).
-#[tauri::command]
-#[specta::specta]
-pub async fn free_comfy_vram(app: AppHandle) -> Result<(), String> {
-    run_blocking(move || {
-        let state = app.state::<AppState>();
-        prompt_tools::free_comfy_vram(&app, &state.db, &state.processes)
     })
     .await
 }

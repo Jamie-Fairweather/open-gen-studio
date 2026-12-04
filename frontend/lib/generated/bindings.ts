@@ -46,18 +46,6 @@ export const commands = {
   clearJobHistory: (deleteGallery: boolean) =>
     __TAURI_INVOKE<null>("clear_job_history", { deleteGallery }),
   listGallery: () => __TAURI_INVOKE<GalleryItem[]>("list_gallery"),
-  addGalleryItem: (
-    path: string,
-    jobId: string | null,
-    thumbnailPath: string | null,
-    metadataJson: string | null
-  ) =>
-    __TAURI_INVOKE<GalleryItem>("add_gallery_item", {
-      path,
-      jobId,
-      thumbnailPath,
-      metadataJson,
-    }),
   deleteGalleryItem: (id: string) =>
     __TAURI_INVOKE<null>("delete_gallery_item", { id }),
   /**  Reveal a gallery file in the OS file manager, or open the gallery folder. */
@@ -76,16 +64,6 @@ export const commands = {
   /**  OS spell suggestions for the custom editable context menu (empty if correct / unavailable). */
   spellcheckSuggestions: (word: string) =>
     __TAURI_INVOKE<string[]>("spellcheck_suggestions", { word }),
-  downloadUrl: (
-    url: string,
-    relativePath: string,
-    expectedSha256: string | null
-  ) =>
-    __TAURI_INVOKE<string>("download_url", {
-      url,
-      relativePath,
-      expectedSha256,
-    }),
   listRuntimes: () => __TAURI_INVOKE<RuntimeInstall[]>("list_runtimes"),
   /**
    *  Force-reinstall the pinned portable via the Download Manager (Settings → Reinstall).
@@ -111,22 +89,12 @@ export const commands = {
   /**  Expected vs installed pins for ComfyUI + managed custom nodes (Settings). */
   runtimePinsStatus: () =>
     __TAURI_INVOKE<RuntimePinsStatus>("runtime_pins_status"),
-  listOfficialBlueprints: () =>
-    __TAURI_INVOKE<Blueprint[]>("list_official_blueprints"),
   listBlueprints: () => __TAURI_INVOKE<Blueprint[]>("list_blueprints"),
-  /**  Enqueue blueprint install via Download Manager (soft / non-blocking). */
-  installOfficialBlueprint: (id: string) =>
-    __TAURI_INVOKE<null>("install_official_blueprint", { id }),
   /**  Remove weight files for a blueprint that are unused by other installed packs. */
   uninstallBlueprint: (id: string) =>
     __TAURI_INVOKE<UninstallSummary>("uninstall_blueprint", { id }),
-  cancelBlueprintInstall: () =>
-    __TAURI_INVOKE<null>("cancel_blueprint_install"),
   listLoras: () => __TAURI_INVOKE<LoraPack[]>("list_loras"),
   getLora: (id: string) => __TAURI_INVOKE<LoraPack>("get_lora", { id }),
-  /**  Enqueue LoRA variant install via Download Manager. */
-  installLoraVariant: (id: string, arch: RecipeArch) =>
-    __TAURI_INVOKE<null>("install_lora_variant", { id, arch }),
   /**  Remove a LoRA variant weight file if unused by other ready variants. */
   uninstallLoraVariant: (id: string, arch: RecipeArch) =>
     __TAURI_INVOKE<UninstallSummary>("uninstall_lora_variant", { id, arch }),
@@ -140,19 +108,9 @@ export const commands = {
   clearUserLoraThumbnail: (id: string) =>
     __TAURI_INVOKE<null>("clear_user_lora_thumbnail", { id }),
   listUpscalers: () => __TAURI_INVOKE<UpscaleModelInfo[]>("list_upscalers"),
-  /**  Enqueue upscale weight install via Download Manager. */
-  installUpscaler: (id: string) =>
-    __TAURI_INVOKE<null>("install_upscaler", { id }),
-  /**  Ensure Ultimate SD Upscale is at the app-pinned commit. */
-  ensureUsduNode: () => __TAURI_INVOKE<null>("ensure_usdu_node"),
   usduNodeReady: () => __TAURI_INVOKE<boolean>("usdu_node_ready"),
-  /**  Ensure SUPIR custom node is at the app-pinned commit + deps. */
-  ensureSupirNode: () => __TAURI_INVOKE<null>("ensure_supir_node"),
-  supirNodeReady: () => __TAURI_INVOKE<boolean>("supir_node_ready"),
   listModelFiles: () => __TAURI_INVOKE<ModelFileEntry[]>("list_model_files"),
   openModelsDir: () => __TAURI_INVOKE<string>("open_models_dir"),
-  getOfficialBlueprint: (id: string) =>
-    __TAURI_INVOKE<BlueprintDetail>("get_official_blueprint", { id }),
   getBlueprint: (id: string) =>
     __TAURI_INVOKE<BlueprintDetail>("get_blueprint", { id }),
   saveUserBlueprint: (args: SaveUserBlueprintArgs) =>
@@ -168,18 +126,6 @@ export const commands = {
   /**  Open an http(s) URL in the user's default system browser. */
   openExternalUrl: (url: string) =>
     __TAURI_INVOKE<null>("open_external_url", { url }),
-  creatorEnsureComfy: () => __TAURI_INVOKE<string>("creator_ensure_comfy"),
-  creatorOpenComfy: () => __TAURI_INVOKE<string>("creator_open_comfy"),
-  creatorCaptureWorkflow: () =>
-    __TAURI_INVOKE<CapturedWorkflow>("creator_capture_workflow"),
-  creatorSuggestPackaging: (
-    workflow: any,
-    embeddedModels: EmbeddedModel[] | null
-  ) =>
-    __TAURI_INVOKE<PackagingSuggestions>("creator_suggest_packaging", {
-      workflow,
-      embeddedModels,
-    }),
   /**  Resolve a model page/file URL (Hugging Face, CivitAI, direct) to a download URL + filename. */
   resolveModelUrl: (url: string) =>
     __TAURI_INVOKE<ResolvedModelUrl>("resolve_model_url", { url }),
@@ -193,8 +139,6 @@ export const commands = {
   cancelJob: (id: string) => __TAURI_INVOKE<Job>("cancel_job", { id }),
   /**  The GPU queue: the running or paused job first, then the waiting jobs in order. */
   listJobQueue: () => __TAURI_INVOKE<JobQueueSnapshot>("list_job_queue"),
-  /**  `POST /free` to ComfyUI (up to 60 s). */
-  freeComfyVram: () => __TAURI_INVOKE<null>("free_comfy_vram"),
   listPromptToolWeights: () =>
     __TAURI_INVOKE<PromptToolWeightInfo[]>("list_prompt_tool_weights"),
   /**  Enqueue Prompt Tools provider install via Download Manager. */
@@ -238,17 +182,6 @@ export const events = {
 }
 
 /* Types */
-/**  Scalar widget input on a Comfy API workflow node (bindable to a UI slot). */
-export type BindableInput = {
-  nodeId: string
-  input: string
-  classType: string
-  /**  "number" | "string" | "boolean" */
-  kind: string
-  current: any
-  title?: string | null
-}
-
 export type Blueprint = {
   /**
    *  Id the app uses for this pack: the folder id, or `official@<id>` for an Official
@@ -336,11 +269,6 @@ export type BlueprintProgress = {
   downloaded?: number | null
   /**  Expected total bytes for all models in this install (when known). */
   total?: number | null
-}
-
-export type CapturedWorkflow = {
-  workflow: any
-  embeddedModels?: EmbeddedModel[]
 }
 
 /**  One downloadable file suggested for a RecipeArch (latest published version). */
@@ -463,16 +391,6 @@ export type DownloadStepView = {
   bytesDone: number
   bytesTotal: number | null
   error: string | null
-}
-
-/**
- *  Model download metadata embedded in ComfyUI workflows / node properties
- *  (same source as the Missing Models "Copy URL" / Download buttons).
- */
-export type EmbeddedModel = {
-  name: string
-  url?: string
-  directory?: string
 }
 
 /**
@@ -693,12 +611,6 @@ export type ModelFileEntry = {
 }
 
 export type NvidiaVariant = "modern" | "cu126"
-
-export type PackagingSuggestions = {
-  models: SuggestedModel[]
-  controls: SuggestedControl[]
-  bindableInputs: BindableInput[]
-}
 
 export type PinStatus = {
   id: string
@@ -921,28 +833,6 @@ export type SetDataDirResult = {
   path: string
   needsRestart: boolean
   migrated: boolean
-}
-
-export type SuggestedControl = {
-  id: string
-  type: string
-  nodeId?: string
-  input?: string
-  label: string
-  group: string
-  default?: any
-  /**  Pre-checked in the Save dialog. */
-  include: boolean
-  /**  Required for the blueprint - locked in the Save dialog (always saved). */
-  fixed?: boolean
-}
-
-export type SuggestedModel = {
-  filename: string
-  path: string
-  url?: string
-  /**  True when the download URL is a gated Hugging Face repo (needs token). */
-  gated?: boolean
 }
 
 export type SystemSpecs = {

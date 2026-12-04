@@ -12,7 +12,6 @@ const commands = vi.hoisted(() => ({
   clearJobQueue: vi.fn(async () => {}),
   deleteJobHistoryItem: vi.fn(async () => {}),
   clearJobHistory: vi.fn(async () => {}),
-  freeComfyVram: vi.fn(async () => {}),
 }))
 
 vi.mock("@/lib/generated/bindings", () => ({ commands }))
@@ -22,7 +21,6 @@ import {
   clearJobHistory,
   clearJobQueue,
   deleteJobHistoryItem,
-  freeComfyVram,
   generateImage,
   listJobHistory,
   listJobQueue,
@@ -49,7 +47,6 @@ describe("generate host wrappers", () => {
     await clearJobQueue()
     await deleteJobHistoryItem("j1", true)
     await clearJobHistory(false)
-    await freeComfyVram()
-    expect(commands.freeComfyVram).toHaveBeenCalled()
+    expect(commands.clearJobHistory).toHaveBeenCalledWith(false)
   })
 })

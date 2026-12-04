@@ -1,7 +1,7 @@
 "use client"
 
-import { ImagePlusIcon, XIcon } from "lucide-react"
-import { useEffect, useRef, type ChangeEvent } from "react"
+import { ClipboardPasteIcon, ImagePlusIcon, XIcon } from "lucide-react"
+import { useEffect, useRef, type ChangeEvent, type ClipboardEvent } from "react"
 import { Button } from "@/components/ui/button"
 import {
   Frame,
@@ -40,6 +40,11 @@ export type StyleReferenceControlsProps = {
   onStrengthChange: (strength: number) => void
   /** A picked image file to take the look of (the store saves and checks it). */
   onFile: (file: File) => void
+  /**
+   * Take the look of the image on the clipboard (the store reads, saves and
+   * checks it): the Paste button, and Ctrl+V while the frame has focus.
+   */
+  onPasteImage: () => void
   /** Take no picture's look again. */
   onClear: () => void
   /** The catalog's ControlNet and style models; null until they are listed. */
@@ -70,6 +75,7 @@ export function StyleReferenceControls({
   strength,
   onStrengthChange,
   onFile,
+  onPasteImage,
   onClear,
   catalog,
   busyIds,
@@ -93,6 +99,29 @@ export function StyleReferenceControls({
     e.target.value = ""
     if (file) onFile(file)
   }
+
+  // Ctrl+V while the frame has focus takes the clipboard's image, as Paste
+  // does. Not from a dialog portalled out of it (React bubbles those here
+  // too): an Uninstall confirm is not the style picture.
+  const onPasteKey = (e: ClipboardEvent<HTMLDivElement>) => {
+    if (disabled || !e.currentTarget.contains(e.target as Node)) return
+    e.preventDefault()
+    onPasteImage()
+  }
+
+  const pasteButton = (
+    <Button
+      type="button"
+      size="sm"
+      variant="secondary"
+      className="flex-1"
+      onClick={onPasteImage}
+      disabled={disabled}
+    >
+      <ClipboardPasteIcon className="size-3.5" />
+      Paste
+    </Button>
+  )
 
   const removeButton = (
     <Button
@@ -131,7 +160,7 @@ export function StyleReferenceControls({
   // Flux Redux runs on core nodes: the IP-Adapter node is only this arch's to offer.
   const node = style === "fluxRedux" ? null : ipAdapterNode
   return (
-    <Frame className="w-full bg-accent/70">
+    <Frame className="w-full bg-accent/70" onPaste={onPasteKey}>
       <FrameHeader className="px-3 py-2.5">
         <FrameTitle>Style reference</FrameTitle>
       </FrameHeader>
@@ -152,16 +181,20 @@ export function StyleReferenceControls({
               Take the look of a picture: its colours, light and brushwork. What
               the image shows still comes from your prompt.
             </FrameDescription>
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              onClick={pick}
-              disabled={disabled}
-            >
-              <ImagePlusIcon className="size-3.5" />
-              Add a picture
-            </Button>
+            <div className="flex gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                className="flex-[2]"
+                onClick={pick}
+                disabled={disabled}
+              >
+                <ImagePlusIcon className="size-3.5" />
+                Add a picture
+              </Button>
+              {pasteButton}
+            </div>
           </div>
         ) : (
           <div className="flex flex-col gap-3">
@@ -185,6 +218,7 @@ export function StyleReferenceControls({
                 <ImagePlusIcon className="size-3.5" />
                 Change
               </Button>
+              {pasteButton}
               {removeButton}
             </div>
 

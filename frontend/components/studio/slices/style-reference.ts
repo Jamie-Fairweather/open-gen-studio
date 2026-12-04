@@ -9,9 +9,12 @@ import { imageFileProblem } from "@/lib/host/raw-image"
 import { notifyHostError } from "@/lib/host-error"
 import { notifyError, notifyInfo } from "@/lib/notify"
 import type { StudioStore } from "../studio-store-types"
+import { pasteClipboardImage } from "./paste-image"
 
 /** One toast for style-picture problems, so a new one replaces the last. */
 const STYLE_IMAGE_TOAST_ID = "style-image"
+/** Said when a style picture is added in the browser preview. */
+const STYLE_DESKTOP_ONLY = "A style reference needs the desktop app."
 
 /**
  * Style reference for the studio store: the picture whose look the next
@@ -36,6 +39,11 @@ export type StyleReferenceSlice = {
    * toast) anything but a PNG, JPEG or WebP image of a sane size.
    */
   handleStyleImageFile: (file: File) => Promise<void>
+  /**
+   * Save the image on the clipboard (Paste, or Ctrl+V on the frame) and take
+   * its look. Says so when there is none.
+   */
+  handleStyleImagePaste: () => Promise<void>
 }
 
 /** Zustand slice: the style reference picture and its strength. */
@@ -62,11 +70,7 @@ export const createStyleReferenceSlice: StateCreator<
 
   handleStyleImageFile: async (file) => {
     if (!isTauri()) {
-      notifyInfo(
-        "Desktop app only",
-        "A style reference needs the desktop app.",
-        STYLE_IMAGE_TOAST_ID
-      )
+      notifyInfo("Desktop app only", STYLE_DESKTOP_ONLY, STYLE_IMAGE_TOAST_ID)
       return
     }
     const problem = imageFileProblem(file)
@@ -82,5 +86,14 @@ export const createStyleReferenceSlice: StateCreator<
     } catch (e) {
       notifyHostError(e, "Can't use that picture", { id: STYLE_IMAGE_TOAST_ID })
     }
+  },
+
+  handleStyleImagePaste: async () => {
+    const path = await pasteClipboardImage({
+      title: "Can't use that picture",
+      id: STYLE_IMAGE_TOAST_ID,
+      desktopOnly: STYLE_DESKTOP_ONLY,
+    })
+    if (path) get().setStyleImage({ path, sourceId: null })
   },
 })

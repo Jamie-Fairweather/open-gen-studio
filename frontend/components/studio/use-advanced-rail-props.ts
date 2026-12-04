@@ -66,6 +66,7 @@ export function useAdvancedRailProps() {
       controlNetModels: s.controlNetModels,
       setControlImage: s.setControlImage,
       handleControlImageFile: s.handleControlImageFile,
+      handleControlImagePaste: s.handleControlImagePaste,
       loadControlNetModels: s.loadControlNetModels,
       openControlNetModelsFolder: s.openControlNetModelsFolder,
       controlPreprocess: s.controlPreprocess,
@@ -85,6 +86,7 @@ export function useAdvancedRailProps() {
       styleStrength: s.styleStrength,
       setStyleStrength: s.setStyleStrength,
       handleStyleImageFile: s.handleStyleImageFile,
+      handleStyleImagePaste: s.handleStyleImagePaste,
     }))
   )
   const controlModelBusyIds = useStudioSelector(selectControlModelBusyIds)

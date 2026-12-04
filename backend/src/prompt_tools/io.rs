@@ -301,8 +301,9 @@ fn stage_into(
     Ok(staged)
 }
 
-/// Save an image from the webview (upload / paste / drop) for Image-to-Prompt and return
-/// its path. Its type comes from its bytes.
+/// Save an image from the webview (upload / paste / drop) for Image to Prompt or one of the
+/// Studio's image inputs (the Vary start image, the style reference picture, the ControlNet
+/// control image) and return its path. Its type comes from its bytes.
 ///
 /// # Errors
 /// When `bytes` is empty, too large or not a PNG, JPEG or WebP image, or the file can't be
@@ -312,32 +313,71 @@ pub fn save_temp_image(app: &AppHandle, bytes: &[u8]) -> Result<String, String> 
     Ok(path.display().to_string())
 }
 
-/// Save the image on the system clipboard as an upload and return its path, or `None` when
-/// the clipboard holds no image. A copied image file (File Explorer's Copy) is taken as is;
-/// a copied picture (a browser's Copy image, a screenshot) is saved as a PNG.
+/// Save the image on the system clipboard as an upload, like [`save_temp_image`] (the same
+/// folder, checks and cleanup, for Image to Prompt and the Studio's image inputs alike), and
+/// return its path, or `None` when the clipboard holds no image. A copied image file (File
+/// Explorer's Copy) is taken as is; a copied picture (a browser's Copy image, a screenshot)
+/// is saved as a PNG.
 ///
 /// # Errors
 /// When the clipboard can't be opened, the copied file can't be read or isn't a PNG, JPEG
 /// or WebP image, or the upload can't be written.
 pub fn paste_clipboard_image(app: &AppHandle) -> Result<Option<String>, String> {
+    let Some(copied) = read_clipboard()? else {
+        return Ok(None);
+    };
+    let path = save_copied(&uploads_dir(app)?, copied)?;
+    Ok(Some(path.display().to_string()))
+}
+
+/// What Paste can take from the clipboard.
+enum Copied {
+    /// A file copied in the file manager.
+    File(PathBuf),
+    /// A copied picture, `width` x `height` RGBA pixels.
+    Picture {
+        width: usize,
+        height: usize,
+        rgba: Vec<u8>,
+    },
+}
+
+/// The image on the system clipboard: the first copied file, else a copied picture, else
+/// `None`.
+fn read_clipboard() -> Result<Option<Copied>, String> {
     let mut clipboard =
         arboard::Clipboard::new().map_err(|e| format!("clipboard unavailable: {e}"))?;
-    let bytes = if let Some(file) = clipboard
+    if let Some(file) = clipboard
         .get()
         .file_list()
         .ok()
         .and_then(|files| files.into_iter().next())
     {
-        read_copied_file(&file)?
-    } else {
-        match clipboard.get_image() {
-            Ok(image) => clipboard_png(image.width, image.height, &image.bytes)?,
-            Err(arboard::Error::ContentNotAvailable) => return Ok(None),
-            Err(e) => return Err(format!("couldn't read the clipboard: {e}")),
-        }
+        return Ok(Some(Copied::File(file)));
+    }
+    match clipboard.get_image() {
+        Ok(image) => Ok(Some(Copied::Picture {
+            width: image.width,
+            height: image.height,
+            rgba: image.bytes.into_owned(),
+        })),
+        Err(arboard::Error::ContentNotAvailable) => Ok(None),
+        Err(e) => Err(format!("couldn't read the clipboard: {e}")),
+    }
+}
+
+/// Save what was copied into `dir` as an upload: a copied file as it is, a picture as a PNG.
+/// Both pass the same type and size checks as any other upload.
+fn save_copied(dir: &Path, copied: Copied) -> Result<PathBuf, String> {
+    let bytes = match copied {
+        Copied::File(path) => read_copied_file(&path)?,
+        Copied::Picture {
+            width,
+            height,
+            rgba,
+        } => clipboard_png(width, height, rgba)?,
     };
-    let path = save_upload(&uploads_dir(app)?, &bytes)?;
-    Ok(Some(path.display().to_string()))
+    save_upload(dir, &bytes)
 }
 
 /// The bytes of a file copied in the file manager, refused before reading when too large.
@@ -350,11 +390,11 @@ fn read_copied_file(path: &Path) -> Result<Vec<u8>, String> {
 }
 
 /// Encode a clipboard picture (`width` x `height`, RGBA) as a PNG.
-fn clipboard_png(width: usize, height: usize, rgba: &[u8]) -> Result<Vec<u8>, String> {
+fn clipboard_png(width: usize, height: usize, rgba: Vec<u8>) -> Result<Vec<u8>, String> {
     let (Ok(w), Ok(h)) = (u32::try_from(width), u32::try_from(height)) else {
         return Err("the clipboard image is too large".into());
     };
-    let image = image::RgbaImage::from_raw(w, h, rgba.to_vec())
+    let image = image::RgbaImage::from_raw(w, h, rgba)
         .ok_or_else(|| "the clipboard image is damaged".to_string())?;
     let mut out = std::io::Cursor::new(Vec::new());
     image
@@ -575,25 +615,84 @@ mod tests {
     fn a_clipboard_picture_is_saved_as_a_png() {
         let dir = tmp("paste");
         // 2 x 1 RGBA: one red and one see-through pixel.
-        let png = clipboard_png(2, 1, &[255, 0, 0, 255, 0, 0, 0, 0]).unwrap();
-        let saved = save_upload(&dir, &png).unwrap();
+        let picture = Copied::Picture {
+            width: 2,
+            height: 1,
+            rgba: vec![255, 0, 0, 255, 0, 0, 0, 0],
+        };
+        let saved = save_copied(&dir, picture).unwrap();
         assert!(saved.to_string_lossy().ends_with(".png"));
         let back = image::open(&saved).unwrap().to_rgba8();
         assert_eq!(back.dimensions(), (2, 1));
         assert_eq!(back.get_pixel(0, 0).0, [255, 0, 0, 255]);
         // Too few bytes for the size it claims.
-        assert!(clipboard_png(4, 4, &[0; 3]).is_err());
+        assert!(clipboard_png(4, 4, vec![0; 3]).is_err());
 
         // A copied file is read as it is, and refused when it isn't an image we take.
         let file = dir.join("copied.jfif");
         fs::write(&file, encoded(ImageFormat::Jpeg, 2, 2)).unwrap();
-        let bytes = read_copied_file(&file).unwrap();
-        assert!(save_upload(&dir, &bytes)
+        assert!(save_copied(&dir, Copied::File(file))
             .unwrap()
             .to_string_lossy()
             .ends_with(".jpg"));
         assert!(read_copied_file(&dir.join("missing.png")).is_err());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_pasted_image_is_an_upload_like_any_other() {
+        let dir = tmp("paste-shared");
+        let outside = tmp("paste-shared-src");
+        // Pasted for the Vary start image, the style reference and the ControlNet image:
+        // each is an upload in the one uploads folder, so a queued job that reads it keeps
+        // it and the sweep deletes it once nothing does.
+        let pasted: Vec<PathBuf> = (0..3)
+            .map(|_| {
+                let picture = Copied::Picture {
+                    width: 1,
+                    height: 1,
+                    rgba: vec![0, 0, 255, 255],
+                };
+                save_copied(&dir, picture).unwrap()
+            })
+            .collect();
+        assert!(pasted.iter().all(|p| is_upload(&dir, p)));
+        let path = |i: usize| pasted[i].display().to_string();
+        let queued = Job {
+            params_json: serde_json::json!({
+                "blueprintId": "sdxl-base",
+                "values": {
+                    "img2img": { "path": path(0) },
+                    "styleReference": { "path": path(1), "strength": 0.6 },
+                    "controlnet": {
+                        "path": path(2), "controlType": "depth", "model": "d.safetensors"
+                    }
+                }
+            })
+            .to_string(),
+            ..job(JobKind::Generate, "")
+        };
+        assert!(unused_uploads(&dir, &paths_in_use(&[queued])).is_empty());
+        let mut swept = unused_uploads(&dir, &HashSet::new());
+        swept.sort();
+        let mut all = pasted.clone();
+        all.sort();
+        assert_eq!(swept, all);
+
+        // The same checks as an upload: a copied file that isn't an image we take, or one
+        // over the size cap (refused before it is read), saves nothing.
+        let text = outside.join("notes.png");
+        fs::write(&text, b"just text").unwrap();
+        assert!(save_copied(&dir, Copied::File(text)).is_err());
+        let huge = outside.join("huge.png");
+        fs::File::create(&huge)
+            .unwrap()
+            .set_len(image_bytes::MAX_IMAGE_BYTES as u64 + 1)
+            .unwrap();
+        assert!(save_copied(&dir, Copied::File(huge)).is_err());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&outside);
     }
 
     #[test]

@@ -35,7 +35,8 @@ pub async fn ensure_prompt_tools_provider(
     .await
 }
 
-/// Save an image the user dropped, pasted or picked for Image to Prompt; returns its path.
+/// Save an image the user dropped, pasted or picked for Image to Prompt or one of the
+/// Studio's image inputs (Vary start image, style reference, ControlNet image); returns its path.
 /// Only PNG, JPEG and WebP up to 50 MB are accepted, judged by the bytes. The image is the
 /// raw request body: call `saveTempToolImage` in `lib/host`, not this binding.
 #[tauri::command]
@@ -44,8 +45,9 @@ pub async fn save_temp_tool_image(app: AppHandle, body: RawBody) -> Result<Strin
     run_blocking(move || prompt_tools::save_temp_image(&app, &body.into_image_bytes()?)).await
 }
 
-/// Save the image on the system clipboard for Image to Prompt; returns its path, or null
-/// when the clipboard holds no image.
+/// Save the image on the system clipboard as an upload, like `save_temp_tool_image` (the
+/// Paste of Image to Prompt and of the Studio's start, style and control images); returns
+/// its path, or null when the clipboard holds no image.
 #[tauri::command]
 #[specta::specta]
 pub async fn paste_tool_image(app: AppHandle) -> Result<Option<String>, String> {

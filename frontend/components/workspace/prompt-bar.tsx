@@ -11,7 +11,12 @@ import {
   SparklesIcon,
   WandSparklesIcon,
 } from "lucide-react"
-import type { CSSProperties, DragEvent, KeyboardEvent } from "react"
+import type {
+  ClipboardEvent,
+  CSSProperties,
+  DragEvent,
+  KeyboardEvent,
+} from "react"
 import { useEffect, useId, useState } from "react"
 import { useShallow } from "zustand/react/shallow"
 import {
@@ -100,6 +105,12 @@ type PromptBarProps = {
    * and the bar takes no dropped images.
    */
   onStartImageFile?: (file: File) => void
+  /**
+   * Start from the image on the clipboard: the Vary control's Paste, Ctrl+V on
+   * it, and Ctrl+V in the prompt box when the clipboard holds an image and no
+   * text. Only offered alongside `onStartImageFile`.
+   */
+  onPasteStartImage?: () => void
   /** The start image as the webview loads it; null starts from noise. */
   startImageSrc?: string | null
   /** How much of the start image a Vary redraws. */
@@ -121,6 +132,16 @@ type PromptBarProps = {
 /** True when a drag carries files (not text or a link). */
 function dragHasFiles(e: DragEvent): boolean {
   return Array.from(e.dataTransfer?.types ?? []).includes("Files")
+}
+
+/**
+ * True when a paste carries an image (a copied picture or file) and no text,
+ * so Ctrl+V in the prompt box starts from it instead of typing nothing.
+ */
+function pasteHasImageOnly(e: ClipboardEvent): boolean {
+  const data = e.clipboardData
+  if (!data || data.getData("text/plain")) return false
+  return Array.from(data.types ?? []).includes("Files")
 }
 
 /** Presentational generate bar. Does not subscribe to the store — pair with StudioPromptBar. */
@@ -149,6 +170,7 @@ export function PromptBar({
   onOpenPromptEnhancer,
   onUsePrompt,
   onStartImageFile,
+  onPasteStartImage,
   startImageSrc = null,
   varyStrength = IMG2IMG_DENOISE_DEFAULT,
   onVaryStrengthChange,
@@ -201,6 +223,17 @@ export function PromptBar({
     setDropping(false)
     const file = e.dataTransfer.files?.[0]
     if (file) onStartImageFile?.(file)
+  }
+
+  // Like a drop on the bar: an image pasted into the prompt (with no text to
+  // type) becomes the start image. The host reads the clipboard itself, so a
+  // file copied in the file manager works too.
+  const pastePromptImage =
+    takesDrop && onPasteStartImage ? onPasteStartImage : null
+  function onPromptPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
+    if (!pastePromptImage || !pasteHasImageOnly(e)) return
+    e.preventDefault()
+    pastePromptImage()
   }
 
   if (queuePulseToken !== pulseEpoch) {
@@ -294,6 +327,7 @@ export function PromptBar({
             }
             value={prompt}
             onChange={(e) => onPromptChange(e.target.value)}
+            onPaste={onPromptPaste}
             placeholder={
               canGenerate
                 ? "Describe the image you want to create."
@@ -573,6 +607,7 @@ export function PromptBar({
               disabled={!canGenerate}
               onStrengthChange={(n) => onVaryStrengthChange?.(n)}
               onFile={onStartImageFile}
+              onPasteImage={onPasteStartImage}
               onClear={() => onClearStartImage?.()}
               onImageSize={onStartImageSize}
               mode={varyMode}
@@ -785,6 +820,7 @@ export function StudioPromptBar() {
       setStartImage: s.setStartImage,
       fitSizeToStartImage: s.fitSizeToStartImage,
       handleStartImageFile: s.handleStartImageFile,
+      handleStartImagePaste: s.handleStartImagePaste,
       setInpaintEditorOpen: s.setInpaintEditorOpen,
     }))
   )
@@ -826,6 +862,14 @@ export function StudioPromptBar() {
       onStartImageFile={
         prompt.canVary
           ? (file) => void prompt.handleStartImageFile(file)
+          : undefined
+      }
+      onPasteStartImage={
+        prompt.canVary
+          ? () => {
+              // The paste shows its own failure.
+              prompt.handleStartImagePaste().catch(() => {})
+            }
           : undefined
       }
       startImageSrc={startImage ? gallerySrc(startImage.path) : null}

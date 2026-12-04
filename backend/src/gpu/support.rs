@@ -176,6 +176,7 @@ mod tests {
             compute_cap: None,
             cuda_version: None,
             integrated: false,
+            cuda_index: None,
             unsupported_reason: None,
         }
     }

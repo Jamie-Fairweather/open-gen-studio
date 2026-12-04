@@ -27,6 +27,7 @@ export default function SettingsStudioPage() {
       onInstallComfy: s.handleInstallComfy,
       onStartComfy: s.handleStartComfy,
       onStopComfy: s.handleStopComfy,
+      onRestartComfy: s.handleRestartComfy,
       hasHfToken: s.hasHfToken,
       hfToken: s.hfToken,
       setHfToken: s.setHfToken,
@@ -65,6 +66,7 @@ export default function SettingsStudioPage() {
         onInstallComfy={() => void settings.onInstallComfy().catch(() => {})}
         onStartComfy={() => void settings.onStartComfy()}
         onStopComfy={() => void settings.onStopComfy()}
+        onRestartComfy={() => void settings.onRestartComfy()}
         hasHfToken={settings.hasHfToken}
         hfToken={settings.hfToken}
         onHfTokenChange={(value) => {

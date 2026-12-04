@@ -96,6 +96,16 @@ function defaultImpls() {
       makeRuntimeInstall({ installState: "installing" }),
     startComfyui: async () => makeRuntimeInstall({ status: "running" }),
     stopComfyui: async () => makeRuntimeInstall({ status: "stopped" }),
+    comfyLaunchOptions: async () => ({
+      saved: { lowVram: false, cudaDevice: null, disableMetadata: false },
+      running: null,
+      restartNeeded: false,
+    }),
+    setComfyLaunchOptions: async (options: Host.LaunchOptions) => ({
+      saved: options,
+      running: null,
+      restartNeeded: false,
+    }),
     usduNodeReady: async () => false,
     defaultUsduSteps: () => 8,
     defaultUsduDenoise: () => 0.15,

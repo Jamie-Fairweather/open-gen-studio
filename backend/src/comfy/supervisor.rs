@@ -8,6 +8,7 @@
 //! (`comfy::process::mark_nodes_changed`), and [`ensure_running`] restarts it before the next
 //! job uses it. pip never runs while it is up: see [`stop_for_pip`].
 
+use super::launch::{ComfyLaunchState, LaunchOptions};
 use super::paths::{emit_progress, ProcessState, RuntimeStage, ENGINE};
 use super::process::{self, Watch, START_STOPPED};
 use crate::commands::AppState;
@@ -59,10 +60,41 @@ pub enum StartReason {
     /// ComfyUI runs, but custom nodes were installed or changed since it started, and it
     /// loads them only at start.
     NodesChanged,
+    /// ComfyUI runs, but the launch options in Settings changed since it started.
+    LaunchOptionsChanged,
+}
+
+/// Why the running ComfyUI must restart before the next job, if it must.
+fn restart_reason(
+    db: &Mutex<Db>,
+    processes: &Mutex<ProcessState>,
+) -> Result<Option<StartReason>, String> {
+    if process::needs_reload(processes)? {
+        return Ok(Some(StartReason::NodesChanged));
+    }
+    let saved = LaunchOptions::load(&*db.lock().map_err(|e| e.to_string())?)?;
+    Ok(process::launch_options_changed(processes, &saved)?
+        .then_some(StartReason::LaunchOptionsChanged))
+}
+
+/// The saved launch options and the ones the running ComfyUI started with (Settings).
+///
+/// # Errors
+/// The settings can't be read, or the process lock is poisoned.
+pub fn launch_state(
+    db: &Mutex<Db>,
+    processes: &Mutex<ProcessState>,
+) -> Result<ComfyLaunchState, String> {
+    let saved = LaunchOptions::load(&*db.lock().map_err(|e| e.to_string())?)?;
+    Ok(ComfyLaunchState::new(
+        saved,
+        process::running_launch_options(processes)?,
+    ))
 }
 
 /// Port of the ComfyUI this app spawned, starting it first when it isn't up, and restarting
-/// it first when custom nodes changed since it started. Never a server that merely answers on
+/// it first when custom nodes or the Settings launch options changed since it started (see
+/// [`StartReason`]). Never a server that merely answers on
 /// some port (e.g. the user's own ComfyUI).
 ///
 /// `on_start` is called once, before a slow (re)start, so the caller can say what is going
@@ -84,9 +116,9 @@ pub fn ensure_running(
     runtime: &RuntimeInstall,
     on_start: impl FnOnce(StartReason),
 ) -> Result<u16, String> {
-    if process::needs_reload(processes)? {
-        log::info!("custom nodes changed since ComfyUI started; restarting it to load them");
-        on_start(StartReason::NodesChanged);
+    if let Some(reason) = restart_reason(db, processes)? {
+        log::info!("restarting ComfyUI before the next job: {reason:?}");
+        on_start(reason);
         // A restart gets a fresh port.
         process::stop(processes)?;
     } else if let Some(port) = process::healthy_port(processes)? {

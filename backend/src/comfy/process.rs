@@ -1,5 +1,7 @@
+use super::launch::{self, LaunchOptions};
 use super::os_process::{self, ComfyJob};
 use crate::comfy::paths::{ComfyInstance, ProcessState};
+use crate::commands::AppState;
 use crate::db::RuntimeInstall;
 use crate::process_cmd;
 use serde_json::Value;
@@ -11,7 +13,7 @@ use std::process::{ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::time::Duration;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 /// ComfyUI stdout/stderr log, written in the portable root on every spawn.
 pub const LOG_FILE_NAME: &str = "oga-comfyui.log";
@@ -91,8 +93,42 @@ pub fn start_unless_stopped(
         processes,
         stops_seen,
         || preflight(app, processes, runtime),
-        |root, guard| spawn_locked(app, guard, &root),
+        |prepared, guard| spawn_locked(app, guard, prepared),
     )
+}
+
+/// True while our ComfyUI is running with other launch options than `saved`, so it must
+/// restart before they apply.
+///
+/// # Errors
+/// The process lock is poisoned, or the OS can't report the child's state.
+pub fn launch_options_changed(
+    processes: &Mutex<ProcessState>,
+    saved: &LaunchOptions,
+) -> Result<bool, String> {
+    let mut guard = processes.lock().map_err(|e| e.to_string())?;
+    Ok(child_alive_locked(&mut guard)? && guard.launch != *saved)
+}
+
+/// The launch options our running ComfyUI started with; `None` while it isn't running.
+///
+/// # Errors
+/// The process lock is poisoned, or the OS can't report the child's state.
+pub fn running_launch_options(
+    processes: &Mutex<ProcessState>,
+) -> Result<Option<LaunchOptions>, String> {
+    let mut guard = processes.lock().map_err(|e| e.to_string())?;
+    Ok(child_alive_locked(&mut guard)?.then(|| guard.launch.clone()))
+}
+
+/// What the preflight hands the spawn.
+struct Prepared {
+    /// Portable root to run from.
+    root: PathBuf,
+    /// The saved launch options this start uses.
+    launch: LaunchOptions,
+    /// The `nvidia-smi` indexes `--cuda-device` may name (see [`LaunchOptions::args`]).
+    cuda_cards: Option<Vec<u32>>,
 }
 
 /// The start sequence, with the slow parts injected (tests use fakes): under [`START_LOCK`],
@@ -152,7 +188,8 @@ fn lock_start() -> Result<MutexGuard<'static, ()>, String> {
     }
 }
 
-/// Checks and repairs before a spawn. Returns the portable root to run from.
+/// Checks and repairs before a spawn. Returns the portable root to run from and the saved
+/// launch options.
 ///
 /// Stops between its slow steps when this thread's job control asks (a paused or cancelled
 /// GPU job, or a data-folder move); pip and git inside the steps stop on it too.
@@ -160,7 +197,7 @@ fn preflight(
     app: &AppHandle,
     processes: &Mutex<ProcessState>,
     runtime: &RuntimeInstall,
-) -> Result<PathBuf, String> {
+) -> Result<Prepared, String> {
     let stored_root = PathBuf::from(&runtime.install_path);
     if !stored_root.join("ComfyUI").join("main.py").is_file() {
         return Err("ComfyUI portable install is incomplete".into());
@@ -185,12 +222,33 @@ fn preflight(
     // long, so it runs again only when torch changed or a start failed.
     crate::download::checkpoint()?;
     super::torch_probe::ensure_torch_imports_once(app, &root)?;
-    Ok(root)
+
+    let launch = {
+        let state = app.state::<AppState>();
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        LaunchOptions::load(&db)?
+    };
+    let nvidia_build = super::paths::installed_portable_kind(&root).is_some_and(|k| k.is_nvidia());
+    let cuda_cards = if nvidia_build {
+        crate::gpu::detected_cuda_indexes()
+    } else {
+        Some(Vec::new())
+    };
+    Ok(Prepared {
+        root,
+        launch,
+        cuda_cards,
+    })
 }
 
-/// Spawn ComfyUI from `root` on a free port and track it in `guard` (the caller holds the
-/// process lock).
-fn spawn_locked(app: &AppHandle, guard: &mut ProcessState, root: &Path) -> Result<(), String> {
+/// Spawn ComfyUI from the prepared root on a free port and track it in `guard` (the caller
+/// holds the process lock).
+fn spawn_locked(
+    app: &AppHandle,
+    guard: &mut ProcessState,
+    prepared: Prepared,
+) -> Result<(), String> {
+    let root = prepared.root.as_path();
     let python = super::paths::portable_python_exe(root)?;
 
     super::paths::emit_progress(app, crate::comfy::RuntimeStage::Start, "Starting runtime…");
@@ -229,6 +287,12 @@ fn spawn_locked(app: &AppHandle, guard: &mut ProcessState, root: &Path) -> Resul
     let main_rel_s = main_rel.to_str().ok_or("invalid main.py path")?;
     let port_s = port.to_string();
     super::paths::apply_portable_path_env(&mut cmd, root);
+    // Settings' Low-VRAM / GPU / metadata choices.
+    let launch_args = prepared.launch.args(prepared.cuda_cards.as_deref());
+    if launch_args.iter().any(|a| a == launch::CUDA_DEVICE_ARG) {
+        // `--cuda-device` names the card by its nvidia-smi index (PCI bus order).
+        cmd.env("CUDA_DEVICE_ORDER", "PCI_BUS_ID");
+    }
     let child = cmd
         .args([
             "-s",
@@ -249,6 +313,7 @@ fn spawn_locked(app: &AppHandle, guard: &mut ProcessState, root: &Path) -> Resul
             // No `--enable-manager`: nothing in the app uses ComfyUI-Manager, and it would add
             // unauthenticated "install node" endpoints on localhost.
         ])
+        .args(&launch_args)
         .current_dir(root)
         .env("PYTHONNOUSERSITE", "1")
         .env("PYTHONHOME", embed)
@@ -277,6 +342,7 @@ fn spawn_locked(app: &AppHandle, guard: &mut ProcessState, root: &Path) -> Resul
     guard.instance = Some(ComfyInstance { port, input_dir });
     guard.root = Some(root.to_path_buf());
     guard.last_exit = None;
+    guard.launch = prepared.launch;
     Ok(())
 }
 

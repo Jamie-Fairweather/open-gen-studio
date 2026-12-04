@@ -354,6 +354,7 @@ describe("onboarding helpers", () => {
           computeCap: null,
           cudaVersion: null,
           integrated: false,
+          cudaIndex: null,
           unsupportedReason: null,
         },
         {
@@ -364,6 +365,7 @@ describe("onboarding helpers", () => {
           computeCap: null,
           cudaVersion: null,
           integrated: false,
+          cudaIndex: null,
           unsupportedReason: null,
         },
       ],
@@ -423,6 +425,7 @@ describe("onboarding helpers", () => {
             computeCap: null,
             cudaVersion: null,
             integrated: false,
+            cudaIndex: null,
             unsupportedReason: null,
           },
         ],

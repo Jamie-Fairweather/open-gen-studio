@@ -5,6 +5,7 @@ import {
   setSetting,
   type JobQueueItem,
   type JobQueueSnapshot,
+  type SettingKey,
   type StudioTab,
   type ToolsHandoff,
 } from "@/lib/host"
@@ -18,7 +19,7 @@ import {
   SETTING_GALLERY_OPEN,
 } from "./helpers"
 
-function persistBool(key: string, value: boolean) {
+function persistBool(key: SettingKey, value: boolean) {
   void setSetting(key, value ? "1" : "0").catch(() => {})
 }
 

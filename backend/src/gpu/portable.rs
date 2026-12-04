@@ -302,6 +302,7 @@ mod tests {
             compute_cap: Some(cap.into()),
             cuda_version: Some(cuda.into()),
             integrated: false,
+            cuda_index: None,
             unsupported_reason: None,
         }
     }
@@ -519,6 +520,7 @@ mod tests {
                 compute_cap: Some("8.9".into()),
                 cuda_version: Some("13.0".into()),
                 integrated: false,
+                cuda_index: None,
                 unsupported_reason: None,
             }],
             needs_vendor_choice: false,
@@ -548,6 +550,7 @@ mod tests {
                     compute_cap: Some("8.9".into()),
                     cuda_version: Some("13.0".into()),
                     integrated: false,
+                    cuda_index: None,
                     unsupported_reason: None,
                 },
                 GpuAdapter {
@@ -558,6 +561,7 @@ mod tests {
                     compute_cap: None,
                     cuda_version: None,
                     integrated: false,
+                    cuda_index: None,
                     unsupported_reason: None,
                 },
             ],
@@ -582,6 +586,7 @@ mod tests {
                 compute_cap: None,
                 cuda_version: None,
                 integrated: true,
+                cuda_index: None,
                 unsupported_reason: None,
             },
             nvidia("RTX 4060 Laptop GPU", Some("8188 MiB"), "8.9", "13.0"),
@@ -609,6 +614,7 @@ mod tests {
                 compute_cap: Some("8.9".into()),
                 cuda_version: Some("13.0".into()),
                 integrated: false,
+                cuda_index: None,
                 unsupported_reason: None,
             }],
             needs_vendor_choice: false,

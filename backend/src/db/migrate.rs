@@ -228,9 +228,15 @@ const V9: &str = r#"
     END;
 "#;
 
+/// `user_version` 10: drop the two rows V1 seeded that nothing ever read (`catalog_repo`,
+/// `gpu_preference`). `set_setting` can't write them back: it takes only `SettingKey`s.
+const V10: &str = r#"
+    DELETE FROM settings WHERE key IN ('catalog_repo', 'gpu_preference');
+"#;
+
 /// Every schema step in order: entry `i` upgrades `user_version` `i` to `i + 1`.
 /// Append new steps; never edit or reorder shipped ones.
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9];
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10];
 
 impl Db {
     pub(super) fn migrate(&self) -> Result<(), String> {
@@ -522,6 +528,29 @@ mod tests {
             found("SELECT id FROM gallery_items WHERE favorite = 0"),
             vec!["a", "b", "c"]
         );
+    }
+
+    #[test]
+    fn upgrade_to_v10_drops_the_unused_seeded_settings_and_keeps_the_rest() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn, &MIGRATIONS[..9]).unwrap();
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('gpu_vendor', 'nvidia')",
+            [],
+        )
+        .unwrap();
+
+        run_migrations(&conn, MIGRATIONS).unwrap();
+
+        let mut stmt = conn
+            .prepare("SELECT key FROM settings ORDER BY key")
+            .unwrap();
+        let keys: Vec<String> = stmt
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(keys, vec!["gpu_vendor", "model_assets_backfill"]);
     }
 
     #[test]

@@ -64,7 +64,8 @@ fn job_history(
     })
 }
 
-/// Give each job its own gallery rows (kept in the order given) and a `label`.
+/// Give each job its own gallery rows (kept in the order given), a `label`, and the summary
+/// History shows (read from its params and first image).
 fn pair_history_gallery(
     jobs: Vec<Job>,
     gallery: Vec<GalleryItem>,
@@ -77,16 +78,25 @@ fn pair_history_gallery(
         }
     }
     jobs.into_iter()
-        .map(|job| JobHistoryItem {
-            label: label(&job),
-            gallery_items: gallery_by_job.remove(&job.id).unwrap_or_default(),
-            job_id: job.id,
-            kind: job.kind,
-            status: job.status,
-            error: job.error,
-            params_json: job.params_json,
-            created_at: job.created_at,
-            updated_at: job.updated_at,
+        .map(|job| {
+            let gallery_items = gallery_by_job.remove(&job.id).unwrap_or_default();
+            let summary = gpu_jobs::history_summary(
+                job.kind,
+                job.status,
+                &job.params_json,
+                gallery_items.first(),
+            );
+            JobHistoryItem {
+                label: label(&job),
+                gallery_items,
+                summary,
+                job_id: job.id,
+                kind: job.kind,
+                status: job.status,
+                error: job.error,
+                created_at: job.created_at,
+                updated_at: job.updated_at,
+            }
         })
         .collect()
 }

@@ -38,6 +38,7 @@ export type {
   Job,
   JobHistoryItem,
   JobHistoryPage,
+  JobHistorySummary,
   JobKind,
   JobProgress,
   JobQueueItem,
@@ -212,6 +213,7 @@ export {
 export {
   listJobs,
   generateImages,
+  retryJob,
   cancelJob,
   listJobQueue,
   listJobHistory,

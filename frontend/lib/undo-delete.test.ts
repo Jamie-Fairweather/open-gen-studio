@@ -18,6 +18,7 @@ vi.mock("@/lib/notify", () => ({ notifyError }))
 
 import {
   UNDO_DELETE_MS,
+  commitPendingDeletes,
   isDeletePending,
   scheduleUndoableDelete,
   undoDelete,
@@ -171,5 +172,90 @@ describe("scheduleUndoableDelete", () => {
     expect(isDeletePending("gallery:x")).toBe(true)
     undoDelete("gallery:x")
     expect(isDeletePending("gallery:x")).toBe(false)
+  })
+})
+
+describe("commitPendingDeletes", () => {
+  it("runs every pending delete now and leaves nothing for later", async () => {
+    const one = vi.fn(async () => {})
+    const bulk = vi.fn(async () => {})
+    const undone = vi.fn(async () => {})
+    scheduleUndoableDelete({
+      key: "c1",
+      title: "x",
+      commit: one,
+      restore: vi.fn(),
+    })
+    scheduleUndoableDelete({
+      key: "c2",
+      members: ["gallery:m"],
+      title: "x",
+      commit: bulk,
+      restore: vi.fn(),
+    })
+    scheduleUndoableDelete({
+      key: "c3",
+      title: "x",
+      commit: undone,
+      restore: vi.fn(),
+    })
+    undoDelete("c3")
+
+    await commitPendingDeletes()
+    expect(one).toHaveBeenCalledTimes(1)
+    expect(bulk).toHaveBeenCalledTimes(1)
+    expect(undone).not.toHaveBeenCalled()
+    expect(toastManager.close).toHaveBeenCalledWith("undo-delete:c1")
+    expect(toastManager.close).toHaveBeenCalledWith("undo-delete:c2")
+    expect(isDeletePending("c1")).toBe(false)
+    expect(isDeletePending("gallery:m")).toBe(false)
+
+    // The Undo window's own timer finds nothing left to run.
+    await vi.advanceTimersByTimeAsync(UNDO_DELETE_MS)
+    expect(one).toHaveBeenCalledTimes(1)
+    expect(bulk).toHaveBeenCalledTimes(1)
+  })
+
+  it("waits for each commit, and a failed one restores as usual", async () => {
+    let finish!: () => void
+    const slow = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve
+        })
+    )
+    const restore = vi.fn()
+    scheduleUndoableDelete({
+      key: "d1",
+      title: "x",
+      commit: slow,
+      restore: vi.fn(),
+    })
+    scheduleUndoableDelete({
+      key: "d2",
+      title: "x",
+      commit: () => Promise.reject(new Error("disk said no")),
+      restore,
+      errorTitle: "Couldn't delete",
+    })
+
+    let done = false
+    const flushing = commitPendingDeletes().then(() => {
+      done = true
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(done).toBe(false)
+    expect(restore).toHaveBeenCalledTimes(1)
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("disk said no"),
+      "Couldn't delete"
+    )
+    finish()
+    await flushing
+    expect(done).toBe(true)
+  })
+
+  it("does nothing when no delete is pending", async () => {
+    await expect(commitPendingDeletes()).resolves.toBeUndefined()
   })
 })

@@ -124,6 +124,15 @@ export function undoDelete(key: string): boolean {
 }
 
 /**
+ * Run every pending delete now, without waiting out its Undo window, and resolve once
+ * each has finished (a failed one restores and says so, as after the window). For the
+ * window closing: a delete the user already saw happen must not be lost with the app.
+ */
+export async function commitPendingDeletes(): Promise<void> {
+  await Promise.all([...pending.values()].map((entry) => entry.run()))
+}
+
+/**
  * True while `key` is hidden in the UI but not yet deleted on the host: its own
  * delete is pending, or it is a member of a pending bulk delete.
  */

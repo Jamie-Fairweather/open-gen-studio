@@ -123,7 +123,7 @@ fn find_unclaimed(adapters: &[GpuAdapter], claimed: &[bool], row: &GpuAdapter) -
 /// Same card named by two probes: equal once case, punctuation and brand words are ignored
 /// ("NVIDIA GeForce RTX 4080 SUPER" = "RTX 4080 SUPER"). Every model word counts, so
 /// "RTX 4080" is not "RTX 4080 SUPER" and "RTX 3060" is not "RTX 3060 Ti".
-fn names_loosely_match(a: &str, b: &str) -> bool {
+pub(super) fn names_loosely_match(a: &str, b: &str) -> bool {
     let a = model_tokens(a);
     !a.is_empty() && a == model_tokens(b)
 }

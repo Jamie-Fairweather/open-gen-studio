@@ -1,5 +1,6 @@
 //! NVIDIA portable variant selection and GPU choice resolution.
 
+use super::detect::names_loosely_match;
 use super::types::{
     GpuAdapter, GpuInfo, GpuVendor, NvidiaVariant, NVIDIA_MODERN_MIN_COMPUTE_CAP,
     NVIDIA_MODERN_MIN_DRIVER_CUDA,
@@ -185,9 +186,12 @@ pub fn choose_gpu(
         // No NVIDIA card in the probe (driver missing, VM): keep what was saved, else modern
         // unsaved so the next install probes again.
         (saved, None) => (saved.unwrap_or(NvidiaVariant::Modern), None),
-        // Same card as when the build was saved: trust the saved build. A flaky nvidia-smi
-        // this launch must not flip an old card to the modern build.
-        (Some(v), Some(c)) if saved_card == Some(c.name.as_str()) => (v, None),
+        // Same card as when the build was saved (probes may spell it a little differently):
+        // trust the saved build. A flaky nvidia-smi this launch must not flip an old card to
+        // the modern build.
+        (Some(v), Some(c)) if saved_card.is_some_and(|s| names_loosely_match(s, &c.name)) => {
+            (v, None)
+        }
         // Saved before cards were recorded: keep the build, record the card from now on.
         (Some(v), Some(c)) if saved_card.is_none() => (
             v,
@@ -196,6 +200,10 @@ pub fn choose_gpu(
                 card: c.name.clone(),
             }),
         ),
+        // The card looks different, but nvidia-smi gave no compute capability this launch,
+        // so its build can't be told: keep the saved build and save nothing, so the next
+        // install checks again instead of pinning a guess.
+        (Some(v), Some(c)) if c.compute_cap.is_none() => (v, None),
         // Nothing saved, or the card changed (say a GTX 1080 swapped for an RTX 5090): use
         // this card's build and save it.
         (_, Some(c)) => {
@@ -393,6 +401,43 @@ mod tests {
         .unwrap();
         assert_eq!(choice.nvidia, Some(NvidiaVariant::Modern));
         assert_eq!(choice.save, build(NvidiaVariant::Modern, "RTX 5090"));
+    }
+
+    #[test]
+    fn a_card_named_differently_by_another_probe_is_the_same_card() {
+        // nvidia-smi failed: WMI spells the name without the brand words.
+        let flaky = || {
+            info_with(vec![GpuAdapter {
+                compute_cap: None,
+                cuda_version: None,
+                ..nvidia("GeForce GTX 1080", Some("8192 MiB"), "", "")
+            }])
+        };
+        let choice = choose_gpu(
+            Some("nvidia"),
+            Some("cu126"),
+            Some("NVIDIA GeForce GTX 1080"),
+            None,
+            flaky,
+        )
+        .unwrap();
+        assert_eq!(choice.nvidia, Some(NvidiaVariant::Cu126));
+        assert_eq!(choice.save, None);
+    }
+
+    #[test]
+    fn a_new_card_without_a_compute_capability_keeps_the_saved_build_unsaved() {
+        let flaky = || {
+            info_with(vec![GpuAdapter {
+                compute_cap: None,
+                cuda_version: Some("13.0".into()),
+                ..nvidia("RTX 5090", Some("32607 MiB"), "", "")
+            }])
+        };
+        let choice =
+            choose_gpu(Some("nvidia"), Some("cu126"), Some("GTX 1080"), None, flaky).unwrap();
+        assert_eq!(choice.nvidia, Some(NvidiaVariant::Cu126));
+        assert_eq!(choice.save, None, "a guess is never saved");
     }
 
     #[test]

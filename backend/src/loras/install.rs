@@ -2,10 +2,11 @@
 
 use crate::comfy;
 use crate::download;
+use crate::safe_path;
 use std::path::PathBuf;
 use tauri::{AppHandle, Emitter};
 
-use super::catalog::{load_manifest, validate_variant, variant_for_arch};
+use super::catalog::{load_manifest, validate_variant, variant_for_arch, variant_rel_path};
 
 pub struct VariantDownload {
     pub url: String,
@@ -26,12 +27,7 @@ pub fn variant_download(app: &AppHandle, id: &str, arch: &str) -> Result<Variant
     }
 
     let models_root = comfy::models_dir(app)?;
-    let path = if variant.path.trim().is_empty() {
-        "loras"
-    } else {
-        variant.path.trim()
-    };
-    let dest = models_root.join(path).join(&variant.filename);
+    let dest = safe_path::contained_join(&models_root, &variant_rel_path(variant)?)?;
     Ok(VariantDownload {
         url: variant.url.clone(),
         dest,

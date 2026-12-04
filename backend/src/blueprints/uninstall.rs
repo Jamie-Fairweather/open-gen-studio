@@ -7,6 +7,7 @@ use std::path::Path;
 use tauri::{AppHandle, Emitter};
 
 use crate::comfy;
+use crate::safe_path;
 
 use super::crud::load_manifest;
 use super::install::model_is_ready;
@@ -33,7 +34,13 @@ pub(crate) fn gc_model_files(
         if !seen.insert(key.clone()) {
             continue;
         }
-        let dest = models_root.join(&path).join(&filename);
+        // Never delete outside the library: skip entries that could leave it, directly
+        // or through a link inside it.
+        let Ok(dest) = safe_path::model_file(&path, &filename)
+            .and_then(|rel| safe_path::contained_join(models_root, &rel))
+        else {
+            continue;
+        };
         if !dest.is_file() {
             continue;
         }
@@ -229,5 +236,60 @@ mod tests {
         assert_eq!(summary.kept, 0);
         assert!(!f.is_file());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn gc_never_deletes_outside_the_models_folder() {
+        let base = crate::user_packs::tests::temp_root("bp-gc-escape");
+        let root = base.join("models");
+        let outside = base.join("outside.safetensors");
+        touch(&outside);
+        fs::create_dir_all(&root).unwrap();
+        let summary = gc_model_files(
+            &root,
+            vec![
+                ("..".into(), "outside.safetensors".into()),
+                (
+                    base.to_string_lossy().into_owned(),
+                    "outside.safetensors".into(),
+                ),
+                ("C:x".into(), "outside.safetensors".into()),
+                ("unet".into(), "a:b".into()),
+            ],
+            &HashSet::new(),
+        )
+        .unwrap();
+        assert_eq!(summary.removed, 0);
+        assert!(outside.is_file());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn gc_does_not_delete_through_a_junction() {
+        let base = crate::user_packs::tests::temp_root("bp-gc-junction");
+        let (root, elsewhere) = (base.join("models"), base.join("elsewhere"));
+        let target = elsewhere.join("ae.safetensors");
+        touch(&target);
+        fs::create_dir_all(&root).unwrap();
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(root.join("vae"))
+            .arg(&elsewhere)
+            .output()
+            .unwrap()
+            .status;
+        assert!(status.success(), "mklink /J failed");
+
+        let summary = gc_model_files(
+            &root,
+            vec![("vae".into(), "ae.safetensors".into())],
+            &HashSet::new(),
+        )
+        .unwrap();
+        assert_eq!(summary.removed, 0);
+        assert!(target.is_file());
+        let _ = fs::remove_dir(root.join("vae"));
+        let _ = fs::remove_dir_all(&base);
     }
 }

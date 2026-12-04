@@ -2,6 +2,7 @@
 
 use crate::comfy;
 use crate::download;
+use crate::safe_path;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::{path::BaseDirectory, AppHandle, Manager};
@@ -57,47 +58,42 @@ pub fn open_user_loras_dir(app: &AppHandle) -> Result<String, String> {
 }
 
 pub(crate) fn validate_id(id: &str) -> Result<(), String> {
-    if id.is_empty()
-        || id.starts_with('_')
-        || id.contains("..")
-        || id.contains('/')
-        || id.contains('\\')
-        || id.contains(':')
-    {
+    // A pack id is a folder name; `.` or `C:x` would name a different folder.
+    if id.starts_with('_') || safe_path::safe_file_name(id).is_err() {
         return Err(format!("invalid LoRA id: {id}"));
     }
     Ok(())
+}
+
+/// Folder a variant's file lives in, relative to the models folder (`loras` by default).
+fn variant_dir(v: &LoraVariant) -> &str {
+    match v.path.trim() {
+        "" => "loras",
+        path => path,
+    }
+}
+
+/// `v`'s file relative to the models folder, refused when its `path` or `filename`
+/// could lead outside it (see [`safe_path::model_file`]).
+pub(crate) fn variant_rel_path(v: &LoraVariant) -> Result<PathBuf, String> {
+    let dir = variant_dir(v);
+    safe_path::model_file(dir, &v.filename)
+        .map_err(|_| format!("invalid LoRA path or filename: {dir} / {}", v.filename))
 }
 
 pub(crate) fn validate_variant(v: &LoraVariant) -> Result<(), String> {
     if v.arch.trim().is_empty() {
         return Err("variant missing arch".into());
     }
-    if v.filename.is_empty()
-        || v.filename.contains("..")
-        || v.filename.contains('/')
-        || v.filename.contains('\\')
-    {
-        return Err(format!("invalid LoRA filename: {}", v.filename));
-    }
-    let path = if v.path.trim().is_empty() {
-        "loras"
-    } else {
-        v.path.trim()
-    };
-    if path.contains("..") || Path::new(path).is_absolute() {
-        return Err(format!("invalid LoRA path: {path}"));
-    }
-    Ok(())
+    variant_rel_path(v).map(|_| ())
 }
 
 pub(crate) fn variant_ready(models_root: &Path, v: &LoraVariant) -> bool {
-    let path = if v.path.trim().is_empty() {
-        "loras"
-    } else {
-        v.path.trim()
+    // A variant that could point outside the library never counts as installed.
+    let Ok(rel) = variant_rel_path(v) else {
+        return false;
     };
-    let dest = models_root.join(path).join(&v.filename);
+    let dest = models_root.join(rel);
     // Downloads land via `.part`, so only a complete file under the final name counts.
     download::local_file_complete(&dest)
 }
@@ -216,4 +212,61 @@ pub(crate) fn variant_for_arch<'a>(
         .iter()
         .find(|v| v.arch == arch)
         .ok_or_else(|| format!("LoRA '{}' has no variant for arch '{arch}'", manifest.id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn variant(path: &str, filename: &str) -> LoraVariant {
+        LoraVariant {
+            arch: "flux".into(),
+            filename: filename.into(),
+            path: path.into(),
+            url: String::new(),
+        }
+    }
+
+    #[test]
+    fn ids_are_single_safe_folder_names() {
+        for ok in ["detail-boost", "Mixed_Case", "v1.5"] {
+            assert!(validate_id(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "", ".", "..", "_example", "a/b", "a\\b", "C:x", "a:b", "\\x",
+        ] {
+            assert!(validate_id(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn variant_paths_stay_inside_the_models_folder() {
+        let want: PathBuf = ["loras", "x.safetensors"].iter().collect();
+        assert_eq!(
+            variant_rel_path(&variant("", "x.safetensors")).unwrap(),
+            want
+        );
+        assert_eq!(
+            variant_rel_path(&variant(" loras ", "x.safetensors")).unwrap(),
+            want
+        );
+        for (path, filename) in [
+            ("\\Users\\me\\Startup", "x.safetensors"),
+            ("C:loras", "x.safetensors"),
+            ("..", "x.safetensors"),
+            ("\\\\server\\share", "x.safetensors"),
+            ("loras", "C:x.safetensors"),
+            ("loras", "x.safetensors:stream"),
+            ("loras", "..\\x.safetensors"),
+            ("loras", "\\x.safetensors"),
+            ("loras", ""),
+        ] {
+            let v = variant(path, filename);
+            assert!(validate_variant(&v).is_err(), "{path:?} + {filename:?}");
+            assert!(
+                !variant_ready(Path::new("."), &v),
+                "{path:?} + {filename:?}"
+            );
+        }
+    }
 }

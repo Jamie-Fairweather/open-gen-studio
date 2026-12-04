@@ -2,7 +2,7 @@ use super::util::run_blocking;
 use crate::download;
 use crate::download_manager::{self, DownloadSnapshot, DownloadSpec, EnsureOpts, EnsureResult};
 use crate::providers::{self, CivitaiLoraExpand, ResolvedModelUrl};
-use std::path::PathBuf;
+use crate::safe_path;
 use tauri::AppHandle;
 
 /// Resolve a model page/file URL (Hugging Face, CivitAI, direct) to a download URL + filename.
@@ -36,13 +36,10 @@ fn download_to_app_data(
     relative_path: String,
     expected_sha256: Option<String>,
 ) -> Result<String, String> {
-    if relative_path.contains("..") || PathBuf::from(&relative_path).is_absolute() {
-        return Err("invalid relative_path".into());
-    }
-
-    let dest = crate::app_paths::app_data_dir(app)?
-        .join("downloads")
-        .join(&relative_path);
+    let rel = safe_path::safe_relative_path(&relative_path)
+        .map_err(|_| "invalid relative_path".to_string())?;
+    let downloads = crate::app_paths::app_data_dir(app)?.join("downloads");
+    let dest = safe_path::contained_join(&downloads, &rel)?;
 
     download::download_file(app, &url, &dest, expected_sha256.as_deref())
         .map_err(|e| providers::redact(&e))?;

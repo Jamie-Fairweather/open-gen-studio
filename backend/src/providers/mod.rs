@@ -15,6 +15,8 @@ use std::sync::{Mutex, OnceLock};
 pub(crate) use backoff::Backoff;
 pub use civitai::{expand_lora_url, CivitaiLoraExpand, SETTING_CIVITAI_TOKEN};
 #[cfg(test)]
+pub(crate) use huggingface::link_names_commit as hf_link_names_commit;
+#[cfg(test)]
 pub(crate) use huggingface::remember_gated as remember_hf_gated;
 pub use huggingface::{
     access as hf_access, cached_gated as hf_cached_gated, gated as hf_gated,

@@ -14,6 +14,8 @@ pub(crate) struct CatalogEntry {
     pub(crate) name: &'static str,
     pub(crate) description: &'static str,
     pub(crate) filename: &'static str,
+    /// Download link. A Hugging Face link names the commit `sha256` was read from, not a
+    /// branch (`bun scripts/pin-hashes.mjs <url>` prints both for a `resolve/main` link).
     pub(crate) url: &'static str,
     /// SHA-256 the download must match (`bun scripts/pin-hashes.mjs <url>`).
     pub(crate) sha256: &'static str,
@@ -27,7 +29,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
         name: "4x UltraSharp",
         description: "Crisp edges - default for AI-generated art",
         filename: "4x-UltraSharp.pth",
-        url: "https://huggingface.co/Shandypur/ESRGAN-4x-UltraSharp/resolve/main/4x-UltraSharp.pth",
+        url: "https://huggingface.co/Shandypur/ESRGAN-4x-UltraSharp/resolve/774d12ae1d03b7cf11e3fa75316a22ebcec994f9/4x-UltraSharp.pth",
         sha256: "a5812231fc936b42af08a5edba784195495d303d5b3248c24489ef0c4021fe01",
         scale: 4,
         kind: UpscaleKind::Sr,
@@ -57,7 +59,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
         name: "4x Nomos8k SC",
         description: "Photo ESRGAN - JPEG / light blur (Nomos8k)",
         filename: "4xNomos8kSC.safetensors",
-        url: "https://huggingface.co/Phips/4xNomos8kSC/resolve/main/4xNomos8kSC.safetensors",
+        url: "https://huggingface.co/Phips/4xNomos8kSC/resolve/623bdf3d1ec5bccb02548a79eec1b62d32ff86fd/4xNomos8kSC.safetensors",
         sha256: "9e158a603ceb1a21de7159cbdf32c402d1d68d03397f3d6d473d0152fc12122c",
         scale: 4,
         kind: UpscaleKind::Sr,
@@ -67,7 +69,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
         name: "4x Nomos8k DAT",
         description: "Photo DAT - realistic SR (Nomos8k)",
         filename: "4xNomos8kDAT.safetensors",
-        url: "https://huggingface.co/Phips/4xNomos8kDAT/resolve/main/4xNomos8kDAT.safetensors",
+        url: "https://huggingface.co/Phips/4xNomos8kDAT/resolve/b727ff61e956d7c170b0a00f6c5f86efb75ea190/4xNomos8kDAT.safetensors",
         sha256: "1ddb1be06180daae8d583ef387c1020abed32085a0448bca624f4f4310949868",
         scale: 4,
         kind: UpscaleKind::Sr,
@@ -77,7 +79,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
         name: "4x Nomos2 HQ DAT2",
         description: "Clean / non-degraded input (Nomos v2)",
         filename: "4xNomos2_hq_dat2.safetensors",
-        url: "https://huggingface.co/Phips/4xNomos2_hq_dat2/resolve/main/4xNomos2_hq_dat2.safetensors",
+        url: "https://huggingface.co/Phips/4xNomos2_hq_dat2/resolve/b64c1bdf9fc707ff6a6a708b29caf3442dc7d7fc/4xNomos2_hq_dat2.safetensors",
         sha256: "278c78ba9fd333ace4b02b3aeaa0254428baea20a63d3e995e2e4f8a60173f6f",
         scale: 4,
         kind: UpscaleKind::Sr,
@@ -87,7 +89,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
         name: "4x NomosUni SPAN",
         description: "Fast universal - JPEG + multiscale (NomosUni)",
         filename: "4xNomosUni_span_multijpg.safetensors",
-        url: "https://huggingface.co/Phips/4xNomosUni_span_multijpg/resolve/main/4xNomosUni_span_multijpg.safetensors",
+        url: "https://huggingface.co/Phips/4xNomosUni_span_multijpg/resolve/eb7c9845fb088203dcc9b5d94735c2a5f6b6213a/4xNomosUni_span_multijpg.safetensors",
         sha256: "3bedff643a1ba51b12e0174ebca62649a930ae3e7b0868be9706d8659d4d32a2",
         scale: 4,
         kind: UpscaleKind::Sr,
@@ -97,7 +99,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
         name: "SUPIR v0Q",
         description: "Generative restoration - quality (needs SDXL + ~12GB VRAM; non-commercial)",
         filename: "SUPIR-v0Q_fp16.safetensors",
-        url: "https://huggingface.co/Kijai/SUPIR_pruned/resolve/main/SUPIR-v0Q_fp16.safetensors",
+        url: "https://huggingface.co/Kijai/SUPIR_pruned/resolve/eaabd8ecd86906f97626a39f3b9fe882d52d697d/SUPIR-v0Q_fp16.safetensors",
         sha256: "3eef33ec7633122ca23b1e5ef167faa048b5a0845768694d5e8070138ac013ce",
         scale: 2,
         kind: UpscaleKind::Supir,
@@ -107,7 +109,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
         name: "SUPIR v0F",
         description: "Generative restoration - fidelity (needs SDXL + ~12GB VRAM; non-commercial)",
         filename: "SUPIR-v0F_fp16.safetensors",
-        url: "https://huggingface.co/Kijai/SUPIR_pruned/resolve/main/SUPIR-v0F_fp16.safetensors",
+        url: "https://huggingface.co/Kijai/SUPIR_pruned/resolve/eaabd8ecd86906f97626a39f3b9fe882d52d697d/SUPIR-v0F_fp16.safetensors",
         sha256: "a8f1846de1985cf0473fac6d8c0ef17c9498a90d1c19906e944134c5572275d0",
         scale: 2,
         kind: UpscaleKind::Supir,
@@ -260,6 +262,17 @@ mod tests {
             assert!(seen.insert(entry.sha256), "{} reuses a hash", entry.id);
         }
         assert!(crate::download::is_sha256_hex(SUPIR_SDXL_SHA256));
+    }
+
+    #[test]
+    fn every_hugging_face_file_names_a_commit() {
+        // Each hash is for the file at one commit; a branch link could serve other bytes.
+        let urls = CATALOG.iter().map(|e| e.url).chain([SUPIR_SDXL_URL]);
+        for url in urls.filter(|u| {
+            crate::providers::detect(u) == Some(crate::providers::ProviderKind::HuggingFace)
+        }) {
+            assert!(crate::providers::hf_link_names_commit(url), "{url}");
+        }
     }
 
     #[test]

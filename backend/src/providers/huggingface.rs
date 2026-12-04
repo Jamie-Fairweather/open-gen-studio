@@ -121,6 +121,37 @@ pub fn file_link(url: &str) -> String {
     parsed.to_string()
 }
 
+/// True when `url` is a Hugging Face file link (`…/<repo>/resolve/<rev>/<path>`) whose
+/// revision is a full commit id, so it always serves the same bytes. A branch link
+/// (`resolve/main`) serves whatever was uploaded last. Official downloads must name a
+/// commit (`bun scripts/pin-hashes.mjs` pins them).
+#[cfg(test)]
+pub(crate) fn link_names_commit(url: &str) -> bool {
+    let url = url.trim();
+    if !is_url(url) {
+        return false;
+    }
+    let Ok(parsed) = url::Url::parse(url) else {
+        return false;
+    };
+    let Some(segments) = parsed.path_segments() else {
+        return false;
+    };
+    let segments: Vec<&str> = segments.collect();
+    let at = if matches!(segments.first(), Some(&("datasets" | "spaces"))) {
+        3
+    } else {
+        2
+    };
+    segments.len() >= at + 3
+        && segments[at] == "resolve"
+        && segments[at + 1].len() == 40
+        && segments[at + 1]
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        && segments[at + 2..].iter().all(|s| !s.is_empty())
+}
+
 fn gated_cache() -> &'static Mutex<HashMap<String, bool>> {
     GATED_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
@@ -520,6 +551,34 @@ mod tests {
         ];
         for (input, want) in cases {
             assert_eq!(file_link(input), want, "file_link({input:?})");
+        }
+    }
+
+    #[test]
+    fn only_links_to_a_full_commit_name_a_commit() {
+        let commit = "45d95c497444bbaebe766e1528792fc9158c0c3a";
+        let pinned = [
+            format!("https://huggingface.co/org/repo/resolve/{commit}/model.safetensors"),
+            format!("https://huggingface.co/org/repo/resolve/{commit}/split_files/vae/ae.safetensors?download=true"),
+            format!("https://hf.co/datasets/org/repo/resolve/{commit}/data.safetensors"),
+        ];
+        for url in &pinned {
+            assert!(link_names_commit(url), "{url}");
+        }
+        let short = &commit[..7];
+        let upper = commit.to_ascii_uppercase();
+        let unpinned = [
+            "https://huggingface.co/org/repo/resolve/main/model.safetensors".to_string(),
+            "https://huggingface.co/org/repo/resolve/v1.0/model.safetensors".to_string(),
+            format!("https://huggingface.co/org/repo/resolve/{short}/model.safetensors"),
+            format!("https://huggingface.co/org/repo/resolve/{upper}/model.safetensors"),
+            format!("https://huggingface.co/org/repo/blob/{commit}/model.safetensors"),
+            format!("https://huggingface.co/org/repo/resolve/{commit}"),
+            format!("https://example.com/org/repo/resolve/{commit}/model.safetensors"),
+            format!("http://huggingface.co/org/repo/resolve/{commit}/model.safetensors"),
+        ];
+        for url in &unpinned {
+            assert!(!link_names_commit(url), "{url}");
         }
     }
 

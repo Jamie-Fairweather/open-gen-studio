@@ -1170,9 +1170,10 @@ mod tests {
         )
         .unwrap_err()
         .to_string();
-        assert!(err.starts_with("model.bin didn't match"), "{err}");
+        assert!(err.starts_with("model.bin doesn't match"), "{err}");
         assert!(err.contains("checksum mismatch"), "{err}");
-        assert!(err.contains("so it was deleted"), "{err}");
+        assert!(err.contains("so the download was deleted"), "{err}");
+        assert!(err.contains("changed at its source"), "{err}");
         assert!(!dest.exists());
         assert!(!part_path(&dest).exists());
         assert!(!part_meta_path(&dest).exists(), "nothing left to resume");

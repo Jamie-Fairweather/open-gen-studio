@@ -105,4 +105,20 @@ describe("creator-arches", () => {
     }
     expect(shared).toBeGreaterThan(5)
   })
+
+  it("prefills Hugging Face links that name a commit, not a branch", () => {
+    // A branch link (`resolve/main`) serves whatever was uploaded last; the Official
+    // Blueprints pin commits, and the defaults must match them (see the test above).
+    let checked = 0
+    for (const arch of ARCHES) {
+      for (const slot of arch.slots) {
+        if (!slot.defaultUrl?.startsWith("https://huggingface.co/")) continue
+        checked++
+        expect(slot.defaultUrl, `${arch.id} ${slot.role}`).toMatch(
+          /^https:\/\/huggingface\.co\/[^/]+\/[^/]+\/resolve\/[0-9a-f]{40}\/./
+        )
+      }
+    }
+    expect(checked).toBeGreaterThan(5)
+  })
 })

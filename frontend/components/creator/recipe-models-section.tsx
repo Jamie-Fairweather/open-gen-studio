@@ -51,7 +51,9 @@ export function RecipeModelsSection({
                     <span className="text-destructive"> *</span>
                   ) : null}
                 </p>
-                <WithTooltip label={`Comfy folder: ${slot.path}/`}>
+                <WithTooltip
+                  label={`Saved in the ${slot.path} folder of your models folder`}
+                >
                   <span className="font-mono text-[10px] text-muted-foreground/80">
                     {slot.path}/
                   </span>

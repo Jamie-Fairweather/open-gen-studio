@@ -188,7 +188,12 @@ describe("BlueprintPickerDialog", () => {
         onUninstall={onUninstall}
       />
     )
-    await user.click(screen.getByRole("button", { name: /^Install$/i }))
+    // A Blueprint that shares a model with another one was never started: it says
+    // Install, not Resume.
+    expect(screen.queryByRole("button", { name: /Resume/i })).toBeNull()
+    const installs = screen.getAllByRole("button", { name: /^Install$/i })
+    expect(installs).toHaveLength(2)
+    await user.click(installs[0])
     expect(onInstall).toHaveBeenCalledWith("a")
     await user.click(screen.getByRole("button", { name: /^Uninstall$/i }))
     expect(screen.getByText(/Uninstall blueprint\?/)).toBeTruthy()
@@ -196,7 +201,7 @@ describe("BlueprintPickerDialog", () => {
       screen.getAllByRole("button", { name: /^Uninstall$/i }).at(-1)!
     )
     expect(onUninstall).toHaveBeenCalledWith("b")
-    await user.click(screen.getByRole("button", { name: /^Resume$/i }))
+    await user.click(screen.getAllByRole("button", { name: /^Install$/i })[1])
     expect(onInstall).toHaveBeenCalledWith("c")
   })
 

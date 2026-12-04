@@ -40,7 +40,7 @@ export function ChangeArchDialog({
     >
       <AlertDialogPopup>
         <AlertDialogHeader>
-          <AlertDialogTitle>Change architecture to {label}?</AlertDialogTitle>
+          <AlertDialogTitle>Change model family to {label}?</AlertDialogTitle>
           <AlertDialogDescription>
             The model URLs you entered are replaced with {label}&apos;s
             defaults, and the sampler, steps and CFG reset to its settings.

@@ -95,7 +95,7 @@ export function CreatorLoraIdentitySection({
         />
       ) : null}
       <Input
-        placeholder="Trigger words for every architecture, separated by commas (optional)"
+        placeholder="Trigger words for every model family, separated by commas (optional)"
         aria-label="Trigger words"
         value={triggerWords}
         disabled={loadingEdit}

@@ -329,12 +329,20 @@ describe("coverage gaps", () => {
     await userEvent.click(screen.getByText("mock-sel-2"))
     expect(onUsduScaleChange).toHaveBeenCalledWith(2)
     await userEvent.click(screen.getByText("mock-sel-null"))
-    await userEvent.click(screen.getByText("mock-slide-USDU steps"))
+    await userEvent.click(
+      screen.getByText("mock-slide-Ultimate SD Upscale steps")
+    )
     expect(onUsduStepsChange).toHaveBeenCalledWith(12)
-    await userEvent.click(screen.getByText("mock-slide-bad-USDU steps"))
-    await userEvent.click(screen.getByText("mock-slide-USDU denoise"))
+    await userEvent.click(
+      screen.getByText("mock-slide-bad-Ultimate SD Upscale steps")
+    )
+    await userEvent.click(
+      screen.getByText("mock-slide-Ultimate SD Upscale denoise")
+    )
     expect(onUsduDenoiseChange).toHaveBeenCalled()
-    await userEvent.click(screen.getByText("mock-slide-bad-USDU denoise"))
+    await userEvent.click(
+      screen.getByText("mock-slide-bad-Ultimate SD Upscale denoise")
+    )
     cleanup()
 
     render(
@@ -597,7 +605,7 @@ describe("coverage gaps", () => {
       />
     )
     expect(
-      screen.getByRole("button", { name: /Add architecture/i })
+      screen.getByRole("button", { name: /Add model family/i })
     ).toBeDisabled()
   })
 

@@ -23,7 +23,13 @@ const host = await vi.hoisted(async () => {
   /** Pin status where only the expected ComfyUI version matters. */
   function pins(expected: string) {
     return {
-      comfy: { id: "comfy", expected, installed: null, matches: false },
+      comfy: {
+        id: "comfy",
+        label: "ComfyUI",
+        expected,
+        installed: null,
+        matches: false,
+      },
       nodes: [],
       comfyBuildExpected: null,
       comfyBuildInstalled: null,
@@ -184,7 +190,13 @@ describe("createRuntimeSlice", () => {
       runtimes: [{ engine: "comfyui", version: "  " } as never],
     })
     host.runtimePinsStatus.mockResolvedValueOnce({
-      comfy: { id: "comfy", expected: "v2", installed: null, matches: false },
+      comfy: {
+        id: "comfy",
+        label: "ComfyUI",
+        expected: "v2",
+        installed: null,
+        matches: false,
+      },
       nodes: [],
       comfyBuildExpected: null,
       comfyBuildInstalled: null,

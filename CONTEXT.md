@@ -16,6 +16,10 @@ _Avoid_: Comfy install, portable (as the product word)
 An installable capability package the host compiles at generate time. Creator screens are **New blueprint** / **Edit blueprint**.
 _Avoid_: workflow, preset, recipe (in product copy)
 
+**Model family**:
+The kind of model a Blueprint runs or a LoRA is made for (Flux.1, SDXL, Z-Image), shown by its display name. Code calls it `arch`.
+_Avoid_: architecture, arch, raw ids like `z-image` (in product copy)
+
 **Official**:
 Origin of Catalog rows that ship with the app — Blueprints, LoRAs, a fixed upscaler set, and Prompt Tools. Shown as a pill, not a list section.
 _Avoid_: bundled, stock, included (as the catalog word)

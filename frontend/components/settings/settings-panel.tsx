@@ -12,7 +12,10 @@ import {
 } from "@/components/shell"
 import { SettingsAboutCard } from "@/components/settings/settings-about-card"
 import { SettingsComfyCard } from "@/components/settings/settings-comfy-card"
-import { SettingsGpuCard } from "@/components/settings/settings-gpu-card"
+import {
+  nvidiaOverrideLabel,
+  SettingsGpuCard,
+} from "@/components/settings/settings-gpu-card"
 import { SettingsModelsCard } from "@/components/settings/settings-models-card"
 import { SettingsStorageCard } from "@/components/settings/settings-storage-card"
 import { SettingsTokenCard } from "@/components/settings/settings-token-card"
@@ -24,6 +27,7 @@ import {
   type GpuInfo,
   type GpuVendor,
   type NvidiaVariant,
+  type PortableKind,
   type RuntimeInstall,
   type RuntimePinsStatus,
 } from "@/lib/host"
@@ -39,7 +43,7 @@ type SettingsPanelProps = {
   comfyHealthy: boolean
   runtimeMessage: string | null
   runtimeBusy: boolean
-  /** Generate / Prompt Tools jobs on the GPU lane; Settings warns before Reinstall / Stop. */
+  /** Generate / Prompt Tools jobs running or waiting for the GPU; Settings warns before Reinstall / Stop. */
   activeJobCount?: number
   onInstallComfy: () => void
   onStartComfy: () => void
@@ -69,7 +73,13 @@ type SettingsPanelProps = {
   onToolUploadsCleaned?: () => void
 }
 
-/** Settings page: hydrates GPU pins/vendor, persists NVIDIA override, and reinstalls Comfy when the vendor changes. */
+/** The ComfyUI build an NVIDIA choice installs. */
+const NVIDIA_BUILD: Record<NvidiaVariant, PortableKind> = {
+  modern: "nvidiaModern",
+  cu126: "nvidiaCu126",
+}
+
+/** Settings page: hydrates GPU pins/vendor, persists the NVIDIA build choice, and reinstalls Comfy when the vendor changes. */
 export function SettingsPanel({
   onBrowseModels,
   comfy,
@@ -155,10 +165,13 @@ export function SettingsPanel({
       await setSetting(SETTING_NVIDIA_PORTABLE_OVERRIDE, next)
       setNvidiaOverride(next)
       setPinsReload((n) => n + 1)
+      // Saved is not in use: the installed ComfyUI keeps its build until a reinstall.
+      const installed = pins?.comfyBuildInstalled ?? null
       notifySuccess(
-        next
-          ? `NVIDIA portable override set to ${next}`
-          : "NVIDIA portable override cleared"
+        `NVIDIA build: ${nvidiaOverrideLabel(next)}`,
+        next && installed && installed !== NVIDIA_BUILD[next]
+          ? "Reinstall ComfyUI to start using it."
+          : undefined
       )
     } catch (e) {
       notifyError(e instanceof Error ? e.message : String(e))
@@ -172,7 +185,7 @@ export function SettingsPanel({
       <StudioPanel>
         <StudioPanelHeader
           title="Settings"
-          description="Runtime and host preferences for this machine."
+          description="Your GPU, ComfyUI, storage and account keys on this PC."
         />
         <StudioPanelBody className="gap-4 text-sm">
           <SettingsGpuCard
@@ -268,10 +281,7 @@ export function SettingsPanel({
           setSavedVendor(vendor)
           setPinsReload((n) => n + 1)
           setChangeGpuOpen(false)
-          notifySuccess(
-            "GPU updated",
-            "Downloading the matching ComfyUI portable…"
-          )
+          notifySuccess("GPU updated", "Downloading ComfyUI for this GPU…")
           onInstallComfy()
         }}
       />

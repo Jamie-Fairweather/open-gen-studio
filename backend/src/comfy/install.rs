@@ -626,6 +626,7 @@ pub fn comfy_pin_status(app: &AppHandle, runtime: Option<&RuntimeInstall>) -> pi
     let matches = installed.as_deref() == Some(expected.as_str());
     pins::PinStatus {
         id: super::paths::ENGINE.into(),
+        label: "ComfyUI".into(),
         expected,
         installed,
         matches,

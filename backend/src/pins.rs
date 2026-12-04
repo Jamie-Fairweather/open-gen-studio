@@ -215,10 +215,13 @@ pub fn short_sha(sha: &str) -> &str {
     }
 }
 
+/// Expected vs installed pin of ComfyUI or one app-managed extension, for Settings.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PinStatus {
     pub id: String,
+    /// What Settings calls it, e.g. `Ultimate SD Upscale` (never the internal id).
+    pub label: String,
     pub expected: String,
     pub installed: Option<String>,
     pub matches: bool,

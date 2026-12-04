@@ -65,14 +65,14 @@ export function RefineUsduControls({
           </p>
           <p className="text-[10px] text-muted-foreground">
             {turboArch
-              ? "Tiled diffusion refine. Caution with turbo - keep denoise low."
-              : "Tiled diffusion refine after enlarge."}
+              ? "Redraws the enlarged image tile by tile to add detail. Fast models overdo it easily, so keep Denoise low."
+              : "Redraws the enlarged image tile by tile to add detail."}
             {!usduReady
               ? usduInstalling
                 ? " Downloading…"
                 : usduQueued
                   ? " Queued…"
-                  : " Node not installed yet."
+                  : " Not installed yet."
               : null}
           </p>
         </div>
@@ -83,7 +83,7 @@ export function RefineUsduControls({
               queued={usduQueued}
               busy={usduBusy}
               disabled={disabled}
-              downloadLabel="Install Ultimate SD Upscale node"
+              downloadLabel="Install Ultimate SD Upscale"
               downloadAriaLabel="Install Ultimate SD Upscale"
               queuedAriaLabel="Ultimate SD Upscale queued"
               installingAriaLabel="Downloading Ultimate SD Upscale"
@@ -137,7 +137,7 @@ export function RefineUsduControls({
             </div>
             <Slider
               className="w-full min-w-0 [&_[data-slot=slider-control]]:min-h-4 [&_[data-slot=slider-control]]:min-w-0! [&_[data-slot=slider-control]]:items-center"
-              aria-label="USDU steps"
+              aria-label="Ultimate SD Upscale steps"
               min={1}
               max={40}
               step={1}
@@ -160,7 +160,7 @@ export function RefineUsduControls({
             </div>
             <Slider
               className="w-full min-w-0 [&_[data-slot=slider-control]]:min-h-4 [&_[data-slot=slider-control]]:min-w-0! [&_[data-slot=slider-control]]:items-center"
-              aria-label="USDU denoise"
+              aria-label="Ultimate SD Upscale denoise"
               min={0.05}
               max={0.75}
               step={0.01}

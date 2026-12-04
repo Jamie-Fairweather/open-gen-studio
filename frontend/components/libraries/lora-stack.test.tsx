@@ -73,7 +73,7 @@ describe("LoraStack", () => {
         onOpenLibrary={onOpen}
       />
     )
-    expect(screen.getByText(/No LoRA packs for this architecture/)).toBeTruthy()
+    expect(screen.getByText(/No LoRA packs for this model family/)).toBeTruthy()
 
     rerender(
       <LoraStack

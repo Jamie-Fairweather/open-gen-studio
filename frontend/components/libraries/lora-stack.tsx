@@ -82,7 +82,7 @@ export function LoraStack({
       {compatible.length === 0 ? (
         <FramePanel className="bg-card px-3 py-3">
           <FrameDescription className="text-xs">
-            No LoRA packs for this architecture.
+            No LoRA packs for this model family.
           </FrameDescription>
         </FramePanel>
       ) : stack.length === 0 ? (

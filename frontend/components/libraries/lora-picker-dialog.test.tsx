@@ -110,7 +110,7 @@ describe("LoraPickerDialog", () => {
         onUninstall={() => {}}
       />
     )
-    expect(screen.getByText(/Packs for flux/)).toBeTruthy()
+    expect(screen.getByText(/LoRA packs for Flux.1./)).toBeTruthy()
     expect(
       screen.getByRole("heading", { level: 3, name: "Installed" })
     ).toBeTruthy()
@@ -125,7 +125,7 @@ describe("LoraPickerDialog", () => {
       screen.getByRole("textbox", { name: "Search LoRAs" }),
       "nope-xxx"
     )
-    expect(screen.getByText(/No LoRA packs for flux/)).toBeTruthy()
+    expect(screen.getByText(/No LoRA packs for Flux.1/)).toBeTruthy()
     await user.clear(screen.getByRole("textbox", { name: "Search LoRAs" }))
     await user.type(
       screen.getByRole("textbox", { name: "Search LoRAs" }),
@@ -238,7 +238,7 @@ describe("LoraPickerDialog", () => {
         onUninstall={onUninstall}
       />
     )
-    expect(screen.getByText(/Catalog LoRAs/)).toBeTruthy()
+    expect(screen.getByText(/LoRA packs steer the style/)).toBeTruthy()
     await user.click(screen.getByRole("button", { name: /^Install$/i }))
     expect(onInstall).toHaveBeenCalledWith("i", "flux")
     await user.click(screen.getByRole("button", { name: /^Uninstall$/i }))
@@ -284,8 +284,61 @@ describe("LoraPickerDialog", () => {
         onUninstall={() => {}}
       />
     )
-    expect(screen.getByText("5 arches")).toBeTruthy()
+    expect(screen.getByText("5 model families")).toBeTruthy()
     expect(screen.getByText(/Trigger: style/)).toBeTruthy()
+  })
+
+  it("names model families on LoRA cards, never the raw ids", () => {
+    const file = (arch: string) => ({
+      arch,
+      filename: "style.safetensors",
+      path: "",
+      url: "",
+      ready: false,
+      triggerWords: [],
+    })
+    const view = render(
+      <LoraPickerDialog
+        open
+        onOpenChange={() => {}}
+        packs={[
+          pack({
+            id: "zi",
+            name: "Zi",
+            arches: ["z-image", "sdxl"],
+            variants: [file("z-image"), file("sdxl")],
+          }),
+        ]}
+        onSelect={() => {}}
+        onInstall={() => {}}
+        onUninstall={() => {}}
+      />
+    )
+    expect(screen.getByText("Z-Image, SDXL")).toBeTruthy()
+    expect(screen.queryByText(/z-image/)).toBeNull()
+
+    // Opened for a Pony model: the SDXL file it loads is named, not `sdxl`.
+    view.rerender(
+      <LoraPickerDialog
+        open
+        onOpenChange={() => {}}
+        arch="pony"
+        packs={[
+          pack({
+            id: "sd",
+            name: "Sd",
+            arches: ["sdxl"],
+            variants: [file("sdxl")],
+          }),
+        ]}
+        onSelect={() => {}}
+        onInstall={() => {}}
+        onUninstall={() => {}}
+      />
+    )
+    expect(screen.getByText("SDXL")).toBeTruthy()
+    expect(screen.getByText(/LoRA packs for Pony\./)).toBeTruthy()
+    expect(screen.queryByText(/\bsdxl\b|\bpony\b/)).toBeNull()
   })
 
   it("shows the trigger word of the open arch's variant", () => {
@@ -466,7 +519,7 @@ describe("LoraPickerDialog", () => {
     const section = await screen.findByRole("region", {
       name: "LoRA packs that can't load",
     })
-    expect(screen.getByText(/No LoRA packs for flux/)).toBeTruthy()
+    expect(screen.getByText(/No LoRA packs for Flux.1/)).toBeTruthy()
     expect(within(section).getByText("old-style")).toBeTruthy()
     expect(within(section).getByText(/invalid manifest.json/)).toBeTruthy()
     expect(within(section).getByText("Mine")).toBeTruthy()

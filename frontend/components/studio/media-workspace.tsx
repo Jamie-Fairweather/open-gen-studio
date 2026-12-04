@@ -85,6 +85,8 @@ export function MediaWorkspace() {
               stageHeight={stage.stageDims.height}
               studioLabel={stage.studioLabel}
               dimStill={stage.waitingForFirstFrame}
+              canGenerate={stage.canGenerate}
+              onUseExample={stage.applyExamplePrompt}
               onOpenLightbox={() => stage.setLightboxOpen(true)}
               onPromotePending={stage.promotePendingPreview}
             />

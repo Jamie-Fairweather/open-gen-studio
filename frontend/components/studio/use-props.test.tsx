@@ -38,6 +38,7 @@ vi.mock("./selectors", () => ({
   selectShowAdvancedRail: () => true,
   selectShowGalleryRail: () => true,
   selectStudioLabel: () => "Image",
+  selectCanGenerate: (s: Record<string, unknown>) => s.studioTab === "image",
   selectStageInsetLeft: () => 0,
   selectStageInsetRight: () => 0,
   selectStageDims: () => ({ width: 512, height: 512 }),
@@ -121,7 +122,13 @@ describe("studio use-*-props", () => {
   })
 
   it("media stage props branches", () => {
+    const setPrompt = vi.fn()
+    storeApi.setState({ setPrompt })
     const { result, rerender } = renderHook(() => useMediaStageProps())
+    expect(result.current.canGenerate).toBe(true)
+    // An example prompt from the empty stage goes straight into the prompt box.
+    result.current.applyExamplePrompt("a red fox")
+    expect(setPrompt).toHaveBeenCalledWith("a red fox")
     expect(result.current.stageSrc).toBe("asset:///a.png")
     expect(result.current.showLiveStage).toBe(false)
 

@@ -734,7 +734,7 @@ describe("FirstRunOverlay", () => {
     await waitForEnabled("Continue")
     await user.click(screen.getByRole("button", { name: "Continue" }))
 
-    expect(await screen.findByText("Installing ComfyUI")).toBeInTheDocument()
+    expect(await screen.findByText("Installing")).toBeInTheDocument()
     expect(screen.queryByText(/Hugging Face/)).toBeNull()
     expect(host.setSetting).toHaveBeenCalledWith(
       "ui_first_run_v1",
@@ -922,7 +922,7 @@ describe("FirstRunOverlay", () => {
       }
       host.listDownloads.mockResolvedValue(paused as never)
       const { rerender } = render(<FirstRunOverlay />)
-      expect(await screen.findByText("Installing ComfyUI")).toBeInTheDocument()
+      expect(await screen.findByText("Installing")).toBeInTheDocument()
 
       await waitForEnabled("Pause")
       await user.click(screen.getByRole("button", { name: "Pause" }))
@@ -930,9 +930,7 @@ describe("FirstRunOverlay", () => {
       expect(store.cancelDownload).not.toHaveBeenCalled()
 
       rerender(<FirstRunOverlay />)
-      expect(
-        await screen.findByText("Installing ComfyUI (paused)")
-      ).toBeInTheDocument()
+      expect(await screen.findByText("Installing (paused)")).toBeInTheDocument()
       await waitForEnabled("Resume")
       await user.click(screen.getByRole("button", { name: "Resume" }))
       expect(store.resumeDownload).toHaveBeenCalledWith("rt-1")
@@ -954,9 +952,7 @@ describe("FirstRunOverlay", () => {
         history: [],
       }
       render(<FirstRunOverlay />)
-      expect(
-        await screen.findByText("Installing Krea 2 Turbo")
-      ).toBeInTheDocument()
+      expect(await screen.findByText("Installing")).toBeInTheDocument()
       await waitForEnabled("Pause")
       await user.click(screen.getByRole("button", { name: "Pause" }))
       expect(store.pauseDownload).toHaveBeenCalledWith("bp-job")
@@ -992,9 +988,7 @@ describe("FirstRunOverlay", () => {
       }
       host.listDownloads.mockResolvedValue(afterCancel)
       render(<FirstRunOverlay />)
-      expect(
-        await screen.findByText("Installing Krea 2 Turbo")
-      ).toBeInTheDocument()
+      expect(await screen.findByText("Installing")).toBeInTheDocument()
 
       await waitForEnabled("Change Blueprint")
       await user.click(screen.getByRole("button", { name: "Change Blueprint" }))
@@ -1125,7 +1119,7 @@ describe("FirstRunOverlay", () => {
         history: [],
       }
       render(<FirstRunOverlay />)
-      expect(await screen.findByText("Installing ComfyUI")).toBeInTheDocument()
+      expect(await screen.findByText("Installing")).toBeInTheDocument()
       await waitForEnabled("Change Blueprint")
       await user.click(screen.getByRole("button", { name: "Change Blueprint" }))
       expect(
@@ -1159,7 +1153,7 @@ describe("FirstRunOverlay", () => {
           "error:Couldn't cancel the Blueprint download: db locked"
         )
       ).toBeInTheDocument()
-      expect(screen.getByText("Installing Krea 2 Turbo")).toBeInTheDocument()
+      expect(screen.getByText("Installing")).toBeInTheDocument()
     })
   })
 
@@ -1255,7 +1249,7 @@ describe("FirstRunOverlay", () => {
     await waitForEnabled("Continue")
     await user.click(screen.getByRole("button", { name: "Continue" }))
     expect(
-      await screen.findByRole("heading", { name: "Installing ComfyUI" })
+      await screen.findByRole("heading", { name: "Installing" })
     ).toHaveFocus()
   })
 
@@ -1337,7 +1331,7 @@ describe("FirstRunOverlay", () => {
     render(<FirstRunOverlay />)
     await waitForEnabled("Continue")
     await user.click(screen.getByRole("button", { name: "Continue" }))
-    expect(await screen.findByText("Installing ComfyUI")).toBeInTheDocument()
+    expect(await screen.findByText("Installing")).toBeInTheDocument()
     await waitForEnabled("Change Blueprint")
     await user.click(screen.getByRole("button", { name: "Change Blueprint" }))
     expect(
@@ -1353,7 +1347,7 @@ describe("FirstRunOverlay", () => {
       }),
     })
     render(<FirstRunOverlay />)
-    expect(await screen.findByText("Installing ComfyUI")).toBeInTheDocument()
+    expect(await screen.findByText("Installing")).toBeInTheDocument()
     await waitFor(() => {
       expect(store.handleInstallComfy).toHaveBeenCalled()
     })
@@ -1369,7 +1363,13 @@ describe("FirstRunOverlay", () => {
     })
     store.runtimes = [readyComfy()] as never[]
     render(<FirstRunOverlay />)
-    expect(await screen.findByText("Installing Other Pack")).toBeInTheDocument()
+    expect(await screen.findByText("Installing")).toBeInTheDocument()
+    await waitFor(() => {
+      expect(store.requestBlueprintInstall).toHaveBeenCalledWith(
+        "other-official",
+        { notify: false }
+      )
+    })
     expect(screen.queryByText(/Hugging Face/)).toBeNull()
   })
 
@@ -1426,7 +1426,7 @@ describe("FirstRunOverlay", () => {
         }),
       })
       const { rerender } = render(<FirstRunOverlay />)
-      expect(await screen.findByText("Installing ComfyUI")).toBeInTheDocument()
+      expect(await screen.findByText("Installing")).toBeInTheDocument()
 
       store.runtimes = [readyComfy()] as never[]
       store.blueprints = [
@@ -1469,7 +1469,7 @@ describe("FirstRunOverlay", () => {
         { ...readyComfy(), installPath: "", installState: "installing" },
       ] as never[]
       const { rerender } = render(<FirstRunOverlay />)
-      expect(await screen.findByText("Installing ComfyUI")).toBeInTheDocument()
+      expect(await screen.findByText("Installing")).toBeInTheDocument()
 
       // Configure wrote the path; extensions are still installing.
       store.runtimes = [
@@ -1800,9 +1800,7 @@ describe("FirstRunOverlay", () => {
       history: [],
     }
     render(<FirstRunOverlay />)
-    expect(
-      await screen.findByText(/Installing Krea 2 Turbo/)
-    ).toBeInTheDocument()
+    expect(await screen.findByText("Installing")).toBeInTheDocument()
     expect(store.requestBlueprintInstall).not.toHaveBeenCalled()
   })
 
@@ -1826,11 +1824,11 @@ describe("FirstRunOverlay", () => {
       history: [],
     }
     render(<FirstRunOverlay />)
-    expect(await screen.findByText("Installing ComfyUI")).toBeInTheDocument()
+    expect(await screen.findByText("Installing")).toBeInTheDocument()
     expect(store.handleInstallComfy).not.toHaveBeenCalled()
   })
 
-  it("keeps ComfyUI title while extensions run after configure wrote the path", async () => {
+  it("keeps installing while extensions run after configure wrote the path", async () => {
     host.listSettings.mockResolvedValue({
       ui_first_run_v1: JSON.stringify({
         step: "install",
@@ -1853,8 +1851,8 @@ describe("FirstRunOverlay", () => {
       history: [],
     }
     render(<FirstRunOverlay />)
-    expect(await screen.findByText("Installing ComfyUI")).toBeInTheDocument()
-    expect(screen.queryByText(/Installing Krea 2 Turbo/)).toBeNull()
+    expect(await screen.findByText("Installing")).toBeInTheDocument()
+    expect(screen.queryByText("Finishing setup")).toBeNull()
     expect(store.requestBlueprintInstall).not.toHaveBeenCalled()
   })
 
@@ -1877,7 +1875,7 @@ describe("FirstRunOverlay", () => {
       history: [],
     }
     render(<FirstRunOverlay />)
-    expect(await screen.findByText("Installing ComfyUI")).toBeInTheDocument()
+    expect(await screen.findByText("Installing")).toBeInTheDocument()
     expect(store.handleInstallComfy).not.toHaveBeenCalled()
   })
 
@@ -1892,7 +1890,7 @@ describe("FirstRunOverlay", () => {
     })
     store.runtimeBusy = true
     render(<FirstRunOverlay />)
-    expect(await screen.findByText("Installing ComfyUI")).toBeInTheDocument()
+    expect(await screen.findByText("Installing")).toBeInTheDocument()
     await waitFor(() => {
       expect(store.handleInstallComfy).toHaveBeenCalled()
     })
@@ -1995,9 +1993,7 @@ describe("FirstRunOverlay", () => {
         await waitFor(() => {
           expect(store.requestBlueprintInstall).toHaveBeenCalledTimes(2)
         })
-        expect(
-          await screen.findByText(/Installing Krea 2 Turbo/)
-        ).toBeInTheDocument()
+        expect(await screen.findByText("Installing")).toBeInTheDocument()
       } finally {
         vi.useRealTimers()
       }

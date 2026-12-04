@@ -17,7 +17,13 @@ import {
 const host = vi.hoisted(() => ({
   isTauri: vi.fn(() => false),
   runtimePinsStatus: vi.fn<() => Promise<RuntimePinsStatus>>(async () => ({
-    comfy: { id: "comfy", expected: "v1", installed: "v1", matches: true },
+    comfy: {
+      id: "comfy",
+      label: "ComfyUI",
+      expected: "v1",
+      installed: "v1",
+      matches: true,
+    },
     nodes: [],
     comfyBuildExpected: null,
     comfyBuildInstalled: null,
@@ -126,7 +132,13 @@ describe("SettingsPanel", () => {
   beforeEach(() => {
     host.isTauri.mockReset().mockReturnValue(false)
     host.runtimePinsStatus.mockReset().mockResolvedValue({
-      comfy: { id: "comfy", expected: "v1", installed: "v1", matches: true },
+      comfy: {
+        id: "comfy",
+        label: "ComfyUI",
+        expected: "v1",
+        installed: "v1",
+        matches: true,
+      },
       nodes: [],
       comfyBuildExpected: "nvidiaModern",
       comfyBuildInstalled: "nvidiaModern",
@@ -160,7 +172,7 @@ describe("SettingsPanel", () => {
 
     await waitFor(() => expect(host.runtimePinsStatus).toHaveBeenCalled())
     await waitFor(() => expect(host.listSettings).toHaveBeenCalled())
-    expect(await screen.findByText(/\(override\)/)).toBeInTheDocument()
+    expect(await screen.findByText(/\(your choice\)/)).toBeInTheDocument()
 
     const openOverride = async () => {
       await user.click(screen.getByRole("combobox"))
@@ -175,31 +187,34 @@ describe("SettingsPanel", () => {
       )
     )
     expect(notify.notifySuccess).toHaveBeenCalledWith(
-      "NVIDIA portable override cleared"
+      "NVIDIA build: Automatic (recommended)",
+      undefined
     )
 
     host.setSetting.mockRejectedValueOnce(new Error("nope"))
     await openOverride()
     await user.click(
-      await screen.findByRole("option", { name: /Force cu126/i })
+      await screen.findByRole("option", { name: /Older cards/i })
     )
     await waitFor(() => expect(notify.notifyError).toHaveBeenCalledWith("nope"))
 
     host.setSetting.mockRejectedValueOnce("bad")
     await openOverride()
     await user.click(
-      await screen.findByRole("option", { name: /Force modern/i })
+      await screen.findByRole("option", { name: /Newer cards/i })
     )
     await waitFor(() => expect(notify.notifyError).toHaveBeenCalledWith("bad"))
 
     host.setSetting.mockResolvedValue(undefined)
     await openOverride()
     await user.click(
-      await screen.findByRole("option", { name: /Force cu126/i })
+      await screen.findByRole("option", { name: /Older cards/i })
     )
+    // Saved, but the installed ComfyUI is the newer-card build: not in use until a reinstall.
     await waitFor(() =>
       expect(notify.notifySuccess).toHaveBeenCalledWith(
-        "NVIDIA portable override set to cu126"
+        "NVIDIA build: Older cards (CUDA 12.6)",
+        "Reinstall ComfyUI to start using it."
       )
     )
 
@@ -267,7 +282,13 @@ describe("SettingsPanel", () => {
     resolveSettings({ [SETTING_GPU_VENDOR]: "nvidia" })
 
     host.runtimePinsStatus.mockResolvedValue({
-      comfy: { id: "comfy", expected: "v1", installed: "v1", matches: true },
+      comfy: {
+        id: "comfy",
+        label: "ComfyUI",
+        expected: "v1",
+        installed: "v1",
+        matches: true,
+      },
       nodes: [],
       comfyBuildExpected: null,
       comfyBuildInstalled: null,
@@ -291,7 +312,7 @@ describe("SettingsPanel", () => {
     }
     render(<SettingsPanel {...props({ gpu: amdGpu })} />)
     await waitFor(() => expect(host.listSettings).toHaveBeenCalled())
-    expect(screen.queryByText(/\(override\)/)).toBeNull()
+    expect(screen.queryByText(/\(your choice\)/)).toBeNull()
   })
 
   it("waits for the saved vendor, starts the dialog from it, and does nothing when it is kept", async () => {
@@ -338,21 +359,27 @@ describe("SettingsPanel", () => {
     )
   })
 
-  it("shows the installed portable build from the backend, not detection", async () => {
+  it("shows the installed ComfyUI build from the backend, not detection", async () => {
     host.isTauri.mockReturnValue(true)
     host.listSettings.mockResolvedValue({ [SETTING_GPU_VENDOR]: "nvidia" })
     host.runtimePinsStatus.mockResolvedValue({
-      comfy: { id: "comfy", expected: "v1", installed: "v1", matches: true },
+      comfy: {
+        id: "comfy",
+        label: "ComfyUI",
+        expected: "v1",
+        installed: "v1",
+        matches: true,
+      },
       nodes: [],
       comfyBuildExpected: "nvidiaCu126",
       comfyBuildInstalled: "nvidiaCu126",
     })
     // Detection alone would say "modern"; the GTX card has cu126 installed.
     render(<SettingsPanel {...props()} />)
-    expect(await screen.findByText(/Installed portable:/)).toHaveTextContent(
-      "Installed portable: NVIDIA cu126"
+    expect(await screen.findByText(/ComfyUI build:/)).toHaveTextContent(
+      "ComfyUI build: NVIDIA, for older cards (CUDA 12.6)"
     )
-    expect(screen.queryByText(/NVIDIA modern/)).toBeNull()
+    expect(screen.queryByText(/newer cards/)).toBeNull()
   })
 
   it("falls back to first adapter when saved vendor is missing", async () => {

@@ -1,9 +1,12 @@
 /** @vitest-environment jsdom */
-import { render, screen } from "@testing-library/react"
+import { render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 import type { RuntimeInstall, RuntimePinsStatus } from "@/lib/host"
 import { SettingsComfyCard } from "./settings-comfy-card"
+
+const clipboard = vi.hoisted(() => ({ copyText: vi.fn(async () => {}) }))
+vi.mock("@/lib/clipboard", () => clipboard)
 
 const comfy = (
   status: RuntimeInstall["status"],
@@ -23,96 +26,142 @@ const comfy = (
   updatedAt: 0,
 })
 
+const pins: RuntimePinsStatus = {
+  comfy: {
+    id: "comfy",
+    label: "ComfyUI",
+    expected: "v2|nvidia",
+    installed: "v1|nvidia",
+    matches: false,
+  },
+  nodes: [
+    {
+      id: "usdu",
+      label: "Ultimate SD Upscale",
+      expected: "1",
+      installed: null,
+      matches: false,
+    },
+    {
+      id: "supir",
+      label: "SUPIR",
+      expected: "1",
+      installed: "1",
+      matches: true,
+    },
+    {
+      id: "qwenvl",
+      label: "Prompt Tools",
+      expected: "2",
+      installed: "1",
+      matches: false,
+    },
+  ],
+  comfyBuildExpected: "nvidiaModern",
+  comfyBuildInstalled: "nvidiaModern",
+}
+
+function renderCard(
+  props: Partial<React.ComponentProps<typeof SettingsComfyCard>> = {}
+) {
+  const handlers = {
+    onInstallComfy: vi.fn(),
+    onStartComfy: vi.fn(),
+    onStopComfy: vi.fn(),
+  }
+  const view = render(
+    <SettingsComfyCard
+      comfy={comfy("stopped")}
+      comfyHealthy={false}
+      runtimeMessage={null}
+      runtimeBusy={false}
+      pins={null}
+      {...handlers}
+      {...props}
+    />
+  )
+  return { ...view, ...handlers }
+}
+
 describe("SettingsComfyCard", () => {
-  it("renders pins/message and wires actions", async () => {
+  it("shows plain status, version, folder and extensions — no debug readout", () => {
+    renderCard({ comfy: comfy("running"), comfyHealthy: true, pins })
+    expect(screen.getByText("Running")).toBeInTheDocument()
+    expect(screen.getByText("v1")).toBeInTheDocument()
+    expect(
+      screen.getByText("Version v2 is ready. Reinstall to get it.")
+    ).toBeInTheDocument()
+    expect(screen.getByText("/comfy")).toBeInTheDocument()
+    expect(screen.getByText("Ultimate SD Upscale")).toBeInTheDocument()
+    expect(screen.getByText(/Not installed/)).toBeInTheDocument()
+    expect(screen.getByText(/Ready/)).toBeInTheDocument()
+    expect(screen.getByText(/Updates when next used/)).toBeInTheDocument()
+    // The old debug lines and internal ids are gone.
+    expect(screen.queryByText(/status:|healthy:|port:|usdu|qwenvl/)).toBeNull()
+  })
+
+  it("shows the whole folder path and copies it", async () => {
     const user = userEvent.setup()
-    const onInstallComfy = vi.fn()
-    const onStartComfy = vi.fn()
-    const onStopComfy = vi.fn()
-    const pins: RuntimePinsStatus = {
-      comfy: {
-        id: "comfy",
-        expected: "v2",
-        installed: "v1",
-        matches: false,
-      },
-      nodes: [
-        {
-          id: "node-a",
-          expected: "1",
-          installed: null,
-          matches: false,
-        },
-        {
-          id: "node-b",
-          expected: "1",
-          installed: "1",
-          matches: true,
-        },
-      ],
-      comfyBuildExpected: "nvidiaModern",
-      comfyBuildInstalled: "nvidiaModern",
-    }
+    const long =
+      "C:/Users/someone/AppData/Roaming/Open Gen Studio/portable/ComfyUI_windows_portable"
+    renderCard({ comfy: comfy("stopped", long) })
+    expect(screen.getByText(long)).toHaveClass("break-all")
+    await user.click(screen.getByRole("button", { name: "Copy folder path" }))
+    expect(clipboard.copyText).toHaveBeenCalledWith(long)
+  })
 
-    const { rerender } = render(
-      <SettingsComfyCard
-        comfy={undefined}
-        comfyHealthy={false}
-        runtimeMessage={null}
-        runtimeBusy={false}
-        pins={null}
-        onInstallComfy={onInstallComfy}
-        onStartComfy={onStartComfy}
-        onStopComfy={onStopComfy}
-      />
-    )
-    expect(screen.getByText(/status: -/)).toBeInTheDocument()
-    expect(screen.getByText(/healthy: no/)).toBeInTheDocument()
+  it("says Not installed when there is no ComfyUI yet", () => {
+    renderCard({ comfy: undefined })
+    expect(screen.getAllByText("Not installed").length).toBeGreaterThan(0)
+    expect(
+      screen.queryByRole("button", { name: "Copy folder path" })
+    ).toBeNull()
+  })
 
-    rerender(
-      <SettingsComfyCard
-        comfy={comfy("stopped")}
-        comfyHealthy
-        runtimeMessage="hello"
-        runtimeBusy={false}
-        pins={pins}
-        onInstallComfy={onInstallComfy}
-        onStartComfy={onStartComfy}
-        onStopComfy={onStopComfy}
-      />
+  it("asks before Reinstall, and Cancel does nothing", async () => {
+    const user = userEvent.setup()
+    const { onInstallComfy } = renderCard({ activeJobCount: 2 })
+
+    await user.click(screen.getByRole("button", { name: "Reinstall…" }))
+    const dialog = await screen.findByRole("alertdialog")
+    expect(within(dialog).getByText("Reinstall ComfyUI?")).toBeInTheDocument()
+    expect(
+      within(dialog).getByText(/2 jobs are in the queue/)
+    ).toBeInTheDocument()
+    expect(onInstallComfy).not.toHaveBeenCalled()
+
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }))
+    expect(onInstallComfy).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole("button", { name: "Reinstall…" }))
+    await user.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Reinstall",
+      })
     )
-    expect(screen.getByText(/healthy: yes/)).toBeInTheDocument()
-    expect(screen.getByText(/update pending/)).toBeInTheDocument()
-    expect(screen.getByText(/node-a: - \(app expects 1\)/)).toBeInTheDocument()
-    expect(screen.getByText(/node-b: 1$/)).toBeInTheDocument()
+    expect(onInstallComfy).toHaveBeenCalledTimes(1)
+  })
+
+  it("wires Start and Stop", async () => {
+    const user = userEvent.setup()
+    const { rerender, onStartComfy, onStopComfy, onInstallComfy } = renderCard({
+      runtimeMessage: "hello",
+    })
     expect(screen.getByText("hello")).toBeInTheDocument()
-
-    await user.click(screen.getByRole("button", { name: "Reinstall" }))
+    expect(screen.getByText("Stopped")).toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: "Start" }))
-    expect(onInstallComfy).toHaveBeenCalled()
     expect(onStartComfy).toHaveBeenCalled()
     expect(screen.getByRole("button", { name: "Stop" })).toBeDisabled()
 
+    const handlers = { onInstallComfy, onStartComfy, onStopComfy }
     rerender(
       <SettingsComfyCard
         comfy={comfy("running")}
         comfyHealthy
         runtimeMessage={null}
         runtimeBusy={false}
-        pins={{
-          comfy: {
-            id: "comfy",
-            expected: "v1",
-            installed: "v1",
-            matches: true,
-          },
-          nodes: [],
-          comfyBuildExpected: null,
-          comfyBuildInstalled: null,
-        }}
-        onInstallComfy={onInstallComfy}
-        onStartComfy={onStartComfy}
-        onStopComfy={onStopComfy}
+        pins={null}
+        {...handlers}
       />
     )
     expect(screen.getByRole("button", { name: "Start" })).toBeDisabled()
@@ -126,31 +175,20 @@ describe("SettingsComfyCard", () => {
         runtimeMessage={null}
         runtimeBusy
         pins={null}
-        onInstallComfy={onInstallComfy}
-        onStartComfy={onStartComfy}
-        onStopComfy={onStopComfy}
+        {...handlers}
       />
     )
-    expect(screen.getByRole("button", { name: "Reinstall" })).toBeDisabled()
+    expect(screen.getByText("Starting…")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Reinstall…" })).toBeDisabled()
     expect(screen.getByRole("button", { name: "Start" })).toBeDisabled()
   })
 
   it("blocks Start while a reinstall runs and warns about queued jobs", () => {
-    const noop = vi.fn()
-    const { rerender } = render(
-      <SettingsComfyCard
-        comfy={comfy("stopped", "/comfy", "installing")}
-        comfyHealthy={false}
-        runtimeMessage={null}
-        runtimeBusy={false}
-        pins={null}
-        activeJobCount={2}
-        onInstallComfy={noop}
-        onStartComfy={noop}
-        onStopComfy={noop}
-      />
-    )
-    expect(screen.getByText("install: installing")).toBeInTheDocument()
+    const { rerender, onInstallComfy, onStartComfy, onStopComfy } = renderCard({
+      comfy: comfy("stopped", "/comfy", "installing"),
+      activeJobCount: 2,
+    })
+    expect(screen.getByText("Installing…")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Start" })).toBeDisabled()
     expect(screen.getByText(/2 jobs are in the queue/)).toBeInTheDocument()
 
@@ -165,11 +203,12 @@ describe("SettingsComfyCard", () => {
         runtimeMessage={null}
         runtimeBusy={false}
         pins={null}
-        onInstallComfy={noop}
-        onStartComfy={noop}
-        onStopComfy={noop}
+        onInstallComfy={onInstallComfy}
+        onStartComfy={onStartComfy}
+        onStopComfy={onStopComfy}
       />
     )
+    expect(screen.getByText("Stopped after an error")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Start" })).toBeEnabled()
     expect(screen.queryByText(/in the queue/)).toBeNull()
   })

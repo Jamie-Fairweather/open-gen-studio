@@ -1438,8 +1438,11 @@ export type PageCursor = {
   seq: number
 }
 
+/**  Expected vs installed pin of ComfyUI or one app-managed extension, for Settings. */
 export type PinStatus = {
   id: string
+  /**  What Settings calls it, e.g. `Ultimate SD Upscale` (never the internal id). */
+  label: string
   expected: string
   installed: string | null
   matches: boolean

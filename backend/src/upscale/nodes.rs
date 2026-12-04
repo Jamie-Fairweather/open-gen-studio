@@ -154,17 +154,23 @@ pub fn managed_nodes_pin_status(app: &AppHandle) -> Vec<pins::PinStatus> {
                 .as_ref()
                 .filter(|p| p.is_dir())
                 .and_then(|p| installed_node_sha(p).ok());
-            let matches = dest_ok
-                && head.as_ref().is_some_and(|h| sha_matches(h, pin.commit))
-                && dest.as_ref().is_some_and(|p| pin.submodules_ready(p));
-            pins::PinStatus {
-                id: pin.id.into(),
-                expected: pins::short_sha(pin.commit).into(),
-                installed: head.as_ref().map(|h| pins::short_sha(h).to_string()),
-                matches,
-            }
+            let submodules_ready =
+                dest_ok && dest.as_ref().is_some_and(|p| pin.submodules_ready(p));
+            node_pin_status(pin, head.as_deref(), submodules_ready)
         })
         .collect()
+}
+
+/// Settings row for `pin`, given the installed checkout's HEAD (`None` when the extension
+/// isn't on disk) and whether its pinned submodules are in place.
+fn node_pin_status(pin: &NodePin, head: Option<&str>, submodules_ready: bool) -> pins::PinStatus {
+    pins::PinStatus {
+        id: pin.id.into(),
+        label: pin.label.into(),
+        expected: pins::short_sha(pin.commit).into(),
+        installed: head.map(|h| pins::short_sha(h).to_string()),
+        matches: submodules_ready && head.is_some_and(|h| sha_matches(h, pin.commit)),
+    }
 }
 
 /// `get_obj_from_str` exactly as SUPIR's `sgm/util.py` has it at the pinned commit. The
@@ -477,6 +483,29 @@ mod tests {
         assert!(!sha_matches(&format!("{pin}00"), pin));
         assert!(!sha_matches("", pin));
         assert!(!sha_matches("deadbeef", pin));
+    }
+
+    #[test]
+    fn node_pin_status_names_the_extension_for_settings() {
+        let pin = pins::node_pin("usdu").expect("usdu pin");
+        let at_pin = node_pin_status(pin, Some(pin.commit), true);
+        assert_eq!(at_pin.id, "usdu");
+        // Settings shows this, never the internal id.
+        assert_eq!(at_pin.label, "Ultimate SD Upscale");
+        assert_eq!(at_pin.expected, pins::short_sha(pin.commit));
+        assert_eq!(
+            at_pin.installed.as_deref(),
+            Some(pins::short_sha(pin.commit))
+        );
+        assert!(at_pin.matches);
+
+        let missing = node_pin_status(pin, None, false);
+        assert_eq!(missing.installed, None);
+        assert!(!missing.matches);
+
+        // At the commit but a submodule is missing: not ready yet.
+        assert!(!node_pin_status(pin, Some(pin.commit), false).matches);
+        assert!(!node_pin_status(pin, Some("deadbeef"), true).matches);
     }
 
     #[test]

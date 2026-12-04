@@ -1,14 +1,9 @@
+import { pinVersion } from "@/lib/comfy-pin"
 import { comfyuiUpdateCheck, type ComfyUpdateCheck } from "@/lib/host"
 import { notify } from "@/lib/notify"
 
 /** Toast id for the ComfyUI update offer, so checking again replaces it instead of stacking. */
 export const COMFY_UPDATE_TOAST_ID = "comfy-update"
-
-/** The version half of a pin marker (`v0.28.0|nvidia` → `v0.28.0`). */
-function pinVersion(pin: string | null): string | null {
-  const version = pin?.split("|")[0]?.trim()
-  return version || null
-}
 
 /**
  * Ask before updating ComfyUI when this release pins a build the working install isn't. The

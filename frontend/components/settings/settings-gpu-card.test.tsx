@@ -33,30 +33,30 @@ vi.mock("@/components/ui/select", () => ({
         role="option"
         aria-selected={false}
         onClick={() =>
-          onValueChange?.({ value: "auto", label: "Auto (recommended)" })
+          onValueChange?.({ value: "auto", label: "Automatic (recommended)" })
         }
       >
-        Auto (recommended)
+        Automatic (recommended)
       </button>
       <button
         type="button"
         role="option"
         aria-selected={false}
         onClick={() =>
-          onValueChange?.({ value: "modern", label: "Force modern (CUDA 13)" })
+          onValueChange?.({ value: "modern", label: "Newer cards (CUDA 13)" })
         }
       >
-        Force modern (CUDA 13)
+        Newer cards (CUDA 13)
       </button>
       <button
         type="button"
         role="option"
         aria-selected={false}
         onClick={() =>
-          onValueChange?.({ value: "cu126", label: "Force cu126" })
+          onValueChange?.({ value: "cu126", label: "Older cards (CUDA 12.6)" })
         }
       >
-        Force cu126
+        Older cards (CUDA 12.6)
       </button>
       <button type="button" onClick={() => onValueChange?.(null)}>
         mock-sel-null
@@ -141,9 +141,7 @@ describe("SettingsGpuCard", () => {
       .getByTestId("override-trigger")
       .getAttribute("aria-labelledby")
     expect(labelId).toBeTruthy()
-    expect(document.getElementById(labelId!)).toHaveTextContent(
-      "NVIDIA portable override"
-    )
+    expect(document.getElementById(labelId!)).toHaveTextContent("NVIDIA build")
   })
 
   it("covers available/unavailable GPU branches and override select", async () => {
@@ -205,8 +203,8 @@ describe("SettingsGpuCard", () => {
     expect(screen.getByText("NVIDIA")).toBeInTheDocument()
     expect(screen.getByText("VRAM: 24 GB")).toBeInTheDocument()
     expect(screen.getByText("Driver: 560")).toBeInTheDocument()
-    expect(screen.getByText(/NVIDIA cu126/)).toBeInTheDocument()
-    expect(screen.getByText(/\(override\)/)).toBeInTheDocument()
+    expect(screen.getByText(/for older cards/)).toBeInTheDocument()
+    expect(screen.getByText(/\(your choice\)/)).toBeInTheDocument()
 
     await user.click(screen.getByRole("button", { name: /Change GPU/i }))
     expect(onChangeGpu).toHaveBeenCalled()
@@ -217,7 +215,7 @@ describe("SettingsGpuCard", () => {
 
     await user.click(screen.getByRole("combobox"))
     await user.click(
-      await screen.findByRole("option", { name: /Force modern/i })
+      await screen.findByRole("option", { name: /Newer cards/i })
     )
     expect(onSaveNvidiaOverride).toHaveBeenCalledWith("modern")
 
@@ -243,9 +241,9 @@ describe("SettingsGpuCard", () => {
         onSaveNvidiaOverride={onSaveNvidiaOverride}
       />
     )
-    expect(screen.getByText(/Portable:/)).toBeInTheDocument()
+    expect(screen.getByText(/ComfyUI build:/)).toBeInTheDocument()
     expect(screen.getAllByText("AMD").length).toBeGreaterThan(0)
-    expect(screen.queryByText(/NVIDIA portable override/)).toBeNull()
+    expect(screen.queryByText(/NVIDIA build/)).toBeNull()
     expect(screen.queryByText(/VRAM:/)).toBeNull()
     expect(screen.queryByText(/Driver:/)).toBeNull()
 
@@ -321,29 +319,39 @@ describe("SettingsGpuCard", () => {
     )
 
     // GTX 10-series: cu126 on disk even though plain detection data says "modern".
-    const { rerender } = render(card("nvidiaCu126", "nvidiaCu126"))
-    expect(screen.getByText(/Installed portable:/)).toHaveTextContent(
-      "Installed portable: NVIDIA cu126"
+    const { rerender } = render(card("nvidiaCu126", "nvidiaCu126", "cu126"))
+    expect(screen.getByText(/ComfyUI build:/)).toHaveTextContent(
+      "ComfyUI build: NVIDIA, for older cards (CUDA 12.6) (your choice)"
     )
-    expect(screen.queryByText(/Next install:/)).toBeNull()
-    expect(screen.queryByText(/NVIDIA modern/)).toBeNull()
+    expect(screen.queryByText(/After reinstall:/)).toBeNull()
+    expect(screen.queryByText(/Not in use yet/)).toBeNull()
+    expect(screen.queryByText(/newer cards/)).toBeNull()
 
+    // A new choice is saved but not in use: it must not look like it is.
     rerender(card("nvidiaCu126", "nvidiaModern", "modern"))
-    expect(screen.getByText(/Installed portable:/)).toHaveTextContent(
-      "Installed portable: NVIDIA cu126"
+    expect(screen.getByText(/ComfyUI build:/)).toHaveTextContent(
+      "ComfyUI build: NVIDIA, for older cards (CUDA 12.6)"
     )
-    expect(screen.getByText(/Next install:/)).toHaveTextContent(
-      "Next install: NVIDIA modern (CUDA 13) (override)"
+    expect(screen.getByText(/ComfyUI build:/)).not.toHaveTextContent(
+      "your choice"
+    )
+    expect(screen.getByText(/After reinstall:/)).toHaveTextContent(
+      "After reinstall: NVIDIA, for newer cards (CUDA 13) (your choice)"
+    )
+    expect(screen.getByText(/Not in use yet/)).toHaveTextContent(
+      "Reinstall ComfyUI below to switch"
     )
 
+    // Nothing installed yet: the next install simply uses it.
     rerender(card(null, "nvidiaCu126"))
-    expect(screen.queryByText(/Installed portable:/)).toBeNull()
-    expect(screen.getByText(/Portable:/)).toHaveTextContent(
-      "Portable: NVIDIA cu126"
+    expect(screen.getByText(/ComfyUI build:/)).toHaveTextContent(
+      "ComfyUI build: NVIDIA, for older cards (CUDA 12.6)"
     )
+    expect(screen.queryByText(/After reinstall:/)).toBeNull()
+    expect(screen.queryByText(/Not in use yet/)).toBeNull()
 
     // Pins not loaded (or no GPU chosen yet): say nothing rather than guess.
     rerender(card(null, null))
-    expect(screen.queryByText(/ortable:/)).toBeNull()
+    expect(screen.queryByText(/ComfyUI build:/)).toBeNull()
   })
 })

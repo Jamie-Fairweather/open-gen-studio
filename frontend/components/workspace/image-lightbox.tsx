@@ -10,6 +10,7 @@ import {
   PlusIcon,
   RotateCcwIcon,
   ScalingIcon,
+  ShuffleIcon,
   SlidersHorizontalIcon,
   Trash2Icon,
   TypeIcon,
@@ -60,6 +61,8 @@ type ImageLightboxProps = {
   onReuseSettings?: () => void
   /** Close the viewer and offer to upscale or refine the image shown. */
   onUpscale?: () => void
+  /** Start the next Generate from the image shown (Vary), then close the viewer. */
+  onVary?: () => void
 }
 
 type Size = { w: number; h: number }
@@ -101,6 +104,7 @@ export function ImageLightbox({
   onReusePrompt,
   onReuseSettings,
   onUpscale,
+  onVary,
 }: ImageLightboxProps) {
   // Shown by default so "what made this?" is never hidden; I or the button hides it.
   const [infoOpen, setInfoOpen] = useState(true)
@@ -339,7 +343,7 @@ export function ImageLightbox({
   const atMaxPixel = pixelZoom >= MAX_PIXEL_ZOOM - 0.001
   const showInfo = info !== null && infoOpen
   const hasImageActions = Boolean(
-    onImageToPrompt || onReusePrompt || onReuseSettings || onUpscale
+    onImageToPrompt || onReusePrompt || onReuseSettings || onUpscale || onVary
   )
 
   /** Run a hand-off action (its result lands in the Studio), then close. */
@@ -491,6 +495,20 @@ export function ImageLightbox({
                       onClick={() => handOff(onUpscale)}
                     >
                       <ScalingIcon className="size-4" />
+                    </Button>
+                  </WithTooltip>
+                ) : null}
+                {onVary ? (
+                  <WithTooltip label="Vary: start from this image">
+                    <Button
+                      type="button"
+                      size="icon-sm"
+                      variant="ghost"
+                      className="size-9 rounded-full"
+                      aria-label="Vary"
+                      onClick={() => handOff(onVary)}
+                    >
+                      <ShuffleIcon className="size-4" />
                     </Button>
                   </WithTooltip>
                 ) : null}

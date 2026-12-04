@@ -2,6 +2,7 @@ mod api;
 mod batch;
 mod comfy_error;
 mod gallery;
+mod img2img;
 mod run;
 mod types;
 mod upscale;

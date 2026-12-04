@@ -183,4 +183,35 @@ describe("buildGenerateValues", () => {
     })
     expect(v.upscale).toEqual({ modelId: "m1", usdu: false })
   })
+
+  it("sends a Vary only with a start image, never one left in the settings", () => {
+    const stale = {
+      ...base,
+      // Reused settings of an image that was a Vary.
+      controlValues: {
+        ...base.controlValues,
+        img2img: { path: "C:/old.png", denoise: 0.9 },
+      },
+    }
+    expect(buildGenerateValues(stale).img2img).toBeUndefined()
+
+    const v = buildGenerateValues({
+      ...stale,
+      startImage: { path: "C:/gallery/a.png", sourceId: "g1", fitted: true },
+      varyStrength: 0.45,
+    })
+    expect(v.img2img).toEqual({
+      path: "C:/gallery/a.png",
+      denoise: 0.45,
+      sourceId: "g1",
+    })
+
+    // Video and audio don't vary.
+    const video = buildGenerateValues({
+      ...stale,
+      studioTab: "video",
+      startImage: { path: "C:/gallery/a.png", sourceId: "g1", fitted: true },
+    })
+    expect(video.img2img).toBeUndefined()
+  })
 })

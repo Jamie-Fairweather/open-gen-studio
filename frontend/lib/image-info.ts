@@ -1,5 +1,6 @@
 import { comfyChoiceLabel } from "@/lib/comfy-samplers"
 import type { GalleryRecipe, LoraPack } from "@/lib/host"
+import { formatVaryStrength, varyStrengthOf } from "@/lib/vary"
 
 /** A LoRA an image was made with, named for people (its pack name when installed). */
 export type ImageInfoLora = { name: string; strength: number }
@@ -25,6 +26,8 @@ export type ImageInfo = {
   /** ComfyUI scheduler id (`karras`). */
   scheduler: string | null
   loras: ImageInfoLora[]
+  /** How much of its start image a Vary redrew (0.05 to 1); null when made from noise. */
+  varyStrength: number | null
 }
 
 /** One labelled setting line of the info panel and of "Copy all". */
@@ -104,6 +107,7 @@ export function imageInfo(
     sampler: text(v.sampler),
     scheduler: text(v.scheduler),
     loras: lorasOf(v.loras, loraPacks),
+    varyStrength: varyStrengthOf(v),
   }
 }
 
@@ -137,6 +141,12 @@ export function imageInfoRows(info: ImageInfo): ImageInfoRow[] {
           .map((l) => `${l.name} (${formatNumber(l.strength)})`)
           .join(", ")
       : null
+  )
+  add(
+    "Vary",
+    info.varyStrength === null
+      ? null
+      : `${formatVaryStrength(info.varyStrength)} changed`
   )
   return rows
 }

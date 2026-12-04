@@ -5,7 +5,7 @@ import {
   onJobsUpdated,
 } from "@/lib/host"
 import {
-  applyGenerateQueue,
+  applyJobQueueSnapshot,
   finishGenerateJob,
   planGenerateJobUpdate,
   planGenerateProgress,
@@ -105,18 +105,7 @@ export function registerJobListeners(
   )
 
   void listJobQueue()
-    .then((snap) => getStore().setJobQueue(snap.items))
+    .then((snap) => getStore().receiveJobQueue(snap))
     .catch(() => {})
-  handles.add(
-    onJobQueue((snap) => {
-      getStore().setJobQueue(snap.items)
-      const plan = applyGenerateQueue(snap.items)
-      getStore().setGenerating(plan.action !== "idle")
-      if (plan.action === "running") {
-        getStore().setActiveJobId(plan.jobId)
-      } else if (plan.action === "idle") {
-        getStore().setActiveJobId(null)
-      }
-    })
-  )
+  handles.add(onJobQueue((snap) => applyJobQueueSnapshot(getStore, snap)))
 }

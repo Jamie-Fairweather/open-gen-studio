@@ -42,7 +42,7 @@ function defaultImpls() {
     listBlueprints: async () => [],
     listGallery: async () => ({ items: [], next: null }),
     listJobs: async () => [],
-    listJobQueue: async () => ({ items: [] }),
+    listJobQueue: async () => ({ seq: 0, items: [] }),
     listDownloads: async () => ({ active: null, queued: [], history: [] }),
     listLoras: async () => [],
     listUpscalers: async () => [],
@@ -110,8 +110,8 @@ function defaultImpls() {
     // Pause only asks: the job stays running until its run has stopped.
     pauseJob: async (id: string) => makeJob({ id, status: "running" }),
     resumeJob: async (id: string) => makeJob({ id }),
-    clearJobQueue: async () => {},
-    reorderJobQueue: async () => ({ items: [] }),
+    clearJobQueue: async () => ({ seq: 0, items: [] }),
+    reorderJobQueue: async () => ({ seq: 0, items: [] }),
     listJobHistory: async () => ({
       items: [],
       next: null,

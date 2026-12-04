@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import type { JobQueueItem } from "@/lib/host"
-import { applyGenerateQueue } from "./apply-queue"
+import { applyGenerateQueue, applyJobQueueSnapshot } from "./apply-queue"
 import { planGenerateJobUpdate, planGenerateProgress } from "./apply-progress"
 import { finishGenerateJob, finishGenerateLane } from "./finish"
 import { planGenerateLane } from "./plan-lane"
@@ -195,6 +195,65 @@ describe("applyGenerateQueue", () => {
     expect(
       applyGenerateQueue([item({ jobId: "t", kind: "prompt-tool" })])
     ).toEqual({ action: "idle" })
+  })
+})
+
+describe("applyJobQueueSnapshot", () => {
+  /** A store that keeps the newest snapshot by `seq`, like the studio store. */
+  function host() {
+    const state = {
+      seq: 0,
+      items: [] as JobQueueItem[],
+      generating: false,
+      activeJobId: null as string | null,
+    }
+    return {
+      state,
+      receiveJobQueue: (snap: { seq: number; items: JobQueueItem[] }) => {
+        if (snap.seq < state.seq) return false
+        state.seq = snap.seq
+        state.items = snap.items
+        return true
+      },
+      setGenerating: (next: boolean) => {
+        state.generating = next
+      },
+      setActiveJobId: (next: string | null) => {
+        state.activeJobId = next
+      },
+    }
+  }
+
+  it("shows the snapshot and derives the lane from it", () => {
+    const store = host()
+    const run = item({ jobId: "run", kind: "generate", status: "running" })
+    applyJobQueueSnapshot(() => store, { seq: 1, items: [run] })
+    expect(store.state).toMatchObject({
+      items: [run],
+      generating: true,
+      activeJobId: "run",
+    })
+    applyJobQueueSnapshot(() => store, { seq: 2, items: [] })
+    expect(store.state).toMatchObject({
+      items: [],
+      generating: false,
+      activeJobId: null,
+    })
+  })
+
+  it("drops a snapshot older than the one shown, lane included", () => {
+    const store = host()
+    applyJobQueueSnapshot(() => store, { seq: 5, items: [] })
+    applyJobQueueSnapshot(() => store, {
+      seq: 4,
+      items: [item({ jobId: "run", kind: "generate", status: "running" })],
+    })
+    expect(store.state).toMatchObject({
+      seq: 5,
+      items: [],
+      generating: false,
+      activeJobId: null,
+    })
   })
 })
 

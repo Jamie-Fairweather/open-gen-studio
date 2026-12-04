@@ -8,8 +8,8 @@ const commands = vi.hoisted(() => ({
   listJobHistory: vi.fn(async () => []),
   pauseJob: vi.fn(async () => ({ id: "j1" })),
   resumeJob: vi.fn(async () => ({ id: "j1" })),
-  reorderJobQueue: vi.fn(async () => ({ items: [] })),
-  clearJobQueue: vi.fn(async () => {}),
+  reorderJobQueue: vi.fn(async () => ({ seq: 1, items: [] })),
+  clearJobQueue: vi.fn(async () => ({ seq: 1, items: [] })),
   deleteJobHistoryItem: vi.fn(async () => {}),
   clearJobHistory: vi.fn(async () => {}),
 }))
@@ -43,8 +43,10 @@ describe("generate host wrappers", () => {
     await listJobHistory()
     await pauseJob("j1")
     await resumeJob("j1")
-    await reorderJobQueue(["a", "b"])
-    await clearJobQueue()
+    await reorderJobQueue("a", 1)
+    expect(commands.reorderJobQueue).toHaveBeenCalledWith("a", 1)
+    await clearJobQueue(true)
+    expect(commands.clearJobQueue).toHaveBeenCalledWith(true)
     await deleteJobHistoryItem("j1", true)
     await clearJobHistory(false)
     expect(commands.clearJobHistory).toHaveBeenCalledWith(false)

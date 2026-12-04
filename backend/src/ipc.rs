@@ -308,6 +308,10 @@ pub struct JobQueueItem {
 #[tauri_specta(event_name = "jobs://queue")]
 #[serde(rename_all = "camelCase")]
 pub struct JobQueueSnapshot {
+    /// Rises with every snapshot the host takes. The `jobs://queue` event and a command's
+    /// returned snapshot can arrive in either order, so a listener drops one older than what
+    /// it already shows.
+    pub seq: u32,
     /// Queue in display order (running or paused first, then waiting in queue order).
     pub items: Vec<JobQueueItem>,
 }

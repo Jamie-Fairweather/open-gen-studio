@@ -1,7 +1,6 @@
 //! Queue rules with no app attached: display order, reorder and launch restore.
 
 use crate::db::{Job, JobStatus};
-use std::collections::HashSet;
 
 /// Active rows (already in `queue_order`) in the order the queue shows them: the job holding
 /// the lane (running, else paused) first, then the waiting jobs.
@@ -15,35 +14,37 @@ pub(super) fn display_order(mut jobs: Vec<Job>) -> Vec<Job> {
     jobs
 }
 
-/// The whole queue's new order after the user reordered the waiting jobs: the job holding the
-/// lane stays first, then `waiting` as given. Stored for every active job, so the order (the
-/// running job's place included) survives a restart.
+/// The whole queue's new order after the user moved the waiting job `id` to `to_index` among
+/// the waiting jobs (past the end means last). The job holding the lane stays first and the
+/// other waiting jobs keep their order around the moved one. Stored for every active job, so
+/// the order (the running job's place included) survives a restart.
 ///
-/// Fails unless `waiting` is exactly the queued jobs, each once.
-pub(super) fn reordered_queue(active: &[Job], waiting: &[String]) -> Result<Vec<String>, String> {
-    let queued: HashSet<&str> = active
-        .iter()
-        .filter(|j| j.status == JobStatus::Queued)
-        .map(|j| j.id.as_str())
-        .collect();
-    let mut seen = HashSet::new();
-    for id in waiting {
-        if !queued.contains(id.as_str()) {
-            return Err(format!("unknown waiting job: {id}"));
-        }
-        if !seen.insert(id.as_str()) {
-            return Err("duplicate job id in reorder list".into());
-        }
+/// A move names one job rather than the whole list, so it still applies when the worker
+/// started a waiting job, or a new job was queued, after the user last saw the queue.
+///
+/// Fails when `id` is not waiting any more: it started, finished or was cancelled meanwhile.
+pub(super) fn moved_queue(
+    active: &[Job],
+    id: &str,
+    to_index: usize,
+) -> Result<Vec<String>, String> {
+    let shown = display_order(active.to_vec());
+    match shown.iter().find(|j| j.id == id).map(|j| j.status) {
+        Some(JobStatus::Queued) => {}
+        Some(_) => return Err("That job has already started, so it can't be moved.".into()),
+        None => return Err("That job is no longer in the queue.".into()),
     }
-    if seen.len() != queued.len() {
-        return Err("reorder list must include every waiting job".into());
-    }
-    let mut order: Vec<String> = display_order(active.to_vec())
+    let (waiting, holders): (Vec<Job>, Vec<Job>) = shown
         .into_iter()
-        .filter(|j| j.status != JobStatus::Queued)
+        .partition(|j| j.status == JobStatus::Queued);
+    let mut waiting: Vec<String> = waiting
+        .into_iter()
         .map(|j| j.id)
+        .filter(|w| w != id)
         .collect();
-    order.extend(waiting.iter().cloned());
+    waiting.insert(to_index.min(waiting.len()), id.to_string());
+    let mut order: Vec<String> = holders.into_iter().map(|j| j.id).collect();
+    order.extend(waiting);
     Ok(order)
 }
 
@@ -113,19 +114,57 @@ mod tests {
     }
 
     #[test]
-    fn reorder_stores_the_running_job_first_then_the_new_waiting_order() {
-        let active = [job("run", Running), job("a", Queued), job("b", Queued)];
-        let order = reordered_queue(&active, &["b".into(), "a".into()]).unwrap();
-        assert_eq!(order, ["run", "b", "a"]);
+    fn a_move_keeps_the_lane_holder_first_and_the_other_waiting_jobs_in_order() {
+        let active = [
+            job("run", Running),
+            job("a", Queued),
+            job("b", Queued),
+            job("c", Queued),
+        ];
+        assert_eq!(
+            moved_queue(&active, "c", 0).unwrap(),
+            ["run", "c", "a", "b"]
+        );
+        assert_eq!(
+            moved_queue(&active, "a", 1).unwrap(),
+            ["run", "b", "a", "c"]
+        );
+        assert_eq!(
+            moved_queue(&active, "a", 2).unwrap(),
+            ["run", "b", "c", "a"]
+        );
+        // Past the end means last; its own place changes nothing.
+        assert_eq!(
+            moved_queue(&active, "a", 99).unwrap(),
+            ["run", "b", "c", "a"]
+        );
+        assert_eq!(
+            moved_queue(&active, "b", 1).unwrap(),
+            ["run", "a", "b", "c"]
+        );
     }
 
     #[test]
-    fn reorder_rejects_lists_that_are_not_the_waiting_jobs() {
-        let active = [job("run", Running), job("a", Queued), job("b", Queued)];
-        assert!(reordered_queue(&active, &["a".into()]).is_err());
-        assert!(reordered_queue(&active, &["a".into(), "a".into()]).is_err());
-        assert!(reordered_queue(&active, &["run".into(), "a".into(), "b".into()]).is_err());
-        assert!(reordered_queue(&active, &["a".into(), "x".into()]).is_err());
+    fn a_move_still_applies_after_the_worker_started_the_next_job() {
+        // The user saw a, b, c waiting and dragged c to the front; meanwhile a started.
+        let active = [job("a", Running), job("b", Queued), job("c", Queued)];
+        assert_eq!(moved_queue(&active, "c", 0).unwrap(), ["a", "c", "b"]);
+        // A job queued after the user looked stays behind the others.
+        let active = [job("b", Queued), job("c", Queued), job("new", Queued)];
+        assert_eq!(moved_queue(&active, "c", 0).unwrap(), ["c", "b", "new"]);
+    }
+
+    #[test]
+    fn a_job_that_is_not_waiting_cannot_move() {
+        let active = [job("run", Running), job("paused", Paused), job("a", Queued)];
+        for id in ["run", "paused"] {
+            assert!(moved_queue(&active, id, 1)
+                .unwrap_err()
+                .contains("already started"));
+        }
+        assert!(moved_queue(&active, "gone", 0)
+            .unwrap_err()
+            .contains("no longer in the queue"));
     }
 
     #[test]

@@ -1,41 +1,70 @@
 "use client"
 
+import { useState } from "react"
 import { arrayMove } from "@dnd-kit/sortable"
 import type { DragEndEvent } from "@dnd-kit/core"
+import { clearNeedsConfirm } from "@/components/jobs/clear-queue-dialog"
 import { useStudioStore } from "@/components/studio/store"
+import { applyJobQueueSnapshot } from "@/lib/generate-lane"
 import { clearJobQueue, reorderJobQueue, type JobQueueItem } from "@/lib/host"
-import { notifyError, notifySuccess } from "@/lib/notify"
+import { notifyHostError } from "@/lib/host-error"
+import { notifySuccess } from "@/lib/notify"
 
-/** Shared clear / reorder helpers for queue rail + expand dialog. */
+/**
+ * Shared clear / reorder helpers for queue rail + expand dialog. The queue on screen only
+ * changes from host snapshots, apart from a drag's guessed order, which is put back if the
+ * move fails.
+ */
 export function useJobQueueActions() {
   const jobQueue = useStudioStore((s) => s.jobQueue)
   const setJobQueue = useStudioStore((s) => s.setJobQueue)
-  const setGenerating = useStudioStore((s) => s.setGenerating)
-  const setActiveJobId = useStudioStore((s) => s.setActiveJobId)
+  const [clearConfirmOpen, setClearConfirmOpen] = useState(false)
 
   const waiting = jobQueue.filter((i) => i.status === "queued")
   const waitingIds = waiting.map((w) => w.jobId)
 
-  function clearQueue() {
-    setJobQueue([])
-    setGenerating(false)
-    setActiveJobId(null)
-    void clearJobQueue()
-      .then(() => notifySuccess("Queue cleared"))
-      .catch((e) => notifyError(e instanceof Error ? e.message : String(e)))
+  /** Clear the queue, or the waiting jobs only, and show the queue the host returns. */
+  async function clearQueue(waitingOnly: boolean) {
+    try {
+      const snap = await clearJobQueue(waitingOnly)
+      applyJobQueueSnapshot(useStudioStore.getState, snap)
+      notifySuccess(waitingOnly ? "Waiting jobs cleared" : "Queue cleared")
+    } catch (e) {
+      notifyHostError(e, "Couldn't clear the queue")
+    }
   }
 
+  /** The Clear button: asks first when a started job or several waiting jobs would go. */
+  function requestClear() {
+    if (clearNeedsConfirm(jobQueue)) {
+      setClearConfirmOpen(true)
+      return
+    }
+    void clearQueue(false)
+  }
+
+  /**
+   * Drop a dragged waiting job: show the new order at once, send the host the move (job and
+   * new place among the waiting jobs), then show the queue it returns. A failed move puts the
+   * old order back, unless a newer host snapshot already replaced the guess.
+   */
   function reorderWaiting(event: DragEndEvent) {
     const { active, over } = event
     if (!over || active.id === over.id) return
-    const oldIndex = waitingIds.indexOf(String(active.id))
+    const jobId = String(active.id)
+    const oldIndex = waitingIds.indexOf(jobId)
     const newIndex = waitingIds.indexOf(String(over.id))
     if (oldIndex < 0 || newIndex < 0) return
-    const nextWaiting = arrayMove(waiting, oldIndex, newIndex)
+    const before = jobQueue
     const head = jobQueue.filter((i) => i.status !== "queued")
-    setJobQueue([...head, ...nextWaiting])
-    void reorderJobQueue(nextWaiting.map((i) => i.jobId)).catch((e) =>
-      notifyError(e instanceof Error ? e.message : String(e))
+    const guess = [...head, ...arrayMove(waiting, oldIndex, newIndex)]
+    setJobQueue(guess)
+    void reorderJobQueue(jobId, newIndex).then(
+      (snap) => applyJobQueueSnapshot(useStudioStore.getState, snap),
+      (e: unknown) => {
+        if (useStudioStore.getState().jobQueue === guess) setJobQueue(before)
+        notifyHostError(e, "Couldn't move the job")
+      }
     )
   }
 
@@ -44,6 +73,9 @@ export function useJobQueueActions() {
     waiting,
     waitingIds,
     clearQueue,
+    requestClear,
+    clearConfirmOpen,
+    setClearConfirmOpen,
     reorderWaiting,
   }
 }

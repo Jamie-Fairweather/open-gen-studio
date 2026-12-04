@@ -48,16 +48,26 @@ export async function resumeJob(id: string): Promise<Job> {
   return commands.resumeJob(id)
 }
 
-/** Rewrite pending-job order via `reorder_job_queue`. */
+/**
+ * Move one waiting job to `toIndex` among the waiting jobs via `reorder_job_queue`, and get
+ * the queue after the move. Rejects when the job is no longer waiting (it started or ended).
+ */
 export async function reorderJobQueue(
-  orderedIds: string[]
+  jobId: string,
+  toIndex: number
 ): Promise<JobQueueSnapshot> {
-  return commands.reorderJobQueue(orderedIds)
+  return commands.reorderJobQueue(jobId, toIndex)
 }
 
-/** Empty the pending queue via `clear_job_queue`. */
-export async function clearJobQueue(): Promise<void> {
-  await commands.clearJobQueue()
+/**
+ * Cancel the waiting jobs via `clear_job_queue`, and the running or paused job too unless
+ * `waitingOnly`. Resolves with the queue after the clear: a running job stays in it as
+ * "Cancelling…" until its run has stopped.
+ */
+export async function clearJobQueue(
+  waitingOnly: boolean
+): Promise<JobQueueSnapshot> {
+  return commands.clearJobQueue(waitingOnly)
 }
 
 /** Remove one history row via `delete_job_history_item`; `deleteGallery` also deletes its output files. */

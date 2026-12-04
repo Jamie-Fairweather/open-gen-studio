@@ -24,6 +24,10 @@ const deleteJobHistoryItem = vi.fn<HostFns["deleteJobHistoryItem"]>(
   async () => {}
 )
 const clearJobHistory = vi.fn<HostFns["clearJobHistory"]>(async () => {})
+const clearJobQueue = vi.fn<HostFns["clearJobQueue"]>(async () => ({
+  seq: 1,
+  items: [],
+}))
 const onJobHistory = vi.fn<HostFns["onJobHistory"]>(async () => () => {})
 const notifyError = vi.fn()
 const notifySuccess = vi.fn()
@@ -55,7 +59,8 @@ vi.mock("@/lib/host", async () => {
       historyHandler = h
       return onJobHistory(h)
     },
-    clearJobQueue: vi.fn(async () => {}),
+    clearJobQueue: (...a: Parameters<typeof clearJobQueue>) =>
+      clearJobQueue(...a),
     gallerySrc: (p: string) => `asset://${p}`,
     parseGalleryRecipe: () => null,
   })
@@ -187,6 +192,7 @@ describe("JobQueueExpandDialog", () => {
       .mockImplementation(async () => onePage(await listJobHistory()))
     deleteJobHistoryItem.mockReset().mockResolvedValue(undefined)
     clearJobHistory.mockReset().mockResolvedValue(undefined)
+    clearJobQueue.mockReset().mockResolvedValue({ seq: 1, items: [] })
     notifyError.mockReset()
     notifySuccess.mockReset()
     historyHandler = null
@@ -232,6 +238,18 @@ describe("JobQueueExpandDialog", () => {
     await waitFor(() => expect(screen.getByText("Clear")).toBeTruthy())
     expect(screen.getAllByText("Gen").length).toBeGreaterThan(0)
     await user.click(screen.getByText("Clear"))
+    // A job is running, so Clear asks first and offers to keep it.
+    const confirm = await screen.findByRole("alertdialog")
+    expect(
+      within(confirm).getByText(
+        "This stops the running job and cancels 1 waiting job."
+      )
+    ).toBeTruthy()
+    expect(clearJobQueue).not.toHaveBeenCalled()
+    await user.click(
+      within(confirm).getByRole("button", { name: "Clear waiting only" })
+    )
+    await waitFor(() => expect(clearJobQueue).toHaveBeenCalledWith(true))
   })
 
   it("removes a row without images at once, with an Undo toast, and selects the next row", async () => {

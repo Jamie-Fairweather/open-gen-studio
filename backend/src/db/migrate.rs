@@ -234,9 +234,54 @@ const V10: &str = r#"
     DELETE FROM settings WHERE key IN ('catalog_repo', 'gpu_preference');
 "#;
 
+/// `user_version` 11: the prompt library (`db::prompts`). One row per prompt and negative
+/// pair: `used_at` is set while it is on the recent list, `saved_at` while it is saved. The
+/// recent list starts with the prompts already in History and the gallery, newest first,
+/// capped like the live list (`prompts::PROMPT_HISTORY_MAX`).
+const V11: &str = r#"
+    CREATE TABLE prompts (
+      id TEXT PRIMARY KEY NOT NULL,
+      prompt TEXT NOT NULL,
+      negative TEXT NOT NULL DEFAULT '',
+      used_at INTEGER,
+      saved_at INTEGER,
+      UNIQUE (prompt, negative)
+    );
+    CREATE INDEX prompts_used_idx ON prompts(used_at) WHERE used_at IS NOT NULL;
+    CREATE INDEX prompts_saved_idx ON prompts(saved_at) WHERE saved_at IS NOT NULL;
+
+    INSERT INTO prompts (id, prompt, negative, used_at)
+      SELECT lower(hex(randomblob(16))), prompt, negative, max(at) FROM (
+        SELECT
+          trim(json_extract(params_json, '$.values.prompt')) AS prompt,
+          CASE json_type(params_json, '$.values.negative')
+            WHEN 'text' THEN trim(json_extract(params_json, '$.values.negative'))
+            ELSE ''
+          END AS negative,
+          updated_at AS at
+        FROM jobs
+        WHERE kind = 'generate' AND json_valid(params_json)
+          AND json_type(params_json, '$.values.prompt') = 'text'
+        UNION ALL
+        SELECT
+          trim(prompt),
+          CASE json_type(metadata_json, '$.values.negative')
+            WHEN 'text' THEN trim(json_extract(metadata_json, '$.values.negative'))
+            ELSE ''
+          END,
+          created_at
+        FROM gallery_items
+        WHERE json_valid(metadata_json)
+      )
+      WHERE prompt != ''
+      GROUP BY prompt, negative
+      ORDER BY max(at) DESC
+      LIMIT 200;
+"#;
+
 /// Every schema step in order: entry `i` upgrades `user_version` `i` to `i + 1`.
 /// Append new steps; never edit or reorder shipped ones.
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10];
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11];
 
 impl Db {
     pub(super) fn migrate(&self) -> Result<(), String> {
@@ -551,6 +596,90 @@ mod tests {
             .collect::<Result<_, _>>()
             .unwrap();
         assert_eq!(keys, vec!["gpu_vendor", "model_assets_backfill"]);
+    }
+
+    #[test]
+    fn upgrade_to_v11_starts_the_recent_prompts_from_history_and_the_gallery() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn, &MIGRATIONS[..10]).unwrap();
+        let jobs = [
+            (
+                "j1",
+                "generate",
+                r#"{"blueprintId":"b","values":{"prompt":" a fox ","negative":"blur"}}"#,
+                10,
+            ),
+            (
+                "j2",
+                "generate",
+                r#"{"blueprintId":"b","values":{"prompt":"a fox","negative":"blur"}}"#,
+                30,
+            ),
+            (
+                "j3",
+                "generate",
+                r#"{"blueprintId":"b","values":{"prompt":"   "}}"#,
+                40,
+            ),
+            (
+                "j4",
+                "prompt-tool",
+                r#"{"values":{"prompt":"not a generate"}}"#,
+                50,
+            ),
+            ("j5", "generate", "not json", 60),
+        ];
+        for (id, kind, params, at) in jobs {
+            conn.execute(
+                "INSERT INTO jobs (id, status, kind, params_json, created_at, updated_at)
+                 VALUES (?1, 'completed', ?2, ?3, ?4, ?4)",
+                rusqlite::params![id, kind, params, at],
+            )
+            .unwrap();
+        }
+        let images = [
+            (
+                "g1",
+                r#"{"prompt":"a cat","values":{"prompt":"a cat"}}"#,
+                20,
+            ),
+            (
+                "g2",
+                r#"{"values":{"prompt":"a fox","negative":"blur"}}"#,
+                5,
+            ),
+            ("g3", "not json", 70),
+        ];
+        for (id, meta, at) in images {
+            conn.execute(
+                "INSERT INTO gallery_items (id, path, metadata_json, created_at)
+                 VALUES (?1, 'x.png', ?2, ?3)",
+                rusqlite::params![id, meta, at],
+            )
+            .unwrap();
+        }
+
+        run_migrations(&conn, MIGRATIONS).unwrap();
+
+        let mut stmt = conn
+            .prepare(
+                "SELECT prompt, negative, used_at, saved_at FROM prompts ORDER BY used_at DESC",
+            )
+            .unwrap();
+        let rows: Vec<(String, String, i64, Option<i64>)> = stmt
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                ("a fox".into(), "blur".into(), 30, None),
+                ("a cat".into(), String::new(), 20, None),
+            ]
+        );
     }
 
     #[test]

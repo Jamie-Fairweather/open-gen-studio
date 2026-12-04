@@ -583,6 +583,65 @@ describe("PromptBar", () => {
     ).toBeInTheDocument()
   })
 
+  it("adds a style's words with one click and takes them out with another", async () => {
+    const onPromptChange = vi.fn()
+    const { rerender } = render(
+      <PromptBar
+        {...barProps()}
+        prompt="a cat"
+        onPromptChange={onPromptChange}
+      />
+    )
+    const styles = screen.getByRole("group", { name: "Styles" })
+    const cinematic = within(styles).getByRole("button", { name: "Cinematic" })
+    expect(cinematic).toHaveAttribute("aria-pressed", "false")
+    await userEvent.click(cinematic)
+    const styled = onPromptChange.mock.calls[0][0] as string
+    expect(styled).toMatch(/^a cat, cinematic film still, /)
+
+    rerender(
+      <PromptBar
+        {...barProps()}
+        prompt={styled}
+        onPromptChange={onPromptChange}
+      />
+    )
+    expect(
+      within(screen.getByRole("group", { name: "Styles" })).getByRole(
+        "button",
+        { name: "Cinematic" }
+      )
+    ).toHaveAttribute("aria-pressed", "true")
+    await userEvent.click(
+      within(screen.getByRole("group", { name: "Styles" })).getByRole(
+        "button",
+        { name: "Cinematic" }
+      )
+    )
+    expect(onPromptChange).toHaveBeenLastCalledWith("a cat")
+    // The tip explains wildcards where the styles are.
+    expect(screen.getByText("{red|blue|green}")).toBeInTheDocument()
+  })
+
+  it("offers the prompt library only when a prompt can be put back", () => {
+    const { rerender } = render(<PromptBar {...barProps()} />)
+    expect(screen.queryByRole("button", { name: "Prompts" })).toBeNull()
+    rerender(<PromptBar {...barProps()} onUsePrompt={vi.fn()} />)
+    expect(screen.getByRole("button", { name: "Prompts" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Styles" })).toBeInTheDocument()
+  })
+
+  it("StudioPromptBar puts a library prompt in the store", async () => {
+    const { useStudioStore } = await import("@/components/studio/store")
+    render(<StudioPromptBar />)
+    expect(screen.getByRole("button", { name: "Prompts" })).toBeInTheDocument()
+    useStudioStore.getState().applyLibraryPrompt({
+      prompt: "from the library",
+      negative: "",
+    })
+    expect(useStudioStore.getState().prompt).toBe("from the library")
+  })
+
   it("StudioPromptBar handles missing blueprint name", () => {
     selectorMocks.selected = null
     render(<StudioPromptBar />)

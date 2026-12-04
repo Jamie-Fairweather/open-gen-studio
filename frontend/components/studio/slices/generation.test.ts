@@ -249,6 +249,28 @@ describe("createGenerationSlice", () => {
     expect(store.getState().stageView).toBe("single")
   })
 
+  it("puts a library prompt in the bar, keeping the negative unless it has one", () => {
+    const store = createTestStudioStore()
+    store.getState().setPrompt("old")
+    store.getState().setControlValues({ negative: "blurry", steps: 20 })
+
+    store
+      .getState()
+      .applyLibraryPrompt({ prompt: "a {red|blue} fox", negative: "" })
+    expect(store.getState().prompt).toBe("a {red|blue} fox")
+    expect(store.getState().controlValues).toEqual({
+      negative: "blurry",
+      steps: 20,
+    })
+
+    store.getState().applyLibraryPrompt({ prompt: "a cat", negative: "dark" })
+    expect(store.getState().prompt).toBe("a cat")
+    expect(store.getState().controlValues).toEqual({
+      negative: "dark",
+      steps: 20,
+    })
+  })
+
   it("keeps the batch count in range", () => {
     const store = createTestStudioStore()
     expect(store.getState().batchCount).toBe(1)

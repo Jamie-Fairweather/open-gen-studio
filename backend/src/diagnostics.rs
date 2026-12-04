@@ -253,6 +253,7 @@ mod tests {
                 nvidia_variant: None,
                 adapters: Vec::new(),
                 needs_vendor_choice: false,
+                unsupported_reason: None,
                 error: None,
             },
             runtime: Some(runtime),
@@ -283,6 +284,7 @@ mod tests {
             nvidia_variant: None,
             adapters: Vec::new(),
             needs_vendor_choice: false,
+            unsupported_reason: None,
             error: Some("nvidia-smi timed out".into()),
         };
         assert_eq!(gpu_line(&gpu), "not detected (nvidia-smi timed out)");

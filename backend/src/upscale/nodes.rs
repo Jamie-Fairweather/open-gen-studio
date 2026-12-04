@@ -606,26 +606,21 @@ mod tests {
         write_node_pin_marker(&node, pin.commit).unwrap();
         fs::write(
             node.join("sgm").join("util.py"),
-            "def get_obj_from_str():
-",
+            "def get_obj_from_str():\n",
         )
         .unwrap();
         assert!(!supir_ready_in(&root, pin));
 
         fs::write(
             node.join("sgm").join("util.py"),
-            format!(
-                "# {SUPIR_PATCH_TAG}
-"
-            ),
+            format!("# {SUPIR_PATCH_TAG}\n"),
         )
         .unwrap();
         assert!(!supir_ready_in(&root, pin), "pip step never ran");
 
         let embed = root.join("python_embeded");
         fs::create_dir_all(&embed).unwrap();
-        let constraints = b"torch==2.9.0+cu130
-";
+        let constraints = b"torch==2.9.0+cu130\n";
         fs::write(embed.join(pins::PIP_CONSTRAINTS_FILE), constraints).unwrap();
         // What `PipConstraints::write_marker` stores after a pip run.
         let marker = format!("constraints-sha256={:x}", Sha256::digest(constraints));

@@ -502,12 +502,7 @@ torch @ https://example.com/torch.whl\ntransformers\naccelerate>=0.20\nPillow\n\
         assert!(!pip_deps_current(&root, &marker));
 
         let path = root.join("python_embeded").join(PIP_CONSTRAINTS_FILE);
-        fs::write(
-            &path,
-            "torch==2.9.0+cu130
-",
-        )
-        .unwrap();
+        fs::write(&path, "torch==2.9.0+cu130\n").unwrap();
         let constraints = PipConstraints {
             hash: format!("{:x}", Sha256::digest(fs::read(&path).unwrap())),
             path: path.clone(),
@@ -517,12 +512,7 @@ torch @ https://example.com/torch.whl\ntransformers\naccelerate>=0.20\nPillow\n\
         assert!(pip_deps_current(&root, &marker));
 
         // A new ComfyUI pin re-extracts and writes new constraints: the packages are gone.
-        fs::write(
-            &path,
-            "torch==2.10.0+cu130
-",
-        )
-        .unwrap();
+        fs::write(&path, "torch==2.10.0+cu130\n").unwrap();
         assert!(!pip_deps_current(&root, &marker));
         let _ = fs::remove_dir_all(&root);
     }

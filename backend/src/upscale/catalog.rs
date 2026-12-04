@@ -1,6 +1,8 @@
 use crate::comfy;
 use crate::model_assets::{InstalledModels, KnownFile};
-use crate::upscale::types::{UpscaleKind, UpscaleModelInfo, SUPIR_SDXL_FILENAME, SUPIR_SDXL_URL};
+use crate::upscale::types::{
+    UpscaleKind, UpscaleModelInfo, SUPIR_SDXL_FILENAME, SUPIR_SDXL_SHA256, SUPIR_SDXL_URL,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::AppHandle;
@@ -12,6 +14,8 @@ pub(crate) struct CatalogEntry {
     pub(crate) description: &'static str,
     pub(crate) filename: &'static str,
     pub(crate) url: &'static str,
+    /// SHA-256 the download must match (`bun scripts/pin-hashes.mjs <url>`).
+    pub(crate) sha256: &'static str,
     pub(crate) scale: u32,
     pub(crate) kind: UpscaleKind,
 }
@@ -23,6 +27,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
         description: "Crisp edges - default for AI-generated art",
         filename: "4x-UltraSharp.pth",
         url: "https://huggingface.co/Shandypur/ESRGAN-4x-UltraSharp/resolve/main/4x-UltraSharp.pth",
+        sha256: "a5812231fc936b42af08a5edba784195495d303d5b3248c24489ef0c4021fe01",
         scale: 4,
         kind: UpscaleKind::Sr,
     },
@@ -32,6 +37,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
         description: "General / photo-like 4× upscale",
         filename: "RealESRGAN_x4plus.pth",
         url: "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth",
+        sha256: "4fa0d38905f75ac06eb49a7951b426670021be3018265fd191d2125df9d682f1",
         scale: 4,
         kind: UpscaleKind::Sr,
     },
@@ -41,6 +47,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
         description: "Modest 2× enlarge",
         filename: "RealESRGAN_x2plus.pth",
         url: "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.1/RealESRGAN_x2plus.pth",
+        sha256: "49fafd45f8fd7aa8d31ab2a22d14d91b536c34494a5cfe31eb5d89c2fa266abb",
         scale: 2,
         kind: UpscaleKind::Sr,
     },
@@ -50,6 +57,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
         description: "Photo ESRGAN - JPEG / light blur (Nomos8k)",
         filename: "4xNomos8kSC.safetensors",
         url: "https://huggingface.co/Phips/4xNomos8kSC/resolve/main/4xNomos8kSC.safetensors",
+        sha256: "9e158a603ceb1a21de7159cbdf32c402d1d68d03397f3d6d473d0152fc12122c",
         scale: 4,
         kind: UpscaleKind::Sr,
     },
@@ -59,6 +67,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
         description: "Photo DAT - realistic SR (Nomos8k)",
         filename: "4xNomos8kDAT.safetensors",
         url: "https://huggingface.co/Phips/4xNomos8kDAT/resolve/main/4xNomos8kDAT.safetensors",
+        sha256: "1ddb1be06180daae8d583ef387c1020abed32085a0448bca624f4f4310949868",
         scale: 4,
         kind: UpscaleKind::Sr,
     },
@@ -68,6 +77,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
         description: "Clean / non-degraded input (Nomos v2)",
         filename: "4xNomos2_hq_dat2.safetensors",
         url: "https://huggingface.co/Phips/4xNomos2_hq_dat2/resolve/main/4xNomos2_hq_dat2.safetensors",
+        sha256: "278c78ba9fd333ace4b02b3aeaa0254428baea20a63d3e995e2e4f8a60173f6f",
         scale: 4,
         kind: UpscaleKind::Sr,
     },
@@ -77,6 +87,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
         description: "Fast universal - JPEG + multiscale (NomosUni)",
         filename: "4xNomosUni_span_multijpg.safetensors",
         url: "https://huggingface.co/Phips/4xNomosUni_span_multijpg/resolve/main/4xNomosUni_span_multijpg.safetensors",
+        sha256: "3bedff643a1ba51b12e0174ebca62649a930ae3e7b0868be9706d8659d4d32a2",
         scale: 4,
         kind: UpscaleKind::Sr,
     },
@@ -86,6 +97,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
         description: "Generative restoration - quality (needs SDXL + ~12GB VRAM; non-commercial)",
         filename: "SUPIR-v0Q_fp16.safetensors",
         url: "https://huggingface.co/Kijai/SUPIR_pruned/resolve/main/SUPIR-v0Q_fp16.safetensors",
+        sha256: "3eef33ec7633122ca23b1e5ef167faa048b5a0845768694d5e8070138ac013ce",
         scale: 2,
         kind: UpscaleKind::Supir,
     },
@@ -95,6 +107,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
         description: "Generative restoration - fidelity (needs SDXL + ~12GB VRAM; non-commercial)",
         filename: "SUPIR-v0F_fp16.safetensors",
         url: "https://huggingface.co/Kijai/SUPIR_pruned/resolve/main/SUPIR-v0F_fp16.safetensors",
+        sha256: "a8f1846de1985cf0473fac6d8c0ef17c9498a90d1c19906e944134c5572275d0",
         scale: 2,
         kind: UpscaleKind::Supir,
     },
@@ -192,9 +205,12 @@ pub fn node_pin_for_download(id: &str) -> Option<&'static str> {
     }
 }
 
-/// HTTP files for Download Manager progress (label, url, dest).
+/// HTTP files for Download Manager progress (label, url, dest, the SHA-256 it must match).
 /// SUPIR includes the companion SDXL checkpoint first.
-pub fn http_files(app: &AppHandle, id: &str) -> Result<Vec<(String, String, PathBuf)>, String> {
+pub fn http_files(
+    app: &AppHandle,
+    id: &str,
+) -> Result<Vec<(String, String, PathBuf, &'static str)>, String> {
     let entry = catalog_entry(id)?;
     let mut files = Vec::new();
     if entry.kind == UpscaleKind::Supir {
@@ -202,16 +218,47 @@ pub fn http_files(app: &AppHandle, id: &str) -> Result<Vec<(String, String, Path
             SUPIR_SDXL_FILENAME.into(),
             SUPIR_SDXL_URL.into(),
             comfy::models_dir(app)?.join(sdxl_rel_path()),
+            SUPIR_SDXL_SHA256,
         ));
     }
     let dest = dest_for(app, entry)?;
-    files.push((entry.filename.into(), entry.url.into(), dest));
+    files.push((entry.filename.into(), entry.url.into(), dest, entry.sha256));
     Ok(files)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_catalog_file_pins_a_sha256() {
+        let mut seen = std::collections::HashSet::new();
+        for entry in CATALOG {
+            assert!(
+                crate::download::is_sha256_hex(entry.sha256),
+                "{} has no valid sha256",
+                entry.id
+            );
+            assert!(seen.insert(entry.sha256), "{} reuses a hash", entry.id);
+        }
+        assert!(crate::download::is_sha256_hex(SUPIR_SDXL_SHA256));
+    }
+
+    #[test]
+    fn supir_sdxl_matches_the_sdxl_blueprint() {
+        // One file on disk, so one source and one hash for both catalogs.
+        let raw = include_str!("../../../content/blueprints/sdxl-base/manifest.json");
+        let manifest: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let checkpoint = manifest["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["filename"] == SUPIR_SDXL_FILENAME)
+            .expect("sdxl-base ships the SDXL checkpoint");
+        assert_eq!(checkpoint["url"], SUPIR_SDXL_URL);
+        assert_eq!(checkpoint["sha256"], SUPIR_SDXL_SHA256);
+        assert_eq!(checkpoint["path"], "checkpoints");
+    }
 
     #[test]
     fn every_catalog_file_has_a_ledger_key() {

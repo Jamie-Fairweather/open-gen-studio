@@ -1,6 +1,31 @@
+import { readdirSync, readFileSync } from "node:fs"
+import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { ARCHES, ARCH_ITEMS, isArchId } from "./creator-arches"
 import { RECIPE_ARCH_DEFAULTS, RECIPE_ARCHES } from "./arch"
+
+/** `path/filename` → download URL for every file a shipped Blueprint downloads. */
+function officialDownloads(): Map<string, string> {
+  const root = join(process.cwd(), "content/blueprints")
+  const out = new Map<string, string>()
+  for (const id of readdirSync(root)) {
+    if (id.startsWith("_")) continue
+    const file = join(root, id, "manifest.json")
+    let raw: string
+    try {
+      raw = readFileSync(file, "utf8")
+    } catch {
+      continue
+    }
+    const manifest = JSON.parse(raw) as {
+      models?: { path: string; filename: string; url?: string }[]
+    }
+    for (const m of manifest.models ?? []) {
+      if (m.url) out.set(`${m.path.replace(/\/+$/, "")}/${m.filename}`, m.url)
+    }
+  }
+  return out
+}
 
 describe("creator-arches", () => {
   it("exports arch registry, select items, and isArchId", () => {
@@ -32,5 +57,22 @@ describe("creator-arches", () => {
       expect(arch.usesGuidance, arch.id).toBe(stock.guidance != null)
       expect(arch.defaults.guidance, arch.id).toBe(stock.guidance ?? undefined)
     }
+  })
+
+  it("prefills shared files from the same URL the Official Blueprints use", () => {
+    // One file on disk (e.g. vae/ae.safetensors) must come from one source.
+    const official = officialDownloads()
+    let shared = 0
+    for (const arch of ARCHES) {
+      for (const slot of arch.slots) {
+        if (!slot.defaultUrl) continue
+        const filename = slot.defaultUrl.split("/").pop()
+        const officialUrl = official.get(`${slot.path}/${filename}`)
+        if (officialUrl === undefined) continue
+        shared++
+        expect(slot.defaultUrl, `${arch.id} ${slot.role}`).toBe(officialUrl)
+      }
+    }
+    expect(shared).toBeGreaterThan(5)
   })
 })

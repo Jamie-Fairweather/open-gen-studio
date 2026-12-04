@@ -2,6 +2,8 @@
 
 mod app_paths;
 mod archive_zip;
+#[cfg(windows)]
+mod authenticode;
 mod blueprints;
 mod comfy;
 mod commands;

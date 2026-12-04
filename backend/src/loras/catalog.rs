@@ -96,7 +96,7 @@ pub(crate) fn variant_ready(installed: &InstalledModels, v: &LoraVariant) -> boo
 /// Read and check the pack in `dir`, whose folder name is `id`. Every list and load goes
 /// through here, so a pack the list shows is one generate can load. Errors name the pack
 /// and say what is wrong (unreadable, invalid JSON, id not matching its folder, no
-/// variants, or an empty strength range).
+/// variants, an empty strength range, or a malformed `sha256`).
 pub(crate) fn read_manifest(dir: &Path, id: &str) -> Result<LoraManifestFile, String> {
     let raw = fs::read_to_string(dir.join("manifest.json"))
         .map_err(|e| format!("LoRA '{id}': could not read manifest.json ({e})"))?;
@@ -113,6 +113,17 @@ pub(crate) fn read_manifest(dir: &Path, id: &str) -> Result<LoraManifestFile, St
     }
     m.check_strengths()
         .map_err(|e| format!("LoRA '{id}': {e}"))?;
+    for v in &m.variants {
+        if let Some(sha256) = &v.sha256 {
+            // A malformed pin would fail every download of the file; say so at load.
+            if !crate::download::is_sha256_hex(sha256.trim()) {
+                return Err(format!(
+                    "LoRA '{id}': the {} variant has an invalid sha256 (want 64 hex digits)",
+                    v.arch
+                ));
+            }
+        }
+    }
     Ok(m)
 }
 
@@ -281,6 +292,7 @@ mod tests {
             filename: filename.into(),
             path: path.into(),
             url: String::new(),
+            sha256: None,
             trigger_words: Vec::new(),
         }
     }
@@ -311,6 +323,12 @@ mod tests {
                 r#"{"id":"upside-down","name":"x","strengthMin":2,"strengthMax":-2,
                     "variants":[{"arch":"flux","filename":"a"}]}"#,
                 "strengthMin (2) must not be above strengthMax (-2)",
+            ),
+            (
+                "bad-hash",
+                r#"{"id":"bad-hash","name":"x",
+                    "variants":[{"arch":"flux","filename":"a","url":"https://x/a","sha256":"abc"}]}"#,
+                "the flux variant has an invalid sha256",
             ),
         ];
         for (folder, manifest, want) in broken {

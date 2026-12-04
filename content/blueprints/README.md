@@ -71,12 +71,19 @@ No `workflow.api.json`. No `controls[]`. At generate time the app compiles a Com
       "role": "unet",
       "filename": "model.safetensors",
       "path": "diffusion_models",
-      "url": "https://huggingface.co/…/resolve/main/model.safetensors"
+      "url": "https://huggingface.co/…/resolve/main/model.safetensors",
+      "sha256": "…64 hex digits…"
     }
   ],
   "customNodes": []
 }
 ```
+
+### `sha256` (required for every download)
+
+Each model with a `url` pins the SHA-256 of the file it downloads. The app checks the download against it before the file counts as installed; a file that doesn't match is deleted and the install fails with a clear message. After adding or changing a URL, run `bun scripts/pin-hashes.mjs` to fill the hashes in (it reads them from Hugging Face / Civitai / GitHub metadata, so big files are not downloaded). `bun scripts/pin-hashes.mjs --check` compares every pin with upstream.
+
+**Shared files have one source.** Blueprints that save the same `path/filename` (e.g. `vae/ae.safetensors`) share one file on disk, so they must use the same `url` and `sha256`. `cargo test` (`a_shared_file_has_one_url_and_one_hash`) and the script both check this.
 
 ### Supported `arch` (v1)
 

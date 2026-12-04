@@ -1,40 +1,97 @@
-//! Pinned ComfyUI portable + managed custom-node versions.
+//! Pinned ComfyUI portable + managed custom-node versions, and the SHA-256 of every file
+//! the app fetches from a fixed URL.
 //!
 //! Bump these only with an app release, then smoke Official recipes against the set.
-//! No tip-of-tree /releases/latest downloads for managed deps.
+//! No tip-of-tree /releases/latest downloads for managed deps. A pinned URL is only half a
+//! pin: each one carries the SHA-256 its bytes must have, checked before the file is used.
+//! `bun scripts/pin-hashes.mjs <url>` prints the hash for a new URL.
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+/// A file downloaded from a fixed URL whose bytes are pinned by SHA-256.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PinnedFile {
+    /// Where to download it.
+    pub url: &'static str,
+    /// Lowercase hex SHA-256 the download must match before it is used.
+    pub sha256: &'static str,
+}
+
 /// ComfyUI Windows portable pin (release tag). Bump all vendor URLs together.
 pub const COMFY_PINNED_VERSION: &str = "v0.28.0";
 
-pub const COMFY_NVIDIA_PORTABLE_URL: &str = concat!(
-    "https://github.com/comfyanonymous/ComfyUI/releases/download/",
-    "v0.28.0",
-    "/ComfyUI_windows_portable_nvidia.7z"
-);
+/// ComfyUI portable for current NVIDIA cards. Hashes are the GitHub release's asset digests.
+pub const COMFY_NVIDIA_PORTABLE: PinnedFile = PinnedFile {
+    url: concat!(
+        "https://github.com/comfyanonymous/ComfyUI/releases/download/",
+        "v0.28.0",
+        "/ComfyUI_windows_portable_nvidia.7z"
+    ),
+    sha256: "797183fe6165b96a1800793cdc2110e4c62c45e8775647a7166fe8c6290e2fd9",
+};
 
-pub const COMFY_NVIDIA_CU126_PORTABLE_URL: &str = concat!(
-    "https://github.com/comfyanonymous/ComfyUI/releases/download/",
-    "v0.28.0",
-    "/ComfyUI_windows_portable_nvidia_cu126.7z"
-);
+/// ComfyUI portable for older NVIDIA cards and drivers (CUDA 12.6).
+pub const COMFY_NVIDIA_CU126_PORTABLE: PinnedFile = PinnedFile {
+    url: concat!(
+        "https://github.com/comfyanonymous/ComfyUI/releases/download/",
+        "v0.28.0",
+        "/ComfyUI_windows_portable_nvidia_cu126.7z"
+    ),
+    sha256: "6af1b60b6a1fad780b07871e4ff356ac04a1807755ee13c6050e3ec3a4157cc0",
+};
 
-pub const COMFY_AMD_PORTABLE_URL: &str = concat!(
-    "https://github.com/comfyanonymous/ComfyUI/releases/download/",
-    "v0.28.0",
-    "/ComfyUI_windows_portable_amd.7z"
-);
+/// ComfyUI portable for AMD cards.
+pub const COMFY_AMD_PORTABLE: PinnedFile = PinnedFile {
+    url: concat!(
+        "https://github.com/comfyanonymous/ComfyUI/releases/download/",
+        "v0.28.0",
+        "/ComfyUI_windows_portable_amd.7z"
+    ),
+    sha256: "824f70126a8733ce25cc5713d20dba91ddd9f27efd6ac04a6d4a57dbf09ecd3c",
+};
 
-pub const COMFY_INTEL_PORTABLE_URL: &str = concat!(
-    "https://github.com/comfyanonymous/ComfyUI/releases/download/",
-    "v0.28.0",
-    "/ComfyUI_windows_portable_intel.7z"
-);
+/// ComfyUI portable for Intel cards.
+pub const COMFY_INTEL_PORTABLE: PinnedFile = PinnedFile {
+    url: concat!(
+        "https://github.com/comfyanonymous/ComfyUI/releases/download/",
+        "v0.28.0",
+        "/ComfyUI_windows_portable_intel.7z"
+    ),
+    sha256: "cc662b0d71c06419e92511ba40d7bef681c2b3cdb1be9f725f8da197bb68ce94",
+};
 
 /// Microsoft VC++ Redistributable (x64) — needed on clean PCs for portable Python.
-pub const VC_REDIST_X64_URL: &str = "https://aka.ms/vs/17/release/vc_redist.x64.exe";
+///
+/// A versioned download, not the `aka.ms/vs/17/release` link: that one always serves the
+/// newest build, so no hash could pin it. Microsoft puts the file's SHA-256 in the path.
+/// Besides matching the hash, the installer must carry a valid Authenticode signature from
+/// [`VC_REDIST_PUBLISHER`] before it runs.
+pub const VC_REDIST_X64: PinnedFile = PinnedFile {
+    url: concat!(
+        "https://download.visualstudio.microsoft.com/download/pr/",
+        "e9604e21-4b79-4096-a4b3-1b63d4b55b4d/",
+        "CC0FF0EB1DC3F5188AE6300FAEF32BF5BEEBA4BDD6E8E445A9184072096B713B/",
+        "VC_redist.x64.exe"
+    ),
+    sha256: "cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b",
+};
+
+/// Organization (`O=`) the VC++ installer's signing certificate must name.
+pub const VC_REDIST_PUBLISHER: &str = "Microsoft Corporation";
+
+/// pip's bootstrap script, used when the portable's `ensurepip` fails.
+///
+/// From the get-pip repository at a fixed commit rather than `bootstrap.pypa.io/get-pip.py`,
+/// which changes with every pip release (this commit is what that link served when pinned).
+pub const GET_PIP: PinnedFile = PinnedFile {
+    url: concat!(
+        "https://raw.githubusercontent.com/pypa/get-pip/",
+        "8c427468071b5d15717839ffd76c53a96df8b703",
+        "/public/get-pip.py"
+    ),
+    sha256: "356e0d0de21cdc348c3394084d90939b85e4246c4d14c76aee6ca4f46646ea98",
+};
 
 /// PyPI pin matching ComfyUI `v0.28.0` `manager_requirements.txt`.
 /// Used when the portable archive omits that file.
@@ -63,6 +120,8 @@ pub struct NodeSubmodule {
     pub path: &'static str,
     pub repo: &'static str,
     pub commit: &'static str,
+    /// SHA-256 of GitHub's zip of `commit` (see [`NodePin::zip_sha256`]).
+    pub zip_sha256: &'static str,
     /// File that must exist under `path` after install (Comfy import needs it).
     pub ready_file: &'static str,
 }
@@ -74,6 +133,10 @@ pub struct NodePin {
     pub repo: &'static str,
     /// Full git commit SHA.
     pub commit: &'static str,
+    /// SHA-256 of GitHub's zip of `commit` (`codeload.github.com/…/zip/<commit>`), checked
+    /// before it is unpacked. A zip that doesn't match falls back to a git clone, which git
+    /// checks against the commit itself.
+    pub zip_sha256: &'static str,
     pub submodules: &'static [NodeSubmodule],
 }
 
@@ -94,11 +157,13 @@ pub const MANAGED_NODES: &[NodePin] = &[
         repo: "https://github.com/ssitu/ComfyUI_UltimateSDUpscale.git",
         // Includes UltimateSDUpscaleGuider (2026-06-22).
         commit: "a5547db9e1d07d3318bb21e9e9c474f4c1e9c8df",
+        zip_sha256: "47ef9d567d20a2ef8b96ff9a3e1bbed8f764ffb04988d0d4b32d020281fc73d1",
         submodules: &[NodeSubmodule {
             path: "repositories/ultimate_sd_upscale",
             repo: "https://github.com/Coyote-A/ultimate-upscale-for-automatic1111.git",
             // gitlink at the USDU pin above.
             commit: "2322caa480535b1011a1f9c18126d85ea444f146",
+            zip_sha256: "0797d41bad17b4bd9c41fae0ff4ea110cc364c1d2a06e13b27ca78fd0d4c57d7",
             ready_file: "scripts/ultimate-upscale.py",
         }],
     },
@@ -107,6 +172,7 @@ pub const MANAGED_NODES: &[NodePin] = &[
         folder: "ComfyUI-SUPIR",
         repo: "https://github.com/kijai/ComfyUI-SUPIR.git",
         commit: "99d49e912c905ce1aaf7d15898f550b40fb3e6cc",
+        zip_sha256: "86ac7d51d3994ab52d287019226e758904e2c4485b449a5031d06953b345a243",
         submodules: &[],
     },
     NodePin {
@@ -115,6 +181,7 @@ pub const MANAGED_NODES: &[NodePin] = &[
         repo: "https://github.com/1038lab/ComfyUI-QwenVL.git",
         // Qwen3-VL GGUF + Prompt Enhancer nodes (2026-07).
         commit: "c522c43b15618a4d5c92b2500105ee2a65527f95",
+        zip_sha256: "d3c694bf6d915d3071de09ade31557dc58b5317f34638c1ae8d63b4972b39cd6",
         submodules: &[],
     },
 ];
@@ -191,6 +258,58 @@ pub fn managed_pin_ids_for_workflow(workflow: &serde_json::Value) -> Vec<&'stati
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn every_pinned_file_has_a_sha256() {
+        let files = [
+            COMFY_NVIDIA_PORTABLE,
+            COMFY_NVIDIA_CU126_PORTABLE,
+            COMFY_AMD_PORTABLE,
+            COMFY_INTEL_PORTABLE,
+            VC_REDIST_X64,
+            GET_PIP,
+        ];
+        for file in files {
+            assert!(
+                crate::download::is_sha256_hex(file.sha256),
+                "{} has no valid sha256",
+                file.url
+            );
+            assert!(file.url.starts_with("https://"), "{}", file.url);
+        }
+        for pin in MANAGED_NODES {
+            assert!(crate::download::is_sha256_hex(pin.zip_sha256), "{}", pin.id);
+            for sub in pin.submodules {
+                assert!(
+                    crate::download::is_sha256_hex(sub.zip_sha256),
+                    "{}",
+                    sub.path
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn runtime_urls_name_the_pinned_version() {
+        for file in [
+            COMFY_NVIDIA_PORTABLE,
+            COMFY_NVIDIA_CU126_PORTABLE,
+            COMFY_AMD_PORTABLE,
+            COMFY_INTEL_PORTABLE,
+        ] {
+            assert!(
+                file.url.contains(&format!("/{COMFY_PINNED_VERSION}/")),
+                "{} is not the {COMFY_PINNED_VERSION} release",
+                file.url
+            );
+        }
+        // Microsoft's versioned link carries the file's hash; a URL bump without a hash
+        // bump (or the reverse) shows up here.
+        assert!(VC_REDIST_X64
+            .url
+            .to_ascii_lowercase()
+            .contains(VC_REDIST_X64.sha256));
+    }
 
     #[test]
     fn every_managed_class_maps_to_a_pin() {

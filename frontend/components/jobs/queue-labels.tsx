@@ -1,3 +1,4 @@
+import type { Announcements, ScreenReaderInstructions } from "@dnd-kit/core"
 import { SparklesIcon, WandSparklesIcon } from "lucide-react"
 import type { JobQueueItem } from "@/lib/host"
 
@@ -56,4 +57,63 @@ export function statusTone(status: string): string {
   if (status === "completed") return "text-emerald-400"
   if (status === "failed" || status === "cancelled") return "text-destructive"
   return "text-muted-foreground"
+}
+
+/**
+ * What a screen reader calls a queued job: its label, plus the prompt snippet when there is
+ * one, so several runs of one Blueprint can be told apart. Never the job id.
+ */
+export function jobName(item: Pick<JobQueueItem, "label" | "prompt">): string {
+  return item.prompt ? `${item.label}: ${item.prompt}` : item.label
+}
+
+/**
+ * Accessible name for a per-job button, e.g. "Cancel job, Portrait: a red fox". A bare
+ * "Cancel" repeated on every row doesn't say which job it acts on.
+ */
+export function jobActionLabel(
+  action: string,
+  item: Pick<JobQueueItem, "label" | "prompt">
+): string {
+  return `${action}, ${jobName(item)}`
+}
+
+/**
+ * dnd-kit's screen-reader text for reordering waiting jobs. Its defaults read out the
+ * draggable ids, which are job UUIDs; these name the job and say where it sits among the
+ * waiting jobs instead.
+ */
+export function queueDragAccessibility(waiting: readonly JobQueueItem[]): {
+  announcements: Announcements
+  screenReaderInstructions: ScreenReaderInstructions
+} {
+  const total = waiting.length
+  const indexOf = (id: string | number) =>
+    waiting.findIndex((item) => item.jobId === String(id))
+  const nameOf = (id: string | number) => {
+    const item = waiting[indexOf(id)]
+    return item ? jobName(item) : "Job"
+  }
+  const place = (id: string | number) => `place ${indexOf(id) + 1} of ${total}`
+
+  return {
+    screenReaderInstructions: {
+      draggable:
+        "To move a waiting job, press Space or Enter to pick it up, use the arrow keys to move it, then press Space or Enter to drop it, or Escape to cancel.",
+    },
+    announcements: {
+      onDragStart: ({ active }) =>
+        `Picked up ${nameOf(active.id)}, ${place(active.id)} in the queue.`,
+      onDragOver: ({ active, over }) =>
+        over
+          ? `${nameOf(active.id)} moved to ${place(over.id)}.`
+          : `${nameOf(active.id)} is outside the queue.`,
+      onDragEnd: ({ active, over }) =>
+        over
+          ? `${nameOf(active.id)} dropped at ${place(over.id)}.`
+          : `${nameOf(active.id)} dropped. The order didn't change.`,
+      onDragCancel: ({ active }) =>
+        `Move cancelled. ${nameOf(active.id)} stays at ${place(active.id)}.`,
+    },
+  }
 }

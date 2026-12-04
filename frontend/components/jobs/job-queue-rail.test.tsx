@@ -169,21 +169,21 @@ describe("JobQueueRail", () => {
     await user.click(screen.getByLabelText("Open full queue"))
     expect(useStudioStore.getState().queueExpandOpen).toBe(true)
 
-    await userEvent.click(screen.getByLabelText("Pause job"))
+    await userEvent.click(screen.getByLabelText(/^Pause job, /))
     expect(pauseJob).toHaveBeenCalled()
     pauseJob.mockRejectedValueOnce(new Error("pe"))
-    await user.click(screen.getByLabelText("Pause job"))
+    await user.click(screen.getByLabelText(/^Pause job, /))
     expect(notifyError).toHaveBeenCalledWith("pe")
     pauseJob.mockRejectedValueOnce("px")
-    await user.click(screen.getByLabelText("Pause job"))
+    await user.click(screen.getByLabelText(/^Pause job, /))
     expect(notifyError).toHaveBeenCalledWith("px")
 
-    await user.click(screen.getByLabelText("Resume job"))
+    await user.click(screen.getByLabelText(/^Resume job, /))
     resumeJob.mockRejectedValueOnce(new Error("re"))
-    await user.click(screen.getByLabelText("Resume job"))
+    await user.click(screen.getByLabelText(/^Resume job, /))
     expect(notifyError).toHaveBeenCalledWith("re")
     resumeJob.mockRejectedValueOnce("rx")
-    await user.click(screen.getByLabelText("Resume job"))
+    await user.click(screen.getByLabelText(/^Resume job, /))
     expect(notifyError).toHaveBeenCalledWith("rx")
 
     cancelJob.mockRejectedValueOnce(new Error("ce"))
@@ -223,8 +223,13 @@ describe("JobQueueRail", () => {
       queueExpandOpen: false,
     })
     rerender(<JobQueueRail />)
-    const overflow = screen.queryByRole("button", { name: /^\+\d+$/ })
-    if (overflow) await user.click(overflow)
+    // "+3" on screen; a screen reader hears what it is and what it does.
+    const overflow = screen.getByRole("button", {
+      name: "3 more jobs: open full queue",
+    })
+    expect(overflow).toHaveTextContent("+3")
+    await user.click(overflow)
+    expect(useStudioStore.getState().queueExpandOpen).toBe(true)
   })
 
   it("uses controlValues steps when genStep missing", () => {

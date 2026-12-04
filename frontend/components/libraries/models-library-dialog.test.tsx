@@ -49,6 +49,31 @@ describe("ModelsLibraryDialog", () => {
     unlistenUpscalers.mockReset()
   })
 
+  it("shows its views as tabs that say which one is open and follow the arrow keys", async () => {
+    const user = userEvent.setup()
+    render(<ModelsLibraryDialog open onOpenChange={() => {}} />)
+    await waitFor(() =>
+      expect(screen.getByText(/No LoRA packs yet/)).toBeTruthy()
+    )
+    const loras = screen.getByRole("tab", { name: "LoRAs" })
+    const upscale = screen.getByRole("tab", { name: "Upscale" })
+    expect(loras).toHaveAttribute("aria-selected", "true")
+    expect(upscale).toHaveAttribute("aria-selected", "false")
+    expect(screen.getByRole("tabpanel")).toHaveTextContent(/No LoRA packs/)
+
+    await user.click(loras)
+    await user.keyboard("{ArrowRight}")
+    expect(upscale).toHaveFocus()
+    await user.keyboard("{Enter}")
+    expect(upscale).toHaveAttribute("aria-selected", "true")
+    expect(loras).toHaveAttribute("aria-selected", "false")
+    await waitFor(() =>
+      expect(screen.getByRole("tabpanel")).toHaveTextContent(
+        /No Official upscalers/
+      )
+    )
+  })
+
   it("loads tabs, installs, progress, and open folder", async () => {
     const user = userEvent.setup()
     const onInstallLora = vi.fn()
@@ -129,7 +154,7 @@ describe("ModelsLibraryDialog", () => {
 
     lorasUpdated?.("")
 
-    await user.click(screen.getByRole("button", { name: /^Upscale$/i }))
+    await user.click(screen.getByRole("tab", { name: /^Upscale$/i }))
     await waitFor(() =>
       expect(screen.getByRole("button", { name: /^Install$/i })).toBeTruthy()
     )
@@ -137,9 +162,9 @@ describe("ModelsLibraryDialog", () => {
     expect(onInstallUpscaler).toHaveBeenCalledWith("u1")
     upscalersUpdated?.("")
 
-    await user.click(screen.getByRole("button", { name: /^Files$/i }))
+    await user.click(screen.getByRole("tab", { name: /^Files$/i }))
     await waitFor(() => expect(screen.getByText("a.safetensors")).toBeTruthy())
-    await user.click(screen.getByRole("button", { name: /^LoRAs$/i }))
+    await user.click(screen.getByRole("tab", { name: /^LoRAs$/i }))
     await waitFor(() => expect(screen.getByText("Lora1")).toBeTruthy())
 
     await user.click(screen.getByRole("button", { name: /Open folder/i }))
@@ -221,7 +246,7 @@ describe("ModelsLibraryDialog", () => {
     expect(screen.getByText(/Mine/)).toBeTruthy()
     expect(screen.getByRole("button", { name: /flux ✓/i })).toBeDisabled()
 
-    await user.click(screen.getByRole("button", { name: /^Upscale$/i }))
+    await user.click(screen.getByRole("tab", { name: /^Upscale$/i }))
     expect(screen.getAllByText(/Loading…/).length).toBeGreaterThan(0)
     resolveUps([
       {
@@ -237,7 +262,7 @@ describe("ModelsLibraryDialog", () => {
     await waitFor(() => expect(screen.getByText("desc")).toBeTruthy())
     await user.click(screen.getByRole("button", { name: /^Install$/i }))
 
-    await user.click(screen.getByRole("button", { name: /^Files$/i }))
+    await user.click(screen.getByRole("tab", { name: /^Files$/i }))
     expect(screen.getAllByText(/Loading…/).length).toBeGreaterThan(0)
     resolveFiles([{ relativePath: "w.safetensors", bytes: 512 }])
     await waitFor(() => expect(screen.getByText("w.safetensors")).toBeTruthy())
@@ -266,11 +291,11 @@ describe("ModelsLibraryDialog", () => {
     const user = userEvent.setup()
     listUpscalers.mockResolvedValue([])
     listModelFiles.mockResolvedValue([])
-    await user.click(screen.getByRole("button", { name: /^Upscale$/i }))
+    await user.click(screen.getByRole("tab", { name: /^Upscale$/i }))
     await waitFor(() =>
       expect(screen.getByText(/No Official upscalers/)).toBeTruthy()
     )
-    await user.click(screen.getByRole("button", { name: /^Files$/i }))
+    await user.click(screen.getByRole("tab", { name: /^Files$/i }))
     await waitFor(() =>
       expect(screen.getByText(/No model files yet/)).toBeTruthy()
     )
@@ -347,7 +372,7 @@ describe("ModelsLibraryDialog", () => {
     rerender(library({ lora: [] }))
     expect(screen.getByRole("button", { name: /^flux$/i })).toBeEnabled()
 
-    await user.click(screen.getByRole("button", { name: /^Upscale$/i }))
+    await user.click(screen.getByRole("tab", { name: /^Upscale$/i }))
     await waitFor(() =>
       expect(screen.getByRole("button", { name: /^Install$/i })).toBeEnabled()
     )

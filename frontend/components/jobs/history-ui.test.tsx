@@ -100,17 +100,67 @@ describe("HistoryRow", () => {
         onDelete={onDelete}
       />
     )
-    await user.click(screen.getByRole("button", { name: /Shot/i }))
-    expect(onSelect).toHaveBeenCalled()
-    screen.getByRole("button", { name: /Shot/i }).focus()
+    const row = screen.getByRole("button", { name: /^Shot/ })
+    expect(row).toHaveAttribute("aria-current", "true")
+    await user.click(row)
+    expect(onSelect).toHaveBeenCalledTimes(1)
+    row.focus()
     await user.keyboard("{Enter}")
     await user.keyboard(" ")
-    fireEvent.keyDown(screen.getByRole("button", { name: /Shot/i }), {
-      key: "Tab",
-    })
-    expect(onSelect.mock.calls.length).toBeGreaterThanOrEqual(3)
-    await user.click(screen.getByLabelText("Remove from history"))
+    expect(onSelect).toHaveBeenCalledTimes(3)
+    await user.click(
+      screen.getByRole("button", { name: "Remove Shot from history" })
+    )
     expect(onDelete).toHaveBeenCalledWith(false)
+    expect(onSelect).toHaveBeenCalledTimes(3)
+  })
+
+  it("reaches and presses Remove by keyboard without selecting the row", async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+    const onDelete = vi.fn()
+    render(
+      <HistoryRow
+        item={hist()}
+        selected={false}
+        onSelect={onSelect}
+        onDelete={onDelete}
+      />
+    )
+    const row = screen.getByRole("button", { name: /^Shot/ })
+    expect(row).not.toHaveAttribute("aria-current")
+    // Select and Remove are siblings, not nested: Tab goes row → Remove.
+    await user.tab()
+    expect(row).toHaveFocus()
+    await user.tab()
+    const remove = screen.getByRole("button", {
+      name: "Remove Shot from history",
+    })
+    expect(remove).toHaveFocus()
+    expect(row).not.toContainElement(remove)
+    await user.keyboard("{Enter}")
+    expect(onDelete).toHaveBeenCalledTimes(1)
+    await user.keyboard(" ")
+    expect(onDelete).toHaveBeenCalledTimes(2)
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it("removes the focused row with Delete, Shift+Delete keeping images", async () => {
+    const user = userEvent.setup()
+    const onDelete = vi.fn()
+    render(
+      <HistoryRow
+        item={hist()}
+        selected={false}
+        onSelect={() => {}}
+        onDelete={onDelete}
+      />
+    )
+    screen.getByRole("button", { name: /^Shot/ }).focus()
+    await user.keyboard("{Delete}")
+    expect(onDelete).toHaveBeenLastCalledWith(false)
+    await user.keyboard("{Shift>}{Delete}{/Shift}")
+    expect(onDelete).toHaveBeenLastCalledWith(true)
   })
 
   it("renders glyph when no thumb", () => {

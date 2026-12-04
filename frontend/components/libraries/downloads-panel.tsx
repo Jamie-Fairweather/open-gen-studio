@@ -101,12 +101,12 @@ export function DownloadsPanel({
                 <p className="font-mono text-[11px] tracking-wide text-muted-foreground uppercase">
                   Transfer
                 </p>
-                <p className="font-mono text-[11px] text-muted-foreground/70 tabular-nums">
+                <p className="font-mono text-[11px] text-muted-foreground/80 tabular-nums">
                   0 B / -
                 </p>
               </div>
               <TransferRail value={0} idle />
-              <p className="font-mono text-[11px] text-muted-foreground/60">
+              <p className="font-mono text-[11px] text-muted-foreground/80">
                 Waiting for a model download
               </p>
             </div>

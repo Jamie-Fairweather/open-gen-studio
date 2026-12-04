@@ -1,6 +1,10 @@
 "use client"
 
 import { useId, type ReactNode } from "react"
+import {
+  RadioGroupPrimitive,
+  RadioPrimitive,
+} from "@/components/ui/radio-group"
 import { cn } from "@/lib/utils"
 
 /** Bordered surface - same language as the Tools index list. */
@@ -46,15 +50,25 @@ export function ToolSurfaceHeader({
 }
 
 /** Quiet muted label for tool fields and chip rows. */
-export function ToolFieldLabel({ children }: { children: ReactNode }) {
+export function ToolFieldLabel({
+  children,
+  id,
+}: {
+  children: ReactNode
+  /** Lets a control point at this label with `aria-labelledby`. */
+  id?: string
+}) {
   return (
-    <span className="text-xs font-medium text-muted-foreground">
+    <span id={id} className="text-xs font-medium text-muted-foreground">
       {children}
     </span>
   )
 }
 
-/** Quiet chip row - selected uses border/tint, not solid neon fill. */
+/**
+ * Quiet chip row - selected uses border/tint, not solid neon fill. A real radio group:
+ * one Tab stop (the chosen chip), and the arrow keys move the choice along the row.
+ */
 export function ToolChipRow<T extends string>({
   label,
   options,
@@ -68,26 +82,25 @@ export function ToolChipRow<T extends string>({
   onChange: (id: T) => void
   disabled?: boolean
 }) {
-  const groupId = useId()
+  const labelId = useId()
   return (
     <div className="flex flex-col gap-2">
-      <ToolFieldLabel>{label}</ToolFieldLabel>
-      <div
-        role="radiogroup"
-        aria-label={label}
+      <ToolFieldLabel id={labelId}>{label}</ToolFieldLabel>
+      <RadioGroupPrimitive
+        aria-labelledby={labelId}
+        value={value}
+        onValueChange={(next) => onChange(next as T)}
+        disabled={disabled}
         className="flex flex-wrap gap-1.5"
       >
         {options.map((opt) => {
           const selected = value === opt.id
           return (
-            <button
+            <RadioPrimitive.Root
               key={opt.id}
-              type="button"
-              role="radio"
-              aria-checked={selected}
-              disabled={disabled}
-              id={`${groupId}-${opt.id}`}
-              onClick={() => onChange(opt.id)}
+              value={opt.id}
+              nativeButton
+              render={<button type="button" />}
               className={cn(
                 "min-h-9 rounded-lg border px-3 text-sm transition-colors",
                 "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
@@ -99,10 +112,10 @@ export function ToolChipRow<T extends string>({
               )}
             >
               {opt.label}
-            </button>
+            </RadioPrimitive.Root>
           )
         })}
-      </div>
+      </RadioGroupPrimitive>
     </div>
   )
 }

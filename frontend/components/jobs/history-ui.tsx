@@ -131,7 +131,11 @@ function JobErrorBlock({
   )
 }
 
-/** Compact history list row: thumb, status, and Shift-click delete. */
+/**
+ * Compact history list row: thumb, status, and Shift-click delete. Selecting and removing
+ * are two sibling buttons (never one inside the other), so both are reachable with Tab and
+ * work with Enter or Space. Delete on the row removes it too (Shift+Delete keeps images).
+ */
 export function HistoryRow({
   item,
   selected,
@@ -146,22 +150,24 @@ export function HistoryRow({
   const { thumb, metaLine } = parseHistoryItem(item)
 
   return (
-    <li className="[contain-intrinsic-size:auto_52px] [content-visibility:auto]">
-      <div
-        role="button"
-        tabIndex={0}
+    <li
+      className={cn(
+        "group flex items-center gap-1 rounded-lg pe-1 transition-colors [contain-intrinsic-size:auto_52px] [content-visibility:auto]",
+        "hover:bg-white/[0.04]",
+        selected && "bg-white/[0.06] ring-1 ring-border/80"
+      )}
+    >
+      <button
+        type="button"
+        aria-current={selected ? "true" : undefined}
         onClick={onSelect}
         onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
+          if (e.key === "Delete") {
             e.preventDefault()
-            onSelect()
+            onDelete(e.shiftKey)
           }
         }}
-        className={cn(
-          "group flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors outline-none",
-          "hover:bg-white/[0.04] focus-visible:ring-2 focus-visible:ring-ring",
-          selected && "bg-white/[0.06] ring-1 ring-border/80"
-        )}
+        className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
       >
         {thumb ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -171,15 +177,16 @@ export function HistoryRow({
             className="size-9 shrink-0 rounded-md object-cover"
           />
         ) : (
-          <div className="flex size-9 shrink-0 items-center justify-center rounded-md bg-white/[0.04]">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-white/[0.04]">
             <KindGlyph kind={item.kind} />
-          </div>
+          </span>
         )}
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-baseline gap-2">
-            <p className="truncate text-sm font-medium tracking-tight">
+        {/* Spans, not divs or paragraphs: a button may only hold phrasing content. */}
+        <span className="block min-w-0 flex-1">
+          <span className="flex min-w-0 items-baseline gap-2">
+            <span className="truncate text-sm font-medium tracking-tight">
               {item.label}
-            </p>
+            </span>
             <span
               className={cn(
                 "shrink-0 text-[11px] capitalize",
@@ -188,28 +195,25 @@ export function HistoryRow({
             >
               {item.status}
             </span>
-          </div>
-          <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+          </span>
+          <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
             {kindLabel(item.kind)}
             {metaLine ? ` · ${metaLine}` : ""}
-          </p>
-        </div>
-        <WithTooltip label="Remove (Shift+click keeps images)">
-          <Button
-            type="button"
-            size="icon-xs"
-            variant="ghost"
-            className="size-7 shrink-0 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
-            aria-label="Remove from history"
-            onClick={(e) => {
-              e.stopPropagation()
-              onDelete(e.shiftKey)
-            }}
-          >
-            <Trash2Icon className="size-3.5" />
-          </Button>
-        </WithTooltip>
-      </div>
+          </span>
+        </span>
+      </button>
+      <WithTooltip label="Remove (Shift+click keeps images)">
+        <Button
+          type="button"
+          size="icon-xs"
+          variant="ghost"
+          className="size-7 shrink-0 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
+          aria-label={`Remove ${item.label} from history`}
+          onClick={(e) => onDelete(e.shiftKey)}
+        >
+          <Trash2Icon className="size-3.5" />
+        </Button>
+      </WithTooltip>
     </li>
   )
 }
@@ -259,17 +263,17 @@ export function HistoryDetail({ item }: { item: JobHistoryItem }) {
             <span className={cn("capitalize", statusTone(item.status))}>
               {item.status}
             </span>
-            <span className="text-muted-foreground/50"> · </span>
+            <span className="text-muted-foreground/80"> · </span>
             {kindLabel(item.kind)}
             {sizeLabel ? (
               <>
-                <span className="text-muted-foreground/50"> · </span>
+                <span className="text-muted-foreground/80"> · </span>
                 <span className="font-mono">{sizeLabel}</span>
               </>
             ) : null}
             {seedLabel ? (
               <>
-                <span className="text-muted-foreground/50"> · </span>
+                <span className="text-muted-foreground/80"> · </span>
                 <span className="font-mono select-text">seed {seedLabel}</span>
               </>
             ) : null}

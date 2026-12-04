@@ -16,7 +16,11 @@ type SideRailProps = {
   className?: string
 }
 
-/** Slide-in rail that stays mounted when closed (translate + pointer-events-none). */
+/**
+ * Slide-in rail that stays mounted when closed (translate + pointer-events-none). A closed
+ * rail is `inert`: off the tab order and hidden from screen readers, so Tab can't land on
+ * (and Enter can't press) a control the user can't see.
+ */
 export function SideRail({
   open,
   side,
@@ -40,7 +44,7 @@ export function SideRail({
         className
       )}
       style={{ width }}
-      aria-hidden={!open}
+      inert={!open}
     >
       {children}
     </aside>
@@ -110,7 +114,10 @@ type SideRailHandleProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   tooltip?: string
 }
 
-/** Edge tab whose transform tracks the rail so it rides the same 300ms open/close. */
+/**
+ * Edge tab whose transform tracks the rail so it rides the same 300ms open/close. It reports
+ * the rail's state as `aria-expanded`.
+ */
 export function SideRailHandle({
   side,
   open,
@@ -150,6 +157,7 @@ export function SideRailHandle({
           className
         )}
         style={edgeStyle}
+        aria-expanded={open}
         {...props}
       >
         {icon}

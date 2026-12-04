@@ -4,8 +4,11 @@ import type { JobQueueItem } from "@/lib/host"
 import {
   BLOCKED_BY_PAUSED,
   KindGlyph,
+  jobActionLabel,
+  jobName,
   kindLabel,
   queueBlockedByPause,
+  queueDragAccessibility,
   statusLabel,
   statusTone,
 } from "./queue-labels"
@@ -80,5 +83,56 @@ describe("queue-labels", () => {
     rerender(<KindGlyph kind="prompt-tool" />)
     expect(container.querySelector("svg")).toBeTruthy()
     expect(screen.queryByRole("img")).toBeNull()
+  })
+})
+
+describe("screen-reader names for queued jobs", () => {
+  it("names a job by its label and prompt, never its id", () => {
+    expect(jobName(item({ label: "Portrait" }))).toBe("Portrait")
+    expect(jobName(item({ label: "Portrait", prompt: "a red fox" }))).toBe(
+      "Portrait: a red fox"
+    )
+    expect(
+      jobActionLabel("Cancel job", item({ label: "Portrait", prompt: "fox" }))
+    ).toBe("Cancel job, Portrait: fox")
+  })
+
+  it("reads drag-to-reorder steps with job names and places", () => {
+    const waiting = [
+      item({ jobId: "0b6c2f9e-uuid-a", label: "Fox", prompt: "a red fox" }),
+      item({ jobId: "0b6c2f9e-uuid-b", label: "Owl" }),
+      item({ jobId: "0b6c2f9e-uuid-c", label: "Cat" }),
+    ]
+    const { announcements, screenReaderInstructions } =
+      queueDragAccessibility(waiting)
+    const active = { id: "0b6c2f9e-uuid-c" } as never
+    const over = { id: "0b6c2f9e-uuid-a" } as never
+
+    expect(announcements.onDragStart({ active })).toBe(
+      "Picked up Cat, place 3 of 3 in the queue."
+    )
+    expect(announcements.onDragOver({ active, over })).toBe(
+      "Cat moved to place 1 of 3."
+    )
+    expect(announcements.onDragOver({ active, over: null })).toBe(
+      "Cat is outside the queue."
+    )
+    expect(announcements.onDragEnd({ active, over })).toBe(
+      "Cat dropped at place 1 of 3."
+    )
+    expect(announcements.onDragEnd({ active, over: null })).toBe(
+      "Cat dropped. The order didn't change."
+    )
+    expect(announcements.onDragCancel({ active, over })).toBe(
+      "Move cancelled. Cat stays at place 3 of 3."
+    )
+    const all = [
+      announcements.onDragStart({ active }),
+      announcements.onDragOver({ active, over }),
+      announcements.onDragEnd({ active, over }),
+      announcements.onDragCancel({ active, over }),
+      screenReaderInstructions.draggable,
+    ].join(" ")
+    expect(all).not.toMatch(/uuid/)
   })
 })

@@ -4,6 +4,7 @@ import { useState } from "react"
 import { arrayMove } from "@dnd-kit/sortable"
 import type { DragEndEvent } from "@dnd-kit/core"
 import { clearNeedsConfirm } from "@/components/jobs/clear-queue-dialog"
+import { queueDragAccessibility } from "@/components/jobs/queue-labels"
 import { useStudioStore } from "@/components/studio/store"
 import { clearJobQueue, reorderJobQueue, type JobQueueItem } from "@/lib/host"
 import { notifyHostError } from "@/lib/host-error"
@@ -78,6 +79,8 @@ export function useJobQueueActions() {
     clearConfirmOpen,
     setClearConfirmOpen,
     reorderWaiting,
+    /** Pass to `DndContext`'s `accessibility` so drags read job names, not ids. */
+    dragAccessibility: queueDragAccessibility(waiting),
   }
 }
 

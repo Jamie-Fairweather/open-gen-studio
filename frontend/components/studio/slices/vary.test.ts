@@ -147,7 +147,7 @@ describe("Vary in the studio store", () => {
     expect(notifyHostError).toHaveBeenCalledWith(
       expect.any(Error),
       "Can't start from that image",
-      "start-image"
+      { id: "start-image" }
     )
 
     // The browser preview has no host to save it to.

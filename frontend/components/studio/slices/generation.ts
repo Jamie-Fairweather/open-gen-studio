@@ -451,7 +451,9 @@ export const createGenerationSlice: StateCreator<
         )
         get().setStartImage({ path, sourceId: null, fitted: false })
       } catch (e) {
-        notifyHostError(e, "Can't start from that image", START_IMAGE_TOAST_ID)
+        notifyHostError(e, "Can't start from that image", {
+          id: START_IMAGE_TOAST_ID,
+        })
       }
     },
 

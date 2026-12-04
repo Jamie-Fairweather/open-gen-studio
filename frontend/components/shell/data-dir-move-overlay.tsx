@@ -143,7 +143,7 @@ export function DataDirMoveOverlay() {
               <div
                 className={cn(
                   "h-full rounded-full bg-primary transition-[width] duration-300 ease-out",
-                  indeterminate && "animate-pulse"
+                  indeterminate && "animate-pulse motion-reduce:animate-none"
                 )}
                 style={{ width: indeterminate ? "15%" : `${pct}%` }}
               />

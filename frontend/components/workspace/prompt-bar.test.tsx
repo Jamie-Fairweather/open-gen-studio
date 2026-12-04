@@ -2,6 +2,7 @@
 import { describe, expect, it, vi, beforeEach } from "vitest"
 import { act, fireEvent, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { expectNoAxeViolations } from "@/test/axe"
 
 const selectorMocks = vi.hoisted(() => ({
   selected: { name: "BP" } as { name: string } | null,
@@ -586,5 +587,12 @@ describe("PromptBar", () => {
     selectorMocks.selected = null
     render(<StudioPromptBar />)
     expect(screen.getByText("Choose blueprint")).toBeInTheDocument()
+  })
+})
+
+describe("PromptBar accessibility", () => {
+  it("has no axe violations", async () => {
+    render(<PromptBar {...barProps()} hasSizeControls showNegative />)
+    await expectNoAxeViolations()
   })
 })

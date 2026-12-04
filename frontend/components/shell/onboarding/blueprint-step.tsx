@@ -218,7 +218,7 @@ function BlueprintChoice({
           <img
             src={gallerySrc(bp.thumbnailPath)}
             alt=""
-            className="absolute inset-0 size-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+            className="absolute inset-0 size-full object-cover motion-safe:transition-transform motion-safe:duration-300 motion-safe:group-hover:scale-[1.02]"
           />
         ) : (
           <span className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-zinc-800 to-zinc-950">

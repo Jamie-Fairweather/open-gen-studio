@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import { render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { Blueprint } from "@/lib/host"
+import { expectNoAxeViolations } from "@/test/axe"
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
@@ -264,5 +265,52 @@ describe("BlueprintPickerDialog", () => {
     expect(screen.queryByText("Fits your GPU")).toBeNull()
     expect(screen.queryByText("Needs more VRAM")).toBeNull()
     expect(within(card("Small")).getByText(/8 GB VRAM/)).toBeTruthy()
+  })
+})
+
+describe("BlueprintPickerDialog accessibility", () => {
+  const twoCards = (onSelect = vi.fn()) => (
+    <BlueprintPickerDialog
+      open
+      onOpenChange={() => {}}
+      blueprints={[
+        bp({
+          id: "alpha",
+          name: "Alpha",
+          thumbnailPath: "/t.png",
+          requiresHfToken: true,
+        }),
+        bp({ id: "beta", name: "Beta", modelsReady: 2, modelCount: 2 }),
+      ]}
+      selectedId={null}
+      installingId={null}
+      sizesProbing={false}
+      onSelect={onSelect}
+      onInstall={() => {}}
+      onUninstall={() => {}}
+    />
+  )
+
+  it("gives each card only named buttons, no nameless picture button", async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+    render(twoCards(onSelect))
+    const card = screen
+      .getByRole("heading", { level: 4, name: /Alpha/ })
+      .closest("article")!
+    const buttons = within(card).getAllByRole("button")
+    expect(buttons.map((b) => b.textContent)).toEqual(["Select", "Install"])
+    for (const button of buttons) expect(button).toHaveAccessibleName()
+
+    // The picture stays a mouse shortcut for Select, out of the accessibility tree.
+    const picture = card.querySelector("img")!
+    expect(picture.closest("[aria-hidden]")).not.toBeNull()
+    await user.click(picture)
+    expect(onSelect).toHaveBeenCalledWith("alpha")
+  })
+
+  it("has no axe violations", async () => {
+    render(twoCards())
+    await expectNoAxeViolations()
   })
 })

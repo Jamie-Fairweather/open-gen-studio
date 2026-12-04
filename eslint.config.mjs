@@ -2,6 +2,7 @@ import { defineConfig, globalIgnores } from "eslint/config"
 import nextVitals from "eslint-config-next/core-web-vitals"
 import nextTs from "eslint-config-next/typescript"
 import jsdoc from "eslint-plugin-jsdoc"
+import jsxA11y from "eslint-plugin-jsx-a11y"
 
 const eslintConfig = defineConfig([
   ...nextVitals,
@@ -12,6 +13,22 @@ const eslintConfig = defineConfig([
         rootDir: "frontend/",
       },
     },
+  },
+  {
+    // The full jsx-a11y recommended set (eslint-config-next turns on only a handful). The
+    // plugin itself is registered by eslint-config-next, so only the rules are added here.
+    // `components` lets the rules see through our wrappers to the element they render.
+    files: ["frontend/**/*.{ts,tsx}"],
+    settings: {
+      "jsx-a11y": {
+        components: {
+          Button: "button",
+          Input: "input",
+          Textarea: "textarea",
+        },
+      },
+    },
+    rules: jsxA11y.flatConfigs.recommended.rules,
   },
   {
     files: ["frontend/lib/**/*.{ts,tsx}", "frontend/components/**/*.{ts,tsx}"],

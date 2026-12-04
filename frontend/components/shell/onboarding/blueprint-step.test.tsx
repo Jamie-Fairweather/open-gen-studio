@@ -2,6 +2,7 @@
 import { render, screen, within } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 import type { Blueprint } from "@/lib/host"
+import { expectNoAxeViolations } from "@/test/axe"
 import { makeBlueprint } from "@/test/fixtures"
 
 vi.mock("@/lib/host", async () => {
@@ -59,6 +60,11 @@ function card(name: string) {
 }
 
 describe("BlueprintStep", () => {
+  it("has no axe violations", async () => {
+    renderStep(8)
+    await expectNoAxeViolations()
+  })
+
   it("never recommends a Blueprint that needs more VRAM than the GPU has", () => {
     renderStep(8)
     const recommended = section("Recommended")

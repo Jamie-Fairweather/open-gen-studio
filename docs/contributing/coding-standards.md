@@ -69,6 +69,9 @@ bun run ipc:check   # after IPC/DTO changes - fail if generated bindings drift
 - Match neighboring file style (imports, naming, coss UI primitives).
 - Do not add `useMemo` / `useCallback` by default; follow React Compiler guidance in the project skills.
 - Exported functions and types (`type` / `interface` / `enum`) under `frontend/lib/**` and `frontend/components/**` need a JSDoc description (`jsdoc/require-jsdoc` + `require-description`). Say intent, an invariant, or a trap — not the name. Skip `components/ui` (coss wrappers) and `frontend/lib/generated`. Field-level comments only when a field is a trap.
+- Accessibility: the full `jsx-a11y` recommended rule set runs on `frontend/**`. A handler on a wrapper that only catches keys or clicks bubbling up from real controls may disable its rule on that line, with a `--` reason. Key screens call `expectNoAxeViolations()` (`frontend/test/axe.ts`) in their tests; add one when you build a new screen or dialog.
+- Every control has a name, and a card has one button (no nameless picture button beside it); a heading never sits inside a button.
+- Reduced motion: slides, shakes, pulses and hover zooms take a `motion-safe:` or `motion-reduce:` variant. `frontend/app/reduced-motion.test.ts` checks the source for the common ones. Spinners can keep spinning.
 
 ---
 

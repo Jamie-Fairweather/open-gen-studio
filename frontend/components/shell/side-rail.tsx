@@ -19,7 +19,8 @@ type SideRailProps = {
 /**
  * Slide-in rail that stays mounted when closed (translate + pointer-events-none). A closed
  * rail is `inert`: off the tab order and hidden from screen readers, so Tab can't land on
- * (and Enter can't press) a control the user can't see.
+ * (and Enter can't press) a control the user can't see. With reduced motion it opens and
+ * closes at once instead of sliding.
  */
 export function SideRail({
   open,
@@ -31,7 +32,7 @@ export function SideRail({
   return (
     <aside
       className={cn(
-        "absolute inset-y-0 z-20 flex flex-col overflow-hidden shadow-2xl transition-transform duration-300 ease-out",
+        "absolute inset-y-0 z-20 flex flex-col overflow-hidden shadow-2xl transition-transform duration-300 ease-out motion-reduce:transition-none",
         SIDE_RAIL_BG,
         side === "left"
           ? "left-0 border-r border-border"
@@ -115,8 +116,8 @@ type SideRailHandleProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 }
 
 /**
- * Edge tab whose transform tracks the rail so it rides the same 300ms open/close. It reports
- * the rail's state as `aria-expanded`.
+ * Edge tab whose transform tracks the rail so it rides the same 300ms open/close (or jumps
+ * with it under reduced motion). It reports the rail's state as `aria-expanded`.
  */
 export function SideRailHandle({
   side,
@@ -146,7 +147,7 @@ export function SideRailHandle({
       <button
         type="button"
         className={cn(
-          "absolute top-1/2 z-30 flex h-20 w-9 flex-col items-center justify-center gap-1.5 border border-border bg-card py-2.5 text-muted-foreground shadow-xl transition-[transform,colors] duration-300 ease-out hover:bg-muted hover:text-foreground",
+          "absolute top-1/2 z-30 flex h-20 w-9 flex-col items-center justify-center gap-1.5 border border-border bg-card py-2.5 text-muted-foreground shadow-xl transition-[transform,colors] duration-300 ease-out hover:bg-muted hover:text-foreground motion-reduce:transition-colors",
           side === "left"
             ? open
               ? "rounded-l-none rounded-r-xl border-l-0"

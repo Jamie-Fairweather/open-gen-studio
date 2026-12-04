@@ -182,6 +182,7 @@ export function PromptBar({
           ? "Ctrl+Enter generates. Escape cancels the image being made."
           : "Ctrl+Enter generates."}
       </p>
+      {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions -- catches Ctrl+Enter / Escape bubbling up from the prompt fields */}
       <div
         className="pointer-events-auto mx-auto max-w-3xl overflow-hidden rounded-3xl border border-border bg-card shadow-2xl ring-ring/24 backdrop-blur-xl transition-shadow has-[textarea:focus-visible]:border-ring has-[textarea:focus-visible]:ring-[3px]"
         onKeyDown={onKeyDown}

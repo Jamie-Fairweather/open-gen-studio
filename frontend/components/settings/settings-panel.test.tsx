@@ -2,6 +2,7 @@
 import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { expectNoAxeViolations } from "@/test/axe"
 import type {
   GpuAdapter,
   GpuInfo,
@@ -140,6 +141,11 @@ describe("SettingsPanel", () => {
     render(<SettingsPanel {...props()} />)
     expect(screen.getByText("Settings")).toBeInTheDocument()
     expect(host.runtimePinsStatus).not.toHaveBeenCalled()
+  })
+
+  it("has no axe violations", async () => {
+    render(<SettingsPanel {...props()} />)
+    await expectNoAxeViolations()
   })
 
   it("loads pins/settings, saves nvidia override, and changes GPU", async () => {

@@ -148,6 +148,7 @@ describe("image session parse/serialize", () => {
           fitted: false,
           maskPath: "C:/lib/prompt-tools/upload_m.png",
           outpaint: { left: 64 },
+          inpaintArea: "whole",
         },
         varyStrength: 0.8,
       })
@@ -157,6 +158,7 @@ describe("image session parse/serialize", () => {
       sourceId: null,
       maskPath: "C:/lib/prompt-tools/upload_m.png",
       outpaint: { left: 64, top: 0, right: 0, bottom: 0, feathering: 40 },
+      inpaintArea: "whole",
     })
     expect(ser.varyStrength).toBe(0.8)
     // Back through JSON, as the host stores it.
@@ -176,6 +178,7 @@ describe("image session parse/serialize", () => {
       sourceId: "g1",
       maskPath: null,
       outpaint: null,
+      inpaintArea: "mask",
     })
     expect(serializeImageSession(imageSource()).startImage).toBeNull()
   })
@@ -189,9 +192,21 @@ describe("image session parse/serialize", () => {
     }
     expect(
       parseImageSessionFields({
-        startImage: { path: "a.png", sourceId: 3, maskPath: "", outpaint: [] },
+        startImage: {
+          path: "a.png",
+          sourceId: 3,
+          maskPath: "",
+          outpaint: [],
+          inpaintArea: "everything",
+        },
       }).startImage
-    ).toEqual({ path: "a.png", sourceId: null, maskPath: null, outpaint: null })
+    ).toEqual({
+      path: "a.png",
+      sourceId: null,
+      maskPath: null,
+      outpaint: null,
+      inpaintArea: "mask",
+    })
     expect(parseImageSessionFields({ varyStrength: 9 }).varyStrength).toBe(1)
     expect(parseImageSessionFields({ varyStrength: "x" }).varyStrength).toBe(
       0.6

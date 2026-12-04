@@ -1486,7 +1486,25 @@ export type Img2ImgRequest = {
    *  that adds nothing is none.
    */
   outpaint?: OutpaintRequest | null
+  /**
+   *  Inpaint: how much of the picture is sampled. Missing means [`InpaintArea::Mask`]. An
+   *  outpaint always samples the whole canvas.
+   */
+  inpaintArea?: InpaintArea | null
 }
+
+/**
+ *  How much of the picture an inpaint samples. Either way only the painted part changes in
+ *  the finished image.
+ */
+export type InpaintArea =
+  /**
+   *  Only the mask with some picture around it, scaled up for more detail (the
+   *  default). A mask over most of the picture samples all of it anyway.
+   */
+  | "mask"
+  /**  The whole picture, so the model sees all of the scene. */
+  | "whole"
 
 /**
  *  How a Catalog install ended ([`CatalogProgress`]). Its job's row sends exactly one, when

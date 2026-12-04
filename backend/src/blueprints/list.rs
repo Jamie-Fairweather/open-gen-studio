@@ -244,7 +244,8 @@ fn needs_remote_probe(model: &ModelEntry) -> bool {
         return true;
     }
     let gated = model.gated || download::url_is_gated_cached(url);
-    remote_size_due(url, gated)
+    // The size cache and its backoff are keyed by the URL as written, like `read_blueprint`.
+    remote_size_due(&model.url, gated)
 }
 
 fn read_blueprint(entry: ListEntry, installed: &InstalledModels, probe_remote: bool) -> Blueprint {

@@ -132,6 +132,9 @@ pub fn gated(url: &str) -> Option<bool> {
 /// [`gated`] with the network check passed in, so tests can stand in for it.
 fn gated_with(url: &str, probe: impl FnOnce(&str) -> Option<bool>) -> Option<bool> {
     let url = url.trim();
+    if !is_url(url) {
+        return Some(false);
+    }
     if let Some(known) = cached_gated(url) {
         return Some(known);
     }
@@ -173,7 +176,7 @@ pub(crate) fn remember_gated(url: &str, gated: bool) {
 /// True when [`gated`] would go to the network for `url` now: a Hugging Face URL whose
 /// answer is not known and that is not waiting after a failed check.
 pub fn gated_check_due(url: &str) -> bool {
-    cached_gated(url).is_none() && GATED_BACKOFF.may_try(url.trim())
+    is_url(url) && cached_gated(url).is_none() && GATED_BACKOFF.may_try(url.trim())
 }
 
 /// Add the answers saved at `path` (by [`save_gated_cache`]) to the cache, so a restart
@@ -201,6 +204,10 @@ pub fn load_gated_cache(path: &Path) {
 /// # Errors
 /// The folder or the file could not be written.
 pub fn save_gated_cache(path: &Path) -> Result<(), String> {
+    // The catalog probe, finished downloads and Creator saves can all save at once; one at a
+    // time, so they never write the same temp file together.
+    static SAVING: Mutex<()> = Mutex::new(());
+    let _saving = SAVING.lock().map_err(|e| e.to_string())?;
     let snapshot = gated_cache().lock().map_err(|e| e.to_string())?.clone();
     let raw = serde_json::to_string(&snapshot).map_err(|e| e.to_string())?;
     if let Some(parent) = path.parent() {
@@ -263,6 +270,16 @@ mod tests {
             Some(true)
         );
         assert!(!gated_check_due(known));
+    }
+
+    #[test]
+    fn other_hosts_are_never_gated_and_never_checked() {
+        let url = "https://example.com/not-hf/model.safetensors";
+        assert_eq!(
+            gated_with(url, |_| panic!("only Hugging Face URLs are checked")),
+            Some(false)
+        );
+        assert!(!gated_check_due(url));
     }
 
     #[test]

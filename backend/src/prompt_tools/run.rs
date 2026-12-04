@@ -6,7 +6,7 @@ use super::types::{
     provider_for_format, PromptFormat, PromptTarget, PromptToolResult, Provider,
     RunImageToPromptArgs, RunPromptEnhanceArgs,
 };
-use super::workflows::{build_enhance_workflow, build_workflow};
+use super::workflows::{build_enhance_workflow, build_workflow, random_seed};
 use crate::comfy::ProcessState;
 use crate::db::{Db, RuntimeInstall};
 use crate::generate;
@@ -138,7 +138,7 @@ pub fn run_image_to_prompt(
 
     // Deleted from ComfyUI's input folder when this run ends, however it ends.
     let staged = stage_input_image(app, &args.image_path)?;
-    let workflow = build_workflow(format, target, &staged.filename())?;
+    let workflow = build_workflow(format, target, &staged.filename(), random_seed())?;
 
     if cancel.stop_requested() {
         return Err("cancelled".into());
@@ -203,7 +203,7 @@ pub fn run_prompt_enhance(
     );
     let _ = generate::free_vram(port);
 
-    let workflow = build_enhance_workflow(prompt, target, mode);
+    let workflow = build_enhance_workflow(prompt, target, mode, random_seed());
     if cancel.stop_requested() {
         return Err("cancelled".into());
     }

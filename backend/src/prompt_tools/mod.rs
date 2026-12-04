@@ -15,7 +15,7 @@ pub use ensure::{
     list_weights, provider_ready, qwenvl_http_files,
 };
 pub(crate) use io::leftover_files as leftover_uploads;
-pub use io::{discard_upload, save_temp_image, sweep as sweep_uploads};
+pub use io::{discard_upload, paste_clipboard_image, save_temp_image, sweep as sweep_uploads};
 pub use run::{run_image_to_prompt, run_prompt_enhance};
 pub use sections::typescript_sections_const;
 pub use types::{

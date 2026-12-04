@@ -1,3 +1,4 @@
+use super::raw_body::{RawBody, PACK_ID_HEADER};
 use super::util::run_blocking;
 use crate::blueprints::{
     self, Blueprint, BlueprintDetail, ModelEntry, ModelFileEntry, RecipeCapabilities,
@@ -95,15 +96,17 @@ pub async fn open_user_blueprints_dir(app: AppHandle) -> Result<String, String> 
     run_blocking(move || blueprints::open_user_blueprints_dir(&app)).await
 }
 
+/// Write or replace a user Blueprint's thumbnail; returns its path. PNG, JPEG or WebP up to
+/// 50 MB, judged by the bytes. The image is the raw request body and the pack id the
+/// `ogs-pack-id` header: call `setUserBlueprintThumbnail` in `lib/host`, not this binding.
 #[tauri::command]
 #[specta::specta]
-pub async fn set_user_blueprint_thumbnail(
-    app: AppHandle,
-    id: String,
-    bytes: Vec<u8>,
-    ext: String,
-) -> Result<String, String> {
-    run_blocking(move || blueprints::set_user_blueprint_thumbnail(&app, &id, bytes, &ext)).await
+pub async fn set_user_blueprint_thumbnail(app: AppHandle, body: RawBody) -> Result<String, String> {
+    run_blocking(move || {
+        let id = body.header(PACK_ID_HEADER)?;
+        blueprints::set_user_blueprint_thumbnail(&app, &id, &body.into_image_bytes()?)
+    })
+    .await
 }
 
 #[tauri::command]

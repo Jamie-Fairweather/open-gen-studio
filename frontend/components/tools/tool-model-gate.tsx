@@ -1,7 +1,7 @@
 "use client"
 
 import { DownloadIcon, PauseIcon, PlayIcon, XIcon } from "lucide-react"
-import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { isPromptToolsJob } from "@/lib/catalog-install"
 import { useStudioStore } from "@/components/studio/store"
 import { ToolSurface } from "@/components/tools/tool-shell"
@@ -71,35 +71,41 @@ function findPromptToolsJob(
   return null
 }
 
-/** Track prompt-tool weight readiness and the shared install job. Tool UI stays locked until ready. */
+/**
+ * Track prompt-tool weight readiness and the shared install job. Tool UI stays locked until
+ * ready. The answer is kept in the store, so a later visit shows the tool at once while a
+ * quiet re-check runs; only the very first check shows "Checking model…".
+ */
 export function useToolModelGate(providerId: string) {
   const downloadSnapshot = useStudioStore((s) => s.downloadSnapshot)
   const downloadSpeedBps = useStudioStore((s) => s.downloadSpeedBps)
   const beginPromptToolsInstall = useStudioStore(
     (s) => s.beginPromptToolsInstall
   )
-  const [weight, setWeight] = useState<PromptToolWeightInfo | null>(null)
-  const [checking, setChecking] = useState(true)
+  const weights = useStudioStore((s) => s.promptToolWeights)
+  const setWeights = useStudioStore((s) => s.setPromptToolWeights)
   const [installError, setInstallError] = useState<string | null>(null)
   // The failed download the user already answered with Install, so its error goes away
   // while the new job is being queued.
   const [retriedJobId, setRetriedJobId] = useState<string | null>(null)
+  const [checkFailed, setCheckFailed] = useState(false)
+
+  const weight: PromptToolWeightInfo | null = weights
+    ? (weights.find((w) => w.provider === providerId) ?? weights[0] ?? null)
+    : null
+  // Only before the first answer; a failed first check shows its error instead.
+  const checking = weights === null && !checkFailed
 
   const refresh = async () => {
     if (!isTauri()) {
-      setWeight(null)
-      setChecking(false)
+      setWeights([])
       return
     }
     try {
-      const weights = await listPromptToolWeights()
-      setWeight(
-        weights.find((w) => w.provider === providerId) ?? weights[0] ?? null
-      )
+      setWeights(await listPromptToolWeights())
     } catch (e) {
+      setCheckFailed(true)
       setInstallError(e instanceof Error ? e.message : String(e))
-    } finally {
-      setChecking(false)
     }
   }
 
@@ -115,7 +121,13 @@ export function useToolModelGate(providerId: string) {
     downloadSnapshot.queued
   )
 
+  // The mount effect above already checks; this one only follows later queue changes.
+  const queueSeen = useRef(false)
   useEffect(() => {
+    if (!queueSeen.current) {
+      queueSeen.current = true
+      return
+    }
     if (!matched && !checking) {
       queueMicrotask(() => void refresh())
     }

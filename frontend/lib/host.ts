@@ -212,6 +212,7 @@ export {
   listPromptToolWeights,
   ensurePromptToolsProvider,
   saveTempToolImage,
+  pasteToolImage,
   discardTempToolImage,
   runImageToPrompt,
   runPromptEnhance,

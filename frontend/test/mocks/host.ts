@@ -166,6 +166,7 @@ function defaultImpls() {
     listPromptToolWeights: async () => [],
     ensurePromptToolsProvider: async () => {},
     saveTempToolImage: async () => "/tmp/img.png",
+    pasteToolImage: async () => null,
     discardTempToolImage: async () => {},
     getStorageReport: async () => ({
       libraryPath: "C:/data",

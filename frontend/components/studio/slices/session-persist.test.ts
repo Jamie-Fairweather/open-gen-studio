@@ -69,7 +69,6 @@ function source(
       target: "auto",
       mode: "expand",
       styleLook: "cinematic",
-      seeded: false,
       jobId: null,
     },
     ...partial,

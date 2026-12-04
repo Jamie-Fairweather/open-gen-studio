@@ -217,8 +217,12 @@ export const commands = {
   deleteUserLora: (id: string) =>
     __TAURI_INVOKE<UninstallSummary>("delete_user_lora", { id }),
   openUserLorasDir: () => __TAURI_INVOKE<string>("open_user_loras_dir"),
-  setUserLoraThumbnail: (id: string, bytes: number[], ext: string) =>
-    __TAURI_INVOKE<string>("set_user_lora_thumbnail", { id, bytes, ext }),
+  /**
+   *  Write or replace a user LoRA's thumbnail; returns its path. PNG, JPEG or WebP up to
+   *  50 MB, judged by the bytes. The image is the raw request body and the pack id the
+   *  `ogs-pack-id` header: call `setUserLoraThumbnail` in `lib/host`, not this binding.
+   */
+  setUserLoraThumbnail: () => __TAURI_INVOKE<string>("set_user_lora_thumbnail"),
   clearUserLoraThumbnail: (id: string) =>
     __TAURI_INVOKE<null>("clear_user_lora_thumbnail", { id }),
   listUpscalers: () => __TAURI_INVOKE<UpscaleModelInfo[]>("list_upscalers"),
@@ -237,8 +241,13 @@ export const commands = {
     __TAURI_INVOKE<UninstallSummary>("delete_user_blueprint", { id }),
   openUserBlueprintsDir: () =>
     __TAURI_INVOKE<string>("open_user_blueprints_dir"),
-  setUserBlueprintThumbnail: (id: string, bytes: number[], ext: string) =>
-    __TAURI_INVOKE<string>("set_user_blueprint_thumbnail", { id, bytes, ext }),
+  /**
+   *  Write or replace a user Blueprint's thumbnail; returns its path. PNG, JPEG or WebP up to
+   *  50 MB, judged by the bytes. The image is the raw request body and the pack id the
+   *  `ogs-pack-id` header: call `setUserBlueprintThumbnail` in `lib/host`, not this binding.
+   */
+  setUserBlueprintThumbnail: () =>
+    __TAURI_INVOKE<string>("set_user_blueprint_thumbnail"),
   clearUserBlueprintThumbnail: (id: string) =>
     __TAURI_INVOKE<null>("clear_user_blueprint_thumbnail", { id }),
   /**  Open an http(s) URL in the user's default system browser. */
@@ -318,10 +327,15 @@ export const commands = {
   clearDownloadHistory: () => __TAURI_INVOKE<null>("clear_download_history"),
   /**
    *  Save an image the user dropped, pasted or picked for Image to Prompt; returns its path.
-   *  Only PNG, JPEG and WebP are accepted, judged by the bytes.
+   *  Only PNG, JPEG and WebP up to 50 MB are accepted, judged by the bytes. The image is the
+   *  raw request body: call `saveTempToolImage` in `lib/host`, not this binding.
    */
-  saveTempToolImage: (bytes: number[]) =>
-    __TAURI_INVOKE<string>("save_temp_tool_image", { bytes }),
+  saveTempToolImage: () => __TAURI_INVOKE<string>("save_temp_tool_image"),
+  /**
+   *  Save the image on the system clipboard for Image to Prompt; returns its path, or null
+   *  when the clipboard holds no image.
+   */
+  pasteToolImage: () => __TAURI_INVOKE<string | null>("paste_tool_image"),
   /**
    *  Delete an Image to Prompt upload the panel no longer shows. Paths that aren't uploads,
    *  and uploads a queued job still reads, are left alone.

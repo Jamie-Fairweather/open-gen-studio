@@ -32,7 +32,7 @@ vi.mock("./session-persist", () => ({
   schedulePersistToolsSession: vi.fn(),
 }))
 
-import type { Job, JobProgress } from "@/lib/host"
+import { discardTempToolImage, type Job, type JobProgress } from "@/lib/host"
 import { notifyHostError } from "@/lib/host-error"
 import { notify, notifyError, notifyInfo, notifySuccess } from "@/lib/notify"
 import { createTestStudioStore } from "@/test/create-test-store"
@@ -423,7 +423,6 @@ describe("seedPromptEnhance (studio Enhance)", () => {
       input: "from studio",
       result: "",
       negative: null,
-      seeded: true,
     })
 
     const toast = vi.mocked(notify).mock.calls.at(-1)![0]
@@ -453,6 +452,43 @@ describe("seedPromptEnhance (studio Enhance)", () => {
     store.setState({ detail: null, selectedId: null, blueprints: [] })
     store.getState().seedPromptEnhance("y")
     expect(store.getState().promptEnhance.target).toBe("auto")
+  })
+})
+
+describe("setImageToPromptImage", () => {
+  it("shows the new image and lets go of the one it replaces", () => {
+    const store = createTestStudioStore()
+    expect(store.getState().setImageToPromptImage("/up/upload_1.png")).toBe(
+      true
+    )
+    expect(store.getState().imageToPrompt).toMatchObject({
+      imagePath: "/up/upload_1.png",
+      previewUrl: "asset:///up/upload_1.png",
+    })
+    expect(discardTempToolImage).not.toHaveBeenCalled()
+    store.getState().setImageToPromptImage("/up/upload_2.png")
+    expect(discardTempToolImage).toHaveBeenCalledWith("/up/upload_1.png")
+    store.getState().setImageToPromptImage(null)
+    expect(discardTempToolImage).toHaveBeenCalledWith("/up/upload_2.png")
+    expect(store.getState().imageToPrompt.imagePath).toBeNull()
+  })
+
+  it("is refused while a run is active, and lets go of the image that came in", () => {
+    const store = createTestStudioStore()
+    store.setState({
+      imageToPrompt: {
+        ...store.getState().imageToPrompt,
+        imagePath: "/running.png",
+        busy: true,
+      },
+    })
+    expect(store.getState().setImageToPromptImage("/up/upload_late.png")).toBe(
+      false
+    )
+    expect(store.getState().setImageToPromptImage(null)).toBe(false)
+    expect(store.getState().imageToPrompt.imagePath).toBe("/running.png")
+    expect(discardTempToolImage).toHaveBeenCalledTimes(1)
+    expect(discardTempToolImage).toHaveBeenCalledWith("/up/upload_late.png")
   })
 })
 

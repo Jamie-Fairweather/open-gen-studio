@@ -4,6 +4,8 @@ import {
   IMG2IMG_DENOISE_MAX,
   IMG2IMG_DENOISE_MIN,
   clampVaryStrength,
+  editSupported,
+  editsStartImage,
   flowNeeds,
   formatVaryStrength,
   varyMode,
@@ -58,6 +60,88 @@ describe("varyRequest", () => {
     expect(varyRequest({ startImage: null, studioTab: "image" })).toBeNull()
     expect(varyRequest({ studioTab: "image" })).toBeNull()
     expect(varyRequest({ startImage: gallery, studioTab: "video" })).toBeNull()
+  })
+})
+
+describe("Edit mode", () => {
+  const picture = {
+    path: "C:/gallery/sky.png",
+    sourceId: "g1",
+    fitted: true,
+    maskPath: "C:/up/upload_mask.png",
+    outpaint: { left: 64 },
+  }
+
+  it("is offered only on archs whose profile edits", () => {
+    expect(editSupported("flux2")).toBe(true)
+    for (const arch of [
+      "flux",
+      "sdxl",
+      "qwen-image",
+      "dalle",
+      null,
+      undefined,
+    ]) {
+      expect(editSupported(arch)).toBe(false)
+    }
+    expect(editsStartImage({ editMode: true, activeArch: "flux2" })).toBe(true)
+    expect(editsStartImage({ editMode: false, activeArch: "flux2" })).toBe(
+      false
+    )
+    expect(editsStartImage({ editMode: true, activeArch: "sdxl" })).toBe(false)
+    // A Blueprint that only edits always edits, where its arch can.
+    expect(editsStartImage({ activeArch: "flux2", flowType: " edit " })).toBe(
+      true
+    )
+    expect(editsStartImage({ activeArch: "sdxl", flowType: "edit" })).toBe(
+      false
+    )
+  })
+
+  it("sends the picture to edit, with no strength, mask or outpaint", () => {
+    expect(
+      varyRequest({
+        startImage: picture,
+        varyStrength: 0.4,
+        studioTab: "image",
+        activeArch: "flux2",
+        editMode: true,
+      })
+    ).toEqual({ path: "C:/gallery/sky.png", edit: true, sourceId: "g1" })
+    expect(
+      varyRequest({
+        startImage: { ...picture, sourceId: null },
+        studioTab: "image",
+        activeArch: "flux2",
+        activeDetail: { flowType: "edit" },
+      })
+    ).toEqual({ path: "C:/gallery/sky.png", edit: true })
+  })
+
+  it("varies the picture where the Blueprint can't edit, or off the Image tab", () => {
+    const sent = varyRequest({
+      startImage: picture,
+      studioTab: "image",
+      activeArch: "sdxl",
+      editMode: true,
+    })
+    expect(sent).not.toHaveProperty("edit")
+    expect(sent?.maskPath).toBe("C:/up/upload_mask.png")
+    expect(
+      varyRequest({
+        startImage: picture,
+        studioTab: "video",
+        activeArch: "flux2",
+        editMode: true,
+      })
+    ).toBeNull()
+  })
+
+  it("names a gallery image that was an edit, with no strength", () => {
+    const values = { img2img: { path: "a.png", edit: true, sourceId: "g1" } }
+    expect(varyModeOf(values)).toBe("edit")
+    expect(varyStrengthOf(values)).toBeNull()
+    expect(varyModeOf({ img2img: { path: "a.png", edit: "yes" } })).toBe("vary")
   })
 })
 
@@ -154,6 +238,11 @@ describe("inpaint and outpaint", () => {
       "vary"
     )
     expect(varyModeOf({})).toBeNull()
+  })
+
+  it("says what an img2img, inpaint or edit Blueprint still needs", () => {
+    expect(flowNeeds("edit", null)).toBe("start-image")
+    expect(flowNeeds("edit", { path: "a.png", edit: true })).toBeNull()
   })
 
   it("says what an img2img or inpaint Blueprint still needs", () => {

@@ -33,14 +33,15 @@ export type PlanGenerateSubmitInput = {
    */
   missingModels?: MissingModels
   /**
-   * The Blueprint only starts from an image (`flowType: "img2img"`) and no start
-   * image is set. Omitted means one isn't needed.
+   * The Blueprint only starts from an image (`flowType: "img2img"`, `"inpaint"`
+   * or `"edit"`) and no start image is set. Omitted means one isn't needed.
    */
   needsStartImage?: boolean
   /**
    * A start image goes with this Generate (Vary, inpaint or outpaint). The
    * picture guides the result, so the prompt may be empty: an empty prompt
    * with a mask fills the area from its surroundings (removing an object).
+   * Not set for an Edit: its prompt is the instruction, so it is still needed.
    */
   hasStartImage?: boolean
   /**
@@ -213,6 +214,11 @@ export type BuildGenerateValuesInput = {
   startImage?: StartImage | null
   /** How much of the start image a Vary redraws (0.05 to 1). */
   varyStrength?: number
+  /**
+   * Edit mode: the start image is changed as the prompt says, on a Blueprint
+   * whose arch edits. Omitted or false varies it.
+   */
+  editMode?: boolean
   /** The image a ControlNet steers with; omitted or null steers with none. */
   controlImage?: ControlImage | null
   /** What the control image shows. */

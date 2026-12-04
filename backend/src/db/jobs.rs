@@ -473,6 +473,7 @@ pub(crate) mod tests {
                 mask_path: None,
                 outpaint: None,
                 inpaint_area: None,
+                edit: false,
             })
             .unwrap(),
         );
@@ -534,6 +535,7 @@ pub(crate) mod tests {
                 mask_path: Some("C:/e.png".into()),
                 outpaint: None,
                 inpaint_area: None,
+                edit: false,
             })
             .unwrap(),
         );

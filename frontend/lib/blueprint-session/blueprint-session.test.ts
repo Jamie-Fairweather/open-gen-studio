@@ -47,6 +47,7 @@ function imageSource(
     batchCount: 1,
     startImage: null,
     varyStrength: 0.6,
+    editMode: false,
     ...partial,
   }
 }
@@ -211,6 +212,15 @@ describe("image session parse/serialize", () => {
     expect(parseImageSessionFields({ varyStrength: "x" }).varyStrength).toBe(
       0.6
     )
+  })
+
+  it("keeps Edit mode, off for sessions saved before it existed", () => {
+    const ser = serializeImageSession(imageSource({ editMode: true }))
+    expect(ser.editMode).toBe(true)
+    const parsed = parseImageSessionFields(JSON.parse(JSON.stringify(ser)))
+    expect(parsed.editMode).toBe(true)
+    expect(parseImageSessionFields({}).editMode).toBe(false)
+    expect(parseImageSessionFields({ editMode: "yes" }).editMode).toBe(false)
   })
 
   it("records the loaded Blueprint and only fits that one", () => {

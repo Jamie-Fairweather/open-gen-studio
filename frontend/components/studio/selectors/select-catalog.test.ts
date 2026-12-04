@@ -12,7 +12,9 @@ import {
   selectActiveLoraStack,
   selectActiveSelectedId,
   selectAdvancedControls,
+  selectCanEdit,
   selectCfgValue,
+  selectEditing,
   selectHasNegativePrompt,
   selectHasSizeControls,
   selectGallerySeed,
@@ -91,6 +93,46 @@ describe("selectPromptToolsArch", () => {
 
   it("is null with no Image Blueprint", () => {
     expect(selectPromptToolsArch(s({ studioTab: "tools" }))).toBeNull()
+  })
+})
+
+describe("selectCanEdit and selectEditing", () => {
+  const list = [
+    bp({ id: "f2", arch: "flux2" }),
+    bp({ id: "xl", arch: "sdxl" }),
+    bp({ id: "vid", category: "video", arch: "flux2" }),
+  ]
+  const on = (id: string, extra: Partial<StudioStore> = {}) =>
+    s({
+      blueprints: list,
+      selectedId: id,
+      detail: { id, arch: list.find((b) => b.id === id)!.arch } as never,
+      ...extra,
+    })
+
+  it("offers Edit mode only for a Blueprint whose arch edits", () => {
+    expect(selectCanEdit(on("f2"))).toBe(true)
+    expect(selectCanEdit(on("xl"))).toBe(false)
+    // Video Blueprints can't vary or edit yet.
+    expect(selectCanEdit(on("vid", { studioTab: "video" }))).toBe(false)
+    // Its detail is still loading: no arch yet, so no Edit.
+    expect(selectCanEdit(s({ blueprints: list, selectedId: "f2" }))).toBe(false)
+  })
+
+  it("edits when Edit mode is on and the Blueprint can", () => {
+    expect(selectEditing(on("f2", { editMode: true }))).toBe(true)
+    expect(selectEditing(on("f2", { editMode: false }))).toBe(false)
+    // Edit mode left on from a Flux.2 Blueprint varies on SDXL.
+    expect(selectEditing(on("xl", { editMode: true }))).toBe(false)
+    // A Blueprint that only edits always does.
+    expect(
+      selectEditing(
+        on("f2", {
+          editMode: false,
+          detail: { id: "f2", arch: "flux2", flowType: "edit" } as never,
+        })
+      )
+    ).toBe(true)
   })
 })
 

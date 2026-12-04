@@ -103,6 +103,7 @@ function restoreSessionFields(s: Store, session: StudioSession) {
   s.setUsduDenoise(session.usduDenoise)
   s.setBatchCount(session.batchCount)
   s.setVaryStrength(session.varyStrength)
+  s.setEditMode(session.editMode)
   // The size was saved already fitted to it (and to its outpaint).
   if (session.startImage)
     s.setStartImage({ ...session.startImage, fitted: true })

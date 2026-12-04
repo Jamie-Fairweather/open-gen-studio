@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use crate::recipe::upscale_tail::{finish_recipe, UpscaleWiring, UsduSampling};
 use crate::recipe::values::{
-    f64_val, i64_val, model_by_role, sampler_name, scheduler_name, str_val,
+    f64_val, i64_val, model_by_role, model_by_roles, sampler_name, scheduler_name, str_val,
 };
 
 /// Flux.1 txt2img: UNET + DualCLIP (t5 + clip_l) + VAE + FluxGuidance + ModelSamplingFlux.
@@ -14,10 +14,8 @@ pub(crate) fn compile_flux(
     values: &HashMap<String, Value>,
 ) -> Result<Value, String> {
     let unet = model_by_role(&manifest.models, "unet")?;
-    let t5 = model_by_role(&manifest.models, "t5")
-        .or_else(|_| model_by_role(&manifest.models, "text_encoder_t5"))?;
-    let clip_l = model_by_role(&manifest.models, "clip_l")
-        .or_else(|_| model_by_role(&manifest.models, "text_encoder_clip"))?;
+    let t5 = model_by_roles(&manifest.models, &["t5", "text_encoder_t5"])?;
+    let clip_l = model_by_roles(&manifest.models, &["clip_l", "text_encoder_clip"])?;
     let vae = model_by_role(&manifest.models, "vae")?;
 
     let prompt = str_val(values, "prompt", "");

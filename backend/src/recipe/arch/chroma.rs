@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use crate::recipe::upscale_tail::{finish_recipe, UpscaleWiring, UsduSampling};
 use crate::recipe::values::{
-    f64_val, i64_val, model_by_role, sampler_name, scheduler_name, str_val,
+    f64_val, i64_val, model_by_role, model_by_roles, sampler_name, scheduler_name, str_val,
 };
 
 /// Chroma (Flux-derived): UNET + CLIP(chroma/t5) + Flux VAE + EmptySD3Latent + AuraFlow.
@@ -14,9 +14,7 @@ pub(crate) fn compile_chroma(
     values: &HashMap<String, Value>,
 ) -> Result<Value, String> {
     let unet = model_by_role(&manifest.models, "unet")?;
-    let te = model_by_role(&manifest.models, "text_encoder")
-        .or_else(|_| model_by_role(&manifest.models, "t5"))
-        .or_else(|_| model_by_role(&manifest.models, "clip"))?;
+    let te = model_by_roles(&manifest.models, &["text_encoder", "t5", "clip"])?;
     let vae = model_by_role(&manifest.models, "vae")?;
 
     let prompt = str_val(values, "prompt", "");

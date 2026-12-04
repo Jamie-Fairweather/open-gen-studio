@@ -96,6 +96,8 @@ No `workflow.api.json`. No `controls[]`. At generate time the app compiles a Com
 
 ### Model `role`
 
+Every model needs the `role` its arch expects. Roles are matched exactly: a missing or misspelled role is an error ("recipe missing model with role …"), never a guess from the folder.
+
 | Role            | Typical `path`                     |
 | --------------- | ---------------------------------- |
 | `unet`          | `diffusion_models`                 |

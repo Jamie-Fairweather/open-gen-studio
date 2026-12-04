@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use crate::recipe::upscale_tail::{finish_recipe, UpscaleWiring, UsduSampling};
 use crate::recipe::values::{
-    f64_val, i64_val, model_by_role, sampler_name, scheduler_name, str_val,
+    f64_val, i64_val, model_by_role, model_by_roles, sampler_name, scheduler_name, str_val,
 };
 
 /// SD 3.5: Checkpoint (MODEL+VAE) + TripleCLIP (clip_l + clip_g + t5) + EmptySD3Latent + ModelSamplingSD3.
@@ -15,8 +15,7 @@ pub(crate) fn compile_sd35(
     let ckpt = model_by_role(&manifest.models, "checkpoint")?;
     let clip_l = model_by_role(&manifest.models, "clip_l")?;
     let clip_g = model_by_role(&manifest.models, "clip_g")?;
-    let t5 = model_by_role(&manifest.models, "t5")
-        .or_else(|_| model_by_role(&manifest.models, "text_encoder_t5"))?;
+    let t5 = model_by_roles(&manifest.models, &["t5", "text_encoder_t5"])?;
 
     let prompt = str_val(values, "prompt", "");
     let negative = str_val(values, "negative", "");

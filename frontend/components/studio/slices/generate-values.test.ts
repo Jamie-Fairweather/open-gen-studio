@@ -20,6 +20,7 @@ const packs: LoraPack[] = [
         path: "loras",
         url: "",
         ready: true,
+        triggerWords: [],
       },
     ],
     variantsReady: 1,

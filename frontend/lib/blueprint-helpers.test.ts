@@ -6,9 +6,11 @@ import {
   catalogOriginLabel,
   isInstalled,
   lorasFromRecipe,
+  loraTriggerWords,
   pickDefaultBlueprintId,
   upscaleFromRecipe,
 } from "./blueprint-helpers"
+import { makeLoraPack } from "@/test/fixtures"
 
 function bp(partial: Partial<Blueprint> & Pick<Blueprint, "id">): Blueprint {
   return {
@@ -135,6 +137,7 @@ describe("lorasFromRecipe", () => {
           path: "loras",
           url: "",
           ready: true,
+          triggerWords: [],
         },
       ],
       variantsReady: 1,
@@ -164,5 +167,36 @@ describe("lorasFromRecipe", () => {
       { id: "pack1", strength: 0.8 },
       { id: "pack1", strength: 0.3 },
     ])
+  })
+})
+
+describe("loraTriggerWords", () => {
+  const variant = (arch: string, triggerWords: string[]) => ({
+    arch,
+    filename: `${arch}.safetensors`,
+    path: "loras",
+    url: "",
+    ready: true,
+    triggerWords,
+  })
+  const pack = makeLoraPack({
+    triggerWords: ["pack_word"],
+    variants: [variant("krea2", ["krea_word"]), variant("flux", [])],
+  })
+
+  it("uses the arch variant's own words, else the pack's", () => {
+    expect(loraTriggerWords(pack, "krea2")).toEqual(["krea_word"])
+    expect(loraTriggerWords(pack, "flux")).toEqual(["pack_word"])
+    expect(loraTriggerWords(pack, "sdxl")).toEqual(["pack_word"])
+    expect(loraTriggerWords(pack, null)).toEqual(["pack_word"])
+  })
+
+  it("never puts one variant's words on another arch", () => {
+    const krea2Only = makeLoraPack({
+      triggerWords: [],
+      variants: [variant("krea2", ["zy_cinematic"]), variant("sdxl", [])],
+    })
+    expect(loraTriggerWords(krea2Only, "sdxl")).toEqual([])
+    expect(loraTriggerWords(krea2Only, "krea2")).toEqual(["zy_cinematic"])
   })
 })

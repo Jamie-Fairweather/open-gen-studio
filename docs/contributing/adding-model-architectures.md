@@ -43,7 +43,7 @@ Flow type is `txt2img` only for v1.
 8. Creator UI: add an `ARCHES` entry in `lib/creator-arches.ts` (id typed as `RecipeArch`). Run `bun run ipc:types` so `RECIPE_ARCHES` regenerates from Rust.
 9. Prompt tools: extend `PromptTarget::resolve` / `targetFromArch` if needed (new dialect only if needed).
 10. Optional: official recipe + LoRA variants; update READMEs.
-11. Add compile tests in `recipe/tests.rs`.
+11. Add compile tests in `recipe/tests.rs`; an official Blueprint is also checked by `recipe/shipped_tests.rs`.
 
 **Minimum viable (generate works):** steps 2–4 + any user/official manifest with that `arch`.  
 **Product-complete:** all of 1–11.
@@ -57,7 +57,7 @@ LoRA “Add pack” uses `RECIPE_ARCHES` - no separate `ARCH_OPTIONS` list.
 Before writing code, freeze:
 
 - **Loaders** - UNET + CLIP + VAE, DualCLIP, Checkpoint, custom sampling, etc.
-- **Model roles** - strings the compiler looks up via `model_by_role` (e.g. `unet`, `text_encoder`, `vae`, `t5`/`clip_l`, `checkpoint`). Prefer roles over raw Comfy class names in the manifest.
+- **Model roles** - strings the compiler looks up via `model_by_role` / `model_by_roles` (e.g. `unet`, `text_encoder`, `vae`, `t5`/`clip_l`, `checkpoint`). Prefer roles over raw Comfy class names in the manifest. A role is matched exactly: a manifest without it fails with "recipe missing model with role …" (there is no guessing by folder).
 - **Conditioning** - positive-only + `ConditioningZeroOut`, real negative text, Flux guidance, etc.
 - **Sampler path** - classic `KSampler` vs custom guider / scheduler nodes (Flux.2, Ideogram 4).
 - **Capabilities** - `negative`, `loras`, `controlnet`, `upscale` flags on the recipe.
@@ -179,12 +179,12 @@ Update the supported-`arch` table in [`content/blueprints/README.md`](../../cont
 
 LoRAs are a **shared library**, not blueprint `models[]`. Generate resolves the stack with `resolve_stack_for_generate(…, &manifest.arch, …)` and the compiler inserts `LoraLoader` nodes via `finish_recipe` / `finish_with_loras`.
 
-| Touchpoint                | Change                                                                 |
-| ------------------------- | ---------------------------------------------------------------------- |
-| Compiler                  | Call `finish_recipe` with correct model/clip consumers                 |
-| `lib/creator-arches.ts`   | New `ARCHES` entry; `bun run ipc:types` refreshes `RECIPE_ARCHES`      |
-| `content/loras/README.md` | Document the new `arch`                                                |
-| Official / user packs     | Optional: `{ "arch": "your-arch", "filename", "path", "url" }` variant |
+| Touchpoint                | Change                                                                                                                  |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Compiler                  | Call `finish_recipe` with correct model/clip consumers                                                                  |
+| `lib/creator-arches.ts`   | New `ARCHES` entry; `bun run ipc:types` refreshes `RECIPE_ARCHES`                                                       |
+| `content/loras/README.md` | Document the new `arch`                                                                                                 |
+| Official / user packs     | Optional: `{ "arch": "your-arch", "filename", "path", "url" }` variant (plus `triggerWords` when that file has its own) |
 
 Enable `capabilities.loras: true` on recipes that should show the LoRA stack.
 
@@ -217,6 +217,8 @@ Panels already call `targetFromArch(studio.activeArch)`.
 ## 8. Tests and docs
 
 **`backend/src/recipe/tests.rs`** - add `compiles_<arch>_graph` (and USDU/guider cases if applicable).
+
+**`backend/src/recipe/shipped_tests.rs`** compiles every `content/blueprints/*/manifest.json` as the Studio opens it, with a two-LoRA stack, and with each upscaler (SR, Ultimate SD Upscale, SUPIR), and checks each graph with `graph_check.rs`: every link must point at an existing node and output of the right type, and every node must feed the `SaveImage`. It also fails when an arch has no shipped Blueprint. So once your arch has an official Blueprint it is covered. If the compiler emits a node class the check doesn't know, add its outputs and link inputs to `node_spec` in `graph_check.rs`.
 
 Keep README / PLAN tables in sync. No database migration - recipes and LoRA packs are files.
 

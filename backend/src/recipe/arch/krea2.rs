@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use crate::recipe::upscale_tail::{finish_recipe, UpscaleWiring, UsduSampling};
 use crate::recipe::values::{
-    f64_val, i64_val, model_by_role, sampler_name, scheduler_name, str_val,
+    f64_val, i64_val, model_by_role, model_by_roles, sampler_name, scheduler_name, str_val,
 };
 
 /// Krea 2: UNET + CLIP(krea2) + VAE + EmptyLatentImage + KSampler (no sampling wrapper).
@@ -14,8 +14,7 @@ pub(crate) fn compile_krea2(
     values: &HashMap<String, Value>,
 ) -> Result<Value, String> {
     let unet = model_by_role(&manifest.models, "unet")?;
-    let te = model_by_role(&manifest.models, "text_encoder")
-        .or_else(|_| model_by_role(&manifest.models, "clip"))?;
+    let te = model_by_roles(&manifest.models, &["text_encoder", "clip"])?;
     let vae = model_by_role(&manifest.models, "vae")?;
 
     let prompt = str_val(values, "prompt", "");

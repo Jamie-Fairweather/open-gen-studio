@@ -98,12 +98,31 @@ pub(crate) fn variant_ready(models_root: &Path, v: &LoraVariant) -> bool {
     download::local_file_complete(&dest)
 }
 
-fn read_pack(dir: &Path, source: &str, models_root: &Path) -> Option<LoraPack> {
-    let raw = fs::read_to_string(dir.join("manifest.json")).ok()?;
-    let m: LoraManifestFile = serde_json::from_str(&raw).ok()?;
-    if m.id.starts_with('_') || m.variants.is_empty() {
-        return None;
+/// Read and check the pack in `dir`, whose folder name is `id`. Every list and load goes
+/// through here, so a pack the list shows is one generate can load. Errors name the pack
+/// and say what is wrong (unreadable, invalid JSON, id not matching its folder, no
+/// variants, or an empty strength range).
+pub(crate) fn read_manifest(dir: &Path, id: &str) -> Result<LoraManifestFile, String> {
+    let raw = fs::read_to_string(dir.join("manifest.json"))
+        .map_err(|e| format!("LoRA '{id}': could not read manifest.json ({e})"))?;
+    let m: LoraManifestFile = serde_json::from_str(&raw)
+        .map_err(|e| format!("LoRA '{id}': invalid manifest.json ({e})"))?;
+    if m.id != id {
+        return Err(format!(
+            "LoRA manifest id '{}' does not match folder '{id}'",
+            m.id
+        ));
     }
+    if m.variants.is_empty() {
+        return Err(format!("LoRA '{id}' has no variants"));
+    }
+    m.check_strengths()
+        .map_err(|e| format!("LoRA '{id}': {e}"))?;
+    Ok(m)
+}
+
+fn read_pack(dir: &Path, id: &str, source: &str, models_root: &Path) -> Result<LoraPack, String> {
+    let m = read_manifest(dir, id)?;
     let variants: Vec<LoraVariantInfo> = m
         .variants
         .iter()
@@ -119,6 +138,7 @@ fn read_pack(dir: &Path, source: &str, models_root: &Path) -> Option<LoraPack> {
                 path,
                 url: v.url.clone(),
                 ready: variant_ready(models_root, v),
+                trigger_words: v.trigger_words.clone(),
             }
         })
         .collect();
@@ -126,13 +146,13 @@ fn read_pack(dir: &Path, source: &str, models_root: &Path) -> Option<LoraPack> {
     let mut arches: Vec<String> = variants.iter().map(|v| v.arch.clone()).collect();
     arches.sort();
     arches.dedup();
-    Some(LoraPack {
+    Ok(LoraPack {
+        default_strength: m.clamp_strength(m.default_strength),
         id: m.id,
         name: m.name,
         description: m.description,
         source: source.into(),
         trigger_words: m.trigger_words,
-        default_strength: m.default_strength,
         strength_min: m.strength_min,
         strength_max: m.strength_max,
         arches,
@@ -144,34 +164,41 @@ fn read_pack(dir: &Path, source: &str, models_root: &Path) -> Option<LoraPack> {
     })
 }
 
+/// Valid packs under `root`. A pack that fails [`read_manifest`] is left out and logged
+/// (never silently dropped); `_template` folders are skipped quietly.
+fn scan_root(root: &Path, source: &str, models_root: &Path) -> Vec<LoraPack> {
+    let Ok(entries) = fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.join("manifest.json").is_file() {
+            continue;
+        }
+        let Some(folder) = path.file_name().and_then(|s| s.to_str()) else {
+            log::warn!("skipping LoRA {}: folder name is not UTF-8", path.display());
+            continue;
+        };
+        if folder.starts_with('_') {
+            continue;
+        }
+        match read_pack(&path, folder, source, models_root) {
+            Ok(pack) => out.push(pack),
+            Err(e) => log::warn!("skipping LoRA {}: {e}", path.display()),
+        }
+    }
+    out
+}
+
 pub fn list_loras(app: &AppHandle) -> Result<Vec<LoraPack>, String> {
     let models_root = comfy::models_dir(app)?;
     let mut out = Vec::new();
-
     if let Ok(official) = official_dir(app) {
-        for entry in fs::read_dir(&official).map_err(|e| e.to_string())? {
-            let entry = entry.map_err(|e| e.to_string())?;
-            let path = entry.path();
-            if path.is_dir() {
-                if let Some(pack) = read_pack(&path, "official", &models_root) {
-                    out.push(pack);
-                }
-            }
-        }
+        out.extend(scan_root(&official, "official", &models_root));
     }
-
-    let user = user_dir(app)?;
-    for entry in fs::read_dir(&user).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let path = entry.path();
-        if path.is_dir() {
-            if let Some(pack) = read_pack(&path, "user", &models_root) {
-                out.push(pack);
-            }
-        }
-    }
-
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out.extend(scan_root(&user_dir(app)?, "user", &models_root));
+    out.sort_by_key(|p| p.name.to_lowercase());
     Ok(out)
 }
 
@@ -190,14 +217,12 @@ pub(crate) fn load_manifest(
     validate_id(id)?;
     let user = user_dir(app)?.join(id);
     if user.join("manifest.json").is_file() {
-        let raw = fs::read_to_string(user.join("manifest.json")).map_err(|e| e.to_string())?;
-        let m: LoraManifestFile = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        let m = read_manifest(&user, id)?;
         return Ok((user, m, "user".into()));
     }
     let official = official_dir(app)?.join(id);
     if official.join("manifest.json").is_file() {
-        let raw = fs::read_to_string(official.join("manifest.json")).map_err(|e| e.to_string())?;
-        let m: LoraManifestFile = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        let m = read_manifest(&official, id)?;
         return Ok((official, m, "official".into()));
     }
     Err(format!("LoRA not found: {id}"))
@@ -224,6 +249,98 @@ mod tests {
             filename: filename.into(),
             path: path.into(),
             url: String::new(),
+            trigger_words: Vec::new(),
+        }
+    }
+
+    fn write_pack(root: &Path, folder: &str, manifest: &str) {
+        fs::create_dir_all(root.join(folder)).unwrap();
+        fs::write(root.join(folder).join("manifest.json"), manifest).unwrap();
+    }
+
+    #[test]
+    fn broken_packs_are_skipped_with_a_reason() {
+        let root = crate::user_packs::tests::temp_root("lora-scan");
+        let good = r#"{"id":"good","name":"Good","triggerWords":["pack"],"defaultStrength":5,
+            "variants":[{"arch":"flux","filename":"g.safetensors"},
+                        {"arch":"krea2","filename":"k.safetensors","triggerWords":["k_word"]}]}"#;
+        write_pack(&root, "good", good);
+        write_pack(&root, "_example", good);
+        let broken = [
+            ("not-json", "{ oops", "invalid manifest.json"),
+            (
+                "renamed",
+                r#"{"id":"old","name":"x","variants":[{"arch":"flux","filename":"a"}]}"#,
+                "does not match folder 'renamed'",
+            ),
+            ("empty", r#"{"id":"empty","name":"x"}"#, "has no variants"),
+            (
+                "upside-down",
+                r#"{"id":"upside-down","name":"x","strengthMin":2,"strengthMax":-2,
+                    "variants":[{"arch":"flux","filename":"a"}]}"#,
+                "strengthMin (2) must not be above strengthMax (-2)",
+            ),
+        ];
+        for (folder, manifest, want) in broken {
+            write_pack(&root, folder, manifest);
+            let err = read_manifest(&root.join(folder), folder).unwrap_err();
+            assert!(err.contains(want), "{folder}: {err}");
+        }
+
+        let packs = scan_root(&root, "user", &root);
+        let ids: Vec<&str> = packs.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, vec!["good"]);
+        let pack = &packs[0];
+        // The listed default always fits the slider range.
+        assert_eq!(pack.default_strength, 2.0);
+        assert_eq!(pack.trigger_words, vec!["pack"]);
+        // Each variant carries only its own words; empty means the pack's apply.
+        assert!(pack.variants[0].trigger_words.is_empty());
+        assert_eq!(pack.variants[1].trigger_words, vec!["k_word"]);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn every_shipped_lora_pack_is_valid() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../content/loras");
+        let mut count = 0;
+        for entry in fs::read_dir(&root).unwrap() {
+            let dir = entry.unwrap().path();
+            if !dir.join("manifest.json").is_file() {
+                continue;
+            }
+            let id = dir.file_name().unwrap().to_string_lossy().into_owned();
+            if id.starts_with('_') {
+                continue;
+            }
+            count += 1;
+            validate_id(&id).unwrap();
+            let m = read_manifest(&dir, &id).unwrap_or_else(|e| panic!("{e}"));
+            assert!(
+                (m.strength_min..=m.strength_max).contains(&m.default_strength),
+                "{id}: defaultStrength outside its range"
+            );
+            let mut arches = Vec::new();
+            for v in &m.variants {
+                validate_variant(v).unwrap_or_else(|e| panic!("{id}: {e}"));
+                assert!(
+                    crate::recipe::RecipeArch::parse(&v.arch).is_some(),
+                    "{id}: unknown arch {}",
+                    v.arch
+                );
+                assert!(!arches.contains(&v.arch), "{id}: two {} variants", v.arch);
+                arches.push(v.arch.clone());
+            }
+        }
+        assert!(count >= 3, "only {count} shipped LoRA packs");
+
+        // Cinematic Shot's trigger word belongs to its Krea 2 file only.
+        let m = read_manifest(&root.join("cinematic-shot"), "cinematic-shot").unwrap();
+        assert!(m.trigger_words.is_empty());
+        let krea2 = variant_for_arch(&m, "krea2").unwrap();
+        assert_eq!(krea2.trigger_words, vec!["zy_cinematic"]);
+        for arch in ["z-image", "sdxl", "flux"] {
+            assert!(variant_for_arch(&m, arch).unwrap().trigger_words.is_empty());
         }
     }
 

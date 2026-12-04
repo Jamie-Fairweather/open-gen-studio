@@ -215,7 +215,7 @@ export function useCreatorLoraForm({
     try {
       const resolvedVariants = await Promise.all(
         filled.map(async (v) => {
-          // Unchanged variant: keep its saved file name and folder as they are.
+          // Unchanged variant: keep its saved file name, folder and trigger words.
           const before = saved?.variants.find(
             (s) => s.arch === v.arch && s.url === v.url
           )
@@ -225,6 +225,7 @@ export function useCreatorLoraForm({
               filename: before.filename,
               path: before.path,
               url: before.url,
+              triggerWords: before.triggerWords,
             }
           }
           const resolved = await resolveModelUrl(v.url)

@@ -4,7 +4,9 @@ use std::collections::HashMap;
 
 use crate::recipe::controls::default_cfg;
 use crate::recipe::upscale_tail::{finish_recipe, GuiderWiring, UpscaleWiring, UsduSampling};
-use crate::recipe::values::{f64_val, i64_val, model_by_role, sampler_name, str_val};
+use crate::recipe::values::{
+    f64_val, i64_val, model_by_role, model_by_roles, sampler_name, str_val,
+};
 use crate::recipe::RecipeArch;
 
 /// Ideogram 4 txt2img (official Comfy blueprint path):
@@ -15,10 +17,8 @@ pub(crate) fn compile_ideogram4(
     values: &HashMap<String, Value>,
 ) -> Result<Value, String> {
     let unet = model_by_role(&manifest.models, "unet")?;
-    let unet_uncond = model_by_role(&manifest.models, "unet_uncond")
-        .or_else(|_| model_by_role(&manifest.models, "unet_negative"))?;
-    let clip = model_by_role(&manifest.models, "text_encoder")
-        .or_else(|_| model_by_role(&manifest.models, "clip"))?;
+    let unet_uncond = model_by_roles(&manifest.models, &["unet_uncond", "unet_negative"])?;
+    let clip = model_by_roles(&manifest.models, &["text_encoder", "clip"])?;
     let vae = model_by_role(&manifest.models, "vae")?;
 
     let prompt = str_val(values, "prompt", "");

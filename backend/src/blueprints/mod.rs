@@ -11,6 +11,8 @@ pub(crate) use cache::probe_remote_size;
 #[allow(unused_imports)]
 pub use cache::{clear_remote_size_cache, load_remote_size_cache};
 pub(crate) use crud::load_manifest;
+#[cfg(test)]
+pub(crate) use crud::read_manifest;
 #[allow(unused_imports)]
 pub use crud::{
     clear_user_blueprint_thumbnail, delete_user_blueprint, get_detail, save_user_blueprint,

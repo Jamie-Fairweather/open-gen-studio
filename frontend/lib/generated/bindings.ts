@@ -578,19 +578,31 @@ export type LoraProgress = {
   filename?: string | null
 }
 
+/**  One architecture's file of a LoRA pack, as stored in its `manifest.json`. */
 export type LoraVariant = {
   arch: string
   filename: string
   path?: string
   url?: string
+  /**
+   *  Trigger words for this variant's file only. When set they replace the pack's
+   *  `triggerWords` for this arch (each arch's LoRA is often trained on its own word).
+   */
+  triggerWords?: string[]
 }
 
+/**  A LoRA pack variant as listed for the UI, with whether its file is installed. */
 export type LoraVariantInfo = {
   arch: string
   filename: string
   path: string
   url: string
   ready: boolean
+  /**
+   *  This variant's own trigger words, exactly as stored (so an edit saves them back
+   *  unchanged). Empty means the pack's `triggerWords` apply to this arch.
+   */
+  triggerWords: string[]
 }
 
 export type ModelEntry = {

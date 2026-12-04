@@ -4,9 +4,13 @@
   Stage the Tauri release build and pack an unsigned MSIX for Microsoft Store upload.
 
 .DESCRIPTION
-  Builds (unless -SkipBuild), copies open-gen-studio.exe + blueprints/loras/resources into a clean
-  staging folder, applies Partner Center identity from identity.json, and runs
-  `winapp pack` without a production certificate (the Store signs on submission).
+  Builds (unless -SkipBuild), copies open-gen-studio.exe and the bundle resources listed in
+  backend/tauri.conf.json (blueprints, loras) into a clean staging folder, applies Partner
+  Center identity from identity.json, and runs `winapp pack` without a production
+  certificate (the Store signs on submission).
+
+  The package version comes from the app version (scripts/release-version.mjs --msix), so
+  it always matches the build. Store packs refuse a pre-release version.
 
   For local sideload testing only, pass -SignLocal to generate/install a self-signed cert.
 
@@ -14,7 +18,8 @@
   Reuse an existing backend/target/release build.
 
 .PARAMETER SignLocal
-  Self-sign the MSIX for local install/testing (not for Store upload).
+  Self-sign the MSIX for local install/testing (not for Store upload). A pre-release app
+  version such as 0.3.0-beta.2 packs as 0.3.0.2.
 
 .PARAMETER IdentityFile
   Path to JSON with name, publisher, publisherDisplayName (see identity.json.example).
@@ -35,8 +40,6 @@ $StagingDir = Join-Path $PSScriptRoot "staging"
 $OutDir = Join-Path $PSScriptRoot "out"
 $ManifestTemplate = Join-Path $PSScriptRoot "Package.appxmanifest"
 $IconsDir = Join-Path $BackendDir "icons"
-$ContentBlueprints = Join-Path $RepoRoot "content\blueprints"
-$ContentLoras = Join-Path $RepoRoot "content\loras"
 
 if (-not $IdentityFile) {
   $IdentityFile = Join-Path $PSScriptRoot "identity.json"
@@ -51,25 +54,39 @@ Install the winapp CLI: winget install microsoft.winappcli --source winget
   }
 }
 
-function Read-AppVersion {
-  $confPath = Join-Path $BackendDir "tauri.conf.json"
-  $conf = Get-Content -LiteralPath $confPath -Raw -Encoding UTF8 | ConvertFrom-Json
-  $semver = [string]$conf.version
-  if ($semver -notmatch '^\d+\.\d+\.\d+') {
-    throw "Could not parse version from tauri.conf.json (got '$semver')"
+function Read-MsixVersion {
+  param([switch]$Store)
+
+  # One rule for every release: scripts/release-version.mjs checks that every copy of the
+  # app version agrees, then derives Major.Minor.Build.Revision from it (pre-releases too).
+  $script = Join-Path $RepoRoot "scripts\release-version.mjs"
+  if (Get-Command bun -ErrorAction SilentlyContinue) {
+    $runner = "bun"
+  } elseif (Get-Command node -ErrorAction SilentlyContinue) {
+    $runner = "node"
+  } else {
+    throw "Need bun or node on PATH to read the app version"
   }
-  $parts = $semver.Split(".")
-  return "$($parts[0]).$($parts[1]).$($parts[2]).0"
+  $cliArgs = @($script, "--msix")
+  if ($Store) { $cliArgs += "--store" }
+  $out = & $runner @cliArgs
+  if ($LASTEXITCODE -ne 0) {
+    throw "Could not derive the MSIX version from the app version (see the message above)."
+  }
+  $version = ([string]$out).Trim()
+  if ($version -notmatch '^\d+\.\d+\.\d+\.\d+$') {
+    throw "scripts/release-version.mjs printed '$version', not an MSIX version"
+  }
+  return $version
 }
 
 function Read-Identity {
-  param([string]$Path, [string]$Version)
+  param([string]$Path)
 
   $identity = [ordered]@{
     name                  = $null
     publisher             = $null
     publisherDisplayName  = "Jamie Fairweather"
-    version               = $Version
   }
 
   if (Test-Path -LiteralPath $Path) {
@@ -79,7 +96,9 @@ function Read-Identity {
     if ($props["name"]) { $identity.name = [string]$props["name"] }
     if ($props["publisher"]) { $identity.publisher = [string]$props["publisher"] }
     if ($props["publisherDisplayName"]) { $identity.publisherDisplayName = [string]$props["publisherDisplayName"] }
-    if ($props["version"]) { $identity.version = [string]$props["version"] }
+    if ($props.ContainsKey("version")) {
+      Write-Warning "Ignoring 'version' in $Path. The package version always comes from the app version (bun run release:version)."
+    }
   }
 
   if ($env:MSIX_IDENTITY_NAME) { $identity.name = $env:MSIX_IDENTITY_NAME }
@@ -108,7 +127,8 @@ function Write-StagedManifest {
   param(
     [string]$TemplatePath,
     [string]$DestinationPath,
-    $Identity
+    $Identity,
+    [string]$Version
   )
 
   [xml]$xml = Get-Content -LiteralPath $TemplatePath -Raw -Encoding UTF8
@@ -119,7 +139,7 @@ function Write-StagedManifest {
   if (-not $idNode) { throw "Identity node not found in Package.appxmanifest" }
   $idNode.SetAttribute("Name", $Identity.name)
   $idNode.SetAttribute("Publisher", $Identity.publisher)
-  $idNode.SetAttribute("Version", $Identity.version)
+  $idNode.SetAttribute("Version", $Version)
 
   $props = $xml.SelectSingleNode("//def:Properties", $ns)
   $pubDisplay = $props.SelectSingleNode("def:PublisherDisplayName", $ns)
@@ -166,21 +186,32 @@ Fix the copy step and re-pack.
   Write-Host "    $Label`: $count $Filter file(s)"
 }
 
-function Resolve-CatalogSource {
-  param(
-    [string]$ReleasePath,
-    [string]$ContentFallback,
-    [string]$Label
-  )
-  if (Test-Path -LiteralPath $ReleasePath) {
-    $hasChildren = @(Get-ChildItem -LiteralPath $ReleasePath -Force -ErrorAction SilentlyContinue).Count -gt 0
-    if ($hasChildren) { return $ReleasePath }
-    Write-Host "    Warning: $Label at $ReleasePath is empty; using content fallback"
+function Copy-BundleResources {
+  param([string]$Destination)
+
+  # Stage exactly what `tauri build` bundles, straight from the sources tauri.conf.json
+  # names. target/release keeps every file an earlier build copied there (a deleted or
+  # renamed Blueprint stays), so it is never a source for the package.
+  $confPath = Join-Path $BackendDir "tauri.conf.json"
+  $conf = Get-Content -LiteralPath $confPath -Raw -Encoding UTF8 | ConvertFrom-Json
+  $resources = $conf.bundle.resources
+  if (-not $resources -or $resources -isnot [System.Management.Automation.PSCustomObject]) {
+    throw "tauri.conf.json bundle.resources must be a { source: target } map"
   }
-  if (-not (Test-Path -LiteralPath $ContentFallback)) {
-    throw "Required $Label directory not found: $ContentFallback"
+  foreach ($entry in $resources.PSObject.Properties) {
+    $source = Join-Path $BackendDir $entry.Name
+    $target = Join-Path $Destination ([string]$entry.Value)
+    if (Test-Path -LiteralPath $source -PathType Container) {
+      Write-Host "    $($entry.Name) -> $($entry.Value)"
+      Copy-DirectoryContents -Source $source -Destination $target
+    } elseif (Test-Path -LiteralPath $source -PathType Leaf) {
+      Write-Host "    $($entry.Name) -> $($entry.Value)"
+      New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
+      Copy-Item -LiteralPath $source -Destination $target -Force
+    } else {
+      throw "Bundle resource from tauri.conf.json not found: $source"
+    }
   }
-  return $ContentFallback
 }
 
 function Ensure-WideLogo {
@@ -240,11 +271,11 @@ function Stage-Assets {
 
 Write-Host "==> Open Gen Studio MSIX pack"
 
-$version = Read-AppVersion
-$identity = Read-Identity -Path $IdentityFile -Version $version
+$version = Read-MsixVersion -Store:(-not $SignLocal)
+$identity = Read-Identity -Path $IdentityFile
 Write-Host "    Identity: $($identity.name)"
 Write-Host "    Publisher: $($identity.publisher)"
-Write-Host "    Version: $($identity.version)"
+Write-Host "    Version: $version"
 
 Assert-Command "winapp"
 
@@ -281,33 +312,16 @@ New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
 Copy-Item -LiteralPath $exePath -Destination (Join-Path $StagingDir "open-gen-studio.exe") -Force
 
-$blueprintsSrc = Resolve-CatalogSource `
-  -ReleasePath (Join-Path $ReleaseDir "blueprints") `
-  -ContentFallback $ContentBlueprints `
-  -Label "blueprints"
-$lorasSrc = Resolve-CatalogSource `
-  -ReleasePath (Join-Path $ReleaseDir "loras") `
-  -ContentFallback $ContentLoras `
-  -Label "loras"
-
-$stagedBlueprints = Join-Path $StagingDir "blueprints"
-$stagedLoras = Join-Path $StagingDir "loras"
-Copy-DirectoryContents -Source $blueprintsSrc -Destination $stagedBlueprints
-Copy-DirectoryContents -Source $lorasSrc -Destination $stagedLoras
-
-$resourcesSrc = Join-Path $ReleaseDir "resources"
-if (Test-Path -LiteralPath $resourcesSrc) {
-  Copy-DirectoryContents -Source $resourcesSrc -Destination (Join-Path $StagingDir "resources")
-}
+Copy-BundleResources -Destination $StagingDir
 
 Write-Host "==> Validating staged catalogs"
-Assert-StagedCatalog -Dir $stagedBlueprints -Label "blueprints"
-Assert-StagedCatalog -Dir $stagedLoras -Label "loras"
+Assert-StagedCatalog -Dir (Join-Path $StagingDir "blueprints") -Label "blueprints"
+Assert-StagedCatalog -Dir (Join-Path $StagingDir "loras") -Label "loras"
 
 Stage-Assets -AssetsDest (Join-Path $StagingDir "Assets")
-Write-StagedManifest -TemplatePath $ManifestTemplate -DestinationPath (Join-Path $StagingDir "Package.appxmanifest") -Identity $identity
+Write-StagedManifest -TemplatePath $ManifestTemplate -DestinationPath (Join-Path $StagingDir "Package.appxmanifest") -Identity $identity -Version $version
 
-$outName = "OpenGenStudio_$($identity.version)_x64.msix"
+$outName = "OpenGenStudio_$($version)_x64.msix"
 $outPath = Join-Path $OutDir $outName
 
 Write-Host "==> winapp pack"

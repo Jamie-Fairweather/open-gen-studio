@@ -7,13 +7,15 @@
   IgnorableNamespaces="uap rescap uap10">
 
   <!--
-    Replace Identity Name / Publisher from Partner Center → Product identity.
-    pack.ps1 also substitutes these from packaging/msix/identity.json when present.
+    pack.ps1 fills in the Identity when it stages the package:
+    - Name / Publisher come from packaging/msix/identity.json (Partner Center → Product identity).
+    - Version comes from the app version in backend/tauri.conf.json (see
+      docs/contributing/release-version.md). Leave it at 0.0.0.0 here.
   -->
   <Identity
     Name="REPLACE_WITH_PARTNER_CENTER_IDENTITY_NAME"
     Publisher="CN=REPLACE_WITH_PARTNER_CENTER_PUBLISHER"
-    Version="0.2.0.0"
+    Version="0.0.0.0"
     ProcessorArchitecture="x64" />
 
   <Properties>

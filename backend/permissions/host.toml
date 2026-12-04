@@ -72,6 +72,7 @@ commands.allow = [
   "clear_user_lora_thumbnail",
   "list_upscalers",
   "usdu_node_ready",
+  "upscale_gallery_image",
   "list_model_files",
   "open_models_dir",
   "get_blueprint",

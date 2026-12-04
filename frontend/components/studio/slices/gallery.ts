@@ -10,14 +10,21 @@ import {
   parseGalleryRecipe,
   revealGalleryItem,
   setGalleryFavorite,
+  upscaleGalleryImage,
   type GalleryItem,
   type PageCursor,
+  type UpscaleRequest,
 } from "@/lib/host"
 import {
   NO_GALLERY_FILTER,
   toHostFilter,
   type GalleryView,
 } from "@/lib/gallery-filter"
+import {
+  gpuLaneHolder,
+  planGenerateLane,
+  readGenerateLane,
+} from "@/lib/generate-lane"
 import { notifyHostError } from "@/lib/host-error"
 import {
   applyReuseAllSettings,
@@ -168,6 +175,20 @@ export type GallerySlice = {
   handleReuseGallerySettings: (item: GalleryItem) => void
   /** Send a gallery image to Image to Prompt (a stable callback for every tile). */
   handleGalleryImageToPrompt: (item: GalleryItem) => void
+  /** The gallery image the Upscale dialog is open for; null while it is closed. */
+  upscaleTarget: GalleryItem | null
+  /** Open the Upscale dialog for a gallery image (a stable callback for every tile). */
+  openUpscaleDialog: (item: GalleryItem) => void
+  closeUpscaleDialog: () => void
+  /**
+   * Close the Upscale dialog and queue an Upscale job for `item`. Like Generate, an
+   * idle lane follows the job live, so the bigger image lands on stage; a busy one
+   * keeps browsing.
+   */
+  handleUpscaleGalleryImage: (
+    item: GalleryItem,
+    request: UpscaleRequest
+  ) => Promise<void>
 }
 
 type SliceArgs = Parameters<StateCreator<StudioStore, [], [], GallerySlice>>
@@ -288,6 +309,7 @@ export const createGallerySlice: StateCreator<
   galleryLoaded: false,
   galleryNext: null,
   selectedGalleryId: null,
+  upscaleTarget: null,
 
   setGallery: (next) => set((s) => ({ gallery: applySet(s.gallery, next) })),
 
@@ -653,5 +675,27 @@ export const createGallerySlice: StateCreator<
 
   handleGalleryImageToPrompt: (item) => {
     get().openImageToPrompt({ imagePath: item.path })
+  },
+
+  openUpscaleDialog: (item) => set({ upscaleTarget: item }),
+
+  closeUpscaleDialog: () => set({ upscaleTarget: null }),
+
+  handleUpscaleGalleryImage: async (item, request) => {
+    set({ upscaleTarget: null })
+    const queue = get().jobQueue
+    const lane = planGenerateLane({
+      generating: readGenerateLane(queue).state !== "idle",
+      laneHeld: gpuLaneHolder(queue) !== undefined,
+    })
+    try {
+      const job = await upscaleGalleryImage(item.id, request)
+      if (lane.followLive) set({ followLive: true, stageView: "single" })
+      // Only a fresh lane drops the stage preview; one queued behind keeps it.
+      if (lane.action === "start-lane") get().clearLivePreview()
+      get().acknowledgeQueuedJob(job.id)
+    } catch (e) {
+      notifyHostError(e, "Couldn't upscale the image")
+    }
   },
 })

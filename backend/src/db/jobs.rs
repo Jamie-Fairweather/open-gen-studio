@@ -454,7 +454,7 @@ pub(crate) mod tests {
     #[test]
     fn job_kind_is_stored_and_sent_as_the_same_text() {
         let t = temp_db();
-        for kind in [JobKind::Generate, JobKind::PromptTool] {
+        for kind in [JobKind::Generate, JobKind::PromptTool, JobKind::Upscale] {
             let id = t.db.create_job(kind, "{}").unwrap().id;
             let stored: String =
                 t.db.conn

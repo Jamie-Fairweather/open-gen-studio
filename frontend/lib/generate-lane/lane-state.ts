@@ -1,9 +1,19 @@
+import type { JobKind } from "@/lib/host"
 import type {
   GenerateLane,
   GenerateLaneView,
   GenerateQueueItem,
   ViewGenerateLaneInput,
 } from "./types"
+
+/**
+ * Job kinds that run on the generate lane: they report sampler steps and live
+ * previews to the stage and save gallery images. A generate, or an upscale of
+ * an image already in the gallery.
+ */
+export function onGenerateLane(kind: JobKind): boolean {
+  return kind === "generate" || kind === "upscale"
+}
 
 /** The Job holding the GPU lane (running, or paused until resumed), if any. */
 export function gpuLaneHolder<T extends GenerateQueueItem>(
@@ -23,12 +33,12 @@ export function readGenerateLane(
   items: readonly GenerateQueueItem[]
 ): GenerateLane {
   const holder = gpuLaneHolder(items)
-  if (holder?.kind === "generate") {
+  if (holder && onGenerateLane(holder.kind)) {
     return holder.status === "paused"
       ? { state: "paused", jobId: holder.jobId }
       : { state: "running", jobId: holder.jobId }
   }
-  if (items.some((item) => item.kind === "generate")) {
+  if (items.some((item) => onGenerateLane(item.kind))) {
     return { state: "queued", jobId: null }
   }
   return { state: "idle", jobId: null }

@@ -7,6 +7,7 @@ import {
   FolderOpenIcon,
   ImageIcon,
   ListChecksIcon,
+  ScalingIcon,
   SlidersHorizontalIcon,
   StarIcon,
   Trash2Icon,
@@ -65,6 +66,8 @@ type GalleryPanelProps = {
   onReuseSettings: (item: GalleryItem) => void
   /** Pass a stable function: a new one each render re-renders every tile. */
   onImageToPrompt?: (item: GalleryItem) => void
+  /** Upscale or refine an image without generating it again. Pass a stable function. */
+  onUpscale?: (item: GalleryItem) => void
   /** More (older) rows exist on the host than `items` holds. */
   hasMore?: boolean
   /** Fetch the next page; resolve true when one loaded. Called as the end scrolls into view. */
@@ -114,6 +117,7 @@ type GalleryTileProps = {
   onReusePrompt: (item: GalleryItem) => void
   onReuseSettings: (item: GalleryItem) => void
   onImageToPrompt?: (item: GalleryItem) => void
+  onUpscale?: (item: GalleryItem) => void
 }
 
 /** Grid columns; arrow Up and Down move by this many cells. */
@@ -175,6 +179,7 @@ const GalleryTile = memo(function GalleryTile({
   onReusePrompt,
   onReuseSettings,
   onImageToPrompt,
+  onUpscale,
 }: GalleryTileProps) {
   const src = gallerySrc(item.thumbnailPath || item.path)
   // Only the roving tile's actions take Tab stops; the rest stay one click away.
@@ -264,9 +269,10 @@ const GalleryTile = memo(function GalleryTile({
           </Button>
         </WithTooltip>
       ) : null}
+      {/* Wraps upward on a narrow tile instead of running off its edge. */}
       <div
         className={cn(
-          "absolute start-1.5 bottom-1.5 z-20 flex gap-1",
+          "absolute start-1.5 bottom-1.5 z-20 flex max-w-[calc(100%-0.75rem)] flex-wrap-reverse gap-1",
           TILE_ACTIONS_VISIBLE
         )}
       >
@@ -295,6 +301,21 @@ const GalleryTile = memo(function GalleryTile({
               aria-label="Image to Prompt"
             >
               <ImageIcon />
+            </Button>
+          </WithTooltip>
+        ) : null}
+        {onUpscale ? (
+          <WithTooltip label="Upscale or refine">
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="default"
+              className="rounded-md shadow-md"
+              tabIndex={actionTabIndex}
+              onClick={() => onUpscale(item)}
+              aria-label="Upscale or refine"
+            >
+              <ScalingIcon />
             </Button>
           </WithTooltip>
         ) : null}
@@ -518,6 +539,7 @@ export function GalleryPanel({
   onReusePrompt,
   onReuseSettings,
   onImageToPrompt,
+  onUpscale,
   hasMore = false,
   onLoadMore,
   showLive = false,
@@ -728,6 +750,7 @@ export function GalleryPanel({
         onReusePrompt={onReusePrompt}
         onReuseSettings={onReuseSettings}
         onImageToPrompt={onImageToPrompt}
+        onUpscale={onUpscale}
       />
     )
   }

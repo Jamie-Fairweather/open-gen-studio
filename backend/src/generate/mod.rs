@@ -4,6 +4,7 @@ mod comfy_error;
 mod gallery;
 mod run;
 mod types;
+mod upscale;
 mod wait;
 
 #[allow(unused_imports)]
@@ -12,6 +13,7 @@ pub use api::{
     missing_nodes_error, queue_prompt,
 };
 pub use batch::{plan_batch, BATCH_MAX};
+pub(crate) use gallery::ensure_under_gallery;
 #[allow(unused_imports)]
 pub use gallery::{
     ensure_gallery_thumbnails, gallery_dir, thumbnails_dir, write_gallery_thumbnail,
@@ -19,6 +21,7 @@ pub use gallery::{
 pub use run::{check_before_queue, resolve_random_seeds, run_generate, GenerateOutput};
 #[allow(unused_imports)]
 pub use types::ComfyImageRef;
+pub use upscale::{queue_upscale, run_upscale};
 #[allow(unused_imports)]
 pub use wait::{
     cleanup_job_previews, clear_live_previews, collect_text, wait_for_outputs, wait_for_text,

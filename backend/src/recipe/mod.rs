@@ -78,6 +78,32 @@ pub fn compile(manifest: &ManifestFile, values: &HashMap<String, Value>) -> Resu
     }
 }
 
+/// Compile an Upscale job: load an existing image and run the upscale tail on it, with no
+/// sampling. `values.upscale` must be resolved and name the image
+/// ([`crate::upscale::set_source_image`]).
+///
+/// Ultimate SD Upscale refines each tile with the Blueprint's models, prompt and seed, so it
+/// compiles the Blueprint's recipe (`manifest`, the one that made the image) and keeps only
+/// the nodes the refine reads. A plain upscale model or SUPIR needs no Blueprint.
+///
+/// # Errors
+/// When `values.upscale` names no model or no image, when Ultimate SD Upscale is asked for
+/// without a Blueprint, or when the Blueprint's recipe doesn't compile.
+pub fn compile_upscale(
+    manifest: Option<&ManifestFile>,
+    values: &HashMap<String, Value>,
+) -> Result<Value, String> {
+    let opts = crate::upscale::parse_upscale_opts(values)
+        .ok_or_else(|| "no upscale model to run".to_string())?;
+    if opts.source_image.is_none() {
+        return Err("no image to upscale".into());
+    }
+    match manifest {
+        Some(manifest) if opts.usdu => compile(manifest, values),
+        _ => upscale_tail::compile_image_upscale(values, &opts),
+    }
+}
+
 /// Give every save node in a compiled graph the `filename_prefix` `{blueprint_id}_{job_id}`.
 ///
 /// ComfyUI caches each node by its inputs. Two runs of the exact same graph (fixed seed, same

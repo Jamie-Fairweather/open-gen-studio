@@ -247,6 +247,14 @@ export const commands = {
    *  whether its folder exists.
    */
   usduNodeReady: () => __TAURI_INVOKE<boolean>("usdu_node_ready"),
+  /**
+   *  Queue an Upscale job for gallery image `id`: enlarge it with `upscale`'s model, and refine
+   *  it with Ultimate SD Upscale when asked, without generating it again. The result is saved
+   *  as a new gallery image linked to this one. Refused at once when the image, the model, or
+   *  (for a refine) the Blueprint that made the image is missing.
+   */
+  upscaleGalleryImage: (id: string, upscale: UpscaleRequest) =>
+    __TAURI_INVOKE<Job>("upscale_gallery_image", { id, upscale }),
   listModelFiles: () => __TAURI_INVOKE<ModelFileEntry[]>("list_model_files"),
   openModelsDir: () => __TAURI_INVOKE<string>("open_models_dir"),
   getBlueprint: (id: string) =>
@@ -304,10 +312,10 @@ export const commands = {
   generateImages: (blueprintId: string, values: any, count: number) =>
     __TAURI_INVOKE<Job[]>("generate_images", { blueprintId, values, count }),
   /**
-   *  Queue a failed or cancelled generate job again, as a new job with the same Blueprint and
-   *  values (its seed included, so it makes the same image). The old job stays in History. Runs
-   *  the same checks as a new Generate, so a Blueprint whose models are gone fails here, not
-   *  once the job's turn comes.
+   *  Queue a failed or cancelled generate or upscale job again, as a new job with the same
+   *  params (a generate keeps its seed, so it makes the same image). The old job stays in
+   *  History. Runs the same checks as a new job, so a Blueprint or model that is gone fails
+   *  here, not once the job's turn comes.
    */
   retryJob: (id: string) => __TAURI_INVOKE<Job>("retry_job", { id }),
   /**  Cancel a queued, running or paused GPU job. A finished job is returned unchanged. */
@@ -1060,6 +1068,12 @@ export type GalleryMetadata = {
   values: any
   /**  The batch this image belongs to, when it was made with a batch count above 1. */
   batch?: GenerateBatch | null
+  /**
+   *  The gallery image this one was upscaled from, when an Upscale job made it. The other
+   *  fields are copied from that image, with `upscale_model`, `usdu_enabled` and
+   *  `values.upscale` set to what this run used.
+   */
+  sourceId?: string | null
 }
 
 /**  One page of the gallery (`list_gallery`), newest first. */
@@ -1245,7 +1259,7 @@ export type JobHistorySummary = {
   inputPrompt: string | null
   /**  Prompt Tools output (the enhanced prompt, or Image to Prompt's prompt). */
   outputPrompt: string | null
-  /**  Image to Prompt's source image. */
+  /**  Image to Prompt's or an Upscale job's source image. */
   inputImagePath: string | null
   /**  A Prompt Enhancer run, shown as its input and output. */
   isEnhance: boolean
@@ -1255,7 +1269,10 @@ export type JobHistorySummary = {
   seedLabel: string | null
   /**  One-line settings for the row (`1024×768 · seed 7`, `general · expand`). */
   metaLine: string | null
-  /**  A failed or cancelled generate whose params can be queued again with `retry_job`. */
+  /**
+   *  A failed or cancelled generate or upscale whose params can be queued again with
+   *  `retry_job`.
+   */
   canRetry: boolean
 }
 
@@ -1268,8 +1285,10 @@ export type JobKind =
   | "generate"
   /**  Image to Prompt or Prompt Enhancer. */
   | "prompt-tool"
+  /**  Upscale (and optionally refine) an image already in the gallery. */
+  | "upscale"
 
-/**  `jobs://progress` payload (generate + prompt tools). */
+/**  `jobs://progress` payload (generate, upscale and Prompt Tools). */
 export type JobProgress = {
   /**  Host job id this event belongs to. */
   jobId: string
@@ -1317,7 +1336,10 @@ export type JobQueueItem = {
   batch: GenerateBatch | null
 }
 
-/**  `jobs://queue` payload: generate + Prompt Tools jobs waiting for / holding the GPU lane. */
+/**
+ *  `jobs://queue` payload: generate, upscale and Prompt Tools jobs waiting for / holding the GPU
+ *  lane.
+ */
 export type JobQueueSnapshot = {
   /**
    *  Rises with every snapshot the host takes. The `jobs://queue` event and a command's

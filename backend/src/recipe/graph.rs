@@ -1,4 +1,5 @@
 use serde_json::{Map, Value};
+use std::collections::HashSet;
 
 pub(crate) fn next_node_id(graph: &Map<String, Value>, start: u64) -> u64 {
     let mut next_id = start;
@@ -35,4 +36,36 @@ pub(crate) fn link_from_input(
         .and_then(|v| v.as_u64().or_else(|| v.as_i64().map(|n| n as u64)))
         .unwrap_or(0);
     Ok((id, slot))
+}
+
+/// Drop every node that does not feed a `SaveImage`, directly or through other nodes.
+/// ComfyUI would skip them anyway; dropping them keeps an Upscale job's graph to what it
+/// runs, so no loader or sampler is left looking like work.
+pub(crate) fn retain_save_inputs(graph: &mut Map<String, Value>) {
+    let mut keep: HashSet<String> = HashSet::new();
+    let mut todo: Vec<String> = graph
+        .iter()
+        .filter(|(_, node)| node.get("class_type").and_then(Value::as_str) == Some("SaveImage"))
+        .map(|(id, _)| id.clone())
+        .collect();
+    while let Some(id) = todo.pop() {
+        if !keep.insert(id.clone()) {
+            continue;
+        }
+        let Some(inputs) = graph
+            .get(&id)
+            .and_then(|node| node.get("inputs"))
+            .and_then(Value::as_object)
+        else {
+            continue;
+        };
+        // A link is `[node_id, output_slot]`.
+        let sources = inputs
+            .values()
+            .filter_map(|v| v.as_array()?.first()?.as_str())
+            .filter(|from| !keep.contains(*from))
+            .map(str::to_string);
+        todo.extend(sources);
+    }
+    graph.retain(|id, _| keep.contains(id));
 }

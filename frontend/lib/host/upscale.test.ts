@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 const commands = vi.hoisted(() => ({
   listUpscalers: vi.fn(async () => []),
   usduNodeReady: vi.fn(async () => true),
+  upscaleGalleryImage: vi.fn(async () => ({ id: "j1" })),
 }))
 
 vi.mock("@/lib/generated/bindings", async (importOriginal) => {
@@ -14,6 +15,7 @@ import {
   defaultUsduDenoise,
   defaultUsduSteps,
   listUpscalers,
+  upscaleGalleryImage,
   usduNodeReady,
 } from "./upscale"
 
@@ -48,5 +50,11 @@ describe("upscale host wrappers", () => {
     expect(commands.listUpscalers).toHaveBeenCalled()
     await expect(usduNodeReady()).resolves.toBe(true)
     expect(commands.usduNodeReady).toHaveBeenCalled()
+  })
+
+  it("queues an upscale of a gallery image with its request", async () => {
+    const request = { modelId: "4x-ultrasharp", usdu: true, usduScale: 2 }
+    await upscaleGalleryImage("g1", request)
+    expect(commands.upscaleGalleryImage).toHaveBeenCalledWith("g1", request)
   })
 })

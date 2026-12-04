@@ -1,3 +1,4 @@
+import { onGenerateLane } from "./lane-state"
 import type {
   PlanGenerateJobUpdateInput,
   PlanGenerateJobUpdateResult,
@@ -62,7 +63,10 @@ export function planGenerateProgress(
   return { action: "dismiss-runtime" }
 }
 
-/** Map jobs://updated for the generate lane. Other kinds only prune when terminal. */
+/**
+ * Map jobs://updated for the generate lane (generate and upscale Jobs). Other
+ * kinds only prune when terminal.
+ */
 export function planGenerateJobUpdate(
   input: PlanGenerateJobUpdateInput
 ): PlanGenerateJobUpdateResult {
@@ -71,7 +75,7 @@ export function planGenerateJobUpdate(
     input.status === "failed" ||
     input.status === "cancelled"
   if (!terminal) return { action: "ignore" }
-  if (input.kind !== "generate") return { action: "prune" }
+  if (!onGenerateLane(input.kind)) return { action: "prune" }
   if (input.status === "failed" && input.error) {
     return { action: "finish", notify: "failed", message: input.error }
   }

@@ -264,6 +264,14 @@ describe("ControlNetControls", () => {
     expect(onUninstall).toHaveBeenCalled()
     await expectNoAxeViolations(container)
 
+    // A disabled panel disables it too.
+    rerender(
+      <ControlNetControls {...props({ preprocessors, disabled: true })} />
+    )
+    expect(
+      screen.getByRole("button", { name: "Uninstall ControlNet preprocessors" })
+    ).toBeDisabled()
+
     rerender(<ControlNetControls {...props({ preprocessors: null })} />)
     expect(
       screen.queryByRole("button", {

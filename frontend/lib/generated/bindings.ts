@@ -958,6 +958,7 @@ export type ControlType =
 export type CustomNodeInfo = {
   /**  Pin id; `{ kind: "custom-node", id }` is its Catalog row. */
   id: string
+  /**  What the screens call it, e.g. "ControlNet preprocessors". */
   name: string
   /**
    *  Its folder is in ComfyUI's `custom_nodes`, so Uninstall has something to remove

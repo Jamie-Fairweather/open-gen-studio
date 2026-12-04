@@ -233,7 +233,7 @@ export function StyleReferenceControls({
         )}
         {node ? (
           <div className="mt-3 border-t border-border/60 pt-2">
-            <InstalledNode {...node} />
+            <InstalledNode {...node} disabled={disabled || node.disabled} />
           </div>
         ) : null}
       </FramePanel>

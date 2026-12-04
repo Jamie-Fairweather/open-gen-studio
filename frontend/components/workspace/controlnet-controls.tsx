@@ -400,7 +400,10 @@ export function ControlNetControls({
         )}
         {preprocessors ? (
           <div className="mt-3 border-t border-border/60 pt-2">
-            <InstalledNode {...preprocessors} />
+            <InstalledNode
+              {...preprocessors}
+              disabled={disabled || preprocessors.disabled}
+            />
           </div>
         ) : null}
       </FramePanel>

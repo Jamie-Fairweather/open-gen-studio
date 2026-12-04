@@ -55,6 +55,7 @@ pub(crate) fn node_ready(app: &AppHandle, id: &str) -> bool {
 pub struct CustomNodeInfo {
     /// Pin id; `{ kind: "custom-node", id }` is its Catalog row.
     pub id: String,
+    /// What the screens call it, e.g. "ControlNet preprocessors".
     pub name: String,
     /// Its folder is in ComfyUI's `custom_nodes`, so Uninstall has something to remove
     /// (also when an install stopped part way).

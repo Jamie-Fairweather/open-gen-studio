@@ -5,9 +5,13 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   ImageIcon,
+  InfoIcon,
   MinusIcon,
   PlusIcon,
   RotateCcwIcon,
+  SlidersHorizontalIcon,
+  Trash2Icon,
+  TypeIcon,
   XIcon,
 } from "lucide-react"
 import {
@@ -20,7 +24,9 @@ import {
 } from "react"
 import { Button } from "@/components/ui/button"
 import { WithTooltip } from "@/components/ui/tooltip"
+import type { ImageInfo } from "@/lib/image-info"
 import { cn } from "@/lib/utils"
+import { ImageInfoPanel } from "./image-info-panel"
 
 /** View zoom: 1 = fit-to-viewport. Pixel % = fitScale * viewZoom * 100. */
 const MIN_VIEW_ZOOM = 1
@@ -45,9 +51,20 @@ type ImageLightboxProps = {
   onNext?: () => void
   /** Delete the image shown (Delete key); the caller owns the Undo toast. */
   onDelete?: () => void
+  /** What made the image shown, for the info panel (I key). Omit for a live frame. */
+  info?: ImageInfo | null
+  /** Load the image's prompt into the prompt bar, then close the viewer. */
+  onReusePrompt?: () => void
+  /** Load all of the image's settings, then close the viewer. */
+  onReuseSettings?: () => void
 }
 
 type Size = { w: number; h: number }
+
+/** Thin rule between toolbar groups. */
+function ToolbarDivider() {
+  return <span aria-hidden className="mx-0.5 h-5 w-px bg-border/70" />
+}
 
 function fitScaleFor(viewport: Size, natural: Size): number {
   if (natural.w <= 0 || natural.h <= 0 || viewport.w <= 0 || viewport.h <= 0) {
@@ -63,7 +80,8 @@ function clamp(n: number, min: number, max: number) {
 
 /**
  * Inspect overlay with pixel-zoom (fit = 1×, cap 800% native). Wheel/drag operate in image pixels, not CSS scale alone.
- * Arrow keys step through the gallery and Delete deletes, when the caller passes those actions.
+ * Arrow keys step through the gallery and Delete deletes, when the caller passes those actions; the
+ * toolbar offers the same plus Reuse, and an info panel (I) shows what made the image.
  * A new `src` keeps zoom and pan (live preview frames stream in); a new `viewKey` resets them.
  */
 export function ImageLightbox({
@@ -76,7 +94,12 @@ export function ImageLightbox({
   onPrevious,
   onNext,
   onDelete,
+  info = null,
+  onReusePrompt,
+  onReuseSettings,
 }: ImageLightboxProps) {
+  // Shown by default so "what made this?" is never hidden; I or the button hides it.
+  const [infoOpen, setInfoOpen] = useState(true)
   // viewZoom 1 = fitted; pixelZoom = fitScale * viewZoom
   const [viewZoom, setViewZoom] = useState(1)
   const [pan, setPan] = useState({ x: 0, y: 0 })
@@ -211,6 +234,13 @@ export function ImageLightbox({
       if (!root || !(e.target instanceof Node) || !root.contains(e.target)) {
         return
       }
+      // The info panel scrolls; it must not zoom the image.
+      if (
+        e.target instanceof Element &&
+        e.target.closest('[data-slot="image-info-panel"]')
+      ) {
+        return
+      }
       e.preventDefault()
       e.stopPropagation()
       const direction: 1 | -1 = e.deltaY < 0 ? 1 : -1
@@ -290,7 +320,9 @@ export function ImageLightbox({
           ? onNext
           : e.key === "Delete" || e.key === "Backspace"
             ? onDelete
-            : undefined
+            : (e.key === "i" || e.key === "I") && info
+              ? () => setInfoOpen((open) => !open)
+              : undefined
     if (!action) return
     e.preventDefault()
     action()
@@ -301,6 +333,16 @@ export function ImageLightbox({
   const canPan = viewZoom > MIN_VIEW_ZOOM
   const atFit = viewZoom <= MIN_VIEW_ZOOM + 0.001 && pan.x === 0 && pan.y === 0
   const atMaxPixel = pixelZoom >= MAX_PIXEL_ZOOM - 0.001
+  const showInfo = info !== null && infoOpen
+  const hasImageActions = Boolean(
+    onImageToPrompt || onReusePrompt || onReuseSettings
+  )
+
+  /** Run a hand-off action (its result lands in the Studio), then close. */
+  function handOff(action: () => void) {
+    action()
+    onOpenChange(false)
+  }
 
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
@@ -319,169 +361,233 @@ export function ImageLightbox({
           </DialogPrimitive.Title>
           <DialogPrimitive.Description className="sr-only">
             Scroll to zoom by image pixels, drag to pan when zoomed. Left and
-            right arrows show the previous and next image, and Delete deletes
-            it. Escape or Close to exit.
+            right arrows show the previous and next image, Delete deletes it,
+            and I shows or hides the image info. Escape or Close to exit.
           </DialogPrimitive.Description>
 
-          <div
-            ref={viewportRef}
-            className={cn(
-              "relative flex size-full items-center justify-center overflow-hidden",
-              canPan
-                ? dragging
-                  ? "cursor-grabbing"
-                  : "cursor-grab"
-                : "cursor-zoom-in"
-            )}
-            onPointerDown={onPointerDown}
-            onPointerMove={onPointerMove}
-            onPointerUp={endDrag}
-            onPointerCancel={endDrag}
-            onDoubleClick={onDoubleClick}
-          >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={src}
-              alt={alt}
-              draggable={false}
-              onLoad={(e) => {
-                const im = e.currentTarget
-                if (im.naturalWidth > 0 && im.naturalHeight > 0) {
-                  const size = { w: im.naturalWidth, h: im.naturalHeight }
-                  setNatural(size)
-                  naturalRef.current = size
-                  measureViewport()
-                }
-              }}
+          <div className="relative h-full min-w-0 flex-1">
+            <div
+              ref={viewportRef}
               className={cn(
-                "max-h-full max-w-full object-contain will-change-transform select-none",
-                !dragging &&
-                  "motion-safe:transition-transform motion-safe:duration-150 motion-safe:ease-out"
+                "relative flex size-full items-center justify-center overflow-hidden",
+                canPan
+                  ? dragging
+                    ? "cursor-grabbing"
+                    : "cursor-grab"
+                  : "cursor-zoom-in"
               )}
-              style={{
-                transform: `translate(${pan.x}px, ${pan.y}px) scale(${viewZoom})`,
-              }}
-            />
-          </div>
+              onPointerDown={onPointerDown}
+              onPointerMove={onPointerMove}
+              onPointerUp={endDrag}
+              onPointerCancel={endDrag}
+              onDoubleClick={onDoubleClick}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={src}
+                alt={alt}
+                draggable={false}
+                onLoad={(e) => {
+                  const im = e.currentTarget
+                  if (im.naturalWidth > 0 && im.naturalHeight > 0) {
+                    const size = { w: im.naturalWidth, h: im.naturalHeight }
+                    setNatural(size)
+                    naturalRef.current = size
+                    measureViewport()
+                  }
+                }}
+                className={cn(
+                  "max-h-full max-w-full object-contain will-change-transform select-none",
+                  !dragging &&
+                    "motion-safe:transition-transform motion-safe:duration-150 motion-safe:ease-out"
+                )}
+                style={{
+                  transform: `translate(${pan.x}px, ${pan.y}px) scale(${viewZoom})`,
+                }}
+              />
+            </div>
 
-          <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-end p-3 sm:p-4">
-            <WithTooltip label="Close (Esc)">
-              <DialogPrimitive.Close
-                render={
+            <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-end p-3 sm:p-4">
+              <WithTooltip label="Close (Esc)">
+                <DialogPrimitive.Close
+                  render={
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="secondary"
+                      className="pointer-events-auto size-10 rounded-full border border-border/60 bg-card/80 shadow-lg backdrop-blur-md"
+                      aria-label="Close image viewer"
+                    />
+                  }
+                >
+                  <XIcon className="size-4" />
+                </DialogPrimitive.Close>
+              </WithTooltip>
+            </div>
+
+            {onPrevious ? (
+              <div className="pointer-events-none absolute inset-y-0 start-0 flex items-center p-3 sm:p-4">
+                <WithTooltip label="Previous image (Left arrow)" side="right">
                   <Button
                     type="button"
                     size="icon"
                     variant="secondary"
                     className="pointer-events-auto size-10 rounded-full border border-border/60 bg-card/80 shadow-lg backdrop-blur-md"
-                    aria-label="Close image viewer"
-                  />
-                }
-              >
-                <XIcon className="size-4" />
-              </DialogPrimitive.Close>
-            </WithTooltip>
-          </div>
+                    aria-label="Previous image"
+                    aria-keyshortcuts="ArrowLeft"
+                    onClick={onPrevious}
+                  >
+                    <ChevronLeftIcon className="size-4" />
+                  </Button>
+                </WithTooltip>
+              </div>
+            ) : null}
+            {onNext ? (
+              <div className="pointer-events-none absolute inset-y-0 end-0 flex items-center p-3 sm:p-4">
+                <WithTooltip label="Next image (Right arrow)" side="left">
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="secondary"
+                    className="pointer-events-auto size-10 rounded-full border border-border/60 bg-card/80 shadow-lg backdrop-blur-md"
+                    aria-label="Next image"
+                    aria-keyshortcuts="ArrowRight"
+                    onClick={onNext}
+                  >
+                    <ChevronRightIcon className="size-4" />
+                  </Button>
+                </WithTooltip>
+              </div>
+            ) : null}
 
-          {onPrevious ? (
-            <div className="pointer-events-none absolute inset-y-0 start-0 flex items-center p-3 sm:p-4">
-              <WithTooltip label="Previous image (Left arrow)" side="right">
-                <Button
-                  type="button"
-                  size="icon"
-                  variant="secondary"
-                  className="pointer-events-auto size-10 rounded-full border border-border/60 bg-card/80 shadow-lg backdrop-blur-md"
-                  aria-label="Previous image"
-                  aria-keyshortcuts="ArrowLeft"
-                  onClick={onPrevious}
-                >
-                  <ChevronLeftIcon className="size-4" />
-                </Button>
-              </WithTooltip>
-            </div>
-          ) : null}
-          {onNext ? (
-            <div className="pointer-events-none absolute inset-y-0 end-0 flex items-center p-3 sm:p-4">
-              <WithTooltip label="Next image (Right arrow)" side="left">
-                <Button
-                  type="button"
-                  size="icon"
-                  variant="secondary"
-                  className="pointer-events-auto size-10 rounded-full border border-border/60 bg-card/80 shadow-lg backdrop-blur-md"
-                  aria-label="Next image"
-                  aria-keyshortcuts="ArrowRight"
-                  onClick={onNext}
-                >
-                  <ChevronRightIcon className="size-4" />
-                </Button>
-              </WithTooltip>
-            </div>
-          ) : null}
-
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center p-3 sm:p-5">
-            <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-border/60 bg-card/85 p-1 shadow-lg backdrop-blur-md">
-              {onImageToPrompt ? (
-                <WithTooltip label="Image to Prompt">
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center p-3 sm:p-5">
+              <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-border/60 bg-card/85 p-1 shadow-lg backdrop-blur-md">
+                {onImageToPrompt ? (
+                  <WithTooltip label="Image to Prompt">
+                    <Button
+                      type="button"
+                      size="icon-sm"
+                      variant="ghost"
+                      className="size-9 rounded-full"
+                      aria-label="Image to Prompt"
+                      onClick={() => handOff(onImageToPrompt)}
+                    >
+                      <ImageIcon className="size-4" />
+                    </Button>
+                  </WithTooltip>
+                ) : null}
+                {onReusePrompt ? (
+                  <WithTooltip label="Reuse prompt">
+                    <Button
+                      type="button"
+                      size="icon-sm"
+                      variant="ghost"
+                      className="size-9 rounded-full"
+                      aria-label="Reuse prompt"
+                      onClick={() => handOff(onReusePrompt)}
+                    >
+                      <TypeIcon className="size-4" />
+                    </Button>
+                  </WithTooltip>
+                ) : null}
+                {onReuseSettings ? (
+                  <WithTooltip label="Reuse all settings">
+                    <Button
+                      type="button"
+                      size="icon-sm"
+                      variant="ghost"
+                      className="size-9 rounded-full"
+                      aria-label="Reuse all settings"
+                      onClick={() => handOff(onReuseSettings)}
+                    >
+                      <SlidersHorizontalIcon className="size-4" />
+                    </Button>
+                  </WithTooltip>
+                ) : null}
+                {hasImageActions ? <ToolbarDivider /> : null}
+                <WithTooltip label="Zoom out">
                   <Button
                     type="button"
                     size="icon-sm"
                     variant="ghost"
                     className="size-9 rounded-full"
-                    aria-label="Image to Prompt"
-                    onClick={() => {
-                      onImageToPrompt()
-                      onOpenChange(false)
-                    }}
+                    aria-label="Zoom out"
+                    disabled={atFit}
+                    onClick={() => nudgePixelZoom(-1)}
                   >
-                    <ImageIcon className="size-4" />
+                    <MinusIcon className="size-4" />
                   </Button>
                 </WithTooltip>
-              ) : null}
-              <WithTooltip label="Zoom out">
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  variant="ghost"
-                  className="size-9 rounded-full"
-                  aria-label="Zoom out"
-                  disabled={atFit}
-                  onClick={() => nudgePixelZoom(-1)}
-                >
-                  <MinusIcon className="size-4" />
-                </Button>
-              </WithTooltip>
-              <WithTooltip label="Zoom relative to image pixels (100% = 1:1)">
-                <span className="min-w-14 px-1 text-center font-mono text-xs text-foreground tabular-nums">
-                  {zoomLabel}
-                </span>
-              </WithTooltip>
-              <WithTooltip label="Zoom in">
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  variant="ghost"
-                  className="size-9 rounded-full"
-                  aria-label="Zoom in"
-                  disabled={atMaxPixel || viewZoom >= maxViewZoom - 0.001}
-                  onClick={() => nudgePixelZoom(1)}
-                >
-                  <PlusIcon className="size-4" />
-                </Button>
-              </WithTooltip>
-              <WithTooltip label="Fit to screen">
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  variant="ghost"
-                  className="size-9 rounded-full"
-                  aria-label="Fit to screen"
-                  disabled={atFit}
-                  onClick={resetView}
-                >
-                  <RotateCcwIcon className="size-3.5" />
-                </Button>
-              </WithTooltip>
+                <WithTooltip label="Zoom relative to image pixels (100% = 1:1)">
+                  <span className="min-w-14 px-1 text-center font-mono text-xs text-foreground tabular-nums">
+                    {zoomLabel}
+                  </span>
+                </WithTooltip>
+                <WithTooltip label="Zoom in">
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="ghost"
+                    className="size-9 rounded-full"
+                    aria-label="Zoom in"
+                    disabled={atMaxPixel || viewZoom >= maxViewZoom - 0.001}
+                    onClick={() => nudgePixelZoom(1)}
+                  >
+                    <PlusIcon className="size-4" />
+                  </Button>
+                </WithTooltip>
+                <WithTooltip label="Fit to screen">
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="ghost"
+                    className="size-9 rounded-full"
+                    aria-label="Fit to screen"
+                    disabled={atFit}
+                    onClick={resetView}
+                  >
+                    <RotateCcwIcon className="size-3.5" />
+                  </Button>
+                </WithTooltip>
+                {info || onDelete ? <ToolbarDivider /> : null}
+                {info ? (
+                  <WithTooltip
+                    label={showInfo ? "Hide info (I)" : "Show info (I)"}
+                  >
+                    <Button
+                      type="button"
+                      size="icon-sm"
+                      variant="ghost"
+                      className="size-9 rounded-full aria-pressed:bg-accent"
+                      aria-label="Image info"
+                      aria-pressed={showInfo}
+                      aria-keyshortcuts="I"
+                      onClick={() => setInfoOpen((open) => !open)}
+                    >
+                      <InfoIcon className="size-4" />
+                    </Button>
+                  </WithTooltip>
+                ) : null}
+                {onDelete ? (
+                  <WithTooltip label="Delete (Delete key)">
+                    <Button
+                      type="button"
+                      size="icon-sm"
+                      variant="ghost"
+                      className="size-9 rounded-full text-destructive-foreground hover:bg-destructive/16"
+                      aria-label="Delete image"
+                      aria-keyshortcuts="Delete"
+                      onClick={onDelete}
+                    >
+                      <Trash2Icon className="size-4" />
+                    </Button>
+                  </WithTooltip>
+                ) : null}
+              </div>
             </div>
           </div>
+
+          {showInfo ? <ImageInfoPanel info={info} savedSize={natural} /> : null}
         </DialogPrimitive.Popup>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>

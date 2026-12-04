@@ -20,6 +20,8 @@ import { useGalleryRailProps } from "@/components/studio/use-gallery-rail-props"
 import { useMediaStageProps } from "@/components/studio/use-media-stage-props"
 import { StudioGenerationStatus } from "@/components/studio/generation-status"
 import { isRecipeArch } from "@/lib/arch"
+import { parseGalleryRecipe } from "@/lib/host"
+import { imageInfo } from "@/lib/image-info"
 
 /** Stage, prompt bar, and side rails for a media route. The tab comes from the store, which reads it from the pathname. */
 export function MediaWorkspace() {
@@ -40,6 +42,9 @@ export function MediaWorkspace() {
     upscalePendingIds,
   } = useAdvancedRailProps()
   const { gallery, tabGallery } = useGalleryRailProps()
+  // The gallery image on stage; a live frame is not one yet (no info, nothing to reuse).
+  const stageItem = stage.showLiveStage ? null : stage.previewItem
+  const stageRecipe = stageItem ? parseGalleryRecipe(stageItem) : null
 
   return (
     <>
@@ -214,16 +219,22 @@ export function MediaWorkspace() {
             stage.canStepForward ? () => void stage.stepStage(1) : undefined
           }
           onDelete={
-            !stage.showLiveStage && stage.previewItem
-              ? () => stage.deleteGalleryItem(stage.previewItem!.id)
-              : undefined
+            stageItem ? () => stage.deleteGalleryItem(stageItem.id) : undefined
           }
           onImageToPrompt={
-            !stage.showLiveStage && stage.previewItem
-              ? () =>
-                  gallery.openImageToPrompt({
-                    imagePath: stage.previewItem!.path,
-                  })
+            stageItem
+              ? () => gallery.openImageToPrompt({ imagePath: stageItem.path })
+              : undefined
+          }
+          info={stageRecipe ? imageInfo(stageRecipe, advanced.loraPacks) : null}
+          onReusePrompt={
+            stageItem && stageRecipe?.prompt
+              ? () => gallery.onReusePrompt(stageItem)
+              : undefined
+          }
+          onReuseSettings={
+            stageItem && stageRecipe
+              ? () => gallery.onReuseSettings(stageItem)
               : undefined
           }
         />

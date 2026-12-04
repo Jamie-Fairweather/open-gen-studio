@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it, vi } from "vitest"
-import { render, screen, within } from "@testing-library/react"
+import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { useState } from "react"
 
@@ -124,10 +124,18 @@ function renderControls(
   return seen
 }
 
-/** The range input inside the slider group named `name` (Base UI hides the thumb in jsdom). */
+/**
+ * The range input of the slider named `name`. Base UI hides the thumb in jsdom,
+ * and hidden elements compute no name, so match the input's own aria-label.
+ */
 function sliderInput(name: string): HTMLInputElement {
-  const group = screen.getByRole("group", { name })
-  return within(group).getByRole("slider", { hidden: true })
+  const input = screen
+    .getAllByRole("slider", { hidden: true })
+    .find((el) => el.getAttribute("aria-label") === name)
+  if (!(input instanceof HTMLInputElement)) {
+    throw new Error(`No slider named "${name}"`)
+  }
+  return input
 }
 
 describe("AdvancedControls number validation", () => {

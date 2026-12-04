@@ -5,6 +5,7 @@ use tauri::AppHandle;
 use crate::comfy;
 use crate::download;
 use crate::git;
+use crate::ipc::CatalogOrigin;
 use crate::model_assets::InstalledModels;
 use crate::pins::{MANAGED_NODES, NODE_PIN_MARKER};
 use crate::safe_path;
@@ -12,7 +13,7 @@ use crate::upscale;
 
 use super::types::{CustomNodeDep, ManifestFile, ModelEntry};
 
-/// The custom nodes Blueprint `id` (from `source`, `"official"` or `"user"`) installs, each
+/// The custom nodes Blueprint `id` (from `source`, Official or Mine) installs, each
 /// checked to be a pin ([`check_custom_node`]).
 ///
 /// Only Official Blueprints may list custom nodes. A node is Python that ComfyUI runs at
@@ -24,13 +25,13 @@ use super::types::{CustomNodeDep, ManifestFile, ModelEntry};
 pub(crate) fn checked_custom_nodes<'a>(
     id: &str,
     manifest: &'a ManifestFile,
-    source: &str,
+    source: CatalogOrigin,
 ) -> Result<&'a [CustomNodeDep], String> {
     let nodes = manifest.custom_nodes.as_slice();
     if nodes.is_empty() {
         return Ok(nodes);
     }
-    if source != "official" {
+    if source != CatalogOrigin::Official {
         return Err(format!(
             "Blueprint '{id}' lists ComfyUI custom nodes. Blueprints you add can't install \
              custom nodes, because they run third-party code. Install the nodes yourself, \

@@ -44,8 +44,7 @@ const recipe = (values: Record<string, unknown>): GalleryRecipe => ({
 
 describe("catalogOriginLabel / catalogInstallLabel", () => {
   it("maps source and install state", () => {
-    expect(catalogOriginLabel("user")).toBe("Mine")
-    expect(catalogOriginLabel("registry")).toBe("Registry")
+    expect(catalogOriginLabel("mine")).toBe("Mine")
     expect(catalogOriginLabel("official")).toBe("Official")
     expect(catalogInstallLabel(true)).toBe("Installed")
     expect(catalogInstallLabel(false)).toBe("Not installed")

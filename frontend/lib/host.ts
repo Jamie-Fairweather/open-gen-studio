@@ -5,6 +5,7 @@ export type {
   BlueprintProbe,
   BlueprintProgress,
   BrokenLoraPack,
+  CatalogOrigin,
   ComfyStatus,
   ComfyUpdateCheck,
   DataDirInfo,
@@ -80,7 +81,6 @@ export type {
   StudioTab,
   ToolsHandoff,
   GalleryRecipe,
-  BlueprintSource,
   LoraStackEntry,
 } from "./host/types"
 

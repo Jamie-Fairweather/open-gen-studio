@@ -119,6 +119,7 @@ describe("FirstRunInstallProgress", () => {
       name: "Krea 2 Turbo",
       category: "image",
       description: "",
+      source: "official",
       runtime: "comfy",
       minimumVramGb: null,
       modelCount: 1,

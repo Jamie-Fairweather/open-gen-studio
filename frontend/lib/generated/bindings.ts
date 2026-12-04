@@ -613,8 +613,8 @@ export type Blueprint = {
   /**  Recipe architecture id (e.g. `flux`, `pony`). */
   arch: string
   runtime: string
-  /**  `"official"` | `"user"` */
-  source: string
+  /**  Official or Mine. */
+  source: CatalogOrigin
   minimumVramGb: number | null
   modelCount: number
   modelsReady: number
@@ -671,8 +671,8 @@ export type BlueprintDetail = {
   flowType?: string
   arch?: string
   capabilities?: RecipeCapabilities
-  /**  `"official"` | `"user"` */
-  source?: string
+  /**  Official or Mine. */
+  source: CatalogOrigin
   sampler?: string
   scheduler?: string
   models?: BlueprintModelInfo[]
@@ -723,11 +723,24 @@ export type BlueprintsUpdated = string
 export type BrokenLoraPack = {
   /**  The pack's folder name (the id it would have). */
   folder: string
-  /**  `"official"` | `"user"` */
-  source: string
+  /**  Official or Mine. */
+  source: CatalogOrigin
   /**  What is wrong with it, e.g. invalid JSON or an id that doesn't match the folder. */
   reason: string
 }
+
+/**
+ *  Where a Catalog row (a Blueprint or a LoRA pack) comes from, shown as its origin pill.
+ *  Mine rows live in the library's `user` folder: that folder name is the only place the
+ *  app still says "user" for them.
+ *
+ *  Ordered Official before Mine (the order a sort by this field gives).
+ */
+export type CatalogOrigin =
+  /**  Ships with the app (the `official` folder). */
+  | "official"
+  /**  Made or added by the user (the `user` folder). */
+  | "mine"
 
 /**  One downloadable file suggested for a RecipeArch (latest published version). */
 export type CivitaiExpandedVariant = {
@@ -1535,8 +1548,8 @@ export type LoraPack = {
   id: string
   name: string
   description: string
-  /**  `"official"` | `"user"` */
-  source: string
+  /**  Official or Mine. */
+  source: CatalogOrigin
   triggerWords: string[]
   defaultStrength: number | null
   strengthMin: number | null

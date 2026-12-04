@@ -113,7 +113,7 @@ export function CreatorPanel({
       .then((all) => {
         setUserBlueprints(
           all
-            .filter((bp) => bp.source === "user")
+            .filter((bp) => bp.source === "mine")
             .toSorted((a, b) => a.name.localeCompare(b.name))
         )
       })
@@ -128,7 +128,7 @@ export function CreatorPanel({
       .then((all) => {
         setUserLoras(
           all
-            .filter((p) => p.source === "user")
+            .filter((p) => p.source === "mine")
             .toSorted((a, b) => a.name.localeCompare(b.name))
         )
       })

@@ -16,7 +16,9 @@ use crate::blueprints::{self, BlueprintProgress, ManifestFile, UninstallSummary}
 use crate::comfy::{self, RuntimeProgress, RuntimeStage};
 use crate::commands::AppState;
 use crate::db::RuntimeInstallState;
-use crate::ipc::{BlueprintsUpdated, InstallStage, LoraProgress, LorasUpdated, UpscaleUpdated};
+use crate::ipc::{
+    BlueprintsUpdated, CatalogOrigin, InstallStage, LoraProgress, LorasUpdated, UpscaleUpdated,
+};
 use crate::loras;
 use crate::model_assets::InstalledModels;
 use crate::prompt_tools;
@@ -515,7 +517,7 @@ impl CatalogRow for ComfyRuntime {
 fn blueprint_steps(
     id: &str,
     manifest: &ManifestFile,
-    source: &str,
+    source: CatalogOrigin,
     installed: &InstalledModels,
 ) -> Result<Vec<PlannedStep>, String> {
     let mut steps = Vec::new();
@@ -653,7 +655,7 @@ mod tests {
         .unwrap()
     }
 
-    const OFFICIAL: &str = "official";
+    const OFFICIAL: CatalogOrigin = CatalogOrigin::Official;
 
     /// A custom node entry pinned the way an Official Blueprint must pin it.
     fn pinned_node() -> Value {
@@ -800,13 +802,13 @@ mod tests {
         let m = manifest(json!([pinned_node()]), downloads.clone());
 
         // SEC-9: a Blueprint the user added (or was sent) would run its code on this PC.
-        let err = blueprint_steps("pack", &m, "user", &empty()).unwrap_err();
+        let err = blueprint_steps("pack", &m, CatalogOrigin::Mine, &empty()).unwrap_err();
         assert!(err.contains("third-party code"), "{err}");
 
         // The same pack without custom nodes still installs.
         let plain = manifest(json!([]), downloads);
         assert_eq!(
-            blueprint_steps("pack", &plain, "user", &empty())
+            blueprint_steps("pack", &plain, CatalogOrigin::Mine, &empty())
                 .unwrap()
                 .len(),
             1

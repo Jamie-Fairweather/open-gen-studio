@@ -1,4 +1,4 @@
-use crate::ipc::BlueprintsUpdated;
+use crate::ipc::{BlueprintsUpdated, CatalogOrigin};
 use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::AppHandle;
@@ -68,7 +68,7 @@ pub fn get_detail(app: &AppHandle, blueprint_id: &str) -> Result<BlueprintDetail
         flow_type: manifest.flow_type.clone(),
         arch: manifest.arch.clone(),
         capabilities: manifest.capabilities.clone(),
-        source: source.into(),
+        source,
         sampler: manifest.sampler.clone(),
         scheduler: manifest.scheduler.clone(),
         models,
@@ -121,8 +121,8 @@ pub(crate) fn load_manifest(
 pub(crate) struct Located {
     pub(crate) dir: PathBuf,
     pub(crate) manifest: ManifestFile,
-    /// `"user"` | `"official"`
-    pub(crate) source: &'static str,
+    /// Official or Mine.
+    pub(crate) source: CatalogOrigin,
 }
 
 /// Find a Blueprint by list id (see [`locate_in`]) in the app's Mine and Official folders.
@@ -147,7 +147,10 @@ pub(crate) fn locate_in(
     validate_blueprint_id(id)?;
     let user = if official_only { None } else { user };
     let mut first_error = None;
-    for (root, source) in [(user, "user"), (official, "official")] {
+    for (root, source) in [
+        (user, CatalogOrigin::Mine),
+        (official, CatalogOrigin::Official),
+    ] {
         let Some(root) = root else { continue };
         let dir = root.join(id);
         if !dir.join("manifest.json").is_file() {
@@ -569,11 +572,14 @@ mod tests {
         }
 
         let mine = locate_in(Some(&user), Some(&official), "flux-dev").unwrap();
-        assert_eq!((mine.source, mine.manifest.name.as_str()), ("user", "Mine"));
+        assert_eq!(
+            (mine.source, mine.manifest.name.as_str()),
+            (CatalogOrigin::Mine, "Mine")
+        );
         let theirs = locate_in(Some(&user), Some(&official), "official@flux-dev").unwrap();
         assert_eq!(
             (theirs.source, theirs.manifest.name.as_str()),
-            ("official", "Official")
+            (CatalogOrigin::Official, "Official")
         );
         assert!(locate_in(Some(&user), Some(&official), "official@../x").is_err());
         assert!(locate_in(Some(&user), Some(&official), "missing").is_err());

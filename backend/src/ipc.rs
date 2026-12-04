@@ -13,6 +13,32 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri_specta::Event;
 
+/// Where a Catalog row (a Blueprint or a LoRA pack) comes from, shown as its origin pill.
+/// Mine rows live in the library's `user` folder: that folder name is the only place the
+/// app still says "user" for them.
+///
+/// Ordered Official before Mine (the order a sort by this field gives).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum CatalogOrigin {
+    /// Ships with the app (the `official` folder).
+    Official,
+    /// Made or added by the user (the `user` folder).
+    Mine,
+}
+
+impl CatalogOrigin {
+    /// The text the screens get (`official` or `mine`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Official => "official",
+            Self::Mine => "mine",
+        }
+    }
+}
+
 /// What a `jobs://progress` event reports about a GPU job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -620,6 +646,11 @@ mod wire_tests {
             "copying"
         );
         assert_eq!(text(json!(JobKind::PromptTools)), "prompt-tools");
+        // The origin pill: the screens say Mine, never the `user` folder name.
+        for origin in [CatalogOrigin::Official, CatalogOrigin::Mine] {
+            assert_eq!(text(json!(origin)), origin.as_str());
+        }
+        assert_eq!(CatalogOrigin::Mine.as_str(), "mine");
     }
 
     #[test]

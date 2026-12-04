@@ -180,8 +180,12 @@ fn every_shipped_hugging_face_download_names_a_commit() {
 fn every_shipped_custom_node_is_pinned_to_a_commit() {
     // An unpinned entry would fail every install of the pack; catch it here instead.
     for id in shipped_ids() {
-        crate::blueprints::checked_custom_nodes(&id, &load(&id), "official")
-            .unwrap_or_else(|e| panic!("{e}"));
+        crate::blueprints::checked_custom_nodes(
+            &id,
+            &load(&id),
+            crate::ipc::CatalogOrigin::Official,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
     }
 }
 

@@ -190,6 +190,7 @@ describe("ImageToPromptPanel", () => {
         name: "BP",
         category: "image",
         description: "",
+        source: "official",
         runtime: "comfy",
         minimumVramGb: null,
         modelCount: 1,

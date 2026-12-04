@@ -223,7 +223,7 @@ describe("first-run helpers", () => {
   it("finds the only installed Official Blueprint", () => {
     const a = bp({ id: "a", modelsReady: 1 })
     const b = bp({ id: "b", modelsReady: 1 })
-    const mine = bp({ id: "mine", modelsReady: 1, source: "user" })
+    const mine = bp({ id: "mine", modelsReady: 1, source: "mine" })
     const missing = bp({ id: "missing", modelsReady: 0 })
     expect(soleInstalledOfficialBlueprintId([a, mine, missing])).toBe("a")
     expect(soleInstalledOfficialBlueprintId([a, b])).toBeNull()
@@ -242,7 +242,7 @@ describe("first-run helpers", () => {
     const list = officialBlueprintsForFirstRun([
       bp({ id: "a" }),
       bp({ id: "b", requiresHfToken: true }),
-      bp({ id: "c", source: "user" }),
+      bp({ id: "c", source: "mine" }),
       bp({ id: "d", category: "video" }),
     ])
     expect(list.map((b) => b.id)).toEqual(["a"])

@@ -2,7 +2,7 @@ import type { DownloadStepView } from "@/lib/host"
 
 /**
  * Share of the setup bar ComfyUI's install fills; the Blueprint download fills the rest.
- * ComfyUI is a smaller download than a Blueprint, but its Python and extension steps take
+ * ComfyUI is a smaller download than a Blueprint, but its extract and Python steps take
  * minutes, so it gets a fixed slice rather than one sized by bytes.
  */
 export const COMFY_PROGRESS_SHARE = 0.3
@@ -22,7 +22,7 @@ export type FirstRunProgress = {
   /** 0–100 across ComfyUI and the Blueprint. */
   pct: number
   /**
-   * A step is running that reports no progress of its own (Python packages, extensions,
+   * A step is running that reports no progress of its own (preparing Python,
    * configure), so the bar should show it's busy rather than look stuck.
    */
   working: boolean

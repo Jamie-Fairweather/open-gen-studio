@@ -199,6 +199,7 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
                     let _ = prompt_tools::install_qwenvl_python_deps(app)?;
                     Ok(())
                 }
+                "supir_deps" => upscale::prepare_supir(app),
                 other => Err(format!("unknown pip action: {other}")),
             }
         }
@@ -288,7 +289,7 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
                     comfy::emit_runtime_progress(
                         app,
                         RuntimeStage::PythonDeps,
-                        "Installing Python packages…",
+                        "Preparing Python…",
                     );
                     let root = {
                         let state = app.state::<AppState>();
@@ -301,7 +302,9 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
                         }
                         PathBuf::from(rt.install_path)
                     };
-                    comfy::ensure_comfy_manager(app, &root)?;
+                    // No packages: the portable ships ComfyUI's pinned requirements, and each
+                    // optional pack installs its own through its own job.
+                    comfy::prepare_portable_python(app, &root)?;
                     // Fail here, loudly, if the NVIDIA portable's torch can't use CUDA.
                     comfy::emit_runtime_progress(
                         app,
@@ -310,24 +313,9 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
                     );
                     comfy::verify_torch_cuda(app, &root)
                 }
-                "runtime_extensions" => {
-                    let engine = spec
-                        .get("engine")
-                        .and_then(|v| v.as_str())
-                        .ok_or("runtime engine missing")?;
-                    if engine != comfy::ENGINE {
-                        return Err(format!("unknown engine: {engine}"));
-                    }
-                    comfy::emit_runtime_progress(
-                        app,
-                        RuntimeStage::Configure,
-                        "Installing extensions…",
-                    );
-                    upscale::ensure_managed_nodes(app)?;
-                    // Same as install_portable: reinstall QwenVL pip deps after a wipe/restore.
-                    let _ = prompt_tools::install_qwenvl_python_deps(app)?;
-                    Ok(())
-                }
+                // A runtime job queued by an older version still lists this step. Optional
+                // packs now install through their own jobs, so there is nothing left to do.
+                "runtime_extensions" => Ok(()),
                 other => Err(format!("unknown action: {other}")),
             }
         }

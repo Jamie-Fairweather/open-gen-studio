@@ -44,7 +44,8 @@ pub(crate) fn restore_custom_nodes(root: &Path, backup: &Path) -> Result<(), Str
     Ok(())
 }
 
-/// Delete app-managed custom node folders so `ensure_managed_nodes` re-clones them.
+/// Delete app-managed custom node folders. Their Python packages went with the re-extract, so
+/// each pack reads not installed and reinstalls through its own row when next needed.
 pub(crate) fn purge_managed_custom_nodes(root: &Path) {
     let custom = root.join("ComfyUI").join("custom_nodes");
     purge_managed_folders(&custom);

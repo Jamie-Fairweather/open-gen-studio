@@ -60,18 +60,20 @@ sideload — not only on a developer PC that already has app data / WebView2 war
 Declare Partner Center system requirements honestly (min ~16GB RAM / 8GB VRAM);
 first-run onboarding warns and can be bypassed when hardware is under-spec.
 
-### First-run “Install Python packages” / extensions
+### First-run “Prepare Python” and optional packs
 
 Certification PCs may lack **git** or have flaky PyPI. The install pipeline
 hard-fails (Retry) instead of soft-skipping; onboarding already requires
 internet:
 
-1. **Install Python packages** — copies bundled **VC++ runtime DLLs**
+1. **Prepare Python** — copies bundled **VC++ runtime DLLs**
    (`backend/resources/vc140/`) next to portable `python.exe` (MSIX/clean VMs
-   cannot rely on System32 alone), then `ensurepip` / get-pip → PyPI
-   `pip install -r manager_requirements.txt` (retries).
-2. **Install extensions** — managed custom nodes via **GitHub codeload zip**
-   - `.oga_node_pin` marker; `git` only as fallback.
+   cannot rely on System32 alone), then `ensurepip` / get-pip if pip is
+   missing. It installs no packages: the ComfyUI runtime is only ComfyUI.
+2. **Optional packs** (SUPIR, Ultimate SD Upscale, Prompt Tools) are not part
+   of first run. Each installs through its own row when first needed: its
+   custom node via **GitHub codeload zip** + `.oga_node_pin` marker (`git` only
+   as fallback), then its own pip requirements.
 3. **Long paths** — MSIX AppData under `Packages\…\LocalCache\…` exceeds
    Windows MAX_PATH for pip (junctions are not enough — Python resolves them).
    Default library root is `%USERPROFILE%\Open Gen Studio`. If the library
@@ -81,7 +83,7 @@ internet:
    Reinstall deletes that folder (and the old shared `.ogs\cui`) and unpacks fresh.
 
 Before Store resubmit, sideload the MSIX on a **clean VM without git** and
-confirm first-run completes through both steps.
+confirm first-run completes, then install SUPIR and Prompt Tools from their rows.
 
 ## Local sideload test (optional)
 

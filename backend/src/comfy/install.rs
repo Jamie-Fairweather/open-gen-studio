@@ -322,7 +322,7 @@ fn kill_layout_python(layout: &PortableLayout, root: &Path) {
     }
 }
 
-/// Configure extracted portable: model paths, Manager, restore custom nodes, pin.
+/// Configure extracted portable: model paths, restore custom nodes, pin.
 pub fn configure_portable_core(
     app: &AppHandle,
     existing: Option<&RuntimeInstall>,
@@ -341,7 +341,7 @@ pub fn configure_portable_core(
 
     super::paths::emit_progress(app, RuntimeStage::Configure, "Writing shared model paths…");
     super::paths::write_extra_model_paths(&root, &models)?;
-    // Manager / pip deps are a separate download-manager step (`runtime_python_deps`).
+    // pip and the torch constraints are a separate download-manager step (`runtime_python_deps`).
 
     if backup_path.is_dir() {
         super::paths::emit_progress(app, RuntimeStage::Configure, "Restoring custom nodes…");

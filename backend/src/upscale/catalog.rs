@@ -201,7 +201,7 @@ pub fn list_upscalers(app: &AppHandle) -> Result<Vec<UpscaleModelInfo>, String> 
         .map(|e| {
             let mut ready = file_ready(&installed, e);
             if e.kind == UpscaleKind::Supir {
-                ready = ready && sdxl_ready(&installed) && super::nodes::supir_installed(app);
+                ready = ready && sdxl_ready(&installed) && super::nodes::supir_ready(app);
             }
             UpscaleModelInfo {
                 id: e.id.into(),

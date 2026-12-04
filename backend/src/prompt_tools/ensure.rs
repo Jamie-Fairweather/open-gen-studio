@@ -40,6 +40,17 @@ pub fn emit_install_error(app: &AppHandle, err: &str) {
     emit_progress(app, PromptToolsStage::Error, err, Some("qwenvl"), None);
 }
 
+/// Report a finished Prompt Tools install (the download job, or a run's own check).
+pub fn emit_install_done(app: &AppHandle) {
+    emit_progress(
+        app,
+        PromptToolsStage::Done,
+        "Qwen3-VL-8B ready",
+        Some("qwenvl"),
+        Some(QWENVL_MODEL_NAME),
+    );
+}
+
 fn portable_root(app: &AppHandle) -> Result<PathBuf, String> {
     comfy::live_portable_root_for_app(app)
         .map_err(|_| "ComfyUI portable not found - install the runtime before Prompt Tools".into())
@@ -93,19 +104,29 @@ pub fn qwenvl_http_files(
 
 pub fn provider_ready(app: &AppHandle, provider_id: &str) -> bool {
     match provider_id {
-        "qwenvl" | "qwen3-vl-8b" | "enhancer" | "instruct-gguf" | "joycaption" => {
-            node_ready(app, "qwenvl") && qwenvl_weights_ready(app)
-        }
+        "qwenvl" | "qwen3-vl-8b" | "enhancer" | "instruct-gguf" | "joycaption" => qwenvl_ready(app),
         _ => false,
     }
+}
+
+/// QwenVL is installed: the node at its pin, its Python dependencies installed under the
+/// current constraints, and every weight file. A clone whose pip step failed, or whose
+/// packages went with a re-extract, is not ready.
+fn qwenvl_ready(app: &AppHandle) -> bool {
+    node_ready(app, "qwenvl") && qwenvl_deps_ready(app) && qwenvl_weights_ready(app)
 }
 
 fn node_ready(app: &AppHandle, pin_id: &str) -> bool {
     upscale::managed_node_at_pin(app, pin_id)
 }
 
+fn qwenvl_deps_ready(app: &AppHandle) -> bool {
+    portable_root(app)
+        .is_ok_and(|root| comfy::pip_deps_current(&root, &root.join(QWENVL_DEPS_MARKER)))
+}
+
 pub fn list_weights(app: &AppHandle) -> Result<Vec<PromptToolWeightInfo>, String> {
-    let ready = node_ready(app, "qwenvl") && qwenvl_weights_ready(app);
+    let ready = qwenvl_ready(app);
     let name = "Qwen3-VL-8B Instruct (4-bit)".to_string();
     // Per-tool rows (shared weights today) so each tool can gate on its own provider id.
     Ok(vec![
@@ -160,13 +181,7 @@ pub fn ensure_provider(app: &AppHandle, provider_id: &str) -> Result<EnsureOutco
         }
         other => return Err(format!("unknown prompt-tools provider: {other}")),
     }
-    emit_progress(
-        app,
-        PromptToolsStage::Done,
-        "Qwen3-VL-8B ready",
-        Some("qwenvl"),
-        Some(QWENVL_MODEL_NAME),
-    );
+    emit_install_done(app);
     Ok(EnsureOutcome { restart_comfy })
 }
 

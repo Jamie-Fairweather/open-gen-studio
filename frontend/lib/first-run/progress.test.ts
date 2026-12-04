@@ -105,9 +105,9 @@ describe("firstRunInstallProgress", () => {
     expect(progress.working).toBe(false)
   })
 
-  it("shows it's busy during Python and extension steps that report no %", () => {
+  it("shows it's busy during a Python step that reports no %", () => {
     const python = firstRunInstallProgress({
-      runtimeSteps: comfy(3, { label: "Install Python packages" }),
+      runtimeSteps: comfy(3, { label: "Prepare Python" }),
       blueprintSteps: [],
       runtimeDetailPct: null,
     })

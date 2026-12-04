@@ -37,6 +37,7 @@ commands.allow = [
   "delete_gallery_items",
   "set_gallery_favorite",
   "list_gallery_blueprints",
+  "rescan_gallery_folder",
   "export_gallery_items",
   "save_gallery_item_as",
   "start_gallery_drag",

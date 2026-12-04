@@ -112,6 +112,12 @@ vi.mock("@/components/settings", () => ({
       >
         clear-cv
       </button>
+      <button
+        type="button"
+        onClick={() => void (p.onRescanGallery as () => Promise<void>)()}
+      >
+        rescan
+      </button>
     </div>
   ),
 }))
@@ -231,6 +237,7 @@ describe("app pages", () => {
       civitaiTokenSaving: false,
       handleSaveCivitaiToken: vi.fn(async () => {}),
       handleClearCivitaiToken: vi.fn(async () => {}),
+      handleRescanGalleryFolder: vi.fn(async () => {}),
       gpu: null,
     })
   })
@@ -293,6 +300,8 @@ describe("app pages", () => {
     await userEvent.click(screen.getByText("clear-hf"))
     await userEvent.click(screen.getByText("save-cv"))
     await userEvent.click(screen.getByText("clear-cv"))
+    await userEvent.click(screen.getByText("rescan"))
+    expect(state.handleRescanGalleryFolder).toHaveBeenCalledTimes(1)
 
     Object.assign(state, {
       downloadSnapshot: {

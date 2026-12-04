@@ -17,10 +17,12 @@ const host = await vi.hoisted(async () => {
     listBlueprints: vi.fn<HostFns["listBlueprints"]>(async () => [
       makeBlueprint({ id: "bp1", category: "image" }),
     ]),
-    listGallery: vi.fn<HostFns["listGallery"]>(async () => ({
-      items: [makeGalleryItem({ id: "g1" })],
-      next: null,
-    })),
+    // One image; the other tabs are empty.
+    listGallery: vi.fn<HostFns["listGallery"]>(async (_b, _l, filter) =>
+      filter?.category === "image"
+        ? { items: [makeGalleryItem({ id: "g1" })], next: null, total: 1 }
+        : { items: [], next: null, total: 0 }
+    ),
     listLoras: vi.fn<HostFns["listLoras"]>(async () => [
       makeLoraPack({ id: "l1" }),
     ]),
@@ -121,6 +123,12 @@ const comfyDown = {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // One image; the other tabs are empty (a test may have answered by tab).
+  host.listGallery.mockImplementation(async (_b, _l, filter) =>
+    filter?.category === "image"
+      ? { items: [makeGalleryItem({ id: "g1" })], next: null, total: 1 }
+      : { items: [], next: null, total: 0 }
+  )
   blueprintSession.suppressImagePersist = true
   studioRefs.startupCatalogReady = false
   blueprintSession.pendingSession = null
@@ -365,7 +373,7 @@ describe("startup-hydrate", () => {
       }),
     })
     host.listBlueprints.mockResolvedValueOnce([])
-    host.listGallery.mockResolvedValueOnce({ items: [], next: null })
+    host.listGallery.mockResolvedValueOnce({ items: [], next: null, total: 0 })
     useStudioStore.setState({
       galleryLoaded: true,
       gallery: [],
@@ -403,7 +411,7 @@ describe("startup-hydrate", () => {
     host.listBlueprints.mockResolvedValue([
       makeBlueprint({ id: "bp1", category: "image" }),
     ])
-    host.listGallery.mockResolvedValue({ items: [], next: null })
+    host.listGallery.mockResolvedValue({ items: [], next: null, total: 0 })
     host.listLoras.mockResolvedValue([])
     host.listUpscalers.mockRejectedValue(new Error("up-fail"))
     host.usduNodeReady.mockRejectedValue(new Error("usdu-fail"))
@@ -458,7 +466,7 @@ describe("startup-hydrate", () => {
 
     host.listSettings.mockResolvedValue({})
     host.listBlueprints.mockResolvedValue([])
-    host.listGallery.mockResolvedValue({ items: [], next: null })
+    host.listGallery.mockResolvedValue({ items: [], next: null, total: 0 })
     host.listLoras.mockRejectedValueOnce("loras-str")
     host.listUpscalers.mockResolvedValueOnce([])
     host.usduNodeReady.mockResolvedValueOnce(false)
@@ -575,7 +583,7 @@ describe("startup-hydrate", () => {
   it("auto-starts ComfyUI when installed and idle", async () => {
     host.listSettings.mockResolvedValue({})
     host.listBlueprints.mockResolvedValue([])
-    host.listGallery.mockResolvedValue({ items: [], next: null })
+    host.listGallery.mockResolvedValue({ items: [], next: null, total: 0 })
     host.listLoras.mockResolvedValue([])
     host.listUpscalers.mockResolvedValue([])
     host.usduNodeReady.mockResolvedValue(false)
@@ -619,7 +627,7 @@ describe("startup-hydrate", () => {
   it("saves the vendor detection chose unless two discrete vendors need a pick", async () => {
     host.listSettings.mockResolvedValue({})
     host.listBlueprints.mockResolvedValue([])
-    host.listGallery.mockResolvedValue({ items: [], next: null })
+    host.listGallery.mockResolvedValue({ items: [], next: null, total: 0 })
     host.listLoras.mockResolvedValue([])
     host.listUpscalers.mockResolvedValue([])
     host.usduNodeReady.mockResolvedValue(false)
@@ -697,7 +705,7 @@ describe("startup-hydrate", () => {
     }
     host.listSettings.mockResolvedValue({})
     host.listBlueprints.mockResolvedValue([])
-    host.listGallery.mockResolvedValue({ items: [], next: null })
+    host.listGallery.mockResolvedValue({ items: [], next: null, total: 0 })
     host.listLoras.mockResolvedValue([])
     host.listUpscalers.mockResolvedValue([])
     host.usduNodeReady.mockResolvedValue(false)
@@ -745,7 +753,7 @@ describe("startup-hydrate", () => {
     host.listBlueprints.mockResolvedValueOnce([
       makeBlueprint({ id: "bp-video", category: "video" }),
     ])
-    host.listGallery.mockResolvedValueOnce({ items: [], next: null })
+    host.listGallery.mockResolvedValueOnce({ items: [], next: null, total: 0 })
     blueprintSession.detailPrefetch = null
     useStudioStore.setState({
       selectedId: null,
@@ -762,7 +770,7 @@ describe("startup-hydrate", () => {
     host.listBlueprints.mockResolvedValueOnce([
       makeBlueprint({ id: "bp1", category: "image" }),
     ])
-    host.listGallery.mockResolvedValueOnce({ items: [], next: null })
+    host.listGallery.mockResolvedValueOnce({ items: [], next: null, total: 0 })
     useStudioStore.setState({
       selectedId: null,
       blueprints: [{ id: "bp1", category: "image" } as never],
@@ -784,7 +792,7 @@ describe("startup-hydrate", () => {
     }
     host.listSettings.mockResolvedValue({})
     host.listBlueprints.mockResolvedValue([])
-    host.listGallery.mockResolvedValue({ items: [], next: null })
+    host.listGallery.mockResolvedValue({ items: [], next: null, total: 0 })
     host.listLoras.mockResolvedValue([])
     host.listUpscalers.mockResolvedValue([])
     host.usduNodeReady.mockResolvedValue(false)
@@ -842,7 +850,7 @@ describe("startup session hand-off", () => {
 
   beforeEach(() => {
     host.listBlueprints.mockResolvedValue([imageBp])
-    host.listGallery.mockResolvedValue({ items: [], next: null })
+    host.listGallery.mockResolvedValue({ items: [], next: null, total: 0 })
     host.listLoras.mockResolvedValue([])
     host.listUpscalers.mockResolvedValue([])
     host.usduNodeReady.mockResolvedValue(false)
@@ -1002,15 +1010,21 @@ describe("startup session hand-off", () => {
         followLive: false,
       }),
     })
-    host.listGallery
-      .mockResolvedValueOnce({
-        items: [makeGalleryItem({ id: "new", createdAt: 2 })],
-        next: older,
-      })
-      .mockResolvedValueOnce({
-        items: [makeGalleryItem({ id: "old", createdAt: 1 })],
-        next: null,
-      })
+    host.listGallery.mockImplementation(async (before, _l, filter) => {
+      if (filter?.category !== "image")
+        return { items: [], next: null, total: 0 }
+      return before
+        ? {
+            items: [makeGalleryItem({ id: "old", createdAt: 1 })],
+            next: null,
+            total: 2,
+          }
+        : {
+            items: [makeGalleryItem({ id: "new", createdAt: 2 })],
+            next: older,
+            total: 2,
+          }
+    })
     await runStartupLoad(router)
     await vi.waitFor(() =>
       expect(useStudioStore.getState().selectedGalleryId).toBe("old")
@@ -1018,8 +1032,12 @@ describe("startup session hand-off", () => {
     const s = useStudioStore.getState()
     expect(s.followLive).toBe(false)
     expect(s.gallery.map((g) => g.id)).toEqual(["new", "old"])
-    expect(s.galleryNext).toBeNull()
-    expect(host.listGallery).toHaveBeenLastCalledWith(older, 200, null)
+    expect(s.galleryPaging.image).toEqual({ next: null, unloaded: 0 })
+    expect(host.listGallery).toHaveBeenLastCalledWith(
+      older,
+      200,
+      expect.objectContaining({ category: "image" })
+    )
   })
 
   it("leaves a pick the user made while an older saved image was loading", async () => {
@@ -1030,27 +1048,33 @@ describe("startup session hand-off", () => {
       }),
     })
     let releaseOlder: () => void = () => {}
-    host.listGallery
-      .mockResolvedValueOnce({
-        items: [makeGalleryItem({ id: "new", createdAt: 2 })],
-        next: { at: 1, seq: 1 },
-      })
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            releaseOlder = () =>
-              resolve({
-                items: [makeGalleryItem({ id: "old", createdAt: 1 })],
-                next: null,
-              })
+    host.listGallery.mockImplementation((before, _l, filter) => {
+      if (filter?.category !== "image") {
+        return Promise.resolve({ items: [], next: null, total: 0 })
+      }
+      if (!before) {
+        return Promise.resolve({
+          items: [makeGalleryItem({ id: "new", createdAt: 2 })],
+          next: { at: 1, seq: 1 },
+          total: 2,
+        })
+      }
+      return new Promise((resolve) => {
+        releaseOlder = () =>
+          resolve({
+            items: [makeGalleryItem({ id: "old", createdAt: 1 })],
+            next: null,
+            total: 2,
           })
-      )
+      })
+    })
     await runStartupLoad(router)
-    await vi.waitFor(() => expect(host.listGallery).toHaveBeenCalledTimes(2))
+    // The three first pages, then the older image page.
+    await vi.waitFor(() => expect(host.listGallery).toHaveBeenCalledTimes(4))
     useStudioStore.getState().selectGalleryItem("new")
     releaseOlder()
     await vi.waitFor(() =>
-      expect(useStudioStore.getState().galleryNext).toBeNull()
+      expect(useStudioStore.getState().galleryPaging.image.next).toBeNull()
     )
     expect(useStudioStore.getState().selectedGalleryId).toBe("new")
   })
@@ -1065,7 +1089,7 @@ describe("startup session hand-off", () => {
 
 describe("startup first-run gate", () => {
   beforeEach(() => {
-    host.listGallery.mockResolvedValue({ items: [], next: null })
+    host.listGallery.mockResolvedValue({ items: [], next: null, total: 0 })
     host.listLoras.mockResolvedValue([])
     host.listUpscalers.mockResolvedValue([])
     host.usduNodeReady.mockResolvedValue(false)

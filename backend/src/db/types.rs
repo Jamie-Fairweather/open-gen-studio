@@ -165,6 +165,39 @@ pub struct PageCursor {
     pub seq: i64,
 }
 
+/// Which studio tab a gallery row belongs to. `gallery_items.category` holds
+/// [`MediaCategory::as_str`], worked out by the DB from the row (see migration V13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum MediaCategory {
+    /// Still images.
+    Image,
+    /// Video clips.
+    Video,
+    /// Audio clips.
+    Audio,
+}
+
+impl MediaCategory {
+    /// Value stored in `gallery_items.category`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Image => "image",
+            Self::Video => "video",
+            Self::Audio => "audio",
+        }
+    }
+
+    /// Parse the stored column; anything else reads as `Image`, the column's own fallback.
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "video" => Self::Video,
+            "audio" => Self::Audio,
+            _ => Self::Image,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct GalleryItem {
@@ -176,6 +209,9 @@ pub struct GalleryItem {
     pub created_at: i64,
     /// Starred by the user; the gallery can show only these.
     pub favorite: bool,
+    /// The studio tab the row shows on: the category its metadata names, else the one its
+    /// file type implies. Read from the DB, so every screen and filter agrees on it.
+    pub category: MediaCategory,
 }
 
 /// Which gallery rows `list_gallery` returns. Every field narrows the list; the default
@@ -183,6 +219,8 @@ pub struct GalleryItem {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", default)]
 pub struct GalleryFilter {
+    /// Only rows of this studio tab.
+    pub category: Option<MediaCategory>,
     /// Words the prompt must hold, each matched as the start of a word, in any order and
     /// any case ("red ca" finds "a red car"). Blank means any prompt.
     pub query: Option<String>,

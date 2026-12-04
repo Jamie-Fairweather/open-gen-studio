@@ -6,7 +6,6 @@ import {
   getBlueprint,
   listBlueprints,
   listDownloads,
-  listGallery,
   listJobs,
   listLoras,
   listRuntimes,
@@ -25,6 +24,7 @@ import {
   SETTING_FIRST_RUN_COMPLETE,
 } from "@/lib/first-run"
 import { pickDefaultBlueprintId } from "@/lib/blueprint-helpers"
+import { listGalleryFirstPages } from "@/lib/gallery-pages"
 import { unfinishedJobs } from "@/lib/download-snapshot"
 import { notifyHostError } from "@/lib/host-error"
 import { notifyInfo } from "@/lib/notify"
@@ -165,9 +165,10 @@ export async function runStartupLoad(
       return
     }
     useStudioStore.setState({ selectedGalleryId: null, followLive: true })
-    // Only the newest page is loaded: an older saved selection is fetched page by
-    // page, and applied only if the user has not picked something in the meantime.
-    if (!wanted || !getStore().galleryNext) return
+    // Only each tab's newest page is loaded: an older saved selection is fetched page
+    // by page, and applied only if the user has not picked something in the meantime.
+    const paging = getStore().galleryPaging
+    if (!wanted || !Object.values(paging).some((tab) => tab.next)) return
     // A page that fails to load has already said so; anything else lands in the catch.
     getStore()
       .loadGalleryUntil(wanted)
@@ -256,15 +257,17 @@ export async function runStartupLoad(
     return { bps, selected }
   })
 
-  const galleryP = listGallery().then(({ items, next }) => {
-    const s = getStore()
-    s.setGallery(items)
-    s.setGalleryNext(next)
-    s.setGalleryLoaded(true)
-    applyGallerySelection(items)
-    tryMarkStartupHydrated()
-    return items
-  })
+  const galleryP = listGalleryFirstPages(getStore().galleryFilter).then(
+    ({ items, paging }) => {
+      const s = getStore()
+      s.setGallery(items)
+      s.setGalleryPaging(paging)
+      s.setGalleryLoaded(true)
+      applyGallerySelection(items)
+      tryMarkStartupHydrated()
+      return items
+    }
+  )
 
   const lorasP = listLoras().then((loras) => {
     const s = getStore()

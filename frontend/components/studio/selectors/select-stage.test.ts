@@ -74,6 +74,7 @@ describe("select-stage", () => {
       }),
       createdAt: 0,
       favorite: false,
+      category: "image",
     }
     expect(
       selectStageDims(

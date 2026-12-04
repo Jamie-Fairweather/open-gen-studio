@@ -5,15 +5,16 @@ import {
   copyGalleryImageToClipboard,
   deleteGalleryItems,
   exportGalleryItems,
-  galleryItemCategory,
   listGallery,
   parseGalleryRecipe,
+  rescanGalleryFolder,
   revealGalleryItem,
   saveGalleryItemAs,
   setGalleryFavorite,
   startGalleryDrag,
   upscaleGalleryImage,
   type GalleryItem,
+  type MediaCategory,
   type PageCursor,
   type UpscaleRequest,
 } from "@/lib/host"
@@ -22,6 +23,15 @@ import {
   toHostFilter,
   type GalleryView,
 } from "@/lib/gallery-filter"
+import {
+  GALLERY_TABS,
+  NO_GALLERY_PAGING,
+  galleryTabFor,
+  listGalleryFirstPages,
+  mergeNewestFirst,
+  pagingAfter,
+  type GalleryPaging,
+} from "@/lib/gallery-pages"
 import {
   gpuLaneHolder,
   planGenerateLane,
@@ -62,6 +72,8 @@ const REUSE_TOAST_ID = "reuse"
 const LOAD_MORE_TOAST_ID = "gallery-load-more"
 /** One toast for failed searches, so typing through an error doesn't stack them. */
 const FILTER_TOAST_ID = "gallery-filter"
+/** One toast for a rescan's result, so pressing it twice shows only the latest. */
+const RESCAN_TOAST_ID = "gallery-rescan"
 
 function galleryDeleteKey(id: string) {
   return `gallery:${id}`
@@ -84,9 +96,8 @@ function neighborId(
   from: GalleryItem,
   removed: ReadonlySet<string> = new Set([from.id])
 ): string | null {
-  const category = galleryItemCategory(from)
   const grid = gallery.filter(
-    (x) => x.id === from.id || galleryItemCategory(x) === category
+    (x) => x.id === from.id || x.category === from.category
   )
   const at = grid.findIndex((x) => x.id === from.id)
   const stays = (x: GalleryItem) => !removed.has(x.id)
@@ -106,36 +117,63 @@ function insertByCreatedAt(
     : [...gallery.slice(0, at), item, ...gallery.slice(at)]
 }
 
+/** What a rescan of the gallery folder says about the images it added back. */
+function rescanDescription(added: number, withMetadata: number): string {
+  if (withMetadata === added) {
+    return added === 1
+      ? "With its prompt and settings."
+      : "With their prompts and settings."
+  }
+  const bare = added - withMetadata
+  if (withMetadata === 0) {
+    return added === 1
+      ? "Its prompt wasn't saved in the file, so it shows without one."
+      : "Their prompts weren't saved in the files, so they show without them."
+  }
+  return `${plural(bare, "image")} had no prompt saved in the file and ${bare === 1 ? "shows" : "show"} without one.`
+}
+
 /** Gallery list, selection, and reuse-from-result actions for the studio store. */
 export type GallerySlice = {
   /**
-   * The pages loaded so far of the rows `galleryFilter` keeps, newest first; older rows
-   * come in with `loadMoreGallery`. A freshly generated image is listed even when the
-   * filter would hide it, so the stage can show it.
+   * The pages loaded so far of the rows `galleryFilter` keeps, every tab's together,
+   * newest first; each tab's older rows come in with `loadMoreGallery`. A freshly
+   * generated image is listed even when the filter would hide it, so the stage can
+   * show it.
    */
   gallery: GalleryItem[]
   /** What the gallery is narrowed to: prompt search, Blueprint, dates, favourites. */
   galleryFilter: GalleryView
   /**
-   * Narrow the gallery: loads the first page the host finds for `filter` and swaps it in.
-   * A call made while another is loading wins; the older answer is dropped.
+   * Narrow the gallery: loads the first page of every tab the host finds for `filter`
+   * and swaps them in. A call made while another is loading wins; the older answer is
+   * dropped. Passing the current filter loads the gallery again.
    */
   setGalleryFilter: (filter: GalleryView) => Promise<void>
   /** True after the initial host gallery list has been applied (may be empty). */
   galleryLoaded: boolean
-  /** Where the next host page starts; null once every row is loaded. */
-  galleryNext: PageCursor | null
+  /** Each tab's paging: where its next host page starts, and how many rows are left. */
+  galleryPaging: GalleryPaging
   selectedGalleryId: string | null
   setGallery: Dispatch<SetStateAction<GalleryItem[]>>
   setGalleryLoaded: Dispatch<SetStateAction<boolean>>
-  setGalleryNext: Dispatch<SetStateAction<PageCursor | null>>
+  setGalleryPaging: Dispatch<SetStateAction<GalleryPaging>>
   /**
-   * Append the next host page. Calls made while a page is loading share it.
-   * Resolves false when there is nothing more or the load failed.
+   * Add the next host page of `category`'s rows (by default the gallery the active
+   * studio tab shows). Calls made while that tab's page is loading share it. Resolves
+   * false when there is nothing more or the load failed.
    */
-  loadMoreGallery: () => Promise<boolean>
-  /** Load pages until row `id` is in `gallery`; false when it is not in the host gallery. */
+  loadMoreGallery: (category?: MediaCategory) => Promise<boolean>
+  /**
+   * Load pages (the active tab's first, then the others) until row `id` is in
+   * `gallery`; false when it is not in the host gallery.
+   */
   loadGalleryUntil: (id: string) => Promise<boolean>
+  /**
+   * List the images in the gallery folder that have no gallery row again (deleted,
+   * then put back from the Recycle Bin), reload the gallery and say how many came back.
+   */
+  handleRescanGalleryFolder: () => Promise<void>
   setSelectedGalleryId: Dispatch<SetStateAction<string | null>>
   /** Select a real gallery item and leave follow-live stage mode. */
   selectGalleryItem: (id: string | null) => void
@@ -207,22 +245,28 @@ function createGalleryPaging(
   GallerySlice,
   "loadMoreGallery" | "loadGalleryUntil" | "setGalleryFilter"
 > {
-  // The page being fetched, so overlapping callers wait on one request.
-  let loadingMore: Promise<boolean> | null = null
+  // Each tab's page being fetched, so overlapping callers wait on one request.
+  const loadingMore = new Map<MediaCategory, Promise<boolean>>()
   // Bumped by every filter change; an answer for an older one is dropped.
   let filterSeq = 0
 
-  const fetchNextPage = async (cursor: PageCursor): Promise<boolean> => {
+  const fetchNextPage = async (
+    category: MediaCategory,
+    cursor: PageCursor
+  ): Promise<boolean> => {
     const filter = get().galleryFilter
     try {
       const page = await listGallery(
         cursor,
         GALLERY_PAGE_SIZE,
-        toHostFilter(filter)
+        toHostFilter(filter, category)
       )
       // A fresh first page (or another filter) landed meanwhile: this one belongs
       // to the old list.
-      if (get().galleryNext !== cursor || get().galleryFilter !== filter) {
+      if (
+        get().galleryPaging[category].next !== cursor ||
+        get().galleryFilter !== filter
+      ) {
         return false
       }
       set((s) => {
@@ -232,8 +276,12 @@ function createGalleryPaging(
           (x) => !known.has(x.id) && !isDeletePending(galleryDeleteKey(x.id))
         )
         return {
-          gallery: older.length > 0 ? [...s.gallery, ...older] : s.gallery,
-          galleryNext: page.next,
+          gallery:
+            older.length > 0 ? mergeNewestFirst(s.gallery, older) : s.gallery,
+          galleryPaging: {
+            ...s.galleryPaging,
+            [category]: pagingAfter(s.galleryPaging[category], page, cursor),
+          },
         }
       })
       return true
@@ -247,36 +295,40 @@ function createGalleryPaging(
   }
 
   return {
-    loadMoreGallery: () => {
-      if (loadingMore) return loadingMore
-      const cursor = get().galleryNext
+    loadMoreGallery: (category) => {
+      const tab = category ?? galleryTabFor(get().studioTab) ?? "image"
+      const loading = loadingMore.get(tab)
+      if (loading) return loading
+      const cursor = get().galleryPaging[tab].next
       if (!cursor) return Promise.resolve(false)
-      loadingMore = fetchNextPage(cursor).finally(() => {
-        loadingMore = null
+      const next = fetchNextPage(tab, cursor).finally(() => {
+        loadingMore.delete(tab)
       })
-      return loadingMore
+      loadingMore.set(tab, next)
+      return next
     },
 
     loadGalleryUntil: async (id) => {
-      while (!get().gallery.some((x) => x.id === id)) {
-        if (!get().galleryNext) return false
-        if (!(await get().loadMoreGallery())) return false
+      const first = galleryTabFor(get().studioTab) ?? "image"
+      const tabs = [first, ...GALLERY_TABS.filter((t) => t !== first)]
+      const listed = () => get().gallery.some((x) => x.id === id)
+      for (const tab of tabs) {
+        while (!listed() && get().galleryPaging[tab].next) {
+          if (!(await get().loadMoreGallery(tab))) return false
+        }
+        if (listed()) return true
       }
-      return true
+      return listed()
     },
 
     setGalleryFilter: async (filter) => {
       const seq = ++filterSeq
-      // Stop paging the old list: its cursor means nothing under the new filter.
-      set({ galleryFilter: filter, galleryNext: null })
+      // Stop paging the old list: its cursors mean nothing under the new filter.
+      set({ galleryFilter: filter, galleryPaging: NO_GALLERY_PAGING })
       try {
-        const page = await listGallery(
-          null,
-          GALLERY_PAGE_SIZE,
-          toHostFilter(filter)
-        )
+        const first = await listGalleryFirstPages(filter)
         if (seq !== filterSeq) return
-        const items = page.items.filter(
+        const items = first.items.filter(
           (x) => !isDeletePending(galleryDeleteKey(x.id))
         )
         const s = get()
@@ -284,12 +336,10 @@ function createGalleryPaging(
         // instead (a live preview, if any, keeps showing over it). With no match
         // it stays selected, so clearing the filter brings it back.
         const kept = items.some((x) => x.id === s.selectedGalleryId)
-        const top = kept
-          ? null
-          : items.find((x) => galleryItemCategory(x) === s.studioTab)
+        const top = kept ? null : items.find((x) => x.category === s.studioTab)
         set({
           gallery: items,
-          galleryNext: page.next,
+          galleryPaging: first.paging,
           ...(top ? { selectedGalleryId: top.id } : {}),
         })
         if (top) flushPersistImageSession()
@@ -313,7 +363,7 @@ export const createGallerySlice: StateCreator<
   gallery: [],
   galleryFilter: NO_GALLERY_FILTER,
   galleryLoaded: false,
-  galleryNext: null,
+  galleryPaging: NO_GALLERY_PAGING,
   selectedGalleryId: null,
   upscaleTarget: null,
 
@@ -322,8 +372,8 @@ export const createGallerySlice: StateCreator<
   setGalleryLoaded: (next) =>
     set((s) => ({ galleryLoaded: applySet(s.galleryLoaded, next) })),
 
-  setGalleryNext: (next) =>
-    set((s) => ({ galleryNext: applySet(s.galleryNext, next) })),
+  setGalleryPaging: (next) =>
+    set((s) => ({ galleryPaging: applySet(s.galleryPaging, next) })),
 
   ...createGalleryPaging(set, get),
 
@@ -550,6 +600,28 @@ export const createGallerySlice: StateCreator<
     else get().selectGalleryItem(step.id)
   },
 
+  handleRescanGalleryFolder: async () => {
+    try {
+      const { added, withMetadata } = await rescanGalleryFolder()
+      if (added === 0) {
+        notifyInfo(
+          "Nothing to add",
+          "Every image in the gallery folder is already in the gallery.",
+          RESCAN_TOAST_ID
+        )
+        return
+      }
+      await get().setGalleryFilter(get().galleryFilter)
+      notifySuccess(
+        `Added ${plural(added, "image")} back to the gallery`,
+        rescanDescription(added, withMetadata),
+        RESCAN_TOAST_ID
+      )
+    } catch (e) {
+      notifyHostError(e, "Couldn't rescan the gallery folder")
+    }
+  },
+
   handleCopyGalleryImage: async (id) => {
     try {
       await copyGalleryImageToClipboard(id)
@@ -707,7 +779,7 @@ export const createGallerySlice: StateCreator<
   },
 
   handleVaryGalleryImage: (item) => {
-    if (galleryItemCategory(item) !== "image") return
+    if (item.category !== "image") return
     const state = get()
     state.navigateTab("image")
     const recipe = parseGalleryRecipe(item)

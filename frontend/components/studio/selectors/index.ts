@@ -1,6 +1,8 @@
 export {
   selectTabBlueprints,
   selectTabGallery,
+  selectTabGalleryCount,
+  selectTabGalleryPaging,
   selectActiveSelectedId,
   selectActiveDetail,
   selectSelected,

@@ -310,7 +310,7 @@ Tables are **machine-local**. Catalog Blueprints are not authoritative rows here
 
 - **settings** - key/value: GPU vendor and NVIDIA build choice, one-off migration markers, … (provider tokens live in the OS credential store; which folder is the library lives in `data-root.json`)
 - **jobs** - GPU queue + status + params + queue order
-- **gallery_items** - outputs + thumbnails + generation metadata, a favourite flag, and Blueprint id and prompt read out of the metadata (generated columns) so the gallery filters from indexes; **gallery_search** is the FTS5 prompt index kept in step by triggers
+- **gallery_items** - outputs + thumbnails + generation metadata, a favourite flag, and Blueprint id, prompt and studio tab (`category`) read out of the metadata (generated columns) so the gallery filters, pages and counts each tab from indexes. Each saved PNG also carries its metadata in a text chunk, so "Rescan gallery folder" (Settings) can list an image put back from the Recycle Bin with its prompt; **gallery_search** is the FTS5 prompt index kept in step by triggers
 - **runtime_installs** - the installed ComfyUI: version, path, install state, process status, last start error
 - **download_jobs** / **download_steps** - the Downloads queue and each job's steps, with progress and errors
 - **model_assets** - the install ledger: one row per model file (path under the models folder, URL, size, SHA-256 when checked, completed time), written only after a download passed its checks and was renamed into place

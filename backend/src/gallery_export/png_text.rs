@@ -33,6 +33,34 @@ pub(crate) fn with_text(png: &[u8], keyword: &str, text: &str) -> Option<Vec<u8>
     Some(out)
 }
 
+/// The text `png` holds under `keyword`: from a `tEXt` chunk (Latin-1) or an uncompressed
+/// `iTXt` chunk (UTF-8), the two forms [`with_text`] writes. `None` when there is no such
+/// chunk, it is compressed, or `png` is not a well-formed PNG.
+pub(crate) fn text(png: &[u8], keyword: &str) -> Option<String> {
+    let chunks = chunks(png)?;
+    let chunk = chunks
+        .iter()
+        .find(|c| c.text_keyword() == Some(keyword.as_bytes()))?;
+    let body = &chunk.data[keyword.len() + 1..];
+    match &chunk.kind {
+        b"tEXt" => Some(body.iter().map(|&b| char::from(b)).collect()),
+        b"iTXt" => {
+            // Compression flag, method, then the language tag and translated keyword.
+            let (&compressed, rest) = body.split_first()?;
+            if compressed != 0 {
+                return None;
+            }
+            let mut rest = rest.get(1..)?;
+            for _ in 0..2 {
+                let nul = rest.iter().position(|&b| b == 0)?;
+                rest = &rest[nul + 1..];
+            }
+            String::from_utf8(rest.to_vec()).ok()
+        }
+        _ => None,
+    }
+}
+
 /// One chunk of a PNG file.
 struct Chunk<'a> {
     kind: [u8; 4],
@@ -199,6 +227,31 @@ pub(crate) mod tests {
         assert_eq!(texts.len(), 2);
         assert!(texts.contains(&("tEXt".into(), "parameters".into(), "new".into())));
         assert!(texts.contains(&("tEXt".into(), "prompt".into(), "{\"comfy\": 1}".into())));
+    }
+
+    #[test]
+    fn reads_back_the_text_it_wrote_in_either_form() {
+        let png = with_text(&tiny_png(), "prompt", "{\"comfy\": 1}").unwrap();
+        let latin = with_text(&png, "record", "café").unwrap();
+        assert_eq!(text(&latin, "record").as_deref(), Some("café"));
+        assert_eq!(text(&latin, "prompt").as_deref(), Some("{\"comfy\": 1}"));
+        let wide = with_text(&png, "record", "🦊 狐").unwrap();
+        assert_eq!(text(&wide, "record").as_deref(), Some("🦊 狐"));
+
+        assert_eq!(text(&tiny_png(), "record"), None, "no such chunk");
+        assert_eq!(text(&latin[..latin.len() - 6], "record"), None, "cut short");
+        assert_eq!(text(b"\xFF\xD8\xFF not a png", "record"), None);
+        // A compressed iTXt chunk is not read (nothing here writes one).
+        let mut data = b"record\0\x01\x00\0\0".to_vec();
+        data.extend_from_slice(b"zlib bytes");
+        let compressed = [
+            &SIGNATURE[..],
+            chunks(&tiny_png()).unwrap()[0].raw,
+            &chunk(b"iTXt", &data),
+            chunks(&tiny_png()).unwrap().last().unwrap().raw,
+        ]
+        .concat();
+        assert_eq!(text(&compressed, "record"), None);
     }
 
     #[test]

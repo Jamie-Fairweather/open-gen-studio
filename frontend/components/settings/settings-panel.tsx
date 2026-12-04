@@ -18,6 +18,7 @@ import {
 } from "@/components/settings/settings-gpu-card"
 import { SettingsLaunchCard } from "@/components/settings/settings-launch-card"
 import { SettingsModelsCard } from "@/components/settings/settings-models-card"
+import { SettingsGalleryCard } from "@/components/settings/settings-gallery-card"
 import { SettingsStorageCard } from "@/components/settings/settings-storage-card"
 import { SettingsSwitchCard } from "@/components/settings/settings-switch-card"
 import { SettingsTokenCard } from "@/components/settings/settings-token-card"
@@ -84,6 +85,8 @@ type SettingsPanelProps = {
   gpu: GpuInfo | null
   /** Storage just deleted Image to Prompt uploads; the panel drops one it was showing. */
   onToolUploadsCleaned?: () => void
+  /** List the gallery folder's images that are not in the gallery again; says how it went. */
+  onRescanGallery: () => Promise<void>
 }
 
 /** The ComfyUI build an NVIDIA choice installs. */
@@ -124,6 +127,7 @@ export function SettingsPanel({
   civitaiTokenReadError,
   gpu,
   onToolUploadsCleaned,
+  onRescanGallery,
 }: SettingsPanelProps) {
   const [pins, setPins] = useState<RuntimePinsStatus | null>(null)
   const [savedVendor, setSavedVendor] = useState<GpuVendor | null>(null)
@@ -277,6 +281,7 @@ export function SettingsPanel({
           />
           <SettingsModelsCard onBrowseModels={onBrowseModels} />
           <SettingsStorageCard onUploadsCleaned={onToolUploadsCleaned} />
+          <SettingsGalleryCard onRescan={onRescanGallery} />
           <SettingsComfyCard
             comfy={comfy}
             comfyHealthy={comfyHealthy}

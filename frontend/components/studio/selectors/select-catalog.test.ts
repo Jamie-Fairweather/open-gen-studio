@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest"
-import type { Blueprint, BlueprintDetail, GalleryItem } from "@/lib/host"
+import type {
+  Blueprint,
+  BlueprintDetail,
+  GalleryItem,
+  MediaCategory,
+} from "@/lib/host"
 import type { StudioStore } from "../studio-store-types"
 import {
   selectActiveArch,
@@ -104,6 +109,7 @@ describe("select-catalog", () => {
       metadataJson: JSON.stringify({ category: "image", values: { seed: 7 } }),
       createdAt: 0,
       favorite: false,
+      category: "image",
     }
     expect(selectTabGallery(s({ gallery: [g] }))).toEqual([g])
     expect(
@@ -339,6 +345,7 @@ describe("select-catalog", () => {
       metadataJson: JSON.stringify({ category: "image", values: { seed } }),
       createdAt: 0,
       favorite: false,
+      category: "image",
     })
     const gallery = [img("newest", 111), img("older", 222), img("random", 0)]
     expect(selectGallerySeed(s({ gallery, selectedGalleryId: "older" }))).toBe(
@@ -352,7 +359,7 @@ describe("select-catalog", () => {
   })
 
   it("filters a tab's gallery once per gallery array, not once per store change", () => {
-    const row = (id: string, category: string): GalleryItem => ({
+    const row = (id: string, category: MediaCategory): GalleryItem => ({
       id,
       jobId: null,
       path: `${id}.png`,
@@ -360,6 +367,7 @@ describe("select-catalog", () => {
       metadataJson: JSON.stringify({ category, prompt: id }),
       createdAt: 0,
       favorite: false,
+      category,
     })
     const gallery = [row("i1", "image"), row("v1", "video"), row("i2", "image")]
     const parse = vi.spyOn(JSON, "parse")
@@ -375,21 +383,22 @@ describe("select-catalog", () => {
         ).toBe(first)
         selectGallerySeed(s({ gallery }))
       }
-      expect(parse).toHaveBeenCalledTimes(3)
+      // Filtering reads each row's own category: only the seed reads metadata, once.
+      expect(parse).toHaveBeenCalledTimes(1)
 
       // Each tab keeps its own list.
       const video = selectTabGallery(s({ gallery, studioTab: "video" }))
       expect(video.map((g) => g.id)).toEqual(["v1"])
       expect(selectTabGallery(s({ gallery }))).toBe(first)
 
-      // A new gallery array (a row added) filters again, reusing parsed rows.
+      // A new gallery array (a row added) filters again, still parsing nothing.
       const grown = [row("i0", "image"), ...gallery]
       expect(selectTabGallery(s({ gallery: grown })).map((g) => g.id)).toEqual([
         "i0",
         "i1",
         "i2",
       ])
-      expect(parse).toHaveBeenCalledTimes(4)
+      expect(parse).toHaveBeenCalledTimes(1)
     } finally {
       parse.mockRestore()
     }

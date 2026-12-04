@@ -144,7 +144,8 @@ export function SettingsLaunchCard({
           </p>
           <p className="mt-0.5 text-muted-foreground">
             Saved PNGs won&apos;t carry your prompt and settings, so sharing an
-            image doesn&apos;t share them. The Gallery keeps its own copy.
+            image doesn&apos;t share them. The Gallery keeps its own copy, but
+            an image put back from the Recycle Bin comes back without them.
           </p>
         </div>
         <Switch

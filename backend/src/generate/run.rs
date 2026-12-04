@@ -393,6 +393,11 @@ pub(super) fn save_run_images(
     } = *run;
     let dir = gallery_day_dir(app)?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    // "Don't embed prompt in images" covers the app's own record as well as ComfyUI's.
+    let embed = {
+        let db = db.lock().map_err(|e| e.to_string())?;
+        comfy::LaunchOptions::load(&db).is_ok_and(|o| !o.disable_metadata)
+    };
 
     let save_one = |image: &ComfyImageRef| -> Result<GalleryItem, String> {
         let ext = Path::new(&image.filename)
@@ -406,6 +411,17 @@ pub(super) fn save_run_images(
             remove_comfy_output(runtime, image);
         }
         let meta = serde_json::to_string(&record(image)).map_err(|e| e.to_string())?;
+        // The file keeps its own copy of the record, so a rescan of the gallery folder can
+        // list it again with its prompt if its row is lost. Never worth losing the image over.
+        if embed {
+            if let Err(e) = crate::gallery_record::embed_record(&dest, &meta) {
+                log::warn!(
+                    "job {}: could not write the record into {}: {e}",
+                    job.id,
+                    dest.display()
+                );
+            }
+        }
         let thumb_path = write_gallery_thumbnail(app, &dest)
             .ok()
             .map(|p| p.display().to_string());

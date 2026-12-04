@@ -24,18 +24,32 @@ describe("gallery filter", () => {
     expect(isGalleryFiltered({ favoritesOnly: true })).toBe(true)
   })
 
-  it("sends the host a trimmed filter, without the menu's date choice", () => {
-    expect(toHostFilter(NO_GALLERY_FILTER)).toBeNull()
-    expect(toHostFilter({ query: "  " })).toBeNull()
+  it("sends the host one tab's trimmed filter, without the menu's date choice", () => {
+    expect(toHostFilter(NO_GALLERY_FILTER, "image")).toEqual({
+      category: "image",
+      query: null,
+      blueprintId: null,
+      since: null,
+      until: null,
+      favoritesOnly: false,
+    })
+    expect(toHostFilter({ query: "  " }, "video")).toMatchObject({
+      category: "video",
+      query: null,
+    })
     expect(
-      toHostFilter({
-        query: " red car ",
-        blueprintId: "",
-        range: "week",
-        since: 100,
-        favoritesOnly: true,
-      })
+      toHostFilter(
+        {
+          query: " red car ",
+          blueprintId: "",
+          range: "week",
+          since: 100,
+          favoritesOnly: true,
+        },
+        "audio"
+      )
     ).toEqual({
+      category: "audio",
       query: "red car",
       blueprintId: null,
       since: 100,

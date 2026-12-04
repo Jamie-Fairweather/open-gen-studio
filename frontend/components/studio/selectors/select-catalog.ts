@@ -1,5 +1,4 @@
 import {
-  galleryItemCategory,
   parseGalleryRecipe,
   type Blueprint,
   type BlueprintDetail,
@@ -7,6 +6,7 @@ import {
   type LoraStackEntry,
 } from "@/lib/host"
 import { lockedSeed } from "@/lib/blueprint-helpers"
+import { galleryTabFor, type GalleryTabPaging } from "@/lib/gallery-pages"
 import { loraRunsOn, skippedLoraStack } from "@/lib/generate-lane"
 import type { StudioStore } from "../studio-store-types"
 import {
@@ -48,10 +48,27 @@ export function selectTabGallery(s: StudioStore): GalleryItem[] {
   let items = byTab.get(s.studioTab)
   if (!items) {
     const tab = s.studioTab
-    items = s.gallery.filter((item) => galleryItemCategory(item) === tab)
+    items = s.gallery.filter((item) => item.category === tab)
     byTab.set(tab, items)
   }
   return items
+}
+
+/** Paging of the gallery the active studio tab shows; null on tabs with no gallery rail. */
+export function selectTabGalleryPaging(
+  s: StudioStore
+): GalleryTabPaging | null {
+  if (s.studioTab === "tools") return null
+  const tab = galleryTabFor(s.studioTab)
+  return tab ? s.galleryPaging[tab] : null
+}
+
+/**
+ * How many images the active tab's gallery holds under the filter, loaded or not:
+ * the rail's exact count while older pages are still on the host.
+ */
+export function selectTabGalleryCount(s: StudioStore): number {
+  return selectTabGallery(s).length + (selectTabGalleryPaging(s)?.unloaded ?? 0)
 }
 
 /** Selected blueprint id if it exists in the tab list; otherwise the tab fallback. */
@@ -124,7 +141,7 @@ export function selectStageStep(
  */
 export function selectCanStepStage(s: StudioStore, delta: 1 | -1): boolean {
   if (selectStageStep(s, delta)) return true
-  if (delta < 0 || s.galleryNext === null) return false
+  if (delta < 0 || !selectTabGalleryPaging(s)?.next) return false
   return selectShowLiveStage(s) || selectPreviewItem(s) !== null
 }
 

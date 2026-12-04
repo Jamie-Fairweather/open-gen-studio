@@ -153,32 +153,82 @@ pub(crate) fn run_next_job(app: &AppHandle) {
         // Paused or cancelled between the pick and the claim: that request wins.
         return;
     }
-    let _settle = FailIfUnwinding {
-        db: &state.db,
-        job_id: &job.id,
-    };
-    emit_snapshot(app);
 
     // Every stored spec came from a row, so this only fails for a row a later build dropped:
     // its steps still run, with nobody told how they went.
     let row = catalog::row(&job.spec)
         .inspect_err(|e| log::warn!("download {}: {e}", job.id))
         .ok();
-    if let Some(row) = &row {
-        row.on_start(app);
-    }
 
-    let end = drive_job(
+    run_claimed(
         &state.db,
         &job.id,
-        &job_control,
-        &mut AppSteps {
-            app,
-            job_id: &job.id,
-            control: &job_control,
+        || {
+            emit_snapshot(app);
+            if let Some(row) = &row {
+                row.on_start(app);
+            }
+            drive_job(
+                &state.db,
+                &job.id,
+                &job_control,
+                &mut AppSteps {
+                    app,
+                    job_id: &job.id,
+                    control: &job_control,
+                },
+            )
         },
+        |end| finish_job(app, row.as_deref(), end),
     );
-    finish_job(app, row.as_deref(), &end);
+}
+
+/// Run a claimed job: `work` (the row's start hook, then the steps), then `finish` with how it
+/// ended. `finish` runs even when `work` panics outside the steps (a step's own panic already
+/// fails just that step): the job is failed, and `finish` hears [`JobEnd::Failed`]. So the
+/// row always learns how its job ended, and lets go of what its start took: the runtime row
+/// releases the GPU-lane hold it took at the start (a pause keeps it, as the job has not ended).
+fn run_claimed(
+    db: &Mutex<Db>,
+    job_id: &str,
+    work: impl FnOnce() -> JobEnd,
+    finish: impl FnOnce(&JobEnd),
+) {
+    let end = panic::catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|payload| {
+        let detail = panic_text(payload.as_ref());
+        log::error!("download worker crashed running {job_id}: {detail}");
+        end_after_crash(db, job_id, &detail)
+    });
+    finish(&end);
+}
+
+/// How a job ended when the worker crashed outside its steps. A job still `running` (or
+/// `queued`) is failed, with the step it was on, so it doesn't read "running" with nobody
+/// running it until the next launch. A job whose end was already recorded keeps it.
+fn end_after_crash(db: &Mutex<Db>, job_id: &str, detail: &str) -> JobEnd {
+    let (job, running_step) = {
+        let db = lock_db(db);
+        let job = db.get_download_job(job_id).ok().flatten();
+        let running_step = db.list_download_steps(job_id).ok().and_then(|steps| {
+            steps
+                .into_iter()
+                .find(|s| s.status == DownloadStatus::Running)
+                .map(|s| s.id)
+        });
+        (job, running_step)
+    };
+    match job.map(|job| (job.status, job.error)) {
+        Some((DownloadStatus::Done, _)) => JobEnd::Done,
+        Some((DownloadStatus::Paused, _)) => JobEnd::Paused,
+        Some((DownloadStatus::Cancelled, _)) => JobEnd::Cancelled,
+        Some((DownloadStatus::Error, error)) => JobEnd::Failed(error.unwrap_or_default()),
+        _ => fail_job(
+            db,
+            job_id,
+            running_step.as_deref(),
+            &format!("The download worker crashed: {detail}"),
+        ),
+    }
 }
 
 /// Tell the row and the screens how its job ended.
@@ -203,34 +253,6 @@ fn finish_job(app: &AppHandle, row: Option<&dyn CatalogRow>, end: &JobEnd) {
             row.on_done(app, end);
         }
         emit_snapshot(app);
-    }
-}
-
-/// Fails a claimed job that is still `running` when the worker unwinds from a panic outside
-/// its steps, so it doesn't read "running" with nobody running it until the next launch.
-struct FailIfUnwinding<'a> {
-    db: &'a Mutex<Db>,
-    job_id: &'a str,
-}
-
-impl Drop for FailIfUnwinding<'_> {
-    fn drop(&mut self) {
-        if !thread::panicking() {
-            return;
-        }
-        let db = lock_db(self.db);
-        let running = db
-            .get_download_job(self.job_id)
-            .ok()
-            .flatten()
-            .is_some_and(|job| job.status == DownloadStatus::Running);
-        if running {
-            let _ = db.update_download_job_status(
-                self.job_id,
-                DownloadStatus::Error,
-                Some("The download worker crashed (see the log)"),
-            );
-        }
     }
 }
 
@@ -442,6 +464,7 @@ mod tests {
     use crate::download_manager::DownloadSpec;
     use crate::providers::{ProviderKind, TEST_CIVITAI_KEY};
     use crate::recipe::RecipeArch;
+    use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
     use std::net::TcpListener;
     use std::path::PathBuf;
@@ -781,29 +804,131 @@ mod tests {
         assert_eq!(t.job_status(&job), "error");
     }
 
+    /// A stand-in for the runtime row's GPU-lane hold: taken by its start hook, released by
+    /// its end hook unless the job only paused (as `finish_job` does).
+    #[derive(Default)]
+    struct LaneHold {
+        held: Cell<bool>,
+        ends: RefCell<Vec<JobEnd>>,
+    }
+
+    impl LaneHold {
+        fn take(&self) {
+            self.held.set(true);
+        }
+
+        fn finish(&self, end: &JobEnd) {
+            if *end != JobEnd::Paused {
+                self.held.set(false);
+            }
+            self.ends.borrow_mut().push(end.clone());
+        }
+    }
+
     #[test]
-    fn a_panic_outside_the_steps_does_not_leave_the_job_running() {
+    fn a_panic_outside_the_steps_fails_the_job_and_still_releases_its_hold() {
+        // e.g. sending the queue snapshot panics after the runtime row took the lane.
         let t = TestDb::new();
         let job = t.job("queued", &["a"]);
         assert!(claim(&t.db, &job));
-        let caught = panic::catch_unwind(AssertUnwindSafe(|| {
-            let _settle = FailIfUnwinding {
-                db: &t.db,
-                job_id: &job,
-            };
-            panic!("emit failed");
-        }));
-        assert!(caught.is_err());
+        let hold = LaneHold::default();
+        run_claimed(
+            &t.db,
+            &job,
+            || {
+                hold.take();
+                panic!("emit failed");
+            },
+            |end| hold.finish(end),
+        );
+        assert!(!hold.held.get(), "the lane is free again without a restart");
+        let ends = hold.ends.take();
+        assert!(
+            matches!(ends.as_slice(), [JobEnd::Failed(e)] if e.contains("emit failed")),
+            "{ends:?}"
+        );
         assert_eq!(t.job_status(&job), "error");
+    }
 
-        // Without a panic the guard leaves the row alone.
-        let other = t.job("queued", &["a"]);
-        assert!(claim(&t.db, &other));
-        drop(FailIfUnwinding {
-            db: &t.db,
-            job_id: &other,
+    #[test]
+    fn a_crash_between_steps_fails_the_step_it_was_on() {
+        let t = TestDb::new();
+        let job = t.job("queued", &["a", "b"]);
+        assert!(claim(&t.db, &job));
+        let hold = LaneHold::default();
+        run_claimed(
+            &t.db,
+            &job,
+            || {
+                hold.take();
+                // The step was marked running, then telling the screens panicked.
+                t.db()
+                    .update_download_step_status(
+                        &format!("{job}-a"),
+                        DownloadStatus::Running,
+                        None,
+                        None,
+                        None,
+                    )
+                    .unwrap();
+                panic!("snapshot failed");
+            },
+            |end| hold.finish(end),
+        );
+        assert!(!hold.held.get());
+        assert_eq!(t.job_status(&job), "error");
+        let s = t.steps(&job);
+        assert_eq!((s["a"], s["b"]), ("error", "queued"));
+    }
+
+    #[test]
+    fn a_crash_after_the_end_was_recorded_keeps_that_end() {
+        let t = TestDb::new();
+        let job = t.job("queued", &["a"]);
+        assert!(claim(&t.db, &job));
+        let control = JobControl::new();
+        let hold = LaneHold::default();
+        run_claimed(
+            &t.db,
+            &job,
+            || {
+                hold.take();
+                drive_job(&t.db, &job, &control, &mut Scripted::new(&control));
+                panic!("late panic");
+            },
+            |end| hold.finish(end),
+        );
+        assert_eq!(hold.ends.take(), [JobEnd::Done]);
+        assert!(!hold.held.get());
+        assert_eq!(t.job_status(&job), "done");
+    }
+
+    #[test]
+    fn a_paused_job_keeps_its_hold_until_it_ends() {
+        let t = TestDb::new();
+        let job = t.job("queued", &["a", "b"]);
+        let control = JobControl::new();
+        let _registered = control::register(&job, &control);
+        assert!(claim(&t.db, &job));
+        let hold = LaneHold::default();
+        let mut steps = Scripted::new(&control).on("a", |c| {
+            c.pause();
+            c.check()
         });
-        assert_eq!(t.job_status(&other), "running");
+        run_claimed(
+            &t.db,
+            &job,
+            || {
+                hold.take();
+                drive_job(&t.db, &job, &control, &mut steps)
+            },
+            |end| hold.finish(end),
+        );
+        assert_eq!(hold.ends.take(), [JobEnd::Paused]);
+        assert!(
+            hold.held.get(),
+            "a paused runtime install still holds the lane"
+        );
     }
 
     #[test]

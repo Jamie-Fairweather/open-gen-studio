@@ -3,6 +3,8 @@
 mod app_paths;
 mod archive_zip;
 mod asset_scope;
+#[cfg(windows)]
+mod authenticode;
 mod blueprints;
 mod comfy;
 mod commands;

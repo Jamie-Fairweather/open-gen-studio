@@ -95,14 +95,16 @@ pub fn single_top_level_dir(dir: &Path) -> Result<PathBuf, String> {
     }
 }
 
-/// Download a zip URL and extract into `extract_to`.
+/// Download a zip URL, check it against `sha256`, and extract into `extract_to`.
 ///
 /// # Errors
 /// [`StepError::Paused`] / [`StepError::Cancelled`] when the job is stopped during the
-/// download or the unpack; [`StepError::Failed`] otherwise.
+/// download or the unpack; [`StepError::Failed`] otherwise, including a zip whose hash
+/// doesn't match (it is deleted, never unpacked).
 pub fn download_and_extract_zip(
     app: &AppHandle,
     url: &str,
+    sha256: &str,
     zip_dest: &Path,
     extract_to: &Path,
 ) -> Result<(), StepError> {
@@ -113,7 +115,7 @@ pub fn download_and_extract_zip(
         fs::remove_dir_all(extract_to).map_err(|e| e.to_string())?;
     }
     fs::create_dir_all(extract_to).map_err(|e| e.to_string())?;
-    download::download_file(app, url, zip_dest, None)?;
+    download::download_file(app, url, zip_dest, Some(sha256))?;
     extract_zip(zip_dest, extract_to)?;
     let _ = fs::remove_file(zip_dest);
     Ok(())

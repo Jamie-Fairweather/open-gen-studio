@@ -27,7 +27,8 @@
       "role": "checkpoint",
       "filename": "NoobAI-XL-Vpred-v1.0.safetensors",
       "path": "checkpoints",
-      "url": "https://huggingface.co/Laxhar/noobai-XL-Vpred-1.0/resolve/main/NoobAI-XL-Vpred-v1.0.safetensors"
+      "url": "https://huggingface.co/Laxhar/noobai-XL-Vpred-1.0/resolve/main/NoobAI-XL-Vpred-v1.0.safetensors",
+      "sha256": "ea349eeae87ca8d25ba902c93810f7ca83e5c82f920edf12f273af004ae02819"
     }
   ]
 }

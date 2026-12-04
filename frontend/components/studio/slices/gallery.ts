@@ -228,6 +228,11 @@ export type GallerySlice = {
    * shape. The active Blueprint stays; Generate when ready.
    */
   handleVaryGalleryImage: (item: GalleryItem) => void
+  /**
+   * Inpaint or outpaint a gallery image: start from it as Vary does, then open
+   * the mask editor over it.
+   */
+  handleInpaintGalleryImage: (item: GalleryItem) => void
   /** The gallery image the Upscale dialog is open for; null while it is closed. */
   upscaleTarget: GalleryItem | null
   /** Open the Upscale dialog for a gallery image (a stable callback for every tile). */
@@ -360,6 +365,30 @@ function createGalleryPaging(
       }
     },
   }
+}
+
+/**
+ * Start the next Generate from a gallery image (Vary, and inpaint on top): on
+ * the Image tab, with its prompt when it has one and the size matched to its
+ * shape. False for anything but an image.
+ */
+function startFromGalleryImage(
+  get: () => StudioStore,
+  item: GalleryItem
+): boolean {
+  if (item.category !== "image") return false
+  const state = get()
+  state.navigateTab("image")
+  const recipe = parseGalleryRecipe(item)
+  // Its own size says its shape at once; without one, the prompt bar matches
+  // it when the picture loads.
+  const width = Number(recipe?.values.width)
+  const height = Number(recipe?.values.height)
+  const known = width > 0 && height > 0
+  state.setStartImage({ path: item.path, sourceId: item.id, fitted: known })
+  if (known) state.applySize(aspectIdFromSize(width, height), state.sideLength)
+  if (recipe?.prompt) state.setPrompt(recipe.prompt)
+  return true
 }
 
 /** Zustand slice: gallery list, selection, ingest, and reuse from a result. */
@@ -815,24 +844,17 @@ export const createGallerySlice: StateCreator<
   },
 
   handleVaryGalleryImage: (item) => {
-    if (item.category !== "image") return
-    const state = get()
-    state.navigateTab("image")
-    const recipe = parseGalleryRecipe(item)
-    // Its own size says its shape at once; without one, the prompt bar matches
-    // it when the picture loads.
-    const width = Number(recipe?.values.width)
-    const height = Number(recipe?.values.height)
-    const known = width > 0 && height > 0
-    state.setStartImage({ path: item.path, sourceId: item.id, fitted: known })
-    if (known)
-      state.applySize(aspectIdFromSize(width, height), state.sideLength)
-    if (recipe?.prompt) state.setPrompt(recipe.prompt)
+    if (!startFromGalleryImage(get, item)) return
     notifySuccess(
       "Varying this image",
       "Set how much to change in the prompt bar, then Generate.",
       REUSE_TOAST_ID
     )
+  },
+
+  handleInpaintGalleryImage: (item) => {
+    if (!startFromGalleryImage(get, item)) return
+    get().setInpaintEditorOpen(true)
   },
 
   openUpscaleDialog: (item) => set({ upscaleTarget: item }),

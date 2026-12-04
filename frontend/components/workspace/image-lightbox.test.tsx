@@ -321,6 +321,7 @@ describe("ImageLightbox info panel and actions", () => {
     scheduler: "karras",
     loras: [{ name: "Film Grain", strength: 0.8 }],
     varyStrength: null,
+    varyMode: null,
     controlNet: null,
     source: null,
   }
@@ -481,6 +482,25 @@ describe("ImageLightbox info panel and actions", () => {
     expect(onOpenChange).toHaveBeenLastCalledWith(false)
   })
 
+  it("hands the image to the mask editor and closes", async () => {
+    const onOpenChange = vi.fn()
+    const onInpaint = vi.fn()
+    render(
+      <ImageLightbox
+        open
+        onOpenChange={onOpenChange}
+        src="/a.png"
+        info={info}
+        onInpaint={onInpaint}
+      />
+    )
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Inpaint or outpaint" })
+    )
+    expect(onInpaint).toHaveBeenCalledTimes(1)
+    expect(onOpenChange).toHaveBeenLastCalledWith(false)
+  })
+
   it("offers no Reuse, Upscale, Vary or Delete without the actions", async () => {
     render(<ImageLightbox open onOpenChange={vi.fn()} src="/a.png" />)
     await screen.findByAltText("Generated image")
@@ -489,6 +509,7 @@ describe("ImageLightbox info panel and actions", () => {
       "Reuse all settings",
       "Upscale or refine",
       "Vary",
+      "Inpaint or outpaint",
       "Delete image",
     ]) {
       expect(screen.queryByRole("button", { name })).toBeNull()

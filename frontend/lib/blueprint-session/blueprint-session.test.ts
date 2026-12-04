@@ -45,6 +45,8 @@ function imageSource(
     selectedGalleryId: null,
     followLive: true,
     batchCount: 1,
+    startImage: null,
+    varyStrength: 0.6,
     ...partial,
   }
 }
@@ -135,6 +137,65 @@ describe("image session parse/serialize", () => {
     expect(parseImageSessionFields({ batchCount: "4" }).batchCount).toBe(1)
     expect(parseImageSessionFields({ batchCount: 0 }).batchCount).toBe(1)
     expect(parseImageSessionFields({ batchCount: 50 }).batchCount).toBe(8)
+  })
+
+  it("keeps the Vary start image, its mask and outpaint, and the strength", () => {
+    const ser = serializeImageSession(
+      imageSource({
+        startImage: {
+          path: "C:/lib/prompt-tools/upload_a.png",
+          sourceId: null,
+          fitted: false,
+          maskPath: "C:/lib/prompt-tools/upload_m.png",
+          outpaint: { left: 64 },
+        },
+        varyStrength: 0.8,
+      })
+    )
+    expect(ser.startImage).toEqual({
+      path: "C:/lib/prompt-tools/upload_a.png",
+      sourceId: null,
+      maskPath: "C:/lib/prompt-tools/upload_m.png",
+      outpaint: { left: 64, top: 0, right: 0, bottom: 0, feathering: 40 },
+    })
+    expect(ser.varyStrength).toBe(0.8)
+    // Back through JSON, as the host stores it.
+    const parsed = parseImageSessionFields(JSON.parse(JSON.stringify(ser)))
+    expect(parsed.startImage).toEqual(ser.startImage)
+    expect(parsed.varyStrength).toBe(0.8)
+
+    // A plain Vary saves no mask or outpaint; none at all saves null.
+    expect(
+      serializeImageSession(
+        imageSource({
+          startImage: { path: "C:/g/a.png", sourceId: "g1", fitted: true },
+        })
+      ).startImage
+    ).toEqual({
+      path: "C:/g/a.png",
+      sourceId: "g1",
+      maskPath: null,
+      outpaint: null,
+    })
+    expect(serializeImageSession(imageSource()).startImage).toBeNull()
+  })
+
+  it("reads a missing or junk start image as none, and a bad strength as the default", () => {
+    // Sessions saved before the field existed.
+    expect(parseImageSessionFields({}).startImage).toBeNull()
+    expect(parseImageSessionFields({}).varyStrength).toBe(0.6)
+    for (const startImage of [null, "a.png", [], { path: "" }, { path: 7 }]) {
+      expect(parseImageSessionFields({ startImage }).startImage).toBeNull()
+    }
+    expect(
+      parseImageSessionFields({
+        startImage: { path: "a.png", sourceId: 3, maskPath: "", outpaint: [] },
+      }).startImage
+    ).toEqual({ path: "a.png", sourceId: null, maskPath: null, outpaint: null })
+    expect(parseImageSessionFields({ varyStrength: 9 }).varyStrength).toBe(1)
+    expect(parseImageSessionFields({ varyStrength: "x" }).varyStrength).toBe(
+      0.6
+    )
   })
 
   it("records the loaded Blueprint and only fits that one", () => {

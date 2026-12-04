@@ -1,6 +1,12 @@
 "use client"
 
-import { ChevronDownIcon, ImagePlusIcon, XIcon } from "lucide-react"
+import {
+  BrushIcon,
+  ChevronDownIcon,
+  ImagePlusIcon,
+  ShuffleIcon,
+  XIcon,
+} from "lucide-react"
 import { useRef, type ChangeEvent } from "react"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverPopup, PopoverTrigger } from "@/components/ui/popover"
@@ -10,8 +16,10 @@ import { ACCEPTED_IMAGE_TYPES } from "@/lib/host/raw-image"
 import {
   IMG2IMG_DENOISE_MAX,
   IMG2IMG_DENOISE_MIN,
+  VARY_MODE_LABEL,
   VARY_STRENGTH_STEP,
   formatVaryStrength,
+  type VaryMode,
 } from "@/lib/vary"
 
 type StartImageControlProps = {
@@ -27,12 +35,31 @@ type StartImageControlProps = {
   onClear: () => void
   /** The start image's pixel size, once it has loaded. */
   onImageSize?: (width: number, height: number) => void
+  /** What the start image does: a Vary, or (with a mask or outpaint) an inpaint or outpaint. */
+  mode?: VaryMode
+  /**
+   * Open the mask editor (inpaint and outpaint). Omitted: the Blueprint's arch
+   * can't repaint part of an image, so the control offers no editor.
+   */
+  onEditMask?: () => void
+  /** Drop the mask and outpaint, to vary the whole image again. */
+  onClearMask?: () => void
+  /** The arch's name, to say why a mask set before is not used. */
+  archLabel?: string | null
+}
+
+/** How the control says what it does, for screen readers. */
+const MODE_SAYS: Record<VaryMode, string> = {
+  vary: "starts from an image",
+  inpaint: "repaints part of an image",
+  outpaint: "grows the image’s canvas",
 }
 
 /**
  * The prompt bar's Vary control. With no start image it is a button that picks
  * one (an image can also be dropped on the bar, or sent from the gallery). With
- * one, it shows the image and opens the strength slider, Change and Remove.
+ * one, it shows the image and opens the strength slider, the mask editor
+ * (inpaint and outpaint, when the Blueprint can), Change and Remove.
  */
 export function StartImageControl({
   src,
@@ -42,10 +69,17 @@ export function StartImageControl({
   onFile,
   onClear,
   onImageSize,
+  mode = "vary",
+  onEditMask,
+  onClearMask,
+  archLabel = null,
 }: StartImageControlProps) {
   const fileRef = useRef<HTMLInputElement>(null)
   const pick = () => fileRef.current?.click()
   const percent = formatVaryStrength(strength)
+  // A mask on a Blueprint that can't inpaint is not sent: the whole image varies.
+  const shownMode: VaryMode = onEditMask ? mode : "vary"
+  const label = VARY_MODE_LABEL[shownMode]
 
   const onFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -100,7 +134,7 @@ export function StartImageControl({
               variant="secondary"
               className="rounded-full ps-1.5"
               disabled={disabled}
-              aria-label={`Vary: starts from an image, ${percent} changed`}
+              aria-label={`${label}: ${MODE_SAYS[shownMode]}, ${percent} changed`}
             />
           }
         >
@@ -116,7 +150,9 @@ export function StartImageControl({
               )
             }
           />
-          <span className="tabular-nums">Vary · {percent}</span>
+          <span className="tabular-nums">
+            {label} · {percent}
+          </span>
           <ChevronDownIcon className="size-3.5 opacity-60" />
         </PopoverTrigger>
         <PopoverPopup
@@ -155,10 +191,44 @@ export function StartImageControl({
                 }}
               />
               <p className="text-2xs text-muted-foreground">
-                Low keeps the picture close to this one. High redraws most of
-                it.
+                {shownMode === "vary"
+                  ? "Low keeps the picture close to this one. High redraws most of it."
+                  : "How much of the painted part (and the new border) is redrawn. Outside it the picture is kept."}
               </p>
             </div>
+            {onEditMask || mode !== "vary" ? (
+              <div className="flex flex-col gap-1.5 border-t border-border/60 pt-3">
+                {onEditMask ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={onEditMask}
+                  >
+                    <BrushIcon className="size-3.5" />
+                    {mode === "vary"
+                      ? "Inpaint or outpaint"
+                      : "Edit mask and canvas"}
+                  </Button>
+                ) : (
+                  <p className="text-2xs text-muted-foreground">
+                    {archLabel ?? "These"} models can&apos;t repaint part of an
+                    image, so the whole image is varied.
+                  </p>
+                )}
+                {mode !== "vary" && onClearMask ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={onClearMask}
+                  >
+                    <ShuffleIcon className="size-3.5" />
+                    Vary the whole image
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
             <div className="flex gap-1.5 border-t border-border/60 pt-3">
               <Button
                 type="button"

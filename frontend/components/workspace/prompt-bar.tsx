@@ -15,6 +15,7 @@ import type { CSSProperties, DragEvent, KeyboardEvent } from "react"
 import { useEffect, useId, useState } from "react"
 import { useShallow } from "zustand/react/shallow"
 import {
+  selectActiveArch,
   selectCanGenerate,
   selectGenerateLane,
   selectHasNegativePrompt,
@@ -40,7 +41,13 @@ import { GENERATE_BATCH_MAX, type GenerateLaneView } from "@/lib/generate-lane"
 import { gallerySrc, type PromptEntry } from "@/lib/host"
 import { hasStyle, PROMPT_STYLES, toggleStyle } from "@/lib/prompt-styles"
 import { cn } from "@/lib/utils"
-import { IMG2IMG_DENOISE_DEFAULT } from "@/lib/vary"
+import {
+  IMG2IMG_DENOISE_DEFAULT,
+  varyMode as startImageMode,
+  type VaryMode,
+} from "@/lib/vary"
+import { inpaintSupported } from "@/lib/inpaint"
+import { archLabel as archDisplayName } from "@/lib/arch"
 import { PromptLibrary } from "./prompt-library"
 import { StartImageControl } from "./start-image-control"
 
@@ -101,6 +108,14 @@ type PromptBarProps = {
   onClearStartImage?: () => void
   /** The start image's pixel size, once it has loaded. */
   onStartImageSize?: (width: number, height: number) => void
+  /** What the start image does: a Vary, an inpaint or an outpaint. */
+  varyMode?: VaryMode
+  /** Open the mask editor. Omitted: the Blueprint can't inpaint. */
+  onEditStartImageMask?: () => void
+  /** Drop the start image's mask and outpaint. */
+  onClearStartImageMask?: () => void
+  /** The Blueprint's arch name, for saying it can't inpaint. */
+  archLabel?: string | null
 }
 
 /** True when a drag carries files (not text or a link). */
@@ -139,6 +154,10 @@ export function PromptBar({
   onVaryStrengthChange,
   onClearStartImage,
   onStartImageSize,
+  varyMode = "vary",
+  onEditStartImageMask,
+  onClearStartImageMask,
+  archLabel = null,
 }: PromptBarProps) {
   const promptEmpty = !prompt.trim()
   // Any generate on the lane (running, paused or waiting): a new one queues behind it.
@@ -556,6 +575,10 @@ export function PromptBar({
               onFile={onStartImageFile}
               onClear={() => onClearStartImage?.()}
               onImageSize={onStartImageSize}
+              mode={varyMode}
+              onEditMask={onEditStartImageMask}
+              onClearMask={onClearStartImageMask}
+              archLabel={archLabel}
             />
           ) : null}
 
@@ -762,9 +785,11 @@ export function StudioPromptBar() {
       setStartImage: s.setStartImage,
       fitSizeToStartImage: s.fitSizeToStartImage,
       handleStartImageFile: s.handleStartImageFile,
+      setInpaintEditorOpen: s.setInpaintEditorOpen,
     }))
   )
   const startImage = prompt.canVary ? prompt.startImage : null
+  const activeArch = useStudioSelector(selectActiveArch)
 
   return (
     <PromptBar
@@ -812,6 +837,22 @@ export function StudioPromptBar() {
           prompt.fitSizeToStartImage(startImage.path, width, height)
         }
       }}
+      varyMode={startImage ? startImageMode(startImage) : "vary"}
+      onEditStartImageMask={
+        inpaintSupported(activeArch)
+          ? () => prompt.setInpaintEditorOpen(true)
+          : undefined
+      }
+      onClearStartImageMask={() => {
+        if (startImage) {
+          prompt.setStartImage({
+            ...startImage,
+            maskPath: null,
+            outpaint: null,
+          })
+        }
+      }}
+      archLabel={activeArch ? archDisplayName(activeArch) : null}
     />
   )
 }

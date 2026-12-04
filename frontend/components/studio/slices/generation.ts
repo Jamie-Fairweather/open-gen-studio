@@ -18,10 +18,19 @@ import { notifyHostError } from "@/lib/host-error"
 import { notify, notifyError, notifyInfo } from "@/lib/notify"
 import {
   IMG2IMG_DENOISE_DEFAULT,
+  IMG2IMG_DENOISE_MAX,
   clampVaryStrength,
+  flowNeeds,
+  varyMode,
   varyRequest,
   type StartImage,
 } from "@/lib/vary"
+import {
+  clampOutpaint,
+  outpaintGrows,
+  outpaintedSize,
+  type InpaintEdit,
+} from "@/lib/inpaint"
 import { isInstalled, resolveUpscaleModelId } from "@/lib/blueprint-helpers"
 import { needsControlNetModel } from "@/lib/controlnet"
 import {
@@ -100,18 +109,30 @@ export type GenerationSlice = {
   setBatchCount: Dispatch<SetStateAction<number>>
   /**
    * The image the next Generate starts from (a Vary), or null to start from
-   * noise. Kept for this session only: an upload it names is deleted at launch.
+   * noise; with its inpaint mask and outpaint, if any. Saved with the session,
+   * so it (and a dropped image's upload) is still there after a restart.
    */
   startImage: StartImage | null
   /** How much of the start image a Vary redraws (`IMG2IMG_DENOISE_MIN` to 1). */
   varyStrength: number
   /**
-   * Start from `image`, or from noise again (null). A dropped image the Studio
-   * lets go of is deleted, unless a queued job still reads it.
+   * Start from `image`, or from noise again (null). A dropped image or a mask
+   * the Studio lets go of is deleted, unless a queued job still reads it.
    */
   setStartImage: (image: StartImage | null) => void
   /** Set the Vary strength; out-of-range values are clamped. */
   setVaryStrength: (strength: number) => void
+  /** The inpaint mask editor is open over the start image. */
+  inpaintEditorOpen: boolean
+  /** Open or close the mask editor; it only opens with a start image set. */
+  setInpaintEditorOpen: (open: boolean) => void
+  /**
+   * Keep what the mask editor hands back on the start image: save a newly
+   * painted mask, and set the outpaint. The first mask or outpaint sets the
+   * strength to 100% (its area is painted afresh), and the size's shape follows
+   * the grown canvas, so the outpaint isn't cropped.
+   */
+  applyInpaint: (edit: InpaintEdit) => Promise<void>
   /**
    * The start image's pixels are known: match the size's aspect to it once, so
    * the Vary isn't cropped. Later calls (or another image's size) do nothing.
@@ -143,6 +164,7 @@ export const createGenerationSlice: StateCreator<
     batchCount: 1,
     startImage: null,
     varyStrength: IMG2IMG_DENOISE_DEFAULT,
+    inpaintEditorOpen: false,
     followLive: true,
     livePreviewSrc: null,
     pendingPreviewSrc: null,
@@ -233,6 +255,7 @@ export const createGenerationSlice: StateCreator<
         controlModel: state.controlModel,
         controlStrength: state.controlStrength,
       }
+      const needs = flowNeeds(activeDetail?.flowType, varyRequest(payloadInput))
       const submit = planGenerateSubmit({
         catalogReady: state.blueprintsLoaded,
         blueprintId: selected?.id ?? null,
@@ -249,8 +272,8 @@ export const createGenerationSlice: StateCreator<
           ...payloadInput,
           upscaleModels: state.upscaleModels,
         }),
-        needsStartImage:
-          activeDetail?.flowType === "img2img" && !varyRequest(payloadInput),
+        needsStartImage: needs === "start-image",
+        needsMask: needs === "mask",
         needsControlNetModel: needsControlNetModel(payloadInput),
       })
       if (submit.action === "wait-catalog") {
@@ -312,6 +335,15 @@ export const createGenerationSlice: StateCreator<
         notifyInfo(
           "Pick an image first",
           "This blueprint starts from an image. Drop one on the prompt bar, or use Vary on a gallery image.",
+          "generate"
+        )
+        return
+      }
+      if (submit.action === "need-mask") {
+        set({ inpaintEditorOpen: true })
+        notifyInfo(
+          "Paint where to change",
+          "This blueprint repaints part of an image. Paint over that part, or extend the canvas, then Generate.",
           "generate"
         )
         return
@@ -410,16 +442,77 @@ export const createGenerationSlice: StateCreator<
 
     setStartImage: (image) => {
       const was = get().startImage
-      set({ startImage: image })
-      // Only a dropped image is ours to delete; the host also keeps one a queued
-      // Vary still reads.
+      set({
+        startImage: image,
+        // The editor paints over the start image: nothing to paint over.
+        ...(image ? {} : { inpaintEditorOpen: false }),
+      })
+      // Only a dropped image or a painted mask is ours to delete; the host also
+      // keeps one a queued Vary still reads. Deleting is best effort: an upload
+      // left behind is swept at the next launch.
       if (was && was.sourceId === null && was.path !== image?.path) {
-        void discardTempToolImage(was.path).catch(() => {})
+        discardTempToolImage(was.path).catch(() => {})
       }
+      if (was?.maskPath && was.maskPath !== image?.maskPath) {
+        discardTempToolImage(was.maskPath).catch(() => {})
+      }
+      schedulePersistImageSession()
     },
 
-    setVaryStrength: (strength) =>
-      set({ varyStrength: clampVaryStrength(strength) }),
+    setVaryStrength: (strength) => {
+      set({ varyStrength: clampVaryStrength(strength) })
+      schedulePersistImageSession()
+    },
+
+    setInpaintEditorOpen: (open) =>
+      set({ inpaintEditorOpen: open && get().startImage !== null }),
+
+    applyInpaint: async ({ mask, outpaint, imageSize }) => {
+      const before = get().startImage
+      if (!before) return
+      let maskPath = before.maskPath ?? null
+      if (mask === null) maskPath = null
+      if (mask) {
+        try {
+          maskPath = await saveTempToolImage(mask)
+        } catch (e) {
+          notifyHostError(e, "Couldn't save the mask", {
+            id: START_IMAGE_TOAST_ID,
+          })
+          return
+        }
+      }
+      const current = get().startImage
+      // The start image changed while the mask saved: the mask was painted over
+      // another picture.
+      if (!current || current.path !== before.path) {
+        if (mask && maskPath) discardTempToolImage(maskPath).catch(() => {})
+        return
+      }
+      const grown = outpaintGrows(outpaint) ? clampOutpaint(outpaint) : null
+      const next: StartImage = { ...current, maskPath, outpaint: grown }
+      const sameGrowth =
+        JSON.stringify(grown) ===
+        JSON.stringify(
+          outpaintGrows(current.outpaint)
+            ? clampOutpaint(current.outpaint)
+            : null
+        )
+      get().setStartImage(next)
+      // A first mask or outpaint paints its area afresh.
+      if (varyMode(current) === "vary" && varyMode(next) !== "vary") {
+        get().setVaryStrength(IMG2IMG_DENOISE_MAX)
+      }
+      // Generate at the grown canvas's shape, so the new border isn't cropped
+      // off (and at the image's own shape again once the outpaint is gone).
+      if (imageSize && !sameGrowth) {
+        const size = outpaintedSize(imageSize.width, imageSize.height, grown)
+        get().applySize(
+          aspectIdFromSize(size.width, size.height),
+          get().sideLength
+        )
+      }
+    },
 
     fitSizeToStartImage: (path, width, height) => {
       const { startImage, sideLength } = get()

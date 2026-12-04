@@ -36,6 +36,11 @@ export type PlanGenerateSubmitInput = {
    */
   needsStartImage?: boolean
   /**
+   * The Blueprint only repaints part of an image (`flowType: "inpaint"`) and the
+   * start image has no mask or outpaint. Omitted means one isn't needed.
+   */
+  needsMask?: boolean
+  /**
    * A ControlNet control image is set for a Blueprint that takes one, but no
    * ControlNet model is picked. Omitted means none is missing.
    */
@@ -51,6 +56,7 @@ export type PlanGenerateSubmitResult =
   | { action: "retry-detail" }
   | { action: "install-models-first"; missing: MissingModels }
   | { action: "need-start-image" }
+  | { action: "need-mask" }
   | { action: "need-controlnet-model" }
   | { action: "need-prompt" }
   | { action: "submit"; blueprintId: string }

@@ -67,10 +67,21 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
                 ("vae", VAE),
             ],
         ),
+        "InpaintModelConditioning" => spec(
+            &[CONDITIONING, CONDITIONING, LATENT],
+            &[
+                ("positive", CONDITIONING),
+                ("negative", CONDITIONING),
+                ("vae", VAE),
+                ("pixels", IMAGE),
+                ("mask", MASK),
+            ],
+        ),
         // Latents.
         "EmptyLatentImage" | "EmptySD3LatentImage" | "EmptyFlux2LatentImage" => {
             spec(&[LATENT], &[])
         }
+        "SetLatentNoiseMask" => spec(&[LATENT], &[("samples", LATENT), ("mask", MASK)]),
         // Sampling.
         "KSampler" => spec(
             &[LATENT],
@@ -111,6 +122,12 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         // Images.
         "LoadImage" => spec(&[IMAGE, MASK], &[]),
         "ImageScale" | "Canny" => spec(&[IMAGE], &[("image", IMAGE)]),
+        "ImagePadForOutpaint" => spec(&[IMAGE, MASK], &[("image", IMAGE)]),
+        // Masks.
+        "LoadImageMask" => spec(&[MASK], &[]),
+        "MaskComposite" => spec(&[MASK], &[("destination", MASK), ("source", MASK)]),
+        "MaskToImage" => spec(&[IMAGE], &[("mask", MASK)]),
+        "ImageToMask" => spec(&[MASK], &[("image", IMAGE)]),
         "VAEEncode" => spec(&[LATENT], &[("pixels", IMAGE), ("vae", VAE)]),
         "VAEDecode" => spec(&[IMAGE], &[("samples", LATENT), ("vae", VAE)]),
         "ImageUpscaleWithModel" => spec(

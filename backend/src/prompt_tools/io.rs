@@ -1,14 +1,17 @@
-//! Image staging for Prompt Tools, Upscale jobs, and img2img ("Vary") and ControlNet
-//! generates.
+//! Image staging for Prompt Tools, Upscale jobs, and img2img ("Vary"), inpaint and
+//! ControlNet generates.
 //!
 //! Two kinds of copies exist, and neither is kept for long (they can be personal photos):
 //! - An *upload* (`{library}/prompt-tools/upload_*`): an image the user dropped, pasted or
-//!   picked from disk, saved so the panel (Image to Prompt, or the Studio's start or control
-//!   image) can show it and run on it. It is deleted when the panel lets go of it
-//!   ([`discard_upload`]) and at launch ([`sweep`]), unless a job in the queue still reads it.
+//!   picked from disk (or an inpaint mask they painted), saved so the panel (Image to Prompt,
+//!   or the Studio's start or control image) can show it and run on it. It is deleted when
+//!   the panel lets go of it ([`discard_upload`]) and at launch ([`sweep`]), unless a job in
+//!   the queue still reads it or the saved Studio session still shows it (the Vary start
+//!   image and its mask, which are kept across a restart).
 //! - A *staged input* (`ComfyUI/input/oga_prompt_*`, `oga_upscale_*` for an Upscale job,
-//!   `oga_img2img_*` for a Vary, or `oga_control_*` for a ControlNet image): the copy ComfyUI
-//!   loads for one run. [`StagedInput`] deletes it when the run ends, whatever the outcome.
+//!   `oga_img2img_*` for a Vary, `oga_mask_*` for an inpaint mask, or `oga_control_*` for a
+//!   ControlNet image): the copy ComfyUI loads for one run. [`StagedInput`] deletes it when
+//!   the run ends, whatever the outcome.
 //!
 //! Only PNG, JPEG and WebP are accepted, decided from the bytes rather than the file name
 //! ([`crate::image_bytes`]).
@@ -41,13 +44,20 @@ const UPSCALE_STAGED_PREFIX: &str = "oga_upscale_";
 const IMG2IMG_STAGED_PREFIX: &str = "oga_img2img_";
 /// File name prefix of a ControlNet's control image staged in ComfyUI's input folder.
 const CONTROLNET_STAGED_PREFIX: &str = "oga_control_";
+/// File name prefix of an inpaint mask staged in ComfyUI's input folder.
+const MASK_STAGED_PREFIX: &str = "oga_mask_";
 /// Every staged-input prefix, for the leftover sweep.
-const STAGED_PREFIXES: [&str; 4] = [
+const STAGED_PREFIXES: [&str; 5] = [
     STAGED_PREFIX,
     UPSCALE_STAGED_PREFIX,
     IMG2IMG_STAGED_PREFIX,
     CONTROLNET_STAGED_PREFIX,
+    MASK_STAGED_PREFIX,
 ];
+
+/// Image paths in a generate's values that a queued job reads (JSON pointers under
+/// `values`): the Vary start image and its inpaint mask, and the ControlNet control image.
+const GENERATE_IMAGE_FIELDS: [&str; 3] = ["/img2img/path", "/img2img/maskPath", "/controlnet/path"];
 
 /// True for a file name with an extension Prompt Tools writes.
 fn has_image_extension(name: &str) -> bool {
@@ -145,6 +155,76 @@ pub(crate) fn stage_controlnet_input(
 ) -> Result<StagedInput, String> {
     let input_dir = comfy_input_dir(app)?;
     stage_into(image_path, &input_dir, CONTROLNET_STAGED_PREFIX, None)
+}
+
+/// Copy the inpaint mask at `mask_path` into ComfyUI's input folder for one run, as a grey
+/// PNG of exactly `size` (the start image's [`displayed_size`]). The graph lays the mask
+/// over the start image pixel for pixel when it outpaints too, so it must match; the
+/// Studio may paint it smaller.
+///
+/// # Errors
+/// When the mask is missing, isn't a PNG, JPEG or WebP image, or can't be written.
+pub(crate) fn stage_mask_input(
+    app: &AppHandle,
+    mask_path: &Path,
+    size: (u32, u32),
+) -> Result<StagedInput, String> {
+    let input_dir = comfy_input_dir(app)?;
+    stage_mask_into(mask_path, &input_dir, size)
+}
+
+/// The size ComfyUI's `LoadImage` gives the image at `path`: its pixels, turned by its EXIF
+/// orientation as ComfyUI (and the Studio's picture of it) turns them.
+///
+/// # Errors
+/// When the image can't be opened or isn't a PNG, JPEG or WebP image.
+pub(crate) fn displayed_size(path: &Path) -> Result<(u32, u32), String> {
+    use image::metadata::Orientation;
+    use image::ImageDecoder;
+    let mut decoder = image::ImageReader::open(path)
+        .and_then(|r| r.with_guessed_format())
+        .map_err(|e| format!("open input image: {e}"))?
+        .into_decoder()
+        .map_err(|e| format!("open input image: {e}"))?;
+    let (w, h) = decoder.dimensions();
+    let turned = matches!(
+        decoder.orientation().unwrap_or(Orientation::NoTransforms),
+        Orientation::Rotate90
+            | Orientation::Rotate270
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH
+    );
+    Ok(if turned { (h, w) } else { (w, h) })
+}
+
+/// Write the mask `src` into `input_dir` as a grey `oga_mask_<id>.png` of `width` x `height`.
+fn stage_mask_into(
+    src: &Path,
+    input_dir: &Path,
+    (width, height): (u32, u32),
+) -> Result<StagedInput, String> {
+    if !src.is_file() {
+        return Err(format!("mask not found: {}", src.display()));
+    }
+    let mask = image::ImageReader::open(src)
+        .and_then(|r| r.with_guessed_format())
+        .map_err(|e| format!("open inpaint mask: {e}"))?
+        .decode()
+        .map_err(|e| format!("open inpaint mask: {e}"))?;
+    let mut grey = mask.to_luma8();
+    if grey.dimensions() != (width, height) {
+        grey = image::imageops::resize(&grey, width, height, FilterType::Triangle);
+    }
+    fs::create_dir_all(input_dir).map_err(|e| e.to_string())?;
+    let staged = StagedInput {
+        path: input_dir.join(format!(
+            "{MASK_STAGED_PREFIX}{}.png",
+            Uuid::new_v4().simple()
+        )),
+    };
+    grey.save_with_format(&staged.path, ImageFormat::Png)
+        .map_err(|e| format!("failed to stage inpaint mask: {e}"))?;
+    Ok(staged)
 }
 
 /// True when `path` is an upload this app saved (an image the user dropped, pasted or
@@ -282,17 +362,17 @@ fn path_key(path: &Path) -> String {
 }
 
 /// Image paths that jobs in the queue (waiting, running or paused) will read: a Prompt Tools
-/// job's `imagePath`, and a generate's Vary start image (`values.img2img.path`) and
-/// ControlNet control image (`values.controlnet.path`).
+/// job's `imagePath`, and a generate's Vary start image (`values.img2img.path`), inpaint mask
+/// (`values.img2img.maskPath`) and ControlNet control image (`values.controlnet.path`).
 fn paths_in_use(jobs: &[Job]) -> HashSet<String> {
     jobs.iter()
         .filter_map(|job| {
             let params = serde_json::from_str::<serde_json::Value>(&job.params_json).ok()?;
             Some(match job.kind {
                 JobKind::PromptTools => vec![params.get("imagePath").cloned()],
-                JobKind::Generate => [crate::recipe::IMG2IMG_KEY, crate::recipe::CONTROLNET_KEY]
+                JobKind::Generate => GENERATE_IMAGE_FIELDS
                     .iter()
-                    .map(|key| params.get("values")?.get(key)?.get("path").cloned())
+                    .map(|field| params.get("values")?.pointer(field).cloned())
                     .collect(),
                 JobKind::Upscale => Vec::new(),
             })
@@ -301,6 +381,18 @@ fn paths_in_use(jobs: &[Job]) -> HashSet<String> {
         .flatten()
         .filter_map(|path| path.as_str().map(|p| path_key(Path::new(p))))
         .collect()
+}
+
+/// Image paths the saved Studio session shows (the Vary start image and its mask), kept
+/// for the next launch to show again.
+fn session_paths(app: &AppHandle) -> Result<HashSet<String>, String> {
+    let state = app.state::<AppState>();
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    Ok(db
+        .studio_session_paths()?
+        .iter()
+        .map(|p| path_key(Path::new(p)))
+        .collect())
 }
 
 fn active_jobs(app: &AppHandle) -> Result<Vec<Job>, String> {
@@ -372,14 +464,16 @@ pub fn discard_upload(app: &AppHandle, path: &str) -> Result<(), String> {
     }
 }
 
-/// Image copies that may be deleted now: uploads no queued job reads, and staged inputs while
-/// no job is running (any GPU job kind may be reading one: Prompt Tools, an Upscale, or a
-/// Vary generate).
+/// Image copies that may be deleted now: uploads no queued job reads and the saved Studio
+/// session doesn't show, and staged inputs while no job is running (any GPU job kind may be
+/// reading one: Prompt Tools, an Upscale, or a Vary generate).
 ///
 /// # Errors
-/// When the library or the queue can't be read.
+/// When the library, the queue or the saved session can't be read.
 pub(crate) fn leftover_files(app: &AppHandle) -> Result<Vec<PathBuf>, String> {
-    let mut out = unused_uploads(&uploads_dir(app)?, &paths_in_use(&active_jobs(app)?));
+    let mut keep = paths_in_use(&active_jobs(app)?);
+    keep.extend(session_paths(app)?);
+    let mut out = unused_uploads(&uploads_dir(app)?, &keep);
     if gpu_jobs::running_kind().is_none() {
         if let Ok(input) = comfy_input_dir(app) {
             out.extend(staged_inputs(&input));
@@ -528,6 +622,11 @@ mod tests {
             "controlnet": control
         }));
         assert!(unused_uploads(&dir, &paths_in_use(&[both])).is_empty());
+        // A queued inpaint keeps its mask as well as its start image.
+        let inpaint = generate(serde_json::json!({
+            "img2img": { "path": kept.display().to_string(), "maskPath": old.display().to_string() }
+        }));
+        assert!(unused_uploads(&dir, &paths_in_use(&[inpaint])).is_empty());
         // A cleared control image (null) keeps nothing.
         let cleared = generate(serde_json::json!({ "controlnet": null }));
         assert_eq!(paths_in_use(&[cleared]), HashSet::new());
@@ -535,6 +634,61 @@ mod tests {
         let elsewhere = dir.join("sub").join(old.file_name().unwrap());
         assert!(!is_upload(&dir, &elsewhere));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_mask_is_staged_grey_at_the_start_image_size() {
+        let base = tmp("mask");
+        let input = base.join("input");
+        // Painted at half size: a white left half on black.
+        let mut painted = image::RgbaImage::from_pixel(4, 2, image::Rgba([0, 0, 0, 255]));
+        for y in 0..2 {
+            for x in 0..2 {
+                painted.put_pixel(x, y, image::Rgba([255, 255, 255, 255]));
+            }
+        }
+        let src = base.join("upload_mask.png");
+        painted.save(&src).unwrap();
+
+        let staged = stage_mask_into(&src, &input, (8, 4)).unwrap();
+        let name = staged.filename();
+        assert!(name.starts_with(MASK_STAGED_PREFIX) && name.ends_with(".png"));
+        let back = image::open(input.join(&name)).unwrap();
+        assert_eq!(back.color(), image::ColorType::L8);
+        let grey = back.to_luma8();
+        assert_eq!(grey.dimensions(), (8, 4));
+        assert_eq!(grey.get_pixel(0, 0).0, [255]);
+        assert_eq!(grey.get_pixel(7, 3).0, [0]);
+        // It is a staged input: swept with the others, and gone when the run ends.
+        assert_eq!(staged_inputs(&input), vec![input.join(&name)]);
+        drop(staged);
+        assert!(staged_inputs(&input).is_empty());
+
+        // The same size is copied as it is.
+        let same = stage_mask_into(&src, &input, (4, 2)).unwrap();
+        assert_eq!(
+            image::open(input.join(same.filename()))
+                .unwrap()
+                .to_luma8()
+                .dimensions(),
+            (4, 2)
+        );
+        assert!(stage_mask_into(&base.join("gone.png"), &input, (4, 2)).is_err());
+        drop(same);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_displayed_size_is_the_image_size() {
+        let base = tmp("size");
+        let png = base.join("a.png");
+        fs::write(&png, encoded(ImageFormat::Png, 6, 3)).unwrap();
+        assert_eq!(displayed_size(&png), Ok((6, 3)));
+        let jpg = base.join("a.jpg");
+        fs::write(&jpg, encoded(ImageFormat::Jpeg, 5, 2)).unwrap();
+        assert_eq!(displayed_size(&jpg), Ok((5, 2)));
+        assert!(displayed_size(&base.join("gone.png")).is_err());
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

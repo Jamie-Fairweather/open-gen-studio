@@ -6,6 +6,7 @@ import { expectNoAxeViolations } from "@/test/axe"
 
 const selectorMocks = vi.hoisted(() => ({
   selected: { name: "BP" } as { name: string } | null,
+  activeArch: "sdxl" as string | null,
 }))
 
 vi.mock("@/components/studio/store", async () => {
@@ -52,6 +53,7 @@ vi.mock("@/components/studio/store", async () => {
   }
 })
 vi.mock("@/components/studio/selectors", () => ({
+  selectActiveArch: () => selectorMocks.activeArch,
   selectCanGenerate: () => true,
   selectGenerateLane: () => ({
     state: "idle",

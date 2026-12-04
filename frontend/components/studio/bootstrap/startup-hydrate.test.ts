@@ -212,6 +212,13 @@ describe("startup-hydrate", () => {
         selectedGalleryId: "g1",
         followLive: false,
         batchCount: 4,
+        startImage: {
+          path: "C:/lib/prompt-tools/upload_a.png",
+          sourceId: null,
+          maskPath: "C:/lib/prompt-tools/upload_m.png",
+          outpaint: { right: 128 },
+        },
+        varyStrength: 0.9,
         toolsPath: "/tools/image-to-prompt",
         imageToPrompt: {
           imagePath: null,
@@ -236,6 +243,15 @@ describe("startup-hydrate", () => {
     await runStartupLoad(router)
     expect(useStudioStore.getState().prompt).toBe("restored")
     expect(useStudioStore.getState().batchCount).toBe(4)
+    // The Vary start image, its mask and outpaint survive the restart.
+    expect(useStudioStore.getState().startImage).toEqual({
+      path: "C:/lib/prompt-tools/upload_a.png",
+      sourceId: null,
+      fitted: true,
+      maskPath: "C:/lib/prompt-tools/upload_m.png",
+      outpaint: { left: 0, top: 0, right: 128, bottom: 0, feathering: 40 },
+    })
+    expect(useStudioStore.getState().varyStrength).toBe(0.9)
     expect(router.replace).toHaveBeenCalledWith("/tools/image-to-prompt")
     expect(blueprintSession.detailPrefetch?.id).toBe("bp1")
     // second prefetch same id is no-op

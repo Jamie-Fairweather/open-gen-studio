@@ -274,6 +274,8 @@ describe("applyLoadedBlueprintDetail", () => {
       selectedGalleryId: null,
       followLive: true,
       batchCount: 1,
+      startImage: null,
+      varyStrength: 0.6,
       toolsPath: null,
       imageToPrompt: {
         imagePath: null,
@@ -471,6 +473,8 @@ describe("applyLoadedBlueprintDetail", () => {
       selectedGalleryId: null,
       followLive: true,
       batchCount: 1,
+      startImage: null,
+      varyStrength: 0.6,
     }
     blueprintSession.forceDefaultsId = "krea2-turbo"
     applyLoadedBlueprintDetail(withSampling)
@@ -498,6 +502,8 @@ describe("applyLoadedBlueprintDetail", () => {
       selectedGalleryId: null,
       followLive: true,
       batchCount: 1,
+      startImage: null,
+      varyStrength: 0.6,
       toolsPath: null,
       imageToPrompt: {
         imagePath: null,

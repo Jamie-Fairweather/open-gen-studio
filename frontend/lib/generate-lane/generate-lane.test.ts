@@ -114,6 +114,16 @@ describe("planGenerateSubmit", () => {
     expect(
       planGenerateSubmit({ ...base, prompt: "cat", needsStartImage: false })
     ).toEqual({ action: "submit", blueprintId: "bp1" })
+    // An inpaint Blueprint also needs a mask or outpaint on that image.
+    expect(planGenerateSubmit({ ...base, needsMask: true })).toEqual({
+      action: "need-mask",
+    })
+    expect(
+      planGenerateSubmit({ ...base, needsStartImage: true, needsMask: true })
+    ).toEqual({ action: "need-start-image" })
+    expect(
+      planGenerateSubmit({ ...base, prompt: "cat", needsMask: false })
+    ).toEqual({ action: "submit", blueprintId: "bp1" })
   })
 
   it("asks for a ControlNet model before a control image is sent", () => {

@@ -538,6 +538,12 @@ export type ArchProfile = {
    *  LoRAs, Pony and Illustrious run SDXL ControlNets.
    */
   controlnet: RecipeArch | null
+  /**
+   *  The graph can repaint part of a start image: under a painted mask, or in an
+   *  outpaint's new border (`InpaintModelConditioning` on a `KSampler`,
+   *  `SetLatentNoiseMask` on custom sampling). `false` hides Inpaint in the Studio.
+   */
+  inpaint: boolean
   /**  Prompt dialect Prompt Tools write for this arch on "Auto". */
   promptTarget: PromptTarget
   /**
@@ -1353,6 +1359,17 @@ export type Img2ImgRequest = {
    *  links back to it.
    */
   sourceId?: string | null
+  /**
+   *  Inpaint: a mask the user painted over the image (white is repainted, black is kept),
+   *  saved by `save_temp_tool_image`. It may be any size; the run scales it to the image.
+   *  Missing or empty repaints the whole image (a plain Vary).
+   */
+  maskPath?: string | null
+  /**
+   *  Outpaint: grow the canvas around the image and paint the new border. An outpaint
+   *  that adds nothing is none.
+   */
+  outpaint?: OutpaintRequest | null
 }
 
 /**
@@ -1694,6 +1711,26 @@ export type ModelFileEntry = {
 }
 
 export type NvidiaVariant = "modern" | "cu126"
+
+/**
+ *  Grow the start image's canvas on any side, in the start image's own pixels. The new
+ *  border is painted to fit the picture.
+ */
+export type OutpaintRequest = {
+  /**  Pixels added on the left, up to [`OUTPAINT_PAD_MAX`]. */
+  left?: number
+  /**  Pixels added on the top, up to [`OUTPAINT_PAD_MAX`]. */
+  top?: number
+  /**  Pixels added on the right, up to [`OUTPAINT_PAD_MAX`]. */
+  right?: number
+  /**  Pixels added on the bottom, up to [`OUTPAINT_PAD_MAX`]. */
+  bottom?: number
+  /**
+   *  How far into the picture the new border fades, up to [`OUTPAINT_FEATHER_MAX`].
+   *  Missing means [`OUTPAINT_FEATHER_DEFAULT`].
+   */
+  feathering?: number | null
+}
 
 /**
  *  Where the next page of a newest-first list starts: the sort key of the last row the
@@ -2450,6 +2487,7 @@ export const RECIPE_ARCH_PROFILES = {
     capabilities: { negative: false, loras: true },
     loraFamily: "z-image",
     controlnet: null,
+    inpaint: true,
     promptTarget: "zImageKrea",
     namedScheduler: true,
     clipSkip: false,
@@ -2501,6 +2539,7 @@ export const RECIPE_ARCH_PROFILES = {
     capabilities: { negative: false, loras: true },
     loraFamily: "krea2",
     controlnet: null,
+    inpaint: true,
     promptTarget: "zImageKrea",
     namedScheduler: true,
     clipSkip: false,
@@ -2560,6 +2599,7 @@ export const RECIPE_ARCH_PROFILES = {
     capabilities: { negative: false, loras: true },
     loraFamily: "flux",
     controlnet: "flux",
+    inpaint: true,
     promptTarget: "flux",
     namedScheduler: true,
     clipSkip: false,
@@ -2620,6 +2660,7 @@ export const RECIPE_ARCH_PROFILES = {
     capabilities: { negative: false, loras: true },
     loraFamily: "flux2",
     controlnet: null,
+    inpaint: true,
     promptTarget: "flux",
     namedScheduler: false,
     clipSkip: false,
@@ -2680,6 +2721,7 @@ export const RECIPE_ARCH_PROFILES = {
     capabilities: { negative: false, loras: true },
     loraFamily: "ideogram4",
     controlnet: null,
+    inpaint: true,
     promptTarget: "ideogram",
     namedScheduler: false,
     clipSkip: false,
@@ -2722,6 +2764,7 @@ export const RECIPE_ARCH_PROFILES = {
     capabilities: { negative: true, loras: true },
     loraFamily: "sdxl",
     controlnet: "sdxl",
+    inpaint: true,
     promptTarget: "stableDiffusion",
     namedScheduler: true,
     clipSkip: false,
@@ -2764,6 +2807,7 @@ export const RECIPE_ARCH_PROFILES = {
     capabilities: { negative: true, loras: true },
     loraFamily: "sd15",
     controlnet: "sd15",
+    inpaint: true,
     promptTarget: "stableDiffusion",
     namedScheduler: true,
     clipSkip: false,
@@ -2808,6 +2852,7 @@ export const RECIPE_ARCH_PROFILES = {
     capabilities: { negative: true, loras: true },
     loraFamily: "sdxl",
     controlnet: "sdxl",
+    inpaint: true,
     promptTarget: "stableDiffusion",
     namedScheduler: true,
     clipSkip: true,
@@ -2860,6 +2905,7 @@ export const RECIPE_ARCH_PROFILES = {
     capabilities: { negative: true, loras: true },
     loraFamily: "qwen-image",
     controlnet: "qwen-image",
+    inpaint: true,
     promptTarget: "qwenImage",
     namedScheduler: true,
     clipSkip: false,
@@ -2902,6 +2948,7 @@ export const RECIPE_ARCH_PROFILES = {
     capabilities: { negative: true, loras: true },
     loraFamily: "sdxl",
     controlnet: "sdxl",
+    inpaint: true,
     promptTarget: "stableDiffusion",
     namedScheduler: true,
     clipSkip: true,
@@ -2963,6 +3010,7 @@ export const RECIPE_ARCH_PROFILES = {
     capabilities: { negative: true, loras: true },
     loraFamily: "sd3.5",
     controlnet: "sd3.5",
+    inpaint: true,
     promptTarget: "stableDiffusion",
     namedScheduler: true,
     clipSkip: false,
@@ -3014,6 +3062,7 @@ export const RECIPE_ARCH_PROFILES = {
     capabilities: { negative: true, loras: true },
     loraFamily: "chroma",
     controlnet: null,
+    inpaint: true,
     promptTarget: "flux",
     namedScheduler: true,
     clipSkip: false,
@@ -3059,6 +3108,15 @@ export const IMG2IMG_DENOISE_MAX = 1.0
 
 /** Vary strength a start image begins at - generated from `recipe::IMG2IMG_DENOISE_DEFAULT`. */
 export const IMG2IMG_DENOISE_DEFAULT = 0.6
+
+/** Most pixels an outpaint adds on one side - generated from `recipe::OUTPAINT_PAD_MAX`. */
+export const OUTPAINT_PAD_MAX = 2048
+
+/** Widest outpaint feathering - generated from `recipe::OUTPAINT_FEATHER_MAX`. */
+export const OUTPAINT_FEATHER_MAX = 512
+
+/** Feathering an outpaint starts at - generated from `recipe::OUTPAINT_FEATHER_DEFAULT`. */
+export const OUTPAINT_FEATHER_DEFAULT = 40
 
 /** Weakest ControlNet strength - generated from `recipe::CONTROLNET_STRENGTH_MIN`. */
 export const CONTROLNET_STRENGTH_MIN = 0.05

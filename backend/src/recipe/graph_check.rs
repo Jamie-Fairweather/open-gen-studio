@@ -20,6 +20,7 @@ const GUIDER: &str = "GUIDER";
 const SAMPLER: &str = "SAMPLER";
 const SIGMAS: &str = "SIGMAS";
 const MASK: &str = "MASK";
+const CONTROL_NET: &str = "CONTROL_NET";
 
 /// A node class: its outputs in slot order, and every link input it takes (name, type).
 /// All listed link inputs are required.
@@ -40,6 +41,7 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         "CLIPLoader" | "DualCLIPLoader" | "TripleCLIPLoader" => spec(&[CLIP], &[]),
         "VAELoader" => spec(&[VAE], &[]),
         "UpscaleModelLoader" => spec(&[UPSCALE_MODEL], &[]),
+        "ControlNetLoader" => spec(&[CONTROL_NET], &[]),
         "LoraLoader" => spec(&[MODEL, CLIP], &[("model", MODEL), ("clip", CLIP)]),
         // Model patches.
         "ModelSamplingAuraFlow"
@@ -54,6 +56,17 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         "ConditioningZeroOut" | "FluxGuidance" => {
             spec(&[CONDITIONING], &[("conditioning", CONDITIONING)])
         }
+        // `vae` is optional in ComfyUI; the compiler always wires it.
+        "ControlNetApplyAdvanced" => spec(
+            &[CONDITIONING, CONDITIONING],
+            &[
+                ("positive", CONDITIONING),
+                ("negative", CONDITIONING),
+                ("control_net", CONTROL_NET),
+                ("image", IMAGE),
+                ("vae", VAE),
+            ],
+        ),
         // Latents.
         "EmptyLatentImage" | "EmptySD3LatentImage" | "EmptyFlux2LatentImage" => {
             spec(&[LATENT], &[])
@@ -97,7 +110,7 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         ),
         // Images.
         "LoadImage" => spec(&[IMAGE, MASK], &[]),
-        "ImageScale" => spec(&[IMAGE], &[("image", IMAGE)]),
+        "ImageScale" | "Canny" => spec(&[IMAGE], &[("image", IMAGE)]),
         "VAEEncode" => spec(&[LATENT], &[("pixels", IMAGE), ("vae", VAE)]),
         "VAEDecode" => spec(&[IMAGE], &[("samples", LATENT), ("vae", VAE)]),
         "ImageUpscaleWithModel" => spec(

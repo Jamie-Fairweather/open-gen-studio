@@ -1,6 +1,7 @@
 mod api;
 mod batch;
 mod comfy_error;
+mod controlnet;
 mod gallery;
 mod img2img;
 mod run;

@@ -165,6 +165,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<crate::ipc::GalleryMetadata>()
         .typ::<crate::upscale::UpscaleRequest>()
         .typ::<crate::recipe::Img2ImgRequest>()
+        .typ::<crate::recipe::ControlNetRequest>()
+        .typ::<crate::recipe::ControlType>()
 }
 
 #[cfg(test)]

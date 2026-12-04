@@ -72,6 +72,25 @@ const advanced = {
   beginUsduInstall: vi.fn(async () => {}),
 }
 
+const controlNet = {
+  controlImage: { path: "C:/uploads/upload_1.png" } as { path: string } | null,
+  controlType: "depth",
+  setControlType: vi.fn(),
+  controlModel: "union.safetensors",
+  setControlModel: vi.fn(),
+  controlStrength: 0.8,
+  setControlStrength: vi.fn(),
+  controlNetModels: ["union.safetensors"],
+  setControlImage: vi.fn(),
+  handleControlImageFile: vi.fn(async () => {}),
+  loadControlNetModels: vi.fn(async () => {}),
+  openControlNetModelsFolder: vi.fn(async () => {}),
+}
+/** Props of the last AdvancedControls render. */
+let advancedProps: Record<string, unknown> = {}
+/** The tab the advanced rail is shown for. */
+let railTab = "image"
+
 const gallery = {
   open: true,
   setOpen: vi.fn((fn) => (typeof fn === "function" ? fn(false) : fn)),
@@ -102,9 +121,10 @@ const useRailsFitWindow = vi.hoisted(() => vi.fn())
 vi.mock("./use-rails-fit-window", () => ({ useRailsFitWindow }))
 vi.mock("./use-advanced-rail-props", () => ({
   useAdvancedRailProps: () => ({
-    studioTab: "image",
+    studioTab: railTab,
     selected: { id: "bp1" },
     advanced,
+    controlNet,
     advancedControls: [],
     gallerySeed: null,
     supportsLoras: true,
@@ -126,6 +146,7 @@ vi.mock("./use-gallery-rail-props", () => ({
 vi.mock("@/components/workspace", () => ({
   AdvancedControls: (props: Record<string, unknown>) => (
     <div
+      ref={() => void (advancedProps = props)}
       data-testid="advanced-controls-root"
       data-refine-w={String(props.refineWidth ?? "")}
       data-refine-h={String(props.refineHeight ?? "")}
@@ -324,6 +345,48 @@ describe("MediaWorkspace", () => {
     )
     await userEvent.click(screen.getByText("grid of 3"))
     expect(stage.showVariation).toHaveBeenCalledWith("g2")
+  })
+
+  it("hands the ControlNet frame the store's state and actions, on the Image tab only", () => {
+    const r = render(<MediaWorkspace />)
+    const props = advancedProps.controlNet as Record<string, unknown> & {
+      onFile: (f: File) => void
+      onClear: () => void
+      onOpenModelsFolder: () => void
+    }
+    expect(props).toMatchObject({
+      arch: "z-image",
+      imageSrc: "asset://C:/uploads/upload_1.png",
+      controlType: "depth",
+      model: "union.safetensors",
+      models: ["union.safetensors"],
+      strength: 0.8,
+      onControlTypeChange: controlNet.setControlType,
+      onModelChange: controlNet.setControlModel,
+      onStrengthChange: controlNet.setControlStrength,
+      // Stable, so the frame's first-load effect runs once.
+      onRefreshModels: controlNet.loadControlNetModels,
+    })
+    const file = new File(["x"], "a.png", { type: "image/png" })
+    props.onFile(file)
+    expect(controlNet.handleControlImageFile).toHaveBeenCalledWith(file)
+    props.onClear()
+    expect(controlNet.setControlImage).toHaveBeenCalledWith(null)
+    props.onOpenModelsFolder()
+    expect(controlNet.openControlNetModelsFolder).toHaveBeenCalled()
+    r.unmount()
+
+    controlNet.controlImage = null
+    railTab = "video"
+    const v = render(<MediaWorkspace />)
+    expect(advancedProps.controlNet).toBeUndefined()
+    v.unmount()
+    railTab = "image"
+    render(<MediaWorkspace />)
+    expect((advancedProps.controlNet as { imageSrc: unknown }).imageSrc).toBe(
+      null
+    )
+    controlNet.controlImage = { path: "C:/uploads/upload_1.png" }
   })
 
   it("wires rails, controls, lightbox", async () => {

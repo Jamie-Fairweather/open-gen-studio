@@ -3,21 +3,23 @@ use crate::upscale::{self, UpscaleCompileOpts};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
+use super::controlnet::finish_with_controlnet;
 use super::defaults::{cfg_val, manifest_arch_defaults};
 use super::graph::{link_from_input, next_node_id, retain_save_inputs};
 use super::img2img::finish_with_img2img;
 use super::lora::finish_with_loras;
 use super::values::{i64_val, sampler_name, scheduler_name, str_val};
 
-/// Where the steps every arch compiler ends with (img2img, the LoRA stack, the upscale
-/// tail) plug into its graph.
+/// Where the steps every arch compiler ends with (ControlNet, img2img, the LoRA stack, the
+/// upscale tail) plug into its graph.
 pub(crate) struct RecipeWiring {
     pub(crate) vae: (&'static str, u64),
     /// The empty latent the sampler starts from. Img2img encodes the start image in its
-    /// place, at its `width` and `height`.
+    /// place, at its `width` and `height`; ControlNet scales the control image to that size.
     pub(crate) latent_id: &'static str,
     /// The node that samples the image: a `KSampler` (img2img sets its `denoise`) or a
-    /// `SamplerCustomAdvanced` (img2img keeps the low-noise end of its sigmas).
+    /// `SamplerCustomAdvanced` (img2img keeps the low-noise end of its sigmas). ControlNet
+    /// rewires a `KSampler`'s `positive` and `negative`.
     pub(crate) sampler_id: &'static str,
     pub(crate) decode_id: &'static str,
     pub(crate) save_id: &'static str,
@@ -384,8 +386,10 @@ fn insert_usdu(
     Ok(key)
 }
 
-/// The steps every arch compiler ends with, in order: start from the job's img2img image
-/// (when it has one), chain the LoRA stack after the loaders, then add the upscale tail.
+/// The steps every arch compiler ends with, in order: steer the sampler with the job's
+/// ControlNet image and start from its img2img image (when it has them; ControlNet first, as
+/// img2img replaces the empty latent it reads the size from), chain the LoRA stack after the
+/// loaders, then add the upscale tail.
 pub(crate) fn finish_recipe(
     graph: Value,
     values: &HashMap<String, Value>,
@@ -396,6 +400,7 @@ pub(crate) fn finish_recipe(
     clip_consumers: &[(&str, &str)],
     wiring: RecipeWiring,
 ) -> Result<Value, String> {
+    let graph = finish_with_controlnet(graph, values, &wiring)?;
     let graph = finish_with_img2img(graph, values, &wiring)?;
     let graph = finish_with_loras(
         graph,

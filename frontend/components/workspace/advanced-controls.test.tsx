@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { useState } from "react"
+import { useState, type ComponentProps } from "react"
 
 vi.mock("@/lib/notify", async () => {
   const { createNotifyMock } = await import("@/test/mocks/notify")
@@ -10,6 +10,11 @@ vi.mock("@/lib/notify", async () => {
 })
 vi.mock("./refine-controls", () => ({ RefineControls: () => null }))
 vi.mock("@/components/libraries", () => ({ LoraStack: () => null }))
+vi.mock("./controlnet-controls", () => ({
+  ControlNetControls: ({ arch }: { arch: string | null }) => (
+    <p>ControlNet frame for {arch}</p>
+  ),
+}))
 
 import { AdvancedControls } from "./advanced-controls"
 import type { BlueprintControl } from "@/lib/host"
@@ -75,7 +80,8 @@ const width = makeControl({
 /** Renders the rail with real state, so typed values round-trip like in the app. */
 function renderControls(
   controls: BlueprintControl[],
-  initial: Record<string, unknown>
+  initial: Record<string, unknown>,
+  extra: Partial<ComponentProps<typeof AdvancedControls>> = {}
 ) {
   const seen: { values: Record<string, unknown> } = { values: initial }
   function Harness() {
@@ -117,6 +123,7 @@ function renderControls(
         upscalePendingIds={[]}
         onInstallUpscaler={vi.fn()}
         onEnsureUsdu={vi.fn()}
+        {...extra}
       />
     )
   }
@@ -315,5 +322,39 @@ describe("AdvancedControls number validation", () => {
     expect(slider).toHaveAttribute("step", "0.1")
     expect(screen.getByText("3.5")).toBeInTheDocument()
     expect(screen.queryByText("More")).not.toBeInTheDocument()
+  })
+
+  it("shows the ControlNet frame when it is given one, in place of the empty note", () => {
+    renderControls([], {})
+    expect(
+      screen.getByText("No advanced controls for this blueprint.")
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/ControlNet frame/)).not.toBeInTheDocument()
+
+    renderControls(
+      [],
+      {},
+      {
+        controlNet: {
+          arch: "sdxl",
+          imageSrc: null,
+          controlType: "canny",
+          onControlTypeChange: vi.fn(),
+          model: "",
+          models: [],
+          onModelChange: vi.fn(),
+          strength: 0.8,
+          onStrengthChange: vi.fn(),
+          onFile: vi.fn(),
+          onClear: vi.fn(),
+          onRefreshModels: vi.fn(),
+          onOpenModelsFolder: vi.fn(),
+        },
+      }
+    )
+    expect(screen.getByText("ControlNet frame for sdxl")).toBeInTheDocument()
+    expect(
+      screen.getAllByText("No advanced controls for this blueprint.")
+    ).toHaveLength(1)
   })
 })

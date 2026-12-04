@@ -3,9 +3,25 @@ import {
   categoryShare,
   CLEANUP_COPY,
   cleanupResultMessage,
+  extraKey,
   itemCount,
   STORAGE_CATEGORY_LABELS,
 } from "./storage-view"
+
+describe("extraKey", () => {
+  it("tells Catalog rows apart, with one key for every Prompt Tools provider", () => {
+    expect(extraKey({ kind: "upscale", id: "supir" })).toBe("upscale:supir")
+    expect(extraKey({ kind: "upscale", id: "supir-v0q" })).not.toBe(
+      extraKey({ kind: "upscale", id: "supir" })
+    )
+    expect(extraKey({ kind: "prompt-tools", provider: "qwenvl" })).toBe(
+      extraKey({ kind: "prompt-tools", provider: "enhancer" })
+    )
+    expect(extraKey({ kind: "lora", id: "a", arch: "flux" })).toBe(
+      "lora:a:flux"
+    )
+  })
+})
 
 describe("storage view copy", () => {
   it("names every category and clean-up the host reports", () => {

@@ -138,12 +138,12 @@ pub(crate) fn dest_for(app: &AppHandle, entry: &CatalogEntry) -> Result<PathBuf,
 }
 
 /// `entry`'s file relative to the models folder.
-fn rel_path(entry: &CatalogEntry) -> PathBuf {
+pub(super) fn rel_path(entry: &CatalogEntry) -> PathBuf {
     Path::new(model_subdir(entry.kind)).join(entry.filename)
 }
 
 /// The SUPIR companion SDXL checkpoint, relative to the models folder.
-fn sdxl_rel_path() -> PathBuf {
+pub(super) fn sdxl_rel_path() -> PathBuf {
     Path::new("checkpoints").join(SUPIR_SDXL_FILENAME)
 }
 

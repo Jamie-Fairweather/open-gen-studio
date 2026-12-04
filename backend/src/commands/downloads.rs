@@ -1,4 +1,5 @@
 use super::util::run_blocking;
+use crate::blueprints::UninstallSummary;
 use crate::download_manager::{self, DownloadSnapshot, DownloadSpec, EnsureOpts, EnsureResult};
 use crate::providers::{self, CivitaiLoraExpand, ResolvedModelUrl};
 use crate::recipe::RecipeArch;
@@ -31,6 +32,19 @@ pub async fn ensure_download(
     opts: Option<EnsureOpts>,
 ) -> Result<EnsureResult, String> {
     run_blocking(move || download_manager::ensure(&app, spec, opts.unwrap_or_default())).await
+}
+
+/// Remove what the Catalog row `spec` installed that nothing else needs: an upscale model
+/// (and SUPIR's node with the last SUPIR model), the SUPIR node on its own, or the Prompt
+/// Tools model. Blueprints and LoRAs work too, though their screens have their own
+/// commands. Refused for the ComfyUI runtime and Ultimate SD Upscale.
+#[tauri::command]
+#[specta::specta]
+pub async fn uninstall_catalog_row(
+    app: AppHandle,
+    spec: DownloadSpec,
+) -> Result<UninstallSummary, String> {
+    run_blocking(move || download_manager::uninstall(&app, &spec)).await
 }
 
 #[tauri::command]

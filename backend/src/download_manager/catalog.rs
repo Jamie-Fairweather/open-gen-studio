@@ -35,7 +35,7 @@ use tauri_specta::Event;
 /// Upscale id (and custom-node pin id) of Ultimate SD Upscale.
 const USDU: &str = "usdu";
 /// Upscale id (and custom-node pin id) of the SUPIR custom node on its own.
-const SUPIR: &str = "supir";
+const SUPIR: &str = upscale::SUPIR_NODE_ID;
 
 /// A file an http step downloads: `(label, url, dest, sha256)`.
 type HttpFile = (String, String, PathBuf, &'static str);
@@ -298,6 +298,10 @@ impl CatalogRow for UpscaleModel {
         ))
     }
 
+    fn uninstall(&self, app: &AppHandle) -> Result<UninstallSummary, String> {
+        upscale::uninstall_model(app, &self.id)
+    }
+
     fn on_done(&self, app: &AppHandle, _end: &JobEnd) {
         upscale_on_done(app, &self.id);
     }
@@ -356,6 +360,12 @@ impl CatalogRow for SupirNode {
         Ok(supir_node_steps())
     }
 
+    // Refused while a SUPIR model is installed: each SUPIR model's own Uninstall takes the
+    // node along with the last of them.
+    fn uninstall(&self, app: &AppHandle) -> Result<UninstallSummary, String> {
+        upscale::uninstall_supir_node(app)
+    }
+
     fn on_done(&self, app: &AppHandle, _end: &JobEnd) {
         upscale_on_done(app, SUPIR);
     }
@@ -386,6 +396,10 @@ impl CatalogRow for PromptTools {
 
     fn plan(&self, app: &AppHandle, _force: bool) -> Result<Vec<PlannedStep>, String> {
         Ok(prompt_tools_steps(prompt_tools::qwenvl_http_files(app)?))
+    }
+
+    fn uninstall(&self, app: &AppHandle) -> Result<UninstallSummary, String> {
+        prompt_tools::uninstall(app)
     }
 
     // The job's steps install the node, its deps and the weights directly, so its

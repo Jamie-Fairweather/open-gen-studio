@@ -13,6 +13,7 @@ import {
   ensureDownload,
   installComfyui,
   providerTokenStatus,
+  uninstallCatalogRow,
   uninstallLoraVariant,
   type LoraStackEntry,
 } from "@/lib/host"
@@ -60,6 +61,11 @@ export type RefineSlice = {
   beginLoraUninstall: (id: string, arch: RecipeArch) => Promise<void>
   beginUpscaleInstall: (id: string) => Promise<void>
   /**
+   * Uninstall upscale model `id` (a SUPIR model takes the SUPIR node with it when it is the
+   * last one) and say what happened. The lists reload on `upscale://updated`.
+   */
+  beginUpscaleUninstall: (id: string) => Promise<void>
+  /**
    * Start installing the LoRAs and upscale model Generate found missing. Stops
    * at a token dialog, which resumes that LoRA once the token is saved.
    */
@@ -70,6 +76,11 @@ export type RefineSlice = {
    * tool's model gate can keep the reason next to its Install button.
    */
   beginPromptToolsInstall: (provider?: string) => Promise<void>
+  /**
+   * Uninstall the Prompt Tools model (both tools share it), say what happened, then check
+   * it again so the tools show Install.
+   */
+  beginPromptToolsUninstall: () => Promise<void>
 }
 
 /** Zustand slice: LoRA stack, Refine/USDU, and catalog install starts. */
@@ -184,6 +195,16 @@ export const createRefineSlice: StateCreator<
     }
   },
 
+  beginUpscaleUninstall: async (id) => {
+    const name = get().upscaleModels.find((m) => m.id === id)?.name ?? id
+    try {
+      const summary = await uninstallCatalogRow({ kind: "upscale", id })
+      notifyUninstallSummary(name, summary)
+    } catch (e) {
+      notifyHostError(e, `Couldn't uninstall ${name}`)
+    }
+  },
+
   beginMissingModelsInstall: async (missing) => {
     if (missing.upscaler) await get().beginUpscaleInstall(missing.upscaler.id)
     for (const lora of missing.loras) {
@@ -205,5 +226,19 @@ export const createRefineSlice: StateCreator<
       notifyHostError(e, "Prompt Tools install failed")
       throw e
     }
+  },
+
+  beginPromptToolsUninstall: async () => {
+    try {
+      const summary = await uninstallCatalogRow({
+        kind: "prompt-tools",
+        provider: "qwenvl",
+      })
+      notifyUninstallSummary("Prompt Tools", summary)
+    } catch (e) {
+      notifyHostError(e, "Couldn't uninstall Prompt Tools")
+    }
+    // Also after a refusal or a partial removal: show what is installed now.
+    await get().refreshPromptToolsWeights()
   },
 })

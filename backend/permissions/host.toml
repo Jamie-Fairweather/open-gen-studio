@@ -47,6 +47,7 @@ commands.allow = [
   "get_system_specs",
   "spellcheck_suggestions",
   "ensure_download",
+  "uninstall_catalog_row",
   "list_downloads",
   "pause_download",
   "resume_download",

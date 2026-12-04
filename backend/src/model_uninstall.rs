@@ -1,5 +1,5 @@
 //! Safe removal of a pack's model files, shared by Uninstall and Delete of Blueprints and
-//! LoRAs.
+//! LoRAs, and by Uninstall of upscale models and Prompt Tools.
 //!
 //! A file is deleted only when all of these hold:
 //! - it is a plain path inside the models folder, also when links are followed
@@ -37,7 +37,7 @@ use crate::{comfy, download_manager, generate, gpu_jobs, loras, prompt_tools, re
 use crate::{safe_path, upscale};
 
 /// How long a running download of the pack gets to stop before removal is refused.
-const DOWNLOAD_STOP_WAIT: Duration = Duration::from_secs(10);
+pub(crate) const DOWNLOAD_STOP_WAIT: Duration = Duration::from_secs(10);
 /// Tries per file: a file ComfyUI just let go of can take a moment to close.
 const REMOVE_ATTEMPTS: u32 = 3;
 /// Pause between tries.
@@ -82,6 +82,10 @@ pub(crate) enum Target<'a> {
         /// The one variant to remove, or `None` for all of them.
         arch: Option<&'a str>,
     },
+    /// An upscale catalog model, by its catalog id.
+    Upscale(&'a str),
+    /// The Prompt Tools model.
+    PromptTools,
 }
 
 impl Target<'_> {
@@ -92,6 +96,8 @@ impl Target<'_> {
             (Target::Lora { id, arch }, PackRef::Lora { id: other, arch: a }) => {
                 id == other && arch.is_none_or(|arch| arch == a)
             }
+            (Target::Upscale(id), PackRef::Upscale(other)) => id == other,
+            (Target::PromptTools, PackRef::PromptTools) => true,
             _ => false,
         }
     }
@@ -103,12 +109,24 @@ impl Target<'_> {
             (Target::Lora { id, arch }, DownloadSpec::Lora { id: other, arch: a }) => {
                 id == other && arch.is_none_or(|arch| arch == a.as_str())
             }
+            (Target::Upscale(id), DownloadSpec::Upscale { id: other }) => id == other,
+            // Every Prompt Tools provider id asks for the one install.
+            (Target::PromptTools, DownloadSpec::PromptTools { .. }) => true,
             _ => false,
         }
     }
 
     /// Whether the GPU job `job` will load this target when it runs.
     fn used_by(&self, job: &Job) -> bool {
+        match self {
+            Target::Blueprint(_) | Target::Lora { .. } => self.generate_uses(job),
+            Target::Upscale(id) => job_upscale_model(job).is_some_and(|model| model == *id),
+            Target::PromptTools => job.kind == gpu_jobs::JobKind::PromptTools,
+        }
+    }
+
+    /// Whether the generate job `job` uses this Blueprint or LoRA.
+    fn generate_uses(&self, job: &Job) -> bool {
         if job.kind != gpu_jobs::JobKind::Generate {
             return false;
         }
@@ -126,8 +144,30 @@ impl Target<'_> {
                         .iter()
                         .any(|entry| entry.get("id").and_then(Value::as_str) == Some(id))
                 }),
+            Target::Upscale(_) | Target::PromptTools => false,
         }
     }
+}
+
+/// The upscale catalog id the GPU job `job` will load: a generate's Refine
+/// (`values.upscale`) or an Upscale job's model. An empty or missing id is the default
+/// model. `None` for a job that upscales nothing.
+pub(crate) fn job_upscale_model(job: &Job) -> Option<String> {
+    let params = serde_json::from_str::<Value>(&job.params_json).ok()?;
+    let request = match job.kind {
+        gpu_jobs::JobKind::Generate => params.get("values")?.get("upscale")?,
+        gpu_jobs::JobKind::Upscale => params.get("upscale")?,
+        gpu_jobs::JobKind::PromptTools => return None,
+    };
+    let id = request
+        .get("modelId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    Some(if id.is_empty() {
+        upscale::DEFAULT_UPSCALE_ID.to_string()
+    } else {
+        id.to_string()
+    })
 }
 
 /// Files no pack may lose, by [`file_identity`]: every file of each installed pack that is
@@ -288,12 +328,25 @@ fn refuse_if_queued_jobs_use(
     target: Target<'_>,
     name: &str,
 ) -> Result<(), String> {
+    refuse_if_queued_jobs(app, name, |job| target.used_by(job))
+}
+
+/// Refuse while a GPU job in the queue (waiting, running or paused) `uses` what is being
+/// removed, called `name` in the message.
+///
+/// # Errors
+/// When such a job is queued, or the library can't be read.
+pub(crate) fn refuse_if_queued_jobs(
+    app: &AppHandle,
+    name: &str,
+    uses: impl Fn(&Job) -> bool,
+) -> Result<(), String> {
     let jobs = {
         let state = app.state::<AppState>();
         let db = state.db.lock().map_err(|e| e.to_string())?;
         db.list_active_jobs()?
     };
-    match jobs.iter().filter(|job| target.used_by(job)).count() {
+    match jobs.iter().filter(|job| uses(job)).count() {
         0 => Ok(()),
         1 => Err(format!(
             "{name} is used by a job in the queue. Let it finish or cancel it, then try again."
@@ -897,5 +950,94 @@ mod tests {
         .used_by(&generate));
         assert!(!bp.used_by(&job(PromptTools, r#"{"blueprintId":"flux-dev"}"#)));
         assert!(!bp.used_by(&job(Generate, "not json")));
+    }
+
+    #[test]
+    fn upscalers_and_prompt_tools_match_their_own_packs_downloads_and_jobs() {
+        use gpu_jobs::JobKind::{Generate, PromptTools, Upscale};
+        let upscale = |id: &str| DownloadSpec::Upscale { id: id.into() };
+        let tools = |provider: &str| DownloadSpec::PromptTools {
+            provider: provider.into(),
+        };
+        let sr = Target::Upscale("4x-ultrasharp");
+        assert!(sr.owns(&PackRef::Upscale("4x-ultrasharp")));
+        assert!(!sr.owns(&PackRef::Upscale("supir-v0q")));
+        assert!(!sr.owns(&PackRef::PromptTools));
+        assert!(sr.owns_download(&upscale("4x-ultrasharp")));
+        assert!(!sr.owns_download(&upscale("usdu")));
+        assert!(!sr.owns_download(&tools("qwenvl")));
+
+        let pt = Target::PromptTools;
+        assert!(pt.owns(&PackRef::PromptTools));
+        assert!(!pt.owns(&PackRef::Upscale("4x-ultrasharp")));
+        // Every provider id asks for the one install.
+        assert!(pt.owns_download(&tools("qwenvl")));
+        assert!(pt.owns_download(&tools("enhancer")));
+        assert!(!pt.owns_download(&upscale("4x-ultrasharp")));
+
+        let job = |kind, params: &str| Job {
+            id: "j".into(),
+            status: crate::db::JobStatus::Queued,
+            kind,
+            params_json: params.into(),
+            error: None,
+            created_at: 0,
+            updated_at: 0,
+        };
+        // Refine on a generate, and an Upscale job of a gallery image.
+        let refine = job(
+            Generate,
+            r#"{"blueprintId":"flux-dev","values":{"upscale":{"modelId":"4x-ultrasharp"}}}"#,
+        );
+        let upscale_job = job(
+            Upscale,
+            r#"{"sourceId":"g1","sourcePath":"a.png","upscale":{"modelId":"4x-ultrasharp"}}"#,
+        );
+        assert!(sr.used_by(&refine));
+        assert!(sr.used_by(&upscale_job));
+        assert!(!Target::Upscale("supir-v0q").used_by(&upscale_job));
+        assert!(!sr.used_by(&job(Generate, r#"{"blueprintId":"flux-dev","values":{}}"#)));
+        // No model named is the default one.
+        let default = job(Upscale, r#"{"upscale":{"modelId":""}}"#);
+        assert_eq!(
+            job_upscale_model(&default).as_deref(),
+            Some(upscale::DEFAULT_UPSCALE_ID)
+        );
+        assert!(Target::Upscale(upscale::DEFAULT_UPSCALE_ID).used_by(&default));
+        assert!(!Target::Blueprint("flux-dev").used_by(&upscale_job));
+
+        assert!(pt.used_by(&job(PromptTools, "{}")));
+        assert!(!pt.used_by(&refine));
+        assert!(!sr.used_by(&job(
+            PromptTools,
+            r#"{"upscale":{"modelId":"4x-ultrasharp"}}"#
+        )));
+    }
+
+    #[test]
+    fn uninstalling_an_upscaler_keeps_files_other_installed_packs_need() {
+        // SUPIR v0Q and v0F share the SDXL checkpoint: removing one keeps it for the other.
+        let root = temp_root("uninstall-upscale");
+        let sdxl = "checkpoints/sd_xl_base_1.0.safetensors";
+        let v0q = "checkpoints/SUPIR-v0Q_fp16.safetensors";
+        let v0f = "checkpoints/SUPIR-v0F_fp16.safetensors";
+        for f in [sdxl, v0q, v0f] {
+            put(&root, f, b"weights");
+        }
+        let installed = ledger(&root, &[sdxl, v0q, v0f]);
+        let supir = |id: &'static str, weights: &str| PackFiles {
+            pack: PackRef::Upscale(id),
+            files: vec![file(weights), file(sdxl)],
+        };
+        let packs = vec![supir("supir-v0q", v0q), supir("supir-v0f", v0f)];
+        let target = Target::Upscale("supir-v0q");
+        let protected = protected_files(&packs, target, &installed, &[]);
+        let plan = plan_removal(&root, &[rel(v0q), rel(sdxl)], &protected, &installed);
+        let (summary, forget) = remove_planned(plan, |p| fs::remove_file(p));
+        assert_eq!((summary.removed, summary.kept), (1, 1));
+        assert_eq!(forget, vec![v0q]);
+        assert!(!root.join(rel(v0q)).exists());
+        assert!(root.join(rel(sdxl)).is_file());
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { notifyHostError } from "@/lib/host-error"
 import { withErrorText } from "@/test/mocks/host-error"
-import { act, render, screen, waitFor } from "@testing-library/react"
+import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { DownloadJobView, PromptToolsWeightInfo } from "@/lib/host"
 
@@ -14,6 +14,7 @@ const resumeDownload = vi.fn(async () => {})
 const cancelDownload = vi.fn(async () => {})
 const notifyError = vi.fn()
 const beginPromptToolsInstall = vi.fn(async () => {})
+const beginPromptToolsUninstall = vi.fn(async () => {})
 
 vi.mock("@/lib/host-error", async () => {
   const { createHostErrorMock } = await import("@/test/mocks/host-error")
@@ -109,7 +110,43 @@ describe("ToolModelGate", () => {
       beginPromptToolsInstall: (
         ...a: Parameters<typeof beginPromptToolsInstall>
       ) => beginPromptToolsInstall(...a),
+      beginPromptToolsUninstall: () => beginPromptToolsUninstall(),
     } as never)
+    beginPromptToolsUninstall.mockReset().mockResolvedValue(undefined)
+  })
+
+  it("offers Uninstall under a ready tool, asks first, and locks the tool once it is gone", async () => {
+    const user = userEvent.setup()
+    const weight = {
+      provider: "qwenvl",
+      name: "QwenVL",
+      description: "d",
+      ready: true,
+    } as PromptToolsWeightInfo
+    useStudioStore.setState({ promptToolsWeights: [weight] })
+    listPromptToolsWeights.mockResolvedValue([weight])
+    render(
+      <ToolModelGate providerId="qwenvl" toolLabel="Tip">
+        <p>Ready UI</p>
+      </ToolModelGate>
+    )
+    expect(screen.getByText("Ready UI")).toBeTruthy()
+    await user.click(screen.getByRole("button", { name: "Uninstall model" }))
+    const dialog = await screen.findByRole("alertdialog")
+    expect(dialog).toHaveTextContent("Uninstall QwenVL?")
+    expect(dialog).toHaveTextContent(/both stop working/)
+    expect(beginPromptToolsUninstall).not.toHaveBeenCalled()
+
+    // The store's uninstall checks the model again: it is gone now.
+    beginPromptToolsUninstall.mockImplementationOnce(async () => {
+      useStudioStore.setState({
+        promptToolsWeights: [{ ...weight, ready: false }],
+      })
+    })
+    await user.click(within(dialog).getByRole("button", { name: "Uninstall" }))
+    expect(beginPromptToolsUninstall).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(screen.getByText(/Install QwenVL/)).toBeTruthy())
+    expect(screen.queryByText("Ready UI")).toBeNull()
   })
 
   it("checking → missing → install / desktop guard / failed", async () => {

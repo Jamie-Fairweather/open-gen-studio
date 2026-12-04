@@ -7,6 +7,7 @@ mod prompts;
 mod run;
 mod sections;
 mod types;
+mod uninstall;
 mod workflows;
 
 pub(crate) use ensure::download_files;
@@ -24,3 +25,4 @@ pub use types::{
     PromptFormat, PromptTarget, PromptToolsResult, PromptToolsWeightInfo, RunImageToPromptArgs,
     RunPromptEnhanceArgs, QWENVL_MODEL_ID,
 };
+pub use uninstall::uninstall;

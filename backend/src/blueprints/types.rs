@@ -8,7 +8,8 @@ use crate::ipc::CatalogOrigin;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct UninstallSummary {
-    /// Weight files deleted from the shared models library.
+    /// Weight files deleted from the shared models library, plus a custom node folder an
+    /// upscaler or Prompt Tools no longer needs.
     pub removed: u32,
     /// Weight files left on disk because another pack (installed, or still downloading)
     /// needs them.
@@ -16,8 +17,9 @@ pub struct UninstallSummary {
     /// Weight files left on disk because the app did not download them: placed by hand,
     /// changed since, or reachable only through a link that leads outside the library.
     pub skipped: u32,
-    /// Files (path under the models folder) that should have been deleted but could not
-    /// be, usually because another program has them open. They are still installed.
+    /// Files (path under the models folder, or `custom_nodes/<folder>` for a custom node)
+    /// that should have been deleted but could not be, usually because another program has
+    /// them open. They are still installed.
     pub failed: Vec<String>,
 }
 

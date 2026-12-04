@@ -3,7 +3,7 @@ use crate::comfy;
 use crate::comfy_queue;
 use crate::commands::AppState;
 use crate::db::{DownloadStepRow, RuntimeInstall, RuntimeStatus};
-use crate::download;
+use crate::download::{self, JobControl, StepError};
 use crate::loras;
 use crate::prompt_tools;
 use crate::upscale;
@@ -55,11 +55,23 @@ pub(crate) fn seed_http_totals(app: &AppHandle, job_id: &str) {
     }
 }
 
+/// Run one step with `control` as its job control, so its downloads, unpacking, pip and git
+/// stop when the job is paused or cancelled.
+///
+/// # Errors
+/// [`StepError::Paused`] / [`StepError::Cancelled`] when the job was stopped (whatever the
+/// step itself reported), [`StepError::Failed`] when the step failed on its own.
 pub(crate) fn run_step(
     app: &AppHandle,
     job_id: &str,
     step: &DownloadStepRow,
-) -> Result<(), String> {
+    control: &JobControl,
+) -> Result<(), StepError> {
+    download::with_control(control, || run_step_inner(app, job_id, step))
+        .map_err(|err| control.classify(err.into()))
+}
+
+fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Result<(), String> {
     let spec: Value = serde_json::from_str(&step.spec_json).unwrap_or(json!({}));
     match step.step_kind.as_str() {
         "http" => {
@@ -263,13 +275,7 @@ pub(crate) fn run_step(
                         );
                     }
                     comfy_queue::wait_for_running_job(|| {
-                        if download::is_cancelled() {
-                            Some("cancelled".into())
-                        } else if download::is_paused() {
-                            Some("paused".into())
-                        } else {
-                            None
-                        }
+                        download::checkpoint().err().map(String::from)
                     })?;
                     // Stop any running Comfy before wipe/extract (Windows file locks).
                     {

@@ -28,6 +28,7 @@ Related: [Contributing guides](./README.md), [Adding a model architecture](./add
 ### Rules
 
 - Prefer a named Rust struct over `serde_json::json!({…})` for anything the frontend listens to.
+- For a new event, prefer a typed tauri-specta event: derive `tauri_specta::Event` with `#[tauri_specta(event_name = "area://name")]`, add it to `collect_events!` in `commands::specta_builder()`, emit with `payload.emit(app)`, and listen through `events.*` from the generated bindings (see `DownloadProgress` / `DownloadSnapshot`). The name then lives in one place.
 - Prefer a Rust enum over duplicated string unions when the set is closed (`RecipeArch`, `PromptFormat`, `UpscaleKind`, …).
 - Manifests on disk may still store free-form strings (e.g. `"arch": "flux"`); parse into the enum at the boundary (`RecipeArch::parse`).
 - Do not commit hand-edits to `frontend/lib/generated/bindings.ts` or `ipc.ts`.

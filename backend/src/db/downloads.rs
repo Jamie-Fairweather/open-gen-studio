@@ -214,6 +214,26 @@ impl Db {
         Ok(())
     }
 
+    /// Mark a queued job `running` for the worker. Only a row that still reads `queued`
+    /// changes, so a pause or cancel that landed first wins; returns whether this call
+    /// claimed the job.
+    pub fn claim_download_job(&self, id: &str) -> Result<bool, String> {
+        let ts = now_secs();
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE download_jobs SET
+                   status = 'running',
+                   error = NULL,
+                   updated_at = ?1,
+                   started_at = COALESCE(started_at, ?1)
+                 WHERE id = ?2 AND status = 'queued'",
+                params![ts, id],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(changed == 1)
+    }
+
     pub fn update_download_step_status(
         &self,
         id: &str,

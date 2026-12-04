@@ -316,7 +316,6 @@ fn ensure_qwenvl_weights(app: &AppHandle) -> Result<bool, String> {
             None,
             Some(filename),
         );
-        download::clear_cancel();
         download::download_file(app, &hf_resolve_url(filename), &dest, None)?;
         if !download::local_file_complete(&dest) {
             return Err(format!(
@@ -368,11 +367,12 @@ pub fn install_qwenvl_python_deps(app: &AppHandle) -> Result<bool, String> {
         None,
         Some("requirements.txt"),
     );
-    let status = comfy::command_portable_python(&root)?
-        .args(qwenvl_pip_args(staged_s, constraints.arg()?))
-        .status()
-        .map_err(|e| format!("failed to run pip for QwenVL: {e}"))?;
+    // Killed (with what it started) when the job is paused or cancelled.
+    let status = download::run_status(
+        comfy::command_portable_python(&root)?.args(qwenvl_pip_args(staged_s, constraints.arg()?)),
+    );
     let _ = std::fs::remove_file(&staged);
+    let status = status.map_err(|e| format!("failed to run pip for QwenVL: {e}"))?;
     if !status.success() {
         return Err("QwenVL requirements.txt pip install failed".into());
     }

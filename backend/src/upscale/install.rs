@@ -24,7 +24,6 @@ pub fn install_upscaler(app: &AppHandle, id: &str) -> Result<(), String> {
         },
     );
 
-    download::clear_cancel();
     download::download_file(app, entry.url, &dest, None)?;
 
     if !download::local_file_usable(&dest) {
@@ -67,7 +66,6 @@ pub(crate) fn ensure_supir_sdxl(app: &AppHandle) -> Result<(), String> {
         },
     );
 
-    download::clear_cancel();
     download::download_file(app, SUPIR_SDXL_URL, &dest, None)?;
     if !download::local_file_usable(&dest) {
         return Err(format!(

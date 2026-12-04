@@ -3,7 +3,7 @@
 
 use std::ffi::OsStr;
 use std::io::{self, Read};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::{mpsc, Once};
 use std::time::{Duration, Instant};
 
@@ -49,40 +49,113 @@ pub fn new(program: impl AsRef<OsStr>) -> Command {
 /// Both pipes are read while the child runs: a child that writes more than the pipe buffer
 /// holds blocks until someone reads, so waiting first and reading after would time out.
 pub fn output_timed(mut cmd: Command, timeout: Duration) -> io::Result<Output> {
+    let deadline = Instant::now() + timeout;
+    supervised_output(&mut cmd, Some(deadline), &|| false)
+}
+
+/// Like [`Command::output`], but kills the child (and what it started) as soon as `stop()`
+/// returns true. Pipes are drained while it runs, as in [`output_timed`].
+///
+/// # Errors
+/// A spawn / wait failure, or [`io::ErrorKind::Interrupted`] when `stop()` ended the run.
+pub fn output_until(cmd: &mut Command, stop: &dyn Fn() -> bool) -> io::Result<Output> {
+    supervised_output(cmd, None, stop)
+}
+
+/// Like [`Command::status`], but kills the child (and what it started) as soon as `stop()`
+/// returns true.
+///
+/// # Errors
+/// A spawn / wait failure, or [`io::ErrorKind::Interrupted`] when `stop()` ended the run.
+pub fn status_until(cmd: &mut Command, stop: &dyn Fn() -> bool) -> io::Result<ExitStatus> {
+    if stop() {
+        return Err(stopped());
+    }
+    let mut child = cmd.spawn()?;
+    wait_supervised(&mut child, None, stop)
+}
+
+fn supervised_output(
+    cmd: &mut Command,
+    deadline: Option<Instant>,
+    stop: &dyn Fn() -> bool,
+) -> io::Result<Output> {
+    if stop() {
+        return Err(stopped());
+    }
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = cmd.spawn()?;
-    let deadline = Instant::now() + timeout;
     let stdout = drain(child.stdout.take());
     let stderr = drain(child.stderr.take());
-    let timed_out = || {
-        io::Error::new(
-            io::ErrorKind::TimedOut,
-            format!("process timed out after {timeout:?}"),
-        )
+    let status = wait_supervised(&mut child, deadline, stop)?;
+    let collect = |rx: mpsc::Receiver<io::Result<Vec<u8>>>| match deadline {
+        // A grandchild still holding the pipe open can't hold us past the deadline.
+        Some(deadline) => {
+            let left = deadline.saturating_duration_since(Instant::now());
+            rx.recv_timeout(left.max(Duration::from_millis(500)))
+                .map_err(|_| timed_out())?
+        }
+        None => rx.recv().unwrap_or_else(|_| Ok(Vec::new())),
     };
+    Ok(Output {
+        status,
+        stdout: collect(stdout)?,
+        stderr: collect(stderr)?,
+    })
+}
+
+/// Wait for `child`, killing it at `deadline` or as soon as `stop()` says so.
+fn wait_supervised(
+    child: &mut Child,
+    deadline: Option<Instant>,
+    stop: &dyn Fn() -> bool,
+) -> io::Result<ExitStatus> {
     loop {
         if let Some(status) = child.try_wait()? {
-            // A grandchild still holding the pipe open can't hold us past the deadline.
-            let collect = |rx: mpsc::Receiver<io::Result<Vec<u8>>>| {
-                let left = deadline.saturating_duration_since(Instant::now());
-                rx.recv_timeout(left.max(Duration::from_millis(500)))
-                    .map_err(|_| timed_out())?
-            };
-            return Ok(Output {
-                status,
-                stdout: collect(stdout)?,
-                stderr: collect(stderr)?,
-            });
+            return Ok(status);
         }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            kill_tree(child);
             return Err(timed_out());
+        }
+        if stop() {
+            kill_tree(child);
+            return Err(stopped());
         }
         std::thread::sleep(Duration::from_millis(25));
     }
+}
+
+fn timed_out() -> io::Error {
+    io::Error::new(io::ErrorKind::TimedOut, "process timed out")
+}
+
+fn stopped() -> io::Error {
+    io::Error::new(io::ErrorKind::Interrupted, "stopped before it finished")
+}
+
+/// Kill `child` and wait for it. On Windows the whole process tree goes (pip and git start
+/// helper processes of their own); elsewhere just the child.
+pub fn kill_tree(child: &mut Child) {
+    #[cfg(windows)]
+    {
+        let killed = new("taskkill")
+            .args(["/PID", &child.id().to_string(), "/T", "/F"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if !killed {
+            let _ = child.kill();
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
 }
 
 /// Read `pipe` to the end on its own thread; the receiver gets the bytes once it closes.
@@ -175,5 +248,66 @@ mod tests {
         let err = output_timed(cmd, Duration::from_millis(300)).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    /// A child that runs for ~30 s unless killed.
+    fn slow_child() -> Command {
+        #[cfg(windows)]
+        {
+            let mut cmd = new("ping");
+            cmd.args(["-n", "30", "127.0.0.1"]);
+            cmd
+        }
+        #[cfg(not(windows))]
+        {
+            let mut cmd = new("sleep");
+            cmd.arg("30");
+            cmd
+        }
+    }
+
+    #[test]
+    fn stop_kills_a_running_child() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        for capture in [false, true] {
+            let stop = Arc::new(AtomicBool::new(false));
+            let flip = stop.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                flip.store(true, Ordering::SeqCst);
+            });
+            let started = Instant::now();
+            let should_stop = || stop.load(Ordering::SeqCst);
+            let mut cmd = slow_child();
+            cmd.stdout(Stdio::null());
+            let err = if capture {
+                output_until(&mut cmd, &should_stop).unwrap_err()
+            } else {
+                status_until(&mut cmd, &should_stop).unwrap_err()
+            };
+            assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+            assert!(started.elapsed() < Duration::from_secs(10));
+        }
+    }
+
+    #[test]
+    fn already_stopped_never_spawns() {
+        let mut cmd = new("this-program-does-not-exist-ogs");
+        let err = status_until(&mut cmd, &|| true).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted, "{err}");
+    }
+
+    #[test]
+    fn unstopped_child_runs_to_the_end() {
+        let dir = std::env::temp_dir().join(format!("ogs-until-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("out.txt");
+        std::fs::write(&file, "hello").unwrap();
+        let out = output_until(&mut print_file(&file), &|| false).unwrap();
+        assert!(out.status.success());
+        assert_eq!(out.stdout, b"hello");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

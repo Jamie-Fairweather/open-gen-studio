@@ -1,6 +1,6 @@
 //! Zip download helpers (GitHub codeload archives, Manager wheels).
 
-use crate::download;
+use crate::download::{self, StepError};
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -41,13 +41,20 @@ pub fn github_commit_zip_url(repo_url: &str, commit: &str) -> Result<String, Str
     ))
 }
 
-/// Extract a zip file into `dest_dir` (created if needed).
-pub fn extract_zip(zip_path: &Path, dest_dir: &Path) -> Result<(), String> {
+/// Extract a zip file into `dest_dir` (created if needed). Stops between entries when the
+/// current job is paused or cancelled.
+///
+/// # Errors
+/// [`StepError::Paused`] / [`StepError::Cancelled`] when the job is stopped, otherwise a
+/// failed read or write.
+pub fn extract_zip(zip_path: &Path, dest_dir: &Path) -> Result<(), StepError> {
+    let control = download::current_control();
     fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
     let file = File::open(zip_path).map_err(|e| format!("open zip {}: {e}", zip_path.display()))?;
     let mut archive =
         ZipArchive::new(file).map_err(|e| format!("read zip {}: {e}", zip_path.display()))?;
     for i in 0..archive.len() {
+        control.check()?;
         let mut entry = archive
             .by_index(i)
             .map_err(|e| format!("zip entry {i}: {e}"))?;
@@ -89,12 +96,16 @@ pub fn single_top_level_dir(dir: &Path) -> Result<PathBuf, String> {
 }
 
 /// Download a zip URL and extract into `extract_to`.
+///
+/// # Errors
+/// [`StepError::Paused`] / [`StepError::Cancelled`] when the job is stopped during the
+/// download or the unpack; [`StepError::Failed`] otherwise.
 pub fn download_and_extract_zip(
     app: &AppHandle,
     url: &str,
     zip_dest: &Path,
     extract_to: &Path,
-) -> Result<(), String> {
+) -> Result<(), StepError> {
     if let Some(parent) = zip_dest.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
@@ -126,6 +137,49 @@ mod tests {
             github_owner_repo("git@github.com:1038lab/ComfyUI-QwenVL.git").unwrap(),
             ("1038lab".into(), "ComfyUI-QwenVL".into())
         );
+    }
+
+    fn write_zip(path: &Path, files: &[(&str, &[u8])]) {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+        let mut zip = zip::ZipWriter::new(File::create(path).unwrap());
+        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        for (name, body) in files {
+            zip.start_file(*name, opts).unwrap();
+            zip.write_all(body).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn extract_stops_when_the_job_is_paused_or_cancelled() {
+        let dir = std::env::temp_dir().join(format!("ogs-zip-stop-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let zip_path = dir.join("node.zip");
+        write_zip(&zip_path, &[("node/a.py", b"a"), ("node/b.py", b"b")]);
+
+        let out = dir.join("out");
+        extract_zip(&zip_path, &out).unwrap();
+        assert_eq!(fs::read(out.join("node").join("b.py")).unwrap(), b"b");
+
+        for (stop, want) in [
+            (
+                download::JobControl::pause as fn(&download::JobControl),
+                StepError::Paused,
+            ),
+            (download::JobControl::cancel, StepError::Cancelled),
+        ] {
+            let control = download::JobControl::new();
+            stop(&control);
+            let out = dir.join(format!("stopped-{want}"));
+            let err = download::with_control(&control, || extract_zip(&zip_path, &out));
+            assert_eq!(err, Err(want));
+            assert!(
+                !out.join("node").exists(),
+                "nothing unpacked after the stop"
+            );
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

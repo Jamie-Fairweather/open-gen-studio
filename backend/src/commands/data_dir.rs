@@ -50,6 +50,9 @@ fn prepare_for_relocate(app: &AppHandle, state: &AppState) -> Result<Paused, Str
 fn pause_and_drain(app: &AppHandle, state: &AppState, paused: &mut Paused) -> Result<(), String> {
     paused.job = pause_running_job(state)?;
     pause_running_downloads(app, state, &mut paused.downloads)?;
+    // Transfers, pip and git outside the download manager (a Generate job fetching a node,
+    // ComfyUI start-up bootstrapping pip) stop too.
+    download::pause_unmanaged();
     stop_runtime(app, state)?;
 
     emit_stage(app, "preparing", "Waiting for jobs and downloads to stop…");
@@ -60,7 +63,7 @@ fn pause_and_drain(app: &AppHandle, state: &AppState, paused: &mut Paused) -> Re
             if !download_manager::worker_busy() {
                 return true;
             }
-            // The worker clears pause requests when it takes a job: ask until it stops.
+            // A job the worker took after the first ask has its own control: ask until it stops.
             let _ = pause_running_downloads(app, state, &mut downloads.borrow_mut());
             false
         }),
@@ -68,12 +71,7 @@ fn pause_and_drain(app: &AppHandle, state: &AppState, paused: &mut Paused) -> Re
             workers.all_idle(JobWorkerKind::Generate, comfy_queue::is_waiting)
         }),
         WorkerProbe::new("Prompt Tools", || {
-            let idle = workers.all_idle(JobWorkerKind::PromptTool, comfy_queue::is_waiting);
-            if !idle {
-                // Image to Prompt fetches its own model weights; stop that transfer too.
-                download::request_pause();
-            }
-            idle
+            workers.all_idle(JobWorkerKind::PromptTool, comfy_queue::is_waiting)
         }),
         WorkerProbe::new("ComfyUI start-up", || !comfy::start_in_progress()),
     ];
@@ -150,8 +148,7 @@ fn stop_runtime(app: &AppHandle, state: &AppState) -> Result<(), String> {
 /// is waited for first, so its own late "paused" can't land after the resume.
 fn resume_paused_work(app: &AppHandle, paused: Paused) {
     relocating::release();
-    // Also lets a download that never saw the pause request just carry on.
-    download::clear_pause();
+    download::resume_unmanaged();
     let app = app.clone();
     thread::spawn(move || {
         let state = app.state::<AppState>();

@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use super::controlnet::finish_with_controlnet;
 use super::defaults::{cfg_val, manifest_arch_defaults};
+use super::edit::finish_with_edit;
 use super::graph::{link_from_input, next_node_id, retain_save_inputs};
 use super::img2img::finish_with_img2img;
 use super::inpaint::{finish_with_differential_diffusion, fit_job_to_inpaint};
@@ -19,6 +20,7 @@ pub(crate) struct RecipeWiring {
     pub(crate) vae: (&'static str, u64),
     /// The empty latent the sampler starts from. Img2img encodes the start image in its
     /// place, at its `width` and `height`; ControlNet scales the control image to that size.
+    /// An edit links its `width` and `height` to the edited picture's size.
     pub(crate) latent_id: &'static str,
     /// The node that samples the image: a `KSampler` (img2img sets its `denoise`) or a
     /// `SamplerCustomAdvanced` (img2img keeps the low-noise end of its sigmas). ControlNet
@@ -394,9 +396,10 @@ fn insert_usdu(
 /// start from its img2img image (when it has them; ControlNet first, as img2img replaces the
 /// empty latent it reads the size from), chain the LoRA stack after the loaders, add the
 /// upscale tail, put `DifferentialDiffusion` on an inpaint's `KSampler` model (after the
-/// LoRAs it wraps; the upscale tail keeps the plain model), and last carry the job's style
-/// reference into the sampler (after the LoRAs it patches, and after the upscale tail, which
-/// keeps the plain model and conditioning).
+/// LoRAs it wraps; the upscale tail keeps the plain model), carry the job's style reference
+/// into the sampler (after the LoRAs it patches, and after the upscale tail, which keeps the
+/// plain model and conditioning), and last add an edit's picture to the sampler's
+/// conditioning (after the upscale tail for the same reason).
 pub(crate) fn finish_recipe(
     graph: Value,
     values: &HashMap<String, Value>,
@@ -408,10 +411,11 @@ pub(crate) fn finish_recipe(
     let graph = finish_with_controlnet(graph, values, &wiring)?;
     let graph = finish_with_img2img(graph, values, &wiring)?;
     let graph = finish_with_loras(graph, values, &loras)?;
-    let sampler_id = wiring.sampler_id;
     let graph = finish_with_upscale(graph, values, manifest, &wiring)?;
     let graph = finish_with_differential_diffusion(graph, values, &wiring)?;
     let arch = RecipeArch::parse(&manifest.arch)
         .ok_or_else(|| format!("unsupported arch '{}'", manifest.arch))?;
-    finish_with_style_reference(graph, values, &arch_profile(arch), sampler_id)
+    let profile = arch_profile(arch);
+    let graph = finish_with_style_reference(graph, values, &profile, wiring.sampler_id)?;
+    finish_with_edit(graph, values, &profile, &wiring)
 }

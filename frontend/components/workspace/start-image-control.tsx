@@ -60,6 +60,16 @@ type StartImageControlProps = {
   onInpaintAreaChange?: (area: InpaintArea) => void
   /** The arch's name, to say why a mask set before is not used. */
   archLabel?: string | null
+  /**
+   * Edit mode: the image is changed as the prompt says, not varied. Only set
+   * on a Blueprint that can edit; the strength and mask editor are hidden.
+   */
+  editing?: boolean
+  /**
+   * Switch between Vary and Edit. Omitted: the Blueprint's arch can't edit, so
+   * the control offers no Edit.
+   */
+  onEditingChange?: (editing: boolean) => void
 }
 
 /** The inpaint areas, in the order the control offers them. */
@@ -70,14 +80,22 @@ const MODE_SAYS: Record<VaryMode, string> = {
   vary: "starts from an image",
   inpaint: "repaints part of an image",
   outpaint: "grows the image’s canvas",
+  edit: "changes the picture as the prompt says",
 }
+
+/** What a start image does with Edit on offer, in the order the control shows them. */
+const START_MODES: readonly { editing: boolean; label: string }[] = [
+  { editing: false, label: VARY_MODE_LABEL.vary },
+  { editing: true, label: VARY_MODE_LABEL.edit },
+]
 
 /**
  * The prompt bar's Vary control. With no start image it is a button that picks
  * one and a Paste button (an image can also be dropped on the bar, pasted into
  * the prompt, or sent from the gallery). With one, it shows the image and opens
- * the strength slider, the mask editor (inpaint and outpaint, when the
- * Blueprint can), Change, Paste and Remove.
+ * the Vary or Edit choice (when the Blueprint can edit), the strength slider and
+ * the mask editor (inpaint and outpaint, when the Blueprint can; not in Edit
+ * mode), Change, Paste and Remove.
  */
 export function StartImageControl({
   src,
@@ -94,12 +112,15 @@ export function StartImageControl({
   inpaintArea = "mask",
   onInpaintAreaChange,
   archLabel = null,
+  editing = false,
+  onEditingChange,
 }: StartImageControlProps) {
   const fileRef = useRef<HTMLInputElement>(null)
   const pick = () => fileRef.current?.click()
   const percent = formatVaryStrength(strength)
   // A mask on a Blueprint that can't inpaint is not sent: the whole image varies.
-  const shownMode: VaryMode = onEditMask ? mode : "vary"
+  // In Edit mode neither the mask nor the strength is sent.
+  const shownMode: VaryMode = editing ? "edit" : onEditMask ? mode : "vary"
   const label = VARY_MODE_LABEL[shownMode]
 
   const onFileChange = (e: ChangeEvent<HTMLInputElement>) => {
@@ -133,7 +154,13 @@ export function StartImageControl({
     return (
       <>
         {fileInput}
-        <WithTooltip label="Start from an image (or drop one on the prompt bar)">
+        <WithTooltip
+          label={
+            editing
+              ? "Pick a picture to edit (or drop one on the prompt bar)"
+              : "Start from an image (or drop one on the prompt bar)"
+          }
+        >
           <Button
             type="button"
             size="sm"
@@ -142,10 +169,14 @@ export function StartImageControl({
             onClick={pick}
             onPaste={onPasteKey}
             disabled={disabled}
-            aria-label="Start from an image"
+            aria-label={
+              editing ? "Pick a picture to edit" : "Start from an image"
+            }
           >
             <ImagePlusIcon className="size-3.5" />
-            <span className="hidden sm:inline">Vary</span>
+            <span className="hidden sm:inline">
+              {editing ? VARY_MODE_LABEL.edit : VARY_MODE_LABEL.vary}
+            </span>
           </Button>
         </WithTooltip>
         {onPasteImage ? (
@@ -180,7 +211,11 @@ export function StartImageControl({
               variant="secondary"
               className="rounded-full ps-1.5"
               disabled={disabled}
-              aria-label={`${label}: ${MODE_SAYS[shownMode]}, ${percent} changed`}
+              aria-label={
+                editing
+                  ? `${label}: ${MODE_SAYS[shownMode]}`
+                  : `${label}: ${MODE_SAYS[shownMode]}, ${percent} changed`
+              }
             />
           }
           onPaste={onPasteKey}
@@ -198,7 +233,7 @@ export function StartImageControl({
             }
           />
           <span className="tabular-nums">
-            {label} · {percent}
+            {editing ? label : `${label} · ${percent}`}
           </span>
           <ChevronDownIcon className="size-3.5 opacity-60" />
         </PopoverTrigger>
@@ -218,32 +253,66 @@ export function StartImageControl({
                 className="mx-auto max-h-40 w-full object-contain"
               />
             </div>
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-2xs font-medium text-muted-foreground">
-                  How much to change
-                </span>
-                <span className="font-mono text-xs text-foreground tabular-nums">
-                  {percent}
-                </span>
+            {onEditingChange ? (
+              <div
+                role="group"
+                aria-label="Vary or edit"
+                className="grid grid-cols-2 gap-1"
+              >
+                {START_MODES.map((option) => {
+                  const selected = option.editing === editing
+                  return (
+                    <button
+                      key={option.label}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => onEditingChange(option.editing)}
+                      className={cn(
+                        "rounded-md py-1.5 text-xs transition-colors",
+                        selected
+                          ? "bg-primary text-primary-foreground"
+                          : "bg-muted/45 text-muted-foreground hover:bg-muted/70 hover:text-foreground"
+                      )}
+                    >
+                      {option.label}
+                    </button>
+                  )
+                })}
               </div>
-              <Slider
-                aria-label="How much to change"
-                min={IMG2IMG_DENOISE_MIN}
-                max={IMG2IMG_DENOISE_MAX}
-                step={VARY_STRENGTH_STEP}
-                value={[strength]}
-                onValueChange={(value) => {
-                  const next = Array.isArray(value) ? value[0] : value
-                  if (typeof next === "number") onStrengthChange(next)
-                }}
-              />
+            ) : null}
+            {editing ? (
               <p className="text-2xs text-muted-foreground">
-                {shownMode === "vary"
-                  ? "Low keeps the picture close to this one. High redraws most of it."
-                  : "How much of the painted part (and the new border) is redrawn. Outside it the picture is kept."}
+                Say what to change in the prompt, like “make the sky purple”.
+                The rest of the picture stays, and the new one keeps its shape.
               </p>
-            </div>
+            ) : (
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-2xs font-medium text-muted-foreground">
+                    How much to change
+                  </span>
+                  <span className="font-mono text-xs text-foreground tabular-nums">
+                    {percent}
+                  </span>
+                </div>
+                <Slider
+                  aria-label="How much to change"
+                  min={IMG2IMG_DENOISE_MIN}
+                  max={IMG2IMG_DENOISE_MAX}
+                  step={VARY_STRENGTH_STEP}
+                  value={[strength]}
+                  onValueChange={(value) => {
+                    const next = Array.isArray(value) ? value[0] : value
+                    if (typeof next === "number") onStrengthChange(next)
+                  }}
+                />
+                <p className="text-2xs text-muted-foreground">
+                  {shownMode === "vary"
+                    ? "Low keeps the picture close to this one. High redraws most of it."
+                    : "How much of the painted part (and the new border) is redrawn. Outside it the picture is kept."}
+                </p>
+              </div>
+            )}
             {shownMode === "inpaint" && onInpaintAreaChange ? (
               <div className="flex flex-col gap-2">
                 <span className="text-2xs font-medium text-muted-foreground">
@@ -281,7 +350,7 @@ export function StartImageControl({
                 </p>
               </div>
             ) : null}
-            {onEditMask || mode !== "vary" ? (
+            {!editing && (onEditMask || mode !== "vary") ? (
               <div className="flex flex-col gap-1.5 border-t border-border/60 pt-3">
                 {onEditMask ? (
                   <Button

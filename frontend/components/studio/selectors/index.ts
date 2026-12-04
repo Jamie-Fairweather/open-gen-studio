@@ -16,6 +16,8 @@ export {
   selectCfgValue,
   selectSupportsLoras,
   selectActiveArch,
+  selectCanEdit,
+  selectEditing,
   selectPromptToolsArch,
   selectActiveLoraStack,
   selectSkippedLoraStack,

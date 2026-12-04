@@ -104,6 +104,7 @@ export function serializeImageSession(
     batchCount: state.batchCount,
     startImage: persistStartImage(state.startImage),
     varyStrength: state.varyStrength,
+    editMode: state.editMode,
   }
 }
 
@@ -139,6 +140,7 @@ export function parseImageSessionFields(
     varyStrength: clampVaryStrength(
       asNumber(data.varyStrength, IMG2IMG_DENOISE_DEFAULT)
     ),
+    editMode: asBool(data.editMode),
   }
 }
 

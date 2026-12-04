@@ -5,6 +5,7 @@ import {
   type Img2ImgRequest,
   type InpaintArea,
 } from "@/lib/generated/bindings"
+import { isRecipeArch, RECIPE_ARCH_PROFILES } from "@/lib/arch"
 import type { StudioTab } from "@/lib/host"
 import {
   clampOutpaint,
@@ -61,15 +62,43 @@ export type StartImage = {
 
 /**
  * What a start image does: redraws all of it (`vary`), repaints under a mask
- * (`inpaint`), or grows its canvas (`outpaint`, with or without a mask).
+ * (`inpaint`), grows its canvas (`outpaint`, with or without a mask), or is
+ * changed as the prompt says (`edit`, on a Blueprint whose arch edits).
  */
-export type VaryMode = "vary" | "inpaint" | "outpaint"
+export type VaryMode = "vary" | "inpaint" | "outpaint" | "edit"
 
 /** How the Studio names each Vary mode. */
 export const VARY_MODE_LABEL: Record<VaryMode, string> = {
   vary: "Vary",
   inpaint: "Inpaint",
   outpaint: "Outpaint",
+  edit: "Edit",
+}
+
+/**
+ * Whether an `arch` Blueprint can edit a picture from the prompt's words (Edit
+ * mode): from the Rust profile table, the same fact the compiler checks. An
+ * unknown arch can't.
+ */
+export function editSupported(arch: string | null | undefined): boolean {
+  return Boolean(
+    arch && isRecipeArch(arch) && RECIPE_ARCH_PROFILES[arch].edit !== null
+  )
+}
+
+/**
+ * Whether a Generate on an `arch` Blueprint of `flowType` edits its start image:
+ * Edit mode is on (or the Blueprint only edits) and the arch can edit.
+ */
+export function editsStartImage(input: {
+  editMode?: boolean
+  activeArch?: string | null
+  flowType?: string | null
+}): boolean {
+  return (
+    editSupported(input.activeArch) &&
+    (input.editMode === true || input.flowType?.trim() === "edit")
+  )
 }
 
 /** What a request (or a start image) does, by the host's rule: see `VaryMode`. */
@@ -84,7 +113,10 @@ function modeOf(maskPath: unknown, outpaint: unknown): VaryMode {
   return "vary"
 }
 
-/** What `image` does: see `VaryMode`. */
+/**
+ * What `image` does by its mask and outpaint: see `VaryMode`. Never `edit`:
+ * Edit mode is the Studio's, not the image's (`editsStartImage`).
+ */
 export function varyMode(image: StartImage): VaryMode {
   return modeOf(image.maskPath, image.outpaint)
 }
@@ -113,16 +145,35 @@ export function formatVaryStrength(value: number): string {
  * The `values.img2img` a Generate sends, or null when it starts from noise:
  * no start image, or a tab other than Image (video and audio can't vary yet).
  * Its mask and outpaint go only to a Blueprint whose arch can inpaint; on any
- * other the whole image is varied, as the prompt bar says.
+ * other the whole image is varied, as the prompt bar says. In Edit mode on a
+ * Blueprint whose arch edits (`editsStartImage`), the image is sent to edit,
+ * with no strength, mask or outpaint: the prompt says what changes.
  */
 export function varyRequest(input: {
   startImage?: StartImage | null
   varyStrength?: number
   studioTab: StudioTab
   activeArch?: string | null
+  /** Edit mode is on. */
+  editMode?: boolean
+  /** The Blueprint's flow; an `edit` Blueprint always edits. */
+  activeDetail?: { flowType?: string | null } | null
 }): Img2ImgRequest | null {
   const { startImage } = input
   if (!startImage || input.studioTab !== "image") return null
+  if (
+    editsStartImage({
+      editMode: input.editMode,
+      activeArch: input.activeArch,
+      flowType: input.activeDetail?.flowType,
+    })
+  ) {
+    return {
+      path: startImage.path,
+      edit: true,
+      ...(startImage.sourceId ? { sourceId: startImage.sourceId } : {}),
+    }
+  }
   const inpaint = inpaintSupported(input.activeArch)
   const maskPath = inpaint ? startImage.maskPath?.trim() : ""
   const outpaint =
@@ -143,15 +194,16 @@ export function varyRequest(input: {
 
 /**
  * What a Blueprint's `flowType` still needs before a Generate can send
- * `request` (the `varyRequest`): a start image for `img2img` and `inpaint`, and
- * a mask or an outpaint on it for `inpaint`. Null when nothing is missing.
+ * `request` (the `varyRequest`): a start image for `img2img`, `inpaint` and
+ * `edit`, and a mask or an outpaint on it for `inpaint`. Null when nothing is
+ * missing.
  */
 export function flowNeeds(
   flowType: string | null | undefined,
   request: Img2ImgRequest | null
 ): "start-image" | "mask" | null {
   const flow = flowType?.trim()
-  if (flow !== "img2img" && flow !== "inpaint") return null
+  if (flow !== "img2img" && flow !== "inpaint" && flow !== "edit") return null
   if (!request) return "start-image"
   if (
     flow === "inpaint" &&
@@ -167,6 +219,7 @@ type StoredImg2Img = {
   denoise?: unknown
   maskPath?: unknown
   outpaint?: unknown
+  edit?: unknown
 }
 
 /** The `values.img2img` record of a gallery image's stored values, if any. */
@@ -180,11 +233,12 @@ function img2imgOf(values: Record<string, unknown>): StoredImg2Img | null {
 
 /**
  * The Vary strength a gallery image was made with, from its stored values; null
- * when it started from noise (or the record is junk).
+ * when it started from noise, was an edit (which redraws nothing), or the
+ * record is junk.
  */
 export function varyStrengthOf(values: Record<string, unknown>): number | null {
   const img2img = img2imgOf(values)
-  if (!img2img) return null
+  if (!img2img || img2img.edit === true) return null
   const { denoise } = img2img
   return typeof denoise === "number" && Number.isFinite(denoise)
     ? clampVaryStrength(denoise)
@@ -197,5 +251,7 @@ export function varyStrengthOf(values: Record<string, unknown>): number | null {
  */
 export function varyModeOf(values: Record<string, unknown>): VaryMode | null {
   const img2img = img2imgOf(values)
-  return img2img ? modeOf(img2img.maskPath, img2img.outpaint) : null
+  if (!img2img) return null
+  if (img2img.edit === true) return "edit"
+  return modeOf(img2img.maskPath, img2img.outpaint)
 }

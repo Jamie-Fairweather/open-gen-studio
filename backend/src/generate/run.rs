@@ -163,8 +163,8 @@ pub(super) fn check_lora_support(
 /// ([`crate::safety`]), from a Blueprint that doesn't make images, or whose number settings
 /// are out of range, whose LoRA, upscale or ControlNet model files are not installed, whose
 /// Vary start image, inpaint mask or ControlNet control image can't be read (or that an
-/// img2img or inpaint Blueprint gets without what it needs), or that asks for a ControlNet or
-/// an inpaint its arch can't take, so it
+/// img2img, inpaint or edit Blueprint gets without what it needs), or that asks for a
+/// ControlNet, an inpaint or an edit its arch can't take, so it
 /// fails when it is queued instead of after waiting its turn on the GPU. The run checks
 /// again (`recipe::compile` checks the settings; a file can go while the job waits) and
 /// installs any custom nodes it needs itself.
@@ -320,8 +320,9 @@ pub fn run_generate(
         .unwrap_or(false);
     let source_id = start_image_source_id(&values);
     let model_sha256 = crate::recipe::main_model_sha256(&manifest.models);
-    // An inpaint comes back at its start image's size (plus the outpaint): record that.
-    let values = saved_values(&values, &compile_values);
+    // An inpaint comes back at its start image's size (plus the outpaint), and an edit at
+    // its picture's shape: record that.
+    let values = saved_values(&manifest, &values, &compile_values);
     let check = image_check
         .as_ref()
         .map(|c| c as &dyn image_check::Classifier);

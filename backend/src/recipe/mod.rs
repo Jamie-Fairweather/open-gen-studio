@@ -6,6 +6,7 @@ mod arch_id;
 mod controlnet;
 mod controls;
 mod defaults;
+mod edit;
 mod graph;
 mod img2img;
 mod inpaint;
@@ -35,6 +36,7 @@ pub use controlnet::{
 pub(crate) use controls::{check_values, SEED_MAX};
 pub use controls::{synthetic_controls, typescript_saved_default_ranges_const, SavedDefaultRange};
 pub use defaults::{typescript_defaults_consts, ArchDefaults};
+pub use edit::EditMethod;
 pub use img2img::{
     inpaint_output_size, read_img2img, set_img2img_image, set_img2img_mask,
     typescript_img2img_consts, Img2ImgRequest, RecipeFlow, IMG2IMG_DENOISE_DEFAULT, IMG2IMG_KEY,
@@ -58,7 +60,9 @@ use arch::{
 /// (txt2img), or the image `values.img2img` names (img2img, "Vary"), which a run stages into
 /// ComfyUI first ([`set_img2img_image`]), or only part of that image when it has a painted
 /// mask ([`set_img2img_mask`]) or an outpaint (inpaint, which comes back at the start image's
-/// own size plus the outpaint, [`inpaint_output_size`]). A `values.controlnet` control image
+/// own size plus the outpaint, [`inpaint_output_size`]). An edit (the same image sent with
+/// `edit` set) makes a new image from it as the prompt says, on archs that edit, at the
+/// image's own shape ([`edit_output_size`]). A `values.controlnet` control image
 /// (staged the same way, [`set_controlnet_image`]) steers the sampler on archs that take one,
 /// and a `values.styleReference` picture ([`set_style_reference_image`]) lends it its look.
 /// Number settings are checked against the Blueprint's control ranges first
@@ -73,10 +77,12 @@ pub fn compile(manifest: &ManifestFile, values: &HashMap<String, Value>) -> Resu
 
 /// The flow a generate of `manifest` compiles as ([`RecipeFlow::of_job`]), checked against
 /// its arch: an inpaint (a Vary with a mask or an outpaint) needs an arch whose profile
-/// takes one ([`ArchProfile::inpaint`]).
+/// takes one ([`ArchProfile::inpaint`]), and an edit one whose profile edits
+/// ([`ArchProfile::edit`]).
 ///
 /// # Errors
-/// When the flow is not supported, gets less than it needs, or its arch can't inpaint.
+/// When the flow is not supported, gets less than it needs, or its arch can't inpaint or
+/// edit.
 pub fn check_flow(
     manifest: &ManifestFile,
     values: &HashMap<String, Value>,
@@ -84,9 +90,21 @@ pub fn check_flow(
     let flow = RecipeFlow::of_job(&manifest.flow_type, values)?;
     // An unknown arch is reported by the compile itself.
     if let Some(arch) = RecipeArch::parse(&manifest.arch) {
-        inpaint::check_inpaint(&arch_profile(arch), values)?;
+        let profile = arch_profile(arch);
+        inpaint::check_inpaint(&profile, values)?;
+        edit::check_edit(&profile, values)?;
     }
     Ok(flow)
+}
+
+/// The finished image's size for an edit of `manifest` the run has staged: the picture at
+/// its own shape, scaled to about a megapixel. `None` for any other job.
+pub fn edit_output_size(
+    manifest: &ManifestFile,
+    values: &HashMap<String, Value>,
+) -> Option<(u32, u32)> {
+    let arch = RecipeArch::parse(&manifest.arch)?;
+    edit::edit_output_size(&arch_profile(arch), values)
 }
 
 /// Error unless `manifest` is an image Blueprint: every arch compiler builds an image graph,

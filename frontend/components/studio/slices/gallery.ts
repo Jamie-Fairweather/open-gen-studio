@@ -846,6 +846,8 @@ export const createGallerySlice: StateCreator<
 
   handleVaryGalleryImage: (item) => {
     if (!startFromGalleryImage(get, item)) return
+    // Vary was asked for: Edit is picked in the prompt bar.
+    get().setEditMode(false)
     notifySuccess(
       "Varying this image",
       "Set how much to change in the prompt bar, then Generate.",
@@ -863,6 +865,8 @@ export const createGallerySlice: StateCreator<
       // Already the start image: keep its mask, outpaint and size to edit on.
       get().navigateTab("image")
     } else if (!startFromGalleryImage(get, item)) return
+    // An edit takes no mask.
+    get().setEditMode(false)
     get().setInpaintEditorOpen(true)
   },
 

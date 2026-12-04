@@ -162,7 +162,11 @@ const V8: &str = r#"
           length(rtrim(job_key, replace(job_key, ':', ''))) - 6),
         'arch', substr(job_key,
           length(rtrim(job_key, replace(job_key, ':', ''))) + 1))
-      WHERE kind = 'lora' AND job_key LIKE 'lora:_%:_%';
+      WHERE kind = 'lora' AND job_key LIKE 'lora:_%:_%'
+        -- Only an arch `RecipeArch` reads back: one bad spec would fail the whole queue.
+        AND substr(job_key, length(rtrim(job_key, replace(job_key, ':', ''))) + 1) IN (
+          'z-image', 'krea2', 'flux', 'flux2', 'ideogram4', 'sdxl', 'sd15', 'pony',
+          'qwen-image', 'illustrious', 'sd3.5', 'chroma');
 
     DELETE FROM download_steps
       WHERE job_id IN (SELECT id FROM download_jobs WHERE spec_json = '');
@@ -309,6 +313,41 @@ mod tests {
     }
 
     #[test]
+    fn upgrade_to_v8_keeps_a_lora_job_of_every_arch_readable() {
+        use crate::download_manager::DownloadSpec;
+        use crate::recipe::RecipeArch;
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn, &MIGRATIONS[..7]).unwrap();
+        for arch in RecipeArch::ALL {
+            conn.execute(
+                "INSERT INTO download_jobs (id, job_key, title, kind, status, created_at, updated_at)
+                 VALUES (?1, ?2, 't', 'lora', 'queued', 0, 0)",
+                [arch.as_str().to_string(), format!("lora:pack:{arch}")],
+            )
+            .unwrap();
+        }
+
+        run_migrations(&conn, MIGRATIONS).unwrap();
+
+        for arch in RecipeArch::ALL {
+            let spec: String = conn
+                .query_row(
+                    "SELECT spec_json FROM download_jobs WHERE id = ?1",
+                    [arch.as_str()],
+                    |row| row.get(0),
+                )
+                .unwrap_or_else(|e| panic!("{arch}: {e}"));
+            assert_eq!(
+                serde_json::from_str::<DownloadSpec>(&spec).unwrap(),
+                DownloadSpec::Lora {
+                    id: "pack".into(),
+                    arch: *arch,
+                },
+            );
+        }
+    }
+
+    #[test]
     fn upgrade_to_v8_gives_every_download_job_its_spec() {
         let conn = Connection::open_in_memory().unwrap();
         run_migrations(&conn, &MIGRATIONS[..7]).unwrap();
@@ -320,6 +359,7 @@ mod tests {
             ("p", "prompt-tools:qwen3-vl-8b", "promptTools"),
             ("r", "runtime:comfyui", "runtime"),
             ("bad", "lora:no-arch", "lora"),
+            ("old-arch", "lora:x:sd2", "lora"),
             ("mismatch", "upscale:x", "blueprint"),
         ];
         for (id, key, kind) in jobs {
@@ -374,6 +414,8 @@ mod tests {
         // No build wrote these: dropped, steps and all.
         assert_eq!(spec("bad"), None);
         assert_eq!(spec("mismatch"), None);
+        // An arch no build reads back would make every queue read fail.
+        assert_eq!(spec("old-arch"), None);
         let steps: i64 = conn
             .query_row("SELECT count(*) FROM download_steps", [], |row| row.get(0))
             .unwrap();

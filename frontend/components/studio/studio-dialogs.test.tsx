@@ -67,6 +67,9 @@ vi.mock("./slices/helpers", () => ({
 vi.mock("@/components/jobs/job-queue-expand-dialog", () => ({
   JobQueueExpandDialog: () => <div>job-expand</div>,
 }))
+vi.mock("@/components/studio/studio-upscale-dialog", () => ({
+  StudioUpscaleDialog: () => <div>upscale-dialog</div>,
+}))
 vi.mock("@/components/libraries", () => ({
   BlueprintPickerDialog: (p: {
     onInstall: (id: string) => void

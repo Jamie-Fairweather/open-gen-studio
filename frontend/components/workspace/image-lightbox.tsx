@@ -9,6 +9,7 @@ import {
   MinusIcon,
   PlusIcon,
   RotateCcwIcon,
+  ScalingIcon,
   SlidersHorizontalIcon,
   Trash2Icon,
   TypeIcon,
@@ -57,6 +58,8 @@ type ImageLightboxProps = {
   onReusePrompt?: () => void
   /** Load all of the image's settings, then close the viewer. */
   onReuseSettings?: () => void
+  /** Close the viewer and offer to upscale or refine the image shown. */
+  onUpscale?: () => void
 }
 
 type Size = { w: number; h: number }
@@ -81,7 +84,7 @@ function clamp(n: number, min: number, max: number) {
 /**
  * Inspect overlay with pixel-zoom (fit = 1×, cap 800% native). Wheel/drag operate in image pixels, not CSS scale alone.
  * Arrow keys step through the gallery and Delete deletes, when the caller passes those actions; the
- * toolbar offers the same plus Reuse, and an info panel (I) shows what made the image.
+ * toolbar offers the same plus Upscale and Reuse, and an info panel (I) shows what made the image.
  * A new `src` keeps zoom and pan (live preview frames stream in); a new `viewKey` resets them.
  */
 export function ImageLightbox({
@@ -97,6 +100,7 @@ export function ImageLightbox({
   info = null,
   onReusePrompt,
   onReuseSettings,
+  onUpscale,
 }: ImageLightboxProps) {
   // Shown by default so "what made this?" is never hidden; I or the button hides it.
   const [infoOpen, setInfoOpen] = useState(true)
@@ -335,7 +339,7 @@ export function ImageLightbox({
   const atMaxPixel = pixelZoom >= MAX_PIXEL_ZOOM - 0.001
   const showInfo = info !== null && infoOpen
   const hasImageActions = Boolean(
-    onImageToPrompt || onReusePrompt || onReuseSettings
+    onImageToPrompt || onReusePrompt || onReuseSettings || onUpscale
   )
 
   /** Run a hand-off action (its result lands in the Studio), then close. */
@@ -473,6 +477,20 @@ export function ImageLightbox({
                       onClick={() => handOff(onImageToPrompt)}
                     >
                       <ImageIcon className="size-4" />
+                    </Button>
+                  </WithTooltip>
+                ) : null}
+                {onUpscale ? (
+                  <WithTooltip label="Upscale or refine">
+                    <Button
+                      type="button"
+                      size="icon-sm"
+                      variant="ghost"
+                      className="size-9 rounded-full"
+                      aria-label="Upscale or refine"
+                      onClick={() => handOff(onUpscale)}
+                    >
+                      <ScalingIcon className="size-4" />
                     </Button>
                   </WithTooltip>
                 ) : null}

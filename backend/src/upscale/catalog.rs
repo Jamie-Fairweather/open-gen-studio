@@ -2,7 +2,8 @@ use crate::comfy;
 use crate::model_assets::{InstalledModels, KnownFile};
 use crate::model_uninstall::{PackFiles, PackRef};
 use crate::upscale::types::{
-    UpscaleKind, UpscaleModelInfo, SUPIR_SDXL_FILENAME, SUPIR_SDXL_SHA256, SUPIR_SDXL_URL,
+    UpscaleKind, UpscaleModelInfo, DEFAULT_UPSCALE_ID, SUPIR_SDXL_FILENAME, SUPIR_SDXL_SHA256,
+    SUPIR_SDXL_URL,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -217,6 +218,17 @@ pub fn list_upscalers(app: &AppHandle) -> Result<Vec<UpscaleModelInfo>, String> 
             }
         })
         .collect())
+}
+
+/// Display name of catalog model `id` (empty means [`DEFAULT_UPSCALE_ID`]), or `None` for an
+/// id the catalog doesn't know.
+pub fn model_name(id: &str) -> Option<&'static str> {
+    let id = if id.is_empty() {
+        DEFAULT_UPSCALE_ID
+    } else {
+        id
+    };
+    catalog_entry(id).ok().map(|e| e.name)
 }
 
 /// True when catalog model `id` runs on (and so installs with) the SUPIR custom node: SUPIR

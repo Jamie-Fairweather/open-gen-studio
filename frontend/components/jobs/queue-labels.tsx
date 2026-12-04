@@ -1,11 +1,14 @@
 import type { Announcements, ScreenReaderInstructions } from "@dnd-kit/core"
-import { SparklesIcon, WandSparklesIcon } from "lucide-react"
+import { ScalingIcon, SparklesIcon, WandSparklesIcon } from "lucide-react"
 import type { JobQueueItem } from "@/lib/host"
 
-/** Tiny icon distinguishing generate jobs from prompt-tool jobs. */
+/** Tiny icon telling generate, upscale and prompt-tool jobs apart. */
 export function KindGlyph({ kind }: { kind: string }) {
   if (kind === "generate") {
     return <SparklesIcon className="size-3 text-muted-foreground" />
+  }
+  if (kind === "upscale") {
+    return <ScalingIcon className="size-3 text-muted-foreground" />
   }
   return <WandSparklesIcon className="size-3 text-muted-foreground" />
 }
@@ -13,6 +16,7 @@ export function KindGlyph({ kind }: { kind: string }) {
 /** Human label for a queue/history kind; unknown kinds pass through. */
 export function kindLabel(kind: string): string {
   if (kind === "generate") return "Generate"
+  if (kind === "upscale") return "Upscale"
   if (kind === "prompt-tool") return "Prompt Tools"
   return kind
 }

@@ -1,4 +1,4 @@
-//! GPU jobs: generate and Prompt Tools share one ComfyUI, so they run one at a time.
+//! GPU jobs: generate, upscale and Prompt Tools share one ComfyUI, so they run one at a time.
 //!
 //! Built like the Download Manager. The `jobs` table is the only record of where a job is:
 //! commands insert rows or change them with `Db::transition_job` (which applies
@@ -28,5 +28,5 @@ pub use lane::{
     LaneHold,
 };
 pub use runner::on_job_thread;
-pub use summary::{history_summary, label_for_job_cached};
+pub use summary::{history_summary, label_for_job_cached, upscale_label};
 pub use worker::start_worker;

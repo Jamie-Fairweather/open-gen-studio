@@ -292,6 +292,13 @@ describe("registerHostListeners", () => {
       "Generation failed",
       "job-error:j1"
     )
+    // An upscale runs on the same lane, and says what failed.
+    cbs.jobs.emit({ id: "u1", kind: "upscale", status: "failed", error: "y" })
+    expect(notifyHostError).toHaveBeenLastCalledWith(
+      "y",
+      "Upscale failed",
+      "job-error:u1"
+    )
     cbs.jobs.emit({ id: "j2", kind: "generate", status: "cancelled" })
     cbs.jobs.emit({ id: "j3", kind: "other", status: "completed" })
     expect(store.getState().jobQueue).toEqual([])
@@ -328,6 +335,17 @@ describe("registerHostListeners", () => {
       "e",
       "Generation failed",
       "job-error:g"
+    )
+    cbs.jobProgress.emit({
+      stage: "error",
+      jobId: "u",
+      kind: "upscale",
+      message: "e2",
+    })
+    expect(notifyHostError).toHaveBeenLastCalledWith(
+      "e2",
+      "Upscale failed",
+      "job-error:u"
     )
     cbs.jobProgress.emit({ stage: "start", message: "s" })
     cbs.jobProgress.emit({ stage: "run", message: "m" })

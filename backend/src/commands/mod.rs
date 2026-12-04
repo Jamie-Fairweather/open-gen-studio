@@ -87,6 +87,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             loras::clear_user_lora_thumbnail,
             upscale::list_upscalers,
             upscale::usdu_node_ready,
+            upscale::upscale_gallery_image,
             blueprints::list_model_files,
             blueprints::open_models_dir,
             blueprints::get_blueprint,

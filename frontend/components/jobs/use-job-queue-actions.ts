@@ -6,6 +6,7 @@ import type { DragEndEvent } from "@dnd-kit/core"
 import { clearNeedsConfirm } from "@/components/jobs/clear-queue-dialog"
 import { queueDragAccessibility } from "@/components/jobs/queue-labels"
 import { useStudioStore } from "@/components/studio/store"
+import { onGenerateLane } from "@/lib/generate-lane"
 import { clearJobQueue, reorderJobQueue, type JobQueueItem } from "@/lib/host"
 import { notifyHostError } from "@/lib/host-error"
 import { notifySuccess } from "@/lib/notify"
@@ -84,7 +85,7 @@ export function useJobQueueActions() {
   }
 }
 
-/** Live sampler progress for the running generate job only. */
+/** Live sampler progress for the running generate or upscale job only. */
 export function runningStepLabel(
   jobQueue: JobQueueItem[],
   genStep: { jobId: string; step: number; max: number } | null
@@ -92,7 +93,7 @@ export function runningStepLabel(
   const running = jobQueue.find((i) => i.status === "running")
   if (
     running &&
-    running.kind === "generate" &&
+    onGenerateLane(running.kind) &&
     genStep &&
     genStep.jobId === running.jobId &&
     genStep.max > 0

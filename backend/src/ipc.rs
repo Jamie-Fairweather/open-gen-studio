@@ -43,7 +43,7 @@ pub enum JobStage {
     Error,
 }
 
-/// `jobs://progress` payload (generate + prompt tools).
+/// `jobs://progress` payload (generate, upscale and Prompt Tools).
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 #[tauri_specta(event_name = "jobs://progress")]
 #[serde(rename_all = "camelCase")]
@@ -249,6 +249,37 @@ impl GenerateParams {
     }
 }
 
+/// What an Upscale job stores in `jobs.params_json`: the gallery image to enlarge and how.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UpscaleImageParams {
+    /// Gallery row of the image. The run reads it again, so a deleted image fails the job
+    /// instead of upscaling a stale copy.
+    pub source_id: String,
+    /// The image's file when the job was queued, for the queue and History.
+    pub source_path: String,
+    /// The image's prompt when the job was queued, for the queue and History.
+    #[serde(default)]
+    pub prompt: String,
+    /// Which upscale model, and whether Ultimate SD Upscale refines after it.
+    pub upscale: crate::upscale::UpscaleRequest,
+}
+
+impl UpscaleImageParams {
+    /// Read an Upscale job's stored params.
+    ///
+    /// # Errors
+    /// When the text is not an Upscale job's params.
+    pub fn parse(params_json: &str) -> Result<Self, String> {
+        serde_json::from_str(params_json).map_err(|e| format!("invalid upscale job params: {e}"))
+    }
+
+    /// The params as stored in `jobs.params_json`.
+    pub fn to_json(&self) -> String {
+        serde_json::to_string(self).unwrap_or_else(|_| "{}".into())
+    }
+}
+
 /// What a saved generate image stores in `gallery_items.metadata_json`. Rows saved by older
 /// builds may miss fields, so the screens read it as a partial.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -279,6 +310,11 @@ pub struct GalleryMetadata {
     /// The batch this image belongs to, when it was made with a batch count above 1.
     #[serde(default)]
     pub batch: Option<GenerateBatch>,
+    /// The gallery image this one was upscaled from, when an Upscale job made it. The other
+    /// fields are copied from that image, with `upscale_model`, `usdu_enabled` and
+    /// `values.upscale` set to what this run used.
+    #[serde(default)]
+    pub source_id: Option<String>,
 }
 
 /// Version written into [`GalleryMetadata::version`].
@@ -347,7 +383,8 @@ pub struct JobQueueItem {
     pub batch: Option<GenerateBatch>,
 }
 
-/// `jobs://queue` payload: generate + Prompt Tools jobs waiting for / holding the GPU lane.
+/// `jobs://queue` payload: generate, upscale and Prompt Tools jobs waiting for / holding the GPU
+/// lane.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 #[tauri_specta(event_name = "jobs://queue")]
 #[serde(rename_all = "camelCase")]
@@ -407,7 +444,7 @@ pub struct JobHistorySummary {
     pub input_prompt: Option<String>,
     /// Prompt Tools output (the enhanced prompt, or Image to Prompt's prompt).
     pub output_prompt: Option<String>,
-    /// Image to Prompt's source image.
+    /// Image to Prompt's or an Upscale job's source image.
     pub input_image_path: Option<String>,
     /// A Prompt Enhancer run, shown as its input and output.
     pub is_enhance: bool,
@@ -417,7 +454,8 @@ pub struct JobHistorySummary {
     pub seed_label: Option<String>,
     /// One-line settings for the row (`1024×768 · seed 7`, `general · expand`).
     pub meta_line: Option<String>,
-    /// A failed or cancelled generate whose params can be queued again with `retry_job`.
+    /// A failed or cancelled generate or upscale whose params can be queued again with
+    /// `retry_job`.
     pub can_retry: bool,
 }
 

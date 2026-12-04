@@ -9,6 +9,26 @@ pub fn gallery_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(crate::app_paths::app_data_dir(app)?.join("gallery"))
 }
 
+/// `path` resolved, when it is inside the gallery folder. Anything else on disk is refused, so
+/// a gallery row can never make the app read, copy or reveal some other file.
+///
+/// # Errors
+/// When `path` is missing or outside the gallery folder.
+pub(crate) fn ensure_under_gallery(app: &AppHandle, path: &Path) -> Result<PathBuf, String> {
+    let dir = gallery_dir(app)?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let root = dir
+        .canonicalize()
+        .map_err(|e| format!("gallery dir: {e}"))?;
+    let resolved = path
+        .canonicalize()
+        .map_err(|e| format!("gallery path missing: {e}"))?;
+    if !resolved.starts_with(&root) {
+        return Err("path is outside the gallery folder".into());
+    }
+    Ok(resolved)
+}
+
 /// Gallery thumbnails (`previews/`). Not the live-preview frames of a running job, which
 /// go to `tmp/` (`wait::live_preview_dir`).
 pub fn thumbnails_dir(app: &AppHandle) -> Result<PathBuf, String> {

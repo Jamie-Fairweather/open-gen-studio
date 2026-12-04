@@ -1,12 +1,13 @@
-//! Image staging for Prompt Tools.
+//! Image staging for Prompt Tools and Upscale jobs.
 //!
 //! Two kinds of copies exist, and neither is kept for long (they can be personal photos):
 //! - An *upload* (`{library}/prompt-tools/upload_*`): an image the user dropped, pasted or
 //!   picked from disk, saved so the panel can show it and run on it. It is deleted when the
 //!   panel lets go of it ([`discard_upload`]) and at launch ([`sweep`]), unless a job in
 //!   the queue still reads it.
-//! - A *staged input* (`ComfyUI/input/oga_prompt_*`): the copy ComfyUI loads for one run.
-//!   [`StagedInput`] deletes it when the run ends, whatever the outcome.
+//! - A *staged input* (`ComfyUI/input/oga_prompt_*`, or `oga_upscale_*` for an Upscale job):
+//!   the copy ComfyUI loads for one run. [`StagedInput`] deletes it when the run ends,
+//!   whatever the outcome.
 //!
 //! Only PNG, JPEG and WebP are accepted, decided from the bytes rather than the file name
 //! ([`crate::image_bytes`]).
@@ -31,8 +32,13 @@ const PROMPT_INPUT_MAX_EDGE: u32 = 1920;
 const UPLOADS_DIR: &str = "prompt-tools";
 /// File name prefix of an upload.
 const UPLOAD_PREFIX: &str = "upload_";
-/// File name prefix of a staged input in ComfyUI's input folder.
+/// File name prefix of a Prompt Tools input staged in ComfyUI's input folder.
 const STAGED_PREFIX: &str = "oga_prompt_";
+/// File name prefix of an Upscale job's input staged in ComfyUI's input folder.
+const UPSCALE_STAGED_PREFIX: &str = "oga_upscale_";
+/// Every staged-input prefix, for the leftover sweep.
+const STAGED_PREFIXES: [&str; 2] = [STAGED_PREFIX, UPSCALE_STAGED_PREFIX];
+
 /// True for a file name with an extension Prompt Tools writes.
 fn has_image_extension(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
@@ -84,10 +90,35 @@ impl Drop for StagedInput {
 /// When the image is missing, isn't a PNG, JPEG or WebP image, or can't be written.
 pub(crate) fn stage_input_image(app: &AppHandle, image_path: &str) -> Result<StagedInput, String> {
     let input_dir = comfy_input_dir(app)?;
-    stage_into(Path::new(image_path), &input_dir)
+    stage_into(
+        Path::new(image_path),
+        &input_dir,
+        STAGED_PREFIX,
+        Some(PROMPT_INPUT_MAX_EDGE),
+    )
 }
 
-fn stage_into(src: &Path, input_dir: &Path) -> Result<StagedInput, String> {
+/// Copy `image_path` into ComfyUI's input folder for one Upscale run, at full size: the job
+/// enlarges exactly the image the user picked.
+///
+/// # Errors
+/// When the image is missing, isn't a PNG, JPEG or WebP image, or can't be written.
+pub(crate) fn stage_upscale_input(
+    app: &AppHandle,
+    image_path: &Path,
+) -> Result<StagedInput, String> {
+    let input_dir = comfy_input_dir(app)?;
+    stage_into(image_path, &input_dir, UPSCALE_STAGED_PREFIX, None)
+}
+
+/// Copy `src` into `input_dir` as `{prefix}<id>.<ext>`. An image with a side longer than
+/// `max_edge` is shrunk to a JPEG first.
+fn stage_into(
+    src: &Path,
+    input_dir: &Path,
+    prefix: &str,
+    max_edge: Option<u32>,
+) -> Result<StagedInput, String> {
     if !src.is_file() {
         return Err(format!("image not found: {}", src.display()));
     }
@@ -105,21 +136,17 @@ fn stage_into(src: &Path, input_dir: &Path) -> Result<StagedInput, String> {
     fs::create_dir_all(input_dir).map_err(|e| e.to_string())?;
     let id = Uuid::new_v4().simple();
 
-    if w <= PROMPT_INPUT_MAX_EDGE && h <= PROMPT_INPUT_MAX_EDGE {
+    let Some(max_edge) = max_edge.filter(|max| w > *max || h > *max) else {
         let staged = StagedInput {
-            path: input_dir.join(format!("{STAGED_PREFIX}{id}.{ext}")),
+            path: input_dir.join(format!("{prefix}{id}.{ext}")),
         };
         fs::copy(src, &staged.path).map_err(|e| format!("failed to stage image: {e}"))?;
         return Ok(staged);
-    }
+    };
 
-    let resized = img.resize(
-        PROMPT_INPUT_MAX_EDGE,
-        PROMPT_INPUT_MAX_EDGE,
-        FilterType::Triangle,
-    );
+    let resized = img.resize(max_edge, max_edge, FilterType::Triangle);
     let staged = StagedInput {
-        path: input_dir.join(format!("{STAGED_PREFIX}{id}.jpg")),
+        path: input_dir.join(format!("{prefix}{id}.jpg")),
     };
     resized
         .to_rgb8()
@@ -263,9 +290,9 @@ fn staged_inputs(input_dir: &Path) -> Vec<PathBuf> {
         .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .filter(|e| {
-            e.file_name()
-                .to_str()
-                .is_some_and(|n| n.starts_with(STAGED_PREFIX) && has_image_extension(n))
+            e.file_name().to_str().is_some_and(|n| {
+                STAGED_PREFIXES.iter().any(|p| n.starts_with(p)) && has_image_extension(n)
+            })
         })
         .map(|e| e.path())
         .collect()
@@ -291,14 +318,17 @@ pub fn discard_upload(app: &AppHandle, path: &str) -> Result<(), String> {
     }
 }
 
-/// Image-to-Prompt copies that may be deleted now: uploads no queued job reads, and staged
-/// inputs while no Prompt Tools run is using one.
+/// Image copies that may be deleted now: uploads no queued job reads, and staged inputs while
+/// no Prompt Tools or Upscale run is using one.
 ///
 /// # Errors
 /// When the library or the queue can't be read.
 pub(crate) fn leftover_files(app: &AppHandle) -> Result<Vec<PathBuf>, String> {
     let mut out = unused_uploads(&uploads_dir(app)?, &paths_in_use(&active_jobs(app)?));
-    if gpu_jobs::running_kind() != Some(JobKind::PromptTool) {
+    if !matches!(
+        gpu_jobs::running_kind(),
+        Some(JobKind::PromptTool | JobKind::Upscale)
+    ) {
         if let Ok(input) = comfy_input_dir(app) {
             out.extend(staged_inputs(&input));
         }
@@ -429,7 +459,7 @@ mod tests {
         fs::write(&src, encoded(ImageFormat::WebP, 8, 8)).unwrap();
         fs::write(base.join("user.png"), b"x").unwrap();
 
-        let staged = stage_into(&src, &input).unwrap();
+        let staged = stage_into(&src, &input, STAGED_PREFIX, Some(PROMPT_INPUT_MAX_EDGE)).unwrap();
         let name = staged.filename();
         assert!(name.starts_with(STAGED_PREFIX) && name.ends_with(".webp"));
         assert_eq!(staged_inputs(&input), vec![input.join(&name)]);
@@ -439,15 +469,27 @@ mod tests {
         // A large image is shrunk to a JPEG; that copy goes too.
         let big = base.join("big.png");
         fs::write(&big, encoded(ImageFormat::Png, 2000, 10)).unwrap();
-        let staged = stage_into(&big, &input).unwrap();
+        let staged = stage_into(&big, &input, STAGED_PREFIX, Some(PROMPT_INPUT_MAX_EDGE)).unwrap();
         assert!(staged.filename().ends_with(".jpg"));
         drop(staged);
         assert_eq!(fs::read_dir(&input).unwrap().count(), 0);
 
+        // An Upscale input keeps its full size and type, and is swept like the others.
+        let staged = stage_into(&big, &input, UPSCALE_STAGED_PREFIX, None).unwrap();
+        let name = staged.filename();
+        assert!(name.starts_with(UPSCALE_STAGED_PREFIX) && name.ends_with(".png"));
+        assert_eq!(
+            fs::read(input.join(&name)).unwrap(),
+            fs::read(&big).unwrap()
+        );
+        assert_eq!(staged_inputs(&input), vec![input.join(&name)]);
+        drop(staged);
+        assert!(staged_inputs(&input).is_empty());
+
         // Not an accepted image type.
         let text = base.join("notes.png");
         fs::write(&text, b"just text").unwrap();
-        assert!(stage_into(&text, &input).is_err());
+        assert!(stage_into(&text, &input, STAGED_PREFIX, None).is_err());
         let _ = fs::remove_dir_all(&base);
     }
 }

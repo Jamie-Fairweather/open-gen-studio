@@ -115,6 +115,8 @@ pub enum JobKind {
     Generate,
     /// Image to Prompt or Prompt Enhancer.
     PromptTool,
+    /// Upscale (and optionally refine) an image already in the gallery.
+    Upscale,
 }
 
 impl JobKind {
@@ -123,6 +125,7 @@ impl JobKind {
         match self {
             Self::Generate => "generate",
             Self::PromptTool => "prompt-tool",
+            Self::Upscale => "upscale",
         }
     }
 
@@ -131,6 +134,7 @@ impl JobKind {
         match s {
             "generate" => Some(Self::Generate),
             "prompt-tool" => Some(Self::PromptTool),
+            "upscale" => Some(Self::Upscale),
             _ => None,
         }
     }

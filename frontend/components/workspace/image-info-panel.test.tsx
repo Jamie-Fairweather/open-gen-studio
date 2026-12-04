@@ -29,6 +29,7 @@ const info: ImageInfo = {
   sampler: "dpmpp_2m",
   scheduler: null,
   loras: [],
+  varyStrength: null,
 }
 
 const writeText = vi.fn(async (_text: string) => {})

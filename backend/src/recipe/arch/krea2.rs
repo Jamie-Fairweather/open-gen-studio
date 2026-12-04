@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 
 use crate::recipe::defaults::{cfg_val, size_val, steps_val};
-use crate::recipe::upscale_tail::{finish_recipe, UpscaleWiring, UsduSampling};
+use crate::recipe::upscale_tail::{finish_recipe, RecipeWiring, UsduSampling};
 use crate::recipe::values::{
     i64_val, model_by_role, model_by_roles, sampler_name, scheduler_name, str_val,
 };
@@ -106,8 +106,10 @@ pub(crate) fn compile_krea2(
         ("2", 0),
         &[("7", "model")],
         &[("4", "clip")],
-        UpscaleWiring {
+        RecipeWiring {
             vae: ("3", 0),
+            latent_id: "6",
+            sampler_id: "7",
             decode_id: "8",
             save_id: "9",
             sampling: UsduSampling::KSampler {

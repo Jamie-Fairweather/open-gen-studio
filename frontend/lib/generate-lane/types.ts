@@ -9,6 +9,7 @@ import type {
   StudioTab,
   UpscaleModelInfo,
 } from "@/lib/host"
+import type { StartImage } from "@/lib/vary"
 
 /** Studio state a Generate click needs before it can submit. */
 export type PlanGenerateSubmitInput = {
@@ -28,6 +29,11 @@ export type PlanGenerateSubmitInput = {
    * Omitted means nothing is missing.
    */
   missingModels?: MissingModels
+  /**
+   * The Blueprint only starts from an image (`flowType: "img2img"`) and no start
+   * image is set. Omitted means one isn't needed.
+   */
+  needsStartImage?: boolean
 }
 
 /** Why Generate cannot submit yet, or the Blueprint id to send. */
@@ -38,6 +44,7 @@ export type PlanGenerateSubmitResult =
   | { action: "wait-detail" }
   | { action: "retry-detail" }
   | { action: "install-models-first"; missing: MissingModels }
+  | { action: "need-start-image" }
   | { action: "need-prompt" }
   | { action: "submit"; blueprintId: string }
 
@@ -175,6 +182,10 @@ export type BuildGenerateValuesInput = {
   usduScale: number
   usduSteps: number
   usduDenoise: number
+  /** The image a Vary starts from; omitted or null starts from noise. */
+  startImage?: StartImage | null
+  /** How much of the start image a Vary redraws (0.05 to 1). */
+  varyStrength?: number
 }
 
 /** Install state the missing-models check reads, on top of the payload input. */

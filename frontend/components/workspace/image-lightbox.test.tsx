@@ -410,6 +410,7 @@ describe("ImageLightbox info panel and actions", () => {
     sampler: "dpmpp_2m",
     scheduler: "karras",
     loras: [{ name: "Film Grain", strength: 0.8 }],
+    varyStrength: null,
   }
 
   beforeEach(() => {
@@ -528,13 +529,31 @@ describe("ImageLightbox info panel and actions", () => {
     expect(onOpenChange).toHaveBeenLastCalledWith(false)
   })
 
-  it("offers no Reuse, Upscale or Delete without the actions", async () => {
+  it("hands the image to Vary and closes", async () => {
+    const onOpenChange = vi.fn()
+    const onVary = vi.fn()
+    render(
+      <ImageLightbox
+        open
+        onOpenChange={onOpenChange}
+        src="/a.png"
+        info={info}
+        onVary={onVary}
+      />
+    )
+    await userEvent.click(await screen.findByRole("button", { name: "Vary" }))
+    expect(onVary).toHaveBeenCalledTimes(1)
+    expect(onOpenChange).toHaveBeenLastCalledWith(false)
+  })
+
+  it("offers no Reuse, Upscale, Vary or Delete without the actions", async () => {
     render(<ImageLightbox open onOpenChange={vi.fn()} src="/a.png" />)
     await screen.findByAltText("Generated image")
     for (const name of [
       "Reuse prompt",
       "Reuse all settings",
       "Upscale or refine",
+      "Vary",
       "Delete image",
     ]) {
       expect(screen.queryByRole("button", { name })).toBeNull()

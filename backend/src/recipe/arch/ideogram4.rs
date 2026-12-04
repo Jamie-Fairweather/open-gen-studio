@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use crate::recipe::defaults::{cfg_val, size_val, steps_val};
 use crate::recipe::lora::finish_with_model_loras;
-use crate::recipe::upscale_tail::{finish_recipe, GuiderWiring, UpscaleWiring, UsduSampling};
+use crate::recipe::upscale_tail::{finish_recipe, GuiderWiring, RecipeWiring, UsduSampling};
 use crate::recipe::values::{i64_val, model_by_role, model_by_roles, sampler_name, str_val};
 
 /// Ideogram 4 txt2img (official Comfy blueprint path):
@@ -168,8 +168,10 @@ pub(crate) fn compile_ideogram4(
         ("3", 0),
         &[("5", "model")],
         &[("6", "clip")],
-        UpscaleWiring {
+        RecipeWiring {
             vae: ("4", 0),
+            latent_id: "9",
+            sampler_id: "13",
             decode_id: "14",
             save_id: "15",
             sampling: UsduSampling::Guider(GuiderWiring {

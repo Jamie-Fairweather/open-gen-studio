@@ -8,9 +8,10 @@ use super::{
 const JOB_COLUMNS: &str = "id, status, kind, params_json, error, created_at, updated_at";
 
 /// The paths in `jobs.params_json` (JSON pointers), stored relative to the library folder:
-/// an Upscale job's source image (`UpscaleImageParams::source_path`) and an Image-to-Prompt
-/// job's image (`RunImageToPromptArgs::image_path`).
-pub(super) const JOB_PATH_FIELDS: &[&str] = &["/sourcePath", "/imagePath"];
+/// an Upscale job's source image (`UpscaleImageParams::source_path`), an Image-to-Prompt
+/// job's image (`RunImageToPromptArgs::image_path`) and a Vary generate's start image
+/// (`GenerateParams::values`, `Img2ImgRequest::path` under `recipe::IMG2IMG_KEY`).
+pub(super) const JOB_PATH_FIELDS: &[&str] = &["/sourcePath", "/imagePath", "/values/img2img/path"];
 
 /// A job row, the paths in its params resolved under the library folder `root`.
 fn job_from_row(row: &Row<'_>, root: &DataRoot) -> rusqlite::Result<Job> {
@@ -450,7 +451,27 @@ pub(crate) mod tests {
             arch: None,
         })
         .unwrap();
-        for (json, want) in [(upscale, "C:/a.png"), (image_to_prompt, "C:/b.png")] {
+        let mut values = std::collections::HashMap::new();
+        values.insert(
+            crate::recipe::IMG2IMG_KEY.into(),
+            serde_json::to_value(crate::recipe::Img2ImgRequest {
+                path: "C:/c.png".into(),
+                denoise: Some(0.5),
+                source_id: None,
+            })
+            .unwrap(),
+        );
+        let vary = crate::ipc::GenerateParams {
+            blueprint_id: "b".into(),
+            values: values.into(),
+            batch: None,
+        }
+        .to_json();
+        for (json, want) in [
+            (upscale, "C:/a.png"),
+            (image_to_prompt, "C:/b.png"),
+            (vary, "C:/c.png"),
+        ] {
             let value: serde_json::Value = serde_json::from_str(&json).unwrap();
             let found = JOB_PATH_FIELDS
                 .iter()
@@ -483,6 +504,26 @@ pub(crate) mod tests {
         let read: serde_json::Value = serde_json::from_str(&updated.params_json).unwrap();
         assert_eq!(read["imagePath"], *inside);
         assert_eq!(read["result"]["prompt"], "p");
+
+        let vary = serde_json::json!({
+            "blueprintId": "b",
+            "values": { "img2img": { "path": inside, "denoise": 0.5 } },
+        });
+        let job =
+            t.db.create_job(JobKind::Generate, &vary.to_string())
+                .unwrap();
+        let raw: String =
+            t.db.conn
+                .query_row(
+                    "SELECT params_json FROM jobs WHERE id = ?1",
+                    [&job.id],
+                    |r| r.get(0),
+                )
+                .unwrap();
+        assert!(raw.contains(r#""path":"gallery/a.png""#), "{raw}");
+        let read: serde_json::Value =
+            serde_json::from_str(&t.db.get_job(&job.id).unwrap().unwrap().params_json).unwrap();
+        assert_eq!(read["values"]["img2img"]["path"], *inside);
     }
 
     const ALL: [JobStatus; 6] = [

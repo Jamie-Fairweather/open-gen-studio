@@ -5,12 +5,20 @@ use std::collections::HashMap;
 
 use super::defaults::{cfg_val, manifest_arch_defaults};
 use super::graph::{link_from_input, next_node_id, retain_save_inputs};
+use super::img2img::finish_with_img2img;
 use super::lora::finish_with_loras;
 use super::values::{i64_val, sampler_name, scheduler_name, str_val};
 
-/// Where the shared upscale tail plugs into a compiled recipe graph.
-pub(crate) struct UpscaleWiring {
+/// Where the steps every arch compiler ends with (img2img, the LoRA stack, the upscale
+/// tail) plug into its graph.
+pub(crate) struct RecipeWiring {
     pub(crate) vae: (&'static str, u64),
+    /// The empty latent the sampler starts from. Img2img encodes the start image in its
+    /// place, at its `width` and `height`.
+    pub(crate) latent_id: &'static str,
+    /// The node that samples the image: a `KSampler` (img2img sets its `denoise`) or a
+    /// `SamplerCustomAdvanced` (img2img keeps the low-noise end of its sigmas).
+    pub(crate) sampler_id: &'static str,
     pub(crate) decode_id: &'static str,
     pub(crate) save_id: &'static str,
     /// How Ultimate SD Upscale samples each tile.
@@ -42,20 +50,22 @@ pub(crate) struct GuiderWiring {
 /// Enlarge when the UI does not send `usduScale` - prefer 2×.
 const USDU_UPSCALE_BY_DEFAULT: f64 = 2.0;
 
-/// Longest schedule the cloned scheduler may get. `Ideogram4Scheduler` caps `steps`
+/// Longest schedule a split scheduler may get. `Ideogram4Scheduler` caps `steps`
 /// at 200 (`Flux2Scheduler` allows more).
-const USDU_SCHEDULE_STEPS_MAX: i64 = 200;
+const SPLIT_SCHEDULE_STEPS_MAX: i64 = 200;
 
-/// Shortest schedule whose `SplitSigmasDenoise` low half (denoise ≤ 0.75, the
-/// `parse_upscale_opts` clamp) never includes the first, pure-noise sigma.
-const USDU_SCHEDULE_STEPS_MIN: i64 = 3;
+/// Shortest schedule whose `SplitSigmasDenoise` low half (any denoise below 1) never
+/// includes the first, pure-noise sigma.
+const SPLIT_SCHEDULE_STEPS_MIN: i64 = 3;
 
-/// Full schedule length for the guider path, so `SplitSigmasDenoise(denoise)`
-/// keeps about `steps` low-sigma steps. Same maths as KSampler's denoise
-/// (`int(steps / denoise)`), so the USDU Steps slider means the same on every model.
-pub(crate) fn usdu_schedule_steps(steps: i64, denoise: f64) -> i64 {
+/// Full schedule length for a custom-sampling (guider) path, so
+/// `SplitSigmasDenoise(denoise)` keeps about `steps` low-sigma steps. Same maths as
+/// KSampler's denoise (`int(steps / denoise)`), so Steps (the USDU Steps slider, or a
+/// Vary's Steps) means the same on every model. At denoise 1 the split keeps the whole
+/// schedule.
+pub(crate) fn denoise_schedule_steps(steps: i64, denoise: f64) -> i64 {
     let full = (steps.max(1) as f64 / denoise) as i64;
-    full.clamp(USDU_SCHEDULE_STEPS_MIN, USDU_SCHEDULE_STEPS_MAX)
+    full.clamp(SPLIT_SCHEDULE_STEPS_MIN, SPLIT_SCHEDULE_STEPS_MAX)
 }
 
 /// Append shared SR / SUPIR / Ultimate SD Upscale after decode; rewire SaveImage.
@@ -67,7 +77,7 @@ pub(crate) fn finish_with_upscale(
     mut graph: Value,
     values: &HashMap<String, Value>,
     manifest: &ManifestFile,
-    wiring: UpscaleWiring,
+    wiring: RecipeWiring,
 ) -> Result<Value, String> {
     let Some(opts) = upscale::parse_upscale_opts(values) else {
         return Ok(graph);
@@ -132,7 +142,7 @@ fn insert_tail(
     values: &HashMap<String, Value>,
     opts: &UpscaleCompileOpts,
     image_link: Value,
-    recipe: Option<(&ManifestFile, &UpscaleWiring)>,
+    recipe: Option<(&ManifestFile, &RecipeWiring)>,
 ) -> Result<String, String> {
     let first_id = next_node_id(obj, 200);
     if opts.kind == upscale::UpscaleKind::Supir {
@@ -260,7 +270,7 @@ fn insert_usdu(
     values: &HashMap<String, Value>,
     manifest: &ManifestFile,
     opts: &UpscaleCompileOpts,
-    wiring: &UpscaleWiring,
+    wiring: &RecipeWiring,
     image_link: Value,
     loader_key: &str,
 ) -> Result<String, String> {
@@ -336,7 +346,10 @@ fn insert_usdu(
                 .get_mut("inputs")
                 .and_then(|v| v.as_object_mut())
                 .ok_or_else(|| format!("scheduler {} missing inputs", g.scheduler_id))?;
-            sched_inputs.insert("steps".into(), json!(usdu_schedule_steps(steps, denoise)));
+            sched_inputs.insert(
+                "steps".into(),
+                json!(denoise_schedule_steps(steps, denoise)),
+            );
             sched_inputs.insert("width".into(), json!(tile));
             sched_inputs.insert("height".into(), json!(tile));
 
@@ -371,6 +384,8 @@ fn insert_usdu(
     Ok(key)
 }
 
+/// The steps every arch compiler ends with, in order: start from the job's img2img image
+/// (when it has one), chain the LoRA stack after the loaders, then add the upscale tail.
 pub(crate) fn finish_recipe(
     graph: Value,
     values: &HashMap<String, Value>,
@@ -379,8 +394,9 @@ pub(crate) fn finish_recipe(
     clip_src: (&str, u64),
     model_consumers: &[(&str, &str)],
     clip_consumers: &[(&str, &str)],
-    wiring: UpscaleWiring,
+    wiring: RecipeWiring,
 ) -> Result<Value, String> {
+    let graph = finish_with_img2img(graph, values, &wiring)?;
     let graph = finish_with_loras(
         graph,
         values,

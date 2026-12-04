@@ -1,5 +1,5 @@
 use crate::blueprints::ManifestFile;
-use crate::recipe::upscale_tail::usdu_schedule_steps;
+use crate::recipe::upscale_tail::denoise_schedule_steps;
 use crate::recipe::values::value_i64;
 use crate::recipe::{compile, stamp_output_prefix};
 use serde_json::{json, Value};
@@ -627,7 +627,7 @@ fn usdu_schedule_never_starts_at_pure_noise() {
     for steps in 1..=40 {
         for pct in 5..=75 {
             let denoise = f64::from(pct) / 100.0;
-            let total = usdu_schedule_steps(steps, denoise);
+            let total = denoise_schedule_steps(steps, denoise);
             let low = split_sigmas_low_steps(total, denoise);
             assert!(low >= 1, "steps={steps} denoise={denoise}: no refine steps");
             // low == total would hand the guider sigma 1.0 (a full redraw).

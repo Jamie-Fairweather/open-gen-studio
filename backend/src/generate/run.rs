@@ -6,6 +6,7 @@ use crate::generate::api::{cancel_prompt, check_nodes_loaded, download_view, que
 use crate::generate::gallery::{
     gallery_day_dir, next_gallery_dest, remove_comfy_output, write_gallery_thumbnail,
 };
+use crate::generate::img2img::{check_start_image, stage_start_image, start_image_source_id};
 use crate::generate::types::ComfyImageRef;
 use crate::generate::wait::{connect_comfy_ws, wait_for_outputs};
 use crate::gpu_jobs::CancelToken;
@@ -142,19 +143,22 @@ pub(super) fn check_lora_support(
     Ok(())
 }
 
-/// Refuse a generate whose number settings are out of range, or whose LoRA or upscale model
-/// files are not installed, so it fails when it is queued instead of after waiting its turn
-/// on the GPU. The run checks again (`recipe::compile` checks the settings; a file can go
-/// while the job waits) and installs any custom nodes it needs itself.
+/// Refuse a generate whose number settings are out of range, whose LoRA or upscale model
+/// files are not installed, or whose Vary start image can't be read (or that an img2img
+/// Blueprint gets without one), so it fails when it is queued instead of after waiting its
+/// turn on the GPU. The run checks again (`recipe::compile` checks the settings; a file can
+/// go while the job waits) and installs any custom nodes it needs itself.
 ///
 /// # Errors
-/// The first setting that is out of range, or the first model that is missing.
+/// The first setting that is out of range, or the first model or image that is missing.
 pub fn check_before_queue(
     app: &AppHandle,
     blueprint_id: &str,
     values: &HashMap<String, Value>,
 ) -> Result<(), String> {
     let (_dir, manifest) = blueprints::load_manifest(app, blueprint_id)?;
+    crate::recipe::RecipeFlow::of_job(&manifest.flow_type, values)?;
+    check_start_image(app, values)?;
     crate::recipe::check_values(&manifest, values)?;
     check_lora_support(manifest.capabilities.loras, values)?;
     if manifest.capabilities.loras {
@@ -222,20 +226,21 @@ pub fn run_generate(
         // Persist before GPU work so pause/resume and a restart keep the same seed.
         persist_generate_values(db, job, &values);
     }
-    let (manifest, workflow) = {
-        let (_dir, manifest) = blueprints::load_manifest(app, blueprint_id)?;
-        check_lora_support(manifest.capabilities.loras, &values)?;
-        if manifest.capabilities.loras {
-            crate::loras::resolve_stack_for_generate(app, &manifest.arch, &mut values)?;
-        }
-        if values.contains_key("upscale") {
-            crate::upscale::resolve_for_generate(app, &mut values)?;
-        }
-        let mut workflow = crate::recipe::compile(&manifest, &values)?;
-        // Per-job save prefix: an identical graph must never be answered from ComfyUI's cache.
-        crate::recipe::stamp_output_prefix(&mut workflow, &manifest.id, &job.id);
-        (manifest, workflow)
-    };
+    let (_dir, manifest) = blueprints::load_manifest(app, blueprint_id)?;
+    check_lora_support(manifest.capabilities.loras, &values)?;
+    if manifest.capabilities.loras {
+        crate::loras::resolve_stack_for_generate(app, &manifest.arch, &mut values)?;
+    }
+    if values.contains_key("upscale") {
+        crate::upscale::resolve_for_generate(app, &mut values)?;
+    }
+    // A Vary's start image, copied into ComfyUI's input folder for this run only: deleted
+    // when `_start_image` drops, however the run ends. The stored values keep its path.
+    let mut compile_values = values.clone();
+    let _start_image = stage_start_image(app, &mut compile_values)?;
+    let mut workflow = crate::recipe::compile(&manifest, &compile_values)?;
+    // Per-job save prefix: an identical graph must never be answered from ComfyUI's cache.
+    crate::recipe::stamp_output_prefix(&mut workflow, &manifest.id, &job.id);
 
     let run = JobRun {
         app,
@@ -261,6 +266,7 @@ pub fn run_generate(
         .and_then(|u| u.get("usdu"))
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
+    let source_id = start_image_source_id(&values);
     save_run_images(&run, &comfy, blueprint_id, |image| GalleryMetadata {
         version: GALLERY_METADATA_VERSION,
         blueprint_id: blueprint_id.to_string(),
@@ -274,7 +280,7 @@ pub fn run_generate(
         usdu_enabled,
         values: values.clone().into(),
         batch: batch.cloned(),
-        source_id: None,
+        source_id: source_id.clone(),
     })
 }
 

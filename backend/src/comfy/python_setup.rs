@@ -25,7 +25,7 @@ const LEGACY_MANAGER_MARKER: &str = ".oga_comfy_manager";
 ///
 /// # Errors
 /// When the embedded Python can't start, pip can't be bootstrapped, or the torch
-/// constraints can't be written (e.g. torch is already a CPU-only build on NVIDIA).
+/// constraints can't be written (e.g. torch is already a CPU-only build).
 pub fn prepare_portable_python(app: &AppHandle, root: &Path) -> Result<(), String> {
     if python_ready(root) {
         return Ok(());

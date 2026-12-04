@@ -26,7 +26,7 @@ pub use paths::{
     stage_requirements_for_pip, unblock_embedded_python, ComfyInstance, ProcessState,
     RuntimeProgress, RuntimeStage, ENGINE,
 };
-pub use pip_guard::{ensure_pip_constraints, pip_deps_current, run_pip_install, verify_torch_cuda};
+pub use pip_guard::{ensure_pip_constraints, pip_deps_current, run_pip_install, verify_torch_gpu};
 pub use python_setup::prepare_portable_python;
 
 /// Progress for UI during install / start (Downloads panel + settings).

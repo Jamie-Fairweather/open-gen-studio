@@ -138,7 +138,7 @@ pub fn ensure_supir_custom_node(app: &AppHandle) -> Result<(), String> {
 /// Python dependencies. Both are skipped when already done.
 ///
 /// # Errors
-/// When the node is missing or changed layout, or pip / the CUDA check fails.
+/// When the node is missing or changed layout, or pip / the GPU check fails.
 pub fn prepare_supir(app: &AppHandle) -> Result<(), String> {
     patch_supir_import_hack(app)?;
     install_supir_python_deps(app)
@@ -411,7 +411,7 @@ pub(crate) fn install_at_commit_from_git(
 ///
 /// Its requirements.txt is unpinned; staging comments out torch & co and `-c` keeps
 /// dependencies on the portable's versions. The marker stores the constraints hash,
-/// so a new ComfyUI pin or a legacy `ok` marker re-runs pip plus the CUDA check.
+/// so a new ComfyUI pin or a legacy `ok` marker re-runs pip plus the GPU check.
 pub(crate) fn install_supir_python_deps(app: &AppHandle) -> Result<(), String> {
     let root = portable_root(app)?;
     let marker = root.join(SUPIR_DEPS_MARKER);
@@ -443,7 +443,7 @@ pub(crate) fn install_supir_python_deps(app: &AppHandle) -> Result<(), String> {
     let _ = fs::remove_file(&staged);
     installed?;
 
-    comfy::verify_torch_cuda(app, &root)?;
+    comfy::verify_torch_gpu(app, &root)?;
     constraints.write_marker(&marker)?;
     Ok(())
 }

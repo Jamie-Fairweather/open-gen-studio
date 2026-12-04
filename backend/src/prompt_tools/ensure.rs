@@ -225,7 +225,7 @@ const QWENVL_DEPS_MARKER: &str = ".oga_qwenvl_hf_deps";
 ///
 /// # Errors
 /// The node's requirements.txt is missing, pip failed (with the end of its output), or the
-/// CUDA check after it failed.
+/// GPU check after it failed.
 pub fn install_qwenvl_python_deps(app: &AppHandle) -> Result<(), String> {
     let root = portable_root(app)?;
     // Prior GGUF path wrote `.oga_qwenvl_deps` after llama-cpp install.
@@ -264,7 +264,7 @@ pub fn install_qwenvl_python_deps(app: &AppHandle) -> Result<(), String> {
     );
     let _ = fs::remove_file(&staged);
     installed?;
-    comfy::verify_torch_cuda(app, &root)?;
+    comfy::verify_torch_gpu(app, &root)?;
     constraints.write_marker(&marker)
 }
 

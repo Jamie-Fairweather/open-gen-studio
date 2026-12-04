@@ -100,7 +100,13 @@ mod tests {
                 file.display()
             );
         }
-        for closed in ["models", "runtimes", "downloads", "remote-size-cache.json"] {
+        for closed in [
+            "models",
+            "runtimes",
+            "downloads",
+            "remote-size-cache.json",
+            "hf-gated-cache.json",
+        ] {
             let path = root.join(closed);
             assert!(
                 !dirs.iter().any(|d| path.starts_with(d)),

@@ -34,13 +34,9 @@ fn download_origin(source_url: &str) -> &'static str {
     "https://civitai.com"
 }
 
-pub fn set_stored_token(token: Option<String>) {
-    let cleaned = token
-        .map(|t| t.trim().to_string())
-        .filter(|t| !t.is_empty());
-    if let Ok(mut guard) = STORED_TOKEN.lock() {
-        *guard = cleaned;
-    }
+/// Keep `token` in memory for this session. True when that changed the stored key.
+pub fn set_stored_token(token: Option<String>) -> bool {
+    super::store_token(&STORED_TOKEN, token)
 }
 
 pub fn auth_header() -> Option<String> {
@@ -386,9 +382,7 @@ fn parse_model_id(url: &str) -> Option<u64> {
 fn client() -> Result<reqwest::blocking::Client, String> {
     reqwest::blocking::Client::builder()
         .redirect(reqwest::redirect::Policy::limited(10))
-        .user_agent(
-            "OpenGenStudio/0.1 (local; +https://github.com/Jamie-Fairweather/open-gen-studio)",
-        )
+        .user_agent(super::USER_AGENT)
         .timeout(Duration::from_secs(45))
         .build()
         .map_err(|e| e.to_string())

@@ -1,9 +1,9 @@
 use crate::archive_zip;
 use crate::comfy;
 use crate::download::{self, StepError};
+use crate::git;
 use crate::ipc::{InstallStage, UpscaleUpdated};
 use crate::pins::{self, NodePin, MANAGED_NODES, NODE_PIN_MARKER};
-use crate::process_cmd;
 use crate::upscale::types::{UpscaleProgress, SUPIR_NODE_NAME, USDU_NODE_NAME};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -89,9 +89,13 @@ pub fn managed_node_at_pin(app: &AppHandle, pin_id: &str) -> bool {
 }
 
 fn dest_sha_at_pin(dest: &Path, pin: &NodePin) -> bool {
-    installed_node_sha(dest)
-        .map(|h| sha_matches(&h, pin.commit))
-        .unwrap_or(false)
+    dir_at_commit(dest, pin.commit)
+}
+
+/// True when the custom node folder `dest` is installed at exactly `commit` (its
+/// `.oga_node_pin` marker, or git's HEAD for a plain clone).
+pub(crate) fn dir_at_commit(dest: &Path, commit: &str) -> bool {
+    installed_node_sha(dest).is_ok_and(|h| sha_matches(&h, commit))
 }
 
 pub(crate) fn node_at_pin(app: &AppHandle, pin: &NodePin) -> bool {
@@ -124,19 +128,7 @@ pub(crate) fn installed_node_sha(dest: &Path) -> Result<String, String> {
             return Ok(sha.to_string());
         }
     }
-    git_head_sha(dest)
-}
-
-pub(crate) fn git_head_sha(repo: &Path) -> Result<String, String> {
-    let out = process_cmd::new("git")
-        .current_dir(repo)
-        .args(["rev-parse", "HEAD"])
-        .output()
-        .map_err(|e| format!("git rev-parse failed: {e}"))?;
-    if !out.status.success() {
-        return Err("git rev-parse failed".into());
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    git::head_sha(dest)
 }
 
 fn write_node_pin_marker(dest: &Path, commit: &str) -> Result<(), String> {
@@ -326,7 +318,7 @@ pub fn ensure_pinned_custom_node(app: &AppHandle, pin: &NodePin) -> Result<(), S
                 pin.folder
             );
             errors.push(format!("zip: {e}"));
-            if let Err(git_err) = install_node_from_git(pin, &dest) {
+            if let Err(git_err) = install_at_commit_from_git(pin.repo, pin.commit, &dest) {
                 errors.push(format!("git: {git_err}"));
                 return Err(format!(
                     "failed to install {}@{short}: {}",
@@ -408,75 +400,18 @@ fn ensure_node_submodules(app: &AppHandle, pin: &NodePin, dest: &Path) -> Result
     Ok(())
 }
 
-fn install_node_from_git(pin: &NodePin, dest: &Path) -> Result<(), String> {
-    let short = pins::short_sha(pin.commit);
-    if dest.exists() {
-        fs::remove_dir_all(dest).map_err(|e| e.to_string())?;
-    }
-
-    let status = download::run_status(
-        process_cmd::new("git")
-            .args(["clone", "--no-checkout", pin.repo])
-            .arg(dest),
-    )
-    .map_err(|e| {
-        format!(
-            "git clone failed for {} (is git installed?): {e}",
-            pin.folder
-        )
-    })?;
-    if !status.success() {
-        let _ = fs::remove_dir_all(dest);
-        return Err(format!(
-            "git clone failed for {} ({})",
-            pin.folder, pin.repo
-        ));
-    }
-
-    let fetch = download::run_status(
-        process_cmd::new("git")
-            .current_dir(dest)
-            .args(["fetch", "--depth", "1", "origin", pin.commit]),
-    )
-    .map_err(|e| format!("git fetch failed for {}: {e}", pin.folder))?;
-    if !fetch.success() {
-        let fetch2 = download::run_status(
-            process_cmd::new("git")
-                .current_dir(dest)
-                .args(["fetch", "origin", pin.commit]),
-        )
-        .map_err(|e| format!("git fetch failed for {}: {e}", pin.folder))?;
-        if !fetch2.success() {
-            return Err(format!(
-                "git fetch {}@{short} failed - check network / git",
-                pin.folder
-            ));
-        }
-    }
-
-    let checkout = download::run_status(
-        process_cmd::new("git")
-            .current_dir(dest)
-            .args(["checkout", "--force", pin.commit]),
-    )
-    .map_err(|e| format!("git checkout failed for {}: {e}", pin.folder))?;
-    if !checkout.success() {
-        let reset = download::run_status(
-            process_cmd::new("git")
-                .current_dir(dest)
-                .args(["reset", "--hard", pin.commit]),
-        )
-        .map_err(|e| format!("git reset failed for {}: {e}", pin.folder))?;
-        if !reset.success() {
-            return Err(format!(
-                "could not check out pinned commit {short} for {}",
-                pin.folder
-            ));
-        }
-    }
-
-    write_node_pin_marker(dest, pin.commit)?;
-    Ok(())
+/// Clone `repo` into `dest` at exactly `commit` with [`git::clone_at_commit`] (replacing
+/// whatever is there) and mark the folder as installed at that commit.
+///
+/// # Errors
+/// When the repo or commit is not a valid pin, or git fails, times out or is stopped.
+pub(crate) fn install_at_commit_from_git(
+    repo: &str,
+    commit: &str,
+    dest: &Path,
+) -> Result<(), String> {
+    git::clone_at_commit(repo, commit, dest)?;
+    write_node_pin_marker(dest, commit)
 }
 
 /// Install SUPIR's Python requirements without touching the portable's torch.

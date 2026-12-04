@@ -11,6 +11,7 @@ pub(crate) use catalog::{download_files, pack_files};
 pub use catalog::{http_files, list_upscalers, node_pin_for_download};
 #[allow(unused_imports)]
 pub use compile::{check_installed, parse_upscale_opts, resolve_for_generate};
+pub(crate) use nodes::{dir_at_commit, install_at_commit_from_git};
 #[allow(unused_imports)]
 pub use nodes::{
     ensure_pinned_custom_node, ensure_pinned_node, ensure_supir_custom_node,

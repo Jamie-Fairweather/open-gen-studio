@@ -61,7 +61,7 @@ Before writing code, freeze:
 - **Conditioning** - positive-only + `ConditioningZeroOut`, real negative text, Flux guidance, etc.
 - **Sampler path** - classic `KSampler` vs custom guider / scheduler nodes (Flux.2, Ideogram 4).
 - **Capabilities** - `negative`, `loras`, `controlnet`, `upscale` flags on the recipe.
-- **Custom nodes** - prefer Comfy core. If you need a pack, list it in manifest `customNodes[]` so install clones it.
+- **Custom nodes** - prefer Comfy core. If you need a pack, list it in the Official manifest's `customNodes[]` as `{ name, repo, commit }` (a full commit SHA, never a branch) so install clones it at that commit. Blueprints users add can't install custom nodes.
 
 Official role cheat sheet: [`content/blueprints/README.md`](../../content/blueprints/README.md).
 

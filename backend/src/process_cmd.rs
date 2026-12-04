@@ -68,6 +68,20 @@ pub fn output_until(cmd: &mut Command, stop: &dyn Fn() -> bool) -> io::Result<Ou
     supervised_output(cmd, None, stop)
 }
 
+/// Like [`output_until`], but also kills the child (and what it started) once `timeout` has
+/// passed. For network commands (git) that could otherwise wait forever on a dead server.
+///
+/// # Errors
+/// A spawn / wait failure, [`io::ErrorKind::TimedOut`] once `timeout` has passed, or
+/// [`io::ErrorKind::Interrupted`] when `stop()` ended the run.
+pub fn output_until_timed(
+    cmd: &mut Command,
+    timeout: Duration,
+    stop: &dyn Fn() -> bool,
+) -> io::Result<Output> {
+    supervised_output(cmd, Some(Instant::now() + timeout), stop)
+}
+
 /// Like [`Command::status`], but kills the child (and what it started) as soon as `stop()`
 /// returns true.
 ///
@@ -296,6 +310,15 @@ mod tests {
             assert_eq!(err.kind(), io::ErrorKind::Interrupted);
             assert!(started.elapsed() < Duration::from_secs(10));
         }
+    }
+
+    #[test]
+    fn stoppable_run_is_still_killed_at_the_timeout() {
+        let started = Instant::now();
+        let err = output_until_timed(&mut slow_child(), Duration::from_millis(300), &|| false)
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     #[test]

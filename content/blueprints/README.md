@@ -115,9 +115,23 @@ Every model needs the `role` its arch expects. Roles are matched exactly: a miss
 | `vae`           | `vae`                              |
 | `checkpoint`    | `checkpoints`                      |
 
-### `customNodes[]` (optional)
+### `customNodes[]` (optional, Official only)
 
-Git-cloned into portable `ComfyUI/custom_nodes/<name>` on install. Prefer arches that need **no** custom nodes.
+Prefer arches that need **no** custom nodes. When one is needed, pin it like the app's own managed nodes (`backend/src/pins.rs`): never a branch tip.
+
+```json
+"customNodes": [
+  {
+    "name": "ComfyUI-Example",
+    "repo": "https://github.com/someone/ComfyUI-Example.git",
+    "commit": "…full 40-digit commit SHA…"
+  }
+]
+```
+
+On install the repo is cloned into portable `ComfyUI/custom_nodes/<name>` and checked out at exactly `commit`. `name` is one plain folder name (no `/`, `\`, `..` or `:`), `repo` must be `https://`, and `commit` a full SHA; `cargo test` (`every_shipped_custom_node_is_pinned_to_a_commit`) checks all three. A folder of that name the app did not install is never replaced.
+
+Only Official Blueprints may list custom nodes: a custom node is Python that ComfyUI runs at its next start. A Blueprint the user adds (Creator Mode or a folder dropped into the user Blueprints folder) that lists any is refused at install, with a message saying to install the nodes by hand.
 
 ### Seed
 

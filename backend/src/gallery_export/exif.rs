@@ -167,11 +167,11 @@ pub(crate) fn webp_with_comment(webp: &[u8], text: &str) -> Option<Vec<u8>> {
         .position(|c| &c.kind == b"XMP ")
         .unwrap_or(rest.len());
     for chunk in rest[..xmp].iter().filter(|c| &c.kind != b"EXIF") {
-        body.extend_from_slice(chunk.raw);
+        push_raw(&mut body, chunk);
     }
     push_chunk(&mut body, b"EXIF", &tiff);
     for chunk in rest[xmp..].iter().filter(|c| &c.kind != b"EXIF") {
-        body.extend_from_slice(chunk.raw);
+        push_raw(&mut body, chunk);
     }
 
     let size = u32::try_from(body.len()).ok()?;
@@ -212,6 +212,15 @@ fn webp_chunks(webp: &[u8]) -> Option<Vec<Chunk<'_>>> {
         at = &at[total..];
     }
     Some(out)
+}
+
+/// `chunk` as stored, with the padding byte put back when a writer left it off an odd-sized
+/// last chunk, so a chunk added after it still starts on an even offset.
+fn push_raw(out: &mut Vec<u8>, chunk: &Chunk) {
+    out.extend_from_slice(chunk.raw);
+    if chunk.raw.len() % 2 == 1 {
+        out.push(0);
+    }
 }
 
 /// A RIFF chunk of `kind` holding `data`, padded to an even length.
@@ -437,6 +446,24 @@ mod tests {
         assert_eq!(chunks[1].raw.len(), 8 + 5 + 1, "padded to an even length");
         assert_eq!(read_comment(chunks[2].data), "odd");
         assert_eq!(chunks[3].data, b"<x/>");
+    }
+
+    #[test]
+    fn an_unpadded_last_chunk_is_padded_before_the_comment() {
+        // A writer that left off the odd-sized image chunk's padding byte.
+        let mut body = b"WEBP".to_vec();
+        push_chunk(&mut body, b"VP8L", &[0x2F, 0, 0, 0, 0]);
+        body.pop();
+        let mut webp = b"RIFF".to_vec();
+        webp.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        webp.extend_from_slice(&body);
+
+        let out = webp_with_comment(&webp, "odd").unwrap();
+        let chunks = webp_chunks(&out).unwrap();
+        let kinds: Vec<&[u8; 4]> = chunks.iter().map(|c| &c.kind).collect();
+        assert_eq!(kinds, [b"VP8X", b"VP8L", b"EXIF"]);
+        assert_eq!(chunks[1].raw.len(), 8 + 5 + 1, "the padding is put back");
+        assert_eq!(read_comment(chunks[2].data), "odd");
     }
 
     #[test]

@@ -73,9 +73,13 @@ pub(crate) fn a1111_parameters(metadata_json: &str) -> Option<String> {
     add("Size", width.zip(height).map(|(w, h)| format!("{w}x{h}")));
     add("Model hash", short_hash(meta.get("modelSha256")));
     add("Model", text(meta.get("blueprintName")).map(str::to_string));
+    // A1111 drops `:` and `,` from each name here, as they separate the pairs.
     let lora_hashes: Vec<String> = loras
         .iter()
-        .filter_map(|lora| Some(format!("{}: {}", lora.name, lora.hash.as_ref()?)))
+        .filter_map(|lora| {
+            let name = lora.name.replace([':', ','], "");
+            Some(format!("{name}: {}", lora.hash.as_ref()?))
+        })
         .collect();
     add(
         "Lora hashes",
@@ -284,6 +288,18 @@ mod tests {
         assert_eq!(
             text,
             "<lora:a:1> <lora:b:1>\nLora hashes: \"a: aaaaaaaaaa, b: bbbbbbbbbb\""
+        );
+
+        // A comma in a name would split the pairs, so it is dropped there, as A1111 does.
+        let text = params(json!({
+            "values": {
+                "loras": [{ "filename": "ink, wash.safetensors", "sha256": "c".repeat(64) }]
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            text,
+            "<lora:ink, wash:1>\nLora hashes: \"ink wash: cccccccccc\""
         );
 
         // Rows saved before hashes were recorded: nothing is guessed.

@@ -56,6 +56,7 @@ const commands = vi.hoisted(() => ({
   })),
   openDataDir: vi.fn(async () => "C:/data"),
   openLogsDir: vi.fn(async () => "C:/logs"),
+  collectDiagnostics: vi.fn(async () => "Open Gen Studio diagnostics"),
   relaunchApp: vi.fn(async () => {}),
 }))
 
@@ -63,6 +64,7 @@ vi.mock("@/lib/generated/bindings", () => ({ commands }))
 
 import {
   clearProviderToken,
+  collectDiagnostics,
   comfyuiStatus,
   creatorCaptureWorkflow,
   creatorEnsureComfy,
@@ -175,6 +177,9 @@ describe("runtime command wrappers", () => {
     expect(commands.openDataDir).toHaveBeenCalled()
     await expect(openLogsDir()).resolves.toBe("C:/logs")
     expect(commands.openLogsDir).toHaveBeenCalled()
+    await expect(collectDiagnostics()).resolves.toBe(
+      "Open Gen Studio diagnostics"
+    )
     await relaunchApp()
     expect(commands.relaunchApp).toHaveBeenCalled()
   })

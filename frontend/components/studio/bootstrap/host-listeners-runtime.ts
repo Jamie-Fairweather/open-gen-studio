@@ -1,10 +1,6 @@
 import { onRuntimeProgress, onRuntimesUpdated } from "@/lib/host"
-import {
-  notifyError,
-  notifySuccess,
-  notifyUpdate,
-  RUNTIME_TOAST_ID,
-} from "@/lib/notify"
+import { notifyHostError } from "@/lib/host-error"
+import { notifySuccess, notifyUpdate, RUNTIME_TOAST_ID } from "@/lib/notify"
 import type {
   GetStore,
   HostListenerHandles,
@@ -77,7 +73,7 @@ export function registerRuntimeListeners(
       getStore().setRuntimeBusy(false)
       getStore().setComfyHealthy(false)
       // Same id as the spinner, so "Starting runtime" becomes this error instead of sticking.
-      notifyError(p.message, "Runtime error", RUNTIME_TOAST_ID)
+      notifyHostError(p.message, "Runtime error", RUNTIME_TOAST_ID)
     }
     // start / extract / configure / download: message only — the starter owns the
     // spinner (quiet auto-start has none), detail lives on Downloads.

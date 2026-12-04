@@ -1,22 +1,32 @@
-import { toastManager } from "@/components/ui/toast"
+import { toastManager, type ToastAction } from "@/components/ui/toast"
+
+export type { ToastAction } from "@/components/ui/toast"
 
 type ToastType = "success" | "error" | "info" | "warning" | "loading"
 
 /** Toast id for "Starting runtime…": a failed start turns this same toast into the error. */
 export const RUNTIME_TOAST_ID = "runtime"
 
-/** App toast via the shared toast manager. */
+/**
+ * App toast via the shared toast manager. `actions` adds buttons under the text; `timeout`
+ * (ms, `0` = stays until closed) overrides the default auto-dismiss.
+ */
 export function notify(input: {
   id?: string
   title: string
   description?: string
   type?: ToastType
+  actions?: ToastAction[]
+  timeout?: number
 }) {
   toastManager.add({
     id: input.id,
     title: input.title,
     description: input.description,
     type: input.type,
+    // Always set, so reusing an id (spinner → error → "ready") drops the old buttons.
+    data: input.actions?.length ? { actions: input.actions } : undefined,
+    ...(input.timeout != null ? { timeout: input.timeout } : {}),
   })
 }
 
@@ -66,7 +76,7 @@ export function notifyUpdate(
   id: string,
   input: { title: string; description?: string; type?: ToastType }
 ) {
-  toastManager.update(id, input)
+  toastManager.update(id, { ...input, data: undefined })
 }
 
 /** Close a toast by id (progress / info). */

@@ -17,6 +17,11 @@ vi.mock("@/lib/host", async () => {
   return createHostMock(host)
 })
 
+vi.mock("@/lib/host-error", async () => {
+  const { createHostErrorMock } = await import("@/test/mocks/host-error")
+  return createHostErrorMock()
+})
+
 vi.mock("@/lib/notify", async () => {
   const { createNotifyMock } = await import("@/test/mocks/notify")
   return createNotifyMock()
@@ -27,7 +32,8 @@ vi.mock("./session-persist", () => ({
   schedulePersistToolsSession: vi.fn(),
 }))
 
-import { notifyError, notifySuccess } from "@/lib/notify"
+import { notifyHostError } from "@/lib/host-error"
+import { notifySuccess } from "@/lib/notify"
 import { createTestStudioStore } from "@/test/create-test-store"
 import { emptyStructuredFields } from "./tools"
 
@@ -297,7 +303,7 @@ describe("createToolsSlice", () => {
       },
     })
     await store.getState().runImageToPromptTool()
-    expect(notifyError).toHaveBeenCalled()
+    expect(notifyHostError).toHaveBeenCalled()
 
     host.runImageToPrompt.mockRejectedValueOnce("plain-fail")
     store.setState({
@@ -308,7 +314,11 @@ describe("createToolsSlice", () => {
       },
     })
     await store.getState().runImageToPromptTool()
-    expect(notifyError).toHaveBeenCalledWith("plain-fail")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      "plain-fail",
+      "Prompt tool failed"
+    )
+    expect(store.getState().imageToPrompt.error).toBe("plain-fail")
 
     host.isTauri.mockReturnValue(false)
     store.setState({

@@ -286,6 +286,7 @@ pub fn finish_prompt_tool_job(
             }
         }
         Err(ref err) => {
+            log::error!("prompt tool job {} failed: {err}", job.id);
             let _ = app.emit(
                 "jobs://progress",
                 serde_json::json!({
@@ -368,6 +369,7 @@ pub fn finish_generate_job(
             }
         }
         Err(ref err) => {
+            log::error!("generate job {} failed: {err}", job.id);
             let _ = app.emit(
                 "jobs://progress",
                 serde_json::json!({

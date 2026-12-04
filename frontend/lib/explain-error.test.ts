@@ -1,0 +1,281 @@
+import { describe, expect, it } from "vitest"
+import { classifyError, errorText, explainError } from "./explain-error"
+
+/** A real ComfyUI traceback from a 1024px Flux job on an 8 GB card (paths shortened). */
+const OOM_TRACEBACK = `Traceback (most recent call last):
+  File "C:\\ComfyUI\\execution.py", line 327, in execute
+    output_data, output_ui, has_subgraph = get_output_data(obj, input_data_all)
+  File "C:\\ComfyUI\\comfy\\ldm\\modules\\attention.py", line 459, in attention_pytorch
+    out = torch.nn.functional.scaled_dot_product_attention(q, k, v)
+torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.00 GiB. GPU 0 has a total capacity of 8.00 GiB of which 0 bytes is free.`
+
+/** What the backend now sends for that failure (`comfy_error::execution_error_summary`). */
+const OOM_SUMMARY =
+  "ComfyUI failed in KSampler: torch.OutOfMemoryError: Allocation on device"
+
+/** How the same failure was stored before: the whole socket event as escaped JSON. */
+const OOM_OLD_JSON = `Comfy execution error: ${JSON.stringify({
+  prompt_id: "6f1c",
+  node_id: "13",
+  node_type: "KSampler",
+  exception_message:
+    "Allocation on device \nThis error means you ran out of memory on your GPU.",
+  exception_type: "torch.OutOfMemoryError",
+  traceback: ['  File "execution.py", line 327, in execute\n'],
+})}`
+
+/** ComfyUI's `/prompt` reply for a workflow using a node that is not installed. */
+const MISSING_NODE_JSON = `Comfy /prompt failed (400 Bad Request): ${JSON.stringify(
+  {
+    error: {
+      type: "missing_node_type",
+      message:
+        "Node 'Ultimate SD Upscale' not found. The custom node may not be installed.",
+      details: "Node ID '#21'",
+      extra_info: { node_id: "21", class_type: "UltimateSDUpscale" },
+    },
+    node_errors: {},
+  }
+)}`
+
+const MISSING_NODE_SUMMARY =
+  "ComfyUI rejected the job: Node 'Ultimate SD Upscale' not found. The custom node may not be installed. (UltimateSDUpscale) (missing_node_type)"
+
+const MISSING_MODEL_SUMMARY =
+  "ComfyUI rejected the job: UNETLoader unet_name 'flux1-dev.safetensors': model file not found (value_not_in_list)"
+
+/** The old stored form of a missing checkpoint: ComfyUI's validation JSON, escaped. */
+const MISSING_MODEL_OLD_JSON = `Comfy /prompt failed (400 Bad Request): ${JSON.stringify(
+  {
+    error: {
+      type: "prompt_outputs_failed_validation",
+      message: "Prompt outputs failed validation",
+    },
+    node_errors: {
+      "4": {
+        errors: [
+          {
+            type: "value_not_in_list",
+            message: "Value not in list",
+            details:
+              "ckpt_name: 'sdxl/juggernaut.safetensors' not in ['a.safetensors']",
+            extra_info: {
+              input_name: "ckpt_name",
+              received_value: "sdxl/juggernaut.safetensors",
+            },
+          },
+        ],
+        class_type: "CheckpointLoaderSimple",
+      },
+    },
+  }
+)}`
+
+/** Download errors as `download::http_status_error` writes them. */
+const HF_401 =
+  "download failed: HTTP 401 - gated Hugging Face model. Accept the license on the model page, then add your Hugging Face token in Settings and retry. URL: https://huggingface.co/black-forest-labs/FLUX.1-dev/resolve/main/flux1-dev.safetensors"
+const CIVITAI_403 =
+  "download failed: HTTP 403 - CivitAI API key required or invalid. Create an API key at civitai.com/user/account (API Keys section), add it in Settings, and retry. URL: https://civitai.com/api/download/models/1"
+const HTTP_404 =
+  "download failed: HTTP 404 Not Found (https://huggingface.co/org/repo/resolve/main/model.safetensors)"
+
+describe("classifyError", () => {
+  it("sorts out-of-memory in every form it arrives in", () => {
+    expect(classifyError(OOM_TRACEBACK)).toBe("out-of-memory")
+    expect(classifyError(OOM_SUMMARY)).toBe("out-of-memory")
+    expect(classifyError(OOM_OLD_JSON)).toBe("out-of-memory")
+    expect(
+      classifyError(
+        "ComfyUI failed in VAEDecode: RuntimeError: [enforce fail at alloc_cpu.cpp:114] data. DefaultCPUAllocator: not enough memory: you tried to allocate 9437184000 bytes."
+      )
+    ).toBe("out-of-memory")
+  })
+
+  it("sorts a missing custom node", () => {
+    expect(classifyError(MISSING_NODE_JSON)).toBe("missing-node")
+    expect(classifyError(MISSING_NODE_SUMMARY)).toBe("missing-node")
+    // Older ComfyUI builds word it this way.
+    expect(
+      classifyError("Cannot execute because node SUPIR_Upscale does not exist.")
+    ).toBe("missing-node")
+  })
+
+  it("sorts a missing model file", () => {
+    expect(classifyError(MISSING_MODEL_SUMMARY)).toBe("missing-model")
+    expect(classifyError(MISSING_MODEL_OLD_JSON)).toBe("missing-model")
+    expect(classifyError("Blueprint models not installed (1/3)")).toBe(
+      "missing-model"
+    )
+    expect(
+      classifyError(
+        "FileNotFoundError: [Errno 2] No such file or directory: 'models/loras/detail.safetensors'"
+      )
+    ).toBe("missing-model")
+  })
+
+  it("does not call a bad sampler setting a missing model", () => {
+    expect(
+      classifyError(
+        "ComfyUI rejected the job: KSampler sampler_name 'foo': value not allowed (value_not_in_list)"
+      )
+    ).toBe("unknown")
+  })
+
+  it("sorts HTTP 401 / 403 / 404 and connection failures as network", () => {
+    expect(classifyError(HF_401)).toBe("network")
+    expect(classifyError(CIVITAI_403)).toBe("network")
+    expect(classifyError(HTTP_404)).toBe("network")
+    expect(classifyError("CivitAI API error HTTP 404 for model 123")).toBe(
+      "network"
+    )
+    expect(
+      classifyError(
+        "error sending request for url (https://huggingface.co/api/models/x): client error (Connect): dns error: No such host is known. (os error 11001)"
+      )
+    ).toBe("network")
+  })
+
+  it("never blames the internet for our own ComfyUI on this PC", () => {
+    expect(
+      classifyError("Comfy /view failed for a_00001_.png: HTTP 404 Not Found")
+    ).toBe("unknown")
+    expect(classifyError("ComfyUI rejected the job (HTTP 500): <html>")).toBe(
+      "unknown"
+    )
+    expect(
+      classifyError(
+        "error sending request for url (http://127.0.0.1:8190/prompt): connection refused"
+      )
+    ).toBe("unknown")
+  })
+})
+
+describe("explainError", () => {
+  it("explains out-of-memory with a next step and keeps the raw text as detail", () => {
+    const e = explainError(OOM_SUMMARY, "Generation failed")
+    expect(e).toEqual({
+      kind: "out-of-memory",
+      title: "Your GPU ran out of memory",
+      message:
+        "The job needed more video memory than your graphics card had free.",
+      action: expect.stringContaining("smaller image size"),
+      detail: OOM_SUMMARY,
+    })
+    expect(
+      explainError(
+        "DefaultCPUAllocator: not enough memory: you tried to allocate 1 bytes"
+      ).title
+    ).toBe("Your computer ran out of memory")
+  })
+
+  it("names the missing node and the missing model file", () => {
+    expect(explainError(MISSING_NODE_SUMMARY).message).toBe(
+      "This job uses a ComfyUI node (Ultimate SD Upscale) that is not installed."
+    )
+    expect(explainError(MISSING_NODE_JSON).message).toContain(
+      "(Ultimate SD Upscale)"
+    )
+    expect(
+      explainError("Cannot execute because node SUPIR_Upscale does not exist.")
+        .message
+    ).toContain("(SUPIR_Upscale)")
+    const model = explainError(MISSING_MODEL_SUMMARY)
+    expect(model.title).toBe("A model file is missing")
+    expect(model.message).toBe(
+      "ComfyUI could not find the model file flux1-dev.safetensors."
+    )
+    expect(model.action).toContain("install its models")
+    // A sub-folder path is cut to the file name.
+    expect(explainError(MISSING_MODEL_OLD_JSON).message).toBe(
+      "ComfyUI could not find the model file juggernaut.safetensors."
+    )
+    expect(explainError("Blueprint models not installed (1/3)").message).toBe(
+      "A model this job needs is not installed."
+    )
+  })
+
+  it("tells 401 / 403 / 404 apart and points at the right token", () => {
+    const hf = explainError(HF_401)
+    expect(hf.title).toBe("Download needs permission")
+    expect(hf.message).toContain("HTTP 401")
+    expect(hf.action).toContain("Hugging Face token in Settings")
+
+    const civitai = explainError(CIVITAI_403)
+    expect(civitai.title).toBe("Download needs permission")
+    expect(civitai.message).toContain("HTTP 403")
+    expect(civitai.action).toContain("CivitAI API key")
+
+    expect(
+      explainError(
+        "download failed: HTTP 403 Forbidden (https://example.com/a.bin)"
+      ).action
+    ).toContain("allowed to download")
+
+    const missing = explainError(HTTP_404)
+    expect(missing.title).toBe("File not found online")
+    expect(missing.message).toContain("HTTP 404")
+
+    expect(
+      explainError("download failed: HTTP 429 Too Many Requests (x)").title
+    ).toBe("Too many downloads")
+    expect(
+      explainError("download failed: HTTP 503 Service Unavailable (x)").title
+    ).toBe("The download site is having trouble")
+    expect(explainError("server rejected resume: HTTP 416").title).toBe(
+      "Download failed"
+    )
+    expect(
+      explainError(
+        "error sending request for url (https://civitai.com/api): operation timed out"
+      ).title
+    ).toBe("Network problem")
+  })
+
+  it("keeps unknown errors readable: no traceback, no JSON, no wall of text", () => {
+    const traceback = explainError(
+      `Traceback (most recent call last):\n  File "x.py", line 1, in <module>\nValueError: bad latent size`,
+      "Generation failed"
+    )
+    expect(traceback).toMatchObject({
+      kind: "unknown",
+      title: "Generation failed",
+      message: "ValueError: bad latent size",
+      action: expect.stringContaining("Copy diagnostics"),
+    })
+
+    expect(
+      explainError(
+        `Comfy job failed: ${JSON.stringify([
+          ["execution_start", { prompt_id: "p" }],
+          [
+            "execution_error",
+            { exception_message: "Expected 4 channels\nmore", node_type: "X" },
+          ],
+        ])}`
+      ).message
+    ).toBe("Comfy job failed: Expected 4 channels")
+
+    const long = explainError("word ".repeat(200))
+    expect(long.message.length).toBeLessThanOrEqual(241)
+    expect(long.message.endsWith("…")).toBe(true)
+
+    expect(explainError("").message).toBe("No details were given.")
+    expect(explainError("Folder not found: D:/models").message).toBe(
+      "Folder not found: D:/models"
+    )
+  })
+
+  it("caps the detail kept for diagnostics", () => {
+    expect(explainError("x".repeat(10_000)).detail.length).toBeLessThan(4100)
+  })
+})
+
+describe("errorText", () => {
+  it("reads errors, strings, objects and nothing", () => {
+    expect(errorText(new Error("boom"))).toBe("boom")
+    expect(errorText("plain")).toBe("plain")
+    expect(errorText({ code: 1 })).toBe('{"code":1}')
+    expect(errorText(null)).toBe("")
+    expect(errorText(42)).toBe("42")
+  })
+})

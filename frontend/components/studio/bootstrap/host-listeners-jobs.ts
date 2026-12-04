@@ -10,17 +10,21 @@ import {
   planGenerateJobUpdate,
   planGenerateProgress,
 } from "@/lib/generate-lane"
-import {
-  notify,
-  notifyError,
-  notifyInfo,
-  notifyProgress,
-  notifyDismiss,
-} from "@/lib/notify"
+import { explainError } from "@/lib/explain-error"
+import { errorActions, notifyHostError } from "@/lib/host-error"
+import { notify, notifyInfo, notifyProgress, notifyDismiss } from "@/lib/notify"
 import type {
   GetStore,
   HostListenerHandles,
 } from "@/components/studio/bootstrap/host-listeners-shared"
+
+/**
+ * One error toast per failed job: the `error` progress event and the `failed` job update
+ * both report the same failure, so the second replaces the first instead of stacking.
+ */
+export function jobErrorToastId(jobId: string): string {
+  return `job-error:${jobId}`
+}
 
 /** Bind job-updated, job-progress, and job-queue host events; writes generate-lane state into the store. */
 export function registerJobListeners(
@@ -37,13 +41,18 @@ export function registerJobListeners(
     }
     finishGenerateJob(getStore, job.id)
     if (plan.notify === "failed") {
-      notifyError(plan.message, "Generation failed")
+      notifyHostError(
+        plan.message,
+        "Generation failed",
+        jobErrorToastId(job.id)
+      )
     }
     if (plan.notify === "partial") {
       notify({
         title: "Some images were not saved",
         description: plan.message,
         type: "warning",
+        actions: errorActions(explainError(plan.message)),
       })
     }
     if (plan.notify === "cancelled") {
@@ -85,7 +94,11 @@ export function registerJobListeners(
       notifyInfo("Cancelled", plan.message, "job")
     }
     if (plan.notify === "error") {
-      notifyError(plan.message, "Generation failed")
+      notifyHostError(
+        plan.message,
+        "Generation failed",
+        jobErrorToastId(p.jobId)
+      )
     }
   }).then((u) => {
     handles.unlistenJobProgress = u

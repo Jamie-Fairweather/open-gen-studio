@@ -1,4 +1,7 @@
 use crate::generate::api::{comfy_client, write_then_rename};
+use crate::generate::comfy_error::{
+    execution_error_log, execution_error_summary, history_error_log, history_error_summary,
+};
 use crate::generate::types::ComfyImageRef;
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -324,6 +327,13 @@ fn normalize_text_string(s: &str) -> Vec<String> {
     vec![t.to_string()]
 }
 
+/// Short reason for a history entry whose status says error; the full ComfyUI payload
+/// (traceback included) goes to the log only.
+fn history_failure(status: &Value) -> String {
+    log::error!("ComfyUI job failed: {}", history_error_log(status));
+    history_error_summary(status)
+}
+
 fn text_from_history_entry(entry: &Value) -> Result<Option<String>, String> {
     if let Some(status) = entry.get("status") {
         let completed = status
@@ -337,8 +347,7 @@ fn text_from_history_entry(entry: &Value) -> Result<Option<String>, String> {
         if status_str.eq_ignore_ascii_case("error")
             || status_str.to_ascii_lowercase().contains("error")
         {
-            let messages = status.get("messages").cloned().unwrap_or(json!([]));
-            return Err(format!("Comfy job failed: {messages}"));
+            return Err(history_failure(status));
         }
         if completed || status_str.eq_ignore_ascii_case("success") {
             return Ok(Some(collect_text(entry)?));
@@ -390,8 +399,7 @@ fn outputs_from_history_entry(entry: &Value) -> Result<Option<Vec<ComfyImageRef>
         if status_str.eq_ignore_ascii_case("error")
             || status_str.to_ascii_lowercase().contains("error")
         {
-            let messages = status.get("messages").cloned().unwrap_or(json!([]));
-            return Err(format!("Comfy job failed: {messages}"));
+            return Err(history_failure(status));
         }
         if completed || status_str.eq_ignore_ascii_case("success") {
             return Ok(Some(collect_images(entry)?));
@@ -491,7 +499,11 @@ fn wait_via_ws(
                     && (msg_prompt.is_empty() || msg_prompt == prompt_id)
                 {
                     let _ = socket.close(None);
-                    return Err(format!("Comfy execution error: {data}"));
+                    log::error!(
+                        "ComfyUI execution error for prompt {prompt_id}: {}",
+                        execution_error_log(&data)
+                    );
+                    return Err(execution_error_summary(&data));
                 } else if msg_type == "execution_interrupted" && msg_prompt == prompt_id {
                     let _ = socket.close(None);
                     // Our own cancel / pause interrupts too; report it as that, not a failure.

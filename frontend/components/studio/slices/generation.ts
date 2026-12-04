@@ -2,6 +2,7 @@ import type { Dispatch, SetStateAction } from "react"
 import type { StateCreator } from "zustand"
 import { cancelJob, gallerySrc, generateImage } from "@/lib/host"
 import { SIDE_LENGTH_DEFAULT, sizeFromAspectAndSide } from "@/lib/image-size"
+import { notifyHostError } from "@/lib/host-error"
 import { notifyError, notifyInfo } from "@/lib/notify"
 import { isInstalled } from "@/lib/blueprint-helpers"
 import {
@@ -214,10 +215,7 @@ export const createGenerationSlice: StateCreator<
       } catch (e) {
         state.setGenerating(false)
         if (lane.action === "start-lane") state.setActiveJobId(null)
-        notifyError(
-          e instanceof Error ? e.message : String(e),
-          "Generation failed"
-        )
+        notifyHostError(e, "Generation failed")
       }
     },
 

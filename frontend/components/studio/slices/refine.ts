@@ -16,7 +16,8 @@ import {
   type LoraStackEntry,
 } from "@/lib/host"
 import type { RecipeArch } from "@/lib/arch"
-import { notifyError, notifySuccess } from "@/lib/notify"
+import { notifyHostError } from "@/lib/host-error"
+import { notifySuccess } from "@/lib/notify"
 import type { StudioStore } from "../studio-store-types"
 import { applySet, DEFAULT_UPSCALE_MODEL_ID } from "./helpers"
 import {
@@ -122,10 +123,7 @@ export const createRefineSlice: StateCreator<
       }
       await startCatalogInstall({ kind: "lora", id, arch }, catalogHost)
     } catch (e) {
-      notifyError(
-        e instanceof Error ? e.message : String(e),
-        "LoRA install failed"
-      )
+      notifyHostError(e, "LoRA install failed")
     }
   },
 
@@ -135,10 +133,7 @@ export const createRefineSlice: StateCreator<
       const name = get().loraPacks.find((p) => p.id === id)?.name ?? id
       notifySuccess(name, uninstallToastDescription(summary))
     } catch (e) {
-      notifyError(
-        e instanceof Error ? e.message : String(e),
-        "LoRA uninstall failed"
-      )
+      notifyHostError(e, "LoRA uninstall failed")
     }
   },
 
@@ -161,10 +156,7 @@ export const createRefineSlice: StateCreator<
       set((s) => ({
         pendingUpscaleIds: dropPendingUpscaleId(s.pendingUpscaleIds, id),
       }))
-      notifyError(
-        e instanceof Error ? e.message : String(e),
-        "Upscale install failed"
-      )
+      notifyHostError(e, "Upscale install failed")
     }
   },
 
@@ -176,10 +168,7 @@ export const createRefineSlice: StateCreator<
     try {
       await startCatalogInstall({ kind: "promptTools", provider }, catalogHost)
     } catch (e) {
-      notifyError(
-        e instanceof Error ? e.message : String(e),
-        "Prompt Tools install failed"
-      )
+      notifyHostError(e, "Prompt Tools install failed")
     }
   },
 })

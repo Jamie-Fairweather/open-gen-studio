@@ -23,6 +23,11 @@ vi.mock("@/lib/host", async () => {
   return createHostMock(host)
 })
 
+vi.mock("@/lib/host-error", async () => {
+  const { createHostErrorMock } = await import("@/test/mocks/host-error")
+  return createHostErrorMock()
+})
+
 vi.mock("@/lib/notify", async () => {
   const { createNotifyMock } = await import("@/test/mocks/notify")
   return createNotifyMock()
@@ -33,7 +38,8 @@ vi.mock("./session-persist", () => ({
   schedulePersistImageSession: vi.fn(),
 }))
 
-import { notifyError, notifySuccess } from "@/lib/notify"
+import { notifyHostError } from "@/lib/host-error"
+import { notifySuccess } from "@/lib/notify"
 import { createTestStudioStore } from "@/test/create-test-store"
 import { makeProviderTokenStatus } from "@/test/fixtures"
 
@@ -77,10 +83,10 @@ describe("createRefineSlice", () => {
     await store.getState().beginLoraInstall("missing", "flux")
     host.ensureDownload.mockRejectedValueOnce(new Error("e"))
     await store.getState().beginLoraInstall("lora1", "sdxl")
-    expect(notifyError).toHaveBeenCalled()
+    expect(notifyHostError).toHaveBeenCalled()
     host.ensureDownload.mockRejectedValueOnce("plain-lora")
     await store.getState().beginLoraInstall("lora1", "sdxl")
-    expect(notifyError).toHaveBeenCalledWith(
+    expect(notifyHostError).toHaveBeenCalledWith(
       "plain-lora",
       "LoRA install failed"
     )
@@ -98,10 +104,10 @@ describe("createRefineSlice", () => {
 
     host.ensureDownload.mockRejectedValueOnce(new Error("up"))
     await store.getState().beginUpscaleInstall("u3")
-    expect(notifyError).toHaveBeenCalled()
+    expect(notifyHostError).toHaveBeenCalled()
     host.ensureDownload.mockRejectedValueOnce("plain-up")
     await store.getState().beginUpscaleInstall("u4")
-    expect(notifyError).toHaveBeenCalledWith(
+    expect(notifyHostError).toHaveBeenCalledWith(
       "plain-up",
       "Upscale install failed"
     )
@@ -112,7 +118,10 @@ describe("createRefineSlice", () => {
     await store.getState().beginPromptToolsInstall("other")
     host.ensureDownload.mockRejectedValueOnce("plain-pt")
     await store.getState().beginPromptToolsInstall("other2")
-    expect(notifyError).toHaveBeenCalled()
+    expect(notifyHostError).toHaveBeenCalledWith(
+      "plain-pt",
+      "Prompt Tools install failed"
+    )
 
     store.setState({
       loraPacks: [{ id: "lora1", name: "Lora One" } as never],
@@ -128,6 +137,9 @@ describe("createRefineSlice", () => {
     )
     host.uninstallLoraVariant.mockRejectedValueOnce(new Error("rm"))
     await store.getState().beginLoraUninstall("lora1", "flux")
-    expect(notifyError).toHaveBeenCalledWith("rm", "LoRA uninstall failed")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      new Error("rm"),
+      "LoRA uninstall failed"
+    )
   })
 })

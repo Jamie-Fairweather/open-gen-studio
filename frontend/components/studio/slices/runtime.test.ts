@@ -34,6 +34,11 @@ vi.mock("@/lib/host", async () => {
   return createHostMock(host)
 })
 
+vi.mock("@/lib/host-error", async () => {
+  const { createHostErrorMock } = await import("@/test/mocks/host-error")
+  return createHostErrorMock()
+})
+
 vi.mock("@/lib/notify", async () => {
   const { createNotifyMock } = await import("@/test/mocks/notify")
   return createNotifyMock()
@@ -41,6 +46,7 @@ vi.mock("@/lib/notify", async () => {
 
 import { beginDataDirMove, endDataDirMove } from "@/lib/data-dir-move"
 import type { RuntimeInstall } from "@/lib/host"
+import { notifyHostError } from "@/lib/host-error"
 import {
   notifyDismiss,
   notifyError,
@@ -155,12 +161,12 @@ describe("createRuntimeSlice", () => {
     store.setState({ gpu: null, runtimeBusy: false })
     await expect(store.getState().handleInstallComfy()).rejects.toThrow("fail")
     expect(store.getState().runtimeBusy).toBe(false)
-    expect(notifyError).toHaveBeenCalled()
+    expect(notifyHostError).toHaveBeenCalled()
     host.installComfyui.mockRejectedValueOnce("plain-install")
     await expect(store.getState().handleInstallComfy()).rejects.toThrow(
       "plain-install"
     )
-    expect(notifyError).toHaveBeenCalledWith(
+    expect(notifyHostError).toHaveBeenCalledWith(
       "plain-install",
       "ComfyUI install failed"
     )
@@ -185,8 +191,8 @@ describe("createRuntimeSlice", () => {
     await store.getState().handleStartComfy()
     expect(store.getState().comfyHealthy).toBe(false)
     // The "Starting runtime" spinner becomes the error (same toast id), not a second toast.
-    expect(notifyError).toHaveBeenLastCalledWith(
-      "bad",
+    expect(notifyHostError).toHaveBeenLastCalledWith(
+      new Error("bad"),
       "Failed to start runtime",
       "runtime"
     )
@@ -210,7 +216,7 @@ describe("createRuntimeSlice", () => {
     expect(store.getState().runtimeBusy).toBe(false)
     host.stopComfyui.mockRejectedValueOnce("plain-stop")
     await store.getState().handleStopComfy()
-    expect(notifyError).toHaveBeenCalledWith(
+    expect(notifyHostError).toHaveBeenCalledWith(
       "plain-stop",
       "Failed to stop ComfyUI"
     )
@@ -271,9 +277,9 @@ describe("handleStartComfy", () => {
 
     await store.getState().handleStartComfy({ auto: true })
     expect(host.startComfyui).toHaveBeenCalledTimes(1)
-    expect(notifyError).toHaveBeenCalledTimes(1)
-    expect(notifyError).toHaveBeenLastCalledWith(
-      "port busy",
+    expect(notifyHostError).toHaveBeenCalledTimes(1)
+    expect(notifyHostError).toHaveBeenLastCalledWith(
+      new Error("port busy"),
       "Failed to start runtime",
       "runtime"
     )
@@ -282,7 +288,7 @@ describe("handleStartComfy", () => {
     vi.setSystemTime(AUTO_START_BACKOFF_BASE_MS - 1)
     await store.getState().handleStartComfy({ auto: true })
     expect(host.startComfyui).toHaveBeenCalledTimes(1)
-    expect(notifyError).toHaveBeenCalledTimes(1)
+    expect(notifyHostError).toHaveBeenCalledTimes(1)
 
     // After it: one retry, and the wait doubles.
     vi.setSystemTime(AUTO_START_BACKOFF_BASE_MS)
@@ -292,7 +298,7 @@ describe("handleStartComfy", () => {
     await store.getState().handleStartComfy({ auto: true })
     expect(host.startComfyui).toHaveBeenCalledTimes(2)
     // Every failure reuses the runtime toast id, so it replaces the last one.
-    for (const call of vi.mocked(notifyError).mock.calls) {
+    for (const call of vi.mocked(notifyHostError).mock.calls) {
       expect(call[2]).toBe("runtime")
     }
 

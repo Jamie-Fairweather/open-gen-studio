@@ -123,6 +123,7 @@ export {
   setDataDir,
   openDataDir,
   openLogsDir,
+  collectDiagnostics,
   relaunchApp,
 } from "./host/runtime"
 export type { TokenProvider, ProviderTokenStatus } from "./host/runtime"

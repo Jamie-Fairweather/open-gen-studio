@@ -1,7 +1,7 @@
 //! ComfyUI graphs for Image to Prompt and Prompt Enhance: ComfyUI's built-in `CLIPLoader`
 //! loads the Qwen3.5 file and its `TextGenerate` node writes the text.
 //!
-//! Every input name and value matches ComfyUI's source at our pinned tag (v0.28.0):
+//! Every input name and value matches ComfyUI's source at our pinned tag (v0.46.0):
 //! `CLIPLoader` in `nodes.py` (`clip_name`, `type`, optional `device`; a Qwen3.5 file is
 //! recognised from its weights whatever the `type`), and `TextGenerate` in
 //! `comfy_extras/nodes_textgen.py` (`clip`, `prompt`, optional `image`, `max_length`, the
@@ -9,6 +9,13 @@
 //! `thinking` and `use_default_template`). With the default template, Qwen3.5's tokenizer
 //! (`comfy/text_encoders/qwen35.py`) wraps the prompt in its chat turn, puts the image in
 //! it, and with `thinking` off closes an empty `<think>` block so the model answers at once.
+//!
+//! At v0.46.0 `TextGenerate` is marked deprecated in favour of `TextGenerateV2` (which takes
+//! its images as `images.image1`…), but it is still registered with the same inputs. It has
+//! two outputs: slot 0 is the answer with the `<think>` reasoning taken out, slot 1 is the
+//! reasoning. When the reasoning is cut off by `max_length`, slot 0 is empty. Its optional
+//! `mtp` input (speculative decoding with a file's multi-token-prediction weights) is left
+//! at its default, `auto`, and its optional `system_prompt` is not sent.
 
 use super::models::PromptToolsModelId;
 use super::prompts::{enhance_request, image_instructions};
@@ -73,8 +80,9 @@ impl Sampling {
     }
 }
 
-/// Comfy rejects graphs with no `OUTPUT_NODE`. `TextGenerate` returns a STRING but is not
-/// an output node - terminate every text graph with built-in PreviewAny.
+/// Comfy rejects graphs with no `OUTPUT_NODE`. `TextGenerate` returns STRINGs but is not
+/// an output node - terminate every text graph with built-in PreviewAny on its answer
+/// (slot 0).
 fn preview_any_node(source: (&str, usize)) -> Value {
     json!({
         "class_type": "PreviewAny",
@@ -241,7 +249,7 @@ mod tests {
             };
             assert_eq!(inputs["max_length"], max_length, "{what}");
             assert_eq!(inputs["sampling_mode.temperature"], temperature, "{what}");
-            // Every sampling input the `on` option has at v0.28.0, and no other.
+            // Every sampling input the `on` option has at v0.46.0, and no other.
             let sampling_keys: Vec<&str> = inputs
                 .as_object()
                 .unwrap()
@@ -289,5 +297,19 @@ mod tests {
             .as_str()
             .unwrap()
             .ends_with("\na cat"));
+    }
+
+    #[test]
+    fn the_preview_shows_the_answer_slot_not_the_reasoning() {
+        // `TextGenerate` slot 0 is the answer, slot 1 the reasoning (ComfyUI v0.46.0).
+        for (what, graph, _, _) in every_graph() {
+            let generate = nodes_of_class(&graph, "TextGenerate")[0];
+            let preview = nodes_of_class(&graph, "PreviewAny")[0];
+            assert_eq!(
+                link_of(&graph, preview, "source"),
+                Some((generate, 0)),
+                "{what}"
+            );
+        }
     }
 }

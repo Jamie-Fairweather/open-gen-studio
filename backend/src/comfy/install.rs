@@ -49,7 +49,7 @@ const ARCHIVE_PREFIX: &str = "ComfyUI_windows_portable_";
 const UNPACK_HEADROOM_BYTES: u64 = 1 << 30;
 
 /// What one portable download takes on disk before it has arrived (the pinned builds are
-/// 1.7–2.1 GB).
+/// 1.5–2.1 GB).
 const DOWNLOAD_ESTIMATE_BYTES: u64 = 2_200_000_000;
 
 /// A low guess at a portable's unpacked size for when its archive isn't here yet to say. The

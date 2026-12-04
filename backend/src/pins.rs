@@ -23,7 +23,7 @@ pub struct PinnedFile {
 /// expand it. A bump changes this line and each portable's `sha256`.
 macro_rules! comfy_version {
     () => {
-        "v0.28.0"
+        "v0.46.0"
     };
 }
 
@@ -31,7 +31,7 @@ macro_rules! comfy_version {
 macro_rules! comfy_portable_url {
     ($asset:literal) => {
         concat!(
-            "https://github.com/comfyanonymous/ComfyUI/releases/download/",
+            "https://github.com/Comfy-Org/ComfyUI/releases/download/",
             comfy_version!(),
             "/",
             $asset
@@ -45,25 +45,25 @@ pub const COMFY_PINNED_VERSION: &str = comfy_version!();
 /// ComfyUI portable for current NVIDIA cards. Hashes are the GitHub release's asset digests.
 pub const COMFY_NVIDIA_PORTABLE: PinnedFile = PinnedFile {
     url: comfy_portable_url!("ComfyUI_windows_portable_nvidia.7z"),
-    sha256: "797183fe6165b96a1800793cdc2110e4c62c45e8775647a7166fe8c6290e2fd9",
+    sha256: "6a5255c7ec01fdc54bdbd8e4507073cf6acda2fbeea74ae1829a50681af5fac6",
 };
 
 /// ComfyUI portable for older NVIDIA cards and drivers (CUDA 12.6).
 pub const COMFY_NVIDIA_CU126_PORTABLE: PinnedFile = PinnedFile {
     url: comfy_portable_url!("ComfyUI_windows_portable_nvidia_cu126.7z"),
-    sha256: "6af1b60b6a1fad780b07871e4ff356ac04a1807755ee13c6050e3ec3a4157cc0",
+    sha256: "06ef2069702a7d7db7262e29a70ec524207f86c7bc4212f9dfcb7c977bf3e9ed",
 };
 
 /// ComfyUI portable for AMD cards.
 pub const COMFY_AMD_PORTABLE: PinnedFile = PinnedFile {
     url: comfy_portable_url!("ComfyUI_windows_portable_amd.7z"),
-    sha256: "824f70126a8733ce25cc5713d20dba91ddd9f27efd6ac04a6d4a57dbf09ecd3c",
+    sha256: "00f42ed58381e194892b74e9085d4d5666fac1aab8f021094c3a745e9b52ad97",
 };
 
 /// ComfyUI portable for Intel cards.
 pub const COMFY_INTEL_PORTABLE: PinnedFile = PinnedFile {
     url: comfy_portable_url!("ComfyUI_windows_portable_intel.7z"),
-    sha256: "cc662b0d71c06419e92511ba40d7bef681c2b3cdb1be9f725f8da197bb68ce94",
+    sha256: "db902d46c7ccf9627e4e0b7a45d52a2fc2b0b4d5dccb7052acfbc3d6124dc4d8",
 };
 
 /// Microsoft VC++ Redistributable (x64) — needed on clean PCs for portable Python.

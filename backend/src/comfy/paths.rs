@@ -116,7 +116,7 @@ pub(crate) fn emit_progress(app: &AppHandle, stage: RuntimeStage, message: &str)
     .emit(app);
 }
 
-/// Pin marker body: `{version}|{portable_kind}` e.g. `v0.28.0|nvidia_cu126`.
+/// Pin marker body: `{version}|{portable_kind}` e.g. `v0.46.0|nvidia_cu126`.
 pub fn pin_marker_value(portable_kind: &str) -> String {
     format!("{COMFY_PINNED_VERSION}|{portable_kind}")
 }

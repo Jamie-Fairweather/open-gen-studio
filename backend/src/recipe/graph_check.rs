@@ -216,11 +216,12 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         ),
         "SUPIR_Upscale" => spec(&[IMAGE], &[("image", IMAGE)]),
         "SaveImage" => spec(&[], &[("images", IMAGE)]),
-        // Text (Prompt Tools). `video` and `audio` are optional too; nothing wires them.
+        // Text (Prompt Tools). Slot 0 is the answer with the reasoning taken out, slot 1 the
+        // reasoning. `video` and `audio` are optional links too; nothing wires them.
         "TextGenerate" => Some(NodeSpec {
-            outputs: &[STRING],
+            outputs: &[STRING, STRING],
             links: &[("clip", CLIP)],
-            optional_links: &[("image", IMAGE)],
+            optional_links: &[("image", IMAGE), ("system_prompt", STRING)],
         }),
         "PreviewAny" => spec(&[], &[("source", ANY)]),
         _ => None,

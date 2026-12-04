@@ -818,6 +818,11 @@ mod tests {
             ]
         );
         assert_eq!(variants[0].url, "https://civitai.com/api/download/models/3");
+
+        // The words come from CivitAI's `trainedWords` field.
+        let wire: ModelVersionEntry =
+            serde_json::from_str(r#"{"id": 5, "trainedWords": ["a_word"]}"#).unwrap();
+        assert_eq!(wire.trained_words, Some(vec!["a_word".to_string()]));
     }
 
     #[test]

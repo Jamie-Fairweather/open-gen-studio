@@ -2,22 +2,11 @@ use crate::archive_zip;
 use crate::comfy;
 use crate::download::{self, StepError};
 use crate::git;
-use crate::ipc::{InstallStage, UpscaleUpdated};
 use crate::pins::{self, NodePin, MANAGED_NODES, NODE_PIN_MARKER};
-use crate::upscale::types::{UpscaleProgress, SUPIR_NODE_NAME};
+use crate::upscale::types::SUPIR_NODE_NAME;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::AppHandle;
-use tauri_specta::Event;
-
-fn emit_progress(app: &AppHandle, model_id: &str, stage: InstallStage, message: String) {
-    let _ = UpscaleProgress {
-        model_id: model_id.into(),
-        stage,
-        message,
-    }
-    .emit(app);
-}
 
 pub(crate) fn custom_nodes_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let portable = comfy::live_portable_root_for_app(app).map_err(|_| {
@@ -282,12 +271,15 @@ pub fn ensure_pinned_node(app: &AppHandle, pin_id: &str) -> Result<(), String> {
 }
 
 /// Install a managed custom node at the pinned commit (GitHub zip, then git fallback).
+///
+/// Sends no events: whoever asked reports it (a download job's Catalog row when the job
+/// ends, a generate on its own `jobs://progress`). The node is often one step of a bigger
+/// install, such as QwenVL inside Prompt Tools, which is not an upscale pack.
 pub fn ensure_pinned_custom_node(app: &AppHandle, pin: &NodePin) -> Result<(), String> {
     let custom_dir = custom_nodes_dir(app)?;
     fs::create_dir_all(&custom_dir).map_err(|e| e.to_string())?;
     let dest = custom_dir.join(pin.folder);
     let short = pins::short_sha(pin.commit);
-    let label = pin.label;
 
     if node_at_pin(app, pin) {
         return Ok(());
@@ -301,13 +293,6 @@ pub fn ensure_pinned_custom_node(app: &AppHandle, pin: &NodePin) -> Result<(), S
             return Ok(());
         }
     }
-
-    emit_progress(
-        app,
-        pin.id,
-        InstallStage::Download,
-        format!("Installing {label}…"),
-    );
 
     let mut errors: Vec<String> = Vec::new();
     // Only a failed zip falls back to git. A pause or cancel during the zip stops here: git
@@ -341,9 +326,6 @@ pub fn ensure_pinned_custom_node(app: &AppHandle, pin: &NodePin) -> Result<(), S
             pin.folder
         ));
     }
-
-    emit_progress(app, pin.id, InstallStage::Done, format!("{label} ready"));
-    let _ = UpscaleUpdated(pin.id.into()).emit(app);
     Ok(())
 }
 
@@ -446,12 +428,6 @@ pub(crate) fn install_supir_python_deps(app: &AppHandle) -> Result<(), String> {
         .to_str()
         .ok_or("invalid staged SUPIR requirements path")?;
 
-    emit_progress(
-        app,
-        "supir",
-        InstallStage::Download,
-        "Installing Python dependencies…".into(),
-    );
     let installed = comfy::run_pip_install(
         app,
         &root,

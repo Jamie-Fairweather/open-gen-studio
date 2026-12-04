@@ -91,7 +91,8 @@ function ModelsLibraryBody({
 
   useEffect(() => {
     refresh()
-    // The lists reload once, on `*://updated`, which follows every successful install.
+    // The lists reload on `*://updated`, which follows every install's end: a failed or
+    // cancelled job keeps the steps it finished (a SUPIR node before its weights).
     const listeners = createListenerScope()
     listeners.add(onLorasUpdated(() => refresh()))
     listeners.add(onUpscalersUpdated(() => refresh()))

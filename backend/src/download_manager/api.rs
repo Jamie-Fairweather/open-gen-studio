@@ -315,16 +315,23 @@ pub fn cancel_job(app: &AppHandle, job_id: &str) -> Result<(), String> {
         let db = state.db.lock().map_err(|e| e.to_string())?;
         control::request_cancel(&db, job_id)?
     };
-    // The worker won't see this cancel (e.g. a paused runtime job left its row
-    // "installing"), so the row hears its job ended here.
     if let Requested::Settled { spec } = requested {
-        if let Ok(row) = catalog::row(&spec) {
-            row.on_end(app, &JobEnd::Cancelled);
-        }
+        settle_cancelled(app, &spec);
     }
     notify_worker();
     emit_snapshot(app);
     Ok(())
+}
+
+/// Tell the row of a queued or paused job that was just cancelled that its job ended, as
+/// the worker does for a job it was running. The worker never sees this cancel, so without
+/// it a paused runtime job would leave its row "installing", and a LoRA or upscale card
+/// would never hear its install ended.
+fn settle_cancelled(app: &AppHandle, spec: &DownloadSpec) {
+    if let Ok(row) = catalog::row(spec) {
+        row.on_end(app, &JobEnd::Cancelled);
+        row.on_done(app, &JobEnd::Cancelled);
+    }
 }
 
 /// Drop every finished job from Downloads history. Installed files are untouched.
@@ -368,7 +375,7 @@ pub(crate) fn cancel_matching(
     wait: Duration,
 ) -> Result<(), String> {
     let mut stopping = Vec::new();
-    let mut changed = false;
+    let mut settled = Vec::new();
     {
         let state = app.state::<AppState>();
         let db = state.db.lock().map_err(|e| e.to_string())?;
@@ -378,13 +385,17 @@ pub(crate) fn cancel_matching(
             }
             match control::request_cancel(&db, &job.id)? {
                 Requested::Signalled => stopping.push(job.id),
-                Requested::Settled { .. } => changed = true,
+                Requested::Settled { spec } => settled.push(spec),
                 Requested::Unchanged => {}
             }
         }
     }
-    if stopping.is_empty() && !changed {
+    if stopping.is_empty() && settled.is_empty() {
         return Ok(());
+    }
+    // After the library lock is let go: a row's end may need it (the runtime's does).
+    for spec in &settled {
+        settle_cancelled(app, spec);
     }
     notify_worker();
     emit_snapshot(app);

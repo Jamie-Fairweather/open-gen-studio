@@ -76,8 +76,8 @@ pub(crate) trait CatalogRow {
     /// to the screens. Also called when a queued or paused job is cancelled.
     fn on_end(&self, _app: &AppHandle, _end: &JobEnd) {}
 
-    /// Tell the screens how the job ended, so the row's card shows it. A `done` makes them
-    /// reload what the row lists; a failure carries the job's error.
+    /// Tell the screens how the job ended, so the row's card shows it. Called for every end
+    /// but a pause, including a queued or paused job cancelled outside the worker.
     fn on_done(&self, app: &AppHandle, end: &JobEnd);
 }
 
@@ -111,12 +111,25 @@ pub(crate) fn row(spec: &DownloadSpec) -> Result<Box<dyn CatalogRow>, String> {
 }
 
 /// Run `done` for a finished job or `failed` with a failed job's error. A cancelled job
-/// tells the screens nothing (Downloads already shows it), nor does a paused one.
+/// tells the screens nothing, nor does a paused one: the rows that use this (Prompt Tools,
+/// the runtime) read their state from the download queue, which already shows it.
 fn report_end(end: &JobEnd, done: impl FnOnce(), failed: impl FnOnce(&str)) {
     match end {
         JobEnd::Done => done(),
         JobEnd::Failed(err) => failed(err),
         JobEnd::Paused | JobEnd::Cancelled => {}
+    }
+}
+
+/// The stage and status line a LoRA, upscale or Blueprint row sends when its job ends (see
+/// [`InstallStage`]), with `ready` giving the line for a finished job. `None` for a pause,
+/// which is not an end.
+fn install_end(end: &JobEnd, ready: impl FnOnce() -> String) -> Option<(InstallStage, String)> {
+    match end {
+        JobEnd::Done => Some((InstallStage::Done, ready())),
+        JobEnd::Failed(err) => Some((InstallStage::Error, err.clone())),
+        JobEnd::Cancelled => Some((InstallStage::Cancelled, "Cancelled".into())),
+        JobEnd::Paused => None,
     }
 }
 
@@ -162,20 +175,17 @@ impl CatalogRow for Blueprint {
     }
 
     fn on_done(&self, app: &AppHandle, end: &JobEnd) {
-        report_end(
-            end,
-            || {
-                let _ = BlueprintsUpdated(self.id.clone()).emit(app);
-            },
-            |err| {
-                let _ = BlueprintProgress {
-                    blueprint_id: self.id.clone(),
-                    stage: InstallStage::Error,
-                    message: err.into(),
-                }
-                .emit(app);
-            },
-        );
+        let Some((stage, message)) = install_end(end, || self.title(app)) else {
+            return;
+        };
+        let _ = BlueprintProgress {
+            blueprint_id: self.id.clone(),
+            stage,
+            message,
+        }
+        .emit(app);
+        // Models a failed or cancelled job finished stay installed: the lists reload anyway.
+        let _ = BlueprintsUpdated(self.id.clone()).emit(app);
     }
 }
 
@@ -236,35 +246,29 @@ impl CatalogRow for LoraVariant {
     }
 
     fn on_done(&self, app: &AppHandle, end: &JobEnd) {
-        report_end(
-            end,
-            || {
-                self.emit_progress(app, InstallStage::Done, "Ready");
-                let _ = LorasUpdated(self.id.clone()).emit(app);
-            },
-            |err| self.emit_progress(app, InstallStage::Error, err),
-        );
+        let Some((stage, message)) = install_end(end, || "Ready".into()) else {
+            return;
+        };
+        self.emit_progress(app, stage, &message);
+        let _ = LorasUpdated(self.id.clone()).emit(app);
     }
 }
 
-/// What an upscale row tells the screens when its job ends, under its upscale `id`.
+/// What an upscale row tells the screens when its job ends, under its upscale `id`. This is
+/// the only `upscale://progress` an install sends: the custom-node steps inside it (SUPIR's
+/// node in a weights job, QwenVL's in Prompt Tools) report nothing of their own.
 fn upscale_on_done(app: &AppHandle, id: &str, end: &JobEnd) {
-    let emit = |stage, message: &str| {
-        let _ = UpscaleProgress {
-            model_id: id.into(),
-            stage,
-            message: message.into(),
-        }
-        .emit(app);
+    let Some((stage, message)) = install_end(end, || "Ready".into()) else {
+        return;
     };
-    report_end(
-        end,
-        || {
-            emit(InstallStage::Done, "Ready");
-            let _ = UpscaleUpdated(id.into()).emit(app);
-        },
-        |err| emit(InstallStage::Error, err),
-    );
+    let _ = UpscaleProgress {
+        model_id: id.into(),
+        stage,
+        message,
+    }
+    .emit(app);
+    // A weights job cancelled after its SUPIR node step leaves SUPIR installed: reload.
+    let _ = UpscaleUpdated(id.into()).emit(app);
 }
 
 /// An upscale model from the upscale catalog (its weights, and for SUPIR weights the SUPIR
@@ -1012,5 +1016,24 @@ mod tests {
             );
         }
         assert_eq!(*seen.borrow(), ["done", "error: disk full"]);
+    }
+
+    #[test]
+    fn a_catalog_install_reports_every_end_but_a_pause() {
+        let ready = || "Flux Dev".to_string();
+        assert_eq!(
+            install_end(&JobEnd::Done, ready),
+            Some((InstallStage::Done, "Flux Dev".into()))
+        );
+        assert_eq!(
+            install_end(&JobEnd::Failed("disk full".into()), ready),
+            Some((InstallStage::Error, "disk full".into()))
+        );
+        // A cancel used to send nothing, so the LoRA and upscale cards never heard of it.
+        assert_eq!(
+            install_end(&JobEnd::Cancelled, ready),
+            Some((InstallStage::Cancelled, "Cancelled".into()))
+        );
+        assert_eq!(install_end(&JobEnd::Paused, ready), None);
     }
 }

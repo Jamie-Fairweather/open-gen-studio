@@ -15,7 +15,6 @@ import {
   enhanceModePayload,
   imageToPromptFields,
   renderStructuredFields,
-  targetFromArch,
   type PromptFormatId,
   type PromptTargetId,
   type StructuredFieldLabel,
@@ -356,13 +355,13 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
         )
         return
       }
-      const arch = selectPromptToolsArch(get())
+      // Target stays "auto": each run sends the active Image Blueprint's arch and the host
+      // picks the target from it, so a fresh session follows whichever Blueprint is active.
       set({
         promptEnhance: {
           ...initialPromptEnhance(),
           input,
           seeded: true,
-          target: arch ? targetFromArch(arch) : "auto",
         },
       })
       flushPersistToolsSession()

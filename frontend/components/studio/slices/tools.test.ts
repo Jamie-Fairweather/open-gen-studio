@@ -439,16 +439,17 @@ describe("seedPromptEnhance (studio Enhance)", () => {
     expect(notify).not.toHaveBeenCalled()
   })
 
-  it("aims at the active Image Blueprint", () => {
+  it("leaves the target on Auto, which the host maps from the active Blueprint", () => {
     const store = createTestStudioStore()
     store.setState({
       studioTab: "image",
       detail: makeBlueprintDetail({ id: "bp1", arch: "sdxl" }),
       selectedId: "bp1",
       blueprints: [makeBlueprint({ id: "bp1", category: "image" })],
+      promptEnhance: { ...store.getState().promptEnhance, target: "flux" },
     })
     store.getState().seedPromptEnhance("x")
-    expect(store.getState().promptEnhance.target).toBe("stableDiffusion")
+    expect(store.getState().promptEnhance.target).toBe("auto")
     store.setState({ detail: null, selectedId: null, blueprints: [] })
     store.getState().seedPromptEnhance("y")
     expect(store.getState().promptEnhance.target).toBe("auto")

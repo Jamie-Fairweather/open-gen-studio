@@ -1,10 +1,11 @@
+use super::state::AppState;
 use super::util::run_blocking;
 use crate::blueprints;
-use crate::db::Job;
+use crate::db::{Job, JobStatus};
 use crate::generate;
 use crate::gpu_jobs::{self, JobKind};
 use crate::ipc::GenerateParams;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 /// Queue `count` generate jobs (a batch count from the prompt bar), each with the next seed.
 /// Returns at once with the queued jobs in order; the GPU worker runs them when their turn
@@ -61,6 +62,40 @@ fn queue_generate(
         .collect()
 }
 
+/// Queue a failed or cancelled generate job again, as a new job with the same Blueprint and
+/// values (its seed included, so it makes the same image). The old job stays in History. Runs
+/// the same checks as a new Generate, so a Blueprint whose models are gone fails here, not
+/// once the job's turn comes.
+#[tauri::command]
+#[specta::specta]
+pub async fn retry_job(app: AppHandle, id: String) -> Result<Job, String> {
+    run_blocking(move || {
+        let job = {
+            let state = app.state::<AppState>();
+            let db = state.db.lock().map_err(|e| e.to_string())?;
+            db.get_job(&id)?
+                .ok_or_else(|| "That job is no longer in History.".to_string())?
+        };
+        let params = retry_params(&job)?;
+        // One job with the stored values: not part of the old job's batch any more.
+        queue_generate(&app, params.blueprint_id, params.values, 1)?
+            .pop()
+            .ok_or_else(|| "Nothing was queued.".to_string())
+    })
+    .await
+}
+
+/// The params to queue `job` again with: only a failed or cancelled generate can be retried.
+fn retry_params(job: &Job) -> Result<GenerateParams, String> {
+    if job.kind != JobKind::Generate {
+        return Err("Only image jobs can be retried.".into());
+    }
+    if !matches!(job.status, JobStatus::Failed | JobStatus::Cancelled) {
+        return Err("Only a failed or cancelled job can be retried.".into());
+    }
+    GenerateParams::parse(&job.params_json)
+}
+
 /// Cancel a queued, running or paused GPU job. A finished job is returned unchanged.
 #[tauri::command]
 #[specta::specta]
@@ -73,4 +108,48 @@ pub async fn cancel_job(app: AppHandle, id: String) -> Result<Job, String> {
 #[specta::specta]
 pub async fn list_job_queue(app: AppHandle) -> Result<crate::ipc::JobQueueSnapshot, String> {
     run_blocking(move || gpu_jobs::snapshot(&app)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn job(kind: JobKind, status: JobStatus, params_json: &str) -> Job {
+        Job {
+            id: "j1".into(),
+            status,
+            kind,
+            params_json: params_json.into(),
+            error: None,
+            created_at: 0,
+            updated_at: 0,
+        }
+    }
+
+    const PARAMS: &str = r#"{"blueprintId":"b","values":{"prompt":"a fox","seed":42},"batch":{"id":"x","index":1,"count":4}}"#;
+
+    #[test]
+    fn a_failed_or_cancelled_generate_is_retried_with_its_stored_params() {
+        for status in [JobStatus::Failed, JobStatus::Cancelled] {
+            let params = retry_params(&job(JobKind::Generate, status, PARAMS)).unwrap();
+            assert_eq!(params.blueprint_id, "b");
+            assert_eq!(params.values.0["prompt"], "a fox");
+            // The seed it was queued with, so the retry makes the same image.
+            assert_eq!(params.values.0["seed"], 42);
+        }
+    }
+
+    #[test]
+    fn other_jobs_are_not_retried() {
+        for status in [
+            JobStatus::Queued,
+            JobStatus::Running,
+            JobStatus::Paused,
+            JobStatus::Completed,
+        ] {
+            assert!(retry_params(&job(JobKind::Generate, status, PARAMS)).is_err());
+        }
+        assert!(retry_params(&job(JobKind::PromptTool, JobStatus::Failed, PARAMS)).is_err());
+        assert!(retry_params(&job(JobKind::Generate, JobStatus::Failed, "{}")).is_err());
+    }
 }

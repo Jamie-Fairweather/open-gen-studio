@@ -171,7 +171,7 @@ describe("ImageToPromptPanel", () => {
     expect(saveTempToolImage).not.toHaveBeenCalled()
   })
 
-  it("seeds target from active arch when no handoff", async () => {
+  it("keeps Auto and names the active Blueprint's arch on it", async () => {
     useStudioStore.getState().setToolsHandoff(null)
     useStudioStore.setState({
       imageToPrompt: {
@@ -213,9 +213,9 @@ describe("ImageToPromptPanel", () => {
       studioTab: "image",
     })
     render(<ImageToPromptPanel />)
-    await waitFor(() =>
-      expect(useStudioStore.getState().imageToPrompt.target).not.toBe("auto")
-    )
+    // The host maps Auto to a target from the arch each run sends.
+    expect(await screen.findByText(/Auto · Flux/)).toBeInTheDocument()
+    expect(useStudioStore.getState().imageToPrompt.target).toBe("auto")
   })
 
   it("seeds handoff, gallery, paste tip, result edit", async () => {

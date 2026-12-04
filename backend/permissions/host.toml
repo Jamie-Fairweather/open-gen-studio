@@ -79,6 +79,7 @@ commands.allow = [
   "resolve_model_url",
   "expand_civitai_lora_url",
   "generate_images",
+  "retry_job",
   "cancel_job",
   "list_job_queue",
   "list_prompt_tool_weights",

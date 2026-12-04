@@ -232,6 +232,13 @@ export const commands = {
    */
   generateImages: (blueprintId: string, values: any, count: number) =>
     __TAURI_INVOKE<Job[]>("generate_images", { blueprintId, values, count }),
+  /**
+   *  Queue a failed or cancelled generate job again, as a new job with the same Blueprint and
+   *  values (its seed included, so it makes the same image). The old job stays in History. Runs
+   *  the same checks as a new Generate, so a Blueprint whose models are gone fails here, not
+   *  once the job's turn comes.
+   */
+  retryJob: (id: string) => __TAURI_INVOKE<Job>("retry_job", { id }),
   /**  Cancel a queued, running or paused GPU job. A finished job is returned unchanged. */
   cancelJob: (id: string) => __TAURI_INVOKE<Job>("cancel_job", { id }),
   /**  The GPU queue: the running or paused job first, then the waiting jobs in order. */
@@ -932,14 +939,17 @@ export type JobHistoryItem = {
   status: JobStatus
   /**  Failure text when `status` is `failed`. */
   error: string | null
-  /**  Original submit params (JSON object as a string). */
-  paramsJson: string
   /**  Unix seconds when the job was created. */
   createdAt: number
   /**  Unix seconds of the last status write. */
   updatedAt: number
   /**  Gallery rows produced by this job (empty if none / deleted). */
   galleryItems: GalleryItem[]
+  /**
+   *  What History shows for this job, read here from its stored params and first image so
+   *  the screens never parse the params themselves.
+   */
+  summary: JobHistorySummary
 }
 
 /**  One page of finished jobs for History (`list_job_history`), newest first. */
@@ -952,6 +962,34 @@ export type JobHistoryPage = {
   total: number
   /**  Failed or cancelled jobs across every page (what Purge removes). */
   purgeable: number
+}
+
+/**
+ *  What one History row shows: the prompt, size and seed, or a Prompt Tools run's input and
+ *  output, and whether the job can be queued again.
+ */
+export type JobHistorySummary = {
+  /**
+   *  Generate prompt, or the Prompt Tools text to show (the result, or an enhance's idea
+   *  when it made no result).
+   */
+  prompt: string | null
+  /**  Prompt Enhancer input (the original idea). */
+  inputPrompt: string | null
+  /**  Prompt Tools output (the enhanced prompt, or Image to Prompt's prompt). */
+  outputPrompt: string | null
+  /**  Image to Prompt's source image. */
+  inputImagePath: string | null
+  /**  A Prompt Enhancer run, shown as its input and output. */
+  isEnhance: boolean
+  /**  `1024×768`, when the size is known. */
+  sizeLabel: string | null
+  /**  The seed, when known. */
+  seedLabel: string | null
+  /**  One-line settings for the row (`1024×768 · seed 7`, `general · expand`). */
+  metaLine: string | null
+  /**  A failed or cancelled generate whose params can be queued again with `retry_job`. */
+  canRetry: boolean
 }
 
 /**

@@ -20,7 +20,6 @@ import {
   ENHANCE_MODES,
   promptTargetOptions,
   STYLE_LOOKS,
-  targetFromArch,
 } from "@/lib/prompt-tools"
 
 /** Prompt Enhancer: seed once from handoff or studio prompt, then enhance/edit. Does not write studio until confirm. */
@@ -67,7 +66,9 @@ export function PromptEnhancerPanel() {
     patch({
       seeded: true,
       input: seed,
-      target: activeArch ? targetFromArch(activeArch) : target,
+      // With an active Image Blueprint, "auto" follows it: the host picks the target from
+      // the arch each run sends.
+      target: activeArch ? "auto" : target,
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps -- seed once
   }, [])

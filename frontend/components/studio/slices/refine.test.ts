@@ -57,98 +57,194 @@ import { notifyHostError } from "@/lib/host-error"
 import { notifySuccess, notifyWarning } from "@/lib/notify"
 import { createTestStudioStore } from "@/test/create-test-store"
 import { makeProviderTokenStatus } from "@/test/fixtures"
+import {
+  flushPersistImageSession,
+  schedulePersistImageSession,
+} from "./session-persist"
 
 beforeEach(() => vi.clearAllMocks())
 
 describe("createRefineSlice", () => {
-  it("setters and install helpers cover token gate and ready paths", async () => {
+  it("the Refine and LoRA setters keep what they're given; toggles save at once, sliders later", () => {
     const store = createTestStudioStore()
     const s = store.getState()
 
-    s.setLoraStack([{ id: "l", strength: 1 }])
     s.setUpscaleEnabled(true)
-    s.setUpscaleModelId("m")
+    s.setUpscaleModelId("4x-nomos")
     s.setUsduEnabled(true)
     s.setUsduScale(4)
-    s.setUsduSteps(10)
-    s.setUsduDenoise(0.2)
+    expect(flushPersistImageSession).toHaveBeenCalledTimes(4)
+    expect(schedulePersistImageSession).not.toHaveBeenCalled()
 
+    s.setLoraStack([{ id: "l", strength: 1 }])
+    s.setUsduSteps(10)
+    s.setUsduDenoise((d) => d + 0.05)
+    expect(schedulePersistImageSession).toHaveBeenCalledTimes(3)
+    expect(flushPersistImageSession).toHaveBeenCalledTimes(4)
+
+    expect(store.getState()).toMatchObject({
+      loraStack: [{ id: "l", strength: 1 }],
+      upscaleEnabled: true,
+      upscaleModelId: "4x-nomos",
+      usduEnabled: true,
+      usduScale: 4,
+      usduSteps: 10,
+      usduDenoise: 0.2,
+    })
+  })
+
+  it("a CivitAI LoRA asks for a token first, and downloads once there is one", async () => {
+    const store = createTestStudioStore()
     store.setState({
       loraPacks: [
         {
           id: "lora1",
-          variants: [
-            { arch: "flux", url: "https://civitai.com/x" },
-            { arch: "sdxl", url: "https://hf.co/y" },
-          ],
+          variants: [{ arch: "flux", url: "https://civitai.com/x" }],
         } as never,
       ],
     })
 
     await store.getState().beginLoraInstall("lora1", "flux")
     expect(store.getState().civitaiTokenDialogOpen).toBe(true)
+    expect(store.getState().pendingInstall).toEqual({
+      kind: "lora",
+      id: "lora1",
+      arch: "flux",
+    })
     expect(host.ensureDownload).not.toHaveBeenCalled()
 
     host.providerTokenStatus.mockResolvedValueOnce(
-      makeProviderTokenStatus({ huggingface: false, civitai: true })
+      makeProviderTokenStatus({ civitai: true, civitaiEnvVar: "CIVITAI_TOKEN" })
     )
     await store.getState().beginLoraInstall("lora1", "flux")
-    expect(host.ensureDownload).toHaveBeenCalled()
+    expect(store.getState().hasCivitaiToken).toBe(true)
+    expect(store.getState().civitaiTokenEnvVar).toBe("CIVITAI_TOKEN")
+    expect(host.ensureDownload).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "lora", id: "lora1", arch: "flux" })
+    )
+  })
 
-    await store.getState().beginLoraInstall("missing", "flux")
-    host.ensureDownload.mockRejectedValueOnce(new Error("e"))
+  it("a LoRA whose download can't start says so in a toast", async () => {
+    const store = createTestStudioStore()
+    store.setState({
+      loraPacks: [
+        {
+          id: "lora1",
+          variants: [{ arch: "sdxl", url: "https://hf.co/y" }],
+        } as never,
+      ],
+    })
+
+    host.ensureDownload.mockRejectedValueOnce(new Error("disk full"))
     await store.getState().beginLoraInstall("lora1", "sdxl")
-    expect(notifyHostError).toHaveBeenCalled()
-    host.ensureDownload.mockRejectedValueOnce("plain-lora")
-    await store.getState().beginLoraInstall("lora1", "sdxl")
-    expect(notifyHostError).toHaveBeenCalledWith(
-      "plain-lora",
+    expect(notifyHostError).toHaveBeenLastCalledWith(
+      new Error("disk full"),
       "LoRA install failed"
     )
 
+    // The caught value itself goes to the toast, even when it isn't an Error.
+    host.ensureDownload.mockRejectedValueOnce("plain-lora")
+    await store.getState().beginLoraInstall("lora1", "sdxl")
+    expect(notifyHostError).toHaveBeenLastCalledWith(
+      "plain-lora",
+      "LoRA install failed"
+    )
+  })
+
+  it("an upscaler shows as pending while it downloads, and not when it's already there", async () => {
+    const store = createTestStudioStore()
+
     await store.getState().beginUpscaleInstall("u1")
-    expect(store.getState().pendingUpscaleIds).toContain("u1")
+    expect(host.ensureDownload).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "upscale", id: "u1" })
+    )
+    expect(store.getState().pendingUpscaleIds).toEqual(["u1"])
+    // A second click doesn't list it twice.
     await store.getState().beginUpscaleInstall("u1")
+    expect(store.getState().pendingUpscaleIds).toEqual(["u1"])
+
+    // Already installed: no download will clear it, so it isn't left pending.
     host.ensureDownload.mockResolvedValueOnce({
       status: "ready",
       jobId: null,
       message: null,
     })
     await store.getState().beginUpscaleInstall("u2")
-    expect(store.getState().pendingUpscaleIds).not.toContain("u2")
+    expect(store.getState().pendingUpscaleIds).toEqual(["u1"])
+  })
 
-    host.ensureDownload.mockRejectedValueOnce(new Error("up"))
+  it("an upscaler whose download can't start is no longer pending, and says why", async () => {
+    const store = createTestStudioStore()
+
+    host.ensureDownload.mockRejectedValueOnce(new Error("offline"))
     await store.getState().beginUpscaleInstall("u3")
-    expect(notifyHostError).toHaveBeenCalled()
-    host.ensureDownload.mockRejectedValueOnce("plain-up")
-    await store.getState().beginUpscaleInstall("u4")
-    expect(notifyHostError).toHaveBeenCalledWith(
-      "plain-up",
+    expect(store.getState().pendingUpscaleIds).toEqual([])
+    expect(notifyHostError).toHaveBeenLastCalledWith(
+      new Error("offline"),
       "Upscale install failed"
     )
 
+    host.ensureDownload.mockRejectedValueOnce("plain-up")
+    await store.getState().beginUpscaleInstall("u4")
+    expect(store.getState().pendingUpscaleIds).toEqual([])
+    expect(notifyHostError).toHaveBeenLastCalledWith(
+      "plain-up",
+      "Upscale install failed"
+    )
+  })
+
+  it("installing Ultimate SD Upscale downloads its Catalog row", async () => {
+    const store = createTestStudioStore()
     await store.getState().beginUsduInstall()
+    expect(host.ensureDownload).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "upscale", id: "usdu" })
+    )
+    expect(store.getState().pendingUpscaleIds).toEqual(["usdu"])
+  })
+
+  it("Prompt Tools installs the Qwen model unless told otherwise", async () => {
+    const store = createTestStudioStore()
     await store.getState().beginPromptToolsInstall()
-    // A failure toasts, then rejects so the tool gate can show it by its button.
+    expect(host.ensureDownload).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: "prompt-tools", provider: "qwenvl" })
+    )
+    await store.getState().beginPromptToolsInstall("other")
+    expect(host.ensureDownload).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: "prompt-tools", provider: "other" })
+    )
+  })
+
+  it("a Prompt Tools install that fails toasts, then rejects so its gate can show why", async () => {
+    const store = createTestStudioStore()
     host.ensureDownload.mockRejectedValueOnce(new Error("pt"))
     await expect(
       store.getState().beginPromptToolsInstall("other")
     ).rejects.toThrow("pt")
+    expect(notifyHostError).toHaveBeenLastCalledWith(
+      new Error("pt"),
+      "Prompt Tools install failed"
+    )
+
     host.ensureDownload.mockRejectedValueOnce("plain-pt")
     await expect(
       store.getState().beginPromptToolsInstall("other2")
     ).rejects.toBe("plain-pt")
-    expect(notifyHostError).toHaveBeenCalledWith(
+    expect(notifyHostError).toHaveBeenLastCalledWith(
       "plain-pt",
       "Prompt Tools install failed"
     )
+  })
 
+  it("a LoRA uninstall names the LoRA in its toast, or its id when the pack is gone", async () => {
+    const store = createTestStudioStore()
     store.setState({
       loraPacks: [{ id: "lora1", name: "Lora One" } as never],
     })
+
     await store.getState().beginLoraUninstall("lora1", "flux")
     expect(host.uninstallLoraVariant).toHaveBeenCalledWith("lora1", "flux")
     expect(notifySuccess).toHaveBeenCalledWith("Lora One", "Removed 1 file(s)")
+
     host.uninstallLoraVariant.mockResolvedValueOnce({
       removed: 0,
       kept: 2,
@@ -160,12 +256,17 @@ describe("createRefineSlice", () => {
       "missing",
       "Removed 0 file(s); kept 2 shared"
     )
+  })
+
+  it("a LoRA uninstall that fails says so in a toast", async () => {
+    const store = createTestStudioStore()
     host.uninstallLoraVariant.mockRejectedValueOnce(new Error("rm"))
     await store.getState().beginLoraUninstall("lora1", "flux")
     expect(notifyHostError).toHaveBeenCalledWith(
       new Error("rm"),
       "LoRA uninstall failed"
     )
+    expect(notifySuccess).not.toHaveBeenCalled()
   })
 
   it("takes an uninstalled LoRA off the stack, and keeps it when uninstall fails or its file is kept", async () => {

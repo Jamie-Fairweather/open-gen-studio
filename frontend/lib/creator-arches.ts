@@ -581,3 +581,8 @@ export { ARCHES, ARCH_ITEMS }
 export function isArchId(value: string): value is ArchId {
   return isRecipeArch(value)
 }
+
+/** Display name for an arch id ("Flux.1" for `flux`); an unknown id is shown as-is. */
+export function archLabel(arch: string): string {
+  return ARCHES.find((a) => a.id === arch)?.label ?? arch
+}

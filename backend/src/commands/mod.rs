@@ -98,7 +98,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             prompt_tools::run_image_to_prompt,
             prompt_tools::run_prompt_enhance,
         ])
-        // Typed events: emitted with `tauri_specta::Event::emit`, exported as `events`.
+        // Every host event: emitted with `tauri_specta::Event::emit`, exported as `events`.
+        // `ipc::export_tests` fails if an `Event` type is missing here.
         .events(tauri_specta::collect_events![
             crate::ipc::JobProgress,
             crate::ipc::JobQueueSnapshot,
@@ -106,22 +107,32 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             crate::ipc::JobHistoryChanged,
             crate::download::DownloadProgress,
             crate::download_manager::DownloadSnapshot,
+            crate::ipc::GalleryUpdated,
+            crate::ipc::GalleryDeleted,
+            crate::ipc::LoraProgress,
+            crate::ipc::LorasUpdated,
+            crate::upscale::UpscaleProgress,
+            crate::ipc::UpscaleUpdated,
+            crate::ipc::PromptToolsProgress,
+            crate::blueprints::BlueprintProgress,
+            crate::ipc::BlueprintsUpdated,
+            crate::blueprints::BlueprintSizes,
+            crate::blueprints::BlueprintProbe,
+            crate::comfy::RuntimeProgress,
+            crate::ipc::RuntimeUpdated,
+            crate::app_paths::DataDirProgress,
+            crate::ipc::DataDirCloseBlocked,
         ])
-        // Not all of these appear in command signatures (events / allowlists).
+        // Not all of these appear in command signatures (allowlists, stored JSON).
         .typ::<crate::recipe::RecipeArch>()
         .typ::<crate::prompt_tools::PromptFormat>()
         .typ::<crate::prompt_tools::PromptTarget>()
-        .typ::<crate::ipc::JobProgress>()
         .typ::<crate::ipc::JobQueueItem>()
-        .typ::<crate::ipc::JobQueueSnapshot>()
         .typ::<crate::ipc::JobHistoryItem>()
-        .typ::<crate::ipc::LoraProgress>()
-        .typ::<crate::ipc::PromptToolsProgress>()
         .typ::<crate::ipc::ComfyStatus>()
-        .typ::<crate::blueprints::BlueprintProgress>()
-        .typ::<crate::upscale::UpscaleProgress>()
-        .typ::<crate::comfy::RuntimeProgress>()
-        .typ::<crate::app_paths::DataDirProgress>()
+        .typ::<crate::ipc::GenerateParams>()
+        .typ::<crate::ipc::GalleryMetadata>()
+        .typ::<crate::upscale::UpscaleRequest>()
 }
 
 #[cfg(test)]

@@ -35,7 +35,7 @@ use comfy::ProcessState;
 use commands::AppState;
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::{Emitter, Manager, RunEvent, WindowEvent};
+use tauri::{Manager, RunEvent, WindowEvent};
 
 /// Log file name inside the OS log dir. Dev builds get their own file, the way
 /// they get their own data folder.
@@ -182,7 +182,7 @@ pub fn run() {
                 .allow_directory(&canonical_data, true);
 
             // Stale live-preview frames from crashed/interrupted jobs.
-            generate::clear_preview_dir(app.handle());
+            generate::clear_live_previews(app.handle());
             // After the stale previews are gone: a job it starts writes fresh ones.
             gpu_jobs::start_worker(app.handle().clone());
 
@@ -233,9 +233,11 @@ pub fn run() {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if app_paths::is_move_in_progress() {
                     api.prevent_close();
-                    let _ = window.app_handle().emit(
-                        "data-dir://close-blocked",
-                        "Wait for the data folder move to finish before closing.",
+                    let _ = tauri_specta::Event::emit(
+                        &ipc::DataDirCloseBlocked(
+                            "Wait for the data folder move to finish before closing.".into(),
+                        ),
+                        window.app_handle(),
                     );
                 }
             }

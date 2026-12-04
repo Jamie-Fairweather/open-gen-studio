@@ -1,12 +1,14 @@
 //! User LoRA CRUD and generate-time stack resolution.
 
 use crate::comfy;
+use crate::ipc::LorasUpdated;
 use crate::user_packs;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
+use tauri_specta::Event;
 
 use super::catalog::{
     get_lora, load_manifest, official_dir, user_dir, validate_id, validate_variant,
@@ -53,7 +55,7 @@ pub fn save_user_lora(app: &AppHandle, args: SaveUserLoraArgs) -> Result<LoraPac
 
     user_packs::write_manifest("LoRA", &dir, &manifest, args.create_new)?;
 
-    let _ = app.emit("loras://updated", &args.id);
+    let _ = LorasUpdated(args.id.to_string()).emit(app);
     get_lora(app, &args.id)
 }
 
@@ -107,7 +109,7 @@ pub fn delete_user_lora(app: &AppHandle, id: &str) -> Result<(), String> {
     // GC weights while this pack still exists so it is excluded from protectors by id.
     let _ = super::uninstall::uninstall_all_variants(app, id)?;
     fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
-    let _ = app.emit("loras://updated", id);
+    let _ = LorasUpdated(id.to_string()).emit(app);
     Ok(())
 }
 
@@ -123,7 +125,7 @@ pub fn set_user_lora_thumbnail(
         return Err(format!("User LoRA not found: {id}"));
     }
     let path = crate::thumbnails::write_in_dir(&dir, &bytes, ext)?;
-    let _ = app.emit("loras://updated", id);
+    let _ = LorasUpdated(id.to_string()).emit(app);
     Ok(crate::blueprints::path_for_asset_protocol(path))
 }
 
@@ -134,7 +136,7 @@ pub fn clear_user_lora_thumbnail(app: &AppHandle, id: &str) -> Result<(), String
         return Err(format!("User LoRA not found: {id}"));
     }
     crate::thumbnails::clear_in_dir(&dir)?;
-    let _ = app.emit("loras://updated", id);
+    let _ = LorasUpdated(id.to_string()).emit(app);
     Ok(())
 }
 

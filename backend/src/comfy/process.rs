@@ -168,7 +168,7 @@ fn preflight(
 fn spawn_locked(app: &AppHandle, guard: &mut ProcessState, root: &Path) -> Result<(), String> {
     let python = super::paths::portable_python_exe(root)?;
 
-    super::paths::emit_progress(app, "start", "Starting runtime…");
+    super::paths::emit_progress(app, crate::comfy::RuntimeStage::Start, "Starting runtime…");
 
     let port = pick_free_port()?;
     // Absolute path to the input folder we already write photos to. Passing it pins ComfyUI to

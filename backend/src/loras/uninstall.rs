@@ -1,8 +1,10 @@
 //! Shared-safe LoRA weight uninstall.
 //! Deletes variant files only when no other *ready* LoRA variant still lists them.
 
+use crate::ipc::LorasUpdated;
 use std::collections::HashSet;
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
+use tauri_specta::Event;
 
 use crate::blueprints::{file_key, gc_model_files, UninstallSummary};
 use crate::comfy;
@@ -63,7 +65,7 @@ pub fn uninstall_variant(
     let models_root = comfy::models_dir(app)?;
     let protected = protect_ready_keys(app, id, Some(arch))?;
     let summary = gc_model_files(&models_root, vec![(path, filename)], &protected)?;
-    let _ = app.emit("loras://updated", id);
+    let _ = LorasUpdated(id.to_string()).emit(app);
     Ok(summary)
 }
 
@@ -79,7 +81,7 @@ pub fn uninstall_all_variants(app: &AppHandle, id: &str) -> Result<UninstallSumm
         .map(|v| (variant_path(v), v.filename.clone()))
         .collect();
     let summary = gc_model_files(&models_root, candidates, &protected)?;
-    let _ = app.emit("loras://updated", id);
+    let _ = LorasUpdated(id.to_string()).emit(app);
     Ok(summary)
 }
 

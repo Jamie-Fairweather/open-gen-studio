@@ -7,34 +7,36 @@ use super::types::{
 use crate::comfy::{self, ProcessState};
 use crate::db::{Db, RuntimeInstall};
 use crate::download;
+use crate::ipc::{PromptToolsProgress, PromptToolsStage};
 use crate::upscale;
 use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter};
-
-pub(crate) const EVENT_PROGRESS: &str = "prompt-tools://progress";
-const EVENT_UPDATED: &str = "prompt-tools://updated";
+use tauri::AppHandle;
+use tauri_specta::Event;
 
 pub(crate) fn emit_progress(
     app: &AppHandle,
-    stage: &str,
+    stage: PromptToolsStage,
     message: &str,
     provider_id: Option<&str>,
     filename: Option<&str>,
 ) {
-    let _ = app.emit(
-        EVENT_PROGRESS,
-        crate::ipc::PromptToolsProgress {
-            stage: stage.into(),
-            message: message.into(),
-            model_id: QWENVL_MODEL_ID.into(),
-            provider_id: provider_id.map(str::to_string),
-            filename: filename.map(str::to_string),
-        },
-    );
+    let _ = PromptToolsProgress {
+        stage,
+        message: message.into(),
+        model_id: QWENVL_MODEL_ID.into(),
+        provider_id: provider_id.map(str::to_string),
+        filename: filename.map(str::to_string),
+    }
+    .emit(app);
+}
+
+/// Report a failed Prompt Tools install (the download job's error) to the tools screens.
+pub fn emit_install_error(app: &AppHandle, err: &str) {
+    emit_progress(app, PromptToolsStage::Error, err, Some("qwenvl"), None);
 }
 
 fn portable_root(app: &AppHandle) -> Result<PathBuf, String> {
@@ -125,7 +127,13 @@ pub fn ensure_provider(app: &AppHandle, provider_id: &str) -> Result<EnsureOutco
     match provider_id {
         "qwenvl" | "qwen3-vl-8b" | "enhancer" | "instruct-gguf" | "joycaption" => {
             let was_ready = node_ready(app, "qwenvl");
-            emit_progress(app, "install", "Installing Prompt Tools…", None, None);
+            emit_progress(
+                app,
+                PromptToolsStage::Install,
+                "Installing Prompt Tools…",
+                None,
+                None,
+            );
             upscale::ensure_pinned_node(app, "qwenvl")?;
             if !was_ready {
                 restart_comfy = true;
@@ -140,10 +148,9 @@ pub fn ensure_provider(app: &AppHandle, provider_id: &str) -> Result<EnsureOutco
         }
         other => return Err(format!("unknown prompt-tools provider: {other}")),
     }
-    let _ = app.emit(EVENT_UPDATED, provider_id);
     emit_progress(
         app,
-        "done",
+        PromptToolsStage::Done,
         "Qwen3-VL-8B ready",
         Some("qwenvl"),
         Some(QWENVL_MODEL_NAME),
@@ -195,7 +202,7 @@ fn wait_for_node_types<'a>(
     }
     emit_progress(
         app,
-        "wait",
+        PromptToolsStage::Wait,
         "Waiting for Prompt Tools nodes to finish loading…",
         None,
         None,
@@ -246,7 +253,7 @@ pub(crate) fn ensure_comfy_with_nodes(
     let port = if force_restart {
         emit_progress(
             app,
-            "restart",
+            PromptToolsStage::Restart,
             "Restarting ComfyUI to load Prompt Tools nodes…",
             None,
             None,
@@ -255,7 +262,13 @@ pub(crate) fn ensure_comfy_with_nodes(
     } else if let Some(port) = comfy::healthy_port(processes)? {
         port
     } else {
-        emit_progress(app, "start", "Starting runtime…", None, None);
+        emit_progress(
+            app,
+            PromptToolsStage::Start,
+            "Starting runtime…",
+            None,
+            None,
+        );
         comfy::supervisor::ensure_running(app, db, processes, runtime)?
     };
     let missing = wait_for_node_types(app, port, required, 20);
@@ -270,7 +283,7 @@ pub(crate) fn ensure_comfy_with_nodes(
     }
     emit_progress(
         app,
-        "restart",
+        PromptToolsStage::Restart,
         &format!(
             "Restarting ComfyUI to load missing nodes ({})…",
             missing.join(", ")
@@ -309,7 +322,7 @@ fn ensure_qwenvl_weights(app: &AppHandle) -> Result<bool, String> {
         let resume = download::part_path(&dest).is_file();
         emit_progress(
             app,
-            "download",
+            PromptToolsStage::Download,
             &format!(
                 "{} {filename} ({}/{})…",
                 if resume { "Resuming" } else { "Downloading" },
@@ -365,7 +378,7 @@ pub fn install_qwenvl_python_deps(app: &AppHandle) -> Result<bool, String> {
         .ok_or("invalid staged QwenVL requirements path")?;
     emit_progress(
         app,
-        "install",
+        PromptToolsStage::Install,
         "Installing Python dependencies…",
         None,
         Some("requirements.txt"),

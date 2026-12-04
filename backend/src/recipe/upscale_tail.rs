@@ -3,7 +3,7 @@ use crate::upscale::{self, UpscaleCompileOpts};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
-use super::controls::{default_cfg, default_steps};
+use super::controls::default_cfg;
 use super::graph::{link_from_input, next_node_id};
 use super::lora::finish_with_loras;
 use super::values::{f64_val, i64_val, sampler_name, scheduler_name, str_val};
@@ -51,7 +51,9 @@ const USDU_SCHEDULE_STEPS_MAX: i64 = 200;
 /// `parse_upscale_opts` clamp) never includes the first, pure-noise sigma.
 const USDU_SCHEDULE_STEPS_MIN: i64 = 3;
 
-pub(crate) fn usdu_denoise(arch: Option<RecipeArch>) -> f64 {
+/// Ultimate SD Upscale denoise when the Studio sends none. The Studio's Refine menu starts
+/// from the same value (`USDU_DEFAULTS` in the generated bindings).
+pub fn usdu_default_denoise(arch: Option<RecipeArch>) -> f64 {
     // Keep structure: turbo/distilled models rewrite hard above ~0.2.
     match arch {
         Some(RecipeArch::ZImage | RecipeArch::Krea2) => 0.15,
@@ -60,12 +62,13 @@ pub(crate) fn usdu_denoise(arch: Option<RecipeArch>) -> f64 {
     }
 }
 
-pub(crate) fn usdu_steps(arch: Option<RecipeArch>, recipe_steps: i64) -> i64 {
-    let cap = match arch {
+/// Ultimate SD Upscale steps when the Studio sends none. The Studio's Refine menu starts
+/// from the same value (`USDU_DEFAULTS` in the generated bindings).
+pub fn usdu_default_steps(arch: Option<RecipeArch>) -> i64 {
+    match arch {
         Some(RecipeArch::ZImage | RecipeArch::Krea2) => 8,
         _ => 12,
-    };
-    recipe_steps.clamp(1, cap)
+    }
 }
 
 /// USDU tile edge in pixels: the model's native resolution. Smaller tiles make
@@ -231,11 +234,10 @@ fn insert_usdu(
 ) -> Result<String, String> {
     let key = id.to_string();
     let arch = RecipeArch::parse(&manifest.arch);
-    let recipe_steps = i64_val(values, "steps", default_steps(arch)).max(1);
-    let steps = opts
-        .usdu_steps
-        .unwrap_or_else(|| usdu_steps(arch, recipe_steps));
-    let denoise = opts.usdu_denoise.unwrap_or_else(|| usdu_denoise(arch));
+    let steps = opts.usdu_steps.unwrap_or_else(|| usdu_default_steps(arch));
+    let denoise = opts
+        .usdu_denoise
+        .unwrap_or_else(|| usdu_default_denoise(arch));
     let tile = usdu_tile_size(arch);
 
     // Inputs both USDU nodes share.

@@ -1,4 +1,4 @@
-import type { DownloadJobView } from "@/lib/host"
+import type { DownloadJobView, DownloadStatus } from "@/lib/host"
 
 /**
  * Soften technical install status lines (git SHAs, repo folder names) for UI.
@@ -50,14 +50,22 @@ export function friendlyInstallStatus(
   return m
 }
 
-/** UI label for a download job status (`done` → Ready). */
-export function statusLabel(status: string): string {
-  if (status === "done") return "Ready"
-  if (status === "error") return "Failed"
-  if (status === "cancelled") return "Cancelled"
-  if (status === "paused") return "Paused"
-  if (status === "running") return "Running"
-  return "Waiting"
+/** UI label for a download job or step status (`done` → Ready). */
+export function statusLabel(status: DownloadStatus): string {
+  switch (status) {
+    case "done":
+      return "Ready"
+    case "error":
+      return "Failed"
+    case "cancelled":
+      return "Cancelled"
+    case "paused":
+      return "Paused"
+    case "running":
+      return "Running"
+    case "queued":
+      return "Waiting"
+  }
 }
 
 /** Transfer percent from job totals; null while a non-http step is active. */
@@ -92,7 +100,7 @@ export function detailPct(detail: string | null | undefined): number | null {
 }
 
 /** Glyph for a download step: done, error, live, or pending. */
-export function stepStatusIcon(status: string) {
+export function stepStatusIcon(status: DownloadStatus) {
   if (status === "done") return "✓"
   if (status === "error") return "!"
   if (status === "running" || status === "paused") return "●"

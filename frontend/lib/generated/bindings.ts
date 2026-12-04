@@ -198,12 +198,31 @@ export const commands = {
 
 /** Events */
 export const events = {
+  blueprintsProbe: makeEvent<BlueprintProbe>("blueprints://probe"),
+  blueprintsProgress: makeEvent<BlueprintProgress>("blueprints://progress"),
+  blueprintsSizes: makeEvent<BlueprintSizes>("blueprints://sizes"),
+  blueprintsUpdated: makeEvent<BlueprintsUpdated>("blueprints://updated"),
+  dataDirCloseBlocked: makeEvent<DataDirCloseBlocked>(
+    "data-dir://close-blocked"
+  ),
+  dataDirProgress: makeEvent<DataDirProgress>("data-dir://progress"),
   downloadsManager: makeEvent<DownloadSnapshot>("downloads://manager"),
   downloadsProgress: makeEvent<DownloadProgress>("downloads://progress"),
+  galleryDeleted: makeEvent<GalleryDeleted>("gallery://deleted"),
+  galleryUpdated: makeEvent<GalleryUpdated>("gallery://updated"),
   jobsHistory: makeEvent<JobHistoryChanged>("jobs://history"),
   jobsProgress: makeEvent<JobProgress>("jobs://progress"),
   jobsQueue: makeEvent<JobQueueSnapshot>("jobs://queue"),
   jobsUpdated: makeEvent<JobUpdated>("jobs://updated"),
+  lorasProgress: makeEvent<LoraProgress>("loras://progress"),
+  lorasUpdated: makeEvent<LorasUpdated>("loras://updated"),
+  promptToolsProgress: makeEvent<PromptToolsProgress>(
+    "prompt-tools://progress"
+  ),
+  runtimesProgress: makeEvent<RuntimeProgress>("runtimes://progress"),
+  runtimesUpdated: makeEvent<RuntimeUpdated>("runtimes://updated"),
+  upscaleProgress: makeEvent<UpscaleProgress>("upscale://progress"),
+  upscaleUpdated: makeEvent<UpscaleUpdated>("upscale://updated"),
 }
 
 /* Types */
@@ -282,19 +301,32 @@ export type BlueprintModelInfo = {
   ready: boolean
 }
 
-export type BlueprintProgress = {
-  blueprintId: string
-  stage: string
+/**  `blueprints://probe` payload: the background remote size check started or ended. */
+export type BlueprintProbe = {
+  /**  Where the check is. */
+  stage: ProbeStage
+  /**  Status line. */
   message: string
-  modelIndex: number
-  modelTotal: number
-  /**  Current model filename when stage is download/skip/missing. */
-  filename?: string | null
-  /**  Bytes already accounted for (completed models, or offset before the current file). */
-  downloaded?: number | null
-  /**  Expected total bytes for all models in this install (when known). */
-  total?: number | null
 }
+
+/**
+ *  `blueprints://progress` payload: a Blueprint install (its bytes and steps are on the
+ *  download-manager events).
+ */
+export type BlueprintProgress = {
+  /**  Blueprint being installed. */
+  blueprintId: string
+  /**  Where the install is. */
+  stage: InstallStage
+  /**  Status line (the error text when `stage` is `error`). */
+  message: string
+}
+
+/**  `blueprints://sizes` payload: the Blueprint list after a remote size check. */
+export type BlueprintSizes = Blueprint[]
+
+/**  `blueprints://updated` payload: the id of a Blueprint that was installed, saved or removed. */
+export type BlueprintsUpdated = string
 
 /**  One downloadable file suggested for a RecipeArch (latest published version). */
 export type CivitaiExpandedVariant = {
@@ -330,6 +362,9 @@ export type ComfyStatus = {
   runtime: RuntimeInstall | null
 }
 
+/**  `data-dir://close-blocked` payload: why closing the window was refused (a move is running). */
+export type DataDirCloseBlocked = string
+
 export type DataDirInfo = {
   path: string
   isCustom: boolean
@@ -340,25 +375,43 @@ export type DataDirInfo = {
   storageChosen: boolean
 }
 
-/**
- *  `data-dir://progress` payload while relocating the library.
- *
- *  Stages: `preparing`, `checking`, `copying` (where `current` / `total` are bytes),
- *  `verifying`, `switching`, `cleaning`, `done`, `error`.
- */
+/**  `data-dir://progress` payload while relocating the library. */
 export type DataDirProgress = {
-  stage: string
+  /**  Where the move is. */
+  stage: DataDirStage
+  /**  Status line for the move overlay. */
   message: string
+  /**  Bytes done while `stage` is `copying`; otherwise 0, or 1 when `done`. */
   current: number
+  /**  Bytes to move while `stage` is `copying`; otherwise 0, or 1 when `done`. */
   total: number
 }
+
+/**  Where a library move is (`data-dir://progress`). */
+export type DataDirStage =
+  /**  Pausing the queue, stopping ComfyUI and waiting for jobs and downloads to stop. */
+  | "preparing"
+  /**  Checking the new folder. */
+  | "checking"
+  /**  Moving or copying the library; `current` / `total` are bytes. */
+  | "copying"
+  /**  Checking the copied files. */
+  | "verifying"
+  /**  Rewriting saved paths and pointing the app at the new folder. */
+  | "switching"
+  /**  Removing the old copy. */
+  | "cleaning"
+  /**  The move finished; the app restarts. */
+  | "done"
+  /**  The move failed and was rolled back; `message` says why. */
+  | "error"
 
 export type DownloadJobView = {
   id: string
   jobKey: string
   title: string
-  kind: string
-  status: string
+  kind: DownloadKind
+  status: DownloadStatus
   error: string | null
   createdAt: number
   updatedAt: number
@@ -367,6 +420,19 @@ export type DownloadJobView = {
   downloaded: number
   total: number | null
 }
+
+/**  What a download job installs (`download_jobs.kind`): one per `DownloadSpec` variant. */
+export type DownloadKind =
+  /**  An Official or user Blueprint's models and custom nodes. */
+  | "blueprint"
+  /**  One arch variant of a LoRA pack. */
+  | "lora"
+  /**  An upscale model or upscale custom node. */
+  | "upscale"
+  /**  The Prompt Tools model and its Python packages. */
+  | "promptTools"
+  /**  The ComfyUI runtime. */
+  | "runtime"
 
 /**  `downloads://progress` event: progress of one file transfer. */
 export type DownloadProgress = {
@@ -407,12 +473,41 @@ export type DownloadSpec =
   | { kind: "promptTools"; provider: string }
   | { kind: "runtime"; engine: string }
 
+/**
+ *  Where a download job or one of its steps is (`download_jobs.status`,
+ *  `download_steps.status`).
+ */
+export type DownloadStatus =
+  /**  Waiting for the download worker. */
+  | "queued"
+  /**  The worker is running it. */
+  | "running"
+  /**  Stopped by the user or a data-folder move; Resume queues it again. */
+  | "paused"
+  /**  Finished. */
+  | "done"
+  /**  Failed; the row's `error` says why. */
+  | "error"
+  /**  Cancelled by the user. */
+  | "cancelled"
+
+/**  How the download worker runs one step (`download_steps.step_kind`). */
+export type DownloadStepKind =
+  /**  A file transfer, with byte progress. */
+  | "http"
+  /**  Install a pinned custom node. */
+  | "git_node"
+  /**  A pip install. */
+  | "pip"
+  /**  Other install work (extract, configure, custom nodes, …), with no byte progress. */
+  | "action"
+
 export type DownloadStepView = {
   id: string
   idx: number
-  stepKind: string
+  stepKind: DownloadStepKind
   label: string
-  status: string
+  status: DownloadStatus
   bytesDone: number
   bytesTotal: number | null
   error: string | null
@@ -431,10 +526,23 @@ export type EnsureOpts = {
 }
 
 export type EnsureResult = {
-  status: string
+  status: EnsureStatus
   jobId: string | null
   message: string | null
 }
+
+/**  What `ensure_download` did. */
+export type EnsureStatus =
+  /**  Already installed; no job was queued. */
+  | "ready"
+  /**
+   *  A download job is in the queue (it may already be running or paused). Follow it by
+   *  `job_id` on the download events.
+   */
+  | "queued"
+
+/**  `gallery://deleted` payload: the id of a gallery row that was removed. */
+export type GalleryDeleted = string
 
 export type GalleryItem = {
   id: string
@@ -445,12 +553,56 @@ export type GalleryItem = {
   createdAt: number
 }
 
+/**
+ *  What a saved generate image stores in `gallery_items.metadata_json`. Rows saved by older
+ *  builds may miss fields, so the screens read it as a partial.
+ */
+export type GalleryMetadata = {
+  /**  Layout version of this record. */
+  version: number
+  /**  Blueprint that made the image. */
+  blueprintId: string
+  /**  Blueprint name when the image was made. */
+  blueprintName: string
+  /**  Blueprint category (`image`, `video`, `audio`). */
+  category: string
+  /**  Runtime that ran it (`comfyui`). */
+  runtime: string
+  /**  Positive prompt. */
+  prompt: string
+  /**  ComfyUI prompt id of the run. */
+  promptId: string
+  /**  ComfyUI's output filename. */
+  filename: string
+  /**  Upscale model id, when Refine was on. */
+  upscaleModel: string | null
+  /**  Ultimate SD Upscale was on. */
+  usduEnabled: boolean
+  /**  Every control value used for this generate (prompt, seed, size, steps, …). */
+  values: any
+}
+
 /**  One page of the gallery (`list_gallery`), newest first. */
 export type GalleryPage = {
   /**  This page's rows. */
   items: GalleryItem[]
   /**  Pass back as `before` for the next page; `None` on the last page. */
   next: PageCursor | null
+}
+
+/**  `gallery://updated` payload: a gallery row that was added or rewritten. */
+export type GalleryUpdated = GalleryItem
+
+/**
+ *  What a generate job stores in `jobs.params_json`: the Blueprint and the control values the
+ *  Studio sent. The seed is resolved before the job is stored, and the upscale request is
+ *  filled in (filename, scale, kind) once the run starts.
+ */
+export type GenerateParams = {
+  /**  Blueprint to run. */
+  blueprintId: string
+  /**  Control values by control id (prompt, seed, size, steps, `loras`, `upscale`, …). */
+  values?: any
 }
 
 export type GpuAdapter = {
@@ -493,10 +645,22 @@ export type GpuInfo = {
 
 export type GpuVendor = "nvidia" | "amd" | "intel"
 
+/**
+ *  Where a LoRA, upscale or Blueprint install is (`loras://progress`, `upscale://progress`,
+ *  `blueprints://progress`).
+ */
+export type InstallStage =
+  /**  Fetching or installing files. */
+  | "download"
+  /**  Installed and ready. */
+  | "done"
+  /**  The install failed; `message` says why. */
+  | "error"
+
 export type Job = {
   id: string
   status: JobStatus
-  kind: string
+  kind: JobKind
   paramsJson: string
   error: string | null
   createdAt: number
@@ -510,8 +674,8 @@ export type JobHistoryChanged = null
 export type JobHistoryItem = {
   /**  Host job id. */
   jobId: string
-  /**  Job kind (`generate`, `prompt-tools`, …). */
-  kind: string
+  /**  Which pipeline ran it. */
+  kind: JobKind
   /**  Short history-row label. */
   label: string
   /**  Terminal status (`completed`, `failed`, `cancelled`). */
@@ -540,19 +704,29 @@ export type JobHistoryPage = {
   purgeable: number
 }
 
+/**
+ *  Which pipeline runs a GPU job (the `jobs.kind` column). Only the host writes job rows,
+ *  always with one of these, so any other text is a read error.
+ */
+export type JobKind =
+  /**  Image generation from a Blueprint. */
+  | "generate"
+  /**  Image to Prompt or Prompt Enhancer. */
+  | "prompt-tool"
+
 /**  `jobs://progress` payload (generate + prompt tools). */
 export type JobProgress = {
   /**  Host job id this event belongs to. */
   jobId: string
-  /**  Stage id (`start`, `step`, `preview`, `done`, `error`, …). */
-  stage: string
+  /**  What happened. */
+  stage: JobStage
   /**  Human-readable status line for the toast / runtime strip. */
   message: string
   /**  Current sampler step when `stage` is `step`. */
   step?: number | null
   /**  Sampler step count when `stage` is `step`. */
   max?: number | null
-  /**  Live-preview file under the gallery previews dir. */
+  /**  Live-preview frame under the live-preview folder (`tmp/`) when `stage` is `preview`. */
   previewPath?: string | null
   /**  Prompt-tools text result when the job produced a string. */
   text?: string | null
@@ -564,8 +738,8 @@ export type JobProgress = {
 export type JobQueueItem = {
   /**  Host job id. */
   jobId: string
-  /**  Queue kind (`generate`, `prompt-tools`, …). */
-  kind: string
+  /**  Which pipeline runs it. */
+  kind: JobKind
   /**  Short chip label. */
   label: string
   /**  `running` or `paused` for the job holding the GPU lane, `queued` for the rest. */
@@ -586,6 +760,33 @@ export type JobQueueSnapshot = {
   /**  Queue in display order (running or paused first, then waiting in queue order). */
   items: JobQueueItem[]
 }
+
+/**  What a `jobs://progress` event reports about a GPU job. */
+export type JobStage =
+  /**  Installing an upscale node or model the job needs. */
+  | "upscale"
+  /**  Starting (or restarting) ComfyUI for the job. */
+  | "start"
+  /**  Sending the prompt to ComfyUI. */
+  | "queue"
+  /**  ComfyUI took the prompt and is running it. */
+  | "run"
+  /**  A sampler step finished (`step` / `max` are set). */
+  | "step"
+  /**  A new live-preview frame was written (`preview_path` is set). */
+  | "preview"
+  /**  Pause was asked for; the job keeps the GPU lane until its work stops. */
+  | "pausing"
+  /**  Cancel was asked for; the job keeps the GPU lane until its work stops. */
+  | "cancelling"
+  /**  The job stopped and was parked as paused (final for this run). */
+  | "paused"
+  /**  The job stopped and was cancelled (final). */
+  | "cancelled"
+  /**  The job finished (final; Prompt Tools jobs carry `text` / `result`). */
+  | "done"
+  /**  The job failed (final; `message` says why). */
+  | "error"
 
 /**
  *  Where a GPU job (generate or Prompt Tools) is in its life. `jobs.status` holds
@@ -646,12 +847,10 @@ export type LoraProgress = {
   loraId: string
   /**  Recipe arch this variant is installing for. */
   arch: RecipeArch
-  /**  Install stage (`download`, `done`, `error`, …). */
-  stage: string
-  /**  Status line for the catalog toast. */
+  /**  Where the install is. */
+  stage: InstallStage
+  /**  Status line (the error text when `stage` is `error`). */
   message: string
-  /**  Weight filename when a specific file is in flight. */
-  filename?: string | null
 }
 
 /**  One architecture's file of a LoRA pack, as stored in its `manifest.json`. */
@@ -680,6 +879,9 @@ export type LoraVariantInfo = {
    */
   triggerWords: string[]
 }
+
+/**  `loras://updated` payload: the id of a LoRA pack that was installed, saved or removed. */
+export type LorasUpdated = string
 
 export type ModelEntry = {
   filename: string
@@ -724,6 +926,15 @@ export type PinStatus = {
  */
 export type PortableKind = "nvidiaModern" | "nvidiaCu126" | "amd" | "intel"
 
+/**  Where the background remote size check is (`blueprints://probe`). */
+export type ProbeStage =
+  /**  The check started. */
+  | "start"
+  /**  The check finished; `blueprints://sizes` carried the new list just before. */
+  | "done"
+  /**  The check failed; `message` says why. */
+  | "error"
+
 export type PromptFormat = "general" | "structured" | "graphicDesign" | "json"
 
 export type PromptTarget =
@@ -747,8 +958,8 @@ export type PromptToolWeightInfo = {
 
 /**  `prompt-tools://progress` payload. */
 export type PromptToolsProgress = {
-  /**  Ensure / run stage (`download`, `python`, `done`, `error`, …). */
-  stage: string
+  /**  What is happening. */
+  stage: PromptToolsStage
   /**  Status line for the tools toast. */
   message: string
   /**  Weight id being installed or used. */
@@ -758,6 +969,29 @@ export type PromptToolsProgress = {
   /**  Weight filename when a specific file is in flight. */
   filename?: string | null
 }
+
+/**  What a `prompt-tools://progress` event reports while Prompt Tools install or run. */
+export type PromptToolsStage =
+  /**  Checking what the tool needs before a run. */
+  | "prepare"
+  /**  Installing the Prompt Tools nodes or their Python packages. */
+  | "install"
+  /**  Downloading a model file. */
+  | "download"
+  /**  Restarting ComfyUI so it loads the Prompt Tools nodes. */
+  | "restart"
+  /**  Waiting for ComfyUI to finish loading the nodes. */
+  | "wait"
+  /**  Starting ComfyUI. */
+  | "start"
+  /**  Freeing VRAM before or after a run. */
+  | "free"
+  /**  Running the tool's prompt on ComfyUI. */
+  | "queue"
+  /**  The model is installed and ready. */
+  | "done"
+  /**  Something failed; `message` says why. */
+  | "error"
 
 export type ProviderKind =
   | "huggingFace"
@@ -880,11 +1114,34 @@ export type RuntimePinsStatus = {
   comfyBuildInstalled: PortableKind | null
 }
 
+/**  `runtimes://progress` payload: ComfyUI install and start ticks. */
 export type RuntimeProgress = {
+  /**  Runtime engine (`comfyui`). */
   engine: string
-  stage: string
+  /**  What happened. */
+  stage: RuntimeStage
+  /**  Status line for the ComfyUI card. */
   message: string
 }
+
+/**  What a `runtimes://progress` event reports about installing or running ComfyUI. */
+export type RuntimeStage =
+  /**  Unpacking (or re-unpacking) the portable. */
+  | "extract"
+  /**  Writing model paths, restoring custom nodes, installing extensions. */
+  | "configure"
+  /**  Installing Python packages (pip, the Visual C++ runtime). */
+  | "python-deps"
+  /**  The install finished. */
+  | "done"
+  /**  Starting ComfyUI (or repairing it before a start). */
+  | "start"
+  /**  ComfyUI answered and is ready for jobs. */
+  | "ready"
+  /**  ComfyUI stopped by itself after it was running; `message` ends with its log tail. */
+  | "exited"
+  /**  An install step or a start failed; `message` says why. */
+  | "error"
 
 /**  ComfyUI process state. Kept apart from install state so a failed start never looks like a broken install. */
 export type RuntimeStatus =
@@ -894,6 +1151,12 @@ export type RuntimeStatus =
   | "starting"
   /**  Healthy. */
   | "running"
+
+/**
+ *  `runtimes://updated` payload: a runtime install row after its install or process state
+ *  changed.
+ */
+export type RuntimeUpdated = RuntimeInstall
 
 export type SaveUserBlueprintArgs = {
   id: string
@@ -970,12 +1233,38 @@ export type UpscaleModelInfo = {
   ready: boolean
 }
 
+/**  `upscale://progress` payload: an upscale model or node install. */
 export type UpscaleProgress = {
+  /**  Catalog id (`usdu` / `supir` for the nodes). */
   modelId: string
-  stage: string
+  /**  Where the install is. */
+  stage: InstallStage
+  /**  Status line (the error text when `stage` is `error`). */
   message: string
-  filename?: string | null
 }
+
+/**
+ *  What the Studio sends as `values.upscale` when Refine is on. The host adds the model's
+ *  `filename`, `scale` and `kind` before compiling (`resolve_for_generate`).
+ */
+export type UpscaleRequest = {
+  /**  Upscale catalog id; empty or missing means [`DEFAULT_UPSCALE_ID`]. */
+  modelId?: string
+  /**  Run Ultimate SD Upscale after the upscale model (SR models only). */
+  usdu?: boolean
+  /**  USDU enlarge factor: 2 or 4. Missing means 2×. */
+  usduScale?: number | null
+  /**  USDU sampler steps (1–40). Missing means [`crate::recipe::usdu_default_steps`]. */
+  usduSteps?: number | null
+  /**  USDU denoise (0.05–0.75). Missing means [`crate::recipe::usdu_default_denoise`]. */
+  usduDenoise?: number | null
+}
+
+/**
+ *  `upscale://updated` payload: the id of an upscale model or node that was installed or
+ *  removed.
+ */
+export type UpscaleUpdated = string
 
 /* Tauri Specta runtime */
 type EventEmit<T> = [T] extends [null]
@@ -1051,3 +1340,22 @@ export const IMAGE_TO_PROMPT_SECTIONS = [
   { label: "Text", jsonKey: "visible_text" },
   { label: "Details", jsonKey: "details" },
 ] as const
+
+/** Ultimate SD Upscale steps / denoise per arch - generated from `usdu_default_steps` / `usdu_default_denoise`. */
+export const USDU_DEFAULTS = {
+  "z-image": { steps: 8, denoise: 0.15 },
+  krea2: { steps: 8, denoise: 0.15 },
+  flux: { steps: 12, denoise: 0.2 },
+  flux2: { steps: 12, denoise: 0.2 },
+  ideogram4: { steps: 12, denoise: 0.2 },
+  sdxl: { steps: 12, denoise: 0.25 },
+  sd15: { steps: 12, denoise: 0.25 },
+  pony: { steps: 12, denoise: 0.25 },
+  "qwen-image": { steps: 12, denoise: 0.25 },
+  illustrious: { steps: 12, denoise: 0.25 },
+  "sd3.5": { steps: 12, denoise: 0.25 },
+  chroma: { steps: 12, denoise: 0.25 },
+} as const satisfies Record<RecipeArch, { steps: number; denoise: number }>
+
+/** Ultimate SD Upscale steps / denoise for a Blueprint with no known arch. */
+export const USDU_FALLBACK_DEFAULTS = { steps: 12, denoise: 0.25 } as const

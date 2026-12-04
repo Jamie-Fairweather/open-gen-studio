@@ -2,6 +2,7 @@ import { convertFileSrc } from "@tauri-apps/api/core"
 import { commands } from "@/lib/generated/bindings"
 import type {
   GalleryItem,
+  GalleryMetadata,
   GalleryPage,
   GalleryRecipe,
   MediaCategory,
@@ -44,16 +45,15 @@ export function parseGalleryRecipe(item: GalleryItem): GalleryRecipe | null {
   return galleryInfo(item).recipe
 }
 
+/**
+ * A gallery row's stored metadata (`GalleryMetadata`, written by Rust). Every field may be
+ * missing or of another type on rows older builds saved, so each one is checked on read.
+ */
+type StoredGalleryMetadata = { [K in keyof GalleryMetadata]?: unknown }
+
 function readRecipe(metadataJson: string): GalleryRecipe | null {
   try {
-    const meta = JSON.parse(metadataJson) as {
-      blueprintId?: unknown
-      blueprintName?: unknown
-      category?: unknown
-      runtime?: unknown
-      prompt?: unknown
-      values?: unknown
-    }
+    const meta = JSON.parse(metadataJson) as StoredGalleryMetadata
     const values =
       meta.values &&
       typeof meta.values === "object" &&

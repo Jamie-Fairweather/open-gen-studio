@@ -16,7 +16,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
+use tauri_specta::Event;
 
 static MOVE_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 
@@ -82,16 +83,40 @@ pub struct SetDataDirResult {
     pub migrated: bool,
 }
 
+/// Where a library move is (`data-dir://progress`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum DataDirStage {
+    /// Pausing the queue, stopping ComfyUI and waiting for jobs and downloads to stop.
+    Preparing,
+    /// Checking the new folder.
+    Checking,
+    /// Moving or copying the library; `current` / `total` are bytes.
+    Copying,
+    /// Checking the copied files.
+    Verifying,
+    /// Rewriting saved paths and pointing the app at the new folder.
+    Switching,
+    /// Removing the old copy.
+    Cleaning,
+    /// The move finished; the app restarts.
+    Done,
+    /// The move failed and was rolled back; `message` says why.
+    Error,
+}
+
 /// `data-dir://progress` payload while relocating the library.
-///
-/// Stages: `preparing`, `checking`, `copying` (where `current` / `total` are bytes),
-/// `verifying`, `switching`, `cleaning`, `done`, `error`.
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
+#[tauri_specta(event_name = "data-dir://progress")]
 #[serde(rename_all = "camelCase")]
 pub struct DataDirProgress {
-    pub stage: String,
+    /// Where the move is.
+    pub stage: DataDirStage,
+    /// Status line for the move overlay.
     pub message: String,
+    /// Bytes done while `stage` is `copying`; otherwise 0, or 1 when `done`.
     pub current: u64,
+    /// Bytes to move while `stage` is `copying`; otherwise 0, or 1 when `done`.
     pub total: u64,
 }
 
@@ -397,12 +422,12 @@ pub fn set_data_dir(app: &AppHandle, requested: Option<&Path>) -> Result<SetData
     let mut last_emit: Option<Instant> = None;
     let mut progress = |p: DataDirProgress| {
         // Byte ticks are throttled; stage changes and the final byte always go out.
-        let byte_tick = p.stage == "copying" && p.current < p.total;
+        let byte_tick = p.stage == DataDirStage::Copying && p.current < p.total;
         if byte_tick && last_emit.is_some_and(|t| t.elapsed() < PROGRESS_EVERY) {
             return;
         }
         last_emit = Some(Instant::now());
-        let _ = app.emit("data-dir://progress", p);
+        let _ = p.emit(app);
     };
     let mut commit = |to: &Path| {
         let db_path = to.join("open-gen-studio.db");

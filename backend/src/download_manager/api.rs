@@ -1,8 +1,9 @@
 use super::types::{
     DownloadJobView, DownloadSnapshot, DownloadSpec, DownloadStepView, EnsureOpts, EnsureResult,
+    EnsureStatus,
 };
 use crate::commands::AppState;
-use crate::db::{Db, DownloadJobRow};
+use crate::db::{Db, DownloadJobRow, DownloadKind, DownloadStatus, DownloadStepKind};
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 
@@ -21,25 +22,29 @@ pub(crate) fn job_view(db: &Db, job: &DownloadJobRow) -> Result<DownloadJobView,
         downloaded += s.bytes_done;
         match s.bytes_total {
             Some(t) => total_sum += t,
-            None if s.step_kind == "http" && s.status != "done" => total_known = false,
+            None if s.step_kind == DownloadStepKind::Http && s.status != DownloadStatus::Done => {
+                total_known = false
+            }
             None => {}
         }
-        if matches!(s.status.as_str(), "running" | "paused") && active_label.is_none() {
+        if matches!(s.status, DownloadStatus::Running | DownloadStatus::Paused)
+            && active_label.is_none()
+        {
             active_label = Some(s.label.clone());
         }
     }
     if active_label.is_none() {
         active_label = steps
             .iter()
-            .find(|s| s.status == "queued")
+            .find(|s| s.status == DownloadStatus::Queued)
             .map(|s| s.label.clone());
     }
     Ok(DownloadJobView {
         id: job.id.clone(),
         job_key: job.job_key.clone(),
         title: job.title.clone(),
-        kind: job.kind.clone(),
-        status: job.status.clone(),
+        kind: job.kind,
+        status: job.status,
         error: job.error.clone(),
         created_at: job.created_at,
         updated_at: job.updated_at,
@@ -69,8 +74,9 @@ pub(crate) fn job_view(db: &Db, job: &DownloadJobRow) -> Result<DownloadJobView,
 pub fn snapshot(app: &AppHandle) -> Result<DownloadSnapshot, String> {
     let state = app.state::<AppState>();
     let db = state.db.lock().map_err(|e| e.to_string())?;
-    let active_rows = db.list_download_jobs_by_status(&["running", "paused"])?;
-    let queued_rows = db.list_download_jobs_by_status(&["queued"])?;
+    let active_rows =
+        db.list_download_jobs_by_status(&[DownloadStatus::Running, DownloadStatus::Paused])?;
+    let queued_rows = db.list_download_jobs_by_status(&[DownloadStatus::Queued])?;
     let history_rows = db.list_download_history(HISTORY_KEEP)?;
     let active = active_rows
         .into_iter()
@@ -107,7 +113,7 @@ pub fn ensure(
 ) -> Result<EnsureResult, String> {
     if !opts.force && is_ready(app, &spec)? {
         return Ok(EnsureResult {
-            status: "ready".into(),
+            status: EnsureStatus::Ready,
             job_id: None,
             message: Some("Already installed".into()),
         });
@@ -118,7 +124,7 @@ pub fn ensure(
         let state = app.state::<AppState>();
         let db = state.db.lock().map_err(|e| e.to_string())?;
         if let Some(existing) = db.get_download_job_by_key(&key)? {
-            if matches!(existing.status.as_str(), "queued" | "running" | "paused") {
+            if !existing.status.is_finished() {
                 existing.id
             } else {
                 drop(db);
@@ -134,15 +140,8 @@ pub fn ensure(
     notify_worker();
     emit_snapshot(app);
 
-    let status = {
-        let state = app.state::<AppState>();
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        db.get_download_job(&job_id)?
-            .map(|j| j.status)
-            .unwrap_or_else(|| "queued".into())
-    };
     Ok(EnsureResult {
-        status,
+        status: EnsureStatus::Queued,
         job_id: Some(job_id),
         message: None,
     })
@@ -190,7 +189,12 @@ pub fn cancel_job(app: &AppHandle, job_id: &str) -> Result<(), String> {
         control::request_cancel(&db, job_id)?
     };
     // A paused runtime job left the row "installing"; the worker won't see this cancel.
-    if matches!(&requested, Requested::Settled { kind } if kind == "runtime") {
+    if matches!(
+        requested,
+        Requested::Settled {
+            kind: DownloadKind::Runtime
+        }
+    ) {
         super::runtime_job::finish(app, super::runtime_job::Outcome::Cancelled);
     }
     notify_worker();

@@ -14,5 +14,6 @@ pub use api::{cancel_job, ensure, pause_job, resume_job, snapshot};
 #[allow(unused_imports)]
 pub use types::{
     DownloadJobView, DownloadSnapshot, DownloadSpec, DownloadStepView, EnsureOpts, EnsureResult,
+    EnsureStatus,
 };
 pub use worker::{start_worker, worker_busy};

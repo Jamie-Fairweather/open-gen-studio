@@ -8,13 +8,15 @@ mod wait;
 #[allow(unused_imports)]
 pub use api::{cancel_prompt, download_view, free_vram, interrupt, queue_prompt};
 #[allow(unused_imports)]
-pub use gallery::{ensure_gallery_thumbnails, gallery_dir, previews_dir, write_gallery_thumbnail};
+pub use gallery::{
+    ensure_gallery_thumbnails, gallery_dir, thumbnails_dir, write_gallery_thumbnail,
+};
 pub use run::{resolve_random_seeds, run_generate, GenerateOutput};
 #[allow(unused_imports)]
 pub use types::ComfyImageRef;
 #[allow(unused_imports)]
 pub use wait::{
-    cleanup_job_previews, clear_preview_dir, collect_text, wait_for_outputs, wait_for_text,
+    cleanup_job_previews, clear_live_previews, collect_text, wait_for_outputs, wait_for_text,
 };
 
 #[cfg(test)]

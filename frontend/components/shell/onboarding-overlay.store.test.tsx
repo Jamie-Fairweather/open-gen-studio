@@ -15,7 +15,11 @@ const host = vi.hoisted(() => ({
     async () => {}
   ),
   ensureDownload: vi.fn<
-    () => Promise<{ status: string; jobId: string | null; message: null }>
+    () => Promise<{
+      status: "ready" | "queued"
+      jobId: string | null
+      message: null
+    }>
   >(async () => ({ status: "queued", jobId: "bp-job", message: null })),
   listDownloads: vi.fn(async () => ({
     active: null,

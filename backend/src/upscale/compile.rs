@@ -1,6 +1,6 @@
 use crate::comfy;
 use crate::upscale::types::{
-    UpscaleCompileOpts, UpscaleKind, DEFAULT_UPSCALE_ID, SUPIR_SDXL_FILENAME,
+    UpscaleCompileOpts, UpscaleKind, UpscaleRequest, DEFAULT_UPSCALE_ID, SUPIR_SDXL_FILENAME,
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -14,16 +14,15 @@ pub fn resolve_for_generate(
     let Some(raw) = values.get("upscale").cloned() else {
         return Ok(());
     };
-    let obj = raw
-        .as_object()
-        .ok_or_else(|| "upscale value must be an object".to_string())?;
+    let request: UpscaleRequest =
+        serde_json::from_value(raw).map_err(|e| format!("invalid upscale settings: {e}"))?;
 
-    let model_id = obj
-        .get("modelId")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or(DEFAULT_UPSCALE_ID);
-    let mut usdu = obj.get("usdu").and_then(|v| v.as_bool()).unwrap_or(false);
+    let model_id = if request.model_id.is_empty() {
+        DEFAULT_UPSCALE_ID
+    } else {
+        request.model_id.as_str()
+    };
+    let mut usdu = request.usdu;
 
     let entry = super::catalog::catalog_entry(model_id)?;
     let models_root = comfy::models_dir(app)?;
@@ -72,10 +71,14 @@ pub fn resolve_for_generate(
         resolved["sdxlFilename"] = json!(SUPIR_SDXL_FILENAME);
     }
     // Preserve optional USDU refine knobs from the client.
-    for key in ["usduScale", "usduSteps", "usduDenoise"] {
-        if let Some(v) = obj.get(key) {
-            resolved[key] = v.clone();
-        }
+    if let Some(v) = request.usdu_scale {
+        resolved["usduScale"] = json!(v);
+    }
+    if let Some(v) = request.usdu_steps {
+        resolved["usduSteps"] = json!(v);
+    }
+    if let Some(v) = request.usdu_denoise {
+        resolved["usduDenoise"] = json!(v);
     }
     values.insert("upscale".into(), resolved);
     Ok(())

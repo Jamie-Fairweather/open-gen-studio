@@ -1,35 +1,7 @@
-//! Queue rules with no app attached: job kinds, display order, reorder and launch restore.
+//! Queue rules with no app attached: display order, reorder and launch restore.
 
 use crate::db::{Job, JobStatus};
 use std::collections::HashSet;
-
-/// Which pipeline runs a GPU job (the `jobs.kind` column).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum JobKind {
-    /// Image generation from a Blueprint.
-    Generate,
-    /// Image to Prompt or Prompt Enhancer.
-    PromptTool,
-}
-
-impl JobKind {
-    /// Value stored in `jobs.kind`.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Generate => "generate",
-            Self::PromptTool => "prompt-tool",
-        }
-    }
-
-    /// Parse `jobs.kind`; `None` for a kind the worker can't run.
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "generate" => Some(Self::Generate),
-            "prompt-tool" => Some(Self::PromptTool),
-            _ => None,
-        }
-    }
-}
 
 /// Active rows (already in `queue_order`) in the order the queue shows them: the job holding
 /// the lane (running, else paused) first, then the waiting jobs.
@@ -101,13 +73,14 @@ pub(super) fn restore_plan(statuses: &[JobStatus]) -> Vec<JobStatus> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::JobKind;
     use JobStatus::*;
 
     fn job(id: &str, status: JobStatus) -> Job {
         Job {
             id: id.into(),
             status,
-            kind: "generate".into(),
+            kind: JobKind::Generate,
             params_json: "{}".into(),
             error: None,
             created_at: 0,

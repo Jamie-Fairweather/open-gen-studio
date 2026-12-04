@@ -1,4 +1,4 @@
-import type { JobHistoryItem } from "@/lib/host"
+import type { GalleryMetadata, JobHistoryItem } from "@/lib/host"
 
 /** Display fields derived from a history row: thumbnail, prompts, and size/seed labels. */
 export type HistoryParsed = {
@@ -36,10 +36,8 @@ export function parseHistoryItem(item: JobHistoryItem): HistoryParsed {
   let seedLabel: string | null = null
   try {
     if (thumb?.metadataJson) {
-      const meta = JSON.parse(thumb.metadataJson) as {
-        prompt?: string
-        values?: Record<string, unknown>
-      }
+      // Rows saved by older builds may miss fields.
+      const meta = JSON.parse(thumb.metadataJson) as Partial<GalleryMetadata>
       prompt = meta.prompt ?? null
       const w = meta.values?.width
       const h = meta.values?.height

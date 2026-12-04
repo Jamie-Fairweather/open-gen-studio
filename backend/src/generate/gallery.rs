@@ -9,7 +9,9 @@ pub fn gallery_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(crate::app_paths::app_data_dir(app)?.join("gallery"))
 }
 
-pub fn previews_dir(app: &AppHandle) -> Result<PathBuf, String> {
+/// Gallery thumbnails (`previews/`). Not the live-preview frames of a running job, which
+/// go to `tmp/` (`wait::live_preview_dir`).
+pub fn thumbnails_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(crate::app_paths::app_data_dir(app)?.join("previews"))
 }
 
@@ -65,7 +67,7 @@ pub fn write_gallery_thumbnail(app: &AppHandle, image_path: &Path) -> Result<Pat
     if !image_path.is_file() {
         return Err(format!("gallery image missing: {}", image_path.display()));
     }
-    let dest = gallery_thumbnail_path(&previews_dir(app)?, image_path);
+    let dest = gallery_thumbnail_path(&thumbnails_dir(app)?, image_path);
     if dest.is_file() {
         return Ok(dest);
     }
@@ -89,7 +91,7 @@ pub fn ensure_gallery_thumbnails(
     app: &AppHandle,
     items: Vec<GalleryItem>,
 ) -> (Vec<GalleryItem>, Vec<(String, String)>) {
-    let Ok(previews) = previews_dir(app) else {
+    let Ok(previews) = thumbnails_dir(app) else {
         return (items, Vec::new());
     };
     let mut out = Vec::with_capacity(items.len());

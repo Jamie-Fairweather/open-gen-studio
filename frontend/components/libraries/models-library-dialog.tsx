@@ -22,11 +22,13 @@ import {
   onUpscaleProgress,
   onUpscalersUpdated,
   openModelsDir,
+  type InstallStage,
   type LoraPack,
   type ModelFileEntry,
   type UpscaleModelInfo,
 } from "@/lib/host"
 import { formatBytes } from "@/lib/format"
+import { createListenerScope } from "@/lib/host/listener-scope"
 import { notifyError } from "@/lib/notify"
 import { cn } from "@/lib/utils"
 import { isRecipeArch, type RecipeArch } from "@/lib/arch"
@@ -80,52 +82,23 @@ function ModelsLibraryBody({
 
   useEffect(() => {
     refresh()
-    let unlistenUpdated: (() => void) | undefined
-    let unlistenProgress: (() => void) | undefined
-    let unlistenUpscaleUpdated: (() => void) | undefined
-    let unlistenUpscaleProgress: (() => void) | undefined
-    void onLorasUpdated(() => refresh()).then((u) => {
-      unlistenUpdated = u
-    })
-    void onLoraProgress((p) => {
-      const key = `${p.loraId}:${p.arch}`
-      if (
-        p.stage === "done" ||
-        p.stage === "error" ||
-        p.stage === "cancelled"
-      ) {
-        setBusyKeys((prev) => prev.filter((k) => k !== key))
-        refresh()
-      } else if (p.stage === "queued" || p.stage === "download") {
-        setBusyKeys((prev) => (prev.includes(key) ? prev : [...prev, key]))
-      }
-    }).then((u) => {
-      unlistenProgress = u
-    })
-    void onUpscalersUpdated(() => refresh()).then((u) => {
-      unlistenUpscaleUpdated = u
-    })
-    void onUpscaleProgress((p) => {
-      const key = `upscale:${p.modelId}`
-      if (
-        p.stage === "done" ||
-        p.stage === "error" ||
-        p.stage === "cancelled"
-      ) {
-        setBusyKeys((prev) => prev.filter((k) => k !== key))
-        refresh()
-      } else if (p.stage === "queued" || p.stage === "download") {
-        setBusyKeys((prev) => (prev.includes(key) ? prev : [...prev, key]))
-      }
-    }).then((u) => {
-      unlistenUpscaleProgress = u
-    })
-    return () => {
-      unlistenUpdated?.()
-      unlistenProgress?.()
-      unlistenUpscaleUpdated?.()
-      unlistenUpscaleProgress?.()
-    }
+    // Progress only moves the busy state; the lists reload once, on `*://updated`, which
+    // follows every successful install.
+    const markBusy = (key: string, stage: InstallStage) =>
+      setBusyKeys((prev) => {
+        if (stage !== "download") return prev.filter((k) => k !== key)
+        return prev.includes(key) ? prev : [...prev, key]
+      })
+    const listeners = createListenerScope()
+    listeners.add(onLorasUpdated(() => refresh()))
+    listeners.add(
+      onLoraProgress((p) => markBusy(`${p.loraId}:${p.arch}`, p.stage))
+    )
+    listeners.add(onUpscalersUpdated(() => refresh()))
+    listeners.add(
+      onUpscaleProgress((p) => markBusy(`upscale:${p.modelId}`, p.stage))
+    )
+    return () => listeners.dispose()
   }, [refresh])
 
   const list = files ?? []

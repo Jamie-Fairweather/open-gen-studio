@@ -1,6 +1,9 @@
 import type {
   BlueprintDetail,
+  JobKind,
   JobQueueItem,
+  JobStage,
+  JobStatus,
   LoraPack,
   LoraStackEntry,
   StudioTab,
@@ -68,7 +71,7 @@ export type ApplyGenerateQueueResult =
 
 /** Raw `jobs://progress` fields after Prompt Tools are filtered out. */
 export type PlanGenerateProgressInput = {
-  stage: string
+  stage: JobStage
   jobId: string
   step?: number | null
   max?: number | null
@@ -89,8 +92,8 @@ export type PlanGenerateProgressResult =
 /** `jobs://updated` fields the generate lane cares about. */
 export type PlanGenerateJobUpdateInput = {
   id: string
-  kind: string
-  status: string
+  kind: JobKind
+  status: JobStatus
   error?: string | null
 }
 

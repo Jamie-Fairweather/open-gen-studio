@@ -31,8 +31,9 @@ pub(crate) use paths::{open_dir_in_os, open_path_in_os, path_for_asset_protocol}
 pub(crate) use types::ManifestFile;
 #[allow(unused_imports)]
 pub use types::{
-    Blueprint, BlueprintControl, BlueprintDetail, BlueprintModelInfo, BlueprintProgress,
-    CustomNodeDep, ModelEntry, ModelFileEntry, RecipeCapabilities, UninstallSummary,
+    Blueprint, BlueprintControl, BlueprintDetail, BlueprintModelInfo, BlueprintProbe,
+    BlueprintProgress, BlueprintSizes, CustomNodeDep, ModelEntry, ModelFileEntry,
+    RecipeCapabilities, UninstallSummary,
 };
 #[allow(unused_imports)]
 pub use uninstall::uninstall_models;

@@ -1,10 +1,12 @@
 //! Shared-safe blueprint weight uninstall.
 //! Deletes model files only when no other *installed* blueprint still lists them.
 
+use crate::ipc::BlueprintsUpdated;
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
+use tauri_specta::Event;
 
 use crate::comfy;
 use crate::safe_path;
@@ -106,7 +108,7 @@ pub fn uninstall_models(app: &AppHandle, blueprint_id: &str) -> Result<Uninstall
 
     let protected = protect_keys_for_installed(&models_root, blueprint_id, &packs);
     let summary = gc_model_files(&models_root, model_candidates(&target), &protected)?;
-    let _ = app.emit("blueprints://updated", blueprint_id);
+    let _ = BlueprintsUpdated(blueprint_id.to_string()).emit(app);
     Ok(summary)
 }
 

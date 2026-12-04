@@ -79,7 +79,7 @@ function job(partial: Partial<DownloadJobView>): DownloadJobView {
     id: "j1",
     jobKey: "k1",
     title: "Model",
-    kind: "model",
+    kind: "blueprint",
     status: "running",
     error: null,
     createdAt: 0,
@@ -122,7 +122,7 @@ describe("jobPct", () => {
         job({
           downloaded: 100,
           total: 100,
-          steps: [step({ status: "running", stepKind: "extract" })],
+          steps: [step({ status: "running", stepKind: "action" })],
         })
       )
     ).toBeNull()
@@ -194,6 +194,7 @@ describe("stepStatusIcon", () => {
     expect(stepStatusIcon("error")).toBe("!")
     expect(stepStatusIcon("running")).toBe("●")
     expect(stepStatusIcon("paused")).toBe("●")
-    expect(stepStatusIcon("waiting")).toBe("○")
+    expect(stepStatusIcon("queued")).toBe("○")
+    expect(stepStatusIcon("cancelled")).toBe("○")
   })
 })

@@ -141,10 +141,8 @@ function defaultImpls() {
     revealGalleryItem: async () => "",
     copyGalleryImageToClipboard: async () => {},
     deleteUserLora: async () => {},
-    runImageToPrompt: async () =>
-      makeJob({ id: "tip1", kind: "image_to_prompt" }),
-    runPromptEnhance: async () =>
-      makeJob({ id: "pe1", kind: "prompt_enhance" }),
+    runImageToPrompt: async () => makeJob({ id: "tip1", kind: "prompt-tool" }),
+    runPromptEnhance: async () => makeJob({ id: "pe1", kind: "prompt-tool" }),
     onDownloadManager: unlisten,
     onDownloadProgress: unlisten,
     onJobsUpdated: unlisten,

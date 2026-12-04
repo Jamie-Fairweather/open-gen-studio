@@ -41,6 +41,7 @@ import {
   useJobQueueActions,
 } from "@/components/jobs/use-job-queue-actions"
 import { useStudioStore } from "@/components/studio/store"
+import { createListenerScope } from "@/lib/host/listener-scope"
 import {
   clearJobHistory,
   deleteJobHistoryItem,
@@ -199,12 +200,10 @@ export function JobQueueExpandDialog() {
   useEffect(() => {
     if (!open) return
     refreshHistory()
-    let unlisten: (() => void) | undefined
-    void onJobHistory(() => scheduleHistoryRefresh()).then((u) => {
-      unlisten = u
-    })
+    const listeners = createListenerScope()
+    listeners.add(onJobHistory(() => scheduleHistoryRefresh()))
     return () => {
-      unlisten?.()
+      listeners.dispose()
       if (historyRefreshTimer.current) {
         clearTimeout(historyRefreshTimer.current)
         historyRefreshTimer.current = null

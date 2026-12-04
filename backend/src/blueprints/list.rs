@@ -2,7 +2,8 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
+use tauri_specta::Event;
 
 use crate::comfy;
 use crate::download;
@@ -12,7 +13,7 @@ use super::cache::{cached_remote_size, probe_remote_size, save_remote_size_cache
 use super::crud::read_manifest;
 use super::install::model_rel_path;
 use super::paths::{official_dir, official_ref, path_for_asset_protocol, user_dir};
-use super::types::{Blueprint, BlueprintProgress, ManifestFile};
+use super::types::{Blueprint, BlueprintProbe, BlueprintSizes, ManifestFile, ProbeStage};
 
 static SIZE_PROBE_BUSY: AtomicBool = AtomicBool::new(false);
 static SIZE_PROBE_PENDING: AtomicBool = AtomicBool::new(false);
@@ -122,54 +123,30 @@ pub fn enqueue_size_probe(app: &AppHandle) {
         return;
     }
     SIZE_PROBE_PENDING.store(false, Ordering::SeqCst);
-    let _ = app.emit(
-        "blueprints://probe",
-        BlueprintProgress {
-            blueprint_id: String::new(),
-            stage: "start".into(),
-            message: "Checking remote file sizes…".into(),
-            model_index: 0,
-            model_total: 0,
-            filename: None,
-            downloaded: None,
-            total: None,
-        },
-    );
+    let _ = BlueprintProbe {
+        stage: ProbeStage::Start,
+        message: "Checking remote file sizes…".into(),
+    }
+    .emit(app);
     let app_bg = app.clone();
     std::thread::spawn(move || {
         let result = list_blueprints(&app_bg, true);
         match result {
             Ok(list) => {
                 save_remote_size_cache(&app_bg);
-                let _ = app_bg.emit("blueprints://sizes", &list);
-                let _ = app_bg.emit(
-                    "blueprints://probe",
-                    BlueprintProgress {
-                        blueprint_id: String::new(),
-                        stage: "done".into(),
-                        message: "Remote file sizes updated".into(),
-                        model_index: 0,
-                        model_total: 0,
-                        filename: None,
-                        downloaded: None,
-                        total: None,
-                    },
-                );
+                let _ = BlueprintSizes(list).emit(&app_bg);
+                let _ = BlueprintProbe {
+                    stage: ProbeStage::Done,
+                    message: "Remote file sizes updated".into(),
+                }
+                .emit(&app_bg);
             }
             Err(err) => {
-                let _ = app_bg.emit(
-                    "blueprints://probe",
-                    BlueprintProgress {
-                        blueprint_id: String::new(),
-                        stage: "error".into(),
-                        message: err,
-                        model_index: 0,
-                        model_total: 0,
-                        filename: None,
-                        downloaded: None,
-                        total: None,
-                    },
-                );
+                let _ = BlueprintProbe {
+                    stage: ProbeStage::Error,
+                    message: err,
+                }
+                .emit(&app_bg);
             }
         }
         SIZE_PROBE_BUSY.store(false, Ordering::SeqCst);

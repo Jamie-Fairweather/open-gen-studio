@@ -3,9 +3,11 @@ use super::state::AppState;
 use super::util::run_blocking;
 use crate::db::{GalleryItem, Job, JobStatus, PageCursor};
 use crate::gpu_jobs;
+use crate::ipc::GalleryDeleted;
 use crate::ipc::{JobHistoryItem, JobHistoryPage};
 use std::collections::HashMap;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Manager, State};
+use tauri_specta::Event;
 
 #[tauri::command]
 #[specta::specta]
@@ -136,7 +138,7 @@ fn delete_history_inner(
     };
 
     for item in gallery_items {
-        let _ = app.emit("gallery://deleted", &item.id);
+        let _ = GalleryDeleted(item.id.clone()).emit(app);
         let roots = roots.clone();
         std::thread::spawn(move || {
             remove_gallery_files(&item, &roots);

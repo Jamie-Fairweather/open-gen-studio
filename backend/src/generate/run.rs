@@ -8,14 +8,17 @@ use crate::generate::gallery::{
 use crate::generate::types::ComfyImageRef;
 use crate::generate::wait::{connect_comfy_ws, wait_for_outputs};
 use crate::gpu_jobs::CancelToken;
-use crate::ipc::JobProgress;
+use crate::ipc::{
+    GalleryMetadata, GalleryUpdated, GenerateParams, JobProgress, JobStage,
+    GALLERY_METADATA_VERSION,
+};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 use tauri_specta::Event;
 use uuid::Uuid;
 
@@ -107,17 +110,12 @@ fn ensure_workflow_extensions(app: &AppHandle, workflow: &Value) -> Result<bool,
 }
 
 fn persist_generate_values(db: &Mutex<Db>, job: &Job, values: &HashMap<String, Value>) {
-    let Ok(mut params) = serde_json::from_str::<Value>(&job.params_json) else {
+    let Ok(mut params) = GenerateParams::parse(&job.params_json) else {
         return;
     };
-    let Some(obj) = params.as_object_mut() else {
-        return;
-    };
-    let map: serde_json::Map<String, Value> =
-        values.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-    obj.insert("values".into(), Value::Object(map));
+    params.values = values.clone().into();
     if let Ok(db) = db.lock() {
-        let _ = db.update_job_params(&job.id, &params.to_string());
+        let _ = db.update_job_params(&job.id, &params.to_json());
     }
 }
 
@@ -173,11 +171,12 @@ pub fn run_generate(
                 .unwrap_or("");
             let is_supir = model_id.starts_with("supir-");
             if is_supir {
-                let _ = JobProgress::new(&job.id, "upscale", "Ensuring SUPIR…").emit(app);
+                let _ = JobProgress::new(&job.id, JobStage::Upscale, "Ensuring SUPIR…").emit(app);
                 crate::upscale::ensure_supir_custom_node(app)?;
             } else if usdu {
                 let _ =
-                    JobProgress::new(&job.id, "upscale", "Ensuring Ultimate SD Upscale…").emit(app);
+                    JobProgress::new(&job.id, JobStage::Upscale, "Ensuring Ultimate SD Upscale…")
+                        .emit(app);
                 crate::upscale::ensure_usdu_custom_node(app)?;
             }
             crate::upscale::resolve_for_generate(app, &mut values)?;
@@ -199,12 +198,16 @@ pub fn run_generate(
     // never sent jobs or photos.
     let port = match comfy::healthy_port(processes)? {
         None => {
-            let _ = JobProgress::new(&job.id, "start", "Starting runtime…").emit(app);
+            let _ = JobProgress::new(&job.id, JobStage::Start, "Starting runtime…").emit(app);
             comfy::supervisor::ensure_running(app, db, processes, runtime)?
         }
         Some(_) if extensions_changed => {
-            let _ =
-                JobProgress::new(&job.id, "start", "Reloading runtime for extensions…").emit(app);
+            let _ = JobProgress::new(
+                &job.id,
+                JobStage::Start,
+                "Reloading runtime for extensions…",
+            )
+            .emit(app);
             // A restart gets a fresh port.
             comfy::supervisor::restart(app, db, processes, runtime)?
         }
@@ -218,10 +221,10 @@ pub fn run_generate(
     let client_id = Uuid::new_v4().to_string();
     // Subscribe before /prompt so Comfy routes progress + latent previews here.
     let socket = connect_comfy_ws(port, &client_id).ok();
-    let _ = JobProgress::new(&job.id, "queue", "Submitting prompt to ComfyUI…").emit(app);
+    let _ = JobProgress::new(&job.id, JobStage::Queue, "Submitting prompt to ComfyUI…").emit(app);
 
     let prompt_id = queue_prompt(port, &workflow, &client_id)?;
-    let _ = JobProgress::new(&job.id, "run", "Generating…").emit(app);
+    let _ = JobProgress::new(&job.id, JobStage::Run, "Generating…").emit(app);
 
     let images = match wait_for_outputs(
         app,
@@ -260,7 +263,15 @@ pub fn run_generate(
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_string();
-    let upscale_meta = values.get("upscale").cloned().unwrap_or(json!(null));
+    let upscale = values.get("upscale");
+    let upscale_model = upscale
+        .and_then(|u| u.get("modelId"))
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    let usdu_enabled = upscale
+        .and_then(|u| u.get("usdu"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     let save_one = |image: &ComfyImageRef| -> Result<GalleryItem, String> {
         let ext = Path::new(&image.filename)
             .extension()
@@ -272,21 +283,20 @@ pub fn run_generate(
         if fs::metadata(&dest).map(|m| m.len() > 0).unwrap_or(false) {
             remove_comfy_output(runtime, image);
         }
-        let meta = json!({
-            "version": 1,
-            "blueprintId": blueprint_id,
-            "blueprintName": manifest.name,
-            "category": manifest.category,
-            "runtime": manifest.runtime,
-            "prompt": prompt,
-            "promptId": prompt_id,
-            "filename": image.filename,
-            "upscaleModel": upscale_meta.get("modelId").cloned().unwrap_or(json!(null)),
-            "usduEnabled": upscale_meta.get("usdu").cloned().unwrap_or(json!(false)),
-            // Full control map used for this generate (prompt, seed, size, steps, …).
-            "values": values,
+        let meta = serde_json::to_string(&GalleryMetadata {
+            version: GALLERY_METADATA_VERSION,
+            blueprint_id: blueprint_id.to_string(),
+            blueprint_name: manifest.name.clone(),
+            category: manifest.category.clone(),
+            runtime: manifest.runtime.clone(),
+            prompt: prompt.clone(),
+            prompt_id: prompt_id.clone(),
+            filename: image.filename.clone(),
+            upscale_model: upscale_model.clone(),
+            usdu_enabled,
+            values: values.clone().into(),
         })
-        .to_string();
+        .map_err(|e| e.to_string())?;
         let thumb_path = write_gallery_thumbnail(app, &dest)
             .ok()
             .map(|p| p.display().to_string());
@@ -312,7 +322,7 @@ pub fn run_generate(
         }
         match save_one(image) {
             Ok(item) => {
-                let _ = app.emit("gallery://updated", &item);
+                let _ = GalleryUpdated(item.clone()).emit(app);
                 saved.push(item);
             }
             Err(err) => {

@@ -5,6 +5,7 @@ mod install_fs;
 #[path = "install_placement.rs"]
 mod install_placement;
 
+use super::paths::RuntimeStage;
 use crate::commands::AppState;
 use crate::db::{RuntimeInstall, RuntimeInstallState, RuntimeStatus};
 use crate::gpu::{
@@ -135,10 +136,12 @@ pub fn portable_archive_path(app: &AppHandle, kind: PortableKind) -> Result<Path
         )))
 }
 
+/// The row id and creation time to keep: the existing row's, or a new row keyed by the engine
+/// name (the id `Db::begin_runtime_install` gives a first install).
 fn runtime_row_ids(existing: Option<&RuntimeInstall>) -> (String, i64) {
     let id = existing
         .map(|r| r.id.clone())
-        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        .unwrap_or_else(|| super::paths::ENGINE.to_string());
     let created_at = existing
         .map(|r| r.created_at)
         .unwrap_or_else(super::paths::now_secs);
@@ -198,7 +201,7 @@ pub fn extract_portable_core(
             if pin_matches && !force && !cpu_torch && !misplaced {
                 super::paths::emit_progress(
                     app,
-                    "extract",
+                    RuntimeStage::Extract,
                     &format!(
                         "ComfyUI {COMFY_PINNED_VERSION} ({}) already extracted",
                         kind.as_str()
@@ -209,7 +212,7 @@ pub fn extract_portable_core(
 
             super::paths::emit_progress(
                 app,
-                "extract",
+                RuntimeStage::Extract,
                 if force {
                     "Reinstalling pinned ComfyUI - backing up custom nodes…"
                 } else if pin_matches && cpu_torch {
@@ -247,7 +250,7 @@ pub fn extract_portable_core(
     }
 
     if layout.has_leftovers() {
-        super::paths::emit_progress(app, "extract", "Removing incomplete extract…");
+        super::paths::emit_progress(app, RuntimeStage::Extract, "Removing incomplete extract…");
         let root = super::paths::find_portable_root(&extract_to).unwrap_or(extract_to.clone());
         kill_layout_python(&layout, &root);
         layout.clear()?;
@@ -258,7 +261,7 @@ pub fn extract_portable_core(
     if short {
         super::paths::emit_progress(
             app,
-            "extract",
+            RuntimeStage::Extract,
             "Data folder path is too long for pip - extracting ComfyUI to a short folder…",
         );
     }
@@ -305,16 +308,16 @@ pub fn configure_portable_core(
         return Err("ComfyUI portable extract missing - run extract first".into());
     }
 
-    super::paths::emit_progress(app, "configure", "Writing shared model paths…");
+    super::paths::emit_progress(app, RuntimeStage::Configure, "Writing shared model paths…");
     super::paths::write_extra_model_paths(&root, &models)?;
     // Manager / pip deps are a separate download-manager step (`runtime_python_deps`).
 
     if backup_path.is_dir() {
-        super::paths::emit_progress(app, "configure", "Restoring custom nodes…");
+        super::paths::emit_progress(app, RuntimeStage::Configure, "Restoring custom nodes…");
         if let Err(err) = restore_custom_nodes(&root, &backup_path) {
             super::paths::emit_progress(
                 app,
-                "configure",
+                RuntimeStage::Configure,
                 &format!("Custom nodes restore skipped ({err})"),
             );
             let _ = fs::remove_dir_all(&backup_path);

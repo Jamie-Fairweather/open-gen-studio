@@ -1,16 +1,18 @@
 use crate::blueprints;
-use crate::comfy;
+use crate::comfy::{self, RuntimeStage};
 use crate::commands::AppState;
-use crate::db::{DownloadStepRow, RuntimeInstall};
+use crate::db::{DownloadStatus, DownloadStepKind, DownloadStepRow, RuntimeInstall};
 use crate::download::{self, JobControl, StepError};
 use crate::gpu_jobs;
+use crate::ipc::RuntimeUpdated;
 use crate::prompt_tools;
 use crate::upscale;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
+use tauri_specta::Event;
 
 use super::api::emit_snapshot;
 
@@ -25,7 +27,7 @@ pub(crate) fn seed_http_totals(app: &AppHandle, job_id: &str) {
     };
     let mut changed = false;
     for step in steps {
-        if step.step_kind != "http" || step.bytes_total.is_some() {
+        if step.step_kind != DownloadStepKind::Http || step.bytes_total.is_some() {
             continue;
         }
         let spec: Value = serde_json::from_str(&step.spec_json).unwrap_or(json!({}));
@@ -41,7 +43,7 @@ pub(crate) fn seed_http_totals(app: &AppHandle, job_id: &str) {
         if let Ok(db) = state.db.lock() {
             let _ = db.update_download_step_status(
                 &step.id,
-                &step.status,
+                step.status,
                 None,
                 None,
                 Some(total as i64),
@@ -72,8 +74,8 @@ pub(crate) fn run_step(
 
 fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Result<(), String> {
     let spec: Value = serde_json::from_str(&step.spec_json).unwrap_or(json!({}));
-    match step.step_kind.as_str() {
-        "http" => {
+    match step.step_kind {
+        DownloadStepKind::Http => {
             // Ensure sibling file sizes are known for combined job progress.
             seed_http_totals(app, job_id);
 
@@ -97,7 +99,7 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
                 let db = state.db.lock().map_err(|e| e.to_string())?;
                 let _ = db.update_download_step_status(
                     &step.id,
-                    "done",
+                    DownloadStatus::Done,
                     None,
                     Some(len as i64),
                     Some(len as i64),
@@ -118,7 +120,7 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
                 let db = state.db.lock().map_err(|e| e.to_string())?;
                 let _ = db.update_download_step_status(
                     &step.id,
-                    "running",
+                    DownloadStatus::Running,
                     None,
                     Some(existing),
                     total,
@@ -139,7 +141,7 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
                         if let Ok(db) = state.db.lock() {
                             let _ = db.update_download_step_status(
                                 &sid,
-                                "running",
+                                DownloadStatus::Running,
                                 None,
                                 Some(meta.len() as i64),
                                 None, // keep probed bytes_total via COALESCE
@@ -161,19 +163,24 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
             if let Ok(len) = dest.metadata().map(|m| m.len() as i64) {
                 let state = app.state::<AppState>();
                 let db = state.db.lock().map_err(|e| e.to_string())?;
-                let _ =
-                    db.update_download_step_status(&step.id, "running", None, Some(len), Some(len));
+                let _ = db.update_download_step_status(
+                    &step.id,
+                    DownloadStatus::Running,
+                    None,
+                    Some(len),
+                    Some(len),
+                );
             }
             Ok(())
         }
-        "git_node" => {
+        DownloadStepKind::GitNode => {
             let pin_id = spec
                 .get("pinId")
                 .and_then(|v| v.as_str())
                 .ok_or("git_node missing pinId")?;
             upscale::ensure_pinned_node(app, pin_id)
         }
-        "pip" => {
+        DownloadStepKind::Pip => {
             let action = spec.get("action").and_then(|v| v.as_str()).unwrap_or("");
             match action {
                 "qwenvl_deps" => {
@@ -183,7 +190,7 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
                 other => Err(format!("unknown pip action: {other}")),
             }
         }
-        "action" => {
+        DownloadStepKind::Action => {
             let action = spec
                 .get("action")
                 .and_then(|v| v.as_str())
@@ -206,7 +213,7 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
                         return Err(format!("unknown engine: {engine}"));
                     }
                     let force = spec.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
-                    comfy::emit_runtime_progress(app, "extract", "Extracting ComfyUI…");
+                    comfy::emit_runtime_progress(app, RuntimeStage::Extract, "Extracting ComfyUI…");
                     let existing = {
                         let state = app.state::<AppState>();
                         let db = state.db.lock().map_err(|e| e.to_string())?;
@@ -217,7 +224,7 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
                     if gpu_jobs::has_running_job() {
                         comfy::emit_runtime_progress(
                             app,
-                            "extract",
+                            RuntimeStage::Extract,
                             "Waiting for the current job to finish…",
                         );
                     }
@@ -245,7 +252,11 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
                         return Err(format!("unknown engine: {engine}"));
                     }
                     let force = spec.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
-                    comfy::emit_runtime_progress(app, "configure", "Configuring ComfyUI…");
+                    comfy::emit_runtime_progress(
+                        app,
+                        RuntimeStage::Configure,
+                        "Configuring ComfyUI…",
+                    );
                     let existing = {
                         let state = app.state::<AppState>();
                         let db = state.db.lock().map_err(|e| e.to_string())?;
@@ -262,7 +273,11 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
                     if engine != comfy::ENGINE {
                         return Err(format!("unknown engine: {engine}"));
                     }
-                    comfy::emit_runtime_progress(app, "python-deps", "Installing Python packages…");
+                    comfy::emit_runtime_progress(
+                        app,
+                        RuntimeStage::PythonDeps,
+                        "Installing Python packages…",
+                    );
                     let root = {
                         let state = app.state::<AppState>();
                         let db = state.db.lock().map_err(|e| e.to_string())?;
@@ -278,7 +293,7 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
                     // Fail here, loudly, if the NVIDIA portable's torch can't use CUDA.
                     comfy::emit_runtime_progress(
                         app,
-                        "python-deps",
+                        RuntimeStage::PythonDeps,
                         "Checking PyTorch can use the GPU…",
                     );
                     comfy::verify_torch_cuda(app, &root)
@@ -291,7 +306,11 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
                     if engine != comfy::ENGINE {
                         return Err(format!("unknown engine: {engine}"));
                     }
-                    comfy::emit_runtime_progress(app, "configure", "Installing extensions…");
+                    comfy::emit_runtime_progress(
+                        app,
+                        RuntimeStage::Configure,
+                        "Installing extensions…",
+                    );
                     upscale::ensure_managed_nodes(app)?;
                     // Same as install_portable: reinstall QwenVL pip deps after a wipe/restore.
                     let _ = prompt_tools::install_qwenvl_python_deps(app)?;
@@ -300,7 +319,6 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
                 other => Err(format!("unknown action: {other}")),
             }
         }
-        other => Err(format!("unknown step kind: {other}")),
     }
 }
 
@@ -314,7 +332,7 @@ fn record_runtime_path(app: &AppHandle, runtime: &RuntimeInstall) -> Result<(), 
         db.get_runtime_by_engine(comfy::ENGINE)?
     };
     if let Some(row) = row {
-        let _ = app.emit("runtimes://updated", &row);
+        let _ = RuntimeUpdated(row).emit(app);
     }
     Ok(())
 }

@@ -11,8 +11,8 @@ mod workflows;
 
 #[allow(unused_imports)]
 pub use ensure::{
-    ensure_provider, install_qwenvl_python_deps, list_weights, provider_ready, qwenvl_http_files,
-    qwenvl_weights_ready,
+    emit_install_error, ensure_provider, install_qwenvl_python_deps, list_weights, provider_ready,
+    qwenvl_http_files, qwenvl_weights_ready,
 };
 pub use io::save_temp_image;
 pub use run::{run_image_to_prompt, run_prompt_enhance};

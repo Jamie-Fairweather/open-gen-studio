@@ -22,6 +22,7 @@ use std::collections::HashMap;
 
 pub use arch_id::RecipeArch;
 pub use controls::synthetic_controls;
+pub use upscale_tail::{usdu_default_denoise, usdu_default_steps};
 
 use arch::{
     compile_checkpoint, compile_chroma, compile_flux, compile_flux2, compile_ideogram4,

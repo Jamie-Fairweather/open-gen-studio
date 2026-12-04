@@ -157,7 +157,11 @@ administrator permission.",
             VC_REDIST_DECLINED.store(true, Ordering::Relaxed);
             return Err(DECLINED.into());
         }
-        super::super::paths::emit_progress(app, "python-deps", "Installing Visual C++ runtime…");
+        super::super::paths::emit_progress(
+            app,
+            crate::comfy::RuntimeStage::PythonDeps,
+            "Installing Visual C++ runtime…",
+        );
         let installer = download_vc_redist(app)?;
         install_vc_redist_quiet(&installer, VC_REDIST_TIMEOUT)
     }

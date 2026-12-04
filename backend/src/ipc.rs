@@ -1,16 +1,47 @@
 //! Shared IPC event/status DTOs (and helpers) used by emitters + Specta export.
 //!
-//! Command bindings + most types come from tauri-specta (`npm run ipc:types` /
-//! debug export). Types that only appear on events are registered via
-//! `commands::specta_builder().typ::<…>()`. The GPU job events (`jobs://…`) and the
-//! download events (`downloads://…`) are typed tauri-specta events, registered with
-//! `.events(…)`, and emitted with `Event::emit`.
+//! Command bindings + most types come from tauri-specta (`bun run ipc:types` /
+//! debug export). Every host event is a typed tauri-specta event: the payload type
+//! derives `Event` with its `event_name`, is listed in `commands::specta_builder`'s
+//! `collect_events!`, and is sent with `Event::emit`. The screens listen through the
+//! generated `events`, so an event's name and payload live in one place. Stage, status
+//! and kind fields are enums here and string unions in TypeScript.
 
-use crate::db::{Job, JobStatus, PageCursor};
+use crate::db::{GalleryItem, Job, JobKind, JobStatus, PageCursor, RuntimeInstall};
 use crate::prompt_tools::PromptToolResult;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri_specta::Event;
+
+/// What a `jobs://progress` event reports about a GPU job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum JobStage {
+    /// Installing an upscale node or model the job needs.
+    Upscale,
+    /// Starting (or restarting) ComfyUI for the job.
+    Start,
+    /// Sending the prompt to ComfyUI.
+    Queue,
+    /// ComfyUI took the prompt and is running it.
+    Run,
+    /// A sampler step finished (`step` / `max` are set).
+    Step,
+    /// A new live-preview frame was written (`preview_path` is set).
+    Preview,
+    /// Pause was asked for; the job keeps the GPU lane until its work stops.
+    Pausing,
+    /// Cancel was asked for; the job keeps the GPU lane until its work stops.
+    Cancelling,
+    /// The job stopped and was parked as paused (final for this run).
+    Paused,
+    /// The job stopped and was cancelled (final).
+    Cancelled,
+    /// The job finished (final; Prompt Tools jobs carry `text` / `result`).
+    Done,
+    /// The job failed (final; `message` says why).
+    Error,
+}
 
 /// `jobs://progress` payload (generate + prompt tools).
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
@@ -19,8 +50,8 @@ use tauri_specta::Event;
 pub struct JobProgress {
     /// Host job id this event belongs to.
     pub job_id: String,
-    /// Stage id (`start`, `step`, `preview`, `done`, `error`, …).
-    pub stage: String,
+    /// What happened.
+    pub stage: JobStage,
     /// Human-readable status line for the toast / runtime strip.
     pub message: String,
     /// Current sampler step when `stage` is `step`.
@@ -29,7 +60,7 @@ pub struct JobProgress {
     /// Sampler step count when `stage` is `step`.
     #[serde(default)]
     pub max: Option<u32>,
-    /// Live-preview file under the gallery previews dir.
+    /// Live-preview frame under the live-preview folder (`tmp/`) when `stage` is `preview`.
     #[serde(default)]
     pub preview_path: Option<String>,
     /// Prompt-tools text result when the job produced a string.
@@ -42,14 +73,10 @@ pub struct JobProgress {
 
 impl JobProgress {
     /// Progress event with no step / preview / result yet.
-    pub fn new(
-        job_id: impl Into<String>,
-        stage: impl Into<String>,
-        message: impl Into<String>,
-    ) -> Self {
+    pub fn new(job_id: impl Into<String>, stage: JobStage, message: impl Into<String>) -> Self {
         Self {
             job_id: job_id.into(),
-            stage: stage.into(),
+            stage,
             message: message.into(),
             step: None,
             max: None,
@@ -60,29 +87,83 @@ impl JobProgress {
     }
 }
 
+/// Where a LoRA, upscale or Blueprint install is (`loras://progress`, `upscale://progress`,
+/// `blueprints://progress`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum InstallStage {
+    /// Fetching or installing files.
+    Download,
+    /// Installed and ready.
+    Done,
+    /// The install failed; `message` says why.
+    Error,
+}
+
 /// `loras://progress` payload.
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+#[tauri_specta(event_name = "loras://progress")]
 #[serde(rename_all = "camelCase")]
 pub struct LoraProgress {
     /// Official or user LoRA pack id.
     pub lora_id: String,
     /// Recipe arch this variant is installing for.
     pub arch: crate::recipe::RecipeArch,
-    /// Install stage (`download`, `done`, `error`, …).
-    pub stage: String,
-    /// Status line for the catalog toast.
+    /// Where the install is.
+    pub stage: InstallStage,
+    /// Status line (the error text when `stage` is `error`).
     pub message: String,
-    /// Weight filename when a specific file is in flight.
-    #[serde(default)]
-    pub filename: Option<String>,
+}
+
+/// `loras://updated` payload: the id of a LoRA pack that was installed, saved or removed.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+#[tauri_specta(event_name = "loras://updated")]
+pub struct LorasUpdated(pub String);
+
+/// `upscale://updated` payload: the id of an upscale model or node that was installed or
+/// removed.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+#[tauri_specta(event_name = "upscale://updated")]
+pub struct UpscaleUpdated(pub String);
+
+/// `blueprints://updated` payload: the id of a Blueprint that was installed, saved or removed.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+#[tauri_specta(event_name = "blueprints://updated")]
+pub struct BlueprintsUpdated(pub String);
+
+/// What a `prompt-tools://progress` event reports while Prompt Tools install or run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PromptToolsStage {
+    /// Checking what the tool needs before a run.
+    Prepare,
+    /// Installing the Prompt Tools nodes or their Python packages.
+    Install,
+    /// Downloading a model file.
+    Download,
+    /// Restarting ComfyUI so it loads the Prompt Tools nodes.
+    Restart,
+    /// Waiting for ComfyUI to finish loading the nodes.
+    Wait,
+    /// Starting ComfyUI.
+    Start,
+    /// Freeing VRAM before or after a run.
+    Free,
+    /// Running the tool's prompt on ComfyUI.
+    Queue,
+    /// The model is installed and ready.
+    Done,
+    /// Something failed; `message` says why.
+    Error,
 }
 
 /// `prompt-tools://progress` payload.
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+#[tauri_specta(event_name = "prompt-tools://progress")]
 #[serde(rename_all = "camelCase")]
 pub struct PromptToolsProgress {
-    /// Ensure / run stage (`download`, `python`, `done`, `error`, …).
-    pub stage: String,
+    /// What is happening.
+    pub stage: PromptToolsStage,
     /// Status line for the tools toast.
     pub message: String,
     /// Weight id being installed or used.
@@ -94,6 +175,87 @@ pub struct PromptToolsProgress {
     #[serde(default)]
     pub filename: Option<String>,
 }
+
+/// `gallery://updated` payload: a gallery row that was added or rewritten.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+#[tauri_specta(event_name = "gallery://updated")]
+pub struct GalleryUpdated(pub GalleryItem);
+
+/// `gallery://deleted` payload: the id of a gallery row that was removed.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+#[tauri_specta(event_name = "gallery://deleted")]
+pub struct GalleryDeleted(pub String);
+
+/// `runtimes://updated` payload: a runtime install row after its install or process state
+/// changed.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+#[tauri_specta(event_name = "runtimes://updated")]
+pub struct RuntimeUpdated(pub RuntimeInstall);
+
+/// `data-dir://close-blocked` payload: why closing the window was refused (a move is running).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+#[tauri_specta(event_name = "data-dir://close-blocked")]
+pub struct DataDirCloseBlocked(pub String);
+
+/// What a generate job stores in `jobs.params_json`: the Blueprint and the control values the
+/// Studio sent. The seed is resolved before the job is stored, and the upscale request is
+/// filled in (filename, scale, kind) once the run starts.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GenerateParams {
+    /// Blueprint to run.
+    pub blueprint_id: String,
+    /// Control values by control id (prompt, seed, size, steps, `loras`, `upscale`, …).
+    #[serde(default)]
+    pub values: crate::JsonMap,
+}
+
+impl GenerateParams {
+    /// Read a generate job's stored params.
+    ///
+    /// # Errors
+    /// When the text is not a generate job's params (no `blueprintId`).
+    pub fn parse(params_json: &str) -> Result<Self, String> {
+        serde_json::from_str(params_json).map_err(|e| format!("invalid generate job params: {e}"))
+    }
+
+    /// The params as stored in `jobs.params_json`.
+    pub fn to_json(&self) -> String {
+        serde_json::to_string(self).unwrap_or_else(|_| "{}".into())
+    }
+}
+
+/// What a saved generate image stores in `gallery_items.metadata_json`. Rows saved by older
+/// builds may miss fields, so the screens read it as a partial.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GalleryMetadata {
+    /// Layout version of this record.
+    pub version: u32,
+    /// Blueprint that made the image.
+    pub blueprint_id: String,
+    /// Blueprint name when the image was made.
+    pub blueprint_name: String,
+    /// Blueprint category (`image`, `video`, `audio`).
+    pub category: String,
+    /// Runtime that ran it (`comfyui`).
+    pub runtime: String,
+    /// Positive prompt.
+    pub prompt: String,
+    /// ComfyUI prompt id of the run.
+    pub prompt_id: String,
+    /// ComfyUI's output filename.
+    pub filename: String,
+    /// Upscale model id, when Refine was on.
+    pub upscale_model: Option<String>,
+    /// Ultimate SD Upscale was on.
+    pub usdu_enabled: bool,
+    /// Every control value used for this generate (prompt, seed, size, steps, …).
+    pub values: crate::JsonMap,
+}
+
+/// Version written into [`GalleryMetadata::version`].
+pub const GALLERY_METADATA_VERSION: u32 = 1;
 
 /// Return type of `comfyui_status`.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -126,8 +288,8 @@ pub enum JobStopRequest {
 pub struct JobQueueItem {
     /// Host job id.
     pub job_id: String,
-    /// Queue kind (`generate`, `prompt-tools`, …).
-    pub kind: String,
+    /// Which pipeline runs it.
+    pub kind: JobKind,
     /// Short chip label.
     pub label: String,
     /// `running` or `paused` for the job holding the GPU lane, `queued` for the rest.
@@ -166,8 +328,8 @@ pub struct JobHistoryChanged;
 pub struct JobHistoryItem {
     /// Host job id.
     pub job_id: String,
-    /// Job kind (`generate`, `prompt-tools`, …).
-    pub kind: String,
+    /// Which pipeline ran it.
+    pub kind: JobKind,
     /// Short history-row label.
     pub label: String,
     /// Terminal status (`completed`, `failed`, `cancelled`).
@@ -211,8 +373,34 @@ pub struct GalleryPage {
 /// First line of the consts appended after the Specta output; everything from here is ours.
 const GENERATED_CONSTS_MARKER: &str = "/** Closed set of recipe arch ids";
 
-/// Append Rust-owned consts (`RECIPE_ARCHES`, `IMAGE_TO_PROMPT_SECTIONS`) to a
-/// Specta-generated TypeScript file.
+/// `USDU_DEFAULTS` (per arch) and `USDU_FALLBACK_DEFAULTS` (no known arch), from the same
+/// functions the compiler falls back to, so the Refine menu starts where Rust would.
+fn typescript_usdu_defaults_const() -> String {
+    use crate::recipe::{usdu_default_denoise, usdu_default_steps, RecipeArch};
+
+    let entry = |arch: Option<RecipeArch>| {
+        format!(
+            "{{ steps: {}, denoise: {} }}",
+            usdu_default_steps(arch),
+            usdu_default_denoise(arch)
+        )
+    };
+    let items = RecipeArch::ALL
+        .iter()
+        .map(|a| format!("  \"{}\": {}", a.as_str(), entry(Some(*a))))
+        .collect::<Vec<_>>()
+        .join(",\n");
+    format!(
+        "/** Ultimate SD Upscale steps / denoise per arch - generated from `usdu_default_steps` / `usdu_default_denoise`. */\n\
+         export const USDU_DEFAULTS = {{\n{items},\n}} as const satisfies Record<RecipeArch, {{ steps: number; denoise: number }}>\n\n\
+         /** Ultimate SD Upscale steps / denoise for a Blueprint with no known arch. */\n\
+         export const USDU_FALLBACK_DEFAULTS = {fallback} as const\n",
+        fallback = entry(None)
+    )
+}
+
+/// Append Rust-owned consts (`RECIPE_ARCHES`, `IMAGE_TO_PROMPT_SECTIONS`, `USDU_DEFAULTS`)
+/// to a Specta-generated TypeScript file.
 ///
 /// # Errors
 ///
@@ -249,8 +437,10 @@ pub fn append_generated_consts(ts_path: &std::path::Path) -> Result<(), String> 
         "{body}\n\
          /** Closed set of recipe arch ids - generated from `RecipeArch::ALL`. */\n\
          export const RECIPE_ARCHES = [\n{items}\n] as const satisfies readonly RecipeArch[]\n\n\
-         {sections}",
-        sections = crate::prompt_tools::typescript_sections_const().trim_end()
+         {sections}\n\n\
+         {usdu}",
+        sections = crate::prompt_tools::typescript_sections_const().trim_end(),
+        usdu = typescript_usdu_defaults_const().trim_end()
     )
     .map_err(|e| e.to_string())?;
     Ok(())
@@ -300,6 +490,54 @@ use std::fs;
 use std::path::Path;
 
 #[cfg(test)]
+mod wire_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn stages_go_out_as_the_text_the_screens_compare() {
+        let text = |v: serde_json::Value| v.as_str().unwrap().to_string();
+        assert_eq!(text(json!(JobStage::Cancelling)), "cancelling");
+        assert_eq!(text(json!(InstallStage::Download)), "download");
+        assert_eq!(text(json!(PromptToolsStage::Restart)), "restart");
+        assert_eq!(
+            text(json!(crate::comfy::RuntimeStage::PythonDeps)),
+            "python-deps"
+        );
+        assert_eq!(
+            text(json!(crate::app_paths::DataDirStage::Copying)),
+            "copying"
+        );
+        assert_eq!(text(json!(JobKind::PromptTool)), "prompt-tool");
+    }
+
+    #[test]
+    fn newtype_events_send_the_bare_payload() {
+        assert_eq!(json!(GalleryDeleted("g1".into())), json!("g1"));
+        assert_eq!(json!(LorasUpdated("l1".into())), json!("l1"));
+    }
+
+    #[test]
+    fn generate_params_round_trip_through_the_stored_text() {
+        let mut values = std::collections::HashMap::new();
+        values.insert("prompt".to_string(), json!("a cat"));
+        values.insert("seed".to_string(), json!(7));
+        let params = GenerateParams {
+            blueprint_id: "bp".into(),
+            values: values.into(),
+        };
+        let stored = params.to_json();
+        let back = GenerateParams::parse(&stored).unwrap();
+        assert_eq!(back.blueprint_id, "bp");
+        assert_eq!(back.values.0["seed"], json!(7));
+        // Same layout older builds stored with `json!`.
+        let old = GenerateParams::parse(r#"{"blueprintId":"x","values":{"steps":4}}"#).unwrap();
+        assert_eq!(old.values.0["steps"], json!(4));
+        assert!(GenerateParams::parse(r#"{"values":{}}"#).is_err());
+    }
+}
+
+#[cfg(test)]
 mod export_tests {
     use std::fs;
 
@@ -322,9 +560,78 @@ mod export_tests {
                 .count(),
             1
         );
+        assert_eq!(bindings.matches("export const USDU_DEFAULTS").count(), 1);
+        assert!(bindings.contains("\"krea2\": { steps: 8, denoise: 0.15 }"));
+        assert!(bindings.contains("USDU_FALLBACK_DEFAULTS = { steps: 12, denoise: 0.25 }"));
         let ipc = fs::read_to_string(dir.join("ipc.ts")).expect("ipc.ts written");
         assert!(ipc.contains("export * from \"./bindings\""));
 
+        // Every event a Rust type declares is in the generated `events`, so the screens can
+        // only listen through it.
+        let names = declared_event_names();
+        assert!(names.len() >= 20, "found only {names:?}");
+        for name in &names {
+            assert!(
+                bindings.contains(&format!("(\"{name}\")")),
+                "event {name} is declared but missing from collect_events!"
+            );
+        }
+
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Every `.rs` file under `src/`, with its path.
+    fn sources() -> Vec<(std::path::PathBuf, String)> {
+        fn walk(dir: &std::path::Path, out: &mut Vec<(std::path::PathBuf, String)>) {
+            for entry in fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = fs::read_to_string(&path).unwrap();
+                    out.push((path, text));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut out,
+        );
+        out
+    }
+
+    /// Names (`area://what`) in every `tauri_specta(event_name = …)` attribute.
+    fn declared_event_names() -> Vec<String> {
+        let marker = concat!("event_name", " = \"");
+        let mut names = Vec::new();
+        for (_, text) in sources() {
+            for part in text.split(marker).skip(1) {
+                if let Some(name) = part.split('"').next().filter(|n| n.contains("://")) {
+                    names.push(name.to_string());
+                }
+            }
+        }
+        names
+    }
+
+    /// Host events only go out through typed `Event::emit`: a raw `Emitter::emit` with a
+    /// string name and a hand-built payload could drift from what the screens expect.
+    #[test]
+    fn no_event_is_emitted_by_a_string_name() {
+        let raw = [
+            concat!("tauri::", "Emitter"),
+            concat!(", ", "Emitter"),
+            concat!("emit", "(\""),
+        ];
+        for (path, text) in sources() {
+            for pattern in raw {
+                assert!(
+                    !text.contains(pattern),
+                    "{} uses `{pattern}`; declare a typed tauri-specta event instead",
+                    path.display()
+                );
+            }
+        }
     }
 }

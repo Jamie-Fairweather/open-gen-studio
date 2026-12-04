@@ -50,7 +50,9 @@ export default function SettingsStudioPage() {
         runtimeMessage={settings.runtimeMessage}
         runtimeBusy={settings.runtimeBusy}
         activeJobCount={settings.activeJobCount}
-        onInstallComfy={() => void settings.onInstallComfy()}
+        // The install explains its own failures with a toast (and opens the GPU picker
+        // when one is needed); its rethrow is for callers that wait on it.
+        onInstallComfy={() => void settings.onInstallComfy().catch(() => {})}
         onStartComfy={() => void settings.onStartComfy()}
         onStopComfy={() => void settings.onStopComfy()}
         hasHfToken={settings.hasHfToken}

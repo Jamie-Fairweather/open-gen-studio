@@ -81,7 +81,7 @@ vi.mock("@/components/studio/store", async () => {
   }
 })
 
-import { notifyError, notifyInfo } from "@/lib/notify"
+import { notify, notifyError, notifyInfo } from "@/lib/notify"
 import {
   runStartupLoad,
   runStartupLoadSafe,
@@ -1087,6 +1087,60 @@ describe("startup first-run gate", () => {
     // The gate is still decided, so the splash never waits forever.
     await vi.waitFor(() =>
       expect(useStudioStore.getState().firstRunComplete).toBe(false)
+    )
+  })
+})
+
+describe("startup-hydrate: failures in the background tiers show", () => {
+  beforeEach(() => {
+    host.listSettings.mockResolvedValue({})
+    host.listRuntimes.mockResolvedValue([])
+    useStudioStore.setState({ gpu: null, comfyHealthy: true })
+  })
+
+  it("a failed GPU detection is reported and leaves the GPU unknown", async () => {
+    host.detectGpu.mockRejectedValueOnce(new Error("probe crashed"))
+    await runStartupLoad(router)
+    await vi.waitFor(() =>
+      expect(notify).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Couldn't detect your GPU",
+          type: "error",
+        })
+      )
+    )
+    // Unknown, not "no choice needed": the wizard and the install detect again.
+    expect(useStudioStore.getState().gpu).toBeNull()
+    expect(host.setSetting).not.toHaveBeenCalledWith(
+      SETTING_GPU_VENDOR,
+      expect.anything()
+    )
+  })
+
+  it("a failed ComfyUI status check is reported and reads as not healthy", async () => {
+    host.comfyuiStatus.mockRejectedValueOnce(new Error("status crashed"))
+    await runStartupLoad(router)
+    await vi.waitFor(() =>
+      expect(notify).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Couldn't check ComfyUI",
+          type: "error",
+        })
+      )
+    )
+    expect(useStudioStore.getState().comfyHealthy).toBe(false)
+  })
+
+  it("a failed runtime list is reported instead of dropped", async () => {
+    host.listRuntimes.mockRejectedValueOnce(new Error("runtimes crashed"))
+    await runStartupLoad(router)
+    await vi.waitFor(() =>
+      expect(notify).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Couldn't read the ComfyUI install",
+          type: "error",
+        })
+      )
     )
   })
 })

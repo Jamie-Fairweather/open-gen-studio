@@ -32,6 +32,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsList, TabsTab } from "@/components/ui/tabs"
 import { ClearQueueDialog } from "@/components/jobs/clear-queue-dialog"
 import { HistoryDetail, HistoryRow } from "@/components/jobs/history-ui"
@@ -55,6 +56,7 @@ import {
 } from "@/lib/host"
 import { notifyError, notifySuccess } from "@/lib/notify"
 import { isDeletePending, scheduleUndoableDelete } from "@/lib/undo-delete"
+import { cn } from "@/lib/utils"
 
 function historyDeleteKey(jobId: string) {
   return `history:${jobId}`
@@ -100,6 +102,33 @@ function insertByUpdatedAt(
     : [...history.slice(0, at), row, ...history.slice(at)]
 }
 
+/** Why History could not load, with a Retry; rows already shown stay below it. */
+function HistoryLoadError({
+  message,
+  onRetry,
+  className,
+}: {
+  message: string
+  onRetry: () => void
+  className?: string
+}) {
+  return (
+    <div
+      role="alert"
+      className={cn(
+        "flex flex-col items-center gap-2 text-center text-sm",
+        className
+      )}
+    >
+      <p className="text-destructive">Couldn&apos;t load job history.</p>
+      <p className="text-xs text-muted-foreground">{message}</p>
+      <Button type="button" size="sm" variant="outline" onClick={onRetry}>
+        Retry
+      </Button>
+    </div>
+  )
+}
+
 /** Full-size queue: sortable active lane plus finished-job history. */
 export function JobQueueExpandDialog() {
   const open = useStudioStore((s) => s.queueExpandOpen)
@@ -122,6 +151,13 @@ export function JobQueueExpandDialog() {
     purgeable: 0,
   })
   const [loadingOlder, setLoadingOlder] = useState(false)
+  // "loading" until the first list arrives, so an empty History never flashes "No
+  // finished jobs yet" before it has looked; "error" keeps why the last load failed.
+  const [historyLoad, setHistoryLoad] = useState<
+    | { state: "loading" }
+    | { state: "ready" }
+    | { state: "error"; message: string }
+  >({ state: "loading" })
   // Bumped by each refresh, so a slower earlier load can't overwrite a newer list.
   const historyGeneration = useRef(0)
   const [tab, setTab] = useState<"active" | "history">("active")
@@ -142,7 +178,7 @@ export function JobQueueExpandDialog() {
     }
   }
 
-  const refreshHistory = useEffectEvent(() => {
+  const loadHistory = () => {
     const generation = ++historyGeneration.current
     void fetchHistoryTop(Math.max(HISTORY_PAGE_SIZE, history.length))
       .then((page) => {
@@ -162,14 +198,22 @@ export function JobQueueExpandDialog() {
           if (prev && items.some((i) => i.jobId === prev)) return prev
           return items[0]?.jobId ?? null
         })
+        setHistoryLoad({ state: "ready" })
       })
-      .catch(() => {
+      .catch((e: unknown) => {
         if (generation !== historyGeneration.current) return
-        setHistory([])
-        setHistoryNext(null)
-        setHistoryCounts({ total: 0, purgeable: 0 })
+        // Keep any rows already shown: they are still true, just not refreshed.
+        setHistoryLoad({
+          state: "error",
+          message: e instanceof Error ? e.message : String(e),
+        })
       })
-  })
+  }
+  const refreshHistory = useEffectEvent(loadHistory)
+  const retryHistory = () => {
+    setHistoryLoad({ state: "loading" })
+    loadHistory()
+  }
 
   const loadOlderHistory = () => {
     if (!historyNext || loadingOlder) return
@@ -277,22 +321,26 @@ export function JobQueueExpandDialog() {
   }
 
   // Bulk purge has no Undo, so it always confirms first.
-  const purgeHistory = async () => {
-    try {
-      await clearJobHistory(true)
-      setHistoryCounts((c) => ({ total: c.total - c.purgeable, purgeable: 0 }))
-      setHistory((prev) => {
-        const next = prev.filter((h) => !isPurgeable(h))
-        setSelectedId((sel) => {
-          if (sel && next.some((h) => h.jobId === sel)) return sel
-          return next[0]?.jobId ?? null
+  const purgeHistory = () => {
+    clearJobHistory(true)
+      .then(() => {
+        setHistoryCounts((c) => ({
+          total: c.total - c.purgeable,
+          purgeable: 0,
+        }))
+        setHistory((prev) => {
+          const next = prev.filter((h) => !isPurgeable(h))
+          setSelectedId((sel) => {
+            if (sel && next.some((h) => h.jobId === sel)) return sel
+            return next[0]?.jobId ?? null
+          })
+          return next
         })
-        return next
+        notifySuccess("Purged cancelled & failed")
       })
-      notifySuccess("Purged cancelled & failed")
-    } catch (e) {
-      notifyError(e instanceof Error ? e.message : String(e))
-    }
+      .catch((e: unknown) =>
+        notifyError(e instanceof Error ? e.message : String(e))
+      )
   }
 
   // Rows with images ask whether to keep them; Shift+click keeps them, no prompt.
@@ -400,12 +448,31 @@ export function JobQueueExpandDialog() {
                 )}
               </ScrollArea>
             ) : history.length === 0 ? (
-              <p className="py-16 text-center text-sm text-muted-foreground">
-                No finished jobs yet.
-              </p>
+              historyLoad.state === "error" ? (
+                <HistoryLoadError
+                  message={historyLoad.message}
+                  onRetry={retryHistory}
+                  className="py-16"
+                />
+              ) : historyLoad.state === "loading" ? (
+                <p className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
+                  <Spinner className="size-4" />
+                  Loading history…
+                </p>
+              ) : (
+                <p className="py-16 text-center text-sm text-muted-foreground">
+                  No finished jobs yet.
+                </p>
+              )
             ) : (
               <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)_auto] gap-4 overflow-hidden md:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] md:grid-rows-[minmax(0,1fr)] md:gap-5">
                 <div className="flex min-h-0 flex-col gap-2 md:row-span-1">
+                  {historyLoad.state === "error" ? (
+                    <HistoryLoadError
+                      message={historyLoad.message}
+                      onRetry={retryHistory}
+                    />
+                  ) : null}
                   <ScrollArea className="h-full min-h-0 flex-1" scrollFade>
                     <ul className="space-y-0.5 pe-2">
                       {history.map((item) => (
@@ -494,7 +561,7 @@ export function JobQueueExpandDialog() {
                 render={<Button variant="destructive" />}
                 onClick={() => {
                   setConfirmDelete(null)
-                  void purgeHistory()
+                  purgeHistory()
                 }}
               >
                 Delete

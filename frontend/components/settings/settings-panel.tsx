@@ -64,7 +64,6 @@ type SettingsPanelProps = {
   civitaiTokenEnvVar?: string | null
   civitaiTokenReadError?: string | null
   gpu: GpuInfo | null
-  onGpuVendorChanged?: () => void
 }
 
 /** Settings page: hydrates GPU pins/vendor, persists NVIDIA override, and reinstalls Comfy when the vendor changes. */
@@ -97,7 +96,6 @@ export function SettingsPanel({
   civitaiTokenEnvVar,
   civitaiTokenReadError,
   gpu,
-  onGpuVendorChanged,
 }: SettingsPanelProps) {
   const [pins, setPins] = useState<RuntimePinsStatus | null>(null)
   const [savedVendor, setSavedVendor] = useState<GpuVendor | null>(null)
@@ -183,9 +181,7 @@ export function SettingsPanel({
             canChangeVendor={canChangeVendor}
             overrideBusy={overrideBusy}
             onChangeGpu={() => setChangeGpuOpen(true)}
-            onSaveNvidiaOverride={(next) => {
-              void saveNvidiaOverride(next)
-            }}
+            onSaveNvidiaOverride={(next) => void saveNvidiaOverride(next)}
           />
           <SettingsModelsCard onBrowseModels={onBrowseModels} />
           <SettingsComfyCard
@@ -254,7 +250,6 @@ export function SettingsPanel({
 
       <GpuVendorDialog
         open={changeGpuOpen}
-        dismissible
         onOpenChange={setChangeGpuOpen}
         options={vendorOptions}
         initialVendor={savedVendor ?? gpu?.vendor}
@@ -272,7 +267,6 @@ export function SettingsPanel({
             "GPU updated",
             "Downloading the matching ComfyUI portable…"
           )
-          onGpuVendorChanged?.()
           onInstallComfy()
         }}
       />

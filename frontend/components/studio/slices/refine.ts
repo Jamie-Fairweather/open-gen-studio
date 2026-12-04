@@ -65,6 +65,10 @@ export type RefineSlice = {
    */
   beginMissingModelsInstall: (missing: MissingModels) => Promise<void>
   beginUsduInstall: () => Promise<void>
+  /**
+   * Queue the Prompt Tools download. A failure shows a toast and then rejects, so the
+   * tool's model gate can keep the reason next to its Install button.
+   */
   beginPromptToolsInstall: (provider?: string) => Promise<void>
 }
 
@@ -199,6 +203,7 @@ export const createRefineSlice: StateCreator<
       await startCatalogInstall({ kind: "promptTools", provider }, catalogHost)
     } catch (e) {
       notifyHostError(e, "Prompt Tools install failed")
+      throw e
     }
   },
 })

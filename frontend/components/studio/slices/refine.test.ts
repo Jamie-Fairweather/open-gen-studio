@@ -119,10 +119,15 @@ describe("createRefineSlice", () => {
 
     await store.getState().beginUsduInstall()
     await store.getState().beginPromptToolsInstall()
+    // A failure toasts, then rejects so the tool gate can show it by its button.
     host.ensureDownload.mockRejectedValueOnce(new Error("pt"))
-    await store.getState().beginPromptToolsInstall("other")
+    await expect(
+      store.getState().beginPromptToolsInstall("other")
+    ).rejects.toThrow("pt")
     host.ensureDownload.mockRejectedValueOnce("plain-pt")
-    await store.getState().beginPromptToolsInstall("other2")
+    await expect(
+      store.getState().beginPromptToolsInstall("other2")
+    ).rejects.toBe("plain-pt")
     expect(notifyHostError).toHaveBeenCalledWith(
       "plain-pt",
       "Prompt Tools install failed"

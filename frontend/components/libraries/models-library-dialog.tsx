@@ -294,7 +294,7 @@ function ModelsLibraryBody({
             here.
           </p>
         ) : (
-          <ul className="space-y-1.5 font-mono text-[11px]">
+          <ul className="space-y-1.5 font-mono text-[11px] select-text">
             {list.map((f) => (
               <li
                 key={f.relativePath}

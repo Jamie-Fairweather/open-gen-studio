@@ -1,6 +1,5 @@
-import { Geist_Mono, Outfit } from "next/font/google"
-
 import "./globals.css"
+import { fontVariables } from "./fonts"
 import { NativeChrome } from "@/components/shell"
 import { DataDirMoveOverlay } from "@/components/shell/data-dir-move-overlay"
 import { OnboardingOverlay } from "@/components/shell/onboarding-overlay"
@@ -9,25 +8,13 @@ import { AnchoredToastProvider, ToastProvider } from "@/components/ui/toast"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 
-const outfit = Outfit({ subsets: ["latin"], variable: "--font-sans" })
-const outfitHeading = Outfit({ subsets: ["latin"], variable: "--font-heading" })
-const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-mono" })
-
 export default function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode
 }>) {
   return (
-    <html
-      lang="en"
-      className={cn(
-        "dark antialiased",
-        outfit.variable,
-        outfitHeading.variable,
-        geistMono.variable
-      )}
-    >
+    <html lang="en" className={cn("dark antialiased", fontVariables)}>
       <body className="font-sans">
         <NativeChrome />
         <TooltipProvider>

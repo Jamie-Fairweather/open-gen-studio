@@ -84,7 +84,7 @@ pub async fn save_user_blueprint(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn delete_user_blueprint(app: AppHandle, id: String) -> Result<(), String> {
+pub async fn delete_user_blueprint(app: AppHandle, id: String) -> Result<UninstallSummary, String> {
     run_blocking(move || blueprints::delete_user_blueprint(&app, &id)).await
 }
 
@@ -111,7 +111,7 @@ pub async fn clear_user_blueprint_thumbnail(app: AppHandle, id: String) -> Resul
     run_blocking(move || blueprints::clear_user_blueprint_thumbnail(&app, &id)).await
 }
 
-/// Remove weight files for a blueprint that are unused by other installed packs.
+/// Remove a blueprint's downloaded weight files that no other pack needs.
 #[tauri::command]
 #[specta::specta]
 pub async fn uninstall_blueprint(app: AppHandle, id: String) -> Result<UninstallSummary, String> {

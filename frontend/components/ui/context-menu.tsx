@@ -36,6 +36,7 @@ export function ContextMenuPopup({
   side = "bottom",
   anchor,
   portalProps,
+  positionerClassName,
   ...props
 }: ContextMenuPrimitive.Popup.Props & {
   align?: ContextMenuPrimitive.Positioner.Props["align"]
@@ -44,6 +45,7 @@ export function ContextMenuPopup({
   side?: ContextMenuPrimitive.Positioner.Props["side"]
   anchor?: ContextMenuPrimitive.Positioner.Props["anchor"]
   portalProps?: ContextMenuPrimitive.Portal.Props
+  positionerClassName?: string
 }): React.ReactElement {
   return (
     <ContextMenuPortal {...portalProps}>
@@ -51,7 +53,7 @@ export function ContextMenuPopup({
         align={align}
         alignOffset={alignOffset}
         anchor={anchor}
-        className="z-50"
+        className={cn("z-50", positionerClassName)}
         data-slot="context-menu-positioner"
         side={side}
         sideOffset={sideOffset}

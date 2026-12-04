@@ -16,7 +16,7 @@ export {
   startCatalogInstall,
   type CatalogInstallResult,
 } from "./start"
-export { uninstallToastDescription } from "./uninstall"
+export { notifyUninstallSummary, uninstallToastDescription } from "./uninstall"
 export { catalogGatePatch } from "./apply-gate"
 export {
   addPendingUpscaleId,

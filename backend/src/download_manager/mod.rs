@@ -11,6 +11,7 @@ mod worker;
 pub(crate) const HISTORY_KEEP: i64 = 50;
 
 pub use api::{cancel_job, ensure, pause_job, resume_job, snapshot};
+pub(crate) use api::{cancel_matching, unfinished_download_dests};
 #[allow(unused_imports)]
 pub use types::{
     DownloadJobView, DownloadSnapshot, DownloadSpec, DownloadStepView, EnsureOpts, EnsureResult,

@@ -89,7 +89,7 @@ export function SettingsModelsCard({
         Shared weights library, ComfyUI runtime, gallery, and app database.
       </p>
       {info ? (
-        <p className="mt-2 font-mono text-[11px] break-all text-muted-foreground">
+        <p className="mt-2 font-mono text-[11px] break-all text-muted-foreground select-text">
           {info.path}
           {info.isCustom ? " (custom)" : ""}
         </p>

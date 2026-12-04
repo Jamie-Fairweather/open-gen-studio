@@ -1,5 +1,6 @@
 //! User LoRA CRUD and generate-time stack resolution.
 
+use crate::blueprints::UninstallSummary;
 use crate::ipc::LorasUpdated;
 use crate::model_assets::InstalledModels;
 use crate::user_packs;
@@ -100,17 +101,23 @@ fn save_target(
     Ok(user.join(id))
 }
 
-pub fn delete_user_lora(app: &AppHandle, id: &str) -> Result<(), String> {
+/// Delete a Mine LoRA: first its variant files that nothing else needs (refused while it
+/// is in use, see [`super::uninstall_all_variants`]), then its folder. Returns what
+/// happened to the files.
+///
+/// # Errors
+/// When the pack is not found, removal is refused, or the folder can't be deleted.
+pub fn delete_user_lora(app: &AppHandle, id: &str) -> Result<UninstallSummary, String> {
     validate_id(id)?;
     let dir = user_dir(app)?.join(id);
     if !dir.is_dir() {
         return Err(format!("User LoRA not found: {id}"));
     }
-    // GC weights while this pack still exists so it is excluded from protectors by id.
-    let _ = super::uninstall::uninstall_all_variants(app, id)?;
+    // Remove weights while this pack still exists, so it is the target and not a protector.
+    let summary = super::uninstall::uninstall_all_variants(app, id)?;
     fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
     let _ = LorasUpdated(id.to_string()).emit(app);
-    Ok(())
+    Ok(summary)
 }
 
 pub fn set_user_lora_thumbnail(

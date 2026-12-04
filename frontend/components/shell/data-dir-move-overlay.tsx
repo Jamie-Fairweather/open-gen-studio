@@ -116,7 +116,7 @@ export function DataDirMoveOverlay() {
             <h1 className="font-heading text-xl font-semibold tracking-tight">
               Restart to finish
             </h1>
-            <p className="text-sm break-words text-muted-foreground">
+            <p className="text-sm break-words text-muted-foreground select-text">
               {message}
             </p>
             <Button onClick={() => void getCurrentWindow().close()}>

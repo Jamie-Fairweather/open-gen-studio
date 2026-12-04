@@ -4,9 +4,19 @@ const commands = vi.hoisted(() => ({
   expandCivitaiLoraUrl: vi.fn(async () => ({ id: "c1" })),
   listLoras: vi.fn(async () => []),
   getLora: vi.fn(async () => ({ id: "l1" })),
-  uninstallLoraVariant: vi.fn(async () => ({ removed: 1, kept: 0 })),
+  uninstallLoraVariant: vi.fn(async () => ({
+    removed: 1,
+    kept: 0,
+    skipped: 0,
+    failed: [],
+  })),
   saveUserLora: vi.fn(async () => ({ id: "u1" })),
-  deleteUserLora: vi.fn(async () => {}),
+  deleteUserLora: vi.fn(async () => ({
+    removed: 1,
+    kept: 1,
+    skipped: 0,
+    failed: [],
+  })),
   openUserLorasDir: vi.fn(async () => "/loras"),
   setUserLoraThumbnail: vi.fn(async () => "/t.png"),
   clearUserLoraThumbnail: vi.fn(async () => {}),
@@ -42,12 +52,14 @@ describe("loras host wrappers", () => {
     await expect(uninstallLoraVariant("l1", "flux")).resolves.toEqual({
       removed: 1,
       kept: 0,
+      skipped: 0,
+      failed: [],
     })
     expect(commands.uninstallLoraVariant).toHaveBeenCalledWith("l1", "flux")
     const input = { id: "u1", name: "L" } as never
     await saveUserLora(input)
     expect(commands.saveUserLora).toHaveBeenCalledWith(input)
-    await deleteUserLora("u1")
+    await expect(deleteUserLora("u1")).resolves.toMatchObject({ kept: 1 })
     await openUserLorasDir()
     const srcBefore = packThumbnailSrc("/t.png")
     await setUserLoraThumbnail("u1", [9], "jpg")

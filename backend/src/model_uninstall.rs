@@ -1,0 +1,721 @@
+//! Safe removal of a pack's model files, shared by Uninstall and Delete of Blueprints and
+//! LoRAs.
+//!
+//! A file is deleted only when all of these hold:
+//! - it is a plain path inside the models folder, also when links are followed
+//!   ([`safe_path`]);
+//! - the install ledger recorded it as a download and it is still that file (same size), so
+//!   a file the user placed or replaced is never touched;
+//! - no other pack of any kind (Blueprint, LoRA, upscaler, SUPIR, Prompt Tools) that is
+//!   installed, or still has a download queued, running or paused, lists it.
+//!
+//! First, removal is refused while a GPU job in the queue still uses the pack, and the
+//! pack's own downloads are cancelled. ComfyUI is asked to unload its models, since on
+//! Windows it holds loaded files open. A file that still can't be deleted doesn't stop the
+//! rest: it is reported in [`UninstallSummary::failed`] and stays installed.
+
+use std::collections::HashSet;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::Duration;
+
+use serde_json::Value;
+use tauri::{AppHandle, Manager};
+
+use crate::blueprints::{self, UninstallSummary};
+use crate::commands::AppState;
+use crate::db::Job;
+use crate::model_assets::{self, file_identity, InstalledModels, KnownFile};
+use crate::{comfy, download_manager, generate, gpu_jobs, loras, prompt_tools, relocating};
+use crate::{safe_path, upscale};
+
+/// How long a running download of the pack gets to stop before removal is refused.
+const DOWNLOAD_STOP_WAIT: Duration = Duration::from_secs(10);
+/// Tries per file: a file ComfyUI just let go of can take a moment to close.
+const REMOVE_ATTEMPTS: u32 = 3;
+/// Pause between tries.
+const REMOVE_RETRY_DELAY: Duration = Duration::from_millis(500);
+
+/// One pack of any kind, as the protect set sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PackRef {
+    /// A Blueprint, by its list id (plain, or `official@<id>`).
+    Blueprint(String),
+    /// One arch variant of a LoRA pack.
+    Lora {
+        /// Pack id.
+        id: String,
+        /// Variant arch (`flux`, `sdxl`, …).
+        arch: String,
+    },
+    /// An upscaler catalog entry (a SUPIR entry includes its SDXL checkpoint).
+    Upscale(&'static str),
+    /// The Prompt Tools model.
+    PromptTools,
+}
+
+/// A pack and every model file it needs. The pack is installed when all of them are.
+#[derive(Debug, Clone)]
+pub(crate) struct PackFiles {
+    /// Which pack.
+    pub(crate) pack: PackRef,
+    /// Its files under the models folder.
+    pub(crate) files: Vec<KnownFile>,
+}
+
+/// The pack being uninstalled or deleted.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Target<'a> {
+    /// A Blueprint, by its list id.
+    Blueprint(&'a str),
+    /// A LoRA pack: one arch variant, or every variant (`arch: None`).
+    Lora {
+        /// Pack id.
+        id: &'a str,
+        /// The one variant to remove, or `None` for all of them.
+        arch: Option<&'a str>,
+    },
+}
+
+impl Target<'_> {
+    /// Whether `pack` is (part of) this target, so it doesn't protect its own files.
+    fn owns(&self, pack: &PackRef) -> bool {
+        match (self, pack) {
+            (Target::Blueprint(id), PackRef::Blueprint(other)) => id == other,
+            (Target::Lora { id, arch }, PackRef::Lora { id: other, arch: a }) => {
+                id == other && arch.is_none_or(|arch| arch == a)
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the download job keyed `job_key` installs (part of) this target.
+    fn owns_download(&self, job_key: &str) -> bool {
+        match self {
+            Target::Blueprint(id) => job_key.strip_prefix("blueprint:") == Some(id),
+            Target::Lora { id, arch } => {
+                let Some(rest) = job_key
+                    .strip_prefix("lora:")
+                    .and_then(|k| k.strip_prefix(id))
+                    .and_then(|k| k.strip_prefix(':'))
+                else {
+                    return false;
+                };
+                arch.is_none_or(|arch| arch == rest)
+            }
+        }
+    }
+
+    /// Whether the GPU job `job` will load this target when it runs.
+    fn used_by(&self, job: &Job) -> bool {
+        if job.kind != gpu_jobs::JobKind::Generate {
+            return false;
+        }
+        let Ok(params) = serde_json::from_str::<Value>(&job.params_json) else {
+            return false;
+        };
+        match self {
+            Target::Blueprint(id) => params.get("blueprintId").and_then(Value::as_str) == Some(id),
+            Target::Lora { id, .. } => params
+                .get("values")
+                .and_then(|v| v.get("loras"))
+                .and_then(Value::as_array)
+                .is_some_and(|stack| {
+                    stack
+                        .iter()
+                        .any(|entry| entry.get("id").and_then(Value::as_str) == Some(id))
+                }),
+        }
+    }
+}
+
+/// Files no pack may lose, by [`file_identity`]: every file of each installed pack that is
+/// not the target (of any kind), and every file an unfinished download writes to.
+pub(crate) fn protected_files(
+    packs: &[PackFiles],
+    target: Target<'_>,
+    installed: &InstalledModels,
+    downloading: &[PathBuf],
+) -> HashSet<String> {
+    let mut protected: HashSet<String> = downloading
+        .iter()
+        .filter_map(|dest| dest.strip_prefix(installed.root()).ok())
+        .filter_map(file_identity)
+        .collect();
+    for pack in packs {
+        if target.owns(&pack.pack) {
+            continue;
+        }
+        if pack
+            .files
+            .iter()
+            .all(|f| installed.file_ready(&f.rel, &f.url))
+        {
+            protected.extend(pack.files.iter().filter_map(|f| file_identity(&f.rel)));
+        }
+    }
+    protected
+}
+
+/// A file the plan deletes.
+#[derive(Debug)]
+struct Doomed {
+    /// Path under the models folder, as the summary reports it.
+    rel: String,
+    /// Where it is on disk.
+    dest: PathBuf,
+    /// Its ledger rows, dropped once it is gone.
+    keys: Vec<String>,
+}
+
+/// What to do with each of the target's files.
+#[derive(Debug, Default)]
+struct Plan {
+    doomed: Vec<Doomed>,
+    kept: u32,
+    skipped: u32,
+}
+
+/// Sort the target's `candidates` (paths under `root` from the pack's manifest) into
+/// delete, keep (another pack needs it) and skip (not a download the app recorded, or
+/// reachable only through a link that leaves the library). Files not on disk are ignored.
+fn plan_removal(
+    root: &Path,
+    candidates: &[PathBuf],
+    protected: &HashSet<String>,
+    installed: &InstalledModels,
+) -> Plan {
+    let mut plan = Plan::default();
+    let mut seen = HashSet::new();
+    for rel in candidates {
+        let Some(id) = file_identity(rel) else {
+            continue;
+        };
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        let dest = match safe_path::contained_join(root, rel) {
+            Ok(dest) => dest,
+            Err(e) => {
+                log::warn!("uninstall: not deleting {}: {e}", rel.display());
+                plan.skipped += 1;
+                continue;
+            }
+        };
+        if !dest.is_file() {
+            continue;
+        }
+        if protected.contains(&id) {
+            plan.kept += 1;
+            continue;
+        }
+        let Some(keys) = installed.recorded_download(rel) else {
+            plan.skipped += 1;
+            continue;
+        };
+        plan.doomed.push(Doomed {
+            rel: display_rel(rel),
+            dest,
+            keys: keys.to_vec(),
+        });
+    }
+    plan
+}
+
+/// `rel` with `/` separators, as the summary shows it.
+fn display_rel(rel: &Path) -> String {
+    crate::db::asset_key(&rel.to_string_lossy()).unwrap_or_else(|_| rel.display().to_string())
+}
+
+/// Delete each doomed file with `remove`, going on past failures. Returns the summary and
+/// the ledger rows of the files that are gone.
+fn remove_planned(
+    plan: Plan,
+    mut remove: impl FnMut(&Path) -> io::Result<()>,
+) -> (UninstallSummary, Vec<String>) {
+    let mut summary = UninstallSummary {
+        kept: plan.kept,
+        skipped: plan.skipped,
+        ..UninstallSummary::default()
+    };
+    let mut forget = Vec::new();
+    for doomed in plan.doomed {
+        match remove(&doomed.dest) {
+            Ok(()) => {
+                summary.removed += 1;
+                forget.extend(doomed.keys);
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => forget.extend(doomed.keys),
+            Err(e) => {
+                log::warn!("uninstall: could not delete {}: {e}", doomed.dest.display());
+                summary.failed.push(doomed.rel);
+            }
+        }
+    }
+    (summary, forget)
+}
+
+/// Delete `path`, trying again briefly when it is locked.
+fn remove_with_retry(path: &Path) -> io::Result<()> {
+    let mut attempt = 1;
+    loop {
+        match fs::remove_file(path) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound && attempt < REMOVE_ATTEMPTS => {
+                attempt += 1;
+                thread::sleep(REMOVE_RETRY_DELAY);
+            }
+            other => return other,
+        }
+    }
+}
+
+/// Every pack of every kind, with its files.
+fn all_packs(app: &AppHandle) -> Vec<PackFiles> {
+    let mut packs = blueprints::pack_files(app);
+    packs.extend(loras::pack_files(app));
+    packs.extend(upscale::pack_files());
+    packs.push(PackFiles {
+        pack: PackRef::PromptTools,
+        files: prompt_tools::download_files(),
+    });
+    packs
+}
+
+/// Refuse while a GPU job in the queue (waiting, running or paused) will load `target`.
+fn refuse_if_queued_jobs_use(
+    app: &AppHandle,
+    target: Target<'_>,
+    name: &str,
+) -> Result<(), String> {
+    let jobs = {
+        let state = app.state::<AppState>();
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.list_active_jobs()?
+    };
+    match jobs.iter().filter(|job| target.used_by(job)).count() {
+        0 => Ok(()),
+        1 => Err(format!(
+            "{name} is used by a job in the queue. Let it finish or cancel it, then try again."
+        )),
+        n => Err(format!(
+            "{name} is used by {n} jobs in the queue. Let them finish or cancel them, then try again."
+        )),
+    }
+}
+
+/// Ask our ComfyUI (when it runs) to unload its models, so it lets go of their files.
+fn unload_comfy_models(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if let Ok(Some(port)) = comfy::healthy_port(&state.processes) {
+        if let Err(e) = generate::free_vram(port) {
+            log::warn!("uninstall: could not ask ComfyUI to unload models: {e}");
+        }
+    }
+}
+
+/// Remove the model files `candidates` (paths under the models folder, from the manifest
+/// of `target`, called `name` in messages) that nothing else needs. See the module docs.
+///
+/// # Errors
+/// While the data folder moves, a queued GPU job uses the pack, or its download won't
+/// stop; or when the library can't be read. Files that can't be deleted are no error:
+/// they are listed in [`UninstallSummary::failed`].
+pub(crate) fn uninstall(
+    app: &AppHandle,
+    target: Target<'_>,
+    name: &str,
+    candidates: &[PathBuf],
+) -> Result<UninstallSummary, String> {
+    relocating::ensure_not_relocating()?;
+    refuse_if_queued_jobs_use(app, target, name)?;
+    download_manager::cancel_matching(app, |key| target.owns_download(key), DOWNLOAD_STOP_WAIT)
+        .map_err(|e| format!("Can't remove {name} yet. {e}"))?;
+
+    let installed = InstalledModels::load(app)?;
+    let downloading = {
+        let state = app.state::<AppState>();
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        download_manager::unfinished_download_dests(&db)?
+    };
+    let protected = protected_files(&all_packs(app), target, &installed, &downloading);
+    let plan = plan_removal(installed.root(), candidates, &protected, &installed);
+    if !plan.doomed.is_empty() {
+        unload_comfy_models(app);
+    }
+    let (summary, forget) = remove_planned(plan, remove_with_retry);
+    model_assets::forget(app, &forget);
+    Ok(summary)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::ModelAsset;
+    use crate::user_packs::tests::temp_root;
+
+    /// Write `rel` under `root` with `bytes`.
+    fn put(root: &Path, rel: &str, bytes: &[u8]) -> PathBuf {
+        let path = root.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    fn rel(s: &str) -> PathBuf {
+        s.split('/').collect()
+    }
+
+    fn file(s: &str) -> KnownFile {
+        KnownFile {
+            rel: rel(s),
+            url: format!("https://example.com/{s}"),
+        }
+    }
+
+    fn blueprint(id: &str, files: &[&str]) -> PackFiles {
+        PackFiles {
+            pack: PackRef::Blueprint(id.into()),
+            files: files.iter().map(|f| file(f)).collect(),
+        }
+    }
+
+    /// A ledger that recorded every file in `rels` at its size on disk.
+    fn ledger(root: &Path, rels: &[&str]) -> InstalledModels {
+        let rows = rels.iter().map(|r| ModelAsset {
+            rel_path: (*r).into(),
+            url: format!("https://example.com/{r}"),
+            size: fs::metadata(root.join(rel(r))).unwrap().len(),
+            sha256: None,
+            completed_at: 1,
+        });
+        InstalledModels::new(root.to_path_buf(), rows.collect::<Vec<_>>())
+    }
+
+    const ENCODERS: [&str; 3] = [
+        "vae/ae.safetensors",
+        "text_encoders/clip_l.safetensors",
+        "text_encoders/t5xxl.safetensors",
+    ];
+
+    /// Flux Dev and Flux Schnell share the VAE and text encoders.
+    fn flux_packs() -> Vec<PackFiles> {
+        let dev: Vec<&str> = ENCODERS
+            .iter()
+            .copied()
+            .chain(["unet/dev.safetensors"])
+            .collect();
+        let schnell: Vec<&str> = ENCODERS
+            .iter()
+            .copied()
+            .chain(["unet/schnell.safetensors"])
+            .collect();
+        vec![
+            blueprint("flux-dev", &dev),
+            blueprint("flux-schnell", &schnell),
+        ]
+    }
+
+    fn dev_candidates() -> Vec<PathBuf> {
+        ENCODERS
+            .iter()
+            .chain(&["unet/dev.safetensors"])
+            .map(|r| rel(r))
+            .collect()
+    }
+
+    /// Plan and remove the Dev files with plain `fs::remove_file`.
+    fn uninstall_dev(
+        root: &Path,
+        installed: &InstalledModels,
+        downloading: &[PathBuf],
+    ) -> UninstallSummary {
+        let target = Target::Blueprint("flux-dev");
+        let protected = protected_files(&flux_packs(), target, installed, downloading);
+        let plan = plan_removal(root, &dev_candidates(), &protected, installed);
+        remove_planned(plan, |p| fs::remove_file(p)).0
+    }
+
+    #[test]
+    fn shared_encoders_stay_while_another_installed_blueprint_needs_them() {
+        let root = temp_root("uninstall-shared-installed");
+        let all: Vec<&str> = ENCODERS
+            .iter()
+            .copied()
+            .chain(["unet/dev.safetensors", "unet/schnell.safetensors"])
+            .collect();
+        for r in &all {
+            put(&root, r, b"weights");
+        }
+        let summary = uninstall_dev(&root, &ledger(&root, &all), &[]);
+        assert_eq!(summary.removed, 1);
+        assert_eq!(summary.kept, 3);
+        assert!(!root.join(rel("unet/dev.safetensors")).exists());
+        for r in ENCODERS {
+            assert!(root.join(rel(r)).is_file(), "{r} kept");
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn shared_encoders_stay_while_another_blueprint_is_still_downloading() {
+        // E2E-17: Flux Schnell is mid-install (its unet not there yet), so it is not
+        // installed, but its queued download still needs the encoders.
+        let root = temp_root("uninstall-shared-installing");
+        let present: Vec<&str> = ENCODERS
+            .iter()
+            .copied()
+            .chain(["unet/dev.safetensors"])
+            .collect();
+        for r in &present {
+            put(&root, r, b"weights");
+        }
+        let installed = ledger(&root, &present);
+        let downloading: Vec<PathBuf> = ENCODERS
+            .iter()
+            .chain(&["unet/schnell.safetensors"])
+            .map(|r| root.join(rel(r)))
+            .collect();
+        let summary = uninstall_dev(&root, &installed, &downloading);
+        assert_eq!((summary.removed, summary.kept), (1, 3));
+        for r in ENCODERS {
+            assert!(root.join(rel(r)).is_file(), "{r} kept");
+        }
+
+        // Once nothing needs them any more they go.
+        put(&root, "unet/dev.safetensors", b"weights");
+        let summary = uninstall_dev(&root, &ledger(&root, &present), &[]);
+        assert_eq!((summary.removed, summary.kept), (4, 0));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn supir_keeps_the_sdxl_checkpoint_an_sdxl_blueprint_also_lists() {
+        // RECIPE-12: uninstalling SDXL Base must not delete the checkpoint SUPIR needs.
+        let root = temp_root("uninstall-supir");
+        let sdxl = "checkpoints/sd_xl_base_1.0.safetensors";
+        let supir = "checkpoints/SUPIR-v0Q_fp16.safetensors";
+        put(&root, sdxl, b"sdxl");
+        put(&root, supir, b"supir");
+        let installed = ledger(&root, &[sdxl, supir]);
+        let packs = vec![
+            blueprint("sdxl-base", &[sdxl]),
+            PackFiles {
+                pack: PackRef::Upscale("supir-v0q"),
+                files: vec![file(supir), file(sdxl)],
+            },
+        ];
+        let target = Target::Blueprint("sdxl-base");
+        let protected = protected_files(&packs, target, &installed, &[]);
+        let plan = plan_removal(&root, &[rel(sdxl)], &protected, &installed);
+        let (summary, forget) = remove_planned(plan, |p| fs::remove_file(p));
+        assert_eq!((summary.removed, summary.kept), (0, 1));
+        assert!(forget.is_empty());
+        assert!(root.join(rel(sdxl)).is_file());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn other_lora_variants_protect_their_file_but_the_removed_arch_does_not() {
+        let root = temp_root("uninstall-lora");
+        let shared = "loras/style.safetensors";
+        put(&root, shared, b"lora");
+        let installed = ledger(&root, &[shared]);
+        let variant = |arch: &str| PackFiles {
+            pack: PackRef::Lora {
+                id: "style".into(),
+                arch: arch.into(),
+            },
+            files: vec![file(shared)],
+        };
+        let packs = vec![variant("flux"), variant("sdxl")];
+        let one = Target::Lora {
+            id: "style",
+            arch: Some("flux"),
+        };
+        assert!(protected_files(&packs, one, &installed, &[])
+            .contains(&file_identity(&rel(shared)).unwrap()));
+        let all = Target::Lora {
+            id: "style",
+            arch: None,
+        };
+        assert!(protected_files(&packs, all, &installed, &[]).is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn files_the_app_did_not_download_are_skipped() {
+        let root = temp_root("uninstall-unrecorded");
+        put(&root, "unet/mine.safetensors", b"user placed");
+        put(&root, "vae/changed.safetensors", b"downloaded");
+        let installed = ledger(&root, &["vae/changed.safetensors"]);
+        // The user replaced the downloaded file with their own since.
+        put(
+            &root,
+            "vae/changed.safetensors",
+            b"the user's own, longer file",
+        );
+        let plan = plan_removal(
+            &root,
+            &[
+                rel("unet/mine.safetensors"),
+                rel("vae/changed.safetensors"),
+                rel("vae/gone.safetensors"),
+            ],
+            &HashSet::new(),
+            &installed,
+        );
+        let (summary, _) = remove_planned(plan, |p| fs::remove_file(p));
+        assert_eq!(
+            summary,
+            UninstallSummary {
+                removed: 0,
+                kept: 0,
+                skipped: 2,
+                failed: vec![],
+            }
+        );
+        assert!(root.join(rel("unet/mine.safetensors")).is_file());
+        assert!(root.join(rel("vae/changed.safetensors")).is_file());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_locked_file_does_not_stop_the_rest() {
+        // BP-11: ComfyUI holds a loaded model open; the other files still go and the locked
+        // one is reported and stays in the ledger.
+        let root = temp_root("uninstall-locked");
+        let files = [
+            "unet/a.safetensors",
+            "vae/locked.safetensors",
+            "clip/c.safetensors",
+        ];
+        for f in files {
+            put(&root, f, b"weights");
+        }
+        let installed = ledger(&root, &files);
+        let candidates: Vec<PathBuf> = files.iter().map(|f| rel(f)).collect();
+        let plan = plan_removal(&root, &candidates, &HashSet::new(), &installed);
+        let (summary, forget) = remove_planned(plan, |p| {
+            if p.ends_with("locked.safetensors") {
+                Err(io::Error::new(io::ErrorKind::PermissionDenied, "in use"))
+            } else {
+                fs::remove_file(p)
+            }
+        });
+        assert_eq!(summary.removed, 2);
+        assert_eq!(summary.failed, vec!["vae/locked.safetensors".to_string()]);
+        assert_eq!(forget, vec!["unet/a.safetensors", "clip/c.safetensors"]);
+        assert!(root.join(rel("vae/locked.safetensors")).is_file());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn paths_that_differ_only_in_case_are_one_file() {
+        let root = temp_root("uninstall-case");
+        put(&root, "vae/ae.safetensors", b"weights");
+        put(&root, "unet/other.safetensors", b"weights");
+        // Recorded under one spelling, listed under another.
+        let installed = ledger(&root, &["vae/ae.safetensors", "unet/other.safetensors"]);
+        let packs = vec![blueprint(
+            "other",
+            &["VAE/ae.safetensors", "unet/other.safetensors"],
+        )];
+        let target = Target::Blueprint("mine");
+        let protected = protected_files(&packs, target, &installed, &[]);
+        let plan = plan_removal(&root, &[rel("vae/ae.safetensors")], &protected, &installed);
+        assert_eq!((plan.kept, plan.doomed.len()), (1, 0));
+
+        // With nothing protecting it, a differently-cased candidate still finds the ledger
+        // row (and drops that row once the file is gone).
+        let plan = plan_removal(
+            &root,
+            &[rel("VAE/AE.safetensors")],
+            &HashSet::new(),
+            &installed,
+        );
+        let (summary, forget) = remove_planned(plan, |p| fs::remove_file(p));
+        assert_eq!(summary.removed, 1);
+        assert_eq!(forget, vec!["vae/ae.safetensors"]);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn does_not_delete_through_a_junction() {
+        let base = temp_root("uninstall-junction");
+        let (root, elsewhere) = (base.join("models"), base.join("elsewhere"));
+        let target = put(&elsewhere, "ae.safetensors", b"weights");
+        fs::create_dir_all(&root).unwrap();
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(root.join("vae"))
+            .arg(&elsewhere)
+            .output()
+            .unwrap()
+            .status;
+        assert!(status.success(), "mklink /J failed");
+        // Even a ledger row can't make it deletable.
+        let installed = ledger(&root, &["vae/ae.safetensors"]);
+        let plan = plan_removal(
+            &root,
+            &[rel("vae/ae.safetensors")],
+            &HashSet::new(),
+            &installed,
+        );
+        assert!(plan.doomed.is_empty());
+        assert_eq!(plan.skipped, 1);
+        assert!(target.is_file());
+        let _ = fs::remove_dir(root.join("vae"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn targets_match_their_own_downloads_and_jobs_only() {
+        let bp = Target::Blueprint("flux-dev");
+        assert!(bp.owns_download("blueprint:flux-dev"));
+        assert!(!bp.owns_download("blueprint:flux-dev-2"));
+        assert!(!bp.owns_download("lora:flux-dev:flux"));
+
+        let one = Target::Lora {
+            id: "style",
+            arch: Some("flux"),
+        };
+        let all = Target::Lora {
+            id: "style",
+            arch: None,
+        };
+        assert!(one.owns_download("lora:style:flux"));
+        assert!(!one.owns_download("lora:style:sdxl"));
+        assert!(all.owns_download("lora:style:sdxl"));
+        assert!(!all.owns_download("lora:style2:flux"));
+        assert!(!all.owns_download("blueprint:style"));
+
+        use gpu_jobs::JobKind::{Generate, PromptTool};
+        let job = |kind, params: &str| Job {
+            id: "j".into(),
+            status: crate::db::JobStatus::Queued,
+            kind,
+            params_json: params.into(),
+            error: None,
+            created_at: 0,
+            updated_at: 0,
+        };
+        let generate = job(
+            Generate,
+            r#"{"blueprintId":"flux-dev","values":{"loras":[{"id":"style","strength":1}]}}"#,
+        );
+        assert!(bp.used_by(&generate));
+        assert!(one.used_by(&generate));
+        assert!(!Target::Blueprint("flux-schnell").used_by(&generate));
+        assert!(!Target::Lora {
+            id: "other",
+            arch: None
+        }
+        .used_by(&generate));
+        assert!(!bp.used_by(&job(PromptTool, r#"{"blueprintId":"flux-dev"}"#)));
+        assert!(!bp.used_by(&job(Generate, "not json")));
+    }
+}

@@ -7,6 +7,7 @@ use tauri_specta::Event;
 
 use crate::download;
 use crate::model_assets::{InstalledModels, KnownFile};
+use crate::model_uninstall::{PackFiles, PackRef};
 use crate::providers::{self, ProviderKind};
 
 use super::cache::{cached_remote_size, probe_remote_size, save_remote_size_cache};
@@ -60,6 +61,35 @@ pub(crate) fn download_files(app: &AppHandle) -> Vec<KnownFile> {
             Some(KnownFile {
                 rel: model_rel_path(&m).ok()?,
                 url: m.url,
+            })
+        })
+        .collect()
+}
+
+/// Every listed Blueprint (by its list id) with all its model files, for the uninstall
+/// protect set. A pack with an entry that could point outside the library is left out: it
+/// can never be installed, so it protects nothing.
+pub(crate) fn pack_files(app: &AppHandle) -> Vec<PackFiles> {
+    let official = official_dir(app).map(|d| scan_root(&d)).unwrap_or_default();
+    let user = user_dir(app).map(|d| scan_root(&d)).unwrap_or_default();
+    list_entries(official, user)
+        .into_iter()
+        .filter_map(|entry| {
+            let files = entry
+                .manifest
+                .models
+                .iter()
+                .map(|m| {
+                    Ok(KnownFile {
+                        rel: model_rel_path(m)?,
+                        url: m.url.clone(),
+                    })
+                })
+                .collect::<Result<Vec<_>, String>>()
+                .ok()?;
+            Some(PackFiles {
+                pack: PackRef::Blueprint(entry.id),
+                files,
             })
         })
         .collect()

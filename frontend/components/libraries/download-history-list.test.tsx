@@ -41,6 +41,9 @@ describe("DownloadHistoryList", () => {
       </ul>
     )
     expect(screen.getByText("fail")).toBeTruthy()
+    // The full error shows without hovering and can be selected to copy.
+    expect(screen.getByText("fail")).toHaveClass("select-text")
+    expect(screen.getByText("fail")).not.toHaveClass("truncate")
     expect(screen.getAllByText("Ready").length).toBeGreaterThan(0)
     expect(screen.getAllByText("Failed").length).toBeGreaterThan(0)
     expect(screen.getAllByText("Cancelled").length).toBeGreaterThan(0)

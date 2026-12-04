@@ -6,7 +6,7 @@ mod compile;
 mod nodes;
 mod types;
 
-pub(crate) use catalog::download_files;
+pub(crate) use catalog::{download_files, pack_files};
 #[allow(unused_imports)]
 pub use catalog::{http_files, list_upscalers, node_pin_for_download};
 #[allow(unused_imports)]

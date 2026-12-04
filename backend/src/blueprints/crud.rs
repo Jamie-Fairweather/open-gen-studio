@@ -16,6 +16,7 @@ use super::paths::{
 };
 use super::types::{
     BlueprintDetail, BlueprintModelInfo, ManifestFile, ModelEntry, RecipeCapabilities,
+    UninstallSummary,
 };
 
 /// Blueprint detail from disk. Never touches the network: a model's gated flag comes from the
@@ -349,17 +350,23 @@ fn save_target(
     Ok(user.join(id))
 }
 
-pub fn delete_user_blueprint(app: &AppHandle, id: &str) -> Result<(), String> {
+/// Delete a Mine Blueprint: first its model files that nothing else needs (refused while
+/// it is in use, see [`super::uninstall_models`]), then its folder. Returns what happened
+/// to the model files.
+///
+/// # Errors
+/// When the pack is not found, removal is refused, or the folder can't be deleted.
+pub fn delete_user_blueprint(app: &AppHandle, id: &str) -> Result<UninstallSummary, String> {
     validate_blueprint_id(id)?;
     let dir = user_dir(app)?.join(id);
     if !dir.is_dir() {
         return Err(format!("User blueprint not found: {id}"));
     }
-    // GC weights while this pack still exists so it is excluded from protectors by id.
-    let _ = super::uninstall::uninstall_models(app, id)?;
+    // Remove weights while this pack still exists, so it is the target and not a protector.
+    let summary = super::uninstall::uninstall_models(app, id)?;
     fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
     let _ = BlueprintsUpdated(id.to_string()).emit(app);
-    Ok(())
+    Ok(summary)
 }
 
 #[cfg(test)]

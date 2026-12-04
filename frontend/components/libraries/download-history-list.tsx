@@ -1,7 +1,6 @@
 "use client"
 
 import type { DownloadJobView } from "@/lib/host"
-import { WithTooltip } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 import { statusLabel } from "./download-progress"
 
@@ -25,11 +24,16 @@ export function DownloadHistoryList({
           >
             <div className="min-w-0">
               <p className="truncate text-sm font-medium">{job.title}</p>
-              <WithTooltip label={job.error ?? job.status}>
-                <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                  {job.error ?? statusLabel(job.status)}
+              {job.error ? (
+                // Full text, selectable, so it can be read and pasted into a bug report.
+                <p className="mt-0.5 text-xs break-words whitespace-pre-wrap text-muted-foreground select-text">
+                  {job.error}
                 </p>
-              </WithTooltip>
+              ) : (
+                <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                  {statusLabel(job.status)}
+                </p>
+              )}
             </div>
             <span
               className={cn(

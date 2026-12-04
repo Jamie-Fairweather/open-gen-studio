@@ -7,12 +7,39 @@ const spellcheckSuggestions = vi.hoisted(() =>
   vi.fn(async (_word: string) => ["fixed"])
 )
 const readText = vi.hoisted(() => vi.fn(async () => "clip"))
+const writeText = vi.hoisted(() => vi.fn(async (_text: string) => {}))
+const notifyError = vi.hoisted(() => vi.fn())
 
 vi.mock("@/lib/generated/bindings", () => ({
   commands: { spellcheckSuggestions },
 }))
 
-import { NativeChrome } from "./native-chrome"
+vi.mock("@/lib/notify", () => ({ notifyError }))
+
+import { isBlockedBrowserShortcut, NativeChrome } from "./native-chrome"
+
+/** Stand-in for the browser's `insertText` command: edits the focused field like typing. */
+function fakeExecCommand(command: string, _ui?: boolean, value?: string) {
+  if (command === "insertText") {
+    const el = document.activeElement as HTMLInputElement | HTMLTextAreaElement
+    el.setRangeText(
+      value ?? "",
+      el.selectionStart ?? 0,
+      el.selectionEnd ?? 0,
+      "end"
+    )
+    el.dispatchEvent(new Event("input", { bubbles: true }))
+  }
+  return true
+}
+
+function selectText(el: Element) {
+  const range = document.createRange()
+  range.selectNodeContents(el)
+  const selection = window.getSelection()!
+  selection.removeAllRanges()
+  selection.addRange(range)
+}
 
 function fireContext(el: EventTarget | null, x = 10, y = 20) {
   const event = new MouseEvent("contextmenu", {
@@ -29,14 +56,17 @@ describe("NativeChrome", () => {
   beforeEach(() => {
     spellcheckSuggestions.mockReset().mockResolvedValue(["fixed"])
     readText.mockReset().mockResolvedValue("clip")
+    writeText.mockReset().mockResolvedValue(undefined)
+    notifyError.mockReset()
+    window.getSelection()?.removeAllRanges()
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
-      value: { readText },
+      value: { readText, writeText },
     })
     Object.defineProperty(document, "execCommand", {
       configurable: true,
       writable: true,
-      value: vi.fn(() => true),
+      value: vi.fn(fakeExecCommand),
     })
   })
 
@@ -191,7 +221,7 @@ describe("NativeChrome", () => {
     )
   })
 
-  it("pastes clipboard text and swallows clipboard errors", async () => {
+  it("pastes through insertText so Ctrl+Z can undo it, and reports clipboard errors", async () => {
     render(
       <>
         <NativeChrome />
@@ -205,12 +235,172 @@ describe("NativeChrome", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: /^Paste/i }))
     await waitFor(() => expect(readText).toHaveBeenCalled())
     await waitFor(() => expect(input.value).toBe("aclipb"))
+    expect(document.execCommand).toHaveBeenCalledWith(
+      "insertText",
+      false,
+      "clip"
+    )
 
     readText.mockRejectedValueOnce(new Error("denied"))
     input.setSelectionRange(1, 1)
     fireContext(input)
     fireEvent.click(await screen.findByRole("menuitem", { name: /^Paste/i }))
-    await waitFor(() => expect(readText).toHaveBeenCalledTimes(2))
+    await waitFor(() =>
+      expect(notifyError).toHaveBeenCalledWith(
+        expect.stringContaining("Ctrl+V"),
+        "Paste failed"
+      )
+    )
+    expect(input.value).toBe("aclipb")
+  })
+
+  it("sets the value directly when the engine has no insertText", async () => {
+    vi.mocked(document.execCommand).mockImplementation(() => false)
+    render(
+      <>
+        <NativeChrome />
+        <input data-testid="text" defaultValue="ab" />
+      </>
+    )
+    const input = screen.getByTestId("text") as HTMLInputElement
+    input.focus()
+    input.setSelectionRange(1, 1)
+    fireContext(input)
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Paste/i }))
+    await waitFor(() => expect(input.value).toBe("aclipb"))
+  })
+
+  it("fires a paste event first so onPaste handlers can take over", async () => {
+    class FakeDataTransfer {
+      private data = new Map<string, string>()
+      setData(type: string, value: string) {
+        this.data.set(type, value)
+      }
+      getData(type: string) {
+        return this.data.get(type) ?? ""
+      }
+    }
+    class FakeClipboardEvent extends Event {
+      clipboardData: FakeDataTransfer | null
+      constructor(
+        type: string,
+        init: EventInit & { clipboardData?: FakeDataTransfer }
+      ) {
+        super(type, init)
+        this.clipboardData = init.clipboardData ?? null
+      }
+    }
+    vi.stubGlobal("DataTransfer", FakeDataTransfer)
+    vi.stubGlobal("ClipboardEvent", FakeClipboardEvent)
+
+    try {
+      render(
+        <>
+          <NativeChrome />
+          <input data-testid="text" defaultValue="ab" />
+        </>
+      )
+      const input = screen.getByTestId("text") as HTMLInputElement
+      const seen: string[] = []
+      const onPaste = (event: Event) => {
+        const data = (event as FakeClipboardEvent).clipboardData
+        seen.push(data?.getData("text/plain") ?? "")
+      }
+      input.addEventListener("paste", onPaste)
+
+      input.focus()
+      input.setSelectionRange(1, 1)
+      fireContext(input)
+      fireEvent.click(await screen.findByRole("menuitem", { name: /^Paste/i }))
+      await waitFor(() => expect(input.value).toBe("aclipb"))
+      expect(seen).toEqual(["clip"])
+
+      // A handler that cancels the paste owns it: nothing is inserted.
+      input.removeEventListener("paste", onPaste)
+      input.addEventListener("paste", (event) => event.preventDefault())
+      vi.mocked(document.execCommand).mockClear()
+      input.setSelectionRange(0, 0)
+      fireContext(input)
+      fireEvent.click(await screen.findByRole("menuitem", { name: /^Paste/i }))
+      await waitFor(() => expect(readText).toHaveBeenCalledTimes(2))
+      await Promise.resolve()
+      expect(document.execCommand).not.toHaveBeenCalledWith(
+        "insertText",
+        false,
+        "clip"
+      )
+      expect(input.value).toBe("aclipb")
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("offers Copy on a toast for its title and message", async () => {
+    render(
+      <>
+        <NativeChrome />
+        <div data-slot="toast-content">
+          <div data-slot="toast-title">Something went wrong</div>
+          <div data-slot="toast-description">
+            <span data-testid="desc">Disk is full</span>
+          </div>
+          <button type="button">Open logs</button>
+        </div>
+      </>
+    )
+    fireContext(screen.getByTestId("desc"))
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Copy/i }))
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith(
+        "Something went wrong\nDisk is full"
+      )
+    )
+  })
+
+  it("offers Copy for selected read-only text under the pointer", async () => {
+    render(
+      <>
+        <NativeChrome />
+        <p data-testid="error">Model file is missing: C:\models\flux.gguf</p>
+        <p data-testid="other">Somewhere else</p>
+        <input data-testid="ro" readOnly defaultValue="https://example/x" />
+      </>
+    )
+
+    const error = screen.getByTestId("error")
+    selectText(error)
+    fireContext(error)
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Copy/i }))
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith(
+        "Model file is missing: C:\\models\\flux.gguf"
+      )
+    )
+
+    // Right-clicking away from the selection shows nothing, like a browser.
+    selectText(error)
+    fireContext(screen.getByTestId("other"))
+    expect(screen.queryByRole("menuitem", { name: /^Copy/i })).toBeNull()
+
+    // Read-only fields: Copy the selected part, no Paste.
+    const ro = screen.getByTestId("ro") as HTMLInputElement
+    ro.focus()
+    ro.setSelectionRange(0, 5)
+    fireContext(ro)
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Copy/i }))
+    expect(screen.queryByRole("menuitem", { name: /^Paste/i })).toBeNull()
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("https"))
+
+    writeText.mockRejectedValueOnce(new Error("denied"))
+    selectText(error)
+    fireContext(error)
+    fireEvent.click(await screen.findByRole("menuitem", { name: /^Copy/i }))
+    await waitFor(() =>
+      expect(notifyError).toHaveBeenCalledWith(
+        expect.stringContaining("Ctrl+C"),
+        "Copy failed"
+      )
+    )
   })
 
   it("handles spellcheck failure, dragstart, and menu dismiss", async () => {
@@ -322,5 +512,94 @@ describe("NativeChrome", () => {
     )
     fireEvent.click(await screen.findByRole("menuitem", { name: "fixed" }))
     expect(area.value).toBe("fixed")
+    // Spelling fixes are undoable edits too.
+    expect(document.execCommand).toHaveBeenCalledWith(
+      "insertText",
+      false,
+      "fixed"
+    )
+  })
+})
+
+describe("isBlockedBrowserShortcut", () => {
+  const key = (k: string, mods: Partial<KeyboardEvent> = {}) => ({
+    key: k,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    ...mods,
+  })
+
+  it("blocks reload, print and find", () => {
+    for (const event of [
+      key("F5"),
+      key("F5", { ctrlKey: true }),
+      key("BrowserRefresh"),
+      key("r", { ctrlKey: true }),
+      key("R", { ctrlKey: true }),
+      key("p", { ctrlKey: true }),
+      key("f", { ctrlKey: true }),
+      key("F3"),
+      key("g", { ctrlKey: true }),
+      key("G", { ctrlKey: true }),
+    ]) {
+      expect(isBlockedBrowserShortcut(event), JSON.stringify(event)).toBe(true)
+    }
+  })
+
+  it("leaves typing, editing and AltGr letters alone", () => {
+    for (const event of [
+      key("r"),
+      key("f"),
+      key("c", { ctrlKey: true }),
+      key("v", { ctrlKey: true }),
+      key("z", { ctrlKey: true }),
+      key("a", { ctrlKey: true }),
+      key("r", { ctrlKey: true, altKey: true }),
+      key("F11"),
+    ]) {
+      expect(isBlockedBrowserShortcut(event), JSON.stringify(event)).toBe(false)
+    }
+  })
+})
+
+describe("NativeChrome shortcuts", () => {
+  function press(init: KeyboardEventInit) {
+    const event = new KeyboardEvent("keydown", {
+      bubbles: true,
+      cancelable: true,
+      ...init,
+    })
+    document.body.dispatchEvent(event)
+    return event
+  }
+
+  it("blocks reload, print and find in release builds", () => {
+    vi.stubEnv("NODE_ENV", "production")
+    try {
+      const { unmount } = render(<NativeChrome />)
+      expect(press({ key: "F5" }).defaultPrevented).toBe(true)
+      expect(press({ key: "r", ctrlKey: true }).defaultPrevented).toBe(true)
+      expect(press({ key: "p", ctrlKey: true }).defaultPrevented).toBe(true)
+      expect(press({ key: "f", ctrlKey: true }).defaultPrevented).toBe(true)
+      expect(press({ key: "c", ctrlKey: true }).defaultPrevented).toBe(false)
+
+      // Still blocked when a component stops the keydown from bubbling.
+      const stop = (event: Event) => event.stopPropagation()
+      document.body.addEventListener("keydown", stop)
+      expect(press({ key: "f", ctrlKey: true }).defaultPrevented).toBe(true)
+      document.body.removeEventListener("keydown", stop)
+
+      unmount()
+      expect(press({ key: "F5" }).defaultPrevented).toBe(false)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it("keeps reload available in dev builds", () => {
+    render(<NativeChrome />)
+    expect(press({ key: "F5" }).defaultPrevented).toBe(false)
+    expect(press({ key: "r", ctrlKey: true }).defaultPrevented).toBe(false)
   })
 })

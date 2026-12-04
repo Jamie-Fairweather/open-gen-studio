@@ -42,9 +42,12 @@ export async function saveUserLora(input: SaveUserLoraArgs): Promise<LoraPack> {
   return commands.saveUserLora(input)
 }
 
-/** Delete a user-authored LoRA pack via `delete_user_lora`. */
-export async function deleteUserLora(id: string): Promise<void> {
-  await commands.deleteUserLora(id)
+/**
+ * Delete a user-authored LoRA pack via `delete_user_lora`. Its variant files go first
+ * (only those nothing else needs); the summary says what was removed and what was left.
+ */
+export async function deleteUserLora(id: string): Promise<UninstallSummary> {
+  return commands.deleteUserLora(id)
 }
 
 /** Open the user-LoRAs folder in the OS file manager via `open_user_loras_dir`. */

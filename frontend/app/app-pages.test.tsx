@@ -379,4 +379,25 @@ describe("app pages", () => {
     render(<DownloadsPage />)
     getItem.mockRestore()
   })
+
+  it("leaves a failed ComfyUI install from Settings to its own toast", async () => {
+    // The install already explained itself; its rejection must not go unhandled.
+    const unhandled = vi.fn()
+    process.on("unhandledRejection", unhandled)
+    try {
+      // A plain function: a vi.fn() watches its own promise, so it never goes unhandled.
+      let calls = 0
+      state.handleInstallComfy = async () => {
+        calls += 1
+        throw new Error("Choose which GPU to use before installing the runtime")
+      }
+      render(<SettingsPage />)
+      await userEvent.click(screen.getByText("install"))
+      expect(calls).toBe(1)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(unhandled).not.toHaveBeenCalled()
+    } finally {
+      process.off("unhandledRejection", unhandled)
+    }
+  })
 })

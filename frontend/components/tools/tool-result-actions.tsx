@@ -2,7 +2,22 @@
 
 import { CopyIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { notifySuccess } from "@/lib/notify"
+import { notifyError, notifySuccess } from "@/lib/notify"
+
+/** Copy `text`; "Copied" only once the clipboard took it, an error toast when it refused. */
+function copyToClipboard(text: string) {
+  // navigator.clipboard is missing outside a secure context; that is a failure too.
+  Promise.resolve()
+    .then(() => navigator.clipboard.writeText(text))
+    .then(
+      () => notifySuccess("Copied"),
+      (e: unknown) =>
+        notifyError(
+          e instanceof Error ? e.message : String(e),
+          "Could not copy"
+        )
+    )
+}
 
 /** Copy and Use-in-Studio actions for tool output. */
 export function ToolResultActions({
@@ -24,10 +39,7 @@ export function ToolResultActions({
         variant="ghost"
         className="min-h-9 gap-1.5"
         disabled={copyDisabled}
-        onClick={() => {
-          void navigator.clipboard.writeText(copyText)
-          notifySuccess("Copied")
-        }}
+        onClick={() => copyToClipboard(copyText)}
       >
         <CopyIcon className="size-3.5" />
         Copy

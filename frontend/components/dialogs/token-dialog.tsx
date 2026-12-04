@@ -51,20 +51,18 @@ export function TokenDialog({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  async function handleConfirm() {
+  function handleConfirm() {
     const trimmed = token.trim()
     if (!trimmed) return
     setBusy(true)
     setError(null)
-    try {
-      await onConfirm(trimmed)
-    } catch (e) {
-      // The provider refused the token, or the OS credential store refused the write:
-      // say so next to the field and keep the dialog open.
-      setError(e instanceof Error ? e.message : String(e))
-    } finally {
-      setBusy(false)
-    }
+    onConfirm(trimmed)
+      .catch((e: unknown) => {
+        // The provider refused the token, or the OS credential store refused the write:
+        // say so next to the field and keep the dialog open.
+        setError(e instanceof Error ? e.message : String(e))
+      })
+      .finally(() => setBusy(false))
   }
 
   return (
@@ -108,7 +106,7 @@ export function TokenDialog({
                 setError(null)
               }}
               onKeyDown={(e) => {
-                if (e.key === "Enter") void handleConfirm()
+                if (e.key === "Enter") handleConfirm()
               }}
               className="font-mono text-xs"
               disabled={busy}
@@ -129,7 +127,7 @@ export function TokenDialog({
           <Button
             type="button"
             disabled={busy || !token.trim()}
-            onClick={() => void handleConfirm()}
+            onClick={handleConfirm}
           >
             {busy ? "Checking…" : "Save & download"}
           </Button>

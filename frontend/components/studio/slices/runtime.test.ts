@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { HostFns } from "@/test/mocks/host"
 
 const host = await vi.hoisted(async () => {
-  const { makeRuntimeInstall } = await import("@/test/fixtures")
+  const { makeGpuInfo, makeRuntimeInstall } = await import("@/test/fixtures")
   return {
+    detectGpu: vi.fn<HostFns["detectGpu"]>(async () => makeGpuInfo()),
     listSettings: vi.fn<HostFns["listSettings"]>(async () => ({})),
     listDownloads: vi.fn<HostFns["listDownloads"]>(async () => ({
       active: null,
@@ -54,7 +55,11 @@ import {
   notifyProgress,
 } from "@/lib/notify"
 import { createTestStudioStore } from "@/test/create-test-store"
-import { makeRuntimeInstall } from "@/test/fixtures"
+import {
+  makeGpuAdapter,
+  makeGpuInfo,
+  makeRuntimeInstall,
+} from "@/test/fixtures"
 import {
   AUTO_START_BACKOFF_BASE_MS,
   AUTO_START_BACKOFF_MAX_MS,
@@ -220,6 +225,51 @@ describe("createRuntimeSlice", () => {
       "plain-stop",
       "Failed to stop ComfyUI"
     )
+  })
+})
+
+describe("handleInstallComfy GPU gate", () => {
+  const twoVendors = () =>
+    makeGpuInfo({
+      available: true,
+      needsVendorChoice: true,
+      adapters: [makeGpuAdapter("nvidia"), makeGpuAdapter("amd")],
+    })
+
+  it("detects again when startup detection failed, and still asks which GPU", async () => {
+    const store = createTestStudioStore()
+    store.setState({ gpu: null })
+    host.detectGpu.mockResolvedValueOnce(twoVendors())
+    host.listSettings.mockResolvedValueOnce({})
+
+    await expect(store.getState().handleInstallComfy()).rejects.toThrow(/GPU/)
+    expect(host.detectGpu).toHaveBeenCalledTimes(1)
+    expect(store.getState().gpu?.needsVendorChoice).toBe(true)
+    expect(store.getState().gpuVendorDialogOpen).toBe(true)
+    expect(notifyError).toHaveBeenCalledWith(
+      "Choose which GPU to use before installing the runtime",
+      "GPU required"
+    )
+    expect(host.installComfyui).not.toHaveBeenCalled()
+  })
+
+  it("uses the GPU startup found without detecting again", async () => {
+    const store = createTestStudioStore()
+    store.setState({ gpu: twoVendors() })
+    host.listSettings.mockResolvedValueOnce({ gpu_vendor: "amd" })
+    await store.getState().handleInstallComfy()
+    expect(host.detectGpu).not.toHaveBeenCalled()
+    expect(host.installComfyui).toHaveBeenCalled()
+  })
+
+  it("leaves the decision to the host when detection fails again", async () => {
+    const store = createTestStudioStore()
+    store.setState({ gpu: null })
+    host.detectGpu.mockRejectedValueOnce(new Error("probe crashed"))
+    await store.getState().handleInstallComfy()
+    // The host detects for itself and refuses with its own reason if it must.
+    expect(host.installComfyui).toHaveBeenCalled()
+    expect(store.getState().gpu).toBeNull()
   })
 })
 

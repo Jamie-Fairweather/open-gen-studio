@@ -87,11 +87,11 @@ export function isRecommendedOption(
 
 type GpuVendorDialogProps = {
   open: boolean
-  /** First-run cannot dismiss without a choice. */
-  dismissible?: boolean
+  /** Cancel, Escape and × all close it; a closed dialog chooses nothing. */
   onOpenChange: (open: boolean) => void
   options: GpuVendorOption[]
   initialVendor?: GpuVendor | null
+  /** Saves the choice. A rejection shows in the dialog, which stays open for a retry. */
   onConfirm: (vendor: GpuVendor) => Promise<void>
 }
 
@@ -108,10 +108,12 @@ export function parseMemoryMib(memoryTotal: string | null | undefined): number {
   return n
 }
 
-/** First-run (or Settings) pick among GPU vendors on a multi-vendor PC. */
+/**
+ * Pick among GPU vendors on a multi-vendor PC (Settings, or an install that needs one).
+ * First run asks in its own GPU step instead. Always dismissible: closing it picks nothing.
+ */
 export function GpuVendorDialog({
   open,
-  dismissible = false,
   onOpenChange,
   options,
   initialVendor,
@@ -124,32 +126,33 @@ export function GpuVendorDialog({
       : null) ?? recommended
   const [selected, setSelected] = useState<GpuVendor | null>(startingVendor)
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   // The dialog stays mounted while closed, so start each opening from the current saved
   // vendor instead of whatever was picked (or loaded) last time.
   const [wasOpen, setWasOpen] = useState(open)
   if (open !== wasOpen) {
     setWasOpen(open)
-    if (open) setSelected(startingVendor)
-  }
-
-  async function handleConfirm() {
-    setBusy(true)
-    try {
-      await onConfirm(selected!)
-    } finally {
-      setBusy(false)
+    if (open) {
+      setSelected(startingVendor)
+      setError(null)
     }
   }
 
+  function handleConfirm() {
+    if (!selected) return
+    setBusy(true)
+    setError(null)
+    onConfirm(selected)
+      .catch((e: unknown) => {
+        // The save failed: say why here and keep the dialog open for another try.
+        setError(e instanceof Error ? e.message : String(e))
+      })
+      .finally(() => setBusy(false))
+  }
+
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next && !dismissible) return
-        onOpenChange(next)
-      }}
-    >
-      <DialogPopup className="max-w-md" showCloseButton={dismissible}>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogPopup className="max-w-md" showCloseButton>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <CpuIcon className="size-5 text-primary" />
@@ -169,7 +172,10 @@ export function GpuVendorDialog({
                 key={option.vendor}
                 type="button"
                 disabled={busy}
-                onClick={() => setSelected(option.vendor)}
+                onClick={() => {
+                  setSelected(option.vendor)
+                  setError(null)
+                }}
                 className={cn(
                   "flex flex-col items-start gap-0.5 rounded-lg border px-3 py-2.5 text-left text-sm transition-colors",
                   active
@@ -184,22 +190,25 @@ export function GpuVendorDialog({
               </button>
             )
           })}
+          {error ? (
+            <p role="alert" className="text-xs text-destructive">
+              Could not save your GPU choice: {error}
+            </p>
+          ) : null}
         </DialogPanel>
         <DialogFooter>
-          {dismissible ? (
-            <Button
-              type="button"
-              variant="outline"
-              disabled={busy}
-              onClick={() => onOpenChange(false)}
-            >
-              Cancel
-            </Button>
-          ) : null}
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy}
+            onClick={() => onOpenChange(false)}
+          >
+            Cancel
+          </Button>
           <Button
             type="button"
             disabled={!selected || busy}
-            onClick={() => void handleConfirm()}
+            onClick={handleConfirm}
           >
             {busy ? "Saving…" : "Continue"}
           </Button>

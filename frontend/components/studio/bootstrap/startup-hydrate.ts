@@ -23,6 +23,7 @@ import {
   SETTING_FIRST_RUN_COMPLETE,
 } from "@/lib/first-run"
 import { pickDefaultBlueprintId } from "@/lib/blueprint-helpers"
+import { notifyHostError } from "@/lib/host-error"
 import { notifyError, notifyInfo } from "@/lib/notify"
 import { EMPTY_DOWNLOAD_SNAPSHOT } from "@/components/studio/slices/downloads"
 import { offerComfyUpdate } from "@/components/studio/bootstrap/comfy-update-offer"
@@ -152,7 +153,8 @@ export async function runStartupLoad(
     // Only the newest page is loaded: an older saved selection is fetched page by
     // page, and applied only if the user has not picked something in the meantime.
     if (!wanted || !getStore().galleryNext) return
-    void getStore()
+    // A page that fails to load has already said so; anything else lands in the catch.
+    getStore()
       .loadGalleryUntil(wanted)
       .then((found) => {
         const s = getStore()
@@ -160,6 +162,9 @@ export async function runStartupLoad(
           useStudioStore.setState({ selectedGalleryId: wanted, followLive })
         }
       })
+      .catch((e: unknown) =>
+        notifyHostError(e, "Couldn't reopen the image you had selected")
+      )
   }
 
   // Everything the session gates depend on is set in this one synchronous
@@ -283,49 +288,62 @@ export async function runStartupLoad(
 
   // First-run gate: the saved flag decides. Installs from before the flag existed are
   // judged once from what is installed, and the flag is saved for next time.
-  void Promise.all([
+  Promise.all([
     settingsP.catch(() => null),
     blueprintsP.catch(() => [] as Blueprint[]),
     runtimesP.catch(() => [] as RuntimeInstall[]),
-  ]).then(([settings, bps, rts]) => {
-    const { complete, migrate } = resolveFirstRunComplete({
-      settings,
-      runtimes: rts,
-      blueprints: bps,
+  ])
+    .then(([settings, bps, rts]) => {
+      const { complete, migrate } = resolveFirstRunComplete({
+        settings,
+        runtimes: rts,
+        blueprints: bps,
+      })
+      getStore().setFirstRunComplete(complete)
+      if (migrate) {
+        // Best effort: an older install is judged again next launch if this fails.
+        void setSetting(SETTING_FIRST_RUN_COMPLETE, "1").catch(() => {})
+      }
     })
-    getStore().setFirstRunComplete(complete)
-    if (migrate) {
-      void setSetting(SETTING_FIRST_RUN_COMPLETE, "1").catch(() => {})
-    }
-  })
+    .catch((e: unknown) =>
+      notifyHostError(e, "Couldn't check whether setup is finished")
+    )
 
-  void comfyuiStatus().then((status) => {
-    getStore().setComfyHealthy(status.healthy)
-  })
+  comfyuiStatus().then(
+    (status) => {
+      getStore().setComfyHealthy(status.healthy)
+    },
+    (e: unknown) => {
+      getStore().setComfyHealthy(false)
+      notifyHostError(e, "Couldn't check ComfyUI")
+    }
+  )
 
   // Tier D: GPU + downloads — apply when ready, never block Tier A.
-  void detectGpu().then(async (gpuInfo) => {
-    const s = getStore()
-    s.setGpu(gpuInfo)
-    const settings = await settingsP.catch(() => null)
-    if (!settings) return
-    const savedVendor = settings[SETTING_GPU_VENDOR]?.trim() || ""
-    // No pick needed (one vendor, or an iGPU next to a discrete card): save the vendor
-    // detection chose. Two discrete vendors: OnboardingOverlay owns the first-run pick.
-    if (
-      gpuInfo.available &&
-      gpuInfo.vendor &&
-      !gpuInfo.needsVendorChoice &&
-      !savedVendor
-    ) {
-      void setSetting(SETTING_GPU_VENDOR, gpuInfo.vendor).catch(() => {})
-    }
-  })
+  detectGpu()
+    .then(async (gpuInfo) => {
+      const s = getStore()
+      s.setGpu(gpuInfo)
+      const settings = await settingsP.catch(() => null)
+      if (!settings) return
+      const savedVendor = settings[SETTING_GPU_VENDOR]?.trim() || ""
+      // No pick needed (one vendor, or an iGPU next to a discrete card): save the vendor
+      // detection chose. Two discrete vendors: OnboardingOverlay owns the first-run pick.
+      if (
+        gpuInfo.available &&
+        gpuInfo.vendor &&
+        !gpuInfo.needsVendorChoice &&
+        !savedVendor
+      ) {
+        // Best effort: the install falls back to detection when nothing is saved.
+        void setSetting(SETTING_GPU_VENDOR, gpuInfo.vendor).catch(() => {})
+      }
+    })
+    // `gpu` stays null, so the first-run wizard and the ComfyUI install each detect
+    // again before they decide whether to ask which GPU to use.
+    .catch((e: unknown) => notifyHostError(e, "Couldn't detect your GPU"))
 
-  void Promise.all([
-    runtimesP,
-    listDownloads().catch(() => EMPTY_DOWNLOAD_SNAPSHOT),
-  ])
+  Promise.all([runtimesP, listDownloads().catch(() => EMPTY_DOWNLOAD_SNAPSHOT)])
     .then(([rts, snap]) => {
       const s = getStore()
       s.setDownloadSnapshot(snap)
@@ -356,14 +374,17 @@ export async function runStartupLoad(
       // Warm the runtime on launch so Generate isn't the first cold start.
       s.maybeAutoStartComfy()
       // A working ComfyUI this release wants replaced: ask, never download by itself.
-      void offerComfyUpdate(() => {
+      return offerComfyUpdate(() => {
         // Explains its own failures (GPU not chosen, not enough space, …).
         void getStore()
           .handleInstallComfy()
           .catch(() => {})
       })
     })
-    .catch(() => {})
+    // The runtime list is the one input here without a fallback.
+    .catch((e: unknown) =>
+      notifyHostError(e, "Couldn't read the ComfyUI install")
+    )
 
   // Surface Tier A failures; later tiers notify independently.
   const [{ bps, selected }] = await Promise.all([

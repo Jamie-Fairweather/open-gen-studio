@@ -3,6 +3,7 @@ import type { StateCreator } from "zustand"
 import { startCatalogInstall } from "@/lib/catalog-install"
 import { getDataDirMoveActive } from "@/lib/data-dir-move"
 import {
+  detectGpu,
   ensureDownload,
   installComfyui,
   listDownloads,
@@ -165,7 +166,17 @@ export const createRuntimeSlice: StateCreator<
 
     handleInstallComfy: async () => {
       const s = get()
-      const gpu = s.gpu
+      // Startup detection may have failed (or not answered yet): ask again rather than
+      // skip the vendor gate. Still unknown, the host detects and refuses on its own.
+      const gpu =
+        s.gpu ??
+        (await detectGpu().then(
+          (info) => {
+            s.setGpu(info)
+            return info
+          },
+          () => null
+        ))
       if (gpu?.needsVendorChoice) {
         const settings = await listSettings().catch(
           () => ({}) as Record<string, string>

@@ -61,8 +61,13 @@ describe("useRecipeBlueprintForm", () => {
     expect(result.current.name).toBe("Edited")
     expect(result.current.archId).toBe("flux")
 
+    // The loaded pack has its own model URL: switching asks first.
     act(() => result.current.applyArch("z-image"))
+    expect(result.current.archId).toBe("flux")
+    expect(result.current.pendingArch).toBe("z-image")
+    act(() => result.current.confirmArchChange())
     expect(result.current.archId).toBe("z-image")
+    expect(result.current.pendingArch).toBeNull()
 
     act(() => {
       result.current.setName("My Pack")
@@ -189,6 +194,7 @@ describe("useRecipeBlueprintForm", () => {
     const guidanceArch = ARCHES.find((a) => a.usesGuidance)
     if (guidanceArch) {
       act(() => r2.current.applyArch(guidanceArch.id))
+      act(() => r2.current.confirmArchChange())
       act(() => {
         r2.current.setName("G")
         r2.current.setIdManual("g")
@@ -959,8 +965,9 @@ describe("useRecipeBlueprintForm edits keep what the form does not show", () => 
     )
     expect(changed?.sha256).toBeNull()
 
+    act(() => result.current.applyArch("z-image"))
+    act(() => result.current.confirmArchChange())
     act(() => {
-      result.current.applyArch("z-image")
       for (let i = 0; i < result.current.arch.slots.length; i++) {
         const slot = result.current.arch.slots[i]
         result.current.updateModelUrl(
@@ -995,6 +1002,7 @@ describe("useRecipeBlueprintForm edits keep what the form does not show", () => 
 
     // Save once on another arch: the flux-only extras are dropped from disk.
     act(() => result.current.applyArch("z-image"))
+    act(() => result.current.confirmArchChange())
     fillSlots()
     await act(async () => {
       await result.current.handleSave()
@@ -1003,6 +1011,7 @@ describe("useRecipeBlueprintForm edits keep what the form does not show", () => 
 
     // Back to flux and save again: the pack as first loaded must not leak back in.
     act(() => result.current.applyArch("flux"))
+    act(() => result.current.confirmArchChange())
     fillSlots()
     await act(async () => {
       await result.current.handleSave()
@@ -1093,5 +1102,175 @@ describe("useRecipeBlueprintForm edits keep what the form does not show", () => 
     expect(result.current.dirty).toBe(false)
     act(() => result.current.setName("Something"))
     expect(result.current.dirty).toBe(true)
+  })
+})
+
+describe("useRecipeBlueprintForm arch switches", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it("asks before replacing model URLs the user entered", () => {
+    const { result } = renderHook(() =>
+      useRecipeBlueprintForm({ onSaved: vi.fn() })
+    )
+    const mine = "https://cdn.example/my-unet.safetensors"
+    act(() => result.current.updateModelUrl(0, mine))
+
+    act(() => result.current.applyArch("sdxl"))
+    expect(result.current.archId).toBe("z-image")
+    expect(result.current.pendingArch).toBe("sdxl")
+
+    // Keep current: nothing changes.
+    act(() => result.current.cancelArchChange())
+    expect(result.current.pendingArch).toBeNull()
+    expect(result.current.archId).toBe("z-image")
+    expect(result.current.models[0].url).toBe(mine)
+
+    // Confirm: the new arch's slots replace the entered URL.
+    act(() => result.current.applyArch("sdxl"))
+    act(() => result.current.confirmArchChange())
+    expect(result.current.pendingArch).toBeNull()
+    expect(result.current.archId).toBe("sdxl")
+    expect(result.current.models.map((m) => m.role)).toEqual(
+      ARCHES.find((a) => a.id === "sdxl")!.slots.map((s) => s.role)
+    )
+    expect(result.current.models.some((m) => m.url === mine)).toBe(false)
+  })
+
+  it("switches straight away when only the prefilled defaults are there", () => {
+    const { result } = renderHook(() =>
+      useRecipeBlueprintForm({ onSaved: vi.fn() })
+    )
+    act(() => result.current.applyArch("flux"))
+    expect(result.current.archId).toBe("flux")
+    expect(result.current.pendingArch).toBeNull()
+
+    // Clearing a URL is not "entered" either.
+    act(() => result.current.updateModelUrl(1, ""))
+    act(() => result.current.applyArch("sd3.5"))
+    expect(result.current.archId).toBe("sd3.5")
+  })
+
+  it("ignores a switch while the blueprint is still loading", () => {
+    host.getBlueprint.mockReturnValue(new Promise(() => {}))
+    const { result } = renderHook(() =>
+      useRecipeBlueprintForm({ onSaved: vi.fn(), editBlueprintId: "slow" })
+    )
+    expect(result.current.loadingEdit).toBe(true)
+    act(() => result.current.applyArch("sdxl"))
+    expect(result.current.archId).toBe("z-image")
+    expect(result.current.pendingArch).toBeNull()
+  })
+})
+
+describe("useRecipeBlueprintForm Generate defaults", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    host.saveUserBlueprint.mockResolvedValue(undefined)
+  })
+
+  function newForm(archId: (typeof ARCHES)[number]["id"]) {
+    const view = renderHook(() => useRecipeBlueprintForm({ onSaved: vi.fn() }))
+    act(() => view.result.current.applyArch(archId))
+    act(() => {
+      view.result.current.setName("Pack")
+      view.result.current.arch.slots.forEach((slot, i) =>
+        view.result.current.updateModelUrl(
+          i,
+          slot.defaultUrl ?? `https://cdn.example/${slot.role}.safetensors`
+        )
+      )
+    })
+    return view
+  }
+
+  async function save(result: {
+    current: { handleSave: () => Promise<void> }
+  }) {
+    await act(async () => {
+      await result.current.handleSave()
+    })
+  }
+
+  it("refuses an empty, zero or negative Steps or CFG instead of saving it", async () => {
+    const { result } = newForm("sdxl")
+
+    act(() => result.current.setSteps(null))
+    await save(result)
+    expect(notify.notifyError).toHaveBeenLastCalledWith(
+      "Steps needs a value from 1 to 150",
+      "Check Generate defaults"
+    )
+
+    act(() => result.current.setSteps(0))
+    await save(result)
+    expect(notify.notifyError).toHaveBeenLastCalledWith(
+      "Steps must be from 1 to 150",
+      "Check Generate defaults"
+    )
+
+    act(() => {
+      result.current.setSteps(25)
+      result.current.setCfg(-1)
+    })
+    await save(result)
+    expect(notify.notifyError).toHaveBeenLastCalledWith(
+      "CFG must be from 1 to 30",
+      "Check Generate defaults"
+    )
+    expect(host.saveUserBlueprint).not.toHaveBeenCalled()
+
+    act(() => result.current.setCfg(6.5))
+    await save(result)
+    expect(host.saveUserBlueprint).toHaveBeenCalledWith(
+      expect.objectContaining({
+        defaults: expect.objectContaining({ steps: 25, cfg: 6.5 }),
+      })
+    )
+  })
+
+  it("checks Guidance on guidance archs, and not the hidden CFG", async () => {
+    const { result } = newForm("flux")
+    act(() => {
+      result.current.setGuidance(0)
+      result.current.setCfg(null)
+    })
+    await save(result)
+    expect(notify.notifyError).toHaveBeenLastCalledWith(
+      "Guidance must be from 1 to 30",
+      "Check Generate defaults"
+    )
+    expect(host.saveUserBlueprint).not.toHaveBeenCalled()
+
+    act(() => result.current.setGuidance(3.5))
+    await save(result)
+    expect(host.saveUserBlueprint).toHaveBeenCalledWith(
+      expect.objectContaining({
+        defaults: expect.objectContaining({ guidance: 3.5, cfg: 1 }),
+      })
+    )
+  })
+
+  it("loads a saved 0, negative or missing default as the arch's own", async () => {
+    const sdxl = ARCHES.find((a) => a.id === "sdxl")!
+    host.getBlueprint.mockResolvedValue({
+      id: "broken",
+      name: "Broken",
+      description: "",
+      arch: "sdxl",
+      sampler: "euler",
+      scheduler: "normal",
+      capabilities: { negative: true },
+      defaults: { steps: 0, cfg: -3, guidance: null },
+      models: [],
+      thumbnailPath: null,
+    })
+    const { result } = renderHook(() =>
+      useRecipeBlueprintForm({ onSaved: vi.fn(), editBlueprintId: "broken" })
+    )
+    await waitFor(() => expect(result.current.loadingEdit).toBe(false))
+    expect(result.current.steps).toBe(sdxl.defaults.steps)
+    expect(result.current.cfg).toBe(sdxl.defaults.cfg)
   })
 })

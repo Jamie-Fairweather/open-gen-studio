@@ -20,6 +20,10 @@ type ModelSlotDef = {
 type ArchDef = {
   id: ArchId
   label: string
+  /** Shown under the Architecture picker: when to pick this arch (or another one). */
+  hint?: string
+  /** Shown above the model slots: what the default downloads need before they install. */
+  modelsHint?: string
   slots: ModelSlotDef[]
   sampler: string
   scheduler: string
@@ -424,7 +428,10 @@ const ARCHES: ArchDef[] = [
   },
   {
     id: "illustrious",
-    label: "Illustrious",
+    // Always samples as v-prediction (backend `checkpoint.rs`): say so, or eps
+    // Illustrious checkpoints get picked here and come out washed out.
+    label: "Illustrious (v-pred)",
+    hint: "For v-prediction checkpoints such as NoobAI v-pred. For a regular (eps) Illustrious checkpoint, pick SDXL instead, or images come out washed out.",
     slots: [
       {
         role: "checkpoint",
@@ -448,6 +455,8 @@ const ARCHES: ArchDef[] = [
   {
     id: "sd3.5",
     label: "SD 3.5",
+    modelsHint:
+      "The default checkpoint and CLIP-G come from Stability AI's gated Hugging Face repo. Accept the license on Hugging Face, then add a Hugging Face token in Settings before installing.",
     slots: [
       {
         role: "checkpoint",

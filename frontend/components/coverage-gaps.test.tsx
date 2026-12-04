@@ -210,12 +210,14 @@ describe("coverage gaps", () => {
     await userEvent.click(screen.getAllByText("mock-sel-null")[0])
     await userEvent.click(screen.getAllByText("mock-num")[0])
     expect(setSteps).toHaveBeenCalledWith(7)
+    // A cleared field stays empty (Save refuses it); it never turns into 0.
     await userEvent.click(screen.getAllByText("mock-num-null")[0])
-    expect(setSteps).toHaveBeenCalledWith(0)
+    expect(setSteps).toHaveBeenCalledWith(null)
+    expect(setSteps).not.toHaveBeenCalledWith(0)
     await userEvent.click(screen.getAllByText("mock-num")[1])
     expect(setCfg).toHaveBeenCalledWith(7)
     await userEvent.click(screen.getAllByText("mock-num-null")[1])
-    expect(setCfg).toHaveBeenCalledWith(0)
+    expect(setCfg).toHaveBeenCalledWith(null)
     cleanup()
 
     const guide = ARCHES.find((a) => a.usesGuidance)!
@@ -240,7 +242,7 @@ describe("coverage gaps", () => {
     await userEvent.click(screen.getAllByText("mock-num").at(-1)!)
     expect(setGuidance).toHaveBeenCalled()
     await userEvent.click(screen.getAllByText("mock-num-null").at(-1)!)
-    expect(setGuidance).toHaveBeenCalledWith(0)
+    expect(setGuidance).toHaveBeenCalledWith(null)
     cleanup()
 
     for (const id of ["flux2", "ideogram4"] as const) {

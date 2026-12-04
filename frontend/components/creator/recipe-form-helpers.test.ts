@@ -1,12 +1,101 @@
 import { describe, expect, it } from "vitest"
 import { ARCHES, type ArchDef } from "@/lib/creator-arches"
 import {
+  DEFAULT_RANGES,
+  defaultFieldError,
   defaultsForSave,
+  draftDefaultsError,
   draftsForArch,
   filenameFromUrl,
+  hasEnteredModelUrls,
+  loadedDefault,
   needsProviderResolve,
   splitSavedModels,
 } from "./recipe-form-helpers"
+
+describe("defaultFieldError", () => {
+  it("refuses empty, zero, negative, fractional steps and out-of-range values", () => {
+    const { steps, cfg } = DEFAULT_RANGES
+    expect(defaultFieldError(steps, null)).toBe(
+      "Steps needs a value from 1 to 150"
+    )
+    expect(defaultFieldError(steps, Number.NaN)).toBe(
+      "Steps needs a value from 1 to 150"
+    )
+    expect(defaultFieldError(steps, 0)).toBe("Steps must be from 1 to 150")
+    expect(defaultFieldError(steps, -4)).toBe("Steps must be from 1 to 150")
+    expect(defaultFieldError(steps, 151)).toBe("Steps must be from 1 to 150")
+    expect(defaultFieldError(steps, 2.5)).toBe(
+      "Steps must be a whole number from 1 to 150"
+    )
+    expect(defaultFieldError(steps, 1)).toBeNull()
+    expect(defaultFieldError(cfg, 0.5)).toBe("CFG must be from 1 to 30")
+    expect(defaultFieldError(cfg, 4.5)).toBeNull()
+  })
+})
+
+describe("draftDefaultsError", () => {
+  const sdxl = ARCHES.find((a) => a.id === "sdxl")!
+  const flux = ARCHES.find((a) => a.id === "flux")!
+
+  it("checks only the fields the arch shows", () => {
+    // CFG arch: guidance is hidden and never saved.
+    expect(
+      draftDefaultsError(sdxl, { steps: 20, cfg: 7, guidance: null })
+    ).toBe(null)
+    expect(draftDefaultsError(sdxl, { steps: 20, cfg: 0, guidance: 3 })).toBe(
+      "CFG must be from 1 to 30"
+    )
+    // Guidance arch: CFG is hidden (saved as 1).
+    expect(
+      draftDefaultsError(flux, { steps: 20, cfg: null, guidance: 3.5 })
+    ).toBeNull()
+    expect(draftDefaultsError(flux, { steps: 20, cfg: 7, guidance: -1 })).toBe(
+      "Guidance must be from 1 to 30"
+    )
+    // Steps first.
+    expect(
+      draftDefaultsError(flux, { steps: null, cfg: 7, guidance: -1 })
+    ).toBe("Steps needs a value from 1 to 150")
+  })
+})
+
+describe("loadedDefault", () => {
+  it("keeps a usable saved value and replaces anything else with the fallback", () => {
+    expect(loadedDefault("steps", 30, 20)).toBe(30)
+    expect(loadedDefault("steps", "12", 20)).toBe(12)
+    expect(loadedDefault("steps", 0, 20)).toBe(20)
+    expect(loadedDefault("steps", null, 20)).toBe(20)
+    expect(loadedDefault("steps", undefined, 20)).toBe(20)
+    expect(loadedDefault("steps", "bad", 20)).toBe(20)
+    expect(loadedDefault("cfg", -2, 7)).toBe(7)
+    expect(loadedDefault("guidance", 3.5, 4)).toBe(3.5)
+  })
+})
+
+describe("hasEnteredModelUrls", () => {
+  const zImage = ARCHES.find((a) => a.id === "z-image")!
+
+  it("is false for the prefilled defaults and empty rows", () => {
+    expect(hasEnteredModelUrls(zImage, draftsForArch(zImage))).toBe(false)
+    const cleared = draftsForArch(zImage).map((m) => ({ ...m, url: " " }))
+    expect(hasEnteredModelUrls(zImage, cleared)).toBe(false)
+  })
+
+  it("is true once a row holds a URL that is not its default", () => {
+    const drafts = draftsForArch(zImage)
+    drafts[0] = { ...drafts[0], url: "https://cdn.example/unet.safetensors" }
+    expect(hasEnteredModelUrls(zImage, drafts)).toBe(true)
+
+    // A changed default counts too: it is the user's choice now.
+    const vae = draftsForArch(zImage).map((m) =>
+      m.role === "vae"
+        ? { ...m, url: "https://cdn.example/vae.safetensors" }
+        : m
+    )
+    expect(hasEnteredModelUrls(zImage, vae)).toBe(true)
+  })
+})
 
 describe("splitSavedModels", () => {
   it("fills each slot with the first model of its role and keeps the rest", () => {

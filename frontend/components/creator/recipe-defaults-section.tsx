@@ -1,5 +1,11 @@
 "use client"
 
+import { useId } from "react"
+import {
+  DEFAULT_RANGES,
+  defaultFieldError,
+  type DefaultRange,
+} from "./recipe-form-helpers"
 import {
   NumberField,
   NumberFieldGroup,
@@ -30,12 +36,13 @@ export type RecipeDefaultsSectionProps = {
   setSampler: (sampler: string) => void
   scheduler: string
   setScheduler: (scheduler: string) => void
-  steps: number
-  setSteps: (steps: number) => void
-  cfg: number
-  setCfg: (cfg: number) => void
-  guidance: number
-  setGuidance: (guidance: number) => void
+  /** `null` while the field is empty. */
+  steps: number | null
+  setSteps: (steps: number | null) => void
+  cfg: number | null
+  setCfg: (cfg: number | null) => void
+  guidance: number | null
+  setGuidance: (guidance: number | null) => void
   allowNegative: boolean
   setAllowNegative: (allow: boolean) => void
 }
@@ -124,44 +131,23 @@ export function RecipeDefaultsSection({
       </div>
 
       <div className="grid grid-cols-2 gap-2">
-        <label className="flex min-w-0 flex-col gap-1">
-          <span className={fieldLabel}>Steps</span>
-          <NumberField
-            size="sm"
-            value={steps}
-            onValueChange={(v) => setSteps(v ?? 0)}
-          >
-            <NumberFieldGroup>
-              <NumberFieldInput />
-            </NumberFieldGroup>
-          </NumberField>
-        </label>
+        <DefaultNumberField
+          range={DEFAULT_RANGES.steps}
+          value={steps}
+          onChange={setSteps}
+        />
         {arch.usesGuidance ? (
-          <label className="flex min-w-0 flex-col gap-1">
-            <span className={fieldLabel}>Guidance</span>
-            <NumberField
-              size="sm"
-              value={guidance}
-              onValueChange={(v) => setGuidance(v ?? 0)}
-            >
-              <NumberFieldGroup>
-                <NumberFieldInput />
-              </NumberFieldGroup>
-            </NumberField>
-          </label>
+          <DefaultNumberField
+            range={DEFAULT_RANGES.guidance}
+            value={guidance}
+            onChange={setGuidance}
+          />
         ) : (
-          <label className="flex min-w-0 flex-col gap-1">
-            <span className={fieldLabel}>CFG</span>
-            <NumberField
-              size="sm"
-              value={cfg}
-              onValueChange={(v) => setCfg(v ?? 0)}
-            >
-              <NumberFieldGroup>
-                <NumberFieldInput />
-              </NumberFieldGroup>
-            </NumberField>
-          </label>
+          <DefaultNumberField
+            range={DEFAULT_RANGES.cfg}
+            value={cfg}
+            onChange={setCfg}
+          />
         )}
       </div>
       {arch.capabilities.negative ? (
@@ -178,5 +164,47 @@ export function RecipeDefaultsSection({
         </label>
       ) : null}
     </section>
+  )
+}
+
+/**
+ * One Steps / CFG / Guidance field. Typed values clamp to the range on blur; an empty
+ * or bad value stays visible, marked invalid with the reason, and Save refuses it.
+ */
+function DefaultNumberField({
+  range,
+  value,
+  onChange,
+}: {
+  range: DefaultRange
+  value: number | null
+  onChange: (value: number | null) => void
+}) {
+  const errorId = useId()
+  const error = defaultFieldError(range, value)
+  return (
+    <label className="flex min-w-0 flex-col gap-1">
+      <span className={fieldLabel}>{range.label}</span>
+      <NumberField
+        size="sm"
+        value={value}
+        min={range.min}
+        max={range.max}
+        step={range.step}
+        onValueChange={(v) => onChange(v)}
+      >
+        <NumberFieldGroup>
+          <NumberFieldInput
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? errorId : undefined}
+          />
+        </NumberFieldGroup>
+      </NumberField>
+      {error ? (
+        <span id={errorId} className="text-[11px] text-destructive">
+          {error}
+        </span>
+      ) : null}
+    </label>
   )
 }

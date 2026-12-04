@@ -1,6 +1,7 @@
 //! Prompt Tools: Image→Prompt + Prompt Enhancer via Comfy utility workflows.
 //! Bidirectional VRAM free around runs; text-only history collect (no gallery).
 
+mod chatter;
 mod ensure;
 mod io;
 mod prompts;

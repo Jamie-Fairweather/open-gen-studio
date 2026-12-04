@@ -694,9 +694,10 @@ impl Transfer<'_> {
 
         if let Some(expected) = expected_sha256 {
             let actual = match self.streamed_hash.take() {
-                Some(hasher) => format!("{:x}", hasher.finalize()),
+                // Trusted only while the file holds exactly the bytes that were hashed.
+                Some(hasher) if on_disk == self.downloaded => format!("{:x}", hasher.finalize()),
                 // Reports to the step as it reads, so it shows "Checking…", not a frozen 100%.
-                None => sha256_file_as(&part, dest).map_err(|e| self.fail(e))?,
+                _ => sha256_file_as(&part, dest).map_err(|e| self.fail(e))?,
             };
             if !actual.eq_ignore_ascii_case(expected.trim()) {
                 // Never keep (or later trust) a file that failed its hash.

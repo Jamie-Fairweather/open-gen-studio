@@ -388,13 +388,14 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
                     // No packages: the portable ships ComfyUI's pinned requirements, and each
                     // optional pack installs its own through its own job.
                     comfy::prepare_portable_python(app, &root)?;
-                    // Fail here, loudly, if the NVIDIA portable's torch can't use CUDA.
+                    // Fail here, loudly, if the portable's torch can't use the GPU (CUDA on
+                    // NVIDIA, ROCm on AMD, XPU on Intel).
                     comfy::emit_runtime_progress(
                         app,
                         RuntimeStage::PythonDeps,
                         "Checking PyTorch can use the GPU…",
                     );
-                    comfy::verify_torch_cuda(app, &root)
+                    comfy::verify_torch_gpu(app, &root)
                 }
                 // A runtime job queued by an older version still lists this step. Optional
                 // packs now install through their own jobs, so there is nothing left to do.

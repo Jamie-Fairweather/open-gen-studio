@@ -418,8 +418,17 @@ pub(crate) fn cancel_matching(
 /// # Errors
 /// When the library can't be read.
 pub(crate) fn unfinished_download_dests(db: &Db) -> Result<Vec<PathBuf>, String> {
+    download_dests(db, &UNFINISHED)
+}
+
+/// Where every download job with one of `statuses` writes its files (each http step's
+/// `dest`).
+///
+/// # Errors
+/// When the library can't be read.
+pub(crate) fn download_dests(db: &Db, statuses: &[DownloadStatus]) -> Result<Vec<PathBuf>, String> {
     let mut out = Vec::new();
-    for job in db.list_download_jobs_by_status(&UNFINISHED)? {
+    for job in db.list_download_jobs_by_status(statuses)? {
         for step in db.list_download_steps(&job.id)? {
             if step.step_kind != DownloadStepKind::Http {
                 continue;

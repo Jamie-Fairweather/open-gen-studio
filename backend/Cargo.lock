@@ -2803,6 +2803,7 @@ version = "0.2.2"
 dependencies = [
  "arboard",
  "chrono",
+ "dirs",
  "image",
  "keyring",
  "log",

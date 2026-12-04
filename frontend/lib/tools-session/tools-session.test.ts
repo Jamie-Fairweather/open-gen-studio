@@ -25,6 +25,35 @@ describe("tools-session job ids", () => {
   })
 })
 
+describe("tools-session uploads", () => {
+  it("never saves an Image to Prompt upload, which is deleted at launch", () => {
+    const upload = "C:\\Lib\\prompt-tools\\upload_abc.png"
+    const parsed = parseToolsSessionFields({
+      imageToPrompt: { imagePath: upload, previewUrl: "asset://x" },
+    })
+    expect(parsed.imageToPrompt.imagePath).toBeNull()
+    expect(parsed.imageToPrompt.previewUrl).toBeNull()
+
+    const fromGallery = parseToolsSessionFields({
+      imageToPrompt: { imagePath: "C:/Lib/gallery/a.png", previewUrl: "p" },
+    }).imageToPrompt
+    expect(fromGallery.imagePath).toBe("C:/Lib/gallery/a.png")
+
+    const ser = serializeToolsSession({
+      imageToPrompt: { ...fromGallery, imagePath: upload, previewUrl: "p" },
+      promptEnhance: parseToolsSessionFields({}).promptEnhance,
+    })
+    expect(ser.imageToPrompt.imagePath).toBeNull()
+    expect(ser.imageToPrompt.previewUrl).toBeNull()
+    expect(
+      serializeToolsSession({
+        imageToPrompt: fromGallery,
+        promptEnhance: parseToolsSessionFields({}).promptEnhance,
+      }).imageToPrompt.imagePath
+    ).toBe("C:/Lib/gallery/a.png")
+  })
+})
+
 describe("tools-session", () => {
   it("rebuilds section editors from the saved result, not stale saved fields", () => {
     const parsed = parseToolsSessionFields({

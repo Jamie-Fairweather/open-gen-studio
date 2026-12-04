@@ -337,6 +337,29 @@ pub fn list_broken_loras(app: &AppHandle) -> Result<Vec<BrokenLoraPack>, String>
     Ok(out)
 }
 
+/// LoRA pack folders that couldn't be read, or the Official or Mine folder when it can't be
+/// found. Their files are missing from [`pack_files`], so a clean-up that deletes the files
+/// no pack lists must not run while this is non-empty.
+pub(crate) fn unreadable_packs(app: &AppHandle) -> Vec<String> {
+    let official = match official_dir(app) {
+        Ok(dir) => dir,
+        Err(e) => return vec![e],
+    };
+    let user = match user_dir(app) {
+        Ok(dir) => dir,
+        Err(e) => return vec![e],
+    };
+    [(official, "official"), (user, "user")]
+        .iter()
+        .flat_map(|(dir, source)| {
+            scan_root(dir, source)
+                .broken
+                .into_iter()
+                .map(move |b| dir.join(b.folder).display().to_string())
+        })
+        .collect()
+}
+
 /// Every downloadable variant file of an Official or Mine pack, for the install ledger's
 /// one-time back-fill. Variants with no URL or an unsafe path are left out.
 pub(crate) fn download_files(app: &AppHandle) -> Vec<KnownFile> {

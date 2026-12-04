@@ -136,8 +136,9 @@ pub fn run_image_to_prompt(
     );
     let _ = generate::free_vram(port);
 
-    let filename = stage_input_image(app, &args.image_path)?;
-    let workflow = build_workflow(format, target, &filename)?;
+    // Deleted from ComfyUI's input folder when this run ends, however it ends.
+    let staged = stage_input_image(app, &args.image_path)?;
+    let workflow = build_workflow(format, target, &staged.filename())?;
 
     if cancel.stop_requested() {
         return Err("cancelled".into());

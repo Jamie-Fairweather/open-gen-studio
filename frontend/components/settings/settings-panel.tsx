@@ -14,6 +14,7 @@ import { SettingsAboutCard } from "@/components/settings/settings-about-card"
 import { SettingsComfyCard } from "@/components/settings/settings-comfy-card"
 import { SettingsGpuCard } from "@/components/settings/settings-gpu-card"
 import { SettingsModelsCard } from "@/components/settings/settings-models-card"
+import { SettingsStorageCard } from "@/components/settings/settings-storage-card"
 import { SettingsTokenCard } from "@/components/settings/settings-token-card"
 import {
   isTauri,
@@ -64,6 +65,8 @@ type SettingsPanelProps = {
   civitaiTokenEnvVar?: string | null
   civitaiTokenReadError?: string | null
   gpu: GpuInfo | null
+  /** Storage just deleted Image to Prompt uploads; the panel drops one it was showing. */
+  onToolUploadsCleaned?: () => void
 }
 
 /** Settings page: hydrates GPU pins/vendor, persists NVIDIA override, and reinstalls Comfy when the vendor changes. */
@@ -96,6 +99,7 @@ export function SettingsPanel({
   civitaiTokenEnvVar,
   civitaiTokenReadError,
   gpu,
+  onToolUploadsCleaned,
 }: SettingsPanelProps) {
   const [pins, setPins] = useState<RuntimePinsStatus | null>(null)
   const [savedVendor, setSavedVendor] = useState<GpuVendor | null>(null)
@@ -184,6 +188,7 @@ export function SettingsPanel({
             onSaveNvidiaOverride={(next) => void saveNvidiaOverride(next)}
           />
           <SettingsModelsCard onBrowseModels={onBrowseModels} />
+          <SettingsStorageCard onUploadsCleaned={onToolUploadsCleaned} />
           <SettingsComfyCard
             comfy={comfy}
             comfyHealthy={comfyHealthy}

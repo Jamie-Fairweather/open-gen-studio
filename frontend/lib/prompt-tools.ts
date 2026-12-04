@@ -7,6 +7,16 @@ import {
 } from "@/lib/generated/bindings"
 import { isRecipeArch } from "@/lib/arch"
 
+/**
+ * True for an Image to Prompt upload (`{library}/prompt-tools/upload_*`): a copy the host
+ * deletes once the panel lets go of it and at the next launch, so it is never kept in the
+ * saved session. Gallery images and other picked files are not uploads.
+ */
+export function isToolUpload(path: string | null | undefined): boolean {
+  if (!path) return false
+  return /(^|\/)prompt-tools\/upload_[^/]+$/i.test(path.replace(/\\/g, "/"))
+}
+
 /** Prompt Tools format id — same closed set as the IPC `PromptFormat` enum. */
 export type PromptFormatId = PromptFormat
 /** Prompt Tools model-family target; `auto` lets the host pick from the recipe arch. */

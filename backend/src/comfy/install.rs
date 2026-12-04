@@ -174,6 +174,27 @@ mod portable_url_tests {
     }
 }
 
+/// `%USERPROFILE%\.ogs`, where installs too deep for pip keep their ComfyUI (`None` off
+/// Windows).
+pub fn short_tree_home() -> Option<PathBuf> {
+    install_placement::os_short_home()
+}
+
+/// ComfyUI trees the install in `runtimes_dir` keeps outside the library, in short folders
+/// under `short_home` ([`short_tree_home`]).
+pub fn external_portable_trees(runtimes_dir: &Path, short_home: Option<PathBuf>) -> Vec<PathBuf> {
+    PortableLayout::new(runtimes_dir, short_home).own_short_trees()
+}
+
+/// The ComfyUI archive kept after an install so Reinstall needn't download it again
+/// (`None` when it isn't on disk).
+pub fn kept_portable_archive(app: &AppHandle) -> Option<PathBuf> {
+    portable_kind_for_app(app)
+        .and_then(|kind| portable_archive_path(app, kind))
+        .ok()
+        .filter(|p| p.is_file())
+}
+
 pub fn portable_archive_path(app: &AppHandle, kind: PortableKind) -> Result<PathBuf, String> {
     Ok(crate::app_paths::app_data_dir(app)?
         .join("downloads")

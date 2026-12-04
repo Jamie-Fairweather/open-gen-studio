@@ -39,6 +39,21 @@ export const commands = {
    */
   collectDiagnostics: () => __TAURI_INVOKE<string>("collect_diagnostics"),
   relaunchApp: () => __TAURI_INVOKE<null>("relaunch_app"),
+  /**
+   *  "Remove all app data" (Settings > Storage): stop jobs, downloads and ComfyUI, close the
+   *  library, start the clean-up in a second copy of the app and quit. The clean-up waits for
+   *  this process to exit, since the database, ComfyUI and the WebView hold files open until
+   *  then (see `storage::wipe`). If it can't start, everything resumes.
+   */
+  removeAllAppData: () => __TAURI_INVOKE<null>("remove_all_app_data"),
+  /**
+   *  Settings > Storage: space by category, what can be freed, and where the app keeps data.
+   *  Walks the library, so it can take a few seconds on a large one.
+   */
+  getStorageReport: () => __TAURI_INVOKE<StorageReport>("get_storage_report"),
+  /**  Free one kind of space from the Storage view. */
+  cleanStorage: (kind: CleanupKind) =>
+    __TAURI_INVOKE<CleanupResult>("clean_storage", { kind }),
   listJobs: () => __TAURI_INVOKE<Job[]>("list_jobs"),
   /**
    *  One page of finished jobs, newest first, each with only its own gallery rows.
@@ -244,8 +259,18 @@ export const commands = {
    *  Unfinished jobs and installed files are untouched.
    */
   clearDownloadHistory: () => __TAURI_INVOKE<null>("clear_download_history"),
-  saveTempToolImage: (bytes: number[], ext: string) =>
-    __TAURI_INVOKE<string>("save_temp_tool_image", { bytes, ext }),
+  /**
+   *  Save an image the user dropped, pasted or picked for Image to Prompt; returns its path.
+   *  Only PNG, JPEG and WebP are accepted, judged by the bytes.
+   */
+  saveTempToolImage: (bytes: number[]) =>
+    __TAURI_INVOKE<string>("save_temp_tool_image", { bytes }),
+  /**
+   *  Delete an Image to Prompt upload the panel no longer shows. Paths that aren't uploads,
+   *  and uploads a queued job still reads, are left alone.
+   */
+  discardTempToolImage: (path: string) =>
+    __TAURI_INVOKE<null>("discard_temp_tool_image", { path }),
   /**  Queue image→prompt utility job; returns job immediately; result via jobs://progress. */
   runImageToPrompt: (args: RunImageToPromptArgs) =>
     __TAURI_INVOKE<Job>("run_image_to_prompt", { args }),
@@ -461,6 +486,29 @@ export type CivitaiLoraExpand = {
   variants: CivitaiExpandedVariant[]
   /**  CivitAI `baseModel` values we could not map to a RecipeArch. */
   skippedBaseModels: string[]
+}
+
+/**  Something Storage can free. */
+export type CleanupKind =
+  /**  Downloaded model files no Blueprint, LoRA or tool lists any more. */
+  | "orphanedModels"
+  /**  Image-to-Prompt uploads no queued job reads. */
+  | "uploads"
+  /**  Partial downloads nothing will resume, and old ones of paused downloads. */
+  | "partialDownloads"
+  /**  Old copies a data folder move couldn't delete. */
+  | "moveLeftovers"
+  /**  The ComfyUI archive kept so Reinstall needn't download it again. */
+  | "comfyArchive"
+
+/**  What a clean-up did. */
+export type CleanupResult = {
+  /**  Files or folders deleted. */
+  removed: number
+  /**  Bytes freed. */
+  freedBytes: number
+  /**  Ones that couldn't be deleted (in use, or no permission); they are offered again. */
+  failed: string[]
 }
 
 /**  Return type of `comfyui_status`. */
@@ -1404,6 +1452,53 @@ export type SetDataDirResult = {
   path: string
   needsRestart: boolean
   migrated: boolean
+}
+
+/**  Space one part of the library takes. */
+export type StorageCategory = {
+  /**  Which part. */
+  kind: StorageCategoryKind
+  /**  Bytes on disk. */
+  bytes: number
+}
+
+/**  A part of the library, as Storage groups it. */
+export type StorageCategoryKind =
+  /**  Model weights (`models/`). */
+  | "models"
+  /**  The ComfyUI runtime, including a tree kept under `%USERPROFILE%\.ogs`. */
+  | "runtime"
+  /**  Generated images and their previews. */
+  | "gallery"
+  /**  Installer downloads kept for reinstalling (the ComfyUI archive). */
+  | "downloads"
+  /**  Image-to-Prompt uploads. */
+  | "uploads"
+  /**  The database, Blueprints, LoRA packs, caches and temporary files. */
+  | "other"
+
+/**  One thing Storage can free, with what it would delete. */
+export type StorageCleanup = {
+  /**  What it is. */
+  kind: CleanupKind
+  /**  Bytes it frees. */
+  bytes: number
+  /**  The files or folders it deletes, as the user should see them. */
+  items: string[]
+}
+
+/**  The Storage view: space by category, what can be freed, and where the app keeps data. */
+export type StorageReport = {
+  /**  The library folder. */
+  libraryPath: string
+  /**  Space by category (largest first). */
+  categories: StorageCategory[]
+  /**  Sum of the categories. */
+  totalBytes: number
+  /**  What can be freed now; only kinds with something to free. */
+  cleanups: StorageCleanup[]
+  /**  Every place "Remove all app data" deletes from. */
+  dataLocations: string[]
 }
 
 export type SystemSpecs = {

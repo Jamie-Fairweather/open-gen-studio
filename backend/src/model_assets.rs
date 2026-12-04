@@ -128,6 +128,19 @@ impl InstalledModels {
         self.recorded_at_size(rel, meta.len())
     }
 
+    /// Every file the ledger recorded, as a path under the models folder (one per file,
+    /// whatever the case of its keys).
+    pub(crate) fn recorded_files(&self) -> Vec<PathBuf> {
+        let mut out: Vec<PathBuf> = self
+            .recorded
+            .values()
+            .filter_map(|r| r.keys.first())
+            .map(|key| key.split('/').collect())
+            .collect();
+        out.sort();
+        out
+    }
+
     /// The ledger keys for `rel` when its recorded size is `len`.
     fn recorded_at_size(&self, rel: &Path, len: u64) -> Option<&[String]> {
         let recorded = self.recorded.get(&file_identity(rel)?)?;

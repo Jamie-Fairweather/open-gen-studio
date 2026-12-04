@@ -31,6 +31,7 @@ mod safe_path;
 mod secrets;
 mod spellcheck;
 mod startup;
+mod storage;
 mod thumbnails;
 mod upscale;
 mod user_packs;
@@ -103,6 +104,14 @@ fn kill_leftover_comfy(app: &tauri::AppHandle) {
     }
 }
 
+/// Run a task the command line asks for instead of the app (`--remove-app-data`, from
+/// Settings > Storage and the Windows uninstaller). Returns the exit code, or `None` when
+/// the app should start normally.
+pub fn run_command_line_task() -> Option<i32> {
+    let args: Vec<String> = std::env::args().collect();
+    storage::run_from_command_line(&args)
+}
+
 /// Start the desktop app: window, DB, ComfyUI worker, and command handlers.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -153,6 +162,10 @@ pub fn run() {
             builder.mount_events(app);
 
             log::info!("Open Gen Studio {} starting", app.package_info().version);
+            // Where a new install's library goes by default; before the library opens.
+            if let Ok(local) = app.path().local_data_dir() {
+                app_paths::init_local_data_dir(local);
+            }
             // Never `?` here: an error from `setup` is a crash with no window. Library
             // problems get a Retry / Use default folder / Choose folder dialog instead.
             let (data_dir, db) = startup::open_library_or_exit(app.handle());
@@ -175,6 +188,8 @@ pub fn run() {
             if let Err(e) = gpu_jobs::restore_on_startup(app.handle()) {
                 log::warn!("GPU job restore: {e}");
             }
+            // Image-to-Prompt copies from earlier sessions; uploads a restored job reads stay.
+            prompt_tools::sweep_uploads(app.handle());
 
             // Saved remote sizes and gated answers, so the catalog lists without probing.
             blueprints::load_probe_caches(app.handle());

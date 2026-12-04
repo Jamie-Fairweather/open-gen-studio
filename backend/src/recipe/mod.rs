@@ -8,6 +8,7 @@ mod controls;
 mod defaults;
 mod graph;
 mod img2img;
+mod inpaint;
 mod lora;
 mod profile;
 mod upscale_tail;
@@ -34,9 +35,10 @@ pub(crate) use controls::{check_values, SEED_MAX};
 pub use controls::{synthetic_controls, typescript_saved_default_ranges_const, SavedDefaultRange};
 pub use defaults::{typescript_defaults_consts, ArchDefaults};
 pub use img2img::{
-    read_img2img, set_img2img_image, typescript_img2img_consts, Img2ImgRequest, RecipeFlow,
-    IMG2IMG_DENOISE_DEFAULT, IMG2IMG_KEY,
+    read_img2img, set_img2img_image, set_img2img_mask, typescript_img2img_consts, Img2ImgRequest,
+    RecipeFlow, IMG2IMG_DENOISE_DEFAULT, IMG2IMG_KEY,
 };
+pub use inpaint::typescript_inpaint_consts;
 pub use profile::{arch_profile, loras_compatible, typescript_profiles_const, ArchProfile};
 pub(crate) use values::{main_model_sha256, value_f64, value_i64};
 
@@ -49,16 +51,35 @@ use arch::{
 ///
 /// The job's flow ([`RecipeFlow::of_job`]) picks what the graph starts from: empty noise
 /// (txt2img), or the image `values.img2img` names (img2img, "Vary"), which a run stages into
-/// ComfyUI first ([`set_img2img_image`]). A `values.controlnet` control image (staged the
-/// same way, [`set_controlnet_image`]) steers the sampler on archs that take one. Number settings are checked against the
-/// Blueprint's control ranges first ([`check_values`]), so a negative seed or 0 steps fails
-/// here, not in ComfyUI.
+/// ComfyUI first ([`set_img2img_image`]), or only part of that image when it has a painted
+/// mask ([`set_img2img_mask`]) or an outpaint (inpaint). A `values.controlnet` control image
+/// (staged the same way, [`set_controlnet_image`]) steers the sampler on archs that take one.
+/// Number settings are checked against the Blueprint's control ranges first
+/// ([`check_values`]), so a negative seed or 0 steps fails here, not in ComfyUI.
 pub fn compile(manifest: &ManifestFile, values: &HashMap<String, Value>) -> Result<Value, String> {
     check_makes_images(manifest)?;
-    // Every arch compiler applies an img2img request itself (`finish_recipe`), so the flow
-    // only has to be one this compiler knows, with an image when it needs one.
-    RecipeFlow::of_job(&manifest.flow_type, values)?;
+    // Every arch compiler applies an img2img or inpaint request itself (`finish_recipe`), so
+    // the flow only has to be one this compiler knows, with an image when it needs one.
+    check_flow(manifest, values)?;
     compile_recipe(manifest, values)
+}
+
+/// The flow a generate of `manifest` compiles as ([`RecipeFlow::of_job`]), checked against
+/// its arch: an inpaint (a Vary with a mask or an outpaint) needs an arch whose profile
+/// takes one ([`ArchProfile::inpaint`]).
+///
+/// # Errors
+/// When the flow is not supported, gets less than it needs, or its arch can't inpaint.
+pub fn check_flow(
+    manifest: &ManifestFile,
+    values: &HashMap<String, Value>,
+) -> Result<RecipeFlow, String> {
+    let flow = RecipeFlow::of_job(&manifest.flow_type, values)?;
+    // An unknown arch is reported by the compile itself.
+    if let Some(arch) = RecipeArch::parse(&manifest.arch) {
+        inpaint::check_inpaint(&arch_profile(arch), values)?;
+    }
+    Ok(flow)
 }
 
 /// Error unless `manifest` is an image Blueprint: every arch compiler builds an image graph,

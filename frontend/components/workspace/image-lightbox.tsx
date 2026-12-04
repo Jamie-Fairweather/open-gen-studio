@@ -2,6 +2,7 @@
 
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 import {
+  BrushIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   ImageIcon,
@@ -63,6 +64,8 @@ type ImageLightboxProps = {
   onUpscale?: () => void
   /** Start the next Generate from the image shown (Vary), then close the viewer. */
   onVary?: () => void
+  /** Inpaint or outpaint the image shown: start from it and open the mask editor. */
+  onInpaint?: () => void
   /**
    * Show gallery image `id` in the viewer: the one the image shown was upscaled or
    * varied from (the info panel's "Made from" link).
@@ -110,6 +113,7 @@ export function ImageLightbox({
   onReuseSettings,
   onUpscale,
   onVary,
+  onInpaint,
   onShowSource,
 }: ImageLightboxProps) {
   // Shown by default so "what made this?" is never hidden; I or the button hides it.
@@ -349,7 +353,12 @@ export function ImageLightbox({
   const atMaxPixel = pixelZoom >= MAX_PIXEL_ZOOM - 0.001
   const showInfo = info !== null && infoOpen
   const hasImageActions = Boolean(
-    onImageToPrompt || onReusePrompt || onReuseSettings || onUpscale || onVary
+    onImageToPrompt ||
+    onReusePrompt ||
+    onReuseSettings ||
+    onUpscale ||
+    onVary ||
+    onInpaint
   )
 
   /** Run a hand-off action (its result lands in the Studio), then close. */
@@ -515,6 +524,20 @@ export function ImageLightbox({
                       onClick={() => handOff(onVary)}
                     >
                       <ShuffleIcon className="size-4" />
+                    </Button>
+                  </WithTooltip>
+                ) : null}
+                {onInpaint ? (
+                  <WithTooltip label="Inpaint or outpaint: paint what to change">
+                    <Button
+                      type="button"
+                      size="icon-sm"
+                      variant="ghost"
+                      className="size-9 rounded-full"
+                      aria-label="Inpaint or outpaint"
+                      onClick={() => handOff(onInpaint)}
+                    >
+                      <BrushIcon className="size-4" />
                     </Button>
                   </WithTooltip>
                 ) : null}

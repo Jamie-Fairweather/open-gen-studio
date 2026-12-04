@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it, vi } from "vitest"
-import { fireEvent, render, screen } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { expectNoAxeViolations } from "@/test/axe"
 
@@ -97,9 +97,91 @@ describe("StartImageControl", () => {
     expect(props.onFile).toHaveBeenCalled()
   })
 
+  it("opens the mask editor, and says when it inpaints or outpaints", async () => {
+    const onEditMask = vi.fn()
+    const onClearMask = vi.fn()
+    const props = { ...controlProps(), src: "asset://C:/gallery/a.png" }
+    const { rerender } = render(
+      <StartImageControl {...props} onEditMask={onEditMask} />
+    )
+    await userEvent.click(
+      screen.getByRole("button", { name: /Inpaint or outpaint/ })
+    )
+    expect(onEditMask).toHaveBeenCalled()
+    // A plain Vary has nothing to clear.
+    expect(
+      screen.queryByRole("button", { name: /Vary the whole image/ })
+    ).not.toBeInTheDocument()
+
+    rerender(
+      <StartImageControl
+        {...props}
+        strength={1}
+        mode="inpaint"
+        onEditMask={onEditMask}
+        onClearMask={onClearMask}
+      />
+    )
+    expect(screen.getByText("Inpaint · 100%")).toBeInTheDocument()
+    await userEvent.click(
+      screen.getByRole("button", { name: /Edit mask and canvas/ })
+    )
+    expect(onEditMask).toHaveBeenCalledTimes(2)
+    await userEvent.click(
+      screen.getByRole("button", { name: /Vary the whole image/ })
+    )
+    expect(onClearMask).toHaveBeenCalled()
+
+    rerender(
+      <StartImageControl
+        {...props}
+        mode="outpaint"
+        onEditMask={onEditMask}
+        onClearMask={onClearMask}
+      />
+    )
+    expect(screen.getByText("Outpaint · 60%")).toBeInTheDocument()
+  })
+
+  it("hides the mask editor where the Blueprint can't inpaint, and says a mask is not used", () => {
+    const props = { ...controlProps(), src: "asset://C:/gallery/a.png" }
+    const { rerender } = render(<StartImageControl {...props} />)
+    expect(
+      screen.queryByRole("button", { name: /Inpaint or outpaint/ })
+    ).not.toBeInTheDocument()
+
+    rerender(
+      <StartImageControl
+        {...props}
+        mode="inpaint"
+        archLabel="Dall-E"
+        onClearMask={vi.fn()}
+      />
+    )
+    // The whole image is varied there, and the chip says so.
+    expect(screen.getByText("Vary · 60%")).toBeInTheDocument()
+    expect(
+      screen.getByText(/Dall-E models can't repaint part of an image/)
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: /Vary the whole image/ })
+    ).toBeInTheDocument()
+  })
+
   it("has no axe violations", async () => {
     render(
       <StartImageControl {...controlProps()} src="asset://C:/gallery/a.png" />
+    )
+    await expectNoAxeViolations()
+    cleanup()
+    render(
+      <StartImageControl
+        {...controlProps()}
+        src="asset://C:/gallery/a.png"
+        mode="outpaint"
+        onEditMask={vi.fn()}
+        onClearMask={vi.fn()}
+      />
     )
     await expectNoAxeViolations()
   })

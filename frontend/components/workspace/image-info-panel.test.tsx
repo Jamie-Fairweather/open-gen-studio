@@ -30,6 +30,7 @@ const info: ImageInfo = {
   scheduler: null,
   loras: [],
   varyStrength: null,
+  varyMode: null,
   controlNet: null,
   source: null,
 }

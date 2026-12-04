@@ -9,13 +9,15 @@ const JOB_COLUMNS: &str = "id, status, kind, params_json, error, created_at, upd
 
 /// The paths in `jobs.params_json` (JSON pointers), stored relative to the library folder:
 /// an Upscale job's source image (`UpscaleImageParams::source_path`), an Image-to-Prompt
-/// job's image (`RunImageToPromptArgs::image_path`), and a generate's Vary start image and
-/// ControlNet control image (`GenerateParams::values`: `Img2ImgRequest::path` under
-/// `recipe::IMG2IMG_KEY`, `ControlNetRequest::path` under `recipe::CONTROLNET_KEY`).
+/// job's image (`RunImageToPromptArgs::image_path`), and a generate's Vary start image, its
+/// inpaint mask and ControlNet control image (`GenerateParams::values`: `Img2ImgRequest::path`
+/// and `Img2ImgRequest::mask_path` under `recipe::IMG2IMG_KEY`, `ControlNetRequest::path`
+/// under `recipe::CONTROLNET_KEY`).
 pub(super) const JOB_PATH_FIELDS: &[&str] = &[
     "/sourcePath",
     "/imagePath",
     "/values/img2img/path",
+    "/values/img2img/maskPath",
     "/values/controlnet/path",
 ];
 
@@ -464,6 +466,8 @@ pub(crate) mod tests {
                 path: "C:/c.png".into(),
                 denoise: Some(0.5),
                 source_id: None,
+                mask_path: None,
+                outpaint: None,
             })
             .unwrap(),
         );
@@ -498,9 +502,29 @@ pub(crate) mod tests {
             let found = JOB_PATH_FIELDS
                 .iter()
                 .filter_map(|field| value.pointer(field))
+                .filter(|v| !v.is_null())
                 .collect::<Vec<_>>();
             assert_eq!(found, vec![want], "{json}");
         }
+        // An inpaint's mask is a path too.
+        let mut values = std::collections::HashMap::new();
+        values.insert(
+            crate::recipe::IMG2IMG_KEY.into(),
+            serde_json::to_value(crate::recipe::Img2ImgRequest {
+                path: "C:/c.png".into(),
+                denoise: None,
+                source_id: None,
+                mask_path: Some("C:/e.png".into()),
+                outpaint: None,
+            })
+            .unwrap(),
+        );
+        let value: serde_json::Value = serde_json::from_str(&generate(values)).unwrap();
+        let found = JOB_PATH_FIELDS
+            .iter()
+            .filter_map(|field| value.pointer(field)?.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(found, vec!["C:/c.png", "C:/e.png"]);
     }
 
     #[test]

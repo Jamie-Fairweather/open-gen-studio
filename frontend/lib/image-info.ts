@@ -6,7 +6,13 @@ import {
   type ControlType,
 } from "@/lib/controlnet"
 import type { GalleryRecipe, LoraPack } from "@/lib/host"
-import { formatVaryStrength, varyStrengthOf } from "@/lib/vary"
+import {
+  VARY_MODE_LABEL,
+  formatVaryStrength,
+  varyModeOf,
+  varyStrengthOf,
+  type VaryMode,
+} from "@/lib/vary"
 
 /** A LoRA an image was made with, named for people (its pack name when installed). */
 export type ImageInfoLora = { name: string; strength: number }
@@ -40,6 +46,8 @@ export type ImageInfo = {
   loras: ImageInfoLora[]
   /** How much of its start image a Vary redrew (0.05 to 1); null when made from noise. */
   varyStrength: number | null
+  /** What its start image did (a Vary, an inpaint or an outpaint); null when made from noise. */
+  varyMode: VaryMode | null
   /** What its ControlNet control image showed, and how strongly; null without one. */
   controlNet: { controlType: ControlType; strength: number } | null
   /** The gallery image it was made from; null when it was made from scratch. */
@@ -140,6 +148,7 @@ export function imageInfo(
     scheduler: text(v.scheduler),
     loras: lorasOf(v.loras, loraPacks),
     varyStrength: varyStrengthOf(v),
+    varyMode: varyModeOf(v),
     controlNet: controlNetOf(v),
     source: sourceOf(recipe),
   }
@@ -177,7 +186,7 @@ export function imageInfoRows(info: ImageInfo): ImageInfoRow[] {
       : null
   )
   add(
-    "Vary",
+    VARY_MODE_LABEL[info.varyMode ?? "vary"],
     info.varyStrength === null
       ? null
       : `${formatVaryStrength(info.varyStrength)} changed`

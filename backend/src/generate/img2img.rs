@@ -47,8 +47,20 @@ fn start_image_file(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
     )
 }
 
-/// Refuse a Vary whose settings are not valid or whose start image can't be read, so it fails
-/// when it is queued instead of when its turn comes. A generate with no start image passes.
+/// The inpaint mask's file (see [`input_image_file`]): the Studio saves a painted mask as an
+/// upload.
+fn mask_file(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
+    input_image_file(
+        app,
+        path,
+        "The inpaint mask is gone. Paint it again.",
+        "Inpaint can only use a mask painted in the app.",
+    )
+}
+
+/// Refuse a Vary whose settings are not valid or whose start image (or inpaint mask) can't be
+/// read, so it fails when it is queued instead of when its turn comes. A generate with no
+/// start image passes.
 ///
 /// # Errors
 /// What is wrong, in plain words.
@@ -58,27 +70,40 @@ pub(super) fn check_start_image(
 ) -> Result<(), String> {
     if let Some(request) = crate::recipe::read_img2img(values)? {
         start_image_file(app, &request.path)?;
+        if let Some(mask) = request.mask() {
+            mask_file(app, mask)?;
+        }
     }
     Ok(())
 }
 
-/// Copy the job's start image (if any) into ComfyUI's input folder and name the copy in
-/// `values.img2img`, ready for [`crate::recipe::compile`]. The copy is deleted when the
-/// returned [`StagedInput`] drops, so keep it until the run ends.
+/// Copy the job's start image (if any) and its inpaint mask (if any) into ComfyUI's input
+/// folder and name the copies in `values.img2img`, ready for [`crate::recipe::compile`]. The
+/// mask is written at the start image's size, so the graph can lay it over the image pixel
+/// for pixel. The copies are deleted when the returned [`StagedInput`]s drop, so keep them
+/// until the run ends.
 ///
 /// # Errors
-/// When the Vary settings are not valid, or the start image can't be read or copied.
+/// When the Vary settings are not valid, or the start image or mask can't be read or copied.
 pub(super) fn stage_start_image(
     app: &AppHandle,
     values: &mut HashMap<String, serde_json::Value>,
-) -> Result<Option<StagedInput>, String> {
+) -> Result<Vec<StagedInput>, String> {
     let Some(request) = crate::recipe::read_img2img(values)? else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     let file = start_image_file(app, &request.path)?;
-    let staged = crate::prompt_tools::stage_img2img_input(app, &file)?;
-    crate::recipe::set_img2img_image(values, &staged.filename())?;
-    Ok(Some(staged))
+    let image = crate::prompt_tools::stage_img2img_input(app, &file)?;
+    crate::recipe::set_img2img_image(values, &image.filename())?;
+    let mut staged = vec![image];
+    if let Some(mask) = request.mask() {
+        let mask = mask_file(app, mask)?;
+        let size = crate::prompt_tools::displayed_size(&file)?;
+        let mask = crate::prompt_tools::stage_mask_input(app, &mask, size)?;
+        crate::recipe::set_img2img_mask(values, &mask.filename())?;
+        staged.push(mask);
+    }
+    Ok(staged)
 }
 
 /// The gallery row a Vary started from, for the new image's record.

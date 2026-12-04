@@ -31,6 +31,7 @@ export function useGalleryRailProps() {
       openImageToPrompt: s.openImageToPrompt,
       onUpscale: s.openUpscaleDialog,
       onVary: s.handleVaryGalleryImage,
+      onInpaint: s.handleInpaintGalleryImage,
       onShowSource: s.handleShowGallerySource,
       hasMore: Boolean(selectTabGalleryPaging(s)?.next),
       // Every image on the tab under the filter, loaded or not.

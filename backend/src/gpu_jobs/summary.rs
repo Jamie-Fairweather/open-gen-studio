@@ -120,13 +120,20 @@ fn img2img_of<'a>(field: impl Fn(&str) -> Option<&'a Value>) -> Option<&'a Value
     field(crate::recipe::IMG2IMG_KEY).filter(|v| v.is_object())
 }
 
-/// `vary 60%`: how much of its start image a Vary redrew.
+/// `vary 60%`: how much of its start image a Vary redrew. An inpaint (a mask) says
+/// `inpaint 100%`, an outpaint `outpaint 100%`.
 fn vary_label(img2img: &Value) -> String {
     let denoise = img2img
         .get("denoise")
         .and_then(Value::as_f64)
         .unwrap_or(crate::recipe::IMG2IMG_DENOISE_DEFAULT);
-    format!("vary {}%", (denoise * 100.0).round() as i64)
+    let request = serde_json::from_value::<crate::recipe::Img2ImgRequest>(img2img.clone()).ok();
+    let kind = match &request {
+        Some(r) if r.growth().is_some() => "outpaint",
+        Some(r) if r.mask().is_some() => "inpaint",
+        _ => "vary",
+    };
+    format!("{kind} {}%", (denoise * 100.0).round() as i64)
 }
 
 /// `controlnet depth`: what a generate's control image showed, when it had one (`None` for a
@@ -388,6 +395,29 @@ mod tests {
         );
         let plain = history_summary(JobKind::Generate, JobStatus::Failed, cleared, None);
         assert_eq!(plain.input_image_path, None);
+    }
+
+    #[test]
+    fn an_inpaint_or_outpaint_says_so() {
+        let meta = |img2img: &str| {
+            let params = format!(r#"{{"blueprintId":"b","values":{{"img2img":{img2img}}}}}"#);
+            summarize_params(JobKind::Generate, &params).1
+        };
+        assert_eq!(
+            meta(r#"{"path":"a.png","denoise":1,"maskPath":"m.png"}"#).as_deref(),
+            Some("inpaint 100%")
+        );
+        assert_eq!(
+            meta(r#"{"path":"a.png","denoise":0.8,"maskPath":"m.png","outpaint":{"left":64}}"#)
+                .as_deref(),
+            Some("outpaint 80%")
+        );
+        // A blank mask and an outpaint of nothing are a plain Vary.
+        assert_eq!(
+            meta(r#"{"path":"a.png","denoise":0.5,"maskPath":"","outpaint":{"left":0}}"#)
+                .as_deref(),
+            Some("vary 50%")
+        );
     }
 
     #[test]

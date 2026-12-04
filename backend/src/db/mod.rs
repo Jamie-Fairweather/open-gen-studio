@@ -227,6 +227,10 @@ mod tests {
         let session = serde_json::json!({
             "v": 1,
             "imageToPrompt": { "imagePath": at(r"gallery\2026-01-01\a.png") },
+            "startImage": {
+                "path": at(r"prompt-tools\upload_start.png"),
+                "maskPath": at(r"prompt-tools\upload_mask.png"),
+            },
         });
         db.set_setting(SettingKey::StudioSession.as_str(), &session.to_string())
             .unwrap();
@@ -278,6 +282,19 @@ mod tests {
         assert_eq!(
             session["imageToPrompt"]["imagePath"],
             at(r"gallery\2026-01-01\a.png")
+        );
+        // The Vary start image and its mask follow too, and the upload sweep keeps them.
+        assert_eq!(
+            session["startImage"]["path"],
+            at(r"prompt-tools\upload_start.png")
+        );
+        assert_eq!(
+            db.studio_session_paths().unwrap(),
+            vec![
+                at(r"gallery\2026-01-01\a.png"),
+                at(r"prompt-tools\upload_start.png"),
+                at(r"prompt-tools\upload_mask.png"),
+            ]
         );
         let listed: std::collections::HashMap<_, _> =
             db.list_settings().unwrap().into_iter().collect();

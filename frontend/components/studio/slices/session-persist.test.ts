@@ -51,6 +51,8 @@ function source(
     selectedGalleryId: null,
     followLive: true,
     batchCount: 1,
+    startImage: null,
+    varyStrength: 0.6,
     imageToPrompt: {
       imagePath: null,
       previewUrl: null,

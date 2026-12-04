@@ -4,7 +4,8 @@
 //! For an img2img job, [`finish_with_img2img`] loads the start image, scales and crops it to
 //! the job's size, and encodes it in that latent's place. The sampler then only redraws the
 //! last `denoise` part of its schedule, so the result keeps the start image's layout and
-//! colours; at denoise 1 it is a new image.
+//! colours; at denoise 1 it is a new image. A Vary with a painted mask or an outpaint
+//! repaints only part of the image ([`super::inpaint`]).
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -12,6 +13,7 @@ use specta::Type;
 use std::collections::HashMap;
 
 use super::graph::{link_from_input, next_node_id};
+use super::inpaint::{encode_with_mask, insert_node, repaint_inputs, OutpaintRequest};
 use super::upscale_tail::{denoise_schedule_steps, RecipeWiring};
 use super::values::value_i64;
 
@@ -21,6 +23,10 @@ pub const IMG2IMG_KEY: &str = "img2img";
 /// Key under `values.img2img` naming the start image's copy in ComfyUI's `input` folder.
 /// Only the run sets it ([`set_img2img_image`]); the Studio sends a path.
 const STAGED_IMAGE_KEY: &str = "image";
+
+/// Key under `values.img2img` naming the painted mask's copy in ComfyUI's `input` folder.
+/// Only the run sets it ([`set_img2img_mask`]); the Studio sends `maskPath`.
+const STAGED_MASK_KEY: &str = "maskImage";
 
 /// Lowest denoise a Vary takes: below it the sampler changes next to nothing.
 pub const IMG2IMG_DENOISE_MIN: f64 = 0.05;
@@ -39,17 +45,25 @@ pub enum RecipeFlow {
     Txt2Img,
     /// An existing image, partly redrawn ([`Img2ImgRequest`]).
     Img2Img,
+    /// An existing image, redrawn only under a painted mask or in an outpaint's new border
+    /// ([`Img2ImgRequest::repaints`]).
+    Inpaint,
 }
 
 impl RecipeFlow {
     /// Every flow a Blueprint's `flowType` may name.
-    pub const ALL: &'static [RecipeFlow] = &[RecipeFlow::Txt2Img, RecipeFlow::Img2Img];
+    pub const ALL: &'static [RecipeFlow] = &[
+        RecipeFlow::Txt2Img,
+        RecipeFlow::Img2Img,
+        RecipeFlow::Inpaint,
+    ];
 
     /// The `flowType` id.
     pub fn as_str(self) -> &'static str {
         match self {
             RecipeFlow::Txt2Img => "txt2img",
             RecipeFlow::Img2Img => "img2img",
+            RecipeFlow::Inpaint => "inpaint",
         }
     }
 
@@ -58,6 +72,7 @@ impl RecipeFlow {
         match flow_type.trim() {
             "" | "txt2img" => Some(RecipeFlow::Txt2Img),
             "img2img" => Some(RecipeFlow::Img2Img),
+            "inpaint" => Some(RecipeFlow::Inpaint),
             _ => None,
         }
     }
@@ -72,11 +87,13 @@ impl RecipeFlow {
     }
 
     /// The flow a job compiles as. Any recipe can start from an image, so a job that sends
-    /// `values.img2img` is img2img whatever its Blueprint's `flowType`; a Blueprint whose
-    /// `flowType` is `img2img` needs one.
+    /// `values.img2img` is img2img whatever its Blueprint's `flowType`, and inpaint when that
+    /// image has a mask or an outpaint. A Blueprint whose `flowType` is `img2img` needs an
+    /// image; one whose `flowType` is `inpaint` needs an image with a mask or an outpaint.
     ///
     /// # Errors
-    /// When `flow_type` is not a supported flow, or an `img2img` Blueprint gets no image.
+    /// When `flow_type` is not a supported flow, `values.img2img` is not valid, or the
+    /// Blueprint's flow gets less than it needs.
     pub fn of_job(flow_type: &str, values: &HashMap<String, Value>) -> Result<Self, String> {
         let declared = Self::parse(flow_type).ok_or_else(|| {
             format!(
@@ -85,15 +102,21 @@ impl RecipeFlow {
                 Self::supported_list()
             )
         })?;
-        if has_img2img(values) {
-            return Ok(RecipeFlow::Img2Img);
-        }
-        if declared == RecipeFlow::Img2Img {
-            return Err(
+        let flow = match read_img2img(values)? {
+            Some(request) if request.repaints() => RecipeFlow::Inpaint,
+            Some(_) => RecipeFlow::Img2Img,
+            None => RecipeFlow::Txt2Img,
+        };
+        match (declared, flow) {
+            (RecipeFlow::Img2Img | RecipeFlow::Inpaint, RecipeFlow::Txt2Img) => Err(
                 "This Blueprint starts from an image. Pick one to start from first.".into(),
-            );
+            ),
+            (RecipeFlow::Inpaint, RecipeFlow::Img2Img) => Err(
+                "This Blueprint repaints part of an image. Paint a mask or extend the canvas first."
+                    .into(),
+            ),
+            _ => Ok(flow),
         }
-        Ok(RecipeFlow::Txt2Img)
     }
 }
 
@@ -112,6 +135,15 @@ pub struct Img2ImgRequest {
     /// links back to it.
     #[serde(default)]
     pub source_id: Option<String>,
+    /// Inpaint: a mask the user painted over the image (white is repainted, black is kept),
+    /// saved by `save_temp_tool_image`. It may be any size; the run scales it to the image.
+    /// Missing or empty repaints the whole image (a plain Vary).
+    #[serde(default)]
+    pub mask_path: Option<String>,
+    /// Outpaint: grow the canvas around the image and paint the new border. An outpaint
+    /// that adds nothing is none.
+    #[serde(default)]
+    pub outpaint: Option<OutpaintRequest>,
 }
 
 impl Img2ImgRequest {
@@ -119,11 +151,22 @@ impl Img2ImgRequest {
     pub fn denoise_or_default(&self) -> f64 {
         self.denoise.unwrap_or(IMG2IMG_DENOISE_DEFAULT)
     }
-}
 
-/// True when `values` asks for img2img (has a `values.img2img` that is not null).
-fn has_img2img(values: &HashMap<String, Value>) -> bool {
-    values.get(IMG2IMG_KEY).is_some_and(|v| !v.is_null())
+    /// The painted mask's path, when there is one.
+    pub fn mask(&self) -> Option<&str> {
+        self.mask_path.as_deref().filter(|p| !p.trim().is_empty())
+    }
+
+    /// The outpaint, when it grows the canvas.
+    pub fn growth(&self) -> Option<&OutpaintRequest> {
+        self.outpaint.as_ref().filter(|o| o.grows())
+    }
+
+    /// True when only part of the image is repainted: it has a mask or an outpaint
+    /// ([`RecipeFlow::Inpaint`]).
+    pub fn repaints(&self) -> bool {
+        self.mask().is_some() || self.growth().is_some()
+    }
 }
 
 /// Read and check `values.img2img`: `None` when the job starts from noise.
@@ -145,6 +188,9 @@ pub fn read_img2img(values: &HashMap<String, Value>) -> Result<Option<Img2ImgReq
             "Vary strength must be between {IMG2IMG_DENOISE_MIN} and {IMG2IMG_DENOISE_MAX}, not {d}"
         ));
     }
+    if let Some(outpaint) = &request.outpaint {
+        outpaint.check()?;
+    }
     Ok(Some(request))
 }
 
@@ -165,24 +211,76 @@ pub fn set_img2img_image(
     Ok(())
 }
 
-/// The staged image and denoise an img2img job compiles with; `None` for txt2img.
-fn staged_img2img(values: &HashMap<String, Value>) -> Result<Option<(String, f64)>, String> {
+/// Name `filename` (the painted mask's copy in ComfyUI's `input` folder) as the mask the
+/// job's inpaint reads. Only a generate's run calls this, after staging the mask.
+///
+/// # Errors
+/// When `values.img2img` is missing or not an object.
+pub fn set_img2img_mask(values: &mut HashMap<String, Value>, filename: &str) -> Result<(), String> {
+    let request = values
+        .get_mut(IMG2IMG_KEY)
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| "no image to start from".to_string())?;
+    request.insert(STAGED_MASK_KEY.into(), json!(filename));
+    Ok(())
+}
+
+/// What an img2img job compiles with once the run has staged its files.
+#[derive(Debug, PartialEq)]
+struct StagedImg2Img {
+    request: Img2ImgRequest,
+    /// The start image's copy in ComfyUI's `input` folder.
+    image: String,
+    /// The painted mask's copy, when the request has a mask.
+    mask: Option<String>,
+}
+
+/// The staged file named under `key` in `values.img2img`, or `missing` as the error.
+fn staged_file(
+    values: &HashMap<String, Value>,
+    key: &str,
+    missing: &str,
+) -> Result<String, String> {
+    values
+        .get(IMG2IMG_KEY)
+        .and_then(|v| v.get(key))
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| missing.to_string())
+}
+
+/// The request and its staged image (and mask) an img2img job compiles with; `None` for
+/// txt2img.
+fn staged_img2img(values: &HashMap<String, Value>) -> Result<Option<StagedImg2Img>, String> {
     let Some(request) = read_img2img(values)? else {
         return Ok(None);
     };
-    let image = values
-        .get(IMG2IMG_KEY)
-        .and_then(|v| v.get(STAGED_IMAGE_KEY))
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .ok_or_else(|| "The image to start from was not loaded into ComfyUI.".to_string())?;
-    Ok(Some((image.to_string(), request.denoise_or_default())))
+    let image = staged_file(
+        values,
+        STAGED_IMAGE_KEY,
+        "The image to start from was not loaded into ComfyUI.",
+    )?;
+    let mask = match request.mask() {
+        Some(_) => Some(staged_file(
+            values,
+            STAGED_MASK_KEY,
+            "The inpaint mask was not loaded into ComfyUI.",
+        )?),
+        None => None,
+    };
+    Ok(Some(StagedImg2Img {
+        request,
+        image,
+        mask,
+    }))
 }
 
 /// Start the graph from the job's img2img image, when it has one: `LoadImage` ->
 /// `ImageScale` (to the empty latent's size, centre-cropped to its shape) -> `VAEEncode`
 /// in the empty latent's place, and the sampler redraws only `denoise` of its schedule.
-/// A txt2img job's graph is returned unchanged.
+/// With a mask or an outpaint, the image is padded first and only the masked part is
+/// repainted ([`super::inpaint`]). A txt2img job's graph is returned unchanged.
 ///
 /// # Errors
 /// When `values.img2img` is not valid or not staged, or the wiring names a missing node.
@@ -191,9 +289,10 @@ pub(crate) fn finish_with_img2img(
     values: &HashMap<String, Value>,
     wiring: &RecipeWiring,
 ) -> Result<Value, String> {
-    let Some((image, denoise)) = staged_img2img(values)? else {
+    let Some(staged) = staged_img2img(values)? else {
         return Ok(graph);
     };
+    let denoise = staged.request.denoise_or_default();
     let obj = graph
         .as_object_mut()
         .ok_or_else(|| "compile graph is not an object".to_string())?;
@@ -210,14 +309,21 @@ pub(crate) fn finish_with_img2img(
     };
     let (width, height) = (size("width")?, size("height")?);
 
-    let load_key = next_node_id(obj, IMG2IMG_FIRST_NODE).to_string();
-    obj.insert(
-        load_key.clone(),
-        json!({ "class_type": "LoadImage", "inputs": { "image": image } }),
+    let load_key = insert_node(
+        obj,
+        IMG2IMG_FIRST_NODE,
+        json!({ "class_type": "LoadImage", "inputs": { "image": staged.image } }),
     );
-    let scale_key = next_node_id(obj, IMG2IMG_FIRST_NODE).to_string();
-    obj.insert(
-        scale_key.clone(),
+    let (pixels, repaint) = repaint_inputs(
+        obj,
+        IMG2IMG_FIRST_NODE,
+        (load_key, 0),
+        staged.request.growth(),
+        staged.mask.as_deref(),
+    );
+    let scale_key = insert_node(
+        obj,
+        IMG2IMG_FIRST_NODE,
         json!({
             "class_type": "ImageScale",
             "inputs": {
@@ -225,21 +331,33 @@ pub(crate) fn finish_with_img2img(
                 "width": width,
                 "height": height,
                 "crop": "center",
-                "image": [load_key, 0]
+                "image": [pixels.0, pixels.1]
             }
         }),
     );
-    // Same slot (LATENT at output 0), so the sampler's `latent_image` link stays as it is.
-    obj.insert(
-        wiring.latent_id.to_string(),
-        json!({
-            "class_type": "VAEEncode",
-            "inputs": {
-                "pixels": [scale_key, 0],
-                "vae": [wiring.vae.0, wiring.vae.1]
-            }
-        }),
-    );
+    match repaint {
+        Some(mask) => encode_with_mask(
+            obj,
+            IMG2IMG_FIRST_NODE,
+            wiring,
+            (scale_key, 0),
+            mask,
+            (width, height),
+        )?,
+        // Same slot (LATENT at output 0), so the sampler's `latent_image` link stays as it is.
+        None => {
+            obj.insert(
+                wiring.latent_id.to_string(),
+                json!({
+                    "class_type": "VAEEncode",
+                    "inputs": {
+                        "pixels": [scale_key, 0],
+                        "vae": [wiring.vae.0, wiring.vae.1]
+                    }
+                }),
+            );
+        }
+    }
 
     set_sampler_denoise(obj, wiring.sampler_id, denoise)?;
     Ok(graph)
@@ -352,11 +470,38 @@ mod tests {
             Ok(RecipeFlow::Txt2Img)
         );
 
-        let err = RecipeFlow::of_job("inpaint", &vary).unwrap_err();
+        let err = RecipeFlow::of_job("edit", &vary).unwrap_err();
         assert_eq!(
             err,
-            "unsupported flowType 'inpaint' (supported: txt2img, img2img)"
+            "unsupported flowType 'edit' (supported: txt2img, img2img, inpaint)"
         );
+    }
+
+    #[test]
+    fn a_mask_or_an_outpaint_makes_the_job_an_inpaint() {
+        let masked = with(json!({ "path": "a.png", "maskPath": "C:/uploads/m.png" }));
+        let grown = with(json!({ "path": "a.png", "outpaint": { "right": 256 } }));
+        let vary = with(json!({ "path": "a.png", "maskPath": " ", "outpaint": {} }));
+        for declared in ["", "txt2img", "img2img", "inpaint"] {
+            assert_eq!(
+                RecipeFlow::of_job(declared, &masked),
+                Ok(RecipeFlow::Inpaint)
+            );
+            assert_eq!(
+                RecipeFlow::of_job(declared, &grown),
+                Ok(RecipeFlow::Inpaint)
+            );
+        }
+        // A blank mask and an outpaint of nothing are none: a plain Vary.
+        assert_eq!(RecipeFlow::of_job("", &vary), Ok(RecipeFlow::Img2Img));
+        let err = RecipeFlow::of_job("inpaint", &vary).unwrap_err();
+        assert!(err.contains("repaints part of an image"), "{err}");
+        let err = RecipeFlow::of_job("inpaint", &HashMap::new()).unwrap_err();
+        assert!(err.contains("starts from an image"), "{err}");
+        // A bad request fails the flow, not just the compile.
+        let bad = with(json!({ "path": "a.png", "outpaint": { "top": 99999 } }));
+        let err = RecipeFlow::of_job("", &bad).unwrap_err();
+        assert!(err.contains("at most 2048 pixels"), "{err}");
     }
 
     #[test]
@@ -406,12 +551,22 @@ mod tests {
         let err = staged_img2img(&values).unwrap_err();
         assert!(err.contains("not loaded into ComfyUI"), "{err}");
         set_img2img_image(&mut values, "oga_img2img_1.png").unwrap();
-        assert_eq!(
-            staged_img2img(&values),
-            Ok(Some(("oga_img2img_1.png".to_string(), 0.4)))
-        );
+        let staged = staged_img2img(&values).unwrap().unwrap();
+        assert_eq!(staged.image, "oga_img2img_1.png");
+        assert_eq!(staged.mask, None);
+        assert_eq!(staged.request.denoise_or_default(), 0.4);
         assert_eq!(staged_img2img(&HashMap::new()), Ok(None));
         assert!(set_img2img_image(&mut HashMap::new(), "a.png").is_err());
+        assert!(set_img2img_mask(&mut HashMap::new(), "m.png").is_err());
+
+        // A mask must be staged too.
+        let mut values = with(json!({ "path": "a.png", "maskPath": "C:/uploads/m.png" }));
+        set_img2img_image(&mut values, "oga_img2img_2.png").unwrap();
+        let err = staged_img2img(&values).unwrap_err();
+        assert!(err.contains("inpaint mask was not loaded"), "{err}");
+        set_img2img_mask(&mut values, "oga_mask_2.png").unwrap();
+        let staged = staged_img2img(&values).unwrap().unwrap();
+        assert_eq!(staged.mask.as_deref(), Some("oga_mask_2.png"));
     }
 
     #[test]
@@ -420,16 +575,36 @@ mod tests {
             path: "C:/gallery/a.png".into(),
             denoise: Some(0.35),
             source_id: None,
+            mask_path: None,
+            outpaint: None,
         };
         let sent = serde_json::to_value(&request).unwrap();
         assert_eq!(
             sent,
-            json!({ "path": "C:/gallery/a.png", "denoise": 0.35, "sourceId": null })
+            json!({
+                "path": "C:/gallery/a.png",
+                "denoise": 0.35,
+                "sourceId": null,
+                "maskPath": null,
+                "outpaint": null
+            })
         );
         assert_eq!(read_img2img(&with(sent)), Ok(Some(request.clone())));
-        // The Studio leaves `sourceId` out for a dropped image.
+        // The Studio leaves `sourceId`, `maskPath` and `outpaint` out when it has none.
         let dropped = json!({ "path": "C:/gallery/a.png", "denoise": 0.35 });
         assert_eq!(read_img2img(&with(dropped)), Ok(Some(request)));
+
+        let inpaint = json!({
+            "path": "C:/gallery/a.png",
+            "maskPath": "C:/uploads/m.png",
+            "outpaint": { "left": 64, "bottom": 128, "feathering": 24 }
+        });
+        let read = read_img2img(&with(inpaint)).unwrap().unwrap();
+        assert_eq!(read.mask(), Some("C:/uploads/m.png"));
+        let growth = read.growth().unwrap();
+        assert_eq!((growth.left, growth.top, growth.bottom), (64, 0, 128));
+        assert_eq!(growth.feathering_or_default(), 24);
+        assert!(read.repaints());
     }
 
     #[test]

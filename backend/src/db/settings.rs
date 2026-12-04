@@ -84,15 +84,37 @@ impl SettingKey {
     }
 }
 
+/// The paths in the Studio session (JSON pointers): the image Image-to-Prompt last had open
+/// (`imageToPrompt.imagePath`, written by `frontend/lib/tools-session/persist.ts`), and the
+/// Vary start image and its inpaint mask (`startImage.path`, `startImage.maskPath`, written
+/// by `frontend/lib/blueprint-session/image-persist.ts`).
+const STUDIO_SESSION_PATH_FIELDS: &[&str] = &[
+    "/imageToPrompt/imagePath",
+    "/startImage/path",
+    "/startImage/maskPath",
+];
+
 /// The paths in setting `key`'s JSON value (JSON pointers), stored relative to the library
-/// folder. Only the Studio session holds one: the image Image-to-Prompt last had open
-/// (`imageToPrompt.imagePath`, written by `frontend/lib/tools-session/persist.ts`).
+/// folder. Only the Studio session holds any ([`STUDIO_SESSION_PATH_FIELDS`]).
 pub(super) fn setting_path_fields(key: &str) -> &'static [&'static str] {
     if key == SettingKey::StudioSession.as_str() {
-        &["/imageToPrompt/imagePath"]
+        STUDIO_SESSION_PATH_FIELDS
     } else {
         &[]
     }
+}
+
+/// The paths set in a Studio session's JSON (`session`), skipping empty and missing ones.
+fn session_paths_in(session: &str) -> Vec<String> {
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(session) else {
+        return Vec::new();
+    };
+    STUDIO_SESSION_PATH_FIELDS
+        .iter()
+        .filter_map(|field| json.pointer(field)?.as_str())
+        .filter(|p| !p.trim().is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 impl Db {
@@ -141,6 +163,20 @@ impl Db {
         Ok(())
     }
 
+    /// The image files the saved Studio session shows (the Vary start image and its inpaint
+    /// mask, the Image-to-Prompt image), resolved under the library folder. The upload sweep
+    /// keeps them, so the session still shows them after a restart. Empty when no session
+    /// is saved or it is not valid JSON.
+    ///
+    /// # Errors
+    /// When the settings table can't be read.
+    pub fn studio_session_paths(&self) -> Result<Vec<String>, String> {
+        Ok(self
+            .get_setting(SettingKey::StudioSession.as_str())?
+            .map(|session| session_paths_in(&session))
+            .unwrap_or_default())
+    }
+
     pub fn delete_setting(&self, key: &str) -> Result<(), String> {
         self.conn
             .execute("DELETE FROM settings WHERE key = ?1", params![key])
@@ -160,6 +196,31 @@ mod tests {
             assert_eq!(sent, serde_json::json!(key.as_str()), "{key:?}");
             let back: SettingKey = serde_json::from_value(sent).unwrap();
             assert_eq!(back, *key);
+        }
+    }
+
+    #[test]
+    fn a_session_names_only_the_paths_it_sets() {
+        let full = serde_json::json!({
+            "v": 1,
+            "imageToPrompt": { "imagePath": null },
+            "startImage": { "path": "C:/lib/a.png", "maskPath": "C:/lib/m.png", "sourceId": "g1" },
+        });
+        assert_eq!(
+            session_paths_in(&full.to_string()),
+            vec!["C:/lib/a.png".to_string(), "C:/lib/m.png".to_string()]
+        );
+        let no_mask =
+            serde_json::json!({ "startImage": { "path": "C:/lib/a.png", "maskPath": "" } });
+        assert_eq!(session_paths_in(&no_mask.to_string()), vec!["C:/lib/a.png"]);
+        for junk in [
+            "",
+            "not json",
+            "[]",
+            r#"{"startImage":null}"#,
+            r#"{"startImage":{"path":7}}"#,
+        ] {
+            assert!(session_paths_in(junk).is_empty(), "{junk}");
         }
     }
 

@@ -53,8 +53,16 @@ const UNPACK_HEADROOM_BYTES: u64 = 1 << 30;
 const DOWNLOAD_ESTIMATE_BYTES: u64 = 2_200_000_000;
 
 /// A low guess at a portable's unpacked size for when its archive isn't here yet to say. The
-/// extract step checks the real size before it unpacks anything.
-const UNPACKED_ESTIMATE_BYTES: u64 = 5_000_000_000;
+/// extract step checks the real size before it unpacks anything. Rounded down from the
+/// v0.46.0 archives: NVIDIA 4.57 GB, NVIDIA cu126 5.74 GB, AMD 6.32 GB, Intel 5.48 GB.
+fn unpacked_estimate_bytes(kind: PortableKind) -> u64 {
+    match kind {
+        PortableKind::NvidiaModern => 4_500_000_000,
+        PortableKind::NvidiaCu126 => 5_700_000_000,
+        PortableKind::Amd => 6_300_000_000,
+        PortableKind::Intel => 5_400_000_000,
+    }
+}
 
 pub fn pinned_version() -> &'static str {
     COMFY_PINNED_VERSION
@@ -461,7 +469,7 @@ pub fn install_space_problem(app: &AppHandle) -> Option<String> {
     let unpacked = cached
         .then(|| unpacked_size(&archive).ok())
         .flatten()
-        .unwrap_or(UNPACKED_ESTIMATE_BYTES);
+        .unwrap_or_else(|| unpacked_estimate_bytes(kind));
     let mut needs = vec![SpaceNeed {
         drive: drive_space(&staging),
         bytes: unpacked + UNPACK_HEADROOM_BYTES,

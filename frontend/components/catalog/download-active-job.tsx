@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import {
   activeStepOf,
+  checkingLine,
   detailPct,
   formatPct,
   jobPct,
@@ -50,6 +51,7 @@ export function DownloadActiveJob({
   const isTransfer = activeStep?.stepKind === "http"
   const pct = isTransfer ? jobPct(active) : detailPct(activeDetail)
   const workLabel =
+    checkingLine(activeStep) ||
     (pct != null ? withoutTrailingPct(activeDetail) : activeDetail?.trim()) ||
     (activeStep ? `${activeStep.label}…` : "Working…")
 

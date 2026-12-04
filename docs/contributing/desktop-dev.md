@@ -11,6 +11,8 @@ bun run desktop          # Tauri shell + Next on http://localhost:3000
 
 `desktop` is the normal day-to-day path: Rust host (downloads, SQLite, Comfy supervision, IPC) plus the React UI. Primary supported path today is **Windows + NVIDIA** (official ComfyUI Windows Portable).
 
+**Dev builds optimise dependencies.** `backend/Cargo.toml` sets `[profile.dev.package."*"] opt-level = 3`, so every dependency is built optimised in dev builds and tests too, while the app crate itself keeps the dev default and still rebuilds quickly. Without it, LZMA decoding and SHA-256 run 20–50x slower in `tauri dev`: checking the 2 GB ComfyUI archive took about a minute, Extract took hours and checking a 12 GB model after its download about 5 minutes. The cost is a longer first dev build (and one after `cargo clean` or a dependency update), since the dependencies are compiled with optimisations once.
+
 ## When to use which gate
 
 | Command                 | Use when                                                                            |

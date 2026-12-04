@@ -12,6 +12,14 @@ use tauri::AppHandle;
 
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(400);
 
+/// LZMA2 decoder threads for the portable archive. It is one solid block, so more threads
+/// can't split the work: measured on the v0.28.0 NVIDIA portable (2.09 GB packed, 4.07 GB
+/// unpacked, 61,443 files, sevenz-rust2 0.21.4, release build), 16 threads buffered for
+/// ~30 s before the first byte came out (Extract sat on 0%) and then ran at 22–24 MB/s,
+/// about 3 minutes in all. One thread had its first byte out in 0.06 s and ran at 56 MB/s,
+/// about 76 s in all (7-Zip's own 7z.exe: 46 s).
+const DECODER_THREADS: u32 = 1;
+
 fn extract_pct(extracted: u64, total: u64) -> u32 {
     if total == 0 {
         return 0;
@@ -72,9 +80,8 @@ fn extract_archive(app: &AppHandle, archive: &Path, dest: &Path) -> Result<(), S
     paths::emit_progress(app, RuntimeStage::Extract, "Extracting… 0%");
 
     let mut reader = ArchiveReader::open(archive, Password::empty()).map_err(|e| e.to_string())?;
-    if let Ok(n) = std::thread::available_parallelism() {
-        reader.set_thread_count(n.get() as u32);
-    }
+    // sevenz-rust2 otherwise uses every core.
+    reader.set_thread_count(DECODER_THREADS);
 
     let total: u64 = reader.archive().files.iter().map(|e| e.size()).sum();
     let mut extracted = 0u64;

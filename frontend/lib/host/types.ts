@@ -25,6 +25,7 @@ export type {
   EnsureOpts,
   EnsureResult,
   EnsureStatus,
+  FileCheckProgress,
   GalleryBlueprint,
   GalleryExport,
   GalleryFilter,

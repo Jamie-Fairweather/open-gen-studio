@@ -12,6 +12,7 @@ function step(partial: Partial<DownloadStepView> = {}): DownloadStepView {
     bytesDone: 0,
     bytesTotal: null,
     error: null,
+    checking: null,
     ...partial,
   }
 }

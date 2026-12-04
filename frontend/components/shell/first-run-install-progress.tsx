@@ -5,6 +5,7 @@ import { blueprintIdOf } from "@/lib/catalog-install"
 import { Button } from "@/components/ui/button"
 import {
   activeStepOf,
+  checkingLine,
   detailPct,
   formatPct,
   friendlyInstallStatus,
@@ -43,6 +44,7 @@ function fallbackComfySteps(status: "done" | "queued"): DownloadStepView[] {
     bytesDone: 0,
     bytesTotal: null,
     error: null,
+    checking: null,
   }))
 }
 
@@ -71,6 +73,7 @@ export function previewBlueprintSteps(
       bytesDone: 0,
       bytesTotal: null,
       error: null,
+      checking: null,
     }))
   }
   if (detail.modelCount > 0) {
@@ -83,6 +86,7 @@ export function previewBlueprintSteps(
       bytesDone: 0,
       bytesTotal: null,
       error: null,
+      checking: null,
     }))
   }
   return [
@@ -95,6 +99,7 @@ export function previewBlueprintSteps(
       bytesDone: 0,
       bytesTotal: null,
       error: null,
+      checking: null,
     },
   ]
 }
@@ -211,6 +216,7 @@ export function FirstRunInstallProgress({
   // the live message when it carries % progress for that same step.
   const stepLabel = activeStep ? `${activeStep.label}…` : null
   const workLabel =
+    checkingLine(activeStep) ||
     (detailProgress != null ? withoutTrailingPct(activeDetail) : null) ||
     stepLabel ||
     (comfyReady ? "Starting blueprint install…" : "Starting ComfyUI install…")

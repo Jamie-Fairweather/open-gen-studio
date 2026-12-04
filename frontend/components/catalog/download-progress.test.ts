@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest"
 import type { DownloadJobView, DownloadStepView } from "@/lib/host"
 import {
   activeStepOf,
+  checkingLine,
+  checkPct,
   detailPct,
   formatPct,
   friendlyInstallStatus,
@@ -72,6 +74,7 @@ function step(partial: Partial<DownloadStepView> = {}): DownloadStepView {
     bytesDone: 0,
     bytesTotal: null,
     error: null,
+    checking: null,
     ...partial,
   }
 }
@@ -269,5 +272,46 @@ describe("transferLine", () => {
       "2.0 KB"
     )
     expect(transferLine(job({ steps: [step()] }), 0)).toBe("Preparing…")
+  })
+
+  it("says the file is being checked once every byte is in", () => {
+    const checking = job({
+      downloaded: 40 * MB,
+      total: 40 * MB,
+      steps: [
+        step({
+          bytesDone: 40 * MB,
+          bytesTotal: 40 * MB,
+          checking: {
+            file: "model.safetensors",
+            checked: 10 * MB,
+            size: 40 * MB,
+          },
+        }),
+      ],
+    })
+    // No speed, ETA or "stalled": nothing is arriving, the file is being read back.
+    expect(transferLine(checking, 10 * MB, { stalled: true })).toBe(
+      "Checking model.safetensors… 25%"
+    )
+  })
+})
+
+describe("checkPct / checkingLine", () => {
+  it("is the share of the file read so far, rounded down", () => {
+    const checking = step({
+      checking: { file: "a.7z", checked: 999, size: 1000 },
+    })
+    expect(checkPct(checking)).toBeCloseTo(99.9)
+    expect(checkingLine(checking)).toBe("Checking a.7z… 99%")
+    expect(
+      checkingLine(step({ checking: { file: "empty", checked: 0, size: 0 } }))
+    ).toBe("Checking empty… 0%")
+  })
+
+  it("is null when no check runs", () => {
+    expect(checkPct(step())).toBeNull()
+    expect(checkingLine(step())).toBeNull()
+    expect(checkingLine(undefined)).toBeNull()
   })
 })

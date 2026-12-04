@@ -1155,6 +1155,12 @@ export type DownloadStepView = {
   bytesDone: number
   bytesTotal: number | null
   error: string | null
+  /**
+   *  A file this step is checking against its pinned SHA-256 right now (a finished
+   *  download, a file already on disk, the ComfyUI archive before Extract), and how far
+   *  the check has got. `None` while no check runs.
+   */
+  checking: FileCheckProgress | null
 }
 
 /**
@@ -1195,6 +1201,16 @@ export type EnsureStatus =
    *  `job_id` on the download events.
    */
   | "queued"
+
+/**  A file being checked against its pinned SHA-256: how much of it has been read so far. */
+export type FileCheckProgress = {
+  /**  The file's name, without its folder. */
+  file: string
+  /**  Bytes read and hashed so far. */
+  checked: number
+  /**  The file's size. */
+  size: number
+}
 
 /**
  *  `gallery://added` payload: a gallery row a generate just saved. It belongs at the top of

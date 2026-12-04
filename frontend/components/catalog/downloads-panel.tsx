@@ -52,11 +52,13 @@ export function downloadsStatusLine({
       (s) => s.status === "running" || s.status === "paused"
     )
     parts.push(
-      step?.stepKind === "http"
-        ? stalled
-          ? "Stalled"
-          : "Transferring"
-        : activeDetail?.trim() || (step ? `${step.label}…` : "Working…")
+      step?.checking
+        ? "Checking"
+        : step?.stepKind === "http"
+          ? stalled
+            ? "Stalled"
+            : "Transferring"
+          : activeDetail?.trim() || (step ? `${step.label}…` : "Working…")
     )
   }
   if (queued.length > 0) parts.push(`${queued.length} waiting`)

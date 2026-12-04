@@ -1,4 +1,5 @@
 use crate::db::{DownloadKind, DownloadStatus, DownloadStepKind};
+use crate::download::FileCheckProgress;
 use crate::providers::ProviderKind;
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
 use serde::{Deserialize, Serialize};
@@ -109,6 +110,10 @@ pub struct DownloadStepView {
     pub bytes_done: i64,
     pub bytes_total: Option<i64>,
     pub error: Option<String>,
+    /// A file this step is checking against its pinned SHA-256 right now (a finished
+    /// download, a file already on disk, the ComfyUI archive before Extract), and how far
+    /// the check has got. `None` while no check runs.
+    pub checking: Option<FileCheckProgress>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]

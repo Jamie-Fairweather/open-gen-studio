@@ -1,7 +1,12 @@
+use super::check_progress::{self, FileCheckProgress};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::Path;
+use std::time::{Duration, Instant};
+
+/// How often a running hash check reports how far it is: as often as download progress.
+pub(crate) const CHECK_PROGRESS_INTERVAL: Duration = Duration::from_millis(300);
 
 /// How many leading bytes the error-page sniff reads. Enough to get past a BOM,
 /// leading whitespace and an XML prolog, and to see that a body is plain text.
@@ -156,17 +161,71 @@ pub fn check_sha256(path: &Path, expected: &str) -> Result<(), String> {
     Err(checksum_mismatch(&name, expected, &actual))
 }
 
-/// Hex SHA-256 of a file's contents.
+/// Tells the check reporter the check is over when dropped, however it ended.
+struct CheckEnded;
+
+impl Drop for CheckEnded {
+    fn drop(&mut self) {
+        check_progress::report(None);
+    }
+}
+
+/// Hex SHA-256 of a file's contents. Reading a big file again takes a while, so it tells
+/// this thread's check reporter how far it has got as it goes (see [`check_progress`]).
 pub(crate) fn sha256_file(path: &Path) -> Result<String, String> {
-    let mut file = File::open(path).map_err(|e| e.to_string())?;
+    sha256_file_as(path, path)
+}
+
+/// [`sha256_file`] for a file reported under another name, e.g. `model.safetensors.part`
+/// shown as `model.safetensors`.
+pub(crate) fn sha256_file_as(path: &Path, name: &Path) -> Result<String, String> {
+    let file = File::open(path).map_err(|e| e.to_string())?;
+    let size = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let name = name
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let _ended = CheckEnded;
+    sha256_reporting(file, CHECK_PROGRESS_INTERVAL, &mut |checked| {
+        check_progress::report(Some(&FileCheckProgress {
+            file: name.clone(),
+            checked,
+            size,
+        }));
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// Hex SHA-256 of everything `reader` holds. `on_progress` hears the bytes hashed so far:
+/// 0 at the start, then at most once every `interval`, and last with every byte counted.
+fn sha256_reporting(
+    mut reader: impl Read,
+    interval: Duration,
+    on_progress: &mut dyn FnMut(u64),
+) -> io::Result<String> {
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
+    let mut hashed = 0u64;
+    let mut reported = 0u64;
+    let mut last_report = Instant::now();
+    on_progress(0);
     loop {
-        let n = file.read(&mut buf).map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
-        }
+        let n = match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
         hasher.update(&buf[..n]);
+        hashed += n as u64;
+        if last_report.elapsed() >= interval {
+            on_progress(hashed);
+            reported = hashed;
+            last_report = Instant::now();
+        }
+    }
+    if hashed != reported {
+        on_progress(hashed);
     }
     Ok(format!("{:x}", hasher.finalize()))
 }
@@ -474,6 +533,59 @@ mod tests {
 
         let err = check_sha256(&path, &good).unwrap_err();
         assert!(err.contains("could not read"), "{err}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hash_progress_counts_up_in_order_and_ends_at_every_byte() {
+        let bytes: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+        let mut heard = Vec::new();
+        let hash =
+            sha256_reporting(bytes.as_slice(), Duration::ZERO, &mut |n| heard.push(n)).unwrap();
+        assert_eq!(hash, format!("{:x}", Sha256::digest(&bytes)));
+        assert_eq!(heard.first(), Some(&0), "{heard:?}");
+        assert_eq!(heard.last(), Some(&(bytes.len() as u64)), "{heard:?}");
+        assert!(heard.windows(2).all(|w| w[0] < w[1]), "{heard:?}");
+        assert!(
+            heard.len() > 2,
+            "reports as it goes, not just at the ends: {heard:?}"
+        );
+    }
+
+    #[test]
+    fn hash_progress_is_throttled() {
+        let bytes = vec![7u8; 1_000_000];
+        let mut heard = Vec::new();
+        sha256_reporting(bytes.as_slice(), Duration::from_secs(3600), &mut |n| {
+            heard.push(n)
+        })
+        .unwrap();
+        // Only the start and the finish: nothing in between within one interval.
+        assert_eq!(heard, vec![0, bytes.len() as u64]);
+    }
+
+    #[test]
+    fn checking_a_file_tells_the_reporter_then_says_it_ended() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let dir = temp_dir("check-report");
+        let path = dir.join("model.safetensors");
+        fs::write(&path, vec![1u8; 200_000]).unwrap();
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let sink = heard.clone();
+        let hash = check_progress::with_check_reporter(
+            move |p| sink.borrow_mut().push(p.cloned()),
+            || sha256_file(&path).unwrap(),
+        );
+        assert_eq!(hash, format!("{:x}", Sha256::digest(vec![1u8; 200_000])));
+        let heard = heard.borrow();
+        let first = heard[0].clone().unwrap();
+        assert_eq!(first.file, "model.safetensors");
+        assert_eq!((first.checked, first.size), (0, 200_000));
+        let finished = heard[heard.len() - 2].clone().unwrap();
+        assert_eq!((finished.checked, finished.size), (200_000, 200_000));
+        assert_eq!(heard.last(), Some(&None), "the check must say it ended");
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -5,6 +5,7 @@ import type { DownloadJobView, DownloadStepView } from "@/lib/host"
 import { formatBytes } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import {
+  checkPct,
   detailPct,
   formatPct,
   statusLabel,
@@ -54,7 +55,8 @@ export function TransferSummary({
 /**
  * A job's steps, one mono line each: a status glyph, the label, and on the right the
  * bytes and percent (or Ready / Waiting / Failed). A non-download step of the live job
- * shows the percent parsed from its status line (`activeDetail`).
+ * shows the percent parsed from its status line (`activeDetail`). A step reading a file
+ * back to check its hash shows "Checking…" and how far the check is instead.
  */
 export function DownloadStepList({
   items,
@@ -88,6 +90,7 @@ export function DownloadStepList({
             ? detailPct(activeDetail)
             : null
         const rightPct = stepPct ?? livePct
+        const checking = isActive ? checkPct(step) : null
         return (
           <li
             key={key}
@@ -119,9 +122,11 @@ export function DownloadStepList({
                   ? `${formatBytes(step.bytesDone)} / ${formatBytes(total)} · `
                   : `${formatBytes(total)} · `
                 : null}
-              {rightPct != null
-                ? formatPct(rightPct)
-                : statusLabel(step.status)}
+              {checking != null
+                ? `Checking… ${formatPct(checking)}`
+                : rightPct != null
+                  ? formatPct(rightPct)
+                  : statusLabel(step.status)}
             </span>
           </li>
         )

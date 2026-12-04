@@ -16,7 +16,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 
-use super::api::{emit_job_progress, emit_snapshot};
+use super::api::{emit_job_progress, emit_snapshot, set_step_check};
 
 /// Fill missing `bytes_total` on http steps so overall job % can include waiting files.
 pub(crate) fn seed_http_totals(app: &AppHandle, job_id: &str) {
@@ -244,7 +244,8 @@ pub(crate) fn check_space(app: &AppHandle, job_id: &str) -> Result<(), String> {
 }
 
 /// Run one step with `control` as its job control, so its downloads, unpacking, pip and git
-/// stop when the job is paused or cancelled.
+/// stop when the job is paused or cancelled. A file the step checks against its hash shows
+/// on the step as "Checking…" with its own progress while the check runs.
 ///
 /// # Errors
 /// [`StepError::Paused`] / [`StepError::Cancelled`] when the job was stopped (whatever the
@@ -255,8 +256,18 @@ pub(crate) fn run_step(
     step: &DownloadStepRow,
     control: &JobControl,
 ) -> Result<(), StepError> {
-    download::with_control(control, || run_step_inner(app, job_id, step))
-        .map_err(|err| control.classify(err.into()))
+    let reporter_app = app.clone();
+    let reporter_job = job_id.to_string();
+    let reporter_step = step.id.clone();
+    let report_check = move |check: Option<&download::FileCheckProgress>| {
+        set_step_check(&reporter_step, check);
+        // Throttled by the check itself, like a download's progress ticks.
+        emit_job_progress(&reporter_app, &reporter_job);
+    };
+    download::with_control(control, || {
+        download::with_check_reporter(report_check, || run_step_inner(app, job_id, step))
+    })
+    .map_err(|err| control.classify(err.into()))
 }
 
 fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Result<(), String> {

@@ -25,6 +25,7 @@ function job(partial: Partial<DownloadJobView> = {}): DownloadJobView {
         bytesDone: 1,
         bytesTotal: 10,
         error: null,
+        checking: null,
       },
     ],
     activeLabel: null,
@@ -129,6 +130,7 @@ describe("DownloadsPanel", () => {
                 bytesDone: 0,
                 bytesTotal: null,
                 error: null,
+                checking: null,
               },
             ],
             total: null,
@@ -175,6 +177,7 @@ describe("DownloadsPanel", () => {
                 bytesDone: 1,
                 bytesTotal: 10,
                 error: null,
+                checking: null,
               },
             ],
           }),
@@ -211,6 +214,7 @@ describe("DownloadsPanel", () => {
                 bytesDone: 0,
                 bytesTotal: null,
                 error: null,
+                checking: null,
               },
             ],
             total: null,
@@ -220,6 +224,33 @@ describe("DownloadsPanel", () => {
       />
     )
     expect(screen.getAllByText(/Extract…/).length).toBeGreaterThan(0)
+  })
+
+  it("says Checking, not Stalled, while a finished download is checked", () => {
+    const base = job()
+    const checking = job({
+      downloaded: 10,
+      steps: [
+        {
+          ...base.steps[0]!,
+          bytesDone: 10,
+          checking: { file: "File", checked: 5, size: 10 },
+        },
+        { ...base.steps[0]!, id: "next", label: "Next", status: "queued" },
+      ],
+    })
+    render(
+      <DownloadsPanel
+        snapshot={{ active: checking, paused: [], queued: [], history: [] }}
+        stalled
+        onPause={() => {}}
+        onResume={() => {}}
+        onCancel={() => {}}
+      />
+    )
+    expect(screen.getByText("Checking")).toBeTruthy()
+    expect(screen.queryByText(/Stalled/)).toBeNull()
+    expect(screen.getByText(/Checking… 50%/)).toBeTruthy()
   })
 
   it("keeps every paused job visible next to the running one (DL-4)", async () => {

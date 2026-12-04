@@ -332,7 +332,7 @@ fn v12(conn: &Connection, root: &DataRoot) -> Result<(), String> {
 }
 
 /// `user_version` 13: each gallery row's studio tab, so the gallery pages and counts one tab
-/// at a time from an index ([`super::MediaCategory`]).
+/// at a time from an index ([`crate::media::MediaCategory`]).
 ///
 /// `category` is a generated column, so it can never drift from the row: the category the
 /// metadata names (`image`, `video` or `audio`, any case), else the one the file's type

@@ -41,7 +41,7 @@ export function pickDefaultBlueprintId(
   tab: StudioTab = "image"
 ): string | null {
   if (preferred && bps.some((bp) => bp.id === preferred)) return preferred
-  const forTab = bps.filter((bp) => bp.category.toLowerCase() === tab)
+  const forTab = bps.filter((bp) => bp.category === tab)
   const installed = forTab.find(isInstalled)
   return installed?.id ?? forTab[0]?.id ?? null
 }

@@ -77,6 +77,8 @@ No `workflow.api.json`. No `controls[]`. At generate time the app compiles a Com
 }
 ```
 
+`category` is the media the Blueprint makes: `image`, `video` or `audio` (`MediaCategory`; any case, and a missing or unknown value reads as `image`). It picks the studio tab that lists the Blueprint and the gallery tab its outputs land on. Only `image` Blueprints can generate for now: the app refuses to run a `video` or `audio` one.
+
 `flowType` is `txt2img` (the default) or `img2img`. Every `txt2img` Blueprint can also start from an image (Vary in the Studio); an `img2img` one always needs one.
 
 ControlNet needs no manifest field: a Blueprint takes a control image when its arch does (SD 1.5, SDXL, Pony, Illustrious, SD 3.5, Flux.1, Qwen Image). An old `capabilities.controlnet` flag is ignored.

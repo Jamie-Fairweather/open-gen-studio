@@ -8,6 +8,7 @@ import {
   selectTabGalleryPaging,
 } from "@/components/studio/selectors"
 import { useStudioSelector, useStudioStore } from "@/components/studio/store"
+import { galleryTabFor } from "@/lib/gallery-pages"
 
 /**
  * Gallery-rail store bindings plus the tab-filtered item list. Every callback is a
@@ -41,7 +42,7 @@ export function useGalleryRailProps() {
       onExport: s.handleExportGalleryItems,
       onSaveAs: s.handleSaveGalleryItemAs,
       onDragOut: s.handleDragOutGalleryItems,
-      category: s.studioTab,
+      category: galleryTabFor(s.studioTab) ?? undefined,
     }))
   )
   const tabGallery = useStudioSelector(selectTabGallery)

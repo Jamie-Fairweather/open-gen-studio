@@ -21,6 +21,7 @@ mod shipped_tests;
 mod tests;
 
 use crate::blueprints::ManifestFile;
+use crate::media::MediaCategory;
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -53,10 +54,24 @@ use arch::{
 /// Blueprint's control ranges first ([`check_values`]), so a negative seed or 0 steps fails
 /// here, not in ComfyUI.
 pub fn compile(manifest: &ManifestFile, values: &HashMap<String, Value>) -> Result<Value, String> {
+    check_makes_images(manifest)?;
     // Every arch compiler applies an img2img request itself (`finish_recipe`), so the flow
     // only has to be one this compiler knows, with an image when it needs one.
     RecipeFlow::of_job(&manifest.flow_type, values)?;
     compile_recipe(manifest, values)
+}
+
+/// Error unless `manifest` is an image Blueprint: every arch compiler builds an image graph,
+/// so a video or audio Blueprint has nothing to run it yet (and its output would be filed
+/// under the wrong tab).
+pub(crate) fn check_makes_images(manifest: &ManifestFile) -> Result<(), String> {
+    match manifest.category {
+        MediaCategory::Image => Ok(()),
+        kind @ (MediaCategory::Video | MediaCategory::Audio) => Err(format!(
+            "{} Blueprints can't generate yet: only image Blueprints run in this version.",
+            kind.label()
+        )),
+    }
 }
 
 /// Compile `manifest`'s arch graph for `values`, whatever its flow.

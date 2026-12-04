@@ -180,8 +180,6 @@ import RootLayout from "./layout"
 import HomePage from "./page"
 import StudioLayout from "./(studio)/layout"
 import ImagePage from "./(studio)/image/page"
-import VideoPage from "./(studio)/video/page"
-import AudioPage from "./(studio)/audio/page"
 import CreatorPage from "./(studio)/creator/page"
 import SettingsPage from "./(studio)/settings/page"
 import DownloadsPage from "./(studio)/downloads/page"
@@ -261,8 +259,6 @@ describe("app pages", () => {
     expect(screen.getByText("studio-child")).toBeInTheDocument()
 
     expect(render(<ImagePage />).container).toHaveTextContent("media-workspace")
-    expect(render(<VideoPage />).container).toHaveTextContent("media-workspace")
-    expect(render(<AudioPage />).container).toHaveTextContent("media-workspace")
     expect(render(<ToolsPage />).getByText("tools-index")).toBeTruthy()
     expect(render(<ImageToPromptPage />).getByText("i2p")).toBeTruthy()
     expect(render(<PromptEnhancerPage />).getByText("pe")).toBeTruthy()

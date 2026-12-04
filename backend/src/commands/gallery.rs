@@ -742,7 +742,7 @@ mod tests {
             metadata_json: "{}".into(),
             created_at: 0,
             favorite: false,
-            category: crate::db::MediaCategory::Image,
+            category: crate::media::MediaCategory::Image,
         }
     }
 
@@ -836,7 +836,7 @@ mod tests {
             metadata_json: "{}".into(),
             created_at: 0,
             favorite: false,
-            category: crate::db::MediaCategory::Image,
+            category: crate::media::MediaCategory::Image,
         };
 
         remove_gallery_files_with(&item, &roots, |_| Ok(()));
@@ -866,7 +866,7 @@ mod tests {
             metadata_json: "{}".into(),
             created_at: 0,
             favorite: false,
-            category: crate::db::MediaCategory::Image,
+            category: crate::media::MediaCategory::Image,
         };
         let trashed = RefCell::new(Vec::new());
 

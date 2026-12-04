@@ -24,7 +24,7 @@ import {
   withDateRange,
   type GalleryView,
 } from "@/lib/gallery-filter"
-import type { GalleryBlueprint } from "@/lib/host"
+import type { GalleryBlueprint, MediaCategory } from "@/lib/host"
 
 /** How long typing pauses before the search runs. */
 export const SEARCH_DEBOUNCE_MS = 250
@@ -40,7 +40,7 @@ export type GalleryToolbarProps = {
   /** Blueprints the gallery holds images from; fetched each time the menu opens. */
   loadBlueprints?: () => Promise<GalleryBlueprint[]>
   /** Only Blueprints of this category are offered (the rail shows one tab's images). */
-  category?: string
+  category?: MediaCategory
   /** Extra control after the search box (e.g. the rail's Select button). */
   trailing?: ReactNode
 }
@@ -87,8 +87,7 @@ export function GalleryToolbar({
 
   const blueprintOptions: Option<string>[] = [ALL_BLUEPRINTS]
   for (const bp of blueprints ?? []) {
-    const bpCategory = (bp.category ?? "image").toLowerCase()
-    if (category && bpCategory !== category) continue
+    if (category && bp.category !== category) continue
     blueprintOptions.push({
       value: bp.id,
       label: `${bp.name} (${bp.count})`,

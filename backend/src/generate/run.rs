@@ -144,12 +144,13 @@ pub(super) fn check_lora_support(
     Ok(())
 }
 
-/// Refuse a generate whose number settings are out of range, whose LoRA, upscale or
-/// ControlNet model files are not installed, whose Vary start image or ControlNet control
-/// image can't be read (or that an img2img Blueprint gets without a start image), or that
-/// asks for a ControlNet its arch can't take, so it fails when it is queued instead of after
-/// waiting its turn on the GPU. The run checks again (`recipe::compile` checks the settings; a file can
-/// go while the job waits) and installs any custom nodes it needs itself.
+/// Refuse a generate from a Blueprint that doesn't make images, or whose number settings
+/// are out of range, whose LoRA, upscale or ControlNet model files are not installed, whose
+/// Vary start image or ControlNet control image can't be read (or that an img2img Blueprint
+/// gets without a start image), or that asks for a ControlNet its arch can't take, so it
+/// fails when it is queued instead of after waiting its turn on the GPU. The run checks
+/// again (`recipe::compile` checks the settings; a file can go while the job waits) and
+/// installs any custom nodes it needs itself.
 ///
 /// # Errors
 /// The first setting that is out of range, or the first model or image that is missing.
@@ -159,6 +160,7 @@ pub fn check_before_queue(
     values: &HashMap<String, Value>,
 ) -> Result<(), String> {
     let (_dir, manifest) = blueprints::load_manifest(app, blueprint_id)?;
+    crate::recipe::check_makes_images(&manifest)?;
     crate::recipe::RecipeFlow::of_job(&manifest.flow_type, values)?;
     check_start_image(app, values)?;
     check_control_image(app, &manifest, values)?;
@@ -276,7 +278,7 @@ pub fn run_generate(
         version: GALLERY_METADATA_VERSION,
         blueprint_id: blueprint_id.to_string(),
         blueprint_name: manifest.name.clone(),
-        category: manifest.category.clone(),
+        category: manifest.category,
         runtime: manifest.runtime.clone(),
         prompt: prompt.clone(),
         prompt_id: comfy.prompt_id.clone(),

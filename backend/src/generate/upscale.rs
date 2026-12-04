@@ -11,6 +11,7 @@ use crate::commands::AppState;
 use crate::db::{Db, GalleryItem, Job, JobKind, RuntimeInstall};
 use crate::gpu_jobs::{self, CancelToken};
 use crate::ipc::{GalleryMetadata, UpscaleImageParams, GALLERY_METADATA_VERSION};
+use crate::media::MediaCategory;
 use crate::upscale::UpscaleRequest;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -27,13 +28,24 @@ const UPSCALED_STEM: &str = "upscaled";
 struct SourceRecord {
     blueprint_id: String,
     blueprint_name: String,
-    category: String,
+    /// The row's own media kind (`GalleryItem::category`), which the DB works out from its
+    /// record or, failing that, its file type.
+    category: MediaCategory,
     runtime: String,
     prompt: String,
     values: HashMap<String, Value>,
 }
 
 impl SourceRecord {
+    /// The record of gallery row `item`.
+    fn of(item: &GalleryItem) -> Self {
+        Self {
+            category: item.category,
+            ..Self::read(&item.metadata_json)
+        }
+    }
+
+    /// The fields of a stored record; `category` is left as `Image` (see [`Self::of`]).
     fn read(metadata_json: &str) -> Self {
         let meta: Value = serde_json::from_str(metadata_json).unwrap_or(Value::Null);
         let text = |key: &str| {
@@ -56,7 +68,7 @@ impl SourceRecord {
         Self {
             blueprint_id: text("blueprintId"),
             blueprint_name: text("blueprintName"),
-            category: text("category"),
+            category: MediaCategory::Image,
             runtime: text("runtime"),
             prompt,
             values,
@@ -117,7 +129,7 @@ impl SourceRecord {
             version: GALLERY_METADATA_VERSION,
             blueprint_id: self.blueprint_id.clone(),
             blueprint_name: self.blueprint_name.clone(),
-            category: or(&self.category, "image"),
+            category: self.category,
             runtime: or(&self.runtime, "comfyui"),
             prompt: self.prompt.clone(),
             prompt_id: prompt_id.to_string(),
@@ -139,9 +151,9 @@ impl SourceRecord {
 
 /// Error unless the source image is a still image: video and audio have nothing to upscale.
 fn check_category(source: &SourceRecord) -> Result<(), String> {
-    match source.category.as_str() {
-        "" | "image" => Ok(()),
-        _ => Err("Only images can be upscaled.".into()),
+    match source.category {
+        MediaCategory::Image => Ok(()),
+        MediaCategory::Video | MediaCategory::Audio => Err("Only images can be upscaled.".into()),
     }
 }
 
@@ -219,7 +231,7 @@ pub fn queue_upscale(
 ) -> Result<Job, String> {
     let state = app.state::<AppState>();
     let (item, _path) = load_source(&state.db, app, source_id)?;
-    let source = SourceRecord::read(&item.metadata_json);
+    let source = SourceRecord::of(&item);
     prepare(app, &source, &request)?;
     let params = UpscaleImageParams {
         source_id: item.id,
@@ -248,7 +260,7 @@ pub fn run_upscale(
         return Err("cancelled".into());
     }
     let (item, path) = load_source(db, app, &params.source_id)?;
-    let source = SourceRecord::read(&item.metadata_json);
+    let source = SourceRecord::of(&item);
     let (values, manifest) = prepare(app, &source, &params.upscale)?;
 
     // Deleted when this run ends, however it ends.
@@ -371,23 +383,30 @@ mod tests {
         assert_eq!(stored["sourceId"], "src-1");
 
         let bare = SourceRecord::default().upscaled_metadata("s", &values, "p", "f.png");
-        assert_eq!(bare.category, "image");
+        assert_eq!(bare.category, MediaCategory::Image);
         assert_eq!(bare.runtime, "comfyui");
     }
 
     #[test]
     fn only_images_are_upscaled() {
-        for category in ["", "image"] {
-            let source = SourceRecord {
-                category: category.into(),
-                ..SourceRecord::default()
-            };
-            assert!(check_category(&source).is_ok(), "{category:?}");
-        }
-        let video = SourceRecord {
-            category: "video".into(),
-            ..SourceRecord::default()
+        let row = |category, path: &str, metadata_json: &str| GalleryItem {
+            id: "g1".into(),
+            job_id: None,
+            path: path.into(),
+            thumbnail_path: None,
+            metadata_json: metadata_json.into(),
+            created_at: 0,
+            favorite: false,
+            category,
         };
-        assert!(check_category(&video).is_err());
+        let image = SourceRecord::of(&row(MediaCategory::Image, "a.png", RECORD));
+        assert_eq!(image.blueprint_id, "sdxl-base", "the record is still read");
+        assert!(check_category(&image).is_ok());
+
+        // The row's own kind decides, not the record: a clip with no record is still video.
+        for category in [MediaCategory::Video, MediaCategory::Audio] {
+            let source = SourceRecord::of(&row(category, "clip.mp4", "{}"));
+            assert!(check_category(&source).is_err(), "{category:?}");
+        }
     }
 }

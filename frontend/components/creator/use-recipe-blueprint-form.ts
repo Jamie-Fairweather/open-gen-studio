@@ -443,7 +443,7 @@ export function useRecipeBlueprintForm({
     await saveUserBlueprint({
       id: trimmedId,
       name: name.trim(),
-      category: saved?.category?.trim() || "image",
+      category: saved?.category ?? "image",
       description: description.trim(),
       runtime: saved?.runtime?.trim() || "comfyui",
       flowType: saved?.flowType?.trim() || "txt2img",

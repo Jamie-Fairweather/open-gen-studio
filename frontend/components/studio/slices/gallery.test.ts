@@ -460,29 +460,29 @@ describe("reuse all settings", () => {
   it("resolves the Blueprint on the recipe's tab, not the tab still showing", () => {
     const store = createTestStudioStore()
     store.setState({
-      // The route change to /video has not landed yet.
-      studioTab: "image",
+      // Reused from History on Settings: the route change to /image has not landed yet.
+      studioTab: "settings",
       blueprintsLoaded: true,
       blueprints: [bp("img1"), bp("vid1", "video")],
-      selectedId: "vid1",
+      selectedId: "img1",
       detail: {
-        id: "vid1",
+        id: "img1",
         arch: "flux",
         controls: [{ id: "seed" }, { id: "steps", default: 20 }],
       } as never,
     })
     host.parseGalleryRecipe.mockReturnValueOnce(
       makeGalleryRecipe({
-        category: "video",
-        blueprintId: "vid1",
-        blueprintName: "Vid",
+        category: "image",
+        blueprintId: "img1",
+        blueprintName: "Img",
         values: { seed: 1234 },
       })
     )
 
     store.getState().handleReuseGallerySettings(item("g1"))
 
-    // Applied straight onto the loaded video Blueprint; no re-pick.
+    // Applied straight onto the loaded image Blueprint; no re-pick.
     expect(store.getState().controlValues).toEqual({ seed: 1234, steps: 20 })
     expect(store.getState().detailReloadToken).toBe(0)
     expect(blueprintSession.pendingRecipe).toBeNull()
@@ -491,6 +491,43 @@ describe("reuse all settings", () => {
       expect.stringContaining("Seed 1234 is now locked"),
       "reuse"
     )
+  })
+
+  it("refuses a video or audio recipe, which has no tab to open", () => {
+    const store = createTestStudioStore()
+    const navigateTab = vi.fn()
+    store.setState({
+      navigateTab,
+      blueprintsLoaded: true,
+      blueprints: [bp("img1"), bp("vid1", "video")],
+      selectedId: "img1",
+      controlValues: { steps: 8 },
+    })
+    for (const category of ["video", "audio"] as const) {
+      host.parseGalleryRecipe.mockReturnValueOnce(
+        makeGalleryRecipe({
+          category,
+          blueprintId: "vid1",
+          prompt: "a clip",
+          values: { seed: 1234 },
+        })
+      )
+      store.getState().handleReuseGallerySettings(item("g1", 0, category))
+    }
+
+    expect(navigateTab).not.toHaveBeenCalled()
+    expect(notifyInfo).toHaveBeenCalledTimes(2)
+    expect(notifyInfo).toHaveBeenCalledWith(
+      "Can't reuse these settings",
+      expect.any(String),
+      "reuse"
+    )
+    expect(store.getState()).toMatchObject({
+      selectedId: "img1",
+      controlValues: { steps: 8 },
+      prompt: "",
+    })
+    expect(notifySuccess).not.toHaveBeenCalled()
   })
 })
 

@@ -47,7 +47,10 @@ function clamp(n: number, min: number, max: number) {
   return Math.min(max, Math.max(min, n))
 }
 
-/** Inspect overlay with pixel-zoom (fit = 1×, cap 800% native). Wheel/drag operate in image pixels, not CSS scale alone. */
+/**
+ * Inspect overlay with pixel-zoom (fit = 1×, cap 800% native). Wheel/drag operate in image pixels, not CSS scale alone.
+ * A new `src` keeps zoom and pan (live preview frames stream in); key it on what it shows to reset them.
+ */
 export function ImageLightbox({
   open,
   onOpenChange,
@@ -104,7 +107,7 @@ export function ImageLightbox({
     const ro = new ResizeObserver(() => measureViewport())
     ro.observe(el)
     return () => ro.disconnect()
-  }, [open, measureViewport, src])
+  }, [open, measureViewport])
 
   const fitScale = natural ? fitScaleFor(viewportSize, natural) : 1
   const maxViewZoom = MAX_PIXEL_ZOOM / Math.max(fitScale, 0.0001)

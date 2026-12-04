@@ -1,11 +1,25 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import type { JobHistoryItem, JobQueueItem } from "@/lib/host"
+import type { JobHistoryItem, JobHistoryPage, JobQueueItem } from "@/lib/host"
 import type { UndoableDelete } from "@/lib/undo-delete"
 import type { HostFns } from "@/test/mocks/host"
 
+/** Most tests hand over the whole history; `historyPage` wraps it as one host page. */
 const listJobHistory = vi.fn(async (): Promise<JobHistoryItem[]> => [])
+const historyPage = vi.fn<HostFns["listJobHistory"]>()
+
+/** All of `rows` as the only page, with counts the way the host computes them. */
+function onePage(rows: JobHistoryItem[]): JobHistoryPage {
+  return {
+    items: rows,
+    next: null,
+    total: rows.length,
+    purgeable: rows.filter(
+      (r) => r.status === "cancelled" || r.status === "failed"
+    ).length,
+  }
+}
 const deleteJobHistoryItem = vi.fn<HostFns["deleteJobHistoryItem"]>(
   async () => {}
 )
@@ -31,8 +45,8 @@ vi.mock("@/lib/undo-delete", () => ({
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
   return createHostMock({
-    listJobHistory: (...a: Parameters<typeof listJobHistory>) =>
-      listJobHistory(...a),
+    listJobHistory: (...a: Parameters<HostFns["listJobHistory"]>) =>
+      historyPage(...a),
     deleteJobHistoryItem: (...a: Parameters<typeof deleteJobHistoryItem>) =>
       deleteJobHistoryItem(...a),
     clearJobHistory: (...a: Parameters<typeof clearJobHistory>) =>
@@ -167,6 +181,9 @@ async function undoLast() {
 describe("JobQueueExpandDialog", () => {
   beforeEach(() => {
     listJobHistory.mockReset().mockResolvedValue([])
+    historyPage
+      .mockReset()
+      .mockImplementation(async () => onePage(await listJobHistory()))
     deleteJobHistoryItem.mockReset().mockResolvedValue(undefined)
     clearJobHistory.mockReset().mockResolvedValue(undefined)
     notifyError.mockReset()
@@ -514,5 +531,88 @@ describe("JobQueueExpandDialog", () => {
     await waitFor(() =>
       expect(screen.getByText("No finished jobs yet.")).toBeTruthy()
     )
+  })
+
+  /**
+   * A host holding `count` finished jobs (`Row0` newest; every 10th failed) that
+   * pages like the real one: `limit` rows from the cursor (default 100).
+   */
+  function pagedHost(count: number) {
+    const all = Array.from({ length: count }, (_, i) =>
+      hist({
+        jobId: `j${i}`,
+        label: `Row${i}`,
+        status: i % 10 === 9 ? "failed" : "completed",
+        updatedAt: count - i,
+      })
+    )
+    const purgeable = all.filter((r) => r.status === "failed").length
+    historyPage.mockImplementation(async (before, limit) => {
+      const from = before?.seq ?? 0
+      const to = Math.min(from + (limit ?? 100), all.length)
+      return {
+        items: all.slice(from, to),
+        next: to < all.length ? { at: all[to - 1]!.updatedAt, seq: to } : null,
+        total: all.length,
+        purgeable,
+      }
+    })
+  }
+
+  it("pages History: host-wide counts, Show older, and a refresh keeps every loaded row", async () => {
+    const user = userEvent.setup()
+    pagedHost(150)
+    await openDialog()
+    await waitFor(() => expect(rowLabels()).toHaveLength(100))
+    expect(historyPage).toHaveBeenCalledTimes(1)
+    expect(historyPage).toHaveBeenCalledWith(null, 100)
+    // Counts cover every page, not only the rows loaded so far.
+    const historyTab = screen.getByRole("tab", { name: /History/i })
+    expect(historyTab).toHaveTextContent("150")
+    expect(screen.getByText(/Purge cancelled/)).toHaveTextContent("15")
+
+    await user.click(screen.getByRole("button", { name: "Show older" }))
+    await waitFor(() => expect(rowLabels()).toHaveLength(150))
+    expect(historyPage).toHaveBeenLastCalledWith({ at: 51, seq: 100 })
+    expect(rowLabels().at(-1)).toBe("Row149")
+    expect(screen.queryByRole("button", { name: "Show older" })).toBeNull()
+
+    // A history event reloads from the top, as far as the user had scrolled.
+    historyPage.mockClear()
+    act(() => historyHandler?.())
+    await waitFor(() => expect(historyPage).toHaveBeenCalledTimes(1))
+    expect(historyPage).toHaveBeenCalledWith(null, 150)
+    await waitFor(() => expect(rowLabels()).toHaveLength(150))
+
+    // A row waiting out its Undo window leaves the counts too, and comes back once.
+    await user.click(removeButtonFor("Row149"))
+    expect(historyTab).toHaveTextContent("149")
+    expect(screen.getByText(/Purge cancelled/)).toHaveTextContent("14")
+    await undoLast()
+    await act(async () => {
+      scheduled.at(-1)!.restore()
+    })
+    expect(historyTab).toHaveTextContent("150")
+    expect(screen.getByText(/Purge cancelled/)).toHaveTextContent("15")
+  })
+
+  it("a failed Show older keeps the button for a retry", async () => {
+    const user = userEvent.setup()
+    pagedHost(101)
+    await openDialog()
+    await waitFor(() => expect(rowLabels()).toHaveLength(100))
+    historyPage.mockRejectedValueOnce(new Error("older fail"))
+    await user.click(screen.getByRole("button", { name: "Show older" }))
+    await waitFor(() =>
+      expect(notifyError).toHaveBeenCalledWith(
+        "older fail",
+        "Couldn't load older jobs"
+      )
+    )
+    expect(screen.getByRole("button", { name: "Show older" })).toBeEnabled()
+    expect(rowLabels()).toHaveLength(100)
+
+    await user.click(screen.getByRole("button", { name: "Show older" }))
+    await waitFor(() => expect(rowLabels()).toHaveLength(101))
   })
 })

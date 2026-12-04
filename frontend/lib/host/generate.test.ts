@@ -48,5 +48,8 @@ describe("generate host wrappers", () => {
     await deleteJobHistoryItem("j1", true)
     await clearJobHistory(false)
     expect(commands.clearJobHistory).toHaveBeenCalledWith(false)
+    expect(commands.listJobHistory).toHaveBeenCalledWith(null, 100)
+    await listJobHistory({ at: 3, seq: 4 }, 10)
+    expect(commands.listJobHistory).toHaveBeenCalledWith({ at: 3, seq: 4 }, 10)
   })
 })

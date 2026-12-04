@@ -315,4 +315,47 @@ describe("select-catalog", () => {
       selectGallerySeed(s({ gallery, selectedGalleryId: "random" }))
     ).toBeNull()
   })
+
+  it("filters a tab's gallery once per gallery array, not once per store change", () => {
+    const row = (id: string, category: string): GalleryItem => ({
+      id,
+      jobId: null,
+      path: `${id}.png`,
+      thumbnailPath: null,
+      metadataJson: JSON.stringify({ category, prompt: id }),
+      createdAt: 0,
+    })
+    const gallery = [row("i1", "image"), row("v1", "video"), row("i2", "image")]
+    const parse = vi.spyOn(JSON, "parse")
+    try {
+      const first = selectTabGallery(s({ gallery }))
+      expect(first.map((g) => g.id)).toEqual(["i1", "i2"])
+      // Typing, progress ticks...: other fields change, the gallery array doesn't.
+      for (let i = 0; i < 20; i++) {
+        expect(
+          selectTabGallery(
+            s({ gallery, prompt: `p${i}` } as Partial<StudioStore>)
+          )
+        ).toBe(first)
+        selectGallerySeed(s({ gallery }))
+      }
+      expect(parse).toHaveBeenCalledTimes(3)
+
+      // Each tab keeps its own list.
+      const video = selectTabGallery(s({ gallery, studioTab: "video" }))
+      expect(video.map((g) => g.id)).toEqual(["v1"])
+      expect(selectTabGallery(s({ gallery }))).toBe(first)
+
+      // A new gallery array (a row added) filters again, reusing parsed rows.
+      const grown = [row("i0", "image"), ...gallery]
+      expect(selectTabGallery(s({ gallery: grown })).map((g) => g.id)).toEqual([
+        "i0",
+        "i1",
+        "i2",
+      ])
+      expect(parse).toHaveBeenCalledTimes(4)
+    } finally {
+      parse.mockRestore()
+    }
+  })
 })

@@ -80,6 +80,17 @@ pub struct Job {
     pub updated_at: i64,
 }
 
+/// Where the next page of a newest-first list starts: the sort key of the last row the
+/// previous page returned. Treat it as opaque and send it back unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PageCursor {
+    /// Timestamp the list sorts by (`created_at` for the gallery, `updated_at` for History).
+    pub at: i64,
+    /// SQLite `rowid`, which breaks ties between rows written in the same second.
+    pub seq: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct GalleryItem {

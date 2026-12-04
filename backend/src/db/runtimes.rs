@@ -340,6 +340,9 @@ mod tests {
                    kind TEXT NOT NULL DEFAULT 'generate', params_json TEXT NOT NULL DEFAULT '{}',
                    error TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
                    queue_order INTEGER NOT NULL DEFAULT 0);
+                 CREATE TABLE gallery_items (id TEXT PRIMARY KEY NOT NULL, job_id TEXT,
+                   path TEXT NOT NULL, thumbnail_path TEXT,
+                   metadata_json TEXT NOT NULL DEFAULT '{}', created_at INTEGER NOT NULL);
                  CREATE TABLE runtime_installs (id TEXT PRIMARY KEY NOT NULL, engine TEXT NOT NULL,
                    version TEXT NOT NULL, install_path TEXT NOT NULL, port INTEGER,
                    status TEXT NOT NULL, error TEXT, created_at INTEGER NOT NULL,

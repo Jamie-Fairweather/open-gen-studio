@@ -1,8 +1,9 @@
 use super::state::AppState;
 use super::util::run_blocking;
 use crate::blueprints::{open_path_in_os, path_for_asset_protocol};
-use crate::db::GalleryItem;
+use crate::db::{GalleryItem, PageCursor};
 use crate::generate;
+use crate::ipc::GalleryPage;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -62,16 +63,38 @@ fn repair_stale_gallery_paths(app: &AppHandle, items: &mut [GalleryItem]) -> Res
     Ok(())
 }
 
+/// Rows a gallery page holds when the caller does not ask for a size.
+const GALLERY_PAGE: u32 = 200;
+
+/// One page of the gallery, newest first. `before` is the previous page's `next`;
+/// `None` starts at the newest image. Thumbnails are backfilled for this page only.
 #[tauri::command]
 #[specta::specta]
-pub async fn list_gallery(app: AppHandle) -> Result<Vec<GalleryItem>, String> {
-    run_blocking(move || list_gallery_items(&app, &app.state::<AppState>())).await
+pub async fn list_gallery(
+    app: AppHandle,
+    before: Option<PageCursor>,
+    limit: Option<u32>,
+) -> Result<GalleryPage, String> {
+    run_blocking(move || {
+        list_gallery_items(
+            &app,
+            &app.state::<AppState>(),
+            before,
+            limit.unwrap_or(GALLERY_PAGE),
+        )
+    })
+    .await
 }
 
-fn list_gallery_items(app: &AppHandle, state: &AppState) -> Result<Vec<GalleryItem>, String> {
-    let mut items = {
+fn list_gallery_items(
+    app: &AppHandle,
+    state: &AppState,
+    before: Option<PageCursor>,
+    limit: u32,
+) -> Result<GalleryPage, String> {
+    let (mut items, next) = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
-        db.list_gallery()?
+        db.list_gallery_page(before, limit)?
     };
     let _ = repair_stale_gallery_paths(app, &mut items);
     // Return DB rows immediately; decode/migrate thumbs off the critical path.
@@ -97,7 +120,7 @@ fn list_gallery_items(app: &AppHandle, state: &AppState) -> Result<Vec<GalleryIt
             }
         }
     });
-    Ok(items)
+    Ok(GalleryPage { items, next })
 }
 
 /// The only folders a gallery delete may remove files from: `gallery/` (images) and

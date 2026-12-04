@@ -29,7 +29,7 @@ export function useMediaStageProps() {
   const promotePendingPreview = useStudioStore((s) => s.promotePendingPreview)
   const sideRailWidth = useStudioStore((s) => s.SIDE_RAIL_WIDTH)
 
-  const [lightboxOpen, setLightboxOpen] = useState(false)
+  const [lightboxWanted, setLightboxOpen] = useState(false)
   const showLiveStage =
     followLive && Boolean(livePreviewSrc || pendingPreviewSrc)
   const showLiveGhost = Boolean(livePreviewSrc || pendingPreviewSrc)
@@ -38,6 +38,13 @@ export function useMediaStageProps() {
     : previewItem
       ? gallerySrc(previewItem.path)
       : null
+  // What the lightbox shows, not its URL: each live frame has a new `?t=` URL, and
+  // keying on that remounted the lightbox (flicker, replayed animation, lost zoom).
+  const lightboxKey = showLiveStage ? "live" : (previewItem?.id ?? null)
+  // Nothing to show closes it for good, so a failed job's empty stage can't leave it
+  // waiting to pop open again on the next run.
+  if (lightboxWanted && !stageSrc) setLightboxOpen(false)
+  const lightboxOpen = lightboxWanted && stageSrc !== null
 
   return {
     showAdvancedRail,
@@ -55,6 +62,7 @@ export function useMediaStageProps() {
     promotePendingPreview,
     sideRailWidth,
     lightboxOpen,
+    lightboxKey,
     setLightboxOpen,
     showLiveStage,
     showLiveGhost,

@@ -30,7 +30,19 @@ export const commands = {
   collectDiagnostics: () => __TAURI_INVOKE<string>("collect_diagnostics"),
   relaunchApp: () => __TAURI_INVOKE<null>("relaunch_app"),
   listJobs: () => __TAURI_INVOKE<Job[]>("list_jobs"),
-  listJobHistory: () => __TAURI_INVOKE<JobHistoryItem[]>("list_job_history"),
+  /**
+   *  One page of finished jobs, newest first, each with only its own gallery rows.
+   *  `before` is the previous page's `next`; `None` starts at the newest job.
+   */
+  listJobHistory: (
+    before: {
+      /**  Timestamp the list sorts by (`created_at` for the gallery, `updated_at` for History). */
+      at: number
+      /**  SQLite `rowid`, which breaks ties between rows written in the same second. */
+      seq: number
+    } | null,
+    limit: number | null
+  ) => __TAURI_INVOKE<JobHistoryPage>("list_job_history", { before, limit }),
   /**  Pause the running GPU job. It holds the lane until resumed or cancelled. */
   pauseJob: (id: string) => __TAURI_INVOKE<Job>("pause_job", { id }),
   /**  Put a paused GPU job back at the front of the queue. */
@@ -45,7 +57,19 @@ export const commands = {
   /**  Remove cancelled / failed history rows only. Completed jobs are never bulk-deleted. */
   clearJobHistory: (deleteGallery: boolean) =>
     __TAURI_INVOKE<null>("clear_job_history", { deleteGallery }),
-  listGallery: () => __TAURI_INVOKE<GalleryItem[]>("list_gallery"),
+  /**
+   *  One page of the gallery, newest first. `before` is the previous page's `next`;
+   *  `None` starts at the newest image. Thumbnails are backfilled for this page only.
+   */
+  listGallery: (
+    before: {
+      /**  Timestamp the list sorts by (`created_at` for the gallery, `updated_at` for History). */
+      at: number
+      /**  SQLite `rowid`, which breaks ties between rows written in the same second. */
+      seq: number
+    } | null,
+    limit: number | null
+  ) => __TAURI_INVOKE<GalleryPage>("list_gallery", { before, limit }),
   deleteGalleryItem: (id: string) =>
     __TAURI_INVOKE<null>("delete_gallery_item", { id }),
   /**  Reveal a gallery file in the OS file manager, or open the gallery folder. */
@@ -420,6 +444,14 @@ export type GalleryItem = {
   createdAt: number
 }
 
+/**  One page of the gallery (`list_gallery`), newest first. */
+export type GalleryPage = {
+  /**  This page's rows. */
+  items: GalleryItem[]
+  /**  Pass back as `before` for the next page; `None` on the last page. */
+  next: PageCursor | null
+}
+
 export type GpuAdapter = {
   vendor: GpuVendor
   name: string
@@ -477,6 +509,18 @@ export type JobHistoryItem = {
   updatedAt: number
   /**  Gallery rows produced by this job (empty if none / deleted). */
   galleryItems: GalleryItem[]
+}
+
+/**  One page of finished jobs for History (`list_job_history`), newest first. */
+export type JobHistoryPage = {
+  /**  This page's rows, each with only its own gallery rows. */
+  items: JobHistoryItem[]
+  /**  Pass back as `before` for the next page; `None` on the last page. */
+  next: PageCursor | null
+  /**  Finished jobs across every page. */
+  total: number
+  /**  Failed or cancelled jobs across every page (what Purge removes). */
+  purgeable: number
 }
 
 /**  `jobs://progress` payload (generate + prompt tools). */
@@ -623,6 +667,17 @@ export type ModelFileEntry = {
 }
 
 export type NvidiaVariant = "modern" | "cu126"
+
+/**
+ *  Where the next page of a newest-first list starts: the sort key of the last row the
+ *  previous page returned. Treat it as opaque and send it back unchanged.
+ */
+export type PageCursor = {
+  /**  Timestamp the list sorts by (`created_at` for the gallery, `updated_at` for History). */
+  at: number
+  /**  SQLite `rowid`, which breaks ties between rows written in the same second. */
+  seq: number
+}
 
 export type PinStatus = {
   id: string

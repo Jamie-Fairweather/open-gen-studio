@@ -4,7 +4,10 @@ import type { GalleryItem } from "./types"
 const convertFileSrc = vi.fn((p: string) => `asset://${p}`)
 type Commands = typeof import("@/lib/generated/bindings").commands
 
-const listGalleryCmd = vi.fn<Commands["listGallery"]>(async () => [])
+const listGalleryCmd = vi.fn<Commands["listGallery"]>(async () => ({
+  items: [],
+  next: null,
+}))
 const deleteGalleryItemCmd = vi.fn<Commands["deleteGalleryItem"]>(
   async () => null
 )
@@ -21,7 +24,10 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 vi.mock("@/lib/generated/bindings", () => ({
   commands: {
-    listGallery: () => listGalleryCmd(),
+    listGallery: (
+      before: { at: number; seq: number } | null,
+      limit: number | null
+    ) => listGalleryCmd(before, limit),
     deleteGalleryItem: (id: string) => deleteGalleryItemCmd(id),
     revealGalleryItem: (id: string | null) => revealGalleryItemCmd(id),
     copyGalleryImageToClipboard: (id: string) =>
@@ -115,6 +121,40 @@ describe("parseGalleryRecipe", () => {
       )
     ).toMatchObject({ prompt: "", values: { seed: 1 } })
   })
+
+  it("parses each row's metadata once, however often it is read", () => {
+    const parse = vi.spyOn(JSON, "parse")
+    try {
+      const row = item({
+        path: "a.png",
+        metadataJson: JSON.stringify({ prompt: "cat", values: { seed: 3 } }),
+      })
+      const first = parseGalleryRecipe(row)
+      for (let i = 0; i < 50; i++) {
+        expect(parseGalleryRecipe(row)).toBe(first)
+        expect(galleryItemCategory(row)).toBe("image")
+      }
+      expect(parse).toHaveBeenCalledTimes(1)
+
+      // A patch swaps in a new row object, which is read afresh.
+      const patched = {
+        ...row,
+        metadataJson: JSON.stringify({ prompt: "dog" }),
+      }
+      expect(parseGalleryRecipe(patched)?.prompt).toBe("dog")
+      expect(parse).toHaveBeenCalledTimes(2)
+    } finally {
+      parse.mockRestore()
+    }
+  })
+
+  it("freezes the shared recipe so no caller can change it for the others", () => {
+    const recipe = parseGalleryRecipe(
+      item({ path: "a.png", metadataJson: JSON.stringify({ prompt: "x" }) })
+    )!
+    expect(Object.isFrozen(recipe)).toBe(true)
+    expect(Object.isFrozen(recipe.values)).toBe(true)
+  })
 })
 
 describe("galleryItemCategory", () => {
@@ -159,7 +199,9 @@ describe("gallery host wrappers", () => {
   it("delegates to convertFileSrc and commands", async () => {
     expect(gallerySrc("/a.png")).toBe("asset:///a.png")
     await listGallery()
-    expect(listGalleryCmd).toHaveBeenCalled()
+    expect(listGalleryCmd).toHaveBeenCalledWith(null, 200)
+    await listGallery({ at: 5, seq: 9 }, 50)
+    expect(listGalleryCmd).toHaveBeenCalledWith({ at: 5, seq: 9 }, 50)
     await deleteGalleryItem("id")
     expect(deleteGalleryItemCmd).toHaveBeenCalledWith("id")
     await revealGalleryItem()

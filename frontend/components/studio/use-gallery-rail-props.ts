@@ -4,7 +4,10 @@ import { useShallow } from "zustand/react/shallow"
 import { selectTabGallery } from "@/components/studio/selectors"
 import { useStudioSelector, useStudioStore } from "@/components/studio/store"
 
-/** Gallery-rail store bindings plus the tab-filtered item list. */
+/**
+ * Gallery-rail store bindings plus the tab-filtered item list. Every callback is a
+ * store action, so it keeps its identity and memoised tiles skip re-rendering.
+ */
 export function useGalleryRailProps() {
   const gallery = useStudioStore(
     useShallow((s) => ({
@@ -17,7 +20,10 @@ export function useGalleryRailProps() {
       onReveal: s.handleRevealGalleryItem,
       onReusePrompt: s.handleReuseGalleryPrompt,
       onReuseSettings: s.handleReuseGallerySettings,
+      onImageToPrompt: s.handleGalleryImageToPrompt,
       openImageToPrompt: s.openImageToPrompt,
+      hasMore: s.galleryNext !== null,
+      onLoadMore: s.loadMoreGallery,
     }))
   )
   const tabGallery = useStudioSelector(selectTabGallery)

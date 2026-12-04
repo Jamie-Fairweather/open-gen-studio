@@ -19,7 +19,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub use types::{
-    DownloadJobRow, DownloadStepRow, GalleryItem, Job, JobStatus, RuntimeInstall,
+    DownloadJobRow, DownloadStepRow, GalleryItem, Job, JobStatus, PageCursor, RuntimeInstall,
     RuntimeInstallState, RuntimeStatus,
 };
 
@@ -30,6 +30,29 @@ pub struct Db {
 /// How long a statement waits for another connection's lock before failing with
 /// `database is locked`. Set on the app connection and on the path-rewrite helper's.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Most rows one page of the gallery or History list may hold.
+pub const PAGE_MAX: u32 = 500;
+
+/// Rows a page query should fetch for `limit`: one extra, so [`finish_page`] can tell
+/// whether another page follows without a second query.
+fn page_fetch(limit: u32) -> i64 {
+    i64::from(limit.clamp(1, PAGE_MAX)) + 1
+}
+
+/// Trim a [`page_fetch`]-sized result back to `limit` rows. The next page starts after the
+/// last row kept, and only when the extra row came back.
+fn finish_page<T>(mut rows: Vec<(T, PageCursor)>, limit: u32) -> (Vec<T>, Option<PageCursor>) {
+    let limit = limit.clamp(1, PAGE_MAX) as usize;
+    let more = rows.len() > limit;
+    rows.truncate(limit);
+    let next = if more {
+        rows.last().map(|(_, cursor)| *cursor)
+    } else {
+        None
+    };
+    (rows.into_iter().map(|(row, _)| row).collect(), next)
+}
 
 fn now_secs() -> i64 {
     SystemTime::now()

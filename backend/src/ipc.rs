@@ -6,7 +6,7 @@
 //! download events (`downloads://…`) are typed tauri-specta events, registered with
 //! `.events(…)`, and emitted with `Event::emit`.
 
-use crate::db::{Job, JobStatus};
+use crate::db::{Job, JobStatus, PageCursor};
 use crate::prompt_tools::PromptToolResult;
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -168,6 +168,30 @@ pub struct JobHistoryItem {
     pub updated_at: i64,
     /// Gallery rows produced by this job (empty if none / deleted).
     pub gallery_items: Vec<crate::db::GalleryItem>,
+}
+
+/// One page of finished jobs for History (`list_job_history`), newest first.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct JobHistoryPage {
+    /// This page's rows, each with only its own gallery rows.
+    pub items: Vec<JobHistoryItem>,
+    /// Pass back as `before` for the next page; `None` on the last page.
+    pub next: Option<PageCursor>,
+    /// Finished jobs across every page.
+    pub total: u32,
+    /// Failed or cancelled jobs across every page (what Purge removes).
+    pub purgeable: u32,
+}
+
+/// One page of the gallery (`list_gallery`), newest first.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GalleryPage {
+    /// This page's rows.
+    pub items: Vec<crate::db::GalleryItem>,
+    /// Pass back as `before` for the next page; `None` on the last page.
+    pub next: Option<PageCursor>,
 }
 
 /// First line of the consts appended after the Specta output; everything from here is ours.

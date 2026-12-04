@@ -164,7 +164,9 @@ export function MediaWorkspace({ category }: MediaWorkspaceProps) {
             side="right"
             open={gallery.open}
             offset={stage.sideRailWidth}
-            count={tabGallery.length}
+            count={
+              gallery.hasMore ? `${tabGallery.length}+` : tabGallery.length
+            }
             icon={<ImagesIcon className="size-3.5 opacity-90" />}
             onClick={() => gallery.setOpen((open) => !open)}
             aria-label={gallery.open ? "Close gallery" : "Open gallery"}
@@ -188,9 +190,9 @@ export function MediaWorkspace({ category }: MediaWorkspaceProps) {
             onReveal={gallery.onReveal}
             onReusePrompt={gallery.onReusePrompt}
             onReuseSettings={gallery.onReuseSettings}
-            onImageToPrompt={(item) =>
-              gallery.openImageToPrompt({ imagePath: item.path })
-            }
+            onImageToPrompt={gallery.onImageToPrompt}
+            hasMore={gallery.hasMore}
+            onLoadMore={gallery.onLoadMore}
             showLive={stage.showLiveGhost}
             livePreviewSrc={stage.livePreviewSrc ?? stage.pendingPreviewSrc}
             followLive={stage.followLive}
@@ -207,7 +209,7 @@ export function MediaWorkspace({ category }: MediaWorkspaceProps) {
 
       {stage.stageSrc ? (
         <ImageLightbox
-          key={stage.stageSrc}
+          key={stage.lightboxKey}
           open={stage.lightboxOpen}
           onOpenChange={stage.setLightboxOpen}
           src={stage.stageSrc}

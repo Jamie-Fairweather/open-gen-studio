@@ -1,6 +1,5 @@
 "use client"
 
-import { useState } from "react"
 import { TriangleAlertIcon } from "lucide-react"
 import { DownloadsPanel } from "@/components/libraries"
 import { friendlyInstallStatus } from "@/components/libraries/download-progress"
@@ -15,20 +14,11 @@ import { Button } from "@/components/ui/button"
 import { providersMissingKeys } from "@/lib/download-snapshot"
 import type { ModelProvider } from "@/lib/host"
 import { notifyHostError } from "@/lib/host-error"
-
-const KEYS_WARNING_DISMISS = "downloads_provider_keys_warning_dismissed"
+import { dismissKeysWarning, useKeysWarningDismissed } from "@/lib/keys-warning"
 
 const PROVIDER_NAMES: Record<ModelProvider, string> = {
   huggingFace: "Hugging Face",
   civitAi: "CivitAI",
-}
-
-function readKeysWarningDismissed() {
-  try {
-    return localStorage.getItem(KEYS_WARNING_DISMISS) === "1"
-  } catch {
-    return false
-  }
 }
 
 export default function DownloadsStudioPage() {
@@ -44,9 +34,7 @@ export default function DownloadsStudioPage() {
   const retryDownload = useStudioStore((s) => s.retryDownload)
   const clearDownloadHistory = useStudioStore((s) => s.clearDownloadHistory)
   const navigateTab = useStudioStore((s) => s.navigateTab)
-  const [keysWarningDismissed, setKeysWarningDismissed] = useState(
-    readKeysWarningDismissed
-  )
+  const keysWarningDismissed = useKeysWarningDismissed()
 
   const active = downloadSnapshot.active
   const activeDetail =
@@ -67,15 +55,6 @@ export default function DownloadsStudioPage() {
   }).map((p) => PROVIDER_NAMES[p])
   const showKeyWarning = missingKeys.length > 0 && !keysWarningDismissed
   const keyNames = missingKeys.join(" and ")
-
-  const dismissKeysWarning = () => {
-    try {
-      localStorage.setItem(KEYS_WARNING_DISMISS, "1")
-    } catch {
-      // ignore
-    }
-    setKeysWarningDismissed(true)
-  }
 
   return (
     <div className="absolute inset-0 flex flex-col">

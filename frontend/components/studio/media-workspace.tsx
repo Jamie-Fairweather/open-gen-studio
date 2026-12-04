@@ -21,6 +21,7 @@ import { MediaStage } from "@/components/studio/media-stage"
 import { useAdvancedRailProps } from "@/components/studio/use-advanced-rail-props"
 import { useGalleryRailProps } from "@/components/studio/use-gallery-rail-props"
 import { useMediaStageProps } from "@/components/studio/use-media-stage-props"
+import { useRailsFitWindow } from "@/components/studio/use-rails-fit-window"
 import { StudioGenerationStatus } from "@/components/studio/generation-status"
 import { isRecipeArch } from "@/lib/arch"
 import { listGalleryBlueprints, parseGalleryRecipe } from "@/lib/host"
@@ -28,6 +29,7 @@ import { imageInfo } from "@/lib/image-info"
 
 /** Stage, prompt bar, and side rails for a media route. The tab comes from the store, which reads it from the pathname. */
 export function MediaWorkspace() {
+  useRailsFitWindow()
   const stage = useMediaStageProps()
   const {
     studioTab,
@@ -119,7 +121,7 @@ export function MediaWorkspace() {
             offset={stage.sideRailWidth}
             count={activeLoraStack.length}
             icon={<SlidersHorizontalIcon className="size-3.5 opacity-90" />}
-            onClick={() => advanced.setOpen((open) => !open)}
+            onClick={() => advanced.setOpen(!advanced.open)}
             aria-label={advanced.open ? "Close advanced" : "Open advanced"}
             tooltip={advanced.open ? "Close advanced" : "Open advanced"}
           >
@@ -201,7 +203,7 @@ export function MediaWorkspace() {
               gallery.hasMore ? `${tabGallery.length}+` : tabGallery.length
             }
             icon={<ImagesIcon className="size-3.5 opacity-90" />}
-            onClick={() => gallery.setOpen((open) => !open)}
+            onClick={() => gallery.setOpen(!gallery.open)}
             aria-label={gallery.open ? "Close gallery" : "Open gallery"}
             tooltip={gallery.open ? "Close gallery" : "Open gallery"}
           >

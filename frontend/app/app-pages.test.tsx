@@ -179,6 +179,7 @@ import AudioPage from "./(studio)/audio/page"
 import CreatorPage from "./(studio)/creator/page"
 import SettingsPage from "./(studio)/settings/page"
 import DownloadsPage from "./(studio)/downloads/page"
+import { resetKeysWarningForTests } from "@/lib/keys-warning"
 import ToolsPage from "./(studio)/tools/page"
 import ImageToPromptPage from "./(studio)/tools/image-to-prompt/page"
 import PromptEnhancerPage from "./(studio)/tools/prompt-enhancer/page"
@@ -193,6 +194,8 @@ describe("app pages", () => {
     } catch {
       /* jsdom stub */
     }
+    // A dismissal the stubbed storage couldn't save is kept in memory instead.
+    resetKeysWarningForTests()
     Object.assign(state, {
       editBlueprintId: null,
       setEditBlueprintId: vi.fn(),
@@ -333,6 +336,7 @@ describe("app pages", () => {
     } catch {
       /* ignore */
     }
+    resetKeysWarningForTests()
     // A paused CivitAI download still needs the key it doesn't have.
     const d1b = render(<DownloadsPage />)
     expect(d1b.getByText(/Add your CivitAI key/i)).toBeInTheDocument()

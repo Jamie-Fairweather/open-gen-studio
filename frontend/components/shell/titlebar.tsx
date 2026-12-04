@@ -7,19 +7,34 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ComponentProps,
+  type PointerEvent,
   type ReactNode,
 } from "react"
 import { createPortal, flushSync } from "react-dom"
 import { getDataDirMoveActive, subscribeDataDirMove } from "@/lib/data-dir-move"
-import { isTauri } from "@/lib/host"
+import { isTauri, showSnapLayouts } from "@/lib/host"
 import { notifyHostError } from "@/lib/host-error"
 import { notifyError } from "@/lib/notify"
 import { cn } from "@/lib/utils"
 
 /** Shared across every Titlebar mount (studio + onboarding overlay). */
 let sharedFullscreen = false
+/**
+ * True while a fullscreen toggle is talking to the window. A second press (a fast double
+ * F11) is dropped instead of starting a toggle that reads half-changed window state.
+ */
+let fullscreenToggling = false
+/**
+ * The window was maximized when fullscreen began, so leaving fullscreen maximizes it
+ * again. Shared, because the titlebar that exits may not be the one that entered.
+ */
+let restoreMaximizeOnExit = false
 const fullscreenListeners = new Set<() => void>()
 const f11Callbacks = new Set<() => void>()
+
+/** How long the pointer rests on maximize before Snap Layouts open, as Windows does. */
+export const SNAP_LAYOUTS_HOVER_MS = 500
 
 function subscribeFullscreen(onStoreChange: () => void) {
   fullscreenListeners.add(onStoreChange)
@@ -38,9 +53,11 @@ function setSharedFullscreen(next: boolean) {
   for (const listener of fullscreenListeners) listener()
 }
 
-/** Reset shared fullscreen flag between tests. @internal vitest */
+/** Reset shared fullscreen state between tests. @internal vitest */
 export function resetTitlebarFullscreenForTests() {
   setSharedFullscreen(false)
+  fullscreenToggling = false
+  restoreMaximizeOnExit = false
 }
 
 function onF11KeyDown(event: KeyboardEvent) {
@@ -54,12 +71,16 @@ function CaptionButton({
   onClick,
   className,
   children,
+  ...pointer
 }: {
   label: string
   onClick: () => void
   className?: string
   children: ReactNode
-}) {
+} & Pick<
+  ComponentProps<"button">,
+  "onPointerEnter" | "onPointerLeave" | "onPointerDown"
+>) {
   return (
     <button
       type="button"
@@ -70,6 +91,7 @@ function CaptionButton({
         className
       )}
       onClick={onClick}
+      {...pointer}
     >
       {children}
     </button>
@@ -100,6 +122,9 @@ type TitlebarProps = {
  * - unmaximize before entering fullscreen (maximized + fullscreen leaves a taskbar gap)
  * - restore maximize on exit
  * - cover the unavoidable double-resize with an opaque transition dip
+ * - ignore presses while a toggle is still under way
+ *
+ * Resting the pointer on maximize opens Windows 11 Snap Layouts, like a native button.
  */
 export function Titlebar({ leading, children, trailing }: TitlebarProps) {
   const [maximized, setMaximized] = useState(false)
@@ -111,7 +136,8 @@ export function Titlebar({ leading, children, trailing }: TitlebarProps) {
   const [fsCover, setFsCover] = useState<"hidden" | "opaque" | "fading">(
     "hidden"
   )
-  const wasMaximizedRef = useRef(false)
+  const coverTimersRef = useRef<number[]>([])
+  const snapTimerRef = useRef<number | null>(null)
 
   useEffect(() => {
     // Store/SSR assume desktop during hydrate; skip until Tauri IPC exists.
@@ -132,26 +158,43 @@ export function Titlebar({ leading, children, trailing }: TitlebarProps) {
     return () => unlisten?.()
   }, [])
 
+  // Cover and Snap Layouts timers must not fire after unmount.
+  useEffect(
+    () => () => {
+      for (const id of coverTimersRef.current) window.clearTimeout(id)
+      if (snapTimerRef.current !== null) {
+        window.clearTimeout(snapTimerRef.current)
+      }
+    },
+    []
+  )
+
   async function toggleFullscreen() {
-    const win = getCurrentWindow()
+    if (fullscreenToggling) return
+    fullscreenToggling = true
     const next = !getFullscreenSnapshot()
+    // A fade left over from the last toggle must not hide this toggle's cover.
+    for (const id of coverTimersRef.current) window.clearTimeout(id)
+    coverTimersRef.current = []
 
     try {
+      // Inside the try: if it throws, `finally` must still clear the guard.
+      const win = getCurrentWindow()
       // Instant opaque cover so the unmaximize↔fullscreen reflow isn't visible.
       // flushSync + a frame wait ensures the cover paints before the OS resize.
       flushSync(() => setFsCover("opaque"))
       await waitFrame()
 
       if (next) {
-        wasMaximizedRef.current = await win.isMaximized()
-        if (wasMaximizedRef.current) {
+        restoreMaximizeOnExit = await win.isMaximized()
+        if (restoreMaximizeOnExit) {
           await win.unmaximize()
         }
         await win.setFullscreen(true)
       } else {
         await win.setFullscreen(false)
-        if (wasMaximizedRef.current) {
-          wasMaximizedRef.current = false
+        if (restoreMaximizeOnExit) {
+          restoreMaximizeOnExit = false
           await win.maximize()
           setMaximized(true)
         }
@@ -161,12 +204,36 @@ export function Titlebar({ leading, children, trailing }: TitlebarProps) {
     } catch (e) {
       notifyHostError(e, "Couldn't change full screen")
     } finally {
+      fullscreenToggling = false
       // Let the OS settle, then fade the cover out.
-      window.setTimeout(() => {
-        setFsCover("fading")
-        window.setTimeout(() => setFsCover("hidden"), 300)
-      }, 200)
+      coverTimersRef.current.push(
+        window.setTimeout(() => {
+          setFsCover("fading")
+          coverTimersRef.current.push(
+            window.setTimeout(() => setFsCover("hidden"), 300)
+          )
+        }, 200)
+      )
     }
+  }
+
+  function cancelSnapLayouts() {
+    if (snapTimerRef.current === null) return
+    window.clearTimeout(snapTimerRef.current)
+    snapTimerRef.current = null
+  }
+
+  /** Rest the mouse on maximize to open Snap Layouts (Windows 11; a no-op elsewhere). */
+  function scheduleSnapLayouts(event: PointerEvent<HTMLButtonElement>) {
+    if (event.pointerType !== "mouse" || fullscreen || !isTauri()) return
+    cancelSnapLayouts()
+    snapTimerRef.current = window.setTimeout(() => {
+      snapTimerRef.current = null
+      // F11 during the wait: no flyout over a fullscreen window.
+      if (getFullscreenSnapshot()) return
+      // Nice to have: a failure only means no flyout, so it stays quiet.
+      void showSnapLayouts().catch(() => {})
+    }, SNAP_LAYOUTS_HOVER_MS)
   }
 
   const onToggleFullscreen = useEffectEvent(() => {
@@ -275,7 +342,11 @@ export function Titlebar({ leading, children, trailing }: TitlebarProps) {
                   ? "Restore"
                   : "Maximize"
             }
+            onPointerEnter={scheduleSnapLayouts}
+            onPointerLeave={cancelSnapLayouts}
+            onPointerDown={cancelSnapLayouts}
             onClick={() => {
+              cancelSnapLayouts()
               if (fullscreen) {
                 void toggleFullscreen()
                 return

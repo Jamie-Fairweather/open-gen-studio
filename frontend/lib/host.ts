@@ -151,6 +151,7 @@ export {
   openLogsDir,
   collectDiagnostics,
   relaunchApp,
+  showSnapLayouts,
 } from "./host/runtime"
 export type {
   ComfyLaunchState,

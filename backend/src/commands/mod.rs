@@ -97,6 +97,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             blueprints::set_user_blueprint_thumbnail,
             blueprints::clear_user_blueprint_thumbnail,
             util::open_external_url,
+            util::show_snap_layouts,
             downloads::resolve_model_url,
             downloads::expand_civitai_lora_url,
             generate::generate_images,

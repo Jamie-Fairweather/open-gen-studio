@@ -64,6 +64,7 @@ const commands = vi.hoisted(() => ({
   openLogsDir: vi.fn(async () => "C:/logs"),
   collectDiagnostics: vi.fn(async () => "Open Gen Studio diagnostics"),
   relaunchApp: vi.fn(async () => {}),
+  showSnapLayouts: vi.fn(async () => {}),
 }))
 
 vi.mock("@/lib/generated/bindings", () => ({ commands }))
@@ -92,6 +93,7 @@ import {
   setDataDir,
   setProviderToken,
   setSetting,
+  showSnapLayouts,
   startComfyui,
   stopComfyui,
 } from "./runtime"
@@ -186,6 +188,8 @@ describe("runtime command wrappers", () => {
     )
     await relaunchApp()
     expect(commands.relaunchApp).toHaveBeenCalled()
+    await showSnapLayouts()
+    expect(commands.showSnapLayouts).toHaveBeenCalled()
   })
 
   it("opens external urls via window or Tauri command", async () => {

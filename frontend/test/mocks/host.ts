@@ -173,6 +173,7 @@ function defaultImpls() {
     openLogsDir: async () => "C:/logs",
     collectDiagnostics: async () => "Open Gen Studio diagnostics",
     relaunchApp: async () => {},
+    showSnapLayouts: async () => {},
     onDataDirProgress: unlisten,
     onDataDirCloseBlocked: unlisten,
     listPromptToolWeights: async () => [],

@@ -215,3 +215,11 @@ export async function collectDiagnostics(): Promise<string> {
 export async function relaunchApp(): Promise<void> {
   await commands.relaunchApp()
 }
+
+/**
+ * Open Windows 11's Snap Layouts flyout for the window via `show_snap_layouts`, as resting
+ * on a native maximize button does. Does nothing before Windows 11.
+ */
+export async function showSnapLayouts(): Promise<void> {
+  await commands.showSnapLayouts()
+}

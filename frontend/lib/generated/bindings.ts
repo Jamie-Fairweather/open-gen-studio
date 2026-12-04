@@ -278,6 +278,11 @@ export const commands = {
   openExternalUrl: (url: string) =>
     __TAURI_INVOKE<null>("open_external_url", { url }),
   /**
+   *  Open Windows 11's Snap Layouts flyout for the window, the way hovering a native
+   *  maximize button does. A no-op where Snap Layouts don't exist.
+   */
+  showSnapLayouts: () => __TAURI_INVOKE<null>("show_snap_layouts"),
+  /**
    *  Resolve a model page/file URL (Hugging Face, CivitAI, direct) to a download URL + filename.
    *  With `arch`, a CivitAI model page resolves to its newest version for that architecture.
    */

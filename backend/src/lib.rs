@@ -31,6 +31,7 @@ mod recipe;
 mod relocating;
 mod safe_path;
 mod secrets;
+mod snap_layouts;
 mod spellcheck;
 mod startup;
 mod storage;
@@ -129,6 +130,11 @@ pub fn run() {
         // let _ = ipc::export_typescript_bindings();
     }
 
+    let mut context = tauri::generate_context!();
+    // Before any plugin reads it: debug builds run as their own app (`BUNDLE_ID`), with
+    // their own one-copy lock, logs, WebView data and window state.
+    context.config_mut().identifier = app_paths::BUNDLE_ID.into();
+
     #[allow(unused_mut)]
     let mut tauri_builder = tauri::Builder::default();
 
@@ -166,6 +172,8 @@ pub fn run() {
             builder.mount_events(app);
 
             log::info!("Open Gen Studio {} starting", app.package_info().version);
+            // Before anything else: off Windows, say so plainly instead of failing later.
+            startup::exit_if_unsupported_platform(app.handle());
             // Where a new install's library goes by default; before the library opens.
             if let Ok(local) = app.path().local_data_dir() {
                 app_paths::init_local_data_dir(local);
@@ -265,7 +273,7 @@ pub fn run() {
                 }
             }
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .unwrap_or_else(|e| {
             startup::show_fatal(&format!("Open Gen Studio failed to start.\n\n{e}"));
             std::process::exit(1);

@@ -214,15 +214,19 @@ export function makeProviderTokenStatus(
   }
 }
 
-/** A complete `DownloadJobView`; pass only the fields a test cares about. */
+/**
+ * A complete `DownloadJobView`; pass only the fields a test cares about. `kind` follows
+ * `spec` unless given, as the host always sends `spec.kind`.
+ */
 export function makeDownloadJob(
   partial: Partial<DownloadJobView> = {}
 ): DownloadJobView {
+  const spec = partial.spec ?? { kind: "blueprint", id: "d1" }
   return {
     id: "d1",
-    jobKey: "job:d1",
+    spec,
     title: "Download",
-    kind: "blueprint",
+    kind: spec.kind,
     status: "queued",
     error: null,
     createdAt: 0,

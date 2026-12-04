@@ -78,7 +78,7 @@ import type {
 export type OfficialBlueprint = Blueprint
 /** One model slot on a Blueprint (checkpoint / VAE / …). */
 export type BlueprintModelEntry = BlueprintModelInfo
-/** Download host (`huggingface` | `civitai` | …). */
+/** A model host that takes an API token (Hugging Face, CivitAI); any other link has none. */
 export type ModelProvider = ProviderKind
 
 /** Studio media tab — maps to recipe category. */

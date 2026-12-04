@@ -8,7 +8,7 @@ import {
   type DownloadJobView,
   type DownloadSnapshot,
 } from "@/lib/host"
-import { catalogRowFromJob, nextPendingUpscaleIds } from "@/lib/catalog-install"
+import { nextPendingUpscaleIds } from "@/lib/catalog-install"
 import type { StudioStore } from "../studio-store-types"
 import { applySet } from "./helpers"
 
@@ -69,8 +69,8 @@ export const createDownloadsSlice: StateCreator<
   cancelDownload: hostCancelDownload,
 
   retryDownload: async (job) => {
-    const row = catalogRowFromJob(job)
-    if (!row) throw new Error(`Can't retry "${job.title}" from here.`)
+    // The job carries the Catalog row it installs.
+    const row = job.spec
     const s = get()
     // Through the same actions as each card's Install, so token and terms gates still ask.
     switch (row.kind) {
@@ -81,7 +81,7 @@ export const createDownloadsSlice: StateCreator<
       case "upscale":
         return s.beginUpscaleInstall(row.id)
       case "promptTools":
-        return s.beginPromptToolsInstall()
+        return s.beginPromptToolsInstall(row.provider)
       case "runtime":
         return s.handleInstallComfy()
     }

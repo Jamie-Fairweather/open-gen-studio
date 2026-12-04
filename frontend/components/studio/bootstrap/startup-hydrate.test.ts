@@ -249,7 +249,7 @@ describe("startup-hydrate", () => {
       active: makeDownloadJob({
         kind: "runtime",
         title: "ComfyUI v1.2.3",
-        jobKey: "runtime:comfy",
+        spec: { kind: "runtime", engine: "comfy" },
       }),
       paused: [],
       queued: [],
@@ -288,7 +288,7 @@ describe("startup-hydrate", () => {
         makeDownloadJob({
           kind: "runtime",
           title: "ComfyUI v9.9.9",
-          jobKey: "runtime:comfy",
+          spec: { kind: "runtime", engine: "comfy" },
         }),
       ],
       history: [],
@@ -671,14 +671,14 @@ describe("startup-hydrate", () => {
       active: makeDownloadJob({
         kind: "blueprint",
         title: "other",
-        jobKey: "blueprint:x",
+        spec: { kind: "blueprint", id: "x" },
       }),
       paused: [],
       queued: [
         makeDownloadJob({
           kind: "runtime",
           title: "ComfyUI v3.0.0",
-          jobKey: "runtime:comfy",
+          spec: { kind: "runtime", engine: "comfy" },
         }),
       ],
       history: [],
@@ -764,7 +764,7 @@ describe("startup-hydrate", () => {
       active: makeDownloadJob({
         kind: "runtime",
         title: "Installing",
-        jobKey: "runtime:comfy",
+        spec: { kind: "runtime", engine: "comfy" },
       }),
       paused: [],
       queued: [],

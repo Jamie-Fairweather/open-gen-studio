@@ -143,7 +143,6 @@ export {
 } from "./host/runtime"
 export type {
   HfAccess,
-  TokenProvider,
   TokenSaveCheck,
   ProviderTokenStatus,
 } from "./host/runtime"

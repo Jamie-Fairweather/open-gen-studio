@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { DownloadSpec } from "@/lib/host"
 
 const host = vi.hoisted(() => ({
   pauseDownload: vi.fn(async () => {}),
@@ -23,11 +24,11 @@ describe("createDownloadsSlice", () => {
     store.setState({ pendingUpscaleIds: ["m1", "m2", "other"] })
 
     store.getState().setDownloadSnapshot({
-      active: { jobKey: "upscale:m1" } as never,
+      active: { spec: { kind: "upscale", id: "m1" } } as never,
       paused: [],
       queued: [
-        { jobKey: "upscale:m2" } as never,
-        { jobKey: "other:x" } as never,
+        { spec: { kind: "upscale", id: "m2" } } as never,
+        { spec: { kind: "blueprint", id: "other" } } as never,
       ],
       history: [],
     })
@@ -60,22 +61,19 @@ describe("createDownloadsSlice", () => {
       handleInstallComfy: vi.fn(async () => {}),
     }
     store.setState(actions)
-    const retry = (kind: string, jobKey: string) =>
-      store
-        .getState()
-        .retryDownload(makeDownloadJob({ kind: kind as never, jobKey }))
+    // The job carries its typed spec: nothing is parsed back out of a text key.
+    const retry = (spec: DownloadSpec) =>
+      store.getState().retryDownload(makeDownloadJob({ spec }))
 
-    await retry("blueprint", "blueprint:krea2")
+    await retry({ kind: "blueprint", id: "krea2" })
     expect(actions.handleInstallBlueprint).toHaveBeenCalledWith("krea2")
-    await retry("lora", "lora:grain:flux")
-    expect(actions.beginLoraInstall).toHaveBeenCalledWith("grain", "flux")
-    await retry("upscale", "upscale:usdu")
+    await retry({ kind: "lora", id: "a:b", arch: "flux" })
+    expect(actions.beginLoraInstall).toHaveBeenCalledWith("a:b", "flux")
+    await retry({ kind: "upscale", id: "usdu" })
     expect(actions.beginUpscaleInstall).toHaveBeenCalledWith("usdu")
-    await retry("promptTools", "prompt-tools:qwen3-vl-8b")
-    expect(actions.beginPromptToolsInstall).toHaveBeenCalled()
-    await retry("runtime", "runtime:comfyui")
+    await retry({ kind: "promptTools", provider: "qwenvl" })
+    expect(actions.beginPromptToolsInstall).toHaveBeenCalledWith("qwenvl")
+    await retry({ kind: "runtime", engine: "comfyui" })
     expect(actions.handleInstallComfy).toHaveBeenCalled()
-
-    await expect(retry("lora", "lora:broken")).rejects.toThrow(/Can't retry/)
   })
 })

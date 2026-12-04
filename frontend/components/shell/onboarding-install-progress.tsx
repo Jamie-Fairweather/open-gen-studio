@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { blueprintIdFromJobKey } from "@/components/studio/slices/job-keys"
+import { blueprintIdOf } from "@/lib/catalog-install"
 import { Button } from "@/components/ui/button"
 import {
   detailPct,
@@ -129,9 +129,7 @@ export function OnboardingInstallProgress({
   const blueprintJob = blueprintId
     ? currentOrLatestJob(
         snapshot,
-        (j) =>
-          j.kind === "blueprint" &&
-          blueprintIdFromJobKey(j.jobKey) === blueprintId
+        (j) => j.kind === "blueprint" && blueprintIdOf(j) === blueprintId
       )
     : null
 
@@ -186,7 +184,7 @@ export function OnboardingInstallProgress({
     snapshot.active &&
     (snapshot.active.kind === "runtime" ||
       (snapshot.active.kind === "blueprint" &&
-        blueprintIdFromJobKey(snapshot.active.jobKey) === blueprintId))
+        blueprintIdOf(snapshot.active) === blueprintId))
       ? snapshot.active
       : !comfyReady
         ? runtimeJob

@@ -2,19 +2,20 @@ use super::state::AppState;
 use super::util::run_blocking;
 use crate::blueprints;
 use crate::db::Db;
-use crate::download;
 use crate::gpu::{
     GpuVendor, NvidiaVariant, SETTING_GPU_VENDOR, SETTING_NVIDIA_PORTABLE_OVERRIDE,
     SETTING_NVIDIA_VARIANT, SETTING_NVIDIA_VARIANT_CARD,
 };
-use crate::providers::{HfAccess, ProviderKind, TokenCheck};
-use crate::secrets::{self, TokenProvider};
+use crate::providers::{
+    HfAccess, ProviderKind, TokenCheck, SETTING_CIVITAI_TOKEN, SETTING_HF_TOKEN,
+};
+use crate::secrets;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::HashMap;
 use tauri::{AppHandle, State};
 
-const SECRET_SETTING_KEYS: &[&str] = &[download::SETTING_HF_TOKEN, download::SETTING_CIVITAI_TOKEN];
+const SECRET_SETTING_KEYS: &[&str] = &[SETTING_HF_TOKEN, SETTING_CIVITAI_TOKEN];
 
 /// Which provider tokens exist and where they come from (never the secrets themselves).
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -48,14 +49,14 @@ pub enum TokenSaveCheck {
 }
 
 /// Save or refuse a token from what its provider said about it.
-fn save_decision(provider: TokenProvider, check: TokenCheck) -> Result<TokenSaveCheck, String> {
+fn save_decision(provider: ProviderKind, check: TokenCheck) -> Result<TokenSaveCheck, String> {
     match check {
         TokenCheck::Valid => Ok(TokenSaveCheck::Verified),
         TokenCheck::Unknown => Ok(TokenSaveCheck::Unverified),
         TokenCheck::Rejected => Err(match provider {
-            TokenProvider::HuggingFace => "Hugging Face did not accept this token. Check that you copied all of it, or create a new one at huggingface.co/settings/tokens."
+            ProviderKind::HuggingFace => "Hugging Face did not accept this token. Check that you copied all of it, or create a new one at huggingface.co/settings/tokens."
                 .into(),
-            TokenProvider::CivitAi => "CivitAI did not accept this API key. Check that you copied all of it, or create a new one at civitai.com/user/account (API Keys section)."
+            ProviderKind::CivitAi => "CivitAI did not accept this API key. Check that you copied all of it, or create a new one at civitai.com/user/account (API Keys section)."
                 .into(),
         }),
     }
@@ -69,17 +70,10 @@ fn saved_token_state(read: Result<Option<String>, String>) -> (bool, Option<Stri
     }
 }
 
-fn provider_kind(provider: TokenProvider) -> ProviderKind {
-    match provider {
-        TokenProvider::HuggingFace => ProviderKind::HuggingFace,
-        TokenProvider::CivitAi => ProviderKind::CivitAi,
-    }
-}
-
 /// After `provider`'s token changed: retry the sizes its files refused to give (known sizes
 /// stay, a token never changes them) and refresh the catalog.
-fn refresh_after_token_change(app: &AppHandle, provider: TokenProvider) {
-    blueprints::forget_failed_size_probes(provider_kind(provider));
+fn refresh_after_token_change(app: &AppHandle, provider: ProviderKind) {
+    blueprints::forget_failed_size_probes(provider);
     blueprints::enqueue_size_probe(app);
 }
 
@@ -150,18 +144,15 @@ fn save_gpu_vendor(db: &Db, value: &str) -> Result<(), String> {
 #[specta::specta]
 pub async fn set_provider_token(
     app: AppHandle,
-    provider: TokenProvider,
+    provider: ProviderKind,
     value: String,
 ) -> Result<TokenSaveCheck, String> {
     run_blocking(move || {
         // Ask the provider first, so a mistyped token fails here instead of as a late
         // 401/403 in the download queue.
-        let check = save_decision(
-            provider,
-            crate::providers::check_token(provider_kind(provider), &value),
-        )?;
+        let check = save_decision(provider, crate::providers::check_token(provider, &value))?;
         secrets::set(provider, &value)?;
-        crate::providers::set_stored_token(provider_kind(provider), secrets::get(provider)?);
+        crate::providers::set_stored_token(provider, secrets::get(provider)?);
         refresh_after_token_change(&app, provider);
         Ok(check)
     })
@@ -185,10 +176,10 @@ pub async fn check_hf_access(urls: Vec<String>) -> Result<Vec<HfAccess>, String>
 
 #[tauri::command]
 #[specta::specta]
-pub async fn clear_provider_token(app: AppHandle, provider: TokenProvider) -> Result<(), String> {
+pub async fn clear_provider_token(app: AppHandle, provider: ProviderKind) -> Result<(), String> {
     run_blocking(move || {
         secrets::delete(provider)?;
-        crate::providers::set_stored_token(provider_kind(provider), None);
+        crate::providers::set_stored_token(provider, None);
         refresh_after_token_change(&app, provider);
         Ok(())
     })
@@ -203,8 +194,8 @@ pub async fn provider_token_status() -> Result<ProviderTokenStatus, String> {
 
 fn token_status() -> Result<ProviderTokenStatus, String> {
     let (huggingface, huggingface_error) =
-        saved_token_state(secrets::get(TokenProvider::HuggingFace));
-    let (civitai, civitai_error) = saved_token_state(secrets::get(TokenProvider::CivitAi));
+        saved_token_state(secrets::get(ProviderKind::HuggingFace));
+    let (civitai, civitai_error) = saved_token_state(secrets::get(ProviderKind::CivitAi));
     let env_var = |provider| crate::providers::env_token_var(provider).map(str::to_string);
     Ok(ProviderTokenStatus {
         huggingface,
@@ -233,16 +224,16 @@ mod tests {
     #[test]
     fn refused_tokens_are_not_saved_and_unchecked_ones_say_so() {
         assert_eq!(
-            save_decision(TokenProvider::HuggingFace, TokenCheck::Valid),
+            save_decision(ProviderKind::HuggingFace, TokenCheck::Valid),
             Ok(TokenSaveCheck::Verified)
         );
         assert_eq!(
-            save_decision(TokenProvider::CivitAi, TokenCheck::Unknown),
+            save_decision(ProviderKind::CivitAi, TokenCheck::Unknown),
             Ok(TokenSaveCheck::Unverified)
         );
-        let hf = save_decision(TokenProvider::HuggingFace, TokenCheck::Rejected).unwrap_err();
+        let hf = save_decision(ProviderKind::HuggingFace, TokenCheck::Rejected).unwrap_err();
         assert!(hf.contains("Hugging Face did not accept"), "{hf}");
-        let civitai = save_decision(TokenProvider::CivitAi, TokenCheck::Rejected).unwrap_err();
+        let civitai = save_decision(ProviderKind::CivitAi, TokenCheck::Rejected).unwrap_err();
         assert!(civitai.contains("CivitAI did not accept"), "{civitai}");
     }
 

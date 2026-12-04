@@ -1,127 +1,20 @@
-use crate::blueprints::BlueprintProgress;
-use crate::comfy::{self, RuntimeProgress, RuntimeStage};
 use crate::commands::AppState;
-use crate::db::{Db, DownloadKind, DownloadStatus, DownloadStepKind, DownloadStepRow};
+use crate::db::{Db, DownloadStatus, DownloadStepKind, DownloadStepRow};
 use crate::download::{JobControl, StepError};
-use crate::ipc::{BlueprintsUpdated, InstallStage, LoraProgress, LorasUpdated, UpscaleUpdated};
-use crate::prompt_tools;
 use crate::providers;
-use crate::recipe::RecipeArch;
 use crate::relocating;
-use crate::upscale::UpscaleProgress;
 use std::any::Any;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread;
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
-use tauri_specta::Event;
 
 use super::api::emit_snapshot;
+use super::catalog::{self, CatalogRow};
 use super::control;
-use super::runtime_job;
 use super::steps::run_step;
 use super::HISTORY_KEEP;
-
-/// The pack id and arch in a LoRA job key (`lora:{id}:{arch}`).
-fn parse_lora_job_key(job_key: &str) -> Option<(&str, RecipeArch)> {
-    let (id, arch) = job_key.strip_prefix("lora:")?.rsplit_once(':')?;
-    Some((id, RecipeArch::parse(arch)?))
-}
-
-/// Tell the screens a job finished. The `*://updated` event is what makes them reload a
-/// catalog; the `done` progress event only says it is ready.
-fn emit_kind_success(app: &AppHandle, kind: DownloadKind, job_key: &str) {
-    match kind {
-        DownloadKind::Lora => {
-            if let Some((id, arch)) = parse_lora_job_key(job_key) {
-                let _ = LoraProgress {
-                    lora_id: id.into(),
-                    arch,
-                    stage: InstallStage::Done,
-                    message: "Ready".into(),
-                }
-                .emit(app);
-                let _ = LorasUpdated(id.into()).emit(app);
-            }
-        }
-        DownloadKind::Blueprint => {
-            if let Some(id) = job_key.strip_prefix("blueprint:") {
-                let _ = BlueprintsUpdated(id.into()).emit(app);
-            }
-        }
-        DownloadKind::Upscale => {
-            if let Some(id) = job_key.strip_prefix("upscale:") {
-                let _ = UpscaleProgress {
-                    model_id: id.into(),
-                    stage: InstallStage::Done,
-                    message: "Ready".into(),
-                }
-                .emit(app);
-                let _ = UpscaleUpdated(id.into()).emit(app);
-            }
-        }
-        DownloadKind::Runtime => {
-            let ver = comfy::pinned_version();
-            let _ = RuntimeProgress {
-                engine: comfy::ENGINE.into(),
-                stage: RuntimeStage::Done,
-                message: format!("ComfyUI {ver} installed"),
-            }
-            .emit(app);
-        }
-        // The job's steps install the node, its deps and the weights directly, so nothing
-        // else sends `done` for it (a tool run only checks that the install is there).
-        DownloadKind::PromptTools => prompt_tools::emit_install_done(app),
-    }
-}
-
-/// Tell the screens a job failed, so each card can show its own error.
-fn emit_kind_failure(app: &AppHandle, kind: DownloadKind, job_key: &str, err: &str) {
-    match kind {
-        DownloadKind::Lora => {
-            if let Some((id, arch)) = parse_lora_job_key(job_key) {
-                let _ = LoraProgress {
-                    lora_id: id.into(),
-                    arch,
-                    stage: InstallStage::Error,
-                    message: err.into(),
-                }
-                .emit(app);
-            }
-        }
-        DownloadKind::Blueprint => {
-            if let Some(id) = job_key.strip_prefix("blueprint:") {
-                let _ = BlueprintProgress {
-                    blueprint_id: id.into(),
-                    stage: InstallStage::Error,
-                    message: err.into(),
-                }
-                .emit(app);
-            }
-        }
-        DownloadKind::Upscale => {
-            if let Some(id) = job_key.strip_prefix("upscale:") {
-                let _ = UpscaleProgress {
-                    model_id: id.into(),
-                    stage: InstallStage::Error,
-                    message: err.into(),
-                }
-                .emit(app);
-            }
-        }
-        DownloadKind::PromptTools => prompt_tools::emit_install_error(app, err),
-        DownloadKind::Runtime => {
-            // Closing mid-extract leaves runtimeBusy stuck unless the UI sees this.
-            let _ = RuntimeProgress {
-                engine: comfy::ENGINE.into(),
-                stage: RuntimeStage::Error,
-                message: err.into(),
-            }
-            .emit(app);
-        }
-    }
-}
 
 /// Save a failed step's error on the step and its job, then prune history. Secrets
 /// (a CivitAI `token=` in a request URL) are removed first, and the redacted message is
@@ -266,11 +159,13 @@ pub(crate) fn run_next_job(app: &AppHandle) {
     };
     emit_snapshot(app);
 
-    let is_runtime = job.kind == DownloadKind::Runtime;
-    if is_runtime {
-        if let Err(e) = runtime_job::begin(app) {
-            log::warn!("runtime install state: {e}");
-        }
+    // Every stored spec came from a row, so this only fails for a row a later build dropped:
+    // its steps still run, with nobody told how they went.
+    let row = catalog::row(&job.spec)
+        .inspect_err(|e| log::warn!("download {}: {e}", job.id))
+        .ok();
+    if let Some(row) = &row {
+        row.on_start(app);
     }
 
     let end = drive_job(
@@ -283,32 +178,31 @@ pub(crate) fn run_next_job(app: &AppHandle) {
             control: &job_control,
         },
     );
-    match end {
-        JobEnd::Done => {
-            // Row reads "installed" only now, after the extensions step (not at configure).
-            if is_runtime {
-                runtime_job::finish(app, runtime_job::Outcome::Done);
-            }
-            // Snapshot first so the UI clears the active runtime job before "done".
-            // Otherwise maybeAutoStartComfy sees active.kind === "runtime" and skips.
-            emit_snapshot(app);
-            emit_kind_success(app, job.kind, &job.job_key);
+    finish_job(app, row.as_deref(), &end);
+}
+
+/// Tell the row and the screens how its job ended.
+fn finish_job(app: &AppHandle, row: Option<&dyn CatalogRow>, end: &JobEnd) {
+    // A paused job has not ended: a runtime install keeps reading "installing".
+    if *end == JobEnd::Paused {
+        emit_snapshot(app);
+        return;
+    }
+    if let Some(row) = row {
+        row.on_end(app, end);
+    }
+    if *end == JobEnd::Done {
+        // Snapshot first so the UI clears the active runtime job before "done".
+        // Otherwise maybeAutoStartComfy sees active.kind === "runtime" and skips.
+        emit_snapshot(app);
+        if let Some(row) = row {
+            row.on_done(app, end);
         }
-        // A paused job has not ended: a runtime install keeps reading "installing".
-        JobEnd::Paused => emit_snapshot(app),
-        JobEnd::Cancelled => {
-            if is_runtime {
-                runtime_job::finish(app, runtime_job::Outcome::Cancelled);
-            }
-            emit_snapshot(app);
+    } else {
+        if let Some(row) = row {
+            row.on_done(app, end);
         }
-        JobEnd::Failed(err) => {
-            if is_runtime {
-                runtime_job::finish(app, runtime_job::Outcome::Failed(&err));
-            }
-            emit_kind_failure(app, job.kind, &job.job_key, &err);
-            emit_snapshot(app);
-        }
+        emit_snapshot(app);
     }
 }
 
@@ -545,7 +439,9 @@ mod tests {
     use super::*;
     use crate::db::DownloadJobRow;
     use crate::download::{fetch_to, DownloadProgress, RetryPolicy, TransferHooks};
+    use crate::download_manager::DownloadSpec;
     use crate::providers::{ProviderKind, TEST_CIVITAI_KEY};
+    use crate::recipe::RecipeArch;
     use std::collections::HashMap;
     use std::net::TcpListener;
     use std::path::PathBuf;
@@ -590,7 +486,10 @@ mod tests {
                 id: job_id.clone(),
                 job_key: format!("lora:{job_id}:flux"),
                 title: "Test LoRA".into(),
-                kind: DownloadKind::Lora,
+                spec: DownloadSpec::Lora {
+                    id: job_id.clone(),
+                    arch: RecipeArch::Flux,
+                },
                 status,
                 error: None,
                 sort_order: 1,
@@ -712,20 +611,6 @@ mod tests {
             return None;
         }
         Some(drive_job(&t.db, job_id, &control, runner))
-    }
-
-    #[test]
-    fn lora_job_keys_give_the_pack_and_a_typed_arch() {
-        assert_eq!(
-            parse_lora_job_key("lora:film-grain:flux"),
-            Some(("film-grain", RecipeArch::Flux))
-        );
-        assert_eq!(
-            parse_lora_job_key("lora:a:b:flux"),
-            Some(("a:b", RecipeArch::Flux))
-        );
-        assert_eq!(parse_lora_job_key("lora:x:not-an-arch"), None);
-        assert_eq!(parse_lora_job_key("upscale:x"), None);
     }
 
     #[test]

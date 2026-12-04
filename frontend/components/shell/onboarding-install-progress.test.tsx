@@ -34,7 +34,7 @@ function job(
   partial: Partial<DownloadJobView> & { id: string }
 ): DownloadJobView {
   return {
-    jobKey: "runtime:comfyui",
+    spec: { kind: "runtime", engine: "comfyui" },
     title: "ComfyUI",
     kind: "runtime",
     status: "running",
@@ -167,7 +167,7 @@ describe("OnboardingInstallProgress", () => {
     const blueprint = job({
       id: "b1",
       kind: "blueprint",
-      jobKey: "blueprint:krea2-turbo",
+      spec: { kind: "blueprint", id: "krea2-turbo" },
       title: "Krea 2 Turbo",
       status: "running",
       steps: [
@@ -245,7 +245,7 @@ describe("OnboardingInstallProgress", () => {
     const blueprint = job({
       id: "b1",
       kind: "blueprint",
-      jobKey: "blueprint:krea2-turbo",
+      spec: { kind: "blueprint", id: "krea2-turbo" },
       title: "Krea 2 Turbo",
       status: "queued",
       steps: [
@@ -464,7 +464,7 @@ describe("OnboardingInstallProgress", () => {
     const blueprint = job({
       id: "b1",
       kind: "blueprint",
-      jobKey: "blueprint:krea2-turbo",
+      spec: { kind: "blueprint", id: "krea2-turbo" },
       title: "Krea 2 Turbo",
       status: "running",
       downloaded: 333,

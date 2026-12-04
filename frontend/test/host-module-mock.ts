@@ -72,7 +72,7 @@ export function createHostModuleMock<O extends Partial<HostFns> = object>(
     setUserLoraThumbnail: vi.fn(async () => "/lora-thumb.png"),
     clearUserLoraThumbnail: vi.fn(async () => {}),
     resolveModelUrl: vi.fn(async (url: string) => ({
-      provider: "direct" as const,
+      provider: null,
       sourceUrl: url,
       downloadUrl: url,
       filename: "resolved.safetensors",

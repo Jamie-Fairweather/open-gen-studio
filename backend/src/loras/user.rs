@@ -371,7 +371,7 @@ mod tests {
 
     fn pinned(download_url: &str, filename: Option<&str>) -> ResolvedModelUrl {
         ResolvedModelUrl {
-            provider: providers::ProviderKind::CivitAi,
+            provider: Some(providers::ProviderKind::CivitAi),
             source_url: String::new(),
             download_url: download_url.into(),
             filename: filename.map(Into::into),

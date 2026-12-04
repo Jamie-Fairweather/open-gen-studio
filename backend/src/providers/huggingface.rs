@@ -57,15 +57,59 @@ pub fn auth_header() -> Option<String> {
     env_token().map(|(_, token)| format!("Bearer {token}"))
 }
 
-/// HF resolve URLs are already direct file links - pass through.
+/// HF resolve URLs are already direct file links; a `/blob/` file page becomes its
+/// `/resolve/` link (see [`file_link`]).
 pub fn resolve(url: &str) -> Result<ResolvedModelUrl, String> {
+    let download_url = file_link(url);
     Ok(ResolvedModelUrl {
         provider: ProviderKind::HuggingFace,
         source_url: url.to_string(),
-        download_url: url.to_string(),
-        filename: super::filename_from_url_path(url),
-        requires_auth: url_is_gated(url),
+        filename: super::filename_from_url_path(&download_url),
+        requires_auth: url_is_gated(&download_url),
+        download_url,
     })
+}
+
+/// The file link for a Hugging Face URL: `…/<repo>/blob/<rev>/<path>` (the page people
+/// copy from the site, which serves HTML) becomes `…/<repo>/resolve/<rev>/<path>` (the
+/// file itself). Every other URL comes back trimmed and otherwise unchanged.
+pub fn file_link(url: &str) -> String {
+    let url = url.trim();
+    let Ok(mut parsed) = url::Url::parse(url) else {
+        return url.to_string();
+    };
+    if !is_url(url) {
+        return url.to_string();
+    }
+    let segments: Vec<String> = match parsed.path_segments() {
+        Some(s) => s.map(str::to_string).collect(),
+        None => return url.to_string(),
+    };
+    // `<org>/<repo>/blob/…`, or `datasets|spaces/<org>/<repo>/blob/…`.
+    let at = if matches!(
+        segments.first().map(String::as_str),
+        Some("datasets" | "spaces")
+    ) {
+        3
+    } else {
+        2
+    };
+    // A blob link names a revision and a file after `blob`.
+    if segments.len() < at + 3 || segments[at] != "blob" {
+        return url.to_string();
+    }
+    let rewritten: Vec<&str> = segments
+        .iter()
+        .enumerate()
+        .map(|(i, s)| if i == at { "resolve" } else { s.as_str() })
+        .collect();
+    match parsed.path_segments_mut() {
+        Ok(mut path) => {
+            path.clear().extend(rewritten);
+        }
+        Err(()) => return url.to_string(),
+    }
+    parsed.to_string()
 }
 
 fn gated_cache() -> &'static Mutex<HashMap<String, bool>> {
@@ -146,6 +190,53 @@ mod tests {
             url_is_gated(known),
             "a cached answer is reused without a probe"
         );
+    }
+
+    #[test]
+    fn blob_pages_become_file_links() {
+        let cases = [
+            (
+                "https://huggingface.co/org/repo/blob/main/model.safetensors",
+                "https://huggingface.co/org/repo/resolve/main/model.safetensors",
+            ),
+            (
+                " https://huggingface.co/org/repo/blob/main/split_files/vae/ae.safetensors?download=true ",
+                "https://huggingface.co/org/repo/resolve/main/split_files/vae/ae.safetensors?download=true",
+            ),
+            (
+                "https://hf.co/org/repo/blob/abc123/model.safetensors",
+                "https://hf.co/org/repo/resolve/abc123/model.safetensors",
+            ),
+            (
+                "https://huggingface.co/datasets/org/repo/blob/main/data.safetensors",
+                "https://huggingface.co/datasets/org/repo/resolve/main/data.safetensors",
+            ),
+            // Already a file link, or not a blob link: unchanged.
+            (
+                "https://huggingface.co/org/repo/resolve/main/model.safetensors",
+                "https://huggingface.co/org/repo/resolve/main/model.safetensors",
+            ),
+            (
+                "https://huggingface.co/org/blob/resolve/main/model.safetensors",
+                "https://huggingface.co/org/blob/resolve/main/model.safetensors",
+            ),
+            (
+                "https://huggingface.co/org/repo/blob/main",
+                "https://huggingface.co/org/repo/blob/main",
+            ),
+            (
+                "https://huggingface.co/org/repo/resolve/main/blob/model.safetensors",
+                "https://huggingface.co/org/repo/resolve/main/blob/model.safetensors",
+            ),
+            // Not Hugging Face.
+            (
+                "https://example.com/org/repo/blob/main/model.safetensors",
+                "https://example.com/org/repo/blob/main/model.safetensors",
+            ),
+        ];
+        for (input, want) in cases {
+            assert_eq!(file_link(input), want, "file_link({input:?})");
+        }
     }
 
     #[test]

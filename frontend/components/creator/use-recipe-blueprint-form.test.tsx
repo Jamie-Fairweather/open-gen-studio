@@ -257,28 +257,28 @@ describe("useRecipeBlueprintForm", () => {
     })
     expect(notify.notifyError).toHaveBeenCalled()
 
-    // save skips resolve when filename already has an extension
+    // save skips resolve for a version link whose filename already has an extension
     host.resolveModelUrl.mockClear()
     host.resolveModelUrl.mockResolvedValue({
       filename: "from-provider.safetensors",
-      downloadUrl: "https://civitai.com/models/1",
+      downloadUrl: "https://civitai.com/api/download/models/1",
     })
+    const versionLink = (i: number) =>
+      `https://civitai.com/models/${i + 20}?modelVersionId=${i + 30}`
     act(() => {
       r3.current.applyArch("z-image")
       r3.current.setName("Cached")
       r3.current.setIdManual("cached")
       for (let i = 0; i < r3.current.arch.slots.length; i++) {
-        r3.current.updateModelUrl(i, `https://civitai.com/models/${i + 20}`)
+        r3.current.updateModelUrl(i, versionLink(i))
       }
     })
     for (let i = 0; i < r3.current.arch.slots.length; i++) {
       await act(async () => {
-        await r3.current.resolveModelRow(
-          i,
-          `https://civitai.com/models/${i + 20}`
-        )
+        await r3.current.resolveModelRow(i, versionLink(i))
       })
     }
+    expect(host.resolveModelUrl).toHaveBeenCalledWith(versionLink(0), "z-image")
     host.resolveModelUrl.mockClear()
     host.saveUserBlueprint.mockResolvedValueOnce(undefined)
     await act(async () => {
@@ -286,6 +286,51 @@ describe("useRecipeBlueprintForm", () => {
     })
     expect(host.resolveModelUrl).not.toHaveBeenCalled()
     expect(host.saveUserBlueprint).toHaveBeenCalled()
+  })
+
+  it("saves a CivitAI model page as the version-pinned link for the arch", async () => {
+    const onSaved = vi.fn()
+    const { result } = renderHook(() => useRecipeBlueprintForm({ onSaved }))
+    host.saveUserBlueprint.mockClear()
+    host.resolveModelUrl.mockReset()
+    host.resolveModelUrl.mockImplementation(async (url: string) => ({
+      filename: `pinned-${url.split("/")[4]}.safetensors`,
+      downloadUrl: `https://civitai.com/api/download/models/${url.split("/")[4]}00`,
+    }))
+    const page = (i: number) => `https://civitai.com/models/${i + 1}/name`
+    act(() => {
+      result.current.applyArch("sdxl")
+      result.current.setName("Pinned")
+      result.current.setIdTouched(true)
+      result.current.setIdManual("pinned")
+      for (let i = 0; i < result.current.arch.slots.length; i++) {
+        result.current.updateModelUrl(i, page(i))
+      }
+    })
+    // A filename already shown does not skip pinning a model page.
+    for (let i = 0; i < result.current.arch.slots.length; i++) {
+      await act(async () => {
+        await result.current.resolveModelRow(i, page(i))
+      })
+    }
+    expect(result.current.models[0].filename).toBe("pinned-1.safetensors")
+    host.resolveModelUrl.mockClear()
+    await act(async () => {
+      await result.current.handleSave()
+    })
+    expect(host.resolveModelUrl).toHaveBeenCalledWith(page(0), "sdxl")
+    const payload = host.saveUserBlueprint.mock.calls[0]?.[0] as {
+      models: { url: string; filename: string }[]
+    }
+    expect(payload.models[0]).toMatchObject({
+      url: "https://civitai.com/api/download/models/100",
+      filename: "pinned-1.safetensors",
+    })
+    // The form now shows the saved link, so the next save keeps the same version.
+    expect(result.current.models[0].url).toBe(
+      "https://civitai.com/api/download/models/100"
+    )
+    expect(result.current.dirty).toBe(false)
   })
 
   it("rejects optional slot url with empty filename", async () => {

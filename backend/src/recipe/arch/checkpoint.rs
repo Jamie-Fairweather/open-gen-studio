@@ -1,5 +1,5 @@
 use crate::blueprints::ManifestFile;
-use crate::recipe::RecipeArch;
+use crate::recipe::ArchProfile;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -8,13 +8,15 @@ use crate::recipe::upscale_tail::{finish_recipe, UpscaleWiring, UsduSampling};
 use crate::recipe::values::{i64_val, model_by_role, sampler_name, scheduler_name, str_val};
 
 /// SD1.5 / SDXL / Pony / Illustrious checkpoint txt2img.
-/// Pony & Illustrious: CLIPSetLastLayer (−2).
-/// Illustrious: ModelSamplingDiscrete (v_prediction + zsnr) for NoobAI-style v-pred packs.
+/// `profile.clip_skip` (Pony & Illustrious): CLIPSetLastLayer (−2).
+/// `profile.v_prediction` (Illustrious): ModelSamplingDiscrete (v_prediction + zsnr) for
+/// NoobAI-style v-pred packs.
 /// `illustrious` always means v-pred (Creator labels it "Illustrious (v-pred)"); a regular
 /// eps Illustrious checkpoint belongs under `sdxl`, or it samples washed out.
 pub(crate) fn compile_checkpoint(
     manifest: &ManifestFile,
     values: &HashMap<String, Value>,
+    profile: &ArchProfile,
 ) -> Result<Value, String> {
     let ckpt = model_by_role(&manifest.models, "checkpoint")?;
     let prompt = str_val(values, "prompt", "");
@@ -31,9 +33,8 @@ pub(crate) fn compile_checkpoint(
         String::new()
     };
 
-    let arch = RecipeArch::parse(&manifest.arch);
-    let clip_skip = matches!(arch, Some(RecipeArch::Pony | RecipeArch::Illustrious));
-    let v_pred = matches!(arch, Some(RecipeArch::Illustrious));
+    let clip_skip = profile.clip_skip;
+    let v_pred = profile.v_prediction;
 
     let clip_link = if clip_skip {
         json!(["9", 0])

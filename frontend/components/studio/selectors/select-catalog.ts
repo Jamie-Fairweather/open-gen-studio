@@ -7,6 +7,7 @@ import {
   type LoraStackEntry,
 } from "@/lib/host"
 import { lockedSeed } from "@/lib/blueprint-helpers"
+import { loraRunsOn, skippedLoraStack } from "@/lib/generate-lane"
 import type { StudioStore } from "../studio-store-types"
 import {
   computeActiveDetail,
@@ -166,15 +167,29 @@ export function selectPromptToolsArch(s: StudioStore): string | null {
   return selectActiveArch(s) ?? selectSelected(s)?.arch ?? null
 }
 
-/** LoRA stack entries whose pack has a variant for the active architecture; empty with no arch. */
+/**
+ * LoRA stack entries whose pack has a variant that runs on the active architecture
+ * (an SDXL LoRA runs on Pony and Illustrious too); empty with no arch.
+ */
 export function selectActiveLoraStack(s: StudioStore): LoraStackEntry[] {
   const activeArch = selectActiveArch(s)
   if (!activeArch) return []
   return s.loraStack.filter((entry) =>
-    s.loraPacks.some(
-      (p) => p.id === entry.id && p.variants.some((v) => v.arch === activeArch)
-    )
+    loraRunsOn(s.loraPacks, entry, activeArch)
   )
+}
+
+/**
+ * Stack entries a generate on the active Blueprint leaves out (no variant of their pack
+ * runs on its arch): the LoRA panel names them, so they are never dropped silently.
+ */
+export function selectSkippedLoraStack(s: StudioStore): LoraStackEntry[] {
+  return skippedLoraStack({
+    activeDetail: selectActiveDetail(s),
+    activeArch: selectActiveArch(s),
+    loraStack: s.loraStack,
+    loraPacks: s.loraPacks,
+  })
 }
 
 /** Negative prompt is offered only when the blueprint supports it and CFG is above 1. */

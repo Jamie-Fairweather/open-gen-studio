@@ -1,24 +1,50 @@
 import { DEFAULT_UPSCALE_MODEL_ID } from "@/components/studio/slices/setting-keys"
+import { loraVariantFor } from "@/lib/arch"
 import { normalizeControlValues } from "@/lib/control-values"
-import type { LoraStackEntry } from "@/lib/host"
+import type { LoraPack, LoraStackEntry } from "@/lib/host"
 import type { BuildGenerateValuesInput } from "./types"
+
+type LoraStackInput = Pick<
+  BuildGenerateValuesInput,
+  "activeDetail" | "activeArch" | "loraStack" | "loraPacks"
+>
+
+/**
+ * Whether `entry`'s pack (looked up in `packs`) has a variant that runs on `arch`:
+ * its own, or one of the arch's LoRA family. A pack that is gone runs nowhere.
+ */
+export function loraRunsOn(
+  packs: readonly LoraPack[],
+  entry: LoraStackEntry,
+  arch: string
+): boolean {
+  const pack = packs.find((p) => p.id === entry.id)
+  return pack != null && loraVariantFor(pack.variants, arch) != null
+}
 
 /**
  * LoRA stack entries a generate sends: none when the Blueprint takes no LoRAs
- * or has no arch, else the entries whose pack has a variant for that arch.
+ * or has no arch, else the entries whose pack has a variant that runs on that
+ * arch (an SDXL LoRA runs on Pony and Illustrious too).
  */
-export function sentLoraStack(
-  input: Pick<
-    BuildGenerateValuesInput,
-    "activeDetail" | "activeArch" | "loraStack" | "loraPacks"
-  >
-): LoraStackEntry[] {
+export function sentLoraStack(input: LoraStackInput): LoraStackEntry[] {
   const arch = input.activeArch
   if (!arch || !input.activeDetail?.capabilities?.loras) return []
   return input.loraStack.filter((entry) =>
-    input.loraPacks.some(
-      (p) => p.id === entry.id && p.variants.some((v) => v.arch === arch)
-    )
+    loraRunsOn(input.loraPacks, entry, arch)
+  )
+}
+
+/**
+ * Stack entries a generate leaves out because no variant of their pack runs on
+ * the active arch (or the pack is gone), so the Studio can say so instead of
+ * dropping them silently. Empty when the Blueprint takes no LoRAs at all.
+ */
+export function skippedLoraStack(input: LoraStackInput): LoraStackEntry[] {
+  const arch = input.activeArch
+  if (!arch || !input.activeDetail?.capabilities?.loras) return []
+  return input.loraStack.filter(
+    (entry) => !loraRunsOn(input.loraPacks, entry, arch)
   )
 }
 

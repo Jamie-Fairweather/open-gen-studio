@@ -1,4 +1,6 @@
 use crate::blueprints::ManifestFile;
+use crate::recipe::profile::{tuned_number, tuned_text};
+use crate::recipe::ArchProfile;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -17,6 +19,7 @@ use crate::recipe::values::{i64_val, model_by_role, model_by_roles, sampler_name
 pub(crate) fn compile_ideogram4(
     manifest: &ManifestFile,
     values: &HashMap<String, Value>,
+    profile: &ArchProfile,
 ) -> Result<Value, String> {
     let unet = model_by_role(&manifest.models, "unet")?;
     let unet_uncond = model_by_roles(&manifest.models, &["unet_uncond", "unet_negative"])?;
@@ -28,41 +31,22 @@ pub(crate) fn compile_ideogram4(
     let seed = i64_val(values, "seed", 0);
     let steps = steps_val(manifest, values);
     let cfg = cfg_val(manifest, values);
-    let weight_dtype = manifest
-        .defaults
-        .get("weightDtype")
-        .and_then(|v| v.as_str())
-        .unwrap_or("default");
+    let weight_dtype = tuned_text(manifest, "weightDtype", profile.tuning.weight_dtype)?;
     let clip_device = manifest
         .defaults
         .get("clipDevice")
         .and_then(|v| v.as_str())
         .unwrap_or("default");
-    let mu = manifest
-        .defaults
-        .get("mu")
-        .and_then(|v| v.as_f64())
-        .unwrap_or(0.5);
-    let std = manifest
-        .defaults
-        .get("std")
-        .and_then(|v| v.as_f64())
-        .unwrap_or(1.75);
-    let cfg_override = manifest
-        .defaults
-        .get("cfgOverride")
-        .and_then(|v| v.as_f64())
-        .unwrap_or(3.0);
-    let cfg_override_start = manifest
-        .defaults
-        .get("cfgOverrideStart")
-        .and_then(|v| v.as_f64())
-        .unwrap_or(0.7);
-    let cfg_override_end = manifest
-        .defaults
-        .get("cfgOverrideEnd")
-        .and_then(|v| v.as_f64())
-        .unwrap_or(1.0);
+    let mu = tuned_number(manifest, "mu", profile.tuning.mu)?;
+    let std = tuned_number(manifest, "std", profile.tuning.std)?;
+    let cfg_override = tuned_number(manifest, "cfgOverride", profile.tuning.cfg_override)?;
+    let cfg_override_start = tuned_number(
+        manifest,
+        "cfgOverrideStart",
+        profile.tuning.cfg_override_start,
+    )?;
+    let cfg_override_end =
+        tuned_number(manifest, "cfgOverrideEnd", profile.tuning.cfg_override_end)?;
 
     let graph = json!({
         "1": {

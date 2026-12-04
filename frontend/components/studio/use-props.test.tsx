@@ -51,6 +51,7 @@ vi.mock("./selectors", () => ({
   selectSupportsLoras: () => true,
   selectActiveArch: () => "z-image",
   selectActiveLoraStack: () => [],
+  selectSkippedLoraStack: () => [],
   selectLoraInstallingKey: () => null,
   selectLoraQueuedKeys: () => [],
   selectUpscaleInstallingId: () => null,

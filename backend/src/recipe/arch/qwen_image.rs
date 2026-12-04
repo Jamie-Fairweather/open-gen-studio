@@ -1,4 +1,6 @@
 use crate::blueprints::ManifestFile;
+use crate::recipe::profile::{tuned_number, tuned_text};
+use crate::recipe::ArchProfile;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -14,6 +16,7 @@ use crate::recipe::values::{
 pub(crate) fn compile_qwen_image(
     manifest: &ManifestFile,
     values: &HashMap<String, Value>,
+    profile: &ArchProfile,
 ) -> Result<Value, String> {
     let unet = model_by_role(&manifest.models, "unet")?;
     let te = model_by_roles(&manifest.models, &["text_encoder", "clip"])?;
@@ -25,21 +28,9 @@ pub(crate) fn compile_qwen_image(
     let steps = steps_val(manifest, values);
     let cfg = cfg_val(manifest, values);
 
-    let clip_type = manifest
-        .defaults
-        .get("clipType")
-        .and_then(|v| v.as_str())
-        .unwrap_or("qwen_image");
-    let weight_dtype = manifest
-        .defaults
-        .get("weightDtype")
-        .and_then(|v| v.as_str())
-        .unwrap_or("default");
-    let aura_shift = manifest
-        .defaults
-        .get("auraShift")
-        .and_then(|v| v.as_f64())
-        .unwrap_or(3.1);
+    let clip_type = tuned_text(manifest, "clipType", profile.tuning.clip_type)?;
+    let weight_dtype = tuned_text(manifest, "weightDtype", profile.tuning.weight_dtype)?;
+    let aura_shift = tuned_number(manifest, "auraShift", profile.tuning.aura_shift)?;
 
     let (negative_node, negative_reads_clip) =
         negative_conditioning(manifest, values, cfg, ("2", 0), "4");

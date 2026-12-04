@@ -25,7 +25,12 @@ export type {
 export { clampBatchCount, GENERATE_BATCH_MAX } from "./batch-count"
 export { planGenerateSubmit } from "./plan-submit"
 export { planGenerateLane } from "./plan-lane"
-export { buildGenerateValues } from "./payload"
+export {
+  buildGenerateValues,
+  loraRunsOn,
+  sentLoraStack,
+  skippedLoraStack,
+} from "./payload"
 export {
   describeMissingModels,
   findMissingModels,

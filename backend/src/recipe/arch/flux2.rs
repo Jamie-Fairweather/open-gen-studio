@@ -1,4 +1,6 @@
 use crate::blueprints::ManifestFile;
+use crate::recipe::profile::tuned_text;
+use crate::recipe::ArchProfile;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -11,6 +13,7 @@ use crate::recipe::values::{i64_val, model_by_role, model_by_roles, sampler_name
 pub(crate) fn compile_flux2(
     manifest: &ManifestFile,
     values: &HashMap<String, Value>,
+    profile: &ArchProfile,
 ) -> Result<Value, String> {
     let unet = model_by_role(&manifest.models, "unet")?;
     let clip = model_by_roles(&manifest.models, &["clip", "text_encoder"])?;
@@ -21,11 +24,7 @@ pub(crate) fn compile_flux2(
     let seed = i64_val(values, "seed", 0);
     let steps = steps_val(manifest, values);
     let guidance = guidance_val(manifest, values);
-    let weight_dtype = manifest
-        .defaults
-        .get("weightDtype")
-        .and_then(|v| v.as_str())
-        .unwrap_or("default");
+    let weight_dtype = tuned_text(manifest, "weightDtype", profile.tuning.weight_dtype)?;
     let clip_device = manifest
         .defaults
         .get("clipDevice")

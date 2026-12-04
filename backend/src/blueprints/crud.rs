@@ -189,6 +189,17 @@ pub(crate) fn read_manifest(dir: &Path, id: &str) -> Result<ManifestFile, String
             "Blueprint '{id}' is missing arch - only recipe blueprints are supported"
         ));
     }
+    for model in &manifest.models {
+        if let Some(sha256) = &model.sha256 {
+            // A malformed pin would fail every download of the file; say so at load.
+            if !crate::download::is_sha256_hex(sha256.trim()) {
+                return Err(format!(
+                    "Blueprint '{id}': model '{}' has an invalid sha256 (want 64 hex digits)",
+                    model.filename
+                ));
+            }
+        }
+    }
     Ok(manifest)
 }
 
@@ -470,6 +481,38 @@ mod tests {
         assert_eq!(dir, user.join("flux-dev"));
         // Still no way to create a new pack with that id.
         assert!(save_target(&user, Some(&official), "flux-dev", true).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_malformed_sha256_is_refused_at_load() {
+        let root = temp_root("bp-bad-sha");
+        let dir = root.join("pack");
+        fs::create_dir_all(&dir).unwrap();
+        let manifest = |sha: &str| {
+            serde_json::json!({
+                "id": "pack", "name": "Pack", "category": "image",
+                "runtime": "comfyui", "arch": "flux",
+                "models": [{
+                    "role": "vae", "path": "vae", "filename": "ae.safetensors",
+                    "url": "https://example.com/ae.safetensors", "sha256": sha,
+                }],
+            })
+            .to_string()
+        };
+        fs::write(dir.join("manifest.json"), manifest("not-a-hash")).unwrap();
+        let err = read_manifest(&dir, "pack").unwrap_err();
+        assert!(
+            err.contains("model 'ae.safetensors' has an invalid sha256"),
+            "{err}"
+        );
+
+        fs::write(dir.join("manifest.json"), manifest(&"ab".repeat(32))).unwrap();
+        let m = read_manifest(&dir, "pack").unwrap();
+        assert_eq!(
+            m.models[0].sha256.as_deref(),
+            Some("ab".repeat(32).as_str())
+        );
         let _ = fs::remove_dir_all(&root);
     }
 

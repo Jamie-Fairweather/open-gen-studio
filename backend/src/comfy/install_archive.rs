@@ -127,11 +127,20 @@ fn extract_looks_ready(dest: &Path) -> bool {
         .unwrap_or(false)
 }
 
-pub fn archive_looks_complete(archive: &Path) -> bool {
-    archive.is_file()
-        && fs::metadata(archive)
-            .map(|m| m.len() > 1_500_000_000)
-            .unwrap_or(false)
+/// Check the downloaded portable `archive` against its pinned SHA-256 before it is
+/// unpacked (and later run). A damaged or swapped archive is deleted, so Retry downloads
+/// it again instead of failing on the same file forever.
+///
+/// # Errors
+/// The archive is missing, unreadable, or doesn't match (and was deleted).
+pub(crate) fn check_archive(archive: &Path, sha256: &str) -> Result<(), String> {
+    if !archive.is_file() {
+        return Err(format!(
+            "ComfyUI download is missing at {}. Install ComfyUI again to download it.",
+            archive.display()
+        ));
+    }
+    download::check_sha256(archive, sha256)
 }
 
 #[cfg(test)]
@@ -163,6 +172,34 @@ mod tests {
         ] {
             assert!(entry_dest(dest, bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn archive_must_match_its_pin_before_extract() {
+        let dir = std::env::temp_dir().join(format!(
+            "ogs-archive-check-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let archive = dir.join("ComfyUI_windows_portable_nvidia_v0.28.0.7z");
+
+        let err = check_archive(&archive, &"0".repeat(64)).unwrap_err();
+        assert!(err.contains("missing"), "{err}");
+
+        fs::write(&archive, b"pinned bytes").unwrap();
+        let sha = format!(
+            "{:x}",
+            <sha2::Sha256 as sha2::Digest>::digest(b"pinned bytes")
+        );
+        check_archive(&archive, &sha).unwrap();
+        assert!(archive.exists());
+
+        // Same size, different bytes: the old 1.5 GB size check could never catch this.
+        fs::write(&archive, b"pinned bytez").unwrap();
+        let err = check_archive(&archive, &sha).unwrap_err();
+        assert!(err.contains("checksum mismatch"), "{err}");
+        assert!(!archive.exists(), "Retry must download it again");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

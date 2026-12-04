@@ -11,6 +11,8 @@ pub struct VariantDownload {
     pub url: String,
     pub dest: PathBuf,
     pub filename: String,
+    /// SHA-256 the download must match, when the pack pins one.
+    pub sha256: Option<String>,
 }
 
 /// Resolve URL + on-disk dest for one LoRA arch variant.
@@ -31,5 +33,6 @@ pub fn variant_download(app: &AppHandle, id: &str, arch: &str) -> Result<Variant
         url: variant.url.clone(),
         dest,
         filename: variant.filename.clone(),
+        sha256: variant.sha256.clone(),
     })
 }

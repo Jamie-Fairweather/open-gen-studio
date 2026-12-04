@@ -78,6 +78,11 @@ windows = { version = "0.61", features = [
   "Win32_Graphics_Dxgi",
   # Job Objects (`CreateJobObjectW` takes security attributes) keep ComfyUI tied to the app.
   "Win32_Security",
+  # Authenticode check of the downloaded VC++ installer before it runs (`authenticode.rs`).
+  "Win32_Security_Cryptography",
+  "Win32_Security_Cryptography_Catalog",
+  "Win32_Security_Cryptography_Sip",
+  "Win32_Security_WinTrust",
   "Win32_Storage_FileSystem",
   "Win32_Storage_Packaging_Appx",
   "Win32_System_Com",

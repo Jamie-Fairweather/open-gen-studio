@@ -27,7 +27,8 @@ pub(crate) enum ClientUse {
     Transfer,
     /// A size probe or an anonymous gated check (HEAD, or a one-byte GET).
     Probe,
-    /// A provider API call (CivitAI model and version lookups).
+    /// A provider API call (CivitAI model and version lookups, the commit a Hugging Face
+    /// branch names).
     Api,
     /// A token check before the token is saved.
     Check,

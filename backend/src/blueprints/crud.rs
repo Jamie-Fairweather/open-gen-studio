@@ -305,7 +305,8 @@ pub fn save_user_blueprint(
 ///
 /// A CivitAI link is stored as its version-pinned download URL: a model page would fetch
 /// whatever is newest at install time (maybe built for another base model) under the old
-/// filename. With `arch`, a model page pins to its newest version for that arch.
+/// filename. With `arch`, a model page pins to its newest version for that arch. A Hugging
+/// Face branch link (`resolve/main/…`) is stored at the commit the branch names now.
 ///
 /// # Errors
 /// A CivitAI model page could not be pinned to a version (the CivitAI error is passed
@@ -324,6 +325,14 @@ fn pin_model_url(model: &mut ModelEntry, arch: Option<RecipeArch>) -> Result<(),
         Err(_) => {}
     }
     model.url = providers::sanitize_url_for_storage(&model.url);
+    // A Hugging Face branch link serves whatever was uploaded last: store the commit the
+    // branch names now, as Official links do. When Hugging Face can't be asked, the link
+    // is kept and pinned on a later save.
+    match providers::hf_commit_link(&model.url) {
+        Ok(Some(pinned)) => model.url = pinned,
+        Ok(None) => {}
+        Err(e) => log::warn!("{}: saved {} unpinned: {e}", model.role, model.url),
+    }
     Ok(())
 }
 

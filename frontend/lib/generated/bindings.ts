@@ -760,6 +760,11 @@ export type CivitaiExpandedVariant = {
   versionName: string
   versionId: number
   publishedAt: string | null
+  /**
+   *  The trigger words CivitAI lists for this version (its `trainedWords`): trimmed, with
+   *  blanks and repeats dropped. Empty when it lists none.
+   */
+  triggerWords: string[]
 }
 
 /**  Expand a CivitAI model page into latest-per-architecture download rows. */

@@ -14,8 +14,8 @@ use tauri::AppHandle;
 use tauri_specta::Event;
 
 use super::catalog::{
-    get_lora, load_manifest, official_dir, user_dir, validate_id, validate_ref, validate_variant,
-    variant_for_model, variant_ready,
+    get_lora, load_manifest, official_dir, resolve_model_page, user_dir, validate_id, validate_ref,
+    validate_variant, variant_for_model, variant_ready,
 };
 use super::types::{
     check_strength_range, LoraManifestFile, LoraPack, LoraVariant, SaveUserLoraArgs,
@@ -25,9 +25,11 @@ use super::types::{
 /// pack (ignoring case) is refused instead of overwritten. An edit saves the Mine pack in
 /// place, even when an Official pack took the same id later.
 ///
-/// Every CivitAI model-page link is pinned to one version for its variant's arch before
-/// it is written (see [`pin_variant_url`]), including links that were hand-edited into
-/// the manifest and sent back unchanged.
+/// Every CivitAI model-page link is pinned to one version for its variant's arch, and
+/// every Hugging Face branch link to the commit it names now, before it is written (see
+/// [`pin_variant_url`]), including links that were hand-edited into the manifest and sent
+/// back unchanged. A variant sent back unchanged keeps its saved `sha256` (see
+/// [`keep_saved_checksum`]).
 ///
 /// # Errors
 /// Invalid args, a taken or reserved id, a CivitAI page that can't be pinned, or the
@@ -39,28 +41,24 @@ pub fn save_user_lora(app: &AppHandle, mut args: SaveUserLoraArgs) -> Result<Lor
     let official = official_dir(app).ok();
     // Check before resolving links so a taken id fails fast.
     let dir = save_target(&user, official.as_deref(), &args.id, args.create_new)?;
+    let saved = if args.create_new {
+        Vec::new()
+    } else {
+        saved_variants(&dir)
+    };
     for v in &mut args.variants {
-        pin_variant_url(v, providers::resolve_for_arch)?;
+        // Compared before pinning: the checksum belongs to the link that was saved.
+        keep_saved_checksum(v, &saved);
+        pin_variant_url(
+            v,
+            providers::resolve_lora_for_arch,
+            providers::hf_commit_link,
+        )?;
         // The pinned file name comes from CivitAI: check it like a typed one.
         validate_variant(v)?;
     }
 
-    let variants: Vec<Value> = args
-        .variants
-        .iter()
-        .map(|v| {
-            let mut variant = json!({
-                "arch": v.arch,
-                "filename": v.filename,
-                "path": if v.path.trim().is_empty() { "loras" } else { v.path.trim() },
-                "url": providers::sanitize_url_for_storage(&v.url),
-            });
-            if !v.trigger_words.is_empty() {
-                variant["triggerWords"] = json!(v.trigger_words);
-            }
-            variant
-        })
-        .collect();
+    let variants: Vec<Value> = args.variants.iter().map(variant_json).collect();
 
     let manifest = json!({
         "id": args.id,
@@ -79,8 +77,55 @@ pub fn save_user_lora(app: &AppHandle, mut args: SaveUserLoraArgs) -> Result<Lor
     get_lora(app, &args.id)
 }
 
-/// Refuse a save the list would later skip: bad id or variant, no name, no variants, or
-/// strengths outside their own range.
+/// One variant as the manifest stores it.
+fn variant_json(v: &LoraVariant) -> Value {
+    let mut variant = json!({
+        "arch": v.arch,
+        "filename": v.filename,
+        "path": if v.path.trim().is_empty() { "loras" } else { v.path.trim() },
+        "url": providers::sanitize_url_for_storage(&v.url),
+    });
+    if let Some(sha256) = v.sha256.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        variant["sha256"] = json!(sha256);
+    }
+    if !v.trigger_words.is_empty() {
+        variant["triggerWords"] = json!(v.trigger_words);
+    }
+    variant
+}
+
+/// The variants saved in `dir`'s manifest, or none when it can't be read. Only used to
+/// carry their checksums over (see [`keep_saved_checksum`]).
+fn saved_variants(dir: &Path) -> Vec<LoraVariant> {
+    #[derive(serde::Deserialize)]
+    struct Saved {
+        #[serde(default)]
+        variants: Vec<LoraVariant>,
+    }
+    fs::read_to_string(dir.join("manifest.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Saved>(&raw).ok())
+        .map(|saved| saved.variants)
+        .unwrap_or_default()
+}
+
+/// Give `v` the `sha256` of its saved variant when it comes back unchanged: same arch,
+/// link and file name. The Creator never shows checksums, so without this a hand-added
+/// one was lost on every save. A changed link or file name drops it, since it described
+/// the old file. A checksum `v` already carries is kept.
+fn keep_saved_checksum(v: &mut LoraVariant, saved: &[LoraVariant]) {
+    if v.sha256.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+        return;
+    }
+    v.sha256 = saved
+        .iter()
+        .find(|s| s.arch == v.arch && s.url.trim() == v.url.trim() && s.filename == v.filename)
+        .and_then(|s| s.sha256.clone())
+        .filter(|s| crate::download::is_sha256_hex(s.trim()));
+}
+
+/// Refuse a save the list would later skip: bad id or variant, no name, no variants, a
+/// malformed checksum, or strengths outside their own range.
 fn validate_save_args(args: &SaveUserLoraArgs) -> Result<(), String> {
     validate_id(&args.id)?;
     if args.name.trim().is_empty() {
@@ -91,6 +136,14 @@ fn validate_save_args(args: &SaveUserLoraArgs) -> Result<(), String> {
     }
     for v in &args.variants {
         validate_variant(v)?;
+        if let Some(sha256) = v.sha256.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if !crate::download::is_sha256_hex(sha256) {
+                return Err(format!(
+                    "the {} variant has an invalid sha256 (want 64 hex digits)",
+                    v.arch
+                ));
+            }
+        }
     }
     check_strength_range(args.strength_min, args.strength_max)?;
     if !(args.strength_min..=args.strength_max).contains(&args.default_strength) {
@@ -102,36 +155,39 @@ fn validate_save_args(args: &SaveUserLoraArgs) -> Result<(), String> {
     Ok(())
 }
 
-/// Point `v` at one exact CivitAI version when its link is a bare model page.
+/// Point `v` at one exact file before it is saved.
 ///
-/// A model page fetches whatever is newest at install time (maybe built for another base
-/// model) under the old file name, so it is resolved with `resolve` to the newest version
-/// for the variant's arch, and stored as that version's download link and file name.
-/// Links that already name their file (a version or download link, Hugging Face, a direct
-/// URL) are left as they are, with no network call, so editing offline still works.
+/// - A bare CivitAI model page fetches whatever is newest at install time (maybe built
+///   for another base model) under the old file name, so `resolve` turns it into the
+///   newest version that runs on the variant's arch (see [`resolve_model_page`]), stored
+///   as that version's download link and file name.
+/// - A Hugging Face branch link (`resolve/main/…`) serves whatever was uploaded last, so
+///   `commit_link` moves it to the commit the branch names now, as Official links are.
+///   When Hugging Face can't be asked, the link is saved as it is and pinned on a later
+///   save, so editing offline still works.
+///
+/// Other links (a CivitAI version or download link, a commit link, a direct URL) are left
+/// as they are, with no network call.
 ///
 /// # Errors
-/// The page could not be pinned; the error names the variant's arch and passes the
+/// A CivitAI page could not be pinned; the error names the variant's arch and passes the
 /// CivitAI error through.
 fn pin_variant_url(
     v: &mut LoraVariant,
-    resolve: impl Fn(&str, Option<RecipeArch>) -> Result<ResolvedModelUrl, String>,
+    resolve: impl FnOnce(&str, Option<RecipeArch>) -> Result<ResolvedModelUrl, String>,
+    commit_link: impl FnOnce(&str) -> Result<Option<String>, String>,
 ) -> Result<(), String> {
-    if !providers::needs_version_pin(&v.url) {
+    if let Some(resolved) = resolve_model_page(v, resolve)? {
+        v.url = resolved.download_url.trim().to_string();
+        if let Some(name) = resolved.filename.filter(|n| !n.trim().is_empty()) {
+            v.filename = name.trim().to_string();
+        }
         return Ok(());
     }
-    let resolved = resolve(v.url.trim(), RecipeArch::parse(v.arch.trim()))
-        .map_err(|e| format!("{} variant: {e}", v.arch))?;
-    let download_url = resolved.download_url.trim();
-    if download_url.is_empty() || providers::needs_version_pin(download_url) {
-        return Err(format!(
-            "{} variant: CivitAI did not give a version for {} - paste a version link",
-            v.arch, v.url
-        ));
-    }
-    v.url = download_url.to_string();
-    if let Some(name) = resolved.filename.filter(|n| !n.trim().is_empty()) {
-        v.filename = name.trim().to_string();
+    match commit_link(&v.url) {
+        Ok(Some(pinned)) => v.url = pinned,
+        Ok(None) => {}
+        Err(e) => log::warn!("{} variant: saved {} unpinned: {e}", v.arch, v.url),
     }
     Ok(())
 }
@@ -393,7 +449,7 @@ mod tests {
             " https://civitai.com/models/7/detail ",
             "old.safetensors",
         );
-        pin_variant_url(&mut v, resolve).unwrap();
+        pin_variant_url(&mut v, resolve, no_commit_lookup).unwrap();
         assert_eq!(v.url, "https://civitai.com/api/download/models/42");
         assert_eq!(v.filename, "detail-v3.safetensors");
         assert_eq!(v.trigger_words, vec!["word"]);
@@ -407,19 +463,28 @@ mod tests {
 
         // No file name from CivitAI: the saved one stays.
         let mut v = civitai_variant("flux", "https://civitai.com/models/7", "keep.safetensors");
-        pin_variant_url(&mut v, |_, _| {
-            Ok(pinned("https://civitai.com/api/download/models/9", None))
-        })
+        pin_variant_url(
+            &mut v,
+            |_, _| Ok(pinned("https://civitai.com/api/download/models/9", None)),
+            no_commit_lookup,
+        )
         .unwrap();
         assert_eq!(v.url, "https://civitai.com/api/download/models/9");
         assert_eq!(v.filename, "keep.safetensors");
     }
 
+    /// A version lookup that must not happen.
+    fn never_resolve(url: &str, _: Option<RecipeArch>) -> Result<ResolvedModelUrl, String> {
+        panic!("no version lookup expected for {url}")
+    }
+
+    /// A commit lookup that must not happen.
+    fn no_commit_lookup(url: &str) -> Result<Option<String>, String> {
+        panic!("no commit lookup expected for {url}")
+    }
+
     #[test]
-    fn links_that_name_their_file_are_kept_without_a_lookup() {
-        let never = |url: &str, _: Option<RecipeArch>| -> Result<ResolvedModelUrl, String> {
-            panic!("no lookup expected for {url}")
-        };
+    fn links_that_name_their_file_are_kept_without_a_version_lookup() {
         for url in [
             "https://civitai.com/api/download/models/42",
             "https://civitai.com/models/7?modelVersionId=42",
@@ -428,25 +493,161 @@ mod tests {
             "",
         ] {
             let mut v = civitai_variant("flux", url, "x.safetensors");
-            pin_variant_url(&mut v, never).unwrap();
+            // The real commit lookup answers `None` for anything but a Hugging Face branch link.
+            pin_variant_url(&mut v, never_resolve, |_| Ok(None)).unwrap();
             assert_eq!(v.url, url);
             assert_eq!(v.filename, "x.safetensors");
         }
     }
 
     #[test]
+    fn a_hugging_face_branch_link_is_saved_at_its_commit() {
+        let branch = "https://huggingface.co/org/repo/resolve/main/x.safetensors";
+        let commit = "https://huggingface.co/org/repo/resolve/45d95c497444bbaebe766e1528792fc9158c0c3a/x.safetensors";
+        let mut v = civitai_variant("flux", branch, "x.safetensors");
+        pin_variant_url(&mut v, never_resolve, |url| {
+            assert_eq!(url, branch);
+            Ok(Some(commit.into()))
+        })
+        .unwrap();
+        assert_eq!(v.url, commit);
+        assert_eq!(v.filename, "x.safetensors");
+
+        // Offline: saved as typed, pinned on a later save.
+        let mut v = civitai_variant("flux", branch, "x.safetensors");
+        pin_variant_url(&mut v, never_resolve, |_| Err("offline".into())).unwrap();
+        assert_eq!(v.url, branch);
+    }
+
+    #[test]
     fn a_model_page_that_cannot_be_pinned_is_not_saved() {
         let mut v = civitai_variant("sdxl", "https://civitai.com/models/7", "x.safetensors");
-        let err = pin_variant_url(&mut v, |_, _| {
-            Err("no version of this model is built for sdxl".into())
-        })
+        let err = pin_variant_url(
+            &mut v,
+            |_, _| Err("no version of this model is built for sdxl".into()),
+            no_commit_lookup,
+        )
         .unwrap_err();
         assert!(err.starts_with("sdxl variant: no version"), "{err}");
         assert_eq!(v.url, "https://civitai.com/models/7");
 
         // A "pin" that is still a model page is no pin.
-        let err = pin_variant_url(&mut v, |url, _| Ok(pinned(url, None))).unwrap_err();
+        let err =
+            pin_variant_url(&mut v, |url, _| Ok(pinned(url, None)), no_commit_lookup).unwrap_err();
         assert!(err.contains("did not give a version"), "{err}");
+    }
+
+    const SHA: &str = "660c6f5b1abae9dc498ac2d21e1347d2abdb0cf6c0c0c8576cd796491d9a6cdd";
+
+    #[test]
+    fn an_unchanged_variant_keeps_its_hand_added_checksum() {
+        let root = temp_root("lora-save-sha");
+        fs::write(
+            root.join("manifest.json"),
+            json!({
+                "id": "detail",
+                "name": "Detail",
+                "variants": [
+                    {
+                        "arch": "flux",
+                        "filename": "d.safetensors",
+                        "url": "https://civitai.com/api/download/models/1",
+                        "sha256": SHA,
+                    },
+                    {
+                        "arch": "sdxl",
+                        "filename": "xl.safetensors",
+                        "url": "https://civitai.com/api/download/models/2",
+                        "sha256": SHA,
+                    },
+                    {
+                        "arch": "pony",
+                        "filename": "p.safetensors",
+                        "url": "https://civitai.com/api/download/models/3",
+                        "sha256": "not-a-hash",
+                    },
+                ],
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let saved = saved_variants(&root);
+        assert_eq!(saved.len(), 3);
+        let kept = |arch: &str, url: &str, filename: &str| {
+            let mut v = civitai_variant(arch, url, filename);
+            keep_saved_checksum(&mut v, &saved);
+            v.sha256
+        };
+
+        // Sent back as saved: the checksum stays.
+        assert_eq!(
+            kept(
+                "flux",
+                "https://civitai.com/api/download/models/1",
+                "d.safetensors"
+            )
+            .as_deref(),
+            Some(SHA)
+        );
+        // A new link or file name, or another arch: it described the old file.
+        assert_eq!(
+            kept(
+                "sdxl",
+                "https://civitai.com/api/download/models/9",
+                "xl.safetensors"
+            ),
+            None
+        );
+        assert_eq!(
+            kept(
+                "sdxl",
+                "https://civitai.com/api/download/models/2",
+                "renamed.safetensors"
+            ),
+            None
+        );
+        assert_eq!(
+            kept(
+                "illustrious",
+                "https://civitai.com/api/download/models/2",
+                "xl.safetensors"
+            ),
+            None
+        );
+        // A malformed saved checksum is not carried over.
+        assert_eq!(
+            kept(
+                "pony",
+                "https://civitai.com/api/download/models/3",
+                "p.safetensors"
+            ),
+            None
+        );
+        // One the save sends wins.
+        let mut v = civitai_variant(
+            "flux",
+            "https://civitai.com/api/download/models/1",
+            "d.safetensors",
+        );
+        let other = "a".repeat(64);
+        v.sha256 = Some(other.clone());
+        keep_saved_checksum(&mut v, &saved);
+        assert_eq!(v.sha256, Some(other));
+
+        // The checksum is written back with the variant.
+        let mut v = civitai_variant(
+            "flux",
+            "https://civitai.com/api/download/models/1",
+            "d.safetensors",
+        );
+        keep_saved_checksum(&mut v, &saved);
+        assert_eq!(variant_json(&v)["sha256"], json!(SHA));
+        v.sha256 = None;
+        assert!(variant_json(&v).get("sha256").is_none());
+
+        // No manifest (or an unreadable one): nothing to carry over.
+        assert!(saved_variants(&root.join("missing")).is_empty());
+        let _ = fs::remove_dir_all(&root);
     }
 
     fn flux_pack(id: &str, filename: &str) -> LoraManifestFile {
@@ -690,5 +891,15 @@ mod tests {
             save_args(1.0, 0.0, 2.0).variants[0].trigger_words,
             vec!["dtl"]
         );
+    }
+
+    #[test]
+    fn save_refuses_a_malformed_checksum() {
+        let mut args = save_args(1.0, 0.0, 2.0);
+        args.variants[0].sha256 = Some(SHA.into());
+        assert!(validate_save_args(&args).is_ok());
+        args.variants[0].sha256 = Some("abc".into());
+        let err = validate_save_args(&args).unwrap_err();
+        assert!(err.contains("flux variant has an invalid sha256"), "{err}");
     }
 }

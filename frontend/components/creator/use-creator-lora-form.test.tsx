@@ -491,7 +491,7 @@ describe("useCreatorLoraForm", () => {
     )
   })
 
-  it("resolves a model page for the row's arch on save", async () => {
+  it("leaves pinning a model page to the save, which knows the row's family", async () => {
     const onSaved = vi.fn()
     const { result } = renderHook(() => useCreatorLoraForm({ onSaved }))
     act(() => {
@@ -499,7 +499,7 @@ describe("useCreatorLoraForm", () => {
       result.current.setVariants([
         {
           key: "a",
-          arch: "sdxl",
+          arch: "pony",
           url: "https://civitai.com/models/5",
           triggerWords: "",
         },
@@ -508,9 +508,66 @@ describe("useCreatorLoraForm", () => {
     await act(async () => {
       await result.current.handleSave()
     })
-    expect(host.resolveModelUrl).toHaveBeenCalledWith(
-      "https://civitai.com/models/5",
-      "sdxl"
+    // Resolving here would ask for a Pony version only, and refuse an SDXL-only page.
+    expect(host.resolveModelUrl).not.toHaveBeenCalled()
+    expect(host.saveUserLora).toHaveBeenCalledWith(
+      expect.objectContaining({
+        variants: [
+          {
+            arch: "pony",
+            filename: "arch-pony.safetensors",
+            path: "loras",
+            url: "https://civitai.com/models/5",
+            triggerWords: [],
+          },
+        ],
+      })
+    )
+  })
+
+  it("fills each family's trigger words from CivitAI", async () => {
+    const { result } = renderHook(() =>
+      useCreatorLoraForm({ onSaved: vi.fn() })
+    )
+    act(() => {
+      result.current.setVariants([
+        {
+          key: "src",
+          arch: "sdxl",
+          url: "https://civitai.com/models/5",
+          triggerWords: "",
+        },
+      ])
+    })
+    host.expandCivitaiLoraUrl.mockResolvedValueOnce({
+      name: "Words",
+      variants: [
+        {
+          arch: "sdxl",
+          url: "https://civitai.com/api/download/models/7",
+          triggerWords: ["xl_style", "sharp"],
+        },
+      ],
+      skippedBaseModels: [],
+    })
+    await act(async () => {
+      await result.current.fillFromCivitai("src")
+    })
+    expect(
+      result.current.variants.map((v) => [v.arch, v.triggerWords])
+    ).toEqual([["sdxl", "xl_style, sharp"]])
+    await act(async () => {
+      await result.current.handleSave()
+    })
+    expect(host.saveUserLora).toHaveBeenCalledWith(
+      expect.objectContaining({
+        variants: [
+          expect.objectContaining({
+            arch: "sdxl",
+            triggerWords: ["xl_style", "sharp"],
+          }),
+        ],
+      })
     )
   })
 

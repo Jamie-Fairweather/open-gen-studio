@@ -43,6 +43,7 @@ import { formatBytes } from "@/lib/format"
 import { blueprintVramFit, vramRequirementLabel } from "@/lib/hardware-fit"
 import { packThumbnailSrc, type Blueprint } from "@/lib/host"
 import { cn } from "@/lib/utils"
+import { CatalogCardThumbnail } from "./catalog-card-thumbnail"
 import { VramFitBadge } from "./vram-fit-badge"
 
 /** Live install progress for one blueprint: stage, current file, and byte counts. */
@@ -298,66 +299,55 @@ function BlueprintCard({
           : "border-border hover:border-white/20"
       )}
     >
-      <button
-        type="button"
-        className="group relative aspect-[4/3] w-full cursor-pointer overflow-hidden bg-muted text-left"
-        onClick={onSelect}
-      >
-        {bp.thumbnailPath ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={packThumbnailSrc(bp.thumbnailPath)}
-            alt=""
-            className="absolute inset-0 size-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
-          />
-        ) : (
-          <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-zinc-800 to-zinc-950">
-            <ImageIcon className="size-10 text-muted-foreground opacity-40 transition-opacity group-hover:opacity-70" />
-          </div>
-        )}
-        <div className="absolute inset-x-0 bottom-0 flex flex-wrap gap-1.5 p-2">
-          {bp.arch ? (
+      <CatalogCardThumbnail
+        src={bp.thumbnailPath ? packThumbnailSrc(bp.thumbnailPath) : null}
+        fallbackIcon={ImageIcon}
+        onSelect={onSelect}
+        badges={
+          <>
+            {bp.arch ? (
+              <Badge
+                variant="secondary"
+                className="rounded-md bg-black/55 text-[10px] text-white backdrop-blur-sm"
+              >
+                {archLabel(bp.arch)}
+              </Badge>
+            ) : null}
             <Badge
               variant="secondary"
               className="rounded-md bg-black/55 text-[10px] text-white backdrop-blur-sm"
             >
-              {archLabel(bp.arch)}
+              {catalogOriginLabel(bp.source)}
             </Badge>
-          ) : null}
-          <Badge
-            variant="secondary"
-            className="rounded-md bg-black/55 text-[10px] text-white backdrop-blur-sm"
-          >
-            {catalogOriginLabel(bp.source)}
-          </Badge>
-          <VramFitBadge
-            fit={blueprintVramFit(bp.minimumVramGb, vramGb)}
-            className="backdrop-blur-sm"
-          />
-          {bp.requiresHfToken ? (
-            <WithTooltip label="Requires a Hugging Face token in Settings">
-              <Badge
-                variant="warning"
-                className="rounded-md text-[10px] backdrop-blur-sm"
-              >
-                <KeyRoundIcon className="size-3" />
-                HF token
-              </Badge>
-            </WithTooltip>
-          ) : null}
-          {bp.requiresCivitaiToken ? (
-            <WithTooltip label="Requires a CivitAI API key in Settings">
-              <Badge
-                variant="warning"
-                className="rounded-md text-[10px] backdrop-blur-sm"
-              >
-                <KeyRoundIcon className="size-3" />
-                CivitAI
-              </Badge>
-            </WithTooltip>
-          ) : null}
-        </div>
-      </button>
+            <VramFitBadge
+              fit={blueprintVramFit(bp.minimumVramGb, vramGb)}
+              className="backdrop-blur-sm"
+            />
+            {bp.requiresHfToken ? (
+              <WithTooltip label="Requires a Hugging Face token in Settings">
+                <Badge
+                  variant="warning"
+                  className="pointer-events-auto rounded-md text-[10px] backdrop-blur-sm"
+                >
+                  <KeyRoundIcon className="size-3" />
+                  HF token
+                </Badge>
+              </WithTooltip>
+            ) : null}
+            {bp.requiresCivitaiToken ? (
+              <WithTooltip label="Requires a CivitAI API key in Settings">
+                <Badge
+                  variant="warning"
+                  className="pointer-events-auto rounded-md text-[10px] backdrop-blur-sm"
+                >
+                  <KeyRoundIcon className="size-3" />
+                  CivitAI
+                </Badge>
+              </WithTooltip>
+            ) : null}
+          </>
+        }
+      />
 
       <div className="flex flex-1 flex-col gap-2 p-3">
         <div className="min-w-0">

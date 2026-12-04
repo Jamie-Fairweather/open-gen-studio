@@ -122,7 +122,7 @@ export function DownloadActiveJob({
         </div>
 
         <div className="space-y-2">
-          <TransferRail value={pct ?? 0} />
+          <TransferRail value={pct ?? 0} label={`${active.title} progress`} />
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 font-mono text-[11px] text-muted-foreground tabular-nums">
             <span>
               {isTransfer && bytesTotal != null

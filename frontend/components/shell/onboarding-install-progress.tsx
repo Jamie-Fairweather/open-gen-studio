@@ -242,6 +242,7 @@ export function OnboardingInstallProgress({
       <div className="space-y-2">
         <TransferRail
           value={progress.pct}
+          label="Install progress"
           working={progress.working && !paused && !error}
         />
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 font-mono text-[11px] text-muted-foreground tabular-nums">

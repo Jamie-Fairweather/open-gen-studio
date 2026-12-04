@@ -51,6 +51,7 @@ export function InputGroupAddon({
 }: React.ComponentProps<"div"> &
   VariantProps<typeof inputGroupAddonVariants>): React.ReactElement {
   return (
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- mouse convenience: a click on the addon focuses the group's own input
     <div
       className={cn(inputGroupAddonVariants({ align }), className)}
       data-align={align}

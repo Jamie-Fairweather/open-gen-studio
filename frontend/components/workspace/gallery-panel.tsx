@@ -799,6 +799,7 @@ export function GalleryPanel({
               className="relative"
               style={{ height }}
             >
+              {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- catches arrow / Delete keys bubbling up from the focused tile buttons */}
               <div
                 ref={gridRef}
                 role="group"

@@ -1,7 +1,8 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it, vi, beforeEach } from "vitest"
-import { render, screen, waitFor } from "@testing-library/react"
+import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { expectNoAxeViolations } from "@/test/axe"
 
 const { host, notify, store } = vi.hoisted(() => {
   const host = {
@@ -472,5 +473,55 @@ describe("CreatorPanel", () => {
     await waitFor(() => expect(screen.getByText("Alpha")).toBeInTheDocument())
     await userEvent.click(screen.getByRole("button", { name: "invalid-mode" }))
     expect(screen.getByText("Alpha")).toBeInTheDocument()
+  })
+
+  it("gives each card one button, named by its heading, under the h1", async () => {
+    render(
+      <CreatorPanel onBlueprintsChanged={vi.fn()} onEditCleared={vi.fn()} />
+    )
+    const heading = await screen.findByRole("heading", {
+      level: 2,
+      name: "Alpha",
+    })
+    const card = heading.closest("article")!
+    expect(within(card).getAllByRole("button")).toEqual([
+      within(heading).getByRole("button", { name: "Alpha" }),
+    ])
+    // No heading sits inside a button (Create new included).
+    for (const button of screen.getAllByRole("button")) {
+      expect(within(button).queryByRole("heading")).toBeNull()
+    }
+
+    // The one button opens the card.
+    await userEvent.click(within(heading).getByRole("button"))
+    expect(screen.getByText("editing-bp1")).toBeInTheDocument()
+  })
+
+  it("lines the header up with the card grid, and the editor column", async () => {
+    render(
+      <CreatorPanel onBlueprintsChanged={vi.fn()} onEditCleared={vi.fn()} />
+    )
+    await screen.findByText("Alpha")
+    const headerRow = () =>
+      screen
+        .getByRole("heading", { level: 1, name: "Creator" })
+        .closest("header")!.firstElementChild!
+    const grid = screen.getByText("Create new").closest(".grid")!
+    const gridWidth = grid.parentElement!.className.match(/max-w-\S+/)![0]
+    expect(headerRow().className).toContain(gridWidth)
+
+    await userEvent.click(screen.getByRole("button", { name: "Alpha" }))
+    expect(headerRow().className).toContain("max-w-2xl")
+  })
+
+  it("has no axe violations in the card list", async () => {
+    render(
+      <CreatorPanel onBlueprintsChanged={vi.fn()} onEditCleared={vi.fn()} />
+    )
+    await screen.findByText("Alpha")
+    await expectNoAxeViolations()
+    await userEvent.click(screen.getByRole("tab", { name: "LoRA" }))
+    await screen.findByText("L1")
+    await expectNoAxeViolations()
   })
 })

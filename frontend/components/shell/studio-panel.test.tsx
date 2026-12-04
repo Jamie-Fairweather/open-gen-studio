@@ -38,4 +38,19 @@ describe("studio-panel", () => {
     expect(screen.getByText("Col")).toBeInTheDocument()
     expect(screen.getByText("Foot")).toBeInTheDocument()
   })
+
+  it("keeps the header at the panel width unless told to match a wider body", () => {
+    const row = (title: string) =>
+      screen.getByRole("heading", { level: 1, name: title }).closest("header")!
+        .firstElementChild!
+    render(
+      <>
+        <StudioPanelHeader title="Narrow" />
+        <StudioPanelHeader title="Wide" maxWidth="max-w-5xl" />
+      </>
+    )
+    expect(row("Narrow")).toHaveClass("max-w-2xl")
+    expect(row("Wide")).toHaveClass("max-w-5xl")
+    expect(row("Wide")).not.toHaveClass("max-w-2xl")
+  })
 })

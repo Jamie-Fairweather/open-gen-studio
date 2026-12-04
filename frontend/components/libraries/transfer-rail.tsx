@@ -13,15 +13,18 @@ import { cn } from "@/lib/utils"
  */
 export function TransferRail({
   value,
+  label,
   idle,
   working = false,
 }: {
   value: number
+  /** Accessible name of the progress bar, e.g. "Download progress". */
+  label: string
   idle?: boolean
   working?: boolean
 }) {
   return (
-    <Progress value={idle ? 0 : value} className="gap-0">
+    <Progress value={idle ? 0 : value} aria-label={label} className="gap-0">
       <ProgressTrack
         data-working={working || undefined}
         className={cn(

@@ -96,6 +96,26 @@ describe("planGenerateSubmit", () => {
     ).toEqual({ action: "submit", blueprintId: "bp1" })
   })
 
+  it("asks for a start image before an img2img Blueprint submits", () => {
+    const base = {
+      catalogReady: true,
+      blueprintId: "bp1",
+      installed: true,
+      detailState: "ready" as const,
+      prompt: "",
+    }
+    // Before the prompt: the image is what this Blueprint can't do without.
+    expect(planGenerateSubmit({ ...base, needsStartImage: true })).toEqual({
+      action: "need-start-image",
+    })
+    expect(planGenerateSubmit({ ...base, needsStartImage: false })).toEqual({
+      action: "need-prompt",
+    })
+    expect(
+      planGenerateSubmit({ ...base, prompt: "cat", needsStartImage: false })
+    ).toEqual({ action: "submit", blueprintId: "bp1" })
+  })
+
   it("holds Generate until the Blueprint's detail is loaded, retrying a failed load", () => {
     const base = {
       catalogReady: true,

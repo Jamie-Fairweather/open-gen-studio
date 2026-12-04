@@ -1,6 +1,7 @@
 use rusqlite::types::Value;
 use rusqlite::{params, params_from_iter, OptionalExtension, Row};
 
+use super::data_path::DataRoot;
 use super::{
     finish_page, now_secs, page_fetch, Db, GalleryBlueprint, GalleryFilter, GalleryItem, PageCursor,
 };
@@ -11,12 +12,14 @@ const GALLERY_COLUMNS: &str =
 /// Ids bound per `IN (...)` list: well under SQLite's bound-parameter limit.
 const ID_CHUNK: usize = 500;
 
-fn gallery_from_row(row: &Row<'_>) -> rusqlite::Result<GalleryItem> {
+/// A gallery row, its file and thumbnail resolved under the library folder `root`.
+fn gallery_from_row(row: &Row<'_>, root: &DataRoot) -> rusqlite::Result<GalleryItem> {
+    let path: String = row.get(2)?;
     Ok(GalleryItem {
         id: row.get(0)?,
         job_id: row.get(1)?,
-        path: row.get(2)?,
-        thumbnail_path: row.get(3)?,
+        path: root.resolve(&path),
+        thumbnail_path: root.resolve_opt(row.get(3)?),
         metadata_json: row.get(4)?,
         created_at: row.get(5)?,
         favorite: row.get(6)?,
@@ -24,8 +27,8 @@ fn gallery_from_row(row: &Row<'_>) -> rusqlite::Result<GalleryItem> {
 }
 
 /// A gallery row plus its page cursor; the query selects `rowid` as column 7.
-fn gallery_page_row(row: &Row<'_>) -> rusqlite::Result<(GalleryItem, PageCursor)> {
-    let item = gallery_from_row(row)?;
+fn gallery_page_row(row: &Row<'_>, root: &DataRoot) -> rusqlite::Result<(GalleryItem, PageCursor)> {
+    let item = gallery_from_row(row, root)?;
     let cursor = PageCursor {
         at: item.created_at,
         seq: row.get(7)?,
@@ -99,7 +102,7 @@ impl Db {
     ) -> Result<Vec<GalleryItem>, String> {
         let mut stmt = self.conn.prepare(sql).map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map(params, gallery_from_row)
+            .query_map(params, |row| gallery_from_row(row, &self.root))
             .map_err(|e| e.to_string())?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())
@@ -118,7 +121,9 @@ impl Db {
         let (sql, args) = gallery_page_query(before, limit, filter);
         let mut stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map(params_from_iter(args), gallery_page_row)
+            .query_map(params_from_iter(args), |row| {
+                gallery_page_row(row, &self.root)
+            })
             .map_err(|e| e.to_string())?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
@@ -204,7 +209,14 @@ impl Db {
             .execute(
                 "INSERT INTO gallery_items (id, job_id, path, thumbnail_path, metadata_json, created_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![id, job_id, path, thumbnail_path, metadata_json, ts],
+                params![
+                    id,
+                    job_id,
+                    self.root.store(path),
+                    self.root.store_opt(thumbnail_path),
+                    metadata_json,
+                    ts
+                ],
             )
             .map_err(|e| e.to_string())?;
         Ok(GalleryItem {
@@ -223,7 +235,7 @@ impl Db {
             .query_row(
                 &format!("SELECT {GALLERY_COLUMNS} FROM gallery_items WHERE id = ?1"),
                 params![id],
-                gallery_from_row,
+                |row| gallery_from_row(row, &self.root),
             )
             .optional()
             .map_err(|e| e.to_string())
@@ -301,7 +313,7 @@ impl Db {
         self.conn
             .execute(
                 "UPDATE gallery_items SET thumbnail_path = ?1 WHERE id = ?2",
-                params![thumbnail_path, id],
+                params![self.root.store(thumbnail_path), id],
             )
             .map_err(|e| e.to_string())?;
         Ok(())
@@ -316,7 +328,11 @@ impl Db {
         self.conn
             .execute(
                 "UPDATE gallery_items SET path = ?1, thumbnail_path = ?2 WHERE id = ?3",
-                params![path, thumbnail_path, id],
+                params![
+                    self.root.store(path),
+                    self.root.store_opt(thumbnail_path),
+                    id
+                ],
             )
             .map_err(|e| e.to_string())?;
         Ok(())
@@ -690,7 +706,7 @@ mod tests {
         t.db.delete_gallery_items(&[a]).unwrap();
         assert_eq!(search(&t.db, "lighthouse"), vec![b.clone()]);
 
-        // Path moves rewrite metadata in place (`path_rewrite`).
+        // Metadata rewritten in place.
         t.db.conn
             .execute(
                 "UPDATE gallery_items SET metadata_json = ?1 WHERE id = ?2",

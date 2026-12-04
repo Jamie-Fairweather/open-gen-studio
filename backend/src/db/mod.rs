@@ -1,9 +1,9 @@
+mod data_path;
 mod downloads;
 mod gallery;
 mod jobs;
 mod migrate;
 mod model_assets;
-mod path_rewrite;
 mod prompts;
 mod runtimes;
 mod settings;
@@ -14,10 +14,10 @@ mod types;
 pub(crate) use jobs::tests as job_tests;
 pub use jobs::Transition;
 pub use model_assets::{asset_key, ModelAsset, BACKFILL_SETTING};
-pub use path_rewrite::{remap_gallery_file, rewrite_data_root_paths_at};
 pub use prompts::{PromptEntry, PromptList};
 pub use settings::SettingKey;
 
+use data_path::DataRoot;
 use rusqlite::Connection;
 use std::fs;
 use std::path::Path;
@@ -31,10 +31,13 @@ pub use types::{
 
 pub struct Db {
     conn: Connection,
+    /// The library folder this DB lives in. Saved paths inside it are stored relative to
+    /// it and resolved against it when read (see [`data_path`]).
+    root: DataRoot,
 }
 
 /// How long a statement waits for another connection's lock before failing with
-/// `database is locked`. Set on the app connection and on the path-rewrite helper's.
+/// `database is locked`.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Most rows one page of the gallery or History list may hold.
@@ -77,7 +80,10 @@ impl Db {
         conn.busy_timeout(BUSY_TIMEOUT).map_err(|e| e.to_string())?;
         conn.pragma_update(None, "foreign_keys", true)
             .map_err(|e| e.to_string())?;
-        let db = Self { conn };
+        let db = Self {
+            conn,
+            root: DataRoot::new(app_data_dir),
+        };
         db.migrate()?;
         if let Err(e) = db.scrub_download_error_secrets() {
             log::warn!("could not scrub API keys from saved download errors: {e}");
@@ -157,6 +163,153 @@ mod tests {
         assert!(err.contains("not found"), "{err}");
         assert!(!empty.exists(), "must not create a folder or DB");
         db.reopen(&dir).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// What a library saves, all under `root` (plus one image from outside it).
+    fn save_library_rows(db: &Db, root: &Path) -> String {
+        let at = |rel: &str| root.join(rel).to_string_lossy().into_owned();
+        let item = db
+            .add_gallery_item(
+                None,
+                &at(r"gallery\2026-01-01\a.png"),
+                Some(&at(r"previews\a.webp")),
+                "{}",
+            )
+            .unwrap();
+        db.upsert_runtime(&RuntimeInstall {
+            id: "comfyui".into(),
+            engine: "comfyui".into(),
+            version: "v1".into(),
+            install_path: at(r"runtimes\comfyui"),
+            port: None,
+            install_state: RuntimeInstallState::Installed,
+            status: RuntimeStatus::Stopped,
+            error: None,
+            last_start_error: None,
+            created_at: 0,
+            updated_at: 0,
+        })
+        .unwrap();
+        let params = serde_json::json!({ "sourceId": item.id, "sourcePath": at(r"gallery\2026-01-01\a.png") });
+        db.create_job(JobKind::Upscale, &params.to_string())
+            .unwrap();
+        db.insert_download_job(&DownloadJobRow {
+            id: "d1".into(),
+            job_key: "upscale:x".into(),
+            title: "x".into(),
+            spec: crate::download_manager::DownloadSpec::Upscale { id: "x".into() },
+            status: DownloadStatus::Done,
+            error: None,
+            sort_order: 0,
+            created_at: 0,
+            updated_at: 0,
+            started_at: None,
+            finished_at: None,
+        })
+        .unwrap();
+        db.insert_download_step(&DownloadStepRow {
+            id: "s1".into(),
+            job_id: "d1".into(),
+            idx: 0,
+            step_kind: DownloadStepKind::Http,
+            label: "x".into(),
+            spec_json: serde_json::json!({ "url": "https://x", "dest": at(r"models\x.pth") })
+                .to_string(),
+            status: DownloadStatus::Done,
+            bytes_done: 0,
+            bytes_total: None,
+            error: None,
+            updated_at: 0,
+        })
+        .unwrap();
+        let session = serde_json::json!({
+            "v": 1,
+            "imageToPrompt": { "imagePath": at(r"gallery\2026-01-01\a.png") },
+        });
+        db.set_setting(SettingKey::StudioSession.as_str(), &session.to_string())
+            .unwrap();
+        item.id
+    }
+
+    #[test]
+    fn saved_paths_follow_the_library_to_a_new_folder() {
+        let parent = tmp_dir();
+        let old = parent.join("Old Library");
+        let new = parent.join("NEW");
+        let id = {
+            let db = Db::open(&old).unwrap();
+            let id = save_library_rows(&db, &old);
+            // Stored relative: nothing in the file names the folder.
+            let raw: String = db
+                .conn
+                .query_row("SELECT path FROM gallery_items", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(raw, "gallery/2026-01-01/a.png");
+            id
+        };
+        fs::rename(&old, &new).unwrap();
+
+        let db = Db::open(&new).unwrap();
+        let at = |rel: &str| new.join(rel).to_string_lossy().into_owned();
+        let item = db.get_gallery_item(&id).unwrap().unwrap();
+        assert_eq!(item.path, at(r"gallery\2026-01-01\a.png"));
+        assert_eq!(item.thumbnail_path, Some(at(r"previews\a.webp")));
+        assert_eq!(
+            db.get_runtime_by_engine("comfyui")
+                .unwrap()
+                .unwrap()
+                .install_path,
+            at(r"runtimes\comfyui")
+        );
+        let job = &db.list_jobs().unwrap()[0];
+        let params: serde_json::Value = serde_json::from_str(&job.params_json).unwrap();
+        assert_eq!(params["sourcePath"], at(r"gallery\2026-01-01\a.png"));
+        let step = &db.list_download_steps("d1").unwrap()[0];
+        let spec: serde_json::Value = serde_json::from_str(&step.spec_json).unwrap();
+        assert_eq!(spec["dest"], at(r"models\x.pth"));
+        let session: serde_json::Value = serde_json::from_str(
+            &db.get_setting(SettingKey::StudioSession.as_str())
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            session["imageToPrompt"]["imagePath"],
+            at(r"gallery\2026-01-01\a.png")
+        );
+        let listed: std::collections::HashMap<_, _> =
+            db.list_settings().unwrap().into_iter().collect();
+        assert_eq!(
+            listed[SettingKey::StudioSession.as_str()],
+            session.to_string()
+        );
+        drop(db);
+        let _ = fs::remove_dir_all(&parent);
+    }
+
+    #[test]
+    fn paths_outside_the_library_are_saved_whole() {
+        let dir = tmp_dir();
+        let db = Db::open(&dir).unwrap();
+        let outside = dir
+            .parent()
+            .unwrap()
+            .join("elsewhere")
+            .join("photo.png")
+            .to_string_lossy()
+            .into_owned();
+        let item = db.add_gallery_item(None, &outside, None, "{}").unwrap();
+        let raw: String = db
+            .conn
+            .query_row("SELECT path FROM gallery_items", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(raw, outside);
+        assert_eq!(
+            db.get_gallery_item(&item.id).unwrap().unwrap().path,
+            outside
+        );
+        drop(db);
         let _ = fs::remove_dir_all(&dir);
     }
 

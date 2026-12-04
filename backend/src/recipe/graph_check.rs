@@ -97,6 +97,8 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         ),
         // Images.
         "LoadImage" => spec(&[IMAGE, MASK], &[]),
+        "ImageScale" => spec(&[IMAGE], &[("image", IMAGE)]),
+        "VAEEncode" => spec(&[LATENT], &[("pixels", IMAGE), ("vae", VAE)]),
         "VAEDecode" => spec(&[IMAGE], &[("samples", LATENT), ("vae", VAE)]),
         "ImageUpscaleWithModel" => spec(
             &[IMAGE],

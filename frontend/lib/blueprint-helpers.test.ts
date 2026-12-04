@@ -79,6 +79,15 @@ describe("applyReuseAllSettings", () => {
       )
     ).toEqual({ seed: 9, prompt: "old", cfg: 2 })
   })
+
+  it("leaves a Vary's start image to the Vary control", () => {
+    expect(
+      applyReuseAllSettings(
+        { seed: 1 },
+        recipe({ seed: 9, img2img: { path: "a.png", denoise: 0.4 } })
+      )
+    ).toEqual({ seed: 9 })
+  })
 })
 
 describe("lockedSeed", () => {

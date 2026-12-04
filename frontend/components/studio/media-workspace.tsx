@@ -227,6 +227,7 @@ export function MediaWorkspace() {
             onReuseSettings={gallery.onReuseSettings}
             onImageToPrompt={gallery.onImageToPrompt}
             onUpscale={studioTab === "image" ? gallery.onUpscale : undefined}
+            onVary={studioTab === "image" ? gallery.onVary : undefined}
             hasMore={gallery.hasMore}
             onLoadMore={gallery.onLoadMore}
             filter={gallery.filter}
@@ -275,6 +276,11 @@ export function MediaWorkspace() {
           onUpscale={
             stageItem && studioTab === "image"
               ? () => gallery.onUpscale(stageItem)
+              : undefined
+          }
+          onVary={
+            stageItem && studioTab === "image"
+              ? () => gallery.onVary(stageItem)
               : undefined
           }
           info={stageRecipe ? imageInfo(stageRecipe, advanced.loraPacks) : null}

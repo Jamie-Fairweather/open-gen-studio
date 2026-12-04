@@ -17,7 +17,7 @@ describe("tools-session job ids", () => {
     expect(parseToolsSessionFields({}).imageToPrompt.jobId).toBeNull()
 
     const ser = serializeToolsSession({
-      imageToPrompt: { ...parsed.imageToPrompt },
+      imageToPrompt: { ...parsed.imageToPrompt, previewUrl: null },
       promptEnhance: { ...parsed.promptEnhance, jobId: "pe-2" },
     })
     expect(ser.imageToPrompt.jobId).toBe("tip-1")
@@ -32,7 +32,6 @@ describe("tools-session uploads", () => {
       imageToPrompt: { imagePath: upload, previewUrl: "asset://x" },
     })
     expect(parsed.imageToPrompt.imagePath).toBeNull()
-    expect(parsed.imageToPrompt.previewUrl).toBeNull()
 
     const fromGallery = parseToolsSessionFields({
       imageToPrompt: { imagePath: "C:/Lib/gallery/a.png", previewUrl: "p" },
@@ -44,13 +43,39 @@ describe("tools-session uploads", () => {
       promptEnhance: parseToolsSessionFields({}).promptEnhance,
     })
     expect(ser.imageToPrompt.imagePath).toBeNull()
-    expect(ser.imageToPrompt.previewUrl).toBeNull()
     expect(
       serializeToolsSession({
-        imageToPrompt: fromGallery,
+        imageToPrompt: { ...fromGallery, previewUrl: "p" },
         promptEnhance: parseToolsSessionFields({}).promptEnhance,
       }).imageToPrompt.imagePath
     ).toBe("C:/Lib/gallery/a.png")
+  })
+})
+
+describe("tools-session paths", () => {
+  it("saves the image path but never a preview URL, which names the data folder", () => {
+    const ser = serializeToolsSession({
+      imageToPrompt: {
+        ...parseToolsSessionFields({}).imageToPrompt,
+        imagePath: "C:\\Lib\\gallery\\a.png",
+        previewUrl: "http://asset.localhost/C%3A%5CLib%5Cgallery%5Ca.png",
+      },
+      promptEnhance: parseToolsSessionFields({}).promptEnhance,
+    })
+    expect(ser.imageToPrompt.imagePath).toBe("C:\\Lib\\gallery\\a.png")
+    expect(JSON.stringify(ser)).not.toContain("asset.localhost")
+    expect(ser.imageToPrompt).not.toHaveProperty("previewUrl")
+  })
+
+  it("ignores a preview URL saved by an older build", () => {
+    const parsed = parseToolsSessionFields({
+      imageToPrompt: {
+        imagePath: "D:\\Moved\\gallery\\a.png",
+        previewUrl: "http://asset.localhost/C%3A%5COld%5Cgallery%5Ca.png",
+      },
+    }).imageToPrompt
+    expect(parsed.imagePath).toBe("D:\\Moved\\gallery\\a.png")
+    expect(parsed).not.toHaveProperty("previewUrl")
   })
 })
 
@@ -111,7 +136,6 @@ describe("tools-session", () => {
       toolsPath: "/tools",
       imageToPrompt: {
         imagePath: "/img.png",
-        previewUrl: "/prev.png",
         negative: "bad",
         format: "general",
         target: "auto",
@@ -138,7 +162,6 @@ describe("tools-session", () => {
       toolsPath: null,
       imageToPrompt: {
         imagePath: null,
-        previewUrl: null,
         negative: null,
       },
       promptEnhance: { negative: null },

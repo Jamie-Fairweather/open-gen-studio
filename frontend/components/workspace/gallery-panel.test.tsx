@@ -495,6 +495,19 @@ describe("GalleryPanel multi-select", () => {
     fireEvent.click(buttons[1]!)
     expect(onUpscale).toHaveBeenCalledWith(items[1])
   })
+
+  it("offers Vary on each tile when the rail can vary", () => {
+    const items = rows(2)
+    const { rerender } = render(panel(items))
+    expect(screen.queryByRole("button", { name: "Vary" })).toBe(null)
+
+    const onVary = vi.fn()
+    rerender(panel(items, { onVary }))
+    const buttons = screen.getAllByRole("button", { name: "Vary" })
+    expect(buttons).toHaveLength(2)
+    fireEvent.click(buttons[0]!)
+    expect(onVary).toHaveBeenCalledWith(items[0])
+  })
 })
 
 describe("GalleryPanel search and filters", () => {

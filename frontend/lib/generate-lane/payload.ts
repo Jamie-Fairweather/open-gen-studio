@@ -2,6 +2,7 @@ import { DEFAULT_UPSCALE_MODEL_ID } from "@/components/studio/slices/setting-key
 import { loraVariantFor } from "@/lib/arch"
 import { normalizeControlValues } from "@/lib/control-values"
 import type { LoraPack, LoraStackEntry } from "@/lib/host"
+import { varyRequest } from "@/lib/vary"
 import type { BuildGenerateValuesInput } from "./types"
 
 type LoraStackInput = Pick<
@@ -109,6 +110,15 @@ export function buildGenerateValues(
     }
   } else {
     delete values.upscale
+  }
+
+  // A reused image's settings may carry the Vary it was made with: only the
+  // start image set now is sent.
+  const img2img = varyRequest(input)
+  if (img2img) {
+    values.img2img = img2img
+  } else {
+    delete values.img2img
   }
 
   return values

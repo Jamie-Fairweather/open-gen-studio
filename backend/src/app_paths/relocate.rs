@@ -2,10 +2,10 @@
 //!
 //! Order: check the destination, move every entry into it (a rename on the same
 //! drive, a copy when the rename says "different drive"), verify the copies, let the
-//! caller rewrite saved paths and switch the pointer, and only then delete the old
-//! copies. Any failure before the switch puts everything back: renamed folders are
-//! renamed back, copies (even half-written ones) and the new folder are removed, and
-//! the old library is left as it was.
+//! caller switch the pointer, and only then delete the old copies. Any failure before
+//! the switch puts everything back: renamed folders are renamed back, copies (even
+//! half-written ones) and the new folder are removed, and the old library is left as
+//! it was.
 
 use super::{paths_equal, DataDirProgress, DataDirStage, MIGRATE_NAMES};
 use crate::blueprints::format_bytes;
@@ -125,7 +125,7 @@ pub(super) fn plan_move(from: &Path, to: &Path) -> Result<MovePlan, String> {
 }
 
 /// Move the library as planned. `commit` runs once every entry is in place and
-/// verified (rewrite saved paths, switch the pointer); if it fails, the move is
+/// verified (switch the pointer); if it fails, the move is
 /// undone like any other failure. Old copies are deleted only after `commit`.
 pub(super) fn run_move(
     plan: &MovePlan,
@@ -151,7 +151,7 @@ pub(super) fn run_move(
         .and_then(|()| {
             progress(tick(
                 DataDirStage::Switching,
-                "Updating saved file paths and switching to the new folder…",
+                "Switching to the new folder…",
                 plan.total_bytes,
                 plan.total_bytes,
             ));
@@ -401,7 +401,7 @@ fn roll_back(to: &Path, to_existed: bool, journal: &[Done]) -> Vec<String> {
         }
     }
     // `plan_move` checked that `to` held none of these, so any still there are ours
-    // (e.g. a `-wal` file the path rewrite created); leaving them would make a retry
+    // (e.g. a `-wal` file SQLite left beside the copied DB); leaving them would make a retry
     // see "already has a library".
     for name in MIGRATE_NAMES {
         let path = to.join(name);
@@ -929,7 +929,7 @@ mod tests {
         let to = tmp("commit-fail-dest");
         fs::write(to.join("keep.txt"), b"mine").unwrap();
         let (result, _) = run(&from, &to, &RealFs, &mut |dest| {
-            // The path rewrite can leave SQLite side files next to the copied DB.
+            // SQLite can leave side files next to the copied DB.
             fs::write(dest.join("open-gen-studio.db-wal"), b"wal").unwrap();
             Err("pointer write failed".into())
         });

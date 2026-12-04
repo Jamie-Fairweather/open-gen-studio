@@ -310,9 +310,10 @@ pub struct GalleryMetadata {
     /// The batch this image belongs to, when it was made with a batch count above 1.
     #[serde(default)]
     pub batch: Option<GenerateBatch>,
-    /// The gallery image this one was upscaled from, when an Upscale job made it. The other
-    /// fields are copied from that image, with `upscale_model`, `usdu_enabled` and
-    /// `values.upscale` set to what this run used.
+    /// The gallery image this one came from. An Upscale job's image copies the other fields
+    /// from it, with `upscale_model`, `usdu_enabled` and `values.upscale` set to what this run
+    /// used. A Vary started from it (`values.img2img`, when the start image was a gallery
+    /// image).
     #[serde(default)]
     pub source_id: Option<String>,
 }
@@ -499,8 +500,8 @@ pub struct GalleryExport {
 const GENERATED_CONSTS_MARKER: &str = "/** Closed set of recipe arch ids";
 
 /// Append Rust-owned consts (`RECIPE_ARCHES`, `RECIPE_ARCH_DEFAULTS`, `RECIPE_ARCH_PROFILES`,
-/// `FALLBACK_ARCH_DEFAULTS`, `DEFAULT_UPSCALE_MODEL_ID`, `IMAGE_TO_PROMPT_SECTIONS`)
-/// to a Specta-generated TypeScript file.
+/// `FALLBACK_ARCH_DEFAULTS`, `DEFAULT_UPSCALE_MODEL_ID`, `GENERATE_BATCH_MAX`, the
+/// `IMG2IMG_DENOISE_*` range, `IMAGE_TO_PROMPT_SECTIONS`) to a Specta-generated TypeScript file.
 ///
 /// # Errors
 ///
@@ -541,10 +542,12 @@ pub fn append_generated_consts(ts_path: &std::path::Path) -> Result<(), String> 
          {profiles}\n\n\
          /** Most images one Generate can queue - generated from `generate::BATCH_MAX`. */\n\
          export const GENERATE_BATCH_MAX = {batch_max}\n\n\
+         {img2img}\n\n\
          {sections}",
         defaults = crate::recipe::typescript_defaults_consts().trim_end(),
         profiles = crate::recipe::typescript_profiles_const().trim_end(),
         batch_max = crate::generate::BATCH_MAX,
+        img2img = crate::recipe::typescript_img2img_consts().trim_end(),
         sections = crate::prompt_tools::typescript_sections_const().trim_end()
     )
     .map_err(|e| e.to_string())?;

@@ -207,7 +207,6 @@ describe("startup-hydrate", () => {
         toolsPath: "/tools/image-to-prompt",
         imageToPrompt: {
           imagePath: null,
-          previewUrl: null,
           format: "general",
           target: "auto",
           result: "",
@@ -348,7 +347,6 @@ describe("startup-hydrate", () => {
         toolsPath: null,
         imageToPrompt: {
           imagePath: null,
-          previewUrl: null,
           format: "general",
           target: "auto",
           result: "",
@@ -513,7 +511,6 @@ describe("startup-hydrate", () => {
         toolsPath: null,
         imageToPrompt: {
           imagePath: null,
-          previewUrl: null,
           format: "general",
           target: "auto",
           result: "",
@@ -893,6 +890,32 @@ describe("startup session hand-off", () => {
     releaseTokens()
     await load
     expect(useStudioStore.getState().startupHydrated).toBe(true)
+  })
+
+  it("makes the Image to Prompt preview from the restored path, not a saved URL", async () => {
+    // The host hands the path back whole under the data folder it now lives in; a
+    // preview URL an older build saved still names the folder it moved from.
+    host.listSettings.mockResolvedValueOnce({
+      [SETTING_STUDIO_SESSION]: storedSession({
+        imageToPrompt: {
+          imagePath: "D:\\Moved\\gallery\\a.png",
+          previewUrl: "asset://C:\\Old\\gallery\\a.png",
+        },
+      }),
+    })
+    await runStartupLoad(router)
+    expect(useStudioStore.getState().imageToPrompt).toMatchObject({
+      imagePath: "D:\\Moved\\gallery\\a.png",
+      previewUrl: "asset://D:\\Moved\\gallery\\a.png",
+    })
+
+    host.listSettings.mockResolvedValueOnce({
+      [SETTING_STUDIO_SESSION]: storedSession({
+        imageToPrompt: { imagePath: null, previewUrl: "asset://x" },
+      }),
+    })
+    await runStartupLoad(router)
+    expect(useStudioStore.getState().imageToPrompt.previewUrl).toBeNull()
   })
 
   it("merges the session and lifts the gate even with no detail-load effect", async () => {

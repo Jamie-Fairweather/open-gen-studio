@@ -10,7 +10,7 @@ use super::{
 use crate::media::MediaCategory;
 
 const GALLERY_COLUMNS: &str =
-    "id, job_id, path, thumbnail_path, metadata_json, created_at, favorite, category";
+    "id, job_id, path, thumbnail_path, metadata_json, created_at, favorite, category, thumbnail_rev";
 
 /// Ids bound per `IN (...)` list: well under SQLite's bound-parameter limit.
 const ID_CHUNK: usize = 500;
@@ -27,15 +27,16 @@ fn gallery_from_row(row: &Row<'_>, root: &DataRoot) -> rusqlite::Result<GalleryI
         created_at: row.get(5)?,
         favorite: row.get(6)?,
         category: MediaCategory::parse(&row.get::<_, String>(7)?),
+        thumbnail_rev: row.get(8)?,
     })
 }
 
-/// A gallery row plus its page cursor; the query selects `rowid` as column 8.
+/// A gallery row plus its page cursor; the query selects `rowid` as column 9.
 fn gallery_page_row(row: &Row<'_>, root: &DataRoot) -> rusqlite::Result<(GalleryItem, PageCursor)> {
     let item = gallery_from_row(row, root)?;
     let cursor = PageCursor {
         at: item.created_at,
-        seq: row.get(8)?,
+        seq: row.get(9)?,
     };
     Ok((item, cursor))
 }
@@ -340,6 +341,7 @@ impl Db {
             job_id: job_id.map(str::to_string),
             path: path.into(),
             thumbnail_path: thumbnail_path.map(str::to_string),
+            thumbnail_rev: 0,
             metadata_json: metadata_json.into(),
             created_at,
             favorite: false,
@@ -455,14 +457,49 @@ impl Db {
         Ok(out)
     }
 
-    pub fn set_gallery_thumbnail(&self, id: &str, thumbnail_path: &str) -> Result<(), String> {
-        self.conn
+    /// Point row `id` at a thumbnail file that was just written (made again, or moved), and
+    /// bump its `thumbnail_rev` so every screen loads the new file. Returns the updated row,
+    /// or `None` when it is gone.
+    pub fn set_gallery_thumbnail(
+        &self,
+        id: &str,
+        thumbnail_path: &str,
+    ) -> Result<Option<GalleryItem>, String> {
+        let changed = self
+            .conn
             .execute(
-                "UPDATE gallery_items SET thumbnail_path = ?1 WHERE id = ?2",
+                "UPDATE gallery_items
+                 SET thumbnail_path = ?1, thumbnail_rev = thumbnail_rev + 1
+                 WHERE id = ?2",
                 params![self.root.store(thumbnail_path), id],
             )
             .map_err(|e| e.to_string())?;
-        Ok(())
+        if changed == 0 {
+            return Ok(None);
+        }
+        self.get_gallery_item(id)
+    }
+
+    /// Hand out the next gallery file number for `prefix` in the day folder `folder`: one
+    /// past the highest ever handed out there, and at least `at_least` (one past the highest
+    /// already on disk). A number is never handed out twice, even after its image is deleted,
+    /// so a new image never takes a deleted one's file name. The counter lives in the DB, so
+    /// it survives a restart.
+    pub fn next_gallery_number(
+        &self,
+        folder: &str,
+        prefix: &str,
+        at_least: u32,
+    ) -> Result<u32, String> {
+        self.conn
+            .query_row(
+                "INSERT INTO gallery_name_counters (folder, prefix, last) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (folder, prefix) DO UPDATE SET last = max(last + 1, excluded.last)
+                 RETURNING last",
+                params![folder, prefix, at_least.max(1)],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())
     }
 
     pub fn set_gallery_paths(
@@ -1373,5 +1410,60 @@ mod tests {
         assert!(t.db.get_job(&job_id).unwrap().is_none());
         assert!(t.db.get_gallery_item(&a).unwrap().is_none());
         assert!(t.db.get_gallery_item(&other).unwrap().is_some());
+    }
+
+    #[test]
+    fn gallery_numbers_are_never_handed_out_twice() {
+        let t = temp_db();
+        let day = "2026-12-04";
+        assert_eq!(t.db.next_gallery_number(day, "krea2-turbo", 1).unwrap(), 1);
+        assert_eq!(t.db.next_gallery_number(day, "krea2-turbo", 1).unwrap(), 2);
+        // The highest file on disk is 1 again (2 was deleted): 2 is not handed out again.
+        assert_eq!(t.db.next_gallery_number(day, "krea2-turbo", 2).unwrap(), 3);
+        // Files already on disk past the counter (an older library) are skipped.
+        assert_eq!(
+            t.db.next_gallery_number(day, "krea2-turbo", 40).unwrap(),
+            40
+        );
+        // Each prefix and each day folder counts on its own.
+        assert_eq!(t.db.next_gallery_number(day, "flux", 1).unwrap(), 1);
+        assert_eq!(
+            t.db.next_gallery_number("2026-12-05", "krea2-turbo", 1)
+                .unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn gallery_numbers_survive_a_restart() {
+        let mut t = temp_db();
+        assert_eq!(t.db.next_gallery_number("d", "img", 1).unwrap(), 1);
+        assert_eq!(t.db.next_gallery_number("d", "img", 1).unwrap(), 2);
+        t.db.close_disk().unwrap();
+        t.db = Db::open(&t.dir).unwrap();
+        assert_eq!(t.db.next_gallery_number("d", "img", 1).unwrap(), 3);
+    }
+
+    #[test]
+    fn writing_a_thumbnail_again_bumps_its_rev() {
+        let t = temp_db();
+        let id = image(&t.db, None, "a");
+        assert_eq!(
+            t.db.get_gallery_item(&id).unwrap().unwrap().thumbnail_rev,
+            0
+        );
+        let thumb = t.dir.join("previews").join("a.thumb.jpg");
+        let thumb = thumb.to_string_lossy();
+        let row = t.db.set_gallery_thumbnail(&id, &thumb).unwrap().unwrap();
+        assert_eq!(row.thumbnail_rev, 1);
+        assert_eq!(row.thumbnail_path.as_deref(), Some(&*thumb));
+        // The same path written again is a new file: a new rev.
+        let row = t.db.set_gallery_thumbnail(&id, &thumb).unwrap().unwrap();
+        assert_eq!(row.thumbnail_rev, 2);
+        assert!(t
+            .db
+            .set_gallery_thumbnail("gone", "x.jpg")
+            .unwrap()
+            .is_none());
     }
 }

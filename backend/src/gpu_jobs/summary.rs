@@ -527,6 +527,7 @@ mod tests {
             job_id: Some("j1".into()),
             path: "a.png".into(),
             thumbnail_path: None,
+            thumbnail_rev: 0,
             metadata_json: metadata_json.into(),
             created_at: 0,
             favorite: false,

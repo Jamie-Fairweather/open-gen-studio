@@ -872,7 +872,9 @@ export function StudioPromptBar() {
             }
           : undefined
       }
-      startImageSrc={startImage ? gallerySrc(startImage.path) : null}
+      startImageSrc={
+        startImage ? gallerySrc(startImage.path, startImage.sourceId) : null
+      }
       varyStrength={prompt.varyStrength}
       onVaryStrengthChange={prompt.setVaryStrength}
       onClearStartImage={() => prompt.setStartImage(null)}

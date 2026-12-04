@@ -69,6 +69,7 @@ describe("select-stage", () => {
       jobId: null,
       path: "a.png",
       thumbnailPath: null,
+      thumbnailRev: 0,
       metadataJson: JSON.stringify({
         values: { width: 800, height: 600, seed: 1 },
       }),

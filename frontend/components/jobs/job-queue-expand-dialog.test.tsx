@@ -143,6 +143,7 @@ function img(id: string, jobId: string) {
     jobId,
     path: `/${id}.png`,
     thumbnailPath: null,
+    thumbnailRev: 0,
     metadataJson: "{}",
     createdAt: 0,
     favorite: false,

@@ -87,6 +87,8 @@ export type {
 export {
   parseGalleryRecipe,
   gallerySrc,
+  galleryImageSrc,
+  galleryThumbSrc,
   packThumbnailSrc,
   listGallery,
   GALLERY_PAGE_SIZE,

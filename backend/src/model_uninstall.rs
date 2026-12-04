@@ -775,7 +775,8 @@ mod tests {
 
     #[test]
     fn supir_keeps_the_sdxl_checkpoint_an_sdxl_blueprint_also_lists() {
-        // RECIPE-12: uninstalling SDXL Base must not delete the checkpoint SUPIR needs.
+        // RECIPE-12: uninstalling an SDXL Blueprint (here one made in the Creator from SDXL
+        // 1.0 Base) must not delete the checkpoint SUPIR needs.
         let root = temp_root("uninstall-supir");
         let sdxl = "checkpoints/sd_xl_base_1.0.safetensors";
         let supir = "checkpoints/SUPIR-v0Q_fp16.safetensors";
@@ -783,13 +784,13 @@ mod tests {
         put(&root, supir, b"supir");
         let installed = ledger(&root, &[sdxl, supir]);
         let packs = vec![
-            blueprint("sdxl-base", &[sdxl]),
+            blueprint("my-sdxl", &[sdxl]),
             PackFiles {
                 pack: PackRef::Upscale("supir-v0q"),
                 files: vec![file(supir), file(sdxl)],
             },
         ];
-        let target = Target::Blueprint("sdxl-base");
+        let target = Target::Blueprint("my-sdxl");
         let protected = protected_files(&packs, target, &installed, &[]);
         let plan = plan_removal(&root, &[rel(sdxl)], &protected, &installed);
         let (summary, forget) = remove_planned(plan, |p| fs::remove_file(p));

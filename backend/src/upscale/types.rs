@@ -4,11 +4,13 @@ use specta::Type;
 pub const SUPIR_NODE_NAME: &str = "ComfyUI-SUPIR";
 pub const DEFAULT_UPSCALE_ID: &str = "4x-nomos2-hq-dat2";
 
-/// SDXL checkpoint SUPIR merges with (shared companion, not blueprint-owned). SDXL
-/// Blueprints may list the same file; while SUPIR is installed, uninstalling them keeps it
-/// (see `upscale::pack_files`).
+/// SDXL checkpoint SUPIR merges with: plain SDXL 1.0 Base, a companion SUPIR installs for
+/// itself. No Official Blueprint ships it (`sdxl-base` is RealVisXL V5.0), but a Blueprint
+/// made in the Creator may list the same file; while SUPIR is installed, uninstalling that
+/// Blueprint keeps it (see `upscale::pack_files`).
 pub const SUPIR_SDXL_FILENAME: &str = "sd_xl_base_1.0.safetensors";
-/// Same URL as the `sdxl-base` Blueprint's checkpoint, so the shared file has one source.
+/// Stability AI's SDXL 1.0 Base, pinned to a commit. An Official Blueprint that lists
+/// [`SUPIR_SDXL_FILENAME`] must use this same URL, so the shared file has one source.
 pub(crate) const SUPIR_SDXL_URL: &str =
     "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/462165984030d82259a11f4367a4eed129e94a7b/sd_xl_base_1.0.safetensors";
 /// SHA-256 of [`SUPIR_SDXL_URL`].

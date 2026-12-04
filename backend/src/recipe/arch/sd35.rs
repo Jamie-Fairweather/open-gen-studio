@@ -24,7 +24,6 @@ pub(crate) fn compile_sd35(
     let seed = i64_val(values, "seed", 0);
     let steps = steps_val(manifest, values);
     let cfg = cfg_val(manifest, values);
-    let batch = i64_val(values, "batch", 1).max(1);
     let shift = manifest
         .defaults
         .get("sd3Shift")
@@ -71,7 +70,7 @@ pub(crate) fn compile_sd35(
                 "inputs": {
                     "width": width,
                     "height": height,
-                    "batch_size": batch
+                    "batch_size": 1
                 }
             },
             "6": {

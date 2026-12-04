@@ -55,9 +55,7 @@ No `workflow.api.json`. No `controls[]`. At generate time the app compiles a Com
   "scheduler": "simple",
   "capabilities": {
     "negative": false,
-    "loras": false,
-    "controlnet": false,
-    "upscale": false
+    "loras": false
   },
   "defaults": {
     "width": 1024,

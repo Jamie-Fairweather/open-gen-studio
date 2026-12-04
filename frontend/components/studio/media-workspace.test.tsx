@@ -33,6 +33,12 @@ const stage = {
   canStepForward: false,
   stepStage: vi.fn(async () => {}),
   deleteGalleryItem: vi.fn(),
+  batchSlots: [] as unknown[],
+  showVariationsGrid: false,
+  selectedGalleryId: "g1" as string | null,
+  toggleVariationsGrid: vi.fn(),
+  showVariation: vi.fn(),
+  showLiveVariation: vi.fn(),
 }
 
 const advanced = {
@@ -223,6 +229,14 @@ vi.mock("@/components/workspace", () => ({
     )
   },
   StudioPromptBar: () => <div>prompt</div>,
+  VariationsGrid: (props: {
+    slots: unknown[]
+    onSelectImage: (id: string) => void
+  }) => (
+    <button type="button" onClick={() => props.onSelectImage("g2")}>
+      grid of {props.slots.length}
+    </button>
+  ),
 }))
 vi.mock("./media-stage", () => ({
   MediaStage: (props: { onOpenLightbox: () => void }) => (
@@ -277,8 +291,36 @@ describe("MediaWorkspace", () => {
     gallery.hasMore = false
     advanced.isInstalled = vi.fn(() => false)
     advanced.controlValues = { width: 512, height: 512 }
+    stage.batchSlots = []
+    stage.showVariationsGrid = false
   })
   afterEach(() => cleanup())
+
+  it("offers the variations grid only for a batch, and shows it in place of the stage", async () => {
+    render(<MediaWorkspace />)
+    // A single image: no grid toggle.
+    expect(screen.queryByLabelText(/Variations grid/)).not.toBeInTheDocument()
+    cleanup()
+
+    stage.batchSlots = [{ id: "g1", path: "/a.png" }, "live", "queued"]
+    render(<MediaWorkspace />)
+    const toggle = screen.getByLabelText("Variations grid (3 images)")
+    expect(toggle).toHaveAttribute("aria-pressed", "false")
+    expect(screen.getByText("stage")).toBeInTheDocument()
+    await userEvent.click(toggle)
+    expect(stage.toggleVariationsGrid).toHaveBeenCalledTimes(1)
+    cleanup()
+
+    stage.showVariationsGrid = true
+    render(<MediaWorkspace />)
+    expect(screen.queryByText("stage")).not.toBeInTheDocument()
+    expect(screen.getByLabelText("Variations grid (3 images)")).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    )
+    await userEvent.click(screen.getByText("grid of 3"))
+    expect(stage.showVariation).toHaveBeenCalledWith("g2")
+  })
 
   it("wires rails, controls, lightbox", async () => {
     const r1 = render(<MediaWorkspace />)

@@ -57,6 +57,9 @@ vi.mock("./selectors", () => ({
   selectUpscaleQueuedIds: () => [],
   selectUpscalePendingIds: () => [],
   selectTabGallery: () => [],
+  selectStageBatchSlots: () => [],
+  selectShowVariationsGrid: (s: Record<string, unknown>) =>
+    s.stageView === "grid",
 }))
 
 import { useMediaStageProps } from "./use-media-stage-props"
@@ -73,6 +76,8 @@ describe("studio use-*-props", () => {
       gallerySrc: (p: string) => `asset://${p}`,
       promotePendingPreview: vi.fn(),
       enterFollowLive: vi.fn(),
+      setStageView: vi.fn(),
+      stageView: "single",
       SIDE_RAIL_WIDTH: 320,
       jobQueue: [],
       studioTab: "image",
@@ -158,6 +163,31 @@ describe("studio use-*-props", () => {
       result.current.setLightboxOpen(true)
     })
     expect(result.current.lightboxOpen).toBe(false)
+  })
+
+  it("switches between one image and the variations grid", () => {
+    const setStageView = vi.fn()
+    const selectGalleryItem = vi.fn()
+    const enterFollowLive = vi.fn()
+    storeApi.setState({ setStageView, selectGalleryItem, enterFollowLive })
+    const { result, rerender } = renderHook(() => useMediaStageProps())
+    expect(result.current.showVariationsGrid).toBe(false)
+    act(() => result.current.toggleVariationsGrid())
+    expect(setStageView).toHaveBeenLastCalledWith("grid")
+
+    act(() => storeApi.setState({ stageView: "grid" }))
+    rerender()
+    expect(result.current.showVariationsGrid).toBe(true)
+    act(() => result.current.toggleVariationsGrid())
+    expect(setStageView).toHaveBeenLastCalledWith("single")
+
+    // Picking a tile shows that image, or the one being made, on its own.
+    act(() => result.current.showVariation("g2"))
+    expect(selectGalleryItem).toHaveBeenCalledWith("g2")
+    expect(setStageView).toHaveBeenLastCalledWith("single")
+    act(() => result.current.showLiveVariation())
+    expect(enterFollowLive).toHaveBeenCalledTimes(1)
+    expect(setStageView).toHaveBeenLastCalledWith("single")
   })
 
   it("fades the old still while a followed generate has no frame yet", () => {

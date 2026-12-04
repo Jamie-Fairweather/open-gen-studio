@@ -160,7 +160,7 @@ export type PlanGenerateJobUpdateResult =
   | { action: "finish"; notify: "partial"; message: string }
   | { action: "finish"; notify: "cancelled" }
 
-/** Studio controls compiled into the host `generate_image` values map. */
+/** Studio controls compiled into the host `generate_images` values map. */
 export type BuildGenerateValuesInput = {
   prompt: string
   controlValues: Record<string, unknown>

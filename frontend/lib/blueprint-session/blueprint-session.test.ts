@@ -44,6 +44,7 @@ function imageSource(
     usduDenoise: 0.15,
     selectedGalleryId: null,
     followLive: true,
+    batchCount: 1,
     ...partial,
   }
 }
@@ -122,6 +123,18 @@ describe("image session parse/serialize", () => {
       "4x-nomos2-hq-dat2"
     )
     expect(resolveSessionUpscaleModelId("keep", new Set())).toBe("keep")
+  })
+
+  it("keeps the batch count, and reads a missing or bad one as 1", () => {
+    expect(
+      serializeImageSession(imageSource({ batchCount: 4 })).batchCount
+    ).toBe(4)
+    expect(parseImageSessionFields({ batchCount: 4 }).batchCount).toBe(4)
+    // Sessions saved before batches, and junk, fall back to one image.
+    expect(parseImageSessionFields({}).batchCount).toBe(1)
+    expect(parseImageSessionFields({ batchCount: "4" }).batchCount).toBe(1)
+    expect(parseImageSessionFields({ batchCount: 0 }).batchCount).toBe(1)
+    expect(parseImageSessionFields({ batchCount: 50 }).batchCount).toBe(8)
   })
 
   it("records the loaded Blueprint and only fits that one", () => {

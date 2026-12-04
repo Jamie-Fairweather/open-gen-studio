@@ -1,5 +1,6 @@
 import type { LoraStackEntry } from "@/lib/host"
 import { DEFAULT_UPSCALE_MODEL_ID } from "@/components/studio/slices/setting-keys"
+import { clampBatchCount } from "@/lib/generate-lane/batch-count"
 import type { ImageSessionSource, ImageSessionV1 } from "./types"
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -53,6 +54,7 @@ export function serializeImageSession(
     usduDenoise: state.usduDenoise,
     selectedGalleryId: state.selectedGalleryId,
     followLive: state.followLive,
+    batchCount: state.batchCount,
   }
 }
 
@@ -83,6 +85,7 @@ export function parseImageSessionFields(
         ? data.selectedGalleryId
         : null,
     followLive: asBool(data.followLive, true),
+    batchCount: clampBatchCount(data.batchCount),
   }
 }
 

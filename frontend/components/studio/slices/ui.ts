@@ -22,6 +22,12 @@ function persistBool(key: string, value: boolean) {
   void setSetting(key, value ? "1" : "0").catch(() => {})
 }
 
+/**
+ * How the stage shows a batch: one image, or every image of the batch side by side
+ * (`selectShowVariationsGrid`). Single images always show alone.
+ */
+export type StageView = "single" | "grid"
+
 const FRESH_CHIP_MS = 2000
 let freshChipTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -42,6 +48,7 @@ export type UiSlice = {
   galleryOpen: boolean
   advancedOpen: boolean
   queueExpandOpen: boolean
+  stageView: StageView
   /**
    * True once bootstrap has restored settings/session (and catalog) so the
    * startup overlay can dismiss without flashing empty defaults.
@@ -85,6 +92,7 @@ export type UiSlice = {
   setGalleryOpen: Dispatch<SetStateAction<boolean>>
   setAdvancedOpen: Dispatch<SetStateAction<boolean>>
   setQueueExpandOpen: Dispatch<SetStateAction<boolean>>
+  setStageView: Dispatch<SetStateAction<StageView>>
   setStartupHydrated: Dispatch<SetStateAction<boolean>>
   setSessionLoaded: Dispatch<SetStateAction<boolean>>
   setOnboardingCoverReady: Dispatch<SetStateAction<boolean>>
@@ -125,6 +133,7 @@ export const createUiSlice: StateCreator<StudioStore, [], [], UiSlice> = (
   galleryOpen: false,
   advancedOpen: false,
   queueExpandOpen: false,
+  stageView: "single",
   startupHydrated: false,
   sessionLoaded: false,
   onboardingCoverReady: false,
@@ -182,6 +191,8 @@ export const createUiSlice: StateCreator<StudioStore, [], [], UiSlice> = (
     }),
   setQueueExpandOpen: (next) =>
     set((s) => ({ queueExpandOpen: applySet(s.queueExpandOpen, next) })),
+  setStageView: (next) =>
+    set((s) => ({ stageView: applySet(s.stageView, next) })),
 
   setStartupHydrated: (next) =>
     set((s) => ({ startupHydrated: applySet(s.startupHydrated, next) })),

@@ -203,6 +203,7 @@ describe("startup-hydrate", () => {
         usduDenoise: 0.2,
         selectedGalleryId: "g1",
         followLive: false,
+        batchCount: 4,
         toolsPath: "/tools/image-to-prompt",
         imageToPrompt: {
           imagePath: null,
@@ -228,6 +229,7 @@ describe("startup-hydrate", () => {
 
     await runStartupLoad(router)
     expect(useStudioStore.getState().prompt).toBe("restored")
+    expect(useStudioStore.getState().batchCount).toBe(4)
     expect(router.replace).toHaveBeenCalledWith("/tools/image-to-prompt")
     expect(blueprintSession.detailPrefetch?.id).toBe("bp1")
     // second prefetch same id is no-op

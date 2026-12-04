@@ -27,6 +27,7 @@ export type {
   GalleryItem,
   GalleryMetadata,
   GalleryPage,
+  GenerateBatch,
   GenerateParams,
   GpuAdapter,
   GpuInfo,
@@ -71,6 +72,7 @@ export type {
 import type {
   Blueprint,
   BlueprintModelInfo,
+  GenerateBatch,
   ProviderKind,
 } from "@/lib/generated/bindings"
 
@@ -102,6 +104,8 @@ export type GalleryRecipe = {
   runtime: string | null
   prompt: string
   values: Record<string, unknown>
+  /** The batch the image belongs to; null for a single image or an older row. */
+  batch: GenerateBatch | null
 }
 
 /** Narrowing helper - IPC stores source as string. */

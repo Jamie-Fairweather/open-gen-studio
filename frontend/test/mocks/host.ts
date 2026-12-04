@@ -119,7 +119,8 @@ function defaultImpls() {
     resumeDownload: async () => {},
     cancelDownload: async () => {},
     clearDownloadHistory: async () => {},
-    generateImage: async () => makeJob(),
+    generateImages: async (_id: string, _values: unknown, count: number) =>
+      Array.from({ length: count }, (_, i) => makeJob({ id: `job-${i + 1}` })),
     cancelJob: async (id: string) => makeJob({ id, status: "cancelled" }),
     // Pause only asks: the job stays running until its run has stopped.
     pauseJob: async (id: string) => makeJob({ id, status: "running" }),

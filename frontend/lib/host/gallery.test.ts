@@ -89,6 +89,7 @@ describe("parseGalleryRecipe", () => {
       runtime: "comfy",
       prompt: "hi",
       values: { seed: 1, prompt: "from-values" },
+      batch: null,
     })
     expect(
       parseGalleryRecipe(
@@ -120,6 +121,29 @@ describe("parseGalleryRecipe", () => {
         })
       )
     ).toMatchObject({ prompt: "", values: { seed: 1 } })
+  })
+
+  it("reads the batch an image belongs to, and drops a malformed one", () => {
+    const batchOf = (batch: unknown) =>
+      parseGalleryRecipe(
+        item({
+          path: "a.png",
+          metadataJson: JSON.stringify({ prompt: "cat", batch }),
+        })
+      )?.batch
+    expect(batchOf({ id: "b1", index: 1, count: 4 })).toEqual({
+      id: "b1",
+      index: 1,
+      count: 4,
+    })
+    // Rows from builds without batches, and junk, have none.
+    expect(batchOf(undefined)).toBeNull()
+    expect(batchOf(null)).toBeNull()
+    expect(batchOf({ id: "", index: 0, count: 2 })).toBeNull()
+    expect(batchOf({ id: "b1", index: 4, count: 4 })).toBeNull()
+    expect(batchOf({ id: "b1", index: 0.5, count: 4 })).toBeNull()
+    expect(batchOf({ id: "b1", index: "0", count: 4 })).toBeNull()
+    expect(batchOf([1, 2])).toBeNull()
   })
 
   it("parses each row's metadata once, however often it is read", () => {

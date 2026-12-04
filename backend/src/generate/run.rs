@@ -10,7 +10,7 @@ use crate::generate::types::ComfyImageRef;
 use crate::generate::wait::{connect_comfy_ws, wait_for_outputs};
 use crate::gpu_jobs::CancelToken;
 use crate::ipc::{
-    GalleryMetadata, GalleryUpdated, GenerateParams, JobProgress, JobStage,
+    GalleryMetadata, GalleryUpdated, GenerateBatch, GenerateParams, JobProgress, JobStage,
     GALLERY_METADATA_VERSION,
 };
 use serde_json::{json, Value};
@@ -171,6 +171,8 @@ fn persist_generate_values(db: &Mutex<Db>, job: &Job, values: &HashMap<String, V
 
 /// Full generate pipeline (blocking) - the GPU worker calls it through the job runner.
 /// Returns `Err("cancelled")` soon after `cancel` is set, and saves no image after that.
+/// `batch` is where the job sits in its batch; each saved image records it.
+#[allow(clippy::too_many_arguments)]
 pub fn run_generate(
     app: &AppHandle,
     db: &Mutex<Db>,
@@ -179,6 +181,7 @@ pub fn run_generate(
     job: &Job,
     blueprint_id: &str,
     mut values: HashMap<String, Value>,
+    batch: Option<&GenerateBatch>,
     runtime: &RuntimeInstall,
 ) -> Result<GenerateOutput, String> {
     if cancel.stop_requested() {
@@ -317,6 +320,7 @@ pub fn run_generate(
             upscale_model: upscale_model.clone(),
             usdu_enabled,
             values: values.clone().into(),
+            batch: batch.cloned(),
         })
         .map_err(|e| e.to_string())?;
         let thumb_path = write_gallery_thumbnail(app, &dest)

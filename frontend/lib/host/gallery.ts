@@ -5,6 +5,7 @@ import type {
   GalleryMetadata,
   GalleryPage,
   GalleryRecipe,
+  GenerateBatch,
   MediaCategory,
   PageCursor,
 } from "./types"
@@ -51,6 +52,21 @@ export function parseGalleryRecipe(item: GalleryItem): GalleryRecipe | null {
  */
 type StoredGalleryMetadata = { [K in keyof GalleryMetadata]?: unknown }
 
+function isWholeNumber(v: unknown): v is number {
+  return typeof v === "number" && Number.isInteger(v) && v >= 0
+}
+
+/** A stored batch, or null when it is missing or malformed. */
+function readBatch(raw: unknown): GenerateBatch | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
+  const { id, index, count } = raw as Record<string, unknown>
+  if (typeof id !== "string" || !id) return null
+  if (!isWholeNumber(index) || !isWholeNumber(count) || index >= count) {
+    return null
+  }
+  return Object.freeze({ id, index, count })
+}
+
 function readRecipe(metadataJson: string): GalleryRecipe | null {
   try {
     const meta = JSON.parse(metadataJson) as StoredGalleryMetadata
@@ -93,6 +109,7 @@ function readRecipe(metadataJson: string): GalleryRecipe | null {
       runtime: typeof meta.runtime === "string" ? meta.runtime : null,
       prompt,
       values: Object.freeze(values),
+      batch: readBatch(meta.batch),
     })
   } catch {
     return null

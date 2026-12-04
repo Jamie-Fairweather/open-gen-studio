@@ -171,6 +171,7 @@ fn dispatch(app: &AppHandle, job: &Job, cancel: &CancelToken) -> Result<JobOutpu
                 job,
                 &params.blueprint_id,
                 params.values.0,
+                params.batch.as_ref(),
                 &runtime,
             )
             .map(JobOutput::Images)

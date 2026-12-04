@@ -1,4 +1,5 @@
 mod api;
+mod batch;
 mod comfy_error;
 mod gallery;
 mod run;
@@ -10,6 +11,7 @@ pub use api::{
     cancel_prompt, check_nodes_loaded, download_view, free_vram, interrupt, missing_node_types,
     missing_nodes_error, queue_prompt,
 };
+pub use batch::{plan_batch, BATCH_MAX};
 #[allow(unused_imports)]
 pub use gallery::{
     ensure_gallery_thumbnails, gallery_dir, thumbnails_dir, write_gallery_thumbnail,

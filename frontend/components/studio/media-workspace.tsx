@@ -4,6 +4,7 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   ImagesIcon,
+  LayoutGridIcon,
   SlidersHorizontalIcon,
 } from "lucide-react"
 import {
@@ -12,7 +13,9 @@ import {
   GalleryPanel,
   ImageLightbox,
   StudioPromptBar,
+  VariationsGrid,
 } from "@/components/workspace"
+import { Button } from "@/components/ui/button"
 import { SideRailHandle } from "@/components/shell"
 import { MediaStage } from "@/components/studio/media-stage"
 import { useAdvancedRailProps } from "@/components/studio/use-advanced-rail-props"
@@ -56,22 +59,49 @@ export function MediaWorkspace() {
         }}
       >
         <main className="relative flex min-h-0 flex-1 items-center justify-center px-5 py-4 md:px-10">
-          <MediaStage
-            showLiveStage={stage.showLiveStage}
-            livePreviewSrc={stage.livePreviewSrc}
-            pendingPreviewSrc={stage.pendingPreviewSrc}
-            previewSrc={
-              stage.previewItem
-                ? stage.gallerySrc(stage.previewItem.path)
-                : null
-            }
-            stageWidth={stage.stageDims.width}
-            stageHeight={stage.stageDims.height}
-            studioLabel={stage.studioLabel}
-            dimStill={stage.waitingForFirstFrame}
-            onOpenLightbox={() => stage.setLightboxOpen(true)}
-            onPromotePending={stage.promotePendingPreview}
-          />
+          {stage.showVariationsGrid ? (
+            <VariationsGrid
+              slots={stage.batchSlots}
+              selectedId={stage.selectedGalleryId}
+              livePreviewSrc={stage.livePreviewSrc ?? stage.pendingPreviewSrc}
+              srcFor={stage.gallerySrc}
+              tileWidth={stage.stageDims.width}
+              tileHeight={stage.stageDims.height}
+              onSelectImage={stage.showVariation}
+              onSelectLive={stage.showLiveVariation}
+            />
+          ) : (
+            <MediaStage
+              showLiveStage={stage.showLiveStage}
+              livePreviewSrc={stage.livePreviewSrc}
+              pendingPreviewSrc={stage.pendingPreviewSrc}
+              previewSrc={
+                stage.previewItem
+                  ? stage.gallerySrc(stage.previewItem.path)
+                  : null
+              }
+              stageWidth={stage.stageDims.width}
+              stageHeight={stage.stageDims.height}
+              studioLabel={stage.studioLabel}
+              dimStill={stage.waitingForFirstFrame}
+              onOpenLightbox={() => stage.setLightboxOpen(true)}
+              onPromotePending={stage.promotePendingPreview}
+            />
+          )}
+          {stage.batchSlots.length > 0 ? (
+            <Button
+              type="button"
+              size="sm"
+              variant={stage.showVariationsGrid ? "default" : "secondary"}
+              className="absolute top-4 right-4 z-20 rounded-full"
+              aria-pressed={stage.showVariationsGrid}
+              aria-label={`Variations grid (${stage.batchSlots.length} images)`}
+              onClick={stage.toggleVariationsGrid}
+            >
+              <LayoutGridIcon className="size-3.5" />
+              <span className="tabular-nums">{stage.batchSlots.length}</span>
+            </Button>
+          ) : null}
           <StudioGenerationStatus />
         </main>
 

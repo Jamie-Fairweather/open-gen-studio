@@ -143,6 +143,7 @@ export function makeGalleryRecipe(
     runtime: null,
     prompt: "",
     values: {},
+    batch: null,
     ...partial,
   }
 }

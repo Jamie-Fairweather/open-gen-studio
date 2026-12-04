@@ -21,6 +21,7 @@ const item = (partial: Partial<JobQueueItem>): JobQueueItem => ({
   stopping: null,
   prompt: null,
   meta: null,
+  batch: null,
   ...partial,
 })
 

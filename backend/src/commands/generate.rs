@@ -6,26 +6,29 @@ use crate::gpu_jobs::{self, JobKind};
 use crate::ipc::GenerateParams;
 use tauri::AppHandle;
 
-/// Queue a generate job: returns immediately; the GPU worker runs it when its turn comes.
+/// Queue `count` generate jobs (a batch count from the prompt bar), each with the next seed.
+/// Returns at once with the queued jobs in order; the GPU worker runs them when their turn
+/// comes.
 #[tauri::command]
 #[specta::specta]
-pub async fn generate_image(
+pub async fn generate_images(
     app: AppHandle,
     blueprint_id: String,
     values: crate::JsonMap,
-) -> Result<Job, String> {
-    run_blocking(move || queue_generate(&app, blueprint_id, values)).await
+    count: u32,
+) -> Result<Vec<Job>, String> {
+    run_blocking(move || queue_generate(&app, blueprint_id, values, count)).await
 }
 
 fn queue_generate(
     app: &AppHandle,
     blueprint_id: String,
     values: crate::JsonMap,
-) -> Result<Job, String> {
-    let mut values = values.0;
-    // Resolve seed:0 → concrete seed before the job is stored, so queue chips and
-    // pause/resume use the same seed the run will.
-    let _ = generate::resolve_random_seeds(&mut values);
+    count: u32,
+) -> Result<Vec<Job>, String> {
+    // Resolve seed:0 → concrete seeds before the jobs are stored, so queue chips and
+    // pause/resume use the seeds the runs will.
+    let jobs = generate::plan_batch(values.0, count)?;
 
     let detail = blueprints::get_detail(app, &blueprint_id)?;
     if detail.model_count > 0 && detail.models_ready < detail.model_count {
@@ -35,20 +38,27 @@ fn queue_generate(
         ));
     }
     // A bad setting or a missing LoRA or upscaler would fail only once the job's turn came.
-    generate::check_before_queue(app, &blueprint_id, &values)?;
-
-    let params = GenerateParams {
-        blueprint_id,
-        values: values.into(),
+    // Check every job before queuing any, so a batch is queued whole or not at all.
+    for job in &jobs {
+        generate::check_before_queue(app, &blueprint_id, &job.values)?;
     }
-    .to_json();
 
     let label = if detail.name.is_empty() {
-        "Generate image".into()
+        "Generate image".to_string()
     } else {
         detail.name
     };
-    gpu_jobs::enqueue(app, JobKind::Generate, &params, label)
+    jobs.into_iter()
+        .map(|job| {
+            let params = GenerateParams {
+                blueprint_id: blueprint_id.clone(),
+                values: job.values.into(),
+                batch: job.batch,
+            }
+            .to_json();
+            gpu_jobs::enqueue(app, JobKind::Generate, &params, label.clone())
+        })
+        .collect()
 }
 
 /// Cancel a queued, running or paused GPU job. A finished job is returned unchanged.

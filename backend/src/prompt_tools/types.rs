@@ -9,6 +9,10 @@ use specta::Type;
 pub const QWENVL_MODEL_ID: &str = "qwen3-vl-8b";
 pub(crate) const QWENVL_MODEL_NAME: &str = "Qwen3-VL-8B-Instruct";
 pub(crate) const QWENVL_HF_REPO: &str = "Qwen/Qwen3-VL-8B-Instruct";
+/// Commit of [`QWENVL_HF_REPO`] the hub files are read from, so an upstream re-upload can't
+/// change what the links serve. Every hash in [`QWENVL_HF_FILES`] is for this commit
+/// (`bun scripts/pin-hashes.mjs <url>` prints the commit link and hash of a `main` link).
+pub(crate) const QWENVL_HF_REVISION: &str = "0c351dd01ed87e9c1b53cbc748cba10e6187ff3b";
 pub(crate) const QWENVL_QUANT: &str = "4-bit (VRAM-friendly)";
 
 /// Every tool provider id that names the one QwenVL install: each tool's own id (`qwenvl`,

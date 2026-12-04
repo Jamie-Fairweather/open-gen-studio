@@ -594,6 +594,13 @@ mod tests {
                     v.arch
                 );
                 assert!(!arches.contains(&v.arch), "{id}: two {} variants", v.arch);
+                // Like the Blueprints: a Hugging Face file is read from a fixed commit.
+                assert!(
+                    !v.url.contains("huggingface.co")
+                        || crate::providers::hf_link_names_commit(&v.url),
+                    "{id}: {} is not pinned to a commit (run bun scripts/pin-hashes.mjs)",
+                    v.url
+                );
                 arches.push(v.arch.clone());
             }
         }

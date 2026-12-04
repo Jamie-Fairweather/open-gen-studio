@@ -182,7 +182,7 @@ Official packs today: `z-image-turbo`, `z-image-base`, `krea2-turbo`, `krea2-raw
 }
 ```
 
-Install lands files in the shared library: `app_data/models/<path>/<filename>` (wired into Comfy via `extra_model_paths.yaml`). Completeness = local file size vs remote `Content-Length` (HEAD/Range probe) - not hardcoded sizes in the manifest. Every Official download pins a `sha256` (`bun scripts/pin-hashes.mjs` fills them in); a file that doesn't match is deleted and the step fails. User packs may add one.
+Install lands files in the shared library: `app_data/models/<path>/<filename>` (wired into Comfy via `extra_model_paths.yaml`). Completeness = local file size vs remote `Content-Length` (HEAD/Range probe) - not hardcoded sizes in the manifest. Every Official download pins a `sha256`, and its Hugging Face link names a commit rather than `main` (`bun scripts/pin-hashes.mjs` fills both in); a file that doesn't match is deleted and the step fails. User packs may add one.
 
 ### Shared libraries (not blueprint `models[]`)
 

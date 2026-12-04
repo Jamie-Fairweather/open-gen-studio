@@ -425,8 +425,10 @@ describe("workspace simple", () => {
         onSelectLive={onSelectLive}
       />
     )
-    await userEvent.click(screen.getByLabelText("Deselect image"))
-    expect(onSelect).toHaveBeenCalledWith(null)
+    // Clicking the selected tile again keeps it on stage.
+    await userEvent.click(screen.getByLabelText("Image: hi"))
+    expect(onSelect).toHaveBeenCalledWith("g1")
+    expect(onSelect).not.toHaveBeenCalledWith(null)
     await userEvent.click(screen.getByLabelText("Copy to clipboard"))
     expect(onCopy).toHaveBeenCalled()
     await userEvent.click(screen.getByLabelText("Image to Prompt"))
@@ -502,7 +504,7 @@ describe("workspace simple", () => {
         onReuseSettings={onReuseSettings}
       />
     )
-    await userEvent.click(screen.getByLabelText("Select image"))
+    await userEvent.click(screen.getByLabelText("Image with no prompt"))
     expect(onSelect).toHaveBeenCalledWith("g1")
 
     rerender(

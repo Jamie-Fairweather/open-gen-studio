@@ -8,8 +8,8 @@ import {
   SparklesIcon,
   WandSparklesIcon,
 } from "lucide-react"
-import type { CSSProperties } from "react"
-import { useEffect, useState } from "react"
+import type { CSSProperties, KeyboardEvent } from "react"
+import { useEffect, useId, useState } from "react"
 import { useShallow } from "zustand/react/shallow"
 import {
   selectCanGenerate,
@@ -64,6 +64,8 @@ type PromptBarProps = {
   sizeLabel: string
   onApplySize: (aspectId: string, sideLength: number) => void
   onGenerate: () => void | Promise<void>
+  /** Cancel the generate holding the lane; Escape in a prompt field calls it. */
+  onCancelGenerate?: () => void | Promise<void>
   /** Bumps when a job lands — drives the expose flash. */
   queuePulseToken: number
   /** Empty prompt → Image to Prompt; non-empty → Prompt Enhancer. */
@@ -89,6 +91,7 @@ export function PromptBar({
   sizeLabel,
   onApplySize,
   onGenerate,
+  onCancelGenerate,
   queuePulseToken,
   onOpenImageToPrompt,
   onOpenPromptEnhancer,
@@ -97,6 +100,10 @@ export function PromptBar({
   // Any generate on the lane (running, paused or waiting): a new one queues behind it.
   const generating = lane.state !== "idle"
   const running = lane.state === "running"
+  // Escape cancels only the generate holding the lane, never ones still waiting.
+  const cancellable =
+    Boolean(onCancelGenerate) && (running || lane.state === "paused")
+  const hintId = useId()
   const percent =
     running && lane.step != null && lane.max != null
       ? Math.min(100, (lane.step / Math.max(lane.max, 1)) * 100)
@@ -112,7 +119,7 @@ export function PromptBar({
     setPulseEpoch(queuePulseToken)
     if (queuePulseToken > 0) {
       setExpose(true)
-      setLiveMessage("On the lane")
+      setLiveMessage("Image added to the queue")
     }
   }
 
@@ -126,14 +133,52 @@ export function PromptBar({
     }
   }, [queuePulseToken])
 
+  // The button and Ctrl+Enter share this, so a held key can't submit twice.
+  function generate() {
+    if (!canGenerate || pending) return
+    setPending(true)
+    void Promise.resolve(onGenerate()).finally(() => setPending(false))
+  }
+
+  function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.defaultPrevented || e.nativeEvent.isComposing) return
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault()
+      generate()
+      return
+    }
+    // Only from the prompt fields: Escape in the size popover closes it.
+    if (
+      e.key === "Escape" &&
+      cancellable &&
+      e.target instanceof HTMLTextAreaElement
+    ) {
+      e.preventDefault()
+      void onCancelGenerate?.()
+    }
+  }
+
   return (
     <div className="pointer-events-none relative z-40 shrink-0 px-4 pt-1 pb-5 md:px-8">
       <div aria-live="polite" className="sr-only">
         {liveMessage}
       </div>
-      <div className="pointer-events-auto mx-auto max-w-3xl overflow-hidden rounded-3xl border border-border bg-card shadow-2xl backdrop-blur-xl">
+      <p id={hintId} className="sr-only">
+        {cancellable
+          ? "Ctrl+Enter generates. Escape cancels the image being made."
+          : "Ctrl+Enter generates."}
+      </p>
+      <div
+        className="pointer-events-auto mx-auto max-w-3xl overflow-hidden rounded-3xl border border-border bg-card shadow-2xl ring-ring/24 backdrop-blur-xl transition-shadow has-[textarea:focus-visible]:border-ring has-[textarea:focus-visible]:ring-[3px]"
+        onKeyDown={onKeyDown}
+      >
         <div className="bg-background/50 px-4 pt-3.5 pb-3 md:px-5">
           <textarea
+            aria-label="Prompt"
+            aria-describedby={hintId}
+            aria-keyshortcuts={
+              cancellable ? "Control+Enter Escape" : "Control+Enter"
+            }
             value={prompt}
             onChange={(e) => onPromptChange(e.target.value)}
             placeholder={
@@ -153,6 +198,11 @@ export function PromptBar({
           />
           {showNegative ? (
             <textarea
+              aria-label="Negative prompt"
+              aria-describedby={hintId}
+              aria-keyshortcuts={
+                cancellable ? "Control+Enter Escape" : "Control+Enter"
+              }
               value={negativePrompt}
               onChange={(e) => onNegativeChange(e.target.value)}
               placeholder="Negative prompt - what to avoid"
@@ -169,18 +219,23 @@ export function PromptBar({
           ) : null}
         </div>
         {/* A 1px divider at rest; it thickens while a generate runs and fills by
-            sampler step. Paused or waiting jobs show no frozen fill. */}
+            sampler step. Paused or waiting jobs show no frozen fill. It is only
+            a progressbar while a generate is on the lane; at rest it is decor. */}
         <div
           className={cn(
             "relative w-full bg-white/8 transition-[height] duration-300 ease-out",
             running ? "h-1" : "h-px"
           )}
-          role="progressbar"
-          aria-valuemin={0}
-          aria-valuemax={(running && lane.max) || 100}
-          aria-valuenow={running ? (lane.step ?? 0) : undefined}
-          aria-valuetext={lane.message ?? undefined}
-          aria-label="Generation progress"
+          {...(generating
+            ? {
+                role: "progressbar",
+                "aria-valuemin": 0,
+                "aria-valuemax": (running && lane.max) || 100,
+                "aria-valuenow": running ? (lane.step ?? 0) : undefined,
+                "aria-valuetext": lane.message ?? undefined,
+                "aria-label": "Generation progress",
+              }
+            : { "aria-hidden": true })}
         >
           {running ? (
             <div
@@ -258,6 +313,7 @@ export function PromptBar({
                         <WithTooltip key={aspect.id} label={aspect.name}>
                           <button
                             type="button"
+                            aria-pressed={selected}
                             onClick={() => onApplySize(aspect.id, sideLength)}
                             className={cn(
                               "flex flex-col items-center gap-1.5 rounded-lg border px-1 py-2 transition-colors",
@@ -302,6 +358,7 @@ export function PromptBar({
                           <button
                             key={preset}
                             type="button"
+                            aria-pressed={selected}
                             onClick={() => onApplySize(aspectId, preset)}
                             className={cn(
                               "rounded-md px-2 py-1 font-mono text-[11px] tabular-nums transition-colors",
@@ -316,6 +373,7 @@ export function PromptBar({
                       })}
                     </div>
                     <Slider
+                      aria-label="Size"
                       min={SIDE_LENGTH_MIN}
                       max={SIDE_LENGTH_MAX}
                       step={SIDE_LENGTH_STEP}
@@ -364,27 +422,25 @@ export function PromptBar({
                 </Button>
               </WithTooltip>
             ) : null}
-            <Button
-              type="button"
-              size="lg"
-              className={cn(
-                "rounded-full px-5 font-semibold transition-transform duration-150 ease-out active:scale-[0.97]",
-                expose && "animate-expose-flash",
-                pending && "scale-[0.98]"
-              )}
-              disabled={!canGenerate || pending}
-              onClick={() => {
-                setPending(true)
-                void Promise.resolve(onGenerate()).finally(() =>
-                  setPending(false)
-                )
-              }}
-            >
-              <SparklesIcon
-                className={cn(expose && "text-primary-foreground")}
-              />
-              {generating ? "Add to queue" : "Generate"}
-            </Button>
+            <WithTooltip label="Shortcut: Ctrl+Enter">
+              <Button
+                type="button"
+                size="lg"
+                className={cn(
+                  "rounded-full px-5 font-semibold transition-transform duration-150 ease-out active:scale-[0.97]",
+                  expose && "animate-expose-flash",
+                  pending && "scale-[0.98]"
+                )}
+                disabled={!canGenerate || pending}
+                aria-keyshortcuts="Control+Enter"
+                onClick={generate}
+              >
+                <SparklesIcon
+                  className={cn(expose && "text-primary-foreground")}
+                />
+                {generating ? "Add to queue" : "Generate"}
+              </Button>
+            </WithTooltip>
           </div>
         </div>
       </div>
@@ -411,6 +467,7 @@ export function StudioPromptBar() {
       sideLength: s.sideLength,
       applySize: s.applySize,
       handleGenerate: s.handleGenerate,
+      cancelGenerate: s.cancelGenerate,
       queuePulseToken: s.queuePulseToken,
       setPickerOpen: s.setPickerOpen,
       openImageToPrompt: s.openImageToPrompt,
@@ -441,6 +498,7 @@ export function StudioPromptBar() {
       sizeLabel={sizeLabel}
       onApplySize={prompt.applySize}
       onGenerate={() => prompt.handleGenerate()}
+      onCancelGenerate={prompt.cancelGenerate}
       queuePulseToken={prompt.queuePulseToken}
       onOpenImageToPrompt={() => prompt.openImageToPrompt()}
       onOpenPromptEnhancer={() =>

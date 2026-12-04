@@ -11,8 +11,11 @@ export function Slider({
   value,
   min = 0,
   max = 100,
+  "aria-label": ariaLabel,
   ...props
 }: SliderPrimitive.Root.Props): React.ReactElement {
+  // Base UI names the range input from the thumb, not the root: pass it there,
+  // or screen readers hear an unnamed slider.
   const _values = React.useMemo(() => {
     if (value !== undefined) {
       return Array.isArray(value) ? value : [value]
@@ -50,6 +53,7 @@ export function Slider({
             <SliderPrimitive.Thumb
               className="block size-5 shrink-0 rounded-full border border-input bg-white shadow-xs/5 transition-[box-shadow,scale] outline-none select-none not-dark:bg-clip-padding before:absolute before:inset-0 before:rounded-full before:shadow-[0_1px_--theme(--color-black/4%)] has-focus-visible:ring-[3px] has-focus-visible:ring-ring/24 data-dragging:scale-120 sm:size-4 dark:border-background dark:has-focus-visible:ring-ring/48 [:has(*:focus-visible),[data-dragging]]:shadow-none"
               data-slot="slider-thumb"
+              aria-label={ariaLabel}
               index={index}
               key={String(index)}
             />

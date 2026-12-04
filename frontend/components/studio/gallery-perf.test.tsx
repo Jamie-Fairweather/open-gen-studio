@@ -86,7 +86,7 @@ describe("gallery with 5,000 images", () => {
 
   it("mounts a window of tiles, not thousands", () => {
     const { container } = render(<MediaWorkspace />)
-    const tiles = container.querySelectorAll('[aria-label="Select image"]')
+    const tiles = container.querySelectorAll("button[data-cell-index]")
     expect(tiles.length).toBeGreaterThan(0)
     expect(tiles.length).toBeLessThan(60)
     expect(screen.getByText("Image Gallery • 4000")).toBeInTheDocument()

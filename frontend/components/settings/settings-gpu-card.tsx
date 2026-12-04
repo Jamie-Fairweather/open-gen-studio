@@ -1,5 +1,6 @@
 "use client"
 
+import { useId } from "react"
 import { Button } from "@/components/ui/button"
 import {
   Select,
@@ -75,6 +76,7 @@ export function SettingsGpuCard({
   onChangeGpu,
   onSaveNvidiaOverride,
 }: SettingsGpuCardProps) {
+  const overrideLabelId = useId()
   const overrideNote =
     nvidiaOverride &&
     (expectedBuild === "nvidiaModern" || expectedBuild === "nvidiaCu126")
@@ -138,7 +140,7 @@ export function SettingsGpuCard({
       </div>
       {activeVendor === "nvidia" ? (
         <div className="mt-3 flex flex-col gap-1.5 text-xs">
-          <span className="text-muted-foreground">
+          <span id={overrideLabelId} className="text-muted-foreground">
             NVIDIA portable override
           </span>
           <Select
@@ -150,7 +152,11 @@ export function SettingsGpuCard({
             }}
             disabled={overrideBusy}
           >
-            <SelectTrigger size="sm" className="w-full">
+            <SelectTrigger
+              size="sm"
+              className="w-full"
+              aria-labelledby={overrideLabelId}
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectPopup alignItemWithTrigger={false}>

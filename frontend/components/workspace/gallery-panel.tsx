@@ -8,7 +8,15 @@ import {
   Trash2Icon,
   TypeIcon,
 } from "lucide-react"
-import { memo, useEffect, useState, type ReactNode } from "react"
+import {
+  memo,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react"
 import {
   SideRail,
   SideRailBody,
@@ -48,10 +56,17 @@ type GalleryPanelProps = {
 
 type GalleryTileProps = {
   item: GalleryItem
+  /** Position in the grid (Live counts), for arrow-key moves. */
+  index: number
+  /** Accessible name, from the image's prompt. */
+  label: string
   selected: boolean
+  /** The grid's one tab stop; its action buttons are tabbable too. */
+  tabbable: boolean
   canReusePrompt: boolean
   canReuseSettings: boolean
   onSelect: (id: string | null) => void
+  onFocusCell: (id: string) => void
   onDelete: (id: string) => void
   onCopy: (id: string) => void | Promise<void>
   onReusePrompt: (item: GalleryItem) => void
@@ -59,12 +74,49 @@ type GalleryTileProps = {
   onImageToPrompt?: (item: GalleryItem) => void
 }
 
+/** Grid columns; arrow Up and Down move by this many cells. */
+const COLUMNS = 2
+/** Roving-focus id of the Live tile (gallery ids are UUIDs, never this). */
+const LIVE_CELL = ":live"
+/** Longest prompt read out as a tile's name. */
+const LABEL_MAX = 80
+
+/**
+ * A ring outside the tile while its main button has keyboard focus. The tile
+ * clips its image, but not its own box shadow, so the ring shows in full.
+ */
+const TILE_FOCUS_RING =
+  "has-[[data-cell-index]:focus-visible]:ring-2 has-[[data-cell-index]:focus-visible]:ring-ring has-[[data-cell-index]:focus-visible]:ring-offset-2 has-[[data-cell-index]:focus-visible]:ring-offset-popover"
+
+/** Actions show on hover, and while keyboard focus is on the tile or in them. */
+const TILE_ACTIONS_VISIBLE =
+  "opacity-0 transition-opacity group-hover:opacity-100 group-has-focus-visible:opacity-100"
+
+/** Focus the main button of the tile at grid position `index`, if it is rendered. */
+function focusCell(grid: HTMLElement | null, index: number) {
+  grid?.querySelector<HTMLElement>(`[data-cell-index="${index}"]`)?.focus()
+}
+
+/** A tile's name: its prompt (cut at a word), else a plain fallback. */
+function tileLabel(prompt: string | undefined): string {
+  const text = prompt?.replace(/\s+/g, " ").trim()
+  if (!text) return "Image with no prompt"
+  if (text.length <= LABEL_MAX) return `Image: ${text}`
+  const cut = text.slice(0, LABEL_MAX)
+  const space = cut.lastIndexOf(" ")
+  return `Image: ${(space > LABEL_MAX / 2 ? cut.slice(0, space) : cut).trimEnd()}…`
+}
+
 const GalleryTile = memo(function GalleryTile({
   item,
+  index,
+  label,
   selected,
+  tabbable,
   canReusePrompt,
   canReuseSettings,
   onSelect,
+  onFocusCell,
   onDelete,
   onCopy,
   onReusePrompt,
@@ -72,20 +124,28 @@ const GalleryTile = memo(function GalleryTile({
   onImageToPrompt,
 }: GalleryTileProps) {
   const src = gallerySrc(item.thumbnailPath || item.path)
+  // Only the roving tile's actions take Tab stops; the rest stay one click away.
+  const actionTabIndex = tabbable ? undefined : -1
 
   return (
     <div
       className={cn(
         "group relative aspect-square overflow-hidden rounded-lg bg-muted/80",
+        TILE_FOCUS_RING,
         !selected && "hover:brightness-110"
       )}
     >
       <button
         type="button"
-        onClick={() => onSelect(selected ? null : item.id)}
+        data-cell-index={index}
+        tabIndex={tabbable ? 0 : -1}
+        // Selecting again keeps it on stage; a second click used to empty the stage.
+        onClick={() => onSelect(item.id)}
+        onFocus={() => onFocusCell(item.id)}
         className="absolute inset-0 outline-none"
-        aria-label={selected ? "Deselect image" : "Select image"}
-        aria-pressed={selected}
+        aria-label={label}
+        aria-current={selected ? "true" : undefined}
+        aria-keyshortcuts="Delete"
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
@@ -103,13 +163,19 @@ const GalleryTile = memo(function GalleryTile({
           className="pointer-events-none absolute inset-0 z-10 rounded-lg border-2 border-primary shadow-[inset_0_0_0_1px_rgba(0,0,0,0.35)]"
         />
       ) : null}
-      <div className="absolute start-1.5 bottom-1.5 z-20 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+      <div
+        className={cn(
+          "absolute start-1.5 bottom-1.5 z-20 flex gap-1",
+          TILE_ACTIONS_VISIBLE
+        )}
+      >
         <WithTooltip label="Copy to clipboard">
           <Button
             type="button"
             size="icon-xs"
             variant="default"
             className="rounded-md shadow-md"
+            tabIndex={actionTabIndex}
             onClick={() => void onCopy(item.id)}
             aria-label="Copy to clipboard"
           >
@@ -123,6 +189,7 @@ const GalleryTile = memo(function GalleryTile({
               size="icon-xs"
               variant="default"
               className="rounded-md shadow-md"
+              tabIndex={actionTabIndex}
               onClick={() => onImageToPrompt(item)}
               aria-label="Image to Prompt"
             >
@@ -137,6 +204,7 @@ const GalleryTile = memo(function GalleryTile({
               size="icon-xs"
               variant="default"
               className="rounded-md shadow-md"
+              tabIndex={actionTabIndex}
               onClick={() => onReusePrompt(item)}
               aria-label="Reuse prompt"
             >
@@ -151,6 +219,7 @@ const GalleryTile = memo(function GalleryTile({
               size="icon-xs"
               variant="default"
               className="rounded-md shadow-md"
+              tabIndex={actionTabIndex}
               onClick={() => onReuseSettings(item)}
               aria-label="Reuse all settings"
             >
@@ -159,12 +228,16 @@ const GalleryTile = memo(function GalleryTile({
           </WithTooltip>
         ) : null}
       </div>
-      <WithTooltip label="Delete">
+      <WithTooltip label="Delete (Delete key)">
         <Button
           type="button"
           size="icon-xs"
           variant="destructive"
-          className="absolute end-1.5 top-1.5 z-20 rounded-md opacity-0 shadow-md transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+          className={cn(
+            "absolute end-1.5 top-1.5 z-20 rounded-md shadow-md",
+            TILE_ACTIONS_VISIBLE
+          )}
+          tabIndex={actionTabIndex}
           onClick={() => onDelete(item.id)}
           aria-label="Delete"
         >
@@ -204,22 +277,30 @@ function RevealInExplorerButton({
 const LiveGalleryTile = memo(function LiveGalleryTile({
   previewSrc,
   selected,
+  tabbable,
   onSelect,
+  onFocusCell,
 }: {
   previewSrc: string | null
   selected: boolean
+  tabbable: boolean
   onSelect: () => void
+  onFocusCell: (id: string) => void
 }) {
   return (
     <div
       className={cn(
         "group relative aspect-square overflow-hidden rounded-lg bg-muted/80",
+        TILE_FOCUS_RING,
         !selected && "hover:brightness-110"
       )}
     >
       <button
         type="button"
+        data-cell-index={0}
+        tabIndex={tabbable ? 0 : -1}
         onClick={onSelect}
+        onFocus={() => onFocusCell(LIVE_CELL)}
         className="absolute inset-0 outline-none"
         aria-label={
           selected ? "Stop following live preview" : "Follow live preview"
@@ -286,6 +367,7 @@ function useLoadMoreAtEnd(
 /**
  * Right-rail gallery: select, reuse, copy, delete, and optional Live follow tile.
  * Only the rows near the viewport mount, and older pages load as the end comes into view.
+ * The grid is one Tab stop (roving focus): arrows move through it, Delete deletes.
  */
 export function GalleryPanel({
   open,
@@ -308,14 +390,86 @@ export function GalleryPanel({
 }: GalleryPanelProps) {
   const live = showLive && onSelectLive ? 1 : 0
   const cellCount = items.length + live
-  const { attach, start, end, offsetTop, height, nearEnd } = useVirtualGrid({
-    count: cellCount,
-    columns: 2,
-    gap: GRID_GAP_PX,
-  })
+  const { attach, start, end, firstVisible, offsetTop, height, nearEnd } =
+    useVirtualGrid({
+      count: cellCount,
+      columns: COLUMNS,
+      gap: GRID_GAP_PX,
+    })
   useLoadMoreAtEnd(nearEnd, hasMore, cellCount, onLoadMore)
+  const gridRef = useRef<HTMLDivElement>(null)
+  const hintId = useId()
+  // The last tile that had focus: the grid's one tab stop while it is rendered.
+  const [rovingId, setRovingId] = useState<string | null>(null)
+  // The tile deleted from the keyboard: focus takes its place once it has left the list.
+  const focusAfterDelete = useRef<{ id: string; at: number } | null>(null)
 
   const empty = items.length === 0 && !showLive
+  // The stage shows Live while following it; otherwise the selected image, even
+  // when following a generate that has finished (its image is now on stage).
+  const liveOnStage = followLive && live === 1
+
+  const cellId = (index: number) =>
+    index < live ? LIVE_CELL : items[index - live]!.id
+  const cellIndex = (id: string | null) => {
+    if (id === null) return -1
+    if (id === LIVE_CELL) return live - 1
+    const at = items.findIndex((item) => item.id === id)
+    return at < 0 ? -1 : at + live
+  }
+  const rendered = (index: number) => index >= start && index < end
+  const rovingAt = cellIndex(rovingId)
+  const stageAt = cellIndex(liveOnStage ? LIVE_CELL : selectedId)
+  const tabStop = rendered(rovingAt)
+    ? rovingAt
+    : rendered(stageAt)
+      ? stageAt
+      : Math.min(Math.max(firstVisible, start), end - 1)
+
+  useEffect(() => {
+    const deleted = focusAfterDelete.current
+    if (!deleted) return
+    focusAfterDelete.current = null
+    // Still listed (the delete didn't happen): leave focus where it is.
+    if (items.some((item) => item.id === deleted.id)) return
+    // The neighbour slid into the deleted tile's place (or it was the last one).
+    const next = Math.min(deleted.at, cellCount - 1)
+    if (next >= 0) focusCell(gridRef.current, next)
+  }, [items, cellCount])
+
+  // Arrows move focus and what the stage shows; Delete deletes (the store owns Undo).
+  const onGridKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const raw = (e.target as HTMLElement).dataset.cellIndex
+    if (raw === undefined || e.altKey || e.ctrlKey || e.metaKey) return
+    const at = Number(raw)
+    const delta =
+      e.key === "ArrowRight"
+        ? 1
+        : e.key === "ArrowLeft"
+          ? -1
+          : e.key === "ArrowDown"
+            ? COLUMNS
+            : e.key === "ArrowUp"
+              ? -COLUMNS
+              : 0
+    if (delta !== 0) {
+      e.preventDefault()
+      const next = at + delta
+      if (next < 0 || next >= cellCount) return
+      const id = cellId(next)
+      if (id !== LIVE_CELL) onSelect(id)
+      else if (!followLive) onSelectLive?.()
+      // One row away at most, so it is rendered (overscan keeps rows around).
+      focusCell(gridRef.current, next)
+      return
+    }
+    if ((e.key === "Delete" || e.key === "Backspace") && at >= live) {
+      e.preventDefault()
+      const id = cellId(at)
+      focusAfterDelete.current = { id, at }
+      onDelete(id)
+    }
+  }
 
   const cells: ReactNode[] = []
   for (let i = start; i < end; i++) {
@@ -325,7 +479,9 @@ export function GalleryPanel({
           key="live"
           previewSrc={livePreviewSrc}
           selected={followLive}
+          tabbable={i === tabStop}
           onSelect={onSelectLive!}
+          onFocusCell={setRovingId}
         />
       )
       continue
@@ -336,10 +492,14 @@ export function GalleryPanel({
       <GalleryTile
         key={item.id}
         item={item}
-        selected={!followLive && selectedId === item.id}
+        index={i}
+        label={tileLabel(recipe?.prompt)}
+        selected={!liveOnStage && selectedId === item.id}
+        tabbable={i === tabStop}
         canReusePrompt={Boolean(recipe?.prompt)}
         canReuseSettings={recipe != null}
         onSelect={onSelect}
+        onFocusCell={setRovingId}
         onDelete={onDelete}
         onCopy={onCopy}
         onReusePrompt={onReusePrompt}
@@ -362,17 +522,28 @@ export function GalleryPanel({
             Generate something to fill this shelf.
           </p>
         ) : (
-          <div
-            ref={attach}
-            data-slot="gallery-grid"
-            className="relative"
-            style={{ height }}
-          >
+          // Room for the focus ring of the first and last rows.
+          <div className="py-1">
+            <p id={hintId} className="sr-only">
+              Arrow keys move between images. Delete deletes one.
+            </p>
             <div
-              className="grid grid-cols-2 gap-2"
-              style={{ transform: `translateY(${offsetTop}px)` }}
+              ref={attach}
+              data-slot="gallery-grid"
+              className="relative"
+              style={{ height }}
             >
-              {cells}
+              <div
+                ref={gridRef}
+                role="group"
+                aria-label={title}
+                aria-describedby={hintId}
+                className="grid grid-cols-2 gap-2"
+                style={{ transform: `translateY(${offsetTop}px)` }}
+                onKeyDown={onGridKeyDown}
+              >
+                {cells}
+              </div>
             </div>
           </div>
         )}

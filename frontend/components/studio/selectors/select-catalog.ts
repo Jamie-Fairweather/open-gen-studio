@@ -77,6 +77,56 @@ export function selectPreviewItem(s: StudioStore): GalleryItem | null {
   )
 }
 
+/** The stage shows the live preview: following live with a frame to show. */
+export function selectShowLiveStage(s: StudioStore): boolean {
+  return s.followLive && Boolean(s.livePreviewSrc || s.pendingPreviewSrc)
+}
+
+/**
+ * The gallery image on stage; null while the live preview shows. Following live
+ * does not hide it: once the generate lands, its image is what the stage shows.
+ */
+export function selectStageItem(s: StudioStore): GalleryItem | null {
+  return selectShowLiveStage(s) ? null : selectPreviewItem(s)
+}
+
+/** Where stepping the stage lands: the live preview, or a gallery image. */
+export type StageStep = { kind: "live" } | { kind: "image"; id: string }
+
+/**
+ * The neighbour of what the stage shows, in gallery order (Live first while it
+ * has a frame, then this tab's images, newest first). Null at either end of the
+ * loaded rows, and when the stage shows nothing to step from.
+ */
+export function selectStageStep(
+  s: StudioStore,
+  delta: 1 | -1
+): StageStep | null {
+  const tab = selectTabGallery(s)
+  let at = -1
+  if (!selectShowLiveStage(s)) {
+    at = s.selectedGalleryId
+      ? tab.findIndex((item) => item.id === s.selectedGalleryId)
+      : -1
+    if (at < 0) return null
+  }
+  const next = at + delta
+  if (next >= tab.length) return null
+  if (next >= 0) return { kind: "image", id: tab[next]!.id }
+  const hasLive = Boolean(s.livePreviewSrc || s.pendingPreviewSrc)
+  return next === -1 && hasLive ? { kind: "live" } : null
+}
+
+/**
+ * Whether the stage can step by `delta`. Past the last loaded image it can while
+ * older pages remain, since stepping loads them.
+ */
+export function selectCanStepStage(s: StudioStore, delta: 1 | -1): boolean {
+  if (selectStageStep(s, delta)) return true
+  if (delta < 0 || s.galleryNext === null) return false
+  return selectShowLiveStage(s) || selectPreviewItem(s) !== null
+}
+
 /** True when the active blueprint exposes both width and height controls. */
 export function selectHasSizeControls(s: StudioStore): boolean {
   const detail = selectActiveDetail(s)

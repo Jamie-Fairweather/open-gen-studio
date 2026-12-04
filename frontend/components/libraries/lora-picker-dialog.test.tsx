@@ -120,10 +120,16 @@ describe("LoraPickerDialog", () => {
     expect(screen.getByText("Downloading")).toBeTruthy()
     expect(screen.getByText("Queued")).toBeTruthy()
 
-    await user.type(screen.getByPlaceholderText("Search…"), "nope-xxx")
+    await user.type(
+      screen.getByRole("textbox", { name: "Search LoRAs" }),
+      "nope-xxx"
+    )
     expect(screen.getByText(/No LoRA packs for flux/)).toBeTruthy()
-    await user.clear(screen.getByPlaceholderText("Search…"))
-    await user.type(screen.getByPlaceholderText("Search…"), "Avail")
+    await user.clear(screen.getByRole("textbox", { name: "Search LoRAs" }))
+    await user.type(
+      screen.getByRole("textbox", { name: "Search LoRAs" }),
+      "Avail"
+    )
     await user.click(screen.getByRole("button", { name: /^Add$/i }))
     expect(onSelect).toHaveBeenCalledWith("avail")
     expect(onOpenChange).toHaveBeenCalledWith(false)
@@ -241,7 +247,10 @@ describe("LoraPickerDialog", () => {
     )
     expect(onUninstall).toHaveBeenCalledWith("r", "flux")
 
-    await user.type(screen.getByPlaceholderText("Search…"), "zzz")
+    await user.type(
+      screen.getByRole("textbox", { name: "Search LoRAs" }),
+      "zzz"
+    )
     expect(screen.getByText(/No LoRA packs match/)).toBeTruthy()
   })
 

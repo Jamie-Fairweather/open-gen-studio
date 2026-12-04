@@ -3,7 +3,8 @@
 //! reqwest is built with `rustls-no-provider`, so it brings no TLS crypto of its own and
 //! panics when a client is built before a rustls crypto provider is installed for the
 //! process. Every client starts from [`blocking_builder`], which installs ring first.
-//! `clippy.toml` refuses `Client::builder()` / `Client::new()` anywhere else.
+//! `clippy.toml` refuses `Client::builder()`, `Client::new()` and `ClientBuilder::new()`
+//! anywhere else.
 
 use std::sync::Once;
 

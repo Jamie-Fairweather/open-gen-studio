@@ -267,6 +267,7 @@ mod tests {
             job_id: None,
             path: String::new(),
             thumbnail_path: None,
+            thumbnail_rev: 0,
             metadata_json: metadata.into(),
             created_at: 0,
             favorite: false,

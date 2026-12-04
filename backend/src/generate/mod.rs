@@ -27,26 +27,116 @@ pub use wait::{cleanup_job_previews, clear_live_previews, wait_for_text};
 mod tests {
     use super::gallery::{comfy_disk_path, next_gallery_dest};
     use super::types::ComfyImageRef;
-    use crate::db::{RuntimeInstall, RuntimeInstallState, RuntimeStatus};
+    use crate::db::{Db, RuntimeInstall, RuntimeInstallState, RuntimeStatus};
     use std::fs;
     use std::io::Write;
+    use std::path::{Path, PathBuf};
     use uuid::Uuid;
+
+    /// A throwaway library: its DB and today's gallery folder. Removed on drop.
+    struct Library {
+        db: Db,
+        root: PathBuf,
+        day: PathBuf,
+    }
+
+    impl Library {
+        fn new() -> Self {
+            let root = std::env::temp_dir().join(format!("oga-gal-{}", Uuid::new_v4().simple()));
+            let day = root.join("gallery").join("2026-12-04");
+            fs::create_dir_all(&day).unwrap();
+            let db = Db::open(&root).unwrap();
+            Self { db, root, day }
+        }
+
+        /// Close the DB and open it again, as an app restart does.
+        fn restart(&mut self) {
+            self.db.close_disk().unwrap();
+            self.db = Db::open(&self.root).unwrap();
+        }
+
+        /// The path the next saved image gets, as `save_run_images` asks for it.
+        fn next(&self, prefix: &str, ext: &str) -> PathBuf {
+            next_gallery_dest(&self.day, prefix, ext, |folder, prefix, at_least| {
+                self.db.next_gallery_number(folder, prefix, at_least)
+            })
+            .unwrap()
+        }
+
+        /// The next path, with a file written there (an image saved).
+        fn save(&self, prefix: &str) -> PathBuf {
+            let path = self.next(prefix, "png");
+            touch(&path);
+            path
+        }
+    }
+
+    impl Drop for Library {
+        fn drop(&mut self) {
+            let _ = self.db.close_disk();
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn touch(path: &Path) {
+        fs::File::create(path).unwrap().write_all(b"x").unwrap();
+    }
+
+    fn name(path: &Path) -> &str {
+        path.file_name().unwrap().to_str().unwrap()
+    }
 
     #[test]
     fn gallery_dest_increments_comfy_counter() {
-        let dir = std::env::temp_dir().join(format!("oga-gal-{}", Uuid::new_v4().simple()));
-        fs::create_dir_all(&dir).unwrap();
-        let first = next_gallery_dest(&dir, "krea2-turbo", "png");
-        assert_eq!(first.file_name().unwrap(), "krea2-turbo_00001_.png");
-        fs::File::create(&first).unwrap().write_all(b"x").unwrap();
+        let lib = Library::new();
+        let first = lib.save("krea2-turbo");
+        assert_eq!(name(&first), "krea2-turbo_00001_.png");
         // Legacy collision names must not break the sequence.
-        fs::File::create(dir.join("krea2-turbo_00001_2.png"))
-            .unwrap()
-            .write_all(b"x")
-            .unwrap();
-        let second = next_gallery_dest(&dir, "krea2-turbo", "png");
-        assert_eq!(second.file_name().unwrap(), "krea2-turbo_00002_.png");
-        let _ = fs::remove_dir_all(&dir);
+        touch(&lib.day.join("krea2-turbo_00001_2.png"));
+        assert_eq!(name(&lib.save("krea2-turbo")), "krea2-turbo_00002_.png");
+        // Each prefix counts on its own.
+        assert_eq!(name(&lib.save("flux")), "flux_00001_.png");
+    }
+
+    #[test]
+    fn deleting_the_newest_image_never_frees_its_name() {
+        let mut lib = Library::new();
+        lib.save("krea2-turbo");
+        let newest = lib.save("krea2-turbo");
+        assert_eq!(name(&newest), "krea2-turbo_00002_.png");
+        fs::remove_file(&newest).unwrap();
+        assert_eq!(name(&lib.save("krea2-turbo")), "krea2-turbo_00003_.png");
+
+        // Not after a restart either.
+        let newest = lib.save("krea2-turbo");
+        assert_eq!(name(&newest), "krea2-turbo_00004_.png");
+        fs::remove_file(&newest).unwrap();
+        lib.restart();
+        assert_eq!(name(&lib.save("krea2-turbo")), "krea2-turbo_00005_.png");
+    }
+
+    #[test]
+    fn a_folder_from_before_the_counter_carries_on_after_its_files() {
+        let lib = Library::new();
+        touch(&lib.day.join("krea2-turbo_00007_.png"));
+        // Another file type with the same stem would share its thumbnail.
+        touch(&lib.day.join("krea2-turbo_00009_.webp"));
+        assert_eq!(
+            name(&lib.next("krea2-turbo", "png")),
+            "krea2-turbo_00010_.png"
+        );
+    }
+
+    #[test]
+    fn a_number_handed_out_is_gone_even_if_its_save_failed() {
+        let lib = Library::new();
+        lib.save("img");
+        // Handed out, but nothing was written (the download failed).
+        assert_eq!(name(&lib.next("img", "png")), "img_00002_.png");
+        assert_eq!(name(&lib.next("img", "png")), "img_00003_.png");
+        // A file copied in by hand past the counter is never overwritten.
+        touch(&lib.day.join("img_00005_.png"));
+        assert_eq!(name(&lib.next("img", "png")), "img_00006_.png");
     }
 
     fn runtime() -> RuntimeInstall {

@@ -51,7 +51,8 @@ export function VariationsGrid({
   selectedId: string | null
   /** Latest preview frame of the image being generated. */
   livePreviewSrc: string | null
-  srcFor: (path: string) => string
+  /** The URL a saved image loads from (`galleryImageSrc`: its path, versioned by its id). */
+  srcFor: (item: GalleryItem) => string
   /** Size of one image, so tiles keep its shape. */
   tileWidth: number
   tileHeight: number
@@ -93,7 +94,7 @@ export function VariationsGrid({
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
-                  src={srcFor(slot.path)}
+                  src={srcFor(slot)}
                   alt=""
                   className="absolute inset-0 size-full object-cover"
                 />

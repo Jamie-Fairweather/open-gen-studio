@@ -43,7 +43,7 @@ import {
   type GalleryView,
 } from "@/lib/gallery-filter"
 import {
-  gallerySrc,
+  galleryThumbSrc,
   parseGalleryRecipe,
   type GalleryBlueprint,
   type GalleryItem,
@@ -218,7 +218,7 @@ const GalleryTile = memo(function GalleryTile({
   onSaveAs,
   onDragOut,
 }: GalleryTileProps) {
-  const src = gallerySrc(item.thumbnailPath || item.path)
+  const src = galleryThumbSrc(item)
   // Only the roving tile's actions take Tab stops; the rest stay one click away.
   const actionTabIndex = tabbable ? undefined : -1
 

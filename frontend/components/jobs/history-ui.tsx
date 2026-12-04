@@ -23,7 +23,9 @@ import {
 } from "@/components/jobs/queue-labels"
 import { explainError } from "@/lib/explain-error"
 import {
+  galleryImageSrc,
   gallerySrc,
+  galleryThumbSrc,
   parseGalleryRecipe,
   retryJob,
   type JobHistoryItem,
@@ -147,7 +149,7 @@ export function HistoryRow({
         {thumb ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            src={gallerySrc(thumb.thumbnailPath ?? thumb.path)}
+            src={galleryThumbSrc(thumb)}
             alt=""
             className="size-9 shrink-0 rounded-md object-cover"
           />
@@ -243,7 +245,7 @@ export function HistoryDetail({ item }: { item: JobHistoryItem }) {
   // Without an image, the prompt block below has its own Copy button instead.
   const canCopyPrompt = thumb != null && Boolean(prompt?.trim())
   const previewSrc = thumb
-    ? gallerySrc(thumb.path)
+    ? galleryImageSrc(thumb)
     : inputImagePath
       ? gallerySrc(inputImagePath)
       : null

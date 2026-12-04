@@ -17,7 +17,7 @@ import {
 } from "@/components/studio/selectors"
 import { useStudioSelector, useStudioStore } from "@/components/studio/store"
 import { readGenerateLane } from "@/lib/generate-lane"
-import { gallerySrc } from "@/lib/host"
+import { galleryImageSrc } from "@/lib/host"
 
 /** Stage store bindings: insets, live vs still src, lightbox (with stepping), and follow-live. */
 export function useMediaStageProps() {
@@ -56,7 +56,7 @@ export function useMediaStageProps() {
   const stageSrc = showLiveStage
     ? (livePreviewSrc ?? pendingPreviewSrc)
     : previewItem
-      ? gallerySrc(previewItem.path)
+      ? galleryImageSrc(previewItem)
       : null
   // What the lightbox shows, not its URL: each live frame has a new `?t=` URL, and
   // resetting on that flickered and lost the zoom on every frame.

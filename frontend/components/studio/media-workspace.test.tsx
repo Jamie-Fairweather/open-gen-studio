@@ -295,6 +295,7 @@ vi.mock("./media-stage", () => ({
 vi.mock("@/lib/host", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/host")>()),
   gallerySrc: (p: string) => `asset://${p}`,
+  galleryImageSrc: (item: { path: string }) => `asset://${item.path}`,
 }))
 vi.mock("@/components/shell", () => ({
   SIDE_RAIL_WIDTH: "320px",

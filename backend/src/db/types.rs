@@ -173,6 +173,9 @@ pub struct GalleryItem {
     pub job_id: Option<String>,
     pub path: String,
     pub thumbnail_path: Option<String>,
+    /// Goes up each time the thumbnail file is written again. Thumbnail URLs carry it, so
+    /// the screens load the new file instead of the webview's cached copy.
+    pub thumbnail_rev: u32,
     pub metadata_json: String,
     pub created_at: i64,
     /// Starred by the user; the gallery can show only these.

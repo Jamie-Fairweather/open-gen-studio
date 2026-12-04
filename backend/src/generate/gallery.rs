@@ -83,17 +83,10 @@ fn relocate_thumb(from: &Path, dest: &Path) -> bool {
     false
 }
 
-/// Write (or migrate) a small JPEG under `previews/`. Returns the thumbnail path.
-pub fn write_gallery_thumbnail(app: &AppHandle, image_path: &Path) -> Result<PathBuf, String> {
+/// Render `image_path`'s thumbnail into `dest`, replacing whatever file is there.
+fn render_thumbnail(image_path: &Path, dest: &Path) -> Result<(), String> {
     if !image_path.is_file() {
         return Err(format!("gallery image missing: {}", image_path.display()));
-    }
-    let dest = gallery_thumbnail_path(&thumbnails_dir(app)?, image_path);
-    if dest.is_file() {
-        return Ok(dest);
-    }
-    if relocate_thumb(&legacy_sidecar_thumb(image_path), &dest) {
-        return Ok(dest);
     }
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("create previews dir: {e}"))?;
@@ -101,60 +94,74 @@ pub fn write_gallery_thumbnail(app: &AppHandle, image_path: &Path) -> Result<Pat
     let img = image::open(image_path).map_err(|e| format!("open gallery image: {e}"))?;
     let thumb = img.thumbnail(GALLERY_THUMB_MAX, GALLERY_THUMB_MAX);
     thumb
-        .save_with_format(&dest, image::ImageFormat::Jpeg)
-        .map_err(|e| format!("write gallery thumbnail: {e}"))?;
+        .save_with_format(dest, image::ImageFormat::Jpeg)
+        .map_err(|e| format!("write gallery thumbnail: {e}"))
+}
+
+/// Write a fresh small JPEG under `previews/` for an image that just joined the gallery
+/// (saved, or found by a rescan). Returns the thumbnail path. A file already at that path
+/// is replaced, never reused: it was made from an earlier image with the same name.
+pub fn write_gallery_thumbnail(app: &AppHandle, image_path: &Path) -> Result<PathBuf, String> {
+    let dest = gallery_thumbnail_path(&thumbnails_dir(app)?, image_path);
+    render_thumbnail(image_path, &dest)?;
     Ok(dest)
 }
 
-/// Ensure each item has a usable thumbnail under `previews/`.
-/// Returns updated items plus `(id, thumb_path)` pairs that should be persisted.
-pub fn ensure_gallery_thumbnails(
-    app: &AppHandle,
-    items: Vec<GalleryItem>,
-) -> (Vec<GalleryItem>, Vec<(String, String)>) {
+/// Make sure each row has its thumbnail under `previews/`: one stored elsewhere (or a
+/// legacy sidecar) is moved there, and a missing one is made again. Returns
+/// `(id, thumb_path)` for each row whose thumbnail path or file changed, to store with
+/// `Db::set_gallery_thumbnail` (which bumps the row's `thumbnail_rev`, so the screens load
+/// the new file).
+pub fn ensure_gallery_thumbnails(app: &AppHandle, items: &[GalleryItem]) -> Vec<(String, String)> {
     let Ok(previews) = thumbnails_dir(app) else {
-        return (items, Vec::new());
+        return Vec::new();
     };
-    let mut out = Vec::with_capacity(items.len());
     let mut updates = Vec::new();
-    for mut item in items {
+    for item in items {
         let image = Path::new(&item.path);
         let dest = gallery_thumbnail_path(&previews, image);
         let dest_s = dest.display().to_string();
-        let already = item.thumbnail_path.as_deref() == Some(dest_s.as_str()) && dest.is_file();
-        if already {
-            out.push(item);
+        if dest.is_file() {
+            if item.thumbnail_path.as_deref() != Some(dest_s.as_str()) {
+                updates.push((item.id.clone(), dest_s));
+            }
             continue;
         }
-        if !dest.is_file() {
-            if let Some(old) = item.thumbnail_path.as_deref().map(Path::new) {
-                let _ = relocate_thumb(old, &dest);
-            }
+        let moved = item
+            .thumbnail_path
+            .as_deref()
+            .is_some_and(|old| relocate_thumb(Path::new(old), &dest))
+            || relocate_thumb(&legacy_sidecar_thumb(image), &dest);
+        if moved {
+            updates.push((item.id.clone(), dest_s));
+            continue;
         }
-        match if dest.is_file() {
-            Ok(dest.clone())
-        } else {
-            write_gallery_thumbnail(app, image)
-        } {
-            Ok(thumb) => {
-                let path = thumb.display().to_string();
-                if item.thumbnail_path.as_deref() != Some(path.as_str()) {
-                    updates.push((item.id.clone(), path.clone()));
-                    item.thumbnail_path = Some(path);
-                }
-            }
-            Err(e) => {
-                log::warn!("gallery thumbnail skipped for {}: {e}", item.id);
-            }
+        match render_thumbnail(image, &dest) {
+            Ok(()) => updates.push((item.id.clone(), dest_s)),
+            Err(e) => log::warn!("gallery thumbnail skipped for {}: {e}", item.id),
         }
-        out.push(item);
     }
-    (out, updates)
+    updates
 }
 
-/// Comfy-style name: `{prefix}_{NNNNN}_.ext` with a day-folder counter.
+/// Comfy-style name: `{prefix}_{NNNNN}_.ext`, numbered per day folder and prefix.
 /// (Deleting Comfy's output makes it reuse `00001_`, so we own the sequence.)
-pub(crate) fn next_gallery_dest(dir: &Path, prefix: &str, ext: &str) -> PathBuf {
+///
+/// `reserve(folder, prefix, at_least)` hands out the number (`Db::next_gallery_number`):
+/// it never gives the same one twice, so a new image never takes a deleted image's name,
+/// which the webview would answer with the deleted picture from its cache. `at_least` is
+/// one past the highest number on disk in any file type, so a folder from before the
+/// counter carries on where it was, and a thumbnail (named from the file's stem) is never
+/// shared by two images.
+///
+/// # Errors
+/// When `reserve` fails.
+pub(crate) fn next_gallery_dest(
+    dir: &Path,
+    prefix: &str,
+    ext: &str,
+    mut reserve: impl FnMut(&str, &str, u32) -> Result<u32, String>,
+) -> Result<PathBuf, String> {
     let prefix = {
         let p = prefix.trim();
         if p.is_empty() {
@@ -165,39 +172,38 @@ pub(crate) fn next_gallery_dest(dir: &Path, prefix: &str, ext: &str) -> PathBuf 
     };
     let ext = ext.trim_start_matches('.');
     let ext = if ext.is_empty() { "png" } else { ext };
+    let folder = dir.file_name().and_then(|f| f.to_str()).unwrap_or("");
     let mut max = 0u32;
     if let Ok(entries) = fs::read_dir(dir) {
         for ent in entries.flatten() {
             let name = ent.file_name();
             let Some(name) = name.to_str() else { continue };
-            if let Some(n) = gallery_sequence_number(name, prefix, ext) {
+            if let Some(n) = gallery_sequence_number(name, prefix) {
                 max = max.max(n);
             }
         }
     }
-    let mut next = max.saturating_add(1).max(1);
+    let mut at_least = max.saturating_add(1);
     loop {
+        let next = reserve(folder, prefix, at_least)?;
+        if next > 99_999 {
+            return Ok(dir.join(format!("{prefix}_{}_.{}", Uuid::new_v4().simple(), ext)));
+        }
         let dest = dir.join(format!("{prefix}_{next:05}_.{ext}"));
         if !dest.exists() {
-            return dest;
+            return Ok(dest);
         }
-        next = next.saturating_add(1);
-        if next > 99_999 {
-            return dir.join(format!("{prefix}_{}_.{}", Uuid::new_v4().simple(), ext));
-        }
+        at_least = next.saturating_add(1);
     }
 }
 
-/// `krea2-turbo_00007_.png` → Some(7); ignores collision junk like `…_00001_2.png`.
-fn gallery_sequence_number(filename: &str, prefix: &str, ext: &str) -> Option<u32> {
-    let suffix = format!(".{ext}");
-    if !filename.starts_with(prefix) || !filename.ends_with(&suffix) {
-        return None;
-    }
-    let mid = &filename[prefix.len()..filename.len() - suffix.len()];
-    let mid = mid.strip_prefix('_')?;
-    let digits = mid.strip_suffix('_')?;
-    if digits.len() == 5 && digits.bytes().all(|b| b.is_ascii_digit()) {
+/// `krea2-turbo_00007_.png` (any file type) → Some(7); ignores collision junk like
+/// `…_00001_2.png`.
+fn gallery_sequence_number(filename: &str, prefix: &str) -> Option<u32> {
+    let rest = filename.strip_prefix(prefix)?.strip_prefix('_')?;
+    let digits = rest.get(..5)?;
+    rest.get(5..)?.strip_prefix("_.")?;
+    if digits.bytes().all(|b| b.is_ascii_digit()) {
         digits.parse().ok()
     } else {
         None

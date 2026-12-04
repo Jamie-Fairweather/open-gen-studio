@@ -87,6 +87,15 @@ describe("applyReuseAllSettings", () => {
         recipe({ seed: 9, img2img: { path: "a.png", denoise: 0.4 } })
       )
     ).toEqual({ seed: 9 })
+    expect(
+      applyReuseAllSettings(
+        { seed: 1 },
+        recipe({
+          seed: 9,
+          controlnet: { path: "a.png", controlType: "pose", model: "p.pth" },
+        })
+      )
+    ).toEqual({ seed: 9 })
   })
 })
 

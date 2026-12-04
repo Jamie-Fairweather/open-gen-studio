@@ -61,7 +61,7 @@ describe("pickBlueprint", () => {
       ...serializeImageSession(imageSource()),
     }
     pickBlueprint("bp1")
-    expect(blueprintSession.forceBlueprintDefaults).toBe(true)
+    expect(blueprintSession.forceDefaultsId).toBe("bp1")
     expect(blueprintSession.pendingSession).toBeNull()
     expect(blueprintSession.preferredBlueprintId).toBe("bp1")
     expect(blueprintSession.controlValuesByBlueprintId.bp1).toBeUndefined()

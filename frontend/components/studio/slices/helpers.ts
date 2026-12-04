@@ -20,4 +20,5 @@ export {
   computeTabBlueprints,
   computeActiveSelectedId,
   computeActiveDetail,
+  computeDetailState,
 } from "./tab-compute"

@@ -28,7 +28,7 @@ vi.mock("./session-persist", () => ({
 const toastManager = vi.hoisted(() => ({ add: vi.fn(), close: vi.fn() }))
 vi.mock("@/components/ui/toast", () => ({ toastManager }))
 
-import { notifyError, notifyInfo, notifySuccess } from "@/lib/notify"
+import { notify, notifyError, notifyInfo, notifySuccess } from "@/lib/notify"
 import { UNDO_DELETE_MS, isDeletePending } from "@/lib/undo-delete"
 import { createTestStudioStore } from "@/test/create-test-store"
 import { makeGalleryRecipe } from "@/test/fixtures"
@@ -229,6 +229,7 @@ describe("createGallerySlice", () => {
       })
     )
     store.setState({
+      blueprintsLoaded: true,
       blueprints: [
         {
           id: "bp1",
@@ -273,6 +274,7 @@ describe("createGallerySlice", () => {
       })
     )
     store.setState({
+      blueprintsLoaded: true,
       blueprints: [
         {
           id: "bp1",
@@ -299,8 +301,17 @@ describe("createGallerySlice", () => {
         values: {},
       })
     )
+    store.setState((st) => ({
+      blueprints: [
+        ...st.blueprints,
+        { id: "other", category: "image", modelsReady: 1, modelCount: 1 },
+      ] as never,
+    }))
     store.getState().handleReuseGallerySettings(item("g5"))
-    expect(blueprintSession.pendingRecipe).toBeTruthy()
+    expect(blueprintSession.pendingRecipe).toMatchObject({
+      blueprintId: "other",
+    })
+    expect(store.getState().selectedId).toBe("other")
 
     host.parseGalleryRecipe.mockReturnValueOnce(
       makeGalleryRecipe({
@@ -309,5 +320,99 @@ describe("createGallerySlice", () => {
       })
     )
     store.getState().handleReuseGallerySettings(item("g5"))
+  })
+})
+
+describe("reuse all settings", () => {
+  const bp = (id: string, category = "image") =>
+    ({ id, name: id, category, modelsReady: 1, modelCount: 1 }) as never
+
+  it("asks before reusing an image whose Blueprint is gone, and offers the prompt only", () => {
+    const store = createTestStudioStore()
+    store.setState({
+      blueprints: [bp("bp1")],
+      selectedId: "bp1",
+      controlValues: { steps: 8 },
+    })
+    blueprintSession.preferredBlueprintId = "bp1"
+    host.parseGalleryRecipe.mockReturnValue(
+      makeGalleryRecipe({
+        blueprintId: "deleted",
+        blueprintName: "Deleted Pack",
+        prompt: "a fox",
+        values: { steps: 40, cfg: 9, width: 768, height: 768 },
+      })
+    )
+
+    // Catalog not read yet: can't tell whether it exists, so wait.
+    store.getState().handleReuseGallerySettings(item("g1"))
+    expect(notifyInfo).toHaveBeenCalledWith(
+      "Loading blueprints",
+      expect.any(String),
+      "reuse"
+    )
+    expect(notify).not.toHaveBeenCalled()
+
+    store.setState({ blueprintsLoaded: true })
+    store.getState().handleReuseGallerySettings(item("g1"))
+
+    // Nothing lands on the active Blueprint, and the missing id is not picked.
+    expect(store.getState()).toMatchObject({
+      selectedId: "bp1",
+      controlValues: { steps: 8 },
+      prompt: "",
+    })
+    expect(blueprintSession.pendingRecipe).toBeNull()
+    expect(blueprintSession.preferredBlueprintId).toBe("bp1")
+    expect(notifySuccess).not.toHaveBeenCalled()
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "warning",
+        title: "Blueprint not found",
+        action: expect.objectContaining({ label: "Reuse prompt only" }),
+      })
+    )
+
+    vi.mocked(notify).mock.calls[0]![0].action!.onClick()
+    expect(store.getState().prompt).toBe("a fox")
+    expect(store.getState().controlValues).toEqual({ steps: 8 })
+    host.parseGalleryRecipe.mockReset()
+    host.parseGalleryRecipe.mockReturnValue(null)
+  })
+
+  it("resolves the Blueprint on the recipe's tab, not the tab still showing", () => {
+    const store = createTestStudioStore()
+    store.setState({
+      // The route change to /video has not landed yet.
+      studioTab: "image",
+      blueprintsLoaded: true,
+      blueprints: [bp("img1"), bp("vid1", "video")],
+      selectedId: "vid1",
+      detail: {
+        id: "vid1",
+        arch: "flux",
+        controls: [{ id: "seed" }, { id: "steps", default: 20 }],
+      } as never,
+    })
+    host.parseGalleryRecipe.mockReturnValueOnce(
+      makeGalleryRecipe({
+        category: "video",
+        blueprintId: "vid1",
+        blueprintName: "Vid",
+        values: { seed: 1234 },
+      })
+    )
+
+    store.getState().handleReuseGallerySettings(item("g1"))
+
+    // Applied straight onto the loaded video Blueprint; no re-pick.
+    expect(store.getState().controlValues).toEqual({ seed: 1234, steps: 20 })
+    expect(store.getState().detailReloadToken).toBe(0)
+    expect(blueprintSession.pendingRecipe).toBeNull()
+    expect(notifySuccess).toHaveBeenCalledWith(
+      "Settings loaded",
+      expect.stringContaining("Seed 1234 is now locked"),
+      "reuse"
+    )
   })
 })

@@ -1,5 +1,6 @@
 import type { UpscaleModelInfo } from "@/lib/host"
 import { isRecipeArch } from "@/lib/arch"
+import { resolveUpscaleModelId } from "@/lib/blueprint-helpers"
 
 /** Display-ready refine fields: selected model, scale, output size, and install busy flags. */
 export type RefineDerived = {
@@ -30,8 +31,9 @@ export function deriveRefineState(opts: {
   queuedIds: string[]
   pendingIds: string[]
 }): RefineDerived {
-  const selected =
-    opts.models.find((m) => m.id === opts.modelId) ?? opts.models[0]
+  // Resolved like the Generate payload, so the menu shows what gets sent.
+  const modelId = resolveUpscaleModelId(opts.models, opts.modelId)
+  const selected = opts.models.find((m) => m.id === modelId)
   const isSupir = selected?.kind === "supir"
   const modelScale = selected?.scale ?? 4
   const effectiveScale = isSupir

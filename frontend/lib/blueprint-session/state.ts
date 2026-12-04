@@ -7,6 +7,11 @@ import type { ImageSessionV1 } from "./types"
  */
 export const blueprintSession = {
   preferredBlueprintId: null as string | null,
+  /**
+   * "Reuse all settings" recipe waiting for its Blueprint's detail. Only a
+   * detail with the recipe's own `blueprintId` takes it; a pick or a failed
+   * load clears it.
+   */
   pendingRecipe: null as GalleryRecipe | null,
   /** Restored image session waiting for Blueprint detail merge. */
   pendingSession: null as ImageSessionV1 | null,
@@ -17,11 +22,12 @@ export const blueprintSession = {
    */
   controlValuesByBlueprintId: {} as Record<string, Record<string, unknown>>,
   /**
-   * Next detail apply should use Blueprint defaults (skip stash / same-id
-   * keep). Set by explicit pick (picker / first-run) so steps/CFG match
-   * the chosen pack.
+   * Blueprint whose next detail apply should use its pack defaults (skip
+   * stash / same-id keep). Set by explicit pick (picker / first-run) so
+   * size/steps/CFG match the chosen pack. Only that Blueprint's detail takes
+   * it, so another tab's reload in between keeps its own values.
    */
-  forceBlueprintDefaults: false,
+  forceDefaultsId: null as string | null,
   /**
    * Prefetch of Blueprint detail started during bootstrap before selectedId
    * is set — reused by the detail-load effect to avoid a second round-trip.
@@ -45,7 +51,7 @@ export function resetBlueprintSession() {
   blueprintSession.pendingRecipe = null
   blueprintSession.pendingSession = null
   blueprintSession.controlValuesByBlueprintId = {}
-  blueprintSession.forceBlueprintDefaults = false
+  blueprintSession.forceDefaultsId = null
   blueprintSession.detailPrefetch = null
   blueprintSession.suppressImagePersist = true
 }

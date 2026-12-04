@@ -435,6 +435,40 @@ describe("SettingsPanel", () => {
     expect(p.onRestartComfy).toHaveBeenCalled()
   })
 
+  it("re-reads the launch options after a GPU vendor change forgets the chosen card", async () => {
+    const user = userEvent.setup()
+    host.isTauri.mockReturnValue(true)
+    host.listSettings.mockResolvedValue({ [SETTING_GPU_VENDOR]: "nvidia" })
+    const picked: LaunchOptions = {
+      lowVram: false,
+      cudaDevice: 1,
+      disableMetadata: false,
+    }
+    host.comfyLaunchOptions.mockResolvedValueOnce({
+      saved: picked,
+      running: null,
+      restartNeeded: false,
+    })
+    render(<SettingsPanel {...props()} />)
+    await screen.findByRole("switch", { name: "Low-VRAM mode" })
+    const reads = host.comfyLaunchOptions.mock.calls.length
+
+    await user.click(screen.getByRole("button", { name: /Change GPU/i }))
+    await user.click(screen.getByRole("button", { name: /AMD/i }))
+    await user.click(screen.getByRole("button", { name: "Continue" }))
+    await waitFor(() =>
+      expect(host.comfyLaunchOptions.mock.calls.length).toBeGreaterThan(reads)
+    )
+
+    // The next toggle sends the forgotten card as gone, not the stale pick.
+    await user.click(screen.getByRole("switch", { name: "Low-VRAM mode" }))
+    expect(host.setComfyLaunchOptions).toHaveBeenLastCalledWith({
+      ...picked,
+      cudaDevice: null,
+      lowVram: true,
+    })
+  })
+
   it("turns the work-finished notification off and reads it back", async () => {
     const user = userEvent.setup()
     host.isTauri.mockReturnValue(true)

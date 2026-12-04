@@ -138,6 +138,8 @@ export function SettingsPanel({
   const [notifySaving, setNotifySaving] = useState(false)
 
   // Re-read when ComfyUI starts or stops: "still running the old options" depends on it.
+  // Also after a GPU vendor change, which forgets the chosen card in Rust: a stale copy
+  // here would save it back with the next toggle.
   useEffect(() => {
     if (!isTauri()) return
     let cancelled = false
@@ -149,7 +151,7 @@ export function SettingsPanel({
     return () => {
       cancelled = true
     }
-  }, [comfy?.status, runtimeBusy])
+  }, [comfy?.status, runtimeBusy, pinsReload])
 
   useEffect(() => {
     if (!isTauri()) return

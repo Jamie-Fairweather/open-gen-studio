@@ -1,11 +1,20 @@
 "use client"
 
-import { DownloadIcon, Trash2Icon } from "lucide-react"
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import {
+  DownloadIcon,
+  RotateCwIcon,
+  Trash2Icon,
+  TriangleAlertIcon,
+} from "lucide-react"
+import { useEffect, useId, useRef, useState, type ReactNode } from "react"
 import { isPromptToolsJob } from "@/lib/catalog-install"
 import { useStudioStore } from "@/components/studio/store"
 import { DownloadActiveJob } from "@/components/catalog/download-active-job"
-import { ToolSurface } from "@/components/tools/tool-shell"
+import {
+  ToolChipRow,
+  ToolFieldLabel,
+  ToolSurface,
+} from "@/components/tools/tool-shell"
 import { SectionLabel } from "@/components/shell/section-label"
 import {
   AlertDialog,
@@ -16,7 +25,12 @@ import {
   AlertDialogPopup,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import {
+  RadioGroupPrimitive,
+  RadioPrimitive,
+} from "@/components/ui/radio-group"
 import { Spinner } from "@/components/ui/spinner"
 import {
   cancelDownload,
@@ -24,13 +38,17 @@ import {
   listPromptToolsModels,
   pauseDownload,
   resumeDownload,
+  setPromptToolsModel,
   type DownloadJobView,
+  type PromptToolsModelId,
   type PromptToolsModelInfo,
   type PromptToolsModels,
 } from "@/lib/host"
 import { explainError } from "@/lib/explain-error"
 import { formatBytes } from "@/lib/format"
 import { notifyHostError } from "@/lib/host-error"
+import { recommendedBadge, smallGpuWarning } from "@/lib/prompt-tools-models"
+import { cn } from "@/lib/utils"
 
 /** Prompt-tool model readiness: checking, missing, installing, queued, ready, or failed. */
 export type ToolModelPhase =
@@ -110,6 +128,11 @@ export function useToolModelGate() {
     }
     try {
       setModels(await listPromptToolsModels())
+      // A check that works again clears the failed check's error.
+      if (checkFailed) {
+        setCheckFailed(false)
+        setInstallError(null)
+      }
     } catch (e) {
       setCheckFailed(true)
       setInstallError(plainError(e, "Couldn't check the model"))
@@ -169,23 +192,42 @@ export function useToolModelGate() {
             ? "failed"
             : "missing"
 
-  const install = async () => {
+  const install = async (model: PromptToolsModelId) => {
     setInstallError(null)
     setRetriedJobId(failedJob?.id ?? null)
     try {
-      await beginPromptToolsInstall(models?.recommended ?? "qwen3.5-4b")
+      await beginPromptToolsInstall(model)
     } catch (e) {
       // The store already showed a toast; keep the reason next to the button too.
       setInstallError(plainError(e, "Install failed"))
     }
   }
 
+  /**
+   * Run the tools on installed model `model` from now on. The switch shows at once (the
+   * next run names it); a refusal is said in plain words and the host's answer comes back.
+   */
+  const chooseModel = async (model: PromptToolsModelId) => {
+    if (!models || models.active === model) return
+    setModels({ ...models, active: model })
+    try {
+      await setPromptToolsModel(model)
+    } catch (e) {
+      notifyHostError(e, "Couldn't switch the model")
+      await refresh()
+    }
+  }
+
   return {
     phase,
     ready,
+    /** Both models with their size, GPU memory need and readiness; empty until checked. */
+    models: models?.models ?? [],
+    /** The GPU memory the recommendation went by, in bytes; null when unknown. */
+    vramBytes: models?.vramBytes ?? null,
     /** The model the tools run; null until one is installed. */
     active,
-    /** The model Install gets: the one that suits this GPU. */
+    /** The model that suits this GPU, picked on the install screen to start with. */
     recommended,
     job: matched?.job ?? null,
     place: matched?.place ?? null,
@@ -193,9 +235,13 @@ export function useToolModelGate() {
     /** Why the last check, queue or download failed; null when nothing failed. */
     installError: error,
     install,
+    chooseModel,
     refresh,
   }
 }
+
+/** What `useToolModelGate` returns. */
+type ToolModelGateState = ReturnType<typeof useToolModelGate>
 
 type ToolModelGateProps = {
   toolLabel: string
@@ -203,8 +249,8 @@ type ToolModelGateProps = {
 }
 
 /**
- * Hard gate: tool UI only renders once a Prompt Tools model is installed, followed by that
- * model with its Uninstall.
+ * Hard gate: tool UI only renders once a Prompt Tools model is installed, followed by the
+ * model row (which model runs, Uninstall, and Install for the other one).
  */
 export function ToolModelGate({ toolLabel, children }: ToolModelGateProps) {
   const gate = useToolModelGate()
@@ -213,7 +259,7 @@ export function ToolModelGate({ toolLabel, children }: ToolModelGateProps) {
     return (
       <>
         {children}
-        <InstalledToolModel model={gate.active} />
+        <InstalledToolModels gate={gate} active={gate.active} />
       </>
     )
   }
@@ -222,36 +268,135 @@ export function ToolModelGate({ toolLabel, children }: ToolModelGateProps) {
     <ToolModelGatePanel
       toolLabel={toolLabel}
       phase={gate.phase}
-      model={gate.recommended}
+      models={gate.models}
+      recommended={gate.recommended}
+      vramBytes={gate.vramBytes}
       job={gate.job}
       speedBps={gate.speedBps}
       installError={gate.installError}
-      onInstall={() => void gate.install()}
+      onInstall={(model) => void gate.install(model)}
+      onRetryCheck={() => void gate.refresh()}
     />
+  )
+}
+
+/** "9.08 GB download · needs about 12 GB of GPU memory". */
+function modelDetail(model: PromptToolsModelInfo): string {
+  return `${formatBytes(model.downloadBytes)} download · needs about ${model.vramGb} GB of GPU memory`
+}
+
+/** The badge on the model the host recommends for this GPU. */
+function RecommendedBadge({ vramBytes }: { vramBytes: number | null }) {
+  return (
+    <Badge variant="success" className="rounded-md text-3xs">
+      {recommendedBadge(vramBytes)}
+    </Badge>
+  )
+}
+
+/** The warning for running `model` on this GPU, or nothing when it fits. */
+function SmallGpuWarning({
+  model,
+  vramBytes,
+}: {
+  model: PromptToolsModelInfo
+  vramBytes: number | null
+}) {
+  const warning = smallGpuWarning(model, vramBytes)
+  if (!warning) return null
+  return (
+    <p className="flex items-start gap-1.5 text-xs text-warning-foreground">
+      <TriangleAlertIcon className="mt-px size-3.5 shrink-0" aria-hidden />
+      {warning}
+    </p>
+  )
+}
+
+/**
+ * Both models as a radio group: each with its download size and GPU memory need, the
+ * recommended one badged.
+ */
+function ModelChoice({
+  models,
+  vramBytes,
+  value,
+  onChange,
+}: {
+  models: PromptToolsModelInfo[]
+  vramBytes: number | null
+  value: PromptToolsModelId
+  onChange: (model: PromptToolsModelId) => void
+}) {
+  const labelId = useId()
+  return (
+    <div className="flex flex-col gap-2">
+      <ToolFieldLabel id={labelId}>Model</ToolFieldLabel>
+      <RadioGroupPrimitive
+        aria-labelledby={labelId}
+        value={value}
+        onValueChange={(next) => onChange(next as PromptToolsModelId)}
+        className="grid gap-2 sm:grid-cols-2"
+      >
+        {models.map((model) => (
+          <RadioPrimitive.Root
+            key={model.id}
+            value={model.id}
+            nativeButton
+            render={<button type="button" />}
+            className={cn(
+              "flex min-h-9 flex-col items-start gap-1 rounded-lg border px-3 py-2.5 text-left transition-colors",
+              "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+              value === model.id
+                ? "border-primary/45 bg-primary/12"
+                : "border-border bg-background/50 hover:bg-muted/40"
+            )}
+          >
+            <span className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-medium text-foreground">
+                {model.name}
+              </span>
+              {model.recommended ? (
+                <RecommendedBadge vramBytes={vramBytes} />
+              ) : null}
+            </span>
+            <span className="text-xs text-muted-foreground">
+              {modelDetail(model)}
+            </span>
+          </RadioPrimitive.Root>
+        ))}
+      </RadioGroupPrimitive>
+    </div>
   )
 }
 
 function ToolModelGatePanel({
   toolLabel,
   phase,
-  model,
+  models,
+  recommended,
+  vramBytes,
   job,
   speedBps,
   installError,
   onInstall,
+  onRetryCheck,
 }: {
   toolLabel: string
   phase: ToolModelPhase
-  model: PromptToolsModelInfo | null
+  models: PromptToolsModelInfo[]
+  recommended: PromptToolsModelInfo | null
+  vramBytes: number | null
   job: DownloadJobView | null
   speedBps: number
   installError: string | null
-  onInstall: () => void
+  onInstall: (model: PromptToolsModelId) => void
+  /** Ask the host for the models again, after the first check failed. */
+  onRetryCheck: () => void
 }) {
-  const modelName = model?.name ?? "Prompt Tools model"
-  const description = model
-    ? `Required before you can use ${toolLabel}: a ${formatBytes(model.downloadBytes)} download that needs about ${model.vramGb} GB of GPU memory, picked for your GPU.`
-    : `Required before you can use ${toolLabel}.`
+  // The recommended model until the user picks the other one.
+  const [picked, setPicked] = useState<PromptToolsModelId | null>(null)
+  const selected =
+    models.find((m) => m.id === (picked ?? recommended?.id)) ?? recommended
 
   if (phase === "checking") {
     return (
@@ -285,27 +430,56 @@ function ToolModelGatePanel({
         <div className="min-w-0">
           <SectionLabel className="mb-1">{toolLabel}</SectionLabel>
           <h2 className="font-heading text-sm font-semibold tracking-tight">
-            Install {modelName}
+            Install {selected?.name ?? "a Prompt Tools model"}
           </h2>
           <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-            {description} This tool stays locked until the model is ready. The
-            same transfer appears on Downloads.
+            Required before you can use {toolLabel}. This tool stays locked
+            until the model is ready. The same transfer appears on Downloads.
           </p>
         </div>
         {!isTauri() ? (
           <p className="text-sm text-destructive" role="alert">
             Prompt Tools require the desktop app.
           </p>
+        ) : selected ? (
+          <>
+            <ModelChoice
+              models={models}
+              vramBytes={vramBytes}
+              value={selected.id}
+              onChange={setPicked}
+            />
+            {vramBytes == null ? (
+              <p className="text-xs text-muted-foreground">
+                We couldn&apos;t read your GPU memory, so the smaller model is
+                recommended.
+              </p>
+            ) : null}
+            <SmallGpuWarning model={selected} vramBytes={vramBytes} />
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                className="min-h-9 gap-1.5"
+                onClick={() => onInstall(selected.id)}
+              >
+                <DownloadIcon className="size-3.5" />
+                Install
+              </Button>
+            </div>
+          </>
         ) : (
+          // The first check failed, so there are no models to pick from yet.
           <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
               size="sm"
+              variant="outline"
               className="min-h-9 gap-1.5"
-              onClick={onInstall}
+              onClick={onRetryCheck}
             >
-              <DownloadIcon className="size-3.5" />
-              Install
+              <RotateCwIcon className="size-3.5" />
+              Check again
             </Button>
           </div>
         )}
@@ -320,22 +494,31 @@ function ToolModelGatePanel({
 }
 
 /**
- * The Prompt Tools model the tools run and its Uninstall. Both tools share the model, so
- * the confirm says so; once it is gone the gate shows the other installed model, or
- * Install again.
+ * The Prompt Tools model row under a ready tool. With both models installed it picks which
+ * one the tools run (saved on the host); with one, it names it and offers the other one's
+ * Install. Uninstall removes the model the tools run; both tools share it, so the confirm
+ * says so, and the gate then shows the other installed model, or Install again.
  */
-function InstalledToolModel({ model }: { model: PromptToolsModelInfo }) {
+function InstalledToolModels({
+  gate,
+  active,
+}: {
+  gate: ToolModelGateState
+  active: PromptToolsModelInfo
+}) {
   const beginPromptToolsUninstall = useStudioStore(
     (s) => s.beginPromptToolsUninstall
   )
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [uninstalling, setUninstalling] = useState(false)
-  const modelName = model.name
+  const installed = gate.models.filter((m) => m.ready)
+  const notInstalled = gate.models.filter((m) => !m.ready)
+  const modelName = active.name
 
   const uninstall = async () => {
     setUninstalling(true)
     try {
-      await beginPromptToolsUninstall(model.id)
+      await beginPromptToolsUninstall(active.id)
     } finally {
       setUninstalling(false)
     }
@@ -343,22 +526,55 @@ function InstalledToolModel({ model }: { model: PromptToolsModelInfo }) {
 
   return (
     <ToolSurface>
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-        <p className="min-w-0 text-xs text-muted-foreground">
-          <span className="font-medium text-foreground">{modelName}</span>{" "}
-          installed · shared by Image to Prompt and Prompt Enhancer
-        </p>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="gap-1.5"
-          disabled={uninstalling}
-          onClick={() => setConfirmOpen(true)}
-        >
-          <Trash2Icon className="size-3.5" />
-          {uninstalling ? "Uninstalling…" : "Uninstall model"}
-        </Button>
+      <div className="flex flex-col gap-3 px-4 py-3">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          {installed.length > 1 ? (
+            <div className="flex min-w-0 flex-col gap-1">
+              <ToolChipRow
+                label="Model"
+                options={installed.map((m) => ({ id: m.id, label: m.name }))}
+                value={active.id}
+                onChange={(id) => {
+                  // chooseModel says why when the switch is refused.
+                  gate.chooseModel(id).catch(() => {})
+                }}
+              />
+              <p className="text-xs text-muted-foreground">
+                Shared by Image to Prompt and Prompt Enhancer
+              </p>
+            </div>
+          ) : (
+            <p className="min-w-0 text-xs text-muted-foreground">
+              <span className="font-medium text-foreground">{modelName}</span>{" "}
+              installed · shared by Image to Prompt and Prompt Enhancer
+            </p>
+          )}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="gap-1.5"
+            disabled={uninstalling}
+            onClick={() => setConfirmOpen(true)}
+          >
+            <Trash2Icon className="size-3.5" />
+            {uninstalling ? "Uninstalling…" : `Uninstall ${modelName}`}
+          </Button>
+        </div>
+        {notInstalled.map((model) => (
+          <OtherModelInstall
+            key={model.id}
+            model={model}
+            vramBytes={gate.vramBytes}
+            place={gate.place}
+            onInstall={() => void gate.install(model.id)}
+          />
+        ))}
+        {gate.installError ? (
+          <p className="text-sm text-destructive" role="alert">
+            {gate.installError}
+          </p>
+        ) : null}
       </div>
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <AlertDialogPopup>
@@ -366,7 +582,7 @@ function InstalledToolModel({ model }: { model: PromptToolsModelInfo }) {
             <AlertDialogTitle>Uninstall {modelName}?</AlertDialogTitle>
             <AlertDialogDescription>
               This deletes its weight file (about{" "}
-              {formatBytes(model.downloadBytes)}). Image to Prompt and Prompt
+              {formatBytes(active.downloadBytes)}). Image to Prompt and Prompt
               Enhancer then use your other Qwen3.5 model, or stop working until
               you install one again.
             </AlertDialogDescription>
@@ -388,6 +604,56 @@ function InstalledToolModel({ model }: { model: PromptToolsModelInfo }) {
         </AlertDialogPopup>
       </AlertDialog>
     </ToolSurface>
+  )
+}
+
+/**
+ * The model that isn't installed yet, with its size, GPU memory need, badge and warning,
+ * and its Install. While a Prompt Tools download is queued or running, Install waits for it.
+ */
+function OtherModelInstall({
+  model,
+  vramBytes,
+  place,
+  onInstall,
+}: {
+  model: PromptToolsModelInfo
+  vramBytes: number | null
+  place: "active" | "queued" | null
+  onInstall: () => void
+}) {
+  return (
+    <div className="flex flex-col gap-1.5 border-t border-border pt-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <span className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-medium text-foreground">{model.name}</span>
+            {model.recommended ? (
+              <RecommendedBadge vramBytes={vramBytes} />
+            ) : null}
+          </span>
+          <span className="text-xs text-muted-foreground">
+            {modelDetail(model)}
+          </span>
+        </div>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="gap-1.5"
+          disabled={place !== null}
+          onClick={onInstall}
+        >
+          <DownloadIcon className="size-3.5" />
+          {place === "active"
+            ? "Installing…"
+            : place === "queued"
+              ? "Queued…"
+              : `Install ${model.name}`}
+        </Button>
+      </div>
+      <SmallGpuWarning model={model} vramBytes={vramBytes} />
+    </div>
   )
 }
 

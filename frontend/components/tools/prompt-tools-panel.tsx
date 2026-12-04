@@ -1,6 +1,6 @@
 "use client"
 
-import type { ReactNode } from "react"
+import { useId, type ReactNode } from "react"
 import { selectPromptToolsArch } from "@/components/studio/selectors"
 import type { ToolKey } from "@/components/studio/slices/tools"
 import { useStudioSelector, useStudioStore } from "@/components/studio/store"
@@ -10,10 +10,12 @@ import { ToolResultActions } from "@/components/tools/tool-result-actions"
 import { ToolRunBar } from "@/components/tools/tool-run-bar"
 import {
   ToolChipRow,
+  ToolFieldLabel,
   ToolSurface,
   ToolSurfaceHeader,
 } from "@/components/tools/tool-shell"
 import { useToolStudioBridge } from "@/components/tools/use-tool-studio-bridge"
+import { Switch } from "@/components/ui/switch"
 import { archLabel } from "@/lib/creator-arches"
 import { promptTargetOptions, type PromptTargetId } from "@/lib/prompt-tools"
 
@@ -67,12 +69,21 @@ export function PromptToolsPanel({
   const actions = TOOL_ACTIONS[tool]
   const run = useStudioStore((s) => s[actions.run])
   const cancel = useStudioStore((s) => s[actions.cancel])
-  const patch = useStudioStore((s) => s[actions.patch]) as (patch: {
-    target: PromptTargetId
-  }) => void
+  const patch = useStudioStore((s) => s[actions.patch]) as (
+    patch: { target: PromptTargetId } | { thinking: boolean }
+  ) => void
   const activeArch = useStudioSelector(selectPromptToolsArch)
   const { sendToStudio } = useToolStudioBridge()
-  const { busy, cancelling, status, error, result, negative, target } = state
+  const {
+    busy,
+    cancelling,
+    status,
+    error,
+    result,
+    negative,
+    target,
+    thinking,
+  } = state
   const showResult = (hasResult ?? Boolean(result.trim())) || busy
 
   return (
@@ -87,6 +98,11 @@ export function PromptToolsPanel({
               value={target}
               onChange={(v) => patch({ target: v })}
               disabled={busy}
+            />
+            <ThinkFirstSwitch
+              checked={thinking}
+              disabled={busy}
+              onChange={(next) => patch({ thinking: next })}
             />
             <ToolRunBar
               label={runLabel}
@@ -125,5 +141,40 @@ export function PromptToolsPanel({
         </ToolSurface>
       </ToolModelGate>
     </ToolPanelChrome>
+  )
+}
+
+/**
+ * "Think first": the model reasons before it answers. Off by default; saved with the tool's
+ * session and sent with each run. Locked while a run is going, which keeps the value it
+ * started with.
+ */
+function ThinkFirstSwitch({
+  checked,
+  disabled,
+  onChange,
+}: {
+  checked: boolean
+  disabled: boolean
+  onChange: (checked: boolean) => void
+}) {
+  const labelId = useId()
+  const hintId = useId()
+  return (
+    <div className="flex items-start justify-between gap-3">
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <ToolFieldLabel id={labelId}>Think first</ToolFieldLabel>
+        <p id={hintId} className="text-xs text-muted-foreground">
+          Slower; reasons before answering. Can help with complex images.
+        </p>
+      </div>
+      <Switch
+        checked={checked}
+        disabled={disabled}
+        onCheckedChange={onChange}
+        aria-labelledby={labelId}
+        aria-describedby={hintId}
+      />
+    </div>
   )
 }

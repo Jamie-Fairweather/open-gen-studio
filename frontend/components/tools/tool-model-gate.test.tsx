@@ -3,7 +3,12 @@ import { notifyHostError } from "@/lib/host-error"
 import { withErrorText } from "@/test/mocks/host-error"
 import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import type { DownloadJobView, PromptToolsModels } from "@/lib/host"
+import type {
+  DownloadJobView,
+  PromptToolsModelId,
+  PromptToolsModels,
+} from "@/lib/host"
+import { expectNoAxeViolations } from "@/test/axe"
 import { makePromptToolsModels } from "@/test/fixtures"
 
 const isTauri = vi.fn(() => true)
@@ -15,6 +20,7 @@ const listPromptToolsModels = vi.fn(async (): Promise<PromptToolsModels> =>
 const missing = () => makePromptToolsModels()
 /** The 4B installed and active. */
 const installed = () => makePromptToolsModels({ installed: ["qwen3.5-4b"] })
+const setPromptToolsModel = vi.fn(async (_model: PromptToolsModelId) => {})
 const pauseDownload = vi.fn(async () => {})
 const resumeDownload = vi.fn(async () => {})
 const cancelDownload = vi.fn(async () => {})
@@ -32,6 +38,8 @@ vi.mock("@/lib/host", async () => {
   return createHostMock({
     isTauri: () => isTauri(),
     listPromptToolsModels: () => listPromptToolsModels(),
+    setPromptToolsModel: (...a: Parameters<typeof setPromptToolsModel>) =>
+      setPromptToolsModel(...a),
     pauseDownload: (...a: Parameters<typeof pauseDownload>) =>
       pauseDownload(...a),
     resumeDownload: (...a: Parameters<typeof resumeDownload>) =>
@@ -123,6 +131,7 @@ describe("ToolModelGate", () => {
       ) => beginPromptToolsUninstall(...a),
     } as never)
     beginPromptToolsUninstall.mockReset().mockResolvedValue(undefined)
+    setPromptToolsModel.mockReset().mockResolvedValue(undefined)
   })
 
   it("offers Uninstall under a ready tool, asks first, and locks the tool once it is gone", async () => {
@@ -135,7 +144,9 @@ describe("ToolModelGate", () => {
       </ToolModelGate>
     )
     expect(screen.getByText("Ready UI")).toBeTruthy()
-    await user.click(screen.getByRole("button", { name: "Uninstall model" }))
+    await user.click(
+      screen.getByRole("button", { name: "Uninstall Qwen3.5 4B" })
+    )
     const dialog = await screen.findByRole("alertdialog")
     expect(dialog).toHaveTextContent("Uninstall Qwen3.5 4B?")
     expect(dialog).toHaveTextContent(/about 8\.68 GB/)
@@ -219,6 +230,26 @@ describe("ToolModelGate", () => {
       </ToolModelGate>
     )
     await waitFor(() => expect(screen.getByText(/weights boom/)).toBeTruthy())
+  })
+
+  it("a failed first check offers Check again, which then shows the models", async () => {
+    const user = userEvent.setup()
+    useStudioStore.setState({ promptToolsModels: null })
+    listPromptToolsModels.mockRejectedValueOnce(new Error("weights boom"))
+    render(
+      <ToolModelGate toolLabel="Tip">
+        <p>Ready UI</p>
+      </ToolModelGate>
+    )
+    await waitFor(() => expect(screen.getByText(/weights boom/)).toBeTruthy())
+    // No models to pick from yet, so no Install.
+    expect(screen.queryByRole("button", { name: /^Install$/i })).toBeNull()
+
+    listPromptToolsModels.mockResolvedValueOnce(missing())
+    await user.click(screen.getByRole("button", { name: "Check again" }))
+    await screen.findByRole("radiogroup", { name: "Model" })
+    expect(screen.getByRole("button", { name: /^Install$/i })).toBeTruthy()
+    expect(screen.queryByText(/weights boom/)).toBeNull()
   })
 
   it("remembers the answer, so a later visit shows the tool without Checking model", async () => {
@@ -559,9 +590,9 @@ describe("ToolModelGate", () => {
       expect(screen.getByText(/Install Qwen3.5 9B/)).toBeTruthy()
     )
     expect(
-      screen.getByText(
-        /a 9\.08 GB download that needs about 12 GB of GPU memory/
-      )
+      screen.getByRole("radio", {
+        name: /Qwen3\.5 9B.*9\.08 GB download · needs about 12 GB of GPU memory/,
+      })
     ).toBeTruthy()
     await user.click(screen.getByRole("button", { name: /^Install$/i }))
     expect(beginPromptToolsInstall).toHaveBeenCalledWith("qwen3.5-9b")
@@ -600,5 +631,224 @@ describe("ToolModelGate", () => {
     )
     await waitFor(() => expect(screen.getByText("Qwen")).toBeTruthy())
     expect(screen.queryByText("Ready UI")).toBeNull()
+  })
+})
+
+const MIB = 1024 * 1024
+const GIB = 1024 * MIB
+
+/** The install screen's two model radios, after the first check. */
+async function modelRadios() {
+  await screen.findByRole("radiogroup", { name: "Model" })
+  return {
+    big: screen.getByRole("radio", { name: /^Qwen3\.5 9B/ }),
+    small: screen.getByRole("radio", { name: /^Qwen3\.5 4B/ }),
+  }
+}
+
+describe("ToolModelGate install screen", () => {
+  beforeEach(() => {
+    isTauri.mockReturnValue(true)
+    beginPromptToolsInstall.mockReset().mockResolvedValue(undefined)
+    useStudioStore.setState({
+      downloadSnapshot: { active: null, paused: [], queued: [], history: [] },
+      promptToolsModels: null,
+      beginPromptToolsInstall: (
+        ...a: Parameters<typeof beginPromptToolsInstall>
+      ) => beginPromptToolsInstall(...a),
+    } as never)
+  })
+
+  // What the host answers for each card (`prompt_tools::recommended_model`): the 9B from
+  // 12 GB, else the 4B. Cards report a little under the size on the box.
+  it.each([
+    { card: "6 GB", vramBytes: 6 * GIB, want: "qwen3.5-4b", gb: 6 },
+    { card: "8 GB", vramBytes: 8188 * MIB, want: "qwen3.5-4b", gb: 8 },
+    { card: "12 GB", vramBytes: 12_282 * MIB, want: "qwen3.5-9b", gb: 12 },
+    { card: "24 GB", vramBytes: 24 * GIB, want: "qwen3.5-9b", gb: 24 },
+  ] as const)(
+    "a $card card: the recommended model is badged and selected, and Install gets it",
+    async ({ vramBytes, want, gb }) => {
+      const user = userEvent.setup()
+      listPromptToolsModels.mockResolvedValue(
+        makePromptToolsModels({ recommended: want, vramBytes })
+      )
+      render(
+        <ToolModelGate toolLabel="Tip">
+          <p>Ready UI</p>
+        </ToolModelGate>
+      )
+      const { big, small } = await modelRadios()
+      const [chosen, other] =
+        want === "qwen3.5-9b" ? [big, small] : [small, big]
+      expect(chosen).toHaveAttribute("aria-checked", "true")
+      expect(other).toHaveAttribute("aria-checked", "false")
+      expect(chosen).toHaveTextContent(`Recommended for your GPU (${gb} GB)`)
+      expect(other).not.toHaveTextContent(/Recommended/)
+      expect(screen.queryByText(/couldn't read your GPU memory/)).toBeNull()
+      await user.click(screen.getByRole("button", { name: /^Install$/i }))
+      expect(beginPromptToolsInstall).toHaveBeenCalledWith(want)
+    }
+  )
+
+  it("unknown GPU memory: the 4B is recommended and the screen says why", async () => {
+    listPromptToolsModels.mockResolvedValue(
+      makePromptToolsModels({ recommended: "qwen3.5-4b", vramBytes: null })
+    )
+    render(
+      <ToolModelGate toolLabel="Tip">
+        <p>Ready UI</p>
+      </ToolModelGate>
+    )
+    const { big, small } = await modelRadios()
+    expect(small).toHaveAttribute("aria-checked", "true")
+    // No GPU memory to name in the badge.
+    expect(within(small).getByText("Recommended")).toBeTruthy()
+    expect(big).toHaveAttribute("aria-checked", "false")
+    expect(screen.getByText(/We couldn't read your GPU memory/)).toBeTruthy()
+    // The safe pick needs no warning.
+    expect(screen.queryByText(/May be slow/)).toBeNull()
+  })
+
+  it("the other model can still be picked; the 9B on a small card warns first", async () => {
+    const user = userEvent.setup()
+    listPromptToolsModels.mockResolvedValue(
+      makePromptToolsModels({
+        recommended: "qwen3.5-4b",
+        vramBytes: 8188 * MIB,
+      })
+    )
+    render(
+      <ToolModelGate toolLabel="Tip">
+        <p>Ready UI</p>
+      </ToolModelGate>
+    )
+    const { big } = await modelRadios()
+    expect(screen.queryByText(/May be slow/)).toBeNull()
+    await user.click(big)
+    expect(big).toHaveAttribute("aria-checked", "true")
+    expect(screen.getByText(/Install Qwen3\.5 9B/)).toBeTruthy()
+    expect(
+      screen.getByText("May be slow or run out of memory on 8 GB.")
+    ).toBeTruthy()
+    await user.click(screen.getByRole("button", { name: /^Install$/i }))
+    expect(beginPromptToolsInstall).toHaveBeenCalledWith("qwen3.5-9b")
+  })
+
+  it("no warning when the picked model fits the card", async () => {
+    const user = userEvent.setup()
+    listPromptToolsModels.mockResolvedValue(
+      makePromptToolsModels({ recommended: "qwen3.5-9b", vramBytes: 24 * GIB })
+    )
+    render(
+      <ToolModelGate toolLabel="Tip">
+        <p>Ready UI</p>
+      </ToolModelGate>
+    )
+    const { small } = await modelRadios()
+    expect(screen.queryByText(/May be slow/)).toBeNull()
+    await user.click(small)
+    expect(screen.queryByText(/May be slow/)).toBeNull()
+    await expectNoAxeViolations()
+  })
+})
+
+describe("ToolModelGate model picker", () => {
+  beforeEach(() => {
+    isTauri.mockReturnValue(true)
+    setPromptToolsModel.mockReset().mockResolvedValue(undefined)
+    beginPromptToolsInstall.mockReset().mockResolvedValue(undefined)
+    useStudioStore.setState({
+      downloadSnapshot: { active: null, paused: [], queued: [], history: [] },
+      promptToolsModels: null,
+      beginPromptToolsInstall: (
+        ...a: Parameters<typeof beginPromptToolsInstall>
+      ) => beginPromptToolsInstall(...a),
+    } as never)
+  })
+
+  it("with one model installed, names it and offers the other one's Install", async () => {
+    const user = userEvent.setup()
+    listPromptToolsModels.mockResolvedValue(
+      makePromptToolsModels({
+        installed: ["qwen3.5-4b"],
+        recommended: "qwen3.5-4b",
+        vramBytes: 8188 * MIB,
+      })
+    )
+    render(
+      <ToolModelGate toolLabel="Tip">
+        <p>Ready UI</p>
+      </ToolModelGate>
+    )
+    await waitFor(() => expect(screen.getByText("Ready UI")).toBeTruthy())
+    expect(screen.queryByRole("radiogroup", { name: "Model" })).toBeNull()
+    expect(screen.getByText("Qwen3.5 4B")).toBeTruthy()
+    // The 9B is a bigger model than this card suits: said before it is installed.
+    expect(
+      screen.getByText("May be slow or run out of memory on 8 GB.")
+    ).toBeTruthy()
+    await user.click(screen.getByRole("button", { name: "Install Qwen3.5 9B" }))
+    expect(beginPromptToolsInstall).toHaveBeenCalledWith("qwen3.5-9b")
+  })
+
+  it("with both installed, picks which one the tools run and saves it", async () => {
+    const user = userEvent.setup()
+    const both = makePromptToolsModels({
+      installed: ["qwen3.5-9b", "qwen3.5-4b"],
+      recommended: "qwen3.5-9b",
+      vramBytes: 12_282 * MIB,
+    })
+    listPromptToolsModels.mockResolvedValue(both)
+    render(
+      <ToolModelGate toolLabel="Tip">
+        <p>Ready UI</p>
+      </ToolModelGate>
+    )
+    const picker = await screen.findByRole("radiogroup", { name: "Model" })
+    const big = within(picker).getByRole("radio", { name: "Qwen3.5 9B" })
+    const small = within(picker).getByRole("radio", { name: "Qwen3.5 4B" })
+    expect(big).toHaveAttribute("aria-checked", "true")
+    expect(screen.queryByRole("button", { name: /^Install Qwen/ })).toBeNull()
+
+    await user.click(small)
+    expect(setPromptToolsModel).toHaveBeenCalledWith("qwen3.5-4b")
+    // The next run names it at once.
+    expect(useStudioStore.getState().promptToolsModels?.active).toBe(
+      "qwen3.5-4b"
+    )
+    expect(small).toHaveAttribute("aria-checked", "true")
+    expect(
+      screen.getByRole("button", { name: "Uninstall Qwen3.5 4B" })
+    ).toBeTruthy()
+    await expectNoAxeViolations()
+  })
+
+  it("a refused switch says why in plain words and shows the host's answer again", async () => {
+    const user = userEvent.setup()
+    const both = makePromptToolsModels({
+      installed: ["qwen3.5-9b", "qwen3.5-4b"],
+      recommended: "qwen3.5-9b",
+    })
+    listPromptToolsModels.mockResolvedValue(both)
+    render(
+      <ToolModelGate toolLabel="Tip">
+        <p>Ready UI</p>
+      </ToolModelGate>
+    )
+    const picker = await screen.findByRole("radiogroup", { name: "Model" })
+    setPromptToolsModel.mockRejectedValueOnce(new Error("not installed"))
+    await user.click(within(picker).getByRole("radio", { name: "Qwen3.5 4B" }))
+    await waitFor(() =>
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("not installed"),
+        "Couldn't switch the model"
+      )
+    )
+    await waitFor(() =>
+      expect(useStudioStore.getState().promptToolsModels?.active).toBe(
+        "qwen3.5-9b"
+      )
+    )
   })
 })

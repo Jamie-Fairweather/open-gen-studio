@@ -458,6 +458,16 @@ describe("seedPromptEnhance (studio Enhance)", () => {
     store.getState().seedPromptEnhance("y")
     expect(store.getState().promptEnhance.target).toBe("auto")
   })
+
+  it("keeps Think first, which is how to run and not part of the draft", () => {
+    const store = createTestStudioStore()
+    store.getState().patchPromptEnhance({ input: "old", thinking: true })
+    store.getState().seedPromptEnhance("new idea")
+    expect(store.getState().promptEnhance).toMatchObject({
+      input: "new idea",
+      thinking: true,
+    })
+  })
 })
 
 describe("setImageToPromptImage", () => {
@@ -565,6 +575,40 @@ describe("Prompt Tools runs", () => {
     )
   })
 
+  it("send each tool's own Think first choice, off by default", async () => {
+    host.isTauri.mockReturnValue(true)
+    const store = createTestStudioStore()
+    store.getState().patchPromptEnhance({ input: "a cat" })
+    store.getState().patchImageToPrompt({ imagePath: "/i.png" })
+    await store.getState().runPromptEnhanceTool()
+    await store.getState().runImageToPromptTool()
+    expect(host.runPromptEnhance).toHaveBeenLastCalledWith(
+      expect.objectContaining({ thinking: false })
+    )
+    expect(host.runImageToPrompt).toHaveBeenLastCalledWith(
+      expect.objectContaining({ thinking: false })
+    )
+
+    const other = createTestStudioStore()
+    other.getState().patchPromptEnhance({ input: "a dog", thinking: true })
+    other.getState().patchImageToPrompt({ imagePath: "/j.png" })
+    await other.getState().runPromptEnhanceTool()
+    await other.getState().runImageToPromptTool()
+    expect(host.runPromptEnhance).toHaveBeenLastCalledWith(
+      expect.objectContaining({ prompt: "a dog", thinking: true })
+    )
+    expect(host.runImageToPrompt).toHaveBeenLastCalledWith(
+      expect.objectContaining({ imagePath: "/j.png", thinking: false })
+    )
+
+    const third = createTestStudioStore()
+    third.getState().patchImageToPrompt({ imagePath: "/k.png", thinking: true })
+    await third.getState().runImageToPromptTool()
+    expect(host.runImageToPrompt).toHaveBeenLastCalledWith(
+      expect.objectContaining({ imagePath: "/k.png", thinking: true })
+    )
+  })
+
   it("check their input and the desktop app, and report a failed run call", async () => {
     expect(emptyStructuredFields()).toBeTruthy()
     const store = createTestStudioStore()
@@ -647,6 +691,26 @@ describe("restoreToolJobs (after a restart)", () => {
         toolEvent("tip-q", "done", { result: resultOf("caption") })
       )
     expect(store.getState().imageToPrompt.result).toBe("caption")
+  })
+
+  it("says a running job with Think first on is thinking", () => {
+    const store = createTestStudioStore()
+    waitingOn(store, "tip-r", "pe-r")
+    store.getState().patchImageToPrompt({ thinking: true })
+    store
+      .getState()
+      .restoreToolJobs([
+        makeJob({ id: "tip-r", kind: "prompt-tools", status: "running" }),
+        makeJob({ id: "pe-r", kind: "prompt-tools", status: "running" }),
+      ])
+    expect(store.getState().imageToPrompt).toMatchObject({
+      busy: true,
+      status: "Thinking before answering…",
+    })
+    expect(store.getState().promptEnhance).toMatchObject({
+      busy: true,
+      status: "Running…",
+    })
   })
 
   it("shows the result or error of a job that ended while nobody listened", () => {

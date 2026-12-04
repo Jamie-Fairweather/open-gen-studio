@@ -115,6 +115,7 @@ describe("ImageToPromptPanel", () => {
         error: null,
         jobId: null,
         galleryOpen: false,
+        thinking: false,
       },
       downloadSnapshot: { active: null, paused: [], queued: [], history: [] },
       detail: null,
@@ -699,5 +700,35 @@ describe("ImageToPromptPanel", () => {
     await userEvent.click(screen.getByRole("button", { name: /Show more/i }))
     await waitFor(() => expect(tiles()).toHaveLength(60))
     expect(screen.queryByRole("button", { name: /Show more/i })).toBeNull()
+  })
+
+  it("has a Think first switch, off by default, kept on the tool and locked while it runs", async () => {
+    const user = userEvent.setup()
+    render(<ImageToPromptPanel />)
+    const think = await screen.findByRole("switch", { name: "Think first" })
+    expect(think).toHaveAttribute("aria-checked", "false")
+    expect(think).toHaveAccessibleDescription(
+      "Slower; reasons before answering. Can help with complex images."
+    )
+    await user.click(think)
+    expect(useStudioStore.getState().imageToPrompt.thinking).toBe(true)
+    expect(think).toHaveAttribute("aria-checked", "true")
+
+    act(() => {
+      useStudioStore.setState({
+        imageToPrompt: {
+          ...useStudioStore.getState().imageToPrompt,
+          busy: true,
+          jobId: "tip-think",
+          status: "Thinking before answering…",
+        },
+      })
+    })
+    // The progress line says the model is thinking; the switch waits for the run.
+    expect(screen.getByText("Thinking before answering…")).toBeTruthy()
+    expect(screen.getByRole("switch", { name: "Think first" })).toHaveAttribute(
+      "aria-disabled",
+      "true"
+    )
   })
 })

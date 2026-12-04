@@ -62,6 +62,7 @@ function source(
       negative: null,
       fields: null,
       galleryOpen: false,
+      thinking: false,
       jobId: null,
     },
     promptEnhance: {
@@ -71,6 +72,7 @@ function source(
       target: "auto",
       mode: "expand",
       styleLook: "cinematic",
+      thinking: false,
       jobId: null,
     },
     ...partial,

@@ -81,7 +81,7 @@ type PromptBarProps = {
   sideLength: number
   sizeLabel: string
   onApplySize: (aspectId: string, sideLength: number) => void
-  /** Images one Generate queues, each with the next seed. */
+  /** Images one Generate queues, each with its own seed. */
   batchCount?: number
   /** Omitted: no batch picker, and Generate queues one image. */
   onBatchCountChange?: (count: number) => void
@@ -532,8 +532,8 @@ export function PromptBar({
                   <div>
                     <p className="text-sm font-medium">Images per Generate</p>
                     <p className="mt-1 text-2xs text-muted-foreground">
-                      Each image uses the next seed, so any of them can be made
-                      again.
+                      Each image gets its own random seed (or the next seeds
+                      after a fixed one), so any of them can be made again.
                     </p>
                   </div>
                   <div

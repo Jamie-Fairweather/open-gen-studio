@@ -7,8 +7,8 @@ use crate::gpu_jobs::{self, JobKind};
 use crate::ipc::{GenerateParams, UpscaleImageParams};
 use tauri::{AppHandle, Manager};
 
-/// Queue `count` generate jobs (a batch count from the prompt bar), each with the next seed
-/// and its own pick for each wildcard. Returns at once with the queued jobs in order; the GPU
+/// Queue `count` generate jobs (a batch count from the prompt bar), each with its own seed
+/// (random for a random seed, else the next seed) and its own pick for each wildcard. Returns at once with the queued jobs in order; the GPU
 /// worker runs them when their turn comes. The prompt, as typed, goes to the top of the
 /// prompt library's recent list.
 #[tauri::command]

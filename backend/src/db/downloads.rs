@@ -1,7 +1,12 @@
 use rusqlite::{params, OptionalExtension};
 use std::collections::HashMap;
 
+use super::data_path::DataRoot;
 use super::{now_secs, Db, DownloadJobRow, DownloadStatus, DownloadStepRow};
+
+/// The paths in `download_steps.spec_json` (JSON pointers), stored relative to the library
+/// folder: where an http step writes its file.
+pub(super) const STEP_PATH_FIELDS: &[&str] = &["/dest"];
 
 impl Db {
     fn map_download_job(row: &rusqlite::Row<'_>) -> rusqlite::Result<DownloadJobRow> {
@@ -20,14 +25,19 @@ impl Db {
         })
     }
 
-    fn map_download_step(row: &rusqlite::Row<'_>) -> rusqlite::Result<DownloadStepRow> {
+    /// A step row, the paths in its spec resolved under the library folder `root`.
+    fn map_download_step(
+        row: &rusqlite::Row<'_>,
+        root: &DataRoot,
+    ) -> rusqlite::Result<DownloadStepRow> {
+        let spec_json: String = row.get(5)?;
         Ok(DownloadStepRow {
             id: row.get(0)?,
             job_id: row.get(1)?,
             idx: row.get(2)?,
             step_kind: row.get(3)?,
             label: row.get(4)?,
-            spec_json: row.get(5)?,
+            spec_json: root.resolve_json(&spec_json, STEP_PATH_FIELDS),
             status: row.get(6)?,
             bytes_done: row.get(7)?,
             bytes_total: row.get(8)?,
@@ -164,7 +174,7 @@ impl Db {
                     step.idx,
                     step.step_kind,
                     step.label,
-                    step.spec_json,
+                    self.root.store_json(&step.spec_json, STEP_PATH_FIELDS),
                     step.status,
                     step.bytes_done,
                     step.bytes_total,
@@ -186,7 +196,9 @@ impl Db {
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map(params![job_id], Self::map_download_step)
+            .query_map(params![job_id], |row| {
+                Self::map_download_step(row, &self.root)
+            })
             .map_err(|e| e.to_string())?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())
@@ -214,10 +226,9 @@ impl Db {
         );
         let mut stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map(
-                rusqlite::params_from_iter(job_ids.iter()),
-                Self::map_download_step,
-            )
+            .query_map(rusqlite::params_from_iter(job_ids.iter()), |row| {
+                Self::map_download_step(row, &self.root)
+            })
             .map_err(|e| e.to_string())?;
         for row in rows {
             let step = row.map_err(|e| e.to_string())?;

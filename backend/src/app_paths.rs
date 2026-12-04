@@ -161,7 +161,7 @@ pub enum DataDirStage {
     Copying,
     /// Checking the copied files.
     Verifying,
-    /// Rewriting saved paths and pointing the app at the new folder.
+    /// Pointing the app at the new folder.
     Switching,
     /// Removing the old copy.
     Cleaning,
@@ -547,8 +547,8 @@ pub fn check_move_destination(from: &Path, to: &Path) -> Result<(), String> {
 /// Confirm default or custom data root. Returns whether the app should relaunch.
 ///
 /// When the folder changes, the library is copied (or renamed on the same drive),
-/// verified, its saved paths rewritten, and only then is the pointer switched and
-/// the old copy deleted. Any failure before the switch puts everything back.
+/// verified, and only then is the pointer switched and the old copy deleted. Saved paths
+/// are stored relative to the library folder, so nothing in the DB is rewritten. Any failure before the switch puts everything back.
 /// Caller must pause/stop runtimes and close the live DB before calling when moving.
 pub fn set_data_dir(app: &AppHandle, requested: Option<&Path>) -> Result<SetDataDirResult, String> {
     let locator = locator_dir(app)?;
@@ -576,11 +576,9 @@ pub fn set_data_dir(app: &AppHandle, requested: Option<&Path>) -> Result<SetData
         last_emit = Some(Instant::now());
         let _ = p.emit(app);
     };
-    let mut commit = |to: &Path| {
-        let db_path = to.join("open-gen-studio.db");
-        crate::db::rewrite_data_root_paths_at(&db_path, &current, to)?;
-        point_data_root(&locator, to)
-    };
+    // The library stores its paths relative to its folder, so the moved DB needs no edit:
+    // it resolves them under the new folder once the app reopens it there.
+    let mut commit = |to: &Path| point_data_root(&locator, to);
     let report = relocate::run_move(&plan, &relocate::RealFs, &mut progress, &mut commit)?;
     if !report.leftovers.is_empty() {
         log::warn!(

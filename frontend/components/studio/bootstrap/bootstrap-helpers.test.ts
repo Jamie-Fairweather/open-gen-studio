@@ -269,7 +269,6 @@ describe("applyLoadedBlueprintDetail", () => {
       toolsPath: null,
       imageToPrompt: {
         imagePath: null,
-        previewUrl: null,
         format: "general",
         target: "auto",
         result: "",
@@ -494,7 +493,6 @@ describe("applyLoadedBlueprintDetail", () => {
       toolsPath: null,
       imageToPrompt: {
         imagePath: null,
-        previewUrl: null,
         format: "general",
         target: "auto",
         result: "",

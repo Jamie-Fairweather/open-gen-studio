@@ -83,31 +83,53 @@ impl SettingKey {
     }
 }
 
+/// The paths in setting `key`'s JSON value (JSON pointers), stored relative to the library
+/// folder. Only the Studio session holds one: the image Image-to-Prompt last had open
+/// (`imageToPrompt.imagePath`, written by `frontend/lib/tools-session/persist.ts`).
+pub(super) fn setting_path_fields(key: &str) -> &'static [&'static str] {
+    if key == SettingKey::StudioSession.as_str() {
+        &["/imageToPrompt/imagePath"]
+    } else {
+        &[]
+    }
+}
+
 impl Db {
+    /// Every setting, paths resolved under the library folder.
     pub fn list_settings(&self) -> Result<Vec<(String, String)>, String> {
         let mut stmt = self
             .conn
             .prepare("SELECT key, value FROM settings ORDER BY key")
             .map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .query_map([], |row| {
+                let key: String = row.get(0)?;
+                let value: String = row.get(1)?;
+                let value = self.root.resolve_json(&value, setting_path_fields(&key));
+                Ok((key, value))
+            })
             .map_err(|e| e.to_string())?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())
     }
 
+    /// Setting `key`, paths resolved under the library folder.
     pub fn get_setting(&self, key: &str) -> Result<Option<String>, String> {
-        self.conn
+        let value: Option<String> = self
+            .conn
             .query_row(
                 "SELECT value FROM settings WHERE key = ?1",
                 params![key],
                 |row| row.get(0),
             )
             .optional()
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        Ok(value.map(|v| self.root.resolve_json(&v, setting_path_fields(key))))
     }
 
+    /// Store `value` under `key`, paths inside the library stored relative to it.
     pub fn set_setting(&self, key: &str, value: &str) -> Result<(), String> {
+        let value = self.root.store_json(value, setting_path_fields(key));
         self.conn
             .execute(
                 "INSERT INTO settings (key, value) VALUES (?1, ?2)

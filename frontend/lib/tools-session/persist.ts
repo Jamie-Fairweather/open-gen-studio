@@ -76,10 +76,12 @@ function parseImageToPrompt(raw: unknown): PersistedImageToPrompt {
     typeof o.imagePath === "string" && !isToolUpload(o.imagePath)
       ? o.imagePath
       : null
+  // A saved `previewUrl` (older builds) is ignored: it is an asset URL holding the image's
+  // full path, so it would go stale when the data folder moves. The host stores
+  // `imagePath` relative to the data folder and hands it back whole; the preview is made
+  // from it on restore.
   return {
     imagePath,
-    previewUrl:
-      imagePath && typeof o.previewUrl === "string" ? o.previewUrl : null,
     format,
     target: parseTarget(o.target),
     result,
@@ -113,12 +115,9 @@ export function serializeToolsSession(
     toolsPath: currentToolsPath(),
     imageToPrompt: {
       // An upload is a temporary copy (possibly a personal photo): never saved.
-      ...(isToolUpload(state.imageToPrompt.imagePath)
-        ? { imagePath: null, previewUrl: null }
-        : {
-            imagePath: state.imageToPrompt.imagePath,
-            previewUrl: state.imageToPrompt.previewUrl,
-          }),
+      imagePath: isToolUpload(state.imageToPrompt.imagePath)
+        ? null
+        : state.imageToPrompt.imagePath,
       format: state.imageToPrompt.format,
       target: state.imageToPrompt.target,
       result: state.imageToPrompt.result,

@@ -21,6 +21,11 @@ const SAMPLER: &str = "SAMPLER";
 const SIGMAS: &str = "SIGMAS";
 const MASK: &str = "MASK";
 const CONTROL_NET: &str = "CONTROL_NET";
+const CLIP_VISION: &str = "CLIP_VISION";
+const CLIP_VISION_OUTPUT: &str = "CLIP_VISION_OUTPUT";
+const STYLE_MODEL: &str = "STYLE_MODEL";
+const IPADAPTER: &str = "IPADAPTER";
+const POSE_KEYPOINT: &str = "POSE_KEYPOINT";
 
 /// A node class: its outputs in slot order, and every link input it takes (name, type).
 /// All listed link inputs are required.
@@ -30,7 +35,7 @@ pub(crate) struct NodeSpec {
 }
 
 /// Outputs and link inputs of each node class the recipe compiler emits (ComfyUI core,
-/// Ultimate SD Upscale and SUPIR). `None` = a class this check doesn't know yet: add it
+/// Ultimate SD Upscale, SUPIR, the ControlNet preprocessors and IP-Adapter). `None` = a class this check doesn't know yet: add it
 /// here when a compiler starts emitting it.
 pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
     let spec = |outputs, links| Some(NodeSpec { outputs, links });
@@ -42,6 +47,10 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         "VAELoader" => spec(&[VAE], &[]),
         "UpscaleModelLoader" => spec(&[UPSCALE_MODEL], &[]),
         "ControlNetLoader" => spec(&[CONTROL_NET], &[]),
+        "SetUnionControlNetType" => spec(&[CONTROL_NET], &[("control_net", CONTROL_NET)]),
+        "CLIPVisionLoader" => spec(&[CLIP_VISION], &[]),
+        "StyleModelLoader" => spec(&[STYLE_MODEL], &[]),
+        "IPAdapterModelLoader" => spec(&[IPADAPTER], &[]),
         "LoraLoader" => spec(&[MODEL, CLIP], &[("model", MODEL), ("clip", CLIP)]),
         // Model patches.
         "ModelSamplingAuraFlow"
@@ -50,12 +59,34 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         | "ModelSamplingSD3"
         | "CFGOverride"
         | "LoraLoaderModelOnly" => spec(&[MODEL], &[("model", MODEL)]),
+        // `image_negative` and `attn_mask` are optional; the compiler wires neither.
+        "IPAdapterAdvanced" => spec(
+            &[MODEL],
+            &[
+                ("model", MODEL),
+                ("ipadapter", IPADAPTER),
+                ("image", IMAGE),
+                ("clip_vision", CLIP_VISION),
+            ],
+        ),
         "CLIPSetLastLayer" => spec(&[CLIP], &[("clip", CLIP)]),
         // Conditioning.
         "CLIPTextEncode" => spec(&[CONDITIONING], &[("clip", CLIP)]),
         "ConditioningZeroOut" | "FluxGuidance" => {
             spec(&[CONDITIONING], &[("conditioning", CONDITIONING)])
         }
+        "CLIPVisionEncode" => spec(
+            &[CLIP_VISION_OUTPUT],
+            &[("clip_vision", CLIP_VISION), ("image", IMAGE)],
+        ),
+        "StyleModelApply" => spec(
+            &[CONDITIONING],
+            &[
+                ("conditioning", CONDITIONING),
+                ("style_model", STYLE_MODEL),
+                ("clip_vision_output", CLIP_VISION_OUTPUT),
+            ],
+        ),
         // `vae` is optional in ComfyUI; the compiler always wires it.
         "ControlNetApplyAdvanced" => spec(
             &[CONDITIONING, CONDITIONING],
@@ -122,6 +153,11 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         // Images.
         "LoadImage" => spec(&[IMAGE, MASK], &[]),
         "ImageScale" | "Canny" => spec(&[IMAGE], &[("image", IMAGE)]),
+        // ControlNet preprocessors (`comfyui_controlnet_aux`).
+        "DepthAnythingV2Preprocessor" | "LineArtPreprocessor" => {
+            spec(&[IMAGE], &[("image", IMAGE)])
+        }
+        "OpenposePreprocessor" => spec(&[IMAGE, POSE_KEYPOINT], &[("image", IMAGE)]),
         "ImagePadForOutpaint" => spec(&[IMAGE, MASK], &[("image", IMAGE)]),
         // Masks.
         "LoadImageMask" => spec(&[MASK], &[]),

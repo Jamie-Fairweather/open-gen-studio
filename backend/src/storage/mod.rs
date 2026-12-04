@@ -319,6 +319,7 @@ fn extras(app: &AppHandle) -> Result<Vec<StorageExtra>, String> {
 /// The extras to list, given the ledger `installed` and where the SUPIR node is installed
 /// (`supir_node`, whether or not it is there):
 /// - each upscaler whose weights are installed;
+/// - each ControlNet or style reference row with any of its downloads on disk;
 /// - the SUPIR node when it is on disk with no SUPIR model installed (a SUPIR model's own
 ///   Uninstall takes it otherwise);
 /// - the Prompt Tools model while any of its recorded downloads is on disk, so a partial
@@ -345,6 +346,22 @@ fn extra_rows(installed: &InstalledModels, supir_node: Option<&Path>) -> Vec<Sto
                 bytes: scan::tree_size(dir),
             });
         }
+    }
+    // ControlNet and style reference models: any of a row's recorded downloads on disk (a
+    // shared encoder counts for each row that lists it; Uninstall keeps it while another needs it).
+    for entry in crate::control_models::installed_entries(installed) {
+        rows.push(StorageExtra {
+            spec: DownloadSpec::ControlModel {
+                id: entry.id.into(),
+            },
+            name: entry.name.into(),
+            bytes: entry
+                .files
+                .iter()
+                .filter(|f| installed.recorded_download(&f.rel_path()).is_some())
+                .map(|f| scan::tree_size(&models.join(f.rel_path())))
+                .sum(),
+        });
     }
     let prompt_tools_bytes: u64 = prompt_tools::download_files()
         .iter()

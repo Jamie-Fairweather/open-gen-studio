@@ -8,7 +8,9 @@ use super::defaults::{cfg_val, manifest_arch_defaults};
 use super::graph::{link_from_input, next_node_id, retain_save_inputs};
 use super::img2img::finish_with_img2img;
 use super::lora::finish_with_loras;
+use super::style_reference::finish_with_style_reference;
 use super::values::{i64_val, sampler_name, scheduler_name, str_val};
+use super::{arch_profile, RecipeArch};
 
 /// Where the steps every arch compiler ends with (ControlNet, img2img, the LoRA stack, the
 /// upscale tail) plug into its graph.
@@ -389,7 +391,9 @@ fn insert_usdu(
 /// The steps every arch compiler ends with, in order: steer the sampler with the job's
 /// ControlNet image and start from its img2img image (when it has them; ControlNet first, as
 /// img2img replaces the empty latent it reads the size from), chain the LoRA stack after the
-/// loaders, then add the upscale tail.
+/// loaders, add the upscale tail, and last carry the job's style reference into the sampler
+/// (after the LoRAs it patches, and after the upscale tail, which keeps the plain model and
+/// conditioning).
 pub(crate) fn finish_recipe(
     graph: Value,
     values: &HashMap<String, Value>,
@@ -410,5 +414,9 @@ pub(crate) fn finish_recipe(
         model_consumers,
         clip_consumers,
     )?;
-    finish_with_upscale(graph, values, manifest, wiring)
+    let sampler_id = wiring.sampler_id;
+    let graph = finish_with_upscale(graph, values, manifest, wiring)?;
+    let arch = RecipeArch::parse(&manifest.arch)
+        .ok_or_else(|| format!("unsupported arch '{}'", manifest.arch))?;
+    finish_with_style_reference(graph, values, &arch_profile(arch), sampler_id)
 }

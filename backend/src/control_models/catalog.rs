@@ -1,0 +1,663 @@
+//! The pinned catalog of ControlNet models and style reference models, installed with one
+//! click like the upscalers. Each file downloads from a link that names a commit and must
+//! match its SHA-256 (`bun scripts/pin-hashes.mjs <url>` prints both).
+//!
+//! A ControlNet entry is one file in the shared `controlnet` models folder; once it is there
+//! the Studio's model picker lists it like any file the user put there. A style reference
+//! entry is the adapter and the image encoder one [`StyleReference`] loads.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+use tauri::AppHandle;
+
+use crate::comfy;
+use crate::model_assets::{InstalledModels, KnownFile};
+use crate::model_uninstall::{PackFiles, PackRef};
+use crate::recipe::{ControlType, RecipeArch, StyleReference, CONTROLNET_MODELS_DIR};
+
+/// ComfyUI models folder IP-Adapter files live in (`ComfyUI_IPAdapter_plus` adds it).
+pub const IPADAPTER_MODELS_DIR: &str = "ipadapter";
+/// ComfyUI models folder Flux Redux lives in (core `StyleModelLoader`).
+pub const STYLE_MODELS_DIR: &str = "style_models";
+/// ComfyUI models folder image encoders live in (core `CLIPVisionLoader`).
+pub const CLIP_VISION_MODELS_DIR: &str = "clip_vision";
+
+/// A model file downloaded from a fixed link, its bytes pinned by SHA-256.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ModelFile {
+    /// ComfyUI models folder it goes in.
+    pub(crate) folder: &'static str,
+    /// Its name there (what the graph's loader names).
+    pub(crate) filename: &'static str,
+    /// Download link, naming the commit `sha256` was read from.
+    pub(crate) url: &'static str,
+    /// SHA-256 the download must match.
+    pub(crate) sha256: &'static str,
+}
+
+impl ModelFile {
+    /// The file relative to the models folder.
+    pub(crate) fn rel_path(&self) -> PathBuf {
+        Path::new(self.folder).join(self.filename)
+    }
+}
+
+/// What a catalog entry is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ControlModelUse {
+    /// A ControlNet for `family`'s Blueprints that reads `types` of control image. A union
+    /// model is told which one it gets (`SetUnionControlNetType`).
+    ControlNet {
+        family: RecipeArch,
+        types: &'static [ControlType],
+        union: bool,
+    },
+    /// The files a style reference loads.
+    StyleReference(StyleReference),
+}
+
+/// One installable catalog row.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CatalogEntry {
+    /// Catalog id (`DownloadSpec::ControlModel`).
+    pub(crate) id: &'static str,
+    pub(crate) name: &'static str,
+    pub(crate) description: &'static str,
+    pub(crate) uses: ControlModelUse,
+    /// Every file it downloads. A ControlNet has one; a style reference its adapter first,
+    /// then its image encoder.
+    pub(crate) files: &'static [ModelFile],
+}
+
+/// One ControlNet file in the shared `controlnet` folder.
+const fn controlnet(filename: &'static str, url: &'static str, sha256: &'static str) -> ModelFile {
+    ModelFile {
+        folder: CONTROLNET_MODELS_DIR,
+        filename,
+        url,
+        sha256,
+    }
+}
+
+/// The ViT-H image encoder both IP-Adapter Plus models read (one file on disk for both).
+const CLIP_VISION_VIT_H: ModelFile = ModelFile {
+    folder: CLIP_VISION_MODELS_DIR,
+    filename: "CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors",
+    url: "https://huggingface.co/h94/IP-Adapter/resolve/018e402774aeeddd60609b4ecdb7e298259dc729/models/image_encoder/model.safetensors",
+    sha256: "6ca9667da1ca9e0b0f75e46bb030f7e011f44f86cbfb8d5a36590fcd7507b030",
+};
+
+/// IP-Adapter Plus for SD 1.5.
+const IPADAPTER_PLUS_SD15: ModelFile = ModelFile {
+    folder: IPADAPTER_MODELS_DIR,
+    filename: "ip-adapter-plus_sd15.safetensors",
+    url: "https://huggingface.co/h94/IP-Adapter/resolve/018e402774aeeddd60609b4ecdb7e298259dc729/models/ip-adapter-plus_sd15.safetensors",
+    sha256: "a1c250be40455cc61a43da1201ec3f1edaea71214865fb47f57927e06cbe4996",
+};
+
+/// IP-Adapter Plus for SDXL (the ViT-H one, so it shares the SD 1.5 encoder).
+const IPADAPTER_PLUS_SDXL: ModelFile = ModelFile {
+    folder: IPADAPTER_MODELS_DIR,
+    filename: "ip-adapter-plus_sdxl_vit-h.safetensors",
+    url: "https://huggingface.co/h94/IP-Adapter/resolve/018e402774aeeddd60609b4ecdb7e298259dc729/sdxl_models/ip-adapter-plus_sdxl_vit-h.safetensors",
+    sha256: "3f5062b8400c94b7159665b21ba5c62acdcd7682262743d7f2aefedef00e6581",
+};
+
+/// Flux Redux (a gated repo: Hugging Face asks for its terms and a token).
+const FLUX_REDUX: ModelFile = ModelFile {
+    folder: STYLE_MODELS_DIR,
+    filename: "flux1-redux-dev.safetensors",
+    url: "https://huggingface.co/black-forest-labs/FLUX.1-Redux-dev/resolve/11deb8ffd0f117b9901605b34e2afaf33deb431f/flux1-redux-dev.safetensors",
+    sha256: "a1b3bdcb4bdc58ce04874b9ca776d61fc3e914bb6beab41efb63e4e2694dca45",
+};
+
+/// The SigLIP image encoder Flux Redux reads.
+const SIGCLIP_VISION: ModelFile = ModelFile {
+    folder: CLIP_VISION_MODELS_DIR,
+    filename: "sigclip_vision_patch14_384.safetensors",
+    url: "https://huggingface.co/Comfy-Org/sigclip_vision_384/resolve/5421dab31229df19801c8e3af446b5a8bc71a3bc/sigclip_vision_patch14_384.safetensors",
+    sha256: "1fee501deabac72f0ed17610307d7131e3e9d1e838d0363aa3c2b97a6e03fb33",
+};
+
+/// Every control type: what a union ControlNet reads.
+const ALL_TYPES: &[ControlType] = ControlType::ALL;
+
+/// The catalog, in the order the Studio lists it.
+pub(crate) const CATALOG: &[CatalogEntry] = &[
+    CatalogEntry {
+        id: "sd15-canny",
+        name: "SD 1.5 Canny",
+        description: "Follows the edges of a picture",
+        uses: ControlModelUse::ControlNet {
+            family: RecipeArch::Sd15,
+            types: &[ControlType::Canny],
+            union: false,
+        },
+        files: &[controlnet(
+            "control_v11p_sd15_canny_fp16.safetensors",
+            "https://huggingface.co/comfyanonymous/ControlNet-v1-1_fp16_safetensors/resolve/ab830a51c5c573a5b85bfdbaa3ae0ab7e1baf5f7/control_v11p_sd15_canny_fp16.safetensors",
+            "8932b66e15aae835b3490dbf989f56c253104cee08a88bf21283762f557c9f10",
+        )],
+    },
+    CatalogEntry {
+        id: "sd15-depth",
+        name: "SD 1.5 Depth",
+        description: "Follows a depth map",
+        uses: ControlModelUse::ControlNet {
+            family: RecipeArch::Sd15,
+            types: &[ControlType::Depth],
+            union: false,
+        },
+        files: &[controlnet(
+            "control_v11f1p_sd15_depth_fp16.safetensors",
+            "https://huggingface.co/comfyanonymous/ControlNet-v1-1_fp16_safetensors/resolve/ab830a51c5c573a5b85bfdbaa3ae0ab7e1baf5f7/control_v11f1p_sd15_depth_fp16.safetensors",
+            "1c4a79aa52fb63f607cb9ff479ea5aa1923b6ceb21267bd14b69bd05d7b617be",
+        )],
+    },
+    CatalogEntry {
+        id: "sd15-openpose",
+        name: "SD 1.5 OpenPose",
+        description: "Follows a pose skeleton",
+        uses: ControlModelUse::ControlNet {
+            family: RecipeArch::Sd15,
+            types: &[ControlType::Pose],
+            union: false,
+        },
+        files: &[controlnet(
+            "control_v11p_sd15_openpose_fp16.safetensors",
+            "https://huggingface.co/comfyanonymous/ControlNet-v1-1_fp16_safetensors/resolve/ab830a51c5c573a5b85bfdbaa3ae0ab7e1baf5f7/control_v11p_sd15_openpose_fp16.safetensors",
+            "4003c1da17b0e4ba444e02140e1c0d83bb24b79e4dcfd613c3a554d38f0f89c7",
+        )],
+    },
+    CatalogEntry {
+        id: "sd15-lineart",
+        name: "SD 1.5 Line art",
+        description: "Follows line art or a sketch",
+        uses: ControlModelUse::ControlNet {
+            family: RecipeArch::Sd15,
+            types: &[ControlType::Lineart],
+            union: false,
+        },
+        files: &[controlnet(
+            "control_v11p_sd15_lineart_fp16.safetensors",
+            "https://huggingface.co/comfyanonymous/ControlNet-v1-1_fp16_safetensors/resolve/ab830a51c5c573a5b85bfdbaa3ae0ab7e1baf5f7/control_v11p_sd15_lineart_fp16.safetensors",
+            "10559106d1bb8196298b7a81565ede9279295d2b2df15165b9dbe189994def56",
+        )],
+    },
+    CatalogEntry {
+        id: "sd15-tile",
+        name: "SD 1.5 Tile",
+        description: "Keeps a picture's layout and colours",
+        uses: ControlModelUse::ControlNet {
+            family: RecipeArch::Sd15,
+            types: &[ControlType::Tile],
+            union: false,
+        },
+        files: &[controlnet(
+            "control_v11f1e_sd15_tile_fp16.safetensors",
+            "https://huggingface.co/comfyanonymous/ControlNet-v1-1_fp16_safetensors/resolve/ab830a51c5c573a5b85bfdbaa3ae0ab7e1baf5f7/control_v11f1e_sd15_tile_fp16.safetensors",
+            "2f31868eedb243a77932e3c63907a6ba0a2058b6d65b5c27b89ee1b7f618ea33",
+        )],
+    },
+    CatalogEntry {
+        id: "sdxl-union-promax",
+        name: "SDXL Union ProMax",
+        description: "One model for edges, depth, pose, line art and tile (xinsir)",
+        uses: ControlModelUse::ControlNet {
+            family: RecipeArch::Sdxl,
+            types: ALL_TYPES,
+            union: true,
+        },
+        files: &[controlnet(
+            "xinsir-controlnet-union-sdxl-promax.safetensors",
+            "https://huggingface.co/xinsir/controlnet-union-sdxl-1.0/resolve/801a4a3fa3d4c936f4feea95b98607bc6726f80c/diffusion_pytorch_model_promax.safetensors",
+            "9fae2e50cb431bfcbe05822b59ec2228df545ef27f711dea8949e9f4ed9f7cdc",
+        )],
+    },
+    CatalogEntry {
+        id: "sd35-large-canny",
+        name: "SD 3.5 Large Canny",
+        description: "Follows the edges of a picture (needs a Hugging Face token)",
+        uses: ControlModelUse::ControlNet {
+            family: RecipeArch::Sd35,
+            types: &[ControlType::Canny],
+            union: false,
+        },
+        files: &[controlnet(
+            "sd3.5_large_controlnet_canny.safetensors",
+            "https://huggingface.co/stabilityai/stable-diffusion-3.5-controlnets/resolve/0ef9181e00e9577948d37b23b43f443015a8fc44/sd3.5_large_controlnet_canny.safetensors",
+            "4bc5cf949f6501a4bd125c6c1190e8fba0f1471f5ce36e9ebd1114867abedd4c",
+        )],
+    },
+    CatalogEntry {
+        id: "sd35-large-depth",
+        name: "SD 3.5 Large Depth",
+        description: "Follows a depth map (needs a Hugging Face token)",
+        uses: ControlModelUse::ControlNet {
+            family: RecipeArch::Sd35,
+            types: &[ControlType::Depth],
+            union: false,
+        },
+        files: &[controlnet(
+            "sd3.5_large_controlnet_depth.safetensors",
+            "https://huggingface.co/stabilityai/stable-diffusion-3.5-controlnets/resolve/0ef9181e00e9577948d37b23b43f443015a8fc44/sd3.5_large_controlnet_depth.safetensors",
+            "d6ded6aa4f60eda74ae48a8fdc1a9fa11b36f05488975916f1ecd4834fddffd0",
+        )],
+    },
+    CatalogEntry {
+        id: "sd35-large-blur",
+        name: "SD 3.5 Large Blur",
+        description: "Keeps a picture's layout and colours (needs a Hugging Face token)",
+        uses: ControlModelUse::ControlNet {
+            family: RecipeArch::Sd35,
+            types: &[ControlType::Tile],
+            union: false,
+        },
+        files: &[controlnet(
+            "sd3.5_large_controlnet_blur.safetensors",
+            "https://huggingface.co/stabilityai/stable-diffusion-3.5-controlnets/resolve/0ef9181e00e9577948d37b23b43f443015a8fc44/sd3.5_large_controlnet_blur.safetensors",
+            "43d71c6f570d93e04a2d00711c530c74dcd7eef5d322efaab967c2d8296854dc",
+        )],
+    },
+    CatalogEntry {
+        id: "flux-canny",
+        name: "Flux.1 Canny",
+        description: "Follows the edges of a picture (InstantX)",
+        uses: ControlModelUse::ControlNet {
+            family: RecipeArch::Flux,
+            types: &[ControlType::Canny],
+            union: false,
+        },
+        files: &[controlnet(
+            "instantx-flux1-dev-controlnet-canny.safetensors",
+            "https://huggingface.co/InstantX/FLUX.1-dev-Controlnet-Canny/resolve/e7cee4b2afa335bf8f913f2b044764b1a1b01881/diffusion_pytorch_model.safetensors",
+            "55b8b2c5f8aeca6d833e70af24585b44e26a6cd25d3076471272b61dbbef6e83",
+        )],
+    },
+    CatalogEntry {
+        id: "flux-depth",
+        name: "Flux.1 Depth",
+        description: "Follows a depth map (Shakker Labs)",
+        uses: ControlModelUse::ControlNet {
+            family: RecipeArch::Flux,
+            types: &[ControlType::Depth],
+            union: false,
+        },
+        files: &[controlnet(
+            "shakker-flux1-dev-controlnet-depth.safetensors",
+            "https://huggingface.co/Shakker-Labs/FLUX.1-dev-ControlNet-Depth/resolve/2fdfbcf28432e544b41151b1064a1666fd0d5b47/diffusion_pytorch_model.safetensors",
+            "a4ba307773cb1f51c815f5b8ddf76b199465f3e89a05676f9a0bcab9d5a23d2b",
+        )],
+    },
+    CatalogEntry {
+        id: "qwen-image-union",
+        name: "Qwen Image Union",
+        description: "One model for edges, depth, pose and line art (InstantX)",
+        uses: ControlModelUse::ControlNet {
+            family: RecipeArch::QwenImage,
+            types: &[
+                ControlType::Canny,
+                ControlType::Depth,
+                ControlType::Pose,
+                ControlType::Lineart,
+            ],
+            // It works out the type itself: it has no type input to set.
+            union: false,
+        },
+        files: &[controlnet(
+            "Qwen-Image-InstantX-ControlNet-Union.safetensors",
+            "https://huggingface.co/Comfy-Org/Qwen-Image-InstantX-ControlNets/resolve/90cf72c3b0e4b11f9a0037727459dbdd03ae029b/split_files/controlnet/Qwen-Image-InstantX-ControlNet-Union.safetensors",
+            "d51dca0073366a675108d5b83c3b7ef941cf2214c9a1c95c23f1e9a228ddbdb0",
+        )],
+    },
+    CatalogEntry {
+        id: "style-ipadapter-sd15",
+        name: "IP-Adapter Plus (SD 1.5)",
+        description: "Style reference for SD 1.5: the adapter and its image encoder",
+        uses: ControlModelUse::StyleReference(StyleReference::IpAdapterSd15),
+        files: &[IPADAPTER_PLUS_SD15, CLIP_VISION_VIT_H],
+    },
+    CatalogEntry {
+        id: "style-ipadapter-sdxl",
+        name: "IP-Adapter Plus (SDXL)",
+        description: "Style reference for SDXL, Pony and Illustrious: the adapter and its image encoder",
+        uses: ControlModelUse::StyleReference(StyleReference::IpAdapterSdxl),
+        files: &[IPADAPTER_PLUS_SDXL, CLIP_VISION_VIT_H],
+    },
+    CatalogEntry {
+        id: "style-flux-redux",
+        name: "Flux Redux",
+        description: "Style reference for Flux.1: Redux and its image encoder (needs a Hugging Face token)",
+        uses: ControlModelUse::StyleReference(StyleReference::FluxRedux),
+        files: &[FLUX_REDUX, SIGCLIP_VISION],
+    },
+];
+
+/// The catalog row `id`.
+///
+/// # Errors
+/// When no row has that id.
+pub(crate) fn catalog_entry(id: &str) -> Result<&'static CatalogEntry, String> {
+    CATALOG
+        .iter()
+        .find(|e| e.id == id)
+        .ok_or_else(|| format!("Unknown ControlNet or style model: {id}"))
+}
+
+/// The catalog row holding `style`'s files.
+fn style_entry(style: StyleReference) -> &'static CatalogEntry {
+    CATALOG
+        .iter()
+        .find(|e| e.uses == ControlModelUse::StyleReference(style))
+        .expect("every style reference has a catalog row")
+}
+
+/// The adapter (IP-Adapter or Redux) and image encoder `style` loads, in that order.
+pub(crate) fn style_files(style: StyleReference) -> (ModelFile, ModelFile) {
+    let files = style_entry(style).files;
+    (files[0], files[1])
+}
+
+/// The catalog id that installs `style`'s files, for the Studio's Download button.
+pub fn style_entry_id(style: StyleReference) -> &'static str {
+    style_entry(style).id
+}
+
+/// True when the ControlNet file `filename` (in the `controlnet` folder) is a catalog union
+/// model, which must be told the control type. A file the user added is left in auto mode:
+/// `SetUnionControlNetType` means nothing to a ControlNet that reads one type.
+pub(crate) fn is_union_controlnet(filename: &str) -> bool {
+    CATALOG.iter().any(|e| {
+        matches!(e.uses, ControlModelUse::ControlNet { union: true, .. })
+            && e.files.iter().any(|f| f.filename == filename)
+    })
+}
+
+/// Whether every file of `entry` is installed ([`InstalledModels::file_ready`]).
+pub(crate) fn entry_ready(installed: &InstalledModels, entry: &CatalogEntry) -> bool {
+    entry
+        .files
+        .iter()
+        .all(|f| installed.file_ready(&f.rel_path(), f.url))
+}
+
+/// The rows with any of their files on disk as the very download the ledger recorded (a
+/// partial style install counts, so Settings > Storage can free it).
+pub(crate) fn installed_entries(installed: &InstalledModels) -> Vec<&'static CatalogEntry> {
+    CATALOG
+        .iter()
+        .filter(|e| {
+            e.files
+                .iter()
+                .any(|f| installed.recorded_download(&f.rel_path()).is_some())
+        })
+        .collect()
+}
+
+/// What kind of catalog row a [`ControlModelInfo`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ControlModelKind {
+    /// A ControlNet model.
+    Controlnet,
+    /// The files a style reference loads.
+    StyleReference,
+}
+
+/// One catalog row as the Studio shows it.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlModelInfo {
+    /// Catalog id, for `ensure_download` and Uninstall.
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub kind: ControlModelKind,
+    /// ControlNet only: the family whose Blueprints run it (`sdxl` for Pony and Illustrious
+    /// too, see `ArchProfile::controlnet`).
+    pub family: Option<RecipeArch>,
+    /// ControlNet only: the control images it reads.
+    pub control_types: Vec<ControlType>,
+    /// Style reference only: what it runs (`ArchProfile::style_reference`).
+    pub style_reference: Option<StyleReference>,
+    /// ControlNet only: its file in the `controlnet` folder, as the model picker names it.
+    pub filename: Option<String>,
+    /// Every file is installed.
+    pub ready: bool,
+}
+
+/// `entry` as the Studio shows it.
+fn info(installed: &InstalledModels, entry: &CatalogEntry) -> ControlModelInfo {
+    let ready = entry_ready(installed, entry);
+    let base = ControlModelInfo {
+        id: entry.id.into(),
+        name: entry.name.into(),
+        description: entry.description.into(),
+        kind: ControlModelKind::Controlnet,
+        family: None,
+        control_types: Vec::new(),
+        style_reference: None,
+        filename: None,
+        ready,
+    };
+    match entry.uses {
+        ControlModelUse::ControlNet { family, types, .. } => ControlModelInfo {
+            family: Some(family),
+            control_types: types.to_vec(),
+            filename: entry.files.first().map(|f| f.filename.into()),
+            ..base
+        },
+        ControlModelUse::StyleReference(style) => ControlModelInfo {
+            kind: ControlModelKind::StyleReference,
+            style_reference: Some(style),
+            ..base
+        },
+    }
+}
+
+/// Every catalog row, with whether it is installed.
+///
+/// # Errors
+/// When the install ledger can't be read.
+pub fn list_control_models(app: &AppHandle) -> Result<Vec<ControlModelInfo>, String> {
+    let installed = InstalledModels::load(app)?;
+    Ok(CATALOG.iter().map(|e| info(&installed, e)).collect())
+}
+
+/// The files row `id` downloads, for its install job: `(label, url, dest, sha256)`.
+///
+/// # Errors
+/// When `id` is not a catalog row, or the models folder can't be made.
+pub fn http_files(
+    app: &AppHandle,
+    id: &str,
+) -> Result<Vec<(String, String, PathBuf, &'static str)>, String> {
+    let entry = catalog_entry(id)?;
+    let models = comfy::models_dir(app)?;
+    entry
+        .files
+        .iter()
+        .map(|f| {
+            let dest = models.join(f.rel_path());
+            if let Some(dir) = dest.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            }
+            Ok((f.filename.to_string(), f.url.to_string(), dest, f.sha256))
+        })
+        .collect()
+}
+
+/// Each catalog row as a pack, for the uninstall protect set and the unused-files sweep:
+/// the ViT-H encoder stays while either IP-Adapter row is installed.
+pub(crate) fn pack_files() -> Vec<PackFiles> {
+    CATALOG
+        .iter()
+        .map(|e| PackFiles {
+            pack: PackRef::ControlModel(e.id),
+            files: e
+                .files
+                .iter()
+                .map(|f| KnownFile {
+                    rel: f.rel_path(),
+                    url: f.url.into(),
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+/// The catalog ids whose files a generate loads: the row of its ControlNet model file
+/// (`controlnet_model`), and every style row when it sends a style reference (`style`).
+pub(crate) fn ids_used(controlnet_model: Option<&str>, style: bool) -> Vec<&'static str> {
+    CATALOG
+        .iter()
+        .filter(|e| match e.uses {
+            ControlModelUse::ControlNet { .. } => {
+                controlnet_model.is_some_and(|model| e.files.iter().any(|f| f.filename == model))
+            }
+            ControlModelUse::StyleReference(_) => style,
+        })
+        .map(|e| e.id)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::recipe::arch_profile;
+    use std::collections::HashSet;
+
+    #[test]
+    fn every_file_pins_a_commit_and_a_sha256() {
+        let mut ids = HashSet::new();
+        let mut names = HashSet::new();
+        for entry in CATALOG {
+            assert!(ids.insert(entry.id), "{} twice", entry.id);
+            assert!(!entry.files.is_empty(), "{}", entry.id);
+            for f in entry.files {
+                assert!(crate::download::is_sha256_hex(f.sha256), "{}", f.url);
+                assert!(
+                    crate::providers::hf_link_names_commit(f.url),
+                    "{} must name a commit",
+                    f.url
+                );
+                crate::safe_path::model_file(f.folder, f.filename).unwrap();
+                // One file name, one download: the shared encoder is the same file twice.
+                if !names.insert((f.folder, f.filename)) {
+                    assert_eq!(*f, CLIP_VISION_VIT_H, "{} is listed twice", f.filename);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn controlnets_are_single_files_in_the_controlnet_folder_for_a_family_that_takes_one() {
+        for entry in CATALOG {
+            if let ControlModelUse::ControlNet { family, types, .. } = entry.uses {
+                assert_eq!(entry.files.len(), 1, "{}", entry.id);
+                assert_eq!(entry.files[0].folder, CONTROLNET_MODELS_DIR, "{}", entry.id);
+                assert_eq!(
+                    arch_profile(family).controlnet,
+                    Some(family),
+                    "{}",
+                    entry.id
+                );
+                assert!(!types.is_empty(), "{}", entry.id);
+            }
+        }
+        // Every family that takes a ControlNet has at least one to download.
+        for arch in RecipeArch::ALL {
+            if let Some(family) = arch_profile(*arch).controlnet {
+                assert!(
+                    CATALOG.iter().any(|e| matches!(
+                        e.uses,
+                        ControlModelUse::ControlNet { family: f, .. } if f == family
+                    )),
+                    "no ControlNet to download for {family}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_style_reference_has_its_adapter_and_encoder() {
+        for arch in RecipeArch::ALL {
+            let Some(style) = arch_profile(*arch).style_reference else {
+                continue;
+            };
+            let (adapter, encoder) = style_files(style);
+            assert_eq!(encoder.folder, CLIP_VISION_MODELS_DIR, "{style:?}");
+            let want = match style {
+                StyleReference::FluxRedux => STYLE_MODELS_DIR,
+                StyleReference::IpAdapterSd15 | StyleReference::IpAdapterSdxl => {
+                    IPADAPTER_MODELS_DIR
+                }
+            };
+            assert_eq!(adapter.folder, want, "{style:?}");
+            assert_eq!(catalog_entry(style_entry_id(style)).unwrap().files.len(), 2);
+        }
+    }
+
+    #[test]
+    fn only_catalog_union_models_are_told_the_type() {
+        assert!(is_union_controlnet(
+            "xinsir-controlnet-union-sdxl-promax.safetensors"
+        ));
+        assert!(!is_union_controlnet(
+            "control_v11p_sd15_canny_fp16.safetensors"
+        ));
+        // InstantX's Qwen union reads the type from the image itself.
+        assert!(!is_union_controlnet(
+            "Qwen-Image-InstantX-ControlNet-Union.safetensors"
+        ));
+        // A union model the user added keeps auto mode.
+        assert!(!is_union_controlnet("my-union.safetensors"));
+    }
+
+    #[test]
+    fn a_generate_uses_its_controlnet_row_and_the_style_rows() {
+        let used = ids_used(Some("control_v11p_sd15_canny_fp16.safetensors"), false);
+        assert_eq!(used, ["sd15-canny"]);
+        assert!(ids_used(Some("mine.safetensors"), false).is_empty());
+        let style = ids_used(None, true);
+        assert_eq!(
+            style,
+            [
+                "style-ipadapter-sd15",
+                "style-ipadapter-sdxl",
+                "style-flux-redux"
+            ]
+        );
+    }
+
+    #[test]
+    fn every_file_has_a_ledger_key() {
+        for pack in pack_files() {
+            for file in &pack.files {
+                let key = crate::db::asset_key(file.rel.to_str().unwrap()).unwrap();
+                assert!(!key.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn info_says_what_each_row_is_for() {
+        let installed = InstalledModels::empty(Path::new("C:/nowhere"));
+        let union = info(&installed, catalog_entry("sdxl-union-promax").unwrap());
+        assert_eq!(union.kind, ControlModelKind::Controlnet);
+        assert_eq!(union.family, Some(RecipeArch::Sdxl));
+        assert_eq!(union.control_types, ControlType::ALL);
+        assert_eq!(
+            union.filename.as_deref(),
+            Some("xinsir-controlnet-union-sdxl-promax.safetensors")
+        );
+        assert!(!union.ready);
+        let redux = info(&installed, catalog_entry("style-flux-redux").unwrap());
+        assert_eq!(redux.kind, ControlModelKind::StyleReference);
+        assert_eq!(redux.style_reference, Some(StyleReference::FluxRedux));
+        assert_eq!(redux.family, None);
+        assert_eq!(redux.filename, None);
+    }
+}

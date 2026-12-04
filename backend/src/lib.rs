@@ -8,6 +8,7 @@ mod authenticode;
 mod blueprints;
 mod comfy;
 mod commands;
+mod control_models;
 mod db;
 mod diagnostics;
 mod download;

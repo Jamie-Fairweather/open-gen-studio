@@ -15,6 +15,11 @@ export function upscaleIdOf(job: SpecJob): string | null {
   return job.spec.kind === "upscale" ? job.spec.id : null
 }
 
+/** The ControlNet or style catalog id a download job installs, or null for any other job. */
+export function controlModelIdOf(job: SpecJob): string | null {
+  return job.spec.kind === "control-model" ? job.spec.id : null
+}
+
 /** True when the download installs Prompt Tools (every tool shares one install job). */
 export function isPromptToolsJob(job: SpecJob): boolean {
   return job.spec.kind === "prompt-tools"
@@ -45,6 +50,18 @@ export function liveUpscaleIds(snapshot: DownloadSnapshotLike): Set<string> {
   return new Set([
     ...(active ? [active] : []),
     ...pickAll(snapshot.queued, upscaleIdOf),
+  ])
+}
+
+/** ControlNet and style catalog ids installing, queued or paused in the download snapshot. */
+export function liveControlModelIds(
+  snapshot: DownloadSnapshotLike & { paused?: SpecJob[] }
+): Set<string> {
+  const active = pickActive(snapshot, controlModelIdOf)
+  return new Set([
+    ...(active ? [active] : []),
+    ...pickAll(snapshot.queued, controlModelIdOf),
+    ...pickAll(snapshot.paused ?? [], controlModelIdOf),
   ])
 }
 

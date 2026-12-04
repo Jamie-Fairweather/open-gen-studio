@@ -66,6 +66,7 @@ vi.mock("./selectors", () => ({
   selectUpscaleInstallingId: () => null,
   selectUpscaleQueuedIds: () => [],
   selectUpscalePendingIds: () => [],
+  selectControlModelBusyIds: () => [],
   selectTabGallery: () => [],
   selectTabGalleryPaging: () => ({ next: null, unloaded: 0 }),
   selectTabGalleryCount: () => 0,

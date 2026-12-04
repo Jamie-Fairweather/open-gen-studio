@@ -23,7 +23,9 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Slider } from "@/components/ui/slider"
+import { Switch } from "@/components/ui/switch"
 import { WithTooltip } from "@/components/ui/tooltip"
+import { ControlModelDownloads } from "@/components/workspace/control-model-downloads"
 import { archLabel } from "@/lib/arch"
 import {
   CONTROLNET_STRENGTH_MAX,
@@ -31,11 +33,15 @@ import {
   CONTROLNET_STRENGTH_STEP,
   CONTROL_TYPES,
   CONTROL_TYPE_INFO,
+  canPreprocess,
   controlNetArchList,
+  controlNetCatalogFor,
   controlNetFamily,
   formatControlStrength,
+  suggestedControlNet,
   type ControlType,
 } from "@/lib/controlnet"
+import type { ControlModelInfo } from "@/lib/host"
 import { ACCEPTED_IMAGE_TYPES } from "@/lib/host/raw-image"
 
 /** The control-type picker's items, in the order Rust lists them. */
@@ -52,6 +58,17 @@ export type ControlNetControlsProps = {
   imageSrc: string | null
   controlType: ControlType
   onControlTypeChange: (type: ControlType) => void
+  /** The image is a photo: make its depth map, pose or line art first. */
+  preprocess: boolean
+  onPreprocessChange: (preprocess: boolean) => void
+  /** The catalog's ControlNet and style models; null until they are listed. */
+  catalog: ControlModelInfo[] | null
+  /** Catalog ids downloading, queued or just clicked. */
+  busyIds: string[]
+  /** Download catalog model `id`. */
+  onInstallModel: (id: string) => void
+  /** List the catalog's models (the first time the frame shows). */
+  onLoadCatalog: () => void
   /** Picked model file name; empty when none is. */
   model: string
   /** Installed ControlNet model files; null until they are listed. */
@@ -71,15 +88,23 @@ export type ControlNetControlsProps = {
 
 /**
  * Advanced rail frame for ControlNet: a control image (edges, a depth map, a
- * pose, line art or the picture itself) that steers the layout of the next
- * Generate, read by a ControlNet model from the shared `controlnet` models
- * folder. A Blueprint whose arch takes no ControlNet says so instead.
+ * pose, line art or the picture itself, or a photo to make one of those from)
+ * that steers the layout of the next Generate, read by a ControlNet model from
+ * the shared `controlnet` models folder, with the catalog's models for the
+ * Blueprint's family one click away. A Blueprint whose arch takes no
+ * ControlNet says so instead.
  */
 export function ControlNetControls({
   arch,
   imageSrc,
   controlType,
   onControlTypeChange,
+  preprocess,
+  onPreprocessChange,
+  catalog,
+  busyIds,
+  onInstallModel,
+  onLoadCatalog,
   model,
   models,
   onModelChange,
@@ -95,11 +120,16 @@ export function ControlNetControls({
   const family = controlNetFamily(arch)
   const pick = () => fileRef.current?.click()
 
-  // The model list loads the first time a Blueprint that takes a ControlNet shows.
+  // The model list and the catalog load the first time a Blueprint that takes a
+  // ControlNet shows.
   const listed = models !== null
   useEffect(() => {
     if (family && !listed) onRefreshModels()
   }, [family, listed, onRefreshModels])
+  const catalogListed = catalog !== null
+  useEffect(() => {
+    if (family && !catalogListed) onLoadCatalog()
+  }, [family, catalogListed, onLoadCatalog])
 
   const onFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -146,6 +176,11 @@ export function ControlNetControls({
     label: name,
   }))
   const modelItem = modelItems.find((item) => item.value === model) ?? null
+  // The catalog's ControlNets for this family, the one that reads this type first.
+  const suggestion = suggestedControlNet(catalog ?? [], family, controlType)
+  const downloads = [...controlNetCatalogFor(catalog ?? [], family)].sort(
+    (a, b) => Number(b.id === suggestion?.id) - Number(a.id === suggestion?.id)
+  )
 
   return (
     <Frame className="w-full bg-accent/70">
@@ -234,6 +269,27 @@ export function ControlNetControls({
               <p className="text-3xs text-muted-foreground">
                 {CONTROL_TYPE_INFO[controlType].hint}
               </p>
+              {canPreprocess(controlType) ? (
+                <div className="mt-1 flex items-start justify-between gap-2">
+                  <div className="flex flex-col gap-0.5">
+                    <span
+                      id="controlnet-preprocess-label"
+                      className="text-xs text-foreground"
+                    >
+                      Make it from a photo
+                    </span>
+                    <span className="text-3xs text-muted-foreground">
+                      {`The app works out the ${CONTROL_TYPE_INFO[controlType].label.toLowerCase()} first. The first time, it installs the tools for it (about 650 MB).`}
+                    </span>
+                  </div>
+                  <Switch
+                    checked={preprocess}
+                    onCheckedChange={onPreprocessChange}
+                    disabled={disabled}
+                    aria-labelledby="controlnet-preprocess-label"
+                  />
+                </div>
+              ) : null}
             </div>
 
             <div className="flex flex-col gap-1">
@@ -294,9 +350,17 @@ export function ControlNetControls({
                 {models === null
                   ? "Looking for ControlNet models…"
                   : modelItems.length === 0
-                    ? `No ControlNet models yet. Put a ControlNet made for ${archLabel(family)} in the controlnet folder of the models folder, then look again.`
-                    : `Use one made for ${archLabel(family)}.`}
+                    ? `No ControlNet models yet. Download one below, or put a ControlNet made for ${archLabel(family)} in the controlnet folder of the models folder, then look again.`
+                    : suggestion && !suggestion.ready
+                      ? `Use one made for ${archLabel(family)}. ${suggestion.name} reads this kind of image: download it below.`
+                      : `Use one made for ${archLabel(family)}.`}
               </p>
+              <ControlModelDownloads
+                models={downloads}
+                busyIds={busyIds}
+                onInstall={onInstallModel}
+                disabled={disabled}
+              />
             </div>
 
             <div className="flex flex-col gap-1.5">

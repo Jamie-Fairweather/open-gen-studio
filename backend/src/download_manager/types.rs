@@ -23,6 +23,9 @@ pub enum DownloadSpec {
     /// An upscale model by catalog id, or an upscale custom node (`usdu`, `supir`).
     #[serde(rename = "upscale")]
     Upscale { id: String },
+    /// A ControlNet model or a style reference's models, by catalog id.
+    #[serde(rename = "control-model")]
+    ControlModel { id: String },
     /// The Prompt Tools model, asked for by any of its tool provider ids.
     #[serde(rename = "prompt-tools")]
     PromptTools { provider: String },
@@ -38,6 +41,7 @@ impl DownloadSpec {
             Self::Blueprint { .. } => DownloadKind::Blueprint,
             Self::Lora { .. } => DownloadKind::Lora,
             Self::Upscale { .. } => DownloadKind::Upscale,
+            Self::ControlModel { .. } => DownloadKind::ControlModel,
             Self::PromptTools { .. } => DownloadKind::PromptTools,
             Self::Runtime { .. } => DownloadKind::Runtime,
         }

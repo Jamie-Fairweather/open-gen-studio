@@ -68,6 +68,7 @@ describe("imageInfo", () => {
       varyStrength: null,
       varyMode: null,
       controlNet: null,
+      styleStrength: null,
       source: null,
     })
   })
@@ -138,6 +139,27 @@ describe("imageInfo", () => {
         imageInfo(makeGalleryRecipe({ values: { controlnet } }), []).controlNet
       ).toBeNull()
     }
+  })
+
+  it("says how strongly it followed a style reference", () => {
+    const info = imageInfo(
+      makeGalleryRecipe({
+        values: {
+          styleReference: { path: "C:/gallery/look.png", strength: 0.75 },
+        },
+      }),
+      []
+    )
+    expect(info.styleStrength).toBe(0.75)
+    expect(imageInfoRows(info)).toContainEqual({
+      label: "Style reference",
+      value: "75%",
+    })
+    const none = imageInfo(makeGalleryRecipe({ values: {} }), [])
+    expect(none.styleStrength).toBeNull()
+    expect(
+      imageInfoRows(none).some((row) => row.label === "Style reference")
+    ).toBe(false)
   })
 
   it("says how much a Vary changed its start image", () => {

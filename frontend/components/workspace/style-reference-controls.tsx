@@ -1,0 +1,225 @@
+"use client"
+
+import { ImagePlusIcon, XIcon } from "lucide-react"
+import { useEffect, useRef, type ChangeEvent } from "react"
+import { Button } from "@/components/ui/button"
+import {
+  Frame,
+  FrameDescription,
+  FrameHeader,
+  FramePanel,
+  FrameTitle,
+} from "@/components/ui/frame"
+import { Slider } from "@/components/ui/slider"
+import { ControlModelDownloads } from "@/components/workspace/control-model-downloads"
+import { archLabel } from "@/lib/arch"
+import type { ControlModelInfo } from "@/lib/host"
+import { ACCEPTED_IMAGE_TYPES } from "@/lib/host/raw-image"
+import {
+  STYLE_REFERENCE_LABEL,
+  STYLE_STRENGTH_MAX,
+  STYLE_STRENGTH_MIN,
+  STYLE_STRENGTH_STEP,
+  formatStyleStrength,
+  styleModelsFor,
+  styleReferenceArchList,
+  styleReferenceOf,
+} from "@/lib/style-reference"
+
+/** Props of the Advanced rail's style reference frame. */
+export type StyleReferenceControlsProps = {
+  /** The active Blueprint's arch; null when none is loaded. */
+  arch: string | null
+  /** The picture as the webview loads it; null for none. */
+  imageSrc: string | null
+  strength: number
+  onStrengthChange: (strength: number) => void
+  /** A picked image file to take the look of (the store saves and checks it). */
+  onFile: (file: File) => void
+  /** Take no picture's look again. */
+  onClear: () => void
+  /** The catalog's ControlNet and style models; null until they are listed. */
+  catalog: ControlModelInfo[] | null
+  /** Catalog ids downloading, queued or just clicked. */
+  busyIds: string[]
+  /** Download catalog row `id` (the style reference's models). */
+  onInstallModel: (id: string) => void
+  /** List the catalog's models (the first time the frame shows). */
+  onLoadCatalog: () => void
+  disabled?: boolean
+}
+
+/**
+ * Advanced rail frame for a style reference: a picture whose look (colours,
+ * light, brushwork) the next Generate takes, run by IP-Adapter on SD 1.5 and
+ * SDXL or Flux Redux on Flux.1, with its models one click away. A Blueprint
+ * whose arch takes none says so instead.
+ */
+export function StyleReferenceControls({
+  arch,
+  imageSrc,
+  strength,
+  onStrengthChange,
+  onFile,
+  onClear,
+  catalog,
+  busyIds,
+  onInstallModel,
+  onLoadCatalog,
+  disabled = false,
+}: StyleReferenceControlsProps) {
+  const fileRef = useRef<HTMLInputElement>(null)
+  const style = styleReferenceOf(arch)
+  const pick = () => fileRef.current?.click()
+
+  // The catalog loads the first time a Blueprint that takes a style reference shows.
+  const listed = catalog !== null
+  useEffect(() => {
+    if (style && !listed) onLoadCatalog()
+  }, [style, listed, onLoadCatalog])
+
+  const onFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ""
+    if (file) onFile(file)
+  }
+
+  const removeButton = (
+    <Button
+      type="button"
+      size="sm"
+      variant="ghost"
+      className="flex-1"
+      onClick={onClear}
+    >
+      <XIcon className="size-3.5" />
+      Remove
+    </Button>
+  )
+
+  if (!style) {
+    return (
+      <Frame className="w-full bg-accent/70">
+        <FrameHeader className="px-3 py-2.5">
+          <FrameTitle>Style reference</FrameTitle>
+        </FrameHeader>
+        <FramePanel className="bg-card px-3 py-3">
+          <div className="flex flex-col gap-2">
+            <FrameDescription className="text-xs">
+              {arch
+                ? `A style reference doesn't work with ${archLabel(arch)} models yet. Pick a ${styleReferenceArchList()} Blueprint to use one.`
+                : "Pick a Blueprint to use a style reference."}
+            </FrameDescription>
+            {imageSrc ? <div className="flex">{removeButton}</div> : null}
+          </div>
+        </FramePanel>
+      </Frame>
+    )
+  }
+
+  const models = styleModelsFor(catalog, style)
+  return (
+    <Frame className="w-full bg-accent/70">
+      <FrameHeader className="px-3 py-2.5">
+        <FrameTitle>Style reference</FrameTitle>
+      </FrameHeader>
+      <FramePanel className="bg-card px-3 py-3">
+        <input
+          ref={fileRef}
+          type="file"
+          accept={ACCEPTED_IMAGE_TYPES.join(",")}
+          className="sr-only"
+          tabIndex={-1}
+          aria-label="Style reference picture"
+          onChange={onFileChange}
+          disabled={disabled}
+        />
+        {!imageSrc ? (
+          <div className="flex flex-col gap-2">
+            <FrameDescription className="text-xs">
+              Take the look of a picture: its colours, light and brushwork. What
+              the image shows still comes from your prompt.
+            </FrameDescription>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={pick}
+              disabled={disabled}
+            >
+              <ImagePlusIcon className="size-3.5" />
+              Add a picture
+            </Button>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-3">
+            <div className="overflow-hidden rounded-lg border border-border/60 bg-muted/30">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={imageSrc}
+                alt="Take the look of this"
+                className="mx-auto max-h-32 w-full object-contain"
+              />
+            </div>
+            <div className="flex gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                className="flex-1"
+                onClick={pick}
+                disabled={disabled}
+              >
+                <ImagePlusIcon className="size-3.5" />
+                Change
+              </Button>
+              {removeButton}
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-3xs text-muted-foreground">Strength</span>
+                <span className="font-mono text-xs text-foreground tabular-nums">
+                  {formatStyleStrength(strength)}
+                </span>
+              </div>
+              <Slider
+                aria-label="Style strength"
+                min={STYLE_STRENGTH_MIN}
+                max={STYLE_STRENGTH_MAX}
+                step={STYLE_STRENGTH_STEP}
+                value={[strength]}
+                onValueChange={(value) => {
+                  const next = Array.isArray(value) ? value[0] : value
+                  if (typeof next === "number") onStrengthChange(next)
+                }}
+              />
+              <p className="text-3xs text-muted-foreground">
+                Low leaves the prompt more room. High copies the picture&apos;s
+                look closely.
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <p className="text-3xs text-muted-foreground">
+                {catalog === null
+                  ? "Looking for the style models…"
+                  : models && !models.ready
+                    ? `${STYLE_REFERENCE_LABEL[style]} needs its models before you Generate.`
+                    : `Runs ${STYLE_REFERENCE_LABEL[style]}.`}
+              </p>
+              {models ? (
+                <ControlModelDownloads
+                  models={[models]}
+                  busyIds={busyIds}
+                  onInstall={onInstallModel}
+                  disabled={disabled}
+                />
+              ) : null}
+            </div>
+          </div>
+        )}
+      </FramePanel>
+    </Frame>
+  )
+}

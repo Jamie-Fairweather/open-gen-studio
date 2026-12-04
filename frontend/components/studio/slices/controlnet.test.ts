@@ -13,6 +13,15 @@ const host = await vi.hoisted(async () => {
       { relativePath: "loras/style.safetensors", bytes: 1 },
     ]),
     openModelsDir: vi.fn(async () => "C:/models"),
+    listControlModels: vi.fn(async (): Promise<unknown[]> => []),
+    ensureDownload: vi.fn(
+      async (): Promise<{
+        status: string
+        jobId: string | null
+        message: string | null
+      }> => ({ status: "queued", jobId: "d1", message: null })
+    ),
+    uninstallCatalogRow: vi.fn(async () => ({ removed: 0, failed: [] })),
   }
 })
 
@@ -38,8 +47,9 @@ vi.mock("./session-persist", () => ({
 
 import { CONTROLNET_STRENGTH_DEFAULT } from "@/lib/controlnet"
 import { notifyHostError } from "@/lib/host-error"
-import { notifyError, notifyInfo } from "@/lib/notify"
+import { notifyError, notifyInfo, notifySuccess } from "@/lib/notify"
 import { createTestStudioStore } from "@/test/create-test-store"
+import { makeControlModel, makeGalleryItem } from "@/test/fixtures"
 
 /** A store ready to Generate with Blueprint `bp1` of `arch`. */
 function readyStore(arch = "sdxl") {
@@ -180,6 +190,7 @@ describe("ControlNet in the studio store", () => {
     await store.getState().handleControlImageFile(pngFile())
     expect(store.getState().controlImage).toEqual({
       path: "C:/data/prompt-tools/upload_1.png",
+      sourceId: null,
     })
 
     await store
@@ -218,6 +229,147 @@ describe("ControlNet in the studio store", () => {
     store.getState().setControlImage(null)
     expect(host.discardTempToolImage).toHaveBeenLastCalledWith(
       "C:/uploads/upload_2.png"
+    )
+  })
+
+  it("steers with a gallery image from its tile or the viewer, and never deletes it", () => {
+    const store = readyStore()
+    const navigateTab = vi.fn()
+    store.setState({ navigateTab })
+    const item = makeGalleryItem({ id: "g7", path: "C:/gallery/pose.png" })
+    store.getState().handleUseAsControlImage(item)
+    expect(navigateTab).toHaveBeenCalledWith("image")
+    expect(store.getState().controlImage).toEqual({
+      path: "C:/gallery/pose.png",
+      sourceId: "g7",
+    })
+    // The ControlNet panel (type, model) is in the Advanced rail.
+    expect(store.getState().advancedOpen).toBe(true)
+    expect(notifySuccess).toHaveBeenCalledWith(
+      "Steering with this image",
+      expect.stringContaining("Advanced > ControlNet"),
+      "control-image"
+    )
+    // Letting a gallery image go deletes nothing; an upload after it still is.
+    store.getState().setControlImage({ path: "C:/uploads/upload_3.png" })
+    store.getState().setControlImage(null)
+    expect(host.discardTempToolImage).toHaveBeenCalledTimes(1)
+    expect(host.discardTempToolImage).toHaveBeenCalledWith(
+      "C:/uploads/upload_3.png"
+    )
+    // A video is not an image to steer with.
+    store
+      .getState()
+      .handleUseAsControlImage(makeGalleryItem({ category: "video" }))
+    expect(store.getState().controlImage).toBeNull()
+  })
+
+  it("sends a preprocess only for a type a photo can be made into", async () => {
+    const store = readyStore()
+    await store.getState().loadControlNetModels()
+    store
+      .getState()
+      .setControlImage({ path: "C:/gallery/a.png", sourceId: "g" })
+    store.getState().setControlPreprocess(true)
+    store.getState().setControlType("depth")
+    await store.getState().handleGenerate()
+    expect(host.generateImages).toHaveBeenLastCalledWith(
+      "bp1",
+      expect.objectContaining({
+        controlnet: expect.objectContaining({
+          controlType: "depth",
+          preprocess: true,
+        }),
+      }),
+      1
+    )
+    // Edges are traced anyway: nothing to make.
+    store.getState().setControlType("canny")
+    await store.getState().handleGenerate()
+    expect(host.generateImages).toHaveBeenLastCalledWith(
+      "bp1",
+      expect.objectContaining({
+        controlnet: expect.not.objectContaining({ preprocess: true }),
+      }),
+      1
+    )
+  })
+
+  it("lists the catalog, downloads a row, and lists again when its job ends", async () => {
+    const store = readyStore()
+    const row = makeControlModel({ id: "sdxl-union-promax" })
+    host.listControlModels.mockResolvedValueOnce([row])
+    await store.getState().loadControlModels()
+    expect(store.getState().controlModelsCatalog).toEqual([row])
+
+    await store.getState().beginControlModelInstall("sdxl-union-promax")
+    expect(host.ensureDownload).toHaveBeenCalledWith({
+      kind: "control-model",
+      id: "sdxl-union-promax",
+    })
+    // Pending until the job ends, whatever the end.
+    expect(store.getState().pendingControlModelIds).toEqual([
+      "sdxl-union-promax",
+    ])
+    host.listControlModels.mockResolvedValueOnce([{ ...row, ready: true }])
+    await store.getState().refreshControlModels("sdxl-union-promax")
+    expect(store.getState().pendingControlModelIds).toEqual([])
+    expect(store.getState().controlModelsCatalog?.[0]?.ready).toBe(true)
+    // The new file is in the ControlNet picker too.
+    expect(store.getState().controlNetModels).not.toBeNull()
+
+    // Already installed: nothing queued, nothing left pending.
+    host.ensureDownload.mockResolvedValueOnce({
+      status: "ready",
+      jobId: null,
+      message: null,
+    })
+    await store.getState().beginControlModelInstall("sdxl-union-promax")
+    expect(store.getState().pendingControlModelIds).toEqual([])
+
+    host.ensureDownload.mockRejectedValueOnce(new Error("offline"))
+    await store.getState().beginControlModelInstall("sd15-canny")
+    expect(store.getState().pendingControlModelIds).toEqual([])
+    expect(notifyHostError).toHaveBeenCalledWith(
+      expect.any(Error),
+      "ControlNet model install failed"
+    )
+
+    host.listControlModels.mockRejectedValueOnce(new Error("disk"))
+    await createTestStudioStore().getState().loadControlModels()
+    expect(notifyHostError).toHaveBeenCalledWith(
+      expect.any(Error),
+      "Couldn't list the ControlNet downloads",
+      { id: "control-image" }
+    )
+  })
+
+  it("uninstalls a catalog row and lists both again", async () => {
+    const store = readyStore()
+    store.setState({
+      controlModelsCatalog: [
+        makeControlModel({ id: "sd15-canny", name: "Canny" }),
+      ],
+    })
+    host.uninstallCatalogRow.mockResolvedValueOnce({ removed: 1, failed: [] })
+    await store.getState().beginControlModelUninstall("sd15-canny")
+    expect(host.uninstallCatalogRow).toHaveBeenCalledWith({
+      kind: "control-model",
+      id: "sd15-canny",
+    })
+    expect(host.listControlModels).toHaveBeenCalled()
+    expect(host.listModelFiles).toHaveBeenCalled()
+
+    host.uninstallCatalogRow.mockRejectedValueOnce(new Error("queued"))
+    store.setState({
+      controlModelsCatalog: [
+        makeControlModel({ id: "sd15-canny", name: "Canny" }),
+      ],
+    })
+    await store.getState().beginControlModelUninstall("sd15-canny")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      expect.any(Error),
+      "Couldn't uninstall Canny"
     )
   })
 

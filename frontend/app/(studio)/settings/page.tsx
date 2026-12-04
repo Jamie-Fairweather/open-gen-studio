@@ -17,10 +17,18 @@ function dropDeletedToolUpload() {
 }
 
 /**
- * Storage uninstalled an extra. The tools' cached Prompt Tools answer is checked again;
- * upscalers reload on their own `upscale://updated`.
+ * Storage uninstalled an extra. The tools' cached Prompt Tools answer is checked again, and
+ * the ControlNet lists load again; upscalers reload on their own `upscale://updated`.
  */
 function refreshUninstalledExtra(spec: DownloadSpec) {
+  if (spec.kind === "control-model") {
+    // Each load shows its own failure.
+    useStudioStore
+      .getState()
+      .refreshControlModels(spec.id)
+      .catch(() => {})
+    return
+  }
   if (spec.kind !== "prompt-tools") return
   // A failed check keeps the last answer; the tool checks again when it opens.
   useStudioStore

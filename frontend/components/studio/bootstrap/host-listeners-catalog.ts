@@ -26,6 +26,7 @@ const FAILED_TITLE: Record<DownloadSpec["kind"], string> = {
   blueprint: "Blueprint install failed",
   lora: "LoRA install failed",
   upscale: "Upscale install failed",
+  "control-model": "ControlNet model install failed",
   "prompt-tools": "Prompt Tools install failed",
   runtime: "ComfyUI install failed",
 }
@@ -54,6 +55,9 @@ export function readyToast(
       if (spec.id === "supir") return { title: "SUPIR ready" }
       if (spec.id.startsWith("supir-")) return { title: "SUPIR weights ready" }
       return { title: "Upscale model ready" }
+    case "control-model":
+      // `message` is the model's name.
+      return { title: "Model ready", description: p.message }
     case "prompt-tools":
     case "runtime":
       return null
@@ -94,6 +98,14 @@ export function registerCatalogListeners(
 ) {
   handles.add(
     onCatalogProgress((p) => {
+      if (p.spec.kind === "control-model") {
+        // A finished, failed or cancelled job may have left files: list both again (the
+        // ControlNet picker reads the folder, the catalog its install state). Each load
+        // shows its own failure.
+        getStore()
+          .refreshControlModels(p.spec.id)
+          .catch(() => {})
+      }
       if (p.spec.kind === "runtime") {
         runtimeInstallEnded(p, getStore)
       } else if (p.stage === "error") {

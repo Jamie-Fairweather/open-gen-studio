@@ -376,7 +376,7 @@ Today the UI calls image-specific commands (generate, Prompt Tools) and the host
 
 ### Next - ControlNet & polish
 
-- ControlNet: shipped for SD 1.5, SDXL (Pony, Illustrious), SD 3.5, Flux.1 and Qwen Image, as the arch profile's `controlnet` family (not a per-Blueprint flag). Next: preprocessors beyond edges (depth, pose), one-click ControlNet model downloads, and a style reference (IP-Adapter / Redux)
+- ControlNet: shipped for SD 1.5, SDXL (Pony, Illustrious), SD 3.5, Flux.1 and Qwen Image, as the arch profile's `controlnet` family (not a per-Blueprint flag). Depth, pose and line art can be made from a photo (`comfyui_controlnet_aux`, pinned and installed on first use), a pinned catalog downloads ControlNet models with one click (union models are told the control type), any gallery image can be the control image, and a style reference (IP-Adapter Plus on SD 1.5 / SDXL, Flux Redux on Flux.1) is the profile's `style_reference`. Next: ControlNet for Z-Image, Flux.2, Chroma, Krea 2 and Ideogram 4 where model patches exist
 - Auto-update, Official Catalog polish
 
 ### Later - Audio

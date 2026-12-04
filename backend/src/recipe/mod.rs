@@ -11,6 +11,7 @@ mod img2img;
 mod inpaint;
 mod lora;
 mod profile;
+mod style_reference;
 mod upscale_tail;
 mod values;
 
@@ -40,6 +41,10 @@ pub use img2img::{
 };
 pub use inpaint::typescript_inpaint_consts;
 pub use profile::{arch_profile, loras_compatible, typescript_profiles_const, ArchProfile};
+pub use style_reference::{
+    read_style_reference, set_style_reference_image, typescript_style_reference_consts,
+    StyleReference, StyleReferenceRequest, STYLE_REFERENCE_KEY,
+};
 pub(crate) use values::{main_model_sha256, value_f64, value_i64};
 
 use arch::{
@@ -53,7 +58,8 @@ use arch::{
 /// (txt2img), or the image `values.img2img` names (img2img, "Vary"), which a run stages into
 /// ComfyUI first ([`set_img2img_image`]), or only part of that image when it has a painted
 /// mask ([`set_img2img_mask`]) or an outpaint (inpaint). A `values.controlnet` control image
-/// (staged the same way, [`set_controlnet_image`]) steers the sampler on archs that take one.
+/// (staged the same way, [`set_controlnet_image`]) steers the sampler on archs that take one,
+/// and a `values.styleReference` picture ([`set_style_reference_image`]) lends it its look.
 /// Number settings are checked against the Blueprint's control ranges first
 /// ([`check_values`]), so a negative seed or 0 steps fails here, not in ComfyUI.
 pub fn compile(manifest: &ManifestFile, values: &HashMap<String, Value>) -> Result<Value, String> {
@@ -116,6 +122,7 @@ fn compile_recipe(
 
     let profile = arch_profile(arch);
     controlnet::check_controlnet(&profile, values)?;
+    style_reference::check_style_reference(&profile, values)?;
     match arch {
         RecipeArch::ZImage => compile_z_image(manifest, values, &profile),
         RecipeArch::Krea2 => compile_krea2(manifest, values, &profile),
@@ -149,6 +156,24 @@ pub fn controlnet_request(
     controlnet::check_controlnet(&arch_profile(arch), values)
 }
 
+/// Read a generate's style reference (`values.styleReference`) and the way `manifest`'s arch
+/// takes it, so a queued job fails at once rather than when its turn comes. `None` when the
+/// job has none.
+///
+/// # Errors
+/// When the request is not valid, or the Blueprint's arch takes no style reference.
+pub fn style_reference_request(
+    manifest: &ManifestFile,
+    values: &HashMap<String, Value>,
+) -> Result<Option<(StyleReferenceRequest, StyleReference)>, String> {
+    if read_style_reference(values)?.is_none() {
+        return Ok(None);
+    }
+    let arch = RecipeArch::parse(&manifest.arch)
+        .ok_or_else(|| format!("unsupported arch '{}'", manifest.arch))?;
+    style_reference::check_style_reference(&arch_profile(arch), values)
+}
+
 /// Compile an Upscale job: load an existing image and run the upscale tail on it, with no
 /// sampling. `values.upscale` must be resolved and name the image
 /// ([`crate::upscale::set_source_image`]).
@@ -156,8 +181,8 @@ pub fn controlnet_request(
 /// Ultimate SD Upscale refines each tile with the Blueprint's models, prompt and seed, so it
 /// compiles the Blueprint's recipe (`manifest`, the one that made the image) and keeps only
 /// the nodes the refine reads. A plain upscale model or SUPIR needs no Blueprint. The image
-/// is refined as it is: an img2img start image or a ControlNet control image in the values
-/// (the image was made with one) is not loaded, and an img2img-only Blueprint refines like
+/// is refined as it is: an img2img start image, a ControlNet control image or a style
+/// reference in the values (the image was made with one) is not loaded, and an img2img-only Blueprint refines like
 /// any other.
 ///
 /// # Errors
@@ -177,6 +202,7 @@ pub fn compile_upscale(
             let mut values = values.clone();
             values.remove(IMG2IMG_KEY);
             values.remove(CONTROLNET_KEY);
+            values.remove(STYLE_REFERENCE_KEY);
             compile_recipe(manifest, &values)
         }
         _ => upscale_tail::compile_image_upscale(values, &opts),

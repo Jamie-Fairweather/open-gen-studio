@@ -17,6 +17,8 @@ import {
   installingUpscaleId,
   isPromptToolsJob,
   liveUpscaleIds,
+  liveControlModelIds,
+  controlModelIdOf,
   loraKeyOf,
   nextPendingUpscaleIds,
   queuedBlueprintIds,
@@ -431,6 +433,18 @@ describe("snapshot + uninstall helpers", () => {
       ],
     }
     expect([...liveUpscaleIds({ active: null, queued: [] })]).toEqual([])
+    // ControlNet and style rows: active, queued and paused all count as busy.
+    expect([
+      ...liveControlModelIds({
+        active: job({ kind: "control-model", id: "c1" }),
+        queued: [
+          job({ kind: "control-model", id: "c2" }),
+          job({ kind: "upscale", id: "m2" }),
+        ],
+        paused: [job({ kind: "control-model", id: "c3" })],
+      }),
+    ]).toEqual(["c1", "c2", "c3"])
+    expect(controlModelIdOf(job({ kind: "upscale", id: "x" }))).toBeNull()
     expect([...liveUpscaleIds(up)].toSorted()).toEqual(["m1", "m2"])
     expect(nextPendingUpscaleIds(["m1", "m2", "other"], up)).toEqual(["other"])
     expect(addPendingUpscaleId(["u1"], "u1")).toEqual(["u1"])

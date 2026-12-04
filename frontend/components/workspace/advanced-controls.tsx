@@ -9,6 +9,10 @@ import {
   type ControlNetControlsProps,
 } from "./controlnet-controls"
 import { RefineControls } from "./refine-controls"
+import {
+  StyleReferenceControls,
+  type StyleReferenceControlsProps,
+} from "./style-reference-controls"
 import { Button } from "@/components/ui/button"
 import {
   Frame,
@@ -146,10 +150,12 @@ type AdvancedControlsProps = {
   refineHeight?: number
   /** The ControlNet frame's state and handlers; omitted: no ControlNet frame (not the Image tab). */
   controlNet?: ControlNetControlsProps
+  /** The style reference frame's state and handlers; omitted: no style frame (not the Image tab). */
+  styleReference?: StyleReferenceControlsProps
 }
 
 /**
- * Advanced rail body: sampling/seed, leftover blueprint controls, ControlNet, Refine, and
+ * Advanced rail body: sampling/seed, leftover blueprint controls, ControlNet, style reference, Refine, and
  * LoRA stack.
  * Everything stays editable while jobs run, wait or are paused: each job keeps the values
  * it was queued with.
@@ -193,6 +199,7 @@ export function AdvancedControls({
   refineWidth,
   refineHeight,
   controlNet,
+  styleReference,
 }: AdvancedControlsProps) {
   const idPrefix = useId()
   const seedControl = controls.find((c) => c.id === "seed")
@@ -424,6 +431,8 @@ export function AdvancedControls({
 
       {controlNet ? <ControlNetControls {...controlNet} /> : null}
 
+      {styleReference ? <StyleReferenceControls {...styleReference} /> : null}
+
       {showRefine ? (
         <RefineControls
           enabled={upscaleEnabled}
@@ -465,7 +474,11 @@ export function AdvancedControls({
         />
       ) : null}
 
-      {controls.length === 0 && !supportsLoras && !showRefine && !controlNet ? (
+      {controls.length === 0 &&
+      !supportsLoras &&
+      !showRefine &&
+      !controlNet &&
+      !styleReference ? (
         <p className="text-xs text-muted-foreground">
           No advanced controls for this blueprint.
         </p>

@@ -52,6 +52,7 @@ function defaultImpls() {
     listLoras: async () => [],
     listBrokenLoras: async () => [],
     listUpscalers: async () => [],
+    listControlModels: async () => [],
     listRuntimes: async () => [],
     listSettings: async () => ({}),
     getBlueprint: async (id: string) => makeBlueprintDetail({ id }),

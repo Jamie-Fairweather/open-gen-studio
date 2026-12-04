@@ -17,6 +17,7 @@ import type {
   ProviderTokenStatus,
   RuntimeInstall,
   UpscaleModelInfo,
+  ControlModelInfo,
 } from "@/lib/host"
 
 /** A complete `Job`; pass only the fields a test cares about. */
@@ -203,6 +204,24 @@ export function makeUpscaler(
     scale: 4,
     kind: "sr",
     ready: true,
+    ...partial,
+  }
+}
+
+/** A ControlNet catalog row for SDXL that reads edges, not installed. */
+export function makeControlModel(
+  partial: Partial<ControlModelInfo> = {}
+): ControlModelInfo {
+  return {
+    id: "sdxl-union-promax",
+    name: "SDXL Union ProMax",
+    description: "One model for every type",
+    kind: "controlnet",
+    family: "sdxl",
+    controlTypes: ["canny"],
+    styleReference: null,
+    filename: "union.safetensors",
+    ready: false,
     ...partial,
   }
 }

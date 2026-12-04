@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use super::portable::{nvidia_variant_for, primary_adapter};
+use super::support::{is_integrated, pick_vendor, unsupported_reason};
 use super::types::{GpuAdapter, GpuInfo, GpuVendor};
 
 /// Probes must not hang install/onboarding (VMs / broken nvidia-smi are common).
@@ -39,6 +40,7 @@ fn probe_gpus() -> GpuInfo {
             nvidia_variant: None,
             adapters: vec![],
             needs_vendor_choice: false,
+            unsupported_reason: None,
             error: Some("GPU detection is Windows-only".into()),
         }
     }
@@ -121,7 +123,7 @@ fn find_unclaimed(adapters: &[GpuAdapter], claimed: &[bool], row: &GpuAdapter) -
 /// Same card named by two probes: equal once case, punctuation and brand words are ignored
 /// ("NVIDIA GeForce RTX 4080 SUPER" = "RTX 4080 SUPER"). Every model word counts, so
 /// "RTX 4080" is not "RTX 4080 SUPER" and "RTX 3060" is not "RTX 3060 Ti".
-fn names_loosely_match(a: &str, b: &str) -> bool {
+pub(super) fn names_loosely_match(a: &str, b: &str) -> bool {
     let a = model_tokens(a);
     !a.is_empty() && a == model_tokens(b)
 }
@@ -135,8 +137,14 @@ fn model_tokens(name: &str) -> Vec<String> {
         .collect()
 }
 
-fn summarize_adapters(adapters: Vec<GpuAdapter>) -> GpuInfo {
-    if adapters.is_empty() {
+/// Fill in each card's integrated / unsupported flags and pick the vendor setup uses (see
+/// [`pick_vendor`]): the user is only asked when two vendors each have a usable discrete card.
+fn summarize_adapters(mut adapters: Vec<GpuAdapter>) -> GpuInfo {
+    for a in &mut adapters {
+        a.integrated = is_integrated(a);
+        a.unsupported_reason = unsupported_reason(a);
+    }
+    let Some(pick) = pick_vendor(&adapters) else {
         return GpuInfo {
             available: false,
             name: None,
@@ -146,35 +154,23 @@ fn summarize_adapters(adapters: Vec<GpuAdapter>) -> GpuInfo {
             nvidia_variant: None,
             adapters,
             needs_vendor_choice: false,
+            unsupported_reason: None,
             error: Some("No supported GPU detected".into()),
         };
-    }
+    };
 
-    let mut vendors: Vec<GpuVendor> = Vec::new();
-    for a in &adapters {
-        if !vendors.contains(&a.vendor) {
-            vendors.push(a.vendor);
-        }
-    }
-    let needs_vendor_choice = vendors.len() >= 2;
-
-    // Representative: prefer NVIDIA, then AMD, then Intel; that vendor's primary card.
-    let preferred_vendor = [GpuVendor::Nvidia, GpuVendor::Amd, GpuVendor::Intel]
-        .into_iter()
-        .find(|v| vendors.contains(v))
-        .unwrap_or(adapters[0].vendor);
-
-    let rep = primary_adapter(&adapters, preferred_vendor).unwrap_or(&adapters[0]);
+    let rep = primary_adapter(&adapters, pick.vendor).unwrap_or(&adapters[0]);
 
     GpuInfo {
         available: true,
         name: Some(rep.name.clone()),
         memory_total: rep.memory_total.clone(),
         driver_version: rep.driver_version.clone(),
-        vendor: Some(preferred_vendor),
+        vendor: Some(pick.vendor),
         nvidia_variant: nvidia_variant_for(&adapters),
         adapters,
-        needs_vendor_choice,
+        needs_vendor_choice: pick.needs_choice,
+        unsupported_reason: pick.unsupported,
         error: None,
     }
 }
@@ -210,6 +206,8 @@ fn detect_nvidia_adapters() -> Vec<GpuAdapter> {
                 driver_version: parts.get(2).cloned().filter(|s| !s.is_empty()),
                 compute_cap: parts.get(3).cloned().filter(|s| !s.is_empty()),
                 cuda_version: None,
+                integrated: false,
+                unsupported_reason: None,
             })
         })
         .collect()
@@ -380,6 +378,8 @@ fn parse_wmi_json(text: &str) -> Vec<GpuAdapter> {
             driver_version,
             compute_cap: None,
             cuda_version: None,
+            integrated: false,
+            unsupported_reason: None,
         });
     }
     adapters
@@ -484,6 +484,8 @@ fn detect_dxgi_adapters() -> Vec<GpuAdapter> {
             driver_version: None,
             compute_cap: None,
             cuda_version: None,
+            integrated: false,
+            unsupported_reason: None,
         });
     }
     adapters
@@ -657,6 +659,8 @@ mod tests {
             driver_version: None,
             compute_cap: None,
             cuda_version: None,
+            integrated: false,
+            unsupported_reason: None,
         }
     }
 
@@ -752,12 +756,42 @@ mod tests {
         ]);
         assert_eq!(info.name.as_deref(), Some("NVIDIA GeForce RTX 4090"));
         assert_eq!(info.nvidia_variant, Some(NvidiaVariant::Modern));
-        assert!(info.needs_vendor_choice);
 
         let old_only = summarize_adapters(vec![GpuAdapter {
             cuda_version: Some("13.0".into()),
             ..smi("NVIDIA GeForce GTX 1080", "8192 MiB", "6.1")
         }]);
         assert_eq!(old_only.nvidia_variant, Some(NvidiaVariant::Cu126));
+    }
+
+    #[test]
+    fn an_igpu_next_to_a_discrete_card_is_flagged_and_never_asks() {
+        let info = summarize_adapters(vec![
+            adapter(
+                GpuVendor::Intel,
+                "Intel(R) UHD Graphics 770",
+                Some("128 MiB"),
+            ),
+            smi("NVIDIA GeForce RTX 4060 Laptop GPU", "8188 MiB", "8.9"),
+        ]);
+        assert_eq!(info.vendor, Some(GpuVendor::Nvidia));
+        assert!(!info.needs_vendor_choice);
+        assert_eq!(info.unsupported_reason, None);
+        assert!(info.adapters[0].integrated);
+        assert!(info.adapters[0].unsupported_reason.is_some());
+        assert!(!info.adapters[1].integrated);
+        assert_eq!(info.adapters[1].unsupported_reason, None);
+    }
+
+    #[test]
+    fn an_intel_uhd_only_pc_is_flagged_before_download() {
+        let info = summarize_adapters(vec![adapter(
+            GpuVendor::Intel,
+            "Intel(R) UHD Graphics 620",
+            Some("128 MiB"),
+        )]);
+        assert!(info.available);
+        assert_eq!(info.vendor, Some(GpuVendor::Intel));
+        assert!(info.unsupported_reason.is_some());
     }
 }

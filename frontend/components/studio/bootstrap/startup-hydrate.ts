@@ -309,12 +309,15 @@ export async function runStartupLoad(
     const settings = await settingsP.catch(() => null)
     if (!settings) return
     const savedVendor = settings[SETTING_GPU_VENDOR]?.trim() || ""
-    if (gpuInfo.available && gpuInfo.adapters.length > 0) {
-      const vendors = [...new Set(gpuInfo.adapters.map((a) => a.vendor))]
-      if (vendors.length === 1 && !savedVendor) {
-        void setSetting(SETTING_GPU_VENDOR, vendors[0]).catch(() => {})
-      }
-      // Mixed vendors: OnboardingOverlay owns first-run GPU pick (not GpuVendorDialog).
+    // No pick needed (one vendor, or an iGPU next to a discrete card): save the vendor
+    // detection chose. Two discrete vendors: OnboardingOverlay owns the first-run pick.
+    if (
+      gpuInfo.available &&
+      gpuInfo.vendor &&
+      !gpuInfo.needsVendorChoice &&
+      !savedVendor
+    ) {
+      void setSetting(SETTING_GPU_VENDOR, gpuInfo.vendor).catch(() => {})
     }
   })
 

@@ -7,8 +7,10 @@ export {
   MIN_VRAM_GB,
   REC_RAM_GB,
   REC_VRAM_GB,
+  belowHardwareFloor,
   bytesToGb,
   forceOnboardingSpecs,
+  gpuUnsupportedReason,
   formatSpecGb,
   hasInstalledOfficialBlueprint,
   isComfyInstallFailed,
@@ -31,6 +33,7 @@ export {
   vramBytesFromGpu,
 } from "./helpers"
 export type {
+  FirstRunCatalogRow,
   PlanFirstRunInstallInput,
   PlanFirstRunInstallResult,
   ResumeFirstRunInput,

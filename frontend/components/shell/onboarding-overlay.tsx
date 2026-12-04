@@ -20,8 +20,10 @@ import { useStudioStore } from "@/components/studio/store"
 import { useMediaQuery } from "@/hooks/use-media-query"
 import { useModalLayer } from "@/hooks/use-modal-layer"
 import {
+  bytesToGb,
   firstRunBackStep,
   firstRunWizardTransition,
+  gpuUnsupportedReason,
   isComfyInstalling,
   mergeSystemSpecs,
   needsOnboarding,
@@ -66,6 +68,7 @@ export function OnboardingOverlay() {
   const blueprintsError = useStudioStore((s) => s.blueprintsError)
   const reloadBlueprints = useStudioStore((s) => s.reloadBlueprints)
   const blueprints = useStudioStore((s) => s.blueprints)
+  const sizesProbing = useStudioStore((s) => s.sizesProbing)
   const runtimes = useStudioStore((s) => s.runtimes)
   const gpu = useStudioStore((s) => s.gpu)
   const hasHfToken = useStudioStore((s) => s.hasHfToken)
@@ -187,6 +190,7 @@ export function OnboardingOverlay() {
     hasHfToken,
   }
   const catalog = officialBlueprintsForOnboarding(blueprints)
+  const vramGb = bytesToGb(systemSpecs?.vramBytes)
 
   /** Move the wizard and save the new step (a Blueprint pick alone isn't saved). */
   async function send(event: FirstRunWizardEvent) {
@@ -215,7 +219,7 @@ export function OnboardingOverlay() {
         prev,
         {
           type: "select-blueprint",
-          blueprintId: pickFirstRunBlueprintId(fresh, prev.blueprintId),
+          blueprintId: pickFirstRunBlueprintId(fresh, prev.blueprintId, vramGb),
         },
         wizardContext
       )
@@ -230,6 +234,7 @@ export function OnboardingOverlay() {
         return (
           <SpecsStep
             systemSpecs={systemSpecs}
+            gpuProblem={gpuUnsupportedReason(gpu)}
             onContinue={() => void send({ type: "continue" })}
           />
         )
@@ -259,6 +264,8 @@ export function OnboardingOverlay() {
           <BlueprintStep
             catalog={catalog}
             catalogError={blueprintsError}
+            vramGb={vramGb}
+            sizesProbing={sizesProbing}
             selectedId={wizard.blueprintId}
             onSelect={(id) =>
               void send({ type: "select-blueprint", blueprintId: id })

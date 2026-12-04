@@ -85,6 +85,7 @@ function gpu(partial: Partial<GpuInfo> & { adapters: GpuAdapter[] }): GpuInfo {
     vendor: "nvidia",
     nvidiaVariant: "modern",
     needsVendorChoice: false,
+    unsupportedReason: null,
     error: null,
     ...partial,
   }
@@ -97,6 +98,8 @@ const nvidiaAdapter: GpuAdapter = {
   driverVersion: "560",
   computeCap: null,
   cudaVersion: null,
+  integrated: false,
+  unsupportedReason: null,
 }
 
 const amdAdapter: GpuAdapter = {
@@ -106,6 +109,8 @@ const amdAdapter: GpuAdapter = {
   driverVersion: null,
   computeCap: null,
   cudaVersion: null,
+  integrated: false,
+  unsupportedReason: null,
 }
 
 describe("SettingsGpuCard", () => {

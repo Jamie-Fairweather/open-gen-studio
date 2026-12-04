@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { render, screen } from "@testing-library/react"
+import { render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { Blueprint } from "@/lib/host"
 
@@ -225,5 +225,38 @@ describe("BlueprintPickerDialog", () => {
     await user.click(screen.getByRole("button", { name: /^Uninstall$/i }))
     expect(screen.getByText(/Uninstall blueprint\?/)).toBeTruthy()
     expect(screen.queryByText("Last Official Blueprint")).toBeNull()
+  })
+
+  it("compares each card's VRAM need with the detected GPU", () => {
+    const props = {
+      open: true,
+      onOpenChange: () => {},
+      blueprints: [
+        bp({ id: "small", name: "Small", minimumVramGb: 8 }),
+        bp({ id: "big", name: "Big", minimumVramGb: 16 }),
+        bp({ id: "unknown", name: "Unknown", minimumVramGb: null }),
+      ],
+      selectedId: null,
+      installingId: null,
+      sizesProbing: false,
+      onSelect: () => {},
+      onInstall: () => {},
+      onUninstall: () => {},
+    }
+    const { rerender } = render(
+      <BlueprintPickerDialog {...props} vramGb={8188 / 1024} />
+    )
+    const card = (name: string) =>
+      screen.getByRole("heading", { name }).closest("article")!
+    expect(within(card("Small")).getByText("Fits your GPU")).toBeTruthy()
+    expect(within(card("Big")).getByText("Needs more VRAM")).toBeTruthy()
+    expect(within(card("Big")).getByText(/16 GB VRAM/)).toBeTruthy()
+    expect(within(card("Unknown")).queryByText(/your GPU|more VRAM/)).toBeNull()
+
+    // VRAM unknown: requirement text stays, badges go.
+    rerender(<BlueprintPickerDialog {...props} />)
+    expect(screen.queryByText("Fits your GPU")).toBeNull()
+    expect(screen.queryByText("Needs more VRAM")).toBeNull()
+    expect(within(card("Small")).getByText(/8 GB VRAM/)).toBeTruthy()
   })
 })

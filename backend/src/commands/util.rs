@@ -27,7 +27,8 @@ pub(crate) fn now_secs() -> i64 {
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SystemSpecs {
-    /// Total physical RAM in bytes, when detectable.
+    /// Installed RAM in bytes (what the PC was sold with, not Windows' slightly smaller
+    /// usable total), when detectable.
     pub ram_bytes: Option<u64>,
     /// Best-effort VRAM in bytes from the preferred GPU adapter.
     pub vram_bytes: Option<u64>,
@@ -92,9 +93,22 @@ fn parse_memory_to_bytes(raw: Option<&str>) -> Option<u64> {
     Some(bytes as u64)
 }
 
+/// RAM the user bought: installed memory from the firmware tables. Windows' usable total
+/// (`GlobalMemoryStatusEx`) leaves out what the firmware and an iGPU reserve, so a 16 GB PC
+/// reads about 15.6 GiB there; it is only the fallback (some VMs have no firmware tables).
 #[cfg(windows)]
 fn system_ram_bytes() -> Option<u64> {
-    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    use windows::Win32::System::SystemInformation::{
+        GetPhysicallyInstalledSystemMemory, GlobalMemoryStatusEx, MEMORYSTATUSEX,
+    };
+    let mut installed_kib = 0u64;
+    // SAFETY: the pointer is to a live local u64 the call writes once.
+    if unsafe { GetPhysicallyInstalledSystemMemory(&mut installed_kib) }.is_ok()
+        && installed_kib > 0
+    {
+        return Some(installed_kib * 1024);
+    }
+    // SAFETY: `dwLength` is set to the struct size the call expects; the struct is local.
     unsafe {
         let mut status = MEMORYSTATUSEX {
             dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,

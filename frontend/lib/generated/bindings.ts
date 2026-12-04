@@ -459,6 +459,10 @@ export type GpuAdapter = {
   driverVersion: string | null
   computeCap: string | null
   cudaVersion: string | null
+  /**  Built into the CPU (shares system memory). Setup prefers a discrete card over it. */
+  integrated: boolean
+  /**  Why no ComfyUI build can run on this card; unset when one can or the name is unknown. */
+  unsupportedReason: string | null
 }
 
 export type GpuInfo = {
@@ -466,11 +470,23 @@ export type GpuInfo = {
   name: string | null
   memoryTotal: string | null
   driverVersion: string | null
+  /**
+   *  The vendor setup uses without asking (or pre-selects when it asks): a usable discrete
+   *  card first, then NVIDIA, AMD, Intel.
+   */
   vendor: GpuVendor | null
   nvidiaVariant: NvidiaVariant | null
   adapters: GpuAdapter[]
-  /**  True when ≥2 distinct vendors are present (caller checks persisted choice). */
+  /**
+   *  True when two or more vendors each have a usable discrete card, so the user picks one
+   *  (caller checks the persisted choice). An iGPU next to a discrete card never asks.
+   */
   needsVendorChoice: boolean
+  /**
+   *  Set when no card of `vendor` can run its ComfyUI build, so setup warns before
+   *  downloading it.
+   */
+  unsupportedReason: string | null
   error: string | null
 }
 
@@ -903,7 +919,10 @@ export type SetDataDirResult = {
 }
 
 export type SystemSpecs = {
-  /**  Total physical RAM in bytes, when detectable. */
+  /**
+   *  Installed RAM in bytes (what the PC was sold with, not Windows' slightly smaller
+   *  usable total), when detectable.
+   */
   ramBytes: number | null
   /**  Best-effort VRAM in bytes from the preferred GPU adapter. */
   vramBytes: number | null

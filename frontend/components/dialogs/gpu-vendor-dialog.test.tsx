@@ -1,10 +1,18 @@
 /** @vitest-environment jsdom */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 import type { GpuAdapter } from "@/lib/host"
 import {
   GpuVendorDialog,
+  isExperimentalVendor,
+  isRecommendedOption,
   parseMemoryMib,
   vendorOptionsFromAdapters,
 } from "./gpu-vendor-dialog"
@@ -21,6 +29,8 @@ function adapter(
     driverVersion: null,
     computeCap: null,
     cudaVersion: null,
+    integrated: false,
+    unsupportedReason: null,
   }
 }
 
@@ -51,6 +61,79 @@ describe("vendorOptionsFromAdapters", () => {
     ])
     expect(opts.map((o) => o.vendor)).toEqual(["nvidia", "amd", "intel"])
     expect(opts[0]?.adapter.name).toBe("NV big")
+  })
+
+  it("puts NVIDIA first even when AMD has more VRAM", () => {
+    const opts = vendorOptionsFromAdapters([
+      adapter("amd", "24 GB", "RX 7900 XTX"),
+      adapter("nvidia", "12 GB", "RTX 3060"),
+    ])
+    expect(opts.map((o) => o.vendor)).toEqual(["nvidia", "amd"])
+  })
+
+  it("ranks usable discrete cards above iGPUs and unsupported cards", () => {
+    const opts = vendorOptionsFromAdapters([
+      {
+        ...adapter("amd", "512 MiB", "AMD Radeon(TM) Graphics"),
+        integrated: true,
+      },
+      adapter("intel", "12 GB", "Arc B580"),
+      {
+        ...adapter("nvidia", "4 GB", "GTX 780"),
+        unsupportedReason: "Too old.",
+      },
+    ])
+    expect(opts.map((o) => o.vendor)).toEqual(["intel", "amd", "nvidia"])
+  })
+
+  it("stands a vendor in with its usable discrete card", () => {
+    const opts = vendorOptionsFromAdapters([
+      { ...adapter("intel", "16 GB", "Arc 140V"), integrated: true },
+      adapter("intel", "8 GB", "Arc A750"),
+    ])
+    expect(opts[0]?.adapter.name).toBe("Arc A750")
+  })
+})
+
+describe("GPU vendor options", () => {
+  it("marks AMD and Intel experimental, and unsupported cards as such", () => {
+    const options = vendorOptionsFromAdapters([
+      adapter("nvidia", "12 GB", "RTX 3060"),
+      adapter("amd", "24 GB", "RX 7900 XTX"),
+      {
+        ...adapter("intel", "128 MiB", "UHD 770"),
+        unsupportedReason: "UHD can't run it.",
+      },
+    ])
+    render(
+      <GpuVendorDialog
+        open
+        onOpenChange={() => {}}
+        options={options}
+        onConfirm={async () => {}}
+      />
+    )
+    expect(screen.getAllByText("Experimental")).toHaveLength(2)
+    expect(
+      within(screen.getByRole("button", { name: /NVIDIA/ })).getByText(
+        "Recommended"
+      )
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText("Not supported: UHD can't run it.")
+    ).toBeInTheDocument()
+  })
+
+  it("recommends nothing when even the best card can't run a build", () => {
+    const options = vendorOptionsFromAdapters([
+      { ...adapter("intel", null, "UHD 620"), unsupportedReason: "No." },
+    ])
+    expect(isRecommendedOption(options, 0)).toBe(false)
+    expect(
+      isRecommendedOption(vendorOptionsFromAdapters([adapter("amd", null)]), 0)
+    ).toBe(true)
+    expect(isExperimentalVendor("nvidia")).toBe(false)
+    expect(isExperimentalVendor("amd")).toBe(true)
   })
 })
 

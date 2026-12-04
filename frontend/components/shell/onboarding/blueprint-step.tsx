@@ -2,22 +2,32 @@
 
 import { useState } from "react"
 import { ImageIcon } from "lucide-react"
+import { VramFitBadge } from "@/components/libraries/vram-fit-badge"
 import { OnboardingErrorAlert } from "@/components/shell/onboarding-error-alert"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { partitionRecommended, recommendedBlurb } from "@/lib/first-run"
+import { formatBytes } from "@/lib/format"
+import {
+  blueprintVramFit,
+  vramRequirementLabel,
+  type VramFit,
+} from "@/lib/hardware-fit"
 import { gallerySrc, type Blueprint } from "@/lib/host"
 import { cn } from "@/lib/utils"
 import { SelectionMark } from "./option-card"
 import { OnboardingStepFrame, useStageBusy } from "./step-frame"
 
 /**
- * Blueprint step: pick the first Official Blueprint to install. An empty Catalog shows
- * its load error with Retry instead of an empty grid.
+ * Blueprint step: pick the first Official Blueprint to install. Each card shows its
+ * download size, VRAM need and whether it fits the detected GPU; Recommended only lists
+ * picks that fit. An empty Catalog shows its load error with Retry instead of an empty grid.
  */
 export function BlueprintStep({
   catalog,
   catalogError,
+  vramGb,
+  sizesProbing,
   selectedId,
   onSelect,
   onRetryCatalog,
@@ -26,6 +36,10 @@ export function BlueprintStep({
 }: {
   catalog: Blueprint[]
   catalogError: string | null
+  /** Detected VRAM in GB; null when unknown (no fit badges, every featured pick shown). */
+  vramGb: number | null
+  /** Download sizes are still being looked up. */
+  sizesProbing: boolean
   selectedId: string | null
   onSelect: (id: string) => void
   /** Reload the Catalog; resolves once it is done (whether or not it worked). */
@@ -35,7 +49,8 @@ export function BlueprintStep({
 }) {
   const stageBusy = useStageBusy()
   const [retrying, setRetrying] = useState(false)
-  const { recommended, rest } = partitionRecommended(catalog)
+  const { recommended, rest } = partitionRecommended(catalog, vramGb)
+  const card = { vramGb, sizesProbing, selectedId, onSelect }
 
   async function retry() {
     setRetrying(true)
@@ -68,7 +83,9 @@ export function BlueprintStep({
     >
       <div className="flex min-h-0 flex-1 flex-col gap-3">
         <p className="shrink-0 text-center text-sm text-muted-foreground">
-          Official Blueprints only. Start with a recommended pick.
+          {recommended.length > 0 || catalog.length === 0
+            ? "Official Blueprints only. Start with a recommended pick."
+            : "Official Blueprints only. None of our usual picks fit your GPU, so choose one marked “Fits your GPU”."}
           <br />
           You can install more later from the library.
         </p>
@@ -102,17 +119,15 @@ export function BlueprintStep({
                 <BlueprintGridSection
                   title="Recommended"
                   items={recommended}
-                  selectedId={selectedId}
-                  onSelect={onSelect}
                   blurbFor={recommendedBlurb}
+                  {...card}
                 />
               ) : null}
               {rest.length > 0 ? (
                 <BlueprintGridSection
                   title="More Official"
                   items={rest}
-                  selectedId={selectedId}
-                  onSelect={onSelect}
+                  {...card}
                 />
               ) : null}
             </div>
@@ -126,12 +141,16 @@ export function BlueprintStep({
 function BlueprintGridSection({
   title,
   items,
+  vramGb,
+  sizesProbing,
   selectedId,
   onSelect,
   blurbFor,
 }: {
   title: string
   items: Blueprint[]
+  vramGb: number | null
+  sizesProbing: boolean
   selectedId: string | null
   onSelect: (id: string) => void
   blurbFor?: (id: string) => string | null
@@ -147,6 +166,8 @@ function BlueprintGridSection({
             key={bp.id}
             bp={bp}
             description={blurbFor?.(bp.id) ?? bp.description}
+            fit={blueprintVramFit(bp.minimumVramGb, vramGb)}
+            sizesProbing={sizesProbing}
             selected={selectedId === bp.id}
             onSelect={() => onSelect(bp.id)}
           />
@@ -159,14 +180,26 @@ function BlueprintGridSection({
 function BlueprintChoice({
   bp,
   description,
+  fit,
+  sizesProbing,
   selected,
   onSelect,
 }: {
   bp: Blueprint
   description: string
+  fit: VramFit | null
+  sizesProbing: boolean
   selected: boolean
   onSelect: () => void
 }) {
+  const facts = [
+    bp.totalSizeBytes != null
+      ? `${formatBytes(bp.totalSizeBytes)} download`
+      : sizesProbing
+        ? "Checking size…"
+        : null,
+    vramRequirementLabel(bp.minimumVramGb),
+  ].filter(Boolean)
   return (
     <button
       type="button"
@@ -201,12 +234,21 @@ function BlueprintChoice({
             className="absolute top-2 right-2 size-5 shadow-sm"
           />
         ) : null}
+        <VramFitBadge
+          fit={fit}
+          className="absolute bottom-2 left-2 backdrop-blur-sm"
+        />
       </span>
       <span className="flex flex-col gap-0.5 p-2.5">
         <span className="line-clamp-1 text-sm font-medium">{bp.name}</span>
         {description ? (
           <span className="line-clamp-2 text-xs text-muted-foreground">
             {description}
+          </span>
+        ) : null}
+        {facts.length > 0 ? (
+          <span className="font-mono text-[11px] text-muted-foreground">
+            {facts.join(" · ")}
           </span>
         ) : null}
       </span>

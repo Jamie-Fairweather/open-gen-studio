@@ -171,10 +171,7 @@ fn render(facts: &Facts) -> String {
     ));
     out.push_str(facts.comfy_log.as_deref().unwrap_or("(no ComfyUI log yet)"));
     out.push_str(&format!(
-        "
-
---- Previous ComfyUI log (last {COMFY_LOG_LINES} lines) ---
-"
+        "\n\n--- Previous ComfyUI log (last {COMFY_LOG_LINES} lines) ---\n"
     ));
     out.push_str(
         facts
@@ -320,10 +317,7 @@ mod tests {
         assert!(report.contains("(no ComfyUI log yet)"));
         // The log of the start before this one, where a crash before a restart is kept.
         let previous = report
-            .split_once(
-                "--- Previous ComfyUI log (last 60 lines) ---
-",
-            )
+            .split_once("--- Previous ComfyUI log (last 60 lines) ---\n")
             .map(|(_, rest)| rest);
         assert_eq!(
             previous,
@@ -342,6 +336,7 @@ mod tests {
             compute_cap: None,
             cuda_version: None,
             integrated: false,
+            cuda_index: None,
             unsupported_reason: reason.map(Into::into),
         }
     }
@@ -386,9 +381,7 @@ mod tests {
         });
         assert!(
             report.contains(&format!(
-                "GPU: Radeon RX 580 · 3 adapters
-GPU not supported: {old_amd}
-"
+                "GPU: Radeon RX 580 · 3 adapters\nGPU not supported: {old_amd}\n"
             )),
             "{report}"
         );

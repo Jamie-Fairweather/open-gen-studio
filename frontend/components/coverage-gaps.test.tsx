@@ -432,7 +432,6 @@ describe("coverage gaps", () => {
         onLoraStackChange={vi.fn()}
         loraInstallingKey={null}
         loraQueuedKeys={[]}
-        generating={false}
         onOpenLoraLibrary={vi.fn()}
         onInstallLoraVariant={vi.fn()}
         showInstallHint={false}
@@ -486,8 +485,7 @@ describe("coverage gaps", () => {
         onNegativeChange={vi.fn()}
         canGenerate
         studioLabel="Image"
-        generating={false}
-        genStep={null}
+        lane={{ state: "idle", message: null, step: null, max: null }}
         blueprintName="BP"
         onOpenBlueprintPicker={vi.fn()}
         hasSizeControls

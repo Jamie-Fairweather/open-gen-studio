@@ -5,7 +5,6 @@ import {
   onJobsUpdated,
 } from "@/lib/host"
 import {
-  applyJobQueueSnapshot,
   finishGenerateJob,
   planGenerateJobUpdate,
   planGenerateProgress,
@@ -69,6 +68,18 @@ export function registerJobListeners(
       const plan = planGenerateProgress(p)
       if (plan.action === "runtime-start") {
         notifyProgress("runtime", "Starting runtime", plan.message)
+        getStore().setGenStatus({ jobId: plan.jobId, message: plan.message })
+        return
+      }
+      if (plan.action === "status") {
+        notifyDismiss("runtime")
+        getStore().setGenStatus({ jobId: plan.jobId, message: plan.message })
+        return
+      }
+      if (plan.action === "paused") {
+        // The lane turns `paused` from jobs://queue; drop the frozen step.
+        notifyDismiss("runtime")
+        getStore().dropGenProgress(plan.jobId)
         return
       }
       if (plan.action === "dismiss-runtime") {
@@ -104,8 +115,12 @@ export function registerJobListeners(
     })
   )
 
+  // The generate lane (running, paused, queued) is read from `jobQueue`, so the
+  // first load restores it after a restart just like a live update does.
+  // `receiveJobQueue` drops a snapshot older than the one shown, so a slow
+  // first load never overwrites a newer live one.
   void listJobQueue()
     .then((snap) => getStore().receiveJobQueue(snap))
     .catch(() => {})
-  handles.add(onJobQueue((snap) => applyJobQueueSnapshot(getStore, snap)))
+  handles.add(onJobQueue((snap) => getStore().receiveJobQueue(snap)))
 }

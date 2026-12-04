@@ -21,6 +21,7 @@ export {
   selectStageInsetLeft,
   selectStageInsetRight,
 } from "./select-stage"
+export { selectGenerateLane, selectGenerating } from "./select-lane"
 export {
   selectComfy,
   selectActiveJobKey,

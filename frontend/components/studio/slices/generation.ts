@@ -1,17 +1,21 @@
 import type { Dispatch, SetStateAction } from "react"
 import type { StateCreator } from "zustand"
-import { cancelJob, gallerySrc, generateImage } from "@/lib/host"
+import { gallerySrc, generateImage } from "@/lib/host"
 import { SIDE_LENGTH_DEFAULT, sizeFromAspectAndSide } from "@/lib/image-size"
 import { notifyHostError } from "@/lib/host-error"
-import { notify, notifyError, notifyInfo } from "@/lib/notify"
+import { notify, notifyInfo } from "@/lib/notify"
 import { isInstalled, resolveUpscaleModelId } from "@/lib/blueprint-helpers"
 import {
   buildGenerateValues,
   describeMissingModels,
   findMissingModels,
+  gpuLaneHolder,
   planGenerateLane,
   planGenerateSubmit,
+  readGenerateLane,
   type BuildGenerateValuesInput,
+  type GenerateStatus,
+  type GenerateStep,
 } from "@/lib/generate-lane"
 import type { StudioStore } from "../studio-store-types"
 import { studioRefs } from "../studio-refs"
@@ -27,38 +31,40 @@ import {
   schedulePersistImageSession,
 } from "./session-persist"
 
-/** Prompt, size, live preview, and Generate/Cancel for the studio store. */
+/**
+ * Prompt, size, live preview, and Generate for the studio store. Whether a
+ * generate is running, paused or waiting is read from `jobQueue` (see
+ * `selectGenerateLane`), never stored here.
+ */
 export type GenerationSlice = {
   prompt: string
   aspectId: string
   sideLength: number
   controlValues: Record<string, unknown>
-  generating: boolean
-  activeJobId: string | null
   /** Stage follows live preview when true; gallery selection wins when false. */
   followLive: boolean
   livePreviewSrc: string | null
   pendingPreviewSrc: string | null
-  genStep: { jobId: string; step: number; max: number } | null
+  genStep: GenerateStep | null
+  /** Latest stage line a generate Job reported (upscale, queue, run…). */
+  genStatus: GenerateStatus | null
   applySize: (nextAspectId: string, nextSideLength: number) => void
   clearLivePreview: () => void
   queueLivePreview: (path: string) => void
   promotePendingPreview: (loaded: string) => void
   enterFollowLive: () => void
   handleGenerate: () => Promise<void>
-  handleCancel: () => Promise<void>
+  /** Forget the step and stage line of a Job that paused or finished. */
+  dropGenProgress: (jobId: string) => void
   setPrompt: Dispatch<SetStateAction<string>>
   setControlValues: Dispatch<SetStateAction<Record<string, unknown>>>
-  setGenerating: Dispatch<SetStateAction<boolean>>
-  setActiveJobId: Dispatch<SetStateAction<string | null>>
-  setGenStep: Dispatch<
-    SetStateAction<{ jobId: string; step: number; max: number } | null>
-  >
+  setGenStep: Dispatch<SetStateAction<GenerateStep | null>>
+  setGenStatus: Dispatch<SetStateAction<GenerateStatus | null>>
   setAspectId: Dispatch<SetStateAction<string>>
   setSideLength: Dispatch<SetStateAction<number>>
 }
 
-/** Zustand slice: prompt, size, live preview, and Generate / Cancel. */
+/** Zustand slice: prompt, size, live preview, and Generate. */
 export const createGenerationSlice: StateCreator<
   StudioStore,
   [],
@@ -73,12 +79,11 @@ export const createGenerationSlice: StateCreator<
     aspectId: "1:1",
     sideLength: SIDE_LENGTH_DEFAULT,
     controlValues: {},
-    generating: false,
-    activeJobId: null,
     followLive: true,
     livePreviewSrc: null,
     pendingPreviewSrc: null,
     genStep: null,
+    genStatus: null,
 
     applySize: (nextAspectId, nextSideLength) => {
       const { width, height } = sizeFromAspectAndSide(
@@ -99,7 +104,12 @@ export const createGenerationSlice: StateCreator<
     clearLivePreview: () => {
       studioRefs.livePreviewSrc = null
       studioRefs.pendingPreviewSrc = null
-      set({ livePreviewSrc: null, pendingPreviewSrc: null, genStep: null })
+      set({
+        livePreviewSrc: null,
+        pendingPreviewSrc: null,
+        genStep: null,
+        genStatus: null,
+      })
     },
 
     queueLivePreview: (path) => {
@@ -239,50 +249,36 @@ export const createGenerationSlice: StateCreator<
         return
       }
 
-      const runningId =
-        state.jobQueue.find((i) => i.status === "running")?.jobId ?? null
+      // The lane is read from the GPU queue; the job shows up there (and
+      // moves the lane on) through `jobs://queue`, so a failed submit leaves
+      // nothing to undo, and a Job that fails fast leaves nothing behind.
       const lane = planGenerateLane({
-        generating: state.generating,
-        runningJobId: runningId,
+        generating: readGenerateLane(state.jobQueue).state !== "idle",
+        laneHeld: gpuLaneHolder(state.jobQueue) !== undefined,
       })
       // Generate re-enters follow-live; Add to queue leaves browse alone.
       if (lane.followLive) {
         set({ followLive: true })
       }
-      state.setGenerating(true)
       // Only reset stage preview/step when starting a fresh lane — queueing
-      // while something is already running must not blank the live preview.
+      // while something holds the lane must not blank the live preview.
       if (lane.action === "start-lane") {
         state.clearLivePreview()
       }
       try {
         const values = buildGenerateValues(payloadInput)
-
         const job = await generateImage(submit.blueprintId, values)
-        // Cancel / step UI track the GPU lane holder, not the newest enqueue.
-        state.setActiveJobId(
-          lane.action === "enqueue" ? lane.runningJobId : job.id
-        )
         get().acknowledgeQueuedJob(job.id)
       } catch (e) {
-        state.setGenerating(false)
-        if (lane.action === "start-lane") state.setActiveJobId(null)
         notifyHostError(e, "Generation failed")
       }
     },
 
-    handleCancel: async () => {
-      const runningId = get().jobQueue.find(
-        (i) => i.status === "running"
-      )?.jobId
-      const jobId = runningId ?? get().activeJobId
-      if (!jobId) return
-      try {
-        await cancelJob(jobId)
-      } catch (e) {
-        notifyError(e instanceof Error ? e.message : String(e))
-      }
-    },
+    dropGenProgress: (jobId) =>
+      set((s) => ({
+        genStep: s.genStep?.jobId === jobId ? null : s.genStep,
+        genStatus: s.genStatus?.jobId === jobId ? null : s.genStatus,
+      })),
 
     setPrompt: (next) => {
       set((s) => ({ prompt: applySet(s.prompt, next) }))
@@ -294,13 +290,10 @@ export const createGenerationSlice: StateCreator<
       schedulePersistImageSession()
     },
 
-    setGenerating: (next) =>
-      set((s) => ({ generating: applySet(s.generating, next) })),
-
-    setActiveJobId: (next) =>
-      set((s) => ({ activeJobId: applySet(s.activeJobId, next) })),
-
     setGenStep: (next) => set((s) => ({ genStep: applySet(s.genStep, next) })),
+
+    setGenStatus: (next) =>
+      set((s) => ({ genStatus: applySet(s.genStatus, next) })),
 
     setAspectId: (next) => {
       set((s) => {

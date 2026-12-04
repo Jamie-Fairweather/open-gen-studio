@@ -94,4 +94,22 @@ describe("MediaStage", () => {
     )
     expect(screen.getByText("Video Studio")).toBeInTheDocument()
   })
+
+  it("fades the old still while a new image has no frame yet", () => {
+    const props = {
+      showLiveStage: false,
+      livePreviewSrc: null,
+      pendingPreviewSrc: null,
+      previewSrc: "/old.png",
+      stageWidth: 512,
+      stageHeight: 512,
+      studioLabel: "Image",
+      onOpenLightbox: vi.fn(),
+      onPromotePending: vi.fn(),
+    }
+    const { container, rerender } = render(<MediaStage {...props} />)
+    expect(container.querySelector("[data-dimmed]")).toBeNull()
+    rerender(<MediaStage {...props} dimStill />)
+    expect(container.querySelector("[data-dimmed]")).toHaveClass("opacity-40")
+  })
 })

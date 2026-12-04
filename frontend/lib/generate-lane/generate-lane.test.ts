@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest"
 import type { JobQueueItem } from "@/lib/host"
-import { applyGenerateQueue, applyJobQueueSnapshot } from "./apply-queue"
 import { planGenerateJobUpdate, planGenerateProgress } from "./apply-progress"
 import { finishGenerateJob, finishGenerateLane } from "./finish"
+import { gpuLaneHolder, readGenerateLane, viewGenerateLane } from "./lane-state"
 import { planGenerateLane } from "./plan-lane"
 import { planGenerateSubmit } from "./plan-submit"
 
@@ -107,33 +107,28 @@ describe("planGenerateSubmit", () => {
 })
 
 describe("planGenerateLane", () => {
-  it("starts a fresh lane or enqueues behind the running Job", () => {
-    expect(planGenerateLane({ generating: false, runningJobId: null })).toEqual(
-      { action: "start-lane", followLive: true }
-    )
-    expect(planGenerateLane({ generating: true, runningJobId: null })).toEqual({
+  it("starts a fresh lane or enqueues behind the Job holding the lane", () => {
+    expect(planGenerateLane({ generating: false, laneHeld: false })).toEqual({
+      action: "start-lane",
+      followLive: true,
+    })
+    expect(planGenerateLane({ generating: true, laneHeld: false })).toEqual({
       action: "start-lane",
       followLive: false,
     })
-    expect(
-      planGenerateLane({ generating: false, runningJobId: "run1" })
-    ).toEqual({
+    expect(planGenerateLane({ generating: false, laneHeld: true })).toEqual({
       action: "enqueue",
-      runningJobId: "run1",
       followLive: true,
     })
-    expect(
-      planGenerateLane({ generating: true, runningJobId: "run1" })
-    ).toEqual({
+    expect(planGenerateLane({ generating: true, laneHeld: true })).toEqual({
       action: "enqueue",
-      runningJobId: "run1",
       followLive: false,
     })
   })
 })
 
 describe("finishGenerateLane", () => {
-  it("keeps the lane live while other generate Jobs remain", () => {
+  it("keeps the live preview while other generate Jobs remain", () => {
     expect(
       finishGenerateLane({
         jobId: "a",
@@ -141,24 +136,21 @@ describe("finishGenerateLane", () => {
           item({ jobId: "a", kind: "generate" }),
           item({ jobId: "b", kind: "generate" }),
         ],
-        activeJobId: "a",
       })
     ).toEqual({
       queue: [item({ jobId: "b", kind: "generate" })],
-      generating: true,
-      activeJobId: null,
       clearPreview: false,
     })
     expect(
       finishGenerateLane({
         jobId: "b",
-        queue: [item({ jobId: "b", kind: "generate" })],
-        activeJobId: "other",
+        queue: [
+          item({ jobId: "b", kind: "generate" }),
+          item({ jobId: "t", kind: "prompt-tool" }),
+        ],
       })
     ).toEqual({
-      queue: [],
-      generating: false,
-      activeJobId: "other",
+      queue: [item({ jobId: "t", kind: "prompt-tool" })],
       clearPreview: true,
     })
   })
@@ -166,98 +158,164 @@ describe("finishGenerateLane", () => {
   it("applies finish onto a host", () => {
     const store = {
       jobQueue: [item({ jobId: "a", kind: "generate" })],
-      activeJobId: "a",
       setJobQueue: vi.fn(),
-      setGenerating: vi.fn(),
-      setActiveJobId: vi.fn(),
+      dropGenProgress: vi.fn(),
       clearLivePreview: vi.fn(),
     }
     finishGenerateJob(() => store, "a")
     expect(store.setJobQueue).toHaveBeenCalledWith([])
-    expect(store.setGenerating).toHaveBeenCalledWith(false)
-    expect(store.setActiveJobId).toHaveBeenCalledWith(null)
+    expect(store.dropGenProgress).toHaveBeenCalledWith("a")
     expect(store.clearLivePreview).toHaveBeenCalled()
   })
 })
 
-describe("applyGenerateQueue", () => {
-  it("tracks the running generate Job, then queued, then idle", () => {
-    expect(
-      applyGenerateQueue([
-        item({ jobId: "run", kind: "generate", status: "running" }),
-      ])
-    ).toEqual({ action: "running", jobId: "run" })
-    expect(
-      applyGenerateQueue([
-        item({ jobId: "q", kind: "generate", status: "queued" }),
-      ])
-    ).toEqual({ action: "queued" })
-    expect(
-      applyGenerateQueue([item({ jobId: "t", kind: "prompt-tool" })])
-    ).toEqual({ action: "idle" })
+describe("gpuLaneHolder", () => {
+  it("finds the running or paused Job of any kind", () => {
+    const waiting = item({ jobId: "q", kind: "generate" })
+    expect(gpuLaneHolder([waiting])).toBeUndefined()
+    const paused = item({ jobId: "p", kind: "prompt-tool", status: "paused" })
+    expect(gpuLaneHolder([paused, waiting])).toBe(paused)
+    const running = item({ jobId: "r", kind: "generate", status: "running" })
+    expect(gpuLaneHolder([running, waiting])).toBe(running)
   })
 })
 
-describe("applyJobQueueSnapshot", () => {
-  /** A store that keeps the newest snapshot by `seq`, like the studio store. */
-  function host() {
-    const state = {
-      seq: 0,
-      items: [] as JobQueueItem[],
-      generating: false,
-      activeJobId: null as string | null,
-    }
-    return {
-      state,
-      receiveJobQueue: (snap: { seq: number; items: JobQueueItem[] }) => {
-        if (snap.seq < state.seq) return false
-        state.seq = snap.seq
-        state.items = snap.items
-        return true
-      },
-      setGenerating: (next: boolean) => {
-        state.generating = next
-      },
-      setActiveJobId: (next: string | null) => {
-        state.activeJobId = next
-      },
-    }
-  }
-
-  it("shows the snapshot and derives the lane from it", () => {
-    const store = host()
-    const run = item({ jobId: "run", kind: "generate", status: "running" })
-    applyJobQueueSnapshot(() => store, { seq: 1, items: [run] })
-    expect(store.state).toMatchObject({
-      items: [run],
-      generating: true,
-      activeJobId: "run",
+describe("readGenerateLane", () => {
+  it("reads running, paused, queued and idle from the queue", () => {
+    expect(
+      readGenerateLane([
+        item({ jobId: "run", kind: "generate", status: "running" }),
+        item({ jobId: "q", kind: "generate" }),
+      ])
+    ).toEqual({ state: "running", jobId: "run" })
+    // A paused job holds the lane but is not generating.
+    expect(
+      readGenerateLane([
+        item({ jobId: "p", kind: "generate", status: "paused" }),
+        item({ jobId: "q", kind: "generate" }),
+      ])
+    ).toEqual({ state: "paused", jobId: "p" })
+    expect(readGenerateLane([item({ jobId: "q", kind: "generate" })])).toEqual({
+      state: "queued",
+      jobId: null,
     })
-    applyJobQueueSnapshot(() => store, { seq: 2, items: [] })
-    expect(store.state).toMatchObject({
-      items: [],
-      generating: false,
-      activeJobId: null,
+    // Waiting behind another kind of job (running or paused) is still queued.
+    expect(
+      readGenerateLane([
+        item({ jobId: "t", kind: "prompt-tool", status: "paused" }),
+        item({ jobId: "q", kind: "generate" }),
+      ])
+    ).toEqual({ state: "queued", jobId: null })
+    expect(
+      readGenerateLane([
+        item({ jobId: "t", kind: "prompt-tool", status: "running" }),
+      ])
+    ).toEqual({ state: "idle", jobId: null })
+    expect(readGenerateLane([])).toEqual({ state: "idle", jobId: null })
+  })
+})
+
+describe("viewGenerateLane", () => {
+  const running = item({ jobId: "g", kind: "generate", status: "running" })
+
+  it("is empty when idle and says why when waiting or paused", () => {
+    expect(
+      viewGenerateLane({ queue: [], genStep: null, genStatus: null })
+    ).toEqual({ state: "idle", message: null, step: null, max: null })
+    expect(
+      viewGenerateLane({
+        queue: [item({ jobId: "q", kind: "generate" })],
+        genStep: null,
+        genStatus: null,
+      })
+    ).toEqual({
+      state: "queued",
+      message: "Waiting in the queue",
+      step: null,
+      max: null,
     })
   })
 
-  it("drops a snapshot older than the one shown, lane included", () => {
-    const store = host()
-    applyJobQueueSnapshot(() => store, { seq: 5, items: [] })
-    applyJobQueueSnapshot(() => store, {
-      seq: 4,
-      items: [item({ jobId: "run", kind: "generate", status: "running" })],
+  it("drops the last step of a paused Job instead of freezing on it", () => {
+    expect(
+      viewGenerateLane({
+        queue: [item({ jobId: "g", kind: "generate", status: "paused" })],
+        genStep: { jobId: "g", step: 12, max: 30 },
+        genStatus: { jobId: "g", message: "Generating…" },
+      })
+    ).toEqual({ state: "paused", message: "Paused", step: null, max: null })
+  })
+
+  it("shows the running Job's stage line and step", () => {
+    expect(
+      viewGenerateLane({ queue: [running], genStep: null, genStatus: null })
+    ).toEqual({ state: "running", message: "Starting…", step: null, max: null })
+    expect(
+      viewGenerateLane({
+        queue: [running],
+        genStep: null,
+        genStatus: { jobId: "g", message: "Ensuring SUPIR…" },
+      })
+    ).toEqual({
+      state: "running",
+      message: "Ensuring SUPIR…",
+      step: null,
+      max: null,
     })
-    expect(store.state).toMatchObject({
-      seq: 5,
-      items: [],
-      generating: false,
-      activeJobId: null,
-    })
+    expect(
+      viewGenerateLane({
+        queue: [running],
+        genStep: { jobId: "g", step: 3, max: 20 },
+        genStatus: { jobId: "g", message: "Generating…" },
+      })
+    ).toEqual({ state: "running", message: "Generating…", step: 3, max: 20 })
+  })
+
+  it("ignores step and status left by another Job", () => {
+    expect(
+      viewGenerateLane({
+        queue: [running],
+        genStep: { jobId: "old", step: 19, max: 20 },
+        genStatus: { jobId: "old", message: "Generating…" },
+      })
+    ).toEqual({ state: "running", message: "Starting…", step: null, max: null })
+    expect(
+      viewGenerateLane({
+        queue: [running],
+        genStep: { jobId: "g", step: 0, max: 0 },
+        genStatus: { jobId: "g", message: "" },
+      })
+    ).toEqual({ state: "running", message: "Starting…", step: null, max: null })
   })
 })
 
 describe("planGenerateProgress", () => {
+  it("keeps upscale, queue, run, pausing and cancelling lines as status", () => {
+    for (const stage of [
+      "upscale",
+      "queue",
+      "run",
+      "pausing",
+      "cancelling",
+    ] as const) {
+      expect(planGenerateProgress({ stage, jobId: "g", message: "m" })).toEqual(
+        { action: "status", jobId: "g", message: "m" }
+      )
+    }
+    expect(planGenerateProgress({ stage: "queue", jobId: "g" })).toEqual({
+      action: "status",
+      jobId: "g",
+      message: "",
+    })
+  })
+
+  it("drops a paused Job's progress", () => {
+    expect(planGenerateProgress({ stage: "paused", jobId: "g" })).toEqual({
+      action: "paused",
+      jobId: "g",
+    })
+  })
+
   it("maps Engine progress onto lane actions", () => {
     expect(
       planGenerateProgress({
@@ -265,9 +323,10 @@ describe("planGenerateProgress", () => {
         jobId: "g",
         message: "boot",
       })
-    ).toEqual({ action: "runtime-start", message: "boot" })
+    ).toEqual({ action: "runtime-start", jobId: "g", message: "boot" })
     expect(planGenerateProgress({ stage: "start", jobId: "g" })).toEqual({
       action: "runtime-start",
+      jobId: "g",
       message: "",
     })
     expect(
@@ -319,9 +378,6 @@ describe("planGenerateProgress", () => {
       action: "finish",
       notify: "error",
       message: "",
-    })
-    expect(planGenerateProgress({ stage: "run", jobId: "g" })).toEqual({
-      action: "dismiss-runtime",
     })
   })
 })

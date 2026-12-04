@@ -133,7 +133,7 @@ pub fn run_generate(
     mut values: HashMap<String, Value>,
     runtime: &RuntimeInstall,
 ) -> Result<GenerateOutput, String> {
-    if cancel.is_cancelled() {
+    if cancel.stop_requested() {
         return Err("cancelled".into());
     }
 
@@ -188,7 +188,12 @@ pub fn run_generate(
         (manifest, workflow)
     };
 
+    // Node installs (git, pip, downloads) run under the job's control and stop on Pause or
+    // Cancel; this check covers the gap before ComfyUI is started or reloaded.
     let extensions_changed = ensure_workflow_extensions(app, &workflow)?;
+    if cancel.stop_requested() {
+        return Err("cancelled".into());
+    }
 
     // Only the ComfyUI we spawned counts; any other server (e.g. the user's own on 8188) is
     // never sent jobs or photos.
@@ -206,7 +211,7 @@ pub fn run_generate(
         Some(port) => port,
     };
 
-    if cancel.is_cancelled() {
+    if cancel.stop_requested() {
         return Err("cancelled".into());
     }
 
@@ -298,9 +303,11 @@ pub fn run_generate(
     let mut saved = Vec::new();
     let mut failures = Vec::new();
     for image in images.iter() {
-        // Cancel or Pause may land while ComfyUI finishes: the user already saw the job stop,
-        // so nothing more goes into the gallery.
-        if cancel.is_cancelled() {
+        // Cancel may land while the images are saved: the user gave up on the job, so nothing
+        // more goes into the gallery. Pause does not stop this: the GPU work is already done,
+        // so a pause now is a no-op and the job completes (parking it would run it again on
+        // Resume and save the same images twice).
+        if cancel.cancel_requested() {
             return Err("cancelled".into());
         }
         match save_one(image) {

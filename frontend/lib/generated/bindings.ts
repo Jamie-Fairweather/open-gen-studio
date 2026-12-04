@@ -103,7 +103,8 @@ export const commands = {
   startComfyui: () => __TAURI_INVOKE<RuntimeInstall>("start_comfyui"),
   /**
    *  Kill ComfyUI (the whole process tree) and record "stopped". Also cancels a start still in
-   *  its preflight.
+   *  its preflight, and pauses the running GPU job so the jobs waiting behind it don't start
+   *  ComfyUI again; resuming or cancelling that job lets the queue go on.
    */
   stopComfyui: () => __TAURI_INVOKE<RuntimeInstall>("stop_comfyui"),
   /**  Reveal ComfyUI's stdout/stderr log in the OS file manager (Start-failed banner → View log). */
@@ -569,6 +570,11 @@ export type JobQueueItem = {
   label: string
   /**  `running` or `paused` for the job holding the GPU lane, `queued` for the rest. */
   status: JobStatus
+  /**
+   *  Set while the running job was asked to pause or cancel and has not stopped yet. It
+   *  keeps the GPU lane until then.
+   */
+  stopping: JobStopRequest | null
   /**  Truncated positive prompt (generate / enhance), when known. */
   prompt: string | null
   /**  Compact settings line, e.g. `1024×1024 · seed 0`. */
@@ -601,6 +607,16 @@ export type JobStatus =
   | "failed"
   /**  Cancelled by the user. */
   | "cancelled"
+
+/**
+ *  What the user asked the running GPU job to do. It keeps running, and holding the GPU lane,
+ *  until its work returns; the worker then records how it ended.
+ */
+export type JobStopRequest =
+  /**  Pause: parked as `paused` if the work stopped, `completed` if it had already finished. */
+  | "pause"
+  /**  Cancel: recorded as `cancelled` once the work stops. */
+  | "cancel"
 
 /**  `jobs://updated` payload: a GPU job row after its status or fields changed. */
 export type JobUpdated = Job

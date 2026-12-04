@@ -2,13 +2,14 @@
 //! it ended. A panic is caught here and always ends the running job as failed, so it can't
 //! kill the worker or leave the job "running".
 
-use super::control::{emit_history_changed, installed_runtime};
+use super::control::{emit_history_changed, installed_runtime, CANCELLED_BY_USER};
 use super::lane::CancelToken;
 use super::queue::JobKind;
 use crate::commands::AppState;
 use crate::db::{Db, Job, JobStatus, Transition};
+use crate::download;
 use crate::generate::{self, GenerateOutput};
-use crate::ipc::{JobProgress, JobUpdated};
+use crate::ipc::{JobProgress, JobStopRequest, JobUpdated};
 use crate::prompt_tools::{self, PromptToolResult, RunImageToPromptArgs, RunPromptEnhanceArgs};
 use serde_json::Value;
 use std::any::Any;
@@ -25,15 +26,20 @@ pub(super) enum JobOutput {
     Prompt(PromptToolResult),
 }
 
-/// How a run ended, which decides the job's final status.
+/// How a run ended, which decides the job's final status. The worker records it; Pause and
+/// Cancel only asked the run to stop.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Ending<T> {
-    /// It finished: `running` → `completed`.
+    /// It finished: `running` -> `completed`. Also when a pause landed after the work was
+    /// done: a late pause is a no-op.
     Completed(T),
-    /// It failed or crashed: `running` → `failed` with this message.
+    /// It failed or crashed: `running` -> `failed` with this message.
     Failed(String),
-    /// The user paused or cancelled it. That command already changed the status.
-    Stopped,
+    /// It stopped because the user paused it: `running` -> `paused` (parked, holding the
+    /// lane until resumed or cancelled).
+    Paused,
+    /// The user cancelled it: `running` -> `cancelled`.
+    Cancelled,
 }
 
 /// Run `work`, turning a panic into `Err(message)` (the outer error) so nothing unwinds past
@@ -55,21 +61,31 @@ fn panic_message(payload: Box<dyn Any + Send>) -> String {
     }
 }
 
-/// Decide how a run ended. A crash always fails the job; an error after Pause or Cancel is
-/// just the job stopping.
-pub(super) fn ending<T>(run: Result<Result<T, String>, String>, cancelled: bool) -> Ending<T> {
-    match run {
-        Err(crash) => Ending::Failed(crash),
-        Ok(Ok(output)) => Ending::Completed(output),
-        Ok(Err(_)) if cancelled => Ending::Stopped,
-        Ok(Err(err)) => Ending::Failed(err),
+/// Decide how a run ended from what the work returned and what the user asked for while it
+/// ran (`request`, read after the work returned).
+///
+/// - A crash always fails the job.
+/// - Cancel always ends it cancelled, even when the work got to the end first.
+/// - Pause parks it only when the work actually stopped. Work that finished anyway completes:
+///   a pause that lands after the work is done is a no-op.
+/// - An error after Pause is the job stopping, not a failure.
+pub(super) fn ending<T>(
+    run: Result<Result<T, String>, String>,
+    request: Option<JobStopRequest>,
+) -> Ending<T> {
+    match (run, request) {
+        (Err(crash), _) => Ending::Failed(crash),
+        (Ok(_), Some(JobStopRequest::Cancel)) => Ending::Cancelled,
+        (Ok(Ok(output)), _) => Ending::Completed(output),
+        (Ok(Err(_)), Some(JobStopRequest::Pause)) => Ending::Paused,
+        (Ok(Err(err)), None) => Ending::Failed(err),
     }
 }
 
-/// Write `ending` to the job row. `note` is stored as a completed job's message (a partly
-/// saved batch says which images are missing). Returns the updated row, or `None` when there
-/// is nothing to write or the status had already moved on (e.g. the user cancelled while it
-/// finished, so it must stay cancelled).
+/// Write `ending` to the running job's row. `note` is stored as a completed job's message (a
+/// partly saved batch says which images are missing). Returns the updated row, or `None` when
+/// the status had already moved on (nothing else changes a running job, so this is only a
+/// safety net) or on a DB error.
 pub(super) fn record_ending<T>(
     db: &Db,
     job_id: &str,
@@ -79,7 +95,8 @@ pub(super) fn record_ending<T>(
     let (to, error) = match ending {
         Ending::Completed(_) => (JobStatus::Completed, note),
         Ending::Failed(err) => (JobStatus::Failed, Some(err.as_str())),
-        Ending::Stopped => return None,
+        Ending::Paused => (JobStatus::Paused, None),
+        Ending::Cancelled => (JobStatus::Cancelled, Some(CANCELLED_BY_USER)),
     };
     match db.transition_job(job_id, to, error) {
         Ok(Transition::Moved { job, .. }) => Some(job),
@@ -100,8 +117,11 @@ pub(super) fn record_ending<T>(
 
 /// Run `job` (already marked running) to the end and record how it ended.
 pub(super) fn run(app: &AppHandle, job: &Job, cancel: &CancelToken) {
-    let result = guarded(|| dispatch(app, job, cancel));
-    let ending = ending(result, cancel.is_cancelled());
+    // The token is also this thread's download control while the job runs, so a node install,
+    // pip run or transfer inside the job stops on Pause / Cancel too.
+    let result =
+        guarded(|| download::with_control(cancel.control(), || dispatch(app, job, cancel)));
+    let ending = ending(result, cancel.request());
     finish(app, job, ending);
     if job.kind == JobKind::Generate.as_str() {
         generate::cleanup_job_previews(app, &job.id);
@@ -165,7 +185,8 @@ fn dispatch(app: &AppHandle, job: &Job, cancel: &CancelToken) -> Result<JobOutpu
 }
 
 /// Record the ending and send the one final event for it: "done" (with the Prompt Tools
-/// result) or "error". Pause and Cancel already sent theirs.
+/// result), "error", "paused" or "cancelled". Pause and Cancel only sent "pausing" /
+/// "cancelling"; this is where the job really stopped.
 fn finish(app: &AppHandle, job: &Job, ending: Ending<JobOutput>) {
     let state = app.state::<AppState>();
     // A partly saved batch still completes; its note says what is missing.
@@ -208,7 +229,13 @@ fn finish(app: &AppHandle, job: &Job, ending: Ending<JobOutput>) {
             log::error!("{} job {} failed: {err}", job.kind, job.id);
             JobProgress::new(&job.id, "error", err)
         }
-        Ending::Stopped => return,
+        Ending::Paused => {
+            // Parked, not finished: History does not change.
+            let _ = JobUpdated(updated).emit(app);
+            let _ = JobProgress::new(&job.id, "paused", "Paused").emit(app);
+            return;
+        }
+        Ending::Cancelled => JobProgress::new(&job.id, "cancelled", "Cancelled"),
     };
     let _ = progress.emit(app);
     let _ = JobUpdated(updated).emit(app);
@@ -232,6 +259,11 @@ fn save_prompt_result(
 mod tests {
     use super::*;
     use crate::db::job_tests::temp_db;
+    use JobStopRequest::{Cancel, Pause};
+
+    fn status(db: &Db, id: &str) -> JobStatus {
+        db.get_job(id).unwrap().unwrap().status
+    }
 
     #[test]
     fn a_panic_becomes_an_error_and_always_fails_the_job() {
@@ -239,7 +271,7 @@ mod tests {
         assert_eq!(run, Err("The job crashed: boom".to_string()));
         // Even after Cancel: a crash is never "just stopping".
         assert_eq!(
-            ending(run, true),
+            ending(run, Some(Cancel)),
             Ending::Failed("The job crashed: boom".into())
         );
         let run = guarded::<()>(|| panic!("{}", String::from("formatted")));
@@ -249,14 +281,68 @@ mod tests {
     #[test]
     fn errors_after_pause_or_cancel_are_a_stop_not_a_failure() {
         assert_eq!(
-            ending::<()>(Ok(Err("cancelled".into())), true),
-            Ending::Stopped
+            ending::<()>(Ok(Err("cancelled".into())), Some(Pause)),
+            Ending::Paused
         );
         assert_eq!(
-            ending::<()>(Ok(Err("Comfy died".into())), false),
+            ending::<()>(Ok(Err("cancelled".into())), Some(Cancel)),
+            Ending::Cancelled
+        );
+        assert_eq!(
+            ending::<()>(Ok(Err("Comfy died".into())), None),
             Ending::Failed("Comfy died".into())
         );
-        assert_eq!(ending(Ok(Ok(3)), false), Ending::Completed(3));
+        assert_eq!(ending(Ok(Ok(3)), None), Ending::Completed(3));
+    }
+
+    #[test]
+    fn a_pause_that_lands_after_the_work_finished_is_a_no_op() {
+        // The work saved its images and returned OK, but Pause arrived meanwhile.
+        assert_eq!(ending(Ok(Ok(3)), Some(Pause)), Ending::Completed(3));
+
+        let t = temp_db();
+        let late = t.db.create_job("generate", "{}").unwrap().id;
+        let next = t.db.create_job("generate", "{}").unwrap().id;
+        assert_eq!(t.db.start_next_job().unwrap().unwrap().id, late);
+
+        let done = record_ending(&t.db, &late, &Ending::Completed(()), None).unwrap();
+        assert_eq!(done.status, JobStatus::Completed);
+        assert_eq!(
+            t.db.start_next_job().unwrap().unwrap().id,
+            next,
+            "nothing is parked, so the queue moves on"
+        );
+    }
+
+    #[test]
+    fn only_work_that_stopped_on_pause_is_parked() {
+        let t = temp_db();
+        let paused = t.db.create_job("generate", "{}").unwrap().id;
+        t.db.create_job("generate", "{}").unwrap();
+        assert_eq!(t.db.start_next_job().unwrap().unwrap().id, paused);
+        // Until the worker records the ending the job is still running.
+        assert_eq!(status(&t.db, &paused), JobStatus::Running);
+
+        let ending = ending::<()>(Ok(Err("cancelled".into())), Some(Pause));
+        let parked = record_ending(&t.db, &paused, &ending, None).unwrap();
+        assert_eq!(parked.status, JobStatus::Paused);
+        assert_eq!(parked.error, None);
+        assert!(
+            t.db.start_next_job().unwrap().is_none(),
+            "the parked job holds the lane until resumed or cancelled"
+        );
+    }
+
+    #[test]
+    fn cancel_ends_the_job_cancelled_even_when_the_work_finished_first() {
+        assert_eq!(ending(Ok(Ok(3)), Some(Cancel)), Ending::Cancelled);
+
+        let t = temp_db();
+        t.db.create_job("generate", "{}").unwrap();
+        let job = t.db.start_next_job().unwrap().unwrap();
+        let cancelled = record_ending::<()>(&t.db, &job.id, &Ending::Cancelled, None).unwrap();
+        assert_eq!(cancelled.status, JobStatus::Cancelled);
+        assert_eq!(cancelled.error.as_deref(), Some(CANCELLED_BY_USER));
     }
 
     #[test]
@@ -266,7 +352,7 @@ mod tests {
         let job = t.db.start_next_job().unwrap().unwrap();
         assert_eq!(job.id, created.id);
 
-        let ending = ending(guarded::<()>(|| panic!("index out of bounds")), false);
+        let ending = ending(guarded::<()>(|| panic!("index out of bounds")), None);
         // A note only belongs on a completed job; a failure keeps its own message.
         let failed = record_ending(&t.db, &job.id, &ending, Some("ignored")).unwrap();
         assert_eq!(failed.status, JobStatus::Failed);
@@ -277,18 +363,18 @@ mod tests {
     }
 
     #[test]
-    fn a_run_that_finishes_after_cancel_stays_cancelled() {
+    fn an_ending_never_rewrites_a_finished_job() {
         let t = temp_db();
         t.db.create_job("generate", "{}").unwrap();
         let job = t.db.start_next_job().unwrap().unwrap();
-        t.db.transition_job(&job.id, JobStatus::Cancelled, Some("Cancelled by user"))
+        t.db.transition_job(&job.id, JobStatus::Cancelled, Some(CANCELLED_BY_USER))
             .unwrap();
 
         assert!(record_ending(&t.db, &job.id, &Ending::Completed(()), None).is_none());
-        assert!(record_ending::<()>(&t.db, &job.id, &Ending::Stopped, None).is_none());
+        assert!(record_ending::<()>(&t.db, &job.id, &Ending::Paused, None).is_none());
         let job = t.db.get_job(&job.id).unwrap().unwrap();
         assert_eq!(job.status, JobStatus::Cancelled);
-        assert_eq!(job.error.as_deref(), Some("Cancelled by user"));
+        assert_eq!(job.error.as_deref(), Some(CANCELLED_BY_USER));
     }
 
     #[test]
@@ -301,5 +387,17 @@ mod tests {
         let done = record_ending(&t.db, &job.id, &Ending::Completed(()), Some(note)).unwrap();
         assert_eq!(done.status, JobStatus::Completed);
         assert_eq!(done.error.as_deref(), Some(note));
+    }
+
+    #[test]
+    fn the_job_runs_with_its_token_as_the_thread_control() {
+        let token = CancelToken::default();
+        let checked = download::with_control(token.control(), || {
+            assert_eq!(download::checkpoint(), Ok(()));
+            token.pause();
+            download::checkpoint()
+        });
+        assert_eq!(checked, Err(download::StepError::Paused));
+        assert_eq!(download::checkpoint(), Ok(()), "only while the job runs");
     }
 }

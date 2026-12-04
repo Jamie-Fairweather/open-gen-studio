@@ -6,6 +6,10 @@
 //! row by `queue_order`, runs it through the runner (with a crash guard) and records how it
 //! ended the same way. The only state kept in memory is the running job's [`CancelToken`] and
 //! the lane holds.
+//!
+//! Pause and Cancel of the running job only ask it to stop. It keeps the lane until its run
+//! returns, and only then does the worker record `paused` / `cancelled` (or `completed`, for
+//! a pause that came after the work was done) and take the next job.
 
 mod control;
 mod lane;

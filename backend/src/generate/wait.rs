@@ -364,7 +364,7 @@ pub fn wait_for_text(
 ) -> Result<String, String> {
     let started = std::time::Instant::now();
     loop {
-        if cancel.is_cancelled() {
+        if cancel.stop_requested() {
             return Err("cancelled".into());
         }
         if started.elapsed() > timeout {
@@ -447,7 +447,7 @@ fn wait_via_ws(
     let mut preview_slot: u8 = 0;
 
     loop {
-        if cancel.is_cancelled() {
+        if cancel.stop_requested() {
             let _ = socket.close(None);
             return Err("cancelled".into());
         }
@@ -498,7 +498,7 @@ fn wait_via_ws(
                 } else if msg_type == "execution_interrupted" && msg_prompt == prompt_id {
                     let _ = socket.close(None);
                     // Our own cancel / pause interrupts too; report it as that, not a failure.
-                    if cancel.is_cancelled() {
+                    if cancel.stop_requested() {
                         return Err("cancelled".into());
                     }
                     return Err("ComfyUI stopped this job before it finished".into());
@@ -582,7 +582,7 @@ fn wait_via_history(
     cancel: &CancelToken,
 ) -> Result<Vec<ComfyImageRef>, String> {
     loop {
-        if cancel.is_cancelled() {
+        if cancel.stop_requested() {
             return Err("cancelled".into());
         }
         if let Some(entry) = history_entry(port, prompt_id)? {

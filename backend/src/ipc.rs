@@ -109,6 +109,17 @@ pub struct ComfyStatus {
     pub runtime: Option<crate::db::RuntimeInstall>,
 }
 
+/// What the user asked the running GPU job to do. It keeps running, and holding the GPU lane,
+/// until its work returns; the worker then records how it ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum JobStopRequest {
+    /// Pause: parked as `paused` if the work stopped, `completed` if it had already finished.
+    Pause,
+    /// Cancel: recorded as `cancelled` once the work stops.
+    Cancel,
+}
+
 /// One entry in the serial ComfyUI work queue (`jobs://queue`).
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -121,6 +132,9 @@ pub struct JobQueueItem {
     pub label: String,
     /// `running` or `paused` for the job holding the GPU lane, `queued` for the rest.
     pub status: JobStatus,
+    /// Set while the running job was asked to pause or cancel and has not stopped yet. It
+    /// keeps the GPU lane until then.
+    pub stopping: Option<JobStopRequest>,
     /// Truncated positive prompt (generate / enhance), when known.
     pub prompt: Option<String>,
     /// Compact settings line, e.g. `1024×1024 · seed 0`.

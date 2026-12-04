@@ -165,4 +165,10 @@ describe("firstRunBackStep", () => {
   it("treats unknown specs as no way back to Specs", () => {
     expect(firstRunBackStep("storage", ctx({ specs: null }))).toBeNull()
   })
+
+  it("goes back to Specs from Storage when the GPU can't run its build", () => {
+    const uhd = makeGpuInfo({ unsupportedReason: "UHD can't run it." })
+    expect(firstRunBackStep("storage", ctx({ gpu: uhd }))).toBe("specs")
+    expect(firstRunBackStep("storage", ctx())).toBeNull()
+  })
 })

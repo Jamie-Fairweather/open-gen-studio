@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { GpuInfo, SystemSpecs } from "@/lib/host"
 import { planFirstRunInstall } from "./plan-install"
-import { resumeFirstRun } from "./resume"
+import { pickFirstRunBlueprintId, resumeFirstRun } from "./resume"
 import type { PlanFirstRunInstallInput } from "./types"
 
 function plan(
@@ -42,6 +42,7 @@ const gpu: GpuInfo = {
   vendor: "nvidia",
   nvidiaVariant: null,
   needsVendorChoice: false,
+  unsupportedReason: null,
   adapters: [],
   error: null,
 }
@@ -250,5 +251,41 @@ describe("resumeFirstRun", () => {
         catalog: [{ id: "krea2-turbo" }],
       }).step
     ).toBe("hf")
+  })
+})
+
+describe("pickFirstRunBlueprintId", () => {
+  const catalog = [
+    { id: "flux2-dev", minimumVramGb: 16 },
+    { id: "krea2-turbo", minimumVramGb: 12 },
+    { id: "sd15", minimumVramGb: 4 },
+  ]
+
+  it("picks the best recommendation that fits the detected VRAM", () => {
+    expect(pickFirstRunBlueprintId(catalog, null, 24)).toBe("krea2-turbo")
+    // Krea needs 12 GB here, Flux 16 GB: neither fits 8 GB, so the first row that does.
+    expect(pickFirstRunBlueprintId(catalog, null, 8)).toBe("sd15")
+    // Nothing fits: still pick something rather than nothing.
+    expect(pickFirstRunBlueprintId(catalog, null, 2)).toBe("flux2-dev")
+    // Unknown VRAM keeps the usual top pick.
+    expect(pickFirstRunBlueprintId(catalog, null)).toBe("krea2-turbo")
+  })
+
+  it("keeps the user's own pick even when it needs more VRAM", () => {
+    expect(pickFirstRunBlueprintId(catalog, "flux2-dev", 8)).toBe("flux2-dev")
+  })
+
+  it("uses the detected VRAM when resuming", () => {
+    expect(
+      resumeFirstRun({
+        persisted: null,
+        gpu,
+        savedVendor: "nvidia",
+        storageChosen: true,
+        specs: { ...specs(), vramBytes: 8 * 1024 ** 3 },
+        hasHfToken: false,
+        catalog,
+      }).blueprintId
+    ).toBe("sd15")
   })
 })

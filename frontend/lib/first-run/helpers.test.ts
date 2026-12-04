@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest"
 import type { Blueprint, RuntimeInstall, SystemSpecs } from "@/lib/host"
+import { makeGpuInfo } from "@/test/fixtures"
 import {
+  belowHardwareFloor,
   bytesToGb,
   forceOnboardingSpecs,
   formatSpecGb,
+  gpuUnsupportedReason,
   mergeSystemSpecs,
   vramBytesFromGpu,
   hasInstalledOfficialBlueprint,
@@ -324,6 +327,7 @@ describe("onboarding helpers", () => {
       vendor: "nvidia" as const,
       nvidiaVariant: null,
       needsVendorChoice: true,
+      unsupportedReason: null,
       adapters: [
         {
           vendor: "nvidia" as const,
@@ -332,6 +336,8 @@ describe("onboarding helpers", () => {
           driverVersion: null,
           computeCap: null,
           cudaVersion: null,
+          integrated: false,
+          unsupportedReason: null,
         },
         {
           vendor: "amd" as const,
@@ -340,6 +346,8 @@ describe("onboarding helpers", () => {
           driverVersion: null,
           computeCap: null,
           cudaVersion: null,
+          integrated: false,
+          unsupportedReason: null,
         },
       ],
       error: null,
@@ -397,6 +405,8 @@ describe("onboarding helpers", () => {
             driverVersion: null,
             computeCap: null,
             cudaVersion: null,
+            integrated: false,
+            unsupportedReason: null,
           },
         ],
       }).gpuName
@@ -412,6 +422,7 @@ describe("onboarding helpers", () => {
       vendor: null,
       nvidiaVariant: null,
       needsVendorChoice: true,
+      unsupportedReason: null,
       adapters: [],
       error: null,
     }
@@ -576,6 +587,61 @@ describe("onboarding helpers", () => {
     expect(stepAfterStorage({ ...gpu, needsVendorChoice: false }, "")).toBe(
       "blueprint"
     )
+  })
+
+  it("only recommends featured picks that fit the detected VRAM", () => {
+    const catalog = [
+      bp({ id: "krea2-turbo", name: "Krea", minimumVramGb: 8 }),
+      bp({ id: "flux2-dev", name: "Flux", minimumVramGb: 16 }),
+      bp({ id: "z-image-turbo", name: "Z", minimumVramGb: 8 }),
+    ]
+    const eightGb = partitionRecommended(catalog, 8188 / 1024)
+    expect(eightGb.recommended.map((b) => b.id)).toEqual([
+      "krea2-turbo",
+      "z-image-turbo",
+    ])
+    expect(eightGb.rest.map((b) => b.id)).toEqual(["flux2-dev"])
+    // Unknown VRAM can't rule anything out.
+    expect(partitionRecommended(catalog).recommended).toHaveLength(3)
+    expect(partitionRecommended(catalog, 24).recommended).toHaveLength(3)
+  })
+
+  it("passes a normal 16 GB RAM / 8 GB VRAM PC", () => {
+    // Windows' usable RAM total and an 8 GB card reporting 8188 MiB.
+    const normal = specs({
+      ramBytes: 15.6 * 1024 ** 3,
+      vramBytes: 8188 * 1024 ** 2,
+    })
+    expect(meetsMinimumSpecs(normal)).toBe(true)
+    expect(needsSpecsStep({ specs: normal, specsBypassed: false })).toBe(false)
+  })
+
+  it("shows Hardware for a GPU that can't run its build, even with enough memory", () => {
+    const uhd = makeGpuInfo({
+      available: true,
+      vendor: "intel",
+      unsupportedReason: "Intel(R) UHD Graphics 620 can't run it.",
+    })
+    expect(gpuUnsupportedReason(uhd)).toBe(
+      "Intel(R) UHD Graphics 620 can't run it."
+    )
+    expect(belowHardwareFloor(specs(), uhd)).toBe(true)
+    expect(belowHardwareFloor(specs(), makeGpuInfo())).toBe(false)
+    expect(
+      needsSpecsStep({ specs: specs(), gpu: uhd, specsBypassed: false })
+    ).toBe(true)
+    expect(
+      needsSpecsStep({ specs: specs(), gpu: uhd, specsBypassed: true })
+    ).toBe(false)
+    expect(
+      resolveOnboardingStep({
+        persisted: null,
+        gpu: uhd,
+        savedVendor: "intel",
+        storageChosen: true,
+        specs: specs(),
+      })
+    ).toBe("specs")
   })
 
   it("sorts non-recommended blueprints by name", () => {

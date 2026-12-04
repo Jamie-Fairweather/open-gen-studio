@@ -5,7 +5,7 @@ use crate::db::Db;
 use crate::download;
 use crate::gpu::{
     GpuVendor, NvidiaVariant, SETTING_GPU_VENDOR, SETTING_NVIDIA_PORTABLE_OVERRIDE,
-    SETTING_NVIDIA_VARIANT,
+    SETTING_NVIDIA_VARIANT, SETTING_NVIDIA_VARIANT_CARD,
 };
 use crate::providers::ProviderKind;
 use crate::secrets::{self, TokenProvider};
@@ -103,8 +103,9 @@ pub fn set_setting(state: State<'_, AppState>, key: String, value: String) -> Re
     Ok(())
 }
 
-/// Save `gpu_vendor`; a different vendor drops the saved NVIDIA build so the next install
-/// probes the card again instead of reusing another vendor's (or an old card's) answer.
+/// Save `gpu_vendor`; a different vendor drops the saved NVIDIA build (and its card) so the
+/// next install probes the card again instead of reusing another vendor's answer. A new card
+/// from the same vendor is caught at install time by comparing the saved card.
 fn save_gpu_vendor(db: &Db, value: &str) -> Result<(), String> {
     let previous = db
         .get_setting(SETTING_GPU_VENDOR)?
@@ -112,6 +113,7 @@ fn save_gpu_vendor(db: &Db, value: &str) -> Result<(), String> {
         .and_then(GpuVendor::parse);
     if previous != GpuVendor::parse(value) {
         db.delete_setting(SETTING_NVIDIA_VARIANT)?;
+        db.delete_setting(SETTING_NVIDIA_VARIANT_CARD)?;
     }
     db.set_setting(SETTING_GPU_VENDOR, value)
 }
@@ -190,15 +192,21 @@ mod tests {
         let db = Db::open(&dir).unwrap();
         let variant = |db: &Db| db.get_setting(SETTING_NVIDIA_VARIANT).unwrap();
 
+        let card = |db: &Db| db.get_setting(SETTING_NVIDIA_VARIANT_CARD).unwrap();
+
         save_gpu_vendor(&db, "nvidia").unwrap();
         db.set_setting(SETTING_NVIDIA_VARIANT, "cu126").unwrap();
+        db.set_setting(SETTING_NVIDIA_VARIANT_CARD, "GTX 1080")
+            .unwrap();
 
         // Same vendor (even spelled differently) keeps the saved build.
         save_gpu_vendor(&db, " NVIDIA ").unwrap();
         assert_eq!(variant(&db).as_deref(), Some("cu126"));
+        assert_eq!(card(&db).as_deref(), Some("GTX 1080"));
 
         save_gpu_vendor(&db, "amd").unwrap();
         assert_eq!(variant(&db), None);
+        assert_eq!(card(&db), None);
         assert_eq!(
             db.get_setting(SETTING_GPU_VENDOR).unwrap().as_deref(),
             Some("amd")

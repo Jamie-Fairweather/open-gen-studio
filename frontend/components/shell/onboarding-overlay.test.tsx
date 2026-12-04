@@ -4,7 +4,7 @@ import { act, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { Blueprint } from "@/lib/host"
-import { makeDownloadJob } from "@/test/fixtures"
+import { makeDownloadJob, makeGpuAdapter, makeGpuInfo } from "@/test/fixtures"
 import type { HostFns } from "@/test/mocks/host"
 
 const useMediaQuery = vi.hoisted(() => vi.fn(() => false))
@@ -407,6 +407,7 @@ describe("OnboardingOverlay", () => {
       vendor: "nvidia",
       nvidiaVariant: null,
       needsVendorChoice: true,
+      unsupportedReason: null,
       adapters: [
         {
           vendor: "nvidia",
@@ -415,6 +416,8 @@ describe("OnboardingOverlay", () => {
           driverVersion: null,
           computeCap: null,
           cudaVersion: null,
+          integrated: false,
+          unsupportedReason: null,
         },
       ],
       error: null,
@@ -457,6 +460,45 @@ describe("OnboardingOverlay", () => {
     ).toBeInTheDocument()
     expect(
       screen.getByText(/Detected GPU:\s*Intel Iris Xe/)
+    ).toBeInTheDocument()
+  })
+
+  it("flags a GPU that can't run its build before anything downloads", async () => {
+    const user = userEvent.setup()
+    const reason =
+      "Intel(R) UHD Graphics 620 can't run ComfyUI's Intel build, which needs Intel Arc graphics."
+    host.detectGpu.mockResolvedValueOnce(
+      makeGpuInfo({
+        available: true,
+        name: "Intel(R) UHD Graphics 620",
+        memoryTotal: "16384 MiB",
+        vendor: "intel",
+        unsupportedReason: reason,
+        adapters: [
+          makeGpuAdapter("intel", {
+            name: "Intel(R) UHD Graphics 620",
+            memoryTotal: "16384 MiB",
+            integrated: true,
+            unsupportedReason: reason,
+          }),
+        ],
+      })
+    )
+    render(<OnboardingOverlay />)
+    // Enough RAM and (shared) memory, but the GPU itself can't run the build.
+    expect(
+      await screen.findByText("This GPU can't run local models")
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText((text) => text.startsWith(reason))
+    ).toBeInTheDocument()
+    expect(host.setSetting).not.toHaveBeenCalledWith(
+      "ui_onboarding_v1",
+      expect.stringContaining('"step":"install"')
+    )
+    await user.click(screen.getByRole("button", { name: "Continue anyway" }))
+    expect(
+      await screen.findByText("Pick your first Blueprint")
     ).toBeInTheDocument()
   })
 

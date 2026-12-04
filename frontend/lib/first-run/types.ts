@@ -38,7 +38,13 @@ export type ResumeFirstRunInput = {
   storageChosen: boolean
   specs: SystemSpecs | null
   hasHfToken: boolean
-  catalog: readonly { id: string }[]
+  catalog: readonly FirstRunCatalogRow[]
+}
+
+/** The Blueprint fields the first-run default pick reads (id, and VRAM need when known). */
+export type FirstRunCatalogRow = {
+  id: string
+  minimumVramGb?: number | null
 }
 
 /** Step / Blueprint / skip flags after a cold start or settings reopen. */

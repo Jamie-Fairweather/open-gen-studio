@@ -164,8 +164,11 @@ export function makeUpscaler(
   }
 }
 
-/** A GPU adapter of `vendor`; other fields are unknown (`null`). */
-export function makeGpuAdapter(vendor: GpuVendor): GpuAdapter {
+/** A discrete, supported GPU adapter of `vendor`; other fields are unknown (`null`). */
+export function makeGpuAdapter(
+  vendor: GpuVendor,
+  partial: Partial<GpuAdapter> = {}
+): GpuAdapter {
   return {
     vendor,
     name: `${vendor} GPU`,
@@ -173,6 +176,9 @@ export function makeGpuAdapter(vendor: GpuVendor): GpuAdapter {
     driverVersion: null,
     computeCap: null,
     cudaVersion: null,
+    integrated: false,
+    unsupportedReason: null,
+    ...partial,
   }
 }
 
@@ -187,6 +193,7 @@ export function makeGpuInfo(partial: Partial<GpuInfo> = {}): GpuInfo {
     nvidiaVariant: null,
     adapters: [],
     needsVendorChoice: false,
+    unsupportedReason: null,
     error: null,
     ...partial,
   }

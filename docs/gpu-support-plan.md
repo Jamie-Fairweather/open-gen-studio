@@ -15,7 +15,7 @@ Related: [`PLAN.md`](./PLAN.md) (runtime / portable decision), ComfyUI [Windows 
 | Portable asset  | Vendor + NVIDIA modern/cu126 via pinned URLs                                  |
 | CUDA branching  | `compute_cap` &lt; 7.5 or driver CUDA &lt; 13.0 → cu126                       |
 | AMD / Intel     | Wired (official portables); hardware QA pending                               |
-| Mixed vendors   | First-run picker; Settings → Change GPU                                       |
+| Mixed vendors   | Discrete card auto-picked; picker only for two discrete vendors; Settings     |
 | Launch          | Vendor-agnostic: `python_embeded\python.exe -s ComfyUI\main.py …` (no `.bat`) |
 
 Pinned URLs live in [`backend/src/pins.rs`](../backend/src/pins.rs). Selection gate is [`resolve_portable_url`](../backend/src/comfy/install.rs) + `effective_gpu_choice`.
@@ -105,14 +105,20 @@ Same DXGI / WMI path with Intel vendor id. Treat as P3 once validated.
 
 ### Mixed vendors — first-run picker
 
-Trigger only when detection finds **two or more different vendors** (typical case: discrete NVIDIA/AMD + Intel iGPU).
+Trigger only when **two or more vendors each have a usable discrete card** (e.g. an NVIDIA and an AMD card in one desktop). Detection (`backend/src/gpu/support.rs`) marks each adapter as integrated or discrete, and flags cards no build can run.
 
-| Case                           | Behavior                                                                                                                    |
-| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
-| One vendor (any count of GPUs) | Auto-pick that vendor. No dialog. Same-vendor multi-GPU is ignored.                                                         |
-| Two+ vendors                   | First open: modal listing each distinct vendor (show a representative adapter name / VRAM). User picks one. Persist choice. |
-| Choice already saved           | Skip dialog; use stored vendor for portable resolve.                                                                        |
-| Change later                   | Settings can offer “Change GPU vendor…” (re-prompt; may require reinstalling the matching portable).                        |
+| Case                                    | Behavior                                                                                                                    |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| One vendor (any count of GPUs)          | Auto-pick that vendor. No dialog. Same-vendor multi-GPU is ignored.                                                         |
+| Discrete card + iGPU (typical laptop)   | Auto-pick the discrete card's vendor. No dialog.                                                                            |
+| Two vendors with usable discrete cards  | First open: modal listing each distinct vendor (show a representative adapter name / VRAM). User picks one. Persist choice. |
+| Only cards no build runs on (Intel UHD) | Pick the best one, and the first-run Hardware step warns before anything downloads.                                         |
+| Choice already saved                    | Skip dialog; use stored vendor for portable resolve.                                                                        |
+| Change later                            | Settings can offer “Change GPU vendor…” (re-prompt; may require reinstalling the matching portable).                        |
+
+Order is a usable card first, then a discrete card, then NVIDIA (tested) before AMD and Intel (marked experimental in the picker). VRAM only picks each vendor's card; it never puts AMD ahead of NVIDIA.
+
+Known-unsupported hardware (flagged from the adapter name): NVIDIA below compute 5.0, AMD before RDNA 3 (RX 6000 and older, Vega, 680M-class APUs), and Intel graphics that aren't Arc (UHD / Iris).
 
 Dialog should run **before** runtime download so we never pull the wrong ~2GB archive. Block install / generate until a choice exists when mixed vendors are present.
 

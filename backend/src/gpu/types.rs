@@ -7,9 +7,12 @@ pub const SETTING_GPU_VENDOR: &str = "gpu_vendor";
 pub const SETTING_NVIDIA_PORTABLE_OVERRIDE: &str = "nvidia_portable_override";
 /// NVIDIA build detected for this PC, saved next to [`SETTING_GPU_VENDOR`] by the backend.
 ///
-/// Installs read it instead of re-probing; it is cleared when the vendor changes so the next
-/// install probes again.
+/// Installs reuse it while the primary NVIDIA card is still [`SETTING_NVIDIA_VARIANT_CARD`];
+/// it is cleared when the vendor changes so the next install probes again.
 pub const SETTING_NVIDIA_VARIANT: &str = "gpu_nvidia_variant";
+/// Name of the card [`SETTING_NVIDIA_VARIANT`] was detected on. A different card (same vendor,
+/// new model) makes the next install pick the build again.
+pub const SETTING_NVIDIA_VARIANT_CARD: &str = "gpu_nvidia_variant_card";
 
 /// Compute capability below this → cu126 portable (GTX 10-series and older).
 pub const NVIDIA_MODERN_MIN_COMPUTE_CAP: f32 = 7.5;
@@ -134,6 +137,10 @@ pub struct GpuAdapter {
     pub driver_version: Option<String>,
     pub compute_cap: Option<String>,
     pub cuda_version: Option<String>,
+    /// Built into the CPU (shares system memory). Setup prefers a discrete card over it.
+    pub integrated: bool,
+    /// Why no ComfyUI build can run on this card; unset when one can or the name is unknown.
+    pub unsupported_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -143,10 +150,16 @@ pub struct GpuInfo {
     pub name: Option<String>,
     pub memory_total: Option<String>,
     pub driver_version: Option<String>,
+    /// The vendor setup uses without asking (or pre-selects when it asks): a usable discrete
+    /// card first, then NVIDIA, AMD, Intel.
     pub vendor: Option<GpuVendor>,
     pub nvidia_variant: Option<NvidiaVariant>,
     pub adapters: Vec<GpuAdapter>,
-    /// True when ≥2 distinct vendors are present (caller checks persisted choice).
+    /// True when two or more vendors each have a usable discrete card, so the user picks one
+    /// (caller checks the persisted choice). An iGPU next to a discrete card never asks.
     pub needs_vendor_choice: bool,
+    /// Set when no card of `vendor` can run its ComfyUI build, so setup warns before
+    /// downloading it.
+    pub unsupported_reason: Option<String>,
     pub error: Option<String>,
 }

@@ -1,5 +1,6 @@
 "use client"
 
+import { OnboardingErrorAlert } from "@/components/shell/onboarding-error-alert"
 import { Button } from "@/components/ui/button"
 import {
   bytesToGb,
@@ -9,16 +10,23 @@ import {
   REC_RAM_GB,
   REC_VRAM_GB,
 } from "@/lib/first-run"
+import { hasAtLeastGb } from "@/lib/hardware-fit"
 import type { SystemSpecs } from "@/lib/host"
 import { cn } from "@/lib/utils"
 import { OnboardingStepFrame, useStageBusy } from "./step-frame"
 
-/** Hardware step: warns an under-powered PC and lets the user continue anyway. */
+/**
+ * Hardware step: warns an under-powered PC, or one whose GPU can't run the ComfyUI build
+ * setup would download, and lets the user continue anyway.
+ */
 export function SpecsStep({
   systemSpecs,
+  gpuProblem,
   onContinue,
 }: {
   systemSpecs: SystemSpecs | null
+  /** Why the detected GPU can't run its ComfyUI build (from detection), or null. */
+  gpuProblem: string | null
   onContinue: () => void
 }) {
   const stageBusy = useStageBusy()
@@ -28,7 +36,11 @@ export function SpecsStep({
   return (
     <OnboardingStepFrame
       step="specs"
-      title="This PC may be under-powered"
+      title={
+        gpuProblem
+          ? "This GPU can't run local models"
+          : "This PC may be under-powered"
+      }
       primary={
         <Button type="button" disabled={stageBusy} onClick={onContinue}>
           Continue anyway
@@ -41,6 +53,12 @@ export function SpecsStep({
           the recommended hardware — generation may be slow, fail, or be
           unavailable.
         </p>
+        {gpuProblem ? (
+          <OnboardingErrorAlert
+            title="Unsupported GPU"
+            description={`${gpuProblem} If you continue, setup still downloads a ComfyUI build, but it is unlikely to run on this GPU.`}
+          />
+        ) : null}
         <div className="overflow-hidden rounded-lg border border-border">
           <table className="w-full text-left text-sm">
             <thead className="bg-muted/40 text-[0.6875rem] font-medium tracking-[0.06em] text-muted-foreground uppercase">
@@ -55,7 +73,7 @@ export function SpecsStep({
               <SpecRow
                 label="RAM"
                 detectedGb={ramGb}
-                short={ramGb != null && ramGb < MIN_RAM_GB}
+                short={ramGb != null && !hasAtLeastGb(ramGb, MIN_RAM_GB)}
                 minGb={MIN_RAM_GB}
                 recGb={REC_RAM_GB}
               />
@@ -63,7 +81,7 @@ export function SpecsStep({
                 label="GPU VRAM"
                 detectedGb={vramGb}
                 // Unknown VRAM fails closed, like `meetsMinimumSpecs`.
-                short={vramGb == null || vramGb < MIN_VRAM_GB}
+                short={!hasAtLeastGb(vramGb, MIN_VRAM_GB)}
                 minGb={MIN_VRAM_GB}
                 recGb={REC_VRAM_GB}
               />

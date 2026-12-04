@@ -1,4 +1,5 @@
 import { isInstalled } from "@/lib/blueprint-helpers"
+import { blueprintVramFit, hasAtLeastGb } from "@/lib/hardware-fit"
 import type {
   Blueprint,
   GpuInfo,
@@ -39,21 +40,25 @@ export function forceOnboardingSpecs(): boolean {
   return v === "1" || v === "true" || v === "yes"
 }
 
+/**
+ * Featured first-run Blueprints, best first. A pick only shows as Recommended when it fits
+ * the detected GPU (`partitionRecommended`); its VRAM need comes from the manifest, not here.
+ */
 export const ONBOARDING_RECOMMENDED: {
   id: string
   blurb: string
 }[] = [
   {
     id: "krea2-turbo",
-    blurb: "Best balance of quality and speed. 8GB VRAM.",
+    blurb: "Best balance of quality and speed.",
   },
   {
     id: "flux2-dev",
-    blurb: "Highest quality. 16GB VRAM.",
+    blurb: "Highest quality.",
   },
   {
     id: "z-image-turbo",
-    blurb: "Faster on lower-end GPUs. 8GB VRAM.",
+    blurb: "Faster on lower-end GPUs.",
   },
 ]
 
@@ -241,25 +246,47 @@ export function mergeSystemSpecs(
   }
 }
 
-/** True when RAM and VRAM both clear the product floor. Unknown VRAM fails closed. */
+/**
+ * True when RAM and VRAM both clear the product floor, with `MEMORY_TOLERANCE` slack so a
+ * 16 GB / 8 GB PC passes. Unknown VRAM fails closed.
+ */
 export function meetsMinimumSpecs(
   specs: SystemSpecs | null | undefined
 ): boolean {
   if (!specs) return false
-  const ramGb = bytesToGb(specs.ramBytes)
-  const vramGb = bytesToGb(specs.vramBytes)
-  if (ramGb == null || vramGb == null) return false
-  return ramGb >= MIN_RAM_GB && vramGb >= MIN_VRAM_GB
+  return (
+    hasAtLeastGb(bytesToGb(specs.ramBytes), MIN_RAM_GB) &&
+    hasAtLeastGb(bytesToGb(specs.vramBytes), MIN_VRAM_GB)
+  )
+}
+
+/** Why the GPU setup would use can't run its ComfyUI build (from detection), or null. */
+export function gpuUnsupportedReason(
+  gpu: GpuInfo | null | undefined
+): string | null {
+  return gpu?.unsupportedReason?.trim() || null
+}
+
+/**
+ * The PC is below the floor: short on RAM / VRAM, or its GPU can't run the build setup would
+ * download. Either way the Hardware step warns before anything is downloaded.
+ */
+export function belowHardwareFloor(
+  specs: SystemSpecs | null | undefined,
+  gpu: GpuInfo | null | undefined
+): boolean {
+  return !meetsMinimumSpecs(specs) || gpuUnsupportedReason(gpu) != null
 }
 
 /** Show Hardware step unless the user already bypassed (or force-flag). */
 export function needsSpecsStep(opts: {
   specs: SystemSpecs | null | undefined
+  gpu?: GpuInfo | null
   specsBypassed: boolean
 }): boolean {
   if (opts.specsBypassed) return false
   if (forceOnboardingSpecs()) return true
-  return !meetsMinimumSpecs(opts.specs)
+  return belowHardwareFloor(opts.specs, opts.gpu)
 }
 
 /** After Storage: GPU picker if needed, otherwise Blueprint. */
@@ -286,7 +313,7 @@ export function resolveOnboardingStep(opts: {
   const specsBypassed = forceOnboardingSpecs()
     ? false
     : Boolean(persisted?.specsBypassed)
-  if (needsSpecsStep({ specs, specsBypassed })) return "specs"
+  if (needsSpecsStep({ specs, gpu, specsBypassed })) return "specs"
   if (!storageChosen) return "storage"
   if (persisted?.step === "install" && persisted.blueprintId) return "install"
   const afterStorage = stepAfterStorage(gpu, savedVendor)
@@ -315,8 +342,15 @@ export function officialBlueprintsForOnboarding(
   })
 }
 
-/** Split first-run packs into featured ids vs the rest (name-sorted). */
-export function partitionRecommended(blueprints: Blueprint[]): {
+/**
+ * Split first-run packs into featured ids vs the rest (name-sorted). A featured pack that
+ * needs more VRAM than `vramGb` drops into the rest, so an 8 GB user is never told to start
+ * with a 16 GB model. Unknown VRAM keeps every featured pack.
+ */
+export function partitionRecommended(
+  blueprints: Blueprint[],
+  vramGb: number | null = null
+): {
   recommended: Blueprint[]
   rest: Blueprint[]
 } {
@@ -324,7 +358,9 @@ export function partitionRecommended(blueprints: Blueprint[]): {
   const recommended: Blueprint[] = []
   for (const { id } of ONBOARDING_RECOMMENDED) {
     const bp = byId.get(id)
-    if (bp) recommended.push(bp)
+    if (bp && blueprintVramFit(bp.minimumVramGb, vramGb) !== "needs-more") {
+      recommended.push(bp)
+    }
   }
   const recommendedIds = new Set(recommended.map((bp) => bp.id))
   const rest = blueprints

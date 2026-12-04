@@ -2,11 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const commands = vi.hoisted(() => ({
   listUpscalers: vi.fn(async () => []),
-  installUpscaler: vi.fn(async () => {}),
-  ensureUsduNode: vi.fn(async () => {}),
   usduNodeReady: vi.fn(async () => true),
-  ensureSupirNode: vi.fn(async () => {}),
-  supirNodeReady: vi.fn(async () => false),
 }))
 
 vi.mock("@/lib/generated/bindings", async (importOriginal) => {
@@ -17,11 +13,7 @@ vi.mock("@/lib/generated/bindings", async (importOriginal) => {
 import {
   defaultUsduDenoise,
   defaultUsduSteps,
-  ensureSupirNode,
-  ensureUsduNode,
-  installUpscaler,
   listUpscalers,
-  supirNodeReady,
   usduNodeReady,
 } from "./upscale"
 
@@ -51,13 +43,10 @@ describe("defaultUsduSteps / defaultUsduDenoise", () => {
 })
 
 describe("upscale host wrappers", () => {
-  it("delegates list/install/node readiness", async () => {
+  it("delegates list and node readiness", async () => {
     await listUpscalers()
-    await installUpscaler("4x")
-    await ensureUsduNode()
-    await usduNodeReady()
-    await ensureSupirNode()
-    await supirNodeReady()
-    expect(commands.supirNodeReady).toHaveBeenCalled()
+    expect(commands.listUpscalers).toHaveBeenCalled()
+    await expect(usduNodeReady()).resolves.toBe(true)
+    expect(commands.usduNodeReady).toHaveBeenCalled()
   })
 })

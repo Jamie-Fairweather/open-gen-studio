@@ -96,21 +96,6 @@ export async function listGallery(): Promise<GalleryItem[]> {
   return commands.listGallery()
 }
 
-/** Register a file in the gallery via `add_gallery_item`. */
-export async function addGalleryItem(input: {
-  path: string
-  jobId?: string | null
-  thumbnailPath?: string | null
-  metadataJson?: string
-}): Promise<GalleryItem> {
-  return commands.addGalleryItem(
-    input.path,
-    input.jobId ?? null,
-    input.thumbnailPath ?? null,
-    input.metadataJson ?? null
-  )
-}
-
 /** Remove a gallery item and its files via `delete_gallery_item`. */
 export async function deleteGalleryItem(id: string): Promise<void> {
   await commands.deleteGalleryItem(id)

@@ -49,7 +49,6 @@ function defaultImpls() {
     listRuntimes: async () => [],
     listSettings: async () => ({}),
     getBlueprint: async (id: string) => makeBlueprintDetail({ id }),
-    getOfficialBlueprint: async (id: string) => makeBlueprintDetail({ id }),
     setSetting: async () => {},
     setProviderToken: async () => {},
     clearProviderToken: async () => {},

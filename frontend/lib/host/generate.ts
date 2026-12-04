@@ -63,8 +63,3 @@ export async function deleteJobHistoryItem(
 export async function clearJobHistory(deleteGallery: boolean): Promise<void> {
   await commands.clearJobHistory(deleteGallery)
 }
-
-/** Unload Comfy models to free VRAM via `free_comfy_vram`. */
-export async function freeComfyVram(): Promise<void> {
-  await commands.freeComfyVram()
-}

@@ -17,15 +17,11 @@ pub fn local_file_len(path: &Path) -> Option<u64> {
     fs::metadata(path).ok().map(|m| m.len())
 }
 
-/// True when a local model file looks like real weights (not an HTML / XML / JSON error page).
-/// Size-only skip is unsafe: a resumed HF HTML gate + Range can match remote length.
-/// Note: truncated safetensors still pass - use [`local_file_complete`] before skipping downloads.
-pub fn local_file_usable(path: &Path) -> bool {
-    file_usable_as(path, path)
-}
-
-/// [`local_file_usable`] for a file whose contents are judged by another name's extension,
-/// e.g. `model.safetensors.part` checked as `model.safetensors`.
+/// True when `path` looks like real weights (not an HTML / XML / JSON error page), judging
+/// its contents by `name`'s extension, e.g. `model.safetensors.part` checked as
+/// `model.safetensors`. Size-only skip is unsafe: a resumed HF HTML gate + Range can match
+/// remote length. Truncated safetensors still pass - use [`local_file_complete`] before
+/// skipping downloads.
 pub(crate) fn file_usable_as(path: &Path, name: &Path) -> bool {
     let Ok(file) = File::open(path) else {
         return false;
@@ -241,6 +237,11 @@ mod tests {
     use super::*;
     use std::io::Write;
     use std::path::PathBuf;
+
+    /// [`file_usable_as`] for a file judged by its own name.
+    fn local_file_usable(path: &Path) -> bool {
+        file_usable_as(path, path)
+    }
 
     fn temp_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("oga-dl-{tag}-{}", std::process::id()));

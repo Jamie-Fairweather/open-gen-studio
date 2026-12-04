@@ -4,7 +4,6 @@ use crate::commands::AppState;
 use crate::db::{DownloadStepRow, RuntimeInstall, RuntimeStatus};
 use crate::download::{self, JobControl, StepError};
 use crate::gpu_jobs;
-use crate::loras;
 use crate::prompt_tools;
 use crate::upscale;
 use serde_json::{json, Value};
@@ -190,13 +189,6 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
                 .and_then(|v| v.as_str())
                 .ok_or("action step missing action")?;
             match action {
-                "blueprint" => {
-                    let id = spec
-                        .get("id")
-                        .and_then(|v| v.as_str())
-                        .ok_or("blueprint id missing")?;
-                    blueprints::install_models(app, id)
-                }
                 "blueprint_nodes" => {
                     let id = spec
                         .get("id")
@@ -204,51 +196,6 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
                         .ok_or("blueprint id missing")?;
                     let (_dir, manifest) = blueprints::load_manifest(app, id)?;
                     blueprints::install_custom_nodes(app, &manifest.custom_nodes)
-                }
-                "lora" => {
-                    let id = spec
-                        .get("id")
-                        .and_then(|v| v.as_str())
-                        .ok_or("lora id missing")?;
-                    let arch = spec
-                        .get("arch")
-                        .and_then(|v| v.as_str())
-                        .ok_or("lora arch missing")?;
-                    loras::install_variant(app, id, arch)
-                }
-                "upscale" => {
-                    let id = spec
-                        .get("id")
-                        .and_then(|v| v.as_str())
-                        .ok_or("upscale id missing")?;
-                    if id == "usdu" {
-                        upscale::ensure_usdu_custom_node(app)
-                    } else if id == "supir" {
-                        upscale::ensure_supir_custom_node(app)
-                    } else {
-                        upscale::install_upscaler(app, id)
-                    }
-                }
-                "runtime" | "runtime_install" => {
-                    let engine = spec
-                        .get("engine")
-                        .and_then(|v| v.as_str())
-                        .ok_or("runtime engine missing")?;
-                    if engine != comfy::ENGINE {
-                        return Err(format!("unknown engine: {engine}"));
-                    }
-                    let existing = {
-                        let state = app.state::<AppState>();
-                        let db = state.db.lock().map_err(|e| e.to_string())?;
-                        db.get_runtime_by_engine(comfy::ENGINE)?
-                    };
-                    // Full "runtime" / legacy "runtime_install" keep the combined path.
-                    let runtime = if action == "runtime" {
-                        comfy::install_portable(app, existing.as_ref(), false)?
-                    } else {
-                        comfy::install_portable_core(app, existing.as_ref(), false)?
-                    };
-                    record_runtime_path(app, &runtime)
                 }
                 "runtime_extract" => {
                     let engine = spec

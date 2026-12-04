@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from "react"
 import { usePathname, useRouter } from "next/navigation"
-import { getOfficialBlueprint, isTauri } from "@/lib/host"
+import { getBlueprint, isTauri } from "@/lib/host"
 import {
   flushPersistImageSession,
   flushPersistToolsSession,
@@ -96,7 +96,7 @@ export function StudioBootstrap({ children }: { children: ReactNode }) {
     const detailPromise =
       prefetch?.id === activeSelectedId
         ? prefetch.promise
-        : getOfficialBlueprint(activeSelectedId)
+        : getBlueprint(activeSelectedId)
     if (prefetch?.id === activeSelectedId) {
       blueprintSession.detailPrefetch = null
     }

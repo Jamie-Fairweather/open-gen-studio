@@ -1,10 +1,8 @@
 export type {
-  BindableInput,
   Blueprint,
   BlueprintControl,
   BlueprintDetail,
   BlueprintProgress,
-  CapturedWorkflow,
   ComfyStatus,
   DataDirInfo,
   DownloadJobView,
@@ -13,7 +11,6 @@ export type {
   DownloadSnapshot,
   DownloadSpec,
   DownloadStepView,
-  EmbeddedModel,
   EnsureOpts,
   EnsureResult,
   GalleryItem,
@@ -32,7 +29,6 @@ export type {
   LoraProgress,
   LoraVariantInfo,
   ModelFileEntry,
-  PackagingSuggestions,
   PinStatus,
   PromptToolResult,
   PromptToolsProgress,
@@ -43,8 +39,6 @@ export type {
   RuntimePinsStatus,
   RuntimeProgress,
   SetDataDirResult,
-  SuggestedControl,
-  SuggestedModel,
   UpscaleKind,
   UpscaleModelInfo,
   UpscaleProgress,
@@ -66,7 +60,6 @@ export {
   gallerySrc,
   packThumbnailSrc,
   listGallery,
-  addGalleryItem,
   deleteGalleryItem,
   revealGalleryItem,
   copyGalleryImageToClipboard,
@@ -114,10 +107,6 @@ export {
   comfyuiStatus,
   runtimePinsStatus,
   openExternalUrl,
-  creatorEnsureComfy,
-  creatorOpenComfy,
-  creatorCaptureWorkflow,
-  creatorSuggestPackaging,
   getDataDirInfo,
   pickDataDir,
   isDataDirMoving,
@@ -130,15 +119,11 @@ export {
 export type { TokenProvider, ProviderTokenStatus } from "./host/runtime"
 
 export {
-  listOfficialBlueprints,
   listBlueprints,
   resolveModelUrl,
-  installOfficialBlueprint,
   uninstallBlueprint,
-  cancelBlueprintInstall,
   listModelFiles,
   openModelsDir,
-  getOfficialBlueprint,
   getBlueprint,
   saveUserBlueprint,
   deleteUserBlueprint,
@@ -151,7 +136,6 @@ export type { UninstallSummary } from "./host/blueprints"
 export {
   listLoras,
   getLora,
-  installLoraVariant,
   uninstallLoraVariant,
   saveUserLora,
   deleteUserLora,
@@ -163,7 +147,6 @@ export {
 export type { CivitaiLoraExpand } from "./host/loras"
 
 export {
-  downloadUrl,
   ensureDownload,
   listDownloads,
   pauseDownload,
@@ -191,16 +174,11 @@ export {
   clearJobQueue,
   deleteJobHistoryItem,
   clearJobHistory,
-  freeComfyVram,
 } from "./host/generate"
 
 export {
   defaultUsduSteps,
   defaultUsduDenoise,
   listUpscalers,
-  installUpscaler,
-  ensureUsduNode,
   usduNodeReady,
-  ensureSupirNode,
-  supirNodeReady,
 } from "./host/upscale"

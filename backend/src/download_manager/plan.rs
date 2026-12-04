@@ -1,5 +1,5 @@
 use super::types::DownloadSpec;
-use crate::blueprints;
+use crate::blueprints::{self, ManifestFile};
 use crate::comfy;
 use crate::commands::AppState;
 use crate::db::{DownloadJobRow, DownloadStepRow, RuntimeInstallState};
@@ -7,6 +7,7 @@ use crate::loras;
 use crate::prompt_tools;
 use crate::upscale;
 use serde_json::{json, Value};
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
@@ -164,38 +165,7 @@ pub(crate) fn plan_steps(
         }
         DownloadSpec::Blueprint { id } => {
             let (_dir, manifest) = blueprints::load_manifest(app, id)?;
-            let models_root = comfy::models_dir(app)?;
-            let mut steps = Vec::new();
-            if !manifest.custom_nodes.is_empty() {
-                steps.push(PlannedStep {
-                    step_kind: "action".into(),
-                    label: "Install custom nodes".into(),
-                    spec: json!({ "action": "blueprint_nodes", "id": id }),
-                    bytes_total: None,
-                });
-            }
-            for model in &manifest.models {
-                if model.url.trim().is_empty() {
-                    continue;
-                }
-                let dest = blueprints::model_dest(&models_root, model)?;
-                steps.push(http_step(
-                    model.filename.clone(),
-                    &model.url,
-                    &dest,
-                    model.sha256.as_deref(),
-                ));
-            }
-            if steps.is_empty() {
-                // Local-only manifests still need the legacy install path.
-                steps.push(PlannedStep {
-                    step_kind: "action".into(),
-                    label: format!("Install blueprint {id}"),
-                    spec: json!({ "action": "blueprint", "id": id }),
-                    bytes_total: None,
-                });
-            }
-            Ok(steps)
+            blueprint_steps(id, &manifest, &comfy::models_dir(app)?)
         }
         DownloadSpec::Lora { id, arch } => {
             let plan = loras::variant_download(app, id, arch.as_str())?;
@@ -282,6 +252,57 @@ pub(crate) fn plan_steps(
     }
 }
 
+/// Steps for a Blueprint install: clone its custom nodes (when it has any), then one http
+/// step per model that has a download URL.
+///
+/// A Blueprint whose files all lack a URL has nothing to fetch, so it is refused with the
+/// files the user must place by hand rather than queued as a job that does nothing.
+fn blueprint_steps(
+    id: &str,
+    manifest: &ManifestFile,
+    models_root: &Path,
+) -> Result<Vec<PlannedStep>, String> {
+    let mut steps = Vec::new();
+    if !manifest.custom_nodes.is_empty() {
+        steps.push(PlannedStep {
+            step_kind: "action".into(),
+            label: "Install custom nodes".into(),
+            spec: json!({ "action": "blueprint_nodes", "id": id }),
+            bytes_total: None,
+        });
+    }
+    let mut local_only = Vec::new();
+    for model in &manifest.models {
+        if model.url.trim().is_empty() {
+            local_only.push(format!(
+                "models/{}/{}",
+                model.path.trim_end_matches(['/', '\\']),
+                model.filename
+            ));
+            continue;
+        }
+        let dest = blueprints::model_dest(models_root, model)?;
+        steps.push(http_step(
+            model.filename.clone(),
+            &model.url,
+            &dest,
+            model.sha256.as_deref(),
+        ));
+    }
+    if steps.is_empty() {
+        return Err(if local_only.is_empty() {
+            format!("{} has nothing to install", manifest.name)
+        } else {
+            format!(
+                "{} has nothing to download. Put these files in place yourself: {}",
+                manifest.name,
+                local_only.join(", ")
+            )
+        });
+    }
+    Ok(steps)
+}
+
 pub(crate) fn enrich_title(app: &AppHandle, spec: &DownloadSpec) -> String {
     match spec {
         DownloadSpec::Blueprint { id } => blueprints::get_detail(app, id)
@@ -363,4 +384,69 @@ pub(crate) fn enqueue_job(
     notify_worker();
     emit_snapshot(app);
     Ok(job_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn manifest(custom_nodes: Value, models: Value) -> ManifestFile {
+        serde_json::from_value(json!({
+            "id": "pack",
+            "name": "Test Pack",
+            "category": "image",
+            "runtime": "comfyui",
+            "customNodes": custom_nodes,
+            "models": models,
+        }))
+        .unwrap()
+    }
+
+    fn model(path: &str, filename: &str, url: &str) -> Value {
+        json!({ "path": path, "filename": filename, "url": url })
+    }
+
+    /// A models folder that does not exist, so nothing on disk affects the plan.
+    fn root() -> std::path::PathBuf {
+        std::env::temp_dir().join("ogs-plan-missing-models-root")
+    }
+
+    #[test]
+    fn blueprint_plan_is_custom_nodes_then_one_http_step_per_download() {
+        let m = manifest(
+            json!([{ "name": "node", "url": "https://example.com/node.git" }]),
+            json!([
+                model("vae", "a.safetensors", "https://example.com/a"),
+                model("loras/", "local.safetensors", ""),
+                model("unet", "b.safetensors", "https://example.com/b"),
+            ]),
+        );
+
+        let steps = blueprint_steps("pack", &m, &root()).unwrap();
+
+        let kinds: Vec<_> = steps.iter().map(|s| s.step_kind.as_str()).collect();
+        assert_eq!(kinds, ["action", "http", "http"]);
+        assert_eq!(steps[0].spec["action"], "blueprint_nodes");
+        assert_eq!(steps[1].spec["url"], "https://example.com/a");
+        assert_eq!(steps[2].spec["url"], "https://example.com/b");
+    }
+
+    #[test]
+    fn local_only_blueprint_is_refused_with_the_files_to_place() {
+        let m = manifest(
+            json!([]),
+            json!([model("checkpoints/", "mine.safetensors", "  ")]),
+        );
+
+        let err = blueprint_steps("pack", &m, &root()).unwrap_err();
+
+        assert!(err.contains("Test Pack has nothing to download"), "{err}");
+        assert!(err.contains("models/checkpoints/mine.safetensors"), "{err}");
+    }
+
+    #[test]
+    fn blueprint_with_no_files_or_nodes_is_refused() {
+        let err = blueprint_steps("pack", &manifest(json!([]), json!([])), &root()).unwrap_err();
+        assert_eq!(err, "Test Pack has nothing to install");
+    }
 }

@@ -1,4 +1,4 @@
-use super::gallery::remove_gallery_files;
+use super::gallery::{gallery_file_roots, remove_gallery_files};
 use super::state::AppState;
 use super::util::run_blocking;
 use crate::db::{Job, JobStatus};
@@ -91,6 +91,7 @@ fn delete_history_inner(
     id: &str,
     delete_gallery: bool,
 ) -> Result<(), String> {
+    let roots = std::sync::Arc::new(gallery_file_roots(app)?);
     // Check-then-delete in one transaction under one lock, so an active or
     // missing job never loses its gallery rows.
     let gallery_items = {
@@ -101,8 +102,9 @@ fn delete_history_inner(
 
     for item in gallery_items {
         let _ = app.emit("gallery://deleted", &item.id);
+        let roots = roots.clone();
         std::thread::spawn(move || {
-            remove_gallery_files(&item);
+            remove_gallery_files(&item, &roots);
         });
     }
     Ok(())

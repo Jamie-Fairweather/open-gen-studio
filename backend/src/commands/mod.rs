@@ -1,7 +1,6 @@
 //! Tauri IPC command handlers, split by domain (mirrors `providers/` layout).
 
 mod blueprints;
-mod creator;
 mod data_dir;
 mod downloads;
 mod gallery;
@@ -49,14 +48,12 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             jobs::delete_job_history_item,
             jobs::clear_job_history,
             gallery::list_gallery,
-            gallery::add_gallery_item,
             gallery::delete_gallery_item,
             gallery::reveal_gallery_item,
             gallery::copy_gallery_image_to_clipboard,
             util::detect_gpu,
             util::get_system_specs,
             util::spellcheck_suggestions,
-            downloads::download_url,
             runtime::list_runtimes,
             runtime::install_comfyui,
             runtime::start_comfyui,
@@ -64,14 +61,10 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             runtime::reveal_comfyui_log,
             runtime::comfyui_status,
             runtime::runtime_pins_status,
-            blueprints::list_official_blueprints,
             blueprints::list_blueprints,
-            blueprints::install_official_blueprint,
             blueprints::uninstall_blueprint,
-            blueprints::cancel_blueprint_install,
             loras::list_loras,
             loras::get_lora,
-            loras::install_lora_variant,
             loras::uninstall_lora_variant,
             loras::save_user_lora,
             loras::delete_user_lora,
@@ -79,14 +72,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             loras::set_user_lora_thumbnail,
             loras::clear_user_lora_thumbnail,
             upscale::list_upscalers,
-            upscale::install_upscaler,
-            upscale::ensure_usdu_node,
             upscale::usdu_node_ready,
-            upscale::ensure_supir_node,
-            upscale::supir_node_ready,
             blueprints::list_model_files,
             blueprints::open_models_dir,
-            blueprints::get_official_blueprint,
             blueprints::get_blueprint,
             blueprints::save_user_blueprint,
             blueprints::delete_user_blueprint,
@@ -94,16 +82,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             blueprints::set_user_blueprint_thumbnail,
             blueprints::clear_user_blueprint_thumbnail,
             util::open_external_url,
-            creator::creator_ensure_comfy,
-            creator::creator_open_comfy,
-            creator::creator_capture_workflow,
-            creator::creator_suggest_packaging,
             downloads::resolve_model_url,
             downloads::expand_civitai_lora_url,
             generate::generate_image,
             generate::cancel_job,
             generate::list_job_queue,
-            runtime::free_comfy_vram,
             prompt_tools::list_prompt_tool_weights,
             prompt_tools::ensure_prompt_tools_provider,
             downloads::ensure_download,
@@ -150,7 +133,6 @@ mod tests {
     /// Everything else does disk, network, process or GPU work and must be `async` +
     /// [`super::util::run_blocking`].
     const MAIN_THREAD_COMMANDS: &[&str] = &[
-        "add_gallery_item",
         "clear_job_history",
         "delete_gallery_item",
         "delete_job_history_item",
@@ -190,7 +172,6 @@ mod tests {
     fn slow_commands_never_run_on_the_main_thread() {
         let sources = [
             include_str!("blueprints.rs"),
-            include_str!("creator.rs"),
             include_str!("data_dir.rs"),
             include_str!("downloads.rs"),
             include_str!("gallery.rs"),
@@ -210,6 +191,86 @@ mod tests {
             "a new sync command runs on the window's main thread: make it async and use \
              run_blocking, or add it to MAIN_THREAD_COMMANDS if it is truly instant"
         );
+    }
+
+    /// Command names inside the first `collect_commands![ ... ]` in `src`.
+    fn registered_commands(src: &str) -> Vec<String> {
+        let start = src.find("collect_commands![").expect("command list") + 18;
+        let end = start + src[start..].find(']').expect("end of command list");
+        let mut names: Vec<String> = src[start..end]
+            .split(',')
+            .filter_map(|entry| entry.trim().rsplit("::").next())
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Quoted names inside `commands.allow = [ ... ]` in a permission file.
+    fn allowed_commands(toml: &str) -> Vec<String> {
+        let start = toml.find("commands.allow = [").expect("allow list") + 18;
+        let end = start + toml[start..].find(']').expect("end of allow list");
+        let mut names: Vec<String> = toml[start..end]
+            .split(',')
+            .map(|entry| entry.trim().trim_matches('"').to_string())
+            .filter(|name| !name.is_empty())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn host_allowlist_is_exactly_the_registered_commands() {
+        let registered = registered_commands(include_str!("mod.rs"));
+        let allowed = allowed_commands(include_str!("../../permissions/host.toml"));
+        assert!(registered.len() > 50, "the command list was not found");
+        let missing: Vec<_> = registered.iter().filter(|c| !allowed.contains(c)).collect();
+        let stale: Vec<_> = allowed.iter().filter(|c| !registered.contains(c)).collect();
+        assert!(
+            missing.is_empty() && stale.is_empty(),
+            "permissions/host.toml is out of step with collect_commands!: \
+             add {missing:?}, remove {stale:?}"
+        );
+    }
+
+    #[test]
+    fn removed_commands_stay_removed() {
+        // Unused commands that let the webview write or delete files or job state, the
+        // old installers and aliases, and the Creator ComfyUI window bridge (#27).
+        let registered = registered_commands(include_str!("mod.rs"));
+        for gone in [
+            "add_gallery_item",
+            "download_url",
+            "create_job",
+            "update_job_status",
+            "free_comfy_vram",
+            "list_official_blueprints",
+            "get_official_blueprint",
+            "install_official_blueprint",
+            "cancel_blueprint_install",
+            "install_lora_variant",
+            "install_upscaler",
+            "ensure_usdu_node",
+            "ensure_supir_node",
+            "supir_node_ready",
+            "creator_ensure_comfy",
+            "creator_open_comfy",
+            "creator_capture_workflow",
+            "creator_suggest_packaging",
+        ] {
+            assert!(!registered.iter().any(|c| c == gone), "{gone} is back");
+        }
+        // The data-folder move overlay still asks this one.
+        assert!(registered.iter().any(|c| c == "is_data_dir_moving"));
+    }
+
+    #[test]
+    fn list_parsers_read_names() {
+        let src = "collect_commands![\n    a::one,\n    b::two,\n])";
+        assert_eq!(registered_commands(src), vec!["one", "two"]);
+        let toml = "commands.allow = [\n  \"two\",\n  \"one\"\n]";
+        assert_eq!(allowed_commands(toml), vec!["one", "two"]);
     }
 
     #[test]

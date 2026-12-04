@@ -1,14 +1,10 @@
-//! Temp image staging and Comfy VRAM helpers.
+//! Temp image staging for Prompt Tools.
 
-use super::ensure::ensure_comfy_running;
-use crate::comfy::{self, ProcessState};
-use crate::db::Db;
-use crate::generate;
+use crate::comfy;
 use image::imageops::FilterType;
 use image::GenericImageView;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Mutex;
 use tauri::AppHandle;
 use uuid::Uuid;
 
@@ -76,20 +72,4 @@ pub fn save_temp_image(app: &AppHandle, bytes: Vec<u8>, ext: &str) -> Result<Str
     let path = dir.join(format!("upload_{}.{}", Uuid::new_v4().simple(), safe_ext));
     fs::write(&path, bytes).map_err(|e| e.to_string())?;
     Ok(path.display().to_string())
-}
-
-/// Free Comfy VRAM if the runtime is up (no-op if unhealthy).
-pub fn free_comfy_vram(
-    app: &AppHandle,
-    db: &Mutex<Db>,
-    processes: &Mutex<ProcessState>,
-) -> Result<(), String> {
-    let runtime = {
-        let db = db.lock().map_err(|e| e.to_string())?;
-        db.get_runtime_by_engine(comfy::ENGINE)?
-            .ok_or_else(|| "ComfyUI is not installed".to_string())?
-    };
-    let port = ensure_comfy_running(app, db, processes, &runtime)?;
-    generate::free_vram(port)?;
-    Ok(())
 }

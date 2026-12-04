@@ -3,16 +3,9 @@ use crate::blueprints::{
     self, Blueprint, BlueprintDetail, ModelEntry, ModelFileEntry, RecipeCapabilities,
     UninstallSummary,
 };
-use crate::download_manager::{self, DownloadSpec, EnsureOpts};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::AppHandle;
-
-#[tauri::command]
-#[specta::specta]
-pub async fn list_official_blueprints(app: AppHandle) -> Result<Vec<Blueprint>, String> {
-    list_blueprints(app).await
-}
 
 #[tauri::command]
 #[specta::specta]
@@ -24,12 +17,6 @@ pub async fn list_blueprints(app: AppHandle) -> Result<Vec<Blueprint>, String> {
         Ok(list)
     })
     .await
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn get_official_blueprint(app: AppHandle, id: String) -> Result<BlueprintDetail, String> {
-    run_blocking(move || blueprints::get_detail(&app, &id)).await
 }
 
 #[tauri::command]
@@ -124,38 +111,11 @@ pub async fn clear_user_blueprint_thumbnail(app: AppHandle, id: String) -> Resul
     run_blocking(move || blueprints::clear_user_blueprint_thumbnail(&app, &id)).await
 }
 
-/// Enqueue blueprint install via Download Manager (soft / non-blocking).
-#[tauri::command]
-#[specta::specta]
-pub async fn install_official_blueprint(app: AppHandle, id: String) -> Result<(), String> {
-    run_blocking(move || {
-        let _ =
-            download_manager::ensure(&app, DownloadSpec::Blueprint { id }, EnsureOpts::default())?;
-        Ok(())
-    })
-    .await
-}
-
 /// Remove weight files for a blueprint that are unused by other installed packs.
 #[tauri::command]
 #[specta::specta]
 pub async fn uninstall_blueprint(app: AppHandle, id: String) -> Result<UninstallSummary, String> {
     run_blocking(move || blueprints::uninstall_models(&app, &id)).await
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn cancel_blueprint_install(app: AppHandle) -> Result<(), String> {
-    run_blocking(move || cancel_active_install(&app)).await
-}
-
-/// Cancel the download-manager job that is running now, if any. Blueprint installs only run
-/// as download jobs, so with no active job there is nothing to stop.
-fn cancel_active_install(app: &AppHandle) -> Result<(), String> {
-    match download_manager::snapshot(app)?.active {
-        Some(active) => download_manager::cancel_job(app, &active.id),
-        None => Ok(()),
-    }
 }
 
 #[tauri::command]

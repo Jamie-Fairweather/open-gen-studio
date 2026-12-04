@@ -84,16 +84,6 @@ export function createHostModuleMock<O extends Partial<HostFns> = object>(
       ],
       skippedBaseModels: ["SD1.5"],
     })),
-    getOfficialBlueprint: vi.fn(async (id: string) =>
-      makeBlueprintDetail({
-        id,
-        name: "Official",
-        arch: "z-image",
-        models: [],
-        defaults: {},
-        capabilities: { negative: false, loras: true },
-      })
-    ),
     ...overrides,
   })
 }

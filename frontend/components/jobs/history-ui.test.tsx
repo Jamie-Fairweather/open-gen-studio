@@ -2,13 +2,20 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { JobHistoryItem } from "@/lib/host"
-import { makeGalleryRecipe } from "@/test/fixtures"
+import {
+  makeGalleryItem,
+  makeGalleryRecipe,
+  makeHistorySummary,
+  makeJob,
+  makeJobHistoryItem,
+} from "@/test/fixtures"
 import type { HostFns } from "@/test/mocks/host"
 
 const clipboard = { writeText: vi.fn(() => Promise.resolve()) }
 const notifySuccess = vi.fn()
 const notifyError = vi.fn()
 const parseGalleryRecipe = vi.fn<HostFns["parseGalleryRecipe"]>(() => null)
+const retryJob = vi.fn<HostFns["retryJob"]>(async (id) => makeJob({ id }))
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
@@ -16,6 +23,7 @@ vi.mock("@/lib/host", async () => {
     gallerySrc: (p: string) => `asset://${p}`,
     parseGalleryRecipe: (...a: Parameters<typeof parseGalleryRecipe>) =>
       parseGalleryRecipe(...a),
+    retryJob: (...a: Parameters<typeof retryJob>) => retryJob(...a),
   })
 })
 
@@ -27,9 +35,11 @@ vi.mock("@/lib/notify", () => ({
 
 const copyDiagnostics = vi.fn(async (_error?: unknown) => {})
 const openLogs = vi.fn(async () => {})
+const notifyHostError = vi.fn()
 vi.mock("@/lib/host-error", () => ({
   copyDiagnostics: (error?: unknown) => copyDiagnostics(error),
   openLogs: () => openLogs(),
+  notifyHostError: (...a: unknown[]) => notifyHostError(...a),
 }))
 
 vi.mock(
@@ -45,7 +55,6 @@ vi.mock(
 
 import { useStudioStore } from "@/components/studio/store"
 import { HistoryDetail, HistoryRow } from "./history-ui"
-import { parseHistoryItem } from "./history-parse"
 
 async function waitForNotify() {
   await vi.waitFor(() => {
@@ -54,19 +63,20 @@ async function waitForNotify() {
 }
 
 function hist(partial: Partial<JobHistoryItem> = {}): JobHistoryItem {
-  return {
+  return makeJobHistoryItem({
     jobId: "hist-row-1",
-    kind: "generate",
     label: "Shot",
-    status: "completed",
-    error: null,
-    paramsJson: JSON.stringify({ prompt: "p" }),
-    createdAt: 0,
     updatedAt: 10,
-    galleryItems: [],
     ...partial,
-  }
+  })
 }
+
+/** A finished generate's image, with the prompt and settings its record holds. */
+const image = makeGalleryItem({
+  id: "thumb-detail",
+  jobId: "hist-detail-1",
+  path: "/a.png",
+})
 
 describe("HistoryRow", () => {
   beforeEach(() => {
@@ -81,20 +91,13 @@ describe("HistoryRow", () => {
     const user = userEvent.setup()
     const onSelect = vi.fn()
     const onDelete = vi.fn()
-    const thumb = {
-      id: "thumb-row",
-      jobId: "hist-row-1",
-      path: "/a.png",
-      thumbnailPath: "/t.png",
-      metadataJson: JSON.stringify({
-        prompt: "hi",
-        values: { width: 1, height: 1, seed: 2 },
-      }),
-      createdAt: 0,
-    }
     render(
       <HistoryRow
-        item={hist({ galleryItems: [thumb], status: "failed" })}
+        item={hist({
+          galleryItems: [{ ...image, thumbnailPath: "/t.png" }],
+          status: "failed",
+          summary: makeHistorySummary({ metaLine: "1×1 · seed 2" }),
+        })}
         selected
         onSelect={onSelect}
         onDelete={onDelete}
@@ -102,6 +105,7 @@ describe("HistoryRow", () => {
     )
     const row = screen.getByRole("button", { name: /^Shot/ })
     expect(row).toHaveAttribute("aria-current", "true")
+    expect(row).toHaveTextContent("1×1 · seed 2")
     await user.click(row)
     expect(onSelect).toHaveBeenCalledTimes(1)
     row.focus()
@@ -185,6 +189,8 @@ describe("HistoryDetail", () => {
     clipboard.writeText.mockReset().mockResolvedValue(undefined)
     notifySuccess.mockReset()
     notifyError.mockReset()
+    notifyHostError.mockReset()
+    retryJob.mockReset().mockImplementation(async (id) => makeJob({ id }))
     parseGalleryRecipe.mockReset().mockReturnValue(null)
     useStudioStore.setState({
       handleReuseGallerySettings: vi.fn(),
@@ -200,17 +206,6 @@ describe("HistoryDetail", () => {
       setQueueExpandOpen: setOpen,
     } as never)
 
-    const thumb = {
-      id: "thumb-detail",
-      jobId: "hist-detail-1",
-      path: "/a.png",
-      thumbnailPath: null,
-      metadataJson: JSON.stringify({
-        prompt: "hello prompt",
-        values: { width: 512, height: 512, seed: 9 },
-      }),
-      createdAt: 0,
-    }
     parseGalleryRecipe.mockReturnValue(
       makeGalleryRecipe({ values: { seed: 9 } })
     )
@@ -220,9 +215,14 @@ describe("HistoryDetail", () => {
         item={hist({
           jobId: "hist-detail-1",
           updatedAt: 99,
-          galleryItems: [thumb],
+          galleryItems: [image],
           error: "boom",
           status: "failed",
+          summary: makeHistorySummary({
+            prompt: "hello prompt",
+            sizeLabel: "512×512",
+            seedLabel: "9",
+          }),
         })}
       />
     )
@@ -252,13 +252,12 @@ describe("HistoryDetail", () => {
           jobId: "enhance-1",
           updatedAt: 100,
           kind: "prompt-tool",
-          paramsJson: JSON.stringify({
-            prompt: "in",
-            mode: "expand",
-            format: "general",
-            result: { prompt: "out", format: "enhance" },
+          summary: makeHistorySummary({
+            isEnhance: true,
+            inputPrompt: "in",
+            outputPrompt: "out",
+            prompt: "out",
           }),
-          galleryItems: [],
         })}
       />
     )
@@ -271,11 +270,10 @@ describe("HistoryDetail", () => {
           jobId: "enhance-2",
           updatedAt: 101,
           kind: "prompt-tool",
-          paramsJson: JSON.stringify({
-            prompt: "in",
-            mode: "expand",
-            format: "general",
-            result: { prompt: "", format: "enhance" },
+          summary: makeHistorySummary({
+            isEnhance: true,
+            inputPrompt: "in",
+            outputPrompt: "",
           }),
         })}
       />
@@ -287,13 +285,12 @@ describe("HistoryDetail", () => {
         item={hist({
           jobId: "i2p-1",
           updatedAt: 102,
-          paramsJson: JSON.stringify({
-            imagePath: "/in.png",
-            format: "json",
-            result: { prompt: "from img" },
-          }),
           kind: "prompt-tool",
-          galleryItems: [],
+          summary: makeHistorySummary({
+            inputImagePath: "/in.png",
+            outputPrompt: "from img",
+            prompt: "from img",
+          }),
         })}
       />
     )
@@ -301,9 +298,7 @@ describe("HistoryDetail", () => {
     fireEvent.click(screen.getByLabelText("Copy prompt"))
 
     rerender(
-      <HistoryDetail
-        item={hist({ jobId: "empty-1", updatedAt: 103, paramsJson: "{}" })}
-      />
+      <HistoryDetail item={hist({ jobId: "empty-1", updatedAt: 103 })} />
     )
     expect(screen.getByText(/No prompt stored/)).toBeTruthy()
 
@@ -315,16 +310,8 @@ describe("HistoryDetail", () => {
         item={hist({
           jobId: "reuse-only",
           updatedAt: 104,
-          galleryItems: [
-            {
-              id: "t-reuse",
-              jobId: "reuse-only",
-              path: "/a.png",
-              thumbnailPath: null,
-              metadataJson: JSON.stringify({ values: { width: 1, height: 1 } }),
-              createdAt: 0,
-            },
-          ],
+          galleryItems: [image],
+          summary: makeHistorySummary({ sizeLabel: "1×1" }),
         })}
       />
     )
@@ -334,30 +321,13 @@ describe("HistoryDetail", () => {
     rerender(
       <HistoryDetail
         item={hist({
-          jobId: "enhance-in",
-          updatedAt: 105,
-          kind: "prompt-tool",
-          paramsJson: JSON.stringify({
-            prompt: "idea",
-            mode: "expand",
-            format: "general",
-            result: { prompt: "out", format: "enhance" },
-          }),
-        })}
-      />
-    )
-    expect(screen.getByText("Input")).toBeInTheDocument()
-
-    rerender(
-      <HistoryDetail
-        item={hist({
           jobId: "enhance-blank",
           updatedAt: 106,
           kind: "prompt-tool",
-          paramsJson: JSON.stringify({
-            prompt: "   ",
-            mode: "expand",
-            result: { prompt: "out", format: "enhance" },
+          summary: makeHistorySummary({
+            isEnhance: true,
+            outputPrompt: "out",
+            prompt: "out",
           }),
         })}
       />
@@ -369,16 +339,7 @@ describe("HistoryDetail", () => {
         item={hist({
           jobId: "settings-off",
           updatedAt: 107,
-          galleryItems: [
-            {
-              id: "t-off",
-              jobId: "settings-off",
-              path: "/a.png",
-              thumbnailPath: null,
-              metadataJson: "{}",
-              createdAt: 0,
-            },
-          ],
+          galleryItems: [image],
         })}
       />
     )
@@ -386,22 +347,13 @@ describe("HistoryDetail", () => {
       screen.queryByRole("button", { name: /Reuse all settings/i })
     ).toBeNull()
 
-    parseGalleryRecipe.mockReturnValue(null)
     rerender(
       <HistoryDetail
         item={hist({
           jobId: "copy-only",
           updatedAt: 108,
-          galleryItems: [
-            {
-              id: "t-copy",
-              jobId: "copy-only",
-              path: "/a.png",
-              thumbnailPath: null,
-              metadataJson: JSON.stringify({ prompt: "only copy" }),
-              createdAt: 0,
-            },
-          ],
+          galleryItems: [image],
+          summary: makeHistorySummary({ prompt: "only copy" }),
         })}
       />
     )
@@ -409,6 +361,82 @@ describe("HistoryDetail", () => {
     expect(
       screen.queryByRole("button", { name: /Reuse all settings/i })
     ).toBeNull()
+  })
+
+  it("shows a failed job's stored prompt and queues it again with Retry", async () => {
+    const user = userEvent.setup()
+    render(
+      <HistoryDetail
+        item={hist({
+          jobId: "oom-retry",
+          status: "failed",
+          error: "torch.OutOfMemoryError: Allocation on device",
+          summary: makeHistorySummary({
+            prompt: "a red fox in the snow",
+            sizeLabel: "832×1216",
+            seedLabel: "42",
+            canRetry: true,
+          }),
+        })}
+      />
+    )
+    // No image was saved, yet the prompt it was queued with is shown.
+    expect(screen.getByText("a red fox in the snow")).toBeInTheDocument()
+    expect(screen.queryByText(/No prompt stored/)).toBeNull()
+    expect(screen.getByText("seed 42")).toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: /^Retry$/ }))
+    expect(retryJob).toHaveBeenCalledWith("oom-retry")
+    await vi.waitFor(() =>
+      expect(notifySuccess).toHaveBeenCalledWith("Queued again")
+    )
+    expect(screen.getByRole("button", { name: /^Retry$/ })).toBeEnabled()
+  })
+
+  it("is busy while a Retry is out, and says why one failed", async () => {
+    const user = userEvent.setup()
+    let reject!: (e: Error) => void
+    retryJob.mockImplementationOnce(
+      () =>
+        new Promise((_, r) => {
+          reject = r
+        })
+    )
+    render(
+      <HistoryDetail
+        item={hist({
+          jobId: "cancelled-1",
+          status: "cancelled",
+          summary: makeHistorySummary({ prompt: "p", canRetry: true }),
+        })}
+      />
+    )
+    const retry = screen.getByRole("button", { name: /^Retry$/ })
+    await user.click(retry)
+    expect(retry).toBeDisabled()
+    const error = new Error("Install blueprint models first (0/1)")
+    reject(error)
+    await vi.waitFor(() =>
+      expect(notifyHostError).toHaveBeenCalledWith(
+        error,
+        "Couldn't retry the job"
+      )
+    )
+    await vi.waitFor(() => expect(retry).toBeEnabled())
+    expect(notifySuccess).not.toHaveBeenCalled()
+  })
+
+  it("offers Retry only where the host says the job can be queued again", () => {
+    render(
+      <HistoryDetail
+        item={hist({
+          status: "failed",
+          error: "boom",
+          summary: makeHistorySummary({ prompt: "p" }),
+        })}
+      />
+    )
+    expect(screen.queryByRole("button", { name: /^Retry$/ })).toBeNull()
   })
 
   it("shows a partly saved batch's note as a warning, not an error", () => {
@@ -468,20 +496,5 @@ describe("HistoryDetail", () => {
     await user.click(screen.getByRole("button", { name: /Open logs/ }))
     expect(openLogs).toHaveBeenCalled()
     vi.mocked(isTauri).mockReturnValue(false)
-  })
-
-  it("clears history parse cache after many entries", () => {
-    for (let i = 0; i < 2501; i++) {
-      parseHistoryItem(
-        hist({
-          jobId: `cache-${i}`,
-          updatedAt: i,
-          galleryItems: [],
-        })
-      )
-    }
-    expect(
-      parseHistoryItem(hist({ jobId: "after-cache", updatedAt: 9999 })).prompt
-    ).toBeNull()
   })
 })

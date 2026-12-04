@@ -8,7 +8,7 @@ export {
   SETTING_GALLERY_OPEN,
   SETTING_ADVANCED_OPEN,
   SETTING_STUDIO_SESSION,
-} from "./setting-keys"
+} from "@/lib/setting-keys"
 
 export {
   computeTabBlueprints,

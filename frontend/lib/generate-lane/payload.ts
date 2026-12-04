@@ -1,4 +1,4 @@
-import { DEFAULT_UPSCALE_MODEL_ID } from "@/components/studio/slices/setting-keys"
+import { DEFAULT_UPSCALE_MODEL_ID } from "@/lib/setting-keys"
 import { loraVariantFor } from "@/lib/arch"
 import { normalizeControlValues } from "@/lib/control-values"
 import type { LoraPack, LoraStackEntry } from "@/lib/host"

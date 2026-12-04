@@ -44,16 +44,26 @@ import {
   resolveSessionUpscaleModelId,
 } from "@/components/studio/slices/session-persist"
 import { useStudioStore } from "@/components/studio/store"
-import { studioRefs } from "@/components/studio/studio-refs"
-import { applyLoadedBlueprintDetail } from "@/lib/blueprint-session/apply-detail"
+import { applyLoadedBlueprintDetail } from "@/components/studio/bootstrap/apply-detail"
 import { blueprintSession } from "@/lib/blueprint-session/state"
+
+/**
+ * LoRA/upscale catalog hydrate finished (or failed) during the startup load. Only the
+ * splash gate reads it, so it stays here rather than in the store.
+ */
+let startupCatalogReady = false
+
+/** Mark the startup catalog hydrate done or not; tests use it to set up the splash gate. */
+export function setStartupCatalogReady(ready: boolean): void {
+  startupCatalogReady = ready
+}
 
 /** Dismiss-gate for the splash: session + catalog must be applied first. */
 export function tryMarkStartupHydrated() {
   const s = useStudioStore.getState()
   if (s.startupHydrated) return
   if (!s.blueprintsLoaded || !s.galleryLoaded) return
-  if (!studioRefs.startupCatalogReady) return
+  if (!startupCatalogReady) return
   if (blueprintSession.suppressImagePersist) return
   s.setStartupHydrated(true)
 }
@@ -84,8 +94,6 @@ function fetchDetail(id: string): Promise<BlueprintDetail> {
  */
 function restoreSessionFields(s: Store, session: StudioSession) {
   s.setPrompt(session.prompt)
-  studioRefs.aspectId = session.aspectId
-  studioRefs.sideLength = session.sideLength
   s.setAspectId(session.aspectId)
   s.setSideLength(session.sideLength)
   s.setUpscaleEnabled(session.upscaleEnabled)
@@ -152,7 +160,7 @@ export async function runStartupLoad(
   router: AppRouterInstance,
   getStore: () => Store = () => useStudioStore.getState()
 ) {
-  studioRefs.startupCatalogReady = false
+  startupCatalogReady = false
 
   let session: StudioSession | null = null
 
@@ -414,7 +422,7 @@ export async function runStartupLoad(
     notifyHostError(e, "Couldn't load LoRAs and upscalers")
   })
   await settledP
-  studioRefs.startupCatalogReady = true
+  startupCatalogReady = true
   tryMarkStartupHydrated()
   void runtimesP.catch(() => {})
 }
@@ -436,7 +444,7 @@ export async function runStartupLoadSafe(
     // Settings may never have been read; let edits from here on save and
     // the detail-load effect run, as when there was nothing to restore.
     s.setSessionLoaded(true)
-    studioRefs.startupCatalogReady = true
+    startupCatalogReady = true
     // Settings may have failed before selection — still pick a default.
     const live = getStore()
     if (!live.selectedId && live.blueprints.length > 0) {

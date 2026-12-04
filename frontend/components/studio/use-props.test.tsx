@@ -34,6 +34,11 @@ vi.mock("./store", () => ({
     sel(storeApi.getState()),
 }))
 
+vi.mock("@/lib/host", async () => {
+  const { createHostMock } = await import("@/test/mocks/host")
+  return createHostMock({})
+})
+
 vi.mock("./selectors", () => ({
   selectShowAdvancedRail: () => true,
   selectShowGalleryRail: () => true,
@@ -80,12 +85,10 @@ describe("studio use-*-props", () => {
       followLive: false,
       livePreviewSrc: null,
       pendingPreviewSrc: null,
-      gallerySrc: (p: string) => `asset://${p}`,
       promotePendingPreview: vi.fn(),
       enterFollowLive: vi.fn(),
       setStageView: vi.fn(),
       stageView: "single",
-      SIDE_RAIL_WIDTH: 320,
       jobQueue: [],
       studioTab: "image",
       advancedOpen: true,
@@ -99,7 +102,6 @@ describe("studio use-*-props", () => {
       setLoraStack: vi.fn(),
       setLoraPickerOpen: vi.fn(),
       beginLoraInstall: vi.fn(),
-      isInstalled: vi.fn(),
       upscaleEnabled: false,
       setUpscaleEnabled: vi.fn(),
       upscaleModelId: "",

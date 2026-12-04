@@ -1,7 +1,6 @@
 import type { Dispatch, SetStateAction } from "react"
 import type { StateCreator } from "zustand"
 import {
-  gallerySrc,
   setSetting,
   type JobQueueItem,
   type JobQueueSnapshot,
@@ -9,10 +8,9 @@ import {
   type StudioTab,
   type ToolsHandoff,
 } from "@/lib/host"
-import { SIDE_RAIL_WIDTH } from "@/components/shell/side-rail"
 import { SETTING_FIRST_RUN_COMPLETE, SETTING_ONBOARDING } from "@/lib/first-run"
 import type { StudioStore } from "../studio-store-types"
-import { studioRefs } from "../studio-refs"
+import { pushStudioPath } from "../studio-router"
 import {
   applySet,
   SETTING_ADVANCED_OPEN,
@@ -125,8 +123,6 @@ export type UiSlice = {
   consumeToolsHandoff: () => ToolsHandoff | null
   openImageToPrompt: (handoff?: ToolsHandoff) => void
   openPromptEnhancer: (handoff?: ToolsHandoff) => void
-  gallerySrc: typeof gallerySrc
-  SIDE_RAIL_WIDTH: typeof SIDE_RAIL_WIDTH
 }
 
 /** Zustand slice: chrome, rails, job-queue pulse, and Tools handoff navigation. */
@@ -173,7 +169,7 @@ export const createUiSlice: StateCreator<StudioStore, [], [], UiSlice> = (
   },
 
   navigateTab: (tab) => {
-    studioRefs.navigateTab(tab)
+    pushStudioPath(`/${tab}`)
   },
 
   setDesktop: (next) => set((s) => ({ desktop: applySet(s.desktop, next) })),
@@ -234,11 +230,7 @@ export const createUiSlice: StateCreator<StudioStore, [], [], UiSlice> = (
   },
 
   setToolsHandoff: (next) =>
-    set((s) => {
-      const toolsHandoff = applySet(s.toolsHandoff, next)
-      studioRefs.toolsHandoff = toolsHandoff
-      return { toolsHandoff }
-    }),
+    set((s) => ({ toolsHandoff: applySet(s.toolsHandoff, next) })),
 
   setJobQueue: (next) => set((s) => ({ jobQueue: applySet(s.jobQueue, next) })),
 
@@ -249,20 +241,14 @@ export const createUiSlice: StateCreator<StudioStore, [], [], UiSlice> = (
   },
 
   consumeToolsHandoff: () => {
-    const current = studioRefs.toolsHandoff
-    if (current) {
-      studioRefs.toolsHandoff = null
-      set({ toolsHandoff: null })
-    }
+    const current = get().toolsHandoff
+    if (current) set({ toolsHandoff: null })
     return current
   },
 
   openImageToPrompt: (handoff) => {
-    if (handoff) {
-      studioRefs.toolsHandoff = handoff
-      set({ toolsHandoff: handoff })
-    }
-    studioRefs.pushPath("/tools/image-to-prompt")
+    if (handoff) set({ toolsHandoff: handoff })
+    pushStudioPath("/tools/image-to-prompt")
   },
 
   openPromptEnhancer: (handoff) => {
@@ -271,12 +257,8 @@ export const createUiSlice: StateCreator<StudioStore, [], [], UiSlice> = (
       // mounts.
       get().seedPromptEnhance(handoff.prompt)
     } else if (handoff) {
-      studioRefs.toolsHandoff = handoff
       set({ toolsHandoff: handoff })
     }
-    studioRefs.pushPath("/tools/prompt-enhancer")
+    pushStudioPath("/tools/prompt-enhancer")
   },
-
-  gallerySrc,
-  SIDE_RAIL_WIDTH,
 })

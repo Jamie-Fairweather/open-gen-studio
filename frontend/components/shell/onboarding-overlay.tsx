@@ -14,7 +14,7 @@ import {
   useStageHandoff,
 } from "@/components/shell/onboarding/use-overlay-transitions"
 import { Titlebar } from "@/components/shell/titlebar"
-import { SETTING_GPU_VENDOR } from "@/components/studio/slices/setting-keys"
+import { SETTING_GPU_VENDOR } from "@/lib/setting-keys"
 import { useStudioStore } from "@/components/studio/store"
 import { useMediaQuery } from "@/hooks/use-media-query"
 import { useModalLayer } from "@/hooks/use-modal-layer"

@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { HostFns } from "@/test/mocks/host"
 import { blueprintSession } from "@/lib/blueprint-session/state"
-import { studioRefs } from "../studio-refs"
 
 const host = await vi.hoisted(async () => {
   const { makeBlueprint, makeBlueprintDetail, makeGalleryItem, makeGpuInfo } =
@@ -88,6 +87,7 @@ import { notify, notifyInfo } from "@/lib/notify"
 import {
   runStartupLoad,
   runStartupLoadSafe,
+  setStartupCatalogReady,
   tryMarkStartupHydrated,
 } from "./startup-hydrate"
 import { useStudioStore } from "@/components/studio/store"
@@ -130,7 +130,7 @@ beforeEach(() => {
       : { items: [], next: null, total: 0 }
   )
   blueprintSession.suppressImagePersist = true
-  studioRefs.startupCatalogReady = false
+  setStartupCatalogReady(false)
   blueprintSession.pendingSession = null
   blueprintSession.preferredBlueprintId = null
   blueprintSession.detailPrefetch = null
@@ -154,20 +154,20 @@ describe("startup-hydrate", () => {
       blueprintsLoaded: true,
       galleryLoaded: true,
     })
-    studioRefs.startupCatalogReady = true
+    setStartupCatalogReady(true)
     blueprintSession.suppressImagePersist = false
     tryMarkStartupHydrated()
 
     useStudioStore.setState({ startupHydrated: false })
     tryMarkStartupHydrated()
     useStudioStore.setState({ blueprintsLoaded: false })
-    studioRefs.startupCatalogReady = false
+    setStartupCatalogReady(false)
     tryMarkStartupHydrated()
     useStudioStore.setState({
       blueprintsLoaded: true,
       galleryLoaded: true,
     })
-    studioRefs.startupCatalogReady = true
+    setStartupCatalogReady(true)
     blueprintSession.suppressImagePersist = true
     tryMarkStartupHydrated()
     blueprintSession.suppressImagePersist = false
@@ -179,7 +179,7 @@ describe("startup-hydrate", () => {
       blueprintsLoaded: true,
       galleryLoaded: true,
     })
-    studioRefs.startupCatalogReady = true
+    setStartupCatalogReady(true)
     blueprintSession.suppressImagePersist = true
     tryMarkStartupHydrated()
     expect(useStudioStore.getState().startupHydrated).toBe(false)
@@ -187,7 +187,7 @@ describe("startup-hydrate", () => {
 
     useStudioStore.setState({ startupHydrated: false })
     blueprintSession.suppressImagePersist = true
-    studioRefs.startupCatalogReady = false
+    setStartupCatalogReady(false)
 
     host.listSettings.mockResolvedValueOnce({
       selected_blueprint_id: "bp1",
@@ -271,7 +271,7 @@ describe("startup-hydrate", () => {
         version: "v1.2.3",
       }),
     ])
-    studioRefs.startupCatalogReady = false
+    setStartupCatalogReady(false)
     blueprintSession.suppressImagePersist = true
     useStudioStore.setState({
       startupHydrated: false,
@@ -430,7 +430,7 @@ describe("startup-hydrate", () => {
       })
     )
     host.comfyuiStatus.mockResolvedValue(comfyDown)
-    studioRefs.startupCatalogReady = false
+    setStartupCatalogReady(false)
     useStudioStore.setState({
       startupHydrated: false,
       blueprintsLoaded: false,
@@ -470,7 +470,7 @@ describe("startup-hydrate", () => {
     host.listLoras.mockRejectedValueOnce("loras-str")
     host.listUpscalers.mockResolvedValueOnce([])
     host.usduNodeReady.mockResolvedValueOnce(false)
-    studioRefs.startupCatalogReady = false
+    setStartupCatalogReady(false)
     useStudioStore.setState({ startupHydrated: false })
     await runStartupLoad(router)
     expect(notify).toHaveBeenCalledWith(
@@ -611,7 +611,7 @@ describe("startup-hydrate", () => {
       })
     )
     host.comfyuiStatus.mockResolvedValue(comfyDown)
-    studioRefs.startupCatalogReady = false
+    setStartupCatalogReady(false)
     blueprintSession.suppressImagePersist = true
     useStudioStore.setState({
       startupHydrated: false,
@@ -642,7 +642,7 @@ describe("startup-hydrate", () => {
     const load = async (gpu: ReturnType<typeof makeGpuInfo>) => {
       host.setSetting.mockClear()
       host.detectGpu.mockResolvedValueOnce(gpu)
-      studioRefs.startupCatalogReady = false
+      setStartupCatalogReady(false)
       useStudioStore.setState({
         startupHydrated: false,
         blueprintsLoaded: false,
@@ -726,7 +726,7 @@ describe("startup-hydrate", () => {
       })
     )
     host.comfyuiStatus.mockResolvedValue(comfyDown)
-    studioRefs.startupCatalogReady = false
+    setStartupCatalogReady(false)
     blueprintSession.suppressImagePersist = true
     useStudioStore.setState({
       startupHydrated: false,
@@ -813,7 +813,7 @@ describe("startup-hydrate", () => {
       })
     )
     host.comfyuiStatus.mockResolvedValue(comfyDown)
-    studioRefs.startupCatalogReady = false
+    setStartupCatalogReady(false)
     useStudioStore.setState({
       startupHydrated: false,
       blueprintsLoaded: false,

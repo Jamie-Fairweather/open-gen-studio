@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { studioRefs } from "../studio-refs"
+import { bindStudioRouter } from "../studio-router"
 
 const host = vi.hoisted(() => ({
   setSetting: vi.fn(async () => {}),
-  gallerySrc: vi.fn((p: string) => `g://${p}`),
 }))
+const push = vi.fn()
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
@@ -16,9 +16,7 @@ import { createTestStudioStore } from "@/test/create-test-store"
 beforeEach(() => {
   vi.clearAllMocks()
   vi.useFakeTimers()
-  studioRefs.navigateTab = vi.fn()
-  studioRefs.pushPath = vi.fn()
-  studioRefs.toolsHandoff = null
+  bindStudioRouter({ push })
 })
 
 afterEach(() => vi.useRealTimers())
@@ -27,7 +25,7 @@ describe("createUiSlice", () => {
   it("switching tab goes through the app's router", () => {
     const store = createTestStudioStore()
     store.getState().navigateTab("video")
-    expect(studioRefs.navigateTab).toHaveBeenCalledWith("video")
+    expect(push).toHaveBeenCalledWith("/video")
   })
 
   it("opening or closing a rail remembers it for the next launch; a failed save stays quiet", async () => {
@@ -48,7 +46,7 @@ describe("createUiSlice", () => {
     const store = createTestStudioStore()
     const s = store.getState()
     s.setToolsHandoff({ prompt: "hi" })
-    expect(studioRefs.toolsHandoff).toEqual({ prompt: "hi" })
+    expect(store.getState().toolsHandoff).toEqual({ prompt: "hi" })
     expect(s.consumeToolsHandoff()).toEqual({ prompt: "hi" })
     expect(store.getState().toolsHandoff).toBeNull()
     expect(store.getState().consumeToolsHandoff()).toBeNull()
@@ -58,16 +56,16 @@ describe("createUiSlice", () => {
     const store = createTestStudioStore()
     const s = store.getState()
     s.openImageToPrompt({ prompt: "a" })
-    expect(studioRefs.pushPath).toHaveBeenCalledWith("/tools/image-to-prompt")
+    expect(push).toHaveBeenCalledWith("/tools/image-to-prompt")
 
     s.openPromptEnhancer({ prompt: "enhance me" })
-    expect(studioRefs.pushPath).toHaveBeenLastCalledWith(
+    expect(push).toHaveBeenLastCalledWith(
       "/tools/prompt-enhancer"
     )
     expect(store.getState().promptEnhance.input).toBe("enhance me")
 
     s.openPromptEnhancer({ imagePath: "/x.png" })
-    expect(studioRefs.toolsHandoff).toEqual({ imagePath: "/x.png" })
+    expect(store.getState().toolsHandoff).toEqual({ imagePath: "/x.png" })
   })
 
   it("the queued-job chip shows the newest job for two seconds, unless another job replaced it", () => {

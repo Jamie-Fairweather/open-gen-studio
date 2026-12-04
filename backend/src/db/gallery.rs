@@ -358,10 +358,19 @@ impl Db {
         let rows = stmt
             .query_map([], |row| row.get::<_, String>(0))
             .map_err(|e| e.to_string())?;
-        let keys = rows
-            .map(|path| path.map(|p| path_key(&p)))
-            .collect::<Result<_, _>>()
-            .map_err(|e| e.to_string())?;
+        let mut keys = HashSet::new();
+        for path in rows {
+            let key = path_key(&path.map_err(|e| e.to_string())?);
+            // A row still naming a folder the library has left (moved by hand, and not yet
+            // repaired by a gallery page) means the same file below `gallery/` here, as
+            // `repair_stale_gallery_paths` finds it: a scan must not list that file twice.
+            if !key.starts_with("gallery/") {
+                if let Some(at) = key.rfind("/gallery/") {
+                    keys.insert(key[at + 1..].to_string());
+                }
+            }
+            keys.insert(key);
+        }
         Ok(ListedGalleryFiles {
             keys,
             root: self.root.clone(),
@@ -1109,6 +1118,18 @@ mod tests {
         assert!(listed.contains(&back.path.replace('/', "\\")));
         assert!(listed.contains(&listed_path));
         assert!(!listed.contains(&format!("{root}/gallery/new.png")));
+
+        // A row left naming the library's old folder still counts for its file here.
+        t.db.add_gallery_item(
+            None,
+            "D:/old-library/gallery/2026-01-01/moved.png",
+            None,
+            "{}",
+        )
+        .unwrap();
+        let listed = t.db.listed_gallery_files().unwrap();
+        assert!(listed.contains(&format!("{root}/gallery/2026-01-01/moved.png")));
+        assert!(!listed.contains(&format!("{root}/gallery/moved.png")));
         assert!(t
             .db
             .add_found_gallery_items(&[back, clip])

@@ -38,6 +38,8 @@ type Pending = {
 }
 
 const pending = new Map<string, Pending>()
+/** Deletes whose Undo window is over and that the host is still running. */
+const committing = new Set<Promise<void>>()
 /** Member key → how many pending deletes hold it. */
 const pendingMembers = new Map<string, number>()
 
@@ -84,16 +86,23 @@ export function scheduleUndoableDelete({
   release(key, false)
 
   const toastId = toastIdFor(key)
-  const run = async () => {
+  const run = (): Promise<void> => {
     const entry = pending.get(key)
-    if (!entry || entry.run !== run) return
+    if (!entry || entry.run !== run) return Promise.resolve()
     release(key)
-    try {
-      await commit()
-    } catch (e) {
-      restore()
-      notifyHostError(e, errorTitle)
-    }
+    const sent = (async () => {
+      try {
+        await commit()
+      } catch (e) {
+        restore()
+        notifyHostError(e, errorTitle)
+      }
+    })()
+    committing.add(sent)
+    // `sent` never rejects: a failed commit is handled above.
+    return sent.then(() => {
+      committing.delete(sent)
+    })
   }
   const timer = setTimeout(() => void run(), delayMs)
   pending.set(key, { timer, toastId, members, restore, run })
@@ -125,11 +134,13 @@ export function undoDelete(key: string): boolean {
 
 /**
  * Run every pending delete now, without waiting out its Undo window, and resolve once
- * each has finished (a failed one restores and says so, as after the window). For the
- * window closing: a delete the user already saw happen must not be lost with the app.
+ * each has finished, along with any the host is still running from before (a failed
+ * one restores and says so, as after the window). For the window closing: a delete the
+ * user already saw happen must not be lost with the app.
  */
 export async function commitPendingDeletes(): Promise<void> {
-  await Promise.all([...pending.values()].map((entry) => entry.run()))
+  const now = [...pending.values()].map((entry) => entry.run())
+  await Promise.all([...now, ...committing])
 }
 
 /**

@@ -255,6 +255,32 @@ describe("commitPendingDeletes", () => {
     expect(done).toBe(true)
   })
 
+  it("also waits for a delete the host is still running from its own timer", async () => {
+    let finish!: () => void
+    scheduleUndoableDelete({
+      key: "e1",
+      title: "x",
+      commit: () =>
+        new Promise<void>((resolve) => {
+          finish = resolve
+        }),
+      restore: vi.fn(),
+    })
+    // The Undo window ends just before the close: the delete is already on its way.
+    await vi.advanceTimersByTimeAsync(UNDO_DELETE_MS)
+    expect(isDeletePending("e1")).toBe(false)
+
+    let done = false
+    const flushing = commitPendingDeletes().then(() => {
+      done = true
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(done).toBe(false)
+    finish()
+    await flushing
+    expect(done).toBe(true)
+  })
+
   it("does nothing when no delete is pending", async () => {
     await expect(commitPendingDeletes()).resolves.toBeUndefined()
   })

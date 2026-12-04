@@ -167,7 +167,7 @@ fn rescan_gallery(app: &AppHandle, state: &AppState) -> Result<GalleryRescan, St
         |path| listed.contains(&path.to_string_lossy()),
         SystemTime::now(),
     );
-    let found: Vec<FoundGalleryFile> = unlisted
+    let mut found: Vec<FoundGalleryFile> = unlisted
         .into_iter()
         .map(|file| {
             let record = gallery_record::read_record(&file.path);
@@ -184,6 +184,9 @@ fn rescan_gallery(app: &AppHandle, state: &AppState) -> Result<GalleryRescan, St
         .collect();
     let added = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
+        // A delete drops the row first and moves the file to the Recycle Bin a moment later:
+        // a file gone by now was being deleted, not put back.
+        found.retain(|file| Path::new(&file.path).is_file());
         db.add_found_gallery_items(&found)?
     };
     let with_metadata = added.iter().filter(|i| i.metadata_json != "{}").count();

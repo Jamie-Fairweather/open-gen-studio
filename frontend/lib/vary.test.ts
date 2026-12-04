@@ -10,6 +10,7 @@ import {
   varyModeOf,
   varyRequest,
   varyStrengthOf,
+  type StartImage,
 } from "./vary"
 
 describe("Vary strength", () => {
@@ -111,6 +112,25 @@ describe("inpaint and outpaint", () => {
         activeArch: "flux2",
       })
     ).toEqual({ path: "C:/gallery/a.png", denoise: 0.6, sourceId: "g1" })
+  })
+
+  it("sends the whole-image inpaint area only with a mask", () => {
+    // Junk, as a saved session could hold.
+    const send = (extra: Record<string, unknown>) =>
+      varyRequest({
+        startImage: { ...masked, outpaint: null, ...extra } as StartImage,
+        studioTab: "image",
+        activeArch: "sdxl",
+      })
+    expect(send({ inpaintArea: "whole" })?.inpaintArea).toBe("whole")
+    // Around the mask is the default, so it is left out.
+    for (const inpaintArea of ["mask", null, undefined, "junk"]) {
+      expect(send({ inpaintArea })).not.toHaveProperty("inpaintArea")
+    }
+    // No mask, nothing to choose.
+    expect(send({ maskPath: null, inpaintArea: "whole" })).not.toHaveProperty(
+      "inpaintArea"
+    )
   })
 
   it("varies the whole image where the Blueprint can't inpaint", () => {

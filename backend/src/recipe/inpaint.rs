@@ -10,11 +10,13 @@
 //! 2. The mask is grown a little and blurred (`GrowMask`, `ImageBlur`), so the new part
 //!    blends in at its edge instead of stopping at a hard line.
 //! 3. Only the part of the canvas around the mask is sampled ([`InpaintPlan::region`]: the
-//!    mask's bounding box with some picture around it, worked out in Rust from the staged
-//!    mask). It is cropped (`ImageCrop`, `CropMask`) and scaled, its shape kept, to about the
-//!    job's number of pixels ([`InpaintPlan::working_size`]), so a small mask gets the
-//!    model's full detail. An outpaint (or a job steered by a ControlNet image, which shows
-//!    the whole picture) samples the whole canvas.
+//!    mask's bounding box with half its size of picture around it, and at least 40% of the
+//!    canvas's width and height, worked out in Rust from the staged mask). It is cropped
+//!    (`ImageCrop`, `CropMask`) and scaled, its shape kept, to about the job's number of
+//!    pixels ([`InpaintPlan::working_size`]), so a small mask gets the model's full detail.
+//!    The whole canvas is sampled instead when that region would cover most of it, for an
+//!    outpaint, when the job asks for it ([`InpaintArea::Whole`]), and for a job steered by
+//!    a ControlNet image (which shows the whole picture).
 //! 4. Each family takes the mask its own way:
 //!    - A `KSampler` graph reads its conditioning on the sampler, so
 //!      `InpaintModelConditioning` goes between them. It hands the sampler the encoded image
@@ -51,8 +53,14 @@ pub const OUTPAINT_FEATHER_DEFAULT: u32 = 40;
 /// canvas's pixels: the model needs to see what the new part must fit into.
 const CONTEXT_MIN: u32 = 64;
 /// Picture kept around a mask's bounding box, as a share of the box's longer side (at least
-/// [`CONTEXT_MIN`]).
-const CONTEXT_SHARE: f64 = 0.4;
+/// [`CONTEXT_MIN`]), so it is at least half the box's size on every side.
+const CONTEXT_SHARE: f64 = 0.5;
+/// Least share of the canvas's width, and of its height, a cropped region covers: the model
+/// still sees enough of the scene to match its light and style.
+const REGION_MIN_SHARE: f64 = 0.4;
+/// A region covering at least this share of the canvas's area is not worth cropping: the
+/// whole canvas is sampled instead.
+const WHOLE_AREA_SHARE: f64 = 0.6;
 /// How far the mask grows before it is blurred, in the canvas's pixels, so the soft edge
 /// starts outside the painted line rather than eating into it.
 const MASK_GROW: u32 = 8;
@@ -134,7 +142,8 @@ pub(crate) struct InpaintPlan {
 impl InpaintPlan {
     /// The plan for a start image of `image` pixels grown by `outpaint`, painted inside
     /// `painted` (in the start image's pixels). With an outpaint, or `whole_canvas`, the
-    /// whole canvas is sampled: the new border needs all of the picture around it.
+    /// whole canvas is sampled: the new border needs all of the picture around it. So it is
+    /// when the region around the mask would cover [`WHOLE_AREA_SHARE`] of the canvas or more.
     ///
     /// # Errors
     /// When there is nothing to repaint: no outpaint and nothing painted.
@@ -167,19 +176,39 @@ impl InpaintPlan {
                 let y1 = b.y.saturating_add(b.height).min(canvas.1).max(y0 + 1);
                 let longer = (x1 - x0).max(y1 - y0);
                 let pad = CONTEXT_MIN.max((f64::from(longer) * CONTEXT_SHARE).ceil() as u32);
-                let x = x0.saturating_sub(pad);
-                let y = y0.saturating_sub(pad);
-                let right = x1.saturating_add(pad).min(canvas.0);
-                let bottom = y1.saturating_add(pad).min(canvas.1);
-                PixelBox {
+                let (x, width) = Self::span(x0, x1, pad, canvas.0);
+                let (y, height) = Self::span(y0, y1, pad, canvas.1);
+                let region = PixelBox {
                     x,
                     y,
-                    width: right.saturating_sub(x).max(1),
-                    height: bottom.saturating_sub(y).max(1),
+                    width,
+                    height,
+                };
+                // Cropping most of the picture gains little detail and loses the rest of
+                // the scene: sample all of it.
+                let area = |w: u32, h: u32| f64::from(w) * f64::from(h);
+                if area(width, height) >= area(canvas.0, canvas.1) * WHOLE_AREA_SHARE {
+                    whole
+                } else {
+                    region
                 }
             }
         };
         Ok(Self { canvas, region })
+    }
+
+    /// One side of a cropped region: `lo..hi` (inside `0..limit`) with `pad` pixels of
+    /// picture each side, at least [`REGION_MIN_SHARE`] of `limit` long (centred on `lo..hi`),
+    /// and never past `0..limit`. Returns the start and the length.
+    fn span(lo: u32, hi: u32, pad: u32, limit: u32) -> (u32, u32) {
+        let start = lo.saturating_sub(pad);
+        let end = hi.saturating_add(pad).min(limit);
+        let least = ((f64::from(limit) * REGION_MIN_SHARE).ceil() as u32).min(limit);
+        // The least length, centred on the box and slid back inside the picture.
+        let centred = ((lo + hi) / 2).saturating_sub(least / 2).min(limit - least);
+        let start = start.min(centred);
+        let end = end.max(centred + least);
+        (start, (end - start).max(1))
     }
 
     /// True when only part of the canvas is sampled.
@@ -200,6 +229,19 @@ impl InpaintPlan {
         };
         (side((area * shape).sqrt()), side((area / shape).sqrt()))
     }
+}
+
+/// How much of the picture an inpaint samples. Either way only the painted part changes in
+/// the finished image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum InpaintArea {
+    /// Only the mask with some picture around it, scaled up for more detail (the
+    /// default). A mask over most of the picture samples all of it anyway.
+    #[default]
+    Mask,
+    /// The whole picture, so the model sees all of the scene.
+    Whole,
 }
 
 /// Grow the start image's canvas on any side, in the start image's own pixels. The new
@@ -843,20 +885,33 @@ mod tests {
     fn a_mask_is_sampled_with_picture_around_it_and_never_past_the_edge() {
         let plan = |painted| InpaintPlan::new((800, 600), None, Some(painted), false).unwrap();
 
-        // Jamie's kitten: the box plus 40% of its longer side (120 px) all round.
-        let kitten = plan(bx(420, 180, 260, 300));
-        assert_eq!(kitten.canvas, (800, 600));
-        assert_eq!(kitten.region, bx(300, 60, 500, 540));
-        assert!(kitten.crops());
+        // The box plus half its longer side (130 px) all round.
+        let mid = plan(bx(250, 150, 260, 200));
+        assert_eq!(mid.canvas, (800, 600));
+        assert_eq!(mid.region, bx(120, 20, 520, 460));
+        assert!(mid.crops());
 
-        // A small mask gets at least CONTEXT_MIN around it.
-        assert_eq!(plan(bx(300, 300, 20, 10)).region, bx(236, 236, 148, 138));
+        // A small mask gets at least CONTEXT_MIN around it, and the region is at least 40%
+        // of the picture's width and height (320 x 240), centred on the mask.
+        assert_eq!(plan(bx(300, 300, 20, 10)).region, bx(150, 185, 320, 240));
 
-        // At an edge or a corner the region stops at the picture's edge.
-        assert_eq!(plan(bx(0, 0, 50, 50)).region, bx(0, 0, 114, 114));
-        assert_eq!(plan(bx(750, 550, 50, 50)).region, bx(686, 486, 114, 114));
-        assert_eq!(plan(bx(0, 280, 30, 40)).region, bx(0, 216, 94, 168));
-        assert_eq!(plan(bx(390, 0, 20, 600)).region, bx(150, 0, 500, 600));
+        // At an edge or a corner the region slides back inside the picture.
+        assert_eq!(plan(bx(0, 0, 50, 50)).region, bx(0, 0, 320, 240));
+        assert_eq!(plan(bx(750, 550, 50, 50)).region, bx(480, 360, 320, 240));
+        assert_eq!(plan(bx(0, 280, 30, 40)).region, bx(0, 180, 320, 240));
+        assert_eq!(plan(bx(390, 0, 20, 300)).region, bx(240, 0, 320, 450));
+
+        // A region over 60% of the picture or more samples all of it: Jamie's kitten (its
+        // padded box is 530 x 570), a box just bigger than `mid`, a tall strip.
+        for painted in [
+            bx(420, 180, 260, 300),
+            bx(200, 150, 300, 200),
+            bx(390, 0, 20, 600),
+        ] {
+            let whole = plan(painted);
+            assert_eq!(whole.region, bx(0, 0, 800, 600), "{painted:?}");
+            assert!(!whole.crops());
+        }
 
         // A mask over (nearly) everything samples the whole picture.
         let full = plan(bx(0, 0, 800, 600));
@@ -865,7 +920,26 @@ mod tests {
         assert!(!plan(bx(10, 10, 780, 580)).crops());
 
         // A box past the picture (never staged, but never a crop outside it either).
-        assert_eq!(plan(bx(900, 700, 50, 50)).region, bx(735, 535, 65, 65));
+        assert_eq!(plan(bx(900, 700, 50, 50)).region, bx(480, 360, 320, 240));
+
+        // Any box: a cropped region holds the box and stays inside the picture, at least
+        // 40% of each side, under 60% of the area.
+        for (x, y, w, h) in [
+            (0, 0, 1, 1),
+            (799, 599, 1, 1),
+            (100, 400, 300, 10),
+            (600, 20, 15, 500),
+            (333, 222, 111, 77),
+        ] {
+            let r = plan(bx(x, y, w, h)).region;
+            assert!(r.x <= x && r.y <= y, "{r:?}");
+            assert!(r.x + r.width >= x + w && r.y + r.height >= y + h, "{r:?}");
+            assert!(r.x + r.width <= 800 && r.y + r.height <= 600, "{r:?}");
+            assert!(r.width >= 320 && r.height >= 240, "{r:?}");
+            if r != bx(0, 0, 800, 600) {
+                assert!(r.width * r.height < 800 * 600 * 6 / 10, "{r:?}");
+            }
+        }
     }
 
     #[test]

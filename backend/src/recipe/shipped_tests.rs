@@ -1319,11 +1319,79 @@ fn every_shipped_blueprint_crops_a_mask_at_the_edges_and_corners() {
             let values = with_painted_inpaint(ui_values(&manifest), 1.0, Some(painted), None);
             let graph = compile_ok(&label, &manifest, &values);
             assert_painted_inpaint(&label, &graph, &txt2img, &txt2img, 1.0, Some(painted), None);
-            let region = expected_plan(Some(painted), None, false).region;
+            let plan = expected_plan(Some(painted), None, false);
+            let region = plan.region;
             assert!(
                 region.x + region.width <= w && region.y + region.height <= h,
                 "{label}: {region:?} is inside the picture"
             );
+            // Only the whole-image mask samples the whole picture.
+            assert_eq!(plan.crops(), name != "the whole image", "{label}");
+            assert_eq!(
+                nodes_of_class(&graph, "ImageCrop").len(),
+                usize::from(plan.crops()),
+                "{label}"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_shipped_blueprint_samples_the_whole_picture_when_asked_or_when_the_mask_is_big() {
+    let dot = PixelBox {
+        x: 400,
+        y: 300,
+        width: 10,
+        height: 10,
+    };
+    // The kitten's region would cover most of the picture: it is not cropped.
+    assert!(!expected_plan(Some(KITTEN), None, false).crops());
+    assert!(expected_plan(Some(dot), None, false).crops());
+    for id in shipped_ids() {
+        let manifest = load(&id);
+        for (name, painted, area, crops) in [
+            ("dot, around the mask", dot, None, true),
+            ("dot, whole image", dot, Some("whole"), false),
+            ("kitten, around the mask", KITTEN, Some("mask"), false),
+        ] {
+            let label = format!("{id} inpaint {name}");
+            let mut values = with_painted_inpaint(ui_values(&manifest), 1.0, Some(painted), None);
+            if let Some(area) = area {
+                values.get_mut("img2img").unwrap()["inpaintArea"] = json!(area);
+            }
+            let graph = compile_ok(&label, &manifest, &values);
+            assert_eq!(
+                nodes_of_class(&graph, "ImageCrop").len(),
+                usize::from(crops),
+                "{label}"
+            );
+            assert_eq!(
+                nodes_of_class(&graph, "CropMask").len(),
+                usize::from(crops),
+                "{label}"
+            );
+            let pastes = nodes_of_class(&graph, "ImageCompositeMasked");
+            assert_eq!(pastes.len(), 1, "{label}");
+            let paste = &graph[pastes[0]]["inputs"];
+            let (source, _) = link_of(&graph, pastes[0], "source").unwrap();
+            let back = &graph[source]["inputs"];
+            if crops {
+                assert_ne!(
+                    (&back["width"], &back["height"]),
+                    (&json!(800), &json!(600))
+                );
+            } else {
+                assert_eq!(
+                    (&paste["x"], &paste["y"]),
+                    (&json!(0), &json!(0)),
+                    "{label}"
+                );
+                assert_eq!(
+                    (&back["width"], &back["height"]),
+                    (&json!(START_SIZE.0), &json!(START_SIZE.1)),
+                    "{label}: the whole picture is pasted back"
+                );
+            }
         }
     }
 }

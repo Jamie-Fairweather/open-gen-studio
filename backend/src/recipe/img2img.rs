@@ -14,7 +14,9 @@ use std::collections::HashMap;
 
 use super::controlnet::read_controlnet;
 use super::graph::{link_from_input, next_node_id};
-use super::inpaint::{finish_with_repaint, insert_node, InpaintPlan, OutpaintRequest, PixelBox};
+use super::inpaint::{
+    finish_with_repaint, insert_node, InpaintArea, InpaintPlan, OutpaintRequest, PixelBox,
+};
 use super::upscale_tail::{denoise_schedule_steps, RecipeWiring};
 use super::values::value_i64;
 
@@ -155,6 +157,10 @@ pub struct Img2ImgRequest {
     /// that adds nothing is none.
     #[serde(default)]
     pub outpaint: Option<OutpaintRequest>,
+    /// Inpaint: how much of the picture is sampled. Missing means [`InpaintArea::Mask`]. An
+    /// outpaint always samples the whole canvas.
+    #[serde(default)]
+    pub inpaint_area: Option<InpaintArea>,
 }
 
 impl Img2ImgRequest {
@@ -331,8 +337,9 @@ fn staged_img2img(values: &HashMap<String, Value>) -> Result<Option<StagedImg2Im
 }
 
 /// What an inpaint job the run has staged samples and where it goes ([`InpaintPlan`]);
-/// `None` for a job that doesn't repaint part of its image. A job steered by a ControlNet
-/// image samples the whole canvas, as the control image shows the whole picture.
+/// `None` for a job that doesn't repaint part of its image. A job that asks for the whole
+/// picture ([`InpaintArea::Whole`]), or is steered by a ControlNet image (which shows the
+/// whole picture), samples the whole canvas.
 ///
 /// # Errors
 /// When the request is not valid, the start image's size was not staged, or nothing is
@@ -353,8 +360,9 @@ pub(crate) fn inpaint_plan(values: &HashMap<String, Value>) -> Result<Option<Inp
             .map_err(|e| format!("The inpaint mask's painted area is not valid: {e}"))?,
         None => None,
     };
-    let steered = read_controlnet(values)?.is_some();
-    InpaintPlan::new(size, request.growth(), painted, steered).map(Some)
+    let whole =
+        request.inpaint_area == Some(InpaintArea::Whole) || read_controlnet(values)?.is_some();
+    InpaintPlan::new(size, request.growth(), painted, whole).map(Some)
 }
 
 /// Start the graph from the job's img2img image, when it has one: `LoadImage` ->
@@ -655,13 +663,14 @@ mod tests {
         let err = inpaint_plan(&values).unwrap_err();
         assert!(err.contains("Nothing is painted"), "{err}");
 
-        let kitten = PixelBox {
-            x: 420,
-            y: 180,
-            width: 260,
-            height: 300,
+        // The kitten's head: small enough to crop around.
+        let head = PixelBox {
+            x: 500,
+            y: 200,
+            width: 120,
+            height: 100,
         };
-        set_img2img_mask(&mut values, "oga_mask_2.png", Some(kitten)).unwrap();
+        set_img2img_mask(&mut values, "oga_mask_2.png", Some(head)).unwrap();
         let plan = inpaint_plan(&values).unwrap().unwrap();
         assert_eq!(plan.canvas, (800, 600));
         assert!(plan.crops());
@@ -670,8 +679,15 @@ mod tests {
         set_img2img_mask(&mut values, "oga_mask_3.png", None).unwrap();
         assert!(inpaint_plan(&values).is_err());
 
+        // Asking for the whole picture samples the whole canvas; around the mask crops.
+        set_img2img_mask(&mut values, "oga_mask_2.png", Some(head)).unwrap();
+        for (area, crops) in [("whole", false), ("mask", true)] {
+            values.get_mut(IMG2IMG_KEY).unwrap()["inpaintArea"] = json!(area);
+            let plan = inpaint_plan(&values).unwrap().unwrap();
+            assert_eq!(plan.crops(), crops, "{area}: {plan:?}");
+        }
+
         // A ControlNet image shows the whole picture, so the whole canvas is sampled.
-        set_img2img_mask(&mut values, "oga_mask_2.png", Some(kitten)).unwrap();
         values.insert(
             "controlnet".into(),
             json!({ "path": "c.png", "controlType": "depth", "model": "u.safetensors" }),
@@ -696,6 +712,7 @@ mod tests {
             source_id: None,
             mask_path: None,
             outpaint: None,
+            inpaint_area: None,
         };
         let sent = serde_json::to_value(&request).unwrap();
         assert_eq!(
@@ -705,7 +722,8 @@ mod tests {
                 "denoise": 0.35,
                 "sourceId": null,
                 "maskPath": null,
-                "outpaint": null
+                "outpaint": null,
+                "inpaintArea": null
             })
         );
         assert_eq!(read_img2img(&with(sent)), Ok(Some(request.clone())));
@@ -724,6 +742,16 @@ mod tests {
         assert_eq!((growth.left, growth.top, growth.bottom), (64, 0, 128));
         assert_eq!(growth.feathering_or_default(), 24);
         assert!(read.repaints());
+        assert_eq!(read.inpaint_area, None);
+
+        let whole = json!({ "path": "a.png", "maskPath": "m.png", "inpaintArea": "whole" });
+        let read = read_img2img(&with(whole)).unwrap().unwrap();
+        assert_eq!(read.inpaint_area, Some(InpaintArea::Whole));
+        let around = json!({ "path": "a.png", "maskPath": "m.png", "inpaintArea": "mask" });
+        let read = read_img2img(&with(around)).unwrap().unwrap();
+        assert_eq!(read.inpaint_area, Some(InpaintArea::Mask));
+        let junk = json!({ "path": "a.png", "inpaintArea": "everything" });
+        assert!(read_img2img(&with(junk)).is_err());
     }
 
     #[test]

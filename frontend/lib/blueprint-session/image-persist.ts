@@ -4,6 +4,7 @@ import { clampBatchCount } from "@/lib/generate-lane/batch-count"
 import { clampOutpaint, outpaintGrows } from "@/lib/inpaint"
 import {
   IMG2IMG_DENOISE_DEFAULT,
+  asInpaintArea,
   clampVaryStrength,
   type StartImage,
 } from "@/lib/vary"
@@ -59,6 +60,7 @@ function persistStartImage(
     outpaint: outpaintGrows(image.outpaint)
       ? clampOutpaint(image.outpaint)
       : null,
+    inpaintArea: asInpaintArea(image.inpaintArea),
   }
 }
 
@@ -73,6 +75,7 @@ function parseStartImage(raw: unknown): PersistedStartImage | null {
     sourceId: asPath(raw.sourceId),
     maskPath: asPath(raw.maskPath),
     outpaint: outpaintGrows(outpaint) ? clampOutpaint(outpaint) : null,
+    inpaintArea: asInpaintArea(raw.inpaintArea),
   }
 }
 

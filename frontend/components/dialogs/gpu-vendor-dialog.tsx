@@ -28,6 +28,63 @@ export type GpuVendorOption = {
   adapter: GpuAdapter
 }
 
+/** Vendor preference when cards are otherwise equal: NVIDIA is the tested path. */
+const VENDOR_ORDER: GpuVendor[] = ["nvidia", "amd", "intel"]
+
+/** AMD and Intel ComfyUI builds are experimental; only NVIDIA is tested end to end. */
+export function isExperimentalVendor(vendor: GpuVendor): boolean {
+  return vendor !== "nvidia"
+}
+
+/**
+ * The text inside one vendor option (dialog and first-run GPU step): vendor, Recommended /
+ * Experimental tags, the card, and why it can't run when it can't.
+ */
+export function GpuVendorOptionDetails({
+  option: { vendor, adapter },
+  recommended,
+}: {
+  option: GpuVendorOption
+  recommended: boolean
+}) {
+  return (
+    <>
+      <span className="flex w-full items-center justify-between gap-2">
+        <span className="font-medium">{GPU_VENDOR_LABEL[vendor]}</span>
+        <span className="flex items-center gap-2">
+          {isExperimentalVendor(vendor) ? (
+            <span className="text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
+              Experimental
+            </span>
+          ) : null}
+          {recommended ? (
+            <span className="text-[10px] font-medium tracking-wide text-primary uppercase">
+              Recommended
+            </span>
+          ) : null}
+        </span>
+      </span>
+      <span className="text-xs text-muted-foreground">
+        {adapter.name}
+        {adapter.memoryTotal ? ` · ${adapter.memoryTotal}` : ""}
+      </span>
+      {adapter.unsupportedReason ? (
+        <span className="text-xs text-destructive">
+          Not supported: {adapter.unsupportedReason}
+        </span>
+      ) : null}
+    </>
+  )
+}
+
+/** The first option is recommended, unless even it can't run a build. */
+export function isRecommendedOption(
+  options: GpuVendorOption[],
+  index: number
+): boolean {
+  return index === 0 && !options[0]?.adapter.unsupportedReason
+}
+
 type GpuVendorDialogProps = {
   open: boolean
   /** First-run cannot dismiss without a choice. */
@@ -100,20 +157,19 @@ export function GpuVendorDialog({
           </DialogTitle>
           <DialogDescription>
             This PC has more than one GPU vendor. Pick which one Open Gen Studio
-            should use for the ComfyUI runtime. You can change this later in
-            Settings.
+            should use for the ComfyUI runtime. NVIDIA is the tested path; AMD
+            and Intel are experimental. You can change this later in Settings.
           </DialogDescription>
         </DialogHeader>
         <DialogPanel className="flex flex-col gap-2">
-          {options.map(({ vendor, adapter }, index) => {
-            const active = selected === vendor
-            const isRecommended = index === 0
+          {options.map((option, index) => {
+            const active = selected === option.vendor
             return (
               <button
-                key={vendor}
+                key={option.vendor}
                 type="button"
                 disabled={busy}
-                onClick={() => setSelected(vendor)}
+                onClick={() => setSelected(option.vendor)}
                 className={cn(
                   "flex flex-col items-start gap-0.5 rounded-lg border px-3 py-2.5 text-left text-sm transition-colors",
                   active
@@ -121,20 +177,10 @@ export function GpuVendorDialog({
                     : "border-border hover:bg-muted/50"
                 )}
               >
-                <span className="flex w-full items-center justify-between gap-2">
-                  <span className="font-medium">
-                    {GPU_VENDOR_LABEL[vendor]}
-                  </span>
-                  {isRecommended ? (
-                    <span className="text-[10px] font-medium tracking-wide text-primary uppercase">
-                      Recommended
-                    </span>
-                  ) : null}
-                </span>
-                <span className="text-xs text-muted-foreground">
-                  {adapter.name}
-                  {adapter.memoryTotal ? ` · ${adapter.memoryTotal}` : ""}
-                </span>
+                <GpuVendorOptionDetails
+                  option={option}
+                  recommended={isRecommendedOption(options, index)}
+                />
               </button>
             )
           })}
@@ -163,17 +209,27 @@ export function GpuVendorDialog({
   )
 }
 
-/** One representative adapter per vendor (highest VRAM), sorted by VRAM desc. */
+/** Positive when `a` is the better card to stand for its vendor: runs a build, discrete, more VRAM. */
+function compareAdapters(a: GpuAdapter, b: GpuAdapter): number {
+  return (
+    Number(!a.unsupportedReason) - Number(!b.unsupportedReason) ||
+    Number(!a.integrated) - Number(!b.integrated) ||
+    parseMemoryMib(a.memoryTotal) - parseMemoryMib(b.memoryTotal)
+  )
+}
+
+/**
+ * One representative adapter per vendor, best first: cards that can run a build, then
+ * discrete cards, then NVIDIA before AMD before Intel. VRAM never puts AMD ahead of NVIDIA;
+ * it only picks each vendor's card. Matches the vendor detection recommends.
+ */
 export function vendorOptionsFromAdapters(
   adapters: GpuAdapter[]
 ): GpuVendorOption[] {
   const bestByVendor = new Map<GpuVendor, GpuAdapter>()
   for (const adapter of adapters) {
     const prev = bestByVendor.get(adapter.vendor)
-    if (
-      !prev ||
-      parseMemoryMib(adapter.memoryTotal) > parseMemoryMib(prev.memoryTotal)
-    ) {
+    if (!prev || compareAdapters(adapter, prev) > 0) {
       bestByVendor.set(adapter.vendor, adapter)
     }
   }
@@ -181,7 +237,9 @@ export function vendorOptionsFromAdapters(
     .map(([vendor, adapter]) => ({ vendor, adapter }))
     .toSorted(
       (a, b) =>
-        parseMemoryMib(b.adapter.memoryTotal) -
-        parseMemoryMib(a.adapter.memoryTotal)
+        Number(!b.adapter.unsupportedReason) -
+          Number(!a.adapter.unsupportedReason) ||
+        Number(!b.adapter.integrated) - Number(!a.adapter.integrated) ||
+        VENDOR_ORDER.indexOf(a.vendor) - VENDOR_ORDER.indexOf(b.vendor)
     )
 }

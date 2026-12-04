@@ -90,13 +90,14 @@ pub fn resolve_choice(
             ));
         }
         parsed
-    } else if present.len() == 1 {
-        present[0]
-    } else {
+    } else if info.needs_vendor_choice {
         return Err(
             "Multiple GPU vendors detected - choose which GPU to use before installing the runtime"
                 .into(),
         );
+    } else {
+        // Detection already picked the discrete card over an iGPU (see `pick_vendor`).
+        info.vendor.unwrap_or(present[0])
     };
 
     let nvidia = if vendor == GpuVendor::Nvidia {
@@ -113,28 +114,40 @@ pub fn resolve_choice(
     Ok((vendor, nvidia))
 }
 
-/// The GPU build an install uses, and the detected NVIDIA build to save when it was unknown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// An NVIDIA build detected on a card, saved next to the vendor so later installs reuse it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DetectedBuild {
+    /// The build that card needs.
+    pub variant: NvidiaVariant,
+    /// Name of the card it was detected on; a different card means probing again.
+    pub card: String,
+}
+
+/// The GPU build an install uses, and the detected NVIDIA build to save when it is new.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GpuChoice {
     /// Vendor whose portable gets installed.
     pub vendor: GpuVendor,
     /// NVIDIA build (`None` for AMD / Intel).
     pub nvidia: Option<NvidiaVariant>,
-    /// Freshly detected NVIDIA build the caller saves next to the vendor, so later installs
-    /// don't probe again. `None` when nothing new was learned.
-    pub save_variant: Option<NvidiaVariant>,
+    /// Detected NVIDIA build (and its card) the caller saves next to the vendor. `None` when
+    /// nothing new was learned.
+    pub save: Option<DetectedBuild>,
 }
 
 /// Pick the install's GPU build from saved settings, probing only when they don't say.
 ///
-/// Order for NVIDIA: the user's override, then the saved detected build, then a fresh probe
-/// (which the caller saves). Without a saved vendor, detection decides everything.
+/// Order for NVIDIA: the user's override (no probe), then the saved detected build while the
+/// primary NVIDIA card is still the one it was detected on, then a fresh pick from detection
+/// (which the caller saves). Detection runs once per launch, so checking the card is cheap.
+/// Without a saved vendor, detection decides everything.
 ///
 /// # Errors
 /// Invalid saved vendor, or (without one) no GPU / several vendors to choose between.
 pub fn choose_gpu(
     vendor_setting: Option<&str>,
     saved_variant: Option<&str>,
+    saved_card: Option<&str>,
     nvidia_override: Option<&str>,
     detect: impl FnOnce() -> GpuInfo,
 ) -> Result<GpuChoice, String> {
@@ -144,7 +157,7 @@ pub fn choose_gpu(
         return Ok(GpuChoice {
             vendor,
             nvidia,
-            save_variant: None,
+            save: None,
         });
     };
     let vendor =
@@ -153,26 +166,53 @@ pub fn choose_gpu(
         return Ok(GpuChoice {
             vendor,
             nvidia: None,
-            save_variant: None,
+            save: None,
         });
     }
-    if let Some(v) = nvidia_override
-        .and_then(NvidiaVariant::parse)
-        .or_else(|| saved_variant.and_then(NvidiaVariant::parse))
-    {
+    if let Some(v) = nvidia_override.and_then(NvidiaVariant::parse) {
         return Ok(GpuChoice {
             vendor,
             nvidia: Some(v),
-            save_variant: None,
+            save: None,
         });
     }
-    // Unknown: probe. No NVIDIA card in the probe (driver missing, VM) → modern, unsaved, so
-    // the next install probes again.
-    let detected = nvidia_variant_for(&detect().adapters);
+
+    let info = detect();
+    let card = primary_adapter(&info.adapters, GpuVendor::Nvidia);
+    let saved = saved_variant.and_then(NvidiaVariant::parse);
+    let saved_card = saved_card.map(str::trim).filter(|s| !s.is_empty());
+    let (nvidia, save) = match (saved, card) {
+        // No NVIDIA card in the probe (driver missing, VM): keep what was saved, else modern
+        // unsaved so the next install probes again.
+        (saved, None) => (saved.unwrap_or(NvidiaVariant::Modern), None),
+        // Same card as when the build was saved: trust the saved build. A flaky nvidia-smi
+        // this launch must not flip an old card to the modern build.
+        (Some(v), Some(c)) if saved_card == Some(c.name.as_str()) => (v, None),
+        // Saved before cards were recorded: keep the build, record the card from now on.
+        (Some(v), Some(c)) if saved_card.is_none() => (
+            v,
+            Some(DetectedBuild {
+                variant: v,
+                card: c.name.clone(),
+            }),
+        ),
+        // Nothing saved, or the card changed (say a GTX 1080 swapped for an RTX 5090): use
+        // this card's build and save it.
+        (_, Some(c)) => {
+            let v = select_nvidia_variant(c.compute_cap.as_deref(), c.cuda_version.as_deref());
+            (
+                v,
+                Some(DetectedBuild {
+                    variant: v,
+                    card: c.name.clone(),
+                }),
+            )
+        }
+    };
     Ok(GpuChoice {
         vendor,
-        nvidia: Some(detected.unwrap_or(NvidiaVariant::Modern)),
-        save_variant: detected,
+        nvidia: Some(nvidia),
+        save,
     })
 }
 
@@ -253,6 +293,8 @@ mod tests {
             driver_version: None,
             compute_cap: Some(cap.into()),
             cuda_version: Some(cuda.into()),
+            integrated: false,
+            unsupported_reason: None,
         }
     }
 
@@ -266,6 +308,7 @@ mod tests {
             nvidia_variant: nvidia_variant_for(&adapters),
             adapters,
             needs_vendor_choice: false,
+            unsupported_reason: None,
             error: None,
         }
     }
@@ -292,66 +335,126 @@ mod tests {
     }
 
     fn never_detect() -> GpuInfo {
-        panic!("a saved choice must not probe the GPU")
+        panic!("this choice must not probe the GPU")
+    }
+
+    fn build(variant: NvidiaVariant, card: &str) -> Option<DetectedBuild> {
+        Some(DetectedBuild {
+            variant,
+            card: card.into(),
+        })
     }
 
     #[test]
     fn saved_nvidia_without_variant_probes_and_saves_it() {
         let gtx = || info_with(vec![nvidia("GTX 1080", Some("8192 MiB"), "6.1", "13.0")]);
-        let choice = choose_gpu(Some("nvidia"), None, None, gtx).unwrap();
+        let choice = choose_gpu(Some("nvidia"), None, None, None, gtx).unwrap();
         assert_eq!(
             choice,
             GpuChoice {
                 vendor: GpuVendor::Nvidia,
                 nvidia: Some(NvidiaVariant::Cu126),
-                save_variant: Some(NvidiaVariant::Cu126),
+                save: build(NvidiaVariant::Cu126, "GTX 1080"),
             }
         );
 
         let old_driver = || info_with(vec![nvidia("RTX 4090", Some("24564 MiB"), "8.9", "12.8")]);
-        let choice = choose_gpu(Some("nvidia"), Some(""), None, old_driver).unwrap();
+        let choice = choose_gpu(Some("nvidia"), Some(""), None, None, old_driver).unwrap();
         assert_eq!(choice.nvidia, Some(NvidiaVariant::Cu126));
-        assert_eq!(choice.save_variant, Some(NvidiaVariant::Cu126));
+        assert_eq!(choice.save, build(NvidiaVariant::Cu126, "RTX 4090"));
     }
 
     #[test]
-    fn saved_variant_is_used_without_probing() {
-        let choice = choose_gpu(Some("nvidia"), Some("cu126"), None, never_detect).unwrap();
-        assert_eq!(choice.nvidia, Some(NvidiaVariant::Cu126));
-        assert_eq!(choice.save_variant, None);
-    }
-
-    #[test]
-    fn override_beats_saved_variant() {
+    fn saved_variant_is_kept_while_the_card_is_the_same() {
+        // nvidia-smi failed this launch (no compute cap / CUDA): the saved build still wins.
+        let flaky = || {
+            info_with(vec![GpuAdapter {
+                compute_cap: None,
+                cuda_version: None,
+                ..nvidia("GTX 1080", Some("8192 MiB"), "", "")
+            }])
+        };
         let choice =
-            choose_gpu(Some("nvidia"), Some("cu126"), Some("modern"), never_detect).unwrap();
+            choose_gpu(Some("nvidia"), Some("cu126"), Some("GTX 1080"), None, flaky).unwrap();
+        assert_eq!(choice.nvidia, Some(NvidiaVariant::Cu126));
+        assert_eq!(choice.save, None);
+    }
+
+    #[test]
+    fn a_new_card_from_the_same_vendor_is_checked_again() {
+        let swapped = || info_with(vec![nvidia("RTX 5090", Some("32607 MiB"), "12.0", "13.0")]);
+        let choice = choose_gpu(
+            Some("nvidia"),
+            Some("cu126"),
+            Some("GTX 1080"),
+            None,
+            swapped,
+        )
+        .unwrap();
         assert_eq!(choice.nvidia, Some(NvidiaVariant::Modern));
-        assert_eq!(choice.save_variant, None);
+        assert_eq!(choice.save, build(NvidiaVariant::Modern, "RTX 5090"));
+    }
+
+    #[test]
+    fn a_variant_saved_without_a_card_records_the_card() {
+        let rtx = || info_with(vec![nvidia("RTX 4090", Some("24564 MiB"), "8.9", "13.0")]);
+        let choice = choose_gpu(Some("nvidia"), Some("cu126"), None, None, rtx).unwrap();
+        assert_eq!(
+            choice.nvidia,
+            Some(NvidiaVariant::Cu126),
+            "saved build kept"
+        );
+        assert_eq!(choice.save, build(NvidiaVariant::Cu126, "RTX 4090"));
+    }
+
+    #[test]
+    fn override_beats_saved_variant_without_probing() {
+        let choice = choose_gpu(
+            Some("nvidia"),
+            Some("cu126"),
+            Some("GTX 1080"),
+            Some("modern"),
+            never_detect,
+        )
+        .unwrap();
+        assert_eq!(choice.nvidia, Some(NvidiaVariant::Modern));
+        assert_eq!(choice.save, None);
     }
 
     #[test]
     fn saved_non_nvidia_vendor_never_probes() {
-        let choice = choose_gpu(Some(" amd "), Some("cu126"), None, never_detect).unwrap();
+        let choice = choose_gpu(Some(" amd "), Some("cu126"), None, None, never_detect).unwrap();
         assert_eq!(choice.vendor, GpuVendor::Amd);
         assert_eq!(choice.nvidia, None);
-        assert!(choose_gpu(Some("voodoo"), None, None, never_detect).is_err());
+        assert!(choose_gpu(Some("voodoo"), None, None, None, never_detect).is_err());
     }
 
     #[test]
-    fn probe_without_nvidia_card_falls_back_to_modern_unsaved() {
-        let choice = choose_gpu(Some("nvidia"), None, None, || info_with(vec![])).unwrap();
+    fn probe_without_nvidia_card_keeps_the_saved_build_or_falls_back_to_modern() {
+        let choice = choose_gpu(Some("nvidia"), None, None, None, || info_with(vec![])).unwrap();
         assert_eq!(choice.nvidia, Some(NvidiaVariant::Modern));
-        assert_eq!(choice.save_variant, None);
+        assert_eq!(choice.save, None);
+
+        let choice = choose_gpu(
+            Some("nvidia"),
+            Some("cu126"),
+            Some("GTX 1080"),
+            None,
+            || info_with(vec![]),
+        )
+        .unwrap();
+        assert_eq!(choice.nvidia, Some(NvidiaVariant::Cu126));
+        assert_eq!(choice.save, None);
     }
 
     #[test]
     fn no_saved_vendor_uses_detection() {
         let gtx = || info_with(vec![nvidia("GTX 1060", Some("6144 MiB"), "6.1", "12.4")]);
-        let choice = choose_gpu(None, None, None, gtx).unwrap();
+        let choice = choose_gpu(None, None, None, None, gtx).unwrap();
         assert_eq!(choice.vendor, GpuVendor::Nvidia);
         assert_eq!(choice.nvidia, Some(NvidiaVariant::Cu126));
-        assert_eq!(choice.save_variant, None);
-        assert!(choose_gpu(Some("  "), None, None, || info_with(vec![])).is_err());
+        assert_eq!(choice.save, None);
+        assert!(choose_gpu(Some("  "), None, None, None, || info_with(vec![])).is_err());
     }
 
     #[test]
@@ -370,8 +473,11 @@ mod tests {
                 driver_version: Some("560.94".into()),
                 compute_cap: Some("8.9".into()),
                 cuda_version: Some("13.0".into()),
+                integrated: false,
+                unsupported_reason: None,
             }],
             needs_vendor_choice: false,
+            unsupported_reason: None,
             error: None,
         };
         let (v, n) = resolve_choice(&info, None, None).unwrap();
@@ -396,22 +502,49 @@ mod tests {
                     driver_version: None,
                     compute_cap: Some("8.9".into()),
                     cuda_version: Some("13.0".into()),
+                    integrated: false,
+                    unsupported_reason: None,
                 },
                 GpuAdapter {
-                    vendor: GpuVendor::Intel,
-                    name: "Intel UHD".into(),
+                    vendor: GpuVendor::Amd,
+                    name: "AMD Radeon RX 7900 XTX".into(),
                     memory_total: None,
                     driver_version: None,
                     compute_cap: None,
                     cuda_version: None,
+                    integrated: false,
+                    unsupported_reason: None,
                 },
             ],
             needs_vendor_choice: true,
+            unsupported_reason: None,
             error: None,
         };
         assert!(resolve_choice(&info, None, None).is_err());
-        let (v, _) = resolve_choice(&info, Some("intel"), None).unwrap();
-        assert_eq!(v, GpuVendor::Intel);
+        let (v, _) = resolve_choice(&info, Some("amd"), None).unwrap();
+        assert_eq!(v, GpuVendor::Amd);
+    }
+
+    #[test]
+    fn resolve_without_a_choice_uses_the_detected_vendor() {
+        // NVIDIA laptop with an Intel iGPU: detection picked NVIDIA and doesn't ask.
+        let mut info = info_with(vec![
+            GpuAdapter {
+                vendor: GpuVendor::Intel,
+                name: "Intel(R) UHD Graphics".into(),
+                memory_total: None,
+                driver_version: None,
+                compute_cap: None,
+                cuda_version: None,
+                integrated: true,
+                unsupported_reason: None,
+            },
+            nvidia("RTX 4060 Laptop GPU", Some("8188 MiB"), "8.9", "13.0"),
+        ]);
+        info.vendor = Some(GpuVendor::Nvidia);
+        let (v, n) = resolve_choice(&info, None, None).unwrap();
+        assert_eq!(v, GpuVendor::Nvidia);
+        assert_eq!(n, Some(NvidiaVariant::Modern));
     }
 
     #[test]
@@ -430,8 +563,11 @@ mod tests {
                 driver_version: None,
                 compute_cap: Some("8.9".into()),
                 cuda_version: Some("13.0".into()),
+                integrated: false,
+                unsupported_reason: None,
             }],
             needs_vendor_choice: false,
+            unsupported_reason: None,
             error: None,
         };
         let (_, n) = resolve_choice(&info, Some("nvidia"), Some("cu126")).unwrap();

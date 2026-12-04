@@ -599,6 +599,66 @@ describe("startup-hydrate", () => {
     await vi.waitFor(() => expect(host.startComfyui).toHaveBeenCalled())
   })
 
+  it("saves the vendor detection chose unless two discrete vendors need a pick", async () => {
+    host.listSettings.mockResolvedValue({})
+    host.listBlueprints.mockResolvedValue([])
+    host.listGallery.mockResolvedValue([])
+    host.listLoras.mockResolvedValue([])
+    host.listUpscalers.mockResolvedValue([])
+    host.usduNodeReady.mockResolvedValue(false)
+    host.listRuntimes.mockResolvedValue([])
+    host.listDownloads.mockResolvedValue({
+      active: null,
+      queued: [],
+      history: [],
+    })
+    host.comfyuiStatus.mockResolvedValue(comfyDown)
+    const load = async (gpu: ReturnType<typeof makeGpuInfo>) => {
+      host.setSetting.mockClear()
+      host.detectGpu.mockResolvedValueOnce(gpu)
+      studioRefs.startupCatalogReady = false
+      useStudioStore.setState({
+        startupHydrated: false,
+        blueprintsLoaded: false,
+        galleryLoaded: false,
+      })
+      await runStartupLoad(router)
+      await vi.waitFor(() => expect(useStudioStore.getState().gpu).toBe(gpu))
+    }
+
+    // NVIDIA laptop with an Intel iGPU: no question, NVIDIA is saved.
+    await load(
+      makeGpuInfo({
+        available: true,
+        vendor: "nvidia",
+        needsVendorChoice: false,
+        adapters: [
+          makeGpuAdapter("intel", { integrated: true }),
+          makeGpuAdapter("nvidia"),
+        ],
+      })
+    )
+    await vi.waitFor(() =>
+      expect(host.setSetting).toHaveBeenCalledWith(SETTING_GPU_VENDOR, "nvidia")
+    )
+
+    // NVIDIA and AMD discrete cards: the first-run GPU step asks instead.
+    await load(
+      makeGpuInfo({
+        available: true,
+        vendor: "nvidia",
+        needsVendorChoice: true,
+        adapters: [makeGpuAdapter("nvidia"), makeGpuAdapter("amd")],
+      })
+    )
+    // Let the settings read after detection finish before checking nothing was saved.
+    await new Promise((r) => setTimeout(r, 0))
+    expect(host.setSetting).not.toHaveBeenCalledWith(
+      SETTING_GPU_VENDOR,
+      expect.anything()
+    )
+  })
+
   it("marks runtime busy from queued runtime download jobs", async () => {
     vi.mocked(notifyInfo).mockClear()
     const snap = {

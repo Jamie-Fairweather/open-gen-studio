@@ -30,8 +30,10 @@ import {
 } from "@/components/studio/selectors"
 import { useStudioSelector, useStudioStore } from "@/components/studio/store"
 import {
+  bytesToGb,
   needsOnboarding,
   soleInstalledOfficialBlueprintId,
+  vramBytesFromGpu,
 } from "@/lib/first-run"
 import { notifySuccess } from "@/lib/notify"
 
@@ -112,6 +114,7 @@ export function StudioDialogs() {
         installingId={installingId}
         queuedIds={installQueue}
         sizesProbing={picker.sizesProbing}
+        vramGb={bytesToGb(vramBytesFromGpu(gpu))}
         soleOfficialId={soleOfficialId}
         onSelect={picker.onSelect}
         onInstall={(id) => void picker.onInstall(id)}

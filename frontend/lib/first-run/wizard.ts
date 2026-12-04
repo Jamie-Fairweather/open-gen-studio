@@ -1,6 +1,6 @@
 import type { GpuInfo, SystemSpecs } from "@/lib/host"
 import {
-  meetsMinimumSpecs,
+  belowHardwareFloor,
   stepAfterStorage as resumeStepAfterStorage,
   type OnboardingState,
   type OnboardingStep,
@@ -61,7 +61,7 @@ function continueStep(
 
 /**
  * Where Back goes from `step`, or null when the step has no Back. Storage only goes back
- * to Specs on a PC under the minimum (otherwise Specs was never shown).
+ * to Specs on a PC below the hardware floor (otherwise Specs was never shown).
  */
 export function firstRunBackStep(
   step: OnboardingStep,
@@ -69,7 +69,9 @@ export function firstRunBackStep(
 ): OnboardingStep | null {
   switch (step) {
     case "storage":
-      return ctx.specs != null && !meetsMinimumSpecs(ctx.specs) ? "specs" : null
+      return ctx.specs != null && belowHardwareFloor(ctx.specs, ctx.gpu)
+        ? "specs"
+        : null
     case "gpu":
       return "storage"
     case "blueprint":

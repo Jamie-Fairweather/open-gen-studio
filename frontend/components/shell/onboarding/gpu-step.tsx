@@ -2,7 +2,8 @@
 
 import { useState } from "react"
 import {
-  GPU_VENDOR_LABEL,
+  GpuVendorOptionDetails,
+  isRecommendedOption,
   vendorOptionsFromAdapters,
 } from "@/components/dialogs/gpu-vendor-dialog"
 import { OnboardingErrorAlert } from "@/components/shell/onboarding-error-alert"
@@ -13,8 +14,9 @@ import { OptionCard } from "./option-card"
 import { OnboardingStepFrame, useStageBusy } from "./step-frame"
 
 /**
- * GPU step: on a PC with more than one GPU vendor, pick which one generates. Starts on
- * the saved vendor, else the recommended (first) one.
+ * GPU step: shown only when two vendors each have a usable discrete card (an iGPU next to
+ * a discrete card never asks). Starts on the saved vendor, else the recommended (first)
+ * one, which prefers NVIDIA.
  */
 export function GpuStep({
   gpu,
@@ -71,31 +73,24 @@ export function GpuStep({
     >
       <div className="flex flex-col gap-3">
         <p className="text-center text-sm text-muted-foreground">
-          This PC has more than one GPU vendor. Pick which one to use for
-          generation.
+          This PC has graphics cards from more than one vendor. Pick which one
+          to use for generation. NVIDIA is the tested path; AMD and Intel are
+          experimental.
           <br />
           You can change your GPU selection later in Settings.
         </p>
         <div className="flex flex-col gap-2">
-          {options.map(({ vendor, adapter }, index) => (
+          {options.map((option, index) => (
             <OptionCard
-              key={vendor}
-              selected={choice === vendor}
+              key={option.vendor}
+              selected={choice === option.vendor}
               disabled={busy}
-              onSelect={() => setSelected(vendor)}
+              onSelect={() => setSelected(option.vendor)}
             >
-              <span className="flex w-full items-center justify-between gap-2">
-                <span className="font-medium">{GPU_VENDOR_LABEL[vendor]}</span>
-                {index === 0 ? (
-                  <span className="text-[10px] font-medium tracking-wide text-primary uppercase">
-                    Recommended
-                  </span>
-                ) : null}
-              </span>
-              <span className="text-xs text-muted-foreground">
-                {adapter.name}
-                {adapter.memoryTotal ? ` · ${adapter.memoryTotal}` : ""}
-              </span>
+              <GpuVendorOptionDetails
+                option={option}
+                recommended={isRecommendedOption(options, index)}
+              />
             </OptionCard>
           ))}
         </div>

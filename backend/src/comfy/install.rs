@@ -8,8 +8,8 @@ mod install_placement;
 use crate::commands::AppState;
 use crate::db::{RuntimeInstall, RuntimeInstallState, RuntimeStatus};
 use crate::gpu::{
-    self, GpuVendor, NvidiaVariant, PortableKind, SETTING_GPU_VENDOR,
-    SETTING_NVIDIA_PORTABLE_OVERRIDE, SETTING_NVIDIA_VARIANT,
+    self, DetectedBuild, GpuVendor, NvidiaVariant, PortableKind, SETTING_GPU_VENDOR,
+    SETTING_NVIDIA_PORTABLE_OVERRIDE, SETTING_NVIDIA_VARIANT, SETTING_NVIDIA_VARIANT_CARD,
 };
 use crate::pins::{
     self, COMFY_AMD_PORTABLE_URL, COMFY_INTEL_PORTABLE_URL, COMFY_NVIDIA_CU126_PORTABLE_URL,
@@ -38,16 +38,17 @@ pub fn pinned_version() -> &'static str {
 /// Read persisted GPU choice + detection → portable kind for install.
 ///
 /// Saved settings decide first (see [`gpu::choose_gpu`]): an NVIDIA user's build comes from
-/// the override or the saved detected build, so older cards and drivers keep getting cu126
-/// without re-probing. Only an unknown build is probed (once per launch), then saved next to
-/// the vendor.
+/// the override or the saved detected build while the card is the same one, so older cards
+/// and drivers keep getting cu126 even when nvidia-smi flakes. An unknown build or a new card
+/// is picked from detection (once per launch), then saved next to the vendor.
 pub fn effective_gpu_choice(app: &AppHandle) -> Result<(GpuVendor, Option<NvidiaVariant>), String> {
     let state = app.state::<AppState>();
-    let (vendor_setting, saved_variant, nvidia_override) = {
+    let (vendor_setting, saved_variant, saved_card, nvidia_override) = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
         (
             db.get_setting(SETTING_GPU_VENDOR)?,
             db.get_setting(SETTING_NVIDIA_VARIANT)?,
+            db.get_setting(SETTING_NVIDIA_VARIANT_CARD)?,
             db.get_setting(SETTING_NVIDIA_PORTABLE_OVERRIDE)?,
         )
     };
@@ -55,30 +56,33 @@ pub fn effective_gpu_choice(app: &AppHandle) -> Result<(GpuVendor, Option<Nvidia
     let choice = gpu::choose_gpu(
         vendor_setting.as_deref(),
         saved_variant.as_deref(),
+        saved_card.as_deref(),
         nvidia_override.as_deref(),
         gpu::detect_gpus,
     )?;
 
-    if let Some(variant) = choice.save_variant {
+    if let Some(build) = &choice.save {
         // Only a cache: if saving fails, this install still uses the probed build and the
         // next one probes again.
-        if let Err(e) = save_detected_variant(&state, vendor_setting.as_deref(), variant) {
+        if let Err(e) = save_detected_build(&state, vendor_setting.as_deref(), build) {
             log::warn!("could not save the detected NVIDIA build: {e}");
         }
     }
     Ok((choice.vendor, choice.nvidia))
 }
 
-/// Save the probed NVIDIA build next to the vendor, unless the vendor changed during the probe.
-fn save_detected_variant(
+/// Save the probed NVIDIA build and its card next to the vendor, unless the vendor changed
+/// during the probe.
+fn save_detected_build(
     state: &AppState,
     vendor_when_probed: Option<&str>,
-    variant: NvidiaVariant,
+    build: &DetectedBuild,
 ) -> Result<(), String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
     // The probe can take seconds; don't pin a build to a vendor the user just changed.
     if db.get_setting(SETTING_GPU_VENDOR)?.as_deref() == vendor_when_probed {
-        db.set_setting(SETTING_NVIDIA_VARIANT, variant.as_str())?;
+        db.set_setting(SETTING_NVIDIA_VARIANT, build.variant.as_str())?;
+        db.set_setting(SETTING_NVIDIA_VARIANT_CARD, &build.card)?;
     }
     Ok(())
 }

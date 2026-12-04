@@ -51,6 +51,8 @@ const nvidia: GpuAdapter = {
   driverVersion: "1",
   computeCap: null,
   cudaVersion: null,
+  integrated: false,
+  unsupportedReason: null,
 }
 const amd: GpuAdapter = {
   vendor: "amd",
@@ -59,6 +61,8 @@ const amd: GpuAdapter = {
   driverVersion: null,
   computeCap: null,
   cudaVersion: null,
+  integrated: false,
+  unsupportedReason: null,
 }
 
 const gpuInfo: GpuInfo = {
@@ -69,6 +73,7 @@ const gpuInfo: GpuInfo = {
   vendor: "nvidia",
   nvidiaVariant: "modern",
   needsVendorChoice: true,
+  unsupportedReason: null,
   error: null,
   adapters: [nvidia, amd],
 }

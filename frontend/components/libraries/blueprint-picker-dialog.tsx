@@ -40,8 +40,10 @@ import {
 } from "@/lib/blueprint-helpers"
 import { ARCHES } from "@/lib/creator-arches"
 import { formatBytes } from "@/lib/format"
+import { blueprintVramFit, vramRequirementLabel } from "@/lib/hardware-fit"
 import { packThumbnailSrc, type Blueprint } from "@/lib/host"
 import { cn } from "@/lib/utils"
+import { VramFitBadge } from "./vram-fit-badge"
 
 function archLabel(arch: string): string {
   return ARCHES.find((a) => a.id === arch)?.label ?? arch
@@ -78,6 +80,8 @@ type BlueprintPickerDialogProps = {
   installingId: string | null
   queuedIds?: string[]
   sizesProbing: boolean
+  /** Detected VRAM in GB for the "Fits your GPU" badges; null/omitted hides them. */
+  vramGb?: number | null
   /** The only installed Official Blueprint, if just one is left: uninstalling it gets a warning. */
   soleOfficialId?: string | null
   onSelect: (id: string) => void
@@ -85,7 +89,10 @@ type BlueprintPickerDialogProps = {
   onUninstall: (id: string) => void
 }
 
-/** Catalog picker: search, select, install, or uninstall user/official blueprints. */
+/**
+ * Catalog picker: search, select, install, or uninstall user/official blueprints. Cards show
+ * the manifest's VRAM need and whether it fits the detected GPU.
+ */
 export function BlueprintPickerDialog({
   open,
   onOpenChange,
@@ -94,6 +101,7 @@ export function BlueprintPickerDialog({
   installingId,
   queuedIds = [],
   sizesProbing,
+  vramGb = null,
   soleOfficialId = null,
   onSelect,
   onInstall,
@@ -128,6 +136,7 @@ export function BlueprintPickerDialog({
     <BlueprintCard
       key={bp.id}
       bp={bp}
+      vramGb={vramGb}
       selected={selectedId === bp.id}
       installing={installingId === bp.id}
       queued={queuedIds.includes(bp.id)}
@@ -251,6 +260,7 @@ function BlueprintGridSection({
 
 function BlueprintCard({
   bp,
+  vramGb,
   selected,
   installing,
   queued,
@@ -260,6 +270,7 @@ function BlueprintCard({
   onRequestUninstall,
 }: {
   bp: Blueprint
+  vramGb: number | null
   selected: boolean
   installing: boolean
   queued: boolean
@@ -269,6 +280,7 @@ function BlueprintCard({
   onRequestUninstall: () => void
 }) {
   const installed = isInstalled(bp)
+  const vramLabel = vramRequirementLabel(bp.minimumVramGb)
   const sizeTotal = bp.totalSizeBytes
   const sizeLocal = bp.localSizeBytes
   const sizeLabel =
@@ -321,6 +333,10 @@ function BlueprintCard({
           >
             {catalogOriginLabel(bp.source)}
           </Badge>
+          <VramFitBadge
+            fit={blueprintVramFit(bp.minimumVramGb, vramGb)}
+            className="backdrop-blur-sm"
+          />
           {bp.requiresHfToken ? (
             <WithTooltip label="Requires a Hugging Face token in Settings">
               <Badge
@@ -370,7 +386,7 @@ function BlueprintCard({
         <p className="font-mono text-[11px] text-muted-foreground">
           {bp.modelsReady}/{bp.modelCount} models
           {sizeLabel ? ` · ${sizeLabel}` : ""}
-          {bp.minimumVramGb != null ? ` · ≥${bp.minimumVramGb} GB` : ""}
+          {vramLabel ? ` · ${vramLabel}` : ""}
         </p>
 
         <div className="mt-auto flex gap-2 pt-1">

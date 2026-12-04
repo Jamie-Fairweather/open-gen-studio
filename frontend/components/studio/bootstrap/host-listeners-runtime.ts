@@ -1,6 +1,11 @@
 import { onRuntimeProgress, onRuntimesUpdated } from "@/lib/host"
 import { notifyHostError } from "@/lib/host-error"
-import { notifySuccess, notifyUpdate, RUNTIME_TOAST_ID } from "@/lib/notify"
+import {
+  notify,
+  notifySuccess,
+  notifyUpdate,
+  RUNTIME_TOAST_ID,
+} from "@/lib/notify"
 import type {
   GetStore,
   HostListenerHandles,
@@ -77,6 +82,15 @@ export function registerRuntimeListeners(
         getStore().setComfyHealthy(false)
         // Same id as the spinner, so "Starting runtime" becomes this error instead of sticking.
         notifyHostError(p.message, "Runtime error", RUNTIME_TOAST_ID)
+      } else if (p.stage === "warning") {
+        // The install goes on, but the user has something to do (e.g. copy back custom
+        // nodes from where they were kept): stays until closed.
+        notify({
+          title: "ComfyUI install needs your attention",
+          description: p.message,
+          type: "warning",
+          timeout: 0,
+        })
       } else if (p.stage === "exited") {
         // ComfyUI died on its own after it was running; the message ends with its log tail.
         getStore().setRuntimeBusy(false)

@@ -6,10 +6,15 @@
 //! `{runtimes}/portable` becomes a junction to it. Junctions alone are not enough:
 //! Python resolves them back to the long path, so the files must really live there.
 //!
+//! A new tree never unpacks over the live one. It unpacks next to it (`portable.new`, or
+//! the short folder's `.new`), is checked, and only then swapped in by renames; the old
+//! tree is renamed aside (`.old`) and deleted once the new one is in place. Until the
+//! swap, a failed or interrupted install leaves the old ComfyUI working.
+//!
 //! Every other lookup (`paths::process_portable_root`) only follows
 //! that junction; nothing outside install ever moves or deletes the tree.
 
-use super::install_fs::remove_dir_retries;
+use super::install_fs::{remove_dir_retries, rename_retries};
 use crate::comfy::paths::path_too_long_for_pip;
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -17,6 +22,12 @@ use std::path::{Path, PathBuf};
 
 /// Folder the pinned portable archives unpack to inside the extract dir.
 const PORTABLE_DIR_NAME: &str = "ComfyUI_windows_portable";
+
+/// Added to a slot's name for the fresh tree while it unpacks and is checked.
+const STAGING_SUFFIX: &str = ".new";
+
+/// Added to a slot's name for the old tree between the swap and its deletion.
+const RETIRED_SUFFIX: &str = ".old";
 
 /// Physical layout of one install's portable extract.
 pub(crate) struct PortableLayout {
@@ -109,62 +120,143 @@ impl PortableLayout {
         trees
     }
 
-    /// True when anything from an earlier extract is still on disk.
-    pub(crate) fn has_leftovers(&self) -> bool {
-        fs::symlink_metadata(&self.extract_to).is_ok()
-            || self.short_dir.as_deref().is_some_and(Path::exists)
+    /// Where a fresh extract unpacks before it is checked and swapped in: next to the folder
+    /// it will replace (`portable.new`, or the short folder's `.new`), so the swap is a rename.
+    pub(crate) fn staging_dir(&self, short: bool) -> PathBuf {
+        match self.short_dir.as_deref().filter(|_| short) {
+            Some(dir) => with_suffix(dir, STAGING_SUFFIX),
+            None => with_suffix(&self.extract_to, STAGING_SUFFIX),
+        }
     }
 
-    /// Delete the extract, every short tree it links to, and this install's own short
-    /// folder, so a fresh extract can never be swapped for old files.
-    ///
-    /// Another build's tree (the old shared `.ogs\cui`) is removed best-effort: the
-    /// fresh extract no longer depends on it.
+    /// The folders a live tree can sit in: `{runtimes}/portable` and this install's own short
+    /// folder.
+    fn slots(&self) -> Vec<&Path> {
+        std::iter::once(self.extract_to.as_path())
+            .chain(self.short_dir.as_deref())
+            .collect()
+    }
+
+    /// Clean up after earlier attempts. A tree set aside by a swap that never finished (the
+    /// app closed or crashed in between) goes back where it was; set-aside trees a finished
+    /// swap couldn't delete, and unfinished extracts, are deleted.
     ///
     /// # Errors
-    /// When `{runtimes}/portable` or this install's short folder can't be deleted.
-    pub(crate) fn clear(&self) -> Result<(), String> {
+    /// When a set-aside tree can't be put back or deleted: the next swap needs its place.
+    pub(crate) fn tidy(&self) -> Result<(), String> {
+        for slot in self.slots() {
+            let aside = with_suffix(slot, RETIRED_SUFFIX);
+            if exists_no_follow(&aside) {
+                if exists_no_follow(slot) {
+                    remove_dir_retries(&aside, 3)?;
+                } else {
+                    rename_retries(&aside, slot, 3)?;
+                }
+            }
+            remove_dir_retries(&with_suffix(slot, STAGING_SUFFIX), 3)?;
+        }
+        Ok(())
+    }
+
+    /// Unpack a fresh portable into [`Self::staging_dir`] via `unpack(dest)`. The live tree
+    /// is not touched; a failed unpack removes what it wrote.
+    ///
+    /// # Errors
+    /// When the staging folder can't be made or unpacking fails.
+    pub(crate) fn stage(
+        &self,
+        short: bool,
+        unpack: impl FnOnce(&Path) -> Result<(), String>,
+    ) -> Result<PathBuf, String> {
+        let staged = self.staging_dir(short);
+        remove_dir_retries(&staged, 3)?;
+        fs::create_dir_all(&staged)
+            .map_err(|e| format!("failed to create {}: {e}", staged.display()))?;
+        if let Err(e) = unpack(&staged) {
+            let _ = remove_dir_retries(&staged, 3);
+            return Err(e);
+        }
+        Ok(staged)
+    }
+
+    /// Swap the checked tree at `staged` (from [`Self::stage`] with the same `short`) in as
+    /// the live portable. The live tree and this install's short folder are renamed aside
+    /// first, and only deleted once the new tree is in place, together with every short tree
+    /// the old layout linked to. A failed swap puts the old tree back, so the old ComfyUI
+    /// keeps working.
+    ///
+    /// # Errors
+    /// When a rename or the junction fails (after rolling back).
+    pub(crate) fn swap_in(&self, staged: &Path, short: bool) -> Result<(), String> {
         let linked = self.linked_short_trees();
-        remove_dir_retries(&self.extract_to, 8)?;
         let own = self.short_dir.as_deref().map(canonical);
+        let mut set_aside: Vec<(PathBuf, PathBuf)> = Vec::new();
+        let mut moved_in: Option<PathBuf> = None;
+
+        let mut swap = || -> Result<(), String> {
+            for slot in self.slots() {
+                if exists_no_follow(slot) {
+                    let aside = with_suffix(slot, RETIRED_SUFFIX);
+                    rename_retries(slot, &aside, 4)?;
+                    set_aside.push((slot.to_path_buf(), aside));
+                }
+            }
+            match self.short_dir.as_deref().filter(|_| short) {
+                Some(dir) => {
+                    rename_retries(staged, dir, 4)?;
+                    moved_in = Some(dir.to_path_buf());
+                    if let Some(parent) = self.extract_to.parent() {
+                        fs::create_dir_all(parent)
+                            .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
+                    }
+                    create_junction(&self.extract_to, dir)
+                }
+                None => rename_retries(staged, &self.extract_to, 4),
+            }
+        };
+
+        if let Err(e) = swap() {
+            // Back the way it came: the new tree to staging, then the old ones to their places.
+            if let Some(dir) = moved_in {
+                let _ = rename_retries(&dir, staged, 2);
+            }
+            for (slot, aside) in set_aside.iter().rev() {
+                if let Err(undo) = rename_retries(aside, slot, 3) {
+                    log::warn!("ComfyUI swap rollback: {undo}");
+                }
+            }
+            return Err(e);
+        }
+
+        for (_, aside) in &set_aside {
+            // Not fatal: the new tree is live, and `tidy` retries before the next swap.
+            if let Err(e) = remove_dir_retries(aside, 3) {
+                log::warn!(
+                    "could not delete the old ComfyUI at {}: {e}",
+                    aside.display()
+                );
+            }
+        }
+        // Another build's tree (the old shared `.ogs\cui`) goes best-effort: nothing uses it now.
         for tree in linked {
             if own.as_ref() != Some(&tree) {
                 let _ = remove_dir_retries(&tree, 3);
             }
         }
-        if let Some(short) = &self.short_dir {
-            remove_dir_retries(short, 8)?;
-        }
         Ok(())
     }
+}
 
-    /// Unpack a fresh portable via `unpack(dest)`. When `short` is true (and a short
-    /// folder exists) it unpacks straight into the short folder and links
-    /// `{runtimes}/portable` to it; otherwise it unpacks in place.
-    ///
-    /// Call [`Self::clear`] first: this never reuses what is already there.
-    ///
-    /// # Errors
-    /// When unpacking fails or the junction can't be created.
-    pub(crate) fn unpack_fresh(
-        &self,
-        short: bool,
-        unpack: impl FnOnce(&Path) -> Result<(), String>,
-    ) -> Result<(), String> {
-        match self.short_dir.as_deref().filter(|_| short) {
-            Some(dir) => {
-                fs::create_dir_all(dir)
-                    .map_err(|e| format!("failed to create {}: {e}", dir.display()))?;
-                unpack(dir)?;
-                if let Some(parent) = self.extract_to.parent() {
-                    fs::create_dir_all(parent)
-                        .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
-                }
-                create_junction(&self.extract_to, dir)
-            }
-            None => unpack(&self.extract_to),
-        }
-    }
+/// `path` with `suffix` added to its last component (`portable` → `portable.new`).
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// True when something (a folder, file or link, even a dangling one) is at `path`.
+fn exists_no_follow(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok()
 }
 
 /// `cui-<hash>` (`cui-dev-<hash>` for Dev builds): one short folder per build flavour
@@ -338,6 +430,24 @@ mod tests {
         fs::read_to_string(process_portable_root(&root).join("version.txt")).unwrap()
     }
 
+    /// Tidy, stage and swap, as the extract step does.
+    fn install(layout: &PortableLayout, short: bool, version: &str) {
+        layout.tidy().unwrap();
+        let staged = layout
+            .stage(short, |dest| fake_extract(dest, version))
+            .unwrap();
+        layout.swap_in(&staged, short).unwrap();
+    }
+
+    fn assert_no_leftovers(layout: &PortableLayout) {
+        for slot in layout.slots() {
+            for suffix in [STAGING_SUFFIX, RETIRED_SUFFIX] {
+                let left = with_suffix(slot, suffix);
+                assert!(!exists_no_follow(&left), "left behind: {}", left.display());
+            }
+        }
+    }
+
     #[test]
     fn short_dir_is_per_data_root_and_stable() {
         let a = short_dir_name(Path::new(r"C:\Data A\runtimes\comfyui"));
@@ -386,15 +496,12 @@ mod tests {
         assert_eq!(live_version(&layout), "old");
         assert_eq!(layout.linked_short_trees(), vec![canonical(&legacy_root)]);
 
-        // Reinstall: wipe, then unpack straight into the short folder.
-        layout.clear().unwrap();
+        // Reinstall: unpack next to the short folder, then swap it in.
+        install(&layout, true, "new");
         assert!(
             !legacy_root.exists(),
             "old shared tree must not survive a reinstall"
         );
-        layout
-            .unpack_fresh(true, |dest| fake_extract(dest, "new"))
-            .unwrap();
         assert_eq!(live_version(&layout), "new");
         let short = layout.short_dir.clone().unwrap();
         let root = find_portable_root(layout.extract_to()).unwrap();
@@ -408,36 +515,83 @@ mod tests {
 
         // A second reinstall replaces this install's own short tree too.
         fs::write(short.join(PORTABLE_DIR_NAME).join("stale.txt"), b"x").unwrap();
-        layout.clear().unwrap();
-        assert!(!layout.has_leftovers());
-        layout
-            .unpack_fresh(true, |dest| fake_extract(dest, "newer"))
-            .unwrap();
+        install(&layout, true, "newer");
         assert_eq!(live_version(&layout), "newer");
         assert!(!short.join(PORTABLE_DIR_NAME).join("stale.txt").exists());
+        assert_no_leftovers(&layout);
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn clear_handles_a_dangling_junction() {
+    fn swap_replaces_a_dangling_junction() {
         let dir = tmp("dangling");
         let home = dir.join(".ogs");
         let base = dir.join("runtimes");
         let layout = PortableLayout::new(&base, Some(home.clone()));
-        layout
-            .unpack_fresh(true, |dest| fake_extract(dest, "v1"))
-            .unwrap();
+        install(&layout, true, "v1");
         // Short tree deleted behind our back (e.g. by hand).
         fs::remove_dir_all(layout.short_dir.as_ref().unwrap()).unwrap();
-        assert!(layout.has_leftovers());
 
-        layout.clear().unwrap();
-        assert!(!layout.has_leftovers());
-        layout
-            .unpack_fresh(false, |dest| fake_extract(dest, "v2"))
-            .unwrap();
+        install(&layout, false, "v2");
         assert!(!is_link(layout.extract_to()));
         assert_eq!(live_version(&layout), "v2");
+        assert_no_leftovers(&layout);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_unpack_leaves_the_live_tree_alone() {
+        let dir = tmp("failed_unpack");
+        let base = dir.join("runtimes");
+        let layout = PortableLayout::new(&base, Some(dir.join(".ogs")));
+        install(&layout, false, "v1");
+
+        // Disk full halfway: some files written, then an error.
+        let err = layout
+            .stage(false, |dest| {
+                fs::create_dir_all(dest.join(PORTABLE_DIR_NAME)).unwrap();
+                Err("disk full".into())
+            })
+            .unwrap_err();
+        assert_eq!(err, "disk full");
+        assert_eq!(live_version(&layout), "v1");
+        assert_no_leftovers(&layout);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_swap_puts_the_old_tree_back() {
+        let dir = tmp("failed_swap");
+        let base = dir.join("runtimes");
+        let layout = PortableLayout::new(&base, None);
+        install(&layout, false, "v1");
+
+        // The staged tree vanished (e.g. antivirus): the move-in fails after the old tree
+        // was renamed aside.
+        assert!(layout.swap_in(&dir.join("missing"), false).is_err());
+        assert_eq!(live_version(&layout), "v1");
+        assert_no_leftovers(&layout);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tidy_undoes_a_swap_the_app_never_finished() {
+        let dir = tmp("interrupted_swap");
+        let base = dir.join("runtimes");
+        let layout = PortableLayout::new(&base, None);
+        install(&layout, false, "v1");
+
+        // Closed between "old tree aside" and "new tree in": nothing live, both on disk.
+        fs::rename(
+            layout.extract_to(),
+            with_suffix(layout.extract_to(), RETIRED_SUFFIX),
+        )
+        .unwrap();
+        fake_extract(&layout.staging_dir(false), "v2").unwrap();
+
+        layout.tidy().unwrap();
+        assert_eq!(live_version(&layout), "v1", "the working tree comes back");
+        assert_no_leftovers(&layout);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -453,8 +607,9 @@ mod tests {
 
         let layout = PortableLayout::new(&base, Some(dir.join(".ogs")));
         assert!(layout.linked_short_trees().is_empty());
-        layout.clear().unwrap();
+        install(&layout, false, "v1");
         assert!(foreign.join("keep.txt").is_file());
+        assert_eq!(live_version(&layout), "v1");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -475,10 +630,11 @@ mod tests {
         fake_extract(layout.extract_to(), "deep").unwrap();
         let deep_root = layout.extract_to().join(PORTABLE_DIR_NAME);
         assert!(layout.misplaced(&deep_root));
-        layout.clear().unwrap();
-        layout
-            .unpack_fresh(true, |dest| fake_extract(dest, "short"))
-            .unwrap();
+        install(&layout, true, "short");
+        assert!(
+            is_link(layout.extract_to()),
+            "the misplaced tree is replaced"
+        );
         assert!(!layout.misplaced(&find_portable_root(layout.extract_to()).unwrap()));
         let _ = fs::remove_dir_all(&dir);
     }

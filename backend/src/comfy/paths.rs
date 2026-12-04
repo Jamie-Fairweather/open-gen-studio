@@ -35,6 +35,9 @@ pub enum RuntimeStage {
     Exited,
     /// An install step or a start failed; `message` says why.
     Error,
+    /// The install goes on, but something needs the user's attention (e.g. custom nodes that
+    /// could not be put back, and where they are kept); `message` says what.
+    Warning,
 }
 
 /// `runtimes://progress` payload: ComfyUI install and start ticks.

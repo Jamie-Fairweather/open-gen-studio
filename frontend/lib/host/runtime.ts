@@ -1,6 +1,7 @@
 import { commands } from "@/lib/generated/bindings"
 import type {
   ComfyStatus,
+  ComfyUpdateCheck,
   GpuInfo,
   RuntimeInstall,
   RuntimePinsStatus,
@@ -98,6 +99,14 @@ export async function comfyuiStatus(): Promise<ComfyStatus> {
 /** Expected vs installed pins for ComfyUI + managed custom nodes. */
 export async function runtimePinsStatus(): Promise<RuntimePinsStatus> {
   return commands.runtimePinsStatus()
+}
+
+/**
+ * Whether a ComfyUI update is waiting for the user's go-ahead via `comfyui_update_check`.
+ * Launch never replaces a working ComfyUI by itself; the screens ask with this first.
+ */
+export async function comfyuiUpdateCheck(): Promise<ComfyUpdateCheck> {
+  return commands.comfyuiUpdateCheck()
 }
 
 /** Open an http(s) URL in the system default browser (Tauri webview blocks window.open). */

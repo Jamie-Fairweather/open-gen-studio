@@ -195,6 +195,9 @@ pub fn run() {
             // Auto-install ComfyUI portable in the background - most Blueprints need it.
             // Skips when mixed GPU vendors and no gpu_vendor setting yet (user must pick).
             // Also waits until the user has confirmed a data folder (or legacy data exists).
+            // A working ComfyUI that this release wants replaced is never swapped here: the
+            // screens ask first (`comfyui_update_check`), so jobs restored above keep running
+            // on it instead of waiting behind a 2 GB download nobody asked for.
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 kill_leftover_comfy(&handle);
@@ -207,9 +210,18 @@ pub fn run() {
                     return;
                 }
                 let state = handle.state::<AppState>();
-                let needs = commands::comfy_needs_install(&handle, &state).unwrap_or(true);
-                if needs {
-                    let _ = commands::enqueue_comfy_install(&handle, &state, false);
+                match commands::launch_install_action(&handle, &state) {
+                    Ok(commands::LaunchInstall::Nothing) => {}
+                    Ok(commands::LaunchInstall::Update) => {
+                        log::info!("ComfyUI update ready; waiting for the user to start it");
+                    }
+                    Ok(commands::LaunchInstall::Install) | Err(_) => {
+                        if let Err(e) = commands::enqueue_comfy_install(&handle, &state, false) {
+                            // E.g. not enough free space: say so instead of failing silently.
+                            log::warn!("ComfyUI install not queued: {e}");
+                            comfy::emit_runtime_progress(&handle, comfy::RuntimeStage::Error, &e);
+                        }
+                    }
                 }
             });
 

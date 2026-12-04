@@ -121,6 +121,15 @@ pub(crate) fn extract_7z(app: &AppHandle, archive: &Path, dest: &Path) -> Result
     Ok(())
 }
 
+/// Total size of `archive`'s files once unpacked, read from its header (nothing is unpacked).
+///
+/// # Errors
+/// The archive can't be opened or read as 7z.
+pub(crate) fn unpacked_size(archive: &Path) -> Result<u64, String> {
+    let reader = ArchiveReader::open(archive, Password::empty()).map_err(|e| e.to_string())?;
+    Ok(reader.archive().files.iter().map(|e| e.size()).sum())
+}
+
 fn extract_looks_ready(dest: &Path) -> bool {
     paths::find_portable_root(dest)
         .map(|root| paths::portable_ready(&root))

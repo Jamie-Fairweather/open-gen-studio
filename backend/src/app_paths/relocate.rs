@@ -558,6 +558,26 @@ fn check_drive(plan: &MovePlan) -> Result<(), String> {
     Ok(())
 }
 
+/// Free space on the drive a path is on, as far as the OS can say.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DriveSpace {
+    /// Same value for two paths on the same drive.
+    pub id: Option<u64>,
+    /// Bytes this user may still write.
+    pub free: Option<u64>,
+}
+
+/// [`DriveSpace`] for the drive holding `path`, or its nearest folder that exists (so it works
+/// for a folder about to be made). Both fields are `None` when the OS can't say.
+pub(crate) fn drive_space(path: &Path) -> DriveSpace {
+    volume::info(path)
+        .map(|v| DriveSpace {
+            id: v.id,
+            free: v.free,
+        })
+        .unwrap_or_default()
+}
+
 /// What we can learn about the drive a path is on.
 mod volume {
     use std::path::Path;

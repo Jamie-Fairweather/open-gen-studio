@@ -9,6 +9,8 @@
 
 mod relocate;
 
+pub(crate) use relocate::{drive_space, DriveSpace};
+
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::fs;

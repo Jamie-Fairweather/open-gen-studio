@@ -2,7 +2,7 @@
 //!
 //! The runtime row reads `installing` from the moment the job starts until it ends, and the
 //! GPU lane is held for the same span, so no generate / Prompt Tools job starts ComfyUI
-//! against a folder that is being wiped and re-extracted.
+//! against a folder that is being swapped for a fresh extract.
 
 use crate::comfy;
 use crate::commands::AppState;
@@ -34,33 +34,72 @@ pub(crate) fn begin(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Settle the install state when the job ends and release the GPU lane.
+/// Settle the install state when the job ends and release the GPU lane. A finished install
+/// also deletes the portable downloads it no longer needs.
 pub(crate) fn finish(app: &AppHandle, outcome: Outcome<'_>) {
+    let done = matches!(outcome, Outcome::Done);
     if let Some(row) = settle(app, outcome) {
         let _ = RuntimeUpdated(row).emit(app);
     }
     gpu_jobs::set_hold(LaneHold::Install, false);
+    if done {
+        comfy::remove_stale_portable_archives(app);
+    }
 }
 
 fn settle(app: &AppHandle, outcome: Outcome<'_>) -> Option<RuntimeInstall> {
+    // Read (and reset) even when the row is missing, so the next job starts clean.
+    let replaced = comfy::take_replaced_flag();
     let state = app.state::<AppState>();
     let db = state.db.lock().ok()?;
     let row = db.get_runtime_by_engine(comfy::ENGINE).ok()??;
-    let (install_state, error) = match outcome {
-        Outcome::Done => (RuntimeInstallState::Installed, None),
-        Outcome::Failed(err) => (RuntimeInstallState::Failed, Some(err)),
-        // Cancelled before the wipe leaves the old install intact; after it, it's gone.
-        Outcome::Cancelled => {
-            let usable = comfy::portable_kind_for_app(app)
-                .map(|kind| comfy::portable_install_usable(&row.install_path, kind))
-                .unwrap_or(false);
-            if usable {
-                (RuntimeInstallState::Installed, None)
-            } else {
-                (RuntimeInstallState::Failed, Some(CANCELLED_MESSAGE))
-            }
-        }
-    };
+    let survived = comfy::old_install_survived(&row.install_path, replaced);
+    let (install_state, error) = settled_state(&outcome, survived);
     db.set_runtime_install_state(&row.id, install_state, error)
         .ok()
+}
+
+/// The install state a runtime job leaves. A failed or cancelled job that never replaced the
+/// old ComfyUI (`old_survived`) leaves it installed: the new tree is only swapped in once it
+/// has been checked, so the old one still runs. The failure itself is still reported as the
+/// download job's error.
+fn settled_state<'a>(
+    outcome: &Outcome<'a>,
+    old_survived: bool,
+) -> (RuntimeInstallState, Option<&'a str>) {
+    match outcome {
+        Outcome::Done => (RuntimeInstallState::Installed, None),
+        _ if old_survived => (RuntimeInstallState::Installed, None),
+        Outcome::Failed(err) => (RuntimeInstallState::Failed, Some(*err)),
+        Outcome::Cancelled => (RuntimeInstallState::Failed, Some(CANCELLED_MESSAGE)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_update_that_never_swapped_keeps_the_old_install() {
+        assert_eq!(
+            settled_state(&Outcome::Failed("disk full"), true),
+            (RuntimeInstallState::Installed, None)
+        );
+        assert_eq!(
+            settled_state(&Outcome::Cancelled, true),
+            (RuntimeInstallState::Installed, None)
+        );
+        assert_eq!(
+            settled_state(&Outcome::Failed("disk full"), false),
+            (RuntimeInstallState::Failed, Some("disk full"))
+        );
+        assert_eq!(
+            settled_state(&Outcome::Cancelled, false),
+            (RuntimeInstallState::Failed, Some(CANCELLED_MESSAGE))
+        );
+        assert_eq!(
+            settled_state(&Outcome::Done, false),
+            (RuntimeInstallState::Installed, None)
+        );
+    }
 }

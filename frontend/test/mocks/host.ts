@@ -78,6 +78,12 @@ function defaultImpls() {
       comfyBuildExpected: null,
       comfyBuildInstalled: null,
     }),
+    comfyuiUpdateCheck: async () => ({
+      updateReady: false,
+      installed: null,
+      expected: "v0.1.0",
+      spaceProblem: null,
+    }),
     installComfyui: async () =>
       makeRuntimeInstall({ installState: "installing" }),
     startComfyui: async () => makeRuntimeInstall({ status: "running" }),

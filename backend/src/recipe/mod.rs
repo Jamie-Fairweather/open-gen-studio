@@ -25,7 +25,7 @@ pub use arch_id::RecipeArch;
 pub use controls::synthetic_controls;
 pub(crate) use controls::{check_values, SEED_MAX};
 pub use defaults::{typescript_defaults_consts, ArchDefaults};
-pub(crate) use values::value_i64;
+pub(crate) use values::value_f64;
 
 use arch::{
     compile_checkpoint, compile_chroma, compile_flux, compile_flux2, compile_ideogram4,

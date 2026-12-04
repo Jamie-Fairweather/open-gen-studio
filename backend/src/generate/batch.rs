@@ -20,7 +20,8 @@ pub struct BatchJob {
 }
 
 /// Split one Generate into `count` jobs. The first job keeps the seed the Studio sent (a seed
-/// of 0, or none, is first replaced by a random one); each next job takes the next seed.
+/// of 0, or none, is first replaced by a random one); each next job takes the next seed. A
+/// seed that is not a whole number is left alone for the queue check to refuse.
 ///
 /// # Errors
 /// When `count` is 0 or above [`BATCH_MAX`].
@@ -31,7 +32,7 @@ pub fn plan_batch(values: HashMap<String, Value>, count: u32) -> Result<Vec<Batc
         ));
     }
     let mut values = values;
-    if count > 1 && !values.contains_key("seed") {
+    if count > 1 && values.get("seed").is_none_or(Value::is_null) {
         // Without a seed every job would sample the same noise and make the same image.
         values.insert("seed".into(), json!(0));
     }
@@ -42,15 +43,20 @@ pub fn plan_batch(values: HashMap<String, Value>, count: u32) -> Result<Vec<Batc
             batch: None,
         }]);
     }
+    // A seed that is not a whole number stays as sent, so the queue check refuses it
+    // just as it would for a single image.
     let base = values
         .get("seed")
-        .and_then(crate::recipe::value_i64)
-        .unwrap_or(1);
+        .and_then(crate::recipe::value_f64)
+        .filter(|n| n.is_finite() && n.fract() == 0.0)
+        .map(|n| n as i64);
     let id = Uuid::new_v4().to_string();
     Ok((0..count)
         .map(|index| {
             let mut values = values.clone();
-            values.insert("seed".into(), json!(batch_seed(base, index)));
+            if let Some(base) = base {
+                values.insert("seed".into(), json!(batch_seed(base, index)));
+            }
             BatchJob {
                 values,
                 batch: Some(GenerateBatch {
@@ -149,6 +155,27 @@ mod tests {
         // The queue check refuses it, as it would for a single image.
         let jobs = plan_batch(values(json!(-5)), 2).unwrap();
         assert_eq!(seeds(&jobs), vec![-5, -4]);
+    }
+
+    #[test]
+    fn a_seed_that_is_not_a_whole_number_is_left_for_the_queue_check() {
+        // One image with these seeds is refused; a batch must not quietly fix them up.
+        for seed in [json!("abc"), json!(42.5), json!([1])] {
+            let jobs = plan_batch(values(seed.clone()), 3).unwrap();
+            assert!(jobs.iter().all(|job| job.values["seed"] == seed), "{seed}");
+        }
+        // A whole number written as text or a float still counts up.
+        assert_eq!(
+            seeds(&plan_batch(values(json!("42.0")), 2).unwrap()),
+            vec![42, 43]
+        );
+    }
+
+    #[test]
+    fn a_null_seed_is_random_for_a_batch() {
+        let got = seeds(&plan_batch(values(Value::Null), 3).unwrap());
+        assert!(got[0] >= 1, "{got:?}");
+        assert_eq!(got, vec![got[0], got[0] + 1, got[0] + 2]);
     }
 
     #[test]

@@ -167,8 +167,13 @@ pub(crate) fn plan_steps(
             Ok(steps)
         }
         DownloadSpec::Blueprint { id } => {
-            let (_dir, manifest) = blueprints::load_manifest(app, id)?;
-            blueprint_steps(id, &manifest, &InstalledModels::load(app)?)
+            let found = blueprints::locate(app, id)?;
+            blueprint_steps(
+                id,
+                &found.manifest,
+                found.source,
+                &InstalledModels::load(app)?,
+            )
         }
         DownloadSpec::Lora { id, arch } => {
             let plan = loras::variant_download(app, id, arch.as_str())?;
@@ -289,6 +294,10 @@ fn runtime_steps(download: PlannedStep, engine: &str, force: bool) -> Vec<Planne
 /// Steps for a Blueprint install: clone its custom nodes (when it has any), then one http
 /// step per model that has a download URL.
 ///
+/// Custom nodes must pass [`blueprints::checked_custom_nodes`]: only an Official Blueprint
+/// (`source`) may list them, each pinned to a commit. Anything else is refused here, before
+/// a job is queued.
+///
 /// A file with no URL is one the user places by hand. When any such file is missing the
 /// install is refused, naming the files to put in place: otherwise the job would finish
 /// and the Blueprint would still never be ready. A Blueprint with nothing else to do is
@@ -296,10 +305,11 @@ fn runtime_steps(download: PlannedStep, engine: &str, force: bool) -> Vec<Planne
 fn blueprint_steps(
     id: &str,
     manifest: &ManifestFile,
+    source: &str,
     installed: &InstalledModels,
 ) -> Result<Vec<PlannedStep>, String> {
     let mut steps = Vec::new();
-    if !manifest.custom_nodes.is_empty() {
+    if !blueprints::checked_custom_nodes(id, manifest, source)?.is_empty() {
         steps.push(PlannedStep {
             step_kind: DownloadStepKind::Action,
             label: "Install custom nodes".into(),
@@ -445,6 +455,17 @@ mod tests {
         .unwrap()
     }
 
+    const OFFICIAL: &str = "official";
+
+    /// A custom node entry pinned the way an Official Blueprint must pin it.
+    fn pinned_node() -> Value {
+        json!({
+            "name": "node",
+            "repo": "https://github.com/example/node.git",
+            "commit": "0123456789abcdef0123456789abcdef01234567",
+        })
+    }
+
     fn model(path: &str, filename: &str, url: &str) -> Value {
         json!({ "path": path, "filename": filename, "url": url })
     }
@@ -467,7 +488,7 @@ mod tests {
     #[test]
     fn blueprint_plan_is_custom_nodes_then_one_http_step_per_download() {
         let m = manifest(
-            json!([{ "name": "node", "url": "https://example.com/node.git" }]),
+            json!([pinned_node()]),
             json!([
                 model("vae", "a.safetensors", "https://example.com/a"),
                 model("loras/", "local.safetensors", ""),
@@ -476,7 +497,7 @@ mod tests {
         );
         let (root, installed) = with_local_file("plan-steps");
 
-        let steps = blueprint_steps("pack", &m, &installed).unwrap();
+        let steps = blueprint_steps("pack", &m, OFFICIAL, &installed).unwrap();
 
         let kinds: Vec<_> = steps.iter().map(|s| s.step_kind).collect();
         assert_eq!(
@@ -494,6 +515,54 @@ mod tests {
     }
 
     #[test]
+    fn only_official_blueprints_may_install_custom_nodes() {
+        let downloads = json!([model("vae", "a.safetensors", "https://example.com/a")]);
+        let m = manifest(json!([pinned_node()]), downloads.clone());
+
+        // SEC-9: a Blueprint the user added (or was sent) would run its code on this PC.
+        let err = blueprint_steps("pack", &m, "user", &empty()).unwrap_err();
+        assert!(err.contains("third-party code"), "{err}");
+
+        // The same pack without custom nodes still installs.
+        let plain = manifest(json!([]), downloads);
+        assert_eq!(
+            blueprint_steps("pack", &plain, "user", &empty())
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn official_custom_nodes_must_be_pinned_to_a_commit() {
+        let downloads = json!([model("vae", "a.safetensors", "https://example.com/a")]);
+        // The old shape: a URL and no commit (it cloned the branch tip).
+        let mut unpinned =
+            vec![json!({ "name": "node", "url": "https://github.com/example/node.git" })];
+        for (key, bad) in [
+            ("commit", "main"),
+            ("commit", "0123456"),
+            ("repo", "ssh://git@github.com/example/node.git"),
+            ("repo", "--upload-pack=calc.exe"),
+            ("name", "C:node"),
+            ("name", "node:stream"),
+            ("name", "../node"),
+            ("name", "ComfyUI-SUPIR"),
+        ] {
+            let mut node = pinned_node();
+            node[key] = json!(bad);
+            unpinned.push(node);
+        }
+        for node in unpinned {
+            let m = manifest(json!([node.clone()]), downloads.clone());
+            assert!(
+                blueprint_steps("pack", &m, OFFICIAL, &empty()).is_err(),
+                "{node}"
+            );
+        }
+    }
+
+    #[test]
     fn blueprint_http_steps_carry_the_pinned_sha256() {
         let sha = "ab".repeat(32);
         let mut pinned = model("vae", "a.safetensors", "https://example.com/a");
@@ -506,7 +575,7 @@ mod tests {
             ]),
         );
 
-        let steps = blueprint_steps("pack", &m, &empty()).unwrap();
+        let steps = blueprint_steps("pack", &m, OFFICIAL, &empty()).unwrap();
 
         // The worker checks the download against this before the file counts as installed.
         assert_eq!(steps[0].spec["sha256"], json!(sha));
@@ -524,7 +593,7 @@ mod tests {
             ]),
         );
 
-        let err = blueprint_steps("pack", &m, &empty()).unwrap_err();
+        let err = blueprint_steps("pack", &m, OFFICIAL, &empty()).unwrap_err();
 
         assert_eq!(
             err,
@@ -545,7 +614,7 @@ mod tests {
         );
         let (root, installed) = with_local_file("plan-local-only");
 
-        let err = blueprint_steps("pack", &m, &installed).unwrap_err();
+        let err = blueprint_steps("pack", &m, OFFICIAL, &installed).unwrap_err();
 
         assert!(err.contains("needs these files"), "{err}");
         assert!(err.contains("models/checkpoints/mine.safetensors"), "{err}");
@@ -636,13 +705,14 @@ mod tests {
 
     #[test]
     fn blueprint_with_nothing_left_to_do_is_refused() {
-        let err = blueprint_steps("pack", &manifest(json!([]), json!([])), &empty()).unwrap_err();
+        let err = blueprint_steps("pack", &manifest(json!([]), json!([])), OFFICIAL, &empty())
+            .unwrap_err();
         assert_eq!(err, "Test Pack has nothing to install");
 
         // Every file is user-placed and already there.
         let (root, installed) = with_local_file("plan-nothing");
         let m = manifest(json!([]), json!([model("loras", "local.safetensors", "")]));
-        let err = blueprint_steps("pack", &m, &installed).unwrap_err();
+        let err = blueprint_steps("pack", &m, OFFICIAL, &installed).unwrap_err();
         assert_eq!(err, "Test Pack has nothing to install");
         let _ = std::fs::remove_dir_all(&root);
     }

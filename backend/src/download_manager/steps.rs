@@ -214,8 +214,12 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
                         .get("id")
                         .and_then(|v| v.as_str())
                         .ok_or("blueprint id missing")?;
-                    let (_dir, manifest) = blueprints::load_manifest(app, id)?;
-                    blueprints::install_custom_nodes(app, &manifest.custom_nodes)
+                    // Checked again here: the pack on disk may have changed (or a Mine
+                    // pack now shadows the Official one) since the job was planned.
+                    let found = blueprints::locate(app, id)?;
+                    let nodes =
+                        blueprints::checked_custom_nodes(id, &found.manifest, found.source)?;
+                    blueprints::install_custom_nodes(app, nodes)
                 }
                 "runtime_extract" => {
                     let engine = spec

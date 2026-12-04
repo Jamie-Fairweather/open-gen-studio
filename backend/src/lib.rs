@@ -13,6 +13,7 @@ mod diagnostics;
 mod download;
 mod download_manager;
 mod generate;
+mod git;
 mod gpu;
 mod gpu_jobs;
 pub mod ipc;

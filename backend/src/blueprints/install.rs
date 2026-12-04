@@ -4,11 +4,79 @@ use tauri::AppHandle;
 
 use crate::comfy;
 use crate::download;
+use crate::git;
 use crate::model_assets::InstalledModels;
+use crate::pins::{MANAGED_NODES, NODE_PIN_MARKER};
 use crate::safe_path;
+use crate::upscale;
 
-use super::types::{CustomNodeDep, ModelEntry};
+use super::types::{CustomNodeDep, ManifestFile, ModelEntry};
 
+/// The custom nodes Blueprint `id` (from `source`, `"official"` or `"user"`) installs, each
+/// checked to be a pin ([`check_custom_node`]).
+///
+/// Only Official Blueprints may list custom nodes. A node is Python that ComfyUI runs at
+/// its next start; one from a Blueprint someone shared would run their code on this PC.
+///
+/// # Errors
+/// A user Blueprint that lists any custom node, or an Official one with an entry that is
+/// not a valid pin.
+pub(crate) fn checked_custom_nodes<'a>(
+    id: &str,
+    manifest: &'a ManifestFile,
+    source: &str,
+) -> Result<&'a [CustomNodeDep], String> {
+    let nodes = manifest.custom_nodes.as_slice();
+    if nodes.is_empty() {
+        return Ok(nodes);
+    }
+    if source != "official" {
+        return Err(format!(
+            "Blueprint '{id}' lists ComfyUI custom nodes. Blueprints you add can't install \
+             custom nodes, because they run third-party code. Install the nodes yourself, \
+             then remove \"customNodes\" from its manifest.json."
+        ));
+    }
+    for node in nodes {
+        check_custom_node(node).map_err(|e| format!("Blueprint '{id}': {e}"))?;
+    }
+    Ok(nodes)
+}
+
+/// Check that `node` is a pin: a plain folder name, an https repo and a full commit SHA.
+///
+/// The name may not be one the app manages itself (Ultimate SD Upscale, SUPIR, Prompt
+/// Tools), or start with a dot (the app's own temporary folders do).
+///
+/// # Errors
+/// When any of the above does not hold.
+pub(crate) fn check_custom_node(node: &CustomNodeDep) -> Result<(), String> {
+    let name = node.name.as_str();
+    if safe_path::safe_file_name(name).is_err() || name.starts_with('.') {
+        return Err(format!("invalid custom node name: {name:?}"));
+    }
+    if MANAGED_NODES
+        .iter()
+        .any(|pin| pin.folder.eq_ignore_ascii_case(name))
+    {
+        return Err(format!(
+            "custom node '{name}' is one the app installs itself"
+        ));
+    }
+    git::check_repo_url(&node.repo).map_err(|e| format!("custom node '{name}': {e}"))?;
+    if !git::is_commit_sha(&node.commit) {
+        return Err(format!(
+            "custom node '{name}' must pin a full 40-digit commit SHA, not {:?}",
+            node.commit
+        ));
+    }
+    Ok(())
+}
+
+/// Install `nodes` (from [`checked_custom_nodes`]) into the live ComfyUI's `custom_nodes`.
+///
+/// # Errors
+/// See [`install_custom_nodes_in`]; also when ComfyUI is not installed.
 pub(crate) fn install_custom_nodes(app: &AppHandle, nodes: &[CustomNodeDep]) -> Result<(), String> {
     if nodes.is_empty() {
         return Ok(());
@@ -18,36 +86,40 @@ pub(crate) fn install_custom_nodes(app: &AppHandle, nodes: &[CustomNodeDep]) -> 
     })?;
     let custom_dir = portable.join("ComfyUI").join("custom_nodes");
     fs::create_dir_all(&custom_dir).map_err(|e| e.to_string())?;
+    install_custom_nodes_in(&custom_dir, nodes)
+}
 
+/// Clone each of `nodes` into `custom_dir/<name>` at its pinned commit.
+///
+/// A folder already at the pin is left alone. One the app installed at another pin is
+/// replaced. One the app did not install (no pin marker), at any other commit, is never
+/// deleted: the install stops and says to move it.
+///
+/// # Errors
+/// A node that is not a valid pin, a folder in the way, or a failed, timed-out, paused or
+/// cancelled clone.
+pub(crate) fn install_custom_nodes_in(
+    custom_dir: &Path,
+    nodes: &[CustomNodeDep],
+) -> Result<(), String> {
     for node in nodes {
         download::checkpoint()?;
-        let name = node.name.trim();
-        let url = node.url.trim();
-        if name.is_empty() || url.is_empty() {
-            return Err("custom node entries need both name and url".into());
+        check_custom_node(node)?;
+        let dest = safe_path::contained_join(custom_dir, Path::new(&node.name))?;
+        if dest.exists() {
+            if upscale::dir_at_commit(&dest, &node.commit) {
+                continue;
+            }
+            if !dest.join(NODE_PIN_MARKER).is_file() {
+                return Err(format!(
+                    "ComfyUI/custom_nodes/{} is already there at another version. Move that \
+                     folder somewhere else, then install again.",
+                    node.name
+                ));
+            }
         }
-        if name.contains('/') || name.contains('\\') || name.contains("..") {
-            return Err(format!("invalid custom node name: {name}"));
-        }
-        let dest = custom_dir.join(name);
-        if dest.is_dir() {
-            continue;
-        }
-        // Killed when the job is paused or cancelled. A half-done clone is removed, or the
-        // next attempt would skip it as installed.
-        let status = download::run_status(
-            crate::process_cmd::new("git")
-                .args(["clone", "--depth", "1", url])
-                .arg(&dest),
-        );
-        if !matches!(status, Ok(s) if s.success()) {
-            let _ = fs::remove_dir_all(&dest);
-        }
-        let status =
-            status.map_err(|e| format!("git clone failed for {name} (is git installed?): {e}"))?;
-        if !status.success() {
-            return Err(format!("git clone failed for {name} ({url})"));
-        }
+        upscale::install_at_commit_from_git(&node.repo, &node.commit, &dest)
+            .map_err(|e| format!("custom node {}: {e}", node.name))?;
     }
     Ok(())
 }
@@ -148,5 +220,73 @@ mod tests {
                 &InstalledModels::empty(Path::new("."))
             ));
         }
+    }
+
+    const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    fn node(name: &str) -> CustomNodeDep {
+        CustomNodeDep {
+            name: name.into(),
+            repo: "https://github.com/example/node.git".into(),
+            commit: COMMIT.into(),
+        }
+    }
+
+    #[test]
+    fn custom_node_names_must_be_one_plain_folder() {
+        assert!(check_custom_node(&node("ComfyUI-Example")).is_ok());
+        for bad in [
+            "",
+            "node:stream",
+            "C:node",
+            "a/b",
+            "a\\b",
+            "..",
+            "node.",
+            ".oga_usdu_extract",
+            "comfyui_ultimatesdupscale",
+        ] {
+            assert!(check_custom_node(&node(bad)).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_node_already_at_its_pin_is_left_alone() {
+        let root = crate::user_packs::tests::temp_root("bp-nodes-at-pin");
+        let dest = root.join("node");
+        fs::create_dir_all(&dest).unwrap();
+        fs::write(dest.join(NODE_PIN_MARKER), COMMIT).unwrap();
+        fs::write(dest.join("keep.py"), "mine").unwrap();
+
+        install_custom_nodes_in(&root, &[node("node")]).unwrap();
+        assert_eq!(fs::read_to_string(dest.join("keep.py")).unwrap(), "mine");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_folder_the_app_did_not_install_is_never_replaced() {
+        let root = crate::user_packs::tests::temp_root("bp-nodes-theirs");
+        let dest = root.join("node");
+        fs::create_dir_all(&dest).unwrap();
+        fs::write(dest.join("their_work.py"), "theirs").unwrap();
+
+        let err = install_custom_nodes_in(&root, &[node("node")]).unwrap_err();
+        assert!(err.contains("already there"), "{err}");
+        assert_eq!(
+            fs::read_to_string(dest.join("their_work.py")).unwrap(),
+            "theirs"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_bad_entry_is_refused_before_anything_is_touched() {
+        let root = crate::user_packs::tests::temp_root("bp-nodes-bad");
+        let mut branch = node("node");
+        branch.commit = "main".into();
+        assert!(install_custom_nodes_in(&root, &[branch]).is_err());
+        assert!(install_custom_nodes_in(&root, &[node("node:x")]).is_err());
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -225,13 +225,24 @@ pub struct ModelEntry {
     pub role: String,
 }
 
-/// ComfyUI custom node repo to clone into `ComfyUI/custom_nodes/<name>`.
+/// A ComfyUI custom node an Official Blueprint needs: `repo` cloned into
+/// `ComfyUI/custom_nodes/<name>` at exactly `commit`, never a branch tip.
+///
+/// A custom node is Python that ComfyUI runs at its next start, so only Official
+/// Blueprints (shipped and reviewed with the app) may list them. A Blueprint the user adds
+/// that lists any is refused at install (see `install::checked_custom_nodes`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CustomNodeDep {
+    /// Folder name under `custom_nodes`: one plain name (no separators, `..` or `:`).
     pub name: String,
-    /// Git clone URL (https://github.com/…/….git).
-    pub url: String,
+    /// https clone URL (`https://github.com/…/….git`). Empty only in an old-style entry
+    /// (which had a `url` and no pin); such an entry is refused at install.
+    #[serde(default)]
+    pub repo: String,
+    /// Full 40-digit commit SHA to check out.
+    #[serde(default)]
+    pub commit: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]

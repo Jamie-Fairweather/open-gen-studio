@@ -800,11 +800,8 @@ mod tests {
             if s.busy_left > 0 {
                 s.busy_left -= 1;
                 (
-                    "HTTP/1.1 503 Service Unavailable
-Retry-After: 0
-Content-Length: 0
-"
-                    .to_string(),
+                    "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 0\r\nContent-Length: 0\r\n"
+                        .to_string(),
                     Vec::new(),
                 )
             } else if request_line.contains("/missing") {

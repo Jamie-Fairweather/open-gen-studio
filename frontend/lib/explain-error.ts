@@ -36,7 +36,7 @@ const OOM =
 const CPU_OOM = /DefaultCPUAllocator|not enough memory: you tried to allocate/i
 
 const MISSING_NODE =
-  /missing_node_type|custom node may not be installed|Cannot execute because (?:a )?node .+? does not exist|Node '.+?' not found/i
+  /missing_node_type|custom node may not be installed|Cannot execute because (?:a )?node .+? does not exist|Node '.+?' not found|ComfyUI has not loaded these nodes/i
 
 const MODEL_INPUT =
   /\b(?:ckpt|unet|vae|clip|clip_vision|lora|model|upscale_model|control_net|style_model|gligen)_name\d*\b/
@@ -191,6 +191,8 @@ function missingNodeName(text: string): string | null {
     /Node '(.+?)' not found/,
     /node (\S+) does not exist/,
     /\((\w+)\) \(missing_node_type\)/,
+    // The host's own check before it submits: "…has not loaded these nodes: SUPIR_Upscale (SUPIR), …"
+    /has not loaded these nodes: (.+?)(?: \(|,|\. )/,
   ]
   for (const p of patterns) {
     const match = p.exec(text)
@@ -295,7 +297,7 @@ export function explainError(
           ? `This job uses a ComfyUI node (${node}) that is not installed.`
           : "This job uses a ComfyUI node that is not installed.",
         action:
-          "Reinstall the blueprint so its add-ons are set up, then try again. If you just installed it, restart ComfyUI first.",
+          "Install the blueprint or add-on that uses it again, then try again. Open logs to see why ComfyUI could not load it.",
       }
     }
     case "missing-model": {

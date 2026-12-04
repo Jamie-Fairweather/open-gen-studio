@@ -71,7 +71,7 @@ fn emit_kind_success(app: &AppHandle, kind: DownloadKind, job_key: &str) {
             .emit(app);
         }
         // The job's steps install the node, its deps and the weights directly, so nothing
-        // else sends `done` for it (`ensure_provider` only runs inside a tool run).
+        // else sends `done` for it (a tool run only checks that the install is there).
         DownloadKind::PromptTools => prompt_tools::emit_install_done(app),
     }
 }

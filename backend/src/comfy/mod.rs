@@ -23,7 +23,7 @@ pub use paths::{
     stage_requirements_for_pip, unblock_embedded_python, ComfyInstance, ProcessState,
     RuntimeProgress, RuntimeStage, ENGINE,
 };
-pub use pip_guard::{ensure_pip_constraints, pip_deps_current, verify_torch_cuda};
+pub use pip_guard::{ensure_pip_constraints, pip_deps_current, run_pip_install, verify_torch_cuda};
 pub use python_setup::prepare_portable_python;
 
 /// Progress for UI during install / start (Downloads panel + settings).
@@ -33,6 +33,6 @@ pub fn emit_runtime_progress(app: &tauri::AppHandle, stage: RuntimeStage, messag
 #[allow(unused_imports)]
 pub use process::{
     crash_message, healthy_port, is_process_alive, kill_orphan, kill_portable_python,
-    last_log_path, live_port, start_in_progress, stop, LOG_FILE_NAME, PREVIOUS_LOG_FILE_NAME,
-    START_STOPPED,
+    last_log_path, live_port, mark_nodes_changed, start_in_progress, stop, LOG_FILE_NAME,
+    PREVIOUS_LOG_FILE_NAME, START_STOPPED,
 };

@@ -61,6 +61,9 @@ pub enum LaneHold {
     Install,
     /// The data folder is moving.
     Relocate,
+    /// pip is installing a custom node's Python packages with ComfyUI stopped, so a job must
+    /// not start ComfyUI (and lock the files pip replaces) until it is done.
+    Packages,
 }
 
 /// The job the worker is running.
@@ -75,6 +78,7 @@ struct LaneState {
     running: Option<Running>,
     install_hold: bool,
     relocate_hold: bool,
+    packages_hold: bool,
     /// Set by [`Lane::wake`]; the worker clears it when it wakes.
     wake: bool,
 }
@@ -104,6 +108,7 @@ impl Lane {
         match reason {
             LaneHold::Install => state.install_hold = hold,
             LaneHold::Relocate => state.relocate_hold = hold,
+            LaneHold::Packages => state.packages_hold = hold,
         }
         if !hold {
             state.wake = true;
@@ -134,7 +139,11 @@ impl Lane {
     /// Lock order is lane, then DB: nothing may lock the lane while it holds the DB.
     pub(super) fn take_next(&self, db: &Mutex<Db>) -> Option<(Job, CancelToken)> {
         let mut state = self.lock();
-        if state.running.is_some() || state.install_hold || state.relocate_hold {
+        if state.running.is_some()
+            || state.install_hold
+            || state.relocate_hold
+            || state.packages_hold
+        {
             return None;
         }
         let job = {
@@ -292,6 +301,12 @@ mod tests {
             "no job starts while the folder moves"
         );
         lane.set_hold(LaneHold::Relocate, false);
+        lane.set_hold(LaneHold::Packages, true);
+        assert!(
+            lane.take_next(db).is_none(),
+            "no job starts ComfyUI while pip runs"
+        );
+        lane.set_hold(LaneHold::Packages, false);
         let (job, _) = lane.take_next(db).unwrap();
         assert_eq!(&job.id, id);
         assert_eq!(job.status, JobStatus::Running);

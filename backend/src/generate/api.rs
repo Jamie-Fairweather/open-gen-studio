@@ -50,6 +50,86 @@ pub fn queue_prompt(port: u16, workflow: &Value, client_id: &str) -> Result<Stri
         .ok_or_else(|| format!("Comfy /prompt response missing prompt_id: {text}"))
 }
 
+/// Every node type (`class_type`) an API-format graph uses, sorted, each once.
+pub fn workflow_node_types(workflow: &Value) -> Vec<&str> {
+    let mut types: Vec<&str> = workflow
+        .as_object()
+        .into_iter()
+        .flat_map(|nodes| nodes.values())
+        .filter_map(|node| node.get("class_type")?.as_str())
+        .collect();
+    types.sort_unstable();
+    types.dedup();
+    types
+}
+
+/// The node types `workflow` uses that the ComfyUI on `port` has not loaded, asked one type
+/// at a time through `GET /object_info/<type>` (ComfyUI answers `{}` for one it lacks).
+///
+/// # Errors
+/// ComfyUI could not be asked, or gave an answer that is not JSON.
+pub fn missing_node_types(port: u16, workflow: &Value) -> Result<Vec<String>, String> {
+    let client = comfy_client()?;
+    let mut missing = Vec::new();
+    for class_type in workflow_node_types(workflow) {
+        let mut url = url::Url::parse(&format!("http://127.0.0.1:{port}/object_info"))
+            .map_err(|e| e.to_string())?;
+        // As a path segment, so a name with spaces or slashes is escaped.
+        url.path_segments_mut()
+            .map_err(|()| "invalid ComfyUI URL".to_string())?
+            .push(class_type);
+        let res = client
+            .get(url)
+            .timeout(Duration::from_secs(10))
+            .send()
+            .map_err(|e| format!("could not ask ComfyUI which nodes it has: {e}"))?;
+        if !res.status().is_success() {
+            return Err(format!("Comfy /object_info failed: HTTP {}", res.status()));
+        }
+        let info: Value = res
+            .json()
+            .map_err(|e| format!("Comfy /object_info gave an unreadable answer: {e}"))?;
+        if info.get(class_type).is_none() {
+            missing.push(class_type.to_string());
+        }
+    }
+    Ok(missing)
+}
+
+/// The error for a graph whose node types ComfyUI has not loaded. Names each one, with the
+/// app-managed pack it comes from when there is one.
+pub fn missing_nodes_error(missing: &[String]) -> String {
+    let list = missing
+        .iter()
+        .map(|class_type| {
+            match crate::pins::pin_id_for_class(class_type).and_then(crate::pins::node_pin) {
+                Some(pin) => format!("{class_type} ({})", pin.label),
+                None => class_type.clone(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "ComfyUI has not loaded these nodes: {list}. The custom node they come from is \
+         missing or failed to load when ComfyUI started; the ComfyUI log says why. Install it \
+         again, then try once more."
+    )
+}
+
+/// Fail before submitting `workflow` when the ComfyUI on `port` lacks one of its node types,
+/// so the user gets a clear error instead of ComfyUI's rejection of the whole graph.
+///
+/// # Errors
+/// [`missing_nodes_error`] for the missing types, or why ComfyUI could not be asked.
+pub fn check_nodes_loaded(port: u16, workflow: &Value) -> Result<(), String> {
+    let missing = missing_node_types(port, workflow)?;
+    if missing.is_empty() {
+        return Ok(());
+    }
+    log::error!("ComfyUI lacks node types {missing:?}");
+    Err(missing_nodes_error(&missing))
+}
+
 /// Stop whatever ComfyUI is running right now (`POST /interrupt` with no prompt id).
 pub fn interrupt(port: u16) -> Result<(), String> {
     let url = format!("http://127.0.0.1:{port}/interrupt");
@@ -211,6 +291,91 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ogs-api-{}", Uuid::new_v4().simple()));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// A local ComfyUI stand-in that knows only `known` node types. Answers `connections`
+    /// requests, then stops. Returns its port.
+    fn fake_object_info(known: &'static [&'static str], connections: usize) -> u16 {
+        use std::io::Read;
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for _ in 0..connections {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
+                let mut request = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => request.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let request = String::from_utf8_lossy(&request);
+                let path = request.split_whitespace().nth(1).unwrap_or("");
+                let asked = path.trim_start_matches("/object_info/").replace("%20", " ");
+                let body = if known.contains(&asked.as_str()) {
+                    let mut info = serde_json::Map::new();
+                    info.insert(asked.clone(), json!({ "name": asked }));
+                    Value::Object(info).to_string()
+                } else {
+                    "{}".to_string()
+                };
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes());
+                let _ = stream.shutdown(std::net::Shutdown::Write);
+                let _ = stream.read(&mut buf);
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn a_graph_lists_each_node_type_once() {
+        let workflow = json!({
+            "1": { "class_type": "KSampler", "inputs": {} },
+            "2": { "class_type": "CLIPTextEncode", "inputs": {} },
+            "3": { "class_type": "CLIPTextEncode", "inputs": {} },
+            "4": { "inputs": {} },
+        });
+        assert_eq!(
+            workflow_node_types(&workflow),
+            vec!["CLIPTextEncode", "KSampler"]
+        );
+        assert!(workflow_node_types(&json!([])).is_empty());
+    }
+
+    #[test]
+    fn node_types_comfyui_lacks_are_found_before_submit() {
+        let workflow = json!({
+            "1": { "class_type": "KSampler", "inputs": {} },
+            "2": { "class_type": "SUPIR_Upscale", "inputs": {} },
+            "3": { "class_type": "Image Blend", "inputs": {} },
+        });
+        let port = fake_object_info(&["KSampler", "Image Blend"], 3);
+        assert_eq!(
+            missing_node_types(port, &workflow).unwrap(),
+            vec!["SUPIR_Upscale".to_string()]
+        );
+
+        let port = fake_object_info(&["KSampler", "SUPIR_Upscale", "Image Blend"], 3);
+        assert_eq!(check_nodes_loaded(port, &workflow), Ok(()));
+    }
+
+    #[test]
+    fn the_missing_nodes_error_names_the_pack_they_come_from() {
+        let err = missing_nodes_error(&["SUPIR_Upscale".into(), "Foo".into()]);
+        assert!(
+            err.starts_with("ComfyUI has not loaded these nodes: SUPIR_Upscale (SUPIR), Foo."),
+            "{err}"
+        );
+        assert!(err.contains("ComfyUI log"));
     }
 
     #[test]

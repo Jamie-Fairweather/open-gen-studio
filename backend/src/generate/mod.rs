@@ -6,7 +6,10 @@ mod types;
 mod wait;
 
 #[allow(unused_imports)]
-pub use api::{cancel_prompt, download_view, free_vram, interrupt, queue_prompt};
+pub use api::{
+    cancel_prompt, check_nodes_loaded, download_view, free_vram, interrupt, missing_node_types,
+    missing_nodes_error, queue_prompt,
+};
 #[allow(unused_imports)]
 pub use gallery::{
     ensure_gallery_thumbnails, gallery_dir, thumbnails_dir, write_gallery_thumbnail,

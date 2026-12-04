@@ -8,6 +8,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::time::Duration;
 use tauri::AppHandle;
@@ -30,6 +31,27 @@ static START_LOCK: Mutex<()> = Mutex::new(());
 
 /// Error from [`start_unless_stopped`] when a Stop landed before ComfyUI was spawned.
 pub const START_STOPPED: &str = "ComfyUI was stopped before it started";
+
+/// Bumped every time a custom node or the Python packages it needs change on disk. Each spawn
+/// records the value it started with (`ProcessState::nodes_seen`).
+static NODE_CHANGES: AtomicU64 = AtomicU64::new(0);
+
+/// Record that a custom node (or its Python packages) was installed, replaced or patched.
+/// ComfyUI loads custom nodes only when it starts, so the running one no longer matches the
+/// disk: [`needs_reload`] is true until the next spawn.
+pub fn mark_nodes_changed() {
+    NODE_CHANGES.fetch_add(1, Ordering::SeqCst);
+}
+
+/// True while our ComfyUI is running but custom nodes changed after it was spawned, so it
+/// must restart before it can run a graph that uses them.
+///
+/// # Errors
+/// The process lock is poisoned, or the OS can't report the child's state.
+pub fn needs_reload(processes: &Mutex<ProcessState>) -> Result<bool, String> {
+    let mut guard = processes.lock().map_err(|e| e.to_string())?;
+    Ok(child_alive_locked(&mut guard)? && guard.nodes_seen != NODE_CHANGES.load(Ordering::SeqCst))
+}
 
 /// True while a start holds [`START_LOCK`] (its preflight may be installing into the runtime
 /// folder). The data-folder move waits for this to clear.
@@ -106,7 +128,10 @@ fn start_serialized<R>(
         return Err(START_STOPPED.into());
     }
     crate::relocating::ensure_not_relocating()?;
+    // Read before the spawn: a node that lands while ComfyUI imports still counts as new.
+    let nodes_seen = NODE_CHANGES.load(Ordering::SeqCst);
     spawn(prepared, &mut guard)?;
+    guard.nodes_seen = nodes_seen;
     guard.start_token = guard.start_token.wrapping_add(1);
     Ok(guard.start_token)
 }
@@ -742,6 +767,31 @@ mod tests {
         assert_eq!(preflights.load(Ordering::SeqCst), 1);
         assert_eq!(spawns.load(Ordering::SeqCst), 1);
         assert_eq!(token_a, token_b, "the second start reuses the first child");
+        stop(&processes).unwrap();
+    }
+
+    #[test]
+    fn a_node_installed_after_the_spawn_needs_a_reload() {
+        let processes = Mutex::new(ProcessState::default());
+        let spawn = |(), guard: &mut ProcessState| {
+            guard.child = Some(long_running_child());
+            Ok(())
+        };
+        start_serialized(&processes, 0, || Ok(()), spawn).unwrap();
+        assert!(
+            !needs_reload(&processes).unwrap(),
+            "a fresh spawn loads every node"
+        );
+
+        mark_nodes_changed();
+        assert!(needs_reload(&processes).unwrap());
+
+        // Nothing to reload once it is down; the next spawn loads the new node.
+        stop(&processes).unwrap();
+        assert!(!needs_reload(&processes).unwrap());
+        let stops_seen = stop_count(&processes).unwrap();
+        start_serialized(&processes, stops_seen, || Ok(()), spawn).unwrap();
+        assert!(!needs_reload(&processes).unwrap());
         stop(&processes).unwrap();
     }
 

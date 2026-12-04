@@ -19,7 +19,7 @@ const COMFY_LOG_LINES: usize = 60;
 const TAIL_BYTES: u64 = 64 * 1024;
 
 /// The last `max_lines` lines of `text`, without a trailing newline.
-fn last_lines(text: &str, max_lines: usize) -> &str {
+pub(crate) fn last_lines(text: &str, max_lines: usize) -> &str {
     let text = text.trim_end();
     let mut start = text.len();
     for _ in 0..max_lines {

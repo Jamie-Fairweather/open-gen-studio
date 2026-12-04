@@ -1,8 +1,6 @@
 //! Blocking Image→Prompt and Prompt Enhancer pipelines.
 
-use super::ensure::{
-    emit_progress, ensure_comfy_with_nodes, ensure_provider, provider_required_nodes,
-};
+use super::ensure::{check_tool_nodes_loaded, emit_progress, start_comfy};
 use super::io::stage_input_image;
 use super::types::{
     provider_for_format, PromptFormat, PromptTarget, PromptToolResult, Provider,
@@ -126,18 +124,11 @@ pub fn run_image_to_prompt(
         Some(provider.id()),
         None,
     );
+    // The only install check: a run never installs (the Download Manager does).
     if !crate::prompt_tools::provider_ready(app, provider.pin_id()) {
         return Err("Model not installed. Install it from this tool page first.".into());
     }
-    let ensured = ensure_provider(app, provider.pin_id())?;
-    let port = ensure_comfy_with_nodes(
-        app,
-        db,
-        processes,
-        runtime,
-        provider_required_nodes(provider),
-        ensured.restart_comfy,
-    )?;
+    let port = start_comfy(app, db, processes, runtime)?;
     emit_progress(
         app,
         PromptToolsStage::Free,
@@ -153,6 +144,7 @@ pub fn run_image_to_prompt(
     if cancel.stop_requested() {
         return Err("cancelled".into());
     }
+    check_tool_nodes_loaded(app, port, &workflow)?;
 
     let client_id = Uuid::new_v4().to_string();
     emit_progress(
@@ -211,18 +203,11 @@ pub fn run_prompt_enhance(
         None,
         None,
     );
+    // The only install check: a run never installs (the Download Manager does).
     if !crate::prompt_tools::provider_ready(app, "qwenvl") {
         return Err("Model not installed. Install it from this tool page first.".into());
     }
-    let ensured = ensure_provider(app, "qwenvl")?;
-    let port = ensure_comfy_with_nodes(
-        app,
-        db,
-        processes,
-        runtime,
-        provider_required_nodes(Provider::QwenVl),
-        ensured.restart_comfy,
-    )?;
+    let port = start_comfy(app, db, processes, runtime)?;
     emit_progress(
         app,
         PromptToolsStage::Free,
@@ -236,6 +221,7 @@ pub fn run_prompt_enhance(
     if cancel.stop_requested() {
         return Err("cancelled".into());
     }
+    check_tool_nodes_loaded(app, port, &workflow)?;
 
     let client_id = Uuid::new_v4().to_string();
     emit_progress(

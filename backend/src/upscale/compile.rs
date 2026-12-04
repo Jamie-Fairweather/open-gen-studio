@@ -55,7 +55,10 @@ pub fn check_installed(app: &AppHandle, values: &HashMap<String, Value>) -> Resu
     check_model_files(&InstalledModels::load(app)?, entry)
 }
 
-/// Resolve `values.upscale` → fills filename / scale / kind; verifies files/nodes.
+/// Resolve `values.upscale` → fills filename / scale / kind; verifies the model files.
+///
+/// The custom nodes (SUPIR, Ultimate SD Upscale) are not checked here: the generate run
+/// installs whatever the compiled graph needs right after compiling it.
 pub fn resolve_for_generate(
     app: &AppHandle,
     values: &mut HashMap<String, Value>,
@@ -64,26 +67,9 @@ pub fn resolve_for_generate(
         return Ok(());
     };
     let (request, entry) = requested_model(raw)?;
-    let mut usdu = request.usdu;
-    let installed = InstalledModels::load(app)?;
-
-    if entry.kind == UpscaleKind::Supir {
-        usdu = false;
-        if !super::nodes::supir_installed(app) {
-            return Err(
-                "SUPIR custom node is not installed - install a SUPIR model from Refine first"
-                    .into(),
-            );
-        }
-    }
-    check_model_files(&installed, entry)?;
-
-    if usdu && !super::nodes::usdu_installed(app) {
-        return Err(
-            "Ultimate SD Upscale is not installed - turn on the toggle to install, or install from Refine"
-                .into(),
-        );
-    }
+    // SUPIR does its own refining; USDU applies to plain SR models only.
+    let usdu = request.usdu && entry.kind != UpscaleKind::Supir;
+    check_model_files(&InstalledModels::load(app)?, entry)?;
 
     let mut resolved = json!({
         "modelId": entry.id,

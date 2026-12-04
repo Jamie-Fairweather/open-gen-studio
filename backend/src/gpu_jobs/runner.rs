@@ -13,6 +13,7 @@ use crate::ipc::{GenerateParams, JobProgress, JobStage, JobStopRequest, JobUpdat
 use crate::prompt_tools::{self, PromptToolResult, RunImageToPromptArgs, RunPromptEnhanceArgs};
 use serde_json::Value;
 use std::any::Any;
+use std::cell::Cell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
@@ -114,12 +115,41 @@ pub(super) fn record_ending<T>(
     }
 }
 
+thread_local! {
+    /// True on the worker thread while it runs a job.
+    static ON_JOB_THREAD: Cell<bool> = const { Cell::new(false) };
+}
+
+/// True when the calling code runs inside a GPU job. That job owns ComfyUI, so it may stop
+/// it at once, and must never wait for the running job (itself) to finish.
+pub fn on_job_thread() -> bool {
+    ON_JOB_THREAD.with(Cell::get)
+}
+
+/// Marks this thread as running a job until dropped.
+struct JobThread;
+
+impl JobThread {
+    fn enter() -> Self {
+        ON_JOB_THREAD.with(|c| c.set(true));
+        Self
+    }
+}
+
+impl Drop for JobThread {
+    fn drop(&mut self) {
+        ON_JOB_THREAD.with(|c| c.set(false));
+    }
+}
+
 /// Run `job` (already marked running) to the end and record how it ended.
 pub(super) fn run(app: &AppHandle, job: &Job, cancel: &CancelToken) {
     // The token is also this thread's download control while the job runs, so a node install,
     // pip run or transfer inside the job stops on Pause / Cancel too.
-    let result =
-        guarded(|| download::with_control(cancel.control(), || dispatch(app, job, cancel)));
+    let result = {
+        let _job_thread = JobThread::enter();
+        guarded(|| download::with_control(cancel.control(), || dispatch(app, job, cancel)))
+    };
     let ending = ending(result, cancel.request());
     finish(app, job, ending);
     if job.kind == JobKind::Generate {

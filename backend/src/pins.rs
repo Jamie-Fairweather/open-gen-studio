@@ -125,6 +125,8 @@ pub struct NodeSubmodule {
 #[derive(Debug, Clone, Copy)]
 pub struct NodePin {
     pub id: &'static str,
+    /// What the screens and messages call it, e.g. `SUPIR`.
+    pub label: &'static str,
     pub folder: &'static str,
     pub repo: &'static str,
     /// Full git commit SHA.
@@ -149,6 +151,7 @@ impl NodePin {
 pub const MANAGED_NODES: &[NodePin] = &[
     NodePin {
         id: "usdu",
+        label: "Ultimate SD Upscale",
         folder: "ComfyUI_UltimateSDUpscale",
         repo: "https://github.com/ssitu/ComfyUI_UltimateSDUpscale.git",
         // Includes UltimateSDUpscaleGuider (2026-06-22).
@@ -165,6 +168,7 @@ pub const MANAGED_NODES: &[NodePin] = &[
     },
     NodePin {
         id: "supir",
+        label: "SUPIR",
         folder: "ComfyUI-SUPIR",
         repo: "https://github.com/kijai/ComfyUI-SUPIR.git",
         commit: "99d49e912c905ce1aaf7d15898f550b40fb3e6cc",
@@ -173,6 +177,7 @@ pub const MANAGED_NODES: &[NodePin] = &[
     },
     NodePin {
         id: "qwenvl",
+        label: "Prompt Tools",
         folder: "ComfyUI-QwenVL",
         repo: "https://github.com/1038lab/ComfyUI-QwenVL.git",
         // Qwen3-VL GGUF + Prompt Enhancer nodes (2026-07).

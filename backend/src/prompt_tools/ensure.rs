@@ -1,20 +1,21 @@
-//! Provider readiness, weight downloads, pip deps, and Comfy node checks.
+//! Provider readiness, the pip step of the Prompt Tools install, and the checks a tool
+//! run makes before it submits (ComfyUI up to date, its nodes loaded). A run never installs.
 
 use super::types::{
-    EnsureOutcome, PromptToolWeightInfo, Provider, QWENVL_HF_FILES, QWENVL_HF_REPO,
-    QWENVL_MODEL_ID, QWENVL_MODEL_NAME,
+    PromptToolWeightInfo, QWENVL_HF_FILES, QWENVL_HF_REPO, QWENVL_MODEL_ID, QWENVL_MODEL_NAME,
 };
+use crate::comfy::supervisor::StartReason;
 use crate::comfy::{self, ProcessState};
 use crate::db::{Db, RuntimeInstall};
-use crate::download;
+use crate::generate;
 use crate::ipc::{PromptToolsProgress, PromptToolsStage};
-use crate::model_assets::{self, InstalledModels, KnownFile};
+use crate::model_assets::{InstalledModels, KnownFile};
+use crate::pins;
 use crate::upscale;
 use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::sync::Mutex;
 use tauri::AppHandle;
 use tauri_specta::Event;
 
@@ -147,103 +148,50 @@ pub fn list_weights(app: &AppHandle) -> Result<Vec<PromptToolWeightInfo>, String
     ])
 }
 
-fn ensure_lock() -> &'static Mutex<()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
+/// Port of our ComfyUI for a tool run, starting it first, or restarting it when custom nodes
+/// were installed since it started (it loads them only at start).
+pub(crate) fn start_comfy(
+    app: &AppHandle,
+    db: &Mutex<Db>,
+    processes: &Mutex<ProcessState>,
+    runtime: &RuntimeInstall,
+) -> Result<u16, String> {
+    comfy::supervisor::ensure_running(app, db, processes, runtime, |reason| {
+        let (stage, message) = match reason {
+            StartReason::NotRunning => (PromptToolsStage::Start, "Starting runtime…"),
+            StartReason::NodesChanged => (
+                PromptToolsStage::Restart,
+                "Restarting ComfyUI to load Prompt Tools nodes…",
+            ),
+        };
+        emit_progress(app, stage, message, None, None);
+    })
 }
 
-pub fn ensure_provider(app: &AppHandle, provider_id: &str) -> Result<EnsureOutcome, String> {
-    let _gate = ensure_lock()
-        .lock()
-        .map_err(|e| format!("prompt-tools ensure lock: {e}"))?;
-    let mut restart_comfy = false;
-    match provider_id {
-        "qwenvl" | "qwen3-vl-8b" | "enhancer" | "instruct-gguf" | "joycaption" => {
-            let was_ready = node_ready(app, "qwenvl");
-            emit_progress(
-                app,
-                PromptToolsStage::Install,
-                "Installing Prompt Tools…",
-                None,
-                None,
-            );
-            upscale::ensure_pinned_node(app, "qwenvl")?;
-            if !was_ready {
-                restart_comfy = true;
-            }
-            if install_qwenvl_python_deps(app)? {
-                restart_comfy = true;
-            }
-            let _ = ensure_qwenvl_weights(app)?;
-            if !was_ready {
-                restart_comfy = true;
-            }
-        }
-        other => return Err(format!("unknown prompt-tools provider: {other}")),
-    }
-    emit_install_done(app);
-    Ok(EnsureOutcome { restart_comfy })
-}
-
-pub(crate) fn provider_required_nodes(_provider: Provider) -> &'static [&'static str] {
-    &["AILab_QwenVL", "AILab_QwenVL_PromptEnhancer", "PreviewAny"]
-}
-
-fn comfy_has_node_type(port: u16, class_type: &str) -> bool {
-    let client = match reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-    {
-        Ok(c) => c,
-        Err(_) => return false,
-    };
-    let url = format!("http://127.0.0.1:{port}/object_info/{class_type}");
-    match client.get(&url).send() {
-        Ok(res) if res.status().is_success() => res
-            .json::<Value>()
-            .ok()
-            .and_then(|v| v.as_object().map(|o| o.contains_key(class_type)))
-            .unwrap_or(false),
-        _ => false,
-    }
-}
-
-fn missing_node_types<'a>(port: u16, required: &[&'a str]) -> Vec<&'a str> {
-    required
-        .iter()
-        .copied()
-        .filter(|c| !comfy_has_node_type(port, c))
-        .collect()
-}
-
-/// Comfy can answer /system_stats before custom nodes finish importing - poll.
-fn wait_for_node_types<'a>(
+/// Fail before submitting a tool graph that ComfyUI can't run. ComfyUI imports custom nodes
+/// before it answers at all, so a node still missing once it is up failed to import: waiting
+/// or restarting would not bring it.
+///
+/// When the QwenVL nodes are the missing ones, the most likely cause is a broken or missing
+/// Python package, so its deps marker is cleared: the tool then reads "not installed" and
+/// installing it again re-runs pip (with ComfyUI stopped, keeping pip's output).
+pub(crate) fn check_tool_nodes_loaded(
     app: &AppHandle,
     port: u16,
-    required: &[&'a str],
-    attempts: u32,
-) -> Vec<&'a str> {
-    let mut missing = missing_node_types(port, required);
+    workflow: &Value,
+) -> Result<(), String> {
+    let missing = generate::missing_node_types(port, workflow)?;
     if missing.is_empty() {
-        return missing;
+        return Ok(());
     }
-    emit_progress(
-        app,
-        PromptToolsStage::Wait,
-        "Waiting for Prompt Tools nodes to finish loading…",
-        None,
-        None,
-    );
-    for i in 0..attempts {
-        missing = missing_node_types(port, required);
-        if missing.is_empty() {
-            return missing;
-        }
-        if i + 1 < attempts {
-            std::thread::sleep(Duration::from_secs(2));
-        }
+    log::error!("ComfyUI lacks Prompt Tools node types {missing:?}");
+    if missing
+        .iter()
+        .any(|n| pins::pin_id_for_class(n) == Some("qwenvl"))
+    {
+        clear_qwenvl_deps_marker(app);
     }
-    missing
+    Err(generate::missing_nodes_error(&missing))
 }
 
 fn clear_qwenvl_deps_marker(app: &AppHandle) {
@@ -252,135 +200,8 @@ fn clear_qwenvl_deps_marker(app: &AppHandle) {
     }
 }
 
-fn missing_nodes_error(missing: &[&str], after_restart: bool) -> String {
-    let list = missing.join(", ");
-    if after_restart {
-        format!(
-            "ComfyUI is missing required nodes after restart: {list}. \
-             Custom node failed to import - check Comfy logs for ComfyUI-QwenVL errors, \
-             or use Settings → Reinstall ComfyUI."
-        )
-    } else {
-        format!(
-            "ComfyUI is missing required nodes: {list}. \
-             Custom node may have failed to import - check Comfy logs."
-        )
-    }
-}
-
-/// Start Comfy if needed; restart once when required custom nodes are not loaded yet.
-pub(crate) fn ensure_comfy_with_nodes(
-    app: &AppHandle,
-    db: &Mutex<Db>,
-    processes: &Mutex<ProcessState>,
-    runtime: &RuntimeInstall,
-    required: &[&str],
-    force_restart: bool,
-) -> Result<u16, String> {
-    let port = if force_restart {
-        emit_progress(
-            app,
-            PromptToolsStage::Restart,
-            "Restarting ComfyUI to load Prompt Tools nodes…",
-            None,
-            None,
-        );
-        comfy::supervisor::restart(app, db, processes, runtime)?
-    } else if let Some(port) = comfy::healthy_port(processes)? {
-        port
-    } else {
-        emit_progress(
-            app,
-            PromptToolsStage::Start,
-            "Starting runtime…",
-            None,
-            None,
-        );
-        comfy::supervisor::ensure_running(app, db, processes, runtime)?
-    };
-    let missing = wait_for_node_types(app, port, required, 20);
-    if missing.is_empty() {
-        return Ok(port);
-    }
-    if force_restart {
-        if missing.iter().any(|n| n.starts_with("AILab_QwenVL")) {
-            clear_qwenvl_deps_marker(app);
-        }
-        return Err(missing_nodes_error(&missing, true));
-    }
-    emit_progress(
-        app,
-        PromptToolsStage::Restart,
-        &format!(
-            "Restarting ComfyUI to load missing nodes ({})…",
-            missing.join(", ")
-        ),
-        None,
-        None,
-    );
-    let port = comfy::supervisor::restart(app, db, processes, runtime)?;
-    let still_missing = wait_for_node_types(app, port, required, 20);
-    if !still_missing.is_empty() {
-        if still_missing.iter().any(|n| n.starts_with("AILab_QwenVL")) {
-            clear_qwenvl_deps_marker(app);
-        }
-        return Err(missing_nodes_error(&still_missing, false));
-    }
-    Ok(port)
-}
-
 fn hf_resolve_url(filename: &str) -> String {
     format!("https://huggingface.co/{QWENVL_HF_REPO}/resolve/main/{filename}")
-}
-
-/// Download HF transformers weights into models/LLM/Qwen-VL/<name>. Returns true if anything new.
-fn ensure_qwenvl_weights(app: &AppHandle) -> Result<bool, String> {
-    let installed = InstalledModels::load(app)?;
-    if weights_ready(&installed) {
-        return Ok(false);
-    }
-    let dir = qwenvl_model_dir(app)?;
-    let rel_dir = qwenvl_rel_dir();
-    let mut changed = false;
-    let total = QWENVL_HF_FILES.len();
-    for (i, &(filename, sha256)) in QWENVL_HF_FILES.iter().enumerate() {
-        let dest = dir.join(filename);
-        let url = hf_resolve_url(filename);
-        if installed.file_ready(&rel_dir.join(filename), &url) {
-            continue;
-        }
-        // On disk but not recorded (e.g. fetched by the QwenVL node itself): when a fresh
-        // probe shows it is already the finished download, record it rather than fetching
-        // gigabytes again, as a Download Manager step does.
-        if download::already_downloaded(&url, &dest, Some(sha256)) {
-            model_assets::record_download(app, &url, &dest, Some(sha256))?;
-            continue;
-        }
-        let resume = download::part_path(&dest).is_file();
-        emit_progress(
-            app,
-            PromptToolsStage::Download,
-            &format!(
-                "{} {filename} ({}/{})…",
-                if resume { "Resuming" } else { "Downloading" },
-                i + 1,
-                total
-            ),
-            None,
-            Some(filename),
-        );
-        download::download_file(app, &url, &dest, Some(sha256))?;
-        if !download::local_file_complete(&dest) {
-            return Err(format!(
-                "download incomplete for {filename} - reopen Downloads / retry Image→Prompt to resume"
-            ));
-        }
-        changed = true;
-    }
-    if !qwenvl_weights_ready(app) {
-        return Err("Qwen3-VL-8B download finished but weights look incomplete".into());
-    }
-    Ok(changed)
 }
 
 /// Marker for QwenVL's pip step; holds the constraints hash it ran under.
@@ -389,15 +210,19 @@ const QWENVL_DEPS_MARKER: &str = ".oga_qwenvl_hf_deps";
 /// Install ComfyUI-QwenVL's Python requirements without touching the portable's torch.
 ///
 /// Re-runs whenever the deps marker doesn't carry the current constraints hash (new
-/// ComfyUI pin, or a legacy marker from the old `--upgrade` install). Returns true
-/// when pip ran, so callers know to restart ComfyUI.
-pub fn install_qwenvl_python_deps(app: &AppHandle) -> Result<bool, String> {
+/// ComfyUI pin, or a legacy marker from the old `--upgrade` install). pip runs with ComfyUI
+/// stopped ([`comfy::run_pip_install`]); ComfyUI starts again for the next job.
+///
+/// # Errors
+/// The node's requirements.txt is missing, pip failed (with the end of its output), or the
+/// CUDA check after it failed.
+pub fn install_qwenvl_python_deps(app: &AppHandle) -> Result<(), String> {
     let root = portable_root(app)?;
     // Prior GGUF path wrote `.oga_qwenvl_deps` after llama-cpp install.
     let marker = root.join(QWENVL_DEPS_MARKER);
     let constraints = comfy::ensure_pip_constraints(app, &root)?;
     if constraints.marker_current(&marker) {
-        return Ok(false);
+        return Ok(());
     }
     let reqs = root
         .join("ComfyUI")
@@ -409,6 +234,7 @@ pub fn install_qwenvl_python_deps(app: &AppHandle) -> Result<bool, String> {
             "ComfyUI-QwenVL requirements.txt missing - reinstall Prompt Tools / custom node".into(),
         );
     }
+    let constraints_arg = constraints.arg()?;
     let staged = comfy::stage_requirements_for_pip(&root, &reqs)?;
     let staged_s = staged
         .to_str()
@@ -420,31 +246,24 @@ pub fn install_qwenvl_python_deps(app: &AppHandle) -> Result<bool, String> {
         None,
         Some("requirements.txt"),
     );
-    // Killed (with what it started) when the job is paused or cancelled.
-    let status = download::run_status(
-        comfy::command_portable_python(&root)?.args(qwenvl_pip_args(staged_s, constraints.arg()?)),
+    let installed = comfy::run_pip_install(
+        app,
+        &root,
+        "Prompt Tools (QwenVL)",
+        &qwenvl_pip_args(staged_s, constraints_arg),
     );
-    let _ = std::fs::remove_file(&staged);
-    let status = status.map_err(|e| format!("failed to run pip for QwenVL: {e}"))?;
-    if !status.success() {
-        return Err("QwenVL requirements.txt pip install failed".into());
-    }
+    let _ = fs::remove_file(&staged);
+    installed?;
     comfy::verify_torch_cuda(app, &root)?;
-    constraints.write_marker(&marker)?;
-    Ok(true)
+    constraints.write_marker(&marker)
 }
 
-/// pip args for QwenVL. Never `--upgrade`: it applies to every line of the third-party
-/// file, torch included. requirements.txt lists bare `transformers` and Comfy's embed
-/// often has an older one; naming `transformers>=4.57.0` (Qwen3-VL's floor) still makes
-/// pip upgrade just that package, and `-c` keeps its dependencies off torch & co.
-fn qwenvl_pip_args<'a>(requirements: &'a str, constraints: &'a str) -> [&'a str; 10] {
+/// `pip install` args for QwenVL. Never `--upgrade`: it applies to every line of the
+/// third-party file, torch included. requirements.txt lists bare `transformers` and Comfy's
+/// embed often has an older one; naming `transformers>=4.57.0` (Qwen3-VL's floor) still
+/// makes pip upgrade just that package, and `-c` keeps its dependencies off torch & co.
+fn qwenvl_pip_args<'a>(requirements: &'a str, constraints: &'a str) -> [&'a str; 5] {
     [
-        "-s",
-        "-m",
-        "pip",
-        "install",
-        "--disable-pip-version-check",
         "-c",
         constraints,
         "transformers>=4.57.0",

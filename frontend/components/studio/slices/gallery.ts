@@ -332,8 +332,12 @@ export const createGallerySlice: StateCreator<
     if (isDeletePending(galleryDeleteKey(item.id))) return
     // Only a listed row: one the current filter hides must not come back this way.
     if (!get().gallery.some((x) => x.id === item.id)) return
+    // Keep the listed star: only this screen changes it, and a thumbnail backfill
+    // carries the row as it was read, before any star made since.
     set((s) => ({
-      gallery: s.gallery.map((x) => (x.id === item.id ? item : x)),
+      gallery: s.gallery.map((x) =>
+        x.id === item.id ? { ...item, favorite: x.favorite } : x
+      ),
     }))
   },
 

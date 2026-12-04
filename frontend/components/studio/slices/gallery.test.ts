@@ -803,6 +803,19 @@ describe("favourites", () => {
       "Couldn't remove from favourites"
     )
   })
+
+  it("a thumbnail backfill read before a star doesn't unstar the row", async () => {
+    const store = createTestStudioStore()
+    store.setState({ gallery: [item("a"), item("b")] })
+    await store.getState().handleFavoriteGalleryItems(["a"], true)
+    // The backfill carries the row as listed: unstarred, now with its thumbnail.
+    store.getState().patchGalleryItem({
+      ...(item("a") as object),
+      thumbnailPath: "a.jpg",
+    } as never)
+    expect(fav(store)).toEqual(["a"])
+    expect(store.getState().gallery[0]?.thumbnailPath).toBe("a.jpg")
+  })
 })
 
 describe("bulk delete with undo", () => {

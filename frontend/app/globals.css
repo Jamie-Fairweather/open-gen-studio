@@ -182,15 +182,28 @@
 /*
  * Named stacking layers for full-screen covers (use as `z-(--z-…)`). Toasts sit above
  * every overlay so messages like "Can't close yet" stay visible during setup or a
- * data-folder move. Only the fullscreen-transition cover (pointer-events: none, ~300ms)
- * is higher.
+ * data-folder move. The crash screen covers every overlay (a crash can happen while one
+ * is up) but stays under toasts. The app-wide right-click menu (Cut / Copy / Paste) opens over all of
+ * them, toasts included. Only the fullscreen-transition cover (pointer-events: none,
+ * ~300ms) is higher.
  */
 :root {
   --z-onboarding: 120;
   --z-startup: 130;
   --z-data-move: 200;
+  --z-crash: 250;
   --z-toast: 300;
+  --z-context-menu: 400;
   --z-fullscreen-cover: 99999;
+}
+
+/*
+ * Height of the custom frameless titlebar. Dialog backdrops and full-screen viewers start
+ * below it (`top-(--titlebar-height)`) so the window can still be moved, minimised or
+ * closed while they are open.
+ */
+:root {
+  --titlebar-height: 2.5rem;
 }
 
 :root {
@@ -319,6 +332,14 @@
   input,
   textarea,
   [contenteditable="true"] {
+    @apply select-text;
+  }
+  /* The app chrome is not selectable, but text people need for a bug report is: error
+     messages (role="alert"), code, and anything marked with `select-text` (paths, seeds). */
+  [role="alert"],
+  code,
+  pre,
+  samp {
     @apply select-text;
   }
   img,

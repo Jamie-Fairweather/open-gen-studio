@@ -204,7 +204,7 @@ export function Titlebar({ leading, children, trailing }: TitlebarProps) {
   }
 
   return (
-    <div className="relative z-50 grid h-10 shrink-0 grid-cols-[1fr_auto_1fr] items-stretch border-b border-border bg-popover">
+    <div className="relative z-50 grid h-(--titlebar-height) shrink-0 grid-cols-[1fr_auto_1fr] items-stretch border-b border-border bg-popover">
       {fsCover !== "hidden" && typeof document !== "undefined"
         ? createPortal(
             <div

@@ -10,15 +10,16 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
 pub(crate) use backoff::Backoff;
 pub use civitai::{expand_lora_url, CivitaiLoraExpand, SETTING_CIVITAI_TOKEN};
 #[cfg(test)]
 pub(crate) use huggingface::remember_gated as remember_hf_gated;
 pub use huggingface::{
-    cached_gated as hf_cached_gated, gated as hf_gated, gated_check_due as hf_gated_check_due,
-    load_gated_cache as load_hf_gated_cache, save_gated_cache as save_hf_gated_cache,
-    SETTING_HF_TOKEN,
+    access as hf_access, cached_gated as hf_cached_gated, gated as hf_gated,
+    gated_check_due as hf_gated_check_due, load_gated_cache as load_hf_gated_cache,
+    save_gated_cache as save_hf_gated_cache, HfAccess, SETTING_HF_TOKEN,
 };
 
 /// The User-Agent sent with every request to a model host, with this build's version.
@@ -27,6 +28,66 @@ pub(crate) const USER_AGENT: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     " (local; +https://github.com/Jamie-Fairweather/open-gen-studio)"
 );
+
+/// How long a token or access check may take before it counts as no answer.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// What a provider said about a token when asked who owns it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TokenCheck {
+    /// The provider accepted the token.
+    Valid,
+    /// The provider refused the token (401/403): it is wrong, expired or revoked.
+    Rejected,
+    /// No answer (offline, timeout, rate limit, server error), so it is not known.
+    Unknown,
+}
+
+/// Read a provider's reply to a "who am I" request made with a token.
+fn token_check_from_status(status: reqwest::StatusCode) -> TokenCheck {
+    if status.is_success() {
+        TokenCheck::Valid
+    } else if status == reqwest::StatusCode::UNAUTHORIZED
+        || status == reqwest::StatusCode::FORBIDDEN
+    {
+        TokenCheck::Rejected
+    } else {
+        TokenCheck::Unknown
+    }
+}
+
+/// Ask `provider` whether `token` works, before it is saved. Never fails: a check that
+/// could not be made is [`TokenCheck::Unknown`]. Blocks for up to [`CHECK_TIMEOUT`], so
+/// call it only off the main thread.
+pub fn check_token(provider: ProviderKind, token: &str) -> TokenCheck {
+    let token = token.trim();
+    let url = match provider {
+        _ if token.is_empty() => return TokenCheck::Unknown,
+        ProviderKind::HuggingFace => huggingface::WHOAMI_URL,
+        ProviderKind::CivitAi => civitai::WHOAMI_URL,
+        ProviderKind::Direct => return TokenCheck::Unknown,
+    };
+    let Ok(client) = check_client(reqwest::redirect::Policy::limited(5)) else {
+        return TokenCheck::Unknown;
+    };
+    match client
+        .get(url)
+        .header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"))
+        .send()
+    {
+        Ok(res) => token_check_from_status(res.status()),
+        Err(_) => TokenCheck::Unknown,
+    }
+}
+
+/// A short-timeout client for token and access checks.
+fn check_client(redirect: reqwest::redirect::Policy) -> reqwest::Result<reqwest::blocking::Client> {
+    reqwest::blocking::Client::builder()
+        .redirect(redirect)
+        .user_agent(USER_AGENT)
+        .timeout(CHECK_TIMEOUT)
+        .build()
+}
 
 /// Resolved URLs by (pasted URL, arch it was resolved for).
 type ResolveCache = HashMap<(String, Option<RecipeArch>), ResolvedModelUrl>;
@@ -321,6 +382,32 @@ fn percent_encoding_decode(s: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn token_checks_read_refusals_as_rejected_and_failures_as_unknown() {
+        use reqwest::StatusCode;
+        let cases = [
+            (StatusCode::OK, TokenCheck::Valid),
+            (StatusCode::UNAUTHORIZED, TokenCheck::Rejected),
+            (StatusCode::FORBIDDEN, TokenCheck::Rejected),
+            (StatusCode::NOT_FOUND, TokenCheck::Unknown),
+            (StatusCode::TOO_MANY_REQUESTS, TokenCheck::Unknown),
+            (StatusCode::INTERNAL_SERVER_ERROR, TokenCheck::Unknown),
+        ];
+        for (status, want) in cases {
+            assert_eq!(token_check_from_status(status), want, "{status}");
+        }
+    }
+
+    #[test]
+    fn blank_tokens_and_plain_urls_are_never_sent_anywhere() {
+        // Both return before any request is built.
+        assert_eq!(
+            check_token(ProviderKind::HuggingFace, "  "),
+            TokenCheck::Unknown
+        );
+        assert_eq!(check_token(ProviderKind::Direct, "t"), TokenCheck::Unknown);
+    }
 
     #[test]
     fn redact_strips_token_wherever_it_sits_in_the_query() {

@@ -1,14 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { BlueprintModelEntry } from "@/lib/host"
+import type { BlueprintModelEntry, HfAccess } from "@/lib/host"
 import type { HostFns } from "@/test/mocks/host"
 
 const host = vi.hoisted(() => ({
   // Implementation set in beforeEach (needs fixtures, which load after hoisting).
   providerTokenStatus: vi.fn<HostFns["providerTokenStatus"]>(),
-  setProviderToken: vi.fn(async () => {}),
+  setProviderToken: vi.fn<HostFns["setProviderToken"]>(),
+  checkHfAccess: vi.fn<HostFns["checkHfAccess"]>(),
   clearProviderToken: vi.fn(async () => {}),
-  ensureDownload: vi.fn(async () => ({
-    status: "queued" as const,
+  listSettings: vi.fn<HostFns["listSettings"]>(),
+  setSetting: vi.fn<HostFns["setSetting"]>(),
+  ensureDownload: vi.fn<HostFns["ensureDownload"]>(async () => ({
+    status: "queued",
     jobId: "d1",
     message: null,
   })),
@@ -27,14 +30,34 @@ vi.mock("@/lib/host", async () => {
   return createHostMock(host)
 })
 
+vi.mock("@/lib/host-error", async () => {
+  const { createHostErrorMock } = await import("@/test/mocks/host-error")
+  return createHostErrorMock()
+})
+
 vi.mock("@/lib/notify", async () => {
   const { createNotifyMock } = await import("@/test/mocks/notify")
   return createNotifyMock()
 })
 
-import { notifyError, notifySuccess } from "@/lib/notify"
+vi.mock("./session-persist", () => ({
+  flushPersistImageSession: vi.fn(),
+  schedulePersistImageSession: vi.fn(),
+}))
+
+import { SETTING_HF_TERMS_ACCEPTED } from "@/lib/catalog-install"
+import { notifyHostError } from "@/lib/host-error"
+import { notifyError, notifySuccess, notifyWarning } from "@/lib/notify"
 import { createTestStudioStore } from "@/test/create-test-store"
-import { makeBlueprintDetail, makeProviderTokenStatus } from "@/test/fixtures"
+import {
+  makeBlueprint,
+  makeBlueprintDetail,
+  makeLoraPack,
+  makeProviderTokenStatus,
+} from "@/test/fixtures"
+
+const FLUX_FILE =
+  "https://huggingface.co/black-forest-labs/FLUX.1-dev/resolve/main/flux1-dev.safetensors"
 
 /** A blueprint model row; only `gated` and `url` matter to these tests. */
 function model(gated: boolean, url?: string): BlueprintModelEntry {
@@ -47,36 +70,333 @@ function model(gated: boolean, url?: string): BlueprintModelEntry {
   }
 }
 
+/** Provider token state the backend reports; `saved` tokens and env vars can be mixed. */
+let tokens = makeProviderTokenStatus()
+/** What Hugging Face answers for every gated file. */
+let access: HfAccess = "granted"
+
+/** A store with a gated HF Blueprint, a HF+CivitAI Blueprint, and a CivitAI LoRA. */
+function storeWithCatalog() {
+  const store = createTestStudioStore()
+  store.setState({
+    blueprints: [
+      makeBlueprint({ id: "flux", name: "Flux", requiresHfToken: true }),
+      makeBlueprint({
+        id: "mixed",
+        name: "Mixed",
+        requiresHfToken: true,
+        requiresCivitaiToken: true,
+      }),
+      makeBlueprint({ id: "open", name: "Open" }),
+    ],
+    loraPacks: [
+      makeLoraPack({
+        id: "civ",
+        name: "Civ style",
+        variants: [
+          {
+            arch: "flux",
+            url: "https://civitai.com/api/download/models/1",
+          } as never,
+        ],
+      }),
+    ],
+  })
+  return store
+}
+
+function queued() {
+  return host.ensureDownload.mock.calls.map(([spec]) => spec)
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
+  tokens = makeProviderTokenStatus()
+  access = "granted"
+  host.providerTokenStatus.mockImplementation(async () => tokens)
+  host.setProviderToken.mockImplementation(async (provider) => {
+    tokens = {
+      ...tokens,
+      ...(provider === "huggingFace"
+        ? { huggingface: true }
+        : { civitai: true }),
+    }
+    return "verified"
+  })
+  host.checkHfAccess.mockImplementation(async (urls) => urls.map(() => access))
+  host.listSettings.mockResolvedValue({})
+  host.setSetting.mockResolvedValue(undefined)
   host.getBlueprint.mockImplementation(async (id: string) =>
     makeBlueprintDetail({
       id,
-      models: [
-        model(
-          true,
-          "https://huggingface.co/org/model/resolve/main/f.safetensors"
-        ),
-        model(false, "https://example.com/x"),
-        model(true, ""),
-      ],
+      models: [model(true, FLUX_FILE), model(false, "https://example.com/x")],
     })
-  )
-  host.providerTokenStatus.mockImplementation(async () =>
-    makeProviderTokenStatus()
   )
 })
 
-describe("createSettingsSlice", () => {
+describe("token prompts during installs", () => {
+  it("a cancelled LoRA key prompt never hijacks a later Blueprint token confirm (STORE-11)", async () => {
+    const store = storeWithCatalog()
+
+    await store.getState().beginLoraInstall("civ", "flux")
+    expect(store.getState()).toMatchObject({
+      civitaiTokenDialogOpen: true,
+      pendingInstall: { kind: "lora", id: "civ", arch: "flux" },
+    })
+    store.getState().dismissInstallGate()
+    expect(store.getState()).toMatchObject({
+      civitaiTokenDialogOpen: false,
+      pendingInstall: null,
+    })
+
+    await store.getState().handleInstallBlueprint("flux")
+    expect(store.getState()).toMatchObject({
+      hfTokenDialogOpen: true,
+      pendingInstall: { kind: "blueprint", id: "flux" },
+    })
+    await store.getState().handleHfTokenDialogConfirm("hf_new")
+
+    expect(queued()).toEqual([{ kind: "blueprint", id: "flux" }])
+    expect(store.getState()).toMatchObject({
+      hfTokenDialogOpen: false,
+      pendingInstall: null,
+    })
+  })
+
+  it("a new gate replaces the waiting install and closes the old dialog", async () => {
+    const store = storeWithCatalog()
+    await store.getState().beginLoraInstall("civ", "flux")
+    await store.getState().handleInstallBlueprint("flux")
+
+    expect(store.getState()).toMatchObject({
+      civitaiTokenDialogOpen: false,
+      hfTokenDialogOpen: true,
+      pendingInstall: { kind: "blueprint", id: "flux" },
+    })
+    // Saving a CivitAI key some other way later can't resume the LoRA either.
+    await store.getState().handleHfTokenDialogConfirm("hf_new")
+    expect(queued()).toEqual([{ kind: "blueprint", id: "flux" }])
+  })
+
+  it("confirming any token runs the remaining gates in order (INSTALL-10)", async () => {
+    const store = storeWithCatalog()
+    access = "termsNotAccepted"
+
+    await store.getState().handleInstallBlueprint("mixed")
+    expect(store.getState().hfTokenDialogOpen).toBe(true)
+
+    await store.getState().handleHfTokenDialogConfirm("hf_new")
+    expect(store.getState()).toMatchObject({
+      hfTokenDialogOpen: false,
+      civitaiTokenDialogOpen: true,
+      pendingInstall: { kind: "blueprint", id: "mixed" },
+    })
+
+    // The CivitAI confirm used to queue straight away, skipping the terms check.
+    await store.getState().handleCivitaiTokenDialogConfirm("civ_new")
+    expect(store.getState()).toMatchObject({
+      civitaiTokenDialogOpen: false,
+      gatedModelDialogOpen: true,
+      gatedModelRepos: [
+        expect.objectContaining({ id: "black-forest-labs/FLUX.1-dev" }),
+      ],
+      pendingInstall: { kind: "blueprint", id: "mixed" },
+    })
+    expect(queued()).toEqual([])
+
+    access = "granted"
+    await store.getState().handleGatedModelDialogConfirm()
+    expect(queued()).toEqual([{ kind: "blueprint", id: "mixed" }])
+    expect(store.getState()).toMatchObject({
+      gatedModelDialogOpen: false,
+      pendingInstall: null,
+    })
+  })
+
+  it("a CivitAI confirm resumes a waiting LoRA", async () => {
+    const store = storeWithCatalog()
+    await store.getState().beginLoraInstall("civ", "flux")
+    await store.getState().handleCivitaiTokenDialogConfirm("civ_new")
+    expect(queued()).toEqual([{ kind: "lora", id: "civ", arch: "flux" }])
+    expect(store.getState().civitaiTokenDialogOpen).toBe(false)
+  })
+
+  it("a refused token keeps the dialog and the waiting install", async () => {
+    const store = storeWithCatalog()
+    await store.getState().handleInstallBlueprint("flux")
+    host.setProviderToken.mockRejectedValueOnce(
+      new Error("Hugging Face did not accept this token.")
+    )
+
+    await expect(
+      store.getState().handleHfTokenDialogConfirm("typo")
+    ).rejects.toThrow("did not accept")
+    expect(store.getState()).toMatchObject({
+      hfTokenDialogOpen: true,
+      hasHfToken: false,
+      pendingInstall: { kind: "blueprint", id: "flux" },
+    })
+    expect(queued()).toEqual([])
+  })
+
+  it("a confirm with nothing waiting just closes the dialogs", async () => {
+    const store = storeWithCatalog()
+    store.setState({ hfTokenDialogOpen: true })
+    await store.getState().handleHfTokenDialogConfirm("hf_new")
+    expect(store.getState().hfTokenDialogOpen).toBe(false)
+    expect(queued()).toEqual([])
+  })
+
+  it("counts tokens from the environment", async () => {
+    const store = storeWithCatalog()
+    tokens = makeProviderTokenStatus({
+      huggingfaceEnvVar: "HF_TOKEN",
+      civitaiEnvVar: "CIVITAI_API_KEY",
+    })
+    await store.getState().handleInstallBlueprint("mixed")
+    await store.getState().beginLoraInstall("civ", "flux")
+    expect(queued()).toEqual([
+      { kind: "blueprint", id: "mixed" },
+      { kind: "lora", id: "civ", arch: "flux" },
+    ])
+    expect(store.getState().hfTokenDialogOpen).toBe(false)
+    expect(store.getState().civitaiTokenDialogOpen).toBe(false)
+  })
+})
+
+describe("gated model access (INSTALL-12)", () => {
+  beforeEach(() => {
+    tokens = makeProviderTokenStatus({ huggingface: true })
+  })
+
+  it("queues without asking once Hugging Face has let the account in", async () => {
+    const store = storeWithCatalog()
+    await store.getState().handleInstallBlueprint("flux")
+    expect(host.checkHfAccess).toHaveBeenCalledWith([FLUX_FILE])
+    expect(store.getState().gatedModelDialogOpen).toBe(false)
+    expect(queued()).toEqual([{ kind: "blueprint", id: "flux" }])
+  })
+
+  it("asks for a new token when Hugging Face refuses the one the app has", async () => {
+    const store = storeWithCatalog()
+    access = "tokenRejected"
+    await store.getState().handleInstallBlueprint("flux")
+    expect(store.getState().hfTokenDialogOpen).toBe(true)
+    expect(notifyError).toHaveBeenCalledWith(
+      expect.stringContaining("refused the token"),
+      "Hugging Face token"
+    )
+    expect(queued()).toEqual([])
+
+    access = "granted"
+    await store.getState().handleHfTokenDialogConfirm("hf_new")
+    expect(queued()).toEqual([{ kind: "blueprint", id: "flux" }])
+  })
+
+  it("remembers \"I've accepted\" per repo when Hugging Face can't be asked", async () => {
+    const store = storeWithCatalog()
+    access = "unknown"
+
+    await store.getState().handleInstallBlueprint("flux")
+    expect(store.getState().gatedModelDialogOpen).toBe(true)
+    await store.getState().handleGatedModelDialogConfirm()
+    expect(host.setSetting).toHaveBeenCalledWith(
+      SETTING_HF_TERMS_ACCEPTED,
+      JSON.stringify(["black-forest-labs/FLUX.1-dev"])
+    )
+    expect(queued()).toEqual([{ kind: "blueprint", id: "flux" }])
+
+    // The next install doesn't ask again.
+    await store.getState().handleInstallBlueprint("flux")
+    expect(store.getState().gatedModelDialogOpen).toBe(false)
+    expect(queued()).toHaveLength(2)
+
+    // Nor does a restart, which reads it back from settings.
+    const restarted = storeWithCatalog()
+    host.listSettings.mockResolvedValue({
+      [SETTING_HF_TERMS_ACCEPTED]: JSON.stringify([
+        "black-forest-labs/FLUX.1-dev",
+      ]),
+    })
+    await restarted.getState().handleInstallBlueprint("flux")
+    expect(restarted.getState().gatedModelDialogOpen).toBe(false)
+    expect(queued()).toHaveLength(3)
+  })
+
+  it("keeps the terms dialog and says so when Hugging Face still says no", async () => {
+    const store = storeWithCatalog()
+    store.setState({ acceptedGatedRepos: ["black-forest-labs/FLUX.1-dev"] })
+    access = "termsNotAccepted"
+
+    await store.getState().handleInstallBlueprint("flux")
+    expect(store.getState().gatedModelDialogOpen).toBe(true)
+    // Hugging Face's "no" outranks the old acceptance, which is dropped.
+    expect(store.getState().acceptedGatedRepos).toEqual([])
+
+    await store.getState().handleGatedModelDialogConfirm()
+    expect(store.getState()).toMatchObject({
+      gatedModelDialogOpen: true,
+      pendingInstall: { kind: "blueprint", id: "flux" },
+      acceptedGatedRepos: [],
+    })
+    expect(notifyError).toHaveBeenCalledWith(
+      expect.stringContaining("black-forest-labs/FLUX.1-dev"),
+      "Model terms not accepted"
+    )
+    expect(queued()).toEqual([])
+  })
+
+  it("still asks when saved acceptances can't be read, and reports a failed save", async () => {
+    const store = storeWithCatalog()
+    access = "unknown"
+    host.listSettings.mockRejectedValueOnce(new Error("db locked"))
+    await store.getState().handleInstallBlueprint("flux")
+    expect(store.getState().gatedModelDialogOpen).toBe(true)
+    expect(notifyHostError).toHaveBeenCalledWith(
+      expect.any(Error),
+      "Could not read the accepted model terms"
+    )
+    // Nothing changed, so nothing was written over the unreadable setting.
+    expect(host.setSetting).not.toHaveBeenCalled()
+
+    host.setSetting.mockRejectedValueOnce(new Error("disk full"))
+    await store.getState().handleGatedModelDialogConfirm()
+    expect(notifyHostError).toHaveBeenCalledWith(
+      expect.any(Error),
+      "Could not remember the accepted model terms"
+    )
+    // Remembered for this session anyway.
+    expect(queued()).toEqual([{ kind: "blueprint", id: "flux" }])
+  })
+
+  it("proceeds when the Blueprint names no gated repo", async () => {
+    const store = storeWithCatalog()
+    host.getBlueprint.mockRejectedValueOnce(new Error("gone"))
+    await store.getState().handleInstallBlueprint("flux")
+    expect(host.checkHfAccess).not.toHaveBeenCalled()
+    expect(queued()).toEqual([{ kind: "blueprint", id: "flux" }])
+  })
+
+  it("reports a failed status read instead of installing", async () => {
+    const store = storeWithCatalog()
+    host.providerTokenStatus.mockRejectedValueOnce(new Error("tok"))
+    await store.getState().handleInstallBlueprint("flux")
+    host.providerTokenStatus.mockRejectedValueOnce("plain-tok")
+    await store.getState().handleInstallBlueprint("flux")
+    expect(notifyError).toHaveBeenCalledWith("tok", "Settings")
+    expect(notifyError).toHaveBeenCalledWith("plain-tok", "Settings")
+    expect(queued()).toEqual([])
+  })
+})
+
+describe("Settings token fields", () => {
   it("keeps env-var and credential-store-error status for Settings", async () => {
     const store = createTestStudioStore()
-    host.providerTokenStatus.mockResolvedValueOnce(
-      makeProviderTokenStatus({
-        civitai: true,
-        huggingfaceEnvVar: "HF_TOKEN",
-        civitaiError: "Access is denied.",
-      })
-    )
+    tokens = makeProviderTokenStatus({
+      civitai: true,
+      huggingfaceEnvVar: "HF_TOKEN",
+      civitaiError: "Access is denied.",
+    })
     await store.getState().refreshProviderTokenStatus()
     expect(store.getState()).toMatchObject({
       hasHfToken: false,
@@ -92,12 +412,94 @@ describe("createSettingsSlice", () => {
     await store.getState().handleSaveCivitaiToken()
     expect(store.getState().civitaiTokenReadError).toBeNull()
     expect(store.getState().hfTokenEnvVar).toBe("HF_TOKEN")
+
+    host.providerTokenStatus.mockRejectedValueOnce(new Error("st"))
+    await store.getState().refreshProviderTokenStatus()
+    expect(notifyError).toHaveBeenCalledWith("st", "Settings")
   })
 
-  it("token CRUD, gated install flow, and dialog confirms", async () => {
+  it("says whether a saved token was checked, and never saves a refused one", async () => {
+    const store = createTestStudioStore()
+
+    store.setState({ hfToken: "  " })
+    await store.getState().handleSaveHfToken()
+    expect(notifyError).toHaveBeenCalledWith(
+      "Enter a token to save, or use Clear.",
+      "Settings"
+    )
+    expect(host.setProviderToken).not.toHaveBeenCalled()
+
+    store.setState({ hfToken: "hf_x", hfTokenDirty: true })
+    await store.getState().handleSaveHfToken()
+    expect(host.setProviderToken).toHaveBeenCalledWith("huggingFace", "hf_x")
+    expect(notifySuccess).toHaveBeenCalledWith(
+      "Hugging Face token saved",
+      expect.any(String)
+    )
+    expect(store.getState()).toMatchObject({
+      hfToken: "",
+      hfTokenDirty: false,
+      hasHfToken: true,
+      hfTokenSaving: false,
+    })
+
+    host.setProviderToken.mockResolvedValueOnce("unverified")
+    store.setState({ civitaiToken: "civ" })
+    await store.getState().handleSaveCivitaiToken()
+    expect(notifyWarning).toHaveBeenCalledWith(
+      "CivitAI API key saved",
+      expect.stringContaining("couldn't be checked")
+    )
+
+    host.setProviderToken.mockRejectedValueOnce(
+      new Error("Hugging Face did not accept this token.")
+    )
+    store.setState({ hfToken: "typo", hasHfToken: false })
+    await store.getState().handleSaveHfToken()
+    expect(notifyError).toHaveBeenCalledWith(
+      "Hugging Face did not accept this token.",
+      "Settings"
+    )
+    expect(store.getState()).toMatchObject({
+      hfToken: "typo",
+      hasHfToken: false,
+      hfTokenSaving: false,
+    })
+
+    host.setProviderToken.mockRejectedValueOnce("plain-csave")
+    store.setState({ civitaiToken: "civ3" })
+    await store.getState().handleSaveCivitaiToken()
+    expect(notifyError).toHaveBeenCalledWith("plain-csave", "Settings")
+
+    store.setState({ civitaiToken: "" })
+    await store.getState().handleSaveCivitaiToken()
+    expect(notifyError).toHaveBeenCalledWith(
+      "Enter an API key to save, or use Clear.",
+      "Settings"
+    )
+  })
+
+  it("clears tokens and reports failures", async () => {
+    const store = createTestStudioStore()
+    store.setState({ hasHfToken: true, hasCivitaiToken: true })
+    await store.getState().handleClearHfToken()
+    await store.getState().handleClearCivitaiToken()
+    expect(store.getState()).toMatchObject({
+      hasHfToken: false,
+      hasCivitaiToken: false,
+    })
+
+    host.clearProviderToken.mockRejectedValueOnce(new Error("clr"))
+    await store.getState().handleClearHfToken()
+    host.clearProviderToken.mockRejectedValueOnce("plain-cclr")
+    await store.getState().handleClearCivitaiToken()
+    expect(notifyError).toHaveBeenCalledWith("clr", "Settings")
+    expect(notifyError).toHaveBeenCalledWith("plain-cclr", "Settings")
+  })
+
+  it("setters write their fields", () => {
     const store = createTestStudioStore()
     const s = store.getState()
-
     s.setHasHfToken(true)
     s.setHfToken("t")
     s.setHfTokenDirty(true)
@@ -105,361 +507,23 @@ describe("createSettingsSlice", () => {
     s.setGatedModelDialogOpen(true)
     s.setHasCivitaiToken(true)
     s.setCivitaiToken("c")
-    s.setCivitaiTokenDirty(true)
+    s.setCivitaiTokenDirty((prev) => !prev)
     s.setCivitaiTokenDialogOpen(true)
-    s.setPendingInstallId("bp1")
-    s.setPendingLoraInstall({ id: "l", arch: "flux" })
-
-    await s.refreshProviderTokenStatus()
-    host.providerTokenStatus.mockRejectedValueOnce(new Error("st"))
-    await s.refreshProviderTokenStatus()
-    host.providerTokenStatus.mockRejectedValueOnce("plain-refresh")
-    await s.refreshProviderTokenStatus()
-
-    store.setState({ hfToken: "  " })
-    await store.getState().handleSaveHfToken()
-    expect(notifyError).toHaveBeenCalled()
-    store.setState({ hfToken: "hf_x" })
-    await store.getState().handleSaveHfToken()
-    expect(notifySuccess).toHaveBeenCalled()
-    host.setProviderToken.mockRejectedValueOnce(new Error("save"))
-    store.setState({ hfToken: "hf_y" })
-    await store.getState().handleSaveHfToken()
-    host.setProviderToken.mockRejectedValueOnce("plain-save")
-    store.setState({ hfToken: "hf_z" })
-    await store.getState().handleSaveHfToken()
-
-    await store.getState().handleClearHfToken()
-    host.clearProviderToken.mockRejectedValueOnce(new Error("clr"))
-    await store.getState().handleClearHfToken()
-    host.clearProviderToken.mockRejectedValueOnce("plain-clr")
-    await store.getState().handleClearHfToken()
-
-    store.setState({ civitaiToken: "" })
-    await store.getState().handleSaveCivitaiToken()
-    store.setState({ civitaiToken: "civ" })
-    await store.getState().handleSaveCivitaiToken()
-    host.setProviderToken.mockRejectedValueOnce(new Error("cs"))
-    store.setState({ civitaiToken: "civ2" })
-    await store.getState().handleSaveCivitaiToken()
-    host.setProviderToken.mockRejectedValueOnce("plain-csave")
-    store.setState({ civitaiToken: "civ3" })
-    await store.getState().handleSaveCivitaiToken()
-
-    await store.getState().handleClearCivitaiToken()
-    host.clearProviderToken.mockRejectedValueOnce(new Error("cc"))
-    await store.getState().handleClearCivitaiToken()
-    host.clearProviderToken.mockRejectedValueOnce("plain-cclr")
-    await store.getState().handleClearCivitaiToken()
-
-    await store.getState().requestBlueprintInstall("bp1")
-    host.ensureDownload.mockRejectedValueOnce(new Error("inst"))
-    await store.getState().requestBlueprintInstall("bp1")
-    host.ensureDownload.mockRejectedValueOnce("plain-inst")
-    await store.getState().requestBlueprintInstall("bp1")
-
-    store.setState({
-      blueprints: [
-        {
-          id: "bp1",
-          requiresHfToken: true,
-          requiresCivitaiToken: false,
-        } as never,
-      ],
-      hasHfToken: false,
-    })
-    host.providerTokenStatus.mockResolvedValue(
-      makeProviderTokenStatus({ huggingface: false, civitai: false })
-    )
-    await store.getState().handleInstallBlueprint("bp1")
-    expect(store.getState().hfTokenDialogOpen).toBe(true)
-
-    store.setState({
-      blueprints: [
-        {
-          id: "bp2",
-          requiresHfToken: false,
-          requiresCivitaiToken: true,
-        } as never,
-      ],
-      hasCivitaiToken: false,
-      pendingInstallId: null,
-    })
-    await store.getState().handleInstallBlueprint("bp2")
-    expect(store.getState().civitaiTokenDialogOpen).toBe(true)
-
-    store.setState({
-      blueprints: [
-        {
-          id: "civ-ok",
-          requiresHfToken: false,
-          requiresCivitaiToken: true,
-        } as never,
-      ],
+    expect(store.getState()).toMatchObject({
+      hasHfToken: true,
+      hfToken: "t",
+      hfTokenDirty: true,
+      hfTokenDialogOpen: true,
+      gatedModelDialogOpen: true,
       hasCivitaiToken: true,
-      hasHfToken: true,
-      gatedTermsAcked: true,
+      civitaiToken: "c",
+      civitaiTokenDirty: true,
+      civitaiTokenDialogOpen: true,
     })
-    host.providerTokenStatus.mockResolvedValue(
-      makeProviderTokenStatus({ huggingface: true, civitai: true })
-    )
-    await store.getState().handleInstallBlueprint("civ-ok")
-
-    host.getBlueprint.mockImplementation(async (id: string) => {
-      if (id === "gated-hf") {
-        return makeBlueprintDetail({
-          id,
-          models: [
-            model(
-              true,
-              "https://huggingface.co/black-forest-labs/FLUX.1-dev/resolve/main/x.safetensors"
-            ),
-          ],
-        })
-      }
-      if (id === "bp3-throw") throw new Error("gb")
-      if (id === "bp-null-models") return makeBlueprintDetail({ id })
-      if (id === "bp-gated") {
-        return makeBlueprintDetail({
-          id,
-          models: [
-            model(
-              false,
-              "https://huggingface.co/a/b/resolve/main/x.safetensors"
-            ),
-            model(true),
-            model(true, ""),
-            model(true, "https://example.com/not-hf"),
-            model(
-              true,
-              "https://huggingface.co/foo/bar/resolve/main/model.safetensors"
-            ),
-          ],
-        })
-      }
-      return makeBlueprintDetail({
-        id,
-        models: [
-          model(
-            true,
-            "https://huggingface.co/org/model/resolve/main/f.safetensors"
-          ),
-          model(false, "https://example.com/x"),
-          model(true, ""),
-        ],
-      })
-    })
-    host.providerTokenStatus.mockImplementation(async () =>
-      makeProviderTokenStatus({ huggingface: true, civitai: false })
-    )
-
-    store.setState({
-      blueprints: [
-        {
-          id: "bp3",
-          requiresHfToken: true,
-          requiresCivitaiToken: false,
-        } as never,
-      ],
-      hasHfToken: true,
-      gatedTermsAcked: false,
-    })
-    await store.getState().handleInstallBlueprint("bp3")
-    expect(store.getState().gatedModelDialogOpen).toBe(true)
-
-    store.setState({
-      blueprints: [
-        {
-          id: "gated-hf",
-          requiresHfToken: true,
-          requiresCivitaiToken: false,
-        } as never,
-      ],
-      hasHfToken: true,
-      gatedTermsAcked: false,
-      gatedModelDialogOpen: false,
-    })
-    await store.getState().handleInstallBlueprint("gated-hf")
-    expect(store.getState().gatedModelRepos.length).toBeGreaterThan(0)
-
-    store.setState({
-      blueprints: [
-        {
-          id: "bp3-throw",
-          requiresHfToken: true,
-          requiresCivitaiToken: false,
-        } as never,
-      ],
-      gatedTermsAcked: false,
-      gatedModelDialogOpen: false,
-    })
-    await store.getState().handleInstallBlueprint("bp3-throw")
-
-    store.setState({
-      blueprints: [
-        {
-          id: "bp-null-models",
-          requiresHfToken: true,
-          requiresCivitaiToken: false,
-        } as never,
-      ],
-      hasHfToken: true,
-      gatedTermsAcked: false,
-      gatedModelDialogOpen: false,
-    })
-    await store.getState().handleInstallBlueprint("bp-null-models")
-    expect(store.getState().gatedModelRepos).toEqual([])
-
-    store.setState({
-      blueprints: [
-        {
-          id: "bp-gated",
-          requiresHfToken: true,
-          requiresCivitaiToken: false,
-        } as never,
-      ],
-      hasHfToken: true,
-      gatedTermsAcked: false,
-      gatedModelDialogOpen: false,
-    })
-    await store.getState().handleInstallBlueprint("bp-gated")
-    expect(store.getState().gatedModelRepos).toEqual([
-      expect.objectContaining({ id: "foo/bar" }),
-    ])
-
-    host.providerTokenStatus.mockRejectedValueOnce(new Error("tok"))
-    await store.getState().handleInstallBlueprint("bp3")
-
-    host.providerTokenStatus.mockRejectedValueOnce("plain-tok")
-    await store.getState().handleInstallBlueprint("bp3")
-
-    store.setState({
-      blueprints: [{ id: "ok" } as never],
-      hasHfToken: true,
-      gatedTermsAcked: true,
-    })
-    host.providerTokenStatus.mockResolvedValue(
-      makeProviderTokenStatus({ huggingface: true, civitai: true })
-    )
-    await store.getState().handleInstallBlueprint("ok")
-
-    store.setState({ pendingInstallId: null, gatedModelDialogOpen: true })
-    await store.getState().handleGatedModelDialogConfirm()
-    store.setState({
-      pendingInstallId: "bp3",
-      blueprints: [
-        {
-          id: "bp3",
-          requiresHfToken: true,
-        } as never,
-      ],
-      hasHfToken: true,
-      gatedTermsAcked: false,
-    })
-    await store.getState().handleGatedModelDialogConfirm()
-
-    store.setState({
-      pendingInstallId: "bp3",
-      blueprints: [
-        {
-          id: "bp3",
-          requiresHfToken: true,
-        } as never,
-      ],
-      hasHfToken: true,
-      gatedTermsAcked: true,
-    })
-    host.providerTokenStatus.mockResolvedValueOnce(
-      makeProviderTokenStatus({ huggingface: false, civitai: false })
-    )
-    await store.getState().handleGatedModelDialogConfirm()
-
-    store.setState({
-      pendingInstallId: "bp3",
-      pendingLoraInstall: null,
-      hasHfToken: true,
-      gatedTermsAcked: true,
-      blueprints: [{ id: "bp3", requiresHfToken: true } as never],
-    })
-    host.providerTokenStatus.mockResolvedValueOnce(
-      makeProviderTokenStatus({ huggingface: false, civitai: false })
-    )
-    await store.getState().handleHfTokenDialogConfirm("tok")
-
-    store.setState({
-      pendingInstallId: "bp3",
-      pendingLoraInstall: null,
-      hasHfToken: true,
-      gatedTermsAcked: true,
-      blueprints: [{ id: "bp3", requiresHfToken: true } as never],
-    })
-    await store.getState().handleHfTokenDialogConfirm("tok")
-
-    store.setState({
-      pendingInstallId: null,
-      pendingLoraInstall: { id: "l1", arch: "flux" },
-    })
-    await store.getState().handleHfTokenDialogConfirm("tok")
-
-    store.setState({
-      pendingLoraInstall: { id: "l1", arch: "nope" as never },
-    })
-    await store.getState().handleHfTokenDialogConfirm("tok")
-
-    store.setState({
-      pendingInstallId: null,
-      pendingLoraInstall: null,
-    })
-    await store.getState().handleHfTokenDialogConfirm("tok")
-
-    store.setState({
-      pendingInstallId: null,
-      pendingLoraInstall: null,
-    })
-    await store.getState().handleCivitaiTokenDialogConfirm("civ-only")
-
-    store.setState({
-      pendingInstallId: "bpX",
-      pendingLoraInstall: null,
-      blueprints: [{ id: "bpX" } as never],
-    })
-    await store.getState().handleCivitaiTokenDialogConfirm("civ")
-
-    store.setState({
-      pendingLoraInstall: { id: "l2", arch: "flux" },
-      pendingInstallId: null,
-    })
-    await store.getState().handleCivitaiTokenDialogConfirm("civ")
-
-    store.setState({
-      pendingLoraInstall: { id: "l2", arch: "bad" as never },
-    })
-    await store.getState().handleCivitaiTokenDialogConfirm("civ")
-
-    store.setState({
-      blueprints: [{ id: "bp1", name: "Flux" } as never],
-    })
-    await store.getState().handleUninstallBlueprint("bp1")
-    expect(host.uninstallBlueprint).toHaveBeenCalledWith("bp1")
-    expect(notifySuccess).toHaveBeenCalledWith(
-      "Flux",
-      "Removed 2 file(s); kept 1 shared"
-    )
-    host.uninstallBlueprint.mockResolvedValueOnce({
-      removed: 3,
-      kept: 0,
-      skipped: 0,
-      failed: [],
-    })
-    await store.getState().handleUninstallBlueprint("missing")
-    expect(notifySuccess).toHaveBeenCalledWith("missing", "Removed 3 file(s)")
-    host.uninstallBlueprint.mockRejectedValueOnce(new Error("gone"))
-    await store.getState().handleUninstallBlueprint("bp1")
-    expect(notifyError).toHaveBeenCalledWith(
-      "gone",
-      "Blueprint uninstall failed"
-    )
   })
+})
+
+describe("Blueprint install and uninstall", () => {
   it("requestBlueprintInstall returns the outcome instead of swallowing errors", async () => {
     const store = createTestStudioStore()
     const s = store.getState()
@@ -492,5 +556,37 @@ describe("createSettingsSlice", () => {
       s.requestBlueprintInstall("bp1", { notify: false })
     ).resolves.toEqual({ ok: false, error: "plain" })
     expect(notifyError).not.toHaveBeenCalled()
+  })
+
+  it("installs a Blueprint with no gates straight away", async () => {
+    const store = storeWithCatalog()
+    await store.getState().handleInstallBlueprint("open")
+    expect(host.getBlueprint).not.toHaveBeenCalled()
+    expect(queued()).toEqual([{ kind: "blueprint", id: "open" }])
+  })
+
+  it("reports what an uninstall removed", async () => {
+    const store = createTestStudioStore()
+    store.setState({ blueprints: [makeBlueprint({ id: "bp1", name: "Flux" })] })
+    await store.getState().handleUninstallBlueprint("bp1")
+    expect(host.uninstallBlueprint).toHaveBeenCalledWith("bp1")
+    expect(notifySuccess).toHaveBeenCalledWith(
+      "Flux",
+      "Removed 2 file(s); kept 1 shared"
+    )
+    host.uninstallBlueprint.mockResolvedValueOnce({
+      removed: 3,
+      kept: 0,
+      skipped: 0,
+      failed: [],
+    })
+    await store.getState().handleUninstallBlueprint("missing")
+    expect(notifySuccess).toHaveBeenCalledWith("missing", "Removed 3 file(s)")
+    host.uninstallBlueprint.mockRejectedValueOnce(new Error("gone"))
+    await store.getState().handleUninstallBlueprint("bp1")
+    expect(notifyError).toHaveBeenCalledWith(
+      "gone",
+      "Blueprint uninstall failed"
+    )
   })
 })

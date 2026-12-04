@@ -1,5 +1,7 @@
 use super::backoff::Backoff;
 use super::{ProviderKind, ResolvedModelUrl};
+use serde::{Deserialize, Serialize};
+use specta::Type;
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
@@ -7,6 +9,9 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 pub const SETTING_HF_TOKEN: &str = "huggingface_token";
+
+/// Answers with the token's account when the token works, and 401 when it does not.
+pub(super) const WHOAMI_URL: &str = "https://huggingface.co/api/whoami-v2";
 
 static STORED_TOKEN: Mutex<Option<String>> = Mutex::new(None);
 /// Answers of the gated check by URL. Saved to disk ([`save_gated_cache`]) so the catalog
@@ -219,6 +224,61 @@ pub fn save_gated_cache(path: &Path) -> Result<(), String> {
         .map_err(|e| format!("could not save {}: {e}", path.display()))
 }
 
+/// Whether the token the app would download with can fetch a gated Hugging Face file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum HfAccess {
+    /// The file can be downloaded (also for files that are not gated).
+    Granted,
+    /// The token works, but its account has not accepted the model's terms (or is still
+    /// waiting for the repo owner to approve the request).
+    TermsNotAccepted,
+    /// Hugging Face refused the token: it is wrong, expired or revoked.
+    TokenRejected,
+    /// No token is saved or set in the environment.
+    NoToken,
+    /// No answer (offline, timeout, rate limit, server error, missing file).
+    Unknown,
+}
+
+/// Check, with the token downloads use, whether `url` can be fetched. A HEAD that does not
+/// follow redirects: Hugging Face only redirects to the file once access is allowed. Blocks
+/// for up to the check timeout, so call it only off the main thread.
+pub fn access(url: &str) -> HfAccess {
+    let url = file_link(url);
+    if !is_url(&url) {
+        return HfAccess::Granted;
+    }
+    let Some(auth) = auth_header() else {
+        return HfAccess::NoToken;
+    };
+    let Ok(client) = super::check_client(reqwest::redirect::Policy::none()) else {
+        return HfAccess::Unknown;
+    };
+    match client
+        .head(&url)
+        .header(reqwest::header::AUTHORIZATION, auth)
+        .send()
+    {
+        Ok(res) => access_from_status(res.status()),
+        Err(_) => HfAccess::Unknown,
+    }
+}
+
+/// Read a HEAD reply made with a token: a file or a redirect to it means access, 401 means
+/// the token was refused, and 403 means the account has not been let into the gated repo.
+fn access_from_status(status: reqwest::StatusCode) -> HfAccess {
+    if status.is_success() || status.is_redirection() {
+        HfAccess::Granted
+    } else if status == reqwest::StatusCode::UNAUTHORIZED {
+        HfAccess::TokenRejected
+    } else if status == reqwest::StatusCode::FORBIDDEN {
+        HfAccess::TermsNotAccepted
+    } else {
+        HfAccess::Unknown
+    }
+}
+
 /// The anonymous HEAD check. `None` when it gave no answer: no connection, a timeout, a
 /// server error or a rate limit.
 fn probe_gated_uncached(url: &str) -> Option<bool> {
@@ -340,6 +400,32 @@ mod tests {
         for (status, code, want) in cases {
             assert_eq!(gated_from_reply(status, code), want, "{status} {code:?}");
         }
+    }
+
+    #[test]
+    fn access_replies_tell_terms_apart_from_a_bad_token() {
+        use reqwest::StatusCode;
+        let cases = [
+            (StatusCode::OK, HfAccess::Granted),
+            (StatusCode::FOUND, HfAccess::Granted),
+            (StatusCode::TEMPORARY_REDIRECT, HfAccess::Granted),
+            (StatusCode::UNAUTHORIZED, HfAccess::TokenRejected),
+            (StatusCode::FORBIDDEN, HfAccess::TermsNotAccepted),
+            (StatusCode::NOT_FOUND, HfAccess::Unknown),
+            (StatusCode::TOO_MANY_REQUESTS, HfAccess::Unknown),
+            (StatusCode::BAD_GATEWAY, HfAccess::Unknown),
+        ];
+        for (status, want) in cases {
+            assert_eq!(access_from_status(status), want, "{status}");
+        }
+    }
+
+    #[test]
+    fn access_to_other_hosts_needs_no_check() {
+        assert_eq!(
+            access("https://example.com/m.safetensors"),
+            HfAccess::Granted
+        );
     }
 
     #[test]

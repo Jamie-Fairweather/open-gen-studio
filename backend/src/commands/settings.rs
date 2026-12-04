@@ -7,7 +7,7 @@ use crate::gpu::{
     GpuVendor, NvidiaVariant, SETTING_GPU_VENDOR, SETTING_NVIDIA_PORTABLE_OVERRIDE,
     SETTING_NVIDIA_VARIANT, SETTING_NVIDIA_VARIANT_CARD,
 };
-use crate::providers::ProviderKind;
+use crate::providers::{HfAccess, ProviderKind, TokenCheck};
 use crate::secrets::{self, TokenProvider};
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -33,6 +33,32 @@ pub struct ProviderTokenStatus {
     pub huggingface_error: Option<String>,
     /// Why the saved CivitAI API key couldn't be read from the OS credential store.
     pub civitai_error: Option<String>,
+}
+
+/// Whether the provider confirmed a token as it was saved. A token the provider refuses is
+/// never saved: `set_provider_token` fails instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum TokenSaveCheck {
+    /// The provider accepted the token.
+    Verified,
+    /// The provider could not be asked (offline, timeout, rate limit), so it was saved
+    /// unchecked; a wrong token still shows up when a download starts.
+    Unverified,
+}
+
+/// Save or refuse a token from what its provider said about it.
+fn save_decision(provider: TokenProvider, check: TokenCheck) -> Result<TokenSaveCheck, String> {
+    match check {
+        TokenCheck::Valid => Ok(TokenSaveCheck::Verified),
+        TokenCheck::Unknown => Ok(TokenSaveCheck::Unverified),
+        TokenCheck::Rejected => Err(match provider {
+            TokenProvider::HuggingFace => "Hugging Face did not accept this token. Check that you copied all of it, or create a new one at huggingface.co/settings/tokens."
+                .into(),
+            TokenProvider::CivitAi => "CivitAI did not accept this API key. Check that you copied all of it, or create a new one at civitai.com/user/account (API Keys section)."
+                .into(),
+        }),
+    }
 }
 
 /// Saved-or-not plus the read error, from one credential-store read.
@@ -126,12 +152,33 @@ pub async fn set_provider_token(
     app: AppHandle,
     provider: TokenProvider,
     value: String,
-) -> Result<(), String> {
+) -> Result<TokenSaveCheck, String> {
     run_blocking(move || {
+        // Ask the provider first, so a mistyped token fails here instead of as a late
+        // 401/403 in the download queue.
+        let check = save_decision(
+            provider,
+            crate::providers::check_token(provider_kind(provider), &value),
+        )?;
         secrets::set(provider, &value)?;
         crate::providers::set_stored_token(provider_kind(provider), secrets::get(provider)?);
         refresh_after_token_change(&app, provider);
-        Ok(())
+        Ok(check)
+    })
+    .await
+}
+
+/// For each Hugging Face file URL, whether the token downloads would use can fetch it (in
+/// the same order). Run before queueing a gated model, so a missing license acceptance or
+/// a refused token is caught before the download starts.
+#[tauri::command]
+#[specta::specta]
+pub async fn check_hf_access(urls: Vec<String>) -> Result<Vec<HfAccess>, String> {
+    run_blocking(move || {
+        Ok(urls
+            .iter()
+            .map(|url| crate::providers::hf_access(url))
+            .collect())
     })
     .await
 }
@@ -181,6 +228,22 @@ mod tests {
             saved_token_state(Err("access denied".into())),
             (false, Some("access denied".into()))
         );
+    }
+
+    #[test]
+    fn refused_tokens_are_not_saved_and_unchecked_ones_say_so() {
+        assert_eq!(
+            save_decision(TokenProvider::HuggingFace, TokenCheck::Valid),
+            Ok(TokenSaveCheck::Verified)
+        );
+        assert_eq!(
+            save_decision(TokenProvider::CivitAi, TokenCheck::Unknown),
+            Ok(TokenSaveCheck::Unverified)
+        );
+        let hf = save_decision(TokenProvider::HuggingFace, TokenCheck::Rejected).unwrap_err();
+        assert!(hf.contains("Hugging Face did not accept"), "{hf}");
+        let civitai = save_decision(TokenProvider::CivitAi, TokenCheck::Rejected).unwrap_err();
+        assert!(civitai.contains("CivitAI did not accept"), "{civitai}");
     }
 
     #[test]

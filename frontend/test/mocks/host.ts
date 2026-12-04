@@ -50,7 +50,8 @@ function defaultImpls() {
     listSettings: async () => ({}),
     getBlueprint: async (id: string) => makeBlueprintDetail({ id }),
     setSetting: async () => {},
-    setProviderToken: async () => {},
+    setProviderToken: async () => "verified" as const,
+    checkHfAccess: async (urls: string[]) => urls.map(() => "unknown" as const),
     clearProviderToken: async () => {},
     providerTokenStatus: async () => ({
       huggingface: false,

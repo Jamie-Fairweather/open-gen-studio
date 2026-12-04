@@ -37,6 +37,7 @@ export {
   selectUpscaleInstallingId,
   selectUpscaleQueuedIds,
   selectUpscalePendingIds,
+  selectUpscaleBusyIds,
 } from "./select-install"
 export {
   selectStudioLabel,

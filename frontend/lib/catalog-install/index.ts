@@ -4,20 +4,28 @@ export type {
   CatalogInstallHost,
   CatalogRow,
   DownloadSnapshotLike,
+  GatedRepo,
   GateNeed,
+  PendingInstall,
   PlanCatalogInstallInput,
   PlanCatalogInstallResult,
   TokenStatus,
 } from "./types"
 export { collectGatedRepos } from "./gated-repos"
-export { planCatalogInstall } from "./plan"
+export { planCatalogInstall, tokenStatusFrom } from "./plan"
 export {
   downloadSpecFor,
   startCatalogInstall,
   type CatalogInstallResult,
 } from "./start"
 export { notifyUninstallSummary, uninstallToastDescription } from "./uninstall"
-export { catalogGatePatch } from "./apply-gate"
+export { CLOSED_INSTALL_GATE, catalogGatePatch } from "./apply-gate"
+export {
+  parseAcceptedRepos,
+  SETTING_HF_TERMS_ACCEPTED,
+  withAcceptedRepos,
+  withoutAcceptedRepos,
+} from "./gated-acks"
 export {
   addPendingUpscaleId,
   dropPendingUpscaleId,

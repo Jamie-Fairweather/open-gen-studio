@@ -8,6 +8,9 @@ use std::time::Duration;
 
 pub const SETTING_CIVITAI_TOKEN: &str = "civitai_api_key";
 
+/// Answers with the key's account when the key works, and 401 when it does not.
+pub(super) const WHOAMI_URL: &str = "https://civitai.com/api/v1/me";
+
 static STORED_TOKEN: Mutex<Option<String>> = Mutex::new(None);
 
 pub fn is_url(url: &str) -> bool {

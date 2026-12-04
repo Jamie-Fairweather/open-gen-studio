@@ -1,25 +1,34 @@
-import type { CatalogGatePatch, CatalogRow, GateNeed } from "./types"
+import type { CatalogGatePatch, GateNeed, PendingInstall } from "./types"
 
-/** Map a gate need + pending row onto Catalog dialog / pending-id state. */
+/** Store write that closes every gate dialog and forgets the row that was waiting. */
+export const CLOSED_INSTALL_GATE: CatalogGatePatch = {
+  pendingInstall: null,
+  hfTokenDialogOpen: false,
+  civitaiTokenDialogOpen: false,
+  gatedModelDialogOpen: false,
+  gatedModelRepos: [],
+}
+
+/**
+ * Open the dialog `need` asks for and make `pending` the one row waiting on it. The other
+ * gate dialogs close, so an older pending row can never be resumed by a later confirm.
+ */
 export function catalogGatePatch(
   need: GateNeed,
-  pending: CatalogRow
+  pending: PendingInstall
 ): CatalogGatePatch {
-  const pendingIds: CatalogGatePatch =
-    pending.kind === "blueprint"
-      ? { pendingInstallId: pending.id }
-      : pending.kind === "lora"
-        ? { pendingLoraInstall: { id: pending.id, arch: pending.arch } }
-        : {}
-
+  const patch: CatalogGatePatch = {
+    ...CLOSED_INSTALL_GATE,
+    pendingInstall: pending,
+  }
   switch (need.type) {
     case "hf-token":
-      return { ...pendingIds, hfTokenDialogOpen: true }
+      return { ...patch, hfTokenDialogOpen: true }
     case "civitai-token":
-      return { ...pendingIds, civitaiTokenDialogOpen: true }
+      return { ...patch, civitaiTokenDialogOpen: true }
     case "gated-terms":
       return {
-        ...pendingIds,
+        ...patch,
         gatedModelRepos: need.repos,
         gatedModelDialogOpen: true,
       }

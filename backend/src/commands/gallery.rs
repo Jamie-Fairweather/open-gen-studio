@@ -387,6 +387,36 @@ mod tests {
     }
 
     #[test]
+    fn empty_day_or_job_folders_outside_the_gallery_are_kept() {
+        let (dir, roots) = temp_data_dir();
+        // Empty folders named like a day folder and a legacy job folder, outside the roots.
+        let day = dir.join("models").join("2026-12-04");
+        let job = dir.join("job-1");
+        fs::create_dir_all(&day).unwrap();
+        fs::create_dir_all(&job).unwrap();
+        let item = GalleryItem {
+            id: "g1".into(),
+            job_id: Some("job-1".into()),
+            path: job.join("gone.png").to_string_lossy().into_owned(),
+            thumbnail_path: Some(day.join("gone.thumb.jpg").to_string_lossy().into_owned()),
+            metadata_json: "{}".into(),
+            created_at: 0,
+        };
+
+        remove_gallery_files_with(&item, &roots, |_| Ok(()));
+
+        assert!(
+            day.is_dir(),
+            "an empty day folder outside the gallery stays"
+        );
+        assert!(
+            job.is_dir(),
+            "an empty job folder outside the gallery stays"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn dot_dot_paths_that_leave_the_gallery_are_refused() {
         let (dir, roots) = temp_data_dir();
         fs::write(dir.join("app.db"), b"db").unwrap();

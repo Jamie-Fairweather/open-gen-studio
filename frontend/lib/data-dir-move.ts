@@ -1,14 +1,14 @@
 /** Shared client state for the blocking data-folder move overlay. */
 
+import type { DataDirProgress, DataDirStage } from "@/lib/host/types"
+
 /**
- * Move progress for the blocking overlay; `stage` is a free string, not a closed
- * enum. While `stage` is `"copying"`, `current` / `total` are bytes.
+ * Move progress for the blocking overlay: the host's `data-dir://progress` payload, plus
+ * `restart`, which only the overlay sets (the move finished but the app could not restart
+ * itself). While `stage` is `"copying"`, `current` / `total` are bytes.
  */
-export type DataDirMoveProgress = {
-  stage: string
-  message: string
-  current: number
-  total: number
+export type DataDirMoveProgress = Omit<DataDirProgress, "stage"> & {
+  stage: DataDirStage | "restart"
 }
 
 type Listener = () => void

@@ -1,12 +1,23 @@
 use crate::archive_zip;
 use crate::comfy;
 use crate::download::{self, StepError};
+use crate::ipc::{InstallStage, UpscaleUpdated};
 use crate::pins::{self, NodePin, MANAGED_NODES, NODE_PIN_MARKER};
 use crate::process_cmd;
 use crate::upscale::types::{UpscaleProgress, SUPIR_NODE_NAME, USDU_NODE_NAME};
 use std::fs;
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
+use tauri_specta::Event;
+
+fn emit_progress(app: &AppHandle, model_id: &str, stage: InstallStage, message: String) {
+    let _ = UpscaleProgress {
+        model_id: model_id.into(),
+        stage,
+        message,
+    }
+    .emit(app);
+}
 
 pub(crate) fn custom_nodes_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let portable = comfy::live_portable_root_for_app(app).map_err(|_| {
@@ -276,14 +287,11 @@ pub fn ensure_pinned_custom_node(app: &AppHandle, pin: &NodePin) -> Result<(), S
         }
     }
 
-    let _ = app.emit(
-        "upscale://progress",
-        UpscaleProgress {
-            model_id: pin.id.into(),
-            stage: "download".into(),
-            message: format!("Installing {label}…"),
-            filename: None,
-        },
+    emit_progress(
+        app,
+        pin.id,
+        InstallStage::Download,
+        format!("Installing {label}…"),
     );
 
     let mut errors: Vec<String> = Vec::new();
@@ -317,16 +325,8 @@ pub fn ensure_pinned_custom_node(app: &AppHandle, pin: &NodePin) -> Result<(), S
         ));
     }
 
-    let _ = app.emit(
-        "upscale://progress",
-        UpscaleProgress {
-            model_id: pin.id.into(),
-            stage: "done".into(),
-            message: format!("{label} ready"),
-            filename: None,
-        },
-    );
-    let _ = app.emit("upscale://updated", pin.id);
+    emit_progress(app, pin.id, InstallStage::Done, format!("{label} ready"));
+    let _ = UpscaleUpdated(pin.id.into()).emit(app);
     Ok(())
 }
 
@@ -486,14 +486,11 @@ pub(crate) fn install_supir_python_deps(app: &AppHandle) -> Result<(), String> {
         .to_str()
         .ok_or("invalid staged SUPIR requirements path")?;
 
-    let _ = app.emit(
-        "upscale://progress",
-        UpscaleProgress {
-            model_id: "supir".into(),
-            stage: "download".into(),
-            message: "Installing Python dependencies…".into(),
-            filename: None,
-        },
+    emit_progress(
+        app,
+        "supir",
+        InstallStage::Download,
+        "Installing Python dependencies…".into(),
     );
 
     // Killed (with what it started) when the job is paused or cancelled.

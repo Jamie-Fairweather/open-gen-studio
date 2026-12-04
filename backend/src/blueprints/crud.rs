@@ -1,6 +1,8 @@
+use crate::ipc::BlueprintsUpdated;
 use std::fs;
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
+use tauri_specta::Event;
 
 use crate::download;
 use crate::model_assets::InstalledModels;
@@ -85,7 +87,7 @@ pub fn set_user_blueprint_thumbnail(
 ) -> Result<String, String> {
     let dir = existing_user_pack(app, id)?;
     let path = crate::thumbnails::write_in_dir(&dir, &bytes, ext)?;
-    let _ = app.emit("blueprints://updated", id);
+    let _ = BlueprintsUpdated(id.to_string()).emit(app);
     Ok(path_for_asset_protocol(path))
 }
 
@@ -93,7 +95,7 @@ pub fn set_user_blueprint_thumbnail(
 pub fn clear_user_blueprint_thumbnail(app: &AppHandle, id: &str) -> Result<(), String> {
     let dir = existing_user_pack(app, id)?;
     crate::thumbnails::clear_in_dir(&dir)?;
-    let _ = app.emit("blueprints://updated", id);
+    let _ = BlueprintsUpdated(id.to_string()).emit(app);
     Ok(())
 }
 
@@ -283,7 +285,7 @@ pub fn save_user_blueprint(
         let _ = fs::remove_file(&legacy);
     }
 
-    let _ = app.emit("blueprints://updated", id);
+    let _ = BlueprintsUpdated(id.to_string()).emit(app);
     Ok(dir)
 }
 
@@ -363,7 +365,7 @@ pub fn delete_user_blueprint(app: &AppHandle, id: &str) -> Result<UninstallSumma
     // Remove weights while this pack still exists, so it is the target and not a protector.
     let summary = super::uninstall::uninstall_models(app, id)?;
     fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
-    let _ = app.emit("blueprints://updated", id);
+    let _ = BlueprintsUpdated(id.to_string()).emit(app);
     Ok(summary)
 }
 

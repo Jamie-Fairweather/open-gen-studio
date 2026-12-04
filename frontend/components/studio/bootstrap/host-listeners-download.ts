@@ -57,38 +57,38 @@ export function registerDownloadListeners(
     getStore().setDownloadSpeedBps(bps)
   })
 
-  void onDownloadManager((snap) => {
-    getStore().setDownloadSnapshot(snap)
-    const runtimePending =
-      snap.active?.kind === "runtime" ||
-      snap.queued.some((j) => j.kind === "runtime")
-    if (!runtimePending) {
-      const failedRuntime = [...snap.history]
-        .reverse()
-        .find((j) => j.kind === "runtime" && j.status === "error")
-      if (failedRuntime) {
-        // Closing mid-extract can miss runtimes://progress; clear busy from the job.
-        getStore().setRuntimeBusy(false)
-        if (failedRuntime.error) {
-          getStore().setRuntimeMessage(failedRuntime.error)
+  handles.add(
+    onDownloadManager((snap) => {
+      getStore().setDownloadSnapshot(snap)
+      const runtimePending =
+        snap.active?.kind === "runtime" ||
+        snap.queued.some((j) => j.kind === "runtime")
+      if (!runtimePending) {
+        const failedRuntime = [...snap.history]
+          .reverse()
+          .find((j) => j.kind === "runtime" && j.status === "error")
+        if (failedRuntime) {
+          // Closing mid-extract can miss runtimes://progress; clear busy from the job.
+          getStore().setRuntimeBusy(false)
+          if (failedRuntime.error) {
+            getStore().setRuntimeMessage(failedRuntime.error)
+          }
         }
       }
-    }
-    // No warm-start here: snapshots arrive every ~800 ms during any download, and a start
-    // from them would undo the user's Stop. Install "done" (runtimes://progress) warms it.
-  }).then((u) => {
-    handles.unlistenDownloadManager = u
-  })
+      // No warm-start here: snapshots arrive every ~800 ms during any download, and a start
+      // from them would undo the user's Stop. Install "done" (runtimes://progress) warms it.
+    })
+  )
 
-  void onDownloadProgress((p) => {
-    speedTracker.update(p)
-    // The download manager runs one job at a time; only the ComfyUI install's own files
-    // belong on the ComfyUI card, not LoRA / Blueprint / upscaler downloads.
-    if (getStore().downloadSnapshot.active?.kind !== "runtime") return
-    getStore().setRuntimeMessage(
-      runtimeDownloadMessage(p, speedTracker.getEmaSpeed())
-    )
-  }).then((u) => {
-    handles.unlistenDownload = u
-  })
+  handles.add(
+    onDownloadProgress((p) => {
+      speedTracker.update(p)
+      // The download manager runs one job at a time; only the ComfyUI install's own files
+      // belong on the ComfyUI card, not LoRA / Blueprint / upscaler downloads.
+      if (getStore().downloadSnapshot.active?.kind !== "runtime") return
+      getStore().setRuntimeMessage(
+        runtimeDownloadMessage(p, speedTracker.getEmaSpeed())
+      )
+    })
+  )
 }

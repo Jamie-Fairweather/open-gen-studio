@@ -3,56 +3,72 @@ export type {
   Blueprint,
   BlueprintControl,
   BlueprintDetail,
+  BlueprintProbe,
   BlueprintProgress,
   ComfyStatus,
   DataDirInfo,
+  DataDirProgress,
+  DataDirStage,
   DownloadJobView,
+  DownloadKind,
   DownloadProgress,
   DownloadProgressStatus,
   DownloadSnapshot,
   DownloadSpec,
+  DownloadStatus,
+  DownloadStepKind,
   DownloadStepView,
   EnsureOpts,
   EnsureResult,
+  EnsureStatus,
   GalleryItem,
+  GalleryMetadata,
   GalleryPage,
+  GenerateParams,
   GpuAdapter,
   GpuInfo,
   GpuVendor,
   NvidiaVariant,
   PortableKind,
+  InstallStage,
   Job,
   JobHistoryItem,
   JobHistoryPage,
+  JobKind,
   JobProgress,
   JobQueueItem,
   JobQueueSnapshot,
+  JobStage,
+  JobStatus,
   LoraPack,
   LoraProgress,
   LoraVariantInfo,
   ModelFileEntry,
   PageCursor,
   PinStatus,
+  ProbeStage,
   PromptToolResult,
   PromptToolsProgress,
+  PromptToolsStage,
   PromptToolWeightInfo,
   RecipeCapabilities,
   ResolvedModelUrl,
   RuntimeInstall,
   RuntimePinsStatus,
   RuntimeProgress,
+  RuntimeStage,
   SetDataDirResult,
   SystemSpecs,
   UpscaleKind,
   UpscaleModelInfo,
   UpscaleProgress,
+  UpscaleRequest,
 } from "@/lib/generated/bindings"
 
 import type {
   Blueprint,
   BlueprintModelInfo,
   ProviderKind,
-  UpscaleKind,
 } from "@/lib/generated/bindings"
 
 /** Official catalog row — same shape as `Blueprint`, source is always official. */
@@ -92,17 +108,4 @@ export type BlueprintSource = "official" | "user"
 export type LoraStackEntry = {
   id: string
   strength: number
-}
-
-/** Generate refine payload - host resolves modelId → filename. */
-export type UpscaleGenerateValue = {
-  modelId: string
-  usdu: boolean
-  filename?: string
-  scale?: number
-  kind?: UpscaleKind
-  /** USDU enlarge factor - 2 or 4. */
-  usduScale?: 2 | 4
-  usduSteps?: number
-  usduDenoise?: number
 }

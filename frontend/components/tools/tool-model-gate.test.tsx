@@ -343,7 +343,7 @@ describe("ToolModelGate", () => {
             {
               id: "s1",
               idx: 0,
-              stepKind: "shell",
+              stepKind: "pip",
               label: "Prep",
               status: "running",
               bytesDone: 0,

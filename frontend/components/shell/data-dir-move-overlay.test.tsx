@@ -200,7 +200,7 @@ describe("DataDirMoveOverlay", () => {
     unmount()
     act(() => {
       host.emitProgress({
-        stage: "moving",
+        stage: "copying",
         message: "late",
         current: 1,
         total: 1,
@@ -223,7 +223,7 @@ describe("DataDirMoveOverlay", () => {
     const { rerender } = render(<DataDirMoveOverlay />)
     act(() => {
       updateDataDirMove({
-        stage: "moving",
+        stage: "copying",
         message: "Copying…",
         current: 1,
         total: 2,

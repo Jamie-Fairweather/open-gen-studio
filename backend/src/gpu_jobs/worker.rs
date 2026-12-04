@@ -59,10 +59,11 @@ fn fail_if_still_running(db: &Mutex<Db>, job_id: &str) {
 mod tests {
     use super::*;
     use crate::db::job_tests::{shared_db_with, walk};
+    use crate::db::JobKind;
 
     #[test]
     fn a_crashed_finish_fails_a_running_job_but_not_a_finished_one() {
-        let (t, ids) = shared_db_with(&["generate", "generate"]);
+        let (t, ids) = shared_db_with(&[JobKind::Generate, JobKind::Generate]);
         {
             let db = t.db.lock().unwrap();
             walk(&db, &ids[0], &[JobStatus::Running]);

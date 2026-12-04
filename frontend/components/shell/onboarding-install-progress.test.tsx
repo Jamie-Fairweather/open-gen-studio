@@ -18,7 +18,7 @@ function step(
     id: string
     label: string
   }
-) {
+): DownloadJobView["steps"][number] {
   return {
     idx: 0,
     stepKind: "http",

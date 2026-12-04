@@ -111,7 +111,6 @@ vi.mock("@/components/studio/store", async () => {
 
 import { notifyHostError } from "@/lib/host-error"
 import {
-  notifyDismiss,
   notifyError,
   notifyInfo,
   notifyProgress,
@@ -119,6 +118,7 @@ import {
   notifyUpdate,
 } from "@/lib/notify"
 import { createTestStudioStore } from "@/test/create-test-store"
+import { makeLoraPack } from "@/test/fixtures"
 import { cleanupHostListeners, registerHostListeners } from "./host-listeners"
 import { blueprintSession } from "@/lib/blueprint-session/state"
 import { useStudioStore } from "@/components/studio/store"
@@ -141,9 +141,11 @@ describe("registerHostListeners", () => {
     expect(store.getState().blueprints).toHaveLength(1)
     cbs.bpProgress.emit({ stage: "done", message: "ok" })
     cbs.bpProgress.emit({ stage: "error", message: "e" })
-    cbs.bpProgress.emit({ stage: "cancelled" })
     cbs.bpProgress.emit({ stage: "download", message: "dl" })
-    expect(notifyDismiss).toHaveBeenCalled()
+    expect(notifyHostError).toHaveBeenCalledWith(
+      "e",
+      "Blueprint install failed"
+    )
     cbs.bpUpdated.emit()
     await vi.waitFor(() => expect(cbs.listBlueprints).toHaveBeenCalled())
     cbs.listBlueprints.mockRejectedValueOnce(new Error("bp"))
@@ -398,14 +400,11 @@ describe("registerHostListeners", () => {
     cbs.promptTools.emit({ message: "e", stage: "error" })
 
     cbs.loraProgress.emit({ stage: "error", message: "e" })
-    cbs.loraProgress.emit({ stage: "progress", message: "p" })
-    cbs.loraProgress.emit({ stage: "done", loraId: "l", arch: "flux" })
-    cbs.listLoras.mockRejectedValueOnce(new Error("x"))
+    cbs.loraProgress.emit({ stage: "download", message: "p" })
     cbs.loraProgress.emit({ stage: "done", loraId: "l", arch: "flux" })
     await Promise.resolve()
 
     cleanupHostListeners(handles)
-    cleanupHostListeners({})
     expect(notifySuccess).toHaveBeenCalled()
     expect(notifyInfo).toHaveBeenCalled()
 
@@ -424,6 +423,57 @@ describe("registerHostListeners", () => {
       true
     )
     cleanupHostListeners(handles2)
+  })
+
+  it("reloads the LoRA and upscale catalogs once per install, on *://updated only", async () => {
+    const store = createTestStudioStore()
+    store.setState({
+      loraPacks: [makeLoraPack({ id: "l1", name: "Film Grain" })],
+    })
+    const handles = registerHostListeners(() => store.getState())
+    await vi.waitFor(() => expect(cbs.loraProgress.get()).toBeTruthy())
+    cbs.listLoras.mockClear()
+    cbs.listUpscalers.mockClear()
+
+    // What the host sends for one successful install: `done`, then `updated`.
+    cbs.loraProgress.emit({
+      loraId: "l1",
+      arch: "flux",
+      stage: "done",
+      message: "Ready",
+    })
+    cbs.loras.emit("l1")
+    cbs.upscaleProgress.emit({ modelId: "u1", stage: "done", message: "Ready" })
+    cbs.upscalers.emit("u1")
+    await Promise.resolve()
+
+    expect(cbs.listLoras).toHaveBeenCalledTimes(1)
+    expect(cbs.listUpscalers).toHaveBeenCalledTimes(1)
+    // The toast names the pack and the arch, not their ids.
+    expect(notifySuccess).toHaveBeenCalledWith(
+      "LoRA ready",
+      "Film Grain · Flux.1"
+    )
+    cleanupHostListeners(handles)
+  })
+
+  it("stops listeners that finish registering after cleanup (StrictMode remount)", async () => {
+    const store = createTestStudioStore()
+    // Cleanup runs before any `listen` resolves, as under StrictMode.
+    const handles = registerHostListeners(() => store.getState())
+    cleanupHostListeners(handles)
+    await vi.waitFor(() => expect(cbs.gallery.on).toHaveBeenCalled())
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(cbs.gallery.get()).toBeNull()
+    expect(cbs.jobProgress.get()).toBeNull()
+    expect(cbs.runtimes.get()).toBeNull()
+
+    // A second mount owns the only live listeners.
+    const again = registerHostListeners(() => store.getState())
+    await vi.waitFor(() => expect(cbs.gallery.get()).toBeTruthy())
+    cleanupHostListeners(again)
+    expect(cbs.gallery.get()).toBeNull()
   })
 
   it("clears runtimeBusy when a runtime download job fails", async () => {

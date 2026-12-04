@@ -3,6 +3,7 @@ use crate::blueprints;
 use crate::db::Job;
 use crate::generate;
 use crate::gpu_jobs::{self, JobKind};
+use crate::ipc::GenerateParams;
 use tauri::AppHandle;
 
 /// Queue a generate job: returns immediately; the GPU worker runs it when its turn comes.
@@ -36,11 +37,11 @@ fn queue_generate(
     // A missing LoRA or upscaler would fail only once the job's turn came.
     generate::check_models_installed(app, &blueprint_id, &values)?;
 
-    let params = serde_json::json!({
-        "blueprintId": blueprint_id,
-        "values": values,
-    })
-    .to_string();
+    let params = GenerateParams {
+        blueprint_id,
+        values: values.into(),
+    }
+    .to_json();
 
     let label = if detail.name.is_empty() {
         "Generate image".into()

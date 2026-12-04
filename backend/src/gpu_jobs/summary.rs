@@ -1,7 +1,8 @@
 //! Labels and one-line summaries of GPU jobs for the queue and History.
 
 use crate::blueprints;
-use crate::db::Job;
+use crate::db::{Job, JobKind};
+use crate::ipc::GenerateParams;
 use std::collections::HashMap;
 use tauri::AppHandle;
 
@@ -12,23 +13,24 @@ pub fn label_for_job_cached(
     job: &Job,
     cache: &mut HashMap<String, String>,
 ) -> String {
-    if job.kind == "generate" {
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&job.params_json) {
-            if let Some(id) = v.get("blueprintId").and_then(|x| x.as_str()) {
-                if let Some(name) = cache.get(id) {
+    match job.kind {
+        JobKind::Generate => {
+            if let Ok(params) = GenerateParams::parse(&job.params_json) {
+                let id = params.blueprint_id;
+                if let Some(name) = cache.get(&id) {
                     return name.clone();
                 }
-                if let Ok(detail) = blueprints::get_detail(app, id) {
+                if let Ok(detail) = blueprints::get_detail(app, &id) {
                     if !detail.name.is_empty() {
-                        cache.insert(id.to_string(), detail.name.clone());
+                        cache.insert(id, detail.name.clone());
                         return detail.name;
                     }
                 }
             }
+            "Generate image".into()
         }
-        return "Generate image".into();
+        JobKind::PromptTool => prompt_tool_label(&job.params_json).into(),
     }
-    prompt_tool_label(&job.params_json).into()
 }
 
 /// "Image to Prompt" / "Prompt Enhancer" from a Prompt Tools job's params.
@@ -62,15 +64,15 @@ fn json_num(v: &serde_json::Value) -> Option<i64> {
 }
 
 /// Prompt and settings lines for a queue chip, from a job's stored params.
-pub(super) fn summarize_params(kind: &str, params_json: &str) -> (Option<String>, Option<String>) {
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(params_json) else {
-        return (None, None);
-    };
-    if kind == "generate" {
-        let values = v
-            .get("values")
-            .cloned()
-            .unwrap_or_else(|| serde_json::json!({}));
+pub(super) fn summarize_params(
+    kind: JobKind,
+    params_json: &str,
+) -> (Option<String>, Option<String>) {
+    if kind == JobKind::Generate {
+        let Ok(GenerateParams { values, .. }) = GenerateParams::parse(params_json) else {
+            return (None, None);
+        };
+        let values = values.0;
         let prompt = values
             .get("prompt")
             .and_then(|p| p.as_str())
@@ -95,6 +97,9 @@ pub(super) fn summarize_params(kind: &str, params_json: &str) -> (Option<String>
     }
 
     // Prompt tools
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(params_json) else {
+        return (None, None);
+    };
     let prompt = v
         .get("prompt")
         .and_then(|p| p.as_str())
@@ -134,7 +139,7 @@ mod tests {
     #[test]
     fn generate_summary_shows_prompt_size_and_seed() {
         let params = r#"{"blueprintId":"b","values":{"prompt":" a cat ","width":1024,"height":"768","seed":7}}"#;
-        let (prompt, meta) = summarize_params("generate", params);
+        let (prompt, meta) = summarize_params(JobKind::Generate, params);
         assert_eq!(prompt.as_deref(), Some("a cat"));
         assert_eq!(meta.as_deref(), Some("1024×768 · seed 7"));
     }
@@ -144,7 +149,7 @@ mod tests {
         let image = r#"{"imagePath":"C:/tmp/photo.png","format":"flux"}"#;
         assert_eq!(prompt_tool_label(image), "Image to Prompt");
         assert_eq!(
-            summarize_params("prompt-tool", image).1.as_deref(),
+            summarize_params(JobKind::PromptTool, image).1.as_deref(),
             Some("flux · photo.png")
         );
         assert_eq!(

@@ -10,15 +10,42 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
 pub const ENGINE: &str = "comfyui";
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+/// What a `runtimes://progress` event reports about installing or running ComfyUI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "kebab-case")]
+pub enum RuntimeStage {
+    /// Unpacking (or re-unpacking) the portable.
+    Extract,
+    /// Writing model paths, restoring custom nodes, installing extensions.
+    Configure,
+    /// Installing Python packages (pip, the Visual C++ runtime).
+    PythonDeps,
+    /// The install finished.
+    Done,
+    /// Starting ComfyUI (or repairing it before a start).
+    Start,
+    /// ComfyUI answered and is ready for jobs.
+    Ready,
+    /// ComfyUI stopped by itself after it was running; `message` ends with its log tail.
+    Exited,
+    /// An install step or a start failed; `message` says why.
+    Error,
+}
+
+/// `runtimes://progress` payload: ComfyUI install and start ticks.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
+#[tauri_specta(event_name = "runtimes://progress")]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeProgress {
+    /// Runtime engine (`comfyui`).
     pub engine: String,
-    pub stage: String,
+    /// What happened.
+    pub stage: RuntimeStage,
+    /// Status line for the ComfyUI card.
     pub message: String,
 }
 
@@ -67,15 +94,14 @@ pub(crate) fn now_secs() -> i64 {
         .unwrap_or(0)
 }
 
-pub(crate) fn emit_progress(app: &AppHandle, stage: &str, message: &str) {
-    let _ = app.emit(
-        "runtimes://progress",
-        RuntimeProgress {
-            engine: ENGINE.into(),
-            stage: stage.into(),
-            message: message.into(),
-        },
-    );
+pub(crate) fn emit_progress(app: &AppHandle, stage: RuntimeStage, message: &str) {
+    use tauri_specta::Event;
+    let _ = RuntimeProgress {
+        engine: ENGINE.into(),
+        stage,
+        message: message.into(),
+    }
+    .emit(app);
 }
 
 /// Pin marker body: `{version}|{portable_kind}` e.g. `v0.28.0|nvidia_cu126`.

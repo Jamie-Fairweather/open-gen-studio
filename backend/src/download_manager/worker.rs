@@ -1,16 +1,21 @@
-use crate::comfy;
+use crate::blueprints::BlueprintProgress;
+use crate::comfy::{self, RuntimeProgress, RuntimeStage};
 use crate::commands::AppState;
-use crate::db::{Db, DownloadStepRow};
+use crate::db::{Db, DownloadKind, DownloadStatus, DownloadStepKind, DownloadStepRow};
 use crate::download::{JobControl, StepError};
+use crate::ipc::{BlueprintsUpdated, InstallStage, LoraProgress, LorasUpdated, UpscaleUpdated};
+use crate::prompt_tools;
 use crate::providers;
+use crate::recipe::RecipeArch;
 use crate::relocating;
-use serde_json::json;
+use crate::upscale::UpscaleProgress;
 use std::any::Any;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
+use tauri_specta::Event;
 
 use super::api::emit_snapshot;
 use super::control;
@@ -18,101 +23,102 @@ use super::runtime_job;
 use super::steps::run_step;
 use super::HISTORY_KEEP;
 
-fn parse_lora_job_key(job_key: &str) -> Option<(&str, &str)> {
-    let rest = job_key.strip_prefix("lora:")?;
-    rest.split_once(':')
+/// The pack id and arch in a LoRA job key (`lora:{id}:{arch}`).
+fn parse_lora_job_key(job_key: &str) -> Option<(&str, RecipeArch)> {
+    let (id, arch) = job_key.strip_prefix("lora:")?.rsplit_once(':')?;
+    Some((id, RecipeArch::parse(arch)?))
 }
 
-fn emit_kind_success(app: &AppHandle, kind: &str, job_key: &str) {
-    if kind == "lora" {
-        if let Some((id, arch)) = parse_lora_job_key(job_key) {
-            let _ = app.emit(
-                "loras://progress",
-                json!({
-                    "loraId": id,
-                    "arch": arch,
-                    "stage": "done",
-                    "message": format!("Ready: {id} ({arch})"),
-                }),
-            );
-            let _ = app.emit("loras://updated", id);
+/// Tell the screens a job finished. The `*://updated` event is what makes them reload a
+/// catalog; the `done` progress event only says it is ready.
+fn emit_kind_success(app: &AppHandle, kind: DownloadKind, job_key: &str) {
+    match kind {
+        DownloadKind::Lora => {
+            if let Some((id, arch)) = parse_lora_job_key(job_key) {
+                let _ = LoraProgress {
+                    lora_id: id.into(),
+                    arch,
+                    stage: InstallStage::Done,
+                    message: "Ready".into(),
+                }
+                .emit(app);
+                let _ = LorasUpdated(id.into()).emit(app);
+            }
         }
-    } else if kind == "blueprint" {
-        if let Some(id) = job_key.strip_prefix("blueprint:") {
-            let _ = app.emit("blueprints://updated", id);
+        DownloadKind::Blueprint => {
+            if let Some(id) = job_key.strip_prefix("blueprint:") {
+                let _ = BlueprintsUpdated(id.into()).emit(app);
+            }
         }
-    } else if kind == "upscale" {
-        if let Some(id) = job_key.strip_prefix("upscale:") {
-            let _ = app.emit(
-                "upscale://progress",
-                json!({
-                    "modelId": id,
-                    "stage": "done",
-                    "message": format!("Ready: {id}"),
-                }),
-            );
-            let _ = app.emit("upscale://updated", id);
+        DownloadKind::Upscale => {
+            if let Some(id) = job_key.strip_prefix("upscale:") {
+                let _ = UpscaleProgress {
+                    model_id: id.into(),
+                    stage: InstallStage::Done,
+                    message: "Ready".into(),
+                }
+                .emit(app);
+                let _ = UpscaleUpdated(id.into()).emit(app);
+            }
         }
-    } else if kind == "runtime" {
-        let ver = comfy::pinned_version();
-        let _ = app.emit(
-            "runtimes://progress",
-            comfy::RuntimeProgress {
+        DownloadKind::Runtime => {
+            let ver = comfy::pinned_version();
+            let _ = RuntimeProgress {
                 engine: comfy::ENGINE.into(),
-                stage: "done".into(),
+                stage: RuntimeStage::Done,
                 message: format!("ComfyUI {ver} installed"),
-            },
-        );
+            }
+            .emit(app);
+        }
+        // The install itself sends `done` (`prompt_tools::ensure_provider`).
+        DownloadKind::PromptTools => {}
     }
 }
 
-fn emit_kind_failure(app: &AppHandle, kind: &str, job_key: &str, err: &str) {
-    if kind == "lora" {
-        if let Some((id, arch)) = parse_lora_job_key(job_key) {
-            let _ = app.emit(
-                "loras://progress",
-                json!({
-                    "loraId": id,
-                    "arch": arch,
-                    "stage": "error",
-                    "message": err,
-                }),
-            );
+/// Tell the screens a job failed, so each card can show its own error.
+fn emit_kind_failure(app: &AppHandle, kind: DownloadKind, job_key: &str, err: &str) {
+    match kind {
+        DownloadKind::Lora => {
+            if let Some((id, arch)) = parse_lora_job_key(job_key) {
+                let _ = LoraProgress {
+                    lora_id: id.into(),
+                    arch,
+                    stage: InstallStage::Error,
+                    message: err.into(),
+                }
+                .emit(app);
+            }
         }
-    } else if kind == "blueprint" {
-        if let Some(id) = job_key.strip_prefix("blueprint:") {
-            let _ = app.emit(
-                "blueprints://progress",
-                json!({
-                    "blueprintId": id,
-                    "stage": "error",
-                    "message": err,
-                    "modelIndex": 0,
-                    "modelTotal": 0,
-                }),
-            );
+        DownloadKind::Blueprint => {
+            if let Some(id) = job_key.strip_prefix("blueprint:") {
+                let _ = BlueprintProgress {
+                    blueprint_id: id.into(),
+                    stage: InstallStage::Error,
+                    message: err.into(),
+                }
+                .emit(app);
+            }
         }
-    } else if kind == "upscale" {
-        if let Some(id) = job_key.strip_prefix("upscale:") {
-            let _ = app.emit(
-                "upscale://progress",
-                json!({
-                    "modelId": id,
-                    "stage": "error",
-                    "message": err,
-                }),
-            );
+        DownloadKind::Upscale => {
+            if let Some(id) = job_key.strip_prefix("upscale:") {
+                let _ = UpscaleProgress {
+                    model_id: id.into(),
+                    stage: InstallStage::Error,
+                    message: err.into(),
+                }
+                .emit(app);
+            }
         }
-    } else if kind == "runtime" {
-        // Closing mid-extract leaves runtimeBusy stuck unless the UI sees this.
-        let _ = app.emit(
-            "runtimes://progress",
-            comfy::RuntimeProgress {
+        DownloadKind::PromptTools => prompt_tools::emit_install_error(app, err),
+        DownloadKind::Runtime => {
+            // Closing mid-extract leaves runtimeBusy stuck unless the UI sees this.
+            let _ = RuntimeProgress {
                 engine: comfy::ENGINE.into(),
-                stage: "error".into(),
-                message: err.to_string(),
-            },
-        );
+                stage: RuntimeStage::Error,
+                message: err.into(),
+            }
+            .emit(app);
+        }
     }
 }
 
@@ -121,8 +127,8 @@ fn emit_kind_failure(app: &AppHandle, kind: &str, job_key: &str, err: &str) {
 /// returned: it is the only form of the error that may be emitted.
 fn record_failure(db: &Db, job_id: &str, step_id: &str, err: &str) -> String {
     let err = providers::redact(err);
-    let _ = db.update_download_step_status(step_id, "error", Some(&err), None, None);
-    let _ = db.update_download_job_status(job_id, "error", Some(&err));
+    let _ = db.update_download_step_status(step_id, DownloadStatus::Error, Some(&err), None, None);
+    let _ = db.update_download_job_status(job_id, DownloadStatus::Error, Some(&err));
     let _ = db.prune_download_history(HISTORY_KEEP);
     err
 }
@@ -213,7 +219,9 @@ fn worker_pass(app: &AppHandle) {
     if !relocating::is_held() {
         let state = app.state::<AppState>();
         if let Ok(db) = state.db.lock() {
-            if let Ok(running) = db.list_download_jobs_by_status(&["running", "paused"]) {
+            if let Ok(running) =
+                db.list_download_jobs_by_status(&[DownloadStatus::Running, DownloadStatus::Paused])
+            {
                 drop(db);
                 for job in running {
                     super::steps::seed_http_totals(app, &job.id);
@@ -234,7 +242,9 @@ pub(crate) fn run_next_job(app: &AppHandle) {
             return;
         };
         // Only queued jobs; a paused one waits for Resume.
-        let queued = db.list_download_jobs_by_status(&["queued"]).ok();
+        let queued = db
+            .list_download_jobs_by_status(&[DownloadStatus::Queued])
+            .ok();
         queued.and_then(|v| v.into_iter().next())
     };
     let Some(job) = job else {
@@ -255,7 +265,7 @@ pub(crate) fn run_next_job(app: &AppHandle) {
     };
     emit_snapshot(app);
 
-    let is_runtime = job.kind == "runtime";
+    let is_runtime = job.kind == DownloadKind::Runtime;
     if is_runtime {
         if let Err(e) = runtime_job::begin(app) {
             log::warn!("runtime install state: {e}");
@@ -281,7 +291,7 @@ pub(crate) fn run_next_job(app: &AppHandle) {
             // Snapshot first so the UI clears the active runtime job before "done".
             // Otherwise maybeAutoStartComfy sees active.kind === "runtime" and skips.
             emit_snapshot(app);
-            emit_kind_success(app, &job.kind, &job.job_key);
+            emit_kind_success(app, job.kind, &job.job_key);
         }
         // A paused job has not ended: a runtime install keeps reading "installing".
         JobEnd::Paused => emit_snapshot(app),
@@ -295,7 +305,7 @@ pub(crate) fn run_next_job(app: &AppHandle) {
             if is_runtime {
                 runtime_job::finish(app, runtime_job::Outcome::Failed(&err));
             }
-            emit_kind_failure(app, &job.kind, &job.job_key, &err);
+            emit_kind_failure(app, job.kind, &job.job_key, &err);
             emit_snapshot(app);
         }
     }
@@ -318,11 +328,11 @@ impl Drop for FailIfUnwinding<'_> {
             .get_download_job(self.job_id)
             .ok()
             .flatten()
-            .is_some_and(|job| job.status == "running");
+            .is_some_and(|job| job.status == DownloadStatus::Running);
         if running {
             let _ = db.update_download_job_status(
                 self.job_id,
-                "error",
+                DownloadStatus::Error,
                 Some("The download worker crashed (see the log)"),
             );
         }
@@ -386,7 +396,7 @@ impl StepRunner for AppSteps<'_> {
     fn run(&mut self, step: &DownloadStepRow) -> Result<(), StepError> {
         // Size probes after the step is visible — HEAD can take tens of seconds
         // and previously left the UI stuck on "Starting…" with every step Waiting.
-        if step.step_kind == "http" {
+        if step.step_kind == DownloadStepKind::Http {
             super::steps::seed_http_totals(self.app, self.job_id);
         }
         run_step(self.app, self.job_id, step, self.control)
@@ -416,13 +426,22 @@ pub(crate) fn drive_job(
     };
 
     for step in pending {
-        if matches!(step.status.as_str(), "done" | "cancelled") {
+        if matches!(
+            step.status,
+            DownloadStatus::Done | DownloadStatus::Cancelled
+        ) {
             continue;
         }
         if let Err(stop) = control.check() {
             return stop_job(db, job_id, None, &stop);
         }
-        let _ = lock_db(db).update_download_step_status(&step.id, "running", None, None, None);
+        let _ = lock_db(db).update_download_step_status(
+            &step.id,
+            DownloadStatus::Running,
+            None,
+            None,
+            None,
+        );
         steps.changed();
 
         let result =
@@ -435,7 +454,13 @@ pub(crate) fn drive_job(
             });
         match result.map_err(|err| control.classify(err)) {
             Ok(()) => {
-                let _ = lock_db(db).update_download_step_status(&step.id, "done", None, None, None);
+                let _ = lock_db(db).update_download_step_status(
+                    &step.id,
+                    DownloadStatus::Done,
+                    None,
+                    None,
+                    None,
+                );
                 steps.changed();
             }
             Err(StepError::Failed(err)) => return fail_job(db, job_id, Some(&step.id), &err),
@@ -445,7 +470,7 @@ pub(crate) fn drive_job(
 
     {
         let db = lock_db(db);
-        let _ = db.update_download_job_status(job_id, "done", None);
+        let _ = db.update_download_job_status(job_id, DownloadStatus::Done, None);
         let _ = db.prune_download_history(HISTORY_KEEP);
     }
     JobEnd::Done
@@ -457,9 +482,15 @@ fn stop_job(db: &Mutex<Db>, job_id: &str, step_id: Option<&str>, stop: &StepErro
     let db = lock_db(db);
     if *stop == StepError::Paused {
         if let Some(step_id) = step_id {
-            let _ = db.update_download_step_status(step_id, "paused", Some("paused"), None, None);
+            let _ = db.update_download_step_status(
+                step_id,
+                DownloadStatus::Paused,
+                Some("paused"),
+                None,
+                None,
+            );
         }
-        let _ = db.update_download_job_status(job_id, "paused", None);
+        let _ = db.update_download_job_status(job_id, DownloadStatus::Paused, None);
         JobEnd::Paused
     } else {
         let _ = control::mark_cancelled(&db, job_id);
@@ -473,7 +504,7 @@ fn fail_job(db: &Mutex<Db>, job_id: &str, step_id: Option<&str>, err: &str) -> J
         Some(step_id) => record_failure(&db, job_id, step_id, err),
         None => {
             let err = providers::redact(err);
-            let _ = db.update_download_job_status(job_id, "error", Some(&err));
+            let _ = db.update_download_job_status(job_id, DownloadStatus::Error, Some(&err));
             let _ = db.prune_download_history(HISTORY_KEEP);
             err
         }
@@ -533,13 +564,14 @@ mod tests {
         /// A job with one step per label, all in `status`.
         fn job(&self, status: &str, labels: &[&str]) -> String {
             let job_id = uuid::Uuid::new_v4().to_string();
+            let status = DownloadStatus::parse(status);
             let db = self.db();
             db.insert_download_job(&DownloadJobRow {
                 id: job_id.clone(),
                 job_key: format!("lora:{job_id}:flux"),
                 title: "Test LoRA".into(),
-                kind: "lora".into(),
-                status: status.into(),
+                kind: DownloadKind::Lora,
+                status,
                 error: None,
                 sort_order: 1,
                 created_at: 0,
@@ -553,13 +585,13 @@ mod tests {
                     id: format!("{job_id}-{label}"),
                     job_id: job_id.clone(),
                     idx: idx as i64,
-                    step_kind: "action".into(),
+                    step_kind: DownloadStepKind::Action,
                     label: (*label).into(),
                     spec_json: "{}".into(),
-                    status: if status == "running" {
-                        "queued".into()
+                    status: if status == DownloadStatus::Running {
+                        DownloadStatus::Queued
                     } else {
-                        status.into()
+                        status
                     },
                     bytes_done: 0,
                     bytes_total: None,
@@ -571,17 +603,22 @@ mod tests {
             job_id
         }
 
-        fn job_status(&self, job_id: &str) -> String {
-            self.db().get_download_job(job_id).unwrap().unwrap().status
+        fn job_status(&self, job_id: &str) -> &'static str {
+            self.db()
+                .get_download_job(job_id)
+                .unwrap()
+                .unwrap()
+                .status
+                .as_str()
         }
 
         /// `label → status` for every step of the job.
-        fn steps(&self, job_id: &str) -> HashMap<String, String> {
+        fn steps(&self, job_id: &str) -> HashMap<String, &'static str> {
             self.db()
                 .list_download_steps(job_id)
                 .unwrap()
                 .into_iter()
-                .map(|s| (s.label, s.status))
+                .map(|s| (s.label, s.status.as_str()))
                 .collect()
         }
     }
@@ -625,7 +662,11 @@ mod tests {
 
     impl StepRunner for Scripted {
         fn run(&mut self, step: &DownloadStepRow) -> Result<(), StepError> {
-            assert_eq!(step.status, "queued", "rows are read before the run");
+            assert_eq!(
+                step.status,
+                DownloadStatus::Queued,
+                "rows are read before the run"
+            );
             self.ran.push(step.label.clone());
             match self.script.get_mut(step.label.as_str()) {
                 Some(f) => f(&self.control),
@@ -647,6 +688,20 @@ mod tests {
     }
 
     #[test]
+    fn lora_job_keys_give_the_pack_and_a_typed_arch() {
+        assert_eq!(
+            parse_lora_job_key("lora:film-grain:flux"),
+            Some(("film-grain", RecipeArch::Flux))
+        );
+        assert_eq!(
+            parse_lora_job_key("lora:a:b:flux"),
+            Some(("a:b", RecipeArch::Flux))
+        );
+        assert_eq!(parse_lora_job_key("lora:x:not-an-arch"), None);
+        assert_eq!(parse_lora_job_key("upscale:x"), None);
+    }
+
+    #[test]
     fn every_step_runs_in_order_and_the_job_is_done() {
         let t = TestDb::new();
         let job = t.job("queued", &["a", "b", "c"]);
@@ -654,7 +709,7 @@ mod tests {
         assert_eq!(work(&t, &job, &mut steps), Some(JobEnd::Done));
         assert_eq!(steps.ran, ["a", "b", "c"]);
         assert_eq!(t.job_status(&job), "done");
-        assert!(t.steps(&job).values().all(|s| s == "done"));
+        assert!(t.steps(&job).values().all(|s| *s == "done"));
     }
 
     #[test]
@@ -671,10 +726,7 @@ mod tests {
         assert_eq!(steps.ran, ["a", "b"]);
         assert_eq!(t.job_status(&job), "paused");
         let s = t.steps(&job);
-        assert_eq!(
-            (s["a"].as_str(), s["b"].as_str(), s["c"].as_str()),
-            ("done", "paused", "queued")
-        );
+        assert_eq!((s["a"], s["b"], s["c"]), ("done", "paused", "queued"));
 
         // Paused jobs are not picked up again on their own.
         assert_eq!(work(&t, &job, &mut Scripted::new(&JobControl::new())), None);
@@ -699,10 +751,7 @@ mod tests {
         assert_eq!(work(&t, &job, &mut steps), Some(JobEnd::Paused));
         assert_eq!(steps.ran, ["configure"]);
         let s = t.steps(&job);
-        assert_eq!(
-            (s["configure"].as_str(), s["pip"].as_str()),
-            ("done", "queued")
-        );
+        assert_eq!((s["configure"], s["pip"]), ("done", "queued"));
     }
 
     #[test]
@@ -741,10 +790,7 @@ mod tests {
         assert_eq!(work(&t, &job, &mut steps), Some(JobEnd::Cancelled));
         assert_eq!(t.job_status(&job), "cancelled");
         let s = t.steps(&job);
-        assert_eq!(
-            (s["a"].as_str(), s["b"].as_str(), s["c"].as_str()),
-            ("done", "cancelled", "cancelled")
-        );
+        assert_eq!((s["a"], s["b"], s["c"]), ("done", "cancelled", "cancelled"));
     }
 
     #[test]
@@ -955,8 +1001,8 @@ mod tests {
 
         let job = t.db().get_download_job(&job_id).unwrap().unwrap();
         let step = t.db().list_download_steps(&job_id).unwrap().remove(0);
-        assert_eq!(job.status, "error");
-        assert_eq!(step.status, "error");
+        assert_eq!(job.status, DownloadStatus::Error);
+        assert_eq!(step.status, DownloadStatus::Error);
         assert!(
             emitted.contains("civitai.com"),
             "the message still says which URL failed: {emitted}"

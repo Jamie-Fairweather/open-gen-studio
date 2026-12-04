@@ -4,16 +4,15 @@
 
 use super::control::{emit_history_changed, installed_runtime, CANCELLED_BY_USER};
 use super::lane::CancelToken;
-use super::queue::JobKind;
 use crate::commands::AppState;
+use crate::db::JobKind;
 use crate::db::{Db, Job, JobStatus, Transition};
 use crate::download;
 use crate::generate::{self, GenerateOutput};
-use crate::ipc::{JobProgress, JobStopRequest, JobUpdated};
+use crate::ipc::{GenerateParams, JobProgress, JobStage, JobStopRequest, JobUpdated};
 use crate::prompt_tools::{self, PromptToolResult, RunImageToPromptArgs, RunPromptEnhanceArgs};
 use serde_json::Value;
 use std::any::Any;
-use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
@@ -123,7 +122,7 @@ pub(super) fn run(app: &AppHandle, job: &Job, cancel: &CancelToken) {
         guarded(|| download::with_control(cancel.control(), || dispatch(app, job, cancel)));
     let ending = ending(result, cancel.request());
     finish(app, job, ending);
-    if job.kind == JobKind::Generate.as_str() {
+    if job.kind == JobKind::Generate {
         generate::cleanup_job_previews(app, &job.id);
     }
 }
@@ -131,31 +130,22 @@ pub(super) fn run(app: &AppHandle, job: &Job, cancel: &CancelToken) {
 fn dispatch(app: &AppHandle, job: &Job, cancel: &CancelToken) -> Result<JobOutput, String> {
     let state = app.state::<AppState>();
     let runtime = installed_runtime(&state.db)?;
-    match JobKind::parse(&job.kind) {
-        Some(JobKind::Generate) => {
-            let params: Value =
-                serde_json::from_str(&job.params_json).map_err(|e| e.to_string())?;
-            let blueprint_id = params
-                .get("blueprintId")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| "generate job missing blueprintId".to_string())?;
-            let values: HashMap<String, Value> = match params.get("values") {
-                Some(Value::Object(map)) => map.clone().into_iter().collect(),
-                _ => HashMap::new(),
-            };
+    match job.kind {
+        JobKind::Generate => {
+            let params = GenerateParams::parse(&job.params_json)?;
             generate::run_generate(
                 app,
                 &state.db,
                 &state.processes,
                 cancel,
                 job,
-                blueprint_id,
-                values,
+                &params.blueprint_id,
+                params.values.0,
                 &runtime,
             )
             .map(JobOutput::Images)
         }
-        Some(JobKind::PromptTool) => {
+        JobKind::PromptTool => {
             if let Ok(args) = serde_json::from_str::<RunImageToPromptArgs>(&job.params_json) {
                 return prompt_tools::run_image_to_prompt(
                     app,
@@ -180,7 +170,6 @@ fn dispatch(app: &AppHandle, job: &Job, cancel: &CancelToken) -> Result<JobOutpu
             }
             Err("prompt-tool job has unrecognized params".into())
         }
-        None => Err(format!("unsupported job kind: {}", job.kind)),
     }
 }
 
@@ -207,7 +196,7 @@ fn finish(app: &AppHandle, job: &Job, ending: Ending<JobOutput>) {
     let progress = match ending {
         Ending::Completed(JobOutput::Images(output)) => {
             log::info!("job {} saved {} image(s)", job.id, output.items.len());
-            JobProgress::new(&job.id, "done", output.message)
+            JobProgress::new(&job.id, JobStage::Done, output.message)
         }
         Ending::Completed(JobOutput::Prompt(result)) => {
             // Keep the result on the job so History can show the prompt after a restart.
@@ -222,20 +211,20 @@ fn finish(app: &AppHandle, job: &Job, ending: Ending<JobOutput>) {
             JobProgress {
                 text: Some(result.prompt.clone()),
                 result: Some(result),
-                ..JobProgress::new(&job.id, "done", message)
+                ..JobProgress::new(&job.id, JobStage::Done, message)
             }
         }
         Ending::Failed(err) => {
-            log::error!("{} job {} failed: {err}", job.kind, job.id);
-            JobProgress::new(&job.id, "error", err)
+            log::error!("{} job {} failed: {err}", job.kind.as_str(), job.id);
+            JobProgress::new(&job.id, JobStage::Error, err)
         }
         Ending::Paused => {
             // Parked, not finished: History does not change.
             let _ = JobUpdated(updated).emit(app);
-            let _ = JobProgress::new(&job.id, "paused", "Paused").emit(app);
+            let _ = JobProgress::new(&job.id, JobStage::Paused, "Paused").emit(app);
             return;
         }
-        Ending::Cancelled => JobProgress::new(&job.id, "cancelled", "Cancelled"),
+        Ending::Cancelled => JobProgress::new(&job.id, JobStage::Cancelled, "Cancelled"),
     };
     let _ = progress.emit(app);
     let _ = JobUpdated(updated).emit(app);
@@ -301,8 +290,8 @@ mod tests {
         assert_eq!(ending(Ok(Ok(3)), Some(Pause)), Ending::Completed(3));
 
         let t = temp_db();
-        let late = t.db.create_job("generate", "{}").unwrap().id;
-        let next = t.db.create_job("generate", "{}").unwrap().id;
+        let late = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
+        let next = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
         assert_eq!(t.db.start_next_job().unwrap().unwrap().id, late);
 
         let done = record_ending(&t.db, &late, &Ending::Completed(()), None).unwrap();
@@ -317,8 +306,8 @@ mod tests {
     #[test]
     fn only_work_that_stopped_on_pause_is_parked() {
         let t = temp_db();
-        let paused = t.db.create_job("generate", "{}").unwrap().id;
-        t.db.create_job("generate", "{}").unwrap();
+        let paused = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
+        t.db.create_job(JobKind::Generate, "{}").unwrap();
         assert_eq!(t.db.start_next_job().unwrap().unwrap().id, paused);
         // Until the worker records the ending the job is still running.
         assert_eq!(status(&t.db, &paused), JobStatus::Running);
@@ -338,7 +327,7 @@ mod tests {
         assert_eq!(ending(Ok(Ok(3)), Some(Cancel)), Ending::Cancelled);
 
         let t = temp_db();
-        t.db.create_job("generate", "{}").unwrap();
+        t.db.create_job(JobKind::Generate, "{}").unwrap();
         let job = t.db.start_next_job().unwrap().unwrap();
         let cancelled = record_ending::<()>(&t.db, &job.id, &Ending::Cancelled, None).unwrap();
         assert_eq!(cancelled.status, JobStatus::Cancelled);
@@ -348,7 +337,7 @@ mod tests {
     #[test]
     fn a_crashed_run_leaves_the_job_failed_not_running() {
         let t = temp_db();
-        let created = t.db.create_job("generate", "{}").unwrap();
+        let created = t.db.create_job(JobKind::Generate, "{}").unwrap();
         let job = t.db.start_next_job().unwrap().unwrap();
         assert_eq!(job.id, created.id);
 
@@ -365,7 +354,7 @@ mod tests {
     #[test]
     fn an_ending_never_rewrites_a_finished_job() {
         let t = temp_db();
-        t.db.create_job("generate", "{}").unwrap();
+        t.db.create_job(JobKind::Generate, "{}").unwrap();
         let job = t.db.start_next_job().unwrap().unwrap();
         t.db.transition_job(&job.id, JobStatus::Cancelled, Some(CANCELLED_BY_USER))
             .unwrap();
@@ -380,7 +369,7 @@ mod tests {
     #[test]
     fn a_partly_saved_batch_completes_with_its_note() {
         let t = temp_db();
-        t.db.create_job("generate", "{}").unwrap();
+        t.db.create_job(JobKind::Generate, "{}").unwrap();
         let job = t.db.start_next_job().unwrap().unwrap();
         let note = "Saved 1 of 2 images. Not saved: b.png: HTTP 404";
 

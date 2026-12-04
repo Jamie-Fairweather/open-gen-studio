@@ -8,7 +8,9 @@ use crate::comfy;
 use crate::commands::AppState;
 use crate::db::{RuntimeInstall, RuntimeInstallState};
 use crate::gpu_jobs::{self, LaneHold};
-use tauri::{AppHandle, Emitter, Manager};
+use crate::ipc::RuntimeUpdated;
+use tauri::{AppHandle, Manager};
+use tauri_specta::Event;
 
 /// How a runtime download job ended. A paused job has not ended and keeps `installing`.
 pub(crate) enum Outcome<'a> {
@@ -28,14 +30,14 @@ pub(crate) fn begin(app: &AppHandle) -> Result<(), String> {
         // No port: ComfyUI gets a free one each launch.
         db.begin_runtime_install(comfy::ENGINE, comfy::pinned_version(), None)?
     };
-    let _ = app.emit("runtimes://updated", &row);
+    let _ = RuntimeUpdated(row).emit(app);
     Ok(())
 }
 
 /// Settle the install state when the job ends and release the GPU lane.
 pub(crate) fn finish(app: &AppHandle, outcome: Outcome<'_>) {
     if let Some(row) = settle(app, outcome) {
-        let _ = app.emit("runtimes://updated", &row);
+        let _ = RuntimeUpdated(row).emit(app);
     }
     gpu_jobs::set_hold(LaneHold::Install, false);
 }

@@ -1,3 +1,4 @@
+import { createListenerScope } from "@/lib/host/listener-scope"
 import { useStudioStore } from "@/components/studio/store"
 import { registerBlueprintListeners } from "@/components/studio/bootstrap/host-listeners-blueprints"
 import { registerDownloadListeners } from "@/components/studio/bootstrap/host-listeners-download"
@@ -12,11 +13,11 @@ import type {
 
 export type { HostListenerHandles } from "@/components/studio/bootstrap/host-listeners-shared"
 
-/** Registers Tauri host event subscriptions; returns async cleanup for all listeners. */
+/** Registers Tauri host event subscriptions; pass the result to `cleanupHostListeners`. */
 export function registerHostListeners(
   getStore: GetStore = () => useStudioStore.getState()
 ): HostListenerHandles {
-  const handles: HostListenerHandles = {}
+  const handles = createListenerScope()
 
   registerBlueprintListeners(handles, getStore)
   registerDownloadListeners(handles, getStore)
@@ -28,24 +29,10 @@ export function registerHostListeners(
   return handles
 }
 
-/** Tear down every host listener stored on the handles object. */
+/**
+ * Tear down every host listener, including ones whose async registration has not finished
+ * yet (React runs this cleanup synchronously, often before `listen` resolves).
+ */
 export function cleanupHostListeners(handles: HostListenerHandles) {
-  handles.unlistenRuntimes?.()
-  handles.unlistenProgress?.()
-  handles.unlistenDownload?.()
-  handles.unlistenDownloadManager?.()
-  handles.unlistenBlueprintProgress?.()
-  handles.unlistenBlueprintsUpdated?.()
-  handles.unlistenBlueprintSizes?.()
-  handles.unlistenBlueprintProbe?.()
-  handles.unlistenJobs?.()
-  handles.unlistenJobProgress?.()
-  handles.unlistenJobQueue?.()
-  handles.unlistenGallery?.()
-  handles.unlistenGalleryDeleted?.()
-  handles.unlistenLorasUpdated?.()
-  handles.unlistenLoraProgress?.()
-  handles.unlistenUpscalersUpdated?.()
-  handles.unlistenUpscaleProgress?.()
-  handles.unlistenPromptToolsProgress?.()
+  handles.dispose()
 }

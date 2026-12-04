@@ -3,7 +3,7 @@ use crate::upscale::{self, UpscaleCompileOpts};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
-use super::defaults::{cfg_val, manifest_arch_defaults, steps_val};
+use super::defaults::{cfg_val, manifest_arch_defaults};
 use super::graph::{link_from_input, next_node_id};
 use super::lora::finish_with_loras;
 use super::values::{i64_val, sampler_name, scheduler_name, str_val};
@@ -204,10 +204,9 @@ fn insert_usdu(
 ) -> Result<String, String> {
     let key = id.to_string();
     let stock = manifest_arch_defaults(manifest);
-    // Default: the recipe's own steps, capped (each tile only refines).
-    let steps = opts
-        .usdu_steps
-        .unwrap_or_else(|| steps_val(manifest, values).clamp(1, i64::from(stock.usdu_steps)));
+    // Default: the stock refine steps / denoise, the same values the Studio's Refine menu
+    // starts from (`RECIPE_ARCH_DEFAULTS` in the generated bindings).
+    let steps = opts.usdu_steps.unwrap_or(i64::from(stock.usdu_steps));
     let denoise = opts.usdu_denoise.unwrap_or(stock.usdu_denoise);
     // The model's native resolution: smaller tiles sample off-distribution and seam.
     let tile = i64::from(stock.size);

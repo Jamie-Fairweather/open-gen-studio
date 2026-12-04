@@ -2,7 +2,7 @@
 //! the holds that keep the lane shut, and the worker's wake-up. Job status itself lives only
 //! in the DB.
 
-use super::queue::JobKind;
+use crate::db::JobKind;
 use crate::db::{Db, Job};
 use crate::download::{JobControl, Signal};
 use crate::ipc::JobStopRequest;
@@ -66,7 +66,7 @@ pub enum LaneHold {
 /// The job the worker is running.
 struct Running {
     job_id: String,
-    kind: Option<JobKind>,
+    kind: JobKind,
     cancel: CancelToken,
 }
 
@@ -150,7 +150,7 @@ impl Lane {
         let cancel = CancelToken::default();
         state.running = Some(Running {
             job_id: job.id.clone(),
-            kind: JobKind::parse(&job.kind),
+            kind: job.kind,
             cancel: cancel.clone(),
         });
         Some((job, cancel))
@@ -206,7 +206,7 @@ impl Lane {
     }
 
     fn running_kind(&self) -> Option<JobKind> {
-        self.lock().running.as_ref().and_then(|r| r.kind)
+        self.lock().running.as_ref().map(|r| r.kind)
     }
 
     /// Block until no job runs. `abort` is polled; `Some(err)` stops the wait.
@@ -279,7 +279,7 @@ mod tests {
     #[test]
     fn holds_keep_queued_jobs_waiting() {
         let lane = Lane::new();
-        let (t, ids) = shared_db_with(&["generate"]);
+        let (t, ids) = shared_db_with(&[JobKind::Generate]);
         let db = &t.db;
         let id = &ids[0];
 
@@ -300,7 +300,7 @@ mod tests {
     #[test]
     fn one_job_runs_at_a_time_in_queue_order() {
         let lane = Lane::new();
-        let (t, ids) = shared_db_with(&["generate", "prompt-tool"]);
+        let (t, ids) = shared_db_with(&[JobKind::Generate, JobKind::PromptTool]);
         let db = &t.db;
 
         let (first, _) = lane.take_next(db).unwrap();
@@ -318,7 +318,7 @@ mod tests {
     #[test]
     fn stop_requests_reach_only_the_running_job() {
         let lane = Lane::new();
-        let (t, ids) = shared_db_with(&["generate", "generate"]);
+        let (t, ids) = shared_db_with(&[JobKind::Generate, JobKind::Generate]);
         let db = &t.db;
         let (_, token) = lane.take_next(db).unwrap();
 
@@ -344,7 +344,7 @@ mod tests {
     #[test]
     fn a_stopping_job_keeps_the_lane_until_its_worker_finishes() {
         let lane = Lane::new();
-        let (t, ids) = shared_db_with(&["generate", "generate"]);
+        let (t, ids) = shared_db_with(&[JobKind::Generate, JobKind::Generate]);
         let db = &t.db;
         let (first, token) = lane.take_next(db).unwrap();
         // Cancel lands while the job is still starting ComfyUI or installing a node.
@@ -366,7 +366,7 @@ mod tests {
     #[test]
     fn waiting_for_the_lane_ends_when_the_job_finishes_or_on_abort() {
         let lane = Arc::new(Lane::new());
-        let (t, ids) = shared_db_with(&["generate"]);
+        let (t, ids) = shared_db_with(&[JobKind::Generate]);
         let db = &t.db;
         lane.take_next(db).unwrap();
 

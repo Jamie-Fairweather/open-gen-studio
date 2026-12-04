@@ -1,6 +1,8 @@
 use rusqlite::{params, OptionalExtension, Row};
 
-use super::{finish_page, now_secs, page_fetch, Db, GalleryItem, Job, JobStatus, PageCursor};
+use super::{
+    finish_page, now_secs, page_fetch, Db, GalleryItem, Job, JobKind, JobStatus, PageCursor,
+};
 
 const JOB_COLUMNS: &str = "id, status, kind, params_json, error, created_at, updated_at";
 
@@ -135,7 +137,7 @@ impl Db {
     }
 
     /// Insert a `queued` job at the back of the GPU queue.
-    pub fn create_job(&self, kind: &str, params_json: &str) -> Result<Job, String> {
+    pub fn create_job(&self, kind: JobKind, params_json: &str) -> Result<Job, String> {
         let id = uuid::Uuid::new_v4().to_string();
         let ts = now_secs();
         let queue_order: i64 = self
@@ -157,7 +159,7 @@ impl Db {
         Ok(Job {
             id,
             status: JobStatus::Queued,
-            kind: kind.into(),
+            kind,
             params_json: params_json.into(),
             error: None,
             created_at: ts,
@@ -389,12 +391,12 @@ pub(crate) mod tests {
     }
 
     /// A [`SharedTempDb`] with one queued job per `kinds` entry; returns their ids in order.
-    pub(crate) fn shared_db_with(kinds: &[&str]) -> (SharedTempDb, Vec<String>) {
+    pub(crate) fn shared_db_with(kinds: &[JobKind]) -> (SharedTempDb, Vec<String>) {
         let dir = std::env::temp_dir().join(format!("ogs-jobs-db-{}", uuid::Uuid::new_v4()));
         let db = Db::open(&dir).unwrap();
         let ids = kinds
             .iter()
-            .map(|k| db.create_job(k, "{}").unwrap().id)
+            .map(|k| db.create_job(*k, "{}").unwrap().id)
             .collect();
         (
             SharedTempDb {
@@ -450,9 +452,30 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn job_kind_is_stored_and_sent_as_the_same_text() {
+        let t = temp_db();
+        for kind in [JobKind::Generate, JobKind::PromptTool] {
+            let id = t.db.create_job(kind, "{}").unwrap().id;
+            let stored: String =
+                t.db.conn
+                    .query_row("SELECT kind FROM jobs WHERE id = ?1", [&id], |r| r.get(0))
+                    .unwrap();
+            assert_eq!(stored, kind.as_str());
+            assert_eq!(serde_json::to_value(kind).unwrap(), kind.as_str());
+            assert_eq!(t.db.get_job(&id).unwrap().unwrap().kind, kind);
+        }
+        // A kind no build ever wrote is a read error, never a guess.
+        let id = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
+        t.db.conn
+            .execute("UPDATE jobs SET kind = 'gen' WHERE id = ?1", [&id])
+            .unwrap();
+        assert!(t.db.get_job(&id).is_err());
+    }
+
+    #[test]
     fn cancel_after_complete_and_complete_after_cancel_are_refused() {
         let t = temp_db();
-        let done = t.db.create_job("generate", "{}").unwrap().id;
+        let done = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
         walk(&t.db, &done, &[JobStatus::Running, JobStatus::Completed]);
         let refused =
             t.db.transition_job(&done, JobStatus::Cancelled, Some("Cancelled by user"))
@@ -462,7 +485,7 @@ pub(crate) mod tests {
         assert_eq!(t.db.get_job(&done).unwrap().unwrap().error, None);
 
         // The worker finishes after the user cancelled.
-        let cancelled = t.db.create_job("generate", "{}").unwrap().id;
+        let cancelled = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
         walk(
             &t.db,
             &cancelled,
@@ -478,7 +501,7 @@ pub(crate) mod tests {
     #[test]
     fn transition_reports_the_old_status() {
         let t = temp_db();
-        let id = t.db.create_job("generate", "{}").unwrap().id;
+        let id = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
         walk(&t.db, &id, &[JobStatus::Running]);
         match t
             .db
@@ -501,9 +524,9 @@ pub(crate) mod tests {
     #[test]
     fn the_queue_runs_in_queue_order_one_at_a_time_from_the_db() {
         let t = temp_db();
-        let a = t.db.create_job("generate", "{}").unwrap().id;
-        let b = t.db.create_job("prompt-tool", "{}").unwrap().id;
-        let c = t.db.create_job("generate", "{}").unwrap().id;
+        let a = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
+        let b = t.db.create_job(JobKind::PromptTool, "{}").unwrap().id;
+        let c = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
         // Waiting jobs reordered behind the head.
         t.db.set_queue_orders(&[c.clone(), a.clone(), b.clone()])
             .unwrap();
@@ -522,8 +545,8 @@ pub(crate) mod tests {
     #[test]
     fn a_paused_job_holds_the_lane_until_resumed_or_cancelled() {
         let t = temp_db();
-        let paused = t.db.create_job("generate", "{}").unwrap().id;
-        let waiting = t.db.create_job("generate", "{}").unwrap().id;
+        let paused = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
+        let waiting = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
         assert_eq!(t.db.start_next_job().unwrap().unwrap().id, paused);
         walk(&t.db, &paused, &[JobStatus::Paused]);
         assert!(t.db.start_next_job().unwrap().is_none());
@@ -541,9 +564,9 @@ pub(crate) mod tests {
     #[test]
     fn resume_puts_the_job_first_even_after_the_queue_was_reordered() {
         let t = temp_db();
-        let a = t.db.create_job("generate", "{}").unwrap().id;
-        let b = t.db.create_job("generate", "{}").unwrap().id;
-        let c = t.db.create_job("generate", "{}").unwrap().id;
+        let a = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
+        let b = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
+        let c = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
         walk(&t.db, &b, &[JobStatus::Running, JobStatus::Paused]);
         // The stored order has B last (e.g. an older order from before it was paused).
         t.db.set_queue_orders(&[c.clone(), a.clone(), b.clone()])
@@ -563,12 +586,12 @@ pub(crate) mod tests {
     #[test]
     fn resume_refuses_a_job_that_is_not_paused_and_changes_nothing() {
         let t = temp_db();
-        let waiting = t.db.create_job("generate", "{}").unwrap().id;
-        let running = t.db.create_job("generate", "{}").unwrap().id;
+        let waiting = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
+        let running = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
         t.db.set_queue_orders(&[running.clone(), waiting.clone()])
             .unwrap();
         walk(&t.db, &running, &[JobStatus::Running]);
-        let done = t.db.create_job("generate", "{}").unwrap().id;
+        let done = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
         walk(&t.db, &done, &[JobStatus::Running, JobStatus::Completed]);
 
         for id in [&waiting, &running, &done] {
@@ -591,9 +614,9 @@ pub(crate) mod tests {
     #[test]
     fn the_stored_order_includes_the_running_job() {
         let t = temp_db();
-        let a = t.db.create_job("generate", "{}").unwrap().id;
-        let b = t.db.create_job("generate", "{}").unwrap().id;
-        let c = t.db.create_job("generate", "{}").unwrap().id;
+        let a = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
+        let b = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
+        let c = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
         assert_eq!(t.db.start_next_job().unwrap().unwrap().id, a);
         t.db.set_queue_orders(&[a.clone(), c.clone(), b.clone()])
             .unwrap();
@@ -608,7 +631,7 @@ pub(crate) mod tests {
 
     /// A job walked to `status`, last updated at `updated_at`.
     fn finished(db: &Db, status: JobStatus, updated_at: i64) -> String {
-        let id = db.create_job("generate", "{}").unwrap().id;
+        let id = db.create_job(JobKind::Generate, "{}").unwrap().id;
         walk(db, &id, &[JobStatus::Running, status]);
         db.conn
             .execute(
@@ -627,7 +650,7 @@ pub(crate) mod tests {
         // Same second as `failed`, written later: comes first.
         let cancelled = finished(&t.db, JobStatus::Cancelled, 200);
         let oldest = finished(&t.db, JobStatus::Completed, 100);
-        t.db.create_job("generate", "{}").unwrap();
+        t.db.create_job(JobKind::Generate, "{}").unwrap();
 
         let (first, next) = t.db.list_history_page(None, 2).unwrap();
         let ids: Vec<_> = first.into_iter().map(|j| j.id).collect();

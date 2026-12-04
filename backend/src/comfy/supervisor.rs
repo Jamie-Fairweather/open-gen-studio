@@ -4,14 +4,16 @@
 //!
 //! The port always comes from the process state (`comfy::process`), never from the row.
 
-use super::paths::{emit_progress, ProcessState, ENGINE};
+use super::paths::{emit_progress, ProcessState, RuntimeStage, ENGINE};
 use super::process::{self, Watch, START_STOPPED};
 use crate::commands::AppState;
 use crate::db::{Db, RuntimeInstall, RuntimeStatus};
+use crate::ipc::RuntimeUpdated;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
+use tauri_specta::Event;
 
 /// Health polls (2 s apart) before a start counts as failed.
 /// Cold start: CUDA + Manager + custom nodes can exceed 2 minutes on VMs.
@@ -111,7 +113,7 @@ pub fn start_in_background(app: &AppHandle) -> Result<RuntimeInstall, String> {
             finish_start(&app_bg, &state.db, &state.processes, &runtime, stops_seen)
         {
             // The toast; the banner comes from the row.
-            emit_progress(&app_bg, "error", &err);
+            emit_progress(&app_bg, RuntimeStage::Error, &err);
         }
     });
     Ok(starting)
@@ -137,7 +139,7 @@ pub fn stop(
     }
     let updated =
         db.update_runtime_status(&runtime.id, RuntimeStatus::Stopped, runtime.port, None)?;
-    let _ = app.emit("runtimes://updated", &updated);
+    let _ = RuntimeUpdated(updated.clone()).emit(app);
     Ok(Some(updated))
 }
 
@@ -163,8 +165,8 @@ fn mark_starting(
         let starting = db.update_runtime_status(runtime_id, RuntimeStatus::Starting, None, None)?;
         (starting, stops_seen)
     };
-    let _ = app.emit("runtimes://updated", &starting);
-    emit_progress(app, "start", "Starting runtime…");
+    let _ = RuntimeUpdated(starting.clone()).emit(app);
+    emit_progress(app, RuntimeStage::Start, "Starting runtime…");
     Ok((starting, stops_seen))
 }
 
@@ -199,7 +201,7 @@ fn finish_start(
                 return Err(StartError::Failed(err));
             }
         };
-        emit_progress(app, "start", "Waiting for runtime…");
+        emit_progress(app, RuntimeStage::Start, "Waiting for runtime…");
 
         let err = match process::wait_until_healthy(processes, START_HEALTH_ATTEMPTS, || {
             control.stop_requested()
@@ -246,7 +248,7 @@ fn abandon_start(app: &AppHandle, db: &Mutex<Db>, processes: &Mutex<ProcessState
         return;
     }
     if let Ok(updated) = db.update_runtime_status(id, RuntimeStatus::Stopped, None, None) {
-        let _ = app.emit("runtimes://updated", &updated);
+        let _ = RuntimeUpdated(updated.clone()).emit(app);
     }
 }
 
@@ -272,7 +274,7 @@ fn follow_in_background(app: &AppHandle, runtime: RuntimeInstall, token: u64) {
         process::forget_torch_probe(processes);
         record_failure(&app, db, &runtime.id, &err);
         // The toast; the banner comes from the row.
-        emit_progress(&app, "error", &err);
+        emit_progress(&app, RuntimeStage::Error, &err);
     });
 }
 
@@ -297,10 +299,10 @@ fn mark_running(
         if let Ok(updated) =
             db.update_runtime_status(&runtime.id, RuntimeStatus::Running, Some(port as i64), None)
         {
-            let _ = app.emit("runtimes://updated", &updated);
+            let _ = RuntimeUpdated(updated.clone()).emit(app);
         }
     }
-    emit_progress(app, "ready", "Runtime is ready");
+    emit_progress(app, RuntimeStage::Ready, "Runtime is ready");
     watch(app, processes, token);
     Ok(port)
 }
@@ -313,7 +315,7 @@ fn record_failure(app: &AppHandle, db: &Mutex<Db>, runtime_id: &str, err: &str) 
     if let Ok(updated) =
         db.update_runtime_status(runtime_id, RuntimeStatus::Stopped, None, Some(err))
     {
-        let _ = app.emit("runtimes://updated", &updated);
+        let _ = RuntimeUpdated(updated.clone()).emit(app);
     }
 }
 
@@ -354,10 +356,10 @@ fn report_exit(app: &AppHandle, db: &Mutex<Db>, processes: &Mutex<ProcessState>,
                 if let Ok(updated) =
                     db.update_runtime_status(&row.id, RuntimeStatus::Stopped, None, Some(&message))
                 {
-                    let _ = app.emit("runtimes://updated", &updated);
+                    let _ = RuntimeUpdated(updated.clone()).emit(app);
                 }
             }
         }
     }
-    emit_progress(app, "exited", &message);
+    emit_progress(app, RuntimeStage::Exited, &message);
 }

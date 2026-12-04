@@ -1,8 +1,9 @@
 use super::types::{
     DownloadJobView, DownloadSnapshot, DownloadSpec, DownloadStepView, EnsureOpts, EnsureResult,
+    EnsureStatus,
 };
 use crate::commands::AppState;
-use crate::db::{Db, DownloadJobRow};
+use crate::db::{Db, DownloadJobRow, DownloadKind, DownloadStatus, DownloadStepKind};
 use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -24,25 +25,29 @@ pub(crate) fn job_view(db: &Db, job: &DownloadJobRow) -> Result<DownloadJobView,
         downloaded += s.bytes_done;
         match s.bytes_total {
             Some(t) => total_sum += t,
-            None if s.step_kind == "http" && s.status != "done" => total_known = false,
+            None if s.step_kind == DownloadStepKind::Http && s.status != DownloadStatus::Done => {
+                total_known = false
+            }
             None => {}
         }
-        if matches!(s.status.as_str(), "running" | "paused") && active_label.is_none() {
+        if matches!(s.status, DownloadStatus::Running | DownloadStatus::Paused)
+            && active_label.is_none()
+        {
             active_label = Some(s.label.clone());
         }
     }
     if active_label.is_none() {
         active_label = steps
             .iter()
-            .find(|s| s.status == "queued")
+            .find(|s| s.status == DownloadStatus::Queued)
             .map(|s| s.label.clone());
     }
     Ok(DownloadJobView {
         id: job.id.clone(),
         job_key: job.job_key.clone(),
         title: job.title.clone(),
-        kind: job.kind.clone(),
-        status: job.status.clone(),
+        kind: job.kind,
+        status: job.status,
         error: job.error.clone(),
         created_at: job.created_at,
         updated_at: job.updated_at,
@@ -72,8 +77,9 @@ pub(crate) fn job_view(db: &Db, job: &DownloadJobRow) -> Result<DownloadJobView,
 pub fn snapshot(app: &AppHandle) -> Result<DownloadSnapshot, String> {
     let state = app.state::<AppState>();
     let db = state.db.lock().map_err(|e| e.to_string())?;
-    let active_rows = db.list_download_jobs_by_status(&["running", "paused"])?;
-    let queued_rows = db.list_download_jobs_by_status(&["queued"])?;
+    let active_rows =
+        db.list_download_jobs_by_status(&[DownloadStatus::Running, DownloadStatus::Paused])?;
+    let queued_rows = db.list_download_jobs_by_status(&[DownloadStatus::Queued])?;
     let history_rows = db.list_download_history(HISTORY_KEEP)?;
     let active = active_rows
         .into_iter()
@@ -110,7 +116,7 @@ pub fn ensure(
 ) -> Result<EnsureResult, String> {
     if !opts.force && is_ready(app, &spec)? {
         return Ok(EnsureResult {
-            status: "ready".into(),
+            status: EnsureStatus::Ready,
             job_id: None,
             message: Some("Already installed".into()),
         });
@@ -121,7 +127,7 @@ pub fn ensure(
         let state = app.state::<AppState>();
         let db = state.db.lock().map_err(|e| e.to_string())?;
         if let Some(existing) = db.get_download_job_by_key(&key)? {
-            if matches!(existing.status.as_str(), "queued" | "running" | "paused") {
+            if !existing.status.is_finished() {
                 existing.id
             } else {
                 drop(db);
@@ -137,15 +143,8 @@ pub fn ensure(
     notify_worker();
     emit_snapshot(app);
 
-    let status = {
-        let state = app.state::<AppState>();
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        db.get_download_job(&job_id)?
-            .map(|j| j.status)
-            .unwrap_or_else(|| "queued".into())
-    };
     Ok(EnsureResult {
-        status,
+        status: EnsureStatus::Queued,
         job_id: Some(job_id),
         message: None,
     })
@@ -193,7 +192,12 @@ pub fn cancel_job(app: &AppHandle, job_id: &str) -> Result<(), String> {
         control::request_cancel(&db, job_id)?
     };
     // A paused runtime job left the row "installing"; the worker won't see this cancel.
-    if matches!(&requested, Requested::Settled { kind } if kind == "runtime") {
+    if matches!(
+        requested,
+        Requested::Settled {
+            kind: DownloadKind::Runtime
+        }
+    ) {
         super::runtime_job::finish(app, super::runtime_job::Outcome::Cancelled);
     }
     notify_worker();
@@ -202,7 +206,11 @@ pub fn cancel_job(app: &AppHandle, job_id: &str) -> Result<(), String> {
 }
 
 /// Job statuses of a download that has not finished.
-const UNFINISHED: [&str; 3] = ["queued", "running", "paused"];
+const UNFINISHED: [DownloadStatus; 3] = [
+    DownloadStatus::Queued,
+    DownloadStatus::Running,
+    DownloadStatus::Paused,
+];
 
 /// Cancel every unfinished download whose job key `matches` (before its pack is removed),
 /// then wait up to `wait` for any running one to stop.
@@ -246,7 +254,7 @@ pub(crate) fn cancel_matching(
             for id in &stopping {
                 running |= db
                     .get_download_job(id)?
-                    .is_some_and(|job| job.status == "running");
+                    .is_some_and(|job| job.status == DownloadStatus::Running);
             }
             running
         };
@@ -269,7 +277,7 @@ pub(crate) fn unfinished_download_dests(db: &Db) -> Result<Vec<PathBuf>, String>
     let mut out = Vec::new();
     for job in db.list_download_jobs_by_status(&UNFINISHED)? {
         for step in db.list_download_steps(&job.id)? {
-            if step.step_kind != "http" {
+            if step.step_kind != DownloadStepKind::Http {
                 continue;
             }
             let dest = serde_json::from_str::<serde_json::Value>(&step.spec_json)
@@ -287,13 +295,18 @@ mod tests {
     use crate::db::job_tests::temp_db;
     use crate::db::DownloadStepRow;
 
-    fn add_job(db: &Db, id: &str, status: &str, steps: &[(&str, &str, &str)]) {
+    fn add_job(
+        db: &Db,
+        id: &str,
+        status: DownloadStatus,
+        steps: &[(DownloadStepKind, DownloadStatus, &str)],
+    ) {
         db.insert_download_job(&DownloadJobRow {
             id: id.into(),
             job_key: format!("blueprint:{id}"),
             title: id.into(),
-            kind: "blueprint".into(),
-            status: status.into(),
+            kind: DownloadKind::Blueprint,
+            status,
             error: None,
             sort_order: 1,
             created_at: 0,
@@ -307,10 +320,10 @@ mod tests {
                 id: format!("{id}-{idx}"),
                 job_id: id.into(),
                 idx: idx as i64,
-                step_kind: (*kind).into(),
+                step_kind: *kind,
                 label: format!("step {idx}"),
                 spec_json: (*spec).into(),
-                status: (*step_status).into(),
+                status: *step_status,
                 bytes_done: 0,
                 bytes_total: None,
                 error: None,
@@ -322,23 +335,25 @@ mod tests {
 
     #[test]
     fn unfinished_downloads_list_every_file_they_write() {
+        use DownloadStatus::{Done, Paused, Queued, Running};
+        use DownloadStepKind::{Action, Http};
         let t = temp_db();
         let spec = |dest: &str| format!(r#"{{"url":"u","dest":"{dest}"}}"#);
         let (a, b, c, d) = (spec("m/vae/a"), spec("m/unet/b"), spec("m/c"), spec("m/d"));
         add_job(
             &t.db,
             "installing",
-            "running",
+            Running,
             &[
-                ("action", "done", r#"{"action":"blueprint_nodes"}"#),
+                (Action, Done, r#"{"action":"blueprint_nodes"}"#),
                 // Already finished, but the pack is not installed until the job is.
-                ("http", "done", &a),
-                ("http", "queued", &b),
+                (Http, Done, &a),
+                (Http, Queued, &b),
             ],
         );
-        add_job(&t.db, "paused", "paused", &[("http", "paused", &c)]);
-        add_job(&t.db, "finished", "done", &[("http", "done", &d)]);
-        add_job(&t.db, "broken", "queued", &[("http", "queued", "not json")]);
+        add_job(&t.db, "paused", Paused, &[(Http, Paused, &c)]);
+        add_job(&t.db, "finished", Done, &[(Http, Done, &d)]);
+        add_job(&t.db, "broken", Queued, &[(Http, Queued, "not json")]);
 
         let mut dests = unfinished_download_dests(&t.db).unwrap();
         dests.sort();

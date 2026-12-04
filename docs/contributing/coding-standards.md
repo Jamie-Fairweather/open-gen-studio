@@ -11,7 +11,7 @@ Related: [Contributing guides](./README.md), [Adding a model architecture](./add
 **Rust is the source of truth** for types that cross the Tauri boundary (command args/returns and event payloads).
 
 1. Define the type in Rust with `Serialize` / `Deserialize` (as needed) and `#[derive(specta::Type)]`.
-2. Expose it via a `#[specta::specta]` command **or** register with `.typ::<T>()` in `commands::specta_builder()` (events / allowlists not in signatures).
+2. Expose it via a `#[specta::specta]` command **or** register with `.typ::<T>()` in `commands::specta_builder()` (allowlists and stored JSON not in signatures). Event payloads go in `collect_events![…]` instead (see Typed events below).
 3. Regenerate bindings:
 
    ```bash
@@ -28,7 +28,8 @@ Related: [Contributing guides](./README.md), [Adding a model architecture](./add
 ### Rules
 
 - Prefer a named Rust struct over `serde_json::json!({…})` for anything the frontend listens to.
-- Typed events: derive `tauri_specta::Event` with `#[tauri_specta(event_name = "…")]`, add the type to `.events(collect_events![…])`, emit with `Event::emit`, and listen through the generated `events` in TypeScript. The `jobs://…` and `downloads://…` events work this way, so each event name lives in one place.
+- Typed events: every host event derives `tauri_specta::Event` with `#[tauri_specta(event_name = "…")]`, is listed in `.events(collect_events![…])`, is emitted with `Event::emit`, and is listened to through the generated `events` in TypeScript (`lib/host/events.ts`), so each event name and payload lives in one place. Never emit with `tauri::Emitter` and a string name: `ipc::export_tests` fails on it, and on an event missing from `collect_events!`. Stage, status and kind fields are Rust enums (string unions in TypeScript), not free strings.
+- Listening from React: add each `on…` promise to a `createListenerScope()` (`lib/host/listener-scope.ts`) and `dispose()` it in the effect cleanup. `listen` is async and cleanup is sync, so a plain `unlisten?.()` misses listeners that are still registering under StrictMode or hot reload.
 - Prefer a Rust enum over duplicated string unions when the set is closed (`RecipeArch`, `PromptFormat`, `UpscaleKind`, …).
 - Manifests on disk may still store free-form strings (e.g. `"arch": "flux"`); parse into the enum at the boundary (`RecipeArch::parse`).
 - Do not commit hand-edits to `frontend/lib/generated/bindings.ts` or `ipc.ts`.

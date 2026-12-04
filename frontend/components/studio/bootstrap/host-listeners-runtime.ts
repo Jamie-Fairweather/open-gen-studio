@@ -11,86 +11,86 @@ export function registerRuntimeListeners(
   handles: HostListenerHandles,
   getStore: GetStore
 ) {
-  void onRuntimesUpdated((runtime) => {
-    getStore().setRuntimes((prev) => {
-      const i = prev.findIndex((x) => x.id === runtime.id)
-      if (i === -1) return [runtime, ...prev]
-      const next = [...prev]
-      next[i] = runtime
-      return next
-    })
-    const runtimeJobActive =
-      getStore().downloadSnapshot.active?.kind === "runtime"
-    getStore().setRuntimeBusy(
-      runtime.installState === "installing" ||
-        runtime.status === "starting" ||
-        runtimeJobActive
-    )
-    // Starting again (from any caller) ends the crash state the banner shows.
-    if (runtime.status !== "stopped") getStore().setComfyCrashed(false)
-    if (runtime.status === "running") {
-      getStore().setComfyHealthy(true)
-      getStore().setRuntimeMessage("Runtime is running")
-      getStore().setRuntimeBusy(false)
-      notifyUpdate(RUNTIME_TOAST_ID, {
-        title: "Runtime ready",
-        description: "Running",
-        type: "success",
+  handles.add(
+    onRuntimesUpdated((runtime) => {
+      getStore().setRuntimes((prev) => {
+        const i = prev.findIndex((x) => x.id === runtime.id)
+        if (i === -1) return [runtime, ...prev]
+        const next = [...prev]
+        next[i] = runtime
+        return next
       })
-    } else if (runtime.status === "stopped") {
-      getStore().setComfyHealthy(false)
-      // Failed start: the banner shows it; the toast comes from the start / progress error.
-      if (runtime.lastStartError) {
-        getStore().setRuntimeMessage("ComfyUI didn't start")
+      const runtimeJobActive =
+        getStore().downloadSnapshot.active?.kind === "runtime"
+      getStore().setRuntimeBusy(
+        runtime.installState === "installing" ||
+          runtime.status === "starting" ||
+          runtimeJobActive
+      )
+      // Starting again (from any caller) ends the crash state the banner shows.
+      if (runtime.status !== "stopped") getStore().setComfyCrashed(false)
+      if (runtime.status === "running") {
+        getStore().setComfyHealthy(true)
+        getStore().setRuntimeMessage("Runtime is running")
         getStore().setRuntimeBusy(false)
-      } else if (!runtimeJobActive && runtime.installState === "installed") {
-        getStore().setRuntimeMessage("Runtime ready")
+        notifyUpdate(RUNTIME_TOAST_ID, {
+          title: "Runtime ready",
+          description: "Running",
+          type: "success",
+        })
+      } else if (runtime.status === "stopped") {
+        getStore().setComfyHealthy(false)
+        // Failed start: the banner shows it; the toast comes from the start / progress error.
+        if (runtime.lastStartError) {
+          getStore().setRuntimeMessage("ComfyUI didn't start")
+          getStore().setRuntimeBusy(false)
+        } else if (!runtimeJobActive && runtime.installState === "installed") {
+          getStore().setRuntimeMessage("Runtime ready")
+          getStore().setRuntimeBusy(false)
+        }
+      }
+      if (runtime.installState === "failed") {
         getStore().setRuntimeBusy(false)
       }
-    }
-    if (runtime.installState === "failed") {
-      getStore().setRuntimeBusy(false)
-    }
-  }).then((u) => {
-    handles.unlistenRuntimes = u
-  })
+    })
+  )
 
-  void onRuntimeProgress((p) => {
-    getStore().setRuntimeMessage(p.message)
-    if (p.stage === "done") {
-      getStore().setRuntimeBusy(false)
-      notifySuccess("Runtime Installed", p.message)
-      // Fresh install lands as "installed" + stopped — start it so the studio is warm.
-      getStore().maybeAutoStartComfy()
-    } else if (p.stage === "ready") {
-      getStore().setRuntimeBusy(false)
-      getStore().setComfyHealthy(true)
-      // Only resolves a visible "Starting runtime" toast; a quiet auto-start stays quiet.
-      notifyUpdate(RUNTIME_TOAST_ID, {
-        title: "Runtime ready",
-        description: p.message,
-        type: "success",
-      })
-    } else if (p.stage === "error") {
-      getStore().setRuntimeBusy(false)
-      getStore().setComfyHealthy(false)
-      // Same id as the spinner, so "Starting runtime" becomes this error instead of sticking.
-      notifyHostError(p.message, "Runtime error", RUNTIME_TOAST_ID)
-    } else if (p.stage === "exited") {
-      // ComfyUI died on its own after it was running; the message ends with its log tail.
-      getStore().setRuntimeBusy(false)
-      getStore().setComfyHealthy(false)
-      getStore().setComfyCrashed(true)
-      getStore().setRuntimeMessage("ComfyUI stopped unexpectedly")
-      notifyHostError(
-        p.message,
-        "ComfyUI stopped unexpectedly",
-        RUNTIME_TOAST_ID
-      )
-    }
-    // start / extract / configure / download: message only — the starter owns the
-    // spinner (quiet auto-start has none), detail lives on Downloads.
-  }).then((u) => {
-    handles.unlistenProgress = u
-  })
+  handles.add(
+    onRuntimeProgress((p) => {
+      getStore().setRuntimeMessage(p.message)
+      if (p.stage === "done") {
+        getStore().setRuntimeBusy(false)
+        notifySuccess("Runtime Installed", p.message)
+        // Fresh install lands as "installed" + stopped — start it so the studio is warm.
+        getStore().maybeAutoStartComfy()
+      } else if (p.stage === "ready") {
+        getStore().setRuntimeBusy(false)
+        getStore().setComfyHealthy(true)
+        // Only resolves a visible "Starting runtime" toast; a quiet auto-start stays quiet.
+        notifyUpdate(RUNTIME_TOAST_ID, {
+          title: "Runtime ready",
+          description: p.message,
+          type: "success",
+        })
+      } else if (p.stage === "error") {
+        getStore().setRuntimeBusy(false)
+        getStore().setComfyHealthy(false)
+        // Same id as the spinner, so "Starting runtime" becomes this error instead of sticking.
+        notifyHostError(p.message, "Runtime error", RUNTIME_TOAST_ID)
+      } else if (p.stage === "exited") {
+        // ComfyUI died on its own after it was running; the message ends with its log tail.
+        getStore().setRuntimeBusy(false)
+        getStore().setComfyHealthy(false)
+        getStore().setComfyCrashed(true)
+        getStore().setRuntimeMessage("ComfyUI stopped unexpectedly")
+        notifyHostError(
+          p.message,
+          "ComfyUI stopped unexpectedly",
+          RUNTIME_TOAST_ID
+        )
+      }
+      // start / extract / configure / download: message only — the starter owns the
+      // spinner (quiet auto-start has none), detail lives on Downloads.
+    })
+  )
 }

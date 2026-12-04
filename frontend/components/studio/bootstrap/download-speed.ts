@@ -1,18 +1,18 @@
-import type { DownloadProgressStatus } from "@/lib/host"
+import type { DownloadProgress } from "@/lib/host"
 
 export const SPEED_WINDOW_MS = 20_000
 export const SPEED_MIN_MS = 5_000
 
 type SpeedSample = { t: number; bytes: number; url: string }
 
-/** Host download progress event; `total` is null/undefined until the remote reports a size. */
-export type DownloadProgressPayload = {
-  /** Anything but `downloading` ends this transfer (done, paused, cancelled or failed). */
-  status: DownloadProgressStatus
-  downloaded: number
-  total: number | null | undefined
-  url: string
-}
+/**
+ * The `downloads://progress` fields the tracker reads. Anything but `downloading` ends the
+ * transfer; `total` is null until the remote reports a size.
+ */
+export type DownloadProgressPayload = Pick<
+  DownloadProgress,
+  "status" | "downloaded" | "total" | "url"
+>
 
 /** Tracks download throughput with a sliding window + EMA for stable ETA display. */
 export function createDownloadSpeedTracker(

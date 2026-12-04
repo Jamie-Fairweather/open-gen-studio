@@ -7,7 +7,7 @@
 //! renamed back, copies (even half-written ones) and the new folder are removed, and
 //! the old library is left as it was.
 
-use super::{paths_equal, DataDirProgress, MIGRATE_NAMES};
+use super::{paths_equal, DataDirProgress, DataDirStage, MIGRATE_NAMES};
 use crate::blueprints::format_bytes;
 use std::fs;
 use std::io::{self, Read, Write};
@@ -141,7 +141,7 @@ pub(super) fn run_move(
     let outcome = transfer(plan, mover, progress, &mut journal)
         .and_then(|()| {
             progress(tick(
-                "verifying",
+                DataDirStage::Verifying,
                 "Checking the copied files…",
                 plan.total_bytes,
                 plan.total_bytes,
@@ -150,7 +150,7 @@ pub(super) fn run_move(
         })
         .and_then(|()| {
             progress(tick(
-                "switching",
+                DataDirStage::Switching,
                 "Updating saved file paths and switching to the new folder…",
                 plan.total_bytes,
                 plan.total_bytes,
@@ -176,7 +176,7 @@ pub(super) fn run_move(
         .collect();
     if !copied.is_empty() {
         progress(tick(
-            "cleaning",
+            DataDirStage::Cleaning,
             "Removing the old copy…",
             plan.total_bytes,
             plan.total_bytes,
@@ -191,9 +191,9 @@ pub(super) fn run_move(
     Ok(report)
 }
 
-fn tick(stage: &str, message: &str, current: u64, total: u64) -> DataDirProgress {
+fn tick(stage: DataDirStage, message: &str, current: u64, total: u64) -> DataDirProgress {
     DataDirProgress {
-        stage: stage.into(),
+        stage,
         message: message.into(),
         current,
         total,
@@ -216,7 +216,7 @@ fn transfer(
         // database stays exactly as it was until the switch.
         if entry.is_dir {
             progress(tick(
-                "copying",
+                DataDirStage::Copying,
                 &format!("Moving {}…", entry.name),
                 done_bytes,
                 total,
@@ -241,10 +241,15 @@ fn transfer(
             dest: dest.clone(),
         });
         let message = format!("Copying {}…", entry.name);
-        progress(tick("copying", &message, done_bytes, total));
+        progress(tick(DataDirStage::Copying, &message, done_bytes, total));
         let mut on_bytes = |n: u64| {
             done_bytes += n;
-            progress(tick("copying", &message, done_bytes.min(total), total));
+            progress(tick(
+                DataDirStage::Copying,
+                &message,
+                done_bytes.min(total),
+                total,
+            ));
         };
         copy_tree(mover, &src, &dest, &mut on_bytes)?;
         if !entry.is_dir {
@@ -255,7 +260,7 @@ fn transfer(
         }
     }
     progress(tick(
-        "copying",
+        DataDirStage::Copying,
         "Everything is in the new folder.",
         total,
         total,
@@ -784,8 +789,10 @@ mod tests {
             assert!(!from.join(name).exists(), "{name} left behind");
         }
         // Progress is in bytes and climbs to the total.
-        let copying: Vec<&DataDirProgress> =
-            ticks.iter().filter(|t| t.stage == "copying").collect();
+        let copying: Vec<&DataDirProgress> = ticks
+            .iter()
+            .filter(|t| t.stage == DataDirStage::Copying)
+            .collect();
         let total = 2 + 2 + 1000 + 2000 + 7;
         assert!(copying.iter().all(|t| t.total == total));
         assert!(copying.windows(2).all(|w| w[0].current <= w[1].current));

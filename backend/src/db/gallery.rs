@@ -199,7 +199,7 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::JobStatus;
+    use crate::db::{JobKind, JobStatus};
     use std::fs;
     use std::path::PathBuf;
 
@@ -224,7 +224,7 @@ mod tests {
 
     /// A job the worker has taken, then moved on to `status`.
     fn job(db: &Db, status: JobStatus) -> String {
-        let job = db.create_job("generate", "{}").unwrap();
+        let job = db.create_job(JobKind::Generate, "{}").unwrap();
         let mut path = vec![JobStatus::Running];
         if status != JobStatus::Running {
             path.push(status);

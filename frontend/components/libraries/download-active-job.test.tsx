@@ -125,7 +125,7 @@ describe("DownloadActiveJob", () => {
             step({
               id: "b",
               status: "running",
-              stepKind: "extract",
+              stepKind: "action",
               label: "Extract",
               bytesDone: 0,
               bytesTotal: null,
@@ -150,7 +150,7 @@ describe("DownloadActiveJob", () => {
           steps: [
             step({
               status: "running",
-              stepKind: "extract",
+              stepKind: "action",
               label: "Unpack",
               bytesDone: 0,
               bytesTotal: null,
@@ -171,7 +171,7 @@ describe("DownloadActiveJob", () => {
     rerender(
       <DownloadActiveJob
         active={job({
-          steps: [step({ status: "queued", stepKind: "extract" })],
+          steps: [step({ status: "queued", stepKind: "action" })],
           total: null,
         })}
         pendingCount={1}
@@ -203,7 +203,7 @@ describe("DownloadActiveJob", () => {
             }),
             step({
               id: "fail",
-              status: "failed",
+              status: "error",
               label: "Fail",
               bytesDone: 0,
               bytesTotal: 0,

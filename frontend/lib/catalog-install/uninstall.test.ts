@@ -39,6 +39,17 @@ describe("uninstallToastDescription", () => {
       "Removed 0 file(s). Couldn't delete 5 files still in use: a, b, c and 2 more. Close whatever is using them, then try again."
     )
   })
+
+  it("doesn't offer a retry after Delete, since the pack is gone", () => {
+    expect(
+      uninstallToastDescription(
+        summary({ removed: 1, failed: ["vae/ae.safetensors"] }),
+        "delete"
+      )
+    ).toBe(
+      "Removed 1 file(s). Couldn't delete 1 file still in use: vae/ae.safetensors. They stay in your models folder."
+    )
+  })
 })
 
 describe("notifyUninstallSummary", () => {

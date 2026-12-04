@@ -225,13 +225,13 @@ export function CreatorPanel({
     try {
       if (kind === "blueprint") {
         const summary = await deleteUserBlueprint(id)
-        notifyUninstallSummary(`${name} deleted`, summary)
+        notifyUninstallSummary(`${name} deleted`, summary, "delete")
         goToList()
         refreshBlueprints()
         onBlueprintsChanged()
       } else {
         const summary = await deleteUserLora(id)
-        notifyUninstallSummary(`${name} deleted`, summary)
+        notifyUninstallSummary(`${name} deleted`, summary, "delete")
         useStudioStore
           .getState()
           .setLoraStack((prev) => prev.filter((entry) => entry.id !== id))

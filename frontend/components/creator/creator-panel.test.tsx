@@ -390,7 +390,9 @@ describe("CreatorPanel", () => {
     await waitFor(() => expect(onBlueprintsChanged).toHaveBeenCalled())
     expect(notify.notifyWarning).toHaveBeenCalledWith(
       "NoArch deleted",
-      expect.stringContaining("Couldn't delete 1 file still in use")
+      expect.stringContaining(
+        "Couldn't delete 1 file still in use: unet/noarch.safetensors. They stay in your models folder."
+      )
     )
 
     await userEvent.click(screen.getByRole("tab", { name: "LoRA" }))

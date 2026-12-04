@@ -78,7 +78,7 @@ export function registerDownloadListeners(
         const failedRuntime =
           lastRuntime?.status === "error" ? lastRuntime : null
         if (failedRuntime) {
-          // Closing mid-extract can miss runtimes://progress; clear busy from the job.
+          // Closing mid-extract can miss catalog://progress; clear busy from the job.
           getStore().setRuntimeBusy(false)
           if (failedRuntime.error) {
             getStore().setRuntimeMessage(
@@ -89,7 +89,7 @@ export function registerDownloadListeners(
         }
       }
       // No warm-start here: snapshots arrive every ~800 ms during any download, and a start
-      // from them would undo the user's Stop. Install "done" (runtimes://progress) warms it.
+      // from them would undo the user's Stop. Install "done" (catalog://progress) warms it.
     })
   )
 

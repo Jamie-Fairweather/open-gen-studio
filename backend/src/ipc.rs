@@ -122,9 +122,8 @@ impl JobProgress {
     }
 }
 
-/// How a LoRA, upscale or Blueprint install ended (`loras://progress`, `upscale://progress`,
-/// `blueprints://progress`). Its job's row sends exactly one, when the job ends; the bytes
-/// and steps along the way are on the download-manager events.
+/// How a Catalog install ended ([`CatalogProgress`]). Its job's row sends exactly one, when
+/// the job ends; the bytes and steps along the way are on the download-manager events.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum InstallStage {
@@ -136,18 +135,20 @@ pub enum InstallStage {
     Cancelled,
 }
 
-/// `loras://progress` payload.
-#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
-#[tauri_specta(event_name = "loras://progress")]
+/// `catalog://progress` payload: how the install of one Catalog row (a Blueprint, a LoRA
+/// variant, an upscale model or node, Prompt Tools, the ComfyUI runtime) ended. Every row
+/// sends one when its job is done, fails or is cancelled (a queued or paused job too), and
+/// none for a pause.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Event)]
+#[tauri_specta(event_name = "catalog://progress")]
 #[serde(rename_all = "camelCase")]
-pub struct LoraProgress {
-    /// Official or user LoRA pack id.
-    pub lora_id: String,
-    /// Recipe arch this variant is installing for.
-    pub arch: crate::recipe::RecipeArch,
+pub struct CatalogProgress {
+    /// The row whose job ended, as its job records it.
+    pub spec: crate::download_manager::DownloadSpec,
     /// How the install ended.
     pub stage: InstallStage,
-    /// Status line (the error text when `stage` is `error`).
+    /// Status line: the row's ready line when `stage` is `done` (a Blueprint's name, "Ready"
+    /// for a LoRA), the error text when it is `error`.
     pub message: String,
 }
 
@@ -166,42 +167,6 @@ pub struct UpscaleUpdated(pub String);
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 #[tauri_specta(event_name = "blueprints://updated")]
 pub struct BlueprintsUpdated(pub String);
-
-/// What a `prompt-tools://progress` event reports while Prompt Tools install. A run reports
-/// on `jobs://progress` instead, under its own job id.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub enum PromptToolsStage {
-    /// Installing the Prompt Tools nodes or their Python packages.
-    Install,
-    /// Downloading a model file.
-    Download,
-    /// Waiting for ComfyUI to finish loading the nodes.
-    Wait,
-    /// The model is installed and ready.
-    Done,
-    /// Something failed; `message` says why.
-    Error,
-}
-
-/// `prompt-tools://progress` payload.
-#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
-#[tauri_specta(event_name = "prompt-tools://progress")]
-#[serde(rename_all = "camelCase")]
-pub struct PromptToolsProgress {
-    /// What is happening.
-    pub stage: PromptToolsStage,
-    /// Status line for the tools toast.
-    pub message: String,
-    /// Weight id being installed or used.
-    pub model_id: String,
-    /// Provider that owns the weight (`qwenvl`, …).
-    #[serde(default)]
-    pub provider_id: Option<String>,
-    /// Weight filename when a specific file is in flight.
-    #[serde(default)]
-    pub filename: Option<String>,
-}
 
 /// `gallery://added` payload: a gallery row a generate just saved. It belongs at the top of
 /// the gallery whatever the gallery is filtered to, so the stage can show it.
@@ -640,7 +605,6 @@ mod wire_tests {
         let text = |v: serde_json::Value| v.as_str().unwrap().to_string();
         assert_eq!(text(json!(JobStage::Cancelling)), "cancelling");
         assert_eq!(text(json!(InstallStage::Cancelled)), "cancelled");
-        assert_eq!(text(json!(PromptToolsStage::Install)), "install");
         assert_eq!(
             text(json!(crate::comfy::RuntimeStage::PythonDeps)),
             "python-deps"
@@ -678,6 +642,26 @@ mod wire_tests {
             ))
             .get("kind"),
             Some(&json!("generate"))
+        );
+    }
+
+    #[test]
+    fn catalog_progress_names_the_row_by_its_download_spec() {
+        let p = CatalogProgress {
+            spec: crate::download_manager::DownloadSpec::Lora {
+                id: "l1".into(),
+                arch: crate::recipe::RecipeArch::ZImage,
+            },
+            stage: InstallStage::Cancelled,
+            message: "Cancelled".into(),
+        };
+        assert_eq!(
+            json!(p),
+            json!({
+                "spec": { "kind": "lora", "id": "l1", "arch": "z-image" },
+                "stage": "cancelled",
+                "message": "Cancelled",
+            })
         );
     }
 
@@ -775,7 +759,7 @@ mod export_tests {
         // Every event a Rust type declares is in the generated `events`, so the screens can
         // only listen through it.
         let names = declared_event_names();
-        assert!(names.len() >= 20, "found only {names:?}");
+        assert!(names.len() >= 15, "found only {names:?}");
         for name in &names {
             assert!(
                 bindings.contains(&format!("(\"{name}\")")),
@@ -843,35 +827,39 @@ mod export_tests {
         }
     }
 
-    /// A LoRA, upscale or Blueprint install event is built only by the download manager's
-    /// Catalog rows, once per job, when the job ends. A step that sent its own (the custom
-    /// node installer did) toasted "Upscale model ready" for QwenVL during Prompt Tools, and
-    /// twice for Ultimate SD Upscale.
+    /// The install-end event is built in one place: the download manager's Catalog rows,
+    /// once per job, when the job ends. A step that sent its own (the custom node installer
+    /// did) toasted "Upscale model ready" for QwenVL during Prompt Tools, and twice for
+    /// Ultimate SD Upscale; per-kind events let Prompt Tools and the runtime skip cancels.
     #[test]
     fn only_catalog_rows_send_install_events() {
-        let payloads = [
-            concat!("Lora", "Progress {"),
-            concat!("Upscale", "Progress {"),
-            concat!("Blueprint", "Progress {"),
-        ];
+        let payload = concat!("Catalog", "Progress {");
         let catalog = std::path::Path::new("download_manager").join("catalog.rs");
         let mut built_in_catalog = 0;
         for (path, text) in sources() {
-            for payload in payloads {
-                let built = text.matches(payload).count()
-                    - text.matches(&format!("pub struct {payload}")).count();
-                if path.ends_with(&catalog) {
-                    built_in_catalog += built;
-                } else {
-                    assert_eq!(
-                        built,
-                        0,
-                        "{} builds `{payload}`; report the install from its Catalog row",
-                        path.display()
-                    );
-                }
+            let built = text.matches(payload).count()
+                - text.matches(&format!("pub struct {payload}")).count();
+            if path.ends_with(&catalog) {
+                built_in_catalog += built;
+            } else if !path.ends_with("ipc.rs") {
+                assert_eq!(
+                    built,
+                    0,
+                    "{} builds `{payload}`; report the install from its Catalog row",
+                    path.display()
+                );
             }
         }
-        assert_eq!(built_in_catalog, 3, "one per install event");
+        assert_eq!(built_in_catalog, 1, "one place builds the install event");
+        // The per-kind install events are gone for good.
+        let names = declared_event_names();
+        for old in [
+            "loras://progress",
+            "upscale://progress",
+            "blueprints://progress",
+            "prompt-tools://progress",
+        ] {
+            assert!(!names.iter().any(|n| n == old), "{old} is back");
+        }
     }
 }

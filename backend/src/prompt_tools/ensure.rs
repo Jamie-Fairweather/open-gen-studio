@@ -2,14 +2,14 @@
 //! run makes before it submits (ComfyUI up to date, its nodes loaded). A run never installs.
 
 use super::types::{
-    PromptToolsWeightInfo, QWENVL_HF_FILES, QWENVL_HF_REPO, QWENVL_HF_REVISION, QWENVL_MODEL_ID,
-    QWENVL_MODEL_NAME, QWENVL_PROVIDER_IDS,
+    PromptToolsWeightInfo, QWENVL_HF_FILES, QWENVL_HF_REPO, QWENVL_HF_REVISION, QWENVL_MODEL_NAME,
+    QWENVL_PROVIDER_IDS,
 };
 use crate::comfy::supervisor::StartReason;
 use crate::comfy::{self, ProcessState};
 use crate::db::{Db, JobKind, RuntimeInstall};
 use crate::generate;
-use crate::ipc::{JobProgress, JobStage, PromptToolsProgress, PromptToolsStage};
+use crate::ipc::{JobProgress, JobStage};
 use crate::model_assets::{InstalledModels, KnownFile};
 use crate::pins;
 use crate::upscale;
@@ -20,43 +20,10 @@ use std::sync::Mutex;
 use tauri::AppHandle;
 use tauri_specta::Event;
 
-pub(crate) fn emit_progress(
-    app: &AppHandle,
-    stage: PromptToolsStage,
-    message: &str,
-    provider_id: Option<&str>,
-    filename: Option<&str>,
-) {
-    let _ = PromptToolsProgress {
-        stage,
-        message: message.into(),
-        model_id: QWENVL_MODEL_ID.into(),
-        provider_id: provider_id.map(str::to_string),
-        filename: filename.map(str::to_string),
-    }
-    .emit(app);
-}
-
 /// Report a tool run's step on `jobs://progress`, under its own job id, so the screens show
 /// it on the tool that started the job (not whichever tool happens to be busy).
 pub(crate) fn report_run(app: &AppHandle, job_id: &str, stage: JobStage, message: &str) {
     let _ = JobProgress::new(job_id, JobKind::PromptTools, stage, message).emit(app);
-}
-
-/// Report a failed Prompt Tools install (the download job's error) to the tools screens.
-pub fn emit_install_error(app: &AppHandle, err: &str) {
-    emit_progress(app, PromptToolsStage::Error, err, Some("qwenvl"), None);
-}
-
-/// Report a finished Prompt Tools install (the download job, or a run's own check).
-pub fn emit_install_done(app: &AppHandle) {
-    emit_progress(
-        app,
-        PromptToolsStage::Done,
-        "Qwen3-VL-8B ready",
-        Some("qwenvl"),
-        Some(QWENVL_MODEL_NAME),
-    );
 }
 
 fn portable_root(app: &AppHandle) -> Result<PathBuf, String> {
@@ -249,13 +216,7 @@ pub fn install_qwenvl_python_deps(app: &AppHandle) -> Result<(), String> {
     let staged_s = staged
         .to_str()
         .ok_or("invalid staged QwenVL requirements path")?;
-    emit_progress(
-        app,
-        PromptToolsStage::Install,
-        "Installing Python dependencies…",
-        None,
-        Some("requirements.txt"),
-    );
+    // Downloads shows this as the job's "Python dependencies" step; nothing else listens.
     let installed = comfy::run_pip_install(
         app,
         &root,

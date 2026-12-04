@@ -1,12 +1,10 @@
 import {
   listBlueprints,
   onBlueprintProbe,
-  onBlueprintProgress,
   onBlueprintSizes,
   onBlueprintsUpdated,
 } from "@/lib/host"
 import { notifyHostError } from "@/lib/host-error"
-import { notifySuccess } from "@/lib/notify"
 import { pickDefaultBlueprintId } from "@/lib/blueprint-helpers"
 import { blueprintSession } from "@/lib/blueprint-session/state"
 import type {
@@ -14,7 +12,10 @@ import type {
   HostListenerHandles,
 } from "@/components/studio/bootstrap/host-listeners-shared"
 
-/** Bind blueprint probe, sizes, progress, and catalog-updated host events; writes into the store. */
+/**
+ * Bind blueprint probe, sizes and catalog-updated host events; writes into the store. How
+ * an install ended is on `catalog://progress` (`registerCatalogListeners`).
+ */
 export function registerBlueprintListeners(
   handles: HostListenerHandles,
   getStore: GetStore
@@ -35,18 +36,6 @@ export function registerBlueprintListeners(
           prev ?? blueprintSession.preferredBlueprintId
         )
       )
-    })
-  )
-
-  handles.add(
-    // One per Blueprint job, when it ends (`message` is its name when done). A cancel
-    // needs no toast; Downloads shows it.
-    onBlueprintProgress((p) => {
-      if (p.stage === "done") {
-        notifySuccess("Blueprint ready", p.message)
-      } else if (p.stage === "error") {
-        notifyHostError(p.message, "Blueprint install failed")
-      }
     })
   )
 

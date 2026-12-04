@@ -23,7 +23,7 @@ Related: [Contributing guides](./README.md), [Adding a model architecture](./add
 | Lives in Rust + generated TS                                                             | Stays TypeScript-only                                       |
 | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
 | Commands + DTOs / enums (`RecipeArch`, `PromptFormat`, `DownloadSpec`, …)                | Prompt format **labels**, enhance modes                     |
-| Named progress payloads (`JobProgress`, `LoraProgress`, …)                               | Studio tab state, gallery helpers, Comfy sampler name lists |
+| Named progress payloads (`JobProgress`, `CatalogProgress`, …)                            | Studio tab state, gallery helpers, Comfy sampler name lists |
 | Per-arch tables (`RECIPE_ARCH_PROFILES`, `RECIPE_ARCH_DEFAULTS`; the Creator's `ARCHES`) |                                                             |
 
 ### Rules

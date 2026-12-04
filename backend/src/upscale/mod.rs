@@ -15,6 +15,6 @@ pub use nodes::{
     prepare_supir, supir_ready, usdu_at_pin,
 };
 pub use types::{
-    UpscaleCompileOpts, UpscaleKind, UpscaleModelInfo, UpscaleProgress, UpscaleRequest,
-    DEFAULT_UPSCALE_ID, SUPIR_SDXL_FILENAME,
+    UpscaleCompileOpts, UpscaleKind, UpscaleModelInfo, UpscaleRequest, DEFAULT_UPSCALE_ID,
+    SUPIR_SDXL_FILENAME,
 };

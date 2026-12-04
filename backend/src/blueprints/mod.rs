@@ -35,8 +35,8 @@ pub(crate) use types::ManifestFile;
 #[allow(unused_imports)]
 pub use types::{
     Blueprint, BlueprintControl, BlueprintDetail, BlueprintModelInfo, BlueprintProbe,
-    BlueprintProgress, BlueprintSizes, CustomNodeDep, ModelEntry, ModelFileEntry,
-    RecipeCapabilities, UninstallSummary,
+    BlueprintSizes, CustomNodeDep, ModelEntry, ModelFileEntry, RecipeCapabilities,
+    UninstallSummary,
 };
 #[allow(unused_imports)]
 pub use uninstall::uninstall_models;

@@ -54,20 +54,6 @@ pub struct Blueprint {
     pub requires_civitai_token: bool,
 }
 
-/// `blueprints://progress` payload: how a Blueprint install ended (its bytes and steps are on
-/// the download-manager events).
-#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
-#[tauri_specta(event_name = "blueprints://progress")]
-#[serde(rename_all = "camelCase")]
-pub struct BlueprintProgress {
-    /// Blueprint being installed.
-    pub blueprint_id: String,
-    /// How the install ended.
-    pub stage: crate::ipc::InstallStage,
-    /// The Blueprint's name when `stage` is `done`, the error text when it is `error`.
-    pub message: String,
-}
-
 /// Where the background remote size check is (`blueprints://probe`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]

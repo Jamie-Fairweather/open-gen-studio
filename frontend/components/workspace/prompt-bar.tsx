@@ -2,6 +2,7 @@
 
 import {
   ChevronDownIcon,
+  CopyIcon,
   ImageIcon,
   LayersIcon,
   RatioIcon,
@@ -33,8 +34,11 @@ import {
   SIDE_LENGTH_STEP,
   type AspectRatio,
 } from "@/lib/image-size"
-import type { GenerateLaneView } from "@/lib/generate-lane"
+import { GENERATE_BATCH_MAX, type GenerateLaneView } from "@/lib/generate-lane"
 import { cn } from "@/lib/utils"
+
+/** Batch counts the picker offers: 1 to the host's limit. */
+const BATCH_COUNTS = Array.from({ length: GENERATE_BATCH_MAX }, (_, i) => i + 1)
 
 /** Mini frame for aspect picker tiles (max edge ~14px). */
 function aspectFrameStyle(aspect: AspectRatio): CSSProperties {
@@ -63,6 +67,10 @@ type PromptBarProps = {
   sideLength: number
   sizeLabel: string
   onApplySize: (aspectId: string, sideLength: number) => void
+  /** Images one Generate queues, each with the next seed. */
+  batchCount?: number
+  /** Omitted: no batch picker, and Generate queues one image. */
+  onBatchCountChange?: (count: number) => void
   onGenerate: () => void | Promise<void>
   /** Cancel the generate holding the lane; Escape in a prompt field calls it. */
   onCancelGenerate?: () => void | Promise<void>
@@ -90,6 +98,8 @@ export function PromptBar({
   sideLength,
   sizeLabel,
   onApplySize,
+  batchCount = 1,
+  onBatchCountChange,
   onGenerate,
   onCancelGenerate,
   queuePulseToken,
@@ -119,7 +129,11 @@ export function PromptBar({
     setPulseEpoch(queuePulseToken)
     if (queuePulseToken > 0) {
       setExpose(true)
-      setLiveMessage("Image added to the queue")
+      setLiveMessage(
+        batchCount > 1
+          ? `${batchCount} images added to the queue`
+          : "Image added to the queue"
+      )
     }
   }
 
@@ -391,6 +405,68 @@ export function PromptBar({
             </Popover>
           ) : null}
 
+          {onBatchCountChange ? (
+            <Popover>
+              <PopoverTrigger
+                render={
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    className="rounded-full"
+                    disabled={!canGenerate}
+                    aria-label={`Images per Generate: ${batchCount}`}
+                  />
+                }
+              >
+                <CopyIcon className="size-3.5" />
+                <span className="tabular-nums">×{batchCount}</span>
+                <ChevronDownIcon className="size-3.5 opacity-60" />
+              </PopoverTrigger>
+              <PopoverPopup
+                align="start"
+                side="top"
+                sideOffset={8}
+                className="w-[15rem]"
+              >
+                <div className="flex flex-col gap-3">
+                  <div>
+                    <p className="text-sm font-medium">Images per Generate</p>
+                    <p className="mt-1 text-[11px] text-muted-foreground">
+                      Each image uses the next seed, so any of them can be made
+                      again.
+                    </p>
+                  </div>
+                  <div
+                    role="group"
+                    aria-label="Images per Generate"
+                    className="grid grid-cols-4 gap-1"
+                  >
+                    {BATCH_COUNTS.map((count) => {
+                      const selected = count === batchCount
+                      return (
+                        <button
+                          key={count}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => onBatchCountChange(count)}
+                          className={cn(
+                            "rounded-md py-1.5 font-mono text-xs tabular-nums transition-colors",
+                            selected
+                              ? "bg-primary text-primary-foreground"
+                              : "bg-muted/45 text-muted-foreground hover:bg-muted/70 hover:text-foreground"
+                          )}
+                        >
+                          {count}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              </PopoverPopup>
+            </Popover>
+          ) : null}
+
           <div className="ms-auto flex items-center gap-2">
             {promptEmpty && onOpenImageToPrompt ? (
               <WithTooltip label="Image to Prompt">
@@ -438,7 +514,13 @@ export function PromptBar({
                 <SparklesIcon
                   className={cn(expose && "text-primary-foreground")}
                 />
-                {generating ? "Add to queue" : "Generate"}
+                {generating
+                  ? batchCount > 1
+                    ? `Add ${batchCount} to queue`
+                    : "Add to queue"
+                  : batchCount > 1
+                    ? `Generate ${batchCount}`
+                    : "Generate"}
               </Button>
             </WithTooltip>
           </div>
@@ -466,6 +548,8 @@ export function StudioPromptBar() {
       aspectId: s.aspectId,
       sideLength: s.sideLength,
       applySize: s.applySize,
+      batchCount: s.batchCount,
+      setBatchCount: s.setBatchCount,
       handleGenerate: s.handleGenerate,
       cancelGenerate: s.cancelGenerate,
       queuePulseToken: s.queuePulseToken,
@@ -497,6 +581,8 @@ export function StudioPromptBar() {
       sideLength={prompt.sideLength}
       sizeLabel={sizeLabel}
       onApplySize={prompt.applySize}
+      batchCount={prompt.batchCount}
+      onBatchCountChange={prompt.setBatchCount}
       onGenerate={() => prompt.handleGenerate()}
       onCancelGenerate={prompt.cancelGenerate}
       queuePulseToken={prompt.queuePulseToken}

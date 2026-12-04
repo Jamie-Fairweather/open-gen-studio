@@ -1026,3 +1026,23 @@ fn whole_number_values_never_wrap() {
     assert_eq!(value_i64(&json!(7.9)), Some(7));
     assert_eq!(value_i64(&json!(" 12 ")), Some(12));
 }
+
+#[test]
+fn manifests_with_the_old_controlnet_and_upscale_flags_still_load() {
+    // Those flags were never read: Refine works on every arch and ControlNet has no code
+    // path yet. Older user Blueprints that still carry them must keep loading.
+    let m = manifest_from(json!({
+        "id": "old",
+        "name": "Old",
+        "category": "image",
+        "runtime": "comfyui",
+        "arch": "sdxl",
+        "capabilities": { "negative": true, "loras": true, "controlnet": true, "upscale": true },
+        "models": [{ "filename": "m.safetensors", "path": "checkpoints", "role": "checkpoint" }]
+    }));
+    assert!(m.capabilities.negative && m.capabilities.loras);
+    assert_eq!(
+        serde_json::to_value(&m.capabilities).unwrap(),
+        json!({ "negative": true, "loras": true })
+    );
+}

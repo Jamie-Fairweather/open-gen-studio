@@ -2,7 +2,7 @@
 
 use crate::blueprints;
 use crate::db::{Job, JobKind};
-use crate::ipc::GenerateParams;
+use crate::ipc::{GenerateBatch, GenerateParams};
 use std::collections::HashMap;
 use tauri::AppHandle;
 
@@ -69,7 +69,7 @@ pub(super) fn summarize_params(
     params_json: &str,
 ) -> (Option<String>, Option<String>) {
     if kind == JobKind::Generate {
-        let Ok(GenerateParams { values, .. }) = GenerateParams::parse(params_json) else {
+        let Ok(GenerateParams { values, batch, .. }) = GenerateParams::parse(params_json) else {
             return (None, None);
         };
         let values = values.0;
@@ -87,6 +87,9 @@ pub(super) fn summarize_params(
         }
         if let Some(seed) = seed {
             parts.push(format!("seed {seed}"));
+        }
+        if let Some(batch) = batch {
+            parts.push(format!("{} of {}", batch.index + 1, batch.count));
         }
         let meta = if parts.is_empty() {
             None
@@ -132,6 +135,14 @@ pub(super) fn summarize_params(
     (prompt, meta)
 }
 
+/// The batch a generate job belongs to, read from its stored params.
+pub(super) fn generate_batch(kind: JobKind, params_json: &str) -> Option<GenerateBatch> {
+    if kind != JobKind::Generate {
+        return None;
+    }
+    GenerateParams::parse(params_json).ok()?.batch
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,6 +153,24 @@ mod tests {
         let (prompt, meta) = summarize_params(JobKind::Generate, params);
         assert_eq!(prompt.as_deref(), Some("a cat"));
         assert_eq!(meta.as_deref(), Some("1024×768 · seed 7"));
+        assert_eq!(generate_batch(JobKind::Generate, params), None);
+    }
+
+    #[test]
+    fn a_batch_job_says_where_it_sits_in_its_batch() {
+        let params =
+            r#"{"blueprintId":"b","values":{"seed":8},"batch":{"id":"x","index":1,"count":4}}"#;
+        let (_, meta) = summarize_params(JobKind::Generate, params);
+        assert_eq!(meta.as_deref(), Some("seed 8 · 2 of 4"));
+        assert_eq!(
+            generate_batch(JobKind::Generate, params),
+            Some(GenerateBatch {
+                id: "x".into(),
+                index: 1,
+                count: 4
+            })
+        );
+        assert_eq!(generate_batch(JobKind::PromptTool, params), None);
     }
 
     #[test]

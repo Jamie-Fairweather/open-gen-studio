@@ -48,6 +48,7 @@ const item = (partial: Partial<JobQueueItem>): JobQueueItem => ({
   stopping: null,
   prompt: "hello",
   meta: "meta",
+  batch: null,
   ...partial,
 })
 

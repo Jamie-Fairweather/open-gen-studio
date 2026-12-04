@@ -164,6 +164,7 @@ describe("applySyncedSizeFromValues", () => {
 describe("applyLoadedBlueprintDetail", () => {
   it("clamps reused values to the Blueprint's ranges before storing them", () => {
     blueprintSession.pendingRecipe = {
+      batch: null,
       blueprintId: "bp1",
       blueprintName: "BP",
       category: "image",
@@ -223,6 +224,7 @@ describe("applyLoadedBlueprintDetail", () => {
     )
 
     blueprintSession.pendingRecipe = {
+      batch: null,
       blueprintId: "bp1",
       blueprintName: "BP",
       category: "image",
@@ -259,6 +261,7 @@ describe("applyLoadedBlueprintDetail", () => {
       usduDenoise: 0.2,
       selectedGalleryId: null,
       followLive: true,
+      batchCount: 1,
       toolsPath: null,
       imageToPrompt: {
         imagePath: null,
@@ -457,6 +460,7 @@ describe("applyLoadedBlueprintDetail", () => {
       usduDenoise: 0.2,
       selectedGalleryId: null,
       followLive: true,
+      batchCount: 1,
     }
     blueprintSession.forceDefaultsId = "krea2-turbo"
     applyLoadedBlueprintDetail(withSampling)
@@ -483,6 +487,7 @@ describe("applyLoadedBlueprintDetail", () => {
       usduDenoise: 0.2,
       selectedGalleryId: null,
       followLive: true,
+      batchCount: 1,
       toolsPath: null,
       imageToPrompt: {
         imagePath: null,
@@ -572,6 +577,7 @@ describe("applyLoadedBlueprintDetail", () => {
 
   it("applies a pending recipe only to its own Blueprint", () => {
     blueprintSession.pendingRecipe = {
+      batch: null,
       blueprintId: "bp2",
       blueprintName: "BP2",
       category: "image",
@@ -612,6 +618,7 @@ describe("failBlueprintDetailLoad", () => {
     state.detail = detail({ id: "kept", name: "Kept" })
     blueprintSession.forceDefaultsId = "broken"
     blueprintSession.pendingRecipe = {
+      batch: null,
       blueprintId: "broken",
       blueprintName: "Broken",
       category: "image",

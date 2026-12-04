@@ -114,8 +114,6 @@ const ARCHES: ArchDef[] = [
     capabilities: {
       negative: false,
       loras: true,
-      controlnet: false,
-      upscale: false,
     },
     defaults: {
       ...stockDefaults("z-image"),
@@ -154,8 +152,6 @@ const ARCHES: ArchDef[] = [
     capabilities: {
       negative: false,
       loras: true,
-      controlnet: false,
-      upscale: false,
     },
     defaults: {
       ...stockDefaults("krea2"),
@@ -202,8 +198,6 @@ const ARCHES: ArchDef[] = [
     capabilities: {
       negative: false,
       loras: true,
-      controlnet: false,
-      upscale: false,
     },
     defaults: {
       ...stockDefaults("flux"),
@@ -241,8 +235,6 @@ const ARCHES: ArchDef[] = [
     capabilities: {
       negative: false,
       loras: true,
-      controlnet: false,
-      upscale: false,
     },
     defaults: {
       ...stockDefaults("flux2"),
@@ -292,8 +284,6 @@ const ARCHES: ArchDef[] = [
     capabilities: {
       negative: false,
       loras: true,
-      controlnet: false,
-      upscale: false,
     },
     defaults: {
       ...stockDefaults("ideogram4"),
@@ -321,8 +311,6 @@ const ARCHES: ArchDef[] = [
     capabilities: {
       negative: true,
       loras: true,
-      controlnet: false,
-      upscale: false,
     },
     defaults: {
       ...stockDefaults("sdxl"),
@@ -344,8 +332,6 @@ const ARCHES: ArchDef[] = [
     capabilities: {
       negative: true,
       loras: true,
-      controlnet: false,
-      upscale: false,
     },
     defaults: {
       ...stockDefaults("sd15"),
@@ -376,8 +362,6 @@ const ARCHES: ArchDef[] = [
     capabilities: {
       negative: true,
       loras: true,
-      controlnet: false,
-      upscale: false,
     },
     defaults: {
       ...stockDefaults("pony"),
@@ -416,8 +400,6 @@ const ARCHES: ArchDef[] = [
     capabilities: {
       negative: true,
       loras: true,
-      controlnet: false,
-      upscale: false,
     },
     defaults: {
       ...stockDefaults("qwen-image"),
@@ -445,8 +427,6 @@ const ARCHES: ArchDef[] = [
     capabilities: {
       negative: true,
       loras: true,
-      controlnet: false,
-      upscale: false,
     },
     defaults: {
       ...stockDefaults("illustrious"),
@@ -495,8 +475,6 @@ const ARCHES: ArchDef[] = [
     capabilities: {
       negative: true,
       loras: true,
-      controlnet: false,
-      upscale: false,
     },
     defaults: {
       ...stockDefaults("sd3.5"),
@@ -534,8 +512,6 @@ const ARCHES: ArchDef[] = [
     capabilities: {
       negative: true,
       loras: true,
-      controlnet: false,
-      upscale: false,
     },
     defaults: {
       ...stockDefaults("chroma"),

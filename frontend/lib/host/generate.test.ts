@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const commands = vi.hoisted(() => ({
   listJobs: vi.fn(async () => []),
-  generateImage: vi.fn(async () => ({ id: "j1" })),
+  generateImages: vi.fn(async () => [{ id: "j1" }]),
   cancelJob: vi.fn(async () => ({ id: "j1" })),
   listJobQueue: vi.fn(async () => ({ items: [] })),
   listJobHistory: vi.fn(async () => []),
@@ -21,7 +21,7 @@ import {
   clearJobHistory,
   clearJobQueue,
   deleteJobHistoryItem,
-  generateImage,
+  generateImages,
   listJobHistory,
   listJobQueue,
   listJobs,
@@ -37,7 +37,8 @@ beforeEach(() => {
 describe("generate host wrappers", () => {
   it("delegates job queue APIs", async () => {
     await listJobs()
-    await generateImage("bp1", { seed: 1 })
+    await generateImages("bp1", { seed: 1 }, 3)
+    expect(commands.generateImages).toHaveBeenCalledWith("bp1", { seed: 1 }, 3)
     await cancelJob("j1")
     await listJobQueue()
     await listJobHistory()

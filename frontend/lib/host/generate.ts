@@ -6,12 +6,16 @@ export async function listJobs(): Promise<Job[]> {
   return commands.listJobs()
 }
 
-/** Queue a generate via `generate_image`; returns immediately and runs when a slot is free. */
-export async function generateImage(
+/**
+ * Queue `count` generates via `generate_images`, one image each with the next seed; resolves
+ * at once with the jobs in batch order, which run when the GPU is free.
+ */
+export async function generateImages(
   blueprintId: string,
-  values: Record<string, unknown>
-): Promise<Job> {
-  return commands.generateImage(blueprintId, values)
+  values: Record<string, unknown>,
+  count: number
+): Promise<Job[]> {
+  return commands.generateImages(blueprintId, values, count)
 }
 
 /** Cancel a queued, running or paused job via `cancel_job`; a finished job comes back unchanged. */

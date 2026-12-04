@@ -24,7 +24,6 @@ pub(crate) fn compile_chroma(
     let seed = i64_val(values, "seed", 0);
     let steps = steps_val(manifest, values);
     let cfg = cfg_val(manifest, values);
-    let batch = i64_val(values, "batch", 1).max(1);
 
     let clip_type = manifest
         .defaults
@@ -89,7 +88,7 @@ pub(crate) fn compile_chroma(
                 "inputs": {
                     "width": width,
                     "height": height,
-                    "batch_size": batch
+                    "batch_size": 1
                 }
             },
             "7": {

@@ -182,17 +182,18 @@ pub struct BlueprintDetail {
     pub thumbnail_path: Option<String>,
 }
 
+/// What a recipe Blueprint can take beyond a prompt. Only flags the compilers read live here:
+/// Refine (upscale) works on every arch, and older manifests' `controlnet` / `upscale` flags are
+/// ignored when read and dropped when saved.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RecipeCapabilities {
+    /// Takes a text negative prompt (used when CFG > 1).
     #[serde(default)]
     pub negative: bool,
+    /// Takes a LoRA stack.
     #[serde(default)]
     pub loras: bool,
-    #[serde(default)]
-    pub controlnet: bool,
-    #[serde(default)]
-    pub upscale: bool,
 }
 
 #[derive(Debug, Deserialize)]

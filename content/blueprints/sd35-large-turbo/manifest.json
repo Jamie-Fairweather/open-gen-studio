@@ -11,9 +11,7 @@
   "scheduler": "sgm_uniform",
   "capabilities": {
     "negative": true,
-    "loras": true,
-    "controlnet": false,
-    "upscale": false
+    "loras": true
   },
   "defaults": {
     "width": 1024,

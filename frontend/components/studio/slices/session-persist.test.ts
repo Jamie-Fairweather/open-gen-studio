@@ -50,6 +50,7 @@ function source(
     usduDenoise: 0.15,
     selectedGalleryId: null,
     followLive: true,
+    batchCount: 1,
     imageToPrompt: {
       imagePath: null,
       previewUrl: null,

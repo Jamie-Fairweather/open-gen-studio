@@ -22,6 +22,8 @@ export type ImageSessionV1 = {
   usduDenoise: number
   selectedGalleryId: string | null
   followLive: boolean
+  /** Images per Generate (1 when saved by builds without a batch count). */
+  batchCount: number
 }
 
 /** Minimal store shape needed to serialize the image page. */
@@ -41,4 +43,5 @@ export type ImageSessionSource = {
   usduDenoise: number
   selectedGalleryId: string | null
   followLive: boolean
+  batchCount: number
 }

@@ -92,6 +92,7 @@ function restoreSessionFields(s: Store, session: StudioSession) {
   s.setUsduScale(session.usduScale)
   s.setUsduSteps(session.usduSteps)
   s.setUsduDenoise(session.usduDenoise)
+  s.setBatchCount(session.batchCount)
   s.setImageToPrompt((prev) => ({
     ...prev,
     ...session.imageToPrompt,

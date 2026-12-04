@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it, vi, beforeEach } from "vitest"
-import { act, fireEvent, render, screen } from "@testing-library/react"
+import { act, fireEvent, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 
 const selectorMocks = vi.hoisted(() => ({
@@ -478,6 +478,69 @@ describe("PromptBar", () => {
     ).toHaveLength(1)
   })
 
+  it("picks how many images one Generate makes, and says so on the button", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const onBatchCountChange = vi.fn()
+    const { rerender } = render(
+      <PromptBar
+        {...barProps()}
+        batchCount={1}
+        onBatchCountChange={onBatchCountChange}
+      />
+    )
+    // The popover is mocked flat: its trigger shows the count.
+    expect(screen.getByText("×1")).toBeInTheDocument()
+    const counts = within(
+      screen.getByRole("group", { name: "Images per Generate" })
+    ).getAllByRole("button")
+    expect(counts.map((b) => b.textContent)).toEqual([
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "7",
+      "8",
+    ])
+    expect(counts[0]).toHaveAttribute("aria-pressed", "true")
+    await user.click(counts[3]!)
+    expect(onBatchCountChange).toHaveBeenCalledWith(4)
+    expect(screen.getByRole("button", { name: "Generate" })).toBeInTheDocument()
+
+    rerender(
+      <PromptBar
+        {...barProps()}
+        batchCount={4}
+        onBatchCountChange={onBatchCountChange}
+        queuePulseToken={1}
+      />
+    )
+    expect(
+      screen.getByRole("button", { name: "Generate 4" })
+    ).toBeInTheDocument()
+    expect(screen.getByText("4 images added to the queue")).toBeInTheDocument()
+    rerender(
+      <PromptBar
+        {...barProps()}
+        batchCount={4}
+        onBatchCountChange={onBatchCountChange}
+        lane={{ state: "queued", message: "Waiting", step: null, max: null }}
+      />
+    )
+    expect(
+      screen.getByRole("button", { name: "Add 4 to queue" })
+    ).toBeInTheDocument()
+  })
+
+  it("has no batch picker when the page cannot batch", () => {
+    render(<PromptBar {...barProps()} />)
+    expect(
+      screen.queryByRole("group", { name: "Images per Generate" })
+    ).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Generate" })).toBeInTheDocument()
+  })
+
   it("StudioPromptBar wires store and size/negative", async () => {
     const user = userEvent.setup()
     const { useStudioStore } = await import("@/components/studio/store")
@@ -501,9 +564,22 @@ describe("PromptBar", () => {
     r1.unmount()
 
     useStudioStore.setState({ prompt: "hello" })
-    render(<StudioPromptBar />)
+    const r2 = render(<StudioPromptBar />)
     await user.click(screen.getByLabelText("Enhance prompt"))
     expect(useStudioStore.getState().openPromptEnhancer).toHaveBeenCalled()
+
+    // The batch picker writes the store's batch count.
+    await user.click(
+      within(
+        screen.getByRole("group", { name: "Images per Generate" })
+      ).getByText("3")
+    )
+    expect(useStudioStore.getState().batchCount).toBe(3)
+    r2.unmount()
+    render(<StudioPromptBar />)
+    expect(
+      screen.getByRole("button", { name: "Generate 3" })
+    ).toBeInTheDocument()
   })
 
   it("StudioPromptBar handles missing blueprint name", () => {

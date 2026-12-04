@@ -60,7 +60,7 @@ Before writing code, freeze:
 - **Model roles** - strings the compiler looks up via `model_by_role` / `model_by_roles` (e.g. `unet`, `text_encoder`, `vae`, `t5`/`clip_l`, `checkpoint`). Prefer roles over raw Comfy class names in the manifest. A role is matched exactly: a manifest without it fails with "recipe missing model with role …" (there is no guessing by folder).
 - **Conditioning** - positive-only + `ConditioningZeroOut`, real negative text, Flux guidance, etc.
 - **Sampler path** - classic `KSampler` vs custom guider / scheduler nodes (Flux.2, Ideogram 4).
-- **Capabilities** - `negative`, `loras`, `controlnet`, `upscale` flags on the recipe.
+- **Capabilities** - `negative` and `loras` flags on the recipe. Refine (upscale) works on every arch, so it has no flag.
 - **Custom nodes** - prefer Comfy core. If you need a pack, list it in the Official manifest's `customNodes[]` as `{ name, repo, commit }` (a full commit SHA, never a branch) so install clones it at that commit. Blueprints users add can't install custom nodes.
 
 Official role cheat sheet: [`content/blueprints/README.md`](../../content/blueprints/README.md).
@@ -152,7 +152,7 @@ Creator Mode authors recipes without embedding Comfy.
 | `id` / `label`          | Arch id and display name                                                                    |
 | `slots[]`               | Model inputs: `role`, `path` (library folder), `label`, `required`, optional `defaultUrl`   |
 | `sampler` / `scheduler` | Written into the saved manifest (`...stockSettings(id)` reads them from Rust)               |
-| `capabilities`          | `negative`, `loras`, `controlnet`, `upscale`                                                |
+| `capabilities`          | `negative`, `loras`                                                                         |
 | `usesGuidance`          | Optional - Flux-style guidance UI                                                           |
 | `defaults`              | `...stockDefaults(id)` (size, steps, cfg/guidance from Rust) plus arch keys (`clipType`, …) |
 

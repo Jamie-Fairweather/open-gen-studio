@@ -112,6 +112,29 @@ fn ships_a_blueprint_for_every_arch() {
 }
 
 #[test]
+fn every_shipped_blueprint_renders_one_image_per_job() {
+    // A batch is N queued jobs, each with its own seed (`generate::batch`), never a latent
+    // batch: a stray `batch` value must not turn one job into several images.
+    for id in shipped_ids() {
+        let manifest = load(&id);
+        let mut values = ui_values(&manifest);
+        values.insert("batch".into(), json!(4));
+        let graph = compile_ok(&id, &manifest, &values);
+        let sizes: Vec<&Value> = graph
+            .as_object()
+            .into_iter()
+            .flat_map(|nodes| nodes.values())
+            .filter_map(|node| node["inputs"].get("batch_size"))
+            .collect();
+        assert!(!sizes.is_empty(), "{id}: no latent with a batch_size");
+        assert!(
+            sizes.iter().all(|size| **size == json!(1)),
+            "{id}: batch_size {sizes:?}"
+        );
+    }
+}
+
+#[test]
 fn every_shipped_download_pins_a_sha256() {
     // `bun scripts/pin-hashes.mjs` fills these in after a URL is added or changed.
     for id in shipped_ids() {

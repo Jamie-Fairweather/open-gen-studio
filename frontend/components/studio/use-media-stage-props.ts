@@ -7,6 +7,8 @@ import {
   selectShowAdvancedRail,
   selectShowGalleryRail,
   selectShowLiveStage,
+  selectShowVariationsGrid,
+  selectStageBatchSlots,
   selectStageDims,
   selectStageInsetLeft,
   selectStageInsetRight,
@@ -39,6 +41,11 @@ export function useMediaStageProps() {
   const canStepForward = useStudioStore((s) => selectCanStepStage(s, 1))
   const stepStage = useStudioStore((s) => s.stepStage)
   const deleteGalleryItem = useStudioStore((s) => s.handleDeleteGalleryItem)
+  const batchSlots = useStudioSelector(selectStageBatchSlots)
+  const showVariationsGrid = useStudioSelector(selectShowVariationsGrid)
+  const selectedGalleryId = useStudioStore((s) => s.selectedGalleryId)
+  const selectGalleryItem = useStudioStore((s) => s.selectGalleryItem)
+  const setStageView = useStudioStore((s) => s.setStageView)
 
   const [lightboxWanted, setLightboxOpen] = useState(false)
   // Following a generate that has no frame yet: the still on stage is old.
@@ -83,5 +90,21 @@ export function useMediaStageProps() {
     waitingForFirstFrame,
     showLiveGhost,
     stageSrc,
+    batchSlots,
+    showVariationsGrid,
+    selectedGalleryId,
+    /** Switch between one image and the variations grid of the stage's batch. */
+    toggleVariationsGrid: () =>
+      setStageView(showVariationsGrid ? "single" : "grid"),
+    /** Show one image of the grid on its own. */
+    showVariation: (id: string) => {
+      selectGalleryItem(id)
+      setStageView("single")
+    },
+    /** Show the image being generated on its own. */
+    showLiveVariation: () => {
+      enterFollowLive()
+      setStageView("single")
+    },
   }
 }

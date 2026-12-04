@@ -25,6 +25,53 @@ function file(name: string, type = "image/png") {
 }
 
 describe("CreatorThumbnailField", () => {
+  it("takes a .jfif or a file named without a dot, judged by its type", async () => {
+    const onPick = vi.fn<(pending: PendingThumbnail) => Promise<void>>(
+      async () => {}
+    )
+    const { container } = render(
+      <CreatorThumbnailField onPick={onPick} onClear={vi.fn()} />
+    )
+    const input = container.querySelector(
+      'input[type="file"]'
+    ) as HTMLInputElement
+    fireEvent.change(input, {
+      target: { files: [file("photo.jfif", "image/jpeg")] },
+    })
+    await waitFor(() => expect(onPick).toHaveBeenCalledTimes(1))
+    fireEvent.change(input, { target: { files: [file("photo", "")] } })
+    await waitFor(() => expect(onPick).toHaveBeenCalledTimes(2))
+  })
+
+  it("refuses other image types and huge files before sending them", async () => {
+    const onPick = vi.fn()
+    const { container } = render(
+      <CreatorThumbnailField onPick={onPick} onClear={vi.fn()} />
+    )
+    const input = container.querySelector(
+      'input[type="file"]'
+    ) as HTMLInputElement
+    fireEvent.change(input, {
+      target: { files: [file("photo.heic", "image/heic")] },
+    })
+    await waitFor(() =>
+      expect(notifyError).toHaveBeenCalledWith(
+        "HEIC images can't be used here. Use a PNG, JPEG or WebP image.",
+        "Thumbnail"
+      )
+    )
+    const huge = file("huge.png")
+    Object.defineProperty(huge, "size", { value: 60 * 1024 * 1024 })
+    fireEvent.change(input, { target: { files: [huge] } })
+    await waitFor(() =>
+      expect(notifyError).toHaveBeenCalledWith(
+        "That image is 60 MB. Use one under 50 MB.",
+        "Thumbnail"
+      )
+    )
+    expect(onPick).not.toHaveBeenCalled()
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
     isTauri.mockReturnValue(true)
@@ -48,7 +95,7 @@ describe("CreatorThumbnailField", () => {
     expect(onPick).not.toHaveBeenCalled()
   })
 
-  it("picks file, shows preview, clear error path, jpeg/webp/png ext", async () => {
+  it("picks file bytes, shows preview, and reports a failed pick or clear", async () => {
     const onPick = vi.fn<(pending: PendingThumbnail) => Promise<void>>(
       async () => {}
     )
@@ -75,15 +122,8 @@ describe("CreatorThumbnailField", () => {
       target: { files: [file("shot.jpg", "image/jpeg")] },
     })
     await waitFor(() => expect(onPick).toHaveBeenCalled())
-    expect(onPick.mock.calls[0][0].ext).toBe("jpg")
-
-    fireEvent.change(input, { target: { files: [file("w", "image/webp")] } })
-    await waitFor(() => expect(onPick).toHaveBeenCalledTimes(2))
-    expect(onPick.mock.calls[1][0].ext).toBe("webp")
-
-    fireEvent.change(input, { target: { files: [file("x", "image/png")] } })
-    await waitFor(() => expect(onPick).toHaveBeenCalledTimes(3))
-    expect(onPick.mock.calls[2][0].ext).toBe("png")
+    // The raw bytes go to the host, which judges the type from them.
+    expect(onPick.mock.calls[0][0].bytes).toEqual(new Uint8Array([1, 2, 3]))
 
     onPick.mockRejectedValueOnce(new Error("pick fail"))
     fireEvent.change(input, { target: { files: [file("b.png")] } })
@@ -93,7 +133,7 @@ describe("CreatorThumbnailField", () => {
 
     rerender(
       <CreatorThumbnailField
-        pending={{ bytes: [1], ext: "png", previewUrl: "blob:preview" }}
+        pending={{ bytes: new Uint8Array([1]), previewUrl: "blob:preview" }}
         onPick={onPick}
         onClear={onClear}
       />
@@ -103,24 +143,8 @@ describe("CreatorThumbnailField", () => {
       expect(notifyError).toHaveBeenCalledWith("clear fail", "Thumbnail")
     )
 
-    fireEvent.change(input, {
-      target: { files: [file("photo.jpeg", "image/jpeg")] },
-    })
-    await waitFor(() => expect(onPick).toHaveBeenCalledTimes(5))
-    expect(onPick.mock.calls[4][0].ext).toBe("jpeg")
-
-    const noDot = file("nodot", "image/jpeg")
-    Object.defineProperty(noDot, "type", { value: "image/jpeg" })
-    fireEvent.change(input, { target: { files: [noDot] } })
-    await waitFor(() => expect(onPick).toHaveBeenCalledTimes(6))
-    expect(onPick.mock.calls[5][0].ext).toBe("jpg")
-
     fireEvent.change(input, { target: { files: null } })
-    expect(onPick).toHaveBeenCalledTimes(6)
-
-    fireEvent.change(input, { target: { files: [file("dot.", "image/png")] } })
-    await waitFor(() => expect(onPick).toHaveBeenCalledTimes(7))
-    expect(onPick.mock.calls[6][0].ext).toBe("png")
+    expect(onPick).toHaveBeenCalledTimes(2)
 
     onClear.mockRejectedValueOnce("plain")
     await userEvent.click(screen.getByRole("button", { name: /Remove/i }))

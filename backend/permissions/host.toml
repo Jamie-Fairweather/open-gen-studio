@@ -88,6 +88,7 @@ commands.allow = [
   "list_prompt_tool_weights",
   "ensure_prompt_tools_provider",
   "save_temp_tool_image",
+  "paste_tool_image",
   "discard_temp_tool_image",
   "run_image_to_prompt",
   "run_prompt_enhance"

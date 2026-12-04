@@ -1,4 +1,5 @@
 import { commands } from "@/lib/generated/bindings"
+import { invokeWithImage, PACK_ID_HEADER } from "./raw-image"
 import type { RecipeArch } from "@/lib/arch"
 import { bumpPackThumbnails } from "./gallery"
 import type {
@@ -66,13 +67,17 @@ export async function openUserLorasDir(): Promise<string> {
   return commands.openUserLorasDir()
 }
 
-/** Write a custom thumbnail for a user LoRA via `set_user_lora_thumbnail`. */
+/**
+ * Write a custom thumbnail for a user LoRA via `set_user_lora_thumbnail`. The bytes go as a raw body
+ * (the id in a header); the host judges the type from them, so the file name doesn't matter.
+ */
 export async function setUserLoraThumbnail(
   id: string,
-  bytes: number[],
-  ext: string
+  bytes: Uint8Array
 ): Promise<string> {
-  const path = await commands.setUserLoraThumbnail(id, bytes, ext)
+  const path = await invokeWithImage<string>("set_user_lora_thumbnail", bytes, {
+    [PACK_ID_HEADER]: id,
+  })
   bumpPackThumbnails()
   return path
 }

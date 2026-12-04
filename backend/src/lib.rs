@@ -16,6 +16,7 @@ mod generate;
 mod git;
 mod gpu;
 mod gpu_jobs;
+mod image_bytes;
 pub mod ipc;
 mod json_any;
 mod loras;

@@ -78,7 +78,6 @@ describe("PromptEnhancerPanel", () => {
         status: null,
         error: null,
         jobId: null,
-        seeded: false,
       },
       downloadSnapshot: { active: null, paused: [], queued: [], history: [] },
       detail: null,
@@ -92,9 +91,8 @@ describe("PromptEnhancerPanel", () => {
     const user = userEvent.setup()
     render(<PromptEnhancerPanel />)
     await waitFor(() =>
-      expect(useStudioStore.getState().promptEnhance.seeded).toBe(true)
+      expect(useStudioStore.getState().promptEnhance.input).toBe("studio seed")
     )
-    expect(useStudioStore.getState().promptEnhance.input).toBe("studio seed")
 
     fireEvent.change(screen.getByPlaceholderText(/short subject/i), {
       target: { value: "typed idea" },
@@ -152,7 +150,6 @@ describe("PromptEnhancerPanel", () => {
       promptEnhance: {
         ...useStudioStore.getState().promptEnhance,
         input: "",
-        seeded: false,
         target: "flux",
       },
     })
@@ -169,7 +166,6 @@ describe("PromptEnhancerPanel", () => {
       promptEnhance: {
         ...useStudioStore.getState().promptEnhance,
         input: "kept input",
-        seeded: false,
       },
       detail: null,
       selectedId: null,
@@ -192,32 +188,56 @@ describe("PromptEnhancerPanel", () => {
     ).toBeDisabled()
   })
 
-  it("seeded path consumes handoff; busy path marks seeded", async () => {
-    useStudioStore.getState().setToolsHandoff({ prompt: "from handoff" })
+  it("takes a handoff prompt on every visit, not only the first", async () => {
     useStudioStore.setState({
       promptEnhance: {
         ...useStudioStore.getState().promptEnhance,
-        seeded: true,
         input: "already",
+        result: "old result",
       },
     })
-    const { unmount } = render(<PromptEnhancerPanel />)
+    useStudioStore.getState().setToolsHandoff({ prompt: "first visit" })
+    const first = render(<PromptEnhancerPanel />)
     await waitFor(() =>
-      expect(useStudioStore.getState().toolsHandoff).toBeNull()
+      expect(useStudioStore.getState().promptEnhance.input).toBe("first visit")
     )
-    unmount()
+    expect(useStudioStore.getState().promptEnhance.result).toBe("")
+    expect(useStudioStore.getState().toolsHandoff).toBeNull()
+    first.unmount()
 
+    useStudioStore.getState().setToolsHandoff({ prompt: "second visit" })
+    const second = render(<PromptEnhancerPanel />)
+    await waitFor(() =>
+      expect(useStudioStore.getState().promptEnhance.input).toBe("second visit")
+    )
+    second.unmount()
+
+    // An emptied idea box picks up the studio prompt again on a later visit.
     useStudioStore.setState({
-      promptEnhance: {
-        ...useStudioStore.getState().promptEnhance,
-        seeded: false,
-        busy: true,
-        input: "busy",
-      },
+      prompt: "studio again",
+      promptEnhance: { ...useStudioStore.getState().promptEnhance, input: "" },
     })
     render(<PromptEnhancerPanel />)
     await waitFor(() =>
-      expect(useStudioStore.getState().promptEnhance.seeded).toBe(true)
+      expect(useStudioStore.getState().promptEnhance.input).toBe("studio again")
     )
+  })
+
+  it("leaves a running enhance alone when a handoff arrives", async () => {
+    useStudioStore.setState({
+      promptEnhance: {
+        ...useStudioStore.getState().promptEnhance,
+        busy: true,
+        jobId: "pe-run",
+        input: "running idea",
+      },
+    })
+    useStudioStore.getState().setToolsHandoff({ prompt: "from handoff" })
+    render(<PromptEnhancerPanel />)
+    await waitFor(() =>
+      expect(useStudioStore.getState().toolsHandoff).toBeNull()
+    )
+    expect(useStudioStore.getState().promptEnhance.input).toBe("running idea")
+    expect(useStudioStore.getState().promptEnhance.busy).toBe(true)
   })
 })

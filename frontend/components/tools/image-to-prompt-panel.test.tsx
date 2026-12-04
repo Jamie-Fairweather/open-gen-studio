@@ -6,6 +6,7 @@ import { emptyStructuredFields } from "@/lib/prompt-tools"
 const isTauri = vi.fn(() => true)
 const saveTempToolImage = vi.fn(async () => "/tmp/x.png")
 const discardTempToolImage = vi.fn(async () => {})
+const pasteToolImage = vi.fn(async (): Promise<string | null> => null)
 const notifySuccess = vi.fn()
 
 vi.mock("next/navigation", () => ({
@@ -35,6 +36,7 @@ vi.mock("@/lib/host", async () => {
       saveTempToolImage(...a),
     discardTempToolImage: (...a: Parameters<typeof discardTempToolImage>) =>
       discardTempToolImage(...a),
+    pasteToolImage: () => pasteToolImage(),
     gallerySrc: (p: string) => `asset://${p}`,
     galleryItemCategory: (item: { path: string }) =>
       item.path.includes("vid") ? "video" : "image",
@@ -77,6 +79,7 @@ describe("ImageToPromptPanel", () => {
     isTauri.mockReturnValue(true)
     saveTempToolImage.mockReset().mockResolvedValue("/tmp/x.png")
     discardTempToolImage.mockReset().mockResolvedValue(undefined)
+    pasteToolImage.mockReset().mockResolvedValue(null)
     notifySuccess.mockReset()
     const tip = useStudioStore.getState().imageToPrompt
     useStudioStore.setState({
@@ -234,8 +237,14 @@ describe("ImageToPromptPanel", () => {
       )
     )
 
+    // Paste reads the clipboard through the host; an empty clipboard says so.
+    pasteToolImage.mockResolvedValueOnce(null)
     await user.click(screen.getByRole("button", { name: /Paste/i }))
-    expect(notifySuccess).toHaveBeenCalled()
+    await waitFor(() =>
+      expect(useStudioStore.getState().imageToPrompt.error).toMatch(
+        /No image on the clipboard/
+      )
+    )
 
     await user.click(screen.getByRole("button", { name: /Gallery/i }))
     const thumbs = screen
@@ -492,5 +501,183 @@ describe("ImageToPromptPanel", () => {
       },
     })
     await waitFor(() => expect(screen.getByText("Subject")).toBeTruthy())
+  })
+  it("keeps the image while a run is active: drop, paste, handoff and late uploads are refused", async () => {
+    useStudioStore.getState().setToolsHandoff(null)
+    render(<ImageToPromptPanel />)
+    await waitFor(() => expect(screen.getByText(/Drop, paste/)).toBeTruthy())
+    const input = document.querySelector(
+      'input[type="file"]'
+    ) as HTMLInputElement
+
+    // An upload that is still being saved when the run starts.
+    let finishSave!: (path: string) => void
+    saveTempToolImage.mockImplementationOnce(
+      () => new Promise<string>((res) => (finishSave = res))
+    )
+    await userEvent.upload(
+      input,
+      new File(["x"], "a.png", { type: "image/png" })
+    )
+    useStudioStore.setState({
+      imageToPrompt: {
+        ...useStudioStore.getState().imageToPrompt,
+        imagePath: "/running.png",
+        previewUrl: "asset:///running.png",
+        busy: true,
+        jobId: "tip-run",
+      },
+    })
+    finishSave("C:/lib/prompt-tools/upload_late.png")
+    // The run keeps its image; the late copy is let go.
+    await waitFor(() =>
+      expect(discardTempToolImage).toHaveBeenCalledWith(
+        "C:/lib/prompt-tools/upload_late.png"
+      )
+    )
+    expect(useStudioStore.getState().imageToPrompt.imagePath).toBe(
+      "/running.png"
+    )
+
+    saveTempToolImage.mockClear()
+    const dropZone = screen.getByTestId("image-drop-zone")
+    fireEvent.dragOver(dropZone)
+    expect(screen.getByRole("status").textContent).toMatch(
+      /Wait for the run to finish/
+    )
+    fireEvent.drop(dropZone, {
+      dataTransfer: {
+        files: [new File(["x"], "b.png", { type: "image/png" })],
+      },
+    })
+    const paste = new Event("paste", { bubbles: true, cancelable: true })
+    Object.defineProperty(paste, "clipboardData", {
+      value: {
+        items: [
+          {
+            type: "image/png",
+            getAsFile: () => new File(["x"], "c.png", { type: "image/png" }),
+          },
+        ],
+      },
+    })
+    window.dispatchEvent(paste)
+    expect(paste.defaultPrevented).toBe(false)
+    expect(saveTempToolImage).not.toHaveBeenCalled()
+    expect(useStudioStore.getState().setImageToPromptImage("/other.png")).toBe(
+      false
+    )
+    expect(useStudioStore.getState().imageToPrompt.imagePath).toBe(
+      "/running.png"
+    )
+    expect(screen.getByRole("button", { name: /Paste/i })).toBeDisabled()
+    expect(screen.getByRole("button", { name: /Upload/i })).toBeDisabled()
+  })
+
+  it("Paste reads the clipboard image through the host", async () => {
+    useStudioStore.getState().setToolsHandoff(null)
+    pasteToolImage.mockResolvedValueOnce("C:/lib/prompt-tools/upload_p.png")
+    render(<ImageToPromptPanel />)
+    await waitFor(() => expect(screen.getByText(/Drop, paste/)).toBeTruthy())
+    await userEvent.click(screen.getByRole("button", { name: /Paste/i }))
+    await waitFor(() =>
+      expect(useStudioStore.getState().imageToPrompt.imagePath).toBe(
+        "C:/lib/prompt-tools/upload_p.png"
+      )
+    )
+    expect(saveTempToolImage).not.toHaveBeenCalled()
+
+    // A copied file the host can't use: its reason shows.
+    pasteToolImage.mockRejectedValueOnce(
+      new Error("That file isn't a PNG, JPEG or WebP image. Use one of those.")
+    )
+    await userEvent.click(screen.getByRole("button", { name: /Paste/i }))
+    await waitFor(() =>
+      expect(useStudioStore.getState().imageToPrompt.error).toMatch(
+        /isn't a PNG, JPEG or WebP/
+      )
+    )
+  })
+
+  it("refuses HEIC, other files and huge images up front, with the reason", async () => {
+    useStudioStore.getState().setToolsHandoff(null)
+    render(<ImageToPromptPanel />)
+    await waitFor(() => expect(screen.getByText(/Drop, paste/)).toBeTruthy())
+    const dropZone = screen.getByTestId("image-drop-zone")
+    const drop = (file: File) =>
+      fireEvent.drop(dropZone, { dataTransfer: { files: [file] } })
+    const error = () => useStudioStore.getState().imageToPrompt.error
+
+    drop(new File(["x"], "IMG_1.HEIC", { type: "image/heic" }))
+    await waitFor(() =>
+      expect(error()).toBe(
+        "HEIC images can't be used here. Use a PNG, JPEG or WebP image."
+      )
+    )
+    drop(new File(["x"], "pic.bmp", { type: "image/bmp" }))
+    await waitFor(() => expect(error()).toMatch(/^BMP images/))
+    drop(new File(["x"], "notes.pdf", { type: "application/pdf" }))
+    await waitFor(() => expect(error()).toMatch(/isn't an image/))
+    const huge = new File(["x"], "huge.png", { type: "image/png" })
+    Object.defineProperty(huge, "size", { value: 51 * 1024 * 1024 })
+    drop(huge)
+    await waitFor(() => expect(error()).toMatch(/Use one under 50 MB/))
+    expect(saveTempToolImage).not.toHaveBeenCalled()
+
+    // A file with no type is judged by the host from its bytes.
+    drop(new File(["x"], "photo", { type: "" }))
+    await waitFor(() => expect(saveTempToolImage).toHaveBeenCalledTimes(1))
+  })
+
+  it("shows where a drop will land", async () => {
+    useStudioStore.getState().setToolsHandoff(null)
+    render(<ImageToPromptPanel />)
+    await waitFor(() => expect(screen.getByText(/Drop, paste/)).toBeTruthy())
+    const dropZone = screen.getByTestId("image-drop-zone")
+    expect(screen.queryByRole("status")).toBeNull()
+    fireEvent.dragEnter(dropZone)
+    expect(screen.getByRole("status").textContent).toBe(
+      "Drop to use this image"
+    )
+    fireEvent.dragLeave(dropZone, { relatedTarget: document.body })
+    expect(screen.queryByRole("status")).toBeNull()
+  })
+
+  it("the gallery picker pages past the first 24 images", async () => {
+    useStudioStore.getState().setToolsHandoff(null)
+    const item = (n: number) => ({
+      id: `g${n}`,
+      jobId: null,
+      path: `/img-${n}.png`,
+      thumbnailPath: null,
+      metadataJson: "{}",
+      createdAt: n,
+    })
+    const loadMoreGallery = vi.fn(async () => {
+      useStudioStore.setState({
+        gallery: Array.from({ length: 60 }, (_, n) => item(n)),
+        galleryNext: null,
+      })
+      return true
+    })
+    useStudioStore.setState({
+      gallery: Array.from({ length: 30 }, (_, n) => item(n)),
+      galleryNext: { at: 1, seq: 1 },
+      loadMoreGallery,
+    })
+    render(<ImageToPromptPanel />)
+    await userEvent.click(screen.getByRole("button", { name: /Gallery/i }))
+    const tiles = () =>
+      screen.getAllByRole("button").filter((b) => b.querySelector("img"))
+    expect(tiles()).toHaveLength(24)
+
+    await userEvent.click(screen.getByRole("button", { name: /Show more/i }))
+    await waitFor(() => expect(tiles()).toHaveLength(48))
+    // 30 loaded were fewer than 48: the next host page was fetched.
+    expect(loadMoreGallery).toHaveBeenCalledTimes(1)
+
+    await userEvent.click(screen.getByRole("button", { name: /Show more/i }))
+    await waitFor(() => expect(tiles()).toHaveLength(60))
+    expect(screen.queryByRole("button", { name: /Show more/i })).toBeNull()
   })
 })

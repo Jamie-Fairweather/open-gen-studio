@@ -2,12 +2,15 @@ import type { Dispatch, SetStateAction } from "react"
 import type { StateCreator } from "zustand"
 import {
   cancelJob,
+  discardTempToolImage,
+  gallerySrc,
   isTauri,
   runImageToPrompt,
   runPromptEnhance,
   type Job,
   type JobProgress,
   type PromptToolResult,
+  type PromptToolWeightInfo,
 } from "@/lib/host"
 import { notifyHostError } from "@/lib/host-error"
 import { notify, notifyError, notifyInfo, notifySuccess } from "@/lib/notify"
@@ -51,7 +54,7 @@ export type ImageToPromptToolState = {
   galleryOpen: boolean
 }
 
-/** Draft + job state for Prompt Enhance; `seeded` marks a studio Enhance handoff. */
+/** Draft + job state for Prompt Enhance. */
 export type PromptEnhanceToolState = {
   input: string
   result: string
@@ -65,17 +68,29 @@ export type PromptEnhanceToolState = {
   status: string | null
   error: string | null
   jobId: string | null
-  seeded: boolean
 }
 
 /** Image-to-Prompt and Prompt Enhance job state for the studio store. */
 export type ToolsSlice = {
   imageToPrompt: ImageToPromptToolState
   promptEnhance: PromptEnhanceToolState
+  /**
+   * The last `list_prompt_tool_weights` answer, or null before the first one. Kept so the
+   * model gate shows a tool at once on later visits instead of "Checking model…" each time.
+   */
+  promptToolWeights: PromptToolWeightInfo[] | null
+  /** Keep the latest weight check (memory only: never saved with the session). */
+  setPromptToolWeights: (weights: PromptToolWeightInfo[]) => void
   patchImageToPrompt: (patch: Partial<ImageToPromptToolState>) => void
   patchPromptEnhance: (patch: Partial<PromptEnhanceToolState>) => void
   setImageToPrompt: Dispatch<SetStateAction<ImageToPromptToolState>>
   setPromptEnhance: Dispatch<SetStateAction<PromptEnhanceToolState>>
+  /**
+   * Show `path` (null clears it) as Image-to-Prompt's source and let go of the upload it
+   * replaces. Refused while a run is active, since the run reads the image it started with:
+   * returns false, and `path` (an upload that came in meanwhile) is let go instead.
+   */
+  setImageToPromptImage: (path: string | null) => boolean
   /** Edit one section and rewrite `result` to match; no-op without section editors. */
   editImageToPromptField: (label: StructuredFieldLabel, value: string) => void
   /**
@@ -103,7 +118,7 @@ export type ToolsSlice = {
 }
 
 /** Which Prompt Tool a job belongs to (its slice key). */
-type ToolKey = "imageToPrompt" | "promptEnhance"
+export type ToolKey = "imageToPrompt" | "promptEnhance"
 
 const TOOL_KEYS: readonly ToolKey[] = ["imageToPrompt", "promptEnhance"]
 
@@ -157,7 +172,6 @@ const initialPromptEnhance = (): PromptEnhanceToolState => ({
   status: null,
   error: null,
   jobId: null,
-  seeded: false,
 })
 
 export { emptyStructuredFields }
@@ -198,6 +212,14 @@ function savedResult(job: Job): PromptToolResult | null {
   } catch {
     return null
   }
+}
+
+/**
+ * Let go of an image Image-to-Prompt no longer shows: the host deletes it when it is an
+ * upload no queued job reads (a gallery image or any other file is never touched).
+ */
+function discardImage(path: string) {
+  void discardTempToolImage(path).catch(() => {})
 }
 
 /** Zustand slice: Image-to-Prompt and Prompt Enhance jobs, plus their progress routing. */
@@ -311,27 +333,73 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
     patchTool(key, { ...IDLE, error: message })
   }
 
+  /**
+   * Start a run of `key`'s tool. Nothing happens while one runs; `missing` (what the user
+   * still has to give) or running outside the desktop app is shown on the panel instead.
+   * `queue` asks the host for the job.
+   */
+  const runTool = async (
+    key: ToolKey,
+    missing: string | null,
+    queue: () => Promise<Job>
+  ) => {
+    if (get()[key].busy) return
+    const error =
+      missing ?? (isTauri() ? null : "Prompt Tools require the desktop app.")
+    if (error) {
+      patchTool(key, { error })
+      return
+    }
+    patchTool(key, {
+      busy: true,
+      cancelling: false,
+      jobId: null,
+      error: null,
+      status: "Queued…",
+    })
+    try {
+      claimToolJob(key, (await queue()).id)
+    } catch (e) {
+      failRun(key, e)
+    }
+  }
+
+  /** A saved draft change to `key`'s panel (merged, or a React-style updater). */
+  const updateTool = <K extends ToolKey>(
+    key: K,
+    next: SetStateAction<StudioStore[K]>
+  ) => {
+    set((s) => ({ [key]: applySet(s[key], next) }) as Partial<StudioStore>)
+    schedulePersistToolsSession()
+  }
+
   return {
     imageToPrompt: initialImageToPrompt(),
     promptEnhance: initialPromptEnhance(),
+    promptToolWeights: null,
 
-    patchImageToPrompt: (patch) => {
-      set((s) => ({ imageToPrompt: { ...s.imageToPrompt, ...patch } }))
-      schedulePersistToolsSession()
-    },
+    setPromptToolWeights: (weights) => set({ promptToolWeights: weights }),
 
-    patchPromptEnhance: (patch) => {
-      set((s) => ({ promptEnhance: { ...s.promptEnhance, ...patch } }))
-      schedulePersistToolsSession()
-    },
+    patchImageToPrompt: (patch) =>
+      updateTool("imageToPrompt", (cur) => ({ ...cur, ...patch })),
+    patchPromptEnhance: (patch) =>
+      updateTool("promptEnhance", (cur) => ({ ...cur, ...patch })),
+    setImageToPrompt: (next) => updateTool("imageToPrompt", next),
+    setPromptEnhance: (next) => updateTool("promptEnhance", next),
 
-    setImageToPrompt: (next) => {
-      set((s) => ({ imageToPrompt: applySet(s.imageToPrompt, next) }))
-      schedulePersistToolsSession()
-    },
-    setPromptEnhance: (next) => {
-      set((s) => ({ promptEnhance: applySet(s.promptEnhance, next) }))
-      schedulePersistToolsSession()
+    setImageToPromptImage: (path) => {
+      const cur = get().imageToPrompt
+      if (cur.busy) {
+        if (path && path !== cur.imagePath) discardImage(path)
+        return false
+      }
+      get().patchImageToPrompt({
+        imagePath: path,
+        previewUrl: path ? gallerySrc(path) : null,
+        error: null,
+      })
+      if (cur.imagePath && cur.imagePath !== path) discardImage(cur.imagePath)
+      return true
     },
 
     editImageToPromptField: (label, value) => {
@@ -358,11 +426,7 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
       // Target stays "auto": each run sends the active Image Blueprint's arch and the host
       // picks the target from it, so a fresh session follows whichever Blueprint is active.
       set({
-        promptEnhance: {
-          ...initialPromptEnhance(),
-          input,
-          seeded: true,
-        },
+        promptEnhance: { ...initialPromptEnhance(), input },
       })
       flushPersistToolsSession()
       const lostDraft =
@@ -439,87 +503,36 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
       }
     },
 
-    runImageToPromptTool: async () => {
+    runImageToPromptTool: () => {
       const cur = get().imageToPrompt
-      if (cur.busy) return
-      if (!cur.imagePath) {
-        set({ imageToPrompt: { ...cur, error: "Choose an image first." } })
-        return
-      }
-      if (!isTauri()) {
-        set({
-          imageToPrompt: {
-            ...cur,
-            error: "Prompt Tools require the desktop app.",
-          },
-        })
-        return
-      }
-
-      set({
-        imageToPrompt: {
-          ...cur,
-          busy: true,
-          cancelling: false,
-          jobId: null,
-          error: null,
-          status: "Queued…",
-        },
-      })
-
-      try {
-        const job = await runImageToPrompt({
-          imagePath: cur.imagePath,
-          format: cur.format,
-          target: cur.target,
-          arch: selectPromptToolsArch(get()),
-        })
-        claimToolJob("imageToPrompt", job.id)
-      } catch (e) {
-        failRun("imageToPrompt", e)
-      }
+      const { imagePath } = cur
+      return runTool(
+        "imageToPrompt",
+        imagePath ? null : "Choose an image first.",
+        () =>
+          runImageToPrompt({
+            imagePath: imagePath ?? "",
+            format: cur.format,
+            target: cur.target,
+            arch: selectPromptToolsArch(get()),
+          })
+      )
     },
 
-    runPromptEnhanceTool: async () => {
+    runPromptEnhanceTool: () => {
       const cur = get().promptEnhance
-      if (cur.busy) return
       const prompt = cur.input.trim()
-      if (!prompt) {
-        set({ promptEnhance: { ...cur, error: "Enter a prompt to enhance." } })
-        return
-      }
-      if (!isTauri()) {
-        set({
-          promptEnhance: {
-            ...cur,
-            error: "Prompt Tools require the desktop app.",
-          },
-        })
-        return
-      }
-
-      set({
-        promptEnhance: {
-          ...cur,
-          busy: true,
-          cancelling: false,
-          jobId: null,
-          error: null,
-          status: "Queued…",
-        },
-      })
-
-      try {
-        const job = await runPromptEnhance({
-          prompt,
-          target: cur.target,
-          arch: selectPromptToolsArch(get()),
-          mode: enhanceModePayload(cur.mode, cur.styleLook),
-        })
-        claimToolJob("promptEnhance", job.id)
-      } catch (e) {
-        failRun("promptEnhance", e)
-      }
+      return runTool(
+        "promptEnhance",
+        prompt ? null : "Enter a prompt to enhance.",
+        () =>
+          runPromptEnhance({
+            prompt,
+            target: cur.target,
+            arch: selectPromptToolsArch(get()),
+            mode: enhanceModePayload(cur.mode, cur.styleLook),
+          })
+      )
     },
 
     cancelImageToPromptTool: () => cancelTool("imageToPrompt"),

@@ -98,6 +98,7 @@ describe("ToolModelGate", () => {
     useStudioStore.setState({
       downloadSnapshot: { active: null, paused: [], queued: [], history: [] },
       downloadSpeedBps: 100_000,
+      promptToolWeights: null,
       beginPromptToolsInstall: (
         ...a: Parameters<typeof beginPromptToolsInstall>
       ) => beginPromptToolsInstall(...a),
@@ -169,6 +170,8 @@ describe("ToolModelGate", () => {
     )
     await waitFor(() => expect(screen.getByText("Ready UI")).toBeTruthy())
 
+    // A first check (nothing known yet) that fails says why.
+    useStudioStore.setState({ promptToolWeights: null })
     listPromptToolWeights.mockRejectedValueOnce(new Error("weights boom"))
     render(
       <ToolModelGate providerId="other" toolLabel="Tip">
@@ -176,6 +179,65 @@ describe("ToolModelGate", () => {
       </ToolModelGate>
     )
     await waitFor(() => expect(screen.getByText(/weights boom/)).toBeTruthy())
+  })
+
+  it("remembers the answer, so a later visit shows the tool without Checking model", async () => {
+    const ready = [
+      {
+        provider: "qwenvl",
+        name: "QwenVL",
+        description: "d",
+        ready: true,
+      } as PromptToolWeightInfo,
+    ]
+    listPromptToolWeights.mockResolvedValue(ready)
+    const first = render(
+      <ToolModelGate providerId="qwenvl" toolLabel="Tip">
+        <p>Ready UI</p>
+      </ToolModelGate>
+    )
+    await waitFor(() => expect(screen.getByText("Ready UI")).toBeTruthy())
+    first.unmount()
+
+    // The re-check of the second visit is still out: the tool shows anyway.
+    listPromptToolWeights.mockImplementation(() => new Promise(() => {}))
+    render(
+      <ToolModelGate providerId="qwenvl" toolLabel="Tip">
+        <p>Ready UI</p>
+      </ToolModelGate>
+    )
+    expect(screen.getByText("Ready UI")).toBeTruthy()
+    expect(screen.queryByText(/Checking model/)).toBeNull()
+    // It still re-checks quietly, once per visit.
+    await waitFor(() => expect(listPromptToolWeights).toHaveBeenCalledTimes(2))
+  })
+
+  it("a quiet re-check that finds the model gone locks the tool again", async () => {
+    useStudioStore.setState({
+      promptToolWeights: [
+        {
+          provider: "qwenvl",
+          name: "QwenVL",
+          description: "d",
+          ready: true,
+        } as PromptToolWeightInfo,
+      ],
+    })
+    listPromptToolWeights.mockResolvedValue([
+      {
+        provider: "qwenvl",
+        name: "QwenVL",
+        description: "d",
+        ready: false,
+      } as PromptToolWeightInfo,
+    ])
+    render(
+      <ToolModelGate providerId="qwenvl" toolLabel="Tip">
+        <p>Ready UI</p>
+      </ToolModelGate>
+    )
+    expect(screen.getByText("Ready UI")).toBeTruthy()
+    await waitFor(() => expect(screen.getByText(/Install QwenVL/)).toBeTruthy())
   })
 
   it("installing / queued download cards", async () => {

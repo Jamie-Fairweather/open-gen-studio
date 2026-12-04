@@ -2,6 +2,7 @@ import {
   installingBlueprintId,
   installingLoraKey,
   installingUpscaleId,
+  liveUpscaleIds,
   queuedBlueprintIds,
   queuedLoraKeys,
   queuedUpscaleIds,
@@ -51,4 +52,11 @@ export function selectUpscaleQueuedIds(s: StudioStore): string[] {
 /** Optimistic upscale ids clicked before the download snapshot catches up. */
 export function selectUpscalePendingIds(s: StudioStore): string[] {
   return s.pendingUpscaleIds
+}
+
+/** Upscale ids that are installing, queued, or clicked and not in the queue yet. */
+export function selectUpscaleBusyIds(s: StudioStore): string[] {
+  return [
+    ...new Set([...s.pendingUpscaleIds, ...liveUpscaleIds(s.downloadSnapshot)]),
+  ]
 }

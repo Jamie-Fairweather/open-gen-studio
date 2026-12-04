@@ -3,8 +3,8 @@ import { describe, expect, it, vi, beforeEach } from "vitest"
 import { cleanup, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 
-const { state, setSetting, notifySuccess, selectActiveDetail } = vi.hoisted(
-  () => {
+const { state, setSetting, notifySuccess, selectActiveDetail, loraQueue } =
+  vi.hoisted(() => {
     const state: Record<string, unknown> = {}
     return {
       state,
@@ -13,9 +13,9 @@ const { state, setSetting, notifySuccess, selectActiveDetail } = vi.hoisted(
       selectActiveDetail: {
         current: { arch: "z-image" } as { arch: string } | null,
       },
+      loraQueue: { installing: null as string | null, queued: [] as string[] },
     }
-  }
-)
+  })
 
 vi.mock("@/lib/host", () => ({
   setSetting: (...a: Parameters<typeof setSetting>) => setSetting(...a),
@@ -42,9 +42,10 @@ vi.mock("./selectors", () => ({
   selectActiveSelectedId: () => "bp1",
   selectInstallingId: () => null,
   selectInstallQueue: () => [],
-  selectLoraInstallingKey: () => null,
-  selectLoraQueuedKeys: () => [],
+  selectLoraInstallingKey: () => loraQueue.installing,
+  selectLoraQueuedKeys: () => loraQueue.queued,
   selectTabBlueprints: () => [{ id: "bp1", name: "BP" }],
+  selectUpscaleBusyIds: () => ["u9"],
 }))
 vi.mock("./slices/helpers", () => ({
   SETTING_GPU_VENDOR: "gpu_vendor",
@@ -98,8 +99,12 @@ vi.mock("@/components/libraries", () => ({
   ModelsLibraryDialog: (p: {
     onInstallLora: (id: string, arch: string) => void
     onInstallUpscaler: (id: string) => void
+    loraBusyKeys: string[]
+    upscaleBusyIds: string[]
   }) => (
     <div>
+      <span data-testid="lib-lora-busy">{p.loraBusyKeys.join(",")}</span>
+      <span data-testid="lib-up-busy">{p.upscaleBusyIds.join(",")}</span>
       <button type="button" onClick={() => p.onInstallLora("l", "z-image")}>
         mod-lora
       </button>
@@ -189,7 +194,7 @@ function resetState(extra: Record<string, unknown> = {}) {
     gatedModelDialogOpen: true,
     hfTokenDialogOpen: false,
     civitaiTokenDialogOpen: false,
-    pendingInstallId: "bp1",
+    pendingInstall: { kind: "blueprint", id: "bp1" },
     blueprints: [
       {
         id: "bp1",
@@ -199,11 +204,7 @@ function resetState(extra: Record<string, unknown> = {}) {
         modelsReady: 1,
       },
     ],
-    gatedTermsAcked: false,
-    setGatedModelDialogOpen: vi.fn(),
-    setHfTokenDialogOpen: vi.fn(),
-    setCivitaiTokenDialogOpen: vi.fn(),
-    setPendingInstallId: vi.fn(),
+    dismissInstallGate: vi.fn(),
     handleGatedModelDialogConfirm: vi.fn(),
     handleHfTokenDialogConfirm: vi.fn(),
     handleCivitaiTokenDialogConfirm: vi.fn(),
@@ -232,11 +233,13 @@ describe("StudioDialogs", () => {
     cleanup()
     vi.clearAllMocks()
     selectActiveDetail.current = { arch: "z-image" }
+    loraQueue.installing = null
+    loraQueue.queued = []
     resetState()
   })
 
   it("invokes dialog callbacks", async () => {
-    const { unmount } = render(<StudioDialogs />)
+    render(<StudioDialogs />)
     await userEvent.click(screen.getByText("bp-install"))
     expect(state.handleInstallBlueprint).toHaveBeenCalled()
     await userEvent.click(screen.getByText("bp-uninstall"))
@@ -262,128 +265,82 @@ describe("StudioDialogs", () => {
     await userEvent.click(screen.getByText("mod-lora"))
     await userEvent.click(screen.getByText("mod-lora-bad"))
     await userEvent.click(screen.getByText("mod-up"))
+    expect(state.beginUpscaleInstall).toHaveBeenCalledWith("u1")
 
-    await userEvent.click(screen.getByText("gated-close"))
-    expect(state.setPendingInstallId).toHaveBeenCalledWith(null)
-
-    unmount()
-    resetState({
-      hfTokenDialogOpen: true,
-      civitaiTokenDialogOpen: false,
-      setHfTokenDialogOpen: vi.fn(),
-      setPendingInstallId: vi.fn(),
-    })
-    const r2 = render(<StudioDialogs />)
-    await userEvent.click(screen.getByText("hf-close"))
-    r2.unmount()
-
-    resetState({
-      civitaiTokenDialogOpen: true,
-      setCivitaiTokenDialogOpen: vi.fn(),
-      setPendingInstallId: vi.fn(),
-    })
-    render(<StudioDialogs />)
-    await userEvent.click(screen.getByText("civ-close"))
     await userEvent.click(screen.getByText("gpu-ok"))
     expect(setSetting).toHaveBeenCalled()
     expect(notifySuccess).toHaveBeenCalled()
   })
 
-  it("covers dialog key branches and gpu-null paths", async () => {
-    selectActiveDetail.current = null
-    resetState({ gpu: null, gpuVendorDialogOpen: false })
-    const r0 = render(<StudioDialogs />)
-    r0.unmount()
+  it("every gate dialog's cancel drops the waiting install", async () => {
+    resetState({
+      gatedModelDialogOpen: true,
+      hfTokenDialogOpen: true,
+      civitaiTokenDialogOpen: true,
+    })
+    render(<StudioDialogs />)
+    for (const name of ["gated-close", "hf-close", "civ-close"]) {
+      vi.mocked(state.dismissInstallGate as () => void).mockClear()
+      await userEvent.click(screen.getByText(name))
+      expect(state.dismissInstallGate).toHaveBeenCalledTimes(1)
+    }
+    // Opening is the store's job; an open event changes nothing.
+    vi.mocked(state.dismissInstallGate as () => void).mockClear()
+    await userEvent.click(screen.getByText("hf-open"))
+    await userEvent.click(screen.getByText("civ-open"))
+    expect(state.dismissInstallGate).not.toHaveBeenCalled()
+  })
+
+  it("names the Blueprint or LoRA that is waiting", () => {
+    const r1 = render(<StudioDialogs />)
+    expect(r1.getAllByText("BP").length).toBe(3)
+    r1.unmount()
 
     resetState({
-      pendingInstallId: null,
+      hfTokenDialogOpen: false,
       gatedModelDialogOpen: false,
-      hfTokenDialogOpen: false,
-      civitaiTokenDialogOpen: false,
-    })
-    const rClosed = render(<StudioDialogs />)
-    rClosed.unmount()
-
-    resetState({
-      pendingInstallId: "missing-bp",
-      gatedModelDialogOpen: true,
-      blueprints: [{ id: "bp1", name: "BP" }],
-    })
-    const rMissing = render(<StudioDialogs />)
-    expect(rMissing.getAllByText("no-name").length).toBeGreaterThan(0)
-    rMissing.unmount()
-
-    resetState({
-      gatedModelDialogOpen: true,
-      hfTokenDialogOpen: false,
-      civitaiTokenDialogOpen: false,
-      pendingInstallId: null,
-    })
-    const rNullPending = render(<StudioDialogs />)
-    rNullPending.unmount()
-
-    resetState({
-      gatedModelDialogOpen: true,
-      hfTokenDialogOpen: false,
-      civitaiTokenDialogOpen: false,
-      pendingInstallId: "bp1",
-      gatedTermsAcked: true,
-    })
-    const rGated = render(<StudioDialogs />)
-    await userEvent.click(rGated.getByText("gated-close"))
-    expect(state.setPendingInstallId).not.toHaveBeenCalled()
-    rGated.unmount()
-
-    resetState({
-      gatedModelDialogOpen: true,
-      hfTokenDialogOpen: true,
-      pendingInstallId: "bp1",
-      gatedTermsAcked: false,
-    })
-    const rGated2 = render(<StudioDialogs />)
-    await userEvent.click(rGated2.getByText("gated-close"))
-    expect(state.setPendingInstallId).not.toHaveBeenCalled()
-    rGated2.unmount()
-
-    cleanup()
-    resetState({
-      hfTokenDialogOpen: true,
-      civitaiTokenDialogOpen: false,
-      pendingInstallId: null,
-    })
-    const rHfNull = render(<StudioDialogs />)
-    rHfNull.unmount()
-
-    cleanup()
-    resetState({
-      hfTokenDialogOpen: true,
       civitaiTokenDialogOpen: true,
-      pendingInstallId: "bp1",
-      setPendingInstallId: vi.fn(),
+      pendingInstall: { kind: "lora", id: "lora1", arch: "z-image" },
     })
-    const rHf = render(<StudioDialogs />)
-    await userEvent.click(rHf.getByText("hf-close"))
-    expect(state.setPendingInstallId).not.toHaveBeenCalled()
-    await userEvent.click(rHf.getByText("hf-open"))
-    rHf.unmount()
+    const r2 = render(<StudioDialogs />)
+    expect(r2.getAllByText("L").length).toBe(3)
+    r2.unmount()
 
-    cleanup()
     resetState({
-      civitaiTokenDialogOpen: true,
-      pendingInstallId: null,
+      pendingInstall: { kind: "blueprint", id: "missing-bp" },
     })
-    const rCivNull = render(<StudioDialogs />)
-    rCivNull.unmount()
+    const r3 = render(<StudioDialogs />)
+    expect(r3.getAllByText("no-name").length).toBe(3)
+    r3.unmount()
 
-    cleanup()
     resetState({
-      civitaiTokenDialogOpen: true,
-      pendingInstallId: "bp1",
-      setPendingInstallId: vi.fn(),
+      pendingInstall: { kind: "lora", id: "missing-lora", arch: "z-image" },
     })
-    const rCiv = render(<StudioDialogs />)
-    await userEvent.click(rCiv.getByText("civ-open"))
-    await userEvent.click(rCiv.getByText("civ-close"))
-    expect(state.setPendingInstallId).toHaveBeenCalledWith(null)
+    const r4 = render(<StudioDialogs />)
+    expect(r4.getAllByText("no-name").length).toBe(3)
+    r4.unmount()
+
+    resetState({
+      pendingInstall: null,
+      gatedModelDialogOpen: false,
+      gpu: null,
+      gpuVendorDialogOpen: false,
+    })
+    selectActiveDetail.current = null
+    const r5 = render(<StudioDialogs />)
+    expect(r5.getAllByText("no-name").length).toBe(3)
+  })
+
+  it("gives the Models library busy state from the download queue", () => {
+    loraQueue.installing = "a:flux"
+    loraQueue.queued = ["b:flux"]
+    const r1 = render(<StudioDialogs />)
+    expect(r1.getByTestId("lib-lora-busy").textContent).toBe("a:flux,b:flux")
+    expect(r1.getByTestId("lib-up-busy").textContent).toBe("u9")
+    r1.unmount()
+
+    loraQueue.installing = null
+    const r2 = render(<StudioDialogs />)
+    expect(r2.getByTestId("lib-lora-busy").textContent).toBe("b:flux")
   })
 })

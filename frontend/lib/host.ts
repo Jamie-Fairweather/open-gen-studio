@@ -115,6 +115,7 @@ export {
   listSettings,
   setSetting,
   setProviderToken,
+  checkHfAccess,
   clearProviderToken,
   providerTokenStatus,
   detectGpu,
@@ -137,7 +138,12 @@ export {
   collectDiagnostics,
   relaunchApp,
 } from "./host/runtime"
-export type { TokenProvider, ProviderTokenStatus } from "./host/runtime"
+export type {
+  HfAccess,
+  TokenProvider,
+  TokenSaveCheck,
+  ProviderTokenStatus,
+} from "./host/runtime"
 
 export {
   listBlueprints,

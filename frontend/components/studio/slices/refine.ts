@@ -7,6 +7,7 @@ import {
   notifyUninstallSummary,
   planCatalogInstall,
   startCatalogInstall,
+  tokenStatusFrom,
 } from "@/lib/catalog-install"
 import {
   ensureDownload,
@@ -119,14 +120,13 @@ export const createRefineSlice: StateCreator<
       const pack = get().loraPacks.find((p) => p.id === id)
       const variant = pack?.variants.find((v) => v.arch === arch)
       const status = await providerTokenStatus()
-      get().setHasCivitaiToken(status.civitai)
+      set({
+        hasCivitaiToken: status.civitai,
+        civitaiTokenEnvVar: status.civitaiEnvVar,
+      })
       const plan = await planCatalogInstall({
         row: { kind: "lora", id, arch },
-        tokens: {
-          huggingface: get().hasHfToken,
-          civitai: status.civitai,
-        },
-        gatedTermsAcked: true,
+        tokens: tokenStatusFrom(status),
         loraUrl: variant?.url ?? "",
       })
       if (plan.action === "gate") {

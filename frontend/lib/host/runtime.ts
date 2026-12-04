@@ -32,12 +32,26 @@ export type TokenProvider = import("@/lib/generated/bindings").TokenProvider
 export type ProviderTokenStatus =
   import("@/lib/generated/bindings").ProviderTokenStatus
 
-/** Persist a provider API token via `set_provider_token`. */
+/** Whether the provider confirmed a token as it was saved (`unverified`: it couldn't be asked). */
+export type TokenSaveCheck = import("@/lib/generated/bindings").TokenSaveCheck
+/** Whether the token downloads use can fetch a gated Hugging Face file. */
+export type HfAccess = import("@/lib/generated/bindings").HfAccess
+
+/**
+ * Check a provider API token with the provider, then persist it via `set_provider_token`.
+ * Throws (and saves nothing) when the provider refuses the token.
+ */
 export async function setProviderToken(
   provider: TokenProvider,
   value: string
-): Promise<void> {
-  await commands.setProviderToken(provider, value)
+): Promise<TokenSaveCheck> {
+  return commands.setProviderToken(provider, value)
+}
+
+/** Per Hugging Face file URL (same order), whether downloads could fetch it now. */
+export async function checkHfAccess(urls: string[]): Promise<HfAccess[]> {
+  if (urls.length === 0) return []
+  return commands.checkHfAccess(urls)
 }
 
 /** Forget a stored provider token via `clear_provider_token`. */

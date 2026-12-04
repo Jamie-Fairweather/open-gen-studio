@@ -1,4 +1,5 @@
-import { hfRepoFromModelUrl, type GatedModelRepo } from "@/lib/hf"
+import { hfRepoFromModelUrl } from "@/lib/hf"
+import type { GatedRepo } from "./types"
 
 type GatedModel = {
   gated?: boolean
@@ -9,18 +10,22 @@ type BlueprintModels = {
   models?: GatedModel[] | null
 }
 
-/** Deduped HF repos from a blueprint's gated models; empty on detail-load failure. */
+/**
+ * Deduped HF repos from a blueprint's gated models, each with one of its file URLs (to
+ * check access with); empty on detail-load failure.
+ */
 export async function collectGatedRepos(
   id: string,
   getBlueprint: (id: string) => Promise<BlueprintModels>
-): Promise<GatedModelRepo[]> {
+): Promise<GatedRepo[]> {
   try {
     const detail = await getBlueprint(id)
-    const byId = new Map<string, GatedModelRepo>()
+    const byId = new Map<string, GatedRepo>()
     for (const model of detail.models ?? []) {
       if (!model.gated) continue
-      const repo = hfRepoFromModelUrl(model.url ?? "")
-      if (repo) byId.set(repo.id, repo)
+      const fileUrl = model.url ?? ""
+      const repo = hfRepoFromModelUrl(fileUrl)
+      if (repo && !byId.has(repo.id)) byId.set(repo.id, { ...repo, fileUrl })
     }
     return [...byId.values()]
   } catch {

@@ -1,6 +1,11 @@
 import type { RecipeArch } from "@/lib/arch"
 import type { GatedModelRepo } from "@/lib/hf"
-import type { DownloadSpec, EnsureOpts, EnsureResult } from "@/lib/host"
+import type {
+  DownloadSpec,
+  EnsureOpts,
+  EnsureResult,
+  HfAccess,
+} from "@/lib/host"
 
 /** A Catalog row the install module can start (or uninstall, where supported). */
 export type CatalogRow =
@@ -10,13 +15,32 @@ export type CatalogRow =
   | { kind: "promptTools"; provider: string }
   | { kind: "runtime"; engine: string }
 
+/**
+ * A Catalog row that can wait behind a token or gated-terms dialog. Only one waits at a
+ * time: every gate replaces it and every cancel clears it.
+ */
+export type PendingInstall = Extract<
+  CatalogRow,
+  { kind: "blueprint" } | { kind: "lora" }
+>
+
+/** A gated Hugging Face repo plus one of its files, used to check access. */
+export type GatedRepo = GatedModelRepo & {
+  /** A file the Blueprint downloads from this repo. */
+  fileUrl: string
+}
+
 /** Token / gated-terms dialog the install planner must show first. */
 export type GateNeed =
-  | { type: "hf-token" }
+  | {
+      type: "hf-token"
+      /** Hugging Face refused the token the app has (wrong, expired or revoked). */
+      rejected?: boolean
+    }
   | { type: "civitai-token" }
-  | { type: "gated-terms"; repos: GatedModelRepo[] }
+  | { type: "gated-terms"; repos: GatedRepo[] }
 
-/** Whether the user has a stored HF / Civitai token. */
+/** Whether the app has a HF / Civitai token to download with (saved or from the environment). */
 export type TokenStatus = {
   huggingface: boolean
   civitai: boolean
@@ -32,12 +56,18 @@ export type BlueprintGate = {
 export type PlanCatalogInstallInput = {
   row: CatalogRow
   tokens: TokenStatus
-  gatedTermsAcked: boolean
+  /**
+   * Repo ids the user said they accepted ("I've accepted"). Only trusted when Hugging Face
+   * can't be asked; a "not accepted" answer from Hugging Face wins.
+   */
+  acceptedRepos?: readonly string[]
   /** First-run already collected or skipped tokens. */
   tokensAlreadyDecided?: boolean
   blueprint?: BlueprintGate | null
   loraUrl?: string
-  collectGatedRepos?: (id: string) => Promise<GatedModelRepo[]>
+  collectGatedRepos?: (id: string) => Promise<GatedRepo[]>
+  /** Access for each repo (same order), checked with the token downloads will use. */
+  checkGatedAccess?: (repos: GatedRepo[]) => Promise<HfAccess[]>
 }
 
 /** Proceed with the download, or open a gate dialog. */
@@ -53,13 +83,15 @@ export type CatalogInstallHost = {
   installRuntime: () => Promise<unknown>
 }
 
-/** Partial store write after a gate dialog is opened or a pending row is stashed. */
+/**
+ * Store write that opens one gate dialog (closing the others) and stashes the row waiting
+ * on it, or closes them all and clears the row.
+ */
 export type CatalogGatePatch = {
-  pendingInstallId?: string | null
-  pendingLoraInstall?: { id: string; arch: RecipeArch } | null
-  hfTokenDialogOpen?: boolean
-  civitaiTokenDialogOpen?: boolean
-  gatedModelDialogOpen?: boolean
+  pendingInstall: PendingInstall | null
+  hfTokenDialogOpen: boolean
+  civitaiTokenDialogOpen: boolean
+  gatedModelDialogOpen: boolean
   gatedModelRepos?: GatedModelRepo[]
 }
 

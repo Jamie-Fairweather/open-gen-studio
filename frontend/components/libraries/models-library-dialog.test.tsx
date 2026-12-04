@@ -1,12 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import type {
-  LoraPack,
-  LoraProgress,
-  UpscaleModelInfo,
-  UpscaleProgress,
-} from "@/lib/host"
+import type { LoraPack, UpscaleModelInfo } from "@/lib/host"
 import type { HostFns } from "@/test/mocks/host"
 
 const listLoras = vi.fn(async (): Promise<LoraPack[]> => [])
@@ -14,8 +9,8 @@ const listUpscalers = vi.fn(async (): Promise<UpscaleModelInfo[]> => [])
 const listModelFiles = vi.fn<HostFns["listModelFiles"]>(async () => [])
 const openModelsDir = vi.fn(async () => "/models")
 const notifyError = vi.fn()
-let loraProgress: ((p: LoraProgress) => void) | null = null
-let upscaleProgress: ((p: UpscaleProgress) => void) | null = null
+const unlistenLoras = vi.fn()
+const unlistenUpscalers = vi.fn()
 let lorasUpdated: ((id: string) => void) | null = null
 let upscalersUpdated: ((id: string) => void) | null = null
 
@@ -28,19 +23,11 @@ vi.mock("@/lib/host", async () => {
     openModelsDir: () => openModelsDir(),
     onLorasUpdated: (h: (id: string) => void) => {
       lorasUpdated = h
-      return Promise.resolve(() => {})
-    },
-    onLoraProgress: (h: (p: LoraProgress) => void) => {
-      loraProgress = h
-      return Promise.resolve(() => {})
+      return Promise.resolve(unlistenLoras)
     },
     onUpscalersUpdated: (h: (id: string) => void) => {
       upscalersUpdated = h
-      return Promise.resolve(() => {})
-    },
-    onUpscaleProgress: (h: (p: UpscaleProgress) => void) => {
-      upscaleProgress = h
-      return Promise.resolve(() => {})
+      return Promise.resolve(unlistenUpscalers)
     },
   })
 })
@@ -58,8 +45,8 @@ describe("ModelsLibraryDialog", () => {
     listModelFiles.mockReset().mockResolvedValue([])
     openModelsDir.mockReset().mockResolvedValue("/models")
     notifyError.mockReset()
-    loraProgress = null
-    upscaleProgress = null
+    unlistenLoras.mockReset()
+    unlistenUpscalers.mockReset()
   })
 
   it("loads tabs, installs, progress, and open folder", async () => {
@@ -140,26 +127,6 @@ describe("ModelsLibraryDialog", () => {
     await user.click(screen.getByRole("button", { name: /^bogus$/i }))
     expect(onInstallLora).toHaveBeenCalledTimes(1)
 
-    // progress busy keys
-    loraProgress?.({
-      loraId: "p1",
-      arch: "flux",
-      stage: "download",
-      message: "",
-    })
-    loraProgress?.({
-      loraId: "p1",
-      arch: "flux",
-      stage: "download",
-      message: "",
-    })
-    loraProgress?.({
-      loraId: "p1",
-      arch: "flux",
-      stage: "error",
-      message: "",
-    })
-    loraProgress?.({ loraId: "p1", arch: "flux", stage: "done", message: "" })
     lorasUpdated?.("")
 
     await user.click(screen.getByRole("button", { name: /^Upscale$/i }))
@@ -168,11 +135,6 @@ describe("ModelsLibraryDialog", () => {
     )
     await user.click(screen.getByRole("button", { name: /^Install$/i }))
     expect(onInstallUpscaler).toHaveBeenCalledWith("u1")
-    upscaleProgress?.({ modelId: "u1", stage: "download", message: "" })
-    upscaleProgress?.({ modelId: "u1", stage: "download", message: "" })
-    upscaleProgress?.({ modelId: "u1", stage: "download", message: "" })
-    upscaleProgress?.({ modelId: "u1", stage: "error", message: "" })
-    upscaleProgress?.({ modelId: "u1", stage: "error", message: "" })
     upscalersUpdated?.("")
 
     await user.click(screen.getByRole("button", { name: /^Files$/i }))
@@ -274,8 +236,6 @@ describe("ModelsLibraryDialog", () => {
     ])
     await waitFor(() => expect(screen.getByText("desc")).toBeTruthy())
     await user.click(screen.getByRole("button", { name: /^Install$/i }))
-    upscaleProgress?.({ modelId: "u1", stage: "download", message: "" })
-    upscaleProgress?.({ modelId: "u1", stage: "download", message: "" })
 
     await user.click(screen.getByRole("button", { name: /^Files$/i }))
     expect(screen.getAllByText(/Loading…/).length).toBeGreaterThan(0)
@@ -317,5 +277,83 @@ describe("ModelsLibraryDialog", () => {
 
     rerender(<ModelsLibraryDialog open={false} onOpenChange={() => {}} />)
     expect(screen.queryByText("Models library")).toBeNull()
+    // Closing drops both listeners.
+    await waitFor(() => expect(unlistenLoras).toHaveBeenCalledTimes(1))
+    expect(unlistenUpscalers).toHaveBeenCalledTimes(1)
+  })
+
+  it("takes busy state from the download queue, so a click that never queues can't stick (INSTALL-14)", async () => {
+    const user = userEvent.setup()
+    const onInstallLora = vi.fn()
+    const onInstallUpscaler = vi.fn()
+    listLoras.mockResolvedValue([
+      {
+        id: "p1",
+        name: "Lora1",
+        description: "",
+        source: "official",
+        triggerWords: [],
+        defaultStrength: 1,
+        strengthMin: 0,
+        strengthMax: 2,
+        arches: ["flux"],
+        variants: [
+          {
+            arch: "flux",
+            filename: "f",
+            path: "",
+            url: "https://civitai.com/api/download/models/1",
+            ready: false,
+            triggerWords: [],
+          },
+        ],
+        variantsReady: 0,
+        variantCount: 1,
+      },
+    ])
+    listUpscalers.mockResolvedValue([
+      {
+        id: "u1",
+        name: "4x Model",
+        kind: "sr",
+        scale: 4,
+        filename: "u.pth",
+        ready: false,
+        description: "",
+      } as UpscaleModelInfo,
+    ])
+    const library = (busy: { lora?: string[]; upscale?: string[] }) => (
+      <ModelsLibraryDialog
+        open
+        onOpenChange={() => {}}
+        onInstallLora={onInstallLora}
+        onInstallUpscaler={onInstallUpscaler}
+        loraBusyKeys={busy.lora}
+        upscaleBusyIds={busy.upscale}
+      />
+    )
+    const { rerender } = render(library({}))
+    await waitFor(() => expect(screen.getByText("Lora1")).toBeTruthy())
+
+    // The install stops at a CivitAI key prompt (then cancelled): nothing is queued,
+    // so the button is ready for another try.
+    await user.click(screen.getByRole("button", { name: /^flux$/i }))
+    expect(onInstallLora).toHaveBeenCalledWith("p1", "flux")
+    expect(screen.getByRole("button", { name: /^flux$/i })).toBeEnabled()
+
+    // Queued: busy. Done or cancelled in Downloads: ready again.
+    rerender(library({ lora: ["p1:flux"] }))
+    expect(screen.getByRole("button", { name: /^flux…$/i })).toBeDisabled()
+    rerender(library({ lora: [] }))
+    expect(screen.getByRole("button", { name: /^flux$/i })).toBeEnabled()
+
+    await user.click(screen.getByRole("button", { name: /^Upscale$/i }))
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /^Install$/i })).toBeEnabled()
+    )
+    rerender(library({ upscale: ["u1"] }))
+    expect(screen.getByRole("button", { name: "…" })).toBeDisabled()
+    rerender(library({ upscale: [] }))
+    expect(screen.getByRole("button", { name: /^Install$/i })).toBeEnabled()
   })
 })

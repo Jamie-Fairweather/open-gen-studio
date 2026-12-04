@@ -31,6 +31,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             settings::set_provider_token,
             settings::clear_provider_token,
             settings::provider_token_status,
+            settings::check_hf_access,
             data_dir::get_data_dir_info,
             data_dir::pick_data_dir,
             data_dir::is_data_dir_moving,

@@ -231,7 +231,8 @@ describe("createRefineSlice", () => {
     ])
     // "civ" needs a CivitAI token: its dialog is up, and "after" waits.
     expect(store.getState().civitaiTokenDialogOpen).toBe(true)
-    expect(store.getState().pendingLoraInstall).toEqual({
+    expect(store.getState().pendingInstall).toEqual({
+      kind: "lora",
       id: "civ",
       arch: "flux",
     })

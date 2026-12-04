@@ -1,13 +1,13 @@
 //! Persistent Download Manager: SQLite-backed queue, pause/resume, shared ensure API.
 
 mod api;
+mod control;
 mod plan;
 mod runtime_job;
 mod steps;
 mod types;
 mod worker;
 
-pub(crate) const EVENT_MANAGER: &str = "downloads://manager";
 pub(crate) const HISTORY_KEEP: i64 = 50;
 
 pub use api::{cancel_job, ensure, pause_job, resume_job, snapshot};

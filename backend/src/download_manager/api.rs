@@ -3,12 +3,13 @@ use super::types::{
 };
 use crate::commands::AppState;
 use crate::db::{Db, DownloadJobRow};
-use crate::download;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
+use tauri_specta::Event;
 
+use super::control::{self, Requested};
 use super::plan::{enqueue_job, is_ready, spec_job_key};
 use super::worker::notify_worker;
-use super::{EVENT_MANAGER, HISTORY_KEEP};
+use super::HISTORY_KEEP;
 
 pub(crate) fn job_view(db: &Db, job: &DownloadJobRow) -> Result<DownloadJobView, String> {
     let steps = db.list_download_steps(&job.id)?;
@@ -93,7 +94,7 @@ pub fn snapshot(app: &AppHandle) -> Result<DownloadSnapshot, String> {
 
 pub(crate) fn emit_snapshot(app: &AppHandle) {
     if let Ok(snap) = snapshot(app) {
-        let _ = app.emit(EVENT_MANAGER, snap);
+        let _ = snap.emit(app);
     }
 }
 
@@ -147,73 +148,49 @@ pub fn ensure(
     })
 }
 
+/// Pause a download job. A running job stops at its next check and keeps what it finished.
+///
+/// # Errors
+/// The job does not exist, or the library could not be read or written.
 pub fn pause_job(app: &AppHandle, job_id: &str) -> Result<(), String> {
-    let state = app.state::<AppState>();
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    let Some(job) = db.get_download_job(job_id)? else {
-        return Err("download job not found".into());
+    let requested = {
+        let state = app.state::<AppState>();
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        control::request_pause(&db, job_id)?
     };
-    if job.status == "running" {
-        download::request_pause();
-    } else if job.status == "queued" {
-        db.update_download_job_status(job_id, "paused", None)?;
-        drop(db);
+    if matches!(requested, Requested::Settled { .. }) {
         emit_snapshot(app);
     }
     Ok(())
 }
 
+/// Queue a paused download job again.
+///
+/// # Errors
+/// The job does not exist, or the library could not be read or written.
 pub fn resume_job(app: &AppHandle, job_id: &str) -> Result<(), String> {
-    download::clear_pause();
     {
         let state = app.state::<AppState>();
         let db = state.db.lock().map_err(|e| e.to_string())?;
-        let Some(job) = db.get_download_job(job_id)? else {
-            return Err("download job not found".into());
-        };
-        if job.status == "paused" {
-            db.update_download_job_status(job_id, "queued", None)?;
-            for step in db.list_download_steps(job_id)? {
-                if step.status == "paused" {
-                    db.update_download_step_status(&step.id, "queued", None, None, None)?;
-                }
-            }
-        }
+        control::request_resume(&db, job_id)?;
     }
     notify_worker();
     emit_snapshot(app);
     Ok(())
 }
 
+/// Cancel a download job. A running job stops at its next check, killing any pip or git run.
+///
+/// # Errors
+/// The job does not exist, or the library could not be read or written.
 pub fn cancel_job(app: &AppHandle, job_id: &str) -> Result<(), String> {
-    let mut settle_runtime = false;
-    {
+    let requested = {
         let state = app.state::<AppState>();
         let db = state.db.lock().map_err(|e| e.to_string())?;
-        let Some(job) = db.get_download_job(job_id)? else {
-            return Err("download job not found".into());
-        };
-        if job.status == "running" {
-            download::request_cancel();
-        } else if matches!(job.status.as_str(), "queued" | "paused") {
-            // A paused runtime job left the row "installing"; the worker won't see this cancel.
-            settle_runtime = job.kind == "runtime";
-            db.update_download_job_status(job_id, "cancelled", Some("cancelled"))?;
-            for step in db.list_download_steps(job_id)? {
-                if matches!(step.status.as_str(), "queued" | "paused" | "running") {
-                    db.update_download_step_status(
-                        &step.id,
-                        "cancelled",
-                        Some("cancelled"),
-                        None,
-                        None,
-                    )?;
-                }
-            }
-            let _ = db.prune_download_history(HISTORY_KEEP);
-        }
-    }
-    if settle_runtime {
+        control::request_cancel(&db, job_id)?
+    };
+    // A paused runtime job left the row "installing"; the worker won't see this cancel.
+    if matches!(&requested, Requested::Settled { kind } if kind == "runtime") {
         super::runtime_job::finish(app, super::runtime_job::Outcome::Cancelled);
     }
     notify_worker();

@@ -14,7 +14,6 @@ use super::types::{BlueprintProgress, CustomNodeDep, ModelEntry};
 /// Emits `blueprints://progress` (with overall byte totals) and reuses
 /// `downloads://progress` per file for live transfer updates.
 pub fn install_models(app: &AppHandle, blueprint_id: &str) -> Result<(), String> {
-    download::clear_cancel();
     let (_dir, manifest) = load_manifest(app, blueprint_id)?;
     let models_root = comfy::models_dir(app)?;
     fs::create_dir_all(&models_root).map_err(|e| e.to_string())?;
@@ -78,9 +77,7 @@ pub fn install_models(app: &AppHandle, blueprint_id: &str) -> Result<(), String>
     let mut bytes_done = 0u64;
 
     for (i, (model, dest)) in manifest.models.iter().zip(&dests).enumerate() {
-        if download::is_cancelled() {
-            return Err("cancelled".into());
-        }
+        download::checkpoint()?;
 
         // Local-only entries (no URL) - skip download; just report presence.
         if model.url.trim().is_empty() {
@@ -216,9 +213,7 @@ pub(crate) fn install_custom_nodes(app: &AppHandle, nodes: &[CustomNodeDep]) -> 
     fs::create_dir_all(&custom_dir).map_err(|e| e.to_string())?;
 
     for node in nodes {
-        if download::is_cancelled() {
-            return Err("cancelled".into());
-        }
+        download::checkpoint()?;
         let name = node.name.trim();
         let url = node.url.trim();
         if name.is_empty() || url.is_empty() {
@@ -231,11 +226,18 @@ pub(crate) fn install_custom_nodes(app: &AppHandle, nodes: &[CustomNodeDep]) -> 
         if dest.is_dir() {
             continue;
         }
-        let status = crate::process_cmd::new("git")
-            .args(["clone", "--depth", "1", url])
-            .arg(&dest)
-            .status()
-            .map_err(|e| format!("git clone failed for {name} (is git installed?): {e}"))?;
+        // Killed when the job is paused or cancelled. A half-done clone is removed, or the
+        // next attempt would skip it as installed.
+        let status = download::run_status(
+            crate::process_cmd::new("git")
+                .args(["clone", "--depth", "1", url])
+                .arg(&dest),
+        );
+        if !matches!(status, Ok(s) if s.success()) {
+            let _ = fs::remove_dir_all(&dest);
+        }
+        let status =
+            status.map_err(|e| format!("git clone failed for {name} (is git installed?): {e}"))?;
         if !status.success() {
             return Err(format!("git clone failed for {name} ({url})"));
         }

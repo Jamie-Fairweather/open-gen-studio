@@ -37,22 +37,21 @@ export function onGalleryUpdated(
   return listen<GalleryItem>("gallery://updated", (e) => handler(e.payload))
 }
 
-/** Byte-level download ticks via `downloads://progress`. */
+/**
+ * Byte-level download ticks via `downloads://progress`. Name and payload come from the typed
+ * Rust event, so they can't drift apart.
+ */
 export function onDownloadProgress(
   handler: (progress: DownloadProgress) => void
 ): Promise<UnlistenFn> {
-  return listen<DownloadProgress>("downloads://progress", (e) =>
-    handler(e.payload)
-  )
+  return events.downloadsProgress.listen((e) => handler(e.payload))
 }
 
-/** Full download-manager snapshot via `downloads://manager`. */
+/** Full download-manager snapshot via the typed `downloads://manager` event. */
 export function onDownloadManager(
   handler: (snapshot: DownloadSnapshot) => void
 ): Promise<UnlistenFn> {
-  return listen<DownloadSnapshot>("downloads://manager", (e) =>
-    handler(e.payload)
-  )
+  return events.downloadsManager.listen((e) => handler(e.payload))
 }
 
 /** Fired on `loras://updated` when a LoRA pack is installed, saved, or removed. */

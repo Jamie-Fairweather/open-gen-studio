@@ -1,6 +1,7 @@
 use super::http::{
     apply_auth, http_status_error, parse_content_range_start, parse_content_range_total,
 };
+use super::job_control::{JobControl, StepError};
 use super::local::{file_complete_as, file_usable_as, local_file_len, sha256_file};
 use crate::providers;
 use reqwest::header::{
@@ -14,11 +15,13 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
+use tauri_specta::Event;
 
-/// `downloads://progress` payload for one file transfer.
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+/// `downloads://progress` event: progress of one file transfer.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 #[serde(rename_all = "camelCase")]
+#[tauri_specta(event_name = "downloads://progress")]
 pub struct DownloadProgress {
     pub url: String,
     pub dest: String,
@@ -141,44 +144,40 @@ pub(crate) enum TransferError {
     /// The `.part` can't be continued: the server answered 416, started its body at a
     /// different byte, or served a different version of the file. Discard it and start over.
     StalePartial(String),
-    /// Any other failure: network, HTTP status, cancel / pause, or failed checks.
-    Failed(String),
+    /// Paused, cancelled, or any other failure: network, HTTP status, or failed checks.
+    Step(StepError),
 }
 
-impl From<TransferError> for String {
+impl From<TransferError> for StepError {
     fn from(err: TransferError) -> Self {
         match err {
-            TransferError::StalePartial(msg) | TransferError::Failed(msg) => msg,
+            TransferError::StalePartial(msg) => StepError::Failed(msg),
+            TransferError::Step(err) => err,
         }
     }
 }
 
 /// Cancel / pause signals and progress reporting for one transfer.
 pub(crate) trait TransferHooks {
-    /// `Some("cancelled")` or `Some("paused")` when the transfer should stop now.
-    fn stop_reason(&self) -> Option<&'static str>;
+    /// `Err(Paused)` or `Err(Cancelled)` when the transfer should stop now.
+    fn check(&self) -> Result<(), StepError>;
     /// Report byte progress, then the final outcome (any status but `Downloading`).
     fn progress(&mut self, progress: DownloadProgress);
 }
 
-/// Hooks backed by the global download controls and the app's event bus.
+/// Hooks backed by the calling job's control and the app's event bus.
 struct AppHooks<'a> {
     app: &'a AppHandle,
+    control: JobControl,
 }
 
 impl TransferHooks for AppHooks<'_> {
-    fn stop_reason(&self) -> Option<&'static str> {
-        if super::controls::is_cancelled() {
-            Some("cancelled")
-        } else if super::controls::is_paused() {
-            Some("paused")
-        } else {
-            None
-        }
+    fn check(&self) -> Result<(), StepError> {
+        self.control.check()
     }
 
     fn progress(&mut self, progress: DownloadProgress) {
-        let _ = self.app.emit("downloads://progress", progress);
+        let _ = progress.emit(self.app);
     }
 }
 
@@ -188,15 +187,21 @@ impl TransferHooks for AppHooks<'_> {
 /// or dropped transfer keeps its `.part` and resumes with `Range` + `If-Range`; a cancelled
 /// one deletes it. `url` may be a provider page URL (CivitAI model page, etc.).
 ///
+/// Pause and cancel come from the calling thread's job control (see
+/// [`super::current_control`]).
+///
 /// # Errors
-/// Network / HTTP failures, cancel or pause (`"cancelled"` / `"paused"`), and failed
-/// size, content or checksum checks.
+/// [`StepError::Paused`] / [`StepError::Cancelled`] when the job is stopped, and
+/// [`StepError::Failed`] for network / HTTP failures and failed size, content or checksum
+/// checks.
 pub fn download_file(
     app: &AppHandle,
     url: &str,
     dest: &Path,
     expected_sha256: Option<&str>,
-) -> Result<(), String> {
+) -> Result<(), StepError> {
+    let control = super::current_control();
+    control.check()?;
     super::controls::sync_provider_tokens(app);
     let download_url = super::http::resolve_download_url(url)?;
     let client = super::http::http_client()?;
@@ -206,7 +211,7 @@ pub fn download_file(
         &download_url,
         dest,
         expected_sha256,
-        &mut AppHooks { app },
+        &mut AppHooks { app, control },
     )
 }
 
@@ -230,7 +235,7 @@ pub(crate) fn fetch_to(
     dest: &Path,
     expected_sha256: Option<&str>,
     hooks: &mut dyn TransferHooks,
-) -> Result<(), String> {
+) -> Result<(), StepError> {
     match fetch_once(client, source_url, url, dest, expected_sha256, hooks, true) {
         Err(TransferError::StalePartial(reason)) => {
             log::info!(
@@ -239,10 +244,14 @@ pub(crate) fn fetch_to(
             );
             discard_part(dest);
             fetch_once(client, source_url, url, dest, expected_sha256, hooks, false)
-                .map_err(String::from)
+                .map_err(StepError::from)
         }
-        other => other.map_err(String::from),
+        other => other.map_err(StepError::from),
     }
+}
+
+fn failed(msg: impl Into<String>) -> TransferError {
+    TransferError::Step(StepError::Failed(msg.into()))
 }
 
 fn fetch_once(
@@ -254,10 +263,10 @@ fn fetch_once(
     hooks: &mut dyn TransferHooks,
     allow_resume: bool,
 ) -> Result<(), TransferError> {
-    use TransferError::{Failed, StalePartial};
+    use TransferError::StalePartial;
 
     if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent).map_err(|e| Failed(e.to_string()))?;
+        fs::create_dir_all(parent).map_err(|e| failed(e.to_string()))?;
     }
     let part = part_path(dest);
     let source = providers::sanitize_url_for_storage(source_url);
@@ -279,7 +288,7 @@ fn fetch_once(
             request = request.header(IF_RANGE, validator);
         }
     }
-    let mut response = request.send().map_err(|e| Failed(e.to_string()))?;
+    let mut response = request.send().map_err(|e| failed(e.to_string()))?;
     let status = response.status();
 
     let mut transfer = Transfer {
@@ -292,7 +301,7 @@ fn fetch_once(
 
     if status == StatusCode::RANGE_NOT_SATISFIABLE {
         if resume.is_none() {
-            return Err(Failed(http_status_error(status, url)));
+            return Err(failed(http_status_error(status, url)));
         }
         let total = parse_content_range_total(header_str(response.headers(), CONTENT_RANGE));
         if total == Some(existing) {
@@ -306,14 +315,14 @@ fn fetch_once(
     }
 
     if !status.is_success() {
-        return Err(Failed(http_status_error(status, url)));
+        return Err(failed(http_status_error(status, url)));
     }
 
     // HF (and others) often return 200 text/html for login / gate pages.
     if status == StatusCode::OK {
         if let Some(ct) = header_str(response.headers(), CONTENT_TYPE) {
             if ct.to_ascii_lowercase().contains("text/html") {
-                return Err(Failed(format!(
+                return Err(failed(format!(
                     "download returned HTML instead of model weights (auth/gate page?). URL: {url}"
                 )));
             }
@@ -322,7 +331,7 @@ fn fetch_once(
 
     let mut file = if status == StatusCode::PARTIAL_CONTENT {
         let Some((_, meta)) = &resume else {
-            return Err(Failed(format!(
+            return Err(failed(format!(
                 "server sent a partial response to a full request. URL: {url}"
             )));
         };
@@ -343,15 +352,15 @@ fn fetch_once(
         OpenOptions::new()
             .append(true)
             .open(&part)
-            .map_err(|e| Failed(e.to_string()))?
+            .map_err(|e| failed(e.to_string()))?
     } else {
         // Fresh download, or the server sent the whole file because it changed
         // (If-Range mismatch) or ignores ranges: start from zero.
         transfer.downloaded = 0;
         transfer.total = response.content_length();
-        let file = File::create(&part).map_err(|e| Failed(e.to_string()))?;
+        let file = File::create(&part).map_err(|e| failed(e.to_string()))?;
         write_part_meta(dest, &PartMeta::from_headers(&source, response.headers()))
-            .map_err(Failed)?;
+            .map_err(failed)?;
         file
     };
 
@@ -360,17 +369,17 @@ fn fetch_once(
         .checked_sub(Duration::from_secs(1))
         .unwrap_or_else(Instant::now);
     loop {
-        if let Some(reason) = transfer.hooks.stop_reason() {
+        if let Err(stop) = transfer.hooks.check() {
             drop(file);
             // Pause keeps the part for resume; cancel means the user gave up on it.
-            let status = if reason == "cancelled" {
+            let status = if stop == StepError::Cancelled {
                 discard_part(dest);
                 DownloadProgressStatus::Cancelled
             } else {
                 DownloadProgressStatus::Paused
             };
             transfer.emit(status, None);
-            return Err(TransferError::Failed(reason.to_string()));
+            return Err(TransferError::Step(stop));
         }
         // A dropped connection keeps the part, so the next attempt resumes.
         let n = response
@@ -421,7 +430,7 @@ impl Transfer<'_> {
     /// Report a terminal error and return it.
     fn fail(&mut self, err: String) -> TransferError {
         self.emit(DownloadProgressStatus::Failed, Some(err.clone()));
-        TransferError::Failed(err)
+        failed(err)
     }
 
     /// Check the finished `.part` (size, content, hash) and rename it into place.
@@ -610,10 +619,10 @@ mod tests {
         stream.flush()
     }
 
-    /// Records progress; stops with `reason` once `stop_reason` has been asked `stop_after` times.
+    /// Records progress; stops with `reason` once `check` has been asked `stop_after` times.
     struct TestHooks {
         stop_after: Option<usize>,
-        reason: &'static str,
+        reason: StepError,
         asked: Cell<usize>,
         events: Vec<DownloadProgress>,
     }
@@ -622,13 +631,13 @@ mod tests {
         fn new() -> Self {
             Self {
                 stop_after: None,
-                reason: "paused",
+                reason: StepError::Paused,
                 asked: Cell::new(0),
                 events: Vec::new(),
             }
         }
 
-        fn stopping(reason: &'static str, after: usize) -> Self {
+        fn stopping(reason: StepError, after: usize) -> Self {
             Self {
                 stop_after: Some(after),
                 reason,
@@ -638,12 +647,12 @@ mod tests {
     }
 
     impl TransferHooks for TestHooks {
-        fn stop_reason(&self) -> Option<&'static str> {
+        fn check(&self) -> Result<(), StepError> {
             let asked = self.asked.get() + 1;
             self.asked.set(asked);
             match self.stop_after {
-                Some(limit) if asked > limit => Some(self.reason),
-                _ => None,
+                Some(limit) if asked > limit => Err(self.reason.clone()),
+                _ => Ok(()),
             }
         }
 
@@ -682,15 +691,15 @@ mod tests {
         dest: &Path,
         sha: Option<&str>,
         hooks: &mut TestHooks,
-    ) -> Result<(), String> {
+    ) -> Result<(), StepError> {
         fetch_to(&client(), url, url, dest, sha, hooks)
     }
 
     /// Leave a paused `.part` holding the first chunks of `url`.
     fn pause_partway(url: &str, dest: &Path) -> u64 {
-        let mut hooks = TestHooks::stopping("paused", 2);
+        let mut hooks = TestHooks::stopping(StepError::Paused, 2);
         let err = fetch(url, dest, None, &mut hooks).unwrap_err();
-        assert_eq!(err, "paused");
+        assert_eq!(err, StepError::Paused);
         let last = hooks.events.last().unwrap();
         assert_eq!(
             last.status,
@@ -729,9 +738,9 @@ mod tests {
         let server = TestServer::start(body(SIZE, 2), "v1");
         let dir = temp_dir("cancel");
         let dest = dir.join("model.bin");
-        let mut hooks = TestHooks::stopping("cancelled", 2);
+        let mut hooks = TestHooks::stopping(StepError::Cancelled, 2);
         let err = fetch(&server.url("model.bin"), &dest, None, &mut hooks).unwrap_err();
-        assert_eq!(err, "cancelled");
+        assert_eq!(err, StepError::Cancelled);
         assert!(
             !dest.exists(),
             "a cancelled download must not count as installed"
@@ -892,7 +901,8 @@ mod tests {
             None,
             &mut TestHooks::new(),
         )
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
         assert!(err.contains("404"), "{err}");
         assert_eq!(server.requests().len(), 1, "no retry for a plain 404");
         let _ = fs::remove_dir_all(&dir);
@@ -910,7 +920,8 @@ mod tests {
             Some(&wrong),
             &mut TestHooks::new(),
         )
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
         assert!(err.contains("checksum mismatch"), "{err}");
         assert!(!dest.exists());
         assert!(!part_path(&dest).exists());
@@ -943,7 +954,9 @@ mod tests {
         let dir = temp_dir("error-body");
         let dest = dir.join("model.pth");
         let mut hooks = TestHooks::new();
-        let err = fetch(&server.url("model.pth"), &dest, None, &mut hooks).unwrap_err();
+        let err = fetch(&server.url("model.pth"), &dest, None, &mut hooks)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("not valid model weights"), "{err}");
         let last = hooks.events.last().unwrap();
         assert_eq!(last.status, DownloadProgressStatus::Failed);

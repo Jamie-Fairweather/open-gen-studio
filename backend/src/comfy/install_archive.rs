@@ -1,6 +1,7 @@
 //! 7z archive extraction and completeness checks for Comfy portable install.
 
 use crate::comfy::paths;
+use crate::download::{self, JobControl};
 use crate::safe_path;
 use sevenz_rust2::{ArchiveReader, Password};
 use std::fs;
@@ -26,17 +27,21 @@ fn emit_extract_pct(app: &AppHandle, extracted: u64, total: u64) {
     );
 }
 
-/// Counts uncompressed bytes as sevenz-rust2 streams each entry.
+/// Counts uncompressed bytes as sevenz-rust2 streams each entry, and stops the stream when
+/// the job is paused or cancelled (one large file must not hold a pause for minutes).
 struct ExtractProgressRead<'a> {
     inner: &'a mut dyn Read,
     extracted: &'a mut u64,
     total: u64,
     last_emit: &'a mut Instant,
     app: &'a AppHandle,
+    control: &'a JobControl,
 }
 
 impl Read for ExtractProgressRead<'_> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        // Not `Interrupted`: std's copy loops retry that kind.
+        self.control.check().map_err(std::io::Error::other)?;
         let n = self.inner.read(buf)?;
         if n == 0 {
             return Ok(0);
@@ -60,7 +65,10 @@ fn entry_dest(dest: &Path, entry_name: &str) -> Result<PathBuf, String> {
         .map_err(|_| format!("archive entry would land outside the install folder: {entry_name:?}"))
 }
 
+/// Unpack `archive` into `dest`. A pause or cancel stops it between (and inside) entries; the
+/// next attempt clears the partial tree and starts again.
 fn extract_archive(app: &AppHandle, archive: &Path, dest: &Path) -> Result<(), String> {
+    let control = download::current_control();
     paths::emit_progress(app, "extract", "Extracting… 0%");
 
     let mut reader = ArchiveReader::open(archive, Password::empty()).map_err(|e| e.to_string())?;
@@ -76,6 +84,9 @@ fn extract_archive(app: &AppHandle, archive: &Path, dest: &Path) -> Result<(), S
 
     reader
         .for_each_entries(|entry, reader| {
+            control
+                .check()
+                .map_err(|stop| sevenz_rust2::Error::Other(stop.to_string().into()))?;
             let out =
                 entry_dest(dest, entry.name()).map_err(|e| sevenz_rust2::Error::Other(e.into()))?;
             let mut progress = ExtractProgressRead {
@@ -84,11 +95,13 @@ fn extract_archive(app: &AppHandle, archive: &Path, dest: &Path) -> Result<(), S
                 total,
                 last_emit: &mut last_emit,
                 app,
+                control: &control,
             };
             sevenz_rust2::default_entry_extract_fn(entry, &mut progress, &out)?;
             Ok(true)
         })
         .map_err(|e| e.to_string())?;
+    control.check()?;
 
     emit_extract_pct(app, total.max(extracted), total);
     paths::emit_progress(app, "extract", "Extract complete");

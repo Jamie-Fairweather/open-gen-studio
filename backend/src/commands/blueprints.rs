@@ -3,7 +3,6 @@ use crate::blueprints::{
     self, Blueprint, BlueprintDetail, ModelEntry, ModelFileEntry, RecipeCapabilities,
     UninstallSummary,
 };
-use crate::download;
 use crate::download_manager::{self, DownloadSpec, EnsureOpts};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -150,14 +149,13 @@ pub async fn cancel_blueprint_install(app: AppHandle) -> Result<(), String> {
     run_blocking(move || cancel_active_install(&app)).await
 }
 
+/// Cancel the download-manager job that is running now, if any. Blueprint installs only run
+/// as download jobs, so with no active job there is nothing to stop.
 fn cancel_active_install(app: &AppHandle) -> Result<(), String> {
-    if let Ok(snap) = download_manager::snapshot(app) {
-        if let Some(active) = snap.active {
-            return download_manager::cancel_job(app, &active.id);
-        }
+    match download_manager::snapshot(app)?.active {
+        Some(active) => download_manager::cancel_job(app, &active.id),
+        None => Ok(()),
     }
-    download::request_cancel();
-    Ok(())
 }
 
 #[tauri::command]

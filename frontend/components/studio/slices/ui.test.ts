@@ -59,9 +59,7 @@ describe("createUiSlice", () => {
     expect(push).toHaveBeenCalledWith("/tools/image-to-prompt")
 
     s.openPromptEnhancer({ prompt: "enhance me" })
-    expect(push).toHaveBeenLastCalledWith(
-      "/tools/prompt-enhancer"
-    )
+    expect(push).toHaveBeenLastCalledWith("/tools/prompt-enhancer")
     expect(store.getState().promptEnhance.input).toBe("enhance me")
 
     s.openPromptEnhancer({ imagePath: "/x.png" })

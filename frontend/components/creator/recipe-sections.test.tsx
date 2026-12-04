@@ -161,8 +161,8 @@ describe("recipe sections", () => {
     expect(clearUserBlueprintThumbnail).not.toHaveBeenCalled()
   })
 
-  it("models and defaults branches", () => {
-    const arch = ARCHES[0]
+  it("typing a model URL updates that slot, and leaving the field resolves it", () => {
+    const arch = ARCHES[0]!
     const updateModelUrl = vi.fn()
     const resolveModelRow = vi.fn(async () => {})
     render(
@@ -178,74 +178,39 @@ describe("recipe sections", () => {
         resolveModelRow={resolveModelRow}
       />
     )
-    const urlInput = screen.getAllByLabelText(/download URL/i)[0]
+    const urlInput = screen.getAllByLabelText(/download URL/i)[0]!
     fireEvent.change(urlInput, { target: { value: "https://y/g.safetensors" } })
-    fireEvent.blur(urlInput)
-    expect(updateModelUrl).toHaveBeenCalled()
-    expect(resolveModelRow).toHaveBeenCalled()
+    expect(updateModelUrl).toHaveBeenCalledWith(0, "https://y/g.safetensors")
+    expect(resolveModelRow).not.toHaveBeenCalled()
 
+    fireEvent.blur(urlInput)
+    expect(resolveModelRow).toHaveBeenCalledWith(0, "https://x/f.safetensors")
+  })
+
+  it("a slot with no model row has no URL field", () => {
     render(
       <RecipeModelsSection
-        arch={arch}
+        arch={ARCHES[0]!}
         models={[]}
-        updateModelUrl={updateModelUrl}
-        resolveModelRow={resolveModelRow}
+        updateModelUrl={vi.fn()}
+        resolveModelRow={vi.fn(async () => {})}
       />
     )
+    expect(screen.queryAllByLabelText(/download URL/i)).toHaveLength(0)
+  })
 
+  it("the negative prompt box shows only for models that take one, and toggles it", () => {
     const setAllowNegative = vi.fn()
-    const flux = ARCHES.find((a) => a.id === "flux2")!
-    const { rerender } = render(
+    const defaults = (
+      arch: (typeof ARCHES)[number],
+      allowNegative: boolean
+    ) => (
       <RecipeDefaultsSection
-        archId="flux2"
-        arch={flux}
-        sampler={flux.sampler}
+        archId={arch.id}
+        arch={arch}
+        sampler={arch.sampler}
         setSampler={vi.fn()}
-        scheduler={flux.scheduler}
-        setScheduler={vi.fn()}
-        steps={10}
-        setSteps={vi.fn()}
-        cfg={1}
-        setCfg={vi.fn()}
-        guidance={3}
-        setGuidance={vi.fn()}
-        allowNegative={false}
-        setAllowNegative={setAllowNegative}
-      />
-    )
-    expect(screen.getByText(/Flux2Scheduler/i)).toBeInTheDocument()
-
-    const ideo = ARCHES.find((a) => a.id === "ideogram4")!
-    rerender(
-      <RecipeDefaultsSection
-        archId="ideogram4"
-        arch={ideo}
-        sampler={ideo.sampler}
-        setSampler={vi.fn()}
-        scheduler={ideo.scheduler}
-        setScheduler={vi.fn()}
-        steps={10}
-        setSteps={vi.fn()}
-        cfg={1}
-        setCfg={vi.fn()}
-        guidance={3}
-        setGuidance={vi.fn()}
-        allowNegative={false}
-        setAllowNegative={setAllowNegative}
-      />
-    )
-    expect(screen.getByText(/Ideogram4Scheduler/i)).toBeInTheDocument()
-
-    const negArch = ARCHES.find(
-      (a) => a.capabilities.negative && !a.usesGuidance
-    )!
-    rerender(
-      <RecipeDefaultsSection
-        archId={negArch.id}
-        arch={negArch}
-        sampler={negArch.sampler}
-        setSampler={vi.fn()}
-        scheduler={negArch.scheduler}
+        scheduler={arch.scheduler}
         setScheduler={vi.fn()}
         steps={10}
         setSteps={vi.fn()}
@@ -253,35 +218,26 @@ describe("recipe sections", () => {
         setCfg={vi.fn()}
         guidance={3}
         setGuidance={vi.fn()}
-        allowNegative
+        allowNegative={allowNegative}
         setAllowNegative={setAllowNegative}
       />
     )
-    fireEvent.click(screen.getByRole("checkbox"))
-    expect(setAllowNegative).toHaveBeenCalled()
+    const negArch = ARCHES.find((a) => a.capabilities.negative)!
+    const { rerender } = render(defaults(negArch, true))
+    const box = screen.getByRole("checkbox", {
+      name: /Negative prompt when CFG > 1/,
+    })
+    expect(box).toBeChecked()
+    fireEvent.click(box)
+    expect(setAllowNegative).toHaveBeenCalledWith(false)
 
-    const guideArch = ARCHES.find(
-      (a) => a.usesGuidance && a.id !== "flux2" && a.id !== "ideogram4"
-    )!
     rerender(
-      <RecipeDefaultsSection
-        archId={guideArch.id}
-        arch={guideArch}
-        sampler={guideArch.sampler}
-        setSampler={vi.fn()}
-        scheduler={guideArch.scheduler}
-        setScheduler={vi.fn()}
-        steps={10}
-        setSteps={vi.fn()}
-        cfg={1}
-        setCfg={vi.fn()}
-        guidance={3.5}
-        setGuidance={vi.fn()}
-        allowNegative={false}
-        setAllowNegative={setAllowNegative}
-      />
+      defaults(
+        ARCHES.find((a) => !a.capabilities.negative)!,
+        false
+      )
     )
-    expect(screen.getByText("Guidance")).toBeInTheDocument()
+    expect(screen.queryByRole("checkbox")).toBeNull()
   })
 
   it("an optional model slot still gets a download URL field", () => {

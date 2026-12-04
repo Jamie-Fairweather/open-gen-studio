@@ -128,52 +128,42 @@ describe("studio use-*-props", () => {
     })
   })
 
-  it("media stage props branches", () => {
+  it("puts an example prompt from the empty stage in the prompt box", () => {
     const setPrompt = vi.fn()
     storeApi.setState({ setPrompt })
-    const { result, rerender } = renderHook(() => useMediaStageProps())
+    const { result } = renderHook(() => useMediaStageProps())
     expect(result.current.canGenerate).toBe(true)
-    // An example prompt from the empty stage goes straight into the prompt box.
     result.current.applyExamplePrompt("a red fox")
     expect(setPrompt).toHaveBeenCalledWith("a red fox")
-    expect(result.current.stageSrc).toBe("asset:///a.png")
-    expect(result.current.showLiveStage).toBe(false)
+  })
 
-    act(() => {
-      storeApi.setState({
-        followLive: true,
-        livePreviewSrc: "/live.png",
-        pendingPreviewSrc: "/p.png",
-      })
+  it("shows the picked image while browsing the gallery", () => {
+    const { result } = renderHook(() => useMediaStageProps())
+    expect(result.current.showLiveStage).toBe(false)
+    expect(result.current.stageSrc).toBe("asset:///a.png")
+    expect(result.current.showLiveGhost).toBe(false)
+  })
+
+  it("while following live, shows the newest frame, else the pending one", () => {
+    storeApi.setState({
+      followLive: true,
+      livePreviewSrc: "/live.png",
+      pendingPreviewSrc: "/p.png",
     })
-    rerender()
+    const { result, rerender } = renderHook(() => useMediaStageProps())
     expect(result.current.showLiveStage).toBe(true)
     expect(result.current.stageSrc).toBe("/live.png")
     expect(result.current.showLiveGhost).toBe(true)
 
-    act(() => {
-      storeApi.setState({
-        followLive: true,
-        livePreviewSrc: null,
-        pendingPreviewSrc: "/pending.png",
-      })
-    })
+    act(() => storeApi.setState({ livePreviewSrc: null }))
     rerender()
-    expect(result.current.stageSrc).toBe("/pending.png")
+    expect(result.current.stageSrc).toBe("/p.png")
+  })
 
-    act(() => {
-      previewItem.current = null
-      storeApi.setState({
-        followLive: false,
-        livePreviewSrc: null,
-        pendingPreviewSrc: null,
-      })
-    })
-    rerender()
+  it("with nothing on stage, the lightbox can't open", () => {
+    previewItem.current = null
+    const { result } = renderHook(() => useMediaStageProps())
     expect(result.current.stageSrc).toBeNull()
-    expect(result.current.showLiveGhost).toBe(false)
-
-    // Nothing on stage: the lightbox can't open.
     act(() => {
       result.current.setLightboxOpen(true)
     })
@@ -282,7 +272,7 @@ describe("studio use-*-props", () => {
     expect(result.current.lightboxOpen).toBe(false)
   })
 
-  it("advanced and gallery rail props", () => {
+  it("the rails show what their selectors say, not the raw store flags", () => {
     const { result: a } = renderHook(() => useAdvancedRailProps())
     expect(a.current.studioTab).toBe("image")
     expect(a.current.selected).toEqual({ id: "bp1" })

@@ -91,9 +91,9 @@ bun run desktop          # Tauri + Next (http://localhost:3000)
 ### Useful scripts
 
 ```bash
-bun run check            # tsc + ESLint + Rust clippy + version check
+bun run check            # tsc + ESLint + Rust clippy + format + version check
 bun run test             # Vitest (frontend + scripts + doc links)
-bun run check:full       # check + all Rust tests (cargo test) + Vitest
+bun run check:full       # check + all Rust tests (cargo test) + Vitest with coverage floor
 bun run ipc:types        # regenerate Specta bindings
 bun run ipc:check        # fail if frontend/lib/generated/ drifts
 bun run desktop:build    # production desktop build (NSIS .exe)

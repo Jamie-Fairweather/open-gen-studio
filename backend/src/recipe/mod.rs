@@ -30,8 +30,8 @@ pub use controlnet::{
     read_controlnet, set_controlnet_image, typescript_controlnet_consts, ControlNetRequest,
     ControlType, CONTROLNET_KEY, CONTROLNET_MODELS_DIR,
 };
-pub use controls::synthetic_controls;
 pub(crate) use controls::{check_values, SEED_MAX};
+pub use controls::{synthetic_controls, typescript_saved_default_ranges_const, SavedDefaultRange};
 pub use defaults::{typescript_defaults_consts, ArchDefaults};
 pub use img2img::{
     read_img2img, set_img2img_image, typescript_img2img_consts, Img2ImgRequest, RecipeFlow,

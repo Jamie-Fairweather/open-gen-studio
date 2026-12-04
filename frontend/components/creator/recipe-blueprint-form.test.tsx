@@ -4,12 +4,14 @@ import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 
 const handleSave = vi.fn(async () => {})
+const convertUnknownArch = vi.fn()
 const formState = {
   busy: false,
   loadingEdit: false,
   editing: true,
   footerStatus: "ready",
   unknownArch: null as string | null,
+  convertedFrom: null as string | null,
 }
 
 vi.mock("./use-recipe-blueprint-form", () => ({
@@ -26,6 +28,7 @@ vi.mock("./use-recipe-blueprint-form", () => ({
     setIdManual: vi.fn(),
     archId: "z-image",
     applyArch: vi.fn(),
+    convertUnknownArch,
     description: "",
     setDescription: vi.fn(),
     arch: {
@@ -126,5 +129,31 @@ describe("RecipeBlueprintForm", () => {
     await userEvent.click(screen.getByRole("button", { name: "Delete" }))
     expect(onDelete).toHaveBeenCalled()
     formState.unknownArch = null
+  })
+
+  it("offers converting an unknown arch to a picked family", async () => {
+    const user = userEvent.setup()
+    Object.assign(formState, { editing: true, unknownArch: "hidream" })
+    render(<RecipeBlueprintForm onSaved={vi.fn()} editBlueprintId="bp1" />)
+    await user.click(screen.getByRole("combobox", { name: "Convert to" }))
+    await user.click(screen.getByRole("option", { name: "SDXL" }))
+    await user.click(screen.getByRole("button", { name: "Convert…" }))
+    await user.click(await screen.findByRole("button", { name: "Convert" }))
+    expect(convertUnknownArch).toHaveBeenCalledWith("sdxl")
+    formState.unknownArch = null
+  })
+
+  it("after a conversion shows the form, says what it came from, and lets Save write it", () => {
+    Object.assign(formState, {
+      editing: true,
+      unknownArch: null,
+      convertedFrom: "hidream",
+    })
+    render(<RecipeBlueprintForm onSaved={vi.fn()} editBlueprintId="bp1" />)
+    expect(screen.getByText("Converting to Z")).toBeInTheDocument()
+    expect(screen.getByText(/saved with "hidream"/)).toBeInTheDocument()
+    expect(screen.getByText("identity")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /Save changes/i })).toBeEnabled()
+    formState.convertedFrom = null
   })
 })

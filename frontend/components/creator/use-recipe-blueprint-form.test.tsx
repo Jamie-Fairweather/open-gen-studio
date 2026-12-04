@@ -1246,6 +1246,82 @@ describe("useRecipeBlueprintForm unknown arch", () => {
     expect(result.current.dirty).toBe(false)
   })
 
+  it("converts to a picked family, keeping matching models and usable settings, and saves it", async () => {
+    host.saveUserBlueprint.mockResolvedValueOnce(undefined)
+    const { result } = loadPack("hidream")
+    await waitFor(() => expect(result.current.loadingEdit).toBe(false))
+    expect(result.current.dirty).toBe(false)
+
+    act(() => result.current.convertUnknownArch("sdxl"))
+    expect(result.current.unknownArch).toBeNull()
+    expect(result.current.convertedFrom).toBe("hidream")
+    expect(result.current.archId).toBe("sdxl")
+    // Converting is a change: leaving now asks first.
+    expect(result.current.dirty).toBe(true)
+    expect(result.current.footerStatus).toMatch(/^SDXL/)
+    // The pack's own settings carry over.
+    expect(result.current.steps).toBe(40)
+    expect(result.current.cfg).toBe(5)
+    // SDXL has one checkpoint slot: the saved UNet has no slot there, so the slot
+    // starts from SDXL's default.
+    const sdxl = ARCHES.find((a) => a.key === "sdxl")!
+    expect(result.current.models.map((m) => m.role)).toEqual(
+      sdxl.slots.map((s) => s.role)
+    )
+
+    // The picker works again once converted.
+    act(() => result.current.applyArch("sd15"))
+    expect(result.current.archId).toBe("sd15")
+    act(() => result.current.applyArch("sdxl"))
+    act(() =>
+      result.current.arch.slots.forEach((slot, i) =>
+        result.current.updateModelUrl(
+          i,
+          slot.defaultUrl ?? `https://files.example/${slot.role}.safetensors`
+        )
+      )
+    )
+
+    await act(async () => {
+      await result.current.handleSave()
+    })
+    expect(notify.notifyError).not.toHaveBeenCalled()
+    expect(host.saveUserBlueprint).toHaveBeenCalledTimes(1)
+    const payload = host.saveUserBlueprint.mock.calls[0][0]
+    expect(payload).toMatchObject({ id: "future", arch: "sdxl" })
+    // Nothing from the unknown family the form didn't show is written back.
+    expect(
+      (payload.models as { filename: string }[]).map((m) => m.filename)
+    ).not.toContain("f.safetensors")
+    expect(result.current.convertedFrom).toBeNull()
+    expect(result.current.dirty).toBe(false)
+  })
+
+  it("keeps a saved model whose role the new family has", async () => {
+    const { result } = loadPack("hidream")
+    await waitFor(() => expect(result.current.loadingEdit).toBe(false))
+    act(() => result.current.convertUnknownArch("z-image"))
+    expect(result.current.archId).toBe("z-image")
+    expect(result.current.models.find((m) => m.role === "unet")).toMatchObject({
+      filename: "f.safetensors",
+      url: "https://x/f.safetensors",
+    })
+    expect(result.current.steps).toBe(40)
+  })
+
+  it("converts only a read-only pack, and only to a family it knows", async () => {
+    const { result } = loadPack("sd3.5")
+    await waitFor(() => expect(result.current.loadingEdit).toBe(false))
+    act(() => result.current.convertUnknownArch("sdxl"))
+    expect(result.current.archId).toBe("sd3.5")
+    expect(result.current.convertedFrom).toBeNull()
+
+    const unknown = loadPack("hidream")
+    await waitFor(() => expect(unknown.result.current.loadingEdit).toBe(false))
+    act(() => unknown.result.current.convertUnknownArch("not-a-family"))
+    expect(unknown.result.current.unknownArch).toBe("hidream")
+  })
+
   it("a known arch (or an alias Rust already resolved) loads as usual", async () => {
     const { result } = loadPack("sd3.5")
     await waitFor(() => expect(result.current.loadingEdit).toBe(false))

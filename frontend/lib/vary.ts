@@ -3,6 +3,7 @@ import {
   IMG2IMG_DENOISE_MAX,
   IMG2IMG_DENOISE_MIN,
   type Img2ImgRequest,
+  type InpaintArea,
 } from "@/lib/generated/bindings"
 import type { StudioTab } from "@/lib/host"
 import {
@@ -13,6 +14,18 @@ import {
 } from "@/lib/inpaint"
 
 export { IMG2IMG_DENOISE_DEFAULT, IMG2IMG_DENOISE_MAX, IMG2IMG_DENOISE_MIN }
+export type { InpaintArea }
+
+/** How the Studio names each inpaint area, in the order it offers them. */
+export const INPAINT_AREA_LABEL: Record<InpaintArea, string> = {
+  mask: "Around the mask",
+  whole: "Whole image",
+}
+
+/** An inpaint area the host takes: `whole`, else the default `mask`. */
+export function asInpaintArea(value: unknown): InpaintArea {
+  return value === "whole" ? "whole" : "mask"
+}
 
 /** Steps of the Vary strength slider. */
 export const VARY_STRENGTH_STEP = 0.05
@@ -39,6 +52,11 @@ export type StartImage = {
   maskPath?: string | null
   /** How far the canvas grows around it (outpaint); missing or null grows nothing. */
   outpaint?: OutpaintRequest | null
+  /**
+   * How much of the picture an inpaint samples: around the mask (missing, null
+   * or `mask`, the default) or the whole image. An outpaint always samples it all.
+   */
+  inpaintArea?: InpaintArea | null
 }
 
 /**
@@ -117,6 +135,9 @@ export function varyRequest(input: {
     ...(startImage.sourceId ? { sourceId: startImage.sourceId } : {}),
     ...(maskPath ? { maskPath } : {}),
     ...(outpaint ? { outpaint } : {}),
+    ...(maskPath && asInpaintArea(startImage.inpaintArea) === "whole"
+      ? { inpaintArea: "whole" as const }
+      : {}),
   }
 }
 

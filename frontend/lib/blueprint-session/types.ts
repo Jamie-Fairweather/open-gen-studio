@@ -1,6 +1,6 @@
 import type { BlueprintDetail, LoraStackEntry } from "@/lib/host"
 import type { OutpaintRequest } from "@/lib/inpaint"
-import type { StartImage } from "@/lib/vary"
+import type { InpaintArea, StartImage } from "@/lib/vary"
 
 /**
  * The Vary start image as the session saves it. The host stores `path` and
@@ -13,6 +13,8 @@ export type PersistedStartImage = {
   sourceId: string | null
   maskPath: string | null
   outpaint: OutpaintRequest | null
+  /** How much of the picture an inpaint samples. Missing in older sessions: `mask`. */
+  inpaintArea?: InpaintArea
 }
 
 /** Image-page fields restored after Blueprint detail merge. */

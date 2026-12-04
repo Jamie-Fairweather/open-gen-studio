@@ -14,12 +14,15 @@ import { Popover, PopoverPopup, PopoverTrigger } from "@/components/ui/popover"
 import { Slider } from "@/components/ui/slider"
 import { WithTooltip } from "@/components/ui/tooltip"
 import { ACCEPTED_IMAGE_TYPES } from "@/lib/host/raw-image"
+import { cn } from "@/lib/utils"
 import {
   IMG2IMG_DENOISE_MAX,
   IMG2IMG_DENOISE_MIN,
+  INPAINT_AREA_LABEL,
   VARY_MODE_LABEL,
   VARY_STRENGTH_STEP,
   formatVaryStrength,
+  type InpaintArea,
   type VaryMode,
 } from "@/lib/vary"
 
@@ -51,9 +54,16 @@ type StartImageControlProps = {
   onEditMask?: () => void
   /** Drop the mask and outpaint, to vary the whole image again. */
   onClearMask?: () => void
+  /** How much of the picture an inpaint samples (shown in `inpaint` mode). */
+  inpaintArea?: InpaintArea
+  /** Pick the inpaint area. Omitted: no choice is shown. */
+  onInpaintAreaChange?: (area: InpaintArea) => void
   /** The arch's name, to say why a mask set before is not used. */
   archLabel?: string | null
 }
+
+/** The inpaint areas, in the order the control offers them. */
+const INPAINT_AREAS: readonly InpaintArea[] = ["mask", "whole"]
 
 /** How the control says what it does, for screen readers. */
 const MODE_SAYS: Record<VaryMode, string> = {
@@ -81,6 +91,8 @@ export function StartImageControl({
   mode = "vary",
   onEditMask,
   onClearMask,
+  inpaintArea = "mask",
+  onInpaintAreaChange,
   archLabel = null,
 }: StartImageControlProps) {
   const fileRef = useRef<HTMLInputElement>(null)
@@ -232,6 +244,43 @@ export function StartImageControl({
                   : "How much of the painted part (and the new border) is redrawn. Outside it the picture is kept."}
               </p>
             </div>
+            {shownMode === "inpaint" && onInpaintAreaChange ? (
+              <div className="flex flex-col gap-2">
+                <span className="text-2xs font-medium text-muted-foreground">
+                  Inpaint area
+                </span>
+                <div
+                  role="group"
+                  aria-label="Inpaint area"
+                  className="grid grid-cols-2 gap-1"
+                >
+                  {INPAINT_AREAS.map((area) => {
+                    const selected = area === inpaintArea
+                    return (
+                      <button
+                        key={area}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => onInpaintAreaChange(area)}
+                        className={cn(
+                          "rounded-md py-1.5 text-xs transition-colors",
+                          selected
+                            ? "bg-primary text-primary-foreground"
+                            : "bg-muted/45 text-muted-foreground hover:bg-muted/70 hover:text-foreground"
+                        )}
+                      >
+                        {INPAINT_AREA_LABEL[area]}
+                      </button>
+                    )
+                  })}
+                </div>
+                <p className="text-2xs text-muted-foreground">
+                  {inpaintArea === "whole"
+                    ? "The model sees the whole picture, so the new part matches its light and style."
+                    : "The model works on the mask and the picture around it, for more detail. A big mask uses the whole picture."}
+                </p>
+              </div>
+            ) : null}
             {onEditMask || mode !== "vary" ? (
               <div className="flex flex-col gap-1.5 border-t border-border/60 pt-3">
                 {onEditMask ? (

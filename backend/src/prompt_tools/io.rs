@@ -142,7 +142,8 @@ pub(crate) fn stage_upscale_input(
 }
 
 /// Copy `image_path` into ComfyUI's input folder as a Vary's start image, at full size: the
-/// graph scales it to the job's size itself.
+/// graph scales it to the job's size itself, and an inpaint pastes its result back onto it
+/// at that full size.
 ///
 /// # Errors
 /// When the image is missing, isn't a PNG, JPEG or WebP image, or can't be written.
@@ -180,7 +181,8 @@ pub(crate) fn stage_style_input(app: &AppHandle, image_path: &Path) -> Result<St
 /// Copy the inpaint mask at `mask_path` into ComfyUI's input folder for one run, as a grey
 /// PNG of exactly `size` (the start image's [`displayed_size`]). The graph lays the mask
 /// over the start image pixel for pixel when it outpaints too, so it must match; the
-/// Studio may paint it smaller.
+/// Studio may paint it smaller. Also returns the bounding box of its painted pixels at that
+/// size (`None` when nothing is painted), which the inpaint crops around.
 ///
 /// # Errors
 /// When the mask is missing, isn't a PNG, JPEG or WebP image, or can't be written.
@@ -188,7 +190,7 @@ pub(crate) fn stage_mask_input(
     app: &AppHandle,
     mask_path: &Path,
     size: (u32, u32),
-) -> Result<StagedInput, String> {
+) -> Result<(StagedInput, Option<crate::recipe::PixelBox>), String> {
     let input_dir = comfy_input_dir(app)?;
     stage_mask_into(mask_path, &input_dir, size)
 }
@@ -217,12 +219,13 @@ pub(crate) fn displayed_size(path: &Path) -> Result<(u32, u32), String> {
     Ok(if turned { (h, w) } else { (w, h) })
 }
 
-/// Write the mask `src` into `input_dir` as a grey `oga_mask_<id>.png` of `width` x `height`.
+/// Write the mask `src` into `input_dir` as a grey `oga_mask_<id>.png` of `width` x `height`;
+/// returns it with the bounding box of its painted pixels.
 fn stage_mask_into(
     src: &Path,
     input_dir: &Path,
     (width, height): (u32, u32),
-) -> Result<StagedInput, String> {
+) -> Result<(StagedInput, Option<crate::recipe::PixelBox>), String> {
     if !src.is_file() {
         return Err(format!("mask not found: {}", src.display()));
     }
@@ -244,7 +247,8 @@ fn stage_mask_into(
     };
     grey.save_with_format(&staged.path, ImageFormat::Png)
         .map_err(|e| format!("failed to stage inpaint mask: {e}"))?;
-    Ok(staged)
+    let painted = crate::recipe::painted_box(width, height, grey.as_raw());
+    Ok((staged, painted))
 }
 
 /// True when `path` is an upload this app saved (an image the user dropped, pasted or
@@ -778,7 +782,12 @@ mod tests {
         let src = base.join("upload_mask.png");
         painted.save(&src).unwrap();
 
-        let staged = stage_mask_into(&src, &input, (8, 4)).unwrap();
+        let (staged, painted) = stage_mask_into(&src, &input, (8, 4)).unwrap();
+        // The painted box is found at the start image's size: the left half, and the
+        // scaled edge's faint pixel next to it.
+        let painted = painted.unwrap();
+        assert_eq!((painted.x, painted.y, painted.height), (0, 0, 4));
+        assert!((4..=5).contains(&painted.width), "{painted:?}");
         let name = staged.filename();
         assert!(name.starts_with(MASK_STAGED_PREFIX) && name.ends_with(".png"));
         let back = image::open(input.join(&name)).unwrap();
@@ -793,7 +802,16 @@ mod tests {
         assert!(staged_inputs(&input).is_empty());
 
         // The same size is copied as it is.
-        let same = stage_mask_into(&src, &input, (4, 2)).unwrap();
+        let (same, painted) = stage_mask_into(&src, &input, (4, 2)).unwrap();
+        assert_eq!(
+            painted,
+            Some(crate::recipe::PixelBox {
+                x: 0,
+                y: 0,
+                width: 2,
+                height: 2
+            })
+        );
         assert_eq!(
             image::open(input.join(same.filename()))
                 .unwrap()
@@ -803,6 +821,15 @@ mod tests {
         );
         assert!(stage_mask_into(&base.join("gone.png"), &input, (4, 2)).is_err());
         drop(same);
+
+        // A mask with nothing painted has no box.
+        let blank = base.join("upload_blank.png");
+        image::RgbaImage::from_pixel(4, 2, image::Rgba([0, 0, 0, 255]))
+            .save(&blank)
+            .unwrap();
+        let (none, painted) = stage_mask_into(&blank, &input, (4, 2)).unwrap();
+        assert_eq!(painted, None);
+        drop(none);
         let _ = fs::remove_dir_all(&base);
     }
 

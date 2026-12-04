@@ -58,6 +58,7 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         | "ModelSamplingFlux"
         | "ModelSamplingSD3"
         | "CFGOverride"
+        | "DifferentialDiffusion"
         | "LoraLoaderModelOnly" => spec(&[MODEL], &[("model", MODEL)]),
         // `image_negative` and `attn_mask` are optional; the compiler wires neither.
         "IPAdapterAdvanced" => spec(
@@ -152,7 +153,12 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         ),
         // Images.
         "LoadImage" => spec(&[IMAGE, MASK], &[]),
-        "ImageScale" | "Canny" => spec(&[IMAGE], &[("image", IMAGE)]),
+        "ImageScale" | "ImageCrop" | "ImageBlur" | "Canny" => spec(&[IMAGE], &[("image", IMAGE)]),
+        // `mask` is optional in ComfyUI; the compiler always wires it.
+        "ImageCompositeMasked" => spec(
+            &[IMAGE],
+            &[("destination", IMAGE), ("source", IMAGE), ("mask", MASK)],
+        ),
         // ControlNet preprocessors (`comfyui_controlnet_aux`).
         "DepthAnythingV2Preprocessor" | "LineArtPreprocessor" => {
             spec(&[IMAGE], &[("image", IMAGE)])
@@ -162,6 +168,7 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         // Masks.
         "LoadImageMask" => spec(&[MASK], &[]),
         "MaskComposite" => spec(&[MASK], &[("destination", MASK), ("source", MASK)]),
+        "GrowMask" | "CropMask" => spec(&[MASK], &[("mask", MASK)]),
         "MaskToImage" => spec(&[IMAGE], &[("mask", MASK)]),
         "ImageToMask" => spec(&[MASK], &[("image", IMAGE)]),
         "VAEEncode" => spec(&[LATENT], &[("pixels", IMAGE), ("vae", VAE)]),

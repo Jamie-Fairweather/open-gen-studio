@@ -96,17 +96,18 @@ impl JobProgress {
     }
 }
 
-/// Where a LoRA, upscale or Blueprint install is (`loras://progress`, `upscale://progress`,
-/// `blueprints://progress`).
+/// How a LoRA, upscale or Blueprint install ended (`loras://progress`, `upscale://progress`,
+/// `blueprints://progress`). Its job's row sends exactly one, when the job ends; the bytes
+/// and steps along the way are on the download-manager events.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum InstallStage {
-    /// Fetching or installing files.
-    Download,
     /// Installed and ready.
     Done,
     /// The install failed; `message` says why.
     Error,
+    /// The install was cancelled. Steps it finished stay installed.
+    Cancelled,
 }
 
 /// `loras://progress` payload.
@@ -118,7 +119,7 @@ pub struct LoraProgress {
     pub lora_id: String,
     /// Recipe arch this variant is installing for.
     pub arch: crate::recipe::RecipeArch,
-    /// Where the install is.
+    /// How the install ended.
     pub stage: InstallStage,
     /// Status line (the error text when `stage` is `error`).
     pub message: String,
@@ -376,14 +377,41 @@ pub struct JobHistoryItem {
     pub status: JobStatus,
     /// Failure text when `status` is `failed`.
     pub error: Option<String>,
-    /// Original submit params (JSON object as a string).
-    pub params_json: String,
     /// Unix seconds when the job was created.
     pub created_at: i64,
     /// Unix seconds of the last status write.
     pub updated_at: i64,
     /// Gallery rows produced by this job (empty if none / deleted).
     pub gallery_items: Vec<crate::db::GalleryItem>,
+    /// What History shows for this job, read here from its stored params and first image so
+    /// the screens never parse the params themselves.
+    pub summary: JobHistorySummary,
+}
+
+/// What one History row shows: the prompt, size and seed, or a Prompt Tools run's input and
+/// output, and whether the job can be queued again.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct JobHistorySummary {
+    /// Generate prompt, or the Prompt Tools text to show (the result, or an enhance's idea
+    /// when it made no result).
+    pub prompt: Option<String>,
+    /// Prompt Enhancer input (the original idea).
+    pub input_prompt: Option<String>,
+    /// Prompt Tools output (the enhanced prompt, or Image to Prompt's prompt).
+    pub output_prompt: Option<String>,
+    /// Image to Prompt's source image.
+    pub input_image_path: Option<String>,
+    /// A Prompt Enhancer run, shown as its input and output.
+    pub is_enhance: bool,
+    /// `1024×768`, when the size is known.
+    pub size_label: Option<String>,
+    /// The seed, when known.
+    pub seed_label: Option<String>,
+    /// One-line settings for the row (`1024×768 · seed 7`, `general · expand`).
+    pub meta_line: Option<String>,
+    /// A failed or cancelled generate whose params can be queued again with `retry_job`.
+    pub can_retry: bool,
 }
 
 /// One page of finished jobs for History (`list_job_history`), newest first.
@@ -518,7 +546,7 @@ mod wire_tests {
     fn stages_go_out_as_the_text_the_screens_compare() {
         let text = |v: serde_json::Value| v.as_str().unwrap().to_string();
         assert_eq!(text(json!(JobStage::Cancelling)), "cancelling");
-        assert_eq!(text(json!(InstallStage::Download)), "download");
+        assert_eq!(text(json!(InstallStage::Cancelled)), "cancelled");
         assert_eq!(text(json!(PromptToolsStage::Install)), "install");
         assert_eq!(
             text(json!(crate::comfy::RuntimeStage::PythonDeps)),
@@ -715,5 +743,37 @@ mod export_tests {
                 );
             }
         }
+    }
+
+    /// A LoRA, upscale or Blueprint install event is built only by the download manager's
+    /// Catalog rows, once per job, when the job ends. A step that sent its own (the custom
+    /// node installer did) toasted "Upscale model ready" for QwenVL during Prompt Tools, and
+    /// twice for Ultimate SD Upscale.
+    #[test]
+    fn only_catalog_rows_send_install_events() {
+        let payloads = [
+            concat!("Lora", "Progress {"),
+            concat!("Upscale", "Progress {"),
+            concat!("Blueprint", "Progress {"),
+        ];
+        let catalog = std::path::Path::new("download_manager").join("catalog.rs");
+        let mut built_in_catalog = 0;
+        for (path, text) in sources() {
+            for payload in payloads {
+                let built = text.matches(payload).count()
+                    - text.matches(&format!("pub struct {payload}")).count();
+                if path.ends_with(&catalog) {
+                    built_in_catalog += built;
+                } else {
+                    assert_eq!(
+                        built,
+                        0,
+                        "{} builds `{payload}`; report the install from its Catalog row",
+                        path.display()
+                    );
+                }
+            }
+        }
+        assert_eq!(built_in_catalog, 3, "one per install event");
     }
 }

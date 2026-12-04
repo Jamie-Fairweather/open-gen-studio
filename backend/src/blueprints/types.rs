@@ -50,17 +50,17 @@ pub struct Blueprint {
     pub requires_civitai_token: bool,
 }
 
-/// `blueprints://progress` payload: a Blueprint install (its bytes and steps are on the
-/// download-manager events).
+/// `blueprints://progress` payload: how a Blueprint install ended (its bytes and steps are on
+/// the download-manager events).
 #[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
 #[tauri_specta(event_name = "blueprints://progress")]
 #[serde(rename_all = "camelCase")]
 pub struct BlueprintProgress {
     /// Blueprint being installed.
     pub blueprint_id: String,
-    /// Where the install is.
+    /// How the install ended.
     pub stage: crate::ipc::InstallStage,
-    /// Status line (the error text when `stage` is `error`).
+    /// The Blueprint's name when `stage` is `done`, the error text when it is `error`.
     pub message: String,
 }
 

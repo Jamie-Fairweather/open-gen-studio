@@ -28,5 +28,5 @@ pub use lane::{
     LaneHold,
 };
 pub use runner::on_job_thread;
-pub use summary::label_for_job_cached;
+pub use summary::{history_summary, label_for_job_cached};
 pub use worker::start_worker;

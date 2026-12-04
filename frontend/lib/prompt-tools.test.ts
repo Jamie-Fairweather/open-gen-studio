@@ -11,7 +11,6 @@ import {
   promptTargetOptions,
   renderStructuredFields,
   STRUCTURED_FIELDS,
-  targetFromArch,
 } from "./prompt-tools"
 
 describe("isToolUpload", () => {
@@ -200,27 +199,5 @@ describe("structured fields", () => {
       subject: "cat",
       lighting: "golden hour",
     })
-  })
-})
-
-describe("targetFromArch", () => {
-  it("maps arches and loose aliases", () => {
-    expect(targetFromArch(null)).toBe("auto")
-    expect(targetFromArch("sd")).toBe("stableDiffusion")
-    expect(targetFromArch("ideogram")).toBe("ideogram")
-    expect(targetFromArch("krea")).toBe("zImageKrea")
-    expect(targetFromArch("qwen")).toBe("qwenImage")
-    expect(targetFromArch("flux")).toBe("flux")
-    expect(targetFromArch("flux2")).toBe("flux")
-    expect(targetFromArch("chroma")).toBe("flux")
-    expect(targetFromArch("sdxl")).toBe("stableDiffusion")
-    expect(targetFromArch("sd15")).toBe("stableDiffusion")
-    expect(targetFromArch("pony")).toBe("stableDiffusion")
-    expect(targetFromArch("illustrious")).toBe("stableDiffusion")
-    expect(targetFromArch("sd3.5")).toBe("stableDiffusion")
-    expect(targetFromArch("ideogram4")).toBe("ideogram")
-    expect(targetFromArch("qwen-image")).toBe("qwenImage")
-    expect(targetFromArch("z-image")).toBe("zImageKrea")
-    expect(targetFromArch("krea2")).toBe("zImageKrea")
   })
 })

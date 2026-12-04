@@ -93,6 +93,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             downloads::resolve_model_url,
             downloads::expand_civitai_lora_url,
             generate::generate_images,
+            generate::retry_job,
             generate::cancel_job,
             generate::list_job_queue,
             prompt_tools::list_prompt_tool_weights,

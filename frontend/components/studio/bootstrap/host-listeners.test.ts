@@ -143,7 +143,7 @@ describe("registerHostListeners", () => {
     expect(store.getState().blueprints).toHaveLength(1)
     cbs.bpProgress.emit({ stage: "done", message: "ok" })
     cbs.bpProgress.emit({ stage: "error", message: "e" })
-    cbs.bpProgress.emit({ stage: "download", message: "dl" })
+    cbs.bpProgress.emit({ stage: "cancelled", message: "Cancelled" })
     expect(notifyHostError).toHaveBeenCalledWith(
       "e",
       "Blueprint install failed"
@@ -391,7 +391,7 @@ describe("registerHostListeners", () => {
     cbs.promptTools.emit({ message: "e", stage: "error" })
 
     cbs.loraProgress.emit({ stage: "error", message: "e" })
-    cbs.loraProgress.emit({ stage: "download", message: "p" })
+    cbs.loraProgress.emit({ stage: "cancelled", message: "Cancelled" })
     cbs.loraProgress.emit({ stage: "done", loraId: "l", arch: "flux" })
     await Promise.resolve()
 
@@ -436,14 +436,63 @@ describe("registerHostListeners", () => {
       message: "SUPIR pip install failed",
     })
 
-    expect(notifySuccess).toHaveBeenCalledWith(
-      "SUPIR node ready - restart Comfy if it was running"
-    )
+    expect(notifySuccess).toHaveBeenCalledWith("SUPIR ready")
     expect(notifyHostError).toHaveBeenCalledWith(
       "SUPIR pip install failed",
       "Upscale install failed"
     )
     expect(store.getState().runtimeMessage).toBe("Preparing Python…")
+    cleanupHostListeners(handles)
+  })
+
+  it("toasts how each LoRA, upscale and Blueprint install ended, and stays quiet on a cancel", async () => {
+    const store = createTestStudioStore()
+    store.getState().setLoraPacks([makeLoraPack({ id: "l1", name: "Ink" })])
+    const handles = registerHostListeners(() => store.getState())
+    await vi.waitFor(() => expect(cbs.bpProgress.get()).toBeTruthy())
+
+    // The Blueprint row now sends `done` with the Blueprint's name (it used to send
+    // only `blueprints://updated`, so this toast never showed).
+    cbs.bpProgress.emit({
+      blueprintId: "official@flux",
+      stage: "done",
+      message: "Flux Dev",
+    })
+    expect(notifySuccess).toHaveBeenLastCalledWith(
+      "Blueprint ready",
+      "Flux Dev"
+    )
+    cbs.loraProgress.emit({
+      loraId: "l1",
+      arch: "flux",
+      stage: "done",
+      message: "Ready",
+    })
+    expect(notifySuccess).toHaveBeenLastCalledWith("LoRA ready", "Ink · Flux.1")
+    cbs.upscaleProgress.emit({ modelId: "u1", stage: "done", message: "Ready" })
+    expect(notifySuccess).toHaveBeenLastCalledWith("Upscale model ready")
+    expect(notifySuccess).toHaveBeenCalledTimes(3)
+
+    // Cancelled in Downloads: each row hears its end, and Downloads already says so.
+    vi.clearAllMocks()
+    cbs.bpProgress.emit({
+      blueprintId: "official@flux",
+      stage: "cancelled",
+      message: "Cancelled",
+    })
+    cbs.loraProgress.emit({
+      loraId: "l1",
+      arch: "flux",
+      stage: "cancelled",
+      message: "Cancelled",
+    })
+    cbs.upscaleProgress.emit({
+      modelId: "u1",
+      stage: "cancelled",
+      message: "Cancelled",
+    })
+    expect(notifySuccess).not.toHaveBeenCalled()
+    expect(notifyHostError).not.toHaveBeenCalled()
     cleanupHostListeners(handles)
   })
 

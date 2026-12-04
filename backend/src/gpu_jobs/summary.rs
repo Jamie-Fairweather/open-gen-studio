@@ -1,8 +1,10 @@
-//! Labels and one-line summaries of GPU jobs for the queue and History.
+//! Labels and summaries of GPU jobs for the queue and History. Job params are read here and
+//! nowhere else: the screens get the prompt, size and seed already worked out.
 
 use crate::blueprints;
-use crate::db::{Job, JobKind};
-use crate::ipc::{GenerateBatch, GenerateParams};
+use crate::db::{GalleryItem, Job, JobKind, JobStatus};
+use crate::ipc::{GenerateBatch, GenerateParams, JobHistorySummary};
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use tauri::AppHandle;
 
@@ -56,11 +58,29 @@ fn truncate_prompt(s: &str, max: usize) -> String {
     out
 }
 
-fn json_num(v: &serde_json::Value) -> Option<i64> {
+fn json_num(v: &Value) -> Option<i64> {
     v.as_i64()
         .or_else(|| v.as_u64().map(|n| n as i64))
         .or_else(|| v.as_f64().map(|n| n as i64))
         .or_else(|| v.as_str()?.parse().ok())
+}
+
+/// Size (`1024×768`, only when both sides are above 0) and seed labels from a generate's
+/// control values. `field` looks one value up by control id.
+fn size_and_seed<'a>(
+    field: impl Fn(&str) -> Option<&'a Value>,
+) -> (Option<String>, Option<String>) {
+    let side = |id| field(id).and_then(json_num).filter(|n| *n > 0);
+    let size = side("width")
+        .zip(side("height"))
+        .map(|(w, h)| format!("{w}×{h}"));
+    let seed = field("seed").and_then(json_num).map(|s| s.to_string());
+    (size, seed)
+}
+
+/// `parts` joined with ` · `, or `None` when there are none.
+fn meta_line(parts: Vec<String>) -> Option<String> {
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
 /// Prompt and settings lines for a queue chip, from a job's stored params.
@@ -78,29 +98,20 @@ pub(super) fn summarize_params(
             .and_then(|p| p.as_str())
             .filter(|s| !s.trim().is_empty())
             .map(|s| truncate_prompt(s, 160));
-        let w = values.get("width").and_then(json_num);
-        let h = values.get("height").and_then(json_num);
-        let seed = values.get("seed").and_then(json_num);
+        let (size, seed) = size_and_seed(|id| values.get(id));
         let mut parts = Vec::new();
-        if let (Some(w), Some(h)) = (w, h) {
-            parts.push(format!("{w}×{h}"));
-        }
+        parts.extend(size);
         if let Some(seed) = seed {
             parts.push(format!("seed {seed}"));
         }
         if let Some(batch) = batch {
             parts.push(format!("{} of {}", batch.index + 1, batch.count));
         }
-        let meta = if parts.is_empty() {
-            None
-        } else {
-            Some(parts.join(" · "))
-        };
-        return (prompt, meta);
+        return (prompt, meta_line(parts));
     }
 
     // Prompt tools
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(params_json) else {
+    let Ok(v) = serde_json::from_str::<Value>(params_json) else {
         return (None, None);
     };
     let prompt = v
@@ -127,12 +138,7 @@ pub(super) fn summarize_params(
     if let Some(img) = image {
         parts.push(img);
     }
-    let meta = if parts.is_empty() {
-        None
-    } else {
-        Some(parts.join(" · "))
-    };
-    (prompt, meta)
+    (prompt, meta_line(parts))
 }
 
 /// The batch a generate job belongs to, read from its stored params.
@@ -141,6 +147,101 @@ pub(super) fn generate_batch(kind: JobKind, params_json: &str) -> Option<Generat
         return None;
     }
     GenerateParams::parse(params_json).ok()?.batch
+}
+
+/// What History shows for a finished job, from its stored params and `first_image` (the
+/// first gallery row it made, if any).
+pub fn history_summary(
+    kind: JobKind,
+    status: JobStatus,
+    params_json: &str,
+    first_image: Option<&GalleryItem>,
+) -> JobHistorySummary {
+    match kind {
+        JobKind::Generate => generate_history(status, params_json, first_image),
+        JobKind::PromptTool => prompt_tool_history(params_json),
+    }
+}
+
+/// A generate's prompt, size and seed. A saved image's own record says what made it; a job
+/// with no image (failed, cancelled, or its images deleted) shows the params it was queued
+/// with, so a crash never loses the prompt.
+fn generate_history(
+    status: JobStatus,
+    params_json: &str,
+    first_image: Option<&GalleryItem>,
+) -> JobHistorySummary {
+    let params = GenerateParams::parse(params_json).ok();
+    let image_record = first_image
+        .and_then(|item| serde_json::from_str::<Value>(&item.metadata_json).ok())
+        .filter(Value::is_object);
+    // Same shape as an image record: `prompt` beside the control `values`.
+    let source = image_record.unwrap_or_else(|| match &params {
+        Some(p) => json!({ "prompt": p.values.0.get("prompt"), "values": p.values.0 }),
+        None => Value::Null,
+    });
+    let prompt = source
+        .get("prompt")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string);
+    let values = source.get("values");
+    let (size_label, seed_label) = size_and_seed(|id| values?.get(id));
+    let mut parts = Vec::new();
+    parts.extend(size_label.clone());
+    parts.extend(seed_label.as_ref().map(|s| format!("seed {s}")));
+    JobHistorySummary {
+        prompt,
+        size_label,
+        seed_label,
+        meta_line: meta_line(parts),
+        can_retry: params.is_some() && matches!(status, JobStatus::Failed | JobStatus::Cancelled),
+        ..JobHistorySummary::default()
+    }
+}
+
+/// A Prompt Tools run's input and output. An enhance (a text idea, no image) shows both; Image
+/// to Prompt shows its source image and the prompt it wrote.
+fn prompt_tool_history(params_json: &str) -> JobHistorySummary {
+    let Ok(v) = serde_json::from_str::<Value>(params_json) else {
+        return JobHistorySummary::default();
+    };
+    fn text(value: Option<&Value>) -> Option<&str> {
+        value.and_then(Value::as_str)
+    }
+    let result = v.get("result");
+    let output_prompt = text(result.and_then(|r| r.get("prompt"))).map(str::to_string);
+    let input_image_path = text(v.get("imagePath"))
+        .filter(|p| !p.is_empty())
+        .map(str::to_string);
+    let idea = text(v.get("prompt"));
+    let is_enhance = idea.is_some()
+        && input_image_path.is_none()
+        && (text(result.and_then(|r| r.get("format"))) == Some("enhance")
+            || v.get("mode").is_some_and(|m| !m.is_null()));
+    let input_prompt = idea
+        .filter(|s| is_enhance && !s.trim().is_empty())
+        .map(str::to_string);
+    let prompt = if is_enhance {
+        output_prompt.clone().or_else(|| input_prompt.clone())
+    } else {
+        output_prompt.clone()
+    };
+    let parts = [text(v.get("format")), text(v.get("mode"))]
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    JobHistorySummary {
+        prompt,
+        input_prompt,
+        output_prompt,
+        input_image_path,
+        is_enhance,
+        meta_line: meta_line(parts),
+        ..JobHistorySummary::default()
+    }
 }
 
 #[cfg(test)]
@@ -186,5 +287,141 @@ mod tests {
             "Prompt Enhancer"
         );
         assert_eq!(prompt_tool_label("not json"), "Prompt Tools");
+    }
+
+    fn image(metadata_json: &str) -> GalleryItem {
+        GalleryItem {
+            id: "g1".into(),
+            job_id: Some("j1".into()),
+            path: "a.png".into(),
+            thumbnail_path: None,
+            metadata_json: metadata_json.into(),
+            created_at: 0,
+        }
+    }
+
+    const GENERATE: &str = r#"{"blueprintId":"b","values":{"prompt":"a red fox","width":832,"height":1216,"seed":42}}"#;
+
+    #[test]
+    fn a_failed_or_cancelled_generate_shows_its_stored_prompt_and_can_be_retried() {
+        for status in [JobStatus::Failed, JobStatus::Cancelled] {
+            let summary = history_summary(JobKind::Generate, status, GENERATE, None);
+            assert_eq!(
+                summary,
+                JobHistorySummary {
+                    prompt: Some("a red fox".into()),
+                    size_label: Some("832×1216".into()),
+                    seed_label: Some("42".into()),
+                    meta_line: Some("832×1216 · seed 42".into()),
+                    can_retry: true,
+                    ..JobHistorySummary::default()
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_failed_or_cancelled_generate_with_readable_params_can_be_retried() {
+        let completed = history_summary(JobKind::Generate, JobStatus::Completed, GENERATE, None);
+        assert!(!completed.can_retry);
+        assert_eq!(completed.prompt.as_deref(), Some("a red fox"));
+        let unreadable = history_summary(JobKind::Generate, JobStatus::Failed, "{", None);
+        assert_eq!(unreadable, JobHistorySummary::default());
+        let tool = history_summary(
+            JobKind::PromptTool,
+            JobStatus::Failed,
+            r#"{"prompt":"idea","mode":"expand"}"#,
+            None,
+        );
+        assert!(!tool.can_retry);
+    }
+
+    #[test]
+    fn a_saved_image_record_wins_over_the_params() {
+        let item = image(r#"{"prompt":"hi","values":{"width":512,"height":"512","seed":9}}"#);
+        let summary = history_summary(
+            JobKind::Generate,
+            JobStatus::Completed,
+            GENERATE,
+            Some(&item),
+        );
+        assert_eq!(summary.prompt.as_deref(), Some("hi"));
+        assert_eq!(summary.meta_line.as_deref(), Some("512×512 · seed 9"));
+
+        // An old record without a prompt shows none; an empty size or seed is left out.
+        let old = image(r#"{"values":{"width":0,"height":512,"seed":""}}"#);
+        let summary = history_summary(
+            JobKind::Generate,
+            JobStatus::Completed,
+            GENERATE,
+            Some(&old),
+        );
+        assert_eq!(summary.prompt, None);
+        assert_eq!(summary.size_label, None);
+        assert_eq!(summary.seed_label, None);
+        assert_eq!(summary.meta_line, None);
+
+        // A record that can't be read falls back to the params.
+        let broken = image("{");
+        let summary = history_summary(
+            JobKind::Generate,
+            JobStatus::Completed,
+            GENERATE,
+            Some(&broken),
+        );
+        assert_eq!(summary.prompt.as_deref(), Some("a red fox"));
+    }
+
+    fn tool(params: &str) -> JobHistorySummary {
+        history_summary(JobKind::PromptTool, JobStatus::Completed, params, None)
+    }
+
+    #[test]
+    fn an_enhance_shows_its_idea_and_result() {
+        let summary = tool(
+            r#"{"prompt":"idea","mode":"expand","format":"general","result":{"prompt":"enhanced","format":"enhance"}}"#,
+        );
+        assert_eq!(
+            summary,
+            JobHistorySummary {
+                prompt: Some("enhanced".into()),
+                input_prompt: Some("idea".into()),
+                output_prompt: Some("enhanced".into()),
+                is_enhance: true,
+                meta_line: Some("general · expand".into()),
+                ..JobHistorySummary::default()
+            }
+        );
+        // A blank idea is not shown as input.
+        let blank = tool(
+            r#"{"prompt":"   ","mode":"expand","result":{"prompt":"out","format":"enhance"}}"#,
+        );
+        assert!(blank.is_enhance);
+        assert_eq!(blank.input_prompt, None);
+        // With no result (failed or cancelled), the idea is the prompt.
+        let failed = tool(r#"{"prompt":"idea","mode":"expand","result":{"format":"enhance"}}"#);
+        assert_eq!(failed.prompt.as_deref(), Some("idea"));
+        assert_eq!(failed.output_prompt, None);
+        // A prompt without a mode or an enhance result is not an enhance.
+        assert!(!tool(r#"{"prompt":"idea","result":{"prompt":"done"}}"#).is_enhance);
+    }
+
+    #[test]
+    fn image_to_prompt_shows_its_source_image_and_prompt() {
+        let summary =
+            tool(r#"{"imagePath":"/img.png","format":"json","result":{"prompt":"from image"}}"#);
+        assert_eq!(
+            summary,
+            JobHistorySummary {
+                prompt: Some("from image".into()),
+                output_prompt: Some("from image".into()),
+                input_image_path: Some("/img.png".into()),
+                meta_line: Some("json".into()),
+                ..JobHistorySummary::default()
+            }
+        );
+        let not_text = tool(r#"{"imagePath":"/x.png","result":{"prompt":123}}"#);
+        assert_eq!(not_text.prompt, None);
+        assert_eq!(tool("not json"), JobHistorySummary::default());
     }
 }

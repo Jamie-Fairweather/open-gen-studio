@@ -25,7 +25,7 @@ Related: [`architecture-catalog.md`](./architecture-catalog.md) (shipped vs cand
 | **`lib/arch.ts`**          | Re-exports the generated tables; `loraVariantFor`, `archLabel`                         |
 | **Official blueprint**     | Optional package under `content/blueprints/<id>/`                                      |
 | **LoRA variants**          | Packs declare per-arch files; a model loads its own or its LoRA family's (SDXL / Pony) |
-| **Prompt tools**           | `promptTarget` in the profile (`PromptTarget::resolve`, `targetFromArch`)              |
+| **Prompt tools**           | `promptTarget` in the profile (read by `PromptTarget::resolve`)                        |
 
 Supported today: `z-image`, `krea2`, `flux`, `flux2`, `ideogram4`, `sdxl`, `sd15`, `pony`, `qwen-image`, `illustrious`, `sd3.5`, `chroma`.
 
@@ -197,11 +197,9 @@ Enable `capabilities.loras: true` on recipes that should show the LoRA stack.
 
 ## 6. Prompt tools (Image to Prompt & Enhance)
 
-The arch's dialect is `prompt_target` in its profile row. `PromptTarget::resolve` (Rust) and `targetFromArch` (`lib/prompt-tools.ts`) both read it, so there is no map to keep in sync.
+The arch's dialect is `prompt_target` in its profile row; `PromptTarget::resolve` (`backend/src/prompt_tools/types.rs`) reads it, so there is no map to keep in sync. The panels keep the target on `auto` and send the active Image Blueprint's arch with each run, so the host picks the target; the "Auto" chip names the arch (`promptTargetOptions` in `lib/prompt-tools.ts`).
 
-If the arch needs a **new dialect**, add a `PromptTarget` variant + `#[derive(Type)]`, dialect text in `prompts.rs`, UI labels in `PROMPT_TARGETS`, then `bun run ipc:types`.
-
-Panels already call `targetFromArch(studio.activeArch)`.
+If the arch needs a **new dialect**, add a `PromptTarget` variant + `#[derive(Type)]`, dialect text in `prompts.rs`, UI labels in `PROMPT_TARGETS`, then `bun run ipc:types`. If it fits an existing dialect, only set `prompt_target` in its profile row.
 
 ---
 

@@ -1,18 +1,26 @@
 /**
- * Pin the SHA-256 of every file the Official Blueprint and LoRA manifests download.
+ * Pin every file the Official Blueprint and LoRA manifests download: its SHA-256, and for
+ * Hugging Face links the commit the file is read from.
  *
  * The app checks each download against the `sha256` in its manifest and deletes a file that
- * doesn't match, so these values are what makes a pinned URL mean pinned bytes. Run this
- * after adding or changing a model URL:
+ * doesn't match, so these values are what makes a pinned URL mean pinned bytes. A Hugging
+ * Face link names a commit (`resolve/<40 hex>`) rather than a branch, so an upstream
+ * re-upload can't change what the link serves and fail every install. Run this after adding
+ * or changing a model URL:
  *
- *   bun scripts/pin-hashes.mjs            fill in each missing `sha256`
- *   bun scripts/pin-hashes.mjs --refresh  look every `sha256` up again (after an upstream change)
- *   bun scripts/pin-hashes.mjs --check    compare every pinned `sha256` with upstream; exit 1 on a gap
- *   bun scripts/pin-hashes.mjs <url>...   print the SHA-256 of each URL (for the pins in Rust code)
+ *   bun scripts/pin-hashes.mjs            fill in each missing `sha256` and pin each Hugging
+ *                                         Face branch link (`resolve/main`) to its commit
+ *   bun scripts/pin-hashes.mjs --refresh  move every Hugging Face link to its repo's latest
+ *                                         commit and look every `sha256` up again
+ *   bun scripts/pin-hashes.mjs --check    check every URL and `sha256` against the host;
+ *                                         exit 1 on a gap (no hash, no commit, or a mismatch)
+ *   bun scripts/pin-hashes.mjs <url>...   print the pinned URL and SHA-256 of each URL (for
+ *                                         the pins in Rust and TypeScript code)
  *
  * Hashes come from the host's own metadata where it publishes one (Hugging Face LFS, Civitai,
  * GitHub release digests), so multi-gigabyte files are not downloaded; anything else is
- * downloaded once and hashed. `HF_TOKEN` is sent to Hugging Face when set.
+ * downloaded once and hashed. `HF_TOKEN` is sent to Hugging Face and `CIVITAI_API_KEY` to
+ * Civitai when set.
  */
 import { createHash } from "node:crypto"
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
@@ -23,6 +31,9 @@ export const CONTENT_DIRS = ["content/blueprints", "content/loras"]
 
 /** A lowercase hex SHA-256: what every `sha256` field must hold. */
 export const SHA256_RE = /^[0-9a-f]{64}$/
+
+/** A full Hugging Face (git) commit id: what a pinned `resolve/<revision>` link names. */
+export const COMMIT_RE = /^[0-9a-f]{40}$/
 
 const USER_AGENT = "open-gen-studio-pin-hashes"
 
@@ -86,6 +97,28 @@ export function parseSource(url) {
 }
 
 /**
+ * The Hugging Face download link for `path` in `repo` at `revision`, keeping `search` (a
+ * query such as `?download=true`) from the link it replaces.
+ * @param {{ repo: string, revision: string, path: string }} file
+ * @param {string} [search]
+ */
+export function hfResolveUrl({ repo, revision, path }, search = "") {
+  const encode = (s) => s.split("/").map(encodeURIComponent).join("/")
+  return `https://huggingface.co/${encode(repo)}/resolve/${encodeURIComponent(revision)}/${encode(path)}${search}`
+}
+
+/**
+ * True when `url` is pinned to fixed bytes by its form alone: a Hugging Face link that names
+ * a commit. Branch links (`resolve/main`) are not; other hosts have no revision to pin and
+ * rely on `sha256` alone, so they count as pinned.
+ * @param {string} url
+ */
+export function revisionPinned(url) {
+  const source = parseSource(url)
+  return source.kind !== "hf" || COMMIT_RE.test(source.revision)
+}
+
+/**
  * The downloadable entries of one manifest: Blueprint `models` and LoRA `variants`.
  * Entries with no URL are placed by hand and have nothing to pin.
  * @param {Record<string, unknown>} manifest
@@ -100,37 +133,69 @@ export function downloadEntries(manifest) {
 }
 
 /**
- * `entry` with `sha256` set to `hash`, placed right after `url` so manifests read in order.
+ * `entry` with `url` and `sha256` set from `pinned`, `sha256` placed right after `url` so
+ * manifests read in order.
  * @param {Record<string, unknown>} entry
- * @param {string} hash
+ * @param {{ url: string, sha256: string }} pinned
  */
-function withSha256(entry, hash) {
+function withPin(entry, pinned) {
   const out = {}
   for (const [key, value] of Object.entries(entry)) {
     if (key === "sha256") continue
-    out[key] = value
-    if (key === "url") out.sha256 = hash
+    if (key === "url") {
+      out.url = pinned.url
+      out.sha256 = pinned.sha256
+    } else {
+      out[key] = value
+    }
   }
   return out
 }
 
 /**
- * Pin each downloadable entry of `manifest` with `lookup(url)`. Entries that already have a
- * hash keep it unless `refresh` is set.
- * @param {Record<string, unknown>} manifest
- * @param {(url: string) => Promise<string>} lookup
- * @param {{ refresh?: boolean }} [options]
- * @returns {Promise<{ manifest: Record<string, unknown>, changed: string[] }>} the updated
- *   manifest and the URLs whose hash changed
+ * What a host says one download link pins: the link to keep (a Hugging Face link moved to
+ * a commit) and the SHA-256 of the file it serves. `latest` asks for the repo's newest
+ * commit instead of the revision the link names.
+ * @typedef {(url: string, options: { latest: boolean }) => Promise<{ url: string, sha256: string }>} Lookup
  */
-export async function pinManifest(manifest, lookup, { refresh = false } = {}) {
+
+/**
+ * Pin each downloadable entry of `manifest` with `lookup`.
+ *
+ * - By default only entries that need it are looked up: no `sha256` yet, or a Hugging Face
+ *   branch link. A branch link moves to the commit it points at now, and keeps its pinned
+ *   hash only if the file there still has it; otherwise this throws, because the file
+ *   changed upstream and its new bytes should be checked and pinned with `refresh`.
+ * - `verify` looks every entry up at the link it names and throws on a hash that differs.
+ * - `refresh` moves every Hugging Face link to its repo's latest commit and takes whatever
+ *   hash the host reports (after an upstream change).
+ * @param {Record<string, unknown>} manifest
+ * @param {Lookup} lookup
+ * @param {{ refresh?: boolean, verify?: boolean }} [options]
+ * @returns {Promise<{ manifest: Record<string, unknown>, changed: string[] }>} the updated
+ *   manifest and the (old) URLs whose link or hash changed
+ */
+export async function pinManifest(
+  manifest,
+  lookup,
+  { refresh = false, verify = false } = {}
+) {
   const changed = []
   const pin = async (entry) => {
     if (typeof entry?.url !== "string" || entry.url.trim() === "") return entry
-    if (!refresh && SHA256_RE.test(entry.sha256 ?? "")) return entry
-    const hash = await lookup(entry.url.trim())
-    if (hash !== entry.sha256) changed.push(entry.url)
-    return withSha256(entry, hash)
+    const url = entry.url.trim()
+    const pinnedHash = SHA256_RE.test(entry.sha256 ?? "") ? entry.sha256 : null
+    if (!refresh && !verify && pinnedHash && revisionPinned(url)) return entry
+    const pinned = await lookup(url, { latest: refresh })
+    if (!refresh && pinnedHash && pinned.sha256 !== pinnedHash) {
+      throw new Error(
+        `${pinned.url} serves SHA-256 ${pinned.sha256}, but the manifest pins ${pinnedHash}. ` +
+          "The file changed upstream: check the new file, then run with --refresh to pin it."
+      )
+    }
+    if (pinned.url === entry.url && pinned.sha256 === entry.sha256) return entry
+    changed.push(entry.url)
+    return withPin(entry, pinned)
   }
   const out = { ...manifest }
   for (const key of ["models", "variants"]) {
@@ -195,6 +260,11 @@ function hfHeaders() {
   return token ? { authorization: `Bearer ${token}` } : {}
 }
 
+function civitaiHeaders() {
+  const key = process.env.CIVITAI_API_KEY?.trim()
+  return key ? { authorization: `Bearer ${key}` } : {}
+}
+
 /** Download `url` and hash it (only for hosts that publish no hash). */
 async function hashByDownload(url) {
   const headers = { "user-agent": USER_AGENT }
@@ -209,25 +279,41 @@ async function hashByDownload(url) {
 
 const hfRepoCache = new Map()
 
-async function hfSha256(source, url) {
-  const key = `${source.repo}@${source.revision}`
+/** Model info for `repo` at `revision` (`null`: the default branch), with LFS hashes. */
+function hfRepoInfo(repo, revision) {
+  const key = `${repo}@${revision ?? ""}`
   if (!hfRepoCache.has(key)) {
-    // Model info (with LFS blobs) is public even for gated repos.
-    const api = `https://huggingface.co/api/models/${source.repo}/revision/${encodeURIComponent(source.revision)}?blobs=true`
+    // Model info (with LFS blobs) is public even for gated repos. A renamed repo redirects,
+    // and `id` in the answer is its current name.
+    const at = revision ? `/revision/${encodeURIComponent(revision)}` : ""
+    const api = `https://huggingface.co/api/models/${repo}${at}?blobs=true`
     hfRepoCache.set(key, getJson(api, hfHeaders()))
   }
-  const info = await hfRepoCache.get(key)
+  return hfRepoCache.get(key)
+}
+
+async function hfPin(source, url, latest) {
+  const info = await hfRepoInfo(source.repo, latest ? null : source.revision)
+  const commit = info.sha
+  if (!COMMIT_RE.test(commit ?? ""))
+    throw new Error(`Hugging Face gave no commit for ${source.repo}`)
   const file = (info.siblings ?? []).find((s) => s.rfilename === source.path)
   if (!file)
-    throw new Error(
-      `${source.path} is not in ${source.repo}@${source.revision}`
-    )
-  return file.lfs?.sha256 ?? hashByDownload(url)
+    throw new Error(`${source.path} is not in ${source.repo}@${commit}`)
+  const pinned = hfResolveUrl(
+    { repo: info.id ?? source.repo, revision: commit, path: source.path },
+    new URL(url).search
+  )
+  return {
+    url: pinned,
+    sha256: file.lfs?.sha256 ?? (await hashByDownload(pinned)),
+  }
 }
 
 async function civitaiSha256(source) {
   const info = await getJson(
-    `https://civitai.com/api/v1/model-versions/${source.versionId}`
+    `https://civitai.com/api/v1/model-versions/${source.versionId}`,
+    civitaiHeaders()
   )
   // A bare download link serves the version's primary file.
   const files = info.files ?? []
@@ -253,30 +339,37 @@ async function githubSha256(source, url) {
 }
 
 /**
- * The SHA-256 of the file `url` downloads, from the host's metadata where it has one.
- * @param {string} url
- * @returns {Promise<string>}
+ * The pinned link for `url` and the SHA-256 of the file it serves, from the host's metadata
+ * where it has one. A Hugging Face link moves to the commit its revision names now (or the
+ * repo's latest commit with `latest`); other links stay as they are.
+ * @type {Lookup}
  */
-export async function lookupSha256(url) {
+export async function lookupPin(url, { latest = false } = {}) {
   const source = parseSource(url)
-  const hash =
+  const pinned =
     source.kind === "hf"
-      ? await hfSha256(source, url)
-      : source.kind === "civitai"
-        ? await civitaiSha256(source)
-        : source.kind === "github"
-          ? await githubSha256(source, url)
-          : await hashByDownload(url)
-  if (!SHA256_RE.test(hash)) throw new Error(`bad SHA-256 for ${url}: ${hash}`)
-  return hash
+      ? await hfPin(source, url, latest)
+      : {
+          url,
+          sha256:
+            source.kind === "civitai"
+              ? await civitaiSha256(source)
+              : source.kind === "github"
+                ? await githubSha256(source, url)
+                : await hashByDownload(url),
+        }
+  if (!SHA256_RE.test(pinned.sha256))
+    throw new Error(`bad SHA-256 for ${url}: ${pinned.sha256}`)
+  return pinned
 }
 
 /** Look each distinct URL up once, however many manifests share it. */
 function memo(lookup) {
   const cache = new Map()
-  return (url) => {
-    if (!cache.has(url)) cache.set(url, lookup(url))
-    return cache.get(url)
+  return (url, options) => {
+    const key = `${options.latest ? "latest" : "named"} ${url}`
+    if (!cache.has(key)) cache.set(key, lookup(url, options))
+    return cache.get(key)
   }
 }
 
@@ -291,13 +384,16 @@ async function formatJson(value, file) {
 async function main(argv) {
   const root = join(import.meta.dirname, "..")
   const urls = argv.filter((a) => !a.startsWith("--"))
+  const check = argv.includes("--check")
+  const refresh = argv.includes("--refresh") && !check
   if (urls.length > 0) {
-    for (const url of urls) console.log(`${await lookupSha256(url)}  ${url}`)
+    for (const url of urls) {
+      const pinned = await lookupPin(url, { latest: refresh })
+      console.log(`${pinned.sha256}  ${pinned.url}`)
+    }
     return 0
   }
-  const check = argv.includes("--check")
-  const refresh = argv.includes("--refresh") || check
-  const lookup = memo(lookupSha256)
+  const lookup = memo(lookupPin)
   let failed = 0
   const shared = []
   for (const file of manifestPaths(root, CONTENT_DIRS)) {
@@ -305,7 +401,7 @@ async function main(argv) {
     const manifest = JSON.parse(readFileSync(file, "utf8"))
     let result
     try {
-      result = await pinManifest(manifest, lookup, { refresh })
+      result = await pinManifest(manifest, lookup, { refresh, verify: check })
     } catch (e) {
       console.error(`${rel}: ${e.message}`)
       failed++
@@ -323,7 +419,9 @@ async function main(argv) {
     if (result.changed.length === 0) continue
     if (check) {
       for (const url of result.changed)
-        console.error(`${rel}: sha256 missing or stale for ${url}`)
+        console.error(
+          `${rel}: ${url} needs pinning (no sha256, or not a commit link)`
+        )
       failed++
     } else {
       writeFileSync(file, await formatJson(result.manifest, file))
@@ -338,7 +436,9 @@ async function main(argv) {
     console.error(`${failed} problem(s) found`)
     return 1
   }
-  console.log(check ? "Every pinned hash matches upstream." : "Done.")
+  console.log(
+    check ? "Every link is pinned and every hash matches upstream." : "Done."
+  )
   return 0
 }
 

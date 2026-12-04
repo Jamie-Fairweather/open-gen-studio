@@ -48,22 +48,24 @@ export function registerModelListeners(
   )
 
   handles.add(
-    // The runtime installs only ComfyUI, so these always come from the pack's own install.
+    // One per upscale job, when it ends: a custom node installed inside another job
+    // (QwenVL for Prompt Tools) sends none. A cancel needs no toast; Downloads shows it.
     onUpscaleProgress((p) => {
       if (p.stage === "error") {
         notifyHostError(p.message, "Upscale install failed")
       } else if (p.stage === "done") {
+        // ComfyUI restarts itself to load a new node, so there is nothing to ask of anyone.
         notifySuccess(
           p.modelId === "usdu"
             ? "Ultimate SD Upscale ready"
             : p.modelId === "supir"
-              ? "SUPIR node ready - restart Comfy if it was running"
+              ? "SUPIR ready"
               : p.modelId.startsWith("supir-")
                 ? "SUPIR weights ready"
                 : "Upscale model ready"
         )
-        // The catalog reloads on `upscale://updated`, which follows every install.
       }
+      // The catalog reloads on `upscale://updated`, which follows every end.
     })
   )
 
@@ -77,11 +79,12 @@ export function registerModelListeners(
   )
 
   handles.add(
+    // One per LoRA job, when it ends. A cancel needs no toast; Downloads shows it.
     onLoraProgress((p) => {
       if (p.stage === "error") {
         notifyHostError(p.message, "LoRA install failed")
       } else if (p.stage === "done") {
-        // The catalog reloads on `loras://updated`, which follows every install.
+        // The catalog reloads on `loras://updated`, which follows every end.
         notifySuccess(
           "LoRA ready",
           loraReadyDescription(getStore().loraPacks, p)

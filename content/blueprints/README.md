@@ -69,7 +69,7 @@ No `workflow.api.json`. No `controls[]`. At generate time the app compiles a Com
       "role": "unet",
       "filename": "model.safetensors",
       "path": "diffusion_models",
-      "url": "https://huggingface.co/…/resolve/main/model.safetensors",
+      "url": "https://huggingface.co/…/resolve/<commit>/model.safetensors",
       "sha256": "…64 hex digits…"
     }
   ],
@@ -80,6 +80,8 @@ No `workflow.api.json`. No `controls[]`. At generate time the app compiles a Com
 ### `sha256` (required for every download)
 
 Each model with a `url` pins the SHA-256 of the file it downloads. The app checks the download against it before the file counts as installed; a file that doesn't match is deleted and the install fails with a clear message. After adding or changing a URL, run `bun scripts/pin-hashes.mjs` to fill the hashes in (it reads them from Hugging Face / Civitai / GitHub metadata, so big files are not downloaded). `bun scripts/pin-hashes.mjs --check` compares every pin with upstream.
+
+**Hugging Face links name a commit.** A `resolve/main` link serves whatever was uploaded last, so one re-upload upstream would fail the hash check on every install. Official links use `resolve/<commit>` instead (the full 40-character commit id the `sha256` was read from); the script rewrites a `resolve/main` link to it, and to the repo's current name if it was renamed. To move to a newer upload, run `bun scripts/pin-hashes.mjs --refresh`, which takes each repo's latest commit and its hashes. `cargo test` (`every_shipped_hugging_face_download_names_a_commit`) checks this.
 
 **Shared files have one source.** Blueprints that save the same `path/filename` (e.g. `vae/ae.safetensors`) share one file on disk, so they must use the same `url` and `sha256`. `cargo test` (`a_shared_file_has_one_url_and_one_hash`) and the script both check this.
 

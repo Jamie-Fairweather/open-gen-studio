@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 const commands = vi.hoisted(() => ({
   listJobs: vi.fn(async () => []),
   generateImages: vi.fn(async () => [{ id: "j1" }]),
+  retryJob: vi.fn(async () => ({ id: "j2" })),
   cancelJob: vi.fn(async () => ({ id: "j1" })),
   listJobQueue: vi.fn(async () => ({ items: [] })),
   listJobHistory: vi.fn(async () => []),
@@ -28,6 +29,7 @@ import {
   pauseJob,
   reorderJobQueue,
   resumeJob,
+  retryJob,
 } from "./generate"
 
 beforeEach(() => {
@@ -39,6 +41,8 @@ describe("generate host wrappers", () => {
     await listJobs()
     await generateImages("bp1", { seed: 1 }, 3)
     expect(commands.generateImages).toHaveBeenCalledWith("bp1", { seed: 1 }, 3)
+    await retryJob("j1")
+    expect(commands.retryJob).toHaveBeenCalledWith("j1")
     await cancelJob("j1")
     await listJobQueue()
     await listJobHistory()

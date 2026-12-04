@@ -5,7 +5,6 @@ import {
   type PromptFormat,
   type PromptTarget,
 } from "@/lib/generated/bindings"
-import { isRecipeArch, RECIPE_ARCH_PROFILES } from "@/lib/arch"
 
 /**
  * True for an Image to Prompt upload (`{library}/prompt-tools/upload_*`): a copy the host
@@ -231,20 +230,4 @@ export function renderStructuredFields(
     }
   }
   return JSON.stringify(next, null, 2)
-}
-
-/**
- * Map a recipe arch (or loose alias) onto a Prompt Tools target. A known arch uses
- * its Rust profile's `promptTarget`, the same one "Auto" resolves to in the backend.
- */
-export function targetFromArch(arch?: string | null): PromptTargetId {
-  if (!arch || !isRecipeArch(arch)) {
-    const a = (arch ?? "").toLowerCase()
-    if (a === "sd") return "stableDiffusion"
-    if (a === "ideogram") return "ideogram"
-    if (a === "krea") return "zImageKrea"
-    if (a === "qwen" || a === "qwen-image") return "qwenImage"
-    return "auto"
-  }
-  return RECIPE_ARCH_PROFILES[arch].promptTarget
 }

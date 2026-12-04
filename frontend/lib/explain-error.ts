@@ -8,7 +8,12 @@
 
 /** Known kinds of host / ComfyUI failure. Anything not recognised is `unknown`. */
 export type ErrorKind =
-  "out-of-memory" | "missing-model" | "missing-node" | "network" | "unknown"
+  | "out-of-memory"
+  | "missing-model"
+  | "missing-node"
+  | "network"
+  | "checksum-mismatch"
+  | "unknown"
 
 /**
  * One failure as the user sees it: a title, what happened, and what to try next. `detail`
@@ -45,6 +50,12 @@ const MISSING_MODEL_TEXT =
   /model file not found|models? not installed|model is not installed/i
 const FILE_NOT_FOUND =
   /No such file or directory|FileNotFoundError|\[Errno 2\]|cannot find the (?:file|path) specified/i
+
+/** A download that failed its pinned SHA-256 (the host's `checksum_mismatch` message). */
+const CHECKSUM_MISMATCH = /checksum mismatch/i
+/** The file the host names at the start of its checksum message (older builds said "didn't"). */
+const CHECKSUM_FILE =
+  /([^\s:/\\]+) (?:doesn't|didn't) match the file this app expects/
 
 /** Our own ComfyUI's address on this PC. */
 const LOCAL_ADDRESS = /127\.0\.0\.1|localhost/i
@@ -94,6 +105,9 @@ function isNetwork(text: string): boolean {
 
 /** Which known kind `text` is. The order matters: an OOM inside a node beats the node name. */
 export function classifyError(text: string): ErrorKind {
+  // First: the message names a model file and holds hex hashes, which other kinds could
+  // misread, and it never comes from ComfyUI.
+  if (CHECKSUM_MISMATCH.test(text)) return "checksum-mismatch"
   if (OOM.test(text)) return "out-of-memory"
   if (MISSING_NODE.test(text)) return "missing-node"
   if (isMissingModel(text)) return "missing-model"
@@ -315,6 +329,17 @@ export function explainError(
     }
     case "network":
       return { kind, detail, ...explainNetwork(raw) }
+    case "checksum-mismatch": {
+      const file = CHECKSUM_FILE.exec(raw)?.[1]
+      return {
+        kind,
+        detail,
+        title: "The file online has changed",
+        message: `${file ?? "A downloaded file"} is not the file this app expects, so it was deleted. It has most likely been changed at its source since this version of the app was made.`,
+        action:
+          "Try again. If it fails the same way, update the app, or use Copy diagnostics and report the problem.",
+      }
+    }
     case "unknown":
       return {
         kind,

@@ -1,14 +1,18 @@
 import { describe, expect, it, vi } from "vitest"
 import {
+  COMMIT_RE,
   downloadEntries,
+  hfResolveUrl,
   parseSource,
   pinManifest,
+  revisionPinned,
   SHA256_RE,
   sharedFileConflicts,
 } from "./pin-hashes.mjs"
 
 const A = "a".repeat(64)
 const B = "b".repeat(64)
+const COMMIT = "9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7"
 
 describe("parseSource", () => {
   it("reads the repo, revision and path of a Hugging Face resolve link", () => {
@@ -74,12 +78,15 @@ describe("pinManifest", () => {
     ],
   })
 
+  /** A host that serves `hash` for every link and leaves non-HF links alone. */
+  const serving = (hash) => async (url) => ({ url, sha256: hash })
+
   it("fills in missing hashes right after the url and leaves pinned ones alone", async () => {
-    const lookup = vi.fn(async () => A)
+    const lookup = vi.fn(serving(A))
     const { manifest: out, changed } = await pinManifest(manifest(), lookup)
 
     expect(lookup).toHaveBeenCalledTimes(1)
-    expect(lookup).toHaveBeenCalledWith("https://x/a")
+    expect(lookup).toHaveBeenCalledWith("https://x/a", { latest: false })
     expect(changed).toEqual(["https://x/a"])
     expect(Object.keys(out.models[0])).toEqual([
       "filename",
@@ -94,12 +101,17 @@ describe("pinManifest", () => {
   })
 
   it("looks every hash up again with refresh, reporting only the ones that changed", async () => {
-    const lookup = vi.fn(async (url) => (url.endsWith("/a") ? A : B))
+    const lookup = vi.fn(async (url, options) => ({
+      url,
+      sha256: url.endsWith("/a") ? A : B,
+      options,
+    }))
     const first = await pinManifest(manifest(), lookup, { refresh: true })
     expect(lookup).toHaveBeenCalledTimes(2)
+    expect(lookup).toHaveBeenCalledWith("https://x/b", { latest: true })
     expect(first.changed).toEqual(["https://x/a"])
 
-    const again = await pinManifest(first.manifest, async () => A, {
+    const again = await pinManifest(first.manifest, serving(A), {
       refresh: true,
     })
     expect(again.changed).toEqual(["https://x/b"])
@@ -113,9 +125,116 @@ describe("pinManifest", () => {
         { arch: "flux", filename: "f.safetensors", url: "https://x/f" },
       ],
     }
-    const { manifest: out } = await pinManifest(lora, async () => A)
+    const { manifest: out } = await pinManifest(lora, serving(A))
     expect(out.variants[0].sha256).toBe(A)
     expect(downloadEntries(out)).toHaveLength(1)
+  })
+
+  describe("Hugging Face links", () => {
+    const branch =
+      "https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/vae/flux2-vae.safetensors"
+    const atCommit = `https://huggingface.co/Comfy-Org/Flux-2-Dev/resolve/${COMMIT}/split_files/vae/flux2-vae.safetensors`
+    const hf = (url, sha256) => ({
+      id: "flux2-dev",
+      models: [
+        sha256 === undefined
+          ? { filename: "flux2-vae.safetensors", path: "vae", url }
+          : { filename: "flux2-vae.safetensors", path: "vae", url, sha256 },
+      ],
+    })
+    /** Hugging Face as the lookup sees it: `main` is at COMMIT and the repo was renamed. */
+    const hub = (hash) =>
+      vi.fn(async (url) => ({
+        url: parseSource(url).kind === "hf" ? atCommit : url,
+        sha256: hash,
+      }))
+
+    it("moves a branch link to its commit and keeps the hash it already pins", async () => {
+      const lookup = hub(A)
+      const { manifest: out, changed } = await pinManifest(
+        hf(branch, A),
+        lookup
+      )
+      expect(lookup).toHaveBeenCalledWith(branch, { latest: false })
+      expect(changed).toEqual([branch])
+      expect(out.models[0]).toEqual({
+        filename: "flux2-vae.safetensors",
+        path: "vae",
+        url: atCommit,
+        sha256: A,
+      })
+    })
+
+    it("refuses to pin a commit whose file no longer has the pinned hash", async () => {
+      await expect(pinManifest(hf(branch, A), hub(B))).rejects.toThrow(
+        /serves SHA-256 b+, but the manifest pins a+.*changed upstream.*--refresh/
+      )
+      // Refresh is how a changed file gets pinned once it has been checked.
+      const { manifest: out } = await pinManifest(hf(branch, A), hub(B), {
+        refresh: true,
+      })
+      expect(out.models[0]).toMatchObject({ url: atCommit, sha256: B })
+    })
+
+    it("leaves a commit link with a hash alone unless asked to verify it", async () => {
+      const lookup = hub(A)
+      const pinned = hf(atCommit, A)
+      expect(await pinManifest(pinned, lookup)).toEqual({
+        manifest: pinned,
+        changed: [],
+      })
+      expect(lookup).not.toHaveBeenCalled()
+
+      expect(
+        (await pinManifest(pinned, lookup, { verify: true })).changed
+      ).toEqual([])
+      expect(lookup).toHaveBeenCalledWith(atCommit, { latest: false })
+      await expect(
+        pinManifest(pinned, hub(B), { verify: true })
+      ).rejects.toThrow(/changed upstream/)
+    })
+
+    it("reports a branch link as needing a pin when verifying", async () => {
+      const { changed } = await pinManifest(hf(branch, A), hub(A), {
+        verify: true,
+      })
+      expect(changed).toEqual([branch])
+    })
+  })
+})
+
+describe("hfResolveUrl / revisionPinned", () => {
+  it("builds a commit link that parses back to the same file", () => {
+    const url = hfResolveUrl(
+      {
+        repo: "org/repo",
+        revision: COMMIT,
+        path: "split files/vae/ae.safetensors",
+      },
+      "?download=true"
+    )
+    expect(url).toBe(
+      `https://huggingface.co/org/repo/resolve/${COMMIT}/split%20files/vae/ae.safetensors?download=true`
+    )
+    expect(parseSource(url)).toEqual({
+      kind: "hf",
+      repo: "org/repo",
+      revision: COMMIT,
+      path: "split files/vae/ae.safetensors",
+    })
+  })
+
+  it("counts only full commit ids as pinned on Hugging Face", () => {
+    const at = (rev) =>
+      `https://huggingface.co/o/r/resolve/${rev}/m.safetensors`
+    expect(revisionPinned(at(COMMIT))).toBe(true)
+    expect(revisionPinned(at("main"))).toBe(false)
+    expect(revisionPinned(at(COMMIT.slice(0, 7)))).toBe(false)
+    expect(revisionPinned(at(COMMIT.toUpperCase()))).toBe(false)
+    // Other hosts have no revision; their sha256 is the pin.
+    expect(revisionPinned("https://civitai.com/api/download/models/1")).toBe(
+      true
+    )
   })
 })
 
@@ -166,5 +285,14 @@ describe("SHA256_RE", () => {
     expect(SHA256_RE.test(A)).toBe(true)
     expect(SHA256_RE.test(A.toUpperCase())).toBe(false)
     expect(SHA256_RE.test("a".repeat(63))).toBe(false)
+  })
+})
+
+describe("COMMIT_RE", () => {
+  it("matches only lowercase 40-digit hex", () => {
+    expect(COMMIT_RE.test(COMMIT)).toBe(true)
+    expect(COMMIT_RE.test("main")).toBe(false)
+    expect(COMMIT_RE.test(COMMIT.toUpperCase())).toBe(false)
+    expect(COMMIT_RE.test(A)).toBe(false)
   })
 })

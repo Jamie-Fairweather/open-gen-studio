@@ -195,14 +195,14 @@ const fn unet(role: &'static str, label: &'static str, url: &'static str) -> Arc
     }
 }
 
-const FLUX_AE: &str = "https://huggingface.co/Comfy-Org/Lumina_Image_2.0_Repackaged/resolve/main/split_files/vae/ae.safetensors";
+const FLUX_AE: &str = "https://huggingface.co/Comfy-Org/Lumina-Image-2/resolve/5b072540ef86570fecb8249c505f23d5bdeb88cd/split_files/vae/ae.safetensors";
 const FLUX2_VAE: &str =
-    "https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/vae/flux2-vae.safetensors";
-const QWEN_VAE: &str = "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/vae/qwen_image_vae.safetensors";
+    "https://huggingface.co/Comfy-Org/Flux-2-Dev/resolve/9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7/split_files/vae/flux2-vae.safetensors";
+const QWEN_VAE: &str = "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/vae/qwen_image_vae.safetensors";
 const T5XXL_FP16: &str =
-    "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/t5xxl_fp16.safetensors";
+    "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/t5xxl_fp16.safetensors";
 const CLIP_L: &str =
-    "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/clip_l.safetensors";
+    "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/clip_l.safetensors";
 
 const BOTH: ArchCapabilities = ArchCapabilities {
     negative: true,
@@ -249,7 +249,7 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
                 text_encoder(
                     "text_encoder",
                     "Text encoder",
-                    "https://huggingface.co/Comfy-Org/z_image_turbo/resolve/main/split_files/text_encoders/qwen_3_4b.safetensors",
+                    "https://huggingface.co/Comfy-Org/Z-Image-Turbo/resolve/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files/text_encoders/qwen_3_4b.safetensors",
                 ),
                 vae("VAE", FLUX_AE),
             ] },
@@ -270,7 +270,7 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
                 text_encoder(
                     "text_encoder",
                     "Text encoder",
-                    "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors",
+                    "https://huggingface.co/Comfy-Org/Krea-2/resolve/588feaf955b08b9ac4723eeb751752ab045dba71/text_encoders/qwen3vl_4b_fp8_scaled.safetensors",
                 ),
                 vae("VAE", QWEN_VAE),
             ] },
@@ -309,7 +309,7 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
                 text_encoder(
                     "clip",
                     "Text encoder",
-                    "https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/text_encoders/mistral_3_small_flux2_bf16.safetensors",
+                    "https://huggingface.co/Comfy-Org/Flux-2-Dev/resolve/9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7/split_files/text_encoders/mistral_3_small_flux2_bf16.safetensors",
                 ),
                 vae("VAE", FLUX2_VAE),
             ] },
@@ -328,17 +328,17 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
                 unet(
                     "unet",
                     "Diffusion model",
-                    "https://huggingface.co/Comfy-Org/Ideogram-4/resolve/main/diffusion_models/ideogram4_fp8_scaled.safetensors",
+                    "https://huggingface.co/Comfy-Org/Ideogram-4/resolve/2aa6c75ce6d5fabded0ca4d0f76abbfaf8edc87d/diffusion_models/ideogram4_fp8_scaled.safetensors",
                 ),
                 unet(
                     "unet_uncond",
                     "Unconditional diffusion model",
-                    "https://huggingface.co/Comfy-Org/Ideogram-4/resolve/main/diffusion_models/ideogram4_unconditional_fp8_scaled.safetensors",
+                    "https://huggingface.co/Comfy-Org/Ideogram-4/resolve/2aa6c75ce6d5fabded0ca4d0f76abbfaf8edc87d/diffusion_models/ideogram4_unconditional_fp8_scaled.safetensors",
                 ),
                 text_encoder(
                     "text_encoder",
                     "Text encoder",
-                    "https://huggingface.co/Comfy-Org/Ideogram-4/resolve/main/text_encoders/qwen3vl_8b_fp8_scaled.safetensors",
+                    "https://huggingface.co/Comfy-Org/Ideogram-4/resolve/2aa6c75ce6d5fabded0ca4d0f76abbfaf8edc87d/text_encoders/qwen3vl_8b_fp8_scaled.safetensors",
                 ),
                 // Same bytes as Flux.2's: not Ideogram-4's similarly named file, which
                 // has another size and hash and would overwrite (and break) Flux.2's.
@@ -372,11 +372,11 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
             label: "Pony",
             slots: const { &[
                 ArchModelSlot {
-                    default_url: Some("https://huggingface.co/LyliaEngine/Pony_Diffusion_V6_XL/resolve/main/ponyDiffusionV6XL_v6StartWithThisOne.safetensors"),
+                    default_url: Some("https://huggingface.co/LyliaEngine/Pony_Diffusion_V6_XL/resolve/14885f1c01d7723bcbf676773def286c1fd733bc/ponyDiffusionV6XL_v6StartWithThisOne.safetensors"),
                     ..CHECKPOINT
                 },
                 ArchModelSlot {
-                    default_url: Some("https://huggingface.co/stabilityai/sdxl-vae/resolve/main/sdxl_vae.safetensors"),
+                    default_url: Some("https://huggingface.co/stabilityai/sdxl-vae/resolve/6f5909a7e596173e25d4e97b07fd19cdf9611c76/sdxl_vae.safetensors"),
                     ..OPTIONAL_VAE
                 },
             ] },
@@ -390,12 +390,12 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
                 unet(
                     "unet",
                     "Diffusion model",
-                    "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/diffusion_models/qwen_image_fp8_e4m3fn.safetensors",
+                    "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/diffusion_models/qwen_image_fp8_e4m3fn.safetensors",
                 ),
                 text_encoder(
                     "text_encoder",
                     "Text encoder",
-                    "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors",
+                    "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors",
                 ),
                 vae("VAE", QWEN_VAE),
             ] },
@@ -424,19 +424,19 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
             models_hint: Some("The default checkpoint and CLIP-G come from Stability AI's gated Hugging Face repo. Accept the license on Hugging Face, then add a Hugging Face token in Settings before installing."),
             slots: const { &[
                 ArchModelSlot {
-                    default_url: Some("https://huggingface.co/stabilityai/stable-diffusion-3.5-large/resolve/main/sd3.5_large.safetensors"),
+                    default_url: Some("https://huggingface.co/stabilityai/stable-diffusion-3.5-large/resolve/ceddf0a7fdf2064ea28e2213e3b84e4afa170a0f/sd3.5_large.safetensors"),
                     ..CHECKPOINT
                 },
                 text_encoder("clip_l", "CLIP-L", CLIP_L),
                 text_encoder(
                     "clip_g",
                     "CLIP-G",
-                    "https://huggingface.co/stabilityai/stable-diffusion-3.5-large/resolve/main/text_encoders/clip_g.safetensors",
+                    "https://huggingface.co/stabilityai/stable-diffusion-3.5-large/resolve/ceddf0a7fdf2064ea28e2213e3b84e4afa170a0f/text_encoders/clip_g.safetensors",
                 ),
                 text_encoder(
                     "t5",
                     "T5-XXL",
-                    "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/t5xxl_fp8_e4m3fn_scaled.safetensors",
+                    "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/t5xxl_fp8_e4m3fn_scaled.safetensors",
                 ),
             ] },
             tuning: ArchTuning {

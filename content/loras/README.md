@@ -13,7 +13,7 @@ Supported `arch` values match recipe compilers: `krea2`, `z-image`, `flux`, `flu
 - The manifest `id` must match its folder name, and a pack needs at least one variant. Folders starting with `_` are ignored.
 - **Trigger words:** the pack's `triggerWords` apply to every variant. A variant that was trained on its own word sets `triggerWords` on the variant instead; that list replaces the pack's for that arch only (see `cinematic-shot`, whose word belongs to its Krea 2 file).
 - **Strength:** `strengthMin` must not be above `strengthMax`, and `defaultStrength` should sit between them. At generate time the strength is kept inside that range, and a stack entry without a strength uses `defaultStrength`.
-- **`sha256`:** a variant with a `url` should pin the SHA-256 of the file it downloads (`bun scripts/pin-hashes.mjs` reads it from Civitai / Hugging Face). The download is checked against it; a file that doesn't match is deleted and the install fails. A value that isn't 64 hex digits breaks the pack.
+- **`sha256`:** a variant with a `url` should pin the SHA-256 of the file it downloads (`bun scripts/pin-hashes.mjs` reads it from Civitai / Hugging Face; set `CIVITAI_API_KEY` if Civitai refuses the request). A Hugging Face `url` names a commit (`resolve/<commit>`), never a branch such as `main`; the script pins it. The download is checked against it; a file that doesn't match is deleted and the install fails. A value that isn't 64 hex digits breaks the pack.
 - A pack that breaks these rules (or is not valid JSON) is left out of the library and the reason is written to the app log.
 - `cargo test` checks every pack in this folder (`every_shipped_lora_pack_is_valid`).
 

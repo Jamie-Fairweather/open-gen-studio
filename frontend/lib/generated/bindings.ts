@@ -232,6 +232,13 @@ export const commands = {
    */
   generateImages: (blueprintId: string, values: any, count: number) =>
     __TAURI_INVOKE<Job[]>("generate_images", { blueprintId, values, count }),
+  /**
+   *  Queue a failed or cancelled generate job again, as a new job with the same Blueprint and
+   *  values (its seed included, so it makes the same image). The old job stays in History. Runs
+   *  the same checks as a new Generate, so a Blueprint whose models are gone fails here, not
+   *  once the job's turn comes.
+   */
+  retryJob: (id: string) => __TAURI_INVOKE<Job>("retry_job", { id }),
   /**  Cancel a queued, running or paused GPU job. A finished job is returned unchanged. */
   cancelJob: (id: string) => __TAURI_INVOKE<Job>("cancel_job", { id }),
   /**  The GPU queue: the running or paused job first, then the waiting jobs in order. */
@@ -557,15 +564,15 @@ export type BlueprintProbe = {
 }
 
 /**
- *  `blueprints://progress` payload: a Blueprint install (its bytes and steps are on the
- *  download-manager events).
+ *  `blueprints://progress` payload: how a Blueprint install ended (its bytes and steps are on
+ *  the download-manager events).
  */
 export type BlueprintProgress = {
   /**  Blueprint being installed. */
   blueprintId: string
-  /**  Where the install is. */
+  /**  How the install ended. */
   stage: InstallStage
-  /**  Status line (the error text when `stage` is `error`). */
+  /**  The Blueprint's name when `stage` is `done`, the error text when it is `error`. */
   message: string
 }
 
@@ -1010,16 +1017,17 @@ export type HfAccess =
   | "unknown"
 
 /**
- *  Where a LoRA, upscale or Blueprint install is (`loras://progress`, `upscale://progress`,
- *  `blueprints://progress`).
+ *  How a LoRA, upscale or Blueprint install ended (`loras://progress`, `upscale://progress`,
+ *  `blueprints://progress`). Its job's row sends exactly one, when the job ends; the bytes
+ *  and steps along the way are on the download-manager events.
  */
 export type InstallStage =
-  /**  Fetching or installing files. */
-  | "download"
   /**  Installed and ready. */
   | "done"
   /**  The install failed; `message` says why. */
   | "error"
+  /**  The install was cancelled. Steps it finished stay installed. */
+  | "cancelled"
 
 export type Job = {
   id: string
@@ -1046,14 +1054,17 @@ export type JobHistoryItem = {
   status: JobStatus
   /**  Failure text when `status` is `failed`. */
   error: string | null
-  /**  Original submit params (JSON object as a string). */
-  paramsJson: string
   /**  Unix seconds when the job was created. */
   createdAt: number
   /**  Unix seconds of the last status write. */
   updatedAt: number
   /**  Gallery rows produced by this job (empty if none / deleted). */
   galleryItems: GalleryItem[]
+  /**
+   *  What History shows for this job, read here from its stored params and first image so
+   *  the screens never parse the params themselves.
+   */
+  summary: JobHistorySummary
 }
 
 /**  One page of finished jobs for History (`list_job_history`), newest first. */
@@ -1066,6 +1077,34 @@ export type JobHistoryPage = {
   total: number
   /**  Failed or cancelled jobs across every page (what Purge removes). */
   purgeable: number
+}
+
+/**
+ *  What one History row shows: the prompt, size and seed, or a Prompt Tools run's input and
+ *  output, and whether the job can be queued again.
+ */
+export type JobHistorySummary = {
+  /**
+   *  Generate prompt, or the Prompt Tools text to show (the result, or an enhance's idea
+   *  when it made no result).
+   */
+  prompt: string | null
+  /**  Prompt Enhancer input (the original idea). */
+  inputPrompt: string | null
+  /**  Prompt Tools output (the enhanced prompt, or Image to Prompt's prompt). */
+  outputPrompt: string | null
+  /**  Image to Prompt's source image. */
+  inputImagePath: string | null
+  /**  A Prompt Enhancer run, shown as its input and output. */
+  isEnhance: boolean
+  /**  `1024×768`, when the size is known. */
+  sizeLabel: string | null
+  /**  The seed, when known. */
+  seedLabel: string | null
+  /**  One-line settings for the row (`1024×768 · seed 7`, `general · expand`). */
+  metaLine: string | null
+  /**  A failed or cancelled generate whose params can be queued again with `retry_job`. */
+  canRetry: boolean
 }
 
 /**
@@ -1228,7 +1267,7 @@ export type LoraProgress = {
   loraId: string
   /**  Recipe arch this variant is installing for. */
   arch: RecipeArch
-  /**  Where the install is. */
+  /**  How the install ended. */
   stage: InstallStage
   /**  Status line (the error text when `stage` is `error`). */
   message: string
@@ -1702,11 +1741,11 @@ export type UpscaleModelInfo = {
   ready: boolean
 }
 
-/**  `upscale://progress` payload: an upscale model or node install. */
+/**  `upscale://progress` payload: how an upscale model or node install ended. */
 export type UpscaleProgress = {
   /**  Catalog id (`usdu` / `supir` for the nodes). */
   modelId: string
-  /**  Where the install is. */
+  /**  How the install ended. */
   stage: InstallStage
   /**  Status line (the error text when `stage` is `error`). */
   message: string
@@ -1959,7 +1998,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "Text encoder",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/z_image_turbo/resolve/main/split_files/text_encoders/qwen_3_4b.safetensors",
+          "https://huggingface.co/Comfy-Org/Z-Image-Turbo/resolve/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files/text_encoders/qwen_3_4b.safetensors",
       },
       {
         role: "vae",
@@ -1967,7 +2006,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "VAE",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/Lumina_Image_2.0_Repackaged/resolve/main/split_files/vae/ae.safetensors",
+          "https://huggingface.co/Comfy-Org/Lumina-Image-2/resolve/5b072540ef86570fecb8249c505f23d5bdeb88cd/split_files/vae/ae.safetensors",
       },
     ],
     capabilities: { negative: false, loras: true },
@@ -2009,7 +2048,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "Text encoder",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors",
+          "https://huggingface.co/Comfy-Org/Krea-2/resolve/588feaf955b08b9ac4723eeb751752ab045dba71/text_encoders/qwen3vl_4b_fp8_scaled.safetensors",
       },
       {
         role: "vae",
@@ -2017,7 +2056,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "VAE",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/vae/qwen_image_vae.safetensors",
+          "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/vae/qwen_image_vae.safetensors",
       },
     ],
     capabilities: { negative: false, loras: true },
@@ -2059,7 +2098,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "T5 text encoder",
         required: true,
         defaultUrl:
-          "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/t5xxl_fp16.safetensors",
+          "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/t5xxl_fp16.safetensors",
       },
       {
         role: "clip_l",
@@ -2067,7 +2106,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "CLIP-L",
         required: true,
         defaultUrl:
-          "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/clip_l.safetensors",
+          "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/clip_l.safetensors",
       },
       {
         role: "vae",
@@ -2075,7 +2114,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "VAE",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/Lumina_Image_2.0_Repackaged/resolve/main/split_files/vae/ae.safetensors",
+          "https://huggingface.co/Comfy-Org/Lumina-Image-2/resolve/5b072540ef86570fecb8249c505f23d5bdeb88cd/split_files/vae/ae.safetensors",
       },
     ],
     capabilities: { negative: false, loras: true },
@@ -2126,7 +2165,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "Text encoder",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/text_encoders/mistral_3_small_flux2_bf16.safetensors",
+          "https://huggingface.co/Comfy-Org/Flux-2-Dev/resolve/9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7/split_files/text_encoders/mistral_3_small_flux2_bf16.safetensors",
       },
       {
         role: "vae",
@@ -2134,7 +2173,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "VAE",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/vae/flux2-vae.safetensors",
+          "https://huggingface.co/Comfy-Org/Flux-2-Dev/resolve/9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7/split_files/vae/flux2-vae.safetensors",
       },
     ],
     capabilities: { negative: false, loras: true },
@@ -2169,7 +2208,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "Diffusion model",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/Ideogram-4/resolve/main/diffusion_models/ideogram4_fp8_scaled.safetensors",
+          "https://huggingface.co/Comfy-Org/Ideogram-4/resolve/2aa6c75ce6d5fabded0ca4d0f76abbfaf8edc87d/diffusion_models/ideogram4_fp8_scaled.safetensors",
       },
       {
         role: "unet_uncond",
@@ -2177,7 +2216,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "Unconditional diffusion model",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/Ideogram-4/resolve/main/diffusion_models/ideogram4_unconditional_fp8_scaled.safetensors",
+          "https://huggingface.co/Comfy-Org/Ideogram-4/resolve/2aa6c75ce6d5fabded0ca4d0f76abbfaf8edc87d/diffusion_models/ideogram4_unconditional_fp8_scaled.safetensors",
       },
       {
         role: "text_encoder",
@@ -2185,7 +2224,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "Text encoder",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/Ideogram-4/resolve/main/text_encoders/qwen3vl_8b_fp8_scaled.safetensors",
+          "https://huggingface.co/Comfy-Org/Ideogram-4/resolve/2aa6c75ce6d5fabded0ca4d0f76abbfaf8edc87d/text_encoders/qwen3vl_8b_fp8_scaled.safetensors",
       },
       {
         role: "vae",
@@ -2193,7 +2232,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "VAE (shared with Flux.2)",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/vae/flux2-vae.safetensors",
+          "https://huggingface.co/Comfy-Org/Flux-2-Dev/resolve/9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7/split_files/vae/flux2-vae.safetensors",
       },
     ],
     capabilities: { negative: false, loras: true },
@@ -2310,7 +2349,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "Checkpoint",
         required: true,
         defaultUrl:
-          "https://huggingface.co/LyliaEngine/Pony_Diffusion_V6_XL/resolve/main/ponyDiffusionV6XL_v6StartWithThisOne.safetensors",
+          "https://huggingface.co/LyliaEngine/Pony_Diffusion_V6_XL/resolve/14885f1c01d7723bcbf676773def286c1fd733bc/ponyDiffusionV6XL_v6StartWithThisOne.safetensors",
       },
       {
         role: "vae",
@@ -2318,7 +2357,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "VAE (optional)",
         required: false,
         defaultUrl:
-          "https://huggingface.co/stabilityai/sdxl-vae/resolve/main/sdxl_vae.safetensors",
+          "https://huggingface.co/stabilityai/sdxl-vae/resolve/6f5909a7e596173e25d4e97b07fd19cdf9611c76/sdxl_vae.safetensors",
       },
     ],
     capabilities: { negative: true, loras: true },
@@ -2353,7 +2392,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "Diffusion model",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/diffusion_models/qwen_image_fp8_e4m3fn.safetensors",
+          "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/diffusion_models/qwen_image_fp8_e4m3fn.safetensors",
       },
       {
         role: "text_encoder",
@@ -2361,7 +2400,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "Text encoder",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors",
+          "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors",
       },
       {
         role: "vae",
@@ -2369,7 +2408,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "VAE",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/vae/qwen_image_vae.safetensors",
+          "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/vae/qwen_image_vae.safetensors",
       },
     ],
     capabilities: { negative: true, loras: true },
@@ -2446,7 +2485,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "Checkpoint",
         required: true,
         defaultUrl:
-          "https://huggingface.co/stabilityai/stable-diffusion-3.5-large/resolve/main/sd3.5_large.safetensors",
+          "https://huggingface.co/stabilityai/stable-diffusion-3.5-large/resolve/ceddf0a7fdf2064ea28e2213e3b84e4afa170a0f/sd3.5_large.safetensors",
       },
       {
         role: "clip_l",
@@ -2454,7 +2493,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "CLIP-L",
         required: true,
         defaultUrl:
-          "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/clip_l.safetensors",
+          "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/clip_l.safetensors",
       },
       {
         role: "clip_g",
@@ -2462,7 +2501,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "CLIP-G",
         required: true,
         defaultUrl:
-          "https://huggingface.co/stabilityai/stable-diffusion-3.5-large/resolve/main/text_encoders/clip_g.safetensors",
+          "https://huggingface.co/stabilityai/stable-diffusion-3.5-large/resolve/ceddf0a7fdf2064ea28e2213e3b84e4afa170a0f/text_encoders/clip_g.safetensors",
       },
       {
         role: "t5",
@@ -2470,7 +2509,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "T5-XXL",
         required: true,
         defaultUrl:
-          "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/t5xxl_fp8_e4m3fn_scaled.safetensors",
+          "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/t5xxl_fp8_e4m3fn_scaled.safetensors",
       },
     ],
     capabilities: { negative: true, loras: true },
@@ -2512,7 +2551,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "T5 text encoder",
         required: true,
         defaultUrl:
-          "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/t5xxl_fp16.safetensors",
+          "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/t5xxl_fp16.safetensors",
       },
       {
         role: "vae",
@@ -2520,7 +2559,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "VAE",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/Lumina_Image_2.0_Repackaged/resolve/main/split_files/vae/ae.safetensors",
+          "https://huggingface.co/Comfy-Org/Lumina-Image-2/resolve/5b072540ef86570fecb8249c505f23d5bdeb88cd/split_files/vae/ae.safetensors",
       },
     ],
     capabilities: { negative: true, loras: true },

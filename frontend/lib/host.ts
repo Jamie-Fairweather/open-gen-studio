@@ -29,6 +29,7 @@ export type {
   GalleryItem,
   GalleryMetadata,
   GalleryPage,
+  GalleryRescan,
   GenerateBatch,
   GenerateParams,
   GpuAdapter,
@@ -84,7 +85,6 @@ export type {
 } from "./host/types"
 
 export {
-  galleryItemCategory,
   parseGalleryRecipe,
   gallerySrc,
   packThumbnailSrc,
@@ -93,6 +93,7 @@ export {
   deleteGalleryItems,
   setGalleryFavorite,
   listGalleryBlueprints,
+  rescanGalleryFolder,
   exportGalleryItems,
   saveGalleryItemAs,
   startGalleryDrag,

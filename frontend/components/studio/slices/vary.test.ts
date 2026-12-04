@@ -235,11 +235,13 @@ describe("Vary in the studio store", () => {
     expect(store.getState().prompt).toBe("keep me")
 
     // Videos don't vary.
-    store
-      .getState()
-      .handleVaryGalleryImage(
-        makeGalleryItem({ id: "v1", path: "C:/gallery/video.mp4" })
-      )
+    store.getState().handleVaryGalleryImage(
+      makeGalleryItem({
+        id: "v1",
+        path: "C:/gallery/video.mp4",
+        category: "video",
+      })
+    )
     expect(store.getState().startImage?.path).toBe("C:/g8.png")
   })
 })

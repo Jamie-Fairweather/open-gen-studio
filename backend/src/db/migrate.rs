@@ -331,6 +331,36 @@ fn v12(conn: &Connection, root: &DataRoot) -> Result<(), String> {
     Ok(())
 }
 
+/// `user_version` 13: each gallery row's studio tab, so the gallery pages and counts one tab
+/// at a time from an index ([`super::MediaCategory`]).
+///
+/// `category` is a generated column, so it can never drift from the row: the category the
+/// metadata names (`image`, `video` or `audio`, any case), else the one the file's type
+/// implies, else `image`. Every screen reads it from here instead of working it out again.
+const V13: &str = r#"
+    ALTER TABLE gallery_items ADD COLUMN category TEXT GENERATED ALWAYS AS (
+      coalesce(
+        CASE WHEN json_valid(metadata_json) THEN
+          CASE json_type(metadata_json, '$.category') WHEN 'text' THEN
+            CASE lower(json_extract(metadata_json, '$.category'))
+              WHEN 'image' THEN 'image'
+              WHEN 'video' THEN 'video'
+              WHEN 'audio' THEN 'audio'
+            END
+          END
+        END,
+        CASE
+          WHEN path LIKE '%.mp4' OR path LIKE '%.webm' OR path LIKE '%.mov'
+            OR path LIKE '%.mkv' THEN 'video'
+          WHEN path LIKE '%.mp3' OR path LIKE '%.wav' OR path LIKE '%.flac'
+            OR path LIKE '%.ogg' OR path LIKE '%.m4a' OR path LIKE '%.aac' THEN 'audio'
+          ELSE 'image'
+        END)
+    ) VIRTUAL;
+
+    CREATE INDEX gallery_items_category_idx ON gallery_items(category, created_at);
+"#;
+
 /// Pass every non-null `table.column` text through `store`, writing back the ones it
 /// changes.
 fn store_column(
@@ -376,6 +406,7 @@ const MIGRATIONS: &[Step<'static>] = &[
     Step::Sql(V10),
     Step::Sql(V11),
     Step::Code(v12),
+    Step::Sql(V13),
 ];
 
 impl Db {
@@ -885,6 +916,70 @@ mod tests {
             [],
         )
         .unwrap();
+    }
+
+    #[test]
+    fn upgrade_to_v13_gives_every_saved_row_its_tab() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn, &MIGRATIONS[..12], &lib()).unwrap();
+        let rows = [
+            ("named", "gallery/a.png", r#"{"category":"video"}"#),
+            ("any-case", "gallery/b.png", r#"{"category":"Audio"}"#),
+            // The metadata wins over the file type when it names a tab.
+            (
+                "named-over-file",
+                "gallery/c.mp4",
+                r#"{"category":"image"}"#,
+            ),
+            (
+                "unknown-name",
+                "gallery/d.WEBM",
+                r#"{"category":"3d","prompt":"x"}"#,
+            ),
+            ("not-text", "gallery/e.flac", r#"{"category":7}"#),
+            ("no-name", "gallery/f.png", r#"{"prompt":"a fox"}"#),
+            ("broken", "gallery/g.wav", "not json"),
+            ("plain", "gallery/h.jpg", "{}"),
+        ];
+        for (id, path, meta) in rows {
+            conn.execute(
+                "INSERT INTO gallery_items (id, path, metadata_json, created_at)
+                 VALUES (?1, ?2, ?3, 0)",
+                [id, path, meta],
+            )
+            .unwrap();
+        }
+
+        run_migrations(&conn, MIGRATIONS, &lib()).unwrap();
+
+        let category = |id: &str| -> String {
+            conn.query_row(
+                "SELECT category FROM gallery_items WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        let want = [
+            ("named", "video"),
+            ("any-case", "audio"),
+            ("named-over-file", "image"),
+            ("unknown-name", "video"),
+            ("not-text", "audio"),
+            ("no-name", "image"),
+            ("broken", "audio"),
+            ("plain", "image"),
+        ];
+        for (id, tab) in want {
+            assert_eq!(category(id), tab, "{id}");
+        }
+        // A metadata rewrite moves the row with it.
+        conn.execute(
+            "UPDATE gallery_items SET metadata_json = '{\"category\":\"video\"}' WHERE id = 'plain'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(category("plain"), "video");
     }
 
     #[test]

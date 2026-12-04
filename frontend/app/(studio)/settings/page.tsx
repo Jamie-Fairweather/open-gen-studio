@@ -49,6 +49,7 @@ export default function SettingsStudioPage() {
       civitaiTokenEnvVar: s.civitaiTokenEnvVar,
       civitaiTokenReadError: s.civitaiTokenReadError,
       gpu: s.gpu,
+      onRescanGallery: s.handleRescanGalleryFolder,
     }))
   )
 
@@ -93,6 +94,7 @@ export default function SettingsStudioPage() {
         civitaiTokenReadError={settings.civitaiTokenReadError}
         gpu={settings.gpu}
         onToolUploadsCleaned={dropDeletedToolUpload}
+        onRescanGallery={settings.onRescanGallery}
       />
     </div>
   )

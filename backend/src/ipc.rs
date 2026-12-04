@@ -482,6 +482,20 @@ pub struct GalleryPage {
     pub items: Vec<crate::db::GalleryItem>,
     /// Pass back as `before` for the next page; `None` on the last page.
     pub next: Option<PageCursor>,
+    /// Rows the filter keeps across every page (not only from `before` on), for an exact
+    /// count while older pages are still unloaded.
+    pub total: u32,
+}
+
+/// What `rescan_gallery_folder` found in the gallery folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GalleryRescan {
+    /// Files that had no gallery row and were added back.
+    pub added: u32,
+    /// Of those, how many held the prompt and settings they were made with (the rest list
+    /// with no prompt, as files from elsewhere do).
+    pub with_metadata: u32,
 }
 
 /// What `export_gallery_items` copied into the folder the user picked.

@@ -13,12 +13,16 @@ const host = vi.hoisted(() => ({
 const persist = vi.hoisted(() => ({
   flushPendingSessionWrites: vi.fn(async () => {}),
 }))
+const undo = vi.hoisted(() => ({
+  commitPendingDeletes: vi.fn(async () => {}),
+}))
 
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({ onCloseRequested: win.onCloseRequested }),
 }))
 vi.mock("@/lib/host", () => host)
 vi.mock("@/components/studio/slices/session-persist", () => persist)
+vi.mock("@/lib/undo-delete", () => undo)
 
 import { beginDataDirMove, endDataDirMove } from "@/lib/data-dir-move"
 import { CLOSE_FLUSH_TIMEOUT_MS, registerCloseFlush } from "./close-flush"
@@ -36,6 +40,7 @@ beforeEach(() => {
   })
   host.isDataDirMoving.mockResolvedValue(false)
   persist.flushPendingSessionWrites.mockResolvedValue(undefined)
+  undo.commitPendingDeletes.mockResolvedValue(undefined)
 })
 
 afterEach(() => {
@@ -56,6 +61,29 @@ describe("registerCloseFlush", () => {
     expect(win.unlisten).toHaveBeenCalled()
   })
 
+  it("sends deletes still in their Undo window and waits for them", async () => {
+    let finish!: () => void
+    undo.commitPendingDeletes.mockReturnValue(
+      new Promise<void>((resolve) => {
+        finish = resolve
+      })
+    )
+    registerCloseFlush()
+    await vi.waitFor(() => expect(win.handler).not.toBeNull())
+    let closed = false
+    const closing = win.handler!(closeEvent()).then(() => {
+      closed = true
+    })
+    await vi.waitFor(() =>
+      expect(undo.commitPendingDeletes).toHaveBeenCalledTimes(1)
+    )
+    await Promise.resolve()
+    expect(closed).toBe(false)
+    finish()
+    await closing
+    expect(closed).toBe(true)
+  })
+
   it("keeps the close refused during a data-folder move", async () => {
     registerCloseFlush()
     await vi.waitFor(() => expect(win.handler).not.toBeNull())
@@ -64,6 +92,7 @@ describe("registerCloseFlush", () => {
     await win.handler!(event)
     expect(event.preventDefault).toHaveBeenCalled()
     expect(persist.flushPendingSessionWrites).not.toHaveBeenCalled()
+    expect(undo.commitPendingDeletes).not.toHaveBeenCalled()
 
     // Host check unavailable: fall back to the overlay's own flag.
     host.isDataDirMoving.mockRejectedValueOnce(new Error("ipc"))
@@ -73,9 +102,10 @@ describe("registerCloseFlush", () => {
     expect(second.preventDefault).toHaveBeenCalled()
   })
 
-  it("does not hold the close on a stuck write", async () => {
+  it("does not hold the close on a stuck write or delete", async () => {
     vi.useFakeTimers()
     persist.flushPendingSessionWrites.mockReturnValue(new Promise(() => {}))
+    undo.commitPendingDeletes.mockReturnValue(new Promise(() => {}))
     registerCloseFlush()
     await vi.waitFor(() => expect(win.handler).not.toBeNull())
     const closing = win.handler!(closeEvent())

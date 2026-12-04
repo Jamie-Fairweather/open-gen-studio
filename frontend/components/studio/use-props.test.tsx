@@ -62,6 +62,8 @@ vi.mock("./selectors", () => ({
   selectUpscaleQueuedIds: () => [],
   selectUpscalePendingIds: () => [],
   selectTabGallery: () => [],
+  selectTabGalleryPaging: () => ({ next: null, unloaded: 0 }),
+  selectTabGalleryCount: () => 0,
   selectStageBatchSlots: () => [],
   selectShowVariationsGrid: (s: Record<string, unknown>) =>
     s.stageView === "grid",
@@ -288,5 +290,7 @@ describe("studio use-*-props", () => {
     const { result: g } = renderHook(() => useGalleryRailProps())
     expect(g.current.tabGallery).toEqual([])
     expect(g.current.gallery.open).toBe(true)
+    expect(g.current.gallery.hasMore).toBe(false)
+    expect(g.current.gallery.total).toBe(0)
   })
 })

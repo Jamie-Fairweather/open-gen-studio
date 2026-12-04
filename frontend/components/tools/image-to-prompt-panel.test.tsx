@@ -38,8 +38,6 @@ vi.mock("@/lib/host", async () => {
       discardTempToolImage(...a),
     pasteToolImage: () => pasteToolImage(),
     gallerySrc: (p: string) => `asset://${p}`,
-    galleryItemCategory: (item: { path: string }) =>
-      item.path.includes("vid") ? "video" : "image",
     listPromptToolWeights: vi.fn(async () => [
       {
         id: "qwenvl",
@@ -72,6 +70,7 @@ vi.mock(
 )
 
 import { useStudioStore } from "@/components/studio/store"
+import { NO_GALLERY_PAGING } from "@/lib/gallery-pages"
 import { ImageToPromptPanel } from "./image-to-prompt-panel"
 
 describe("ImageToPromptPanel", () => {
@@ -92,6 +91,7 @@ describe("ImageToPromptPanel", () => {
           metadataJson: "{}",
           createdAt: 0,
           favorite: false,
+          category: "image" as const,
         },
         {
           id: "g2",
@@ -101,6 +101,7 @@ describe("ImageToPromptPanel", () => {
           metadataJson: "{}",
           createdAt: 0,
           favorite: false,
+          category: "video",
         },
       ],
       imageToPrompt: {
@@ -417,6 +418,7 @@ describe("ImageToPromptPanel", () => {
           metadataJson: "{}",
           createdAt: 0,
           favorite: false,
+          category: "image" as const,
         },
       ],
       imageToPrompt: {
@@ -666,17 +668,21 @@ describe("ImageToPromptPanel", () => {
       metadataJson: "{}",
       createdAt: n,
       favorite: false,
+      category: "image" as const,
     })
     const loadMoreGallery = vi.fn(async () => {
       useStudioStore.setState({
         gallery: Array.from({ length: 60 }, (_, n) => item(n)),
-        galleryNext: null,
+        galleryPaging: NO_GALLERY_PAGING,
       })
       return true
     })
     useStudioStore.setState({
       gallery: Array.from({ length: 30 }, (_, n) => item(n)),
-      galleryNext: { at: 1, seq: 1 },
+      galleryPaging: {
+        ...NO_GALLERY_PAGING,
+        image: { next: { at: 1, seq: 1 }, unloaded: 30 },
+      },
       loadMoreGallery,
     })
     render(<ImageToPromptPanel />)

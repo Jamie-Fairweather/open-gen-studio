@@ -25,6 +25,7 @@ function rows(count: number, from = 0): GalleryItem[] {
     metadataJson: JSON.stringify({ prompt: `p${from + i}` }),
     createdAt: 0,
     favorite: false,
+    category: "image",
   }))
 }
 
@@ -150,6 +151,11 @@ describe("GalleryPanel virtualisation", () => {
     expect(screen.getByText("Gallery • 3+")).toBeInTheDocument()
     rerender(panel(rows(3)))
     expect(screen.getByText("Gallery • 3")).toBeInTheDocument()
+  })
+
+  it("shows the exact count when the tab's total is known", () => {
+    render(panel(rows(3), { hasMore: true, total: 412 }))
+    expect(screen.getByText("Gallery • 412")).toBeInTheDocument()
   })
 })
 

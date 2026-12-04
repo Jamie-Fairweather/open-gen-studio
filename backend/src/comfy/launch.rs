@@ -26,8 +26,9 @@ pub struct LaunchOptions {
     /// `--cuda-device`: the only NVIDIA card ComfyUI may use, by its `nvidia-smi` index
     /// (`GpuAdapter.cudaIndex`). `None` lets ComfyUI pick.
     pub cuda_device: Option<u32>,
-    /// `--disable-metadata`: saved PNGs don't carry the prompt and node graph. The gallery
-    /// keeps its own copy in the library, so Reuse and the info panel still work.
+    /// `--disable-metadata`: saved PNGs don't carry the prompt and node graph, nor the record
+    /// the app writes into gallery images (`gallery_record`). The gallery keeps its own copy in
+    /// the library, so Reuse and the info panel still work.
     pub disable_metadata: bool,
 }
 

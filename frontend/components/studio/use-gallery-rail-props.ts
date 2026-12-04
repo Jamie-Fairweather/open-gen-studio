@@ -4,6 +4,8 @@ import { useShallow } from "zustand/react/shallow"
 import {
   selectGalleryRailOpen,
   selectTabGallery,
+  selectTabGalleryCount,
+  selectTabGalleryPaging,
 } from "@/components/studio/selectors"
 import { useStudioSelector, useStudioStore } from "@/components/studio/store"
 
@@ -28,7 +30,9 @@ export function useGalleryRailProps() {
       openImageToPrompt: s.openImageToPrompt,
       onUpscale: s.openUpscaleDialog,
       onVary: s.handleVaryGalleryImage,
-      hasMore: s.galleryNext !== null,
+      hasMore: Boolean(selectTabGalleryPaging(s)?.next),
+      // Every image on the tab under the filter, loaded or not.
+      total: selectTabGalleryCount(s),
       onLoadMore: s.loadMoreGallery,
       filter: s.galleryFilter,
       onFilterChange: s.setGalleryFilter,

@@ -231,10 +231,13 @@ describe("workspace simple", () => {
       <AdvancedControls
         controls={[
           makeControl({
-            id: "cfg_scale",
+            id: "cfg",
             type: "slider",
             label: "CFG",
             default: 1,
+            min: 1,
+            max: 10,
+            step: 0.1,
           }),
           makeControl({
             id: "other",
@@ -244,7 +247,7 @@ describe("workspace simple", () => {
           }),
           makeControl({ id: "note", type: "text", label: "", default: "" }),
         ]}
-        controlValues={{ cfg_scale: Number.NaN, other: 3, note: "x" }}
+        controlValues={{ cfg: Number.NaN, other: 3, note: "x" }}
         setControlValues={setControlValues}
         gallerySeed={null}
         supportsLoras={false}

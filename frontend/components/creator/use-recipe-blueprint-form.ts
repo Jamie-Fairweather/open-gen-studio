@@ -3,7 +3,12 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { isCivitaiModelPage } from "./civitai-links"
 import type { PendingThumbnail } from "./creator-thumbnail-field"
-import { cleanIdInput, slugify } from "./pack-id"
+import {
+  cleanIdInput,
+  idSuggestionFromError,
+  slugify,
+  type IdSuggestion,
+} from "./pack-id"
 import {
   defaultsForSave,
   draftDefaultsError,
@@ -14,6 +19,7 @@ import {
   needsProviderResolve,
   savedModelEntry,
   splitSavedModels,
+  unknownArchMessage,
   type ModelDraft,
 } from "./recipe-form-helpers"
 import {
@@ -70,6 +76,10 @@ export function useRecipeBlueprintForm({
   )
   // An arch switch waiting for the user to confirm it may replace entered model URLs.
   const [pendingArch, setPendingArch] = useState<ArchId | null>(null)
+  // The loaded pack's arch when this build doesn't know it (a newer version's model
+  // family, or a typo in its manifest). The form has no slots or defaults for it, so
+  // the pack opens read-only: a save would rewrite it as another family.
+  const [unknownArch, setUnknownArch] = useState<string | null>(null)
   const [allowNegative, setAllowNegative] = useState(
     ARCHES[0].capabilities.negative
   )
@@ -79,6 +89,8 @@ export function useRecipeBlueprintForm({
     null
   )
   const [removeThumb, setRemoveThumb] = useState(false)
+  // The last id a save refused as taken, with the free id the backend suggested.
+  const [refusedId, setRefusedId] = useState<IdSuggestion | null>(null)
   const editing = Boolean(editBlueprintId)
 
   const arch = useMemo(
@@ -86,6 +98,8 @@ export function useRecipeBlueprintForm({
     [archId]
   )
   const id = editing || idTouched ? idManual : slugify(name, "blueprint")
+  // Offered only while the Id field still holds the refused id.
+  const idSuggestion = !editing && refusedId?.taken === id ? refusedId : null
 
   // Unsaved-changes tracking: compare the form with a snapshot taken when it was
   // loaded (or opened empty) and after each save.
@@ -116,13 +130,22 @@ export function useRecipeBlueprintForm({
     setIdManual(cleanIdInput(raw))
   }
 
+  /** Put the suggested free id in the Id field (Save stays a separate click). */
+  function applySuggestedId() {
+    if (!idSuggestion) return
+    setIdTouched(true)
+    setIdManual(idSuggestion.suggestion)
+    setRefusedId(null)
+  }
+
   /**
    * Pick another arch. Its slots and defaults replace the form's, so when that would
    * throw away model URLs the user entered, it waits in `pendingArch` for
-   * {@link confirmArchChange}. Ignored while a blueprint loads or saves.
+   * {@link confirmArchChange}. Ignored while a blueprint loads or saves, and for a
+   * read-only pack of an unknown arch.
    */
   function applyArch(nextId: ArchId) {
-    if (loadingEdit || busy || nextId === archId) return
+    if (loadingEdit || busy || unknownArch != null || nextId === archId) return
     if (hasEnteredModelUrls(arch, models)) {
       setPendingArch(nextId)
       return
@@ -173,9 +196,12 @@ export function useRecipeBlueprintForm({
     void getBlueprint(editBlueprintId)
       .then((detail) => {
         if (cancelled) return
-        const nextArch: ArchId = isArchId(detail.arch ?? "")
-          ? (detail.arch as ArchId)
-          : "z-image"
+        // An alias (`sd3`) arrives as its id already. Anything else unknown opens
+        // read-only instead of loading as the first arch.
+        const savedArch = detail.arch?.trim() ?? ""
+        const known = isArchId(savedArch)
+        setUnknownArch(known ? null : savedArch)
+        const nextArch: ArchId = known ? savedArch : ARCHES[0].id
         const archDef = ARCHES.find((a) => a.id === nextArch) ?? ARCHES[0]
         setSaved(detail)
         setName(detail.name)
@@ -290,6 +316,10 @@ export function useRecipeBlueprintForm({
   /** Save once: the button stays disabled from the first click until the save finishes. */
   async function handleSave() {
     if (savingRef.current) return
+    if (unknownArch != null) {
+      notifyError(unknownArchMessage(unknownArch), "Can't save this blueprint")
+      return
+    }
     const trimmedId = id.trim()
     if (!trimmedId || !name.trim()) {
       notifyError("Name and id are required")
@@ -307,6 +337,7 @@ export function useRecipeBlueprintForm({
       await saveBlueprint(trimmedId)
     } catch (e) {
       notifyError(e instanceof Error ? e.message : String(e), "Save failed")
+      if (!editing) setRefusedId(idSuggestionFromError(trimmedId, e))
     } finally {
       savingRef.current = false
       setBusy(false)
@@ -483,6 +514,7 @@ export function useRecipeBlueprintForm({
     )
   })
   const footerStatus = (() => {
+    if (unknownArch != null) return "Unknown model family · read-only"
     const parts: string[] = [arch.label]
     if (name.trim()) {
       parts.push(`My blueprints/${id || "…"}`)
@@ -509,10 +541,13 @@ export function useRecipeBlueprintForm({
     id,
     setIdManual: setIdFromInput,
     setIdTouched,
+    idSuggestion,
+    applySuggestedId,
     description,
     setDescription,
     archId,
     applyArch,
+    unknownArch,
     pendingArch,
     confirmArchChange,
     cancelArchChange,

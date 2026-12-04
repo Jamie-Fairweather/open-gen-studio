@@ -59,6 +59,8 @@ export function CreatorLoraForm({
               id={form.id}
               setIdTouched={form.setIdTouched}
               setIdManual={form.setIdManual}
+              idSuggestion={form.idSuggestion}
+              onUseSuggestedId={form.applySuggestedId}
               triggerWords={form.triggerWords}
               setTriggerWords={form.setTriggerWords}
             />

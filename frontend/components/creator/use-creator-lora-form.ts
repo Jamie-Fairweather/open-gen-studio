@@ -5,11 +5,17 @@ import type { PendingThumbnail } from "./creator-thumbnail-field"
 import { isCivitaiModelPage } from "./civitai-links"
 import {
   fillVariantRows,
+  formatTriggerWords,
   newRow,
-  parseTriggerWords,
+  triggerWordsForSave,
   type VariantRow,
 } from "./creator-lora-helpers"
-import { cleanIdInput, slugify } from "./pack-id"
+import {
+  cleanIdInput,
+  idSuggestionFromError,
+  slugify,
+  type IdSuggestion,
+} from "./pack-id"
 import { isRecipeArch } from "@/lib/arch"
 import {
   clearUserLoraThumbnail,
@@ -59,8 +65,12 @@ export function useCreatorLoraForm({
     null
   )
   const [removeThumb, setRemoveThumb] = useState(false)
+  // The last id a save refused as taken, with the free id the backend suggested.
+  const [refusedId, setRefusedId] = useState<IdSuggestion | null>(null)
   const editing = Boolean(editLoraId)
   const id = editing || idTouched ? idManual : slugify(name, "lora")
+  // Offered only while the Id field still holds the refused id.
+  const idSuggestion = !editing && refusedId?.taken === id ? refusedId : null
 
   // Unsaved-changes tracking: compare the form with a snapshot taken when it was
   // loaded (or opened empty) and after each save.
@@ -68,7 +78,7 @@ export function useCreatorLoraForm({
     name,
     id,
     triggerWords,
-    variants: variants.map((v) => [v.arch, v.url]),
+    variants: variants.map((v) => [v.arch, v.url, v.triggerWords]),
     thumb: pendingThumb?.previewUrl ?? null,
     removeThumb,
   })
@@ -84,16 +94,30 @@ export function useCreatorLoraForm({
     setIdManual(cleanIdInput(raw))
   }
 
+  /** Put the suggested free id in the Id field (Save stays a separate click). */
+  function applySuggestedId() {
+    if (!idSuggestion) return
+    setIdTouched(true)
+    setIdManual(idSuggestion.suggestion)
+    setRefusedId(null)
+  }
+
   /** Show a loaded or just-saved pack and treat it as the unchanged state. */
   function applyPack(pack: LoraPack) {
     setSaved(pack)
     setName(pack.name)
     setIdManual(pack.id)
     setIdTouched(true)
-    setTriggerWords(pack.triggerWords.join(", "))
+    setTriggerWords(formatTriggerWords(pack.triggerWords))
     setVariants(
       pack.variants.length > 0
-        ? pack.variants.map((v) => newRow({ arch: v.arch, url: v.url ?? "" }))
+        ? pack.variants.map((v) =>
+            newRow({
+              arch: v.arch,
+              url: v.url ?? "",
+              triggerWords: formatTriggerWords(v.triggerWords),
+            })
+          )
         : [newRow()]
     )
     setThumbnailPath(pack.thumbnailPath ?? null)
@@ -202,6 +226,7 @@ export function useCreatorLoraForm({
       .map((v) => ({
         arch: v.arch.trim(),
         url: v.url.trim(),
+        triggerWords: v.triggerWords,
       }))
       .filter((v) => v.url.length > 0)
 
@@ -224,17 +249,20 @@ export function useCreatorLoraForm({
     try {
       const resolvedVariants = await Promise.all(
         filled.map(async (v) => {
-          // Unchanged variant: keep its saved file name, folder and trigger words.
-          const before = saved?.variants.find(
-            (s) => s.arch === v.arch && s.url === v.url
+          const savedVariant = saved?.variants.find((s) => s.arch === v.arch)
+          // This arch's own words; unchanged text keeps the saved list exactly.
+          const variantWords = triggerWordsForSave(
+            v.triggerWords,
+            savedVariant?.triggerWords
           )
-          if (before) {
+          // Unchanged link: keep its saved file name and folder.
+          if (savedVariant && savedVariant.url === v.url) {
             return {
               arch: v.arch,
-              filename: before.filename,
-              path: before.path,
-              url: before.url,
-              triggerWords: before.triggerWords,
+              filename: savedVariant.filename,
+              path: savedVariant.path,
+              url: savedVariant.url,
+              triggerWords: variantWords,
             }
           }
           // With the row's arch, a model page pins to its newest version for that arch.
@@ -249,19 +277,16 @@ export function useCreatorLoraForm({
             filename,
             path: "loras",
             url: resolved.downloadUrl || v.url,
+            triggerWords: variantWords,
           }
         })
       )
-      // Typing the same words back keeps the saved list exactly (even a word with a comma).
-      const unchangedWords =
-        saved != null && triggerWords === saved.triggerWords.join(", ")
       let pack = await saveUserLora({
         id: trimmedId,
         name: trimmedName,
         description: saved?.description ?? "",
-        triggerWords: unchangedWords
-          ? saved.triggerWords
-          : parseTriggerWords(triggerWords),
+        // Typing the same words back keeps the saved list exactly (even a word with a comma).
+        triggerWords: triggerWordsForSave(triggerWords, saved?.triggerWords),
         ...(saved
           ? {
               defaultStrength: saved.defaultStrength,
@@ -289,6 +314,7 @@ export function useCreatorLoraForm({
       onSaved(pack)
     } catch (e) {
       notifyError(e instanceof Error ? e.message : String(e), "Save LoRA")
+      if (!editing) setRefusedId(idSuggestionFromError(trimmedId, e))
     } finally {
       savingRef.current = false
       setBusy(false)
@@ -308,6 +334,8 @@ export function useCreatorLoraForm({
     id,
     setIdTouched,
     setIdManual: setIdFromInput,
+    idSuggestion,
+    applySuggestedId,
     triggerWords,
     setTriggerWords,
     variants,

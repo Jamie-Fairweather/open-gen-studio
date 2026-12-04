@@ -27,6 +27,7 @@ Related: [Contributing guides](./README.md), [Adding a model architecture](./add
 
 ### Rules
 
+- New commands: add the name to `commands.allow` in `backend/permissions/host.toml` as well as `collect_commands!`. Tauri refuses any command that list doesn't grant, and `commands::tests` fail until both lists match.
 - Prefer a named Rust struct over `serde_json::json!({…})` for anything the frontend listens to.
 - Typed events: every host event derives `tauri_specta::Event` with `#[tauri_specta(event_name = "…")]`, is listed in `.events(collect_events![…])`, is emitted with `Event::emit`, and is listened to through the generated `events` in TypeScript (`lib/host/events.ts`), so each event name and payload lives in one place. Never emit with `tauri::Emitter` and a string name: `ipc::export_tests` fails on it, and on an event missing from `collect_events!`. Stage, status and kind fields are Rust enums (string unions in TypeScript), not free strings.
 - Listening from React: add each `on…` promise to a `createListenerScope()` (`lib/host/listener-scope.ts`) and `dispose()` it in the effect cleanup. `listen` is async and cleanup is sync, so a plain `unlisten?.()` misses listeners that are still registering under StrictMode or hot reload.

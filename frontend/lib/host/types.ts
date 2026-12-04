@@ -5,6 +5,7 @@ export type {
   BlueprintDetail,
   BlueprintProbe,
   BlueprintProgress,
+  BrokenLoraPack,
   ComfyStatus,
   ComfyUpdateCheck,
   DataDirInfo,

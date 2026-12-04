@@ -22,9 +22,10 @@ export type CreatorLoraVariantsSectionProps = {
 }
 
 /**
- * Per-arch download URLs. A row holding a CivitAI model page gets a Fill button that
- * fills the other arches; nothing expands on paste or blur, so a pinned version or a
- * hand-typed link is never replaced.
+ * Per-arch download URLs and trigger words. A row holding a CivitAI model page gets a
+ * Fill button that fills the other arches; nothing expands on paste or blur, so a pinned
+ * version or a hand-typed link is never replaced. A row's trigger words replace the
+ * pack's for that arch (each arch's file is often trained on its own word).
  */
 export function CreatorLoraVariantsSection({
   variants,
@@ -47,67 +48,85 @@ export function CreatorLoraVariantsSection({
         </p>
       </div>
 
-      <div className="space-y-2">
+      <div className="space-y-3">
         {variants.map((row, index) => (
-          <div
-            key={row.key}
-            className="flex flex-col gap-2 sm:flex-row sm:items-center"
-          >
-            <select
-              className="flex h-9 w-full shrink-0 rounded-lg border border-input bg-background px-3 text-sm sm:w-36"
-              value={row.arch}
-              disabled={loadingEdit || expanding}
-              onChange={(e) => updateVariant(row.key, { arch: e.target.value })}
-            >
-              {RECIPE_ARCHES.map((a) => (
-                <option
-                  key={a}
-                  value={a}
-                  disabled={usedArches.has(a) && a !== row.arch}
-                >
-                  {a}
-                </option>
-              ))}
-              {!isRecipeArch(row.arch) ? (
-                <option value={row.arch}>{row.arch}</option>
-              ) : null}
-            </select>
-            <Input
-              placeholder={
-                index === 0 ? "CivitAI model / download URL" : "Download URL"
-              }
-              value={row.url}
-              disabled={loadingEdit || expanding}
-              onChange={(e) => updateVariant(row.key, { url: e.target.value })}
-              className="min-w-0 flex-1 font-mono text-sm"
-            />
-            {isCivitaiModelPage(row.url) ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={busy || loadingEdit || expanding}
-                title="Add a download link for every architecture this CivitAI model has. Rows that already have a link are kept."
-                onClick={() => void fillFromCivitai(row.key)}
-              >
-                <WandSparklesIcon className="size-3.5" />
-                {expanding ? "Filling…" : "Fill"}
-              </Button>
-            ) : null}
-            {variants.length > 1 ? (
-              <Button
-                type="button"
-                size="icon-sm"
-                variant="outline"
-                disabled={busy || loadingEdit || expanding}
-                aria-label="Remove architecture"
-                onClick={() =>
-                  setVariants((rows) => rows.filter((r) => r.key !== row.key))
+          <div key={row.key} className="space-y-1.5">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <select
+                className="flex h-9 w-full shrink-0 rounded-lg border border-input bg-background px-3 text-sm sm:w-36"
+                value={row.arch}
+                disabled={loadingEdit || expanding}
+                onChange={(e) =>
+                  updateVariant(row.key, { arch: e.target.value })
                 }
               >
-                <Trash2Icon />
-              </Button>
-            ) : null}
+                {RECIPE_ARCHES.map((a) => (
+                  <option
+                    key={a}
+                    value={a}
+                    disabled={usedArches.has(a) && a !== row.arch}
+                  >
+                    {a}
+                  </option>
+                ))}
+                {!isRecipeArch(row.arch) ? (
+                  <option value={row.arch}>{row.arch}</option>
+                ) : null}
+              </select>
+              <Input
+                placeholder={
+                  index === 0 ? "CivitAI model / download URL" : "Download URL"
+                }
+                value={row.url}
+                disabled={loadingEdit || expanding}
+                onChange={(e) =>
+                  updateVariant(row.key, { url: e.target.value })
+                }
+                className="min-w-0 flex-1 font-mono text-sm"
+              />
+              {isCivitaiModelPage(row.url) ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy || loadingEdit || expanding}
+                  title="Add a download link for every architecture this CivitAI model has. Rows that already have a link are kept."
+                  onClick={() => void fillFromCivitai(row.key)}
+                >
+                  <WandSparklesIcon className="size-3.5" />
+                  {expanding ? "Filling…" : "Fill"}
+                </Button>
+              ) : null}
+              {variants.length > 1 ? (
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="outline"
+                  disabled={busy || loadingEdit || expanding}
+                  aria-label="Remove architecture"
+                  onClick={() =>
+                    setVariants((rows) => rows.filter((r) => r.key !== row.key))
+                  }
+                >
+                  <Trash2Icon />
+                </Button>
+              ) : null}
+            </div>
+            {/* Lined up under the URL field (past the w-36 arch picker and its gap). */}
+            <div className="sm:pl-38">
+              <Input
+                size="sm"
+                placeholder="Trigger words for this architecture only (optional)"
+                aria-label={`${row.arch} trigger words`}
+                title="Comma-separated. When set, these replace the pack's trigger words for this architecture."
+                value={row.triggerWords}
+                disabled={loadingEdit || expanding}
+                onChange={(e) =>
+                  updateVariant(row.key, { triggerWords: e.target.value })
+                }
+                className="text-sm"
+              />
+            </div>
           </div>
         ))}
       </div>

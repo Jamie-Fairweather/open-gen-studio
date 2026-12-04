@@ -46,7 +46,9 @@ describe("useCreatorLoraForm", () => {
       id: "lora1",
       name: "Pack",
       triggerWords: [],
-      variants: [{ arch: "z-image", url: "https://x/a.safetensors" }],
+      variants: [
+        { arch: "z-image", url: "https://x/a.safetensors", triggerWords: [] },
+      ],
       thumbnailPath: "/t.png",
     })
     host.expandCivitaiLoraUrl.mockResolvedValue({
@@ -131,6 +133,7 @@ describe("useCreatorLoraForm", () => {
           key: "k1",
           arch: "z-image",
           url: "https://x/a.safetensors",
+          triggerWords: "",
         },
       ])
       result.current.pickThumbnail({
@@ -183,8 +186,18 @@ describe("useCreatorLoraForm", () => {
 
     act(() => {
       result.current.setVariants([
-        { key: "a", arch: "z-image", url: "https://x/a.safetensors" },
-        { key: "b", arch: "z-image", url: "https://x/b.safetensors" },
+        {
+          key: "a",
+          arch: "z-image",
+          url: "https://x/a.safetensors",
+          triggerWords: "",
+        },
+        {
+          key: "b",
+          arch: "z-image",
+          url: "https://x/b.safetensors",
+          triggerWords: "",
+        },
       ])
     })
     await act(async () => {
@@ -197,7 +210,12 @@ describe("useCreatorLoraForm", () => {
 
     act(() => {
       result.current.setVariants([
-        { key: "a", arch: "z-image", url: "https://x/a.safetensors" },
+        {
+          key: "a",
+          arch: "z-image",
+          url: "https://x/a.safetensors",
+          triggerWords: "",
+        },
       ])
     })
     host.saveUserLora.mockRejectedValueOnce(new Error("save"))
@@ -308,7 +326,9 @@ describe("useCreatorLoraForm", () => {
       id: "thumb",
       name: "T",
       triggerWords: [],
-      variants: [{ arch: "z-image", url: "https://x/a.safetensors" }],
+      variants: [
+        { arch: "z-image", url: "https://x/a.safetensors", triggerWords: [] },
+      ],
       thumbnailPath: null,
     })
     const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
@@ -350,7 +370,12 @@ describe("useCreatorLoraForm", () => {
       result.current.setIdTouched(true)
       result.current.setIdManual("fallback")
       result.current.setVariants([
-        { key: "a", arch: "z-image", url: "https://x/a.safetensors" },
+        {
+          key: "a",
+          arch: "z-image",
+          url: "https://x/a.safetensors",
+          triggerWords: "",
+        },
       ])
     })
     await act(async () => {
@@ -366,13 +391,24 @@ describe("useCreatorLoraForm", () => {
     )
     act(() => {
       result.current.setVariants([
-        { key: "src", arch: "sdxl", url: "https://civitai.com/models/5" },
+        {
+          key: "src",
+          arch: "sdxl",
+          url: "https://civitai.com/models/5",
+          triggerWords: "",
+        },
         {
           key: "pinned",
           arch: "flux",
           url: "https://civitai.com/api/download/models/111",
+          triggerWords: "",
         },
-        { key: "typed", arch: "pony", url: "https://x/my-pony.safetensors" },
+        {
+          key: "typed",
+          arch: "pony",
+          url: "https://x/my-pony.safetensors",
+          triggerWords: "",
+        },
       ])
     })
     host.expandCivitaiLoraUrl.mockResolvedValueOnce({
@@ -429,7 +465,12 @@ describe("useCreatorLoraForm", () => {
     act(() => {
       result.current.setName("Arch")
       result.current.setVariants([
-        { key: "a", arch: "sdxl", url: "https://civitai.com/models/5" },
+        {
+          key: "a",
+          arch: "sdxl",
+          url: "https://civitai.com/models/5",
+          triggerWords: "",
+        },
       ])
     })
     await act(async () => {
@@ -488,7 +529,12 @@ describe("useCreatorLoraForm", () => {
       result.current.setIdTouched(true)
       result.current.setIdManual("s")
       result.current.setVariants([
-        { key: "a", arch: "z-image", url: "https://x/a.safetensors" },
+        {
+          key: "a",
+          arch: "z-image",
+          url: "https://x/a.safetensors",
+          triggerWords: "",
+        },
       ])
     })
     await act(async () => {
@@ -503,7 +549,9 @@ describe("useCreatorLoraForm", () => {
       id: "nullurl",
       name: "NullUrl",
       triggerWords: [],
-      variants: [{ arch: "z-image", url: null as unknown as string }],
+      variants: [
+        { arch: "z-image", url: null as unknown as string, triggerWords: [] },
+      ],
       thumbnailPath: null,
     })
     const { result } = renderHook(() =>
@@ -533,8 +581,18 @@ describe("useCreatorLoraForm", () => {
     const { result: r2 } = renderHook(() => useCreatorLoraForm({ onSaved }))
     act(() => {
       r2.current.setVariants([
-        { key: "a", arch: "z-image", url: "https://x/a.safetensors" },
-        { key: "b", arch: "flux", url: "https://x/b.safetensors" },
+        {
+          key: "a",
+          arch: "z-image",
+          url: "https://x/a.safetensors",
+          triggerWords: "",
+        },
+        {
+          key: "b",
+          arch: "flux",
+          url: "https://x/b.safetensors",
+          triggerWords: "",
+        },
       ])
       r2.current.updateVariant("a", { url: "https://x/updated.safetensors" })
       r2.current.updateVariant("missing", { url: "nope" })
@@ -548,7 +606,12 @@ describe("useCreatorLoraForm", () => {
     })
     act(() => {
       r2.current.setVariants([
-        { key: "a", arch: "z-image", url: "https://x/updated.safetensors" },
+        {
+          key: "a",
+          arch: "z-image",
+          url: "https://x/updated.safetensors",
+          triggerWords: "",
+        },
       ])
       r2.current.setName("Direct")
       r2.current.setIdTouched(true)
@@ -588,6 +651,70 @@ describe("useCreatorLoraForm ids and single-shot save", () => {
     expect(result.current.id).toBe("detail-boost")
   })
 
+  it("offers the suggested free id when a new id is taken", async () => {
+    host.resolveModelUrl.mockImplementation(async (url: string) => ({
+      filename: "f.safetensors",
+      downloadUrl: url,
+    }))
+    host.saveUserLora.mockRejectedValueOnce(
+      "A LoRA with the id 'detail-boost' already exists. Pick another id, such as 'detail-boost-2'."
+    )
+    const { result } = renderHook(() =>
+      useCreatorLoraForm({ onSaved: vi.fn() })
+    )
+    act(() => {
+      result.current.setName("Detail Boost")
+      result.current.updateVariant(result.current.variants[0].key, {
+        url: "https://x/a.safetensors",
+      })
+    })
+    expect(result.current.idSuggestion).toBeNull()
+    await act(async () => {
+      await result.current.handleSave()
+    })
+    expect(result.current.idSuggestion).toEqual({
+      taken: "detail-boost",
+      suggestion: "detail-boost-2",
+    })
+
+    act(() => result.current.applySuggestedId())
+    expect(result.current.id).toBe("detail-boost-2")
+    expect(result.current.idSuggestion).toBeNull()
+
+    await act(async () => {
+      await result.current.handleSave()
+    })
+    expect(host.saveUserLora).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: "detail-boost-2", createNew: true })
+    )
+  })
+
+  it("drops the suggestion once the id is changed by hand", async () => {
+    host.saveUserLora.mockRejectedValueOnce(
+      new Error(
+        "An Official LoRA with the id 'film' already exists. Pick another id, such as 'film-2'."
+      )
+    )
+    const { result } = renderHook(() =>
+      useCreatorLoraForm({ onSaved: vi.fn() })
+    )
+    act(() => {
+      result.current.setName("Film")
+      result.current.updateVariant(result.current.variants[0].key, {
+        url: "https://x/a.safetensors",
+      })
+    })
+    await act(async () => {
+      await result.current.handleSave()
+    })
+    expect(result.current.idSuggestion?.suggestion).toBe("film-2")
+    act(() => {
+      result.current.setIdTouched(true)
+      result.current.setIdManual("film-grain")
+    })
+    expect(result.current.idSuggestion).toBeNull()
+  })
+
   it("saves a new pack once on double-click while URLs resolve", async () => {
     let releaseResolve = () => {}
     const gate = new Promise<void>((resolve) => {
@@ -602,7 +729,12 @@ describe("useCreatorLoraForm ids and single-shot save", () => {
     act(() => {
       result.current.setName("Detail Boost")
       result.current.setVariants([
-        { key: "a", arch: "z-image", url: "https://x/a.safetensors" },
+        {
+          key: "a",
+          arch: "z-image",
+          url: "https://x/a.safetensors",
+          triggerWords: "",
+        },
       ])
     })
 
@@ -632,7 +764,9 @@ describe("useCreatorLoraForm ids and single-shot save", () => {
       id: "lora1",
       name: "Pack",
       triggerWords: [],
-      variants: [{ arch: "z-image", url: "https://x/a.safetensors" }],
+      variants: [
+        { arch: "z-image", url: "https://x/a.safetensors", triggerWords: [] },
+      ],
       thumbnailPath: null,
     })
     host.resolveModelUrl.mockImplementation(async (url: string) => ({
@@ -774,8 +908,92 @@ describe("useCreatorLoraForm edits keep what the form does not show", () => {
       filename: "resolved.safetensors",
       path: "loras",
       url: "https://cdn.example/detail-z-v3?resolved",
+      triggerWords: [],
     })
     expect(host.resolveModelUrl).toHaveBeenCalledTimes(1)
+  })
+
+  it("edits each variant's trigger words", async () => {
+    const { result } = await loadEdit()
+    // Each row shows its own saved words; empty means the pack's apply.
+    expect(result.current.variants.map((v) => v.triggerWords)).toEqual([
+      "dtl_flux",
+      "",
+    ])
+    expect(result.current.dirty).toBe(false)
+
+    act(() => {
+      result.current.updateVariant(result.current.variants[0].key, {
+        triggerWords: "",
+      })
+      result.current.updateVariant(result.current.variants[1].key, {
+        triggerWords: " zdtl, z_sharp ,zdtl ",
+      })
+    })
+    expect(result.current.dirty).toBe(true)
+    await act(async () => {
+      await result.current.handleSave()
+    })
+
+    const payload = lastPayload()
+    // Clearing a row's words hands that arch back to the pack's words.
+    expect(payload.variants[0]).toMatchObject({
+      arch: "flux",
+      filename: "detail_flux_v2.safetensors",
+      triggerWords: [],
+    })
+    expect(payload.variants[1]).toMatchObject({
+      arch: "z-image",
+      filename: "detail_z.safetensors",
+      triggerWords: ["zdtl", "z_sharp"],
+    })
+    // Changing only words never re-resolves a link.
+    expect(host.resolveModelUrl).not.toHaveBeenCalled()
+    expect(payload.triggerWords).toEqual(["dtl, sharp", "crisp"])
+  })
+
+  it("keeps a variant word holding a comma while its text is unchanged", async () => {
+    host.getLora.mockResolvedValue({
+      ...savedPack,
+      variants: [
+        { ...savedPack.variants[0], triggerWords: ["dtl, flux", "crisp"] },
+        savedPack.variants[1],
+      ],
+    })
+    const { result } = await loadEdit()
+    expect(result.current.variants[0].triggerWords).toBe("dtl, flux, crisp")
+    await act(async () => {
+      await result.current.handleSave()
+    })
+    expect(lastPayload().variants[0].triggerWords).toEqual([
+      "dtl, flux",
+      "crisp",
+    ])
+  })
+
+  it("saves trigger words typed on a new variant", async () => {
+    const { result } = await loadEdit()
+    act(() => {
+      result.current.setVariants((rows) => [
+        ...rows,
+        {
+          key: "new",
+          arch: "sdxl",
+          url: "https://cdn.example/detail-sdxl",
+          triggerWords: "dtl_xl",
+        },
+      ])
+    })
+    await act(async () => {
+      await result.current.handleSave()
+    })
+    expect(lastPayload().variants[2]).toEqual({
+      arch: "sdxl",
+      filename: "resolved.safetensors",
+      path: "loras",
+      url: "https://cdn.example/detail-sdxl?resolved",
+      triggerWords: ["dtl_xl"],
+    })
   })
 
   it("writes thumbnail changes only on Save", async () => {

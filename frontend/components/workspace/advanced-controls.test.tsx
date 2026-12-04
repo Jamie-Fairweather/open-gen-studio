@@ -216,6 +216,31 @@ describe("AdvancedControls number validation", () => {
     expect(seen.values.steps).toBe(1)
   })
 
+  it("a slow model's slider reaches past its own default (Krea 2 RAW is 52 steps)", () => {
+    // As Rust sends it for `krea2-raw`: twice the default, so 52 is not clamped.
+    const slow = { ...steps, default: 52, max: 104 }
+    const seen = renderControls([slow], { steps: 52 })
+    const slider = sliderInput("Steps")
+    expect(slider).toHaveAttribute("max", "104")
+    expect(slider).toHaveValue("52")
+    expect(seen.values.steps).toBe(52)
+  })
+
+  it("a sampling control without a range from Rust is a number field, not a slider", () => {
+    const bare = makeControl({
+      id: "steps",
+      type: "number",
+      label: "Steps",
+      default: 52,
+      integer: true,
+    })
+    renderControls([bare], { steps: 52 })
+    expect(screen.queryAllByRole("slider", { hidden: true })).toHaveLength(0)
+    expect(screen.getByText("More")).toBeInTheDocument()
+    // No made-up cap: the Blueprint's own 52 stays.
+    expect(screen.getByLabelText("Steps")).toHaveValue("52")
+  })
+
   it("Flux guidance is a decimal slider in Sampling, not a whole-number box", () => {
     renderControls([seed, guidance], { guidance: 3.5 })
     const slider = sliderInput("Guidance")

@@ -4,6 +4,7 @@ export type {
   BlueprintDetail,
   BlueprintProbe,
   BlueprintProgress,
+  BrokenLoraPack,
   ComfyStatus,
   ComfyUpdateCheck,
   DataDirInfo,
@@ -163,6 +164,7 @@ export type { UninstallSummary } from "./host/blueprints"
 
 export {
   listLoras,
+  listBrokenLoras,
   getLora,
   uninstallLoraVariant,
   saveUserLora,

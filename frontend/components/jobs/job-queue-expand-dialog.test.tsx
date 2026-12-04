@@ -140,6 +140,7 @@ function img(id: string, jobId: string) {
     metadataJson: "{}",
     createdAt: 0,
     favorite: false,
+    category: "image" as const,
   }
 }
 

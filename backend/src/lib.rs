@@ -13,6 +13,7 @@ mod diagnostics;
 mod download;
 mod download_manager;
 mod gallery_export;
+mod gallery_record;
 mod generate;
 mod git;
 mod gpu;

@@ -148,6 +148,7 @@ function props(overrides: Record<string, unknown> = {}) {
     onSaveCivitaiToken: vi.fn(),
     onClearCivitaiToken: vi.fn(),
     gpu: gpuInfo,
+    onRescanGallery: vi.fn(async () => {}),
     ...overrides,
   }
 }

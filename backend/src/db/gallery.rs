@@ -1,13 +1,16 @@
+use std::collections::HashSet;
+
 use rusqlite::types::Value;
 use rusqlite::{params, params_from_iter, OptionalExtension, Row};
 
 use super::data_path::DataRoot;
 use super::{
-    finish_page, now_secs, page_fetch, Db, GalleryBlueprint, GalleryFilter, GalleryItem, PageCursor,
+    finish_page, now_secs, page_fetch, Db, GalleryBlueprint, GalleryFilter, GalleryItem,
+    MediaCategory, PageCursor,
 };
 
 const GALLERY_COLUMNS: &str =
-    "id, job_id, path, thumbnail_path, metadata_json, created_at, favorite";
+    "id, job_id, path, thumbnail_path, metadata_json, created_at, favorite, category";
 
 /// Ids bound per `IN (...)` list: well under SQLite's bound-parameter limit.
 const ID_CHUNK: usize = 500;
@@ -23,17 +26,62 @@ fn gallery_from_row(row: &Row<'_>, root: &DataRoot) -> rusqlite::Result<GalleryI
         metadata_json: row.get(4)?,
         created_at: row.get(5)?,
         favorite: row.get(6)?,
+        category: MediaCategory::parse(&row.get::<_, String>(7)?),
     })
 }
 
-/// A gallery row plus its page cursor; the query selects `rowid` as column 7.
+/// A gallery row plus its page cursor; the query selects `rowid` as column 8.
 fn gallery_page_row(row: &Row<'_>, root: &DataRoot) -> rusqlite::Result<(GalleryItem, PageCursor)> {
     let item = gallery_from_row(row, root)?;
     let cursor = PageCursor {
         at: item.created_at,
-        seq: row.get(7)?,
+        seq: row.get(8)?,
     };
     Ok((item, cursor))
+}
+
+/// A file in the gallery folder that has no row, ready to be recorded with
+/// [`Db::add_found_gallery_items`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundGalleryFile {
+    /// The file's full path.
+    pub path: String,
+    /// Its thumbnail under `previews/`, when one could be written.
+    pub thumbnail_path: Option<String>,
+    /// The record read back from the file (`GalleryMetadata`), or `{}` when it holds none.
+    pub metadata_json: String,
+    /// When it was saved (unix seconds): the file's modified time.
+    pub created_at: i64,
+}
+
+/// How a stored gallery path is compared with a file found on disk: `/` separators, and on
+/// Windows (whose paths ignore case) lower case.
+fn path_key(stored: &str) -> String {
+    let key = stored.replace('\\', "/");
+    if cfg!(windows) {
+        key.to_lowercase()
+    } else {
+        key
+    }
+}
+
+/// The files the gallery rows point at, read once: tells whether a file on disk has a row
+/// without holding the DB while a whole folder is walked.
+#[derive(Debug, Clone)]
+pub struct ListedGalleryFiles {
+    keys: HashSet<String>,
+    root: DataRoot,
+}
+
+impl ListedGalleryFiles {
+    /// True when a gallery row points at `path`, under any spelling of the library folder.
+    pub fn contains(&self, path: &str) -> bool {
+        self.keys.contains(&self.key(path))
+    }
+
+    fn key(&self, path: &str) -> String {
+        path_key(&self.root.store(path))
+    }
 }
 
 /// The FTS5 query for a gallery search box: every word must start a word of the prompt,
@@ -48,19 +96,20 @@ fn prompt_match(query: &str) -> Option<String> {
     (!terms.is_empty()).then(|| terms.join(" "))
 }
 
-/// The SQL for one gallery page and its bound values (the last is the row limit). Every
-/// clause is answered from an index (see migration V9); `favorite = 1` is a literal so
-/// the partial favourites index applies.
-fn gallery_page_query(
-    before: Option<PageCursor>,
-    limit: u32,
-    filter: &GalleryFilter,
-) -> (String, Vec<Value>) {
+/// The `WHERE` clause (empty when nothing narrows) and its bound values for the rows
+/// `filter` keeps, from `before` on when given. Every clause is answered from an index (see
+/// migrations V9 and V13); `favorite = 1` is a literal so the partial favourites index
+/// applies.
+fn gallery_where(before: Option<PageCursor>, filter: &GalleryFilter) -> (String, Vec<Value>) {
     let mut clauses: Vec<&str> = Vec::new();
     let mut args: Vec<Value> = Vec::new();
     if let Some(c) = before {
         clauses.push("(created_at, rowid) < (?, ?)");
         args.extend([Value::Integer(c.at), Value::Integer(c.seq)]);
+    }
+    if let Some(category) = filter.category {
+        clauses.push("category = ?");
+        args.push(Value::Text(category.as_str().to_string()));
     }
     if filter.favorites_only {
         clauses.push("favorite = 1");
@@ -86,6 +135,16 @@ fn gallery_page_query(
     } else {
         format!("WHERE {}", clauses.join(" AND "))
     };
+    (filter_sql, args)
+}
+
+/// The SQL for one gallery page and its bound values (the last is the row limit).
+fn gallery_page_query(
+    before: Option<PageCursor>,
+    limit: u32,
+    filter: &GalleryFilter,
+) -> (String, Vec<Value>) {
+    let (filter_sql, mut args) = gallery_where(before, filter);
     args.push(Value::Integer(page_fetch(limit)));
     let sql = format!(
         "SELECT {GALLERY_COLUMNS}, rowid FROM gallery_items {filter_sql}
@@ -128,6 +187,18 @@ impl Db {
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
         Ok(finish_page(rows, limit))
+    }
+
+    /// How many gallery rows `filter` keeps, across every page.
+    pub fn count_gallery(&self, filter: &GalleryFilter) -> Result<u32, String> {
+        let (filter_sql, args) = gallery_where(None, filter);
+        self.conn
+            .query_row(
+                &format!("SELECT count(*) FROM gallery_items {filter_sql}"),
+                params_from_iter(args),
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())
     }
 
     /// Every Blueprint the gallery holds images from, with the name and category saved on
@@ -196,6 +267,7 @@ impl Db {
         Ok(changed)
     }
 
+    /// Record a newly saved file as a gallery row, dated now.
     pub fn add_gallery_item(
         &self,
         job_id: Option<&str>,
@@ -203,20 +275,65 @@ impl Db {
         thumbnail_path: Option<&str>,
         metadata_json: &str,
     ) -> Result<GalleryItem, String> {
+        self.insert_gallery_item(job_id, path, thumbnail_path, metadata_json, now_secs())
+    }
+
+    /// Record files found in the gallery folder with no row (put back from the Recycle Bin,
+    /// say), in one transaction. Each is dated by its own `created_at`, so it sorts where it
+    /// was, and has no job. A file that has a row by now (or is listed twice) is skipped, so
+    /// a scan never lists one file twice. Returns the rows added.
+    pub fn add_found_gallery_items(
+        &self,
+        found: &[FoundGalleryFile],
+    ) -> Result<Vec<GalleryItem>, String> {
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .map_err(|e| e.to_string())?;
+        let mut listed = self.listed_gallery_files()?;
+        let mut added = Vec::new();
+        for file in found {
+            let key = listed.key(&file.path);
+            if !listed.keys.insert(key) {
+                continue;
+            }
+            added.push(self.insert_gallery_item(
+                None,
+                &file.path,
+                file.thumbnail_path.as_deref(),
+                &file.metadata_json,
+                file.created_at,
+            )?);
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(added)
+    }
+
+    fn insert_gallery_item(
+        &self,
+        job_id: Option<&str>,
+        path: &str,
+        thumbnail_path: Option<&str>,
+        metadata_json: &str,
+        created_at: i64,
+    ) -> Result<GalleryItem, String> {
         let id = uuid::Uuid::new_v4().to_string();
-        let ts = now_secs();
-        self.conn
-            .execute(
+        // The DB works the category out (a generated column): read it back.
+        let category: String = self
+            .conn
+            .query_row(
                 "INSERT INTO gallery_items (id, job_id, path, thumbnail_path, metadata_json, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 RETURNING category",
                 params![
                     id,
                     job_id,
                     self.root.store(path),
                     self.root.store_opt(thumbnail_path),
                     metadata_json,
-                    ts
+                    created_at
                 ],
+                |row| row.get(0),
             )
             .map_err(|e| e.to_string())?;
         Ok(GalleryItem {
@@ -225,8 +342,29 @@ impl Db {
             path: path.into(),
             thumbnail_path: thumbnail_path.map(str::to_string),
             metadata_json: metadata_json.into(),
-            created_at: ts,
+            created_at,
             favorite: false,
+            category: MediaCategory::parse(&category),
+        })
+    }
+
+    /// Every file a gallery row points at, to tell which files in the gallery folder have
+    /// no row.
+    pub fn listed_gallery_files(&self) -> Result<ListedGalleryFiles, String> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT path FROM gallery_items")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        let keys = rows
+            .map(|path| path.map(|p| path_key(&p)))
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        Ok(ListedGalleryFiles {
+            keys,
+            root: self.root.clone(),
         })
     }
 
@@ -847,12 +985,158 @@ mod tests {
         assert_eq!(got, want);
     }
 
+    #[test]
+    fn each_tab_pages_and_counts_on_its_own() {
+        let t = temp_db();
+        let mut images = Vec::new();
+        for i in 0..5 {
+            let id = made(
+                &t.db,
+                serde_json::json!({ "category": "image", "prompt": "fox" }),
+            );
+            set_created(&t.db, &id, 100 - i);
+            images.push(id);
+            // Newer rows of another tab between them never use up an image page.
+            let clip = made(
+                &t.db,
+                serde_json::json!({ "category": "video", "prompt": "fox" }),
+            );
+            set_created(&t.db, &clip, 200 - i);
+        }
+        let song =
+            t.db.add_gallery_item(None, "gallery/a.MP3", None, "{}")
+                .unwrap();
+        assert_eq!(song.category, MediaCategory::Audio, "read back on insert");
+
+        let tab = |category| GalleryFilter {
+            category: Some(category),
+            ..GalleryFilter::default()
+        };
+        let mut got = Vec::new();
+        let mut before = None;
+        loop {
+            let (items, next) =
+                t.db.list_gallery_page(before, 2, &tab(MediaCategory::Image))
+                    .unwrap();
+            assert!(items.iter().all(|i| i.category == MediaCategory::Image));
+            got.extend(ids_of(items));
+            match next {
+                Some(c) => before = Some(c),
+                None => break,
+            }
+        }
+        assert_eq!(got, images);
+
+        assert_eq!(t.db.count_gallery(&tab(MediaCategory::Image)).unwrap(), 5);
+        assert_eq!(t.db.count_gallery(&tab(MediaCategory::Video)).unwrap(), 5);
+        assert_eq!(t.db.count_gallery(&tab(MediaCategory::Audio)).unwrap(), 1);
+        assert_eq!(t.db.count_gallery(&GalleryFilter::default()).unwrap(), 11);
+        // The count follows every other filter too, and never the page cursor.
+        let narrowed = GalleryFilter {
+            query: Some("fox".into()),
+            since: Some(98),
+            ..tab(MediaCategory::Image)
+        };
+        assert_eq!(t.db.count_gallery(&narrowed).unwrap(), 3);
+        t.db.set_gallery_favorite(&images[..2], true).unwrap();
+        let favourites = GalleryFilter {
+            favorites_only: true,
+            ..tab(MediaCategory::Image)
+        };
+        assert_eq!(t.db.count_gallery(&favourites).unwrap(), 2);
+        assert_eq!(
+            t.db.get_gallery_item(&song.id).unwrap().unwrap().category,
+            MediaCategory::Audio
+        );
+    }
+
+    #[test]
+    fn found_files_are_added_once_and_dated_by_their_file() {
+        let t = temp_db();
+        let root = t.dir.to_string_lossy().into_owned();
+        let listed_path = format!("{root}/gallery/2026-01-01/listed.png");
+        t.db.add_gallery_item(None, &listed_path, None, "{}")
+            .unwrap();
+        let file = |name: &str, meta: &str, at: i64| FoundGalleryFile {
+            path: format!("{root}/gallery/2026-01-01/{name}"),
+            thumbnail_path: Some(format!("{root}/previews/2026-01-01/{name}.thumb.jpg")),
+            metadata_json: meta.into(),
+            created_at: at,
+        };
+        let back = file(
+            "back.png",
+            r#"{"prompt":"a fox","blueprintId":"flux","category":"image"}"#,
+            50,
+        );
+        let clip = file("clip.mp4", "{}", 40);
+
+        let added =
+            t.db.add_found_gallery_items(&[
+                back.clone(),
+                file("listed.png", "{}", 1),
+                clip.clone(),
+                back.clone(),
+            ])
+            .unwrap();
+        assert_eq!(added.len(), 2, "a listed file and a repeat are skipped");
+        assert_eq!(added[0].path, back.path);
+        assert_eq!(added[0].created_at, 50);
+        assert_eq!(added[0].job_id, None);
+        assert_eq!(added[1].category, MediaCategory::Video);
+
+        let row = t.db.get_gallery_item(&added[0].id).unwrap().unwrap();
+        assert_eq!(row.metadata_json, back.metadata_json);
+        let slashes = |p: Option<String>| p.map(|p| p.replace('\\', "/"));
+        assert_eq!(
+            slashes(row.thumbnail_path),
+            slashes(back.thumbnail_path.clone())
+        );
+        assert_eq!(search(&t.db, "fox"), vec![added[0].id.clone()]);
+        assert_eq!(
+            matching(
+                &t.db,
+                GalleryFilter {
+                    blueprint_id: Some("flux".into()),
+                    ..GalleryFilter::default()
+                }
+            ),
+            vec![added[0].id.clone()]
+        );
+
+        // Scanning again finds them listed, under any spelling of the library folder.
+        let listed = t.db.listed_gallery_files().unwrap();
+        assert!(listed.contains(&back.path));
+        assert!(listed.contains(&back.path.replace('/', "\\")));
+        assert!(listed.contains(&listed_path));
+        assert!(!listed.contains(&format!("{root}/gallery/new.png")));
+        assert!(t
+            .db
+            .add_found_gallery_items(&[back, clip])
+            .unwrap()
+            .is_empty());
+    }
+
     /// `EXPLAIN QUERY PLAN` detail lines for one gallery page query.
     fn plan(db: &Db, before: Option<PageCursor>, filter: &GalleryFilter) -> Vec<String> {
         let (sql, args) = gallery_page_query(before, 200, filter);
         let mut stmt = db
             .conn
             .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap();
+        stmt.query_map(params_from_iter(args), |row| row.get::<_, String>(3))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    }
+
+    /// `EXPLAIN QUERY PLAN` detail lines for [`Db::count_gallery`] under `filter`.
+    fn count_plan(db: &Db, filter: &GalleryFilter) -> Vec<String> {
+        let (filter_sql, args) = gallery_where(None, filter);
+        let mut stmt = db
+            .conn
+            .prepare(&format!(
+                "EXPLAIN QUERY PLAN SELECT count(*) FROM gallery_items {filter_sql}"
+            ))
             .unwrap();
         stmt.query_map(params_from_iter(args), |row| row.get::<_, String>(3))
             .unwrap()
@@ -884,6 +1168,12 @@ mod tests {
                 ..GalleryFilter::default()
             },
         ];
+        // The rail always asks for one tab, so every filter is also checked with one.
+        let per_tab = cases.iter().map(|f| GalleryFilter {
+            category: Some(MediaCategory::Video),
+            ..f.clone()
+        });
+        let cases: Vec<GalleryFilter> = cases.iter().cloned().chain(per_tab).collect();
         for filter in &cases {
             for before in [None, cursor] {
                 let lines = plan(&t.db, before, filter);
@@ -901,7 +1191,28 @@ mod tests {
                     );
                 }
             }
+            if filter.category.is_some() {
+                let lines = count_plan(&t.db, filter);
+                assert!(
+                    !lines
+                        .iter()
+                        .any(|l| l.starts_with("SCAN gallery_items") && !l.contains("INDEX")),
+                    "{filter:?}: the count scans the table in {lines:?}"
+                );
+            }
         }
+        let tab = plan(
+            &t.db,
+            None,
+            &GalleryFilter {
+                category: Some(MediaCategory::Audio),
+                ..GalleryFilter::default()
+            },
+        );
+        assert!(
+            tab.iter().any(|l| l.contains("gallery_items_category_idx")),
+            "{tab:?}"
+        );
         let fav = plan(
             &t.db,
             None,

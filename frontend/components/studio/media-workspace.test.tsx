@@ -85,6 +85,7 @@ const gallery = {
   onImageToPrompt: vi.fn(),
   openImageToPrompt: vi.fn(),
   hasMore: false,
+  total: 1,
   onLoadMore: vi.fn(async () => false),
 }
 /** Props of the last GalleryPanel render. */
@@ -291,6 +292,7 @@ describe("MediaWorkspace", () => {
     advanced.open = true
     gallery.open = true
     gallery.hasMore = false
+    gallery.total = 1
     advanced.isInstalled = vi.fn(() => false)
     advanced.controlValues = { width: 512, height: 512 }
     stage.batchSlots = []
@@ -499,14 +501,17 @@ describe("MediaWorkspace", () => {
     expect(lightboxProps.onReuseSettings).toBeUndefined()
   })
 
-  it("shows a + on the gallery count while older pages remain", () => {
+  it("counts every image on the tab, older pages still on the host included", () => {
     gallery.hasMore = true
+    gallery.total = 250
     const { rerender } = render(<MediaWorkspace />)
     expect(screen.getByLabelText("Close gallery")).toHaveAttribute(
       "data-count",
-      "1+"
+      "250"
     )
+    expect(galleryProps.total).toBe(250)
     gallery.hasMore = false
+    gallery.total = 1
     rerender(<MediaWorkspace />)
     expect(screen.getByLabelText("Close gallery")).toHaveAttribute(
       "data-count",

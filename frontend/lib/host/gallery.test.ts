@@ -7,7 +7,11 @@ type Commands = typeof import("@/lib/generated/bindings").commands
 const listGalleryCmd = vi.fn<Commands["listGallery"]>(async () => ({
   items: [],
   next: null,
+  total: 0,
 }))
+const rescanGalleryFolderCmd = vi.fn<Commands["rescanGalleryFolder"]>(
+  async () => ({ added: 2, withMetadata: 1 })
+)
 const deleteGalleryItemsCmd = vi.fn<Commands["deleteGalleryItems"]>(
   async () => null
 )
@@ -45,6 +49,7 @@ vi.mock("@/lib/generated/bindings", () => ({
     setGalleryFavorite: (ids: string[], favorite: boolean) =>
       setGalleryFavoriteCmd(ids, favorite),
     listGalleryBlueprints: () => listGalleryBlueprintsCmd(),
+    rescanGalleryFolder: () => rescanGalleryFolderCmd(),
     exportGalleryItems: (ids: string[]) => exportGalleryItemsCmd(ids),
     saveGalleryItemAs: (id: string) => saveGalleryItemAsCmd(id),
     startGalleryDrag: (ids: string[]) => startGalleryDragCmd(ids),
@@ -59,12 +64,12 @@ import {
   deleteGalleryItems,
   exportGalleryItems,
   bumpPackThumbnails,
-  galleryItemCategory,
   gallerySrc,
   listGallery,
   listGalleryBlueprints,
   packThumbnailSrc,
   parseGalleryRecipe,
+  rescanGalleryFolder,
   revealGalleryItem,
   saveGalleryItemAs,
   startGalleryDrag,
@@ -81,6 +86,7 @@ function item(
     metadataJson: "{}",
     createdAt: 0,
     favorite: false,
+    category: "image",
     ...partial,
   }
 }
@@ -97,6 +103,7 @@ describe("parseGalleryRecipe", () => {
       parseGalleryRecipe(
         item({
           path: "a.png",
+          category: "video",
           metadataJson: JSON.stringify({
             blueprintId: "bp",
             blueprintName: "BP",
@@ -181,7 +188,6 @@ describe("parseGalleryRecipe", () => {
       const first = parseGalleryRecipe(row)
       for (let i = 0; i < 50; i++) {
         expect(parseGalleryRecipe(row)).toBe(first)
-        expect(galleryItemCategory(row)).toBe("image")
       }
       expect(parse).toHaveBeenCalledTimes(1)
 
@@ -206,28 +212,20 @@ describe("parseGalleryRecipe", () => {
   })
 })
 
-describe("galleryItemCategory", () => {
-  it("prefers recipe category then extension heuristics", () => {
+describe("recipe category", () => {
+  it("is the row's own tab, never worked out again from the metadata", () => {
+    const meta = JSON.stringify({ prompt: "x" })
+    // The metadata names no tab: the host worked it out from the file type.
     expect(
-      galleryItemCategory(
-        item({
-          path: "x.png",
-          metadataJson: JSON.stringify({
-            category: "audio",
-            values: { seed: 1 },
-          }),
-        })
-      )
-    ).toBe("audio")
-    expect(
-      galleryItemCategory(item({ path: "clip.mp4", metadataJson: "{}" }))
+      parseGalleryRecipe(
+        item({ path: "clip.mp4", category: "video", metadataJson: meta })
+      )?.category
     ).toBe("video")
     expect(
-      galleryItemCategory(item({ path: "t.wav", metadataJson: "{}" }))
+      parseGalleryRecipe(
+        item({ path: "t.wav", category: "audio", metadataJson: meta })
+      )?.category
     ).toBe("audio")
-    expect(
-      galleryItemCategory(item({ path: "p.png", metadataJson: "{}" }))
-    ).toBe("image")
   })
 })
 
@@ -251,11 +249,21 @@ describe("gallery host wrappers", () => {
     expect(listGalleryCmd).toHaveBeenCalledWith(null, 200, null)
     await listGallery({ at: 5, seq: 9 }, 50)
     expect(listGalleryCmd).toHaveBeenCalledWith({ at: 5, seq: 9 }, 50, null)
-    await listGallery(null, 50, { query: "cat", favoritesOnly: true })
-    expect(listGalleryCmd).toHaveBeenCalledWith(null, 50, {
+    await listGallery(null, 50, {
+      category: "video",
       query: "cat",
       favoritesOnly: true,
     })
+    expect(listGalleryCmd).toHaveBeenCalledWith(null, 50, {
+      category: "video",
+      query: "cat",
+      favoritesOnly: true,
+    })
+    await expect(rescanGalleryFolder()).resolves.toEqual({
+      added: 2,
+      withMetadata: 1,
+    })
+    expect(rescanGalleryFolderCmd).toHaveBeenCalledTimes(1)
     await deleteGalleryItems(["a", "b"])
     expect(deleteGalleryItemsCmd).toHaveBeenCalledWith(["a", "b"])
     await setGalleryFavorite(["a"], true)

@@ -71,6 +71,11 @@ type GalleryPanelProps = {
   onUpscale?: (item: GalleryItem) => void
   /** More (older) rows exist on the host than `items` holds. */
   hasMore?: boolean
+  /**
+   * Every image the rail can page to, loaded or not, for the header count. Without
+   * it the count is the loaded rows, with a "+" while more remain.
+   */
+  total?: number
   /** Fetch the next page; resolve true when one loaded. Called as the end scrolls into view. */
   onLoadMore?: () => Promise<boolean> | void
   /** Show the Live ghost tile while a generate job can be followed. */
@@ -581,6 +586,7 @@ export function GalleryPanel({
   onImageToPrompt,
   onUpscale,
   hasMore = false,
+  total,
   onLoadMore,
   showLive = false,
   livePreviewSrc = null,
@@ -815,7 +821,7 @@ export function GalleryPanel({
     <SideRail open={open} side="right" width={SIDE_RAIL_WIDTH}>
       <SideRailHeader
         title={title}
-        count={hasMore ? `${items.length}+` : items.length}
+        count={total ?? (hasMore ? `${items.length}+` : items.length)}
         action={<RevealInExplorerButton onReveal={onReveal} />}
       />
       {onFilterChange ? (

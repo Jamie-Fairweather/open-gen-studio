@@ -167,6 +167,7 @@ export function makeGalleryItem(
     metadataJson: "{}",
     createdAt: 0,
     favorite: false,
+    category: "image",
     ...partial,
   }
 }

@@ -1,4 +1,4 @@
-import type { GalleryFilter } from "@/lib/host"
+import type { GalleryFilter, MediaCategory } from "@/lib/host"
 
 /** The gallery's date choices; each one means "saved on or after the start of that day". */
 export type GalleryDateRange = "any" | "today" | "week" | "month" | "year"
@@ -36,11 +36,14 @@ export function isGalleryFiltered(view: GalleryView): boolean {
   )
 }
 
-/** What `list_gallery` is sent for `view`: null when it narrows nothing. */
-export function toHostFilter(view: GalleryView): GalleryFilter | null {
-  if (!isGalleryFiltered(view)) return null
+/** What `list_gallery` is sent for one tab's rows under `view`. */
+export function toHostFilter(
+  view: GalleryView,
+  category: MediaCategory
+): GalleryFilter {
   const query = view.query?.trim()
   return {
+    category,
     query: query || null,
     blueprintId: view.blueprintId || null,
     since: view.since ?? null,

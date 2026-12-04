@@ -30,6 +30,7 @@ export type {
   GalleryItem,
   GalleryMetadata,
   GalleryPage,
+  GalleryRescan,
   GenerateBatch,
   GenerateParams,
   GpuAdapter,
@@ -51,6 +52,7 @@ export type {
   LoraPack,
   LoraProgress,
   LoraVariantInfo,
+  MediaCategory,
   ModelFileEntry,
   PageCursor,
   PinStatus,
@@ -79,6 +81,7 @@ import type {
   Blueprint,
   BlueprintModelInfo,
   GenerateBatch,
+  MediaCategory,
   ProviderKind,
 } from "@/lib/generated/bindings"
 
@@ -89,8 +92,6 @@ export type BlueprintModelEntry = BlueprintModelInfo
 /** A model host that takes an API token (Hugging Face, CivitAI); any other link has none. */
 export type ModelProvider = ProviderKind
 
-/** Studio media tab — maps to recipe category. */
-export type MediaCategory = "image" | "video" | "audio"
 /** Top-level studio route, including non-media panels. */
 export type StudioTab =
   MediaCategory | "creator" | "downloads" | "tools" | "settings"

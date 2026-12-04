@@ -8,45 +8,28 @@ import type {
   GalleryMetadata,
   GalleryPage,
   GalleryRecipe,
+  GalleryRescan,
   GenerateBatch,
-  MediaCategory,
   PageCursor,
 } from "./types"
-
-type GalleryInfo = { recipe: GalleryRecipe | null; category: MediaCategory }
 
 // Selectors read every row's recipe on every store change, so each row's metadata is
 // parsed once. Rows are never edited in place (a patch swaps in a new object), so the
 // row object is a safe key, and a dropped row frees its entry.
-const infoCache = new WeakMap<GalleryItem, GalleryInfo>()
-
-function galleryInfo(item: GalleryItem): GalleryInfo {
-  let info = infoCache.get(item)
-  if (!info) {
-    const recipe = readRecipe(item.metadataJson)
-    info = { recipe, category: recipe?.category ?? categoryFromPath(item.path) }
-    infoCache.set(item, info)
-  }
-  return info
-}
-
-function categoryFromPath(path: string): MediaCategory {
-  if (/\.(mp4|webm|mov|mkv)$/i.test(path)) return "video"
-  if (/\.(mp3|wav|flac|ogg|m4a|aac)$/i.test(path)) return "audio"
-  return "image"
-}
-
-/** Category for tab-scoped galleries. Defaults via metadata, then file extension. */
-export function galleryItemCategory(item: GalleryItem): MediaCategory {
-  return galleryInfo(item).category
-}
+const recipeCache = new WeakMap<GalleryItem, GalleryRecipe | null>()
 
 /**
  * Regenerate settings from a gallery item, if present. Parsed once per row and
  * shared by every caller, so the result is frozen: copy it before changing it.
+ * Its `category` is the row's own (`GalleryItem.category`, worked out by the host).
  */
 export function parseGalleryRecipe(item: GalleryItem): GalleryRecipe | null {
-  return galleryInfo(item).recipe
+  let recipe = recipeCache.get(item)
+  if (recipe === undefined) {
+    recipe = readRecipe(item)
+    recipeCache.set(item, recipe)
+  }
+  return recipe
 }
 
 /**
@@ -70,9 +53,9 @@ function readBatch(raw: unknown): GenerateBatch | null {
   return Object.freeze({ id, index, count })
 }
 
-function readRecipe(metadataJson: string): GalleryRecipe | null {
+function readRecipe(item: GalleryItem): GalleryRecipe | null {
   try {
-    const meta = JSON.parse(metadataJson) as StoredGalleryMetadata
+    const meta = JSON.parse(item.metadataJson) as StoredGalleryMetadata
     const values =
       meta.values &&
       typeof meta.values === "object" &&
@@ -85,15 +68,6 @@ function readRecipe(metadataJson: string): GalleryRecipe | null {
     const promptFromValues =
       typeof values.prompt === "string" ? values.prompt : undefined
     const prompt = promptFromMeta ?? promptFromValues ?? ""
-
-    const categoryRaw =
-      typeof meta.category === "string" ? meta.category.toLowerCase() : ""
-    const category: MediaCategory =
-      categoryRaw === "video" ||
-      categoryRaw === "audio" ||
-      categoryRaw === "image"
-        ? categoryRaw
-        : "image"
 
     const blueprintId =
       typeof meta.blueprintId === "string" && meta.blueprintId
@@ -108,7 +82,7 @@ function readRecipe(metadataJson: string): GalleryRecipe | null {
       blueprintId,
       blueprintName:
         typeof meta.blueprintName === "string" ? meta.blueprintName : null,
-      category,
+      category: item.category,
       runtime: typeof meta.runtime === "string" ? meta.runtime : null,
       prompt,
       values: Object.freeze(values),
@@ -147,9 +121,9 @@ export const GALLERY_PAGE_SIZE = 200
 
 /**
  * One page of saved generations via `list_gallery`, newest first, narrowed by `filter`
- * (search, Blueprint, dates, favourites; null lists everything). Pass the previous
- * page's `next` as `before` for the page after it, with the same filter; `next` is null
- * on the last page.
+ * (studio tab, search, Blueprint, dates, favourites; null lists everything). Pass the
+ * previous page's `next` as `before` for the page after it, with the same filter; `next`
+ * is null on the last page. `total` counts every row the filter keeps.
  */
 export async function listGallery(
   before: PageCursor | null = null,
@@ -175,6 +149,14 @@ export async function setGalleryFavorite(
 /** Blueprints the gallery holds images from (installed or not), for its filter. */
 export async function listGalleryBlueprints(): Promise<GalleryBlueprint[]> {
   return commands.listGalleryBlueprints()
+}
+
+/**
+ * List the images in the gallery folder that have no gallery row again (deleted, then put
+ * back from the Recycle Bin) via `rescan_gallery_folder`.
+ */
+export async function rescanGalleryFolder(): Promise<GalleryRescan> {
+  return commands.rescanGalleryFolder()
 }
 
 /**

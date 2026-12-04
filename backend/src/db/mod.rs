@@ -9,6 +9,7 @@ mod runtimes;
 mod settings;
 mod types;
 
+pub use gallery::FoundGalleryFile;
 /// Throwaway job DBs for other modules' tests.
 #[cfg(test)]
 pub(crate) use jobs::tests as job_tests;
@@ -25,8 +26,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub use types::{
     DownloadJobRow, DownloadKind, DownloadStatus, DownloadStepKind, DownloadStepRow,
-    GalleryBlueprint, GalleryFilter, GalleryItem, Job, JobKind, JobStatus, PageCursor,
-    RuntimeInstall, RuntimeInstallState, RuntimeStatus,
+    GalleryBlueprint, GalleryFilter, GalleryItem, Job, JobKind, JobStatus, MediaCategory,
+    PageCursor, RuntimeInstall, RuntimeInstallState, RuntimeStatus,
 };
 
 pub struct Db {

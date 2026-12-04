@@ -42,6 +42,7 @@ vi.mock("@/components/studio/media-stage", () => ({
 }))
 
 import { useStudioStore } from "@/components/studio/store"
+import { NO_GALLERY_PAGING } from "@/lib/gallery-pages"
 import { MediaWorkspace } from "./media-workspace"
 
 const COUNT = 5000
@@ -61,6 +62,7 @@ function bigGallery(): GalleryItem[] {
     }),
     createdAt: COUNT - i,
     favorite: false,
+    category: i % 5 === 4 ? "video" : "image",
   }))
 }
 
@@ -76,7 +78,7 @@ describe("gallery with 5,000 images", () => {
       galleryOpen: true,
       gallery: bigGallery(),
       galleryLoaded: true,
-      galleryNext: null,
+      galleryPaging: NO_GALLERY_PAGING,
       selectedGalleryId: null,
       followLive: true,
       livePreviewSrc: null,

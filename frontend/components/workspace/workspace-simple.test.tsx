@@ -385,6 +385,7 @@ describe("workspace simple", () => {
       jobId: null,
       createdAt: 0,
       favorite: false,
+      category: "image" as const,
       metadataJson: JSON.stringify({ prompt: "hi", values: { seed: 1 } }),
     }
     const onSelect = vi.fn()

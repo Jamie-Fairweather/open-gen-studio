@@ -40,7 +40,7 @@ function defaultImpls() {
     packThumbnailSrc: (p: string) => `asset://${p}`,
     parseGalleryRecipe: () => null,
     listBlueprints: async () => [],
-    listGallery: async () => ({ items: [], next: null }),
+    listGallery: async () => ({ items: [], next: null, total: 0 }),
     listJobs: async () => [],
     listJobQueue: async () => ({ seq: 0, items: [] }),
     listDownloads: async () => ({
@@ -190,8 +190,7 @@ function defaultImpls() {
     }),
     cleanStorage: async () => ({ removed: 0, freedBytes: 0, failed: [] }),
     removeAllAppData: async () => {},
-    galleryItemCategory: (item: { path: string }) =>
-      item.path.includes("video") ? ("video" as const) : ("image" as const),
+    rescanGalleryFolder: async () => ({ added: 0, withMetadata: 0 }),
     deleteGalleryItems: async () => {},
     setGalleryFavorite: async () => {},
     listGalleryBlueprints: async () => [],

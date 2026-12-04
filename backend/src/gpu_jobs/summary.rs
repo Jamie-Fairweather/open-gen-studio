@@ -371,6 +371,7 @@ mod tests {
             metadata_json: metadata_json.into(),
             created_at: 0,
             favorite: false,
+            category: crate::db::MediaCategory::Image,
         }
     }
 

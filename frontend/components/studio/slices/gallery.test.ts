@@ -16,6 +16,11 @@ const host = vi.hoisted(() => ({
   listGallery: vi.fn<HostFns["listGallery"]>(async () => ({
     items: [],
     next: null,
+    total: 0,
+  })),
+  rescanGalleryFolder: vi.fn<HostFns["rescanGalleryFolder"]>(async () => ({
+    added: 0,
+    withMetadata: 0,
   })),
   upscaleGalleryImage: vi.fn<HostFns["upscaleGalleryImage"]>(async () =>
     makeJob({ id: "up1", kind: "upscale" })
@@ -50,8 +55,11 @@ import { UNDO_DELETE_MS, isDeletePending } from "@/lib/undo-delete"
 import { notifyHostError } from "@/lib/host-error"
 import { createTestStudioStore } from "@/test/create-test-store"
 import { makeGalleryRecipe, makeJob } from "@/test/fixtures"
+import { NO_GALLERY_PAGING } from "@/lib/gallery-pages"
+import { selectTabGalleryCount } from "../selectors"
+import type { GalleryItem, MediaCategory, PageCursor } from "@/lib/host"
 
-const item = (id: string, createdAt = 0) =>
+const item = (id: string, createdAt = 0, category: MediaCategory = "image") =>
   ({
     id,
     path: `${id}.png`,
@@ -60,7 +68,54 @@ const item = (id: string, createdAt = 0) =>
     metadataJson: "{}",
     createdAt,
     favorite: false,
+    category,
   }) as never
+
+/** A row on the Video tab. */
+const video = (id: string, createdAt = 0) => item(id, createdAt, "video")
+
+type Page = Awaited<ReturnType<HostFns["listGallery"]>>
+
+/** A host page; `total` defaults to just these rows. */
+const page = (
+  items: GalleryItem[],
+  next: PageCursor | null = null,
+  total = items.length
+): Page => ({ items, next, total })
+
+/** Paging where only the Image tab has more to load. */
+const imagePaging = (next: PageCursor | null, unloaded = 0) => ({
+  ...NO_GALLERY_PAGING,
+  image: { next, unloaded },
+})
+
+/**
+ * Answer `list_gallery` for the Image tab with `answers` in order (a promise to
+ * settle later, or an error to throw); every other tab, and the Image tab once they
+ * run out, is empty.
+ */
+function imageAnswers(...answers: Array<Page | Promise<Page> | Error>) {
+  host.listGallery.mockImplementation(async (_before, _limit, filter) => {
+    if (filter?.category !== "image") return page([])
+    const answer = answers.shift() ?? page([])
+    if (answer instanceof Error) throw answer
+    return answer
+  })
+}
+
+/** The `list_gallery` calls made for the Image tab. */
+const imageCalls = () =>
+  host.listGallery.mock.calls.filter(([, , f]) => f?.category === "image")
+
+/** What `list_gallery` is sent for the Image tab under no filter. */
+const imageTab = {
+  category: "image",
+  query: null,
+  blueprintId: null,
+  since: null,
+  until: null,
+  favoritesOnly: false,
+}
 
 /** Click Undo on the most recent toast. */
 function clickUndo() {
@@ -72,6 +127,7 @@ const ids = (store: ReturnType<typeof createTestStudioStore>) =>
 
 beforeEach(() => {
   vi.clearAllMocks()
+  host.listGallery.mockImplementation(async () => page([]))
   blueprintSession.pendingRecipe = null
   studioRefs.livePreviewSrc = "x"
   studioRefs.pendingPreviewSrc = "y"
@@ -118,9 +174,8 @@ describe("gallery delete with undo", () => {
 
   it("picks the next image from the same tab, skipping other categories", () => {
     const store = createTestStudioStore()
-    const video = { ...(item("v", 2) as object), path: "clip-video.mp4" }
     store.setState({
-      gallery: [item("a", 3), video as never, item("c", 1)],
+      gallery: [item("a", 3), video("v", 2), item("c", 1)],
       selectedGalleryId: "a",
     })
     store.getState().handleDeleteGalleryItem("a")
@@ -444,39 +499,76 @@ describe("reuse all settings", () => {
 
 describe("gallery paging", () => {
   const cursor = (seq: number) => ({ at: seq, seq })
-  type Page = Awaited<ReturnType<HostFns["listGallery"]>>
 
-  it("appends the next page, skipping rows it already has, then stops", async () => {
+  it("adds the active tab's next page, skipping rows it already has, then stops", async () => {
     const store = createTestStudioStore()
     store.setState({
-      gallery: [item("n1", 3), item("n2", 2)],
-      galleryNext: cursor(2),
+      studioTab: "image",
+      gallery: [item("n1", 3), video("v", 2), item("n2", 2)],
+      galleryPaging: imagePaging(cursor(2), 2),
     })
-    host.listGallery.mockResolvedValueOnce({
-      items: [item("n2", 2), item("n3", 1)],
-      next: null,
-    })
+    imageAnswers(page([item("n2", 2), item("n3", 1)]))
 
     await expect(store.getState().loadMoreGallery()).resolves.toBe(true)
-    expect(host.listGallery).toHaveBeenCalledWith(cursor(2), 200, null)
-    expect(ids(store)).toEqual(["n1", "n2", "n3"])
-    expect(store.getState().galleryNext).toBeNull()
+    expect(host.listGallery).toHaveBeenCalledWith(cursor(2), 200, imageTab)
+    expect(ids(store)).toEqual(["n1", "v", "n2", "n3"])
+    expect(store.getState().galleryPaging.image).toEqual({
+      next: null,
+      unloaded: 0,
+    })
 
     // Nothing left: no host call.
     await expect(store.getState().loadMoreGallery()).resolves.toBe(false)
     expect(host.listGallery).toHaveBeenCalledTimes(1)
   })
 
-  it("shares one request between overlapping calls", async () => {
+  it("pages each tab on its own and keeps the list newest first", async () => {
     const store = createTestStudioStore()
-    store.setState({ gallery: [item("n1", 2)], galleryNext: cursor(1) })
+    store.setState({
+      studioTab: "video",
+      gallery: [video("v1", 9), item("i1", 8)],
+      galleryPaging: {
+        image: { next: cursor(8), unloaded: 3 },
+        video: { next: cursor(9), unloaded: 1 },
+        audio: { next: null, unloaded: 0 },
+      },
+    })
+    host.listGallery.mockResolvedValueOnce(page([video("v2", 7)]))
+    // No tab given: the active tab's rows.
+    await store.getState().loadMoreGallery()
+    expect(host.listGallery).toHaveBeenLastCalledWith(cursor(9), 200, {
+      ...imageTab,
+      category: "video",
+    })
+    expect(ids(store)).toEqual(["v1", "i1", "v2"])
+    expect(store.getState().galleryPaging.image.next).toEqual(cursor(8))
+
+    host.listGallery.mockResolvedValueOnce(
+      page([item("i2", 7), item("i3", 5)], cursor(5))
+    )
+    await store.getState().loadMoreGallery("image")
+    // Same second: the row listed first stays first.
+    expect(ids(store)).toEqual(["v1", "i1", "v2", "i2", "i3"])
+    expect(store.getState().galleryPaging.image).toEqual({
+      next: cursor(5),
+      unloaded: 1,
+    })
+  })
+
+  it("shares one request between overlapping calls for a tab", async () => {
+    const store = createTestStudioStore()
+    store.setState({
+      studioTab: "image",
+      gallery: [item("n1", 2)],
+      galleryPaging: imagePaging(cursor(1), 1),
+    })
     let resolve!: (page: Page) => void
-    host.listGallery.mockReturnValueOnce(new Promise((r) => (resolve = r)))
+    imageAnswers(new Promise((r) => (resolve = r)))
 
     const first = store.getState().loadMoreGallery()
-    const second = store.getState().loadMoreGallery()
+    const second = store.getState().loadMoreGallery("image")
     expect(second).toBe(first)
-    resolve({ items: [item("n2", 1)], next: null })
+    resolve(page([item("n2", 1)]))
     await first
     expect(host.listGallery).toHaveBeenCalledTimes(1)
     expect(ids(store)).toEqual(["n1", "n2"])
@@ -484,11 +576,18 @@ describe("gallery paging", () => {
 
   it("keeps the cursor and shows one toast when a page fails", async () => {
     const store = createTestStudioStore()
-    store.setState({ gallery: [item("n1")], galleryNext: cursor(1) })
-    host.listGallery.mockRejectedValueOnce(new Error("disk"))
+    store.setState({
+      studioTab: "image",
+      gallery: [item("n1")],
+      galleryPaging: imagePaging(cursor(1), 4),
+    })
+    imageAnswers(new Error("disk"))
 
     await expect(store.getState().loadMoreGallery()).resolves.toBe(false)
-    expect(store.getState().galleryNext).toEqual(cursor(1))
+    expect(store.getState().galleryPaging.image).toEqual({
+      next: cursor(1),
+      unloaded: 4,
+    })
     expect(notifyHostError).toHaveBeenCalledWith(
       withErrorText("disk"),
       "Couldn't load older images",
@@ -498,29 +597,50 @@ describe("gallery paging", () => {
 
   it("drops a page that belongs to a list replaced while it loaded", async () => {
     const store = createTestStudioStore()
-    store.setState({ gallery: [item("n1")], galleryNext: cursor(1) })
+    store.setState({
+      studioTab: "image",
+      gallery: [item("n1")],
+      galleryPaging: imagePaging(cursor(1)),
+    })
     let resolve!: (page: Page) => void
-    host.listGallery.mockReturnValueOnce(new Promise((r) => (resolve = r)))
+    imageAnswers(new Promise((r) => (resolve = r)))
 
     const loading = store.getState().loadMoreGallery()
-    store.setState({ gallery: [item("z")], galleryNext: cursor(9) })
-    resolve({ items: [item("old")], next: null })
+    store.setState({
+      gallery: [item("z")],
+      galleryPaging: imagePaging(cursor(9)),
+    })
+    resolve(page([item("old")]))
     await expect(loading).resolves.toBe(false)
     expect(ids(store)).toEqual(["z"])
-    expect(store.getState().galleryNext).toEqual(cursor(9))
+    expect(store.getState().galleryPaging.image.next).toEqual(cursor(9))
   })
 
-  it("loads pages until a row turns up, or reports it missing", async () => {
+  it("loads pages until a row turns up, the active tab's first, or reports it missing", async () => {
     const store = createTestStudioStore()
-    store.setState({ gallery: [item("n1", 3)], galleryNext: cursor(3) })
+    store.setState({
+      studioTab: "image",
+      gallery: [item("n1", 3)],
+      galleryPaging: {
+        ...imagePaging(cursor(3)),
+        video: { next: cursor(3), unloaded: 1 },
+      },
+    })
     host.listGallery
-      .mockResolvedValueOnce({ items: [item("n2", 2)], next: cursor(2) })
-      .mockResolvedValueOnce({ items: [item("n3", 1)], next: null })
+      .mockResolvedValueOnce(page([item("n2", 2)], cursor(2)))
+      .mockResolvedValueOnce(page([item("n3", 1)]))
+      .mockResolvedValueOnce(page([video("v1", 1)]))
 
     await expect(store.getState().loadGalleryUntil("n2")).resolves.toBe(true)
     expect(host.listGallery).toHaveBeenCalledTimes(1)
+    await expect(store.getState().loadGalleryUntil("v1")).resolves.toBe(true)
+    expect(host.listGallery.mock.calls.map(([, , f]) => f?.category)).toEqual([
+      "image",
+      "image",
+      "video",
+    ])
     await expect(store.getState().loadGalleryUntil("gone")).resolves.toBe(false)
-    expect(ids(store)).toEqual(["n1", "n2", "n3"])
+    expect(ids(store)).toEqual(["n1", "n2", "n3", "v1"])
   })
 
   it("sends a tile's image to Image to Prompt", () => {
@@ -602,10 +722,6 @@ describe("upscale a gallery image", () => {
 })
 
 describe("the image on stage", () => {
-  /** A row on the Video tab (the host mock files anything with "video" in its path there). */
-  const video = (id: string, createdAt: number) =>
-    ({ ...(item(id, createdAt) as object), path: `${id}-video.mp4` }) as never
-
   // Newest first, like the host lists them; "v" is a video, so not on the Image tab.
   const rows = () => [item("a", 4), video("v", 3), item("b", 2), item("c", 1)]
 
@@ -668,24 +784,21 @@ describe("the image on stage", () => {
     store.setState({
       studioTab: "image",
       gallery: [item("a", 9)],
-      galleryNext: { at: 9, seq: 9 },
+      galleryPaging: imagePaging({ at: 9, seq: 9 }, 1),
       selectedGalleryId: "a",
       followLive: false,
     })
-    host.listGallery
-      .mockResolvedValueOnce({
-        items: [video("v", 8)],
-        next: { at: 8, seq: 8 },
-      })
-      .mockResolvedValueOnce({ items: [item("b", 7)], next: null })
+    imageAnswers(page([item("b", 7)]))
     await store.getState().stepStage(1)
-    expect(host.listGallery).toHaveBeenCalledTimes(2)
+    // Only this tab's rows are asked for: no page of another tab's images first.
+    expect(imageCalls()).toHaveLength(1)
+    expect(host.listGallery).toHaveBeenCalledTimes(1)
     expect(store.getState().selectedGalleryId).toBe("b")
 
     // Nothing more anywhere: stays put without asking the host again.
     await store.getState().stepStage(1)
     expect(store.getState().selectedGalleryId).toBe("b")
-    expect(host.listGallery).toHaveBeenCalledTimes(2)
+    expect(host.listGallery).toHaveBeenCalledTimes(1)
   })
 
   it("does not step, or load pages, when the stage shows nothing", async () => {
@@ -693,7 +806,7 @@ describe("the image on stage", () => {
     store.setState({
       studioTab: "image",
       gallery: [item("a")],
-      galleryNext: { at: 1, seq: 1 },
+      galleryPaging: imagePaging({ at: 1, seq: 1 }, 1),
       selectedGalleryId: null,
       followLive: true,
       livePreviewSrc: null,
@@ -706,98 +819,132 @@ describe("the image on stage", () => {
 })
 
 describe("gallery search and filters", () => {
-  type Page = Awaited<ReturnType<HostFns["listGallery"]>>
   const cursor = (seq: number) => ({ at: seq, seq })
 
-  it("loads the first matching page and pages on under the same filter", async () => {
+  it("loads every tab's first matching page and pages on under the same filter", async () => {
     const store = createTestStudioStore()
     store.setState({
+      studioTab: "image",
       gallery: [item("a", 3), item("b", 2)],
-      galleryNext: cursor(2),
+      galleryPaging: imagePaging(cursor(2)),
       selectedGalleryId: "m1",
     })
-    host.listGallery
-      .mockResolvedValueOnce({ items: [item("m1", 3)], next: cursor(3) })
-      .mockResolvedValueOnce({ items: [item("m2", 1)], next: null })
+    host.listGallery.mockImplementation(async (before, _limit, filter) => {
+      if (filter?.category === "video") return page([video("v1", 4)], null, 1)
+      if (filter?.category !== "image") return page([])
+      return before
+        ? page([item("m2", 1)])
+        : page([item("m1", 3)], cursor(3), 5)
+    })
 
     const filter = { query: " castle ", favoritesOnly: true }
-    const sent = {
+    const sent = (category: MediaCategory) => ({
+      category,
       query: "castle",
       blueprintId: null,
       since: null,
       until: null,
       favoritesOnly: true,
-    }
+    })
     await store.getState().setGalleryFilter(filter)
-    expect(host.listGallery).toHaveBeenLastCalledWith(null, 200, sent)
-    expect(ids(store)).toEqual(["m1"])
+    expect(host.listGallery.mock.calls).toEqual([
+      [null, 200, sent("image")],
+      [null, 200, sent("video")],
+      [null, 200, sent("audio")],
+    ])
+    expect(ids(store)).toEqual(["v1", "m1"])
     expect(store.getState().galleryFilter).toBe(filter)
+    expect(store.getState().galleryPaging).toEqual({
+      image: { next: cursor(3), unloaded: 4 },
+      video: { next: null, unloaded: 0 },
+      audio: { next: null, unloaded: 0 },
+    })
 
     await store.getState().loadMoreGallery()
-    expect(host.listGallery).toHaveBeenLastCalledWith(cursor(3), 200, sent)
-    expect(ids(store)).toEqual(["m1", "m2"])
+    expect(host.listGallery).toHaveBeenLastCalledWith(
+      cursor(3),
+      200,
+      sent("image")
+    )
+    expect(ids(store)).toEqual(["v1", "m1", "m2"])
   })
 
-  it("sends no filter when nothing is narrowed (blank search included)", async () => {
+  it("sends only the tab when nothing is narrowed (blank search included)", async () => {
     const store = createTestStudioStore()
     await store.getState().setGalleryFilter({ query: "   " })
-    expect(host.listGallery).toHaveBeenLastCalledWith(null, 200, null)
+    expect(host.listGallery).toHaveBeenCalledWith(null, 200, imageTab)
   })
 
   it("keeps only the newest filter's answer when typing outruns the host", async () => {
     const store = createTestStudioStore()
     let slow!: (page: Page) => void
-    host.listGallery
-      .mockReturnValueOnce(new Promise((r) => (slow = r)))
-      .mockResolvedValueOnce({ items: [item("cat", 1)], next: null })
+    imageAnswers(new Promise((r) => (slow = r)), page([item("cat", 1)]))
 
     const first = store.getState().setGalleryFilter({ query: "ca" })
     await store.getState().setGalleryFilter({ query: "cat" })
-    slow({ items: [item("car", 2)], next: cursor(2) })
+    slow(page([item("car", 2)], cursor(2)))
     await first
     expect(ids(store)).toEqual(["cat"])
-    expect(store.getState().galleryNext).toBeNull()
+    expect(store.getState().galleryPaging.image.next).toBeNull()
   })
 
   it("stops paging the old list as soon as the filter changes", async () => {
     const store = createTestStudioStore()
-    store.setState({ gallery: [item("a", 2)], galleryNext: cursor(2) })
-    host.listGallery.mockReturnValueOnce(new Promise(() => {}))
+    store.setState({
+      studioTab: "image",
+      gallery: [item("a", 2)],
+      galleryPaging: imagePaging(cursor(2)),
+    })
+    host.listGallery.mockReturnValue(new Promise(() => {}))
     void store.getState().setGalleryFilter({ favoritesOnly: true })
     await expect(store.getState().loadMoreGallery()).resolves.toBe(false)
-    expect(host.listGallery).toHaveBeenCalledTimes(1)
+    // Only the new filter's first pages were asked for.
+    expect(
+      host.listGallery.mock.calls.every(([before]) => before === null)
+    ).toBe(true)
   })
 
   it("drops an older page that lands after the filter changed", async () => {
     const store = createTestStudioStore()
-    store.setState({ gallery: [item("a", 2)], galleryNext: cursor(2) })
+    store.setState({
+      studioTab: "image",
+      gallery: [item("a", 2)],
+      galleryPaging: imagePaging(cursor(2)),
+    })
     let older!: (page: Page) => void
-    host.listGallery
-      .mockReturnValueOnce(new Promise((r) => (older = r)))
-      .mockResolvedValueOnce({ items: [item("f", 1)], next: cursor(1) })
+    imageAnswers(
+      new Promise((r) => (older = r)),
+      page([item("f", 1)], cursor(1))
+    )
 
     const paging = store.getState().loadMoreGallery()
     await store.getState().setGalleryFilter({ favoritesOnly: true })
-    older({ items: [item("old", 1)], next: null })
+    older(page([item("old", 1)]))
     await expect(paging).resolves.toBe(false)
     expect(ids(store)).toEqual(["f"])
-    expect(store.getState().galleryNext).toEqual(cursor(1))
+    expect(store.getState().galleryPaging.image.next).toEqual(cursor(1))
   })
 
   it("moves the stage to the top match when its image is filtered out", async () => {
     const store = createTestStudioStore()
-    store.setState({ gallery: [item("a", 3)], selectedGalleryId: "a" })
-    const video = { ...(item("v", 5) as object), path: "clip-video.mp4" }
-    host.listGallery.mockResolvedValueOnce({
-      items: [video as never, item("m", 4)],
-      next: null,
+    store.setState({
+      studioTab: "image",
+      gallery: [item("a", 3)],
+      selectedGalleryId: "a",
     })
+    host.listGallery.mockImplementation(async (_b, _l, filter) =>
+      filter?.category === "video"
+        ? page([video("v", 5)])
+        : filter?.category === "image"
+          ? page([item("m", 4)])
+          : page([])
+    )
     await store.getState().setGalleryFilter({ query: "m" })
     // The top match on this (image) tab, not the video above it.
     expect(store.getState().selectedGalleryId).toBe("m")
 
     // No match at all: the selection stays for when the filter is cleared.
-    host.listGallery.mockResolvedValueOnce({ items: [], next: null })
+    host.listGallery.mockImplementation(async () => page([]))
     await store.getState().setGalleryFilter({ query: "zzz" })
     expect(store.getState().selectedGalleryId).toBe("m")
   })
@@ -808,10 +955,7 @@ describe("gallery search and filters", () => {
       const store = createTestStudioStore()
       store.setState({ gallery: [item("a", 2), item("b", 1)] })
       store.getState().handleDeleteGalleryItem("a")
-      host.listGallery.mockResolvedValueOnce({
-        items: [item("a", 2), item("b", 1)],
-        next: null,
-      })
+      imageAnswers(page([item("a", 2), item("b", 1)]))
       await store.getState().setGalleryFilter({ query: "x" })
       expect(ids(store)).toEqual(["b"])
       // Let the delete finish so no other test sees it pending.
@@ -823,7 +967,7 @@ describe("gallery search and filters", () => {
 
   it("says so when the search fails", async () => {
     const store = createTestStudioStore()
-    host.listGallery.mockRejectedValueOnce(new Error("db locked"))
+    imageAnswers(new Error("db locked"))
     await store.getState().setGalleryFilter({ query: "x" })
     expect(notifyHostError).toHaveBeenCalledWith(
       expect.any(Error),
@@ -1070,5 +1214,114 @@ describe("drag-out", () => {
       expect.any(Error),
       "Couldn't drag the image out"
     )
+  })
+})
+
+describe("rescan gallery folder", () => {
+  it("reloads the gallery and says how many came back, with or without prompts", async () => {
+    const store = createTestStudioStore()
+    const filter = { favoritesOnly: true }
+    store.setState({ studioTab: "image", galleryFilter: filter })
+    host.rescanGalleryFolder.mockResolvedValueOnce({
+      added: 3,
+      withMetadata: 1,
+    })
+    imageAnswers(page([item("back", 5), item("kept", 4)], null, 2))
+
+    await store.getState().handleRescanGalleryFolder()
+    expect(ids(store)).toEqual(["back", "kept"])
+    // Reloaded under the filter the gallery shows.
+    expect(store.getState().galleryFilter).toBe(filter)
+    expect(host.listGallery).toHaveBeenCalledWith(
+      null,
+      200,
+      expect.objectContaining({ category: "image", favoritesOnly: true })
+    )
+    expect(notifySuccess).toHaveBeenCalledWith(
+      "Added 3 images back to the gallery",
+      "2 images had no prompt saved in the file and show without one.",
+      "gallery-rescan"
+    )
+
+    host.rescanGalleryFolder.mockResolvedValueOnce({
+      added: 1,
+      withMetadata: 1,
+    })
+    await store.getState().handleRescanGalleryFolder()
+    expect(notifySuccess).toHaveBeenLastCalledWith(
+      "Added 1 image back to the gallery",
+      "With its prompt and settings.",
+      "gallery-rescan"
+    )
+
+    host.rescanGalleryFolder.mockResolvedValueOnce({
+      added: 2,
+      withMetadata: 0,
+    })
+    await store.getState().handleRescanGalleryFolder()
+    expect(notifySuccess).toHaveBeenLastCalledWith(
+      "Added 2 images back to the gallery",
+      "Their prompts weren't saved in the files, so they show without them.",
+      "gallery-rescan"
+    )
+  })
+
+  it("leaves the gallery alone when nothing was missing", async () => {
+    const store = createTestStudioStore()
+    store.setState({ gallery: [item("a", 1)] })
+    await store.getState().handleRescanGalleryFolder()
+    expect(host.listGallery).not.toHaveBeenCalled()
+    expect(ids(store)).toEqual(["a"])
+    expect(notifyInfo).toHaveBeenCalledWith(
+      "Nothing to add",
+      "Every image in the gallery folder is already in the gallery.",
+      "gallery-rescan"
+    )
+  })
+
+  it("says so when the rescan fails", async () => {
+    const store = createTestStudioStore()
+    host.rescanGalleryFolder.mockRejectedValueOnce(new Error("access denied"))
+    await store.getState().handleRescanGalleryFolder()
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("access denied"),
+      "Couldn't rescan the gallery folder"
+    )
+    expect(notifySuccess).not.toHaveBeenCalled()
+  })
+})
+
+describe("the gallery count", () => {
+  it("counts the tab's loaded rows plus those still on the host, through deletes and new images", async () => {
+    vi.useFakeTimers()
+    try {
+      const store = createTestStudioStore()
+      store.setState({
+        studioTab: "image",
+        gallery: [item("a", 3), video("v", 2), item("b", 1)],
+        galleryPaging: imagePaging({ at: 1, seq: 1 }, 40),
+        followLive: false,
+      })
+      const count = () => selectTabGalleryCount(store.getState())
+      expect(count()).toBe(42)
+
+      store.getState().handleDeleteGalleryItem("a")
+      expect(count()).toBe(41)
+      clickUndo()
+      expect(count()).toBe(42)
+
+      store.getState().ingestGalleryItem(item("new", 9))
+      expect(count()).toBe(43)
+      // Another tab's new image counts there, not here.
+      store.getState().ingestGalleryItem(video("clip", 10))
+      expect(count()).toBe(43)
+      store.setState({ studioTab: "video" })
+      expect(count()).toBe(2)
+      // No gallery on Settings.
+      store.setState({ studioTab: "settings" })
+      expect(count()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

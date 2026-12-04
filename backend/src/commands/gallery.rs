@@ -1,13 +1,15 @@
 use super::state::AppState;
 use super::util::run_blocking;
 use crate::blueprints::{open_path_in_os, path_for_asset_protocol};
-use crate::db::{GalleryBlueprint, GalleryFilter, GalleryItem, PageCursor};
+use crate::db::{FoundGalleryFile, GalleryBlueprint, GalleryFilter, GalleryItem, PageCursor};
 use crate::gallery_export::{self, ExportBody};
+use crate::gallery_record;
 use crate::generate::{self, ensure_under_gallery};
-use crate::ipc::{GalleryDeleted, GalleryExport, GalleryPage, GalleryUpdated};
+use crate::ipc::{GalleryDeleted, GalleryExport, GalleryPage, GalleryRescan, GalleryUpdated};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 use tauri::{AppHandle, Manager, State};
 use tauri_specta::Event;
 
@@ -111,9 +113,10 @@ fn list_gallery_items(
     limit: u32,
     filter: &GalleryFilter,
 ) -> Result<GalleryPage, String> {
-    let (mut items, next) = {
+    let (mut items, next, total) = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
-        db.list_gallery_page(before, limit, filter)?
+        let (items, next) = db.list_gallery_page(before, limit, filter)?;
+        (items, next, db.count_gallery(filter)?)
     };
     let _ = repair_stale_gallery_paths(app, &mut items);
     // Return DB rows immediately; decode/migrate thumbs off the critical path.
@@ -139,7 +142,61 @@ fn list_gallery_items(
             }
         }
     });
-    Ok(GalleryPage { items, next })
+    Ok(GalleryPage { items, next, total })
+}
+
+/// Look through the gallery folder for images with no gallery row (deleted, then put back
+/// from the Recycle Bin) and list them again, each dated by its file. An image saved with
+/// its record gets its prompt and settings back; any other lists with no prompt.
+#[tauri::command]
+#[specta::specta]
+pub async fn rescan_gallery_folder(app: AppHandle) -> Result<GalleryRescan, String> {
+    run_blocking(move || rescan_gallery(&app, &app.state::<AppState>())).await
+}
+
+fn rescan_gallery(app: &AppHandle, state: &AppState) -> Result<GalleryRescan, String> {
+    let dir = gallery_root(app)?;
+    let listed = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.listed_gallery_files()?
+    };
+    // Walking the folder, reading each file and writing its thumbnail happen outside the
+    // lock; the insert checks again for rows added meanwhile.
+    let unlisted = gallery_record::find_unlisted(
+        &dir,
+        |path| listed.contains(&path.to_string_lossy()),
+        SystemTime::now(),
+    );
+    let found: Vec<FoundGalleryFile> = unlisted
+        .into_iter()
+        .map(|file| {
+            let record = gallery_record::read_record(&file.path);
+            let thumbnail_path = generate::write_gallery_thumbnail(app, &file.path)
+                .ok()
+                .map(|p| p.display().to_string());
+            FoundGalleryFile {
+                path: file.path.display().to_string(),
+                thumbnail_path,
+                metadata_json: record.unwrap_or_else(|| "{}".into()),
+                created_at: file.modified,
+            }
+        })
+        .collect();
+    let added = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.add_found_gallery_items(&found)?
+    };
+    let with_metadata = added.iter().filter(|i| i.metadata_json != "{}").count();
+    if !added.is_empty() {
+        log::info!(
+            "gallery rescan added {} image(s), {with_metadata} with their record",
+            added.len()
+        );
+    }
+    Ok(GalleryRescan {
+        added: added.len() as u32,
+        with_metadata: with_metadata as u32,
+    })
 }
 
 /// The only folders a gallery delete may remove files from: `gallery/` (images) and
@@ -682,6 +739,7 @@ mod tests {
             metadata_json: "{}".into(),
             created_at: 0,
             favorite: false,
+            category: crate::db::MediaCategory::Image,
         }
     }
 
@@ -775,6 +833,7 @@ mod tests {
             metadata_json: "{}".into(),
             created_at: 0,
             favorite: false,
+            category: crate::db::MediaCategory::Image,
         };
 
         remove_gallery_files_with(&item, &roots, |_| Ok(()));
@@ -804,6 +863,7 @@ mod tests {
             metadata_json: "{}".into(),
             created_at: 0,
             favorite: false,
+            category: crate::db::MediaCategory::Image,
         };
         let trashed = RefCell::new(Vec::new());
 

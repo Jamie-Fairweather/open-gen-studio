@@ -199,9 +199,7 @@ export function MediaWorkspace() {
             side="right"
             open={gallery.open}
             offset={stage.sideRailWidth}
-            count={
-              gallery.hasMore ? `${tabGallery.length}+` : tabGallery.length
-            }
+            count={gallery.total}
             icon={<ImagesIcon className="size-3.5 opacity-90" />}
             onClick={() => gallery.setOpen(!gallery.open)}
             aria-label={gallery.open ? "Close gallery" : "Open gallery"}
@@ -228,6 +226,7 @@ export function MediaWorkspace() {
             onImageToPrompt={gallery.onImageToPrompt}
             onUpscale={studioTab === "image" ? gallery.onUpscale : undefined}
             hasMore={gallery.hasMore}
+            total={gallery.total}
             onLoadMore={gallery.onLoadMore}
             filter={gallery.filter}
             onFilterChange={gallery.onFilterChange}

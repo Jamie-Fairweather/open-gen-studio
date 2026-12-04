@@ -3,7 +3,7 @@
 //! allows it.
 
 mod parameters;
-mod png_text;
+pub(crate) mod png_text;
 
 use crate::db::{Db, GalleryItem, SettingKey};
 use std::fs;
@@ -232,6 +232,7 @@ mod tests {
             metadata_json: metadata.into(),
             created_at: 0,
             favorite: false,
+            category: crate::db::MediaCategory::Image,
         }
     }
 

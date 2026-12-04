@@ -107,6 +107,8 @@ export const commands = {
     } | null,
     limit: number | null,
     filter: {
+      /**  Only rows of this studio tab. */
+      category?: MediaCategory | null
       /**
        *  Words the prompt must hold, each matched as the start of a word, in any order and
        *  any case ("red ca" finds "a red car"). Blank means any prompt.
@@ -140,6 +142,13 @@ export const commands = {
    */
   listGalleryBlueprints: () =>
     __TAURI_INVOKE<GalleryBlueprint[]>("list_gallery_blueprints"),
+  /**
+   *  Look through the gallery folder for images with no gallery row (deleted, then put back
+   *  from the Recycle Bin) and list them again, each dated by its file. An image saved with
+   *  its record gets its prompt and settings back; any other lists with no prompt.
+   */
+  rescanGalleryFolder: () =>
+    __TAURI_INVOKE<GalleryRescan>("rescan_gallery_folder"),
   /**
    *  Copy the gallery images in `ids` (full resolution, as saved) into a folder the user
    *  picks. `None` when the picker is cancelled. Nothing in that folder is overwritten: a
@@ -1056,6 +1065,8 @@ export type GalleryExport = {
  *  (all empty) lists every row. Each one is answered from an index, never a full scan.
  */
 export type GalleryFilter = {
+  /**  Only rows of this studio tab. */
+  category?: MediaCategory | null
   /**
    *  Words the prompt must hold, each matched as the start of a word, in any order and
    *  any case ("red ca" finds "a red car"). Blank means any prompt.
@@ -1080,6 +1091,11 @@ export type GalleryItem = {
   createdAt: number
   /**  Starred by the user; the gallery can show only these. */
   favorite: boolean
+  /**
+   *  The studio tab the row shows on: the category its metadata names, else the one its
+   *  file type implies. Read from the DB, so every screen and filter agrees on it.
+   */
+  category: MediaCategory
 }
 
 /**
@@ -1125,6 +1141,22 @@ export type GalleryPage = {
   items: GalleryItem[]
   /**  Pass back as `before` for the next page; `None` on the last page. */
   next: PageCursor | null
+  /**
+   *  Rows the filter keeps across every page (not only from `before` on), for an exact
+   *  count while older pages are still unloaded.
+   */
+  total: number
+}
+
+/**  What `rescan_gallery_folder` found in the gallery folder. */
+export type GalleryRescan = {
+  /**  Files that had no gallery row and were added back. */
+  added: number
+  /**
+   *  Of those, how many held the prompt and settings they were made with (the rest list
+   *  with no prompt, as files from elsewhere do).
+   */
+  withMetadata: number
 }
 
 /**
@@ -1468,8 +1500,9 @@ export type LaunchOptions = {
    */
   cudaDevice: number | null
   /**
-   *  `--disable-metadata`: saved PNGs don't carry the prompt and node graph. The gallery
-   *  keeps its own copy in the library, so Reuse and the info panel still work.
+   *  `--disable-metadata`: saved PNGs don't carry the prompt and node graph, nor the record
+   *  the app writes into gallery images (`gallery_record`). The gallery keeps its own copy in
+   *  the library, so Reuse and the info panel still work.
    */
   disableMetadata: boolean
 }
@@ -1543,6 +1576,18 @@ export type LoraVariantInfo = {
 
 /**  `loras://updated` payload: the id of a LoRA pack that was installed, saved or removed. */
 export type LorasUpdated = string
+
+/**
+ *  Which studio tab a gallery row belongs to. `gallery_items.category` holds
+ *  [`MediaCategory::as_str`], worked out by the DB from the row (see migration V13).
+ */
+export type MediaCategory =
+  /**  Still images. */
+  | "image"
+  /**  Video clips. */
+  | "video"
+  /**  Audio clips. */
+  | "audio"
 
 export type ModelEntry = {
   filename: string

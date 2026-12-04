@@ -21,7 +21,6 @@ import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Textarea } from "@/components/ui/textarea"
 import {
-  galleryItemCategory,
   gallerySrc,
   isTauri,
   pasteToolImage,
@@ -37,7 +36,7 @@ import { cn } from "@/lib/utils"
 const GALLERY_PAGE = 24
 
 function isImage(item: GalleryItem): boolean {
-  return galleryItemCategory(item) === "image"
+  return item.category === "image"
 }
 
 /**
@@ -47,7 +46,7 @@ function isImage(item: GalleryItem): boolean {
  */
 export function ImageToPromptPanel() {
   const gallery = useStudioStore((s) => s.gallery)
-  const galleryNext = useStudioStore((s) => s.galleryNext)
+  const galleryNext = useStudioStore((s) => s.galleryPaging.image.next)
   const loadMoreGallery = useStudioStore((s) => s.loadMoreGallery)
   const consumeToolsHandoff = useStudioStore((s) => s.consumeToolsHandoff)
   const state = useStudioStore((s) => s.imageToPrompt)
@@ -166,9 +165,9 @@ export function ImageToPromptPanel() {
       // Videos don't count: keep loading pages until there are enough images, or no more.
       while (
         useStudioStore.getState().gallery.filter(isImage).length < want &&
-        useStudioStore.getState().galleryNext
+        useStudioStore.getState().galleryPaging.image.next
       ) {
-        if (!(await loadMoreGallery())) break
+        if (!(await loadMoreGallery("image"))) break
       }
     } finally {
       setLoadingMore(false)

@@ -128,8 +128,11 @@ fn categories(library: &Path, external: &[PathBuf]) -> Vec<StorageCategory> {
         Some(c) => c.bytes += bytes,
         None => out.push(StorageCategory { kind, bytes }),
     };
+    // The user's own folders (a home-folder library's `downloads`) aren't counted.
     for name in MIGRATE_NAMES {
-        add(category_of(name), scan::tree_size(&library.join(name)));
+        if let Some(entry) = app_paths::library_entry(library, name) {
+            add(category_of(name), scan::tree_size(&entry));
+        }
     }
     for tree in external {
         add(StorageCategoryKind::Runtime, scan::tree_size(tree));
@@ -179,8 +182,14 @@ fn stale_partials(app: &AppHandle, library: &Path) -> Result<Vec<Doomed>, String
             keys(&[DownloadStatus::Paused])?,
         )
     };
-    let mut parts = scan::part_files(&library.join("models"));
-    parts.extend(scan::part_files(&library.join("downloads")));
+    // Never the user's own Downloads (a home-folder library's `downloads`): its `.part`
+    // files are a browser's.
+    let mut parts = Vec::new();
+    for name in ["models", "downloads"] {
+        if let Some(entry) = app_paths::library_entry(library, name) {
+            parts.extend(scan::part_files(&entry));
+        }
+    }
     Ok(
         scan::stale_parts(parts, &active, &paused, SystemTime::now())
             .into_iter()

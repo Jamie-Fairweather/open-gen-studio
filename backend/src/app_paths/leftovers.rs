@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// File under the locator listing the old copies.
-const LEFTOVERS_FILE: &str = "move-leftovers.json";
+pub(super) const LEFTOVERS_FILE: &str = "move-leftovers.json";
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct LeftoverList {

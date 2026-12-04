@@ -10,6 +10,7 @@ import type { JobQueueItem } from "@/lib/host"
 import { cn } from "@/lib/utils"
 import {
   BLOCKED_BY_PAUSED_HINT,
+  jobActionLabel,
   statusLabel,
 } from "@/components/jobs/queue-labels"
 
@@ -123,7 +124,7 @@ export function SortableChip({
           <button
             type="button"
             className="text-muted-foreground hover:text-foreground"
-            aria-label="Drag to reorder"
+            aria-label={jobActionLabel("Drag to reorder", item)}
             {...attributes}
             {...listeners}
           >
@@ -185,7 +186,7 @@ export function SortableChip({
               size="icon-xs"
               variant="ghost"
               className="size-6"
-              aria-label="Pause job"
+              aria-label={jobActionLabel("Pause job", item)}
               onClick={onPause}
             >
               <PauseIcon className="size-3" />
@@ -198,7 +199,7 @@ export function SortableChip({
               size="icon-xs"
               variant="ghost"
               className="size-6"
-              aria-label="Resume job"
+              aria-label={jobActionLabel("Resume job", item)}
               onClick={onResume}
             >
               <PlayIcon className="size-3" />
@@ -213,7 +214,10 @@ export function SortableChip({
             size="icon-xs"
             variant="ghost"
             className="size-6 text-muted-foreground hover:text-foreground"
-            aria-label={running || paused ? "Cancel job" : "Remove from queue"}
+            aria-label={jobActionLabel(
+              running || paused ? "Cancel job" : "Remove from queue",
+              item
+            )}
             disabled={stopping === "cancel"}
             onClick={onCancel}
           >

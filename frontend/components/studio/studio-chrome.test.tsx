@@ -56,12 +56,14 @@ vi.mock("next/link", () => ({
     children,
     href,
     onNavigate,
-  }: {
+    ...rest
+  }: React.AnchorHTMLAttributes<HTMLAnchorElement> & {
     children: React.ReactNode
     href: string
     onNavigate?: (e: { preventDefault: () => void }) => void
   }) => (
     <a
+      {...rest}
       href={href}
       onClick={(e) => {
         e.preventDefault()
@@ -105,8 +107,19 @@ describe("StudioChrome", () => {
         <span>kid</span>
       </StudioChrome>
     )
-    expect(screen.getByLabelText("Download in progress")).toBeInTheDocument()
+    // The dot's meaning is part of the Downloads link's name, not a label on a bare span.
+    expect(
+      screen.getByRole("link", { name: "Downloads (download in progress)" })
+    ).toBeInTheDocument()
     expect(screen.getByText("Video")).toBeInTheDocument()
+    // The open media tab says so to screen readers, not just with its underline.
+    expect(screen.getByRole("link", { name: "Image" })).toHaveAttribute(
+      "aria-current",
+      "page"
+    )
+    expect(screen.getByRole("link", { name: "Video" })).not.toHaveAttribute(
+      "aria-current"
+    )
 
     // A paused download still waits on the user, so the dot stays.
     state.downloadSnapshot = {
@@ -119,7 +132,17 @@ describe("StudioChrome", () => {
         <span>kid</span>
       </StudioChrome>
     )
-    expect(screen.getByLabelText("Download in progress")).toBeInTheDocument()
+    expect(
+      screen.getByRole("link", { name: "Downloads (download in progress)" })
+    ).toBeInTheDocument()
+
+    state.downloadSnapshot = { active: null, paused: [], queued: [] }
+    rerender(
+      <StudioChrome>
+        <span>kid</span>
+      </StudioChrome>
+    )
+    expect(screen.getByRole("link", { name: "Downloads" })).toBeInTheDocument()
 
     state.studioTab = "tools"
     state.downloadSnapshot = {

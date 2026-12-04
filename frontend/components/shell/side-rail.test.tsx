@@ -86,4 +86,50 @@ describe("side-rail", () => {
     )
     expect(screen.getByText("closed-left")).toBeInTheDocument()
   })
+
+  it("takes a closed rail out of the tab order and the accessibility tree", () => {
+    const { rerender } = render(
+      <SideRail open side="right">
+        <button type="button">Delete image</button>
+      </SideRail>
+    )
+    const rail = screen.getByRole("complementary")
+    expect(rail).not.toHaveAttribute("inert")
+    expect(rail).not.toHaveAttribute("aria-hidden")
+
+    rerender(
+      <SideRail open={false} side="right">
+        <button type="button">Delete image</button>
+      </SideRail>
+    )
+    // `inert` drops the hidden buttons from Tab and from screen readers in one go.
+    expect(rail).toHaveAttribute("inert")
+  })
+
+  it("tells assistive tech whether its rail is open", () => {
+    const { rerender } = render(
+      <SideRailHandle
+        side="left"
+        open={false}
+        offset="20rem"
+        icon={<span />}
+        aria-label="Open advanced"
+      />
+    )
+    expect(
+      screen.getByRole("button", { name: "Open advanced" })
+    ).toHaveAttribute("aria-expanded", "false")
+    rerender(
+      <SideRailHandle
+        side="left"
+        open
+        offset="20rem"
+        icon={<span />}
+        aria-label="Close advanced"
+      />
+    )
+    expect(
+      screen.getByRole("button", { name: "Close advanced" })
+    ).toHaveAttribute("aria-expanded", "true")
+  })
 })

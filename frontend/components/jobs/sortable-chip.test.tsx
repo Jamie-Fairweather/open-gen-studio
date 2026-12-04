@@ -71,9 +71,9 @@ describe("SortableChip", () => {
         onCancel={onCancel}
       />
     )
-    expect(screen.getByLabelText("Drag to reorder")).toBeTruthy()
+    expect(screen.getByLabelText(/^Drag to reorder, /)).toBeTruthy()
     expect(screen.getByText("Waiting")).toBeTruthy()
-    await user.click(screen.getByLabelText("Remove from queue"))
+    await user.click(screen.getByLabelText(/^Remove from queue, /))
     expect(onCancel).toHaveBeenCalled()
 
     rerender(
@@ -89,9 +89,9 @@ describe("SortableChip", () => {
       />
     )
     expect(screen.getByText("2/10")).toBeTruthy()
-    await user.click(screen.getByLabelText("Pause job"))
+    await user.click(screen.getByLabelText(/^Pause job, /))
     expect(onPause).toHaveBeenCalled()
-    await user.click(screen.getByLabelText("Cancel job"))
+    await user.click(screen.getByLabelText(/^Cancel job, /))
 
     rerender(
       <SortableChip
@@ -106,7 +106,7 @@ describe("SortableChip", () => {
       />
     )
     expect(screen.getByText("Paused")).toBeTruthy()
-    await user.click(screen.getByLabelText("Resume job"))
+    await user.click(screen.getByLabelText(/^Resume job, /))
     expect(onResume).toHaveBeenCalled()
   })
 
@@ -131,16 +131,16 @@ describe("SortableChip", () => {
       chip(base({ status: "running", stopping: "pause" }))
     )
     expect(screen.getByText("Pausing…")).toBeTruthy()
-    expect(screen.queryByLabelText("Pause job")).toBeNull()
+    expect(screen.queryByLabelText(/^Pause job, /)).toBeNull()
     // Cancel still works while it pauses (cancel wins).
-    await user.click(screen.getByLabelText("Cancel job"))
+    await user.click(screen.getByLabelText(/^Cancel job, /))
     expect(onCancel).toHaveBeenCalledTimes(1)
 
     rerender(chip(base({ status: "running", stopping: "cancel" })))
     expect(screen.getByText("Cancelling…")).toBeTruthy()
-    expect(screen.queryByLabelText("Pause job")).toBeNull()
+    expect(screen.queryByLabelText(/^Pause job, /)).toBeNull()
     expect(
-      (screen.getByLabelText("Cancel job") as HTMLButtonElement).disabled
+      (screen.getByLabelText(/^Cancel job, /) as HTMLButtonElement).disabled
     ).toBe(true)
   })
 
@@ -163,8 +163,8 @@ describe("SortableChip", () => {
     expect(screen.getByText("Blocked")).toBeTruthy()
     expect(screen.getByText("by paused job")).toBeTruthy()
     // Still a waiting job: it can be dragged and removed.
-    expect(screen.getByLabelText("Drag to reorder")).toBeTruthy()
-    expect(screen.getByLabelText("Remove from queue")).toBeTruthy()
+    expect(screen.getByLabelText(/^Drag to reorder, /)).toBeTruthy()
+    expect(screen.getByLabelText(/^Remove from queue, /)).toBeTruthy()
   })
 
   it("applies dragging styles", () => {

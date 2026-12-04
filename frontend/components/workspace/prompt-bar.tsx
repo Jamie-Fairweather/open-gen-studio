@@ -189,7 +189,7 @@ export function PromptBar({
             disabled={!canGenerate}
             rows={1}
             className={cn(
-              "field-sizing-content max-h-40 min-h-11 w-full resize-none overflow-y-auto bg-transparent text-base leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/70 disabled:opacity-60",
+              "field-sizing-content max-h-40 min-h-11 w-full resize-none overflow-y-auto bg-transparent text-base leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/80 disabled:opacity-60",
               "[scrollbar-width:thin] [scrollbar-color:color-mix(in_oklab,var(--foreground)_20%,transparent)_transparent]",
               "[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar]:bg-transparent",
               "[&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-foreground/20",
@@ -209,7 +209,7 @@ export function PromptBar({
               disabled={!canGenerate}
               rows={2}
               className={cn(
-                "mt-2 min-h-10 w-full resize-none overflow-y-auto border-t border-white/8 bg-transparent pt-2 text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/60 disabled:opacity-60",
+                "mt-2 min-h-10 w-full resize-none overflow-y-auto border-t border-white/8 bg-transparent pt-2 text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/80 disabled:opacity-60",
                 "[scrollbar-width:thin] [scrollbar-color:color-mix(in_oklab,var(--foreground)_20%,transparent)_transparent]",
                 "[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar]:bg-transparent",
                 "[&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-foreground/20",

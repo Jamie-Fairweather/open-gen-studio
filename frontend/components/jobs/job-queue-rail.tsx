@@ -44,6 +44,7 @@ export function JobQueueRail() {
     clearConfirmOpen,
     setClearConfirmOpen,
     reorderWaiting,
+    dragAccessibility,
   } = useJobQueueActions()
   const setQueueExpandOpen = useStudioStore((s) => s.setQueueExpandOpen)
   const lastQueuedJobId = useStudioStore((s) => s.lastQueuedJobId)
@@ -128,6 +129,7 @@ export function JobQueueRail() {
                 sensors={sensors}
                 collisionDetection={closestCenter}
                 onDragEnd={reorderWaiting}
+                accessibility={dragAccessibility}
               >
                 <SortableContext
                   items={waitingIds}
@@ -172,6 +174,7 @@ export function JobQueueRail() {
             {overflow > 0 ? (
               <button
                 type="button"
+                aria-label={`${overflow} more ${overflow === 1 ? "job" : "jobs"}: open full queue`}
                 onClick={() => setQueueExpandOpen(true)}
                 className="flex h-8 shrink-0 items-center rounded-lg border border-border/50 bg-white/[0.03] px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:border-border hover:text-foreground"
               >

@@ -276,8 +276,10 @@ describe("GpuVendorDialog", () => {
         onConfirm={async () => {}}
       />
     )
+    // The choice is exposed as aria-pressed, not only as a coloured border.
     const selected = (name: RegExp) =>
-      screen.getByRole("button", { name }).classList.contains("border-primary")
+      screen.getByRole("button", { name }).getAttribute("aria-pressed") ===
+      "true"
 
     // Mounted closed before the saved vendor loaded.
     const { rerender } = render(dialog(false, null))

@@ -12,8 +12,8 @@ import {
   DialogPopup,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { OptionCard } from "@/components/shell/onboarding/option-card"
 import type { GpuAdapter, GpuVendor } from "@/lib/host"
-import { cn } from "@/lib/utils"
 
 /** Display name for each GPU vendor id. */
 export const GPU_VENDOR_LABEL: Record<GpuVendor, string> = {
@@ -165,31 +165,22 @@ export function GpuVendorDialog({
           </DialogDescription>
         </DialogHeader>
         <DialogPanel className="flex flex-col gap-2">
-          {options.map((option, index) => {
-            const active = selected === option.vendor
-            return (
-              <button
-                key={option.vendor}
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  setSelected(option.vendor)
-                  setError(null)
-                }}
-                className={cn(
-                  "flex flex-col items-start gap-0.5 rounded-lg border px-3 py-2.5 text-left text-sm transition-colors",
-                  active
-                    ? "border-primary bg-primary/5"
-                    : "border-border hover:bg-muted/50"
-                )}
-              >
-                <GpuVendorOptionDetails
-                  option={option}
-                  recommended={isRecommendedOption(options, index)}
-                />
-              </button>
-            )
-          })}
+          {options.map((option, index) => (
+            <OptionCard
+              key={option.vendor}
+              selected={selected === option.vendor}
+              disabled={busy}
+              onSelect={() => {
+                setSelected(option.vendor)
+                setError(null)
+              }}
+            >
+              <GpuVendorOptionDetails
+                option={option}
+                recommended={isRecommendedOption(options, index)}
+              />
+            </OptionCard>
+          ))}
           {error ? (
             <p role="alert" className="text-xs text-destructive">
               Could not save your GPU choice: {error}

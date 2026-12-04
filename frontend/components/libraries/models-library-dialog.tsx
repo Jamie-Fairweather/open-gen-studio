@@ -24,6 +24,7 @@ import {
   type ModelFileEntry,
   type UpscaleModelInfo,
 } from "@/lib/host"
+import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs"
 import { formatBytes } from "@/lib/format"
 import { createListenerScope } from "@/lib/host/listener-scope"
 import { notifyError } from "@/lib/notify"
@@ -47,6 +48,9 @@ type ModelsLibraryBodyProps = {
   upscaleBusyIds?: readonly string[]
 }
 
+/** The library's three views, shown as real tabs (arrow keys, selected state). */
+type LibraryTab = "loras" | "upscale" | "files"
+
 type ModelsLibraryDialogProps = ModelsLibraryBodyProps & {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -59,7 +63,7 @@ function ModelsLibraryBody({
   loraBusyKeys = [],
   upscaleBusyIds = [],
 }: ModelsLibraryBodyProps) {
-  const [tab, setTab] = useState<"loras" | "upscale" | "files">("loras")
+  const [tab, setTab] = useState<LibraryTab>("loras")
   const [files, setFiles] = useState<ModelFileEntry[] | null>(null)
   const [packs, setPacks] = useState<LoraPack[] | null>(null)
   const [upscalers, setUpscalers] = useState<UpscaleModelInfo[] | null>(null)
@@ -111,186 +115,163 @@ function ModelsLibraryBody({
         </DialogDescription>
       </DialogHeader>
       <DialogPanel className="max-h-[55vh] overflow-y-auto">
-        <div className="mb-3 flex gap-1 rounded-lg border border-border/60 p-0.5">
-          <button
-            type="button"
-            className={cn(
-              "flex-1 rounded-md px-2 py-1.5 text-xs font-medium transition-colors",
-              tab === "loras"
-                ? "bg-muted text-foreground"
-                : "text-muted-foreground hover:text-foreground"
-            )}
-            onClick={() => setTab("loras")}
-          >
-            LoRAs
-          </button>
-          <button
-            type="button"
-            className={cn(
-              "flex-1 rounded-md px-2 py-1.5 text-xs font-medium transition-colors",
-              tab === "upscale"
-                ? "bg-muted text-foreground"
-                : "text-muted-foreground hover:text-foreground"
-            )}
-            onClick={() => setTab("upscale")}
-          >
-            Upscale
-          </button>
-          <button
-            type="button"
-            className={cn(
-              "flex-1 rounded-md px-2 py-1.5 text-xs font-medium transition-colors",
-              tab === "files"
-                ? "bg-muted text-foreground"
-                : "text-muted-foreground hover:text-foreground"
-            )}
-            onClick={() => setTab("files")}
-          >
-            Files
-          </button>
-        </div>
+        <Tabs
+          value={tab}
+          onValueChange={(next) => setTab(next as LibraryTab)}
+          className="gap-3"
+        >
+          <TabsList className="w-full">
+            <TabsTab value="loras">LoRAs</TabsTab>
+            <TabsTab value="upscale">Upscale</TabsTab>
+            <TabsTab value="files">Files</TabsTab>
+          </TabsList>
 
-        {tab === "loras" ? (
-          <div className="space-y-3">
-            {packs == null ? (
+          <TabsPanel value="loras">
+            <div className="space-y-3">
+              {packs == null ? (
+                <p className="text-sm text-muted-foreground">Loading…</p>
+              ) : loraList.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  No LoRA packs yet.
+                </p>
+              ) : (
+                <ul className="space-y-2">
+                  {loraList.map((pack) => (
+                    <li
+                      key={pack.id}
+                      className="rounded-xl border border-border/50 bg-card/40 px-3 py-2.5"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium">
+                          {pack.name}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-muted-foreground">
+                          {pack.source === "official" ? "Official" : "Mine"}
+                          {" · "}
+                          {pack.variantsReady}/{pack.variantCount} files
+                          {" · "}
+                          {pack.arches.join(", ")}
+                        </p>
+                      </div>
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {pack.variants.map((v) => {
+                          const key = `${pack.id}:${v.arch}`
+                          const prefer =
+                            preferArch != null && v.arch === preferArch
+                          const busy = loraBusyKeys.includes(key)
+                          return (
+                            <Button
+                              key={v.arch}
+                              type="button"
+                              size="sm"
+                              variant={v.ready ? "secondary" : "outline"}
+                              className={cn(
+                                "rounded-full before:hidden",
+                                prefer && !v.ready && "border-primary/50"
+                              )}
+                              disabled={v.ready || busy}
+                              onClick={() => {
+                                if (!isRecipeArch(v.arch)) return
+                                onInstallLora?.(pack.id, v.arch)
+                              }}
+                            >
+                              {!v.ready ? (
+                                <DownloadIcon className="size-3.5" />
+                              ) : null}
+                              {v.arch}
+                              {v.ready ? " ✓" : busy ? "…" : ""}
+                            </Button>
+                          )
+                        })}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </TabsPanel>
+          <TabsPanel value="upscale">
+            <div className="space-y-3">
+              {upscalers == null ? (
+                <p className="text-sm text-muted-foreground">Loading…</p>
+              ) : upscaleList.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  No Official upscalers listed.
+                </p>
+              ) : (
+                <ul className="space-y-2">
+                  {upscaleList.map((model) => {
+                    const busy = upscaleBusyIds.includes(model.id)
+                    return (
+                      <li
+                        key={model.id}
+                        className="flex items-start justify-between gap-3 rounded-xl border border-border/50 bg-card/40 px-3 py-2.5"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium">
+                            {model.name}
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-muted-foreground">
+                            Official · {model.kind === "supir" ? "SUPIR" : "SR"}{" "}
+                            · {model.scale}× · {model.filename}
+                          </p>
+                          {model.description ? (
+                            <p className="mt-1 text-[11px] text-muted-foreground">
+                              {model.description}
+                            </p>
+                          ) : null}
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={model.ready ? "secondary" : "outline"}
+                          className="shrink-0 rounded-full before:hidden"
+                          disabled={model.ready || busy}
+                          onClick={() => onInstallUpscaler?.(model.id)}
+                        >
+                          {!model.ready ? (
+                            <DownloadIcon className="size-3.5" />
+                          ) : null}
+                          {model.ready ? "Ready" : busy ? "…" : "Install"}
+                        </Button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+              <p className="text-[11px] text-muted-foreground">
+                Used from Advanced → Refine on any image blueprint. Ultimate SD
+                Upscale is a separate custom node installed from Refine.
+              </p>
+            </div>
+          </TabsPanel>
+          <TabsPanel value="files">
+            {files == null ? (
               <p className="text-sm text-muted-foreground">Loading…</p>
-            ) : loraList.length === 0 ? (
+            ) : list.length === 0 ? (
               <p className="text-sm text-muted-foreground">
-                No LoRA packs yet.
+                No model files yet. Install a blueprint or LoRA to download
+                weights here.
               </p>
             ) : (
-              <ul className="space-y-2">
-                {loraList.map((pack) => (
+              <ul className="space-y-1.5 font-mono text-[11px] select-text">
+                {list.map((f) => (
                   <li
-                    key={pack.id}
-                    className="rounded-xl border border-border/50 bg-card/40 px-3 py-2.5"
+                    key={f.relativePath}
+                    className="flex items-baseline justify-between gap-3 border-b border-border/40 py-1.5 last:border-0"
                   >
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium">
-                        {pack.name}
-                      </p>
-                      <p className="mt-0.5 text-[11px] text-muted-foreground">
-                        {pack.source === "official" ? "Official" : "Mine"}
-                        {" · "}
-                        {pack.variantsReady}/{pack.variantCount} files
-                        {" · "}
-                        {pack.arches.join(", ")}
-                      </p>
-                    </div>
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {pack.variants.map((v) => {
-                        const key = `${pack.id}:${v.arch}`
-                        const prefer =
-                          preferArch != null && v.arch === preferArch
-                        const busy = loraBusyKeys.includes(key)
-                        return (
-                          <Button
-                            key={v.arch}
-                            type="button"
-                            size="sm"
-                            variant={v.ready ? "secondary" : "outline"}
-                            className={cn(
-                              "rounded-full before:hidden",
-                              prefer && !v.ready && "border-primary/50"
-                            )}
-                            disabled={v.ready || busy}
-                            onClick={() => {
-                              if (!isRecipeArch(v.arch)) return
-                              onInstallLora?.(pack.id, v.arch)
-                            }}
-                          >
-                            {!v.ready ? (
-                              <DownloadIcon className="size-3.5" />
-                            ) : null}
-                            {v.arch}
-                            {v.ready ? " ✓" : busy ? "…" : ""}
-                          </Button>
-                        )
-                      })}
-                    </div>
+                    <span className="min-w-0 truncate text-muted-foreground">
+                      {f.relativePath}
+                    </span>
+                    <span className="shrink-0 text-foreground/80 tabular-nums">
+                      {formatBytes(f.bytes)}
+                    </span>
                   </li>
                 ))}
               </ul>
             )}
-          </div>
-        ) : tab === "upscale" ? (
-          <div className="space-y-3">
-            {upscalers == null ? (
-              <p className="text-sm text-muted-foreground">Loading…</p>
-            ) : upscaleList.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                No Official upscalers listed.
-              </p>
-            ) : (
-              <ul className="space-y-2">
-                {upscaleList.map((model) => {
-                  const busy = upscaleBusyIds.includes(model.id)
-                  return (
-                    <li
-                      key={model.id}
-                      className="flex items-start justify-between gap-3 rounded-xl border border-border/50 bg-card/40 px-3 py-2.5"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium">
-                          {model.name}
-                        </p>
-                        <p className="mt-0.5 text-[11px] text-muted-foreground">
-                          Official · {model.kind === "supir" ? "SUPIR" : "SR"} ·{" "}
-                          {model.scale}× · {model.filename}
-                        </p>
-                        {model.description ? (
-                          <p className="mt-1 text-[11px] text-muted-foreground">
-                            {model.description}
-                          </p>
-                        ) : null}
-                      </div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={model.ready ? "secondary" : "outline"}
-                        className="shrink-0 rounded-full before:hidden"
-                        disabled={model.ready || busy}
-                        onClick={() => onInstallUpscaler?.(model.id)}
-                      >
-                        {!model.ready ? (
-                          <DownloadIcon className="size-3.5" />
-                        ) : null}
-                        {model.ready ? "Ready" : busy ? "…" : "Install"}
-                      </Button>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-            <p className="text-[11px] text-muted-foreground">
-              Used from Advanced → Refine on any image blueprint. Ultimate SD
-              Upscale is a separate custom node installed from Refine.
-            </p>
-          </div>
-        ) : files == null ? (
-          <p className="text-sm text-muted-foreground">Loading…</p>
-        ) : list.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            No model files yet. Install a blueprint or LoRA to download weights
-            here.
-          </p>
-        ) : (
-          <ul className="space-y-1.5 font-mono text-[11px] select-text">
-            {list.map((f) => (
-              <li
-                key={f.relativePath}
-                className="flex items-baseline justify-between gap-3 border-b border-border/40 py-1.5 last:border-0"
-              >
-                <span className="min-w-0 truncate text-muted-foreground">
-                  {f.relativePath}
-                </span>
-                <span className="shrink-0 text-foreground/80 tabular-nums">
-                  {formatBytes(f.bytes)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
+          </TabsPanel>
+        </Tabs>
       </DialogPanel>
       <DialogFooter>
         <DialogClose render={<Button type="button" variant="outline" />}>

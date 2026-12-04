@@ -5,7 +5,11 @@ import { CSS } from "@dnd-kit/utilities"
 import { GripVerticalIcon, PauseIcon, PlayIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
-import { kindLabel, statusLabel } from "@/components/jobs/queue-labels"
+import {
+  jobActionLabel,
+  kindLabel,
+  statusLabel,
+} from "@/components/jobs/queue-labels"
 import { cancelJob, pauseJob, resumeJob, type JobQueueItem } from "@/lib/host"
 import { notifyError } from "@/lib/notify"
 import { cn } from "@/lib/utils"
@@ -67,7 +71,7 @@ export function SortableActiveRow({
           <button
             type="button"
             className="text-muted-foreground hover:text-foreground"
-            aria-label="Drag to reorder"
+            aria-label={jobActionLabel("Drag to reorder", item)}
             {...attributes}
             {...listeners}
           >
@@ -98,7 +102,7 @@ export function SortableActiveRow({
             type="button"
             size="icon-xs"
             variant="ghost"
-            aria-label="Pause"
+            aria-label={jobActionLabel("Pause job", item)}
             onClick={() =>
               void pauseJob(item.jobId).catch((e) =>
                 notifyError(e instanceof Error ? e.message : String(e))
@@ -113,7 +117,7 @@ export function SortableActiveRow({
             type="button"
             size="icon-xs"
             variant="ghost"
-            aria-label="Resume"
+            aria-label={jobActionLabel("Resume job", item)}
             onClick={() =>
               void resumeJob(item.jobId).catch((e) =>
                 notifyError(e instanceof Error ? e.message : String(e))
@@ -128,7 +132,10 @@ export function SortableActiveRow({
           size="icon-xs"
           variant="ghost"
           className="opacity-70 group-hover:opacity-100"
-          aria-label="Cancel"
+          aria-label={jobActionLabel(
+            waiting ? "Remove from queue" : "Cancel job",
+            item
+          )}
           disabled={stopping === "cancel"}
           onClick={() =>
             void cancelJob(item.jobId).catch((e) =>

@@ -216,7 +216,7 @@ export function ImageToPromptPanel() {
                   </>
                 ) : (
                   <div className="flex h-full min-h-40 flex-col items-center justify-center gap-2 px-4 text-center">
-                    <ImageIcon className="size-6 text-muted-foreground/60" />
+                    <ImageIcon className="size-6 text-muted-foreground/80" />
                     <p className="text-sm text-muted-foreground">
                       Drop, paste, upload, or pick from gallery
                     </p>

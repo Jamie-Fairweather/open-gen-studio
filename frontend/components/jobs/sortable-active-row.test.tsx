@@ -64,7 +64,7 @@ describe("SortableActiveRow", () => {
         />
       </ul>
     )
-    expect(screen.getByLabelText("Drag to reorder")).toBeTruthy()
+    expect(screen.getByLabelText(/^Drag to reorder, /)).toBeTruthy()
     expect(screen.getByText(/1\/2/)).toBeTruthy()
     expect(screen.getByText("hello")).toBeTruthy()
 
@@ -78,13 +78,13 @@ describe("SortableActiveRow", () => {
         />
       </ul>
     )
-    await user.click(screen.getByLabelText("Pause"))
+    await user.click(screen.getByLabelText(/^Pause job, /))
     expect(pauseJob).toHaveBeenCalledWith("j1")
     pauseJob.mockRejectedValueOnce(new Error("p"))
-    await user.click(screen.getByLabelText("Pause"))
+    await user.click(screen.getByLabelText(/^Pause job, /))
     expect(notifyError).toHaveBeenCalledWith("p")
     pauseJob.mockRejectedValueOnce("x")
-    await user.click(screen.getByLabelText("Pause"))
+    await user.click(screen.getByLabelText(/^Pause job, /))
     expect(notifyError).toHaveBeenCalledWith("x")
 
     rerender(
@@ -97,22 +97,22 @@ describe("SortableActiveRow", () => {
         />
       </ul>
     )
-    await user.click(screen.getByLabelText("Resume"))
+    await user.click(screen.getByLabelText(/^Resume job, /))
     expect(resumeJob).toHaveBeenCalledWith("j1")
     resumeJob.mockRejectedValueOnce(new Error("r"))
-    await user.click(screen.getByLabelText("Resume"))
+    await user.click(screen.getByLabelText(/^Resume job, /))
     expect(notifyError).toHaveBeenCalledWith("r")
     resumeJob.mockRejectedValueOnce("rx")
-    await user.click(screen.getByLabelText("Resume"))
+    await user.click(screen.getByLabelText(/^Resume job, /))
     expect(notifyError).toHaveBeenCalledWith("rx")
 
-    await user.click(screen.getByLabelText("Cancel"))
+    await user.click(screen.getByLabelText(/^Cancel job, /))
     expect(cancelJob).toHaveBeenCalledWith("j1")
     cancelJob.mockRejectedValueOnce(new Error("c"))
-    await user.click(screen.getByLabelText("Cancel"))
+    await user.click(screen.getByLabelText(/^Cancel job, /))
     expect(notifyError).toHaveBeenCalledWith("c")
     cancelJob.mockRejectedValueOnce("cx")
-    await user.click(screen.getByLabelText("Cancel"))
+    await user.click(screen.getByLabelText(/^Cancel job, /))
     expect(notifyError).toHaveBeenCalledWith("cx")
   })
 
@@ -128,9 +128,9 @@ describe("SortableActiveRow", () => {
       </ul>
     )
     expect(screen.getByText(/Pausing…/)).toBeTruthy()
-    expect(screen.queryByLabelText("Pause")).toBeNull()
+    expect(screen.queryByLabelText(/^Pause job, /)).toBeNull()
     expect(
-      (screen.getByLabelText("Cancel") as HTMLButtonElement).disabled
+      (screen.getByLabelText(/^Cancel job, /) as HTMLButtonElement).disabled
     ).toBe(false)
 
     rerender(
@@ -145,7 +145,7 @@ describe("SortableActiveRow", () => {
     )
     expect(screen.getByText(/Cancelling…/)).toBeTruthy()
     expect(
-      (screen.getByLabelText("Cancel") as HTMLButtonElement).disabled
+      (screen.getByLabelText(/^Cancel job, /) as HTMLButtonElement).disabled
     ).toBe(true)
   })
 
@@ -163,5 +163,37 @@ describe("SortableActiveRow", () => {
     )
     expect(screen.getByText(/Blocked by paused job/)).toBeTruthy()
     expect(screen.queryByText(/Waiting/)).toBeNull()
+  })
+
+  it("names each action after its job instead of a bare Cancel", () => {
+    const { rerender } = render(
+      <ul>
+        <SortableActiveRow
+          item={item({ status: "queued", label: "Fox", prompt: "a red fox" })}
+          index={0}
+          total={1}
+          stepLabel={null}
+        />
+      </ul>
+    )
+    expect(
+      screen.getByRole("button", { name: "Drag to reorder, Fox: a red fox" })
+    ).toBeTruthy()
+    expect(
+      screen.getByRole("button", { name: "Remove from queue, Fox: a red fox" })
+    ).toBeTruthy()
+
+    rerender(
+      <ul>
+        <SortableActiveRow
+          item={item({ status: "running", label: "Owl", prompt: null })}
+          index={0}
+          total={1}
+          stepLabel={null}
+        />
+      </ul>
+    )
+    expect(screen.getByRole("button", { name: "Pause job, Owl" })).toBeTruthy()
+    expect(screen.getByRole("button", { name: "Cancel job, Owl" })).toBeTruthy()
   })
 })

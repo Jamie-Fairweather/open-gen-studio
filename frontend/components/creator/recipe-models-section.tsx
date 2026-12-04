@@ -52,7 +52,7 @@ export function RecipeModelsSection({
                   ) : null}
                 </p>
                 <WithTooltip label={`Comfy folder: ${slot.path}/`}>
-                  <span className="font-mono text-[10px] text-muted-foreground/70">
+                  <span className="font-mono text-[10px] text-muted-foreground/80">
                     {slot.path}/
                   </span>
                 </WithTooltip>

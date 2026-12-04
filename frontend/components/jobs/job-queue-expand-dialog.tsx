@@ -141,6 +141,7 @@ export function JobQueueExpandDialog() {
     clearConfirmOpen,
     setClearConfirmOpen,
     reorderWaiting,
+    dragAccessibility,
   } = useJobQueueActions()
   const genStep = useStudioStore((s) => s.genStep)
   const [history, setHistory] = useState<JobHistoryItem[]>([])
@@ -424,6 +425,7 @@ export function JobQueueExpandDialog() {
                     sensors={sensors}
                     collisionDetection={closestCenter}
                     onDragEnd={reorderWaiting}
+                    accessibility={dragAccessibility}
                   >
                     <SortableContext
                       items={waitingIds}

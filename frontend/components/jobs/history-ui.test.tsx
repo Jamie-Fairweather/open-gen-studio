@@ -354,6 +354,29 @@ describe("HistoryDetail", () => {
     ).toBeNull()
   })
 
+  it("shows a partly saved batch's note as a warning, not an error", () => {
+    const note = "Saved 1 of 2 images. Not saved: b.png: HTTP 404"
+    const { rerender } = render(
+      <HistoryDetail
+        item={hist({ jobId: "partial-1", updatedAt: 200, error: note })}
+      />
+    )
+    expect(screen.getByText(note).className).toContain(
+      "text-warning-foreground"
+    )
+    rerender(
+      <HistoryDetail
+        item={hist({
+          jobId: "failed-1",
+          updatedAt: 201,
+          status: "failed",
+          error: "boom",
+        })}
+      />
+    )
+    expect(screen.getByText("boom").className).toContain("text-destructive")
+  })
+
   it("clears history parse cache after many entries", () => {
     for (let i = 0; i < 2501; i++) {
       parseHistoryItem(

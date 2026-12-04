@@ -21,7 +21,8 @@ pub use gallery::{
 };
 pub use run::{check_before_queue, resolve_random_seeds, run_generate, GenerateOutput};
 pub use upscale::{queue_upscale, run_upscale};
-pub use wait::{cleanup_job_previews, clear_live_previews, wait_for_text};
+pub use wait::{cleanup_job_previews, clear_live_previews, wait_for_text, TextOutputs};
+pub(crate) use wait::{connect_comfy_ws, ComfySocket};
 
 #[cfg(test)]
 mod tests {

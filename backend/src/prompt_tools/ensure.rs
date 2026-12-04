@@ -29,6 +29,21 @@ pub(crate) fn report_run(app: &AppHandle, job_id: &str, stage: JobStage, message
     let _ = JobProgress::new(job_id, JobKind::PromptTools, stage, message).emit(app);
 }
 
+/// Report that a tool run has written `written` tokens of at most `most`, as a `step` event
+/// that keeps the run's line (`message`), so the screen can move a bar under it.
+pub(crate) fn report_tokens(app: &AppHandle, job_id: &str, message: &str, written: u32, most: u32) {
+    let _ = token_progress(job_id, message, written, most).emit(app);
+}
+
+/// The `step` event [`report_tokens`] sends.
+fn token_progress(job_id: &str, message: &str, written: u32, most: u32) -> JobProgress {
+    JobProgress {
+        step: Some(written),
+        max: Some(most),
+        ..JobProgress::new(job_id, JobKind::PromptTools, JobStage::Step, message)
+    }
+}
+
 /// Every Prompt Tools model file: where it goes under the models folder and its link.
 pub(crate) fn download_files() -> Vec<KnownFile> {
     PromptToolsModelId::ALL
@@ -214,6 +229,17 @@ mod tests {
     use PromptToolsModelId::{Qwen4B, Qwen9B};
 
     const GB: u64 = 1024 * 1024 * 1024;
+
+    #[test]
+    fn tokens_written_go_to_the_tool_as_a_step_under_its_running_line() {
+        let p = token_progress("job-1", "Thinking before answering…", 312, 4096);
+        assert_eq!(p.job_id, "job-1");
+        assert_eq!(p.kind, JobKind::PromptTools);
+        assert_eq!(p.stage, JobStage::Step);
+        assert_eq!(p.message, "Thinking before answering…");
+        assert_eq!((p.step, p.max), (Some(312), Some(4096)));
+        assert_eq!(p.reasoning, None);
+    }
 
     #[test]
     fn the_view_flags_the_recommended_model_and_the_active_one() {

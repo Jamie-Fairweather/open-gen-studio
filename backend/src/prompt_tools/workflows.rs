@@ -27,6 +27,8 @@
 //!
 //! The node has two outputs: slot 0 is the answer with the `<think>` reasoning taken out,
 //! slot 1 is the reasoning. When the reasoning is cut off by `max_length`, slot 0 is empty.
+//! A `PreviewAny` shows the answer; with thinking on, a second one shows the reasoning, so
+//! the screen can offer it. Each run reads the two back by node id ([`TextGraph`]).
 //! Its optional `mtp` input (speculative decoding with a file's multi-token-prediction
 //! weights) is left at its default, `auto`.
 //!
@@ -105,9 +107,48 @@ impl Sampling {
     }
 }
 
+/// `TextGenerateV2`'s output slot with the answer.
+const ANSWER_SLOT: usize = 0;
+
+/// `TextGenerateV2`'s output slot with the reasoning.
+const REASONING_SLOT: usize = 1;
+
+/// A tool's graph, and the `PreviewAny` nodes whose text is what the model wrote.
+#[derive(Debug, Clone)]
+pub(crate) struct TextGraph {
+    /// The graph to queue.
+    pub(crate) workflow: Value,
+    /// The node that shows the answer (`TextGenerateV2` slot 0).
+    pub(crate) answer_node: &'static str,
+    /// The node that shows the reasoning (slot 1); only with thinking on.
+    pub(crate) reasoning_node: Option<&'static str>,
+}
+
+impl TextGraph {
+    /// Finish `workflow` (whose `TextGenerateV2` is node `generate`) with a `PreviewAny` on
+    /// the answer as node `answer`, and with thinking on one on the reasoning as `reasoning`.
+    fn new(
+        mut workflow: Value,
+        generate: &str,
+        sampling: Sampling,
+        answer: &'static str,
+        reasoning: &'static str,
+    ) -> Self {
+        workflow[answer] = preview_any_node((generate, ANSWER_SLOT));
+        let reasoning_node = sampling.thinking.then(|| {
+            workflow[reasoning] = preview_any_node((generate, REASONING_SLOT));
+            reasoning
+        });
+        Self {
+            workflow,
+            answer_node: answer,
+            reasoning_node,
+        }
+    }
+}
+
 /// Comfy rejects graphs with no `OUTPUT_NODE`. `TextGenerateV2` returns STRINGs but is not
-/// an output node - terminate every text graph with built-in PreviewAny on its answer
-/// (slot 0).
+/// an output node - every text graph ends in built-in PreviewAny nodes on its outputs.
 fn preview_any_node(source: (&str, usize)) -> Value {
     json!({
         "class_type": "PreviewAny",
@@ -171,8 +212,8 @@ pub(crate) fn build_image_workflow(
     target: PromptTarget,
     filename: &str,
     sampling: Sampling,
-) -> Value {
-    json!({
+) -> TextGraph {
+    let workflow = json!({
         "1": loader_node(model),
         "2": system_prompt_node(&image_instructions(format)),
         "3": {
@@ -180,8 +221,8 @@ pub(crate) fn build_image_workflow(
             "inputs": { "image": filename }
         },
         "4": text_generate_node(&image_request(format, target), "2", Some("3"), sampling),
-        "5": preview_any_node(("4", 0))
-    })
+    });
+    TextGraph::new(workflow, "4", sampling, "5", "6")
 }
 
 /// Prompt Enhance: `model` rewrites `prompt` for `target` in `mode`, from text alone. The
@@ -192,13 +233,13 @@ pub(crate) fn build_enhance_workflow(
     target: PromptTarget,
     mode: &str,
     sampling: Sampling,
-) -> Value {
-    json!({
+) -> TextGraph {
+    let workflow = json!({
         "1": loader_node(model),
         "2": system_prompt_node(&enhance_system_prompt(mode)),
         "3": text_generate_node(&enhance_request(prompt, target), "2", None, sampling),
-        "4": preview_any_node(("3", 0))
-    })
+    });
+    TextGraph::new(workflow, "3", sampling, "4", "5")
 }
 
 #[cfg(test)]
@@ -225,6 +266,16 @@ mod tests {
 
     /// Every graph a tool can send: each tool, model and thinking setting.
     fn every_graph() -> Vec<(String, Value, PromptToolsModelId, Sampling, Tool)> {
+        every_text_graph()
+            .into_iter()
+            .map(|(what, graph, model, sampling, tool)| {
+                (what, graph.workflow, model, sampling, tool)
+            })
+            .collect()
+    }
+
+    /// [`every_graph`] with the nodes each run reads its text from.
+    fn every_text_graph() -> Vec<(String, TextGraph, PromptToolsModelId, Sampling, Tool)> {
         let mut graphs = Vec::new();
         for model in PromptToolsModelId::ALL {
             for sampling in [OFF, ON] {
@@ -285,8 +336,8 @@ mod tests {
             assert_eq!(loader["clip_name"], model.clip_name(), "{what}");
             assert_eq!(loader["type"], "stable_diffusion", "{what}");
         }
-        let nine = build_enhance_workflow(Qwen9B, "a", PromptTarget::Flux, "expand", OFF);
-        let four = build_enhance_workflow(Qwen4B, "a", PromptTarget::Flux, "expand", OFF);
+        let nine = build_enhance_workflow(Qwen9B, "a", PromptTarget::Flux, "expand", OFF).workflow;
+        let four = build_enhance_workflow(Qwen4B, "a", PromptTarget::Flux, "expand", OFF).workflow;
         assert_ne!(
             nine["1"]["inputs"]["clip_name"],
             four["1"]["inputs"]["clip_name"]
@@ -398,7 +449,8 @@ mod tests {
             PromptTarget::Flux,
             "in.png",
             OFF,
-        );
+        )
+        .workflow;
         let generate = generate_node(&image);
         let load = nodes_of_class(&image, "LoadImage")[0];
         assert_eq!(image[load]["inputs"]["image"], "in.png");
@@ -409,7 +461,8 @@ mod tests {
         assert!(image[generate]["inputs"].get("image").is_none());
         assert_eq!(link_of(&image, generate, "clip"), Some(("1", 0)));
 
-        let enhance = build_enhance_workflow(Qwen4B, "a cat", PromptTarget::Flux, "expand", OFF);
+        let enhance =
+            build_enhance_workflow(Qwen4B, "a cat", PromptTarget::Flux, "expand", OFF).workflow;
         let generate = generate_node(&enhance);
         assert!(nodes_of_class(&enhance, "LoadImage").is_empty());
         assert!(enhance[generate]["inputs"]
@@ -424,16 +477,37 @@ mod tests {
     }
 
     #[test]
-    fn the_preview_shows_the_answer_slot_not_the_reasoning() {
+    fn the_answer_node_shows_slot_0_and_the_reasoning_node_slot_1_only_when_thinking() {
         // `TextGenerateV2` slot 0 is the answer, slot 1 the reasoning (ComfyUI v0.46.0).
-        for (what, graph, _, _, _) in every_graph() {
-            let generate = generate_node(&graph);
-            let preview = nodes_of_class(&graph, "PreviewAny")[0];
+        for (what, graph, _, sampling, _) in every_text_graph() {
+            let workflow = &graph.workflow;
+            let generate = generate_node(workflow);
+            let previews = nodes_of_class(workflow, "PreviewAny");
             assert_eq!(
-                link_of(&graph, preview, "source"),
-                Some((generate, 0)),
+                graph.workflow[graph.answer_node]["class_type"], "PreviewAny",
                 "{what}"
             );
+            assert_eq!(
+                link_of(workflow, graph.answer_node, "source"),
+                Some((generate, ANSWER_SLOT)),
+                "{what}"
+            );
+            if sampling.thinking {
+                let reasoning = graph
+                    .reasoning_node
+                    .unwrap_or_else(|| panic!("{what}: no reasoning node"));
+                assert_ne!(reasoning, graph.answer_node, "{what}");
+                assert_eq!(
+                    link_of(workflow, reasoning, "source"),
+                    Some((generate, REASONING_SLOT)),
+                    "{what}"
+                );
+                assert_eq!(previews.len(), 2, "{what}");
+            } else {
+                // Thinking off: nothing to show, so no second preview.
+                assert_eq!(graph.reasoning_node, None, "{what}");
+                assert_eq!(previews.len(), 1, "{what}");
+            }
         }
     }
 }

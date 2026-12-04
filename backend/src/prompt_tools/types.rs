@@ -137,6 +137,17 @@ pub struct PromptToolsResult {
     pub target: String,
 }
 
+/// What one Prompt Tools run gives back. The `result` is saved with the job for History;
+/// the `reasoning` goes to the tools screen once, on the job's "done" event, and is never
+/// saved.
+#[derive(Debug, Clone)]
+pub struct PromptToolsOutput {
+    /// The prompt and what it was written for.
+    pub result: PromptToolsResult,
+    /// The model's reasoning when Think first was on and it wrote some; `None` otherwise.
+    pub reasoning: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RunImageToPromptArgs {

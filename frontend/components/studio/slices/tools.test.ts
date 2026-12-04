@@ -259,6 +259,130 @@ describe("Prompt Tools job events", () => {
     })
   })
 
+  it("moves the tool's bar with each token count, and drops it once the model is done", () => {
+    const store = createTestStudioStore()
+    busyWith(store, "tip-p", "pe-p")
+    const s = store.getState()
+
+    s.handleToolJobProgress(
+      toolEvent("pe-p", "step", {
+        message: "Thinking before answering…",
+        step: 12,
+        max: 4096,
+      })
+    )
+    expect(store.getState().promptEnhance).toMatchObject({
+      status: "Thinking before answering…",
+      progress: { step: 12, max: 4096 },
+    })
+    // Only the tool whose job it is.
+    expect(store.getState().imageToPrompt.progress).toBeNull()
+
+    s.handleToolJobProgress(
+      toolEvent("pe-p", "step", {
+        message: "Thinking before answering…",
+        step: 301,
+        max: 4096,
+      })
+    )
+    expect(store.getState().promptEnhance.progress).toEqual({
+      step: 301,
+      max: 4096,
+    })
+
+    // The model stopped well short of 4096: the next line takes the bar away.
+    s.handleToolJobProgress(
+      toolEvent("pe-p", "run", { message: "Freeing tool models from VRAM…" })
+    )
+    expect(store.getState().promptEnhance).toMatchObject({
+      status: "Freeing tool models from VRAM…",
+      progress: null,
+    })
+
+    s.handleToolJobProgress(
+      toolEvent("pe-p", "step", {
+        message: "Enhancing prompt…",
+        step: 5,
+        max: 1024,
+      })
+    )
+    s.handleToolJobProgress(
+      toolEvent("pe-p", "done", { result: resultOf("a fox") })
+    )
+    expect(store.getState().promptEnhance).toMatchObject({
+      busy: false,
+      progress: null,
+    })
+  })
+
+  it("keeps the bar still while Cancel is pending", async () => {
+    const store = createTestStudioStore()
+    busyWith(store, "tip-c", null)
+    store
+      .getState()
+      .handleToolJobProgress(
+        toolEvent("tip-c", "step", { message: "Running…", step: 3, max: 1024 })
+      )
+    await store.getState().cancelImageToPromptTool()
+    store
+      .getState()
+      .handleToolJobProgress(
+        toolEvent("tip-c", "step", { message: "Running…", step: 9, max: 1024 })
+      )
+    expect(store.getState().imageToPrompt).toMatchObject({
+      status: "Cancelling…",
+      progress: { step: 3, max: 1024 },
+    })
+  })
+
+  it("keeps the reasoning beside the result, apart from what is copied and sent", () => {
+    const store = createTestStudioStore()
+    busyWith(store, "tip-r", "pe-r")
+    const s = store.getState()
+
+    s.handleToolJobProgress(
+      toolEvent("pe-r", "done", {
+        result: resultOf("A red fox in snow."),
+        reasoning: "\nThe user wants a fox; snow adds contrast.\n",
+      })
+    )
+    expect(store.getState().promptEnhance).toMatchObject({
+      result: "A red fox in snow.",
+      reasoning: "The user wants a fox; snow adds contrast.",
+    })
+
+    // Thinking off: no reasoning, and a blank one counts as none.
+    s.handleToolJobProgress(
+      toolEvent("tip-r", "done", {
+        result: resultOf("A cat."),
+        reasoning: "  ",
+      })
+    )
+    expect(store.getState().imageToPrompt).toMatchObject({
+      result: "A cat.",
+      reasoning: null,
+    })
+  })
+
+  it("clears the last reasoning when a new run starts", async () => {
+    host.isTauri.mockReturnValue(true)
+    const store = createTestStudioStore()
+    store.setState({
+      promptEnhance: {
+        ...store.getState().promptEnhance,
+        input: "a fox",
+        result: "old prompt",
+        reasoning: "old reasoning",
+      },
+    })
+    await store.getState().runPromptEnhanceTool()
+    expect(store.getState().promptEnhance).toMatchObject({
+      busy: true,
+      reasoning: null,
+      progress: null,
+    })
+  })
+
   it("keeps events that arrive before the run call returns, and replays them", async () => {
     host.isTauri.mockReturnValue(true)
     const run = deferredJob()

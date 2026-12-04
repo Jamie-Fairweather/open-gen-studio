@@ -34,6 +34,12 @@ import {
 } from "./session-persist"
 
 /**
+ * How far a running tool's model has written: `step` tokens so far (reasoning included),
+ * of at most `max`. The model usually stops well before `max`.
+ */
+export type ToolProgress = { step: number; max: number }
+
+/**
  * Draft + job state for Image-to-Prompt. `result` is always what Copy and Use in
  * Studio send; `fields` is an editing view over it, set only when Structured / JSON
  * output split cleanly into sections (edits rewrite `result`).
@@ -55,6 +61,13 @@ export type ImageToPromptToolState = {
   galleryOpen: boolean
   /** "Think first": the model reasons before it answers (slower). Off by default. */
   thinking: boolean
+  /** Tokens written so far while the model runs; null before it starts and once it ends. */
+  progress: ToolProgress | null
+  /**
+   * The model's reasoning for `result` when Think first was on. Memory only: never saved
+   * with the session, never copied or sent to the studio.
+   */
+  reasoning: string | null
 }
 
 /** Draft + job state for Prompt Enhance. */
@@ -73,6 +86,13 @@ export type PromptEnhanceToolState = {
   jobId: string | null
   /** "Think first": the model reasons before it answers (slower). Off by default. */
   thinking: boolean
+  /** Tokens written so far while the model runs; null before it starts and once it ends. */
+  progress: ToolProgress | null
+  /**
+   * The model's reasoning for `result` when Think first was on. Memory only: never saved
+   * with the session, never copied or sent to the studio.
+   */
+  reasoning: string | null
 }
 
 /** Image-to-Prompt and Prompt Enhance job state for the studio store. */
@@ -135,7 +155,15 @@ const TOOL_KEYS: readonly ToolKey[] = ["imageToPrompt", "promptEnhance"]
 /** The fields both tools share for running a job. */
 type ToolJobState = Pick<
   ImageToPromptToolState,
-  "busy" | "cancelling" | "status" | "error" | "jobId" | "result" | "negative"
+  | "busy"
+  | "cancelling"
+  | "status"
+  | "error"
+  | "jobId"
+  | "result"
+  | "negative"
+  | "progress"
+  | "reasoning"
 >
 
 const TOOL_COPY: Record<ToolKey, { failed: string; ready: string }> = {
@@ -154,6 +182,7 @@ const IDLE = {
   cancelling: false,
   jobId: null,
   status: null,
+  progress: null,
 } as const
 
 const initialImageToPrompt = (): ImageToPromptToolState => ({
@@ -171,6 +200,8 @@ const initialImageToPrompt = (): ImageToPromptToolState => ({
   jobId: null,
   galleryOpen: false,
   thinking: false,
+  progress: null,
+  reasoning: null,
 })
 
 const initialPromptEnhance = (): PromptEnhanceToolState => ({
@@ -186,6 +217,8 @@ const initialPromptEnhance = (): PromptEnhanceToolState => ({
   error: null,
   jobId: null,
   thinking: false,
+  progress: null,
+  reasoning: null,
 })
 
 export { emptyStructuredFields }
@@ -245,10 +278,12 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
     set((s) => ({ [key]: { ...s[key], ...patch } }) as Partial<StudioStore>)
   }
 
+  /** End `key`'s run with `prompt`; `reasoning` is the model's, shown beside it. */
   const finishWithPrompt = (
     key: ToolKey,
     prompt: string,
-    negative: string | null
+    negative: string | null,
+    reasoning: string | null
   ) => {
     if (key === "imageToPrompt") {
       const cur = get().imageToPrompt
@@ -259,11 +294,18 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
           result: prompt,
           fields: imageToPromptFields(prompt, cur.format),
           negative,
+          reasoning,
           error: null,
         },
       })
     } else {
-      patchTool(key, { ...IDLE, result: prompt, negative, error: null })
+      patchTool(key, {
+        ...IDLE,
+        result: prompt,
+        negative,
+        reasoning,
+        error: null,
+      })
     }
     flushPersistToolsSession()
     notifySuccess(TOOL_COPY[key].ready)
@@ -279,7 +321,12 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
         notifyError("No prompt returned")
         return
       }
-      finishWithPrompt(key, prompt, p.result?.negative ?? null)
+      finishWithPrompt(
+        key,
+        prompt,
+        p.result?.negative ?? null,
+        p.reasoning?.trim() || null
+      )
       return
     }
     if (p.stage === "error") {
@@ -298,8 +345,13 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
       return
     }
     // While Cancel is pending the line keeps saying so, until the job really stops.
-    if (p.message && !get()[key].cancelling)
-      patchTool(key, { status: p.message })
+    if (get()[key].cancelling) return
+    // Tokens written move the bar; any other step (freeing VRAM) takes it away.
+    const progress =
+      p.stage === "step" && p.step != null && p.max != null && p.max > 0
+        ? { step: p.step, max: p.max }
+        : null
+    patchTool(key, p.message ? { status: p.message, progress } : { progress })
   }
 
   const cancelToolJob = async (key: ToolKey, id: string) => {
@@ -372,6 +424,8 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
       jobId: null,
       error: null,
       status: "Queued…",
+      progress: null,
+      reasoning: null,
     })
     try {
       claimToolJob(key, (await queue()).id)
@@ -518,7 +572,9 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
         }
         if (job.status === "completed") {
           const result = savedResult(job)
-          if (result) finishWithPrompt(key, result.prompt, result.negative)
+          // The reasoning is never saved with the job, so a restart has none to show.
+          if (result)
+            finishWithPrompt(key, result.prompt, result.negative, null)
           else applyToolEvent(key, { ...progressOf(job), stage: "done" })
           continue
         }

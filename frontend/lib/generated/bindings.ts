@@ -1676,9 +1676,15 @@ export type JobProgress = {
   stage: JobStage
   /**  Human-readable status line for the toast / runtime strip. */
   message: string
-  /**  Current sampler step when `stage` is `step`. */
+  /**
+   *  When `stage` is `step`: the current sampler step, or for Prompt Tools the tokens
+   *  written so far (reasoning included).
+   */
   step?: number | null
-  /**  Sampler step count when `stage` is `step`. */
+  /**
+   *  When `stage` is `step`: the sampler step count, or for Prompt Tools the most tokens
+   *  the run may write. The model usually stops well before it.
+   */
   max?: number | null
   /**  Live-preview frame under the live-preview folder (`tmp/`) when `stage` is `preview`. */
   previewPath?: string | null
@@ -1686,6 +1692,12 @@ export type JobProgress = {
   text?: string | null
   /**  Structured prompt-tools result (enhance / image-to-prompt). */
   result?: PromptToolsResult | null
+  /**
+   *  The model's reasoning, when a Prompt Tools job with Think first on finished (`stage`
+   *  is `done`) and the model wrote some. Sent only on this event: never saved with the
+   *  job, so History and a restart don't have it.
+   */
+  reasoning?: string | null
 }
 
 /**  One entry in the serial ComfyUI work queue (`jobs://queue`). */
@@ -1739,7 +1751,10 @@ export type JobStage =
   | "queue"
   /**  ComfyUI took the prompt and is running it. */
   | "run"
-  /**  A sampler step finished (`step` / `max` are set). */
+  /**
+   *  A sampler step finished, or a Prompt Tools run wrote more of its answer (`step` /
+   *  `max` are set).
+   */
   | "step"
   /**  A new live-preview frame was written (`preview_path` is set). */
   | "preview"

@@ -2,9 +2,10 @@
 //!
 //! Order: check the destination, move every entry into it (a rename on the same
 //! drive, a copy when the rename says "different drive"), verify the copies, let the
-//! caller switch the pointer, and only then delete the old copies. Any failure before the switch puts everything back: renamed folders are
-//! renamed back, copies (even half-written ones) and the new folder are removed, and
-//! the old library is left as it was.
+//! caller switch the pointer, and only then delete the old copies. Any failure before
+//! the switch puts everything back: renamed folders are renamed back, copies (even
+//! half-written ones) and the new folder are removed, and the old library is left as
+//! it was.
 
 use super::{paths_equal, DataDirProgress, DataDirStage, MIGRATE_NAMES};
 use crate::blueprints::format_bytes;

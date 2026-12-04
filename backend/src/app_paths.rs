@@ -548,7 +548,8 @@ pub fn check_move_destination(from: &Path, to: &Path) -> Result<(), String> {
 ///
 /// When the folder changes, the library is copied (or renamed on the same drive),
 /// verified, and only then is the pointer switched and the old copy deleted. Saved paths
-/// are stored relative to the library folder, so nothing in the DB is rewritten. Any failure before the switch puts everything back.
+/// are stored relative to the library folder, so nothing in the DB is rewritten. Any
+/// failure before the switch puts everything back.
 /// Caller must pause/stop runtimes and close the live DB before calling when moving.
 pub fn set_data_dir(app: &AppHandle, requested: Option<&Path>) -> Result<SetDataDirResult, String> {
     let locator = locator_dir(app)?;

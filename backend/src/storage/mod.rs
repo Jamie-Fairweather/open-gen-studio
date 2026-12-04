@@ -215,7 +215,7 @@ fn runtime_install_unfinished(app: &AppHandle) -> Result<bool, String> {
             DownloadStatus::Paused,
         ])?
         .iter()
-        .any(|job| job.kind == DownloadKind::Runtime))
+        .any(|job| job.spec.kind() == DownloadKind::Runtime))
 }
 
 /// What `kind` would delete right now.

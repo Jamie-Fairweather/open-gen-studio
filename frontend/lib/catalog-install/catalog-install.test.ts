@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import type { HfAccess } from "@/lib/host"
+import type { DownloadSpec, HfAccess } from "@/lib/host"
 import { CLOSED_INSTALL_GATE, catalogGatePatch } from "./apply-gate"
 import {
   parseAcceptedRepos,
@@ -7,26 +7,24 @@ import {
   withoutAcceptedRepos,
 } from "./gated-acks"
 import { collectGatedRepos } from "./gated-repos"
-import {
-  isCivitaiUrl,
-  blueprintIdFromJobKey,
-  isPromptToolsJobKey,
-} from "./job-keys"
-import { planCatalogInstall, tokenStatusFrom } from "./plan"
+import { isCivitaiUrl, planCatalogInstall, tokenStatusFrom } from "./plan"
 import {
   addPendingUpscaleId,
+  blueprintIdOf,
   dropPendingUpscaleId,
   installingBlueprintId,
   installingLoraKey,
-  installingPromptToolsProvider,
   installingUpscaleId,
+  isPromptToolsJob,
   liveUpscaleIds,
+  loraKeyOf,
   nextPendingUpscaleIds,
   queuedBlueprintIds,
   queuedLoraKeys,
   queuedUpscaleIds,
+  upscaleIdOf,
 } from "./snapshot"
-import { downloadSpecFor, startCatalogInstall } from "./start"
+import { startCatalogInstall } from "./start"
 import { uninstallToastDescription } from "./uninstall"
 import type { CatalogInstallHost, CatalogRow } from "./types"
 
@@ -285,18 +283,6 @@ describe("startCatalogInstall", () => {
     )
     expect(h.installRuntime).toHaveBeenCalled()
     expect(runtime.status).toBe("runtime")
-
-    expect(downloadSpecFor({ kind: "blueprint", id: "x" })).toEqual({
-      kind: "blueprint",
-      id: "x",
-    })
-    expect(downloadSpecFor({ kind: "upscale", id: "u1" })).toEqual({
-      kind: "upscale",
-      id: "u1",
-    })
-    expect(
-      downloadSpecFor({ kind: "promptTools", provider: "qwenvl" })
-    ).toEqual({ kind: "promptTools", provider: "qwenvl" })
   })
 })
 
@@ -382,52 +368,69 @@ describe("catalogGatePatch", () => {
   })
 })
 
+/** A download job, as the snapshot helpers see it. */
+const job = (spec: DownloadSpec) => ({ spec })
+
 describe("snapshot + uninstall helpers", () => {
+  it("reads which Catalog row each job installs from its typed spec", () => {
+    const blueprint = job({ kind: "blueprint", id: "bp1" })
+    // A LoRA pack id may hold colons; nothing has to split a text key any more.
+    const lora = job({ kind: "lora", id: "a:b", arch: "z-image" })
+    const upscale = job({ kind: "upscale", id: "usdu" })
+    const tools = job({ kind: "promptTools", provider: "qwenvl" })
+    const runtime = job({ kind: "runtime", engine: "comfyui" })
+
+    expect(blueprintIdOf(blueprint)).toBe("bp1")
+    expect(loraKeyOf(lora)).toBe("a:b:z-image")
+    expect(upscaleIdOf(upscale)).toBe("usdu")
+    expect(isPromptToolsJob(tools)).toBe(true)
+    for (const other of [lora, upscale, tools, runtime]) {
+      expect(blueprintIdOf(other)).toBeNull()
+    }
+    expect(loraKeyOf(blueprint)).toBeNull()
+    expect(upscaleIdOf(runtime)).toBeNull()
+    expect(isPromptToolsJob(runtime)).toBe(false)
+  })
+
   it("derives installing ids and pending upscale", () => {
     const snapshot = {
-      active: { jobKey: "blueprint:bp1" },
+      active: job({ kind: "blueprint", id: "bp1" }),
       queued: [
-        { jobKey: "blueprint:a" },
-        { jobKey: "lora:x" },
-        { jobKey: "upscale:u1" },
-        { jobKey: "prompt-tools:qwenvl" },
-        { jobKey: "raw" },
+        job({ kind: "blueprint", id: "a" }),
+        job({ kind: "lora", id: "x", arch: "flux" }),
+        job({ kind: "upscale", id: "u1" }),
+        job({ kind: "promptTools", provider: "qwenvl" }),
+        job({ kind: "runtime", engine: "comfyui" }),
       ],
     }
     expect(installingBlueprintId(snapshot)).toBe("bp1")
     expect(installingBlueprintId({ active: null, queued: [] })).toBeNull()
-    expect(queuedBlueprintIds(snapshot)).toEqual([
-      "a",
-      "lora:x",
-      "upscale:u1",
-      "prompt-tools:qwenvl",
-      "raw",
-    ])
+    // Only Blueprint jobs: other kinds' keys no longer pass for Blueprint ids.
+    expect(queuedBlueprintIds(snapshot)).toEqual(["a"])
     expect(
-      installingLoraKey({ active: { jobKey: "lora:pack1" }, queued: [] })
-    ).toBe("pack1")
-    expect(installingLoraKey(snapshot)).toBeNull()
-    expect(queuedLoraKeys(snapshot)).toEqual(["x"])
-    expect(
-      installingUpscaleId({ active: { jobKey: "upscale:m1" }, queued: [] })
-    ).toBe("m1")
-    expect(queuedUpscaleIds(snapshot)).toEqual(["u1"])
-    expect(
-      installingPromptToolsProvider({
-        active: { jobKey: "prompt-tools:qwenvl" },
+      installingLoraKey({
+        active: job({ kind: "lora", id: "pack1", arch: "sdxl" }),
         queued: [],
       })
-    ).toBe("qwenvl")
-    expect(installingPromptToolsProvider(snapshot)).toBeNull()
+    ).toBe("pack1:sdxl")
+    expect(installingLoraKey(snapshot)).toBeNull()
+    expect(queuedLoraKeys(snapshot)).toEqual(["x:flux"])
+    expect(
+      installingUpscaleId({
+        active: job({ kind: "upscale", id: "m1" }),
+        queued: [],
+      })
+    ).toBe("m1")
+    expect(queuedUpscaleIds(snapshot)).toEqual(["u1"])
 
     const up = {
-      active: { jobKey: "upscale:m1" },
-      queued: [{ jobKey: "upscale:m2" }, { jobKey: "other:x" }],
+      active: job({ kind: "upscale", id: "m1" }),
+      queued: [
+        job({ kind: "upscale", id: "m2" }),
+        job({ kind: "blueprint", id: "other" }),
+      ],
     }
-    expect([...liveUpscaleIds({ active: {}, queued: [{}] })]).toEqual([])
-    expect(queuedLoraKeys({ active: null, queued: [{}] })).toEqual([])
-    expect(queuedUpscaleIds({ active: null, queued: [{}] })).toEqual([])
-    expect(queuedBlueprintIds({ active: null, queued: [{}] })).toEqual([""])
+    expect([...liveUpscaleIds({ active: null, queued: [] })]).toEqual([])
     expect([...liveUpscaleIds(up)].toSorted()).toEqual(["m1", "m2"])
     expect(nextPendingUpscaleIds(["m1", "m2", "other"], up)).toEqual(["other"])
     expect(addPendingUpscaleId(["u1"], "u1")).toEqual(["u1"])
@@ -441,7 +444,5 @@ describe("snapshot + uninstall helpers", () => {
       uninstallToastDescription({ removed: 3, kept: 0, skipped: 0, failed: [] })
     ).toBe("Removed 3 file(s)")
     expect(isCivitaiUrl("https://Civitai.com/x")).toBe(true)
-    expect(blueprintIdFromJobKey("blueprint:z")).toBe("z")
-    expect(isPromptToolsJobKey("prompt-tools:x")).toBe(true)
   })
 })

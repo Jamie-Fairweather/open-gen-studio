@@ -1,11 +1,10 @@
-use super::http::{
-    apply_auth, http_status_error, parse_content_range_start, parse_content_range_total,
-};
 use super::job_control::{JobControl, StepError};
 use super::local::{
     checksum_mismatch, file_complete_as, file_usable_as, local_file_len, sha256_file,
 };
+use super::probe::{parse_content_range_start, parse_content_range_total};
 use crate::providers;
+use crate::providers::http::{self, apply_auth, http_status_error, ClientUse};
 use reqwest::header::{
     HeaderMap, CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_RANGE, LAST_MODIFIED, RANGE, RETRY_AFTER,
 };
@@ -308,8 +307,8 @@ pub fn download_file(
     let control = super::current_control();
     control.check()?;
     super::controls::sync_provider_tokens(app);
-    let download_url = super::http::resolve_download_url(url)?;
-    let client = super::http::http_client()?;
+    let download_url = super::probe::resolve_download_url(url)?;
+    let client = http::client(ClientUse::Transfer)?;
     fetch_to(
         &client,
         url,
@@ -331,7 +330,7 @@ pub fn already_downloaded(url: &str, dest: &Path, expected_sha256: Option<&str>)
     if !dest.is_file() {
         return false;
     }
-    let remote = super::http::remote_content_length(url).ok().flatten();
+    let remote = super::probe::remote_content_length(url).ok().flatten();
     super::local::finished_file_matches(dest, remote, expected_sha256)
 }
 
@@ -925,7 +924,7 @@ mod tests {
     }
 
     fn client() -> reqwest::blocking::Client {
-        super::super::http::http_client().unwrap()
+        http::client(ClientUse::Transfer).unwrap()
     }
 
     fn fetch(

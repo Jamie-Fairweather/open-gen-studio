@@ -420,9 +420,12 @@ sql_text_enum!(DownloadStepKind, strict);
 #[serde(rename_all = "camelCase")]
 pub struct DownloadJobRow {
     pub id: String,
+    /// The Catalog row's key (see `download_manager::catalog`): at most one unfinished job
+    /// per key. Only the host reads it; the screens get `spec`.
     pub job_key: String,
     pub title: String,
-    pub kind: DownloadKind,
+    /// What the job installs (`spec_json`; `kind` holds `spec.kind()`).
+    pub spec: crate::download_manager::DownloadSpec,
     pub status: DownloadStatus,
     pub error: Option<String>,
     pub sort_order: i64,

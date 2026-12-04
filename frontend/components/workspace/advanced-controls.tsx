@@ -17,6 +17,13 @@ import {
   NumberFieldGroup,
   NumberFieldInput,
 } from "@/components/ui/number-field"
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Slider } from "@/components/ui/slider"
 import { WithTooltip } from "@/components/ui/tooltip"
 import type {
@@ -26,12 +33,43 @@ import type {
   UpscaleModelInfo,
 } from "@/lib/host"
 import { seedLockedNote } from "@/lib/blueprint-helpers"
+import {
+  COMFY_SAMPLER_ITEMS,
+  COMFY_SCHEDULER_ITEMS,
+  comfyChoiceLabel,
+  type ComfyChoice,
+} from "@/lib/comfy-samplers"
 import { isNumberControl, normalizeControlNumber } from "@/lib/control-values"
 import { notifySuccess } from "@/lib/notify"
 import { cn } from "@/lib/utils"
 
 /** Sampling controls drawn as sliders, in this order. */
 const SAMPLING_SLIDER_IDS = ["steps", "cfg", "guidance"] as const
+
+/**
+ * Sampler and scheduler picks (`recipe::controls`, control type = id), with the
+ * ComfyUI names the Studio lists, as the Creator does.
+ */
+const CHOICE_ITEMS: Record<string, readonly ComfyChoice[]> = {
+  sampler: COMFY_SAMPLER_ITEMS,
+  scheduler: COMFY_SCHEDULER_ITEMS,
+}
+
+/** Whether `control` is a sampler or scheduler pick. */
+function isChoiceControl(control: BlueprintControl): boolean {
+  return Object.hasOwn(CHOICE_ITEMS, control.type)
+}
+
+/**
+ * The list for a pick, led by `value` when the list lacks it (a Blueprint's own
+ * custom sampler), so the current choice always shows and stays selectable.
+ */
+function choiceItems(control: BlueprintControl, value: string): ComfyChoice[] {
+  const items = CHOICE_ITEMS[control.type] ?? []
+  return value && !items.some((item) => item.value === value)
+    ? [{ value, label: comfyChoiceLabel(value) }, ...items]
+    : [...items]
+}
 
 /** A control with its full slider range, all of it from Rust. */
 type RangedControl = BlueprintControl & {
@@ -150,8 +188,9 @@ export function AdvancedControls({
   const sliderControls = SAMPLING_SLIDER_IDS.map((id) =>
     controls.find((c) => c.id === id)
   ).filter((c): c is RangedControl => c != null && isSamplingSlider(c))
+  const choiceControls = controls.filter(isChoiceControl)
   const otherControls = controls.filter(
-    (c) => c.id !== "seed" && !isSamplingSlider(c)
+    (c) => c.id !== "seed" && !isSamplingSlider(c) && !isChoiceControl(c)
   )
 
   /** Store a number control's value, clamped to its range; junk or empty restores the default. */
@@ -282,9 +321,40 @@ export function AdvancedControls({
     )
   }
 
+  function renderChoiceControl(control: BlueprintControl) {
+    const stored = controlValues[control.id] ?? control.default
+    const value = typeof stored === "string" ? stored : ""
+    const items = choiceItems(control, value)
+    const label = control.label || control.id
+    return (
+      <div key={control.id} className="flex w-full flex-col gap-1">
+        <span className="text-[10px] text-muted-foreground">{label}</span>
+        <Select
+          items={items}
+          value={items.find((item) => item.value === value) ?? null}
+          onValueChange={(item) => {
+            if (!item) return
+            setControlValues((prev) => ({ ...prev, [control.id]: item.value }))
+          }}
+        >
+          <SelectTrigger size="sm" className="w-full" aria-label={label}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectPopup alignItemWithTrigger={false}>
+            {items.map((item) => (
+              <SelectItem key={item.value} value={item}>
+                {item.label}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      </div>
+    )
+  }
+
   return (
     <>
-      {seedControl || sliderControls.length > 0 ? (
+      {seedControl || sliderControls.length > 0 || choiceControls.length > 0 ? (
         <Frame className="w-full bg-accent/70">
           <FrameHeader className="px-3 py-2.5">
             <FrameTitle>Sampling</FrameTitle>
@@ -298,6 +368,7 @@ export function AdvancedControls({
                   })
                 : null}
               {sliderControls.map((c) => renderSliderControl(c))}
+              {choiceControls.map((c) => renderChoiceControl(c))}
             </div>
           </FramePanel>
         </Frame>

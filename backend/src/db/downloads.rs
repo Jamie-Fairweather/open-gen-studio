@@ -9,7 +9,7 @@ impl Db {
             id: row.get(0)?,
             job_key: row.get(1)?,
             title: row.get(2)?,
-            kind: row.get(3)?,
+            spec: row.get(3)?,
             status: row.get(4)?,
             error: row.get(5)?,
             sort_order: row.get(6)?,
@@ -39,7 +39,7 @@ impl Db {
     pub fn get_download_job_by_key(&self, job_key: &str) -> Result<Option<DownloadJobRow>, String> {
         self.conn
             .query_row(
-                "SELECT id, job_key, title, kind, status, error, sort_order,
+                "SELECT id, job_key, title, spec_json, status, error, sort_order,
                         created_at, updated_at, started_at, finished_at
                  FROM download_jobs WHERE job_key = ?1",
                 params![job_key],
@@ -52,7 +52,7 @@ impl Db {
     pub fn get_download_job(&self, id: &str) -> Result<Option<DownloadJobRow>, String> {
         self.conn
             .query_row(
-                "SELECT id, job_key, title, kind, status, error, sort_order,
+                "SELECT id, job_key, title, spec_json, status, error, sort_order,
                         created_at, updated_at, started_at, finished_at
                  FROM download_jobs WHERE id = ?1",
                 params![id],
@@ -76,7 +76,7 @@ impl Db {
             .collect::<Vec<_>>()
             .join(",");
         let sql = format!(
-            "SELECT id, job_key, title, kind, status, error, sort_order,
+            "SELECT id, job_key, title, spec_json, status, error, sort_order,
                     created_at, updated_at, started_at, finished_at
              FROM download_jobs WHERE status IN ({placeholders})
              ORDER BY sort_order ASC, created_at ASC"
@@ -97,7 +97,7 @@ impl Db {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT id, job_key, title, kind, status, error, sort_order,
+                "SELECT id, job_key, title, spec_json, status, error, sort_order,
                         created_at, updated_at, started_at, finished_at
                  FROM download_jobs
                  WHERE status IN ('done', 'error', 'cancelled')
@@ -129,14 +129,15 @@ impl Db {
         self.conn
             .execute(
                 "INSERT INTO download_jobs
-                 (id, job_key, title, kind, status, error, sort_order,
+                 (id, job_key, title, kind, spec_json, status, error, sort_order,
                   created_at, updated_at, started_at, finished_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 params![
                     job.id,
                     job.job_key,
                     job.title,
-                    job.kind,
+                    job.spec.kind(),
+                    job.spec,
                     job.status,
                     job.error,
                     job.sort_order,
@@ -388,6 +389,8 @@ impl Db {
 mod tests {
     use super::*;
     use crate::db::{DownloadKind, DownloadStepKind};
+    use crate::download_manager::DownloadSpec;
+    use crate::recipe::RecipeArch;
     use std::fs;
 
     fn job(id: &str, error: Option<&str>) -> DownloadJobRow {
@@ -395,7 +398,10 @@ mod tests {
             id: id.into(),
             job_key: format!("lora:{id}:flux"),
             title: id.into(),
-            kind: DownloadKind::Lora,
+            spec: DownloadSpec::Lora {
+                id: id.into(),
+                arch: RecipeArch::Flux,
+            },
             status: DownloadStatus::Error,
             error: error.map(str::to_string),
             sort_order: 0,
@@ -423,11 +429,13 @@ mod tests {
     }
 
     #[test]
-    fn statuses_and_kinds_round_trip_through_their_stored_text() {
+    fn statuses_kinds_and_specs_round_trip_through_their_stored_text() {
         let dir = std::env::temp_dir().join(format!("ogs-dl-db-{}", uuid::Uuid::new_v4()));
         let mut db = Db::open(&dir).unwrap();
         let mut row = job("j", None);
-        row.kind = DownloadKind::PromptTools;
+        row.spec = DownloadSpec::PromptTools {
+            provider: "qwenvl".into(),
+        };
         row.status = DownloadStatus::Queued;
         db.insert_download_job(&row).unwrap();
         let mut s = step("s", "j", None);
@@ -436,15 +444,16 @@ mod tests {
         db.insert_download_step(&s).unwrap();
 
         // The columns hold the same text the screens get.
-        let (kind, status): (String, String) = db
+        let (kind, status, spec): (String, String, String) = db
             .conn
             .query_row(
-                "SELECT kind, status FROM download_jobs WHERE id = 'j'",
+                "SELECT kind, status, spec_json FROM download_jobs WHERE id = 'j'",
                 [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .unwrap();
         assert_eq!((kind.as_str(), status.as_str()), ("promptTools", "queued"));
+        assert_eq!(spec, r#"{"kind":"promptTools","provider":"qwenvl"}"#);
         assert_eq!(
             serde_json::to_value(DownloadKind::PromptTools).unwrap(),
             "promptTools"
@@ -455,7 +464,8 @@ mod tests {
         );
 
         let read = db.get_download_job("j").unwrap().unwrap();
-        assert_eq!(read.kind, DownloadKind::PromptTools);
+        assert_eq!(read.spec, row.spec);
+        assert_eq!(read.spec.kind(), DownloadKind::PromptTools);
         assert_eq!(read.status, DownloadStatus::Queued);
         assert_eq!(
             db.list_download_jobs_by_status(&[DownloadStatus::Queued])
@@ -467,7 +477,7 @@ mod tests {
         assert_eq!(read.step_kind, DownloadStepKind::GitNode);
         assert_eq!(read.status, DownloadStatus::Paused);
 
-        // An unknown status never runs; an unknown kind is a read error, not a guess.
+        // An unknown status never runs; an unknown spec is a read error, not a guess.
         db.conn
             .execute(
                 "UPDATE download_jobs SET status = 'weird' WHERE id = 'j'",
@@ -479,7 +489,10 @@ mod tests {
             DownloadStatus::Error
         );
         db.conn
-            .execute("UPDATE download_jobs SET kind = 'weird' WHERE id = 'j'", [])
+            .execute(
+                r#"UPDATE download_jobs SET spec_json = '{"kind":"weird"}' WHERE id = 'j'"#,
+                [],
+            )
             .unwrap();
         assert!(db.get_download_job("j").is_err());
 

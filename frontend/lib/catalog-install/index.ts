@@ -9,15 +9,12 @@ export type {
   PendingInstall,
   PlanCatalogInstallInput,
   PlanCatalogInstallResult,
+  SpecJob,
   TokenStatus,
 } from "./types"
 export { collectGatedRepos } from "./gated-repos"
-export { planCatalogInstall, tokenStatusFrom } from "./plan"
-export {
-  downloadSpecFor,
-  startCatalogInstall,
-  type CatalogInstallResult,
-} from "./start"
+export { isCivitaiUrl, planCatalogInstall, tokenStatusFrom } from "./plan"
+export { startCatalogInstall, type CatalogInstallResult } from "./start"
 export { notifyUninstallSummary, uninstallToastDescription } from "./uninstall"
 export { CLOSED_INSTALL_GATE, catalogGatePatch } from "./apply-gate"
 export {
@@ -28,23 +25,17 @@ export {
 } from "./gated-acks"
 export {
   addPendingUpscaleId,
+  blueprintIdOf,
   dropPendingUpscaleId,
   installingBlueprintId,
   installingLoraKey,
-  installingPromptToolsProvider,
   installingUpscaleId,
+  isPromptToolsJob,
   liveUpscaleIds,
+  loraKeyOf,
   nextPendingUpscaleIds,
   queuedBlueprintIds,
   queuedLoraKeys,
   queuedUpscaleIds,
+  upscaleIdOf,
 } from "./snapshot"
-export {
-  blueprintIdFromJobKey,
-  catalogRowFromJob,
-  isCivitaiUrl,
-  isPromptToolsJobKey,
-  loraKeyFromJobKey,
-  promptToolsModelIdFromJobKey,
-  upscaleIdFromJobKey,
-} from "./job-keys"

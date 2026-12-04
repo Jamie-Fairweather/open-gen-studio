@@ -6,7 +6,7 @@ import { DownloadHistoryList } from "./download-history-list"
 function job(partial: Partial<DownloadJobView>): DownloadJobView {
   return {
     id: "d1",
-    jobKey: "k",
+    spec: { kind: "blueprint", id: "k" },
     title: "T",
     kind: "blueprint",
     status: "done",

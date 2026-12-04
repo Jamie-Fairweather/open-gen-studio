@@ -1,4 +1,4 @@
-import { blueprintIdFromJobKey } from "@/lib/catalog-install"
+import { blueprintIdOf } from "@/lib/catalog-install"
 import { isInstalled } from "@/lib/blueprint-helpers"
 import { unfinishedJobs } from "@/lib/download-snapshot"
 import type {
@@ -71,7 +71,7 @@ export function deriveFirstRunInstall(
   const isPickedBlueprintJob = (job: DownloadJobView) =>
     job.kind === "blueprint" &&
     blueprintId != null &&
-    blueprintIdFromJobKey(job.jobKey) === blueprintId
+    blueprintIdOf(job) === blueprintId
   const isRuntimeJob = (job: DownloadJobView) => job.kind === "runtime"
 
   // A paused job is still this setup's job: it waits for Resume, not for a new start.

@@ -16,6 +16,7 @@
 //! quit first; the Windows uninstaller runs it once the app is closed.
 
 use crate::app_paths::{self, APP_DATA_FOLDER, MIGRATE_NAMES};
+use crate::providers::ProviderKind;
 use crate::{comfy, secrets};
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -173,17 +174,14 @@ pub(crate) fn execute(
 
 /// Forget the saved provider tokens; returns what failed.
 fn remove_tokens() -> Vec<String> {
-    [
-        secrets::TokenProvider::HuggingFace,
-        secrets::TokenProvider::CivitAi,
-    ]
-    .into_iter()
-    .filter_map(|p| {
-        secrets::delete(p)
-            .err()
-            .map(|e| format!("saved {} token: {e}", p.entry_name()))
-    })
-    .collect()
+    ProviderKind::ALL
+        .into_iter()
+        .filter_map(|p| {
+            secrets::delete(p)
+                .err()
+                .map(|e| format!("saved {} token: {e}", p.token_setting()))
+        })
+        .collect()
 }
 
 /// The OS folders for this user, as Tauri resolves them (Tauri uses the same `dirs` calls).

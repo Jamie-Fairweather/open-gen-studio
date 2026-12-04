@@ -1,24 +1,51 @@
-import {
-  blueprintIdFromJobKey,
-  loraKeyFromJobKey,
-  promptToolsModelIdFromJobKey,
-  upscaleIdFromJobKey,
-} from "./job-keys"
-import type { DownloadSnapshotLike } from "./types"
+import type { DownloadSnapshotLike, SpecJob } from "./types"
+
+/** The Blueprint id a download job installs, or null when it installs something else. */
+export function blueprintIdOf(job: SpecJob): string | null {
+  return job.spec.kind === "blueprint" ? job.spec.id : null
+}
+
+/** The `id:arch` key the LoRA cards use for a job's variant, or null for any other job. */
+export function loraKeyOf(job: SpecJob): string | null {
+  return job.spec.kind === "lora" ? `${job.spec.id}:${job.spec.arch}` : null
+}
+
+/** The upscale id a download job installs, or null when it installs something else. */
+export function upscaleIdOf(job: SpecJob): string | null {
+  return job.spec.kind === "upscale" ? job.spec.id : null
+}
+
+/** True when the download installs Prompt Tools (every tool shares one install job). */
+export function isPromptToolsJob(job: SpecJob): boolean {
+  return job.spec.kind === "promptTools"
+}
+
+/** Each of `jobs`' values from `pick`, skipping the jobs it gives null for. */
+function pickAll(
+  jobs: readonly SpecJob[],
+  pick: (job: SpecJob) => string | null
+): string[] {
+  return jobs.flatMap((job) => {
+    const value = pick(job)
+    return value == null ? [] : [value]
+  })
+}
+
+/** `pick` of the active job, or null when nothing runs or it is another kind. */
+function pickActive(
+  snapshot: DownloadSnapshotLike,
+  pick: (job: SpecJob) => string | null
+): string | null {
+  return snapshot.active ? pick(snapshot.active) : null
+}
 
 /** Upscale ids currently active or queued in the download snapshot. */
 export function liveUpscaleIds(snapshot: DownloadSnapshotLike): Set<string> {
-  const live = new Set<string>()
-  if (snapshot.active?.jobKey) {
-    const id = upscaleIdFromJobKey(snapshot.active.jobKey)
-    if (id) live.add(id)
-  }
-  for (const job of snapshot.queued) {
-    if (!job.jobKey) continue
-    const id = upscaleIdFromJobKey(job.jobKey)
-    if (id) live.add(id)
-  }
-  return live
+  const active = pickActive(snapshot, upscaleIdOf)
+  return new Set([
+    ...(active ? [active] : []),
+    ...pickAll(snapshot.queued, upscaleIdOf),
+  ])
 }
 
 /** Pending upscale ids that are not already live in the download queue. */
@@ -40,62 +67,38 @@ export function dropPendingUpscaleId(pending: string[], id: string): string[] {
   return pending.filter((x) => x !== id)
 }
 
-function activeJobKey(snapshot: DownloadSnapshotLike): string | null {
-  return snapshot.active?.jobKey ?? null
-}
-
-/** Active download's blueprint id (`blueprint:` prefix, or raw key as fallback). */
+/** Active download's Blueprint id, or null if the active job is not a Blueprint. */
 export function installingBlueprintId(
   snapshot: DownloadSnapshotLike
 ): string | null {
-  const key = activeJobKey(snapshot)
-  return key ? (blueprintIdFromJobKey(key) ?? key) : null
+  return pickActive(snapshot, blueprintIdOf)
 }
 
-/** Queued download keys mapped to blueprint ids (same fallback as active). */
+/** Blueprint ids in the download queue (other kinds omitted). */
 export function queuedBlueprintIds(snapshot: DownloadSnapshotLike): string[] {
-  return snapshot.queued.map((job) => {
-    const key = job.jobKey ?? ""
-    return blueprintIdFromJobKey(key) ?? key
-  })
+  return pickAll(snapshot.queued, blueprintIdOf)
 }
 
 /** Active download's LoRA key, or null if the active job is not a LoRA. */
 export function installingLoraKey(
   snapshot: DownloadSnapshotLike
 ): string | null {
-  const key = activeJobKey(snapshot)
-  return key ? loraKeyFromJobKey(key) : null
+  return pickActive(snapshot, loraKeyOf)
 }
 
 /** LoRA keys in the download queue (non-LoRA jobs omitted). */
 export function queuedLoraKeys(snapshot: DownloadSnapshotLike): string[] {
-  return snapshot.queued.flatMap((job) => {
-    const key = job.jobKey ? loraKeyFromJobKey(job.jobKey) : null
-    return key ? [key] : []
-  })
+  return pickAll(snapshot.queued, loraKeyOf)
 }
 
 /** Active download's upscale id, or null if not an upscale job. */
 export function installingUpscaleId(
   snapshot: DownloadSnapshotLike
 ): string | null {
-  const key = activeJobKey(snapshot)
-  return key ? upscaleIdFromJobKey(key) : null
+  return pickActive(snapshot, upscaleIdOf)
 }
 
 /** Upscale ids in the download queue (other kinds omitted). */
 export function queuedUpscaleIds(snapshot: DownloadSnapshotLike): string[] {
-  return snapshot.queued.flatMap((job) => {
-    const id = job.jobKey ? upscaleIdFromJobKey(job.jobKey) : null
-    return id ? [id] : []
-  })
-}
-
-/** Active Prompt Tools provider id, or null if the active job is unrelated. */
-export function installingPromptToolsProvider(
-  snapshot: DownloadSnapshotLike
-): string | null {
-  const key = activeJobKey(snapshot)
-  return key ? promptToolsModelIdFromJobKey(key) : null
+  return pickAll(snapshot.queued, upscaleIdOf)
 }

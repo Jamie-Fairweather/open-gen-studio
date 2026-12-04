@@ -3,6 +3,7 @@ import type {
   ComfyStatus,
   ComfyUpdateCheck,
   GpuInfo,
+  ModelProvider,
   RuntimeInstall,
   RuntimePinsStatus,
   SystemSpecs,
@@ -26,8 +27,6 @@ export async function setSetting(key: string, value: string): Promise<void> {
   await commands.setSetting(key, value)
 }
 
-/** Which host stores the API token (`huggingface` | `civitai` | …) — not the secret itself. */
-export type TokenProvider = import("@/lib/generated/bindings").TokenProvider
 /** Which provider tokens are present; never includes the secrets. */
 export type ProviderTokenStatus =
   import("@/lib/generated/bindings").ProviderTokenStatus
@@ -42,7 +41,7 @@ export type HfAccess = import("@/lib/generated/bindings").HfAccess
  * Throws (and saves nothing) when the provider refuses the token.
  */
 export async function setProviderToken(
-  provider: TokenProvider,
+  provider: ModelProvider,
   value: string
 ): Promise<TokenSaveCheck> {
   return commands.setProviderToken(provider, value)
@@ -56,7 +55,7 @@ export async function checkHfAccess(urls: string[]): Promise<HfAccess[]> {
 
 /** Forget a stored provider token via `clear_provider_token`. */
 export async function clearProviderToken(
-  provider: TokenProvider
+  provider: ModelProvider
 ): Promise<void> {
   await commands.clearProviderToken(provider)
 }

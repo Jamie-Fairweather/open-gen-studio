@@ -98,6 +98,8 @@ pub struct BlueprintSizes(pub Vec<Blueprint>);
 #[serde(rename_all = "camelCase")]
 pub struct BlueprintControl {
     pub id: String,
+    /// `textarea`, `number`, or `sampler` / `scheduler`: a ComfyUI sampler or scheduler
+    /// name, picked from the list the Studio keeps (`comfy-samplers.ts`).
     #[serde(rename = "type")]
     pub control_type: String,
     pub node_id: String,

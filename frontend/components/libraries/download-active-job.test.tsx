@@ -21,7 +21,7 @@ function step(partial: Partial<DownloadStepView>): DownloadStepView {
 function job(partial: Partial<DownloadJobView> = {}): DownloadJobView {
   return {
     id: "job1",
-    jobKey: "blueprint:x",
+    spec: { kind: "blueprint", id: "x" },
     title: "Flux",
     kind: "blueprint",
     status: "running",

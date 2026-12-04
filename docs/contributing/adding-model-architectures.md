@@ -121,7 +121,8 @@ If the arch uses a **guider** path for Ultimate SD Upscale, use `UsduSampling::G
 
 - Compilers read steps / CFG / guidance / size through `steps_val`, `cfg_val`, `guidance_val` and `size_val` (live value, else the Blueprint's `defaults`, else the table). Don't hard-code fallbacks in a compiler.
 - `synthetic_controls` (`controls.rs`) shows **Guidance** instead of CFG when the row has `guidance`.
-- `sampler_name` / `scheduler_name` (`values.rs`) fall back to the row when the manifest leaves them empty.
+- `sampler_name` / `scheduler_name` (`values.rs`) take the Studio's Sampler / Scheduler pick (`values.sampler` / `values.scheduler`), else the manifest's, else the row. Always call them with `values`, never read `manifest.sampler` in a compiler.
+- `synthetic_controls` offers a **Scheduler** pick only when `RecipeArch::uses_named_scheduler` (`arch_id.rs`) is true. An arch with its own scheduler node (Flux.2, Ideogram 4) must be listed there.
 - The upscale tail reads `usdu_steps`, `usdu_denoise` and `size` (tile edge) from the row.
 - `bun run ipc:types` writes the table to `bindings.ts` as `RECIPE_ARCH_DEFAULTS`; the Creator (`lib/creator-arches.ts`) and `lib/host/upscale.ts` read it from there.
 

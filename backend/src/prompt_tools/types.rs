@@ -11,6 +11,17 @@ pub(crate) const QWENVL_MODEL_NAME: &str = "Qwen3-VL-8B-Instruct";
 pub(crate) const QWENVL_HF_REPO: &str = "Qwen/Qwen3-VL-8B-Instruct";
 pub(crate) const QWENVL_QUANT: &str = "4-bit (VRAM-friendly)";
 
+/// Every tool provider id that names the one QwenVL install: each tool's own id (`qwenvl`,
+/// `enhancer`), the model id, and ids older builds used. All of them install and check the
+/// same thing.
+pub(crate) const QWENVL_PROVIDER_IDS: [&str; 5] = [
+    "qwenvl",
+    QWENVL_MODEL_ID,
+    "enhancer",
+    "instruct-gguf",
+    "joycaption",
+];
+
 /// HF hub files for Qwen3-VL-8B-Instruct (skip README / .gitattributes), each with the
 /// SHA-256 its download must match (`bun scripts/pin-hashes.mjs <url>`).
 pub const QWENVL_HF_FILES: &[(&str, &str)] = &[

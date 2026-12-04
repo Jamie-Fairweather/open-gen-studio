@@ -30,7 +30,6 @@ export {
 export { selectGenerateLane, selectGenerating } from "./select-lane"
 export {
   selectComfy,
-  selectActiveJobKey,
   selectInstallingId,
   selectInstallQueue,
   selectLoraInstallingKey,

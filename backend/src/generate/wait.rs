@@ -1,3 +1,4 @@
+use crate::db::JobKind;
 use crate::generate::api::{comfy_client, write_then_rename};
 use crate::generate::comfy_error::{
     execution_error_log, execution_error_summary, history_error_log, history_error_summary,
@@ -484,7 +485,7 @@ fn wait_via_ws(
                         let _ = JobProgress {
                             step: Some(value as u32),
                             max: Some(max as u32),
-                            ..JobProgress::new(job_id, JobStage::Step, message)
+                            ..JobProgress::new(job_id, JobKind::Generate, JobStage::Step, message)
                         }
                         .emit(app);
                     }
@@ -531,7 +532,7 @@ fn wait_via_ws(
                     preview_slot ^= 1;
                     let _ = JobProgress {
                         preview_path: Some(path.display().to_string()),
-                        ..JobProgress::new(job_id, JobStage::Preview, "Preview")
+                        ..JobProgress::new(job_id, JobKind::Generate, JobStage::Preview, "Preview")
                     }
                     .emit(app);
                 }

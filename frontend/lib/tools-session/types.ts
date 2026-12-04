@@ -14,6 +14,11 @@ export type PersistedImageToPrompt = {
   negative: string | null
   fields: StructuredFields | null
   galleryOpen: boolean
+  /**
+   * The Prompt Tools job this panel is waiting on. Kept so a restart can find the job
+   * again and show it (or its result) on this panel.
+   */
+  jobId: string | null
 }
 
 /** Prompt-enhance fields written to the tools session file. */
@@ -25,6 +30,11 @@ export type PersistedPromptEnhance = {
   mode: string
   styleLook: string
   seeded: boolean
+  /**
+   * The Prompt Tools job this panel is waiting on. Kept so a restart can find the job
+   * again and show it (or its result) on this panel.
+   */
+  jobId: string | null
 }
 
 /** On-disk tools session (v1). `toolsPath` is the last Tools route. */
@@ -45,6 +55,7 @@ export type ToolsSessionSource = {
     negative: string | null
     fields: StructuredFields | null
     galleryOpen: boolean
+    jobId: string | null
   }
   promptEnhance: {
     input: string
@@ -54,5 +65,6 @@ export type ToolsSessionSource = {
     mode: string
     styleLook: string
     seeded: boolean
+    jobId: string | null
   }
 }

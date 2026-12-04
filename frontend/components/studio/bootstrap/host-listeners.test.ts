@@ -302,13 +302,13 @@ describe("registerHostListeners", () => {
         jobId: "tool",
       },
     })
-    expect(
-      cbs.jobProgress.emit({
-        jobId: "tool",
-        stage: "run",
-        message: "m",
-      })
-    ).toBeUndefined()
+    cbs.jobProgress.emit({
+      jobId: "tool",
+      kind: "prompt-tool",
+      stage: "run",
+      message: "m",
+    })
+    expect(store.getState().imageToPrompt.status).toBe("m")
 
     store.setState({
       imageToPrompt: { ...store.getState().imageToPrompt, jobId: null },
@@ -442,6 +442,84 @@ describe("registerHostListeners", () => {
       "Upscale install failed"
     )
     expect(store.getState().runtimeMessage).toBe("Preparing Python…")
+    cleanupHostListeners(handles)
+  })
+
+  it("keeps image and Prompt Tools jobs apart while both run", async () => {
+    const store = createTestStudioStore()
+    const handles = registerHostListeners(() => store.getState())
+    await vi.waitFor(() => expect(cbs.jobProgress.get()).toBeTruthy())
+
+    // An image is generating while Prompt Enhance runs and Image to Prompt waits for
+    // its run call to return a job id.
+    cbs.jobQueue.emit({
+      seq: 1,
+      items: [
+        { kind: "generate", status: "running", jobId: "gen" },
+        { kind: "prompt-tool", status: "queued", jobId: "pe" },
+      ],
+    })
+    store.setState({
+      promptEnhance: {
+        ...store.getState().promptEnhance,
+        busy: true,
+        jobId: "pe",
+      },
+      imageToPrompt: {
+        ...store.getState().imageToPrompt,
+        busy: true,
+        jobId: null,
+      },
+    })
+    cbs.jobProgress.emit({
+      jobId: "gen",
+      kind: "generate",
+      stage: "step",
+      message: "Sampling… 1/4",
+      step: 1,
+      max: 4,
+    })
+
+    // Tool events of every kind: none may touch the generate lane or say
+    // "Generation failed" / "Cancelled".
+    const tool = (jobId: string, stage: string, message = "") =>
+      cbs.jobProgress.emit({ jobId, kind: "prompt-tool", stage, message })
+    tool("pe", "start", "Preparing Prompt Enhancer…")
+    tool("tip-early", "error", "boom")
+    tool("restored", "cancelled", "Cancelled")
+    tool("pe", "done")
+
+    expect(store.getState().promptEnhance).toMatchObject({
+      busy: false,
+      jobId: null,
+      error: "No prompt returned",
+    })
+    // Image to Prompt is untouched until it claims its job.
+    expect(store.getState().imageToPrompt).toMatchObject({
+      busy: true,
+      error: null,
+    })
+    expect(selectGenerateLane(store.getState()).state).toBe("running")
+    expect(store.getState().jobQueue.map((i) => i.jobId)).toEqual(["gen", "pe"])
+    expect(store.getState().genStep).toMatchObject({
+      jobId: "gen",
+      step: 1,
+      max: 4,
+    })
+    expect(notifyHostError).not.toHaveBeenCalledWith(
+      expect.anything(),
+      "Generation failed",
+      expect.anything()
+    )
+    expect(notifyInfo).not.toHaveBeenCalledWith(
+      "Cancelled",
+      expect.anything(),
+      "job"
+    )
+
+    // The image job's own events still reach the lane.
+    cbs.jobProgress.emit({ jobId: "gen", kind: "generate", stage: "done" })
+    expect(store.getState().jobQueue.map((i) => i.jobId)).toEqual(["pe"])
     cleanupHostListeners(handles)
   })
 

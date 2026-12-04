@@ -838,6 +838,11 @@ export type JobKind =
 export type JobProgress = {
   /**  Host job id this event belongs to. */
   jobId: string
+  /**
+   *  Which pipeline the job runs. The screens route on it, so a Prompt Tools event never
+   *  reaches the image-generation handlers (even before they know the job id).
+   */
+  kind: JobKind
   /**  What happened. */
   stage: JobStage
   /**  Human-readable status line for the toast / runtime strip. */
@@ -891,7 +896,7 @@ export type JobQueueSnapshot = {
 export type JobStage =
   /**  Installing an upscale node or model the job needs. */
   | "upscale"
-  /**  Starting (or restarting) ComfyUI for the job. */
+  /**  Getting the job ready: starting (or restarting) ComfyUI, freeing VRAM. */
   | "start"
   /**  Sending the prompt to ComfyUI. */
   | "queue"
@@ -1101,24 +1106,17 @@ export type PromptToolsProgress = {
   filename?: string | null
 }
 
-/**  What a `prompt-tools://progress` event reports while Prompt Tools install or run. */
+/**
+ *  What a `prompt-tools://progress` event reports while Prompt Tools install. A run reports
+ *  on `jobs://progress` instead, under its own job id.
+ */
 export type PromptToolsStage =
-  /**  Checking what the tool needs before a run. */
-  | "prepare"
   /**  Installing the Prompt Tools nodes or their Python packages. */
   | "install"
   /**  Downloading a model file. */
   | "download"
-  /**  Restarting ComfyUI so it loads the Prompt Tools nodes. */
-  | "restart"
   /**  Waiting for ComfyUI to finish loading the nodes. */
   | "wait"
-  /**  Starting ComfyUI. */
-  | "start"
-  /**  Freeing VRAM before or after a run. */
-  | "free"
-  /**  Running the tool's prompt on ComfyUI. */
-  | "queue"
   /**  The model is installed and ready. */
   | "done"
   /**  Something failed; `message` says why. */

@@ -59,6 +59,7 @@ function source(
       negative: null,
       fields: null,
       galleryOpen: false,
+      jobId: null,
     },
     promptEnhance: {
       input: "",
@@ -68,6 +69,7 @@ function source(
       mode: "expand",
       styleLook: "cinematic",
       seeded: false,
+      jobId: null,
     },
     ...partial,
   }

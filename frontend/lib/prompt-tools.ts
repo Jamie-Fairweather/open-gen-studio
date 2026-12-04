@@ -34,6 +34,20 @@ export const PROMPT_TARGETS: {
   { id: "zImageKrea", label: "Z-Image / Krea" },
 ]
 
+/**
+ * Target chips for a run on the active Image Blueprint, named `archName` (e.g. "SDXL").
+ * "Auto" says which model it writes for ("Auto · SDXL"), since that is what the host
+ * resolves it to.
+ */
+export function promptTargetOptions(
+  archName: string | null | undefined
+): { id: PromptTargetId; label: string }[] {
+  if (!archName) return PROMPT_TARGETS
+  return PROMPT_TARGETS.map((t) =>
+    t.id === "auto" ? { ...t, label: `Auto · ${archName}` } : t
+  )
+}
+
 export const ENHANCE_MODES: { id: string; label: string }[] = [
   { id: "expand", label: "Expand" },
   { id: "clean", label: "Clean" },

@@ -6,6 +6,7 @@ import {
   listBlueprints,
   listDownloads,
   listGallery,
+  listJobs,
   listLoras,
   listRuntimes,
   listSettings,
@@ -74,7 +75,11 @@ function fetchDetail(id: string): Promise<BlueprintDetail> {
   return prefetch?.id === id ? prefetch.promise : getBlueprint(id)
 }
 
-/** Copy a restored session's page fields into the store; controls wait for detail. */
+/**
+ * Copy a restored session's page fields into the store; controls wait for detail.
+ * A Prompt Tools panel keeps the job it was waiting on, and is shown busy (or with
+ * the job's result) again once the host's job rows say where that job is.
+ */
 function restoreSessionFields(s: Store, session: StudioSession) {
   s.setPrompt(session.prompt)
   studioRefs.aspectId = session.aspectId
@@ -90,25 +95,30 @@ function restoreSessionFields(s: Store, session: StudioSession) {
     ...prev,
     ...session.imageToPrompt,
     busy: false,
+    cancelling: false,
     status: null,
     error: null,
-    jobId: null,
   }))
   s.setPromptEnhance((prev) => ({
     ...prev,
     ...session.promptEnhance,
     busy: false,
+    cancelling: false,
     status: null,
     error: null,
-    jobId: null,
   }))
+  if (session.imageToPrompt.jobId || session.promptEnhance.jobId) {
+    void listJobs()
+      .then((jobs) => s.restoreToolJobs(jobs))
+      .catch(() => {})
+  }
 }
 
 /**
  * Merge the restored session into its Blueprint's detail, or drop it when
  * that Blueprint is gone. The detail-load effect usually merges it first; this
- * covers routes that load no Blueprint (e.g. reopening on /tools), so the
- * image-persist gate and the splash never wait on a merge that cannot happen.
+ * covers routes that load no Blueprint, so the image-persist gate and the
+ * splash never wait on a merge that cannot happen.
  */
 async function settlePendingSession(
   bps: Blueprint[],

@@ -146,7 +146,7 @@ describe("ModelsLibraryDialog", () => {
     )
 
     await waitFor(() => expect(screen.getByText("Lora1")).toBeTruthy())
-    await user.click(screen.getByRole("button", { name: /^flux$/i }))
+    await user.click(screen.getByRole("button", { name: /^Flux.1$/i }))
     expect(onInstallLora).toHaveBeenCalledWith("p1", "flux")
 
     await user.click(screen.getByRole("button", { name: /^bogus$/i }))
@@ -244,7 +244,7 @@ describe("ModelsLibraryDialog", () => {
     ])
     await waitFor(() => expect(screen.getByText("My Pack")).toBeTruthy())
     expect(screen.getByText(/Mine/)).toBeTruthy()
-    expect(screen.getByRole("button", { name: /flux ✓/i })).toBeDisabled()
+    expect(screen.getByRole("button", { name: /Flux.1 ✓/i })).toBeDisabled()
 
     await user.click(screen.getByRole("tab", { name: /^Upscale$/i }))
     expect(screen.getAllByText(/Loading…/).length).toBeGreaterThan(0)
@@ -362,15 +362,15 @@ describe("ModelsLibraryDialog", () => {
 
     // The install stops at a CivitAI key prompt (then cancelled): nothing is queued,
     // so the button is ready for another try.
-    await user.click(screen.getByRole("button", { name: /^flux$/i }))
+    await user.click(screen.getByRole("button", { name: /^Flux.1$/i }))
     expect(onInstallLora).toHaveBeenCalledWith("p1", "flux")
-    expect(screen.getByRole("button", { name: /^flux$/i })).toBeEnabled()
+    expect(screen.getByRole("button", { name: /^Flux.1$/i })).toBeEnabled()
 
     // Queued: busy. Done or cancelled in Downloads: ready again.
     rerender(library({ lora: ["p1:flux"] }))
-    expect(screen.getByRole("button", { name: /^flux…$/i })).toBeDisabled()
+    expect(screen.getByRole("button", { name: /^Flux.1…$/i })).toBeDisabled()
     rerender(library({ lora: [] }))
-    expect(screen.getByRole("button", { name: /^flux$/i })).toBeEnabled()
+    expect(screen.getByRole("button", { name: /^Flux.1$/i })).toBeEnabled()
 
     await user.click(screen.getByRole("tab", { name: /^Upscale$/i }))
     await waitFor(() =>

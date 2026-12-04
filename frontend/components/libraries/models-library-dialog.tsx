@@ -29,7 +29,7 @@ import { formatBytes } from "@/lib/format"
 import { createListenerScope } from "@/lib/host/listener-scope"
 import { notifyError } from "@/lib/notify"
 import { cn } from "@/lib/utils"
-import { isRecipeArch, type RecipeArch } from "@/lib/arch"
+import { archLabel, isRecipeArch, type RecipeArch } from "@/lib/arch"
 
 type ModelsLibraryBodyProps = {
   /** When set, Install buttons target this arch first. */
@@ -151,7 +151,7 @@ function ModelsLibraryBody({
                           {" · "}
                           {pack.variantsReady}/{pack.variantCount} files
                           {" · "}
-                          {pack.arches.join(", ")}
+                          {pack.arches.map(archLabel).join(", ")}
                         </p>
                       </div>
                       <div className="mt-2 flex flex-wrap gap-1.5">
@@ -179,7 +179,7 @@ function ModelsLibraryBody({
                               {!v.ready ? (
                                 <DownloadIcon className="size-3.5" />
                               ) : null}
-                              {v.arch}
+                              {archLabel(v.arch)}
                               {v.ready ? " ✓" : busy ? "…" : ""}
                             </Button>
                           )

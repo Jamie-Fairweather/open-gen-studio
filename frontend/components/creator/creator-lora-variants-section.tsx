@@ -5,7 +5,7 @@ import { isCivitaiModelPage } from "./civitai-links"
 import { newRow, type VariantRow } from "./creator-lora-helpers"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { RECIPE_ARCHES, isRecipeArch } from "@/lib/arch"
+import { RECIPE_ARCHES, archLabel, isRecipeArch } from "@/lib/arch"
 import { PlusIcon, Trash2Icon, WandSparklesIcon } from "lucide-react"
 
 /** Per-arch download URLs and the CivitAI fill action for a LoRA pack. */
@@ -41,10 +41,10 @@ export function CreatorLoraVariantsSection({
     <section className="space-y-3">
       <div className="flex items-baseline justify-between gap-3">
         <p className="text-[11px] font-medium tracking-[0.06em] text-muted-foreground uppercase">
-          Architectures
+          Model families
         </p>
         <p className="text-[11px] text-muted-foreground">
-          Paste a CivitAI model page, then Fill to add every architecture
+          Paste a CivitAI model page, then Fill to add every model family
         </p>
       </div>
 
@@ -66,11 +66,11 @@ export function CreatorLoraVariantsSection({
                     value={a}
                     disabled={usedArches.has(a) && a !== row.arch}
                   >
-                    {a}
+                    {archLabel(a)}
                   </option>
                 ))}
                 {!isRecipeArch(row.arch) ? (
-                  <option value={row.arch}>{row.arch}</option>
+                  <option value={row.arch}>{archLabel(row.arch)}</option>
                 ) : null}
               </select>
               <Input
@@ -90,7 +90,7 @@ export function CreatorLoraVariantsSection({
                   size="sm"
                   variant="outline"
                   disabled={busy || loadingEdit || expanding}
-                  title="Add a download link for every architecture this CivitAI model has. Rows that already have a link are kept."
+                  title="Add a download link for every model family this CivitAI model has. Rows that already have a link are kept."
                   onClick={() => void fillFromCivitai(row.key)}
                 >
                   <WandSparklesIcon className="size-3.5" />
@@ -103,7 +103,7 @@ export function CreatorLoraVariantsSection({
                   size="icon-sm"
                   variant="outline"
                   disabled={busy || loadingEdit || expanding}
-                  aria-label="Remove architecture"
+                  aria-label="Remove model family"
                   onClick={() =>
                     setVariants((rows) => rows.filter((r) => r.key !== row.key))
                   }
@@ -116,9 +116,9 @@ export function CreatorLoraVariantsSection({
             <div className="sm:pl-38">
               <Input
                 size="sm"
-                placeholder="Trigger words for this architecture only (optional)"
-                aria-label={`${row.arch} trigger words`}
-                title="Comma-separated. When set, these replace the pack's trigger words for this architecture."
+                placeholder="Trigger words for this model family only (optional)"
+                aria-label={`${archLabel(row.arch)} trigger words`}
+                title="Comma-separated. When set, these replace the pack's trigger words for this model family."
                 value={row.triggerWords}
                 disabled={loadingEdit || expanding}
                 onChange={(e) =>
@@ -150,7 +150,7 @@ export function CreatorLoraVariantsSection({
         }}
       >
         <PlusIcon className="size-3.5" />
-        Add architecture
+        Add model family
       </Button>
     </section>
   )

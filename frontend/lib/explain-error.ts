@@ -306,12 +306,12 @@ export function explainError(
       return {
         kind,
         detail,
-        title: "A ComfyUI add-on is missing",
+        title: "A ComfyUI extension is missing",
         message: node
-          ? `This job uses a ComfyUI node (${node}) that is not installed.`
-          : "This job uses a ComfyUI node that is not installed.",
+          ? `This job uses a ComfyUI extension (${node}) that is not installed.`
+          : "This job uses a ComfyUI extension that is not installed.",
         action:
-          "Install the blueprint or add-on that uses it again, then try again. Open logs to see why ComfyUI could not load it.",
+          "Install the blueprint or extension that uses it again, then try again. Open logs to see why ComfyUI could not load it.",
       }
     }
     case "missing-model": {

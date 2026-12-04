@@ -105,7 +105,7 @@ export function RecipeIdentitySection({
             <WithTooltip
               label={
                 editing
-                  ? "Id is fixed while editing. Save as a new blueprint to change it."
+                  ? "The id can't change once a blueprint is saved."
                   : undefined
               }
             >
@@ -132,7 +132,7 @@ export function RecipeIdentitySection({
           ) : null}
         </div>
         <div className="flex flex-col gap-1">
-          <span className={fieldLabel}>Architecture</span>
+          <span className={fieldLabel}>Model family</span>
           <Select
             items={ARCH_ITEMS}
             value={ARCH_ITEMS.find((i) => i.value === archId) ?? null}

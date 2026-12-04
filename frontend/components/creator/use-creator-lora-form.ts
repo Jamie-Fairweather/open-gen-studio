@@ -16,7 +16,7 @@ import {
   slugify,
   type IdSuggestion,
 } from "./pack-id"
-import { isRecipeArch } from "@/lib/arch"
+import { archLabel, isRecipeArch } from "@/lib/arch"
 import {
   clearUserLoraThumbnail,
   expandCivitaiLoraUrl,
@@ -183,9 +183,9 @@ export function useCreatorLoraForm({
         setName(expanded.name.trim())
       }
       const details = [
-        result.filled.join(", "),
+        result.filled.map(archLabel).join(", "),
         result.kept.length > 0
-          ? `kept your links for ${result.kept.join(", ")}`
+          ? `kept your links for ${result.kept.map(archLabel).join(", ")}`
           : "",
         expanded.skippedBaseModels.length > 0
           ? `skipped ${expanded.skippedBaseModels.join(", ")}`
@@ -195,13 +195,13 @@ export function useCreatorLoraForm({
         .join(" · ")
       if (result.filled.length === 0) {
         notifyError(
-          details || "CivitAI had no new architectures for this LoRA",
-          "Nothing to fill: every architecture already has a link"
+          details || "CivitAI had no new model families for this LoRA",
+          "Nothing to fill: every model family already has a link"
         )
         return
       }
       notifySuccess(
-        `Filled ${result.filled.length} arch${result.filled.length === 1 ? "" : "es"}`,
+        `Filled ${result.filled.length} model ${result.filled.length === 1 ? "family" : "families"}`,
         details
       )
     } catch (e) {
@@ -235,12 +235,15 @@ export function useCreatorLoraForm({
       return
     }
     if (filled.length === 0) {
-      notifyError("Add at least one architecture URL", "Save LoRA")
+      notifyError(
+        "Add a download URL for at least one model family",
+        "Save LoRA"
+      )
       return
     }
     const arches = filled.map((v) => v.arch)
     if (new Set(arches).size !== arches.length) {
-      notifyError("Each architecture can only appear once", "Save LoRA")
+      notifyError("Each model family can only appear once", "Save LoRA")
       return
     }
 

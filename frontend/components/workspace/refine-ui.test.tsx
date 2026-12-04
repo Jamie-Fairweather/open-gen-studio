@@ -87,7 +87,7 @@ describe("refine ui", () => {
         height={512}
       />
     )
-    expect(screen.getByText(/Optional upscale/i)).toBeInTheDocument()
+    expect(screen.getByText(/Make the image bigger/i)).toBeInTheDocument()
 
     rerender(
       <RefineControls
@@ -206,7 +206,7 @@ describe("refine ui", () => {
         onEnsureUsdu={onEnsureUsdu}
       />
     )
-    expect(screen.getByText(/Node not installed/i)).toBeInTheDocument()
+    expect(screen.getByText(/Not installed yet/i)).toBeInTheDocument()
     expect(screen.getByText("Steps")).toBeInTheDocument()
 
     const user = userEvent.setup()
@@ -349,7 +349,9 @@ describe("refine ui", () => {
         effectiveScale={4}
       />
     )
-    expect(screen.getAllByText(/USDU 4/).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/Ultimate SD Upscale 4/).length).toBeGreaterThan(
+      0
+    )
 
     render(
       <RefineModelSelect

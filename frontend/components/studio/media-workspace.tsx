@@ -254,6 +254,10 @@ export function MediaWorkspace() {
                       onStrengthChange: controlNet.setControlStrength,
                       onFile: (file) =>
                         void controlNet.handleControlImageFile(file),
+                      onPasteImage: () => {
+                        // The paste shows its own failure.
+                        controlNet.handleControlImagePaste().catch(() => {})
+                      },
                       onClear: () => controlNet.setControlImage(null),
                       // The store's own function: stable, so the frame's first-load effect runs once.
                       onRefreshModels: controlNet.loadControlNetModels,
@@ -274,6 +278,10 @@ export function MediaWorkspace() {
                       onStrengthChange: styleReference.setStyleStrength,
                       onFile: (file) =>
                         void styleReference.handleStyleImageFile(file),
+                      onPasteImage: () => {
+                        // The paste shows its own failure.
+                        styleReference.handleStyleImagePaste().catch(() => {})
+                      },
                       onClear: () => styleReference.setStyleImage(null),
                       catalog: controlNet.controlModelsCatalog,
                       busyIds: controlModelBusyIds,

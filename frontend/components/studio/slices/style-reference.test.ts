@@ -6,6 +6,7 @@ const host = await vi.hoisted(async () => {
     isTauri: vi.fn(() => true),
     generateImages: vi.fn(async () => [makeJob({ id: "style-job" })]),
     saveTempToolImage: vi.fn(async () => "C:/data/prompt-tools/upload_1.png"),
+    pasteToolImage: vi.fn(async (): Promise<string | null> => null),
     discardTempToolImage: vi.fn(async () => {}),
     ensureDownload: vi.fn(async () => ({
       status: "queued",
@@ -181,6 +182,55 @@ describe("style reference in the studio store", () => {
     host.isTauri.mockReturnValue(false)
     await store.getState().handleStyleImageFile(pngFile())
     expect(notifyInfo).toHaveBeenCalledWith(
+      "Desktop app only",
+      expect.any(String),
+      "style-image"
+    )
+  })
+
+  it("takes the look of a pasted image from the clipboard, and says when there is none", async () => {
+    const store = readyStore()
+    host.pasteToolImage.mockResolvedValueOnce(
+      "C:/data/prompt-tools/upload_p.png"
+    )
+    await store.getState().handleStyleImagePaste()
+    expect(store.getState().styleImage).toEqual({
+      path: "C:/data/prompt-tools/upload_p.png",
+      sourceId: null,
+    })
+
+    // No image on the clipboard: said, and the image is kept.
+    await store.getState().handleStyleImagePaste()
+    expect(notifyInfo).toHaveBeenLastCalledWith(
+      "Nothing to paste",
+      "No image on the clipboard. Copy an image first.",
+      "style-image"
+    )
+    expect(store.getState().styleImage?.path).toBe(
+      "C:/data/prompt-tools/upload_p.png"
+    )
+
+    // A copied file it can't use (or a clipboard it can't read): the host's
+    // error, said in plain words.
+    const error = new Error("That file isn't a PNG, JPEG or WebP image.")
+    host.pasteToolImage.mockRejectedValueOnce(error)
+    await store.getState().handleStyleImagePaste()
+    expect(notifyHostError).toHaveBeenLastCalledWith(
+      error,
+      "Can't use that picture",
+      {
+        id: "style-image",
+      }
+    )
+    expect(store.getState().styleImage?.path).toBe(
+      "C:/data/prompt-tools/upload_p.png"
+    )
+
+    // The browser preview has no clipboard to read.
+    host.isTauri.mockReturnValue(false)
+    await store.getState().handleStyleImagePaste()
+    expect(host.pasteToolImage).toHaveBeenCalledTimes(3)
+    expect(notifyInfo).toHaveBeenLastCalledWith(
       "Desktop app only",
       expect.any(String),
       "style-image"

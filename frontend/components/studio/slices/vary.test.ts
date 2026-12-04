@@ -6,6 +6,7 @@ const host = await vi.hoisted(async () => {
     isTauri: vi.fn(() => true),
     generateImages: vi.fn(async () => [makeJob({ id: "vary-job" })]),
     saveTempToolImage: vi.fn(async () => "C:/data/prompt-tools/upload_1.png"),
+    pasteToolImage: vi.fn(async (): Promise<string | null> => null),
     discardTempToolImage: vi.fn(async () => {}),
     parseGalleryRecipe: vi.fn((): unknown => null),
   }
@@ -245,5 +246,55 @@ describe("Vary in the studio store", () => {
       })
     )
     expect(store.getState().startImage?.path).toBe("C:/g8.png")
+  })
+
+  it("starts from a pasted image from the clipboard, and says when there is none", async () => {
+    const store = readyStore()
+    host.pasteToolImage.mockResolvedValueOnce(
+      "C:/data/prompt-tools/upload_p.png"
+    )
+    await store.getState().handleStartImagePaste()
+    expect(store.getState().startImage).toEqual({
+      path: "C:/data/prompt-tools/upload_p.png",
+      sourceId: null,
+      fitted: false,
+    })
+
+    // No image on the clipboard: said, and the image is kept.
+    await store.getState().handleStartImagePaste()
+    expect(notifyInfo).toHaveBeenLastCalledWith(
+      "Nothing to paste",
+      "No image on the clipboard. Copy an image first.",
+      "start-image"
+    )
+    expect(store.getState().startImage?.path).toBe(
+      "C:/data/prompt-tools/upload_p.png"
+    )
+
+    // A copied file it can't use (or a clipboard it can't read): the host's
+    // error, said in plain words.
+    const error = new Error("That file isn't a PNG, JPEG or WebP image.")
+    host.pasteToolImage.mockRejectedValueOnce(error)
+    await store.getState().handleStartImagePaste()
+    expect(notifyHostError).toHaveBeenLastCalledWith(
+      error,
+      "Can't start from that image",
+      {
+        id: "start-image",
+      }
+    )
+    expect(store.getState().startImage?.path).toBe(
+      "C:/data/prompt-tools/upload_p.png"
+    )
+
+    // The browser preview has no clipboard to read.
+    host.isTauri.mockReturnValue(false)
+    await store.getState().handleStartImagePaste()
+    expect(host.pasteToolImage).toHaveBeenCalledTimes(3)
+    expect(notifyInfo).toHaveBeenLastCalledWith(
+      "Desktop app only",
+      expect.any(String),
+      "start-image"
+    )
   })
 })

@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it, vi } from "vitest"
-import { render, screen } from "@testing-library/react"
+import { fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { expectNoAxeViolations } from "@/test/axe"
 import { makeControlModel } from "@/test/fixtures"
@@ -44,6 +44,7 @@ function props(
     strength: 0.6,
     onStrengthChange: vi.fn(),
     onFile: vi.fn(),
+    onPasteImage: vi.fn(),
     onClear: vi.fn(),
     catalog: [sdxlRow],
     busyIds: [],
@@ -171,6 +172,40 @@ describe("StyleReferenceControls", () => {
     expect(
       screen.queryByRole("button", { name: "Uninstall IP-Adapter node" })
     ).toBeNull()
+  })
+
+  it("pastes a picture with Paste, or Ctrl+V while the frame has focus", async () => {
+    const p = props()
+    const { rerender } = render(<StyleReferenceControls {...p} />)
+    await userEvent.click(screen.getByRole("button", { name: "Paste" }))
+    expect(p.onPasteImage).toHaveBeenCalledTimes(1)
+    // Ctrl+V on the focused Add button: taken here, not left to the page.
+    const add = screen.getByRole("button", { name: "Add a picture" })
+    add.focus()
+    expect(fireEvent.paste(add)).toBe(false)
+    expect(p.onPasteImage).toHaveBeenCalledTimes(2)
+
+    // With a picture, Paste sits beside Change and Remove.
+    rerender(<StyleReferenceControls {...p} imageSrc="asset://a.png" />)
+    await userEvent.click(screen.getByRole("button", { name: "Paste" }))
+    expect(p.onPasteImage).toHaveBeenCalledTimes(3)
+    fireEvent.paste(screen.getByRole("button", { name: "Change" }))
+    expect(p.onPasteImage).toHaveBeenCalledTimes(4)
+  })
+
+  it("takes no paste while disabled, or on an arch without a style reference", () => {
+    const p = props({ imageSrc: "asset://a.png", disabled: true })
+    const { rerender } = render(<StyleReferenceControls {...p} />)
+    expect(screen.getByRole("button", { name: "Paste" })).toBeDisabled()
+    expect(
+      fireEvent.paste(screen.getByRole("button", { name: "Remove" }))
+    ).toBe(true)
+
+    // Like Upload, there is no Paste where the arch takes no style reference.
+    rerender(<StyleReferenceControls {...p} arch="flux2" disabled={false} />)
+    expect(screen.queryByRole("button", { name: "Paste" })).toBeNull()
+    fireEvent.paste(screen.getByRole("button", { name: "Remove" }))
+    expect(p.onPasteImage).not.toHaveBeenCalled()
   })
 
   it("says when the Blueprint's arch takes none, and still lets the picture go", async () => {

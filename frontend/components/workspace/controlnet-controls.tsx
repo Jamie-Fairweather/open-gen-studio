@@ -1,12 +1,19 @@
 "use client"
 
 import {
+  ClipboardPasteIcon,
   FolderOpenIcon,
   ImagePlusIcon,
   RefreshCwIcon,
   XIcon,
 } from "lucide-react"
-import { useEffect, useId, useRef, type ChangeEvent } from "react"
+import {
+  useEffect,
+  useId,
+  useRef,
+  type ChangeEvent,
+  type ClipboardEvent,
+} from "react"
 import { Button } from "@/components/ui/button"
 import {
   Frame,
@@ -82,6 +89,11 @@ export type ControlNetControlsProps = {
   onStrengthChange: (strength: number) => void
   /** A picked image file to steer with (the store saves and checks it). */
   onFile: (file: File) => void
+  /**
+   * Steer with the image on the clipboard (the store reads, saves and checks
+   * it): the Paste button, and Ctrl+V while the frame has focus.
+   */
+  onPasteImage: () => void
   /** Steer with no image again. */
   onClear: () => void
   /** List the installed models again (after adding a file to the folder). */
@@ -120,6 +132,7 @@ export function ControlNetControls({
   strength,
   onStrengthChange,
   onFile,
+  onPasteImage,
   onClear,
   onRefreshModels,
   onOpenModelsFolder,
@@ -147,6 +160,29 @@ export function ControlNetControls({
     e.target.value = ""
     if (file) onFile(file)
   }
+
+  // Ctrl+V while the frame has focus takes the clipboard's image, as Paste
+  // does. Not from a dialog or picker portalled out of it (React bubbles those
+  // here too): an Uninstall confirm is not the control image.
+  const onPasteKey = (e: ClipboardEvent<HTMLDivElement>) => {
+    if (disabled || !e.currentTarget.contains(e.target as Node)) return
+    e.preventDefault()
+    onPasteImage()
+  }
+
+  const pasteButton = (
+    <Button
+      type="button"
+      size="sm"
+      variant="secondary"
+      className="flex-1"
+      onClick={onPasteImage}
+      disabled={disabled}
+    >
+      <ClipboardPasteIcon className="size-3.5" />
+      Paste
+    </Button>
+  )
 
   const removeButton = (
     <Button
@@ -194,7 +230,7 @@ export function ControlNetControls({
   )
 
   return (
-    <Frame className="w-full bg-accent/70">
+    <Frame className="w-full bg-accent/70" onPaste={onPasteKey}>
       <FrameHeader className="px-3 py-2.5">
         <FrameTitle>ControlNet</FrameTitle>
       </FrameHeader>
@@ -215,16 +251,20 @@ export function ControlNetControls({
               Steer the layout with a control image: the edges of any picture, a
               depth map, a pose or line art.
             </FrameDescription>
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              onClick={pick}
-              disabled={disabled}
-            >
-              <ImagePlusIcon className="size-3.5" />
-              Add a control image
-            </Button>
+            <div className="flex gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                className="flex-[2]"
+                onClick={pick}
+                disabled={disabled}
+              >
+                <ImagePlusIcon className="size-3.5" />
+                Add a control image
+              </Button>
+              {pasteButton}
+            </div>
           </div>
         ) : (
           <div className="flex flex-col gap-3">
@@ -248,6 +288,7 @@ export function ControlNetControls({
                 <ImagePlusIcon className="size-3.5" />
                 Change
               </Button>
+              {pasteButton}
               {removeButton}
             </div>
 

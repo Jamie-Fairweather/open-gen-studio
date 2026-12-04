@@ -32,9 +32,12 @@ import { imageFileProblem } from "@/lib/host/raw-image"
 import { notifyHostError } from "@/lib/host-error"
 import { notifyError, notifyInfo, notifySuccess } from "@/lib/notify"
 import type { StudioStore } from "../studio-store-types"
+import { pasteClipboardImage } from "./paste-image"
 
 /** One toast for control-image problems, so a new one replaces the last. */
 const CONTROL_IMAGE_TOAST_ID = "control-image"
+/** Said when a control image is added in the browser preview. */
+const CONTROL_DESKTOP_ONLY = "ControlNet needs the desktop app."
 
 const catalogHost = {
   ensureDownload,
@@ -94,6 +97,11 @@ export type ControlNetSlice = {
    * toast) anything but a PNG, JPEG or WebP image of a sane size.
    */
   handleControlImageFile: (file: File) => Promise<void>
+  /**
+   * Save the image on the clipboard (Paste, or Ctrl+V on the frame) and steer
+   * with it. Says so when there is none.
+   */
+  handleControlImagePaste: () => Promise<void>
   /**
    * Steer the next Generate with a gallery image (a stable callback for every
    * tile and the viewer): on the Image tab, with the ControlNet panel open.
@@ -177,7 +185,7 @@ export const createControlNetSlice: StateCreator<
     if (!isTauri()) {
       notifyInfo(
         "Desktop app only",
-        "ControlNet needs the desktop app.",
+        CONTROL_DESKTOP_ONLY,
         CONTROL_IMAGE_TOAST_ID
       )
       return
@@ -202,6 +210,15 @@ export const createControlNetSlice: StateCreator<
         id: CONTROL_IMAGE_TOAST_ID,
       })
     }
+  },
+
+  handleControlImagePaste: async () => {
+    const path = await pasteClipboardImage({
+      title: "Can't use that control image",
+      id: CONTROL_IMAGE_TOAST_ID,
+      desktopOnly: CONTROL_DESKTOP_ONLY,
+    })
+    if (path) get().setControlImage({ path, sourceId: null })
   },
 
   handleUseAsControlImage: (item) => {

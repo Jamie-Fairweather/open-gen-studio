@@ -17,7 +17,8 @@ export async function ensurePromptToolsProvider(
 }
 
 /**
- * Save a dropped, pasted or picked image for Image to Prompt via `save_temp_tool_image`;
+ * Save a dropped, pasted or picked image for Image to Prompt or the Studio's start, style
+ * or control image via `save_temp_tool_image`;
  * returns its path. The bytes go as a raw body, not JSON. The host decides the type from the
  * bytes and refuses anything but PNG, JPEG and WebP up to `MAX_IMAGE_BYTES`.
  */
@@ -26,9 +27,11 @@ export async function saveTempToolImage(bytes: Uint8Array): Promise<string> {
 }
 
 /**
- * Save the image on the system clipboard for Image to Prompt via `paste_tool_image` (the
- * Paste button: the host reads the clipboard, so no browser permission is needed). Returns
- * its path, or null when the clipboard holds no image.
+ * Save the image on the system clipboard as an upload via `paste_tool_image`, like
+ * `saveTempToolImage` (Paste and Ctrl+V for Image to Prompt and the Studio's start, style
+ * and control images: the host reads the clipboard, so no browser permission is needed and
+ * a file copied in the file manager works too). Returns its path, or null when the
+ * clipboard holds no image.
  */
 export async function pasteToolImage(): Promise<string | null> {
   return commands.pasteToolImage()

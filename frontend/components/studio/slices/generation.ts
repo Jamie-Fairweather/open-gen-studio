@@ -59,9 +59,12 @@ import {
   flushPersistImageSession,
   schedulePersistImageSession,
 } from "./session-persist"
+import { pasteClipboardImage } from "./paste-image"
 
 /** One toast for start-image problems, so a new one replaces the last. */
 const START_IMAGE_TOAST_ID = "start-image"
+/** Said when a start image is added in the browser preview. */
+const START_IMAGE_DESKTOP_ONLY = "Starting from an image needs the desktop app."
 
 /**
  * Prompt, size, start image (Vary), live preview, and Generate for the studio store. Whether a
@@ -145,6 +148,11 @@ export type GenerationSlice = {
    * toast) anything but a PNG, JPEG or WebP image of a sane size.
    */
   handleStartImageFile: (file: File) => Promise<void>
+  /**
+   * Save the image on the clipboard (Paste, or Ctrl+V on the Vary control or
+   * in the prompt box) and start from it. Says so when there is none.
+   */
+  handleStartImagePaste: () => Promise<void>
   setGenStep: Dispatch<SetStateAction<GenerateStep | null>>
   setGenStatus: Dispatch<SetStateAction<GenerateStatus | null>>
   setAspectId: Dispatch<SetStateAction<string>>
@@ -551,7 +559,7 @@ export const createGenerationSlice: StateCreator<
       if (!isTauri()) {
         notifyInfo(
           "Desktop app only",
-          "Starting from an image needs the desktop app.",
+          START_IMAGE_DESKTOP_ONLY,
           START_IMAGE_TOAST_ID
         )
         return
@@ -576,6 +584,15 @@ export const createGenerationSlice: StateCreator<
           id: START_IMAGE_TOAST_ID,
         })
       }
+    },
+
+    handleStartImagePaste: async () => {
+      const path = await pasteClipboardImage({
+        title: "Can't start from that image",
+        id: START_IMAGE_TOAST_ID,
+        desktopOnly: START_IMAGE_DESKTOP_ONLY,
+      })
+      if (path) get().setStartImage({ path, sourceId: null, fitted: false })
     },
 
     setGenStep: (next) => set((s) => ({ genStep: applySet(s.genStep, next) })),

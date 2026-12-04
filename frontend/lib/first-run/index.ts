@@ -39,7 +39,9 @@ export type {
   ResumeFirstRunInput,
   ResumeFirstRunResult,
 } from "./types"
-export { planFirstRunInstall } from "./plan-install"
+export { comfyInstallCanStart, planFirstRunInstall } from "./plan-install"
+export type { FirstRunProgress, FirstRunProgressInput } from "./progress"
+export { COMFY_PROGRESS_SHARE, firstRunInstallProgress } from "./progress"
 export { pickFirstRunBlueprintId, resumeFirstRun } from "./resume"
 export type { StorageChoice, StorageConfirmPlan } from "./storage"
 export {

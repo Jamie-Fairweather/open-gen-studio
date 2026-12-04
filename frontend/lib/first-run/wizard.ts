@@ -12,12 +12,12 @@ export type FirstRunWizardContext = {
   specs: SystemSpecs | null
   /** A data folder was saved before, so Specs can skip straight past Storage. */
   storageChosen: boolean
-  hasHfToken: boolean
 }
 
 /**
  * Something the user did on the current step. `continue` means the step's main action
- * already finished (folder saved, GPU saved, token saved or skipped, …).
+ * already finished (folder saved, GPU saved, …). `back` on Install is "Change Blueprint":
+ * the caller cancels the Blueprint download first.
  */
 export type FirstRunWizardEvent =
   | { type: "continue" }
@@ -49,11 +49,7 @@ function continueStep(
     case "gpu":
       return "blueprint"
     case "blueprint":
-      if (!state.blueprintId) return null
-      // A saved token makes the optional HF step pointless.
-      return ctx.hasHfToken ? "install" : "hf"
-    case "hf":
-      return "install"
+      return state.blueprintId ? "install" : null
     case "install":
       return null
   }
@@ -61,7 +57,8 @@ function continueStep(
 
 /**
  * Where Back goes from `step`, or null when the step has no Back. Storage only goes back
- * to Specs on a PC below the hardware floor (otherwise Specs was never shown).
+ * to Specs on a PC below the hardware floor (otherwise Specs was never shown). Install goes
+ * back to Blueprint, so the user can change their pick while ComfyUI keeps installing.
  */
 export function firstRunBackStep(
   step: OnboardingStep,
@@ -76,10 +73,9 @@ export function firstRunBackStep(
       return "storage"
     case "blueprint":
       return gpuStepApplies(ctx) ? "gpu" : "storage"
-    case "hf":
+    case "install":
       return "blueprint"
     case "specs":
-    case "install":
       return null
   }
 }

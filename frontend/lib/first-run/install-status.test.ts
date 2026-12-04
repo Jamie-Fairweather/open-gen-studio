@@ -117,16 +117,30 @@ describe("deriveFirstRunInstall", () => {
     expect(status).toMatchObject({ runtimeFailed: false, error: null })
   })
 
-  it("reports a failed or cancelled Blueprint job only once ComfyUI is done", () => {
-    const cancelled = snap({ history: [krea({ status: "cancelled" })] })
-    expect(deriveFirstRunInstall(input({ snapshot: cancelled }))).toMatchObject(
-      {
-        blueprintJobFailed: true,
-        error: "The Blueprint download was cancelled.",
-      }
+  it("doesn't count a fresh ComfyUI attempt's old saved failure while its job is queued", () => {
+    const status = deriveFirstRunInstall(
+      input({
+        runtimes: [
+          makeRuntimeInstall({ installState: "failed", error: "cancelled" }),
+        ],
+        snapshot: snap({ queued: [runtimeJob({ id: "again" })] }),
+      })
     )
+    expect(status).toMatchObject({
+      runtimeFailed: false,
+      runtimeJobPending: true,
+      error: null,
+    })
+  })
+
+  it("reports a failed Blueprint job only once ComfyUI is done", () => {
+    const failed = snap({ history: [krea({ status: "error", error: "404" })] })
+    expect(deriveFirstRunInstall(input({ snapshot: failed }))).toMatchObject({
+      blueprintJobFailed: true,
+      error: "404",
+    })
     expect(
-      deriveFirstRunInstall(input({ snapshot: cancelled, runtimes: [] }))
+      deriveFirstRunInstall(input({ snapshot: failed, runtimes: [] }))
     ).toMatchObject({ blueprintJobFailed: false, error: null })
 
     const activeError = snap({ active: krea({ status: "error", error: null }) })
@@ -137,6 +151,44 @@ describe("deriveFirstRunInstall", () => {
       blueprintJobPending: false,
       error: "Blueprint install failed",
     })
+  })
+
+  it("treats a cancelled Blueprint job as not started, so picking it again starts afresh", () => {
+    const cancelled = snap({ history: [krea({ status: "cancelled" })] })
+    expect(deriveFirstRunInstall(input({ snapshot: cancelled }))).toMatchObject(
+      {
+        blueprintJobFailed: false,
+        blueprintJobPending: false,
+        pendingBlueprintJob: null,
+        error: null,
+      }
+    )
+  })
+
+  it("points Pause / Resume at ComfyUI's job while it installs, then the Blueprint's", () => {
+    const comfy = runtimeJob({ id: "rt", status: "running" })
+    expect(
+      deriveFirstRunInstall(input({ snapshot: snap({ active: comfy }) }))
+        .setupJob?.id
+    ).toBe("rt")
+    const pausedComfy = runtimeJob({ id: "rt", status: "paused" })
+    expect(
+      deriveFirstRunInstall(input({ snapshot: snap({ active: pausedComfy }) }))
+        .setupJob?.status
+    ).toBe("paused")
+    const bp = krea({ id: "bp", status: "running" })
+    expect(
+      deriveFirstRunInstall(input({ snapshot: snap({ active: bp }) }))
+    ).toMatchObject({
+      setupJob: { id: "bp" },
+      pendingBlueprintJob: { id: "bp" },
+    })
+    const queuedBp = krea({ id: "bpq", status: "queued" })
+    expect(
+      deriveFirstRunInstall(input({ snapshot: snap({ queued: [queuedBp] }) }))
+        .pendingBlueprintJob?.id
+    ).toBe("bpq")
+    expect(deriveFirstRunInstall(input()).setupJob).toBeNull()
   })
 
   it("tracks only the picked Blueprint's jobs", () => {

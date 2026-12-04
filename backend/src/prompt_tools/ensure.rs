@@ -7,7 +7,7 @@ use super::types::{
 use crate::comfy::{self, ProcessState};
 use crate::db::{Db, RuntimeInstall};
 use crate::download;
-use crate::model_assets::{InstalledModels, KnownFile};
+use crate::model_assets::{self, InstalledModels, KnownFile};
 use crate::upscale;
 use serde_json::Value;
 use std::fs;
@@ -315,7 +315,15 @@ fn ensure_qwenvl_weights(app: &AppHandle) -> Result<bool, String> {
     let total = QWENVL_HF_FILES.len();
     for (i, filename) in QWENVL_HF_FILES.iter().enumerate() {
         let dest = dir.join(filename);
-        if installed.file_ready(&rel_dir.join(filename), &hf_resolve_url(filename)) {
+        let url = hf_resolve_url(filename);
+        if installed.file_ready(&rel_dir.join(filename), &url) {
+            continue;
+        }
+        // On disk but not recorded (e.g. fetched by the QwenVL node itself): when a fresh
+        // probe shows it is already the finished download, record it rather than fetching
+        // gigabytes again, as a Download Manager step does.
+        if download::already_downloaded(&url, &dest, None) {
+            model_assets::record_download(app, &url, &dest, None)?;
             continue;
         }
         let resume = download::part_path(&dest).is_file();
@@ -331,7 +339,7 @@ fn ensure_qwenvl_weights(app: &AppHandle) -> Result<bool, String> {
             None,
             Some(filename),
         );
-        download::download_file(app, &hf_resolve_url(filename), &dest, None)?;
+        download::download_file(app, &url, &dest, None)?;
         if !download::local_file_complete(&dest) {
             return Err(format!(
                 "download incomplete for {filename} - reopen Downloads / retry Image→Prompt to resume"

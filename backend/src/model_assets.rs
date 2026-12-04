@@ -195,12 +195,18 @@ fn try_backfill(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
     let root = comfy::models_dir(app)?;
-    let mut known = blueprints::download_files(app);
-    known.extend(loras::download_files(app));
-    known.extend(upscale::download_files());
-    known.extend(prompt_tools::download_files());
+    // Only Blueprint readiness compared files with saved remote sizes; LoRAs, upscalers
+    // and Prompt Tools counted any complete file. Keep each catalog's old rule.
+    let mut others = loras::download_files(app);
+    others.extend(upscale::download_files());
+    others.extend(prompt_tools::download_files());
     // Reads file headers: done before taking the library lock.
-    let assets = backfill_assets(&root, &known, blueprints::cached_remote_size);
+    let mut assets = backfill_assets(
+        &root,
+        &blueprints::download_files(app),
+        blueprints::cached_remote_size,
+    );
+    assets.extend(backfill_assets(&root, &others, |_| None));
     let db = state.db.lock().map_err(|e| e.to_string())?;
     let added = finish_backfill(&db, &assets)?;
     log::info!("install ledger: back-filled {added} model file(s)");

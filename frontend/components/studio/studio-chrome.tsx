@@ -78,6 +78,7 @@ export function StudioChrome({ children }: { children: ReactNode }) {
                 key={tab.id}
                 href={`/${tab.id}`}
                 onNavigate={guardNavigate(`/${tab.id}`)}
+                aria-current={active ? "page" : undefined}
                 className={cn(
                   "relative shrink-0 px-2 py-1 transition-colors sm:px-2.5",
                   active
@@ -87,7 +88,10 @@ export function StudioChrome({ children }: { children: ReactNode }) {
               >
                 {tab.label}
                 {active ? (
-                  <span className="absolute inset-x-2 -bottom-0.5 h-0.5 rounded-full bg-primary sm:inset-x-2.5" />
+                  <span
+                    aria-hidden
+                    className="absolute inset-x-2 -bottom-0.5 h-0.5 rounded-full bg-primary sm:inset-x-2.5"
+                  />
                 ) : null}
               </Link>
             )
@@ -98,13 +102,17 @@ export function StudioChrome({ children }: { children: ReactNode }) {
               const active = studioTab === tab.id
               const showDot = tab.id === "downloads" && downloading
               const Icon = tab.icon
+              // The button's aria-label is its whole name, so the dot's meaning goes in it.
+              const label = showDot
+                ? `${tab.label} (download in progress)`
+                : tab.label
               return (
                 <WithTooltip key={tab.id} label={tab.label}>
                   <Button
                     size="icon-sm"
                     variant="ghost"
                     className={cn("relative shrink-0", active && "bg-accent")}
-                    aria-label={tab.label}
+                    aria-label={label}
                     aria-current={active ? "page" : undefined}
                     render={
                       <Link
@@ -116,8 +124,8 @@ export function StudioChrome({ children }: { children: ReactNode }) {
                     <Icon />
                     {showDot ? (
                       <span
+                        aria-hidden
                         className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-primary"
-                        aria-label="Download in progress"
                       />
                     ) : null}
                   </Button>

@@ -440,7 +440,7 @@ function PromptToolsDownloadCard({
                       ? "text-foreground"
                       : step.status === "done"
                         ? "text-muted-foreground"
-                        : "text-muted-foreground/70"
+                        : "text-muted-foreground/80"
                   )}
                 >
                   <span className="min-w-0 truncate">{step.label}</span>

@@ -157,13 +157,13 @@ async function reopen() {
 /** Labels of the history rows, top to bottom. */
 function rowLabels() {
   return screen
-    .getAllByLabelText("Remove from history")
+    .getAllByLabelText(/^Remove .* from history$/)
     .map((btn) => btn.closest("li")!.querySelector("p")!.textContent)
 }
 
 function removeButtonFor(label: string) {
   const row = screen
-    .getAllByLabelText("Remove from history")
+    .getAllByLabelText(/^Remove .* from history$/)
     .find((btn) => btn.closest("li")!.textContent!.includes(label))
   return row!
 }

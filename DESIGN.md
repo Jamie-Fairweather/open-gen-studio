@@ -151,7 +151,7 @@ A near-black neutral field with one electric accent and quiet semantic status co
 - **Popover Ink** (`#121214`): Dialogs, menus, popovers — one step off the stage.
 - **Rail Ink** (`#18181b`): Muted wells, inset panels, secondary surfaces.
 - **Paper White** (`#f4f4f5`): Primary text on dark.
-- **Zinc Mute** (`#a1a1aa`): Secondary labels, helper copy, inactive tabs.
+- **Zinc Mute** (`#a1a1aa`): Secondary labels, helper copy, inactive tabs. Fade it no lower than 80% (`text-muted-foreground/80`) for text, placeholders included; below that it drops under WCAG AA 4.5:1 on our surfaces (`app/contrast.test.ts` checks).
 - **Hairline** (`rgba(255,255,255,0.08)`): Default borders and dividers.
 - **Input Wash** (`rgba(255,255,255,0.10)`): Field and outline-control fills in dark.
 - **Accent Wash** (`rgba(255,255,255,0.05)`): Ghost/hover washes.
@@ -159,6 +159,7 @@ A near-black neutral field with one electric accent and quiet semantic status co
 ### Semantic
 
 - **Destructive** (red-400 family): Errors, cancel emphasis, missing-field warnings.
+- **Destructive Solid** (red-600, `bg-destructive-solid`): The fill behind white text on destructive buttons and badges. The text red is too light for white on it (about 3.5:1).
 - **Success** (emerald): Ready / installed status.
 - **Warning** (amber): Caution states.
 - **Info** (blue): Informational accents.
@@ -245,7 +246,7 @@ Refined, restrained; primary is the bright exception.
 - **Outline / Secondary:** Input-wash fill, hairline border, Paper White text.
 - **Ghost:** Transparent; Accent Wash on hover.
 - **Focus:** Ring in Acid Lime (`ring` = primary), offset against background.
-- **Destructive:** Red fill or destructive-outline for dangerous secondary actions.
+- **Destructive:** Red fill (Destructive Solid, white text) or destructive-outline for dangerous secondary actions.
 
 ### Inputs / Fields
 

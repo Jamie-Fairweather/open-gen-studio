@@ -2,7 +2,9 @@
 
 import { RotateCcwIcon } from "lucide-react"
 import type { DownloadJobView } from "@/lib/host"
+import { HostErrorDetails } from "@/components/shell/host-error-details"
 import { Button } from "@/components/ui/button"
+import { explainError } from "@/lib/explain-error"
 import { cn } from "@/lib/utils"
 import { statusLabel } from "./download-progress"
 
@@ -53,7 +55,16 @@ export function DownloadHistoryList({
           >
             <div className="min-w-0">
               <p className="truncate text-sm font-medium">{job.title}</p>
-              {job.error ? (
+              {job.status === "error" ? (
+                // Plain words and a next step, like a toast; the raw text is in Copy diagnostics.
+                <HostErrorDetails
+                  className="mt-1"
+                  error={explainError(
+                    job.error?.trim() || "The download failed.",
+                    "Download failed"
+                  )}
+                />
+              ) : job.error ? (
                 // Full text, selectable, so it can be read and pasted into a bug report.
                 <p className="mt-0.5 text-xs break-words whitespace-pre-wrap text-muted-foreground select-text">
                   {job.error}

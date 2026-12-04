@@ -215,7 +215,7 @@ describe("createRuntimeSlice", () => {
     expect(notifyHostError).toHaveBeenLastCalledWith(
       new Error("bad"),
       "Failed to start runtime",
-      "runtime"
+      { id: "runtime" }
     )
     host.startComfyui.mockRejectedValueOnce("plain-start")
     await store.getState().handleStartComfy()
@@ -347,7 +347,7 @@ describe("handleStartComfy", () => {
     expect(notifyHostError).toHaveBeenLastCalledWith(
       new Error("port busy"),
       "Failed to start runtime",
-      "runtime"
+      { id: "runtime" }
     )
 
     // Inside the backoff window: no new attempt, no new toast.
@@ -365,7 +365,7 @@ describe("handleStartComfy", () => {
     expect(host.startComfyui).toHaveBeenCalledTimes(2)
     // Every failure reuses the runtime toast id, so it replaces the last one.
     for (const call of vi.mocked(notifyHostError).mock.calls) {
-      expect(call[2]).toBe("runtime")
+      expect(call[2]).toEqual({ id: "runtime" })
     }
 
     // The user's own Start is never held back by the backoff.

@@ -24,6 +24,7 @@ import {
   onDataDirProgress,
   relaunchApp,
 } from "@/lib/host"
+import { notifyHostError } from "@/lib/host-error"
 import { notifyError } from "@/lib/notify"
 import { cn } from "@/lib/utils"
 
@@ -73,7 +74,7 @@ export function DataDirMoveOverlay() {
       dataDirPath: async () => (await getDataDirInfo()).path,
       relaunch: relaunchApp,
       onError: (message) =>
-        notifyError(message, "Could not change data folder"),
+        notifyHostError(message, "Could not change data folder"),
       isCancelled: () => cancelled,
     })
     return () => {

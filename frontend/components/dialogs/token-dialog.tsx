@@ -14,8 +14,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { explainError } from "@/lib/explain-error"
 import { openExternalUrl } from "@/lib/host"
-import { notifyError } from "@/lib/notify"
+import { notifyHostError } from "@/lib/host-error"
 
 /** Copy, external-link, and save handler for a provider token prompt. */
 export type TokenDialogProps = {
@@ -60,7 +61,7 @@ export function TokenDialog({
       .catch((e: unknown) => {
         // The provider refused the token, or the OS credential store refused the write:
         // say so next to the field and keep the dialog open.
-        setError(e instanceof Error ? e.message : String(e))
+        setError(explainError(e, "Couldn't save the token").message)
       })
       .finally(() => setBusy(false))
   }
@@ -83,10 +84,7 @@ export function TokenDialog({
             className="w-full justify-between"
             onClick={() => {
               void openExternalUrl(externalUrl).catch((e) =>
-                notifyError(
-                  e instanceof Error ? e.message : String(e),
-                  "Could not open browser"
-                )
+                notifyHostError(e, "Could not open browser")
               )
             }}
           >

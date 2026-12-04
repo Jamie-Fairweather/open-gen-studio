@@ -1,9 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { notifyHostError } from "@/lib/host-error"
+import { withErrorText } from "@/test/mocks/host-error"
 
 const toastManager = vi.hoisted(() => ({
   add: vi.fn(),
   close: vi.fn(),
 }))
+vi.mock("@/lib/host-error", async () => {
+  const { createHostErrorMock } = await import("@/test/mocks/host-error")
+  return createHostErrorMock()
+})
+
 vi.mock("@/components/ui/toast", () => ({ toastManager }))
 
 const notifyError = vi.hoisted(() => vi.fn())
@@ -85,7 +92,10 @@ describe("scheduleUndoableDelete", () => {
     })
     await vi.advanceTimersByTimeAsync(UNDO_DELETE_MS)
     expect(restore).toHaveBeenCalledTimes(1)
-    expect(notifyError).toHaveBeenCalledWith("disk said no", "Delete failed")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("disk said no"),
+      "Delete failed"
+    )
 
     scheduleUndoableDelete({
       key: "d",
@@ -96,7 +106,7 @@ describe("scheduleUndoableDelete", () => {
       delayMs: 10,
     })
     await vi.advanceTimersByTimeAsync(10)
-    expect(notifyError).toHaveBeenCalledWith("plain", "Nope")
+    expect(notifyHostError).toHaveBeenCalledWith(withErrorText("plain"), "Nope")
   })
 
   it("scheduling the same key again replaces the first", async () => {

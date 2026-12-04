@@ -1,5 +1,7 @@
 /** @vitest-environment jsdom */
 import { render, screen, waitFor } from "@testing-library/react"
+import { notifyHostError } from "@/lib/host-error"
+import { withErrorText } from "@/test/mocks/host-error"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { expectNoAxeViolations } from "@/test/axe"
@@ -52,6 +54,11 @@ const notify = vi.hoisted(() => ({
   notifyProgress: vi.fn(),
   notifyDismiss: vi.fn(),
 }))
+
+vi.mock("@/lib/host-error", async () => {
+  const { createHostErrorMock } = await import("@/test/mocks/host-error")
+  return createHostErrorMock()
+})
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
@@ -212,14 +219,24 @@ describe("SettingsPanel", () => {
     await user.click(
       await screen.findByRole("option", { name: /Older cards/i })
     )
-    await waitFor(() => expect(notify.notifyError).toHaveBeenCalledWith("nope"))
+    await waitFor(() =>
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("nope"),
+        "Couldn't save the NVIDIA build"
+      )
+    )
 
     host.setSetting.mockRejectedValueOnce("bad")
     await openOverride()
     await user.click(
       await screen.findByRole("option", { name: /Newer cards/i })
     )
-    await waitFor(() => expect(notify.notifyError).toHaveBeenCalledWith("bad"))
+    await waitFor(() =>
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("bad"),
+        "Couldn't save the NVIDIA build"
+      )
+    )
 
     host.setSetting.mockResolvedValue(undefined)
     await openOverride()

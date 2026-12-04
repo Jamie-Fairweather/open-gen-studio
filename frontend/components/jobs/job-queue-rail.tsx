@@ -32,7 +32,7 @@ import { Button } from "@/components/ui/button"
 import { WithTooltip } from "@/components/ui/tooltip"
 import { useStudioStore } from "@/components/studio/store"
 import { cancelJob, pauseJob, resumeJob } from "@/lib/host"
-import { notifyError } from "@/lib/notify"
+import { notifyHostError } from "@/lib/host-error"
 
 /** Bottom strip of overflow-capped job chips with pause/cancel and expand. */
 export function JobQueueRail() {
@@ -147,23 +147,17 @@ export function JobQueueRail() {
                       blocked={blocked}
                       onPause={() =>
                         void pauseJob(item.jobId).catch((e) =>
-                          notifyError(
-                            e instanceof Error ? e.message : String(e)
-                          )
+                          notifyHostError(e, "Couldn't pause the job")
                         )
                       }
                       onResume={() =>
                         void resumeJob(item.jobId).catch((e) =>
-                          notifyError(
-                            e instanceof Error ? e.message : String(e)
-                          )
+                          notifyHostError(e, "Couldn't resume the job")
                         )
                       }
                       onCancel={() =>
                         void cancelJob(item.jobId).catch((e) =>
-                          notifyError(
-                            e instanceof Error ? e.message : String(e)
-                          )
+                          notifyHostError(e, "Couldn't cancel the job")
                         )
                       }
                     />

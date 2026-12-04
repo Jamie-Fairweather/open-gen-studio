@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { notifyHostError } from "@/lib/host-error"
+import { withErrorText } from "@/test/mocks/host-error"
 import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { JobHistoryItem, JobHistoryPage, JobQueueItem } from "@/lib/host"
@@ -38,6 +40,11 @@ let historyHandler: (() => void) | null = null
 // capture what the dialog schedules and drive commit / undo by hand.
 const scheduled: UndoableDelete[] = []
 const pendingKeys = new Set<string>()
+
+vi.mock("@/lib/host-error", async () => {
+  const { createHostErrorMock } = await import("@/test/mocks/host-error")
+  return createHostErrorMock()
+})
 
 vi.mock("@/lib/undo-delete", () => ({
   scheduleUndoableDelete: (d: UndoableDelete) => {
@@ -417,7 +424,12 @@ describe("JobQueueExpandDialog", () => {
     expect(screen.getByText("Purge cancelled & failed?")).toBeTruthy()
     const confirm = screen.getByRole("alertdialog")
     await user.click(within(confirm).getByRole("button", { name: /Delete/i }))
-    await waitFor(() => expect(notifyError).toHaveBeenCalledWith("purge fail"))
+    await waitFor(() =>
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("purge fail"),
+        "Couldn't clear cancelled and failed jobs"
+      )
+    )
 
     clearJobHistory.mockRejectedValueOnce("purge bad")
     await user.click(screen.getByText(/Purge cancelled/))
@@ -426,7 +438,12 @@ describe("JobQueueExpandDialog", () => {
         name: /Delete/i,
       })
     )
-    await waitFor(() => expect(notifyError).toHaveBeenCalledWith("purge bad"))
+    await waitFor(() =>
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("purge bad"),
+        "Couldn't clear cancelled and failed jobs"
+      )
+    )
 
     await user.click(screen.getByText(/Purge cancelled/))
     await user.click(
@@ -680,8 +697,8 @@ describe("JobQueueExpandDialog", () => {
     historyPage.mockRejectedValueOnce(new Error("older fail"))
     await user.click(screen.getByRole("button", { name: "Show older" }))
     await waitFor(() =>
-      expect(notifyError).toHaveBeenCalledWith(
-        "older fail",
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("older fail"),
         "Couldn't load older jobs"
       )
     )

@@ -1,10 +1,17 @@
 /** @vitest-environment jsdom */
 import { render, screen, waitFor } from "@testing-library/react"
+import { notifyHostError } from "@/lib/host-error"
+import { withErrorText } from "@/test/mocks/host-error"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const openExternalUrl = vi.hoisted(() => vi.fn(async () => {}))
 const notifyError = vi.hoisted(() => vi.fn())
+
+vi.mock("@/lib/host-error", async () => {
+  const { createHostErrorMock } = await import("@/test/mocks/host-error")
+  return createHostErrorMock()
+})
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
@@ -53,13 +60,19 @@ describe("GatedModelDialog", () => {
     openExternalUrl.mockRejectedValueOnce(new Error("fail"))
     await user.click(screen.getByRole("button", { name: /org\/model/i }))
     await waitFor(() =>
-      expect(notifyError).toHaveBeenCalledWith("fail", "Could not open browser")
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("fail"),
+        "Could not open browser"
+      )
     )
 
     openExternalUrl.mockRejectedValueOnce("x")
     await user.click(screen.getByRole("button", { name: /org\/model/i }))
     await waitFor(() =>
-      expect(notifyError).toHaveBeenCalledWith("x", "Could not open browser")
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("x"),
+        "Could not open browser"
+      )
     )
 
     rerender(

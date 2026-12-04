@@ -27,7 +27,12 @@ vi.mock("@/lib/notify", async () => {
   return createNotifyMock()
 })
 
-import { notifyError } from "@/lib/notify"
+vi.mock("@/lib/host-error", async () => {
+  const { createHostErrorMock } = await import("@/test/mocks/host-error")
+  return createHostErrorMock()
+})
+
+import { notifyHostError } from "@/lib/host-error"
 import { createTestStudioStore } from "@/test/create-test-store"
 import { makeBlueprint } from "@/test/fixtures"
 
@@ -63,10 +68,20 @@ describe("createCatalogSlice", () => {
     expect(store.getState().blueprints).toEqual([makeBlueprint({ id: "bp1" })])
     host.listBlueprints.mockRejectedValueOnce(new Error("boom"))
     s.refreshBlueprints()
-    await vi.waitFor(() => expect(notifyError).toHaveBeenCalledWith("boom"))
+    await vi.waitFor(() =>
+      expect(notifyHostError).toHaveBeenCalledWith(
+        "boom",
+        "Couldn't load Blueprints"
+      )
+    )
     host.listBlueprints.mockRejectedValueOnce("plain")
     s.refreshBlueprints()
-    await vi.waitFor(() => expect(notifyError).toHaveBeenCalledWith("plain"))
+    await vi.waitFor(() =>
+      expect(notifyHostError).toHaveBeenCalledWith(
+        "plain",
+        "Couldn't load Blueprints"
+      )
+    )
 
     s.setBlueprints([{ id: "a" } as never])
     s.setSelectedId("x")
@@ -99,7 +114,7 @@ describe("createCatalogSlice", () => {
     host.listBlueprints.mockRejectedValueOnce(new Error("catalog unreadable"))
     await expect(s.reloadBlueprints()).resolves.toBe(false)
     expect(store.getState().blueprintsError).toBe("catalog unreadable")
-    expect(notifyError).not.toHaveBeenCalled()
+    expect(notifyHostError).not.toHaveBeenCalled()
 
     await expect(s.reloadBlueprints()).resolves.toBe(true)
     expect(store.getState()).toMatchObject({

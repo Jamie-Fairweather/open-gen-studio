@@ -10,7 +10,7 @@ import {
   sizeFromAspectAndSide,
   syncSizeControls,
 } from "@/lib/image-size"
-import { notifyError } from "@/lib/notify"
+import { notifyHostError } from "@/lib/host-error"
 import { flushPersistImageSession } from "@/components/studio/slices/session-persist"
 import { computeTabBlueprints } from "@/components/studio/slices/tab-compute"
 import { useStudioStore } from "@/components/studio/store"
@@ -197,7 +197,6 @@ export function failBlueprintDetailLoad(id: string, error: unknown): void {
   const tabBlueprints = computeTabBlueprints(store.blueprints, store.studioTab)
   const name = tabBlueprints.find((bp) => bp.id === id)?.name ?? id
   const title = `Couldn't load ${name}`
-  const message = error instanceof Error ? error.message : String(error)
   if (
     loaded &&
     loaded.id !== id &&
@@ -209,9 +208,9 @@ export function failBlueprintDetailLoad(id: string, error: unknown): void {
     persistPreferredBlueprint(loaded.id)
     store.setDetailLoad(null)
     store.setSelectedId(loaded.id)
-    notifyError(`${message} Still using ${loaded.name}.`, title)
+    notifyHostError(error, title, { note: `Still using ${loaded.name}.` })
     return
   }
   store.setDetailLoad({ id, status: "failed" })
-  notifyError(`${message} Press Generate to try again.`, title)
+  notifyHostError(error, title, { note: "Press Generate to try again." })
 }

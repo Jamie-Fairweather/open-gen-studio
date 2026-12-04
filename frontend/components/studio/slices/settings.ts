@@ -236,7 +236,7 @@ export const createSettingsSlice: StateCreator<
       set(catalogGatePatch(need, { kind: "blueprint", id }))
       return false
     } catch (e) {
-      notifyError(e instanceof Error ? e.message : String(e), "Settings")
+      notifyHostError(e, "Couldn't check what this Blueprint needs")
       return false
     }
   }
@@ -312,7 +312,7 @@ export const createSettingsSlice: StateCreator<
       try {
         await refreshStatus()
       } catch (e) {
-        notifyError(e instanceof Error ? e.message : String(e), "Settings")
+        notifyHostError(e, "Couldn't read your saved keys")
       }
     },
 
@@ -321,7 +321,7 @@ export const createSettingsSlice: StateCreator<
       try {
         const token = get().hfToken.trim()
         if (!token) {
-          notifyError("Enter a token to save, or use Clear.", "Settings")
+          notifyError("Enter a token to save, or use Clear.", "Nothing to save")
           return
         }
         const check = await setProviderToken("huggingFace", token)
@@ -337,7 +337,7 @@ export const createSettingsSlice: StateCreator<
           "Stored securely on this device. Gated model downloads will use it."
         )
       } catch (e) {
-        notifyError(e instanceof Error ? e.message : String(e), "Settings")
+        notifyHostError(e, "Couldn't save the Hugging Face token")
       } finally {
         set({ hfTokenSaving: false })
       }
@@ -354,7 +354,7 @@ export const createSettingsSlice: StateCreator<
         })
         notifySuccess("Hugging Face token cleared", "Token removed.")
       } catch (e) {
-        notifyError(e instanceof Error ? e.message : String(e), "Settings")
+        notifyHostError(e, "Couldn't clear the Hugging Face token")
       } finally {
         set({ hfTokenSaving: false })
       }
@@ -365,7 +365,10 @@ export const createSettingsSlice: StateCreator<
       try {
         const token = get().civitaiToken.trim()
         if (!token) {
-          notifyError("Enter an API key to save, or use Clear.", "Settings")
+          notifyError(
+            "Enter an API key to save, or use Clear.",
+            "Nothing to save"
+          )
           return
         }
         const check = await setProviderToken("civitAi", token)
@@ -381,7 +384,7 @@ export const createSettingsSlice: StateCreator<
           "Stored securely on this device. CivitAI downloads will use it."
         )
       } catch (e) {
-        notifyError(e instanceof Error ? e.message : String(e), "Settings")
+        notifyHostError(e, "Couldn't save the CivitAI API key")
       } finally {
         set({ civitaiTokenSaving: false })
       }
@@ -398,7 +401,7 @@ export const createSettingsSlice: StateCreator<
         })
         notifySuccess("CivitAI API key cleared", "API key removed.")
       } catch (e) {
-        notifyError(e instanceof Error ? e.message : String(e), "Settings")
+        notifyHostError(e, "Couldn't clear the CivitAI API key")
       } finally {
         set({ civitaiTokenSaving: false })
       }
@@ -414,7 +417,7 @@ export const createSettingsSlice: StateCreator<
       } catch (e) {
         const error = e instanceof Error ? e.message : String(e)
         if (opts?.notify !== false) {
-          notifyError(error, "Blueprint install failed")
+          notifyHostError(e, "Blueprint install failed")
         }
         return { ok: false, error }
       }
@@ -431,10 +434,7 @@ export const createSettingsSlice: StateCreator<
         const name = get().blueprints.find((b) => b.id === id)?.name ?? id
         notifyUninstallSummary(name, summary)
       } catch (e) {
-        notifyError(
-          e instanceof Error ? e.message : String(e),
-          "Blueprint uninstall failed"
-        )
+        notifyHostError(e, "Blueprint uninstall failed")
       }
     },
 

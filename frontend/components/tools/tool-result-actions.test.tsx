@@ -10,6 +10,7 @@ vi.mock("@/lib/notify", () => ({
   notifyError: (...a: Parameters<typeof notifyError>) => notifyError(...a),
 }))
 
+import { COPY_REFUSED_MESSAGE } from "@/lib/clipboard"
 import { ToolResultActions } from "./tool-result-actions"
 
 function setClipboard(value: unknown) {
@@ -58,8 +59,9 @@ describe("ToolResultActions", () => {
     renderActions()
     fireEvent.click(screen.getByRole("button", { name: /Copy/i }))
     await waitFor(() =>
+      // Plain words, not the browser's "Document is not focused."
       expect(notifyError).toHaveBeenCalledWith(
-        "Document is not focused.",
+        COPY_REFUSED_MESSAGE,
         "Could not copy"
       )
     )

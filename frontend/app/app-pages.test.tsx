@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it, vi, beforeEach } from "vitest"
+import { notifyHostError } from "@/lib/host-error"
 import { cleanup, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 
@@ -11,6 +12,11 @@ const { state, router, searchEdit, notifyError } = vi.hoisted(() => {
     searchEdit: { value: null as string | null },
     notifyError: vi.fn(),
   }
+})
+
+vi.mock("@/lib/host-error", async () => {
+  const { createHostErrorMock } = await import("@/test/mocks/host-error")
+  return createHostErrorMock()
 })
 
 vi.mock("next/navigation", () => ({
@@ -383,7 +389,7 @@ describe("app pages", () => {
     await userEvent.click(d2.getByText("resume"))
     await userEvent.click(d2.getByText("cancel"))
     await userEvent.click(d2.getByText("cancel"))
-    await waitFor(() => expect(notifyError).toHaveBeenCalled())
+    await waitFor(() => expect(notifyHostError).toHaveBeenCalled())
 
     const getItem = vi
       .spyOn(Storage.prototype, "getItem")

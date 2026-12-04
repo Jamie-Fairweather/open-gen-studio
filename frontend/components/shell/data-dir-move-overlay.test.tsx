@@ -47,6 +47,11 @@ vi.mock("@/lib/notify", () => ({
   notifyError,
 }))
 
+vi.mock("@/lib/host-error", async () => {
+  const { createHostErrorMock } = await import("@/test/mocks/host-error")
+  return createHostErrorMock()
+})
+
 vi.mock("@/components/shell/titlebar", () => ({
   Titlebar: ({ leading }: { leading?: React.ReactNode }) => (
     <div data-testid="titlebar">{leading}</div>

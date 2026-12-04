@@ -1,5 +1,7 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it, vi, beforeEach } from "vitest"
+import { notifyHostError } from "@/lib/host-error"
+import { withErrorText } from "@/test/mocks/host-error"
 import { act, renderHook, waitFor } from "@testing-library/react"
 
 const host = vi.hoisted(() => ({
@@ -16,6 +18,11 @@ const notify = vi.hoisted(() => ({
   notifyError: vi.fn(),
   notifySuccess: vi.fn(),
 }))
+
+vi.mock("@/lib/host-error", async () => {
+  const { createHostErrorMock } = await import("@/test/mocks/host-error")
+  return createHostErrorMock()
+})
 
 vi.mock("@/lib/host", () => host)
 vi.mock("@/lib/notify", () => notify)
@@ -85,7 +92,10 @@ describe("useRecipeBlueprintForm", () => {
     await act(async () => {
       await result.current.resolveModelRow(0, "https://civitai.com/models/1")
     })
-    expect(notify.notifyError).toHaveBeenCalled()
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("resolve fail"),
+      "Could not resolve model URL"
+    )
 
     act(() => {
       for (let i = 0; i < result.current.models.length; i++) {
@@ -151,7 +161,10 @@ describe("useRecipeBlueprintForm", () => {
     await act(async () => {
       await result.current.handleSave()
     })
-    expect(notify.notifyError).toHaveBeenCalledWith("save fail", "Save failed")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("save fail"),
+      "Couldn't save the Blueprint"
+    )
 
     host.getBlueprint.mockRejectedValueOnce(new Error("load fail"))
     const cleared = vi.fn()
@@ -239,8 +252,8 @@ describe("useRecipeBlueprintForm", () => {
     await act(async () => {
       await r3.current.handleSave()
     })
-    expect(notify.notifyError).toHaveBeenCalledWith(
-      "resolve save fail",
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("resolve save fail"),
       "Could not resolve model URL"
     )
 
@@ -599,8 +612,8 @@ describe("useRecipeBlueprintForm", () => {
     await act(async () => {
       await r3.current.resolveModelRow(0, "https://civitai.com/models/1")
     })
-    expect(notify.notifyError).toHaveBeenCalledWith(
-      "resolve str",
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("resolve str"),
       "Could not resolve model URL"
     )
 
@@ -619,7 +632,10 @@ describe("useRecipeBlueprintForm", () => {
     await act(async () => {
       await r3.current.handleSave()
     })
-    expect(notify.notifyError).toHaveBeenCalledWith("save str", "Save failed")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("save str"),
+      "Couldn't save the Blueprint"
+    )
 
     const negArch = ARCHES.find((a) => !a.capabilities.negative)!
     act(() => {
@@ -834,9 +850,11 @@ describe("useRecipeBlueprintForm ids and single-shot save", () => {
     await act(async () => {
       await result.current.handleSave()
     })
-    expect(notify.notifyError).toHaveBeenCalledWith(
-      expect.stringContaining("'my-flux-2'"),
-      "Save failed"
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText(
+        "A Blueprint with the id 'my-flux' already exists. Pick another id, such as 'my-flux-2'."
+      ),
+      "Couldn't save the Blueprint"
     )
     expect(onSaved).not.toHaveBeenCalled()
     expect(result.current.busy).toBe(false)

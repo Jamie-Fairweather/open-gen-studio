@@ -1,5 +1,5 @@
 import { toastManager } from "@/components/ui/toast"
-import { notifyError } from "@/lib/notify"
+import { notifyHostError } from "@/lib/host-error"
 
 /** How long the Undo toast stays up before a delete is sent to the host. */
 export const UNDO_DELETE_MS = 6000
@@ -92,7 +92,7 @@ export function scheduleUndoableDelete({
       await commit()
     } catch (e) {
       restore()
-      notifyError(e instanceof Error ? e.message : String(e), errorTitle)
+      notifyHostError(e, errorTitle)
     }
   }
   const timer = setTimeout(() => void run(), delayMs)

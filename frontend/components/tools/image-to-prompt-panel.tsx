@@ -28,16 +28,13 @@ import {
   saveTempToolImage,
   type GalleryItem,
 } from "@/lib/host"
+import { explainError } from "@/lib/explain-error"
 import { ACCEPTED_IMAGE_TYPES, imageFileProblem } from "@/lib/host/raw-image"
 import { PROMPT_FORMATS, STRUCTURED_FIELDS } from "@/lib/prompt-tools"
 import { cn } from "@/lib/utils"
 
 /** Gallery images the picker adds per "Show more". */
 const GALLERY_PAGE = 24
-
-function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e)
-}
 
 function isImage(item: GalleryItem): boolean {
   return galleryItemCategory(item) === "image"
@@ -90,7 +87,7 @@ export function ImageToPromptPanel() {
       const bytes = new Uint8Array(await file.arrayBuffer())
       setImage(await saveTempToolImage(bytes))
     } catch (e) {
-      patch({ error: errorText(e) })
+      patch({ error: explainError(e, "Couldn't use this image").message })
     }
   }
 
@@ -104,7 +101,7 @@ export function ImageToPromptPanel() {
       if (path) setImage(path)
       else patch({ error: "No image on the clipboard. Copy an image first." })
     } catch (e) {
-      patch({ error: errorText(e) })
+      patch({ error: explainError(e, "Couldn't paste the image").message })
     }
   }
 

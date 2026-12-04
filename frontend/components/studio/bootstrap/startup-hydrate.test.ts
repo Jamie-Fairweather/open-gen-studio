@@ -82,7 +82,7 @@ vi.mock("@/components/studio/store", async () => {
   }
 })
 
-import { notify, notifyError, notifyInfo } from "@/lib/notify"
+import { notify, notifyInfo } from "@/lib/notify"
 import {
   runStartupLoad,
   runStartupLoadSafe,
@@ -325,7 +325,9 @@ describe("startup-hydrate", () => {
       })
     )
     await runStartupLoad(router)
-    expect(notifyError).toHaveBeenCalled()
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "error" })
+    )
 
     host.listSettings.mockResolvedValueOnce({
       [SETTING_STUDIO_SESSION]: JSON.stringify({
@@ -387,7 +389,9 @@ describe("startup-hydrate", () => {
       startupHydrated: false,
     })
     await runStartupLoadSafe(router)
-    expect(notifyError).toHaveBeenCalled()
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "error" })
+    )
     expect(useStudioStore.getState().blueprintsLoaded).toBe(true)
     expect(prefetchedId()).toBe("bp1")
 
@@ -463,7 +467,13 @@ describe("startup-hydrate", () => {
     studioRefs.startupCatalogReady = false
     useStudioStore.setState({ startupHydrated: false })
     await runStartupLoad(router)
-    expect(notifyError).toHaveBeenCalledWith("loras-str")
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Couldn't load LoRAs and upscalers",
+        description: expect.stringContaining("loras-str"),
+        type: "error",
+      })
+    )
 
     blueprintSession.detailPrefetch = {
       id: "bp1",
@@ -556,7 +566,13 @@ describe("startup-hydrate", () => {
     })
     await runStartupLoadSafe(router)
 
-    expect(notifyError).toHaveBeenCalledWith("safe-str")
+    expect(notify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Couldn't finish loading the app",
+        description: expect.stringContaining("safe-str"),
+        type: "error",
+      })
+    )
   })
 
   it("auto-starts ComfyUI when installed and idle", async () => {

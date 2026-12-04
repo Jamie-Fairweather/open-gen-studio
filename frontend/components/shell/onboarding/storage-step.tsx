@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { OnboardingErrorAlert } from "@/components/shell/onboarding-error-alert"
+import { OnboardingHostErrorAlert } from "@/components/shell/onboarding-error-alert"
 import { Button } from "@/components/ui/button"
 import {
   beginDataDirMove,
@@ -26,7 +26,8 @@ import { cn } from "@/lib/utils"
 import { OptionCard } from "./option-card"
 import { OnboardingStepFrame, useStageBusy } from "./step-frame"
 
-type StorageError = { title: string; description: string }
+/** A failed folder pick or move: what was being done, and the host's error. */
+type StorageError = { title: string; error: unknown }
 
 /**
  * Free and total space of the drive holding `path`, once known. Null while it loads or when
@@ -50,10 +51,6 @@ function useDriveSpace(path: string | null): DriveSpaceInfo | null {
     }
   }, [path])
   return space?.path === path ? space.info : null
-}
-
-function errorMessage(e: unknown): string {
-  return e instanceof Error ? e.message : String(e)
 }
 
 /**
@@ -101,7 +98,7 @@ export function StorageStep({
     } catch (e) {
       setError({
         title: "Could not choose folder",
-        description: errorMessage(e),
+        error: e,
       })
     }
   }
@@ -141,7 +138,7 @@ export function StorageStep({
       if (moving) endDataDirMove()
       setError({
         title: "Could not set data folder",
-        description: errorMessage(e),
+        error: e,
       })
     } finally {
       setBusy(false)
@@ -217,9 +214,9 @@ export function StorageStep({
           </p>
         ) : null}
         {error ? (
-          <OnboardingErrorAlert
-            title={error.title}
-            description={error.description}
+          <OnboardingHostErrorAlert
+            error={error.error}
+            fallbackTitle={error.title}
           />
         ) : null}
       </div>

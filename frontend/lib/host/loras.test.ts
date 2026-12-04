@@ -3,6 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 const commands = vi.hoisted(() => ({
   expandCivitaiLoraUrl: vi.fn(async () => ({ id: "c1" })),
   listLoras: vi.fn(async () => []),
+  listBrokenLoras: vi.fn(async () => [
+    { folder: "bad", source: "user", reason: "invalid manifest.json" },
+  ]),
   getLora: vi.fn(async () => ({ id: "l1" })),
   uninstallLoraVariant: vi.fn(async () => ({
     removed: 1,
@@ -33,6 +36,7 @@ import {
   expandCivitaiLoraUrl,
   getLora,
   uninstallLoraVariant,
+  listBrokenLoras,
   listLoras,
   openUserLorasDir,
   saveUserLora,
@@ -48,6 +52,9 @@ describe("loras host wrappers", () => {
   it("delegates expand/list/uninstall/thumbnail APIs", async () => {
     await expandCivitaiLoraUrl("https://civitai.com/models/1")
     await listLoras()
+    await expect(listBrokenLoras()).resolves.toEqual([
+      { folder: "bad", source: "user", reason: "invalid manifest.json" },
+    ])
     await getLora("l1")
     await expect(uninstallLoraVariant("l1", "flux")).resolves.toEqual({
       removed: 1,

@@ -10,10 +10,12 @@ import {
 } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { WithTooltip } from "@/components/ui/tooltip"
+import { CreatorIdSuggestion } from "./creator-id-suggestion"
 import {
   CreatorThumbnailField,
   type PendingThumbnail,
 } from "./creator-thumbnail-field"
+import type { IdSuggestion } from "./pack-id"
 import { ARCH_ITEMS, type ArchId } from "@/lib/creator-arches"
 
 const fieldLabel = "text-[11px] font-medium text-muted-foreground"
@@ -37,6 +39,10 @@ export type RecipeIdentitySectionProps = {
   id: string
   setIdTouched: (touched: boolean) => void
   setIdManual: (id: string) => void
+  /** Set after a save refused the id as taken: offers the suggested free id. */
+  idSuggestion?: IdSuggestion | null
+  /** Put the suggested free id in the Id field. */
+  onUseSuggestedId?: () => void
   archId: ArchId
   /** Pick another arch; the picker is disabled while loading or saving. */
   applyArch: (nextId: ArchId) => void
@@ -60,6 +66,8 @@ export function RecipeIdentitySection({
   id,
   setIdTouched,
   setIdManual,
+  idSuggestion = null,
+  onUseSuggestedId,
   archId,
   applyArch,
   archHint,
@@ -90,27 +98,38 @@ export function RecipeIdentitySection({
             placeholder="My realism pack"
           />
         </label>
-        <label className="flex flex-col gap-1">
-          <span className={fieldLabel}>Id</span>
-          <WithTooltip
-            label={
-              editing
-                ? "Id is fixed while editing. Save as a new blueprint to change it."
-                : undefined
-            }
-          >
-            <Input
-              value={id}
-              onChange={(e) => {
-                setIdTouched(true)
-                setIdManual(e.target.value)
-              }}
-              placeholder="my-realism-pack"
-              className="font-mono text-xs"
-              disabled={editing || loadingEdit}
+        <div className="flex flex-col gap-1">
+          <label className="flex flex-col gap-1">
+            <span className={fieldLabel}>Id</span>
+            <WithTooltip
+              label={
+                editing
+                  ? "Id is fixed while editing. Save as a new blueprint to change it."
+                  : undefined
+              }
+            >
+              <Input
+                value={id}
+                onChange={(e) => {
+                  setIdTouched(true)
+                  setIdManual(e.target.value)
+                }}
+                placeholder="my-realism-pack"
+                className="font-mono text-xs"
+                disabled={editing || loadingEdit}
+              />
+            </WithTooltip>
+          </label>
+          {/* Outside the label, so the button is not part of the Id field's label. */}
+          {idSuggestion && onUseSuggestedId ? (
+            <CreatorIdSuggestion
+              taken={idSuggestion.taken}
+              suggestion={idSuggestion.suggestion}
+              disabled={busy}
+              onUse={onUseSuggestedId}
             />
-          </WithTooltip>
-        </label>
+          ) : null}
+        </div>
         <div className="flex flex-col gap-1">
           <span className={fieldLabel}>Architecture</span>
           <Select

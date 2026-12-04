@@ -3,6 +3,8 @@
 use crate::blueprints::UninstallSummary;
 use crate::ipc::LorasUpdated;
 use crate::model_assets::InstalledModels;
+use crate::providers::{self, ResolvedModelUrl};
+use crate::recipe::RecipeArch;
 use crate::user_packs;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -12,19 +14,36 @@ use tauri::AppHandle;
 use tauri_specta::Event;
 
 use super::catalog::{
-    get_lora, load_manifest, official_dir, user_dir, validate_id, validate_variant,
+    get_lora, load_manifest, official_dir, user_dir, validate_id, validate_ref, validate_variant,
     variant_for_arch, variant_ready,
 };
-use super::types::{check_strength_range, LoraManifestFile, LoraPack, SaveUserLoraArgs};
+use super::types::{
+    check_strength_range, LoraManifestFile, LoraPack, LoraVariant, SaveUserLoraArgs,
+};
 
 /// Save a user LoRA pack. With `args.create_new`, an id already used by another
-/// pack (ignoring case) is refused instead of overwritten.
-pub fn save_user_lora(app: &AppHandle, args: SaveUserLoraArgs) -> Result<LoraPack, String> {
+/// pack (ignoring case) is refused instead of overwritten. An edit saves the Mine pack in
+/// place, even when an Official pack took the same id later.
+///
+/// Every CivitAI model-page link is pinned to one version for its variant's arch before
+/// it is written (see [`pin_variant_url`]), including links that were hand-edited into
+/// the manifest and sent back unchanged.
+///
+/// # Errors
+/// Invalid args, a taken or reserved id, a CivitAI page that can't be pinned, or the
+/// manifest can't be written.
+pub fn save_user_lora(app: &AppHandle, mut args: SaveUserLoraArgs) -> Result<LoraPack, String> {
     validate_save_args(&args)?;
 
     let user = user_dir(app)?;
     let official = official_dir(app).ok();
+    // Check before resolving links so a taken id fails fast.
     let dir = save_target(&user, official.as_deref(), &args.id, args.create_new)?;
+    for v in &mut args.variants {
+        pin_variant_url(v, providers::resolve_for_arch)?;
+        // The pinned file name comes from CivitAI: check it like a typed one.
+        validate_variant(v)?;
+    }
 
     let variants: Vec<Value> = args
         .variants
@@ -34,7 +53,7 @@ pub fn save_user_lora(app: &AppHandle, args: SaveUserLoraArgs) -> Result<LoraPac
                 "arch": v.arch,
                 "filename": v.filename,
                 "path": if v.path.trim().is_empty() { "loras" } else { v.path.trim() },
-                "url": crate::providers::sanitize_url_for_storage(&v.url),
+                "url": providers::sanitize_url_for_storage(&v.url),
             });
             if !v.trigger_words.is_empty() {
                 variant["triggerWords"] = json!(v.trigger_words);
@@ -83,8 +102,43 @@ fn validate_save_args(args: &SaveUserLoraArgs) -> Result<(), String> {
     Ok(())
 }
 
-/// Folder a user LoRA save writes to. Official ids are always refused; a new pack
-/// (`create_new`) also refuses any id already in use, ignoring case.
+/// Point `v` at one exact CivitAI version when its link is a bare model page.
+///
+/// A model page fetches whatever is newest at install time (maybe built for another base
+/// model) under the old file name, so it is resolved with `resolve` to the newest version
+/// for the variant's arch, and stored as that version's download link and file name.
+/// Links that already name their file (a version or download link, Hugging Face, a direct
+/// URL) are left as they are, with no network call, so editing offline still works.
+///
+/// # Errors
+/// The page could not be pinned; the error names the variant's arch and passes the
+/// CivitAI error through.
+fn pin_variant_url(
+    v: &mut LoraVariant,
+    resolve: impl Fn(&str, Option<RecipeArch>) -> Result<ResolvedModelUrl, String>,
+) -> Result<(), String> {
+    if !providers::needs_version_pin(&v.url) {
+        return Ok(());
+    }
+    let resolved = resolve(v.url.trim(), RecipeArch::parse(v.arch.trim()))
+        .map_err(|e| format!("{} variant: {e}", v.arch))?;
+    let download_url = resolved.download_url.trim();
+    if download_url.is_empty() || providers::needs_version_pin(download_url) {
+        return Err(format!(
+            "{} variant: CivitAI did not give a version for {} - paste a version link",
+            v.arch, v.url
+        ));
+    }
+    v.url = download_url.to_string();
+    if let Some(name) = resolved.filename.filter(|n| !n.trim().is_empty()) {
+        v.filename = name.trim().to_string();
+    }
+    Ok(())
+}
+
+/// Folder a user LoRA save writes to. A new pack (`create_new`) refuses any id already in
+/// use, ignoring case. An edit saves its Mine pack in place, even when a later Official
+/// pack took the same id; it may not start a Mine copy of an Official id.
 fn save_target(
     user: &Path,
     official: Option<&Path>,
@@ -93,7 +147,9 @@ fn save_target(
 ) -> Result<PathBuf, String> {
     if create_new {
         user_packs::ensure_new_id("LoRA", id, user, official)?;
-    } else if official.is_some_and(|d| d.join(id).join("manifest.json").is_file()) {
+    } else if !user.join(id).join("manifest.json").is_file()
+        && official.is_some_and(|d| d.join(id).join("manifest.json").is_file())
+    {
         return Err(format!(
             "id '{id}' is reserved by an Official LoRA - pick another id"
         ));
@@ -215,7 +271,8 @@ fn resolve_stack(
                 .and_then(|v| v.as_str())
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| "LoRA stack entry missing id".to_string())?;
-            validate_id(id)?;
+            // A list id: plain, or `official@<id>` for a shadowed Official pack.
+            validate_ref(id)?;
             let manifest = load(id)?;
             manifest
                 .check_strengths()
@@ -284,6 +341,115 @@ mod tests {
         assert_eq!(dir, user.join("detail-boost"));
         assert!(save_target(&user, Some(&official), "official-style", false).is_err());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mine_lora_stays_editable_after_an_official_one_takes_its_id() {
+        let root = temp_root("lora-save-shadowed");
+        let (user, official) = (root.join("user"), root.join("official"));
+        add_pack(&user, "detail-boost");
+        // An app update ships an Official LoRA with the same id.
+        add_pack(&official, "detail-boost");
+
+        let dir = save_target(&user, Some(&official), "detail-boost", false).unwrap();
+        assert_eq!(dir, user.join("detail-boost"));
+        // Still no way to create a new pack with that id.
+        assert!(save_target(&user, Some(&official), "detail-boost", true).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn civitai_variant(arch: &str, url: &str, filename: &str) -> LoraVariant {
+        LoraVariant {
+            arch: arch.into(),
+            filename: filename.into(),
+            path: "loras".into(),
+            url: url.into(),
+            sha256: None,
+            trigger_words: vec!["word".into()],
+        }
+    }
+
+    fn pinned(download_url: &str, filename: Option<&str>) -> ResolvedModelUrl {
+        ResolvedModelUrl {
+            provider: providers::ProviderKind::CivitAi,
+            source_url: String::new(),
+            download_url: download_url.into(),
+            filename: filename.map(Into::into),
+            requires_auth: false,
+        }
+    }
+
+    #[test]
+    fn a_civitai_model_page_is_pinned_to_a_version_for_its_arch() {
+        let seen = std::cell::RefCell::new(Vec::new());
+        let resolve = |url: &str, arch: Option<RecipeArch>| {
+            seen.borrow_mut().push((url.to_string(), arch));
+            Ok(pinned(
+                "https://civitai.com/api/download/models/42",
+                Some("detail-v3.safetensors"),
+            ))
+        };
+
+        // A hand-edited manifest's page link, sent back unchanged by an edit.
+        let mut v = civitai_variant(
+            "sdxl",
+            " https://civitai.com/models/7/detail ",
+            "old.safetensors",
+        );
+        pin_variant_url(&mut v, resolve).unwrap();
+        assert_eq!(v.url, "https://civitai.com/api/download/models/42");
+        assert_eq!(v.filename, "detail-v3.safetensors");
+        assert_eq!(v.trigger_words, vec!["word"]);
+        assert_eq!(
+            seen.borrow().as_slice(),
+            [(
+                "https://civitai.com/models/7/detail".to_string(),
+                Some(RecipeArch::Sdxl)
+            )]
+        );
+
+        // No file name from CivitAI: the saved one stays.
+        let mut v = civitai_variant("flux", "https://civitai.com/models/7", "keep.safetensors");
+        pin_variant_url(&mut v, |_, _| {
+            Ok(pinned("https://civitai.com/api/download/models/9", None))
+        })
+        .unwrap();
+        assert_eq!(v.url, "https://civitai.com/api/download/models/9");
+        assert_eq!(v.filename, "keep.safetensors");
+    }
+
+    #[test]
+    fn links_that_name_their_file_are_kept_without_a_lookup() {
+        let never = |url: &str, _: Option<RecipeArch>| -> Result<ResolvedModelUrl, String> {
+            panic!("no lookup expected for {url}")
+        };
+        for url in [
+            "https://civitai.com/api/download/models/42",
+            "https://civitai.com/models/7?modelVersionId=42",
+            "https://huggingface.co/org/repo/resolve/main/x.safetensors",
+            "https://example.com/x.safetensors",
+            "",
+        ] {
+            let mut v = civitai_variant("flux", url, "x.safetensors");
+            pin_variant_url(&mut v, never).unwrap();
+            assert_eq!(v.url, url);
+            assert_eq!(v.filename, "x.safetensors");
+        }
+    }
+
+    #[test]
+    fn a_model_page_that_cannot_be_pinned_is_not_saved() {
+        let mut v = civitai_variant("sdxl", "https://civitai.com/models/7", "x.safetensors");
+        let err = pin_variant_url(&mut v, |_, _| {
+            Err("no version of this model is built for sdxl".into())
+        })
+        .unwrap_err();
+        assert!(err.starts_with("sdxl variant: no version"), "{err}");
+        assert_eq!(v.url, "https://civitai.com/models/7");
+
+        // A "pin" that is still a model page is no pin.
+        let err = pin_variant_url(&mut v, |url, _| Ok(pinned(url, None))).unwrap_err();
+        assert!(err.contains("did not give a version"), "{err}");
     }
 
     fn flux_pack(id: &str, filename: &str) -> LoraManifestFile {
@@ -364,6 +530,30 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("invalid LoRA id"), "{err}");
+        let err = resolve_stack(
+            &[json!({ "id": "official@../x" })],
+            "flux",
+            &InstalledModels::empty(&root),
+            load,
+        )
+        .unwrap_err();
+        assert!(err.contains("invalid LoRA id"), "{err}");
+
+        // A shadowed Official pack is picked by its list id, which the stack keeps.
+        let out = resolve_stack(
+            &[json!({ "id": "official@detail", "strength": 1 })],
+            "flux",
+            &InstalledModels::empty(&root),
+            |id| match id {
+                "official@detail" => Ok(flux_pack("detail", "detail.ckpt")),
+                _ => Err(format!("LoRA not found: {id}")),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            out,
+            vec![json!({ "id": "official@detail", "filename": "detail.ckpt", "strength": 1.0 })]
+        );
 
         let _ = fs::remove_dir_all(&root);
     }

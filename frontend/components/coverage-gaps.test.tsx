@@ -553,8 +553,8 @@ describe("coverage gaps", () => {
     render(
       <CreatorLoraVariantsSection
         variants={[
-          { key: "k1", arch: "z-image", url: "" },
-          { key: "k2", arch: "flux", url: "" },
+          { key: "k1", arch: "z-image", url: "", triggerWords: "" },
+          { key: "k2", arch: "flux", url: "", triggerWords: "" },
         ]}
         setVariants={vi.fn()}
         usedArches={new Set(["z-image", "flux"])}
@@ -573,7 +573,7 @@ describe("coverage gaps", () => {
 
     render(
       <CreatorLoraVariantsSection
-        variants={[{ key: "only", arch: "z-image", url: "" }]}
+        variants={[{ key: "only", arch: "z-image", url: "", triggerWords: "" }]}
         setVariants={vi.fn()}
         usedArches={new Set(["z-image"])}
         busy

@@ -6,7 +6,7 @@ import type {
   SaveUserLoraArgs,
   UninstallSummary,
 } from "@/lib/generated/bindings"
-import type { LoraPack } from "./types"
+import type { BrokenLoraPack, LoraPack } from "./types"
 
 export type { UninstallSummary }
 
@@ -19,9 +19,20 @@ export async function expandCivitaiLoraUrl(
   return commands.expandCivitaiLoraUrl(url)
 }
 
-/** Installed + user LoRA packs via `list_loras`. */
+/**
+ * Installed + user LoRA packs via `list_loras`. When a Mine pack and an Official one
+ * share an id, the Mine pack keeps the plain id and the Official one is `official@<id>`.
+ */
 export async function listLoras(): Promise<LoraPack[]> {
   return commands.listLoras()
+}
+
+/**
+ * LoRA pack folders the library leaves out because their manifest can't be used, each
+ * with the reason, via `list_broken_loras`.
+ */
+export async function listBrokenLoras(): Promise<BrokenLoraPack[]> {
+  return commands.listBrokenLoras()
 }
 
 /** Single LoRA pack (variants, files, install state) via `get_lora`. */

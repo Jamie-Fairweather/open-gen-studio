@@ -2,8 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { RECIPE_ARCHES } from "@/lib/arch"
 import {
   fillVariantRows,
+  formatTriggerWords,
   newRow,
   parseTriggerWords,
+  triggerWordsForSave,
 } from "./creator-lora-helpers"
 
 afterEach(() => {
@@ -21,6 +23,29 @@ describe("parseTriggerWords", () => {
   })
 })
 
+describe("triggerWordsForSave", () => {
+  it("keeps the saved list exactly while its text is unchanged", () => {
+    const saved = ["dtl, sharp", "crisp"]
+    expect(formatTriggerWords(saved)).toBe("dtl, sharp, crisp")
+    const out = triggerWordsForSave("dtl, sharp, crisp", saved)
+    expect(out).toEqual(saved)
+    // A copy, so later edits never change the loaded pack.
+    expect(out).not.toBe(saved)
+  })
+
+  it("parses edited text, and text with nothing saved", () => {
+    expect(triggerWordsForSave("dtl, glow", ["dtl"])).toEqual(["dtl", "glow"])
+    expect(triggerWordsForSave("", ["dtl"])).toEqual([])
+    expect(triggerWordsForSave(" a ,b", undefined)).toEqual(["a", "b"])
+    expect(triggerWordsForSave("", null)).toEqual([])
+  })
+
+  it("new rows start with no words of their own", () => {
+    expect(newRow({ arch: "flux" }).triggerWords).toBe("")
+    expect(newRow({ triggerWords: "x" }).triggerWords).toBe("x")
+  })
+})
+
 describe("fillVariantRows", () => {
   const page = "https://civitai.com/models/5/my-lora"
   const dl = (id: number) => `https://civitai.com/api/download/models/${id}`
@@ -29,10 +54,15 @@ describe("fillVariantRows", () => {
 
   it("fills empty rows and adds missing arches, never replacing a link", () => {
     const rows = [
-      { key: "src", arch: "sdxl", url: page },
-      { key: "pinned", arch: "flux", url: dl(1) },
-      { key: "typed", arch: "pony", url: "https://x/mine.safetensors" },
-      { key: "blank", arch: "sd15", url: "" },
+      { key: "src", arch: "sdxl", url: page, triggerWords: "" },
+      { key: "pinned", arch: "flux", url: dl(1), triggerWords: "" },
+      {
+        key: "typed",
+        arch: "pony",
+        url: "https://x/mine.safetensors",
+        triggerWords: "",
+      },
+      { key: "blank", arch: "sd15", url: "", triggerWords: "" },
     ]
     const result = fillVariantRows(rows, "src", [
       { arch: "flux", url: dl(10) },
@@ -58,7 +88,7 @@ describe("fillVariantRows", () => {
     vi.spyOn(crypto, "randomUUID").mockReturnValue("new")
     // The default first row (z-image) holds the pasted page of an SDXL-only LoRA.
     const result = fillVariantRows(
-      [{ key: "src", arch: "z-image", url: page }],
+      [{ key: "src", arch: "z-image", url: page, triggerWords: "" }],
       "src",
       [
         { arch: "sdxl", url: dl(1) },
@@ -66,16 +96,16 @@ describe("fillVariantRows", () => {
       ]
     )
     expect(result.rows).toEqual([
-      { key: "src", arch: "sdxl", url: dl(1) },
-      { key: "new", arch: "pony", url: dl(2) },
+      { key: "src", arch: "sdxl", url: dl(1), triggerWords: "" },
+      { key: "new", arch: "pony", url: dl(2), triggerWords: "" },
     ])
   })
 
   it("drops the page row when nothing landed in it", () => {
     const result = fillVariantRows(
       [
-        { key: "flux", arch: "flux", url: "" },
-        { key: "src", arch: "z-image", url: page },
+        { key: "flux", arch: "flux", url: "", triggerWords: "" },
+        { key: "src", arch: "z-image", url: page, triggerWords: "" },
       ],
       "src",
       [{ arch: "flux", url: dl(1) }]
@@ -85,8 +115,8 @@ describe("fillVariantRows", () => {
 
   it("changes nothing when every arch already has a link", () => {
     const rows = [
-      { key: "src", arch: "z-image", url: page },
-      { key: "flux", arch: "flux", url: dl(1) },
+      { key: "src", arch: "z-image", url: page, triggerWords: "" },
+      { key: "flux", arch: "flux", url: dl(1), triggerWords: "" },
     ]
     const result = fillVariantRows(rows, "src", [{ arch: "flux", url: dl(2) }])
     expect(result.rows).toBe(rows)
@@ -102,11 +132,13 @@ describe("newRow", () => {
       key: "uuid-1",
       arch: RECIPE_ARCHES[0],
       url: "",
+      triggerWords: "",
     })
     expect(newRow({ arch: "flux", url: "https://x" })).toEqual({
       key: "uuid-1",
       arch: "flux",
       url: "https://x",
+      triggerWords: "",
     })
     expect(newRow({ url: "https://only-url" }).arch).toBe(RECIPE_ARCHES[0])
   })
@@ -123,6 +155,7 @@ describe("newRow", () => {
       key: "uuid-2",
       arch: "krea2",
       url: "",
+      triggerWords: "",
     })
     vi.doUnmock("@/lib/arch")
     vi.resetModules()

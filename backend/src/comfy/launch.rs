@@ -1,11 +1,77 @@
-//! ComfyUI launch options the user picks in Settings: Low-VRAM mode, which NVIDIA card to
-//! run on, and whether saved images embed the prompt. Every spawn reads the saved options; a
-//! running ComfyUI keeps the ones it started with until it restarts, which the supervisor does
-//! before the next GPU job (`comfy::supervisor::ensure_running`).
+//! ComfyUI launch flags. [`fixed_args`] are the ones every spawn passes. [`LaunchOptions`] are
+//! the ones the user picks in Settings: Low-VRAM mode, which NVIDIA card to run on, and
+//! whether saved images embed the prompt. Every spawn reads the saved options; a running
+//! ComfyUI keeps the ones it started with until it restarts, which the supervisor does before
+//! the next GPU job (`comfy::supervisor::ensure_running`).
 
 use crate::db::Db;
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use std::path::Path;
+
+/// A ComfyUI release as `(major, minor, patch)`, e.g. `(0, 46, 0)` for v0.46.0.
+pub type ComfyVersion = (u32, u32, u32);
+
+/// First ComfyUI with `--disable-assets` (v0.40.0, PR #16884), and the one where
+/// `--windows-standalone-build` started turning the assets system on (PR #16928).
+const DISABLE_ASSETS_SINCE: ComfyVersion = (0, 40, 0);
+
+/// First ComfyUI with `--disable-partner-nodes` (v0.39.0, PR #16672).
+const DISABLE_PARTNER_NODES_SINCE: ComfyVersion = (0, 39, 0);
+
+/// The ComfyUI flags every spawn passes, whatever Settings say, for the ComfyUI `version`
+/// installed (`None` when it can't be read). ComfyUI refuses to start on a flag it doesn't
+/// know, and an install the user hasn't updated yet keeps running until they agree to the
+/// update (`commands::runtime::LaunchInstall::Update`), so newer flags only go to a ComfyUI
+/// known to have them.
+pub fn fixed_args(version: Option<ComfyVersion>) -> Vec<&'static str> {
+    let mut args = vec![
+        // Latent previews over /ws - taesd is sharper; preview-size lifts the pixel cap.
+        "--preview-method",
+        "taesd",
+        "--preview-size",
+        "1024",
+        "--disable-auto-launch",
+        // Keeps ComfyUI's product tips hidden, as in the official portable's launch scripts.
+        "--windows-standalone-build",
+        // No `--enable-manager`: nothing in the app uses ComfyUI-Manager, and it would add
+        // unauthenticated "install node" endpoints on localhost.
+    ];
+    let has = |since: ComfyVersion| version.is_some_and(|v| v >= since);
+    if has(DISABLE_ASSETS_SINCE) {
+        // `--windows-standalone-build` also turns on the assets system: a file catalogue in
+        // `user/comfyui.db` that scans the models, input and output folders in the background.
+        // ComfyUI exits (`ASSETS_STARTUP_FAILED`) when that database is locked or damaged, e.g.
+        // while the ComfyUI being restarted is still shutting down. The app never uses
+        // `/api/assets`, and this flag wins over the standalone one.
+        args.push("--disable-assets");
+    }
+    if has(DISABLE_PARTNER_NODES_SINCE) {
+        // Skip loading the paid cloud nodes: the app builds graphs from core nodes only, so
+        // they only slow the start and fill the log tail users see. Not the deprecated
+        // `--disable-api-nodes` (now an alias for `--offline`).
+        args.push("--disable-partner-nodes");
+    }
+    args
+}
+
+/// The version of the ComfyUI under the portable `root`, from the `comfyui_version.py` every
+/// release ships (`__version__ = "0.46.0"`). `None` when the file is missing or unreadable.
+pub fn installed_version(root: &Path) -> Option<ComfyVersion> {
+    let src = std::fs::read_to_string(root.join("ComfyUI").join("comfyui_version.py")).ok()?;
+    parse_version_py(&src)
+}
+
+/// The `__version__` in a `comfyui_version.py`.
+fn parse_version_py(src: &str) -> Option<ComfyVersion> {
+    let value = src.lines().find_map(|line| {
+        let (lhs, rhs) = line.split_once('=')?;
+        (lhs.trim() == "__version__").then(|| rhs.trim().trim_matches(['"', '\'']))
+    })?;
+    let mut parts = value.trim_start_matches('v').split('.');
+    let mut next = || parts.next()?.trim().parse::<u32>().ok();
+    Some((next()?, next()?, next().unwrap_or(0)))
+}
 
 const SETTING_LOW_VRAM: &str = "comfy_low_vram";
 const SETTING_CUDA_DEVICE: &str = "comfy_cuda_device";
@@ -144,6 +210,67 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ogs-launch-{nanos}"));
         std::fs::create_dir_all(&dir).unwrap();
         (Db::open(&dir).unwrap(), dir)
+    }
+
+    #[test]
+    fn the_pinned_comfy_gets_every_fixed_flag() {
+        let pinned = parse_version_py(&format!(
+            "__version__ = \"{}\"\n",
+            crate::pins::COMFY_PINNED_VERSION
+        ));
+        assert!(
+            pinned.is_some_and(|v| v >= DISABLE_ASSETS_SINCE),
+            "the pin parses as a version that has both flags: {pinned:?}"
+        );
+        let args = fixed_args(pinned);
+        // Assets off: a locked or damaged `user/comfyui.db` can't stop ComfyUI starting.
+        assert!(args.contains(&"--disable-assets"));
+        // Paid cloud nodes the app can't use aren't loaded.
+        assert!(args.contains(&"--disable-partner-nodes"));
+        // Still a standalone build (no product tips); `--disable-assets` wins over it.
+        assert!(args.contains(&"--windows-standalone-build"));
+        // The deprecated alias is `--offline` now, and the manager stays off.
+        assert!(!args.contains(&"--disable-api-nodes"));
+        assert!(!args.contains(&"--enable-manager"));
+    }
+
+    #[test]
+    fn an_older_comfy_only_gets_the_flags_it_knows() {
+        // v0.28.0 (the pin before v0.46.0) exits on an unknown flag.
+        let old = fixed_args(Some((0, 28, 0)));
+        assert!(old.contains(&"--windows-standalone-build"));
+        assert!(!old.contains(&"--disable-assets"));
+        assert!(!old.contains(&"--disable-partner-nodes"));
+        // Partner nodes can be skipped one release before assets can be turned off.
+        let v39 = fixed_args(Some((0, 39, 0)));
+        assert!(v39.contains(&"--disable-partner-nodes"));
+        assert!(!v39.contains(&"--disable-assets"));
+        // A version that can't be read gets nothing ComfyUI could refuse.
+        assert_eq!(fixed_args(None), old);
+        assert!(fixed_args(Some((1, 0, 0))).contains(&"--disable-assets"));
+    }
+
+    #[test]
+    fn the_version_reads_from_comfyui_version_py() {
+        let shipped =
+            "# This file is automatically generated by the build process when version is\n\
+                       # updated in pyproject.toml.\n__version__ = \"0.46.0\"\n";
+        assert_eq!(parse_version_py(shipped), Some((0, 46, 0)));
+        assert_eq!(parse_version_py("__version__ = '0.40.1'"), Some((0, 40, 1)));
+        assert_eq!(parse_version_py("__version__ = \"0.41\""), Some((0, 41, 0)));
+        assert_eq!(parse_version_py("# no version here\n"), None);
+        assert_eq!(parse_version_py("__version__ = \"main\""), None);
+
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("ogs-comfy-version-{nanos}"));
+        assert_eq!(installed_version(&dir), None, "no ComfyUI folder");
+        std::fs::create_dir_all(dir.join("ComfyUI")).unwrap();
+        std::fs::write(dir.join("ComfyUI").join("comfyui_version.py"), shipped).unwrap();
+        assert_eq!(installed_version(&dir), Some((0, 46, 0)));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

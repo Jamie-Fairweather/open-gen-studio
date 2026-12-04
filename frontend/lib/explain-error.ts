@@ -13,6 +13,7 @@ export type ErrorKind =
   | "missing-node"
   | "network"
   | "checksum-mismatch"
+  | "assets-database"
   | "unknown"
 
 /**
@@ -56,6 +57,13 @@ const CHECKSUM_MISMATCH = /checksum mismatch/i
 /** The file the host names at the start of its checksum message (older builds said "didn't"). */
 const CHECKSUM_FILE =
   /([^\s:/\\]+) (?:doesn't|didn't) match the file this app expects/
+
+/**
+ * ComfyUI (v0.40.0 and later) stopping because its assets catalogue (`user/comfyui.db`)
+ * would not open: `ASSETS_STARTUP_FAILED: <kind>` in the log tail. The app starts ComfyUI
+ * with `--disable-assets`, so only a ComfyUI whose version it can't read still hits this.
+ */
+const ASSETS_STARTUP_FAILED = /ASSETS_STARTUP_FAILED:\s*(\w+)/
 
 /** Our own ComfyUI's address on this PC. */
 const LOCAL_ADDRESS = /127\.0\.0\.1|localhost/i
@@ -108,6 +116,8 @@ export function classifyError(text: string): ErrorKind {
   // First: the message names a model file and holds hex hashes, which other kinds could
   // misread, and it never comes from ComfyUI.
   if (CHECKSUM_MISMATCH.test(text)) return "checksum-mismatch"
+  // ComfyUI's own reason for exiting at startup; the lines after it name files and folders.
+  if (ASSETS_STARTUP_FAILED.test(text)) return "assets-database"
   if (OOM.test(text)) return "out-of-memory"
   if (MISSING_NODE.test(text)) return "missing-node"
   if (isMissingModel(text)) return "missing-model"
@@ -269,6 +279,25 @@ function explainNetwork(text: string): Omit<ExplainedError, "kind" | "detail"> {
   }
 }
 
+/** What went wrong with ComfyUI's catalogue file, from the kind its startup line names. */
+function assetsDatabaseProblem(kind: string | undefined): string {
+  switch (kind) {
+    case "in_use":
+    case "locked":
+      return "Another program has the file open, often a ComfyUI that is still closing."
+    case "corrupt":
+    case "newer_revision":
+      return "The file (user/comfyui.db in the ComfyUI folder) is damaged or from a newer ComfyUI."
+    case "not_writable":
+    case "path_blocked":
+      return "ComfyUI can't write the file (user/comfyui.db in the ComfyUI folder)."
+    case "missing_packages":
+      return "Python packages the catalogue needs are missing."
+    default:
+      return "The file is user/comfyui.db in the ComfyUI folder."
+  }
+}
+
 /**
  * Plain-words version of any host or ComfyUI error. `fallbackTitle` (what was being done,
  * e.g. "Generation failed") is the title when the kind is unknown.
@@ -340,6 +369,15 @@ export function explainError(
           "Try again. If it fails the same way, update the app, or use Copy diagnostics and report the problem.",
       }
     }
+    case "assets-database":
+      return {
+        kind,
+        detail,
+        title: "ComfyUI couldn't open its file catalogue",
+        message: `ComfyUI stopped because its catalogue of your model and image files would not open. ${assetsDatabaseProblem(ASSETS_STARTUP_FAILED.exec(raw)?.[1])}`,
+        action:
+          "Close any other ComfyUI that is open, then start it again. If it keeps happening, reinstall ComfyUI in Settings: this app starts it with the catalogue turned off.",
+      }
     case "unknown":
       return {
         kind,

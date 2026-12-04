@@ -81,6 +81,29 @@ const MISSING_MODEL_OLD_JSON = `Comfy /prompt failed (400 Bad Request): ${JSON.s
   }
 )}`
 
+/**
+ * A start that ComfyUI v0.40+ stopped because its assets database was locked: the host's
+ * message with the log tail (ComfyUI's `stop_startup` lines; paths shortened).
+ */
+const ASSETS_LOCKED = `ComfyUI exited before becoming healthy on port 50123.
+
+Log (C:/comfy/oga-comfyui.log):
+Total VRAM 12282 MB, total RAM 32637 MB
+ERROR ASSETS_STARTUP_FAILED: locked
+The asset database 'C:\\comfy\\ComfyUI\\user\\comfyui.db' is locked by another program (database is locked).
+Close any program that has it open, such as another ComfyUI or a database viewer, and start again.
+Or give this ComfyUI its own database: --database-url sqlite:///path/to/another.db
+Or start ComfyUI without the assets system: --disable-assets`
+
+/** The same stop when the database file is damaged. */
+const ASSETS_CORRUPT = `ComfyUI stopped unexpectedly (exit code 1).
+
+Log (C:/comfy/oga-comfyui.log):
+ASSETS_STARTUP_FAILED: corrupt
+The asset database 'C:\\comfy\\ComfyUI\\user\\comfyui.db' is corrupt (file is not a database).
+Move that file aside, or delete it, and start again: ComfyUI creates a new database and rebuilds the asset catalog by rescanning your files.
+Or start ComfyUI without the assets system: --disable-assets`
+
 /** Download errors as `download::http_status_error` writes them. */
 const HF_401 =
   "download failed: HTTP 401 - gated Hugging Face model. Accept the license on the model page, then add your Hugging Face token in Settings and retry. URL: https://huggingface.co/black-forest-labs/FLUX.1-dev/resolve/main/flux1-dev.safetensors"
@@ -167,6 +190,17 @@ describe("classifyError", () => {
   it("sorts a failed checksum before anything its file name or hashes could look like", () => {
     expect(classifyError(CHECKSUM_MISMATCH_TEXT)).toBe("checksum-mismatch")
     expect(classifyError(CHECKSUM_MISMATCH_OLD)).toBe("checksum-mismatch")
+  })
+
+  it("sorts ComfyUI's assets database startup failure, whatever the database says", () => {
+    expect(classifyError(ASSETS_LOCKED)).toBe("assets-database")
+    expect(classifyError(ASSETS_CORRUPT)).toBe("assets-database")
+    // "file is not a database" or a missing package must not read as a missing model.
+    expect(
+      classifyError(
+        "ASSETS_STARTUP_FAILED: missing_packages\nThe assets system needs packages that could not be imported: blake3."
+      )
+    ).toBe("assets-database")
   })
 
   it("still calls a custom node download failure a network error", () => {
@@ -328,6 +362,27 @@ describe("explainError", () => {
     ).toMatch(/^ae\.safetensors is not/)
     expect(explainError("Checksum mismatch").message).toMatch(
       /^A downloaded file is not the file this app expects/
+    )
+  })
+
+  it("says plainly why ComfyUI's file catalogue stopped it starting", () => {
+    const locked = explainError(ASSETS_LOCKED, "ComfyUI didn't start")
+    expect(locked).toEqual({
+      kind: "assets-database",
+      title: "ComfyUI couldn't open its file catalogue",
+      message:
+        "ComfyUI stopped because its catalogue of your model and image files would not open. Another program has the file open, often a ComfyUI that is still closing.",
+      action: expect.stringContaining("reinstall ComfyUI in Settings"),
+      detail: ASSETS_LOCKED,
+    })
+    // No command-line flags or database URLs in what the user reads.
+    expect(`${locked.message} ${locked.action}`).not.toMatch(/--|sqlite/)
+
+    expect(explainError(ASSETS_CORRUPT).message).toMatch(
+      /damaged or from a newer ComfyUI\.$/
+    )
+    expect(explainError("ASSETS_STARTUP_FAILED: other").message).toMatch(
+      /The file is user\/comfyui\.db in the ComfyUI folder\.$/
     )
   })
 

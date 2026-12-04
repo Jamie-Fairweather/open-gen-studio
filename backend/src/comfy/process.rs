@@ -372,6 +372,11 @@ fn spawn_locked(
     let main_rel_s = main_rel.to_str().ok_or("invalid main.py path")?;
     let port_s = port.to_string();
     super::paths::apply_portable_path_env(&mut cmd, root);
+    // Newer flags go only to a ComfyUI that knows them (an old install runs until updated).
+    let comfy_version = launch::installed_version(root);
+    if comfy_version.is_none() {
+        log::warn!("could not read the ComfyUI version; starting it without the newer flags");
+    }
     // Settings' Low-VRAM / GPU / metadata choices.
     let launch_args = prepared.launch.args(prepared.cuda_cards.as_deref());
     if launch_args.iter().any(|a| a == launch::CUDA_DEVICE_ARG) {
@@ -388,16 +393,8 @@ fn spawn_locked(
             &port_s,
             "--input-directory",
             &input_dir,
-            // Latent previews over /ws - taesd is sharper; preview-size lifts the pixel cap.
-            "--preview-method",
-            "taesd",
-            "--preview-size",
-            "1024",
-            "--disable-auto-launch",
-            "--windows-standalone-build",
-            // No `--enable-manager`: nothing in the app uses ComfyUI-Manager, and it would add
-            // unauthenticated "install node" endpoints on localhost.
         ])
+        .args(launch::fixed_args(comfy_version))
         .args(&launch_args)
         .current_dir(root)
         .env("PYTHONNOUSERSITE", "1")

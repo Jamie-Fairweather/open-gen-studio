@@ -134,7 +134,9 @@ pub(crate) fn compile_checkpoint(
         );
     }
 
-    if let Ok(vae) = model_by_role(&manifest.models, "vae") {
+    // Optional: a `vae` model replaces the checkpoint's own VAE (output 2).
+    let vae = model_by_role(&manifest.models, "vae").ok();
+    if let Some(vae) = vae {
         obj.insert(
             "8".into(),
             json!({
@@ -148,11 +150,7 @@ pub(crate) fn compile_checkpoint(
             .map(|i| i.insert("vae".into(), json!(["8", 0])));
     }
 
-    let vae_link: (&'static str, u64) = if model_by_role(&manifest.models, "vae").is_ok() {
-        ("8", 0)
-    } else {
-        ("1", 2)
-    };
+    let vae_link: (&'static str, u64) = if vae.is_some() { ("8", 0) } else { ("1", 2) };
 
     let clip_consumers: &[(&str, &str)] = if clip_skip {
         &[("9", "clip")]

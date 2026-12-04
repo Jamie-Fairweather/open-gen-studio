@@ -12,21 +12,12 @@ use super::catalog::{
     get_lora, load_manifest, official_dir, user_dir, validate_id, validate_variant,
     variant_for_arch, variant_ready,
 };
-use super::types::{LoraManifestFile, LoraPack, SaveUserLoraArgs};
+use super::types::{check_strength_range, LoraManifestFile, LoraPack, SaveUserLoraArgs};
 
 /// Save a user LoRA pack. With `args.create_new`, an id already used by another
 /// pack (ignoring case) is refused instead of overwritten.
 pub fn save_user_lora(app: &AppHandle, args: SaveUserLoraArgs) -> Result<LoraPack, String> {
-    validate_id(&args.id)?;
-    if args.name.trim().is_empty() {
-        return Err("name is required".into());
-    }
-    if args.variants.is_empty() {
-        return Err("at least one arch variant is required".into());
-    }
-    for v in &args.variants {
-        validate_variant(v)?;
-    }
+    validate_save_args(&args)?;
 
     let user = user_dir(app)?;
     let official = official_dir(app).ok();
@@ -36,12 +27,16 @@ pub fn save_user_lora(app: &AppHandle, args: SaveUserLoraArgs) -> Result<LoraPac
         .variants
         .iter()
         .map(|v| {
-            json!({
+            let mut variant = json!({
                 "arch": v.arch,
                 "filename": v.filename,
                 "path": if v.path.trim().is_empty() { "loras" } else { v.path.trim() },
                 "url": crate::providers::sanitize_url_for_storage(&v.url),
-            })
+            });
+            if !v.trigger_words.is_empty() {
+                variant["triggerWords"] = json!(v.trigger_words);
+            }
+            variant
         })
         .collect();
 
@@ -60,6 +55,29 @@ pub fn save_user_lora(app: &AppHandle, args: SaveUserLoraArgs) -> Result<LoraPac
 
     let _ = app.emit("loras://updated", &args.id);
     get_lora(app, &args.id)
+}
+
+/// Refuse a save the list would later skip: bad id or variant, no name, no variants, or
+/// strengths outside their own range.
+fn validate_save_args(args: &SaveUserLoraArgs) -> Result<(), String> {
+    validate_id(&args.id)?;
+    if args.name.trim().is_empty() {
+        return Err("name is required".into());
+    }
+    if args.variants.is_empty() {
+        return Err("at least one arch variant is required".into());
+    }
+    for v in &args.variants {
+        validate_variant(v)?;
+    }
+    check_strength_range(args.strength_min, args.strength_max)?;
+    if !(args.strength_min..=args.strength_max).contains(&args.default_strength) {
+        return Err(format!(
+            "defaultStrength ({}) must be between strengthMin ({}) and strengthMax ({})",
+            args.default_strength, args.strength_min, args.strength_max
+        ));
+    }
+    Ok(())
 }
 
 /// Folder a user LoRA save writes to. Official ids are always refused; a new pack
@@ -149,7 +167,9 @@ pub fn resolve_stack_for_generate(
 
 /// Resolve each stack entry by its pack `id` to the file of that pack's `arch` variant,
 /// which must be installed. Any `filename` the client sent is ignored: the file name
-/// always comes from the pack's own manifest.
+/// always comes from the pack's own manifest. The strength is kept inside the pack's
+/// `strengthMin..=strengthMax` (a missing one means the pack's `defaultStrength`), so a
+/// stale gallery recipe or a hand-made request can't send 50 to the model.
 fn resolve_stack(
     items: &[Value],
     arch: &str,
@@ -159,7 +179,6 @@ fn resolve_stack(
     items
         .iter()
         .map(|item| {
-            let strength = item.get("strength").and_then(|v| v.as_f64()).unwrap_or(1.0);
             let id = item
                 .get("id")
                 .and_then(|v| v.as_str())
@@ -167,6 +186,14 @@ fn resolve_stack(
                 .ok_or_else(|| "LoRA stack entry missing id".to_string())?;
             validate_id(id)?;
             let manifest = load(id)?;
+            manifest
+                .check_strengths()
+                .map_err(|e| format!("LoRA '{id}': {e}"))?;
+            let strength = manifest.clamp_strength(
+                item.get("strength")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(manifest.default_strength),
+            );
             let variant = variant_for_arch(&manifest, arch)?;
             validate_variant(variant)?;
             if !variant_ready(models_root, variant) {
@@ -280,5 +307,88 @@ mod tests {
         assert!(err.contains("invalid LoRA id"), "{err}");
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stack_strength_stays_inside_the_pack_range() {
+        let root = temp_root("lora-strength");
+        fs::create_dir_all(root.join("loras")).unwrap();
+        fs::write(root.join("loras").join("age.ckpt"), b"weights").unwrap();
+        let pack = |min: f64, max: f64| -> LoraManifestFile {
+            serde_json::from_value(json!({
+                "id": "age",
+                "name": "Age",
+                "defaultStrength": 0.25,
+                "strengthMin": min,
+                "strengthMax": max,
+                "variants": [{ "arch": "flux", "filename": "age.ckpt" }],
+            }))
+            .unwrap()
+        };
+        let strength = |item: Value, min: f64, max: f64| {
+            resolve_stack(&[item], "flux", &root, |_| Ok(pack(min, max)))
+                .map(|out| out[0]["strength"].clone())
+        };
+
+        assert_eq!(
+            strength(json!({ "id": "age", "strength": 50 }), -3.0, 10.0),
+            Ok(json!(10.0))
+        );
+        assert_eq!(
+            strength(json!({ "id": "age", "strength": -9.5 }), -3.0, 10.0),
+            Ok(json!(-3.0))
+        );
+        assert_eq!(
+            strength(json!({ "id": "age", "strength": -1.5 }), -3.0, 10.0),
+            Ok(json!(-1.5))
+        );
+        // No strength sent: the pack's default, not a blanket 1.0.
+        assert_eq!(
+            strength(json!({ "id": "age" }), -3.0, 10.0),
+            Ok(json!(0.25))
+        );
+        assert_eq!(
+            strength(json!({ "id": "age", "strength": "x" }), 0.5, 2.0),
+            Ok(json!(0.5))
+        );
+        // A pack with no valid strength is an error, not a panic in `clamp`.
+        let err = strength(json!({ "id": "age", "strength": 1 }), 2.0, 1.0).unwrap_err();
+        assert!(
+            err.contains("strengthMin (2) must not be above strengthMax (1)"),
+            "{err}"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn save_args(default: f64, min: f64, max: f64) -> SaveUserLoraArgs {
+        serde_json::from_value(json!({
+            "id": "detail-boost",
+            "name": "Detail boost",
+            "defaultStrength": default,
+            "strengthMin": min,
+            "strengthMax": max,
+            "variants": [{ "arch": "flux", "filename": "d.safetensors", "triggerWords": ["dtl"] }],
+            "createNew": true,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn save_refuses_strengths_outside_their_range() {
+        assert!(validate_save_args(&save_args(1.0, 0.0, 2.0)).is_ok());
+        assert!(validate_save_args(&save_args(-3.0, -3.0, 10.0)).is_ok());
+        let err = validate_save_args(&save_args(1.0, 2.0, 0.0)).unwrap_err();
+        assert!(
+            err.contains("strengthMin (2) must not be above strengthMax (0)"),
+            "{err}"
+        );
+        let err = validate_save_args(&save_args(5.0, 0.0, 2.0)).unwrap_err();
+        assert!(err.contains("defaultStrength (5) must be between"), "{err}");
+        // Variant trigger words reach the save args.
+        assert_eq!(
+            save_args(1.0, 0.0, 2.0).variants[0].trigger_words,
+            vec!["dtl"]
+        );
     }
 }

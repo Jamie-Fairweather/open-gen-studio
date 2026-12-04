@@ -3,7 +3,9 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 
 use crate::recipe::upscale_tail::{finish_recipe, GuiderWiring, UpscaleWiring, UsduSampling};
-use crate::recipe::values::{f64_val, i64_val, model_by_role, sampler_name, str_val};
+use crate::recipe::values::{
+    f64_val, i64_val, model_by_role, model_by_roles, sampler_name, str_val,
+};
 
 /// Flux.2 txt2img: UNET + single CLIP (Mistral/Qwen, type=flux2) + VAE.
 /// Uses EmptyFlux2LatentImage + Flux2Scheduler + SamplerCustomAdvanced (official Comfy path).
@@ -12,8 +14,7 @@ pub(crate) fn compile_flux2(
     values: &HashMap<String, Value>,
 ) -> Result<Value, String> {
     let unet = model_by_role(&manifest.models, "unet")?;
-    let clip = model_by_role(&manifest.models, "clip")
-        .or_else(|_| model_by_role(&manifest.models, "text_encoder"))?;
+    let clip = model_by_roles(&manifest.models, &["clip", "text_encoder"])?;
     let vae = model_by_role(&manifest.models, "vae")?;
 
     let prompt = str_val(values, "prompt", "");

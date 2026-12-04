@@ -562,6 +562,7 @@ describe("useCreatorLoraForm edits keep what the form does not show", () => {
         path: "loras/flux",
         url: "https://cdn.example/detail-flux",
         ready: true,
+        triggerWords: ["dtl_flux"],
       },
       {
         arch: "z-image",
@@ -569,6 +570,7 @@ describe("useCreatorLoraForm edits keep what the form does not show", () => {
         path: "loras",
         url: "https://cdn.example/detail-z",
         ready: false,
+        triggerWords: [],
       },
     ],
     variantCount: 2,
@@ -631,12 +633,15 @@ describe("useCreatorLoraForm edits keep what the form does not show", () => {
         filename: "detail_flux_v2.safetensors",
         path: "loras/flux",
         url: "https://cdn.example/detail-flux",
+        // A variant's own trigger words survive an edit of the pack.
+        triggerWords: ["dtl_flux"],
       },
       {
         arch: "z-image",
         filename: "detail_z.safetensors",
         path: "loras",
         url: "https://cdn.example/detail-z",
+        triggerWords: [],
       },
     ])
     expect(host.resolveModelUrl).not.toHaveBeenCalled()

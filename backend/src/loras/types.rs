@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+/// One architecture's file of a LoRA pack, as stored in its `manifest.json`.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LoraVariant {
@@ -12,6 +13,10 @@ pub struct LoraVariant {
     pub path: String,
     #[serde(default)]
     pub url: String,
+    /// Trigger words for this variant's file only. When set they replace the pack's
+    /// `triggerWords` for this arch (each arch's LoRA is often trained on its own word).
+    #[serde(default)]
+    pub trigger_words: Vec<String>,
 }
 
 pub(crate) fn default_loras_path() -> String {
@@ -37,6 +42,32 @@ pub(crate) struct LoraManifestFile {
     pub variants: Vec<LoraVariant>,
 }
 
+impl LoraManifestFile {
+    /// Errors when the strength range is empty (`strengthMin` above `strengthMax`), which
+    /// would leave no strength the pack accepts.
+    pub(crate) fn check_strengths(&self) -> Result<(), String> {
+        check_strength_range(self.strength_min, self.strength_max)
+    }
+
+    /// `strength` kept inside the pack's `strengthMin..=strengthMax`. Call only after
+    /// [`Self::check_strengths`] passed.
+    pub(crate) fn clamp_strength(&self, strength: f64) -> f64 {
+        strength.clamp(self.strength_min, self.strength_max)
+    }
+}
+
+/// Errors unless `min..=max` is a usable strength range.
+pub(crate) fn check_strength_range(min: f64, max: f64) -> Result<(), String> {
+    // Also false for NaN, which `f64::clamp` would panic on.
+    if min <= max {
+        Ok(())
+    } else {
+        Err(format!(
+            "strengthMin ({min}) must not be above strengthMax ({max})"
+        ))
+    }
+}
+
 pub(crate) fn default_strength() -> f64 {
     1.0
 }
@@ -47,6 +78,7 @@ pub(crate) fn default_strength_max() -> f64 {
     2.0
 }
 
+/// A LoRA pack variant as listed for the UI, with whether its file is installed.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LoraVariantInfo {
@@ -55,6 +87,9 @@ pub struct LoraVariantInfo {
     pub path: String,
     pub url: String,
     pub ready: bool,
+    /// This variant's own trigger words, exactly as stored (so an edit saves them back
+    /// unchanged). Empty means the pack's `triggerWords` apply to this arch.
+    pub trigger_words: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]

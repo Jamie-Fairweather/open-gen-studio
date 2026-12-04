@@ -42,27 +42,34 @@ pub(crate) fn f64_val(values: &HashMap<String, Value>, key: &str, fallback: f64)
         .unwrap_or(fallback)
 }
 
+/// The Blueprint model whose `role` is exactly `role`.
+///
+/// There is no guessing by folder: a manifest without the role is an error, never
+/// "the first file in `text_encoders`", which would wire one encoder into every slot.
 pub(crate) fn model_by_role<'a>(
     models: &'a [ModelEntry],
     role: &str,
 ) -> Result<&'a ModelEntry, String> {
-    if let Some(m) = models.iter().find(|m| m.role == role) {
-        return Ok(m);
-    }
-    // Fallback: infer from Comfy folder path.
-    let path_match = match role {
-        "unet" | "diffusion" => "diffusion_models",
-        "vae" => "vae",
-        "text_encoder" | "clip" | "clip_l" | "clip_g" | "t5" => "text_encoders",
-        "checkpoint" => "checkpoints",
-        _ => "",
-    };
-    if !path_match.is_empty() {
-        if let Some(m) = models.iter().find(|m| m.path == path_match) {
-            return Ok(m);
-        }
-    }
-    Err(format!("recipe missing model with role '{role}'"))
+    model_by_roles(models, &[role])
+}
+
+/// The first Blueprint model whose `role` is one of `roles`, tried in order
+/// (for slots with an older alias, e.g. `text_encoder` or `clip`).
+pub(crate) fn model_by_roles<'a>(
+    models: &'a [ModelEntry],
+    roles: &[&str],
+) -> Result<&'a ModelEntry, String> {
+    roles
+        .iter()
+        .find_map(|role| models.iter().find(|m| m.role == *role))
+        .ok_or_else(|| {
+            let names = roles
+                .iter()
+                .map(|r| format!("'{r}'"))
+                .collect::<Vec<_>>()
+                .join(" or ");
+            format!("recipe missing model with role {names}")
+        })
 }
 
 pub(crate) fn sampler_name(manifest: &ManifestFile) -> &str {

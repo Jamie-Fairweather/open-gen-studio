@@ -28,6 +28,7 @@ function pack(partial: Partial<LoraPack>): LoraPack {
         path: "/f",
         url: "u",
         ready: false,
+        triggerWords: [],
       },
     ],
     variantsReady: 0,
@@ -56,6 +57,7 @@ describe("LoraPickerDialog", () => {
             path: "/m",
             url: "u",
             ready: true,
+            triggerWords: [],
           },
         ],
         variantsReady: 1,
@@ -72,6 +74,7 @@ describe("LoraPickerDialog", () => {
             path: "",
             url: "",
             ready: false,
+            triggerWords: [],
           },
         ],
       }),
@@ -86,6 +89,7 @@ describe("LoraPickerDialog", () => {
             path: "",
             url: "",
             ready: false,
+            triggerWords: [],
           },
         ],
       }),
@@ -141,6 +145,7 @@ describe("LoraPickerDialog", () => {
             path: "/m",
             url: "u",
             ready: true,
+            triggerWords: [],
           },
         ],
         variantsReady: 1,
@@ -155,6 +160,7 @@ describe("LoraPickerDialog", () => {
             path: "/r",
             url: "u",
             ready: true,
+            triggerWords: [],
           },
         ],
         variantsReady: 1,
@@ -213,6 +219,7 @@ describe("LoraPickerDialog", () => {
                 path: "/f",
                 url: "u",
                 ready: true,
+                triggerWords: [],
               },
             ],
             variantsReady: 1,
@@ -257,6 +264,7 @@ describe("LoraPickerDialog", () => {
                 path: "",
                 url: "",
                 ready: false,
+                triggerWords: [],
               },
             ],
           }),
@@ -268,6 +276,40 @@ describe("LoraPickerDialog", () => {
     )
     expect(screen.getByText("5 arches")).toBeTruthy()
     expect(screen.getByText(/Trigger: style/)).toBeTruthy()
+  })
+
+  it("shows the trigger word of the open arch's variant", () => {
+    const variant = (arch: string, triggerWords: string[]) => ({
+      arch,
+      filename: `${arch}.safetensors`,
+      path: "",
+      url: "",
+      ready: false,
+      triggerWords,
+    })
+    const packs = [
+      pack({
+        id: "cine",
+        name: "Cine",
+        description: "",
+        triggerWords: ["pack_word"],
+        arches: ["flux", "krea2"],
+        variants: [variant("flux", []), variant("krea2", ["zy_cinematic"])],
+      }),
+    ]
+    const props = {
+      open: true,
+      onOpenChange: () => {},
+      packs,
+      onSelect: () => {},
+      onInstall: () => {},
+      onUninstall: () => {},
+    }
+    const view = render(<LoraPickerDialog {...props} arch="krea2" />)
+    expect(screen.getByText("Trigger: zy_cinematic")).toBeTruthy()
+    view.rerender(<LoraPickerDialog {...props} arch="flux" />)
+    expect(screen.getByText("Trigger: pack_word")).toBeTruthy()
+    expect(screen.queryByText(/zy_cinematic/)).toBeNull()
   })
 
   it("uses first variant when arch is unset and pack has no ready variant", () => {

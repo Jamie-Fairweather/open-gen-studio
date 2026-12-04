@@ -25,7 +25,7 @@ Related: [`architecture-catalog.md`](./architecture-catalog.md) (shipped vs cand
 | **`frontend/lib/arch.ts`** | Re-exports the generated tables; `loraVariantFor`, `archLabel`                         |
 | **Official blueprint**     | Optional package under `content/blueprints/<id>/`                                      |
 | **LoRA variants**          | Packs declare per-arch files; a model loads its own or its LoRA family's (SDXL / Pony) |
-| **Prompt tools**           | `promptTarget` in the profile (read by `PromptTarget::resolve`)                        |
+| **Prompt Tools**           | `promptTarget` in the profile (read by `PromptTarget::resolve`)                        |
 
 Supported today: `z-image`, `krea2`, `flux`, `flux2`, `ideogram4`, `sdxl`, `sd15`, `pony`, `qwen-image`, `illustrious`, `sd3.5`, `chroma`.
 
@@ -43,7 +43,7 @@ Flow types are `txt2img` and `img2img` (`RecipeFlow` in `recipe/img2img.rs`). An
 6. Add the arch's row to `arch_profile` in `profile.rs`: label, slots (roles the compiler looks up, default URLs), capabilities, `lora_family` (itself, unless its LoRAs are another arch's), `prompt_target`, flags, and the `tuning` values its compiler reads (`tuned_text` / `tuned_number`, never a hard-coded fallback). `profile::tests` compiles a Blueprint built from the row.
 7. Upscale / refine: `upscale_tail.rs` reads the defaults row; update `frontend/components/workspace/refine-controls.tsx` if needed.
 8. Run **`bun run ipc:types`**: the new `RecipeArch` variant, `RECIPE_ARCHES`, `RECIPE_ARCH_DEFAULTS` and `RECIPE_ARCH_PROFILES` regenerate, and the Creator picks the arch up with no TypeScript edit.
-9. Prompt tools: a new dialect only if no existing `PromptTarget` fits.
+9. Prompt Tools: a new dialect only if no existing `PromptTarget` fits.
 10. Optional: official recipe + LoRA variants; update READMEs.
 11. Add compile tests in `recipe/tests.rs`; an official Blueprint is also checked by `recipe/shipped_tests.rs`.
 
@@ -199,7 +199,7 @@ Enable `capabilities.loras: true` on recipes that should show the LoRA stack.
 
 ---
 
-## 6. Prompt tools (Image to Prompt & Enhance)
+## 6. Prompt Tools (Image to Prompt & Enhance)
 
 The arch's dialect is `prompt_target` in its profile row; `PromptTarget::resolve` (`backend/src/prompt_tools/types.rs`) reads it, so there is no map to keep in sync. The panels keep the target on `auto` and send the active Image Blueprint's arch with each run, so the host picks the target; the "Auto" chip names the arch (`promptTargetOptions` in `frontend/lib/prompt-tools.ts`).
 
@@ -239,7 +239,7 @@ Keep README / PLAN tables in sync. No database migration - recipes and LoRA pack
 | Controls / values       | `recipe/controls.rs`, `recipe/values.rs`                                                                              |
 | Official recipes        | `content/blueprints/<id>/manifest.json`                                                                               |
 | LoRA packs              | `content/loras/<pack>/manifest.json`                                                                                  |
-| Prompt tools            | `frontend/lib/prompt-tools.ts`, `prompt_tools/types.rs`, `prompts.rs`                                                 |
+| Prompt Tools            | `frontend/lib/prompt-tools.ts`, `prompt_tools/types.rs`, `prompts.rs`                                                 |
 | USDU defaults UI        | `frontend/lib/host/upscale.ts`, `frontend/components/workspace/refine-controls.tsx`                                   |
 | IPC standards           | [`coding-standards.md`](./coding-standards.md)                                                                        |
 | Tests                   | `backend/src/recipe/tests.rs`                                                                                         |
@@ -256,7 +256,7 @@ Keep README / PLAN tables in sync. No database migration - recipes and LoRA pack
 | Profile         | unet / text_encoder / vae slots, `clipType` etc. |
 | Official recipe | `content/blueprints/z-image-turbo/`              |
 | LoRAs           | Variants with `"arch": "z-image"`                |
-| Prompt tools    | `prompt_target: ZImageKrea`                      |
+| Prompt Tools    | `prompt_target: ZImageKrea`                      |
 | Upscale         | Denoise 0.15, steps cap 8                        |
 | Tests           | `compiles_z_image_graph`                         |
 

@@ -93,7 +93,7 @@ describe("runningStepLabel", () => {
     ).toBe("3/8")
     expect(
       runningStepLabel(
-        [q({ status: "running", kind: "prompt-tool", jobId: "r1" })],
+        [q({ status: "running", kind: "prompt-tools", jobId: "r1" })],
         { jobId: "r1", step: 2, max: 10 }
       )
     ).toBeNull()

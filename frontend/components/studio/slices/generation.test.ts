@@ -484,7 +484,7 @@ describe("cancelling the image being made", () => {
       jobQueue: [
         makeQueueItem({
           jobId: "tool",
-          kind: "prompt-tool",
+          kind: "prompt-tools",
           status: "running",
         }),
         makeQueueItem({ jobId: "waiting" }),

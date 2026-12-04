@@ -36,7 +36,7 @@ pub fn label_for_job_cached(
         JobKind::Upscale => UpscaleImageParams::parse(&job.params_json)
             .map_or("Upscale image", |p| upscale_label(&p.upscale))
             .into(),
-        JobKind::PromptTool => prompt_tool_label(&job.params_json).into(),
+        JobKind::PromptTools => prompt_tools_label(&job.params_json).into(),
     }
 }
 
@@ -73,7 +73,7 @@ fn upscale_meta(request: &UpscaleRequest) -> Option<String> {
 }
 
 /// "Image to Prompt" / "Prompt Enhancer" from a Prompt Tools job's params.
-pub(super) fn prompt_tool_label(params_json: &str) -> &'static str {
+pub(super) fn prompt_tools_label(params_json: &str) -> &'static str {
     if let Ok(v) = serde_json::from_str::<serde_json::Value>(params_json) {
         if v.get("imagePath").is_some() {
             return "Image to Prompt";
@@ -171,7 +171,7 @@ pub(super) fn summarize_params(
         return (prompt, upscale_meta(&params.upscale));
     }
 
-    // Prompt tools
+    // Prompt Tools
     let Ok(v) = serde_json::from_str::<Value>(params_json) else {
         return (None, None);
     };
@@ -221,7 +221,7 @@ pub fn history_summary(
     match kind {
         JobKind::Generate => generate_history(status, params_json, first_image),
         JobKind::Upscale => upscale_history(status, params_json, first_image),
-        JobKind::PromptTool => prompt_tool_history(params_json),
+        JobKind::PromptTools => prompt_tools_history(params_json),
     }
 }
 
@@ -297,7 +297,7 @@ fn generate_history(
 
 /// A Prompt Tools run's input and output. An enhance (a text idea, no image) shows both; Image
 /// to Prompt shows its source image and the prompt it wrote.
-fn prompt_tool_history(params_json: &str) -> JobHistorySummary {
+fn prompt_tools_history(params_json: &str) -> JobHistorySummary {
     let Ok(v) = serde_json::from_str::<Value>(params_json) else {
         return JobHistorySummary::default();
     };
@@ -394,22 +394,22 @@ mod tests {
                 count: 4
             })
         );
-        assert_eq!(generate_batch(JobKind::PromptTool, params), None);
+        assert_eq!(generate_batch(JobKind::PromptTools, params), None);
     }
 
     #[test]
-    fn prompt_tool_labels_and_summary() {
+    fn prompt_tools_labels_and_summary() {
         let image = r#"{"imagePath":"C:/tmp/photo.png","format":"flux"}"#;
-        assert_eq!(prompt_tool_label(image), "Image to Prompt");
+        assert_eq!(prompt_tools_label(image), "Image to Prompt");
         assert_eq!(
-            summarize_params(JobKind::PromptTool, image).1.as_deref(),
+            summarize_params(JobKind::PromptTools, image).1.as_deref(),
             Some("flux · photo.png")
         );
         assert_eq!(
-            prompt_tool_label(r#"{"prompt":"x","mode":"expand"}"#),
+            prompt_tools_label(r#"{"prompt":"x","mode":"expand"}"#),
             "Prompt Enhancer"
         );
-        assert_eq!(prompt_tool_label("not json"), "Prompt Tools");
+        assert_eq!(prompt_tools_label("not json"), "Prompt Tools");
     }
 
     fn image(metadata_json: &str) -> GalleryItem {
@@ -510,7 +510,7 @@ mod tests {
         let unreadable = history_summary(JobKind::Generate, JobStatus::Failed, "{", None);
         assert_eq!(unreadable, JobHistorySummary::default());
         let tool = history_summary(
-            JobKind::PromptTool,
+            JobKind::PromptTools,
             JobStatus::Failed,
             r#"{"prompt":"idea","mode":"expand"}"#,
             None,
@@ -555,7 +555,7 @@ mod tests {
     }
 
     fn tool(params: &str) -> JobHistorySummary {
-        history_summary(JobKind::PromptTool, JobStatus::Completed, params, None)
+        history_summary(JobKind::PromptTools, JobStatus::Completed, params, None)
     }
 
     #[test]

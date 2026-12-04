@@ -15,7 +15,7 @@ import {
   type DragEvent,
 } from "react"
 import { useStudioStore } from "@/components/studio/store"
-import { PromptToolPanel } from "@/components/tools/prompt-tool-panel"
+import { PromptToolsPanel } from "@/components/tools/prompt-tools-panel"
 import { ToolChipRow, ToolFieldLabel } from "@/components/tools/tool-shell"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -342,7 +342,7 @@ export function ImageToPromptPanel() {
   )
 
   return (
-    <PromptToolPanel
+    <PromptToolsPanel
       tool="imageToPrompt"
       title="Image to Prompt"
       description="Caption a reference for your target model."
@@ -377,6 +377,6 @@ export function ImageToPromptPanel() {
           className="min-h-48 resize-y"
         />
       )}
-    </PromptToolPanel>
+    </PromptToolsPanel>
   )
 }

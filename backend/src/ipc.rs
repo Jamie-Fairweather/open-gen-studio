@@ -8,7 +8,7 @@
 //! and kind fields are enums here and string unions in TypeScript.
 
 use crate::db::{GalleryItem, Job, JobKind, JobStatus, PageCursor, RuntimeInstall};
-use crate::prompt_tools::PromptToolResult;
+use crate::prompt_tools::PromptToolsResult;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri_specta::Event;
@@ -71,7 +71,7 @@ pub struct JobProgress {
     pub text: Option<String>,
     /// Structured prompt-tools result (enhance / image-to-prompt).
     #[serde(default)]
-    pub result: Option<PromptToolResult>,
+    pub result: Option<PromptToolsResult>,
 }
 
 impl JobProgress {
@@ -619,20 +619,20 @@ mod wire_tests {
             text(json!(crate::app_paths::DataDirStage::Copying)),
             "copying"
         );
-        assert_eq!(text(json!(JobKind::PromptTool)), "prompt-tool");
+        assert_eq!(text(json!(JobKind::PromptTools)), "prompt-tools");
     }
 
     #[test]
     fn job_progress_says_which_pipeline_the_job_runs() {
         let p = JobProgress::new(
             "j1",
-            JobKind::PromptTool,
+            JobKind::PromptTools,
             JobStage::Run,
             "Enhancing prompt…",
         );
         let v = json!(p);
         assert_eq!(v["jobId"], "j1");
-        assert_eq!(v["kind"], "prompt-tool");
+        assert_eq!(v["kind"], "prompt-tools");
         assert_eq!(v["stage"], "run");
         assert_eq!(
             json!(JobProgress::new(

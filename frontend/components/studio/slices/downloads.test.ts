@@ -116,7 +116,7 @@ describe("createDownloadsSlice", () => {
     expect(actions.beginLoraInstall).toHaveBeenCalledWith("a:b", "flux")
     await retry({ kind: "upscale", id: "usdu" })
     expect(actions.beginUpscaleInstall).toHaveBeenCalledWith("usdu")
-    await retry({ kind: "promptTools", provider: "qwenvl" })
+    await retry({ kind: "prompt-tools", provider: "qwenvl" })
     expect(actions.beginPromptToolsInstall).toHaveBeenCalledWith("qwenvl")
     await retry({ kind: "runtime", engine: "comfyui" })
     expect(actions.handleInstallComfy).toHaveBeenCalled()

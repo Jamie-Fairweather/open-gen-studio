@@ -56,12 +56,12 @@ export type {
   PageCursor,
   PinStatus,
   ProbeStage,
-  PromptToolResult,
+  PromptToolsResult,
   PromptToolsProgress,
   PromptToolsStage,
   PromptEntry,
   PromptList,
-  PromptToolWeightInfo,
+  PromptToolsWeightInfo,
   RecipeCapabilities,
   ResolvedModelUrl,
   RuntimeInstall,
@@ -220,7 +220,7 @@ export {
 } from "./host/downloads"
 
 export {
-  listPromptToolWeights,
+  listPromptToolsWeights,
   ensurePromptToolsProvider,
   saveTempToolImage,
   pasteToolImage,

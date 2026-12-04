@@ -28,7 +28,7 @@ const item = (partial: Partial<JobQueueItem>): JobQueueItem => ({
 describe("queue-labels", () => {
   it("kindLabel names each job kind, and shows an unknown kind as it is", () => {
     expect(kindLabel("generate")).toBe("Generate")
-    expect(kindLabel("prompt-tool")).toBe("Prompt Tools")
+    expect(kindLabel("prompt-tools")).toBe("Prompt Tools")
     expect(kindLabel("upscale")).toBe("Upscale")
     expect(kindLabel("other")).toBe("other")
   })
@@ -82,7 +82,7 @@ describe("queue-labels", () => {
   it("KindGlyph picks icons by kind", () => {
     const { container, rerender } = render(<KindGlyph kind="generate" />)
     expect(container.querySelector("svg")).toBeTruthy()
-    rerender(<KindGlyph kind="prompt-tool" />)
+    rerender(<KindGlyph kind="prompt-tools" />)
     expect(container.querySelector("svg")).toBeTruthy()
     rerender(<KindGlyph kind="upscale" />)
     expect(container.querySelector("svg.lucide-scaling")).toBeTruthy()

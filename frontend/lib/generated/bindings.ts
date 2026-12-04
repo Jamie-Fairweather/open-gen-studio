@@ -374,8 +374,8 @@ export const commands = {
   unsavePrompt: (id: string) => __TAURI_INVOKE<null>("unsave_prompt", { id }),
   /**  Take a prompt off the recent list; it stays on the saved list if it was saved. */
   forgetPrompt: (id: string) => __TAURI_INVOKE<null>("forget_prompt", { id }),
-  listPromptToolWeights: () =>
-    __TAURI_INVOKE<PromptToolWeightInfo[]>("list_prompt_tool_weights"),
+  listPromptToolsWeights: () =>
+    __TAURI_INVOKE<PromptToolsWeightInfo[]>("list_prompt_tools_weights"),
   /**  Enqueue Prompt Tools provider install via Download Manager. */
   ensurePromptToolsProvider: (providerId: string) =>
     __TAURI_INVOKE<null>("ensure_prompt_tools_provider", { providerId }),
@@ -892,7 +892,7 @@ export type DownloadKind =
   /**  An upscale model or upscale custom node. */
   | "upscale"
   /**  The Prompt Tools model and its Python packages. */
-  | "promptTools"
+  | "prompt-tools"
   /**  The ComfyUI runtime. */
   | "runtime"
 
@@ -946,7 +946,7 @@ export type DownloadSpec =
   /**  An upscale model by catalog id, or an upscale custom node (`usdu`, `supir`). */
   | { kind: "upscale"; id: string }
   /**  The Prompt Tools model, asked for by any of its tool provider ids. */
-  | { kind: "promptTools"; provider: string }
+  | { kind: "prompt-tools"; provider: string }
   /**  The ComfyUI runtime. */
   | { kind: "runtime"; engine: string }
 
@@ -1379,7 +1379,7 @@ export type JobKind =
   /**  Image generation from a Blueprint. */
   | "generate"
   /**  Image to Prompt or Prompt Enhancer. */
-  | "prompt-tool"
+  | "prompt-tools"
   /**  Upscale (and optionally refine) an image already in the gallery. */
   | "upscale"
 
@@ -1405,7 +1405,7 @@ export type JobProgress = {
   /**  Prompt-tools text result when the job produced a string. */
   text?: string | null
   /**  Structured prompt-tools result (enhance / image-to-prompt). */
-  result?: PromptToolResult | null
+  result?: PromptToolsResult | null
 }
 
 /**  One entry in the serial ComfyUI work queue (`jobs://queue`). */
@@ -1689,22 +1689,6 @@ export type PromptList =
 export type PromptTarget =
   "auto" | "flux" | "stableDiffusion" | "ideogram" | "zImageKrea" | "qwenImage"
 
-export type PromptToolResult = {
-  prompt: string
-  negative: string | null
-  provider: string
-  format: string
-  target: string
-}
-
-export type PromptToolWeightInfo = {
-  id: string
-  name: string
-  description: string
-  ready: boolean
-  provider: string
-}
-
 /**  `prompt-tools://progress` payload. */
 export type PromptToolsProgress = {
   /**  What is happening. */
@@ -1717,6 +1701,14 @@ export type PromptToolsProgress = {
   providerId?: string | null
   /**  Weight filename when a specific file is in flight. */
   filename?: string | null
+}
+
+export type PromptToolsResult = {
+  prompt: string
+  negative: string | null
+  provider: string
+  format: string
+  target: string
 }
 
 /**
@@ -1734,6 +1726,14 @@ export type PromptToolsStage =
   | "done"
   /**  Something failed; `message` says why. */
   | "error"
+
+export type PromptToolsWeightInfo = {
+  id: string
+  name: string
+  description: string
+  ready: boolean
+  provider: string
+}
 
 /**
  *  A model host that takes an API token: the one list of providers. Any other URL is a

@@ -267,7 +267,7 @@ fn paths_in_use(jobs: &[Job]) -> HashSet<String> {
         .filter_map(|job| {
             let params = serde_json::from_str::<serde_json::Value>(&job.params_json).ok()?;
             let path = match job.kind {
-                JobKind::PromptTool => params.get("imagePath"),
+                JobKind::PromptTools => params.get("imagePath"),
                 JobKind::Generate => params
                     .get("values")?
                     .get(crate::recipe::IMG2IMG_KEY)?
@@ -468,7 +468,7 @@ mod tests {
         fs::write(dir.join("gallery.png"), b"x").unwrap();
 
         let in_use = paths_in_use(&[
-            job(JobKind::PromptTool, &kept.display().to_string()),
+            job(JobKind::PromptTools, &kept.display().to_string()),
             job(JobKind::Generate, &old.display().to_string()),
         ]);
         assert_eq!(unused_uploads(&dir, &in_use), vec![old.clone()]);
@@ -483,7 +483,7 @@ mod tests {
             .to_string(),
             ..job(JobKind::Generate, "")
         };
-        let in_use = paths_in_use(&[job(JobKind::PromptTool, &kept.display().to_string()), vary]);
+        let in_use = paths_in_use(&[job(JobKind::PromptTools, &kept.display().to_string()), vary]);
         assert!(unused_uploads(&dir, &in_use).is_empty());
         // An upload-looking name outside the folder is not ours.
         let elsewhere = dir.join("sub").join(old.file_name().unwrap());

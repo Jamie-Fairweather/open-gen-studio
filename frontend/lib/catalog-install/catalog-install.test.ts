@@ -228,7 +228,7 @@ describe("planCatalogInstall", () => {
   it("proceeds for upscaler, Prompt Tools, and Runtime", async () => {
     for (const row of [
       { kind: "upscale", id: "u1" },
-      { kind: "promptTools", provider: "qwenvl" },
+      { kind: "prompt-tools", provider: "qwenvl" },
       { kind: "runtime", engine: "comfyui" },
     ] satisfies CatalogRow[]) {
       expect(await planCatalogInstall({ row, tokens })).toEqual({
@@ -275,7 +275,7 @@ describe("startCatalogInstall", () => {
     })
 
     await startCatalogInstall({ kind: "upscale", id: "u1" }, h)
-    await startCatalogInstall({ kind: "promptTools", provider: "qwenvl" }, h)
+    await startCatalogInstall({ kind: "prompt-tools", provider: "qwenvl" }, h)
 
     const runtime = await startCatalogInstall(
       { kind: "runtime", engine: "comfyui" },
@@ -377,7 +377,7 @@ describe("snapshot + uninstall helpers", () => {
     // A LoRA pack id may hold colons; nothing has to split a text key any more.
     const lora = job({ kind: "lora", id: "a:b", arch: "z-image" })
     const upscale = job({ kind: "upscale", id: "usdu" })
-    const tools = job({ kind: "promptTools", provider: "qwenvl" })
+    const tools = job({ kind: "prompt-tools", provider: "qwenvl" })
     const runtime = job({ kind: "runtime", engine: "comfyui" })
 
     expect(blueprintIdOf(blueprint)).toBe("bp1")
@@ -399,7 +399,7 @@ describe("snapshot + uninstall helpers", () => {
         job({ kind: "blueprint", id: "a" }),
         job({ kind: "lora", id: "x", arch: "flux" }),
         job({ kind: "upscale", id: "u1" }),
-        job({ kind: "promptTools", provider: "qwenvl" }),
+        job({ kind: "prompt-tools", provider: "qwenvl" }),
         job({ kind: "runtime", engine: "comfyui" }),
       ],
     }

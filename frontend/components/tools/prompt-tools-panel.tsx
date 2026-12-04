@@ -36,7 +36,7 @@ const TOOL_ACTIONS = {
  * chips, the run bar, and the result surface with Copy and Use in Studio. A tool brings only
  * its inputs and its result editor (`children`); its job state comes from the `tool` slice.
  */
-export function PromptToolPanel({
+export function PromptToolsPanel({
   tool,
   title,
   description,

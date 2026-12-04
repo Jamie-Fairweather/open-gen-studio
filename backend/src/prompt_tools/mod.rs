@@ -22,6 +22,6 @@ pub(crate) use io::{
 pub use run::{run_image_to_prompt, run_prompt_enhance};
 pub use sections::typescript_sections_const;
 pub use types::{
-    PromptFormat, PromptTarget, PromptToolResult, PromptToolWeightInfo, RunImageToPromptArgs,
+    PromptFormat, PromptTarget, PromptToolsResult, PromptToolsWeightInfo, RunImageToPromptArgs,
     RunPromptEnhanceArgs, QWENVL_MODEL_ID,
 };

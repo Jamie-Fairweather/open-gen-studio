@@ -31,6 +31,7 @@ const base = (partial: Partial<JobQueueItem>): JobQueueItem => ({
   kind: "generate",
   label: "Job",
   status: "queued",
+  stopping: null,
   prompt: null,
   meta: null,
   ...partial,
@@ -38,8 +39,10 @@ const base = (partial: Partial<JobQueueItem>): JobQueueItem => ({
 
 describe("sortable-chip helpers", () => {
   it("statusSlotCh / labelSlotCh / chipWidthPx", () => {
-    expect(statusSlotCh(0)).toBe("Waiting".length)
-    expect(statusSlotCh(20)).toBe(Math.max("Waiting".length, "20/20".length))
+    // Wide enough for every state, so chips don't jump when one starts stopping.
+    expect(statusSlotCh(0)).toBe("Cancelling…".length)
+    expect(statusSlotCh(20)).toBe("Cancelling…".length)
+    expect(statusSlotCh(123456)).toBe("123456/123456".length)
     expect(labelSlotCh([])).toBe(10)
     expect(labelSlotCh(["short", "abcdefghijklmnop"])).toBe(16)
     expect(labelSlotCh(["x".repeat(40)])).toBe(18)
@@ -105,6 +108,63 @@ describe("SortableChip", () => {
     expect(screen.getByText("Paused")).toBeTruthy()
     await user.click(screen.getByLabelText("Resume job"))
     expect(onResume).toHaveBeenCalled()
+  })
+
+  it("shows a stopping job as Pausing… / Cancelling… without a Pause button", async () => {
+    sortableState.isDragging = false
+    const user = userEvent.setup()
+    const onCancel = vi.fn()
+    const chip = (item: JobQueueItem) => (
+      <SortableChip
+        item={item}
+        stepLabel="4/10"
+        chipWidth={200}
+        statusCh={11}
+        labelCh={10}
+        onPause={vi.fn()}
+        onResume={vi.fn()}
+        onCancel={onCancel}
+      />
+    )
+
+    const { rerender } = render(
+      chip(base({ status: "running", stopping: "pause" }))
+    )
+    expect(screen.getByText("Pausing…")).toBeTruthy()
+    expect(screen.queryByLabelText("Pause job")).toBeNull()
+    // Cancel still works while it pauses (cancel wins).
+    await user.click(screen.getByLabelText("Cancel job"))
+    expect(onCancel).toHaveBeenCalledTimes(1)
+
+    rerender(chip(base({ status: "running", stopping: "cancel" })))
+    expect(screen.getByText("Cancelling…")).toBeTruthy()
+    expect(screen.queryByLabelText("Pause job")).toBeNull()
+    expect(
+      (screen.getByLabelText("Cancel job") as HTMLButtonElement).disabled
+    ).toBe(true)
+  })
+
+  it("says a waiting job is blocked by a paused job", () => {
+    sortableState.isDragging = false
+    render(
+      <SortableChip
+        item={base({ status: "queued", label: "Next" })}
+        stepLabel={null}
+        chipWidth={200}
+        statusCh={11}
+        labelCh={10}
+        blocked
+        onPause={vi.fn()}
+        onResume={vi.fn()}
+        onCancel={vi.fn()}
+      />
+    )
+    expect(screen.queryByText("Waiting")).toBeNull()
+    expect(screen.getByText("Blocked")).toBeTruthy()
+    expect(screen.getByText("by paused job")).toBeTruthy()
+    // Still a waiting job: it can be dragged and removed.
+    expect(screen.getByLabelText("Drag to reorder")).toBeTruthy()
+    expect(screen.getByLabelText("Remove from queue")).toBeTruthy()
   })
 
   it("applies dragging styles", () => {

@@ -143,7 +143,7 @@ pub fn run_image_to_prompt(
     let filename = stage_input_image(app, &args.image_path)?;
     let workflow = build_workflow(format, target, &filename)?;
 
-    if cancel.is_cancelled() {
+    if cancel.stop_requested() {
         return Err("cancelled".into());
     }
 
@@ -202,7 +202,7 @@ pub fn run_prompt_enhance(
     let _ = generate::free_vram(port);
 
     let workflow = build_enhance_workflow(prompt, target, mode);
-    if cancel.is_cancelled() {
+    if cancel.stop_requested() {
         return Err("cancelled".into());
     }
 

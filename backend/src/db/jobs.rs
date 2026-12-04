@@ -263,6 +263,29 @@ impl Db {
         tx.commit().map_err(|e| e.to_string())
     }
 
+    /// Resume: turn a paused job back into a queued job ahead of every other job, in one
+    /// transaction. The caller holds the DB lock, so the worker can't take the job that waited
+    /// behind it in between, and a crash can't leave it queued at the back. Refused unless the
+    /// job is paused.
+    pub fn requeue_at_front(&self, id: &str) -> Result<Transition, String> {
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .map_err(|e| e.to_string())?;
+        let moved = match self.transition_job(id, JobStatus::Queued, None)? {
+            Transition::Moved { from, .. } => {
+                self.move_job_to_front(id)?;
+                let job = self
+                    .get_job(id)?
+                    .ok_or_else(|| format!("job not found: {id}"))?;
+                Transition::Moved { from, job }
+            }
+            refused @ Transition::Refused(_) => return Ok(refused),
+        };
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(moved)
+    }
+
     /// Put `id` ahead of every other job in the queue (a resumed job goes first).
     pub fn move_job_to_front(&self, id: &str) -> Result<(), String> {
         self.conn
@@ -506,11 +529,63 @@ pub(crate) mod tests {
         assert!(t.db.start_next_job().unwrap().is_none());
 
         // Resume goes to the front, ahead of the job that waited.
-        walk(&t.db, &paused, &[JobStatus::Queued]);
-        t.db.move_job_to_front(&paused).unwrap();
+        assert!(matches!(
+            t.db.requeue_at_front(&paused).unwrap(),
+            Transition::Moved { from: JobStatus::Paused, ref job } if job.status == JobStatus::Queued
+        ));
         assert_eq!(t.db.start_next_job().unwrap().unwrap().id, paused);
         walk(&t.db, &paused, &[JobStatus::Paused, JobStatus::Cancelled]);
         assert_eq!(t.db.start_next_job().unwrap().unwrap().id, waiting);
+    }
+
+    #[test]
+    fn resume_puts_the_job_first_even_after_the_queue_was_reordered() {
+        let t = temp_db();
+        let a = t.db.create_job("generate", "{}").unwrap().id;
+        let b = t.db.create_job("generate", "{}").unwrap().id;
+        let c = t.db.create_job("generate", "{}").unwrap().id;
+        walk(&t.db, &b, &[JobStatus::Running, JobStatus::Paused]);
+        // The stored order has B last (e.g. an older order from before it was paused).
+        t.db.set_queue_orders(&[c.clone(), a.clone(), b.clone()])
+            .unwrap();
+
+        t.db.requeue_at_front(&b).unwrap();
+        let order: Vec<String> =
+            t.db.list_active_jobs()
+                .unwrap()
+                .into_iter()
+                .map(|j| j.id)
+                .collect();
+        assert_eq!(order, vec![b.clone(), c.clone(), a]);
+        assert_eq!(t.db.start_next_job().unwrap().unwrap().id, b);
+    }
+
+    #[test]
+    fn resume_refuses_a_job_that_is_not_paused_and_changes_nothing() {
+        let t = temp_db();
+        let waiting = t.db.create_job("generate", "{}").unwrap().id;
+        let running = t.db.create_job("generate", "{}").unwrap().id;
+        t.db.set_queue_orders(&[running.clone(), waiting.clone()])
+            .unwrap();
+        walk(&t.db, &running, &[JobStatus::Running]);
+        let done = t.db.create_job("generate", "{}").unwrap().id;
+        walk(&t.db, &done, &[JobStatus::Running, JobStatus::Completed]);
+
+        for id in [&waiting, &running, &done] {
+            let before = t.db.get_job(id).unwrap().unwrap().status;
+            assert!(matches!(
+                t.db.requeue_at_front(id).unwrap(),
+                Transition::Refused(_)
+            ));
+            assert_eq!(status(&t.db, id), before);
+        }
+        let order: Vec<String> =
+            t.db.list_active_jobs()
+                .unwrap()
+                .into_iter()
+                .map(|j| j.id)
+                .collect();
+        assert_eq!(order, vec![running, waiting], "the order is untouched");
     }
 
     #[test]

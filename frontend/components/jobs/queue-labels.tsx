@@ -16,15 +16,38 @@ export function kindLabel(kind: string): string {
   return kind
 }
 
-/** Running uses the live step label; otherwise Paused or Waiting. */
+/** Full text for a waiting job that can't start because a paused job holds the GPU. */
+export const BLOCKED_BY_PAUSED = "Blocked by paused job"
+
+/** Tooltip for a blocked job: why it waits and how to let it go on. */
+export const BLOCKED_BY_PAUSED_HINT =
+  "Blocked by paused job. Resume or cancel the paused job to continue."
+
+/**
+ * True when a paused job holds the GPU, so no waiting job starts until it is resumed or
+ * cancelled.
+ */
+export function queueBlockedByPause(queue: readonly JobQueueItem[]): boolean {
+  return queue.some((item) => item.status === "paused")
+}
+
+/**
+ * Status text for a queue item. Running uses the live step label, or Pausing… /
+ * Cancelling… while it stops (it still holds the GPU). A waiting job behind a paused one
+ * is Blocked (`long` gives the full "Blocked by paused job"); otherwise Paused or Waiting.
+ */
 export function statusLabel(
   item: JobQueueItem,
-  stepLabel: string | null
+  stepLabel: string | null,
+  { blocked = false, long = false }: { blocked?: boolean; long?: boolean } = {}
 ): string {
   if (item.status === "running") {
+    if (item.stopping === "pause") return "Pausing…"
+    if (item.stopping === "cancel") return "Cancelling…"
     return stepLabel ?? "Running"
   }
   if (item.status === "paused") return "Paused"
+  if (blocked) return long ? BLOCKED_BY_PAUSED : "Blocked"
   return "Waiting"
 }
 

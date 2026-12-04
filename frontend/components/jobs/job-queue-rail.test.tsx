@@ -63,6 +63,7 @@ const q = (partial: Partial<JobQueueItem>): JobQueueItem => ({
   kind: "generate",
   label: "Gen",
   status: "queued",
+  stopping: null,
   prompt: null,
   meta: null,
   ...partial,
@@ -103,6 +104,40 @@ describe("JobQueueRail", () => {
     expect(screen.getByText("Nothing queued")).toBeTruthy()
     await user.click(screen.getByLabelText("Job history"))
     expect(useStudioStore.getState().queueExpandOpen).toBe(true)
+  })
+
+  it("marks waiting chips Blocked only while a paused job holds the GPU", () => {
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+      configurable: true,
+      get() {
+        return 2000
+      },
+    })
+    useStudioStore.setState({
+      jobQueue: [
+        q({ jobId: "pause", status: "paused", label: "Pause" }),
+        q({ jobId: "w1", status: "queued", label: "Wait1" }),
+        q({ jobId: "w2", status: "queued", label: "Wait2" }),
+      ],
+      genStep: null,
+      controlValues: {},
+    })
+    const { unmount } = render(<JobQueueRail />)
+    resizeCallback?.([], {} as ResizeObserver)
+    expect(screen.getAllByText("Blocked")).toHaveLength(2)
+    expect(screen.queryByText("Waiting")).toBeNull()
+    unmount()
+
+    useStudioStore.setState({
+      jobQueue: [
+        q({ jobId: "run", status: "running", label: "Run" }),
+        q({ jobId: "w1", status: "queued", label: "Wait1" }),
+      ],
+    })
+    render(<JobQueueRail />)
+    resizeCallback?.([], {} as ResizeObserver)
+    expect(screen.getByText("Waiting")).toBeTruthy()
+    expect(screen.queryByText("Blocked")).toBeNull()
   })
 
   it("renders chips, overflow, clear, expand, and action errors", async () => {

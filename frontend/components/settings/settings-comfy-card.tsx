@@ -62,8 +62,8 @@ export function SettingsComfyCard({
         <p className="mt-2 text-xs text-warning-foreground">
           {activeJobCount === 1 ? "1 job is" : `${activeJobCount} jobs are`} in
           the queue. Reinstall waits for the running job, then holds the rest
-          until it finishes. Stop won&apos;t stick: the next job starts ComfyUI
-          again.
+          until it finishes. Stop pauses the running job, and the rest wait
+          until you resume or cancel it.
         </p>
       ) : null}
       <div className="mt-3 flex flex-wrap gap-2">

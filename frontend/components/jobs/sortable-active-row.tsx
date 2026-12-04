@@ -10,19 +10,26 @@ import { cancelJob, pauseJob, resumeJob, type JobQueueItem } from "@/lib/host"
 import { notifyError } from "@/lib/notify"
 import { cn } from "@/lib/utils"
 
-/** Expand-dialog row: drag queued jobs; pause/resume/cancel stay on the side. */
+/**
+ * Expand-dialog row: drag queued jobs; pause/resume/cancel stay on the side. `blocked` marks
+ * a waiting job that can't start because a paused job holds the GPU.
+ */
 export function SortableActiveRow({
   item,
   index,
   total,
   stepLabel,
+  blocked = false,
 }: {
   item: JobQueueItem
   index: number
   total: number
   stepLabel: string | null
+  blocked?: boolean
 }) {
   const waiting = item.status === "queued"
+  // Asked to pause or cancel, but it holds the GPU until its run has stopped.
+  const stopping = item.status === "running" ? item.stopping : null
   const {
     attributes,
     listeners,
@@ -34,7 +41,7 @@ export function SortableActiveRow({
 
   const metaLine = [
     kindLabel(item.kind),
-    statusLabel(item, stepLabel),
+    statusLabel(item, stepLabel, { blocked: waiting && blocked, long: true }),
     item.meta,
     total > 1 ? `${index + 1}/${total}` : null,
   ]
@@ -86,7 +93,7 @@ export function SortableActiveRow({
         ) : null}
       </div>
       <div className="flex shrink-0 items-center gap-0.5 pt-0.5">
-        {item.status === "running" ? (
+        {item.status === "running" && !stopping ? (
           <Button
             type="button"
             size="icon-xs"
@@ -122,6 +129,7 @@ export function SortableActiveRow({
           variant="ghost"
           className="opacity-70 group-hover:opacity-100"
           aria-label="Cancel"
+          disabled={stopping === "cancel"}
           onClick={() =>
             void cancelJob(item.jobId).catch((e) =>
               notifyError(e instanceof Error ? e.message : String(e))

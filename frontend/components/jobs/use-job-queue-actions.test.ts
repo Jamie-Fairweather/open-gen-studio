@@ -46,6 +46,7 @@ const q = (partial: Partial<JobQueueItem>): JobQueueItem => ({
   kind: "generate",
   label: "G",
   status: "queued",
+  stopping: null,
   prompt: null,
   meta: null,
   ...partial,

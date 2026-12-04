@@ -6,8 +6,10 @@
 //! its next check. Pausing or cancelling one job never touches another, and nothing has to be
 //! "cleared" when a job ends: its control goes away with it.
 //!
-//! Work outside the download manager (a Generate job fetching a node, ComfyUI start-up
-//! bootstrapping pip) runs under one shared control that only a data-folder move pauses.
+//! A GPU job (generate or Prompt Tools) runs with its own Pause / Cancel token installed the
+//! same way, so a node it fetches or a ComfyUI start it waits on stops with it. Other work
+//! outside the download manager (e.g. the Settings Start button bootstrapping pip) runs under
+//! one shared control that only a data-folder move pauses.
 
 use crate::process_cmd;
 use std::cell::RefCell;

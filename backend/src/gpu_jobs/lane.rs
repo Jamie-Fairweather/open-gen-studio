@@ -1,27 +1,56 @@
-//! The in-memory side of the GPU lane: the job the worker is running (with its cancel token),
+//! The in-memory side of the GPU lane: the job the worker is running (with its stop switch),
 //! the holds that keep the lane shut, and the worker's wake-up. Job status itself lives only
 //! in the DB.
 
 use super::queue::JobKind;
 use crate::db::{Db, Job};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use crate::download::{JobControl, Signal};
+use crate::ipc::JobStopRequest;
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
-/// Tells the running job to stop as soon as it can. Pause and Cancel both use it; the DB
-/// status (already changed by the command) says which one it was.
+/// The running job's Pause / Cancel switch. Pause and Cancel only ask: the job keeps running
+/// (and keeps the lane) until its work returns, and the worker then records how it ended.
+///
+/// It wraps the same [`JobControl`] downloads use, and the runner installs it as the worker
+/// thread's control, so node installs (git, pip, transfers) inside the job stop on it too.
 #[derive(Clone, Debug, Default)]
-pub struct CancelToken(Arc<AtomicBool>);
+pub struct CancelToken(JobControl);
 
 impl CancelToken {
-    /// Ask the job to stop.
-    pub fn cancel(&self) {
-        self.0.store(true, Ordering::SeqCst);
+    /// Ask the job to pause. A cancel already asked for still wins.
+    pub fn pause(&self) {
+        self.0.pause();
     }
 
-    /// True once [`Self::cancel`] was called.
-    pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
+    /// Ask the job to stop for good. Overrides a pending pause.
+    pub fn cancel(&self) {
+        self.0.cancel();
+    }
+
+    /// True once Pause or Cancel was asked for: the job should stop its GPU work.
+    pub fn stop_requested(&self) -> bool {
+        self.0.stop_requested()
+    }
+
+    /// True once Cancel was asked for. Pause alone does not stop saving what ComfyUI already
+    /// made: a pause that lands after the GPU work is a no-op.
+    pub fn cancel_requested(&self) -> bool {
+        self.0.signal() == Signal::Cancel
+    }
+
+    /// What the user asked for, if anything.
+    pub fn request(&self) -> Option<JobStopRequest> {
+        match self.0.signal() {
+            Signal::Run => None,
+            Signal::Pause => Some(JobStopRequest::Pause),
+            Signal::Cancel => Some(JobStopRequest::Cancel),
+        }
+    }
+
+    /// The download-style control behind this token, for [`crate::download::with_control`].
+    pub(super) fn control(&self) -> &JobControl {
+        &self.0
     }
 }
 
@@ -136,16 +165,40 @@ impl Lane {
         self.cv.notify_all();
     }
 
-    /// Cancel `job_id`'s token if it is the running job. Returns whether it was.
-    pub(super) fn cancel_running(&self, job_id: &str) -> bool {
+    /// Run `f` under the lane lock with the running job's id and stop switch (`None` when the
+    /// lane is idle). The worker can't take or finish a job meanwhile, so a command can decide
+    /// "ask the running job" or "change the waiting row" without the job starting in between.
+    ///
+    /// Lock order is lane, then DB: `f` may lock the DB.
+    pub(super) fn with_running<T>(&self, f: impl FnOnce(Option<(&str, &CancelToken)>) -> T) -> T {
         let state = self.lock();
-        match &state.running {
-            Some(running) if running.job_id == job_id => {
-                running.cancel.cancel();
+        f(state
+            .running
+            .as_ref()
+            .map(|r| (r.job_id.as_str(), &r.cancel)))
+    }
+
+    /// Ask `job_id` to pause or cancel if it is the running job. Returns whether it was.
+    #[cfg(test)]
+    pub(super) fn request_stop(&self, job_id: &str, request: JobStopRequest) -> bool {
+        self.with_running(|running| match running {
+            Some((id, token)) if id == job_id => {
+                match request {
+                    JobStopRequest::Pause => token.pause(),
+                    JobStopRequest::Cancel => token.cancel(),
+                }
                 true
             }
             _ => false,
-        }
+        })
+    }
+
+    /// What the user asked `job_id` to do, while it is the running job and still stopping.
+    pub(super) fn stop_request(&self, job_id: &str) -> Option<JobStopRequest> {
+        self.with_running(|running| match running {
+            Some((id, token)) if id == job_id => token.request(),
+            _ => None,
+        })
     }
 
     pub(super) fn running_id(&self) -> Option<String> {
@@ -220,6 +273,7 @@ mod tests {
     use super::*;
     use crate::db::job_tests::{shared_db_with, walk};
     use crate::db::JobStatus;
+    use std::sync::Arc;
     use std::time::Instant;
 
     #[test]
@@ -262,16 +316,51 @@ mod tests {
     }
 
     #[test]
-    fn cancel_reaches_only_the_running_job() {
+    fn stop_requests_reach_only_the_running_job() {
         let lane = Lane::new();
         let (t, ids) = shared_db_with(&["generate", "generate"]);
         let db = &t.db;
         let (_, token) = lane.take_next(db).unwrap();
 
-        assert!(!lane.cancel_running(&ids[1]), "a waiting job has no worker");
-        assert!(!token.is_cancelled());
-        assert!(lane.cancel_running(&ids[0]));
-        assert!(token.is_cancelled());
+        assert!(
+            !lane.request_stop(&ids[1], JobStopRequest::Cancel),
+            "a waiting job has no worker"
+        );
+        assert!(!token.stop_requested());
+        assert_eq!(lane.stop_request(&ids[0]), None);
+
+        assert!(lane.request_stop(&ids[0], JobStopRequest::Pause));
+        assert!(token.stop_requested());
+        assert!(!token.cancel_requested(), "a pause is not a cancel");
+        assert_eq!(lane.stop_request(&ids[0]), Some(JobStopRequest::Pause));
+
+        // Cancel while pausing wins, and a later pause can't take it back.
+        assert!(lane.request_stop(&ids[0], JobStopRequest::Cancel));
+        assert!(lane.request_stop(&ids[0], JobStopRequest::Pause));
+        assert!(token.cancel_requested());
+        assert_eq!(lane.stop_request(&ids[0]), Some(JobStopRequest::Cancel));
+    }
+
+    #[test]
+    fn a_stopping_job_keeps_the_lane_until_its_worker_finishes() {
+        let lane = Lane::new();
+        let (t, ids) = shared_db_with(&["generate", "generate"]);
+        let db = &t.db;
+        let (first, token) = lane.take_next(db).unwrap();
+        // Cancel lands while the job is still starting ComfyUI or installing a node.
+        assert!(lane.request_stop(&first.id, JobStopRequest::Cancel));
+        assert!(token.cancel_requested());
+        assert!(
+            lane.take_next(db).is_none(),
+            "the next job waits until the old run has stopped"
+        );
+        assert_eq!(lane.running_id().as_deref(), Some(first.id.as_str()));
+
+        // The old run returns; the worker records the ending and frees the lane.
+        walk(&db.lock().unwrap(), &first.id, &[JobStatus::Cancelled]);
+        lane.finish(&first.id);
+        let (second, _) = lane.take_next(db).unwrap();
+        assert_eq!(second.id, ids[1]);
     }
 
     #[test]

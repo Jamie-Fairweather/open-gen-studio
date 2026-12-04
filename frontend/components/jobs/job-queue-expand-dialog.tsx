@@ -34,6 +34,7 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsList, TabsTab } from "@/components/ui/tabs"
 import { HistoryDetail, HistoryRow } from "@/components/jobs/history-ui"
+import { queueBlockedByPause } from "@/components/jobs/queue-labels"
 import { SortableActiveRow } from "@/components/jobs/sortable-active-row"
 import {
   runningStepLabel,
@@ -219,6 +220,7 @@ export function JobQueueExpandDialog() {
   )
 
   const runningStep = runningStepLabel(jobQueue, genStep)
+  const blocked = queueBlockedByPause(jobQueue)
 
   const selected = history.find((h) => h.jobId === selectedId) ?? null
   const purgeableCount = historyCounts.purgeable
@@ -379,6 +381,7 @@ export function JobQueueExpandDialog() {
                             item={item}
                             index={index}
                             total={jobQueue.length}
+                            blocked={blocked}
                             stepLabel={
                               item.status === "running" ? runningStep : null
                             }

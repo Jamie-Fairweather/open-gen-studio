@@ -181,7 +181,8 @@ pub struct RuntimeInstall {
     pub status: RuntimeStatus,
     /// Why the last install failed. Only set while `install_state` is `failed`.
     pub error: Option<String>,
-    /// Why the last start failed. Cleared by the next start; never gates the studio.
+    /// Why ComfyUI went down without being stopped: a failed start, or a crash after it was
+    /// running. Cleared by the next start; never gates the studio.
     pub last_start_error: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,

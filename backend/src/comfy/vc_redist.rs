@@ -23,8 +23,12 @@ pub fn ensure_vc_runtime(app: &AppHandle, root: &Path) -> Result<(), String> {
     }
 }
 
-/// Quiet-install the machine VC++ redist, then refresh app-local DLLs.
-/// Used when `import torch` fails with WinError 126.
+/// Install the machine VC++ redist (after asking the user, since it raises a UAC prompt), then
+/// refresh the app-local DLLs. Used when `import torch` fails with WinError 126.
+///
+/// # Errors
+/// The user declined, or the installer failed or timed out. The app-local DLLs are refreshed
+/// either way.
 pub fn force_install_vc_redist(app: &AppHandle, root: &Path) -> Result<(), String> {
     #[cfg(not(windows))]
     {
@@ -41,10 +45,12 @@ pub fn force_install_vc_redist(app: &AppHandle, root: &Path) -> Result<(), Strin
 mod windows {
     use crate::pins::VC_REDIST_X64_URL;
     use crate::process_cmd;
+    use rfd::{MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
     use std::env;
     use std::fs;
     use std::path::{Path, PathBuf};
-    use std::process::Stdio;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
     use tauri::AppHandle;
 
     /// App-local MSVC DLLs shipped under resources/vc140/ (python + torch).
@@ -92,11 +98,9 @@ mod windows {
             return Ok(());
         }
 
-        // 3) Last resort: quiet machine install, then copy into python_embeded.
-        super::super::paths::emit_progress(app, "python-deps", "Installing Visual C++ runtime…");
-        let installer = download_vc_redist(app)?;
-        if let Err(err) = install_vc_redist_quiet(&installer) {
-            log::warn!("VC redist quiet install failed: {err}");
+        // 3) Last resort: machine install (asks first), then copy into python_embeded.
+        if let Err(err) = install_machine_vc_redist(app) {
+            log::warn!("VC redist install skipped or failed: {err}");
         }
         let _ = copy_named_runtime_from_dir(&embed, &system32_dir(), BUNDLED_RUNTIME_DLLS);
         if has_app_local_vcruntime(&embed) {
@@ -110,25 +114,57 @@ then tap Retry."
             .into())
     }
 
-    /// Force the quiet VC redist installer (used when torch fails with WinError 126).
+    /// Run the machine VC redist installer (asks first), then refresh the app-local DLLs. Used
+    /// when torch fails with WinError 126.
     pub fn force_install_vc_redist(app: &AppHandle, root: &Path) -> Result<(), String> {
         let embed = root.join("python_embeded");
         if !embed.is_dir() {
             return Err("ComfyUI python_embeded folder missing".into());
         }
-        let installer = download_vc_redist(app)?;
-        // Quiet install often needs admin / fails under MSIX — still refresh app-local DLLs.
-        if let Err(err) = install_vc_redist_quiet(&installer) {
-            log::warn!("VC redist quiet install failed: {err}");
-        }
+        // Declined, or needs admin / fails under MSIX: still refresh app-local DLLs.
+        let installed = install_machine_vc_redist(app);
         let _ = copy_named_runtime_from_dir(&embed, &system32_dir(), BUNDLED_RUNTIME_DLLS);
         write_bundled_runtime_dlls(&embed)?;
         unblock_runtime_dlls(&embed);
-        Ok(())
+        installed
     }
 
-    fn write_bundled_runtime_dlls(embed: &Path) -> Result<(), String> {
-        let files: &[(&str, &[u8])] = &[
+    /// Longest the machine installer may run (it waits on a UAC prompt) before it is killed.
+    const VC_REDIST_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
+    /// The user said no this session; don't ask again on every start.
+    static VC_REDIST_DECLINED: AtomicBool = AtomicBool::new(false);
+
+    /// Ask, then download and run the machine-wide VC++ installer, which raises a Windows admin
+    /// (UAC) prompt. Never runs without a yes.
+    fn install_machine_vc_redist(app: &AppHandle) -> Result<(), String> {
+        const DECLINED: &str = "Visual C++ runtime install was declined";
+        if VC_REDIST_DECLINED.load(Ordering::Relaxed) {
+            return Err(DECLINED.into());
+        }
+        let answer = MessageDialog::new()
+            .set_level(MessageLevel::Warning)
+            .set_title("Install the Visual C++ runtime?")
+            .set_description(
+                "ComfyUI needs the Microsoft Visual C++ runtime, and the copy that comes with \
+it isn't enough on this PC.\n\n\
+Open Gen Studio can download it from Microsoft and install it now. Windows will ask for \
+administrator permission.",
+            )
+            .set_buttons(MessageButtons::YesNo)
+            .show();
+        if answer != MessageDialogResult::Yes {
+            VC_REDIST_DECLINED.store(true, Ordering::Relaxed);
+            return Err(DECLINED.into());
+        }
+        super::super::paths::emit_progress(app, "python-deps", "Installing Visual C++ runtime…");
+        let installer = download_vc_redist(app)?;
+        install_vc_redist_quiet(&installer, VC_REDIST_TIMEOUT)
+    }
+
+    /// The bundled DLLs, written together as one set.
+    fn bundled_runtime_files() -> [(&'static str, &'static [u8]); 7] {
+        [
             ("vcruntime140.dll", BUNDLED_VCRUNTIME140),
             ("vcruntime140_1.dll", BUNDLED_VCRUNTIME140_1),
             ("msvcp140.dll", BUNDLED_MSVCP140),
@@ -136,17 +172,31 @@ then tap Retry."
             ("msvcp140_2.dll", BUNDLED_MSVCP140_2),
             ("concrt140.dll", BUNDLED_CONCRT140),
             ("vcomp140.dll", BUNDLED_VCOMP140),
-        ];
-        for (name, bytes) in files {
-            if ((*bytes).len() as u64) < MIN_DLL_BYTES {
+        ]
+    }
+
+    /// Write the bundled DLLs as one matched set: any copy that differs from ours (such as the
+    /// older `vcruntime140.dll` Python ships) is replaced, so an old runtime never sits next to
+    /// a newer `msvcp140.dll`.
+    fn write_bundled_runtime_dlls(embed: &Path) -> Result<(), String> {
+        for (name, bytes) in bundled_runtime_files() {
+            if (bytes.len() as u64) < MIN_DLL_BYTES {
                 return Err(format!("bundled {name} looks corrupt"));
             }
             let dest = embed.join(name);
-            if dll_usable(&dest) {
+            if fs::read(&dest).is_ok_and(|on_disk| on_disk == bytes) {
                 continue;
             }
-            fs::write(&dest, bytes)
-                .map_err(|e| format!("failed to write bundled {name} into python_embeded: {e}"))?;
+            if let Err(e) = fs::write(&dest, bytes) {
+                // In use (a stray python.exe holds it): a working copy beats failing the start.
+                if dll_usable(&dest) {
+                    log::warn!("could not refresh {name} in python_embeded: {e}");
+                    continue;
+                }
+                return Err(format!(
+                    "failed to write bundled {name} into python_embeded: {e}"
+                ));
+            }
         }
         Ok(())
     }
@@ -208,14 +258,12 @@ then tap Retry."
         Ok(dest)
     }
 
-    fn install_vc_redist_quiet(installer: &Path) -> Result<(), String> {
-        let status = process_cmd::new(installer)
-            .args(["/install", "/quiet", "/norestart"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map_err(|e| format!("failed to launch VC redist installer: {e}"))?;
-        let code = status.code().unwrap_or(-1);
+    fn install_vc_redist_quiet(installer: &Path, timeout: Duration) -> Result<(), String> {
+        let mut cmd = process_cmd::new(installer);
+        cmd.args(["/install", "/quiet", "/norestart"]);
+        let output = process_cmd::output_timed(cmd, timeout)
+            .map_err(|e| format!("VC redist installer did not finish: {e}"))?;
+        let code = output.status.code().unwrap_or(-1);
         if matches!(code, 0 | 1638 | 3010) {
             Ok(())
         } else {
@@ -248,6 +296,26 @@ then tap Retry."
             assert!(BUNDLED_MSVCP140_2.len() as u64 >= MIN_DLL_BYTES);
             assert!(BUNDLED_CONCRT140.len() as u64 >= MIN_DLL_BYTES);
             assert!(BUNDLED_VCOMP140.len() as u64 >= MIN_DLL_BYTES);
+        }
+
+        #[test]
+        fn write_bundled_replaces_a_mismatched_runtime() {
+            let root = std::env::temp_dir().join(format!(
+                "oga_vc_bundle_match_{}",
+                uuid::Uuid::new_v4().simple()
+            ));
+            fs::create_dir_all(&root).unwrap();
+            // Python's own, older vcruntime140.dll: big enough to look usable, but not ours.
+            fs::write(
+                root.join("vcruntime140.dll"),
+                vec![7u8; MIN_DLL_BYTES as usize],
+            )
+            .unwrap();
+            write_bundled_runtime_dlls(&root).unwrap();
+            for (name, bytes) in bundled_runtime_files() {
+                assert_eq!(fs::read(root.join(name)).unwrap(), bytes, "{name} is ours");
+            }
+            let _ = fs::remove_dir_all(&root);
         }
 
         #[test]

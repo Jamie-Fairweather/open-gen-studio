@@ -102,8 +102,8 @@ export const commands = {
    */
   startComfyui: () => __TAURI_INVOKE<RuntimeInstall>("start_comfyui"),
   /**
-   *  Kill ComfyUI (taskkill on Windows) and record "stopped". Also cancels a start still in its
-   *  preflight.
+   *  Kill ComfyUI (the whole process tree) and record "stopped". Also cancels a start still in
+   *  its preflight.
    */
   stopComfyui: () => __TAURI_INVOKE<RuntimeInstall>("stop_comfyui"),
   /**  Reveal ComfyUI's stdout/stderr log in the OS file manager (Start-failed banner → View log). */
@@ -834,7 +834,10 @@ export type RuntimeInstall = {
   status: RuntimeStatus
   /**  Why the last install failed. Only set while `install_state` is `failed`. */
   error: string | null
-  /**  Why the last start failed. Cleared by the next start; never gates the studio. */
+  /**
+   *  Why ComfyUI went down without being stopped: a failed start, or a crash after it was
+   *  running. Cleared by the next start; never gates the studio.
+   */
   lastStartError: string | null
   createdAt: number
   updatedAt: number

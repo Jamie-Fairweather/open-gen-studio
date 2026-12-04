@@ -1,6 +1,6 @@
 use crate::blueprints;
 use crate::comfy::{self, ProcessState};
-use crate::db::{Db, GalleryItem, Job, RuntimeInstall, RuntimeStatus};
+use crate::db::{Db, GalleryItem, Job, RuntimeInstall};
 use crate::generate::api::{cancel_prompt, download_view, queue_prompt};
 use crate::generate::gallery::{
     gallery_day_dir, next_gallery_dest, remove_comfy_output, write_gallery_thumbnail,
@@ -121,35 +121,6 @@ fn persist_generate_values(db: &Mutex<Db>, job: &Job, values: &HashMap<String, V
     }
 }
 
-/// Spawn our ComfyUI, wait until it answers as ours, and mark the runtime running on the port
-/// it got (so the UI clears the "Starting runtime…" toast). Returns that port.
-fn start_and_wait(
-    app: &AppHandle,
-    db: &Mutex<Db>,
-    processes: &Mutex<ProcessState>,
-    runtime: &RuntimeInstall,
-) -> Result<u16, String> {
-    comfy::start(app, processes, runtime)?;
-    let port = comfy::wait_until_healthy(processes, 90)?;
-    {
-        let db = db.lock().map_err(|e| e.to_string())?;
-        if let Ok(updated) =
-            db.update_runtime_status(&runtime.id, RuntimeStatus::Running, Some(port as i64), None)
-        {
-            let _ = app.emit("runtimes://updated", &updated);
-        }
-    }
-    let _ = app.emit(
-        "runtimes://progress",
-        json!({
-            "engine": comfy::ENGINE,
-            "stage": "ready",
-            "message": "Runtime is ready",
-        }),
-    );
-    Ok(port)
-}
-
 /// Full generate pipeline (blocking) - the GPU worker calls it through the job runner.
 /// Returns `Err("cancelled")` soon after `cancel` is set, and saves no image after that.
 pub fn run_generate(
@@ -223,18 +194,14 @@ pub fn run_generate(
     // never sent jobs or photos.
     let port = match comfy::healthy_port(processes)? {
         None => {
-            if runtime.install_path.is_empty() {
-                return Err("ComfyUI is not installed".into());
-            }
             let _ = JobProgress::new(&job.id, "start", "Starting runtime…").emit(app);
-            start_and_wait(app, db, processes, runtime)?
+            comfy::supervisor::ensure_running(app, db, processes, runtime)?
         }
         Some(_) if extensions_changed => {
             let _ =
                 JobProgress::new(&job.id, "start", "Reloading runtime for extensions…").emit(app);
-            comfy::stop(processes)?;
             // A restart gets a fresh port.
-            start_and_wait(app, db, processes, runtime)?
+            comfy::supervisor::restart(app, db, processes, runtime)?
         }
         Some(port) => port,
     };
@@ -262,6 +229,12 @@ pub fn run_generate(
     ) {
         Ok(images) => images,
         Err(err) => {
+            // ComfyUI died under the job (out of memory, say): say that, with its log tail,
+            // instead of the socket error it left behind.
+            if let Some(crash) = comfy::crash_message(processes) {
+                log::warn!("generate wait failed after ComfyUI exited: {err}");
+                return Err(crash);
+            }
             // Whatever went wrong (no progress, error, cancel), take the prompt off ComfyUI so
             // it does not keep the GPU and leave the next job stuck at 0%.
             if let Err(cleanup) = cancel_prompt(port, &prompt_id) {

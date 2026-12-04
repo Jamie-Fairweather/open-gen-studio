@@ -243,6 +243,24 @@ describe("registerHostListeners", () => {
       "runtime"
     )
 
+    // ComfyUI dies mid-session: the host's watcher reports it with the log tail.
+    store.setState({ comfyHealthy: true, runtimeBusy: true })
+    const crash =
+      "ComfyUI stopped unexpectedly (exit code 1).\n\nLog (C:/c/oga-comfyui.log):\nCUDA out of memory"
+    cbs.rtProgress.emit({ stage: "exited", message: crash })
+    expect(store.getState().comfyCrashed).toBe(true)
+    expect(store.getState().comfyHealthy).toBe(false)
+    expect(store.getState().runtimeBusy).toBe(false)
+    expect(store.getState().runtimeMessage).toBe("ComfyUI stopped unexpectedly")
+    expect(notifyHostError).toHaveBeenLastCalledWith(
+      crash,
+      "ComfyUI stopped unexpectedly",
+      "runtime"
+    )
+    // Any start (Start again, or the next job) ends the crash state.
+    cbs.runtimes.emit({ ...rt, installState: "installed", status: "starting" })
+    expect(store.getState().comfyCrashed).toBe(false)
+
     cbs.jobs.emit({
       id: "j1",
       kind: "generate",

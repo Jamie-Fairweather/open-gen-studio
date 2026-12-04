@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, Command, ExitStatus};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -33,33 +33,31 @@ pub struct ComfyInstance {
     pub input_dir: String,
 }
 
+/// The ComfyUI process this app spawned, behind `AppState.processes`. Only `comfy::process`
+/// changes it.
+#[derive(Default)]
 pub struct ProcessState {
     pub child: Option<Child>,
-    pub runtime_id: Option<String>,
+    /// Kill-on-close Job Object holding `child` and everything it starts, so ComfyUI dies with
+    /// the app even when the app crashes.
+    pub job: Option<super::os_process::ComfyJob>,
     /// Set while `child` is the ComfyUI we spawned. Every caller reads the port from here,
     /// never from the database.
     pub instance: Option<ComfyInstance>,
-    /// Last ComfyUI stdout/stderr log (kept after crash for error messages).
-    pub log_path: Option<PathBuf>,
+    /// Portable root of the last spawn, kept after it exits: its log, PID file and torch probe
+    /// marker live there.
+    pub root: Option<PathBuf>,
+    /// How the last child ended, recorded when it is found exited.
+    pub last_exit: Option<ExitStatus>,
+    /// The start token a watcher thread already follows, so two starts that share one spawn
+    /// don't both watch it.
+    pub watched_token: Option<u64>,
     /// Bumped by every spawn and every stop. A health thread holding an older token is stale
     /// and must not change status or stop the process.
     pub start_token: u64,
     /// Bumped only by a stop. A start still in its preflight compares it with the value its
     /// caller saw, so a Stop pressed mid-preflight keeps ComfyUI from being spawned.
     pub stops: u64,
-}
-
-impl Default for ProcessState {
-    fn default() -> Self {
-        Self {
-            child: None,
-            runtime_id: None,
-            instance: None,
-            log_path: None,
-            start_token: 0,
-            stops: 0,
-        }
-    }
 }
 
 pub(crate) fn now_secs() -> i64 {
@@ -313,6 +311,8 @@ pub fn command_portable_python(root: &Path) -> Result<Command, String> {
     apply_portable_path_env(&mut cmd, &root);
     cmd.env("PYTHONNOUSERSITE", "1");
     cmd.env("PYTHONHOME", &embed);
+    // UTF-8 output on every system code page, so errors we read back are never mangled.
+    cmd.env("PYTHONUTF8", "1");
     Ok(cmd)
 }
 

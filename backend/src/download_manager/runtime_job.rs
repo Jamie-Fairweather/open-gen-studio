@@ -5,9 +5,9 @@
 //! against a folder that is being wiped and re-extracted.
 
 use crate::comfy;
-use crate::comfy_queue::{self, LaneHold};
 use crate::commands::AppState;
 use crate::db::{RuntimeInstall, RuntimeInstallState};
+use crate::gpu_jobs::{self, LaneHold};
 use tauri::{AppHandle, Emitter, Manager};
 
 /// How a runtime download job ended. A paused job has not ended and keeps `installing`.
@@ -21,7 +21,7 @@ const CANCELLED_MESSAGE: &str = "ComfyUI install was cancelled before it finishe
 
 /// Mark the runtime `installing` and hold the GPU lane. Safe to call again on resume.
 pub(crate) fn begin(app: &AppHandle) -> Result<(), String> {
-    comfy_queue::set_hold(LaneHold::Install, true);
+    gpu_jobs::set_hold(LaneHold::Install, true);
     let state = app.state::<AppState>();
     let row = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
@@ -37,7 +37,7 @@ pub(crate) fn finish(app: &AppHandle, outcome: Outcome<'_>) {
     if let Some(row) = settle(app, outcome) {
         let _ = app.emit("runtimes://updated", &row);
     }
-    comfy_queue::set_hold(LaneHold::Install, false);
+    gpu_jobs::set_hold(LaneHold::Install, false);
 }
 
 fn settle(app: &AppHandle, outcome: Outcome<'_>) -> Option<RuntimeInstall> {

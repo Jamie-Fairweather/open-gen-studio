@@ -1,6 +1,6 @@
 //! The "relocating" gate, held while the data folder moves.
 //!
-//! Built like the install gate (`comfy_queue` lane hold + `RuntimeInstall::ensure_installed`):
+//! Built like the install gate (`gpu_jobs` lane hold + `RuntimeInstall::ensure_installed`):
 //! while it is held the GPU lane stays shut so waiting jobs stay queued, nothing starts
 //! ComfyUI, the download worker picks up no job, and new studio jobs are refused with a plain
 //! reason. [`drain`] then waits for every worker kind to confirm it has let go of its files.
@@ -8,7 +8,7 @@
 //! A move that succeeded keeps the gate held until the app restarts: the live session still
 //! points at the old folder, which is gone.
 
-use crate::comfy_queue::{self, LaneHold};
+use crate::gpu_jobs::{self, LaneHold};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -22,13 +22,13 @@ pub const RELOCATING_MESSAGE: &str =
 /// Shut the gate: hold the GPU lane and refuse new starts, jobs and downloads.
 pub fn hold() {
     RELOCATING.store(true, Ordering::SeqCst);
-    comfy_queue::set_hold(LaneHold::Relocate, true);
+    gpu_jobs::set_hold(LaneHold::Relocate, true);
 }
 
 /// Open the gate again (the move failed, or never needed a restart).
 pub fn release() {
     RELOCATING.store(false, Ordering::SeqCst);
-    comfy_queue::set_hold(LaneHold::Relocate, false);
+    gpu_jobs::set_hold(LaneHold::Relocate, false);
 }
 
 /// True while a data-folder move holds the gate.

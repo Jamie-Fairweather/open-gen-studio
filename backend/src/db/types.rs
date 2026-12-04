@@ -1,11 +1,78 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+/// Where a GPU job (generate or Prompt Tools) is in its life. `jobs.status` holds
+/// [`JobStatus::as_str`], and every change is checked by [`JobStatus::can_transition`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum JobStatus {
+    /// Waiting for the GPU worker.
+    Queued,
+    /// The GPU worker is running it.
+    Running,
+    /// Stopped part-way (by the user, a data-folder move, or a quit or crash). Holds the GPU
+    /// lane until it is resumed or cancelled.
+    Paused,
+    /// Finished and saved its output.
+    Completed,
+    /// Stopped with an error (a crash included).
+    Failed,
+    /// Cancelled by the user.
+    Cancelled,
+}
+
+impl JobStatus {
+    /// Value stored in `jobs.status`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Running => "running",
+            Self::Paused => "paused",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
+    /// Parse the stored column; unknown values read as `Failed`, so they never run or hold
+    /// the GPU lane.
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "queued" => Self::Queued,
+            "running" => Self::Running,
+            "paused" => Self::Paused,
+            "completed" => Self::Completed,
+            "cancelled" => Self::Cancelled,
+            _ => Self::Failed,
+        }
+    }
+
+    /// The only rule for which status changes are allowed:
+    ///
+    /// - `queued` → `running` (the worker takes it) or `cancelled`
+    /// - `running` → `completed`, `failed`, `cancelled` or `paused` (also at launch, for a job
+    ///   a quit or crash interrupted)
+    /// - `paused` → `queued` (resume) or `cancelled`
+    /// - `completed`, `failed`, `cancelled` → nothing
+    ///
+    /// So a worker that finishes after Cancel can't mark the job completed, and Cancel on a
+    /// finished job can't mark it cancelled.
+    pub fn can_transition(self, to: Self) -> bool {
+        use JobStatus::*;
+        matches!(
+            (self, to),
+            (Queued, Running | Cancelled)
+                | (Running, Completed | Failed | Cancelled | Paused)
+                | (Paused, Queued | Cancelled)
+        )
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Job {
     pub id: String,
-    pub status: String,
+    pub status: JobStatus,
     pub kind: String,
     pub params_json: String,
     pub error: Option<String>,

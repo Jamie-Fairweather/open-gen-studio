@@ -362,6 +362,8 @@ fn spawn_locked(
 
     // Below Normal so the studio WebView keeps getting scheduled while Comfy saturates the GPU.
     let mut cmd = process_cmd::new_below_normal(&python);
+    // Outside Windows its process group is what `ComfyJob` ends on Stop.
+    process_cmd::own_process_group(&mut cmd);
     let embed = python
         .parent()
         .ok_or_else(|| "invalid python_embeded path".to_string())?;
@@ -510,15 +512,18 @@ fn stop_locked(guard: &mut ProcessState) {
     guard.stops = guard.stops.wrapping_add(1);
     let job = guard.job.take();
     if let Some(mut child) = guard.child.take() {
-        match &job {
-            // The job holds every worker ComfyUI started.
-            Some(job) => job.terminate(),
+        match job {
+            // The job holds every worker ComfyUI started. Closed before the child is reaped:
+            // outside Windows that closes its process group while the group id is still ours.
+            Some(job) => {
+                job.terminate();
+                drop(job);
+            }
             // Comfy spawns worker children - kill the whole tree.
-            None => os_process::kill_tree(child.id()),
+            None => process_cmd::kill_tree(&mut child),
         }
         let _ = child.wait();
     }
-    drop(job);
     forget_pid_file(guard);
     guard.instance = None;
     // Ended on purpose: not a crash to report.
@@ -560,7 +565,7 @@ fn kill_recorded_pid(root: &Path, ours: Option<u32>) {
         .is_some_and(|exe| spellings.iter().any(|r| os_process::path_is_under(&exe, r)));
     if still_ours {
         log::warn!("stopping ComfyUI left over from an earlier session (PID {pid})");
-        os_process::kill_tree(pid);
+        process_cmd::kill_pid_tree(pid);
     }
     let _ = fs::remove_file(&pid_file);
 }
@@ -574,7 +579,7 @@ fn kill_recorded_pid(root: &Path, ours: Option<u32>) {
 pub fn kill_portable_python(root: &Path) {
     let pids = os_process::python_pids_under(&os_process::root_spellings(root));
     for pid in &pids {
-        os_process::kill_tree(*pid);
+        process_cmd::kill_pid_tree(*pid);
     }
     if !pids.is_empty() {
         // Give Windows a moment to release the killed processes' file handles.

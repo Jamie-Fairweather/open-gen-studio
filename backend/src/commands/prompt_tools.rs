@@ -4,6 +4,7 @@ use crate::db::Job;
 use crate::download_manager::{self, DownloadSpec, EnsureOpts};
 use crate::gpu_jobs::{self, JobKind};
 use crate::prompt_tools::{self, PromptToolsWeightInfo};
+use serde::Serialize;
 use tauri::AppHandle;
 
 #[tauri::command]
@@ -59,6 +60,13 @@ pub async fn discard_temp_tool_image(app: AppHandle, path: String) -> Result<(),
     run_blocking(move || prompt_tools::discard_upload(&app, &path)).await
 }
 
+/// Queue a Prompt Tools job running `args` (the runner tells the tools apart by their args),
+/// shown as `label`; returns the job straight away.
+fn enqueue_tool_job(app: &AppHandle, args: &impl Serialize, label: &str) -> Result<Job, String> {
+    let params = serde_json::to_string(args).map_err(|e| format!("bad Prompt Tools args: {e}"))?;
+    gpu_jobs::enqueue(app, JobKind::PromptTools, &params, label.into())
+}
+
 /// Queue image→prompt utility job; returns job immediately; result via jobs://progress.
 #[tauri::command]
 #[specta::specta]
@@ -66,13 +74,7 @@ pub fn run_image_to_prompt(
     app: AppHandle,
     args: prompt_tools::RunImageToPromptArgs,
 ) -> Result<Job, String> {
-    let params = serde_json::to_string(&args).unwrap_or_else(|_| "{}".into());
-    gpu_jobs::enqueue(
-        &app,
-        JobKind::PromptTools,
-        &params,
-        "Image to Prompt".into(),
-    )
+    enqueue_tool_job(&app, &args, "Image to Prompt")
 }
 
 /// Queue a Prompt Enhancer job; returns job immediately; result via jobs://progress.
@@ -82,11 +84,5 @@ pub fn run_prompt_enhance(
     app: AppHandle,
     args: prompt_tools::RunPromptEnhanceArgs,
 ) -> Result<Job, String> {
-    let params = serde_json::to_string(&args).unwrap_or_else(|_| "{}".into());
-    gpu_jobs::enqueue(
-        &app,
-        JobKind::PromptTools,
-        &params,
-        "Prompt Enhancer".into(),
-    )
+    enqueue_tool_job(&app, &args, "Prompt Enhancer")
 }

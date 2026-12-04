@@ -31,6 +31,8 @@ use install_fs::{
 };
 use install_placement::PortableLayout;
 
+pub(crate) use install_fs::move_tree;
+
 /// Held while an extract decides where the portable lives and (re)creates it, so two
 /// extracts can never delete or link each other's trees.
 static PLACEMENT_LOCK: Mutex<()> = Mutex::new(());

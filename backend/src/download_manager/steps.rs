@@ -28,19 +28,9 @@ pub(crate) fn seed_http_totals(app: &AppHandle, job_id: &str) {
         db.list_download_steps(job_id).unwrap_or_default()
     };
     let mut changed = false;
-    for step in steps {
-        if step.step_kind != DownloadStepKind::Http || step.bytes_total.is_some() {
-            continue;
-        }
-        let spec: Value = serde_json::from_str(&step.spec_json).unwrap_or(json!({}));
-        let Some(url) = spec.get("url").and_then(|v| v.as_str()) else {
-            continue;
-        };
-        // Remote size only: a local file may be a leftover partial, and using its
-        // length as the total makes the job jump to ~100% early.
-        let Some(total) = blueprints::probe_remote_size(url) else {
-            continue;
-        };
+    // Remote size only: a local file may be a leftover partial, and using its length as the
+    // total makes the job jump to ~100% early.
+    for (step, total) in missing_totals(&steps, blueprints::probe_remote_size) {
         let state = app.state::<AppState>();
         if let Ok(db) = state.db.lock() {
             let _ = db.update_download_step_status(
@@ -55,6 +45,119 @@ pub(crate) fn seed_http_totals(app: &AppHandle, job_id: &str) {
     }
     if changed {
         emit_snapshot(app);
+    }
+}
+
+/// The http steps in `steps` with no size yet, each with the size `probe` finds for its URL.
+/// Steps whose size can't be probed are left out.
+fn missing_totals(
+    steps: &[DownloadStepRow],
+    probe: impl Fn(&str) -> Option<u64>,
+) -> Vec<(&DownloadStepRow, u64)> {
+    steps
+        .iter()
+        .filter(|s| s.step_kind == DownloadStepKind::Http && s.bytes_total.is_none())
+        .filter_map(|s| match StepWork::parse(s.step_kind, &s.spec_json) {
+            Ok(StepWork::Http { url, .. }) => probe(&url).map(|total| (s, total)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// What one download step does, read from its stored kind and spec. Parsed before anything
+/// runs, so a step with a broken spec fails before it touches the app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum StepWork {
+    /// Download `url` to `dest`, checked against `sha256` when given.
+    Http {
+        /// Where the file comes from.
+        url: String,
+        /// Where it goes.
+        dest: PathBuf,
+        /// Its expected SHA-256 (hex), when the catalog knows it.
+        sha256: Option<String>,
+    },
+    /// Install the pinned custom node `pin_id` (see [`crate::pins`]).
+    GitNode {
+        /// The node's pin id.
+        pin_id: String,
+    },
+    /// Install QwenVL's Python packages.
+    QwenVlDeps,
+    /// Install SUPIR's Python packages.
+    SupirDeps,
+    /// Install the custom nodes Blueprint `id` needs.
+    BlueprintNodes {
+        /// The Blueprint.
+        id: String,
+    },
+    /// Unpack the ComfyUI portable.
+    RuntimeExtract {
+        /// Replace a working install too.
+        force: bool,
+    },
+    /// Set up the unpacked portable and record it.
+    RuntimeConfigure {
+        /// Replace a working install too.
+        force: bool,
+    },
+    /// Prepare the portable's Python and check torch can use the GPU.
+    RuntimePythonDeps,
+    /// A step an older version queued that has nothing left to do.
+    Nothing,
+}
+
+impl StepWork {
+    /// Read a step of `kind` from its `spec_json`.
+    ///
+    /// # Errors
+    /// When the spec misses a field the step needs, or names an action or engine this
+    /// version doesn't know.
+    fn parse(kind: DownloadStepKind, spec_json: &str) -> Result<Self, String> {
+        let spec: Value = serde_json::from_str(spec_json).unwrap_or(json!({}));
+        let text = |key: &str| spec.get(key).and_then(Value::as_str);
+        let force = || spec.get("force").and_then(Value::as_bool).unwrap_or(false);
+        match kind {
+            DownloadStepKind::Http => Ok(Self::Http {
+                url: text("url").ok_or("http step missing url")?.to_string(),
+                dest: PathBuf::from(text("dest").ok_or("http step missing dest")?),
+                sha256: text("sha256").map(String::from),
+            }),
+            DownloadStepKind::GitNode => Ok(Self::GitNode {
+                pin_id: text("pinId").ok_or("git_node missing pinId")?.to_string(),
+            }),
+            DownloadStepKind::Pip => match text("action").unwrap_or("") {
+                "qwenvl_deps" => Ok(Self::QwenVlDeps),
+                "supir_deps" => Ok(Self::SupirDeps),
+                other => Err(format!("unknown pip action: {other}")),
+            },
+            DownloadStepKind::Action => {
+                let action = text("action").ok_or("action step missing action")?;
+                let runtime_engine = || match text("engine") {
+                    None => Err("runtime engine missing".to_string()),
+                    Some(engine) if engine != comfy::ENGINE => {
+                        Err(format!("unknown engine: {engine}"))
+                    }
+                    Some(_) => Ok(()),
+                };
+                match action {
+                    "blueprint_nodes" => Ok(Self::BlueprintNodes {
+                        id: text("id").ok_or("blueprint id missing")?.to_string(),
+                    }),
+                    "runtime_extract" => {
+                        runtime_engine().map(|()| Self::RuntimeExtract { force: force() })
+                    }
+                    "runtime_configure" => {
+                        runtime_engine().map(|()| Self::RuntimeConfigure { force: force() })
+                    }
+                    "runtime_python_deps" => runtime_engine().map(|()| Self::RuntimePythonDeps),
+                    // A runtime job queued by an older version still lists this step. Optional
+                    // packs now install through their own jobs, so there is nothing left to do.
+                    "runtime_extensions" => Ok(Self::Nothing),
+                    other => Err(format!("unknown action: {other}")),
+                }
+            }
+        }
     }
 }
 
@@ -154,256 +257,197 @@ pub(crate) fn run_step(
 }
 
 fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Result<(), String> {
-    let spec: Value = serde_json::from_str(&step.spec_json).unwrap_or(json!({}));
-    match step.step_kind {
-        DownloadStepKind::Http => {
-            // Ensure sibling file sizes are known for combined job progress.
-            seed_http_totals(app, job_id);
-
-            let url = spec
-                .get("url")
-                .and_then(|v| v.as_str())
-                .ok_or("http step missing url")?;
-            let dest = PathBuf::from(
-                spec.get("dest")
-                    .and_then(|v| v.as_str())
-                    .ok_or("http step missing dest")?,
-            );
-            let sha256 = spec.get("sha256").and_then(|v| v.as_str());
-            download::sync_provider_tokens(app);
-            // Skip only when the remote size is known and matches (and the hash, when
-            // given). Offline, an existing file is re-fetched rather than trusted.
-            if download::already_downloaded(url, &dest, sha256) {
-                // That fresh check verified the file just as a finished download is, so
-                // record it: otherwise this step "finishes" and the file never counts as
-                // installed (a file put in place by hand, or a re-upload fetched earlier).
-                model_assets::record_download(app, url, &dest, sha256)?;
-                let len = dest.metadata().map(|m| m.len()).unwrap_or(0);
-                // Already on disk — mark complete so Downloads shows the step as done.
+    match StepWork::parse(step.step_kind, &step.spec_json)? {
+        StepWork::Http { url, dest, sha256 } => {
+            run_http_step(app, job_id, step, &url, &dest, sha256.as_deref())
+        }
+        StepWork::GitNode { pin_id } => upscale::ensure_pinned_node(app, &pin_id),
+        StepWork::QwenVlDeps => prompt_tools::install_qwenvl_python_deps(app),
+        StepWork::SupirDeps => upscale::prepare_supir(app),
+        StepWork::BlueprintNodes { id } => {
+            // Checked again here: the pack on disk may have changed (or a Mine pack now
+            // shadows the Official one) since the job was planned.
+            let found = blueprints::locate(app, &id)?;
+            let nodes = blueprints::checked_custom_nodes(&id, &found.manifest, found.source)?;
+            blueprints::install_custom_nodes(app, nodes)
+        }
+        StepWork::RuntimeExtract { force } => {
+            comfy::emit_runtime_progress(app, RuntimeStage::Extract, "Extracting ComfyUI…");
+            let existing = {
                 let state = app.state::<AppState>();
                 let db = state.db.lock().map_err(|e| e.to_string())?;
-                let _ = db.update_download_step_status(
-                    &step.id,
-                    DownloadStatus::Done,
-                    None,
-                    Some(len as i64),
-                    Some(len as i64),
+                db.get_runtime_by_engine(comfy::ENGINE)?
+            };
+            // The GPU lane is held for this job; let a job already running finish before
+            // ComfyUI is stopped under it.
+            if gpu_jobs::has_running_job() {
+                comfy::emit_runtime_progress(
+                    app,
+                    RuntimeStage::Extract,
+                    "Waiting for the current job to finish…",
                 );
-                return Ok(());
             }
-
-            // Probe size up front so the UI can show "done / total" and %.
-            // Bytes so far live in the `.part` file until the download is verified.
-            let part = download::part_path(&dest);
-            let existing = part.metadata().map(|m| m.len() as i64).unwrap_or(0);
-            let total = download::remote_content_length(url).ok().flatten();
-            if let Some(n) = total {
-                // A fresh probe replaces an older saved size (e.g. before a re-upload).
-                blueprints::remember_remote_size(url, n);
-            }
-            let total = total.map(|n| n as i64);
+            gpu_jobs::wait_for_running_job(|| download::checkpoint().err().map(String::from))?;
+            // Stop any running Comfy before wipe/extract (Windows file locks).
             {
                 let state = app.state::<AppState>();
-                let db = state.db.lock().map_err(|e| e.to_string())?;
-                let _ = db.update_download_step_status(
-                    &step.id,
-                    DownloadStatus::Running,
-                    None,
-                    Some(existing),
-                    total,
-                );
+                comfy::supervisor::stop(app, &state.db, &state.processes)?;
             }
-            emit_snapshot(app);
-
-            use std::sync::atomic::{AtomicBool, Ordering};
-            let stop = std::sync::Arc::new(AtomicBool::new(false));
-            let stop_t = stop.clone();
-            let app_tick = app.clone();
-            let sid = step.id.clone();
-            let job_tick = job_id.to_string();
-            let part_tick = part.clone();
-            let tick = thread::spawn(move || {
-                while !stop_t.load(Ordering::SeqCst) {
-                    if let Ok(meta) = std::fs::metadata(&part_tick) {
-                        let state = app_tick.state::<AppState>();
-                        if let Ok(db) = state.db.lock() {
-                            let _ = db.update_download_step_status(
-                                &sid,
-                                DownloadStatus::Running,
-                                None,
-                                Some(meta.len() as i64),
-                                None, // keep probed bytes_total via COALESCE
-                            );
-                        };
-                    }
-                    // Only this job's bytes moved: don't rebuild the whole queue and history.
-                    emit_job_progress(&app_tick, &job_tick);
-                    thread::sleep(Duration::from_millis(800));
+            if let Some(ref rt) = existing {
+                if !rt.install_path.is_empty() {
+                    comfy::kill_portable_python(Path::new(&rt.install_path));
                 }
-            });
-
-            // Records the file in the install ledger once it is verified and in place.
-            let result = download::download_file(app, url, &dest, sha256);
-            stop.store(true, Ordering::SeqCst);
-            let _ = tick.join();
-            result?;
-            if !download::local_file_complete(&dest) {
-                return Err("download incomplete".into());
             }
-            if let Ok(len) = dest.metadata().map(|m| m.len()) {
-                // What the server actually sent is the size to show for this URL from now on.
-                blueprints::remember_remote_size(url, len);
-                blueprints::save_probe_caches(app);
-                let len = len as i64;
+            comfy::extract_portable_core(app, existing.as_ref(), force)
+        }
+        StepWork::RuntimeConfigure { force } => {
+            comfy::emit_runtime_progress(app, RuntimeStage::Configure, "Configuring ComfyUI…");
+            let existing = {
                 let state = app.state::<AppState>();
                 let db = state.db.lock().map_err(|e| e.to_string())?;
-                let _ = db.update_download_step_status(
-                    &step.id,
-                    DownloadStatus::Running,
-                    None,
-                    Some(len),
-                    Some(len),
-                );
-            }
-            Ok(())
+                db.get_runtime_by_engine(comfy::ENGINE)?
+            };
+            let runtime = comfy::configure_portable_core(app, existing.as_ref(), force)?;
+            record_runtime_path(app, &runtime)
         }
-        DownloadStepKind::GitNode => {
-            let pin_id = spec
-                .get("pinId")
-                .and_then(|v| v.as_str())
-                .ok_or("git_node missing pinId")?;
-            upscale::ensure_pinned_node(app, pin_id)
+        StepWork::RuntimePythonDeps => {
+            comfy::emit_runtime_progress(app, RuntimeStage::PythonDeps, "Preparing Python…");
+            let root = {
+                let state = app.state::<AppState>();
+                let db = state.db.lock().map_err(|e| e.to_string())?;
+                let rt = db
+                    .get_runtime_by_engine(comfy::ENGINE)?
+                    .ok_or("ComfyUI runtime missing - configure first")?;
+                if rt.install_path.is_empty() {
+                    return Err("ComfyUI install path empty".into());
+                }
+                PathBuf::from(rt.install_path)
+            };
+            // No packages: the portable ships ComfyUI's pinned requirements, and each optional
+            // pack installs its own through its own job.
+            comfy::prepare_portable_python(app, &root)?;
+            // Fail here, loudly, if the portable's torch can't use the GPU (CUDA on NVIDIA,
+            // ROCm on AMD, XPU on Intel).
+            comfy::emit_runtime_progress(
+                app,
+                RuntimeStage::PythonDeps,
+                "Checking PyTorch can use the GPU…",
+            );
+            comfy::verify_torch_gpu(app, &root)
         }
-        DownloadStepKind::Pip => {
-            let action = spec.get("action").and_then(|v| v.as_str()).unwrap_or("");
-            match action {
-                "qwenvl_deps" => prompt_tools::install_qwenvl_python_deps(app),
-                "supir_deps" => upscale::prepare_supir(app),
-                other => Err(format!("unknown pip action: {other}")),
-            }
-        }
-        DownloadStepKind::Action => {
-            let action = spec
-                .get("action")
-                .and_then(|v| v.as_str())
-                .ok_or("action step missing action")?;
-            match action {
-                "blueprint_nodes" => {
-                    let id = spec
-                        .get("id")
-                        .and_then(|v| v.as_str())
-                        .ok_or("blueprint id missing")?;
-                    // Checked again here: the pack on disk may have changed (or a Mine
-                    // pack now shadows the Official one) since the job was planned.
-                    let found = blueprints::locate(app, id)?;
-                    let nodes =
-                        blueprints::checked_custom_nodes(id, &found.manifest, found.source)?;
-                    blueprints::install_custom_nodes(app, nodes)
-                }
-                "runtime_extract" => {
-                    let engine = spec
-                        .get("engine")
-                        .and_then(|v| v.as_str())
-                        .ok_or("runtime engine missing")?;
-                    if engine != comfy::ENGINE {
-                        return Err(format!("unknown engine: {engine}"));
-                    }
-                    let force = spec.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
-                    comfy::emit_runtime_progress(app, RuntimeStage::Extract, "Extracting ComfyUI…");
-                    let existing = {
-                        let state = app.state::<AppState>();
-                        let db = state.db.lock().map_err(|e| e.to_string())?;
-                        db.get_runtime_by_engine(comfy::ENGINE)?
-                    };
-                    // The GPU lane is held for this job; let a job already running finish
-                    // before ComfyUI is stopped under it.
-                    if gpu_jobs::has_running_job() {
-                        comfy::emit_runtime_progress(
-                            app,
-                            RuntimeStage::Extract,
-                            "Waiting for the current job to finish…",
-                        );
-                    }
-                    gpu_jobs::wait_for_running_job(|| {
-                        download::checkpoint().err().map(String::from)
-                    })?;
-                    // Stop any running Comfy before wipe/extract (Windows file locks).
-                    {
-                        let state = app.state::<AppState>();
-                        comfy::supervisor::stop(app, &state.db, &state.processes)?;
-                    }
-                    if let Some(ref rt) = existing {
-                        if !rt.install_path.is_empty() {
-                            comfy::kill_portable_python(Path::new(&rt.install_path));
-                        }
-                    }
-                    comfy::extract_portable_core(app, existing.as_ref(), force)
-                }
-                "runtime_configure" => {
-                    let engine = spec
-                        .get("engine")
-                        .and_then(|v| v.as_str())
-                        .ok_or("runtime engine missing")?;
-                    if engine != comfy::ENGINE {
-                        return Err(format!("unknown engine: {engine}"));
-                    }
-                    let force = spec.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
-                    comfy::emit_runtime_progress(
-                        app,
-                        RuntimeStage::Configure,
-                        "Configuring ComfyUI…",
-                    );
-                    let existing = {
-                        let state = app.state::<AppState>();
-                        let db = state.db.lock().map_err(|e| e.to_string())?;
-                        db.get_runtime_by_engine(comfy::ENGINE)?
-                    };
-                    let runtime = comfy::configure_portable_core(app, existing.as_ref(), force)?;
-                    record_runtime_path(app, &runtime)
-                }
-                "runtime_python_deps" => {
-                    let engine = spec
-                        .get("engine")
-                        .and_then(|v| v.as_str())
-                        .ok_or("runtime engine missing")?;
-                    if engine != comfy::ENGINE {
-                        return Err(format!("unknown engine: {engine}"));
-                    }
-                    comfy::emit_runtime_progress(
-                        app,
-                        RuntimeStage::PythonDeps,
-                        "Preparing Python…",
-                    );
-                    let root = {
-                        let state = app.state::<AppState>();
-                        let db = state.db.lock().map_err(|e| e.to_string())?;
-                        let rt = db
-                            .get_runtime_by_engine(comfy::ENGINE)?
-                            .ok_or("ComfyUI runtime missing - configure first")?;
-                        if rt.install_path.is_empty() {
-                            return Err("ComfyUI install path empty".into());
-                        }
-                        PathBuf::from(rt.install_path)
-                    };
-                    // No packages: the portable ships ComfyUI's pinned requirements, and each
-                    // optional pack installs its own through its own job.
-                    comfy::prepare_portable_python(app, &root)?;
-                    // Fail here, loudly, if the portable's torch can't use the GPU (CUDA on
-                    // NVIDIA, ROCm on AMD, XPU on Intel).
-                    comfy::emit_runtime_progress(
-                        app,
-                        RuntimeStage::PythonDeps,
-                        "Checking PyTorch can use the GPU…",
-                    );
-                    comfy::verify_torch_gpu(app, &root)
-                }
-                // A runtime job queued by an older version still lists this step. Optional
-                // packs now install through their own jobs, so there is nothing left to do.
-                "runtime_extensions" => Ok(()),
-                other => Err(format!("unknown action: {other}")),
-            }
-        }
+        StepWork::Nothing => Ok(()),
     }
+}
+
+/// Download `url` to `dest` for `step`, keeping the step's byte counts current for the
+/// screens.
+fn run_http_step(
+    app: &AppHandle,
+    job_id: &str,
+    step: &DownloadStepRow,
+    url: &str,
+    dest: &Path,
+    sha256: Option<&str>,
+) -> Result<(), String> {
+    // Ensure sibling file sizes are known for combined job progress.
+    seed_http_totals(app, job_id);
+
+    download::sync_provider_tokens(app);
+    // Skip only when the remote size is known and matches (and the hash, when
+    // given). Offline, an existing file is re-fetched rather than trusted.
+    if download::already_downloaded(url, dest, sha256) {
+        // That fresh check verified the file just as a finished download is, so
+        // record it: otherwise this step "finishes" and the file never counts as
+        // installed (a file put in place by hand, or a re-upload fetched earlier).
+        model_assets::record_download(app, url, dest, sha256)?;
+        let len = dest.metadata().map(|m| m.len()).unwrap_or(0);
+        // Already on disk — mark complete so Downloads shows the step as done.
+        let state = app.state::<AppState>();
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let _ = db.update_download_step_status(
+            &step.id,
+            DownloadStatus::Done,
+            None,
+            Some(len as i64),
+            Some(len as i64),
+        );
+        return Ok(());
+    }
+
+    // Probe size up front so the UI can show "done / total" and %.
+    // Bytes so far live in the `.part` file until the download is verified.
+    let part = download::part_path(dest);
+    let existing = part.metadata().map(|m| m.len() as i64).unwrap_or(0);
+    let total = download::remote_content_length(url).ok().flatten();
+    if let Some(n) = total {
+        // A fresh probe replaces an older saved size (e.g. before a re-upload).
+        blueprints::remember_remote_size(url, n);
+    }
+    let total = total.map(|n| n as i64);
+    {
+        let state = app.state::<AppState>();
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let _ = db.update_download_step_status(
+            &step.id,
+            DownloadStatus::Running,
+            None,
+            Some(existing),
+            total,
+        );
+    }
+    emit_snapshot(app);
+
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let stop = std::sync::Arc::new(AtomicBool::new(false));
+    let stop_t = stop.clone();
+    let app_tick = app.clone();
+    let sid = step.id.clone();
+    let job_tick = job_id.to_string();
+    let part_tick = part.clone();
+    let tick = thread::spawn(move || {
+        while !stop_t.load(Ordering::SeqCst) {
+            if let Ok(meta) = std::fs::metadata(&part_tick) {
+                let state = app_tick.state::<AppState>();
+                if let Ok(db) = state.db.lock() {
+                    let _ = db.update_download_step_status(
+                        &sid,
+                        DownloadStatus::Running,
+                        None,
+                        Some(meta.len() as i64),
+                        None, // keep probed bytes_total via COALESCE
+                    );
+                };
+            }
+            // Only this job's bytes moved: don't rebuild the whole queue and history.
+            emit_job_progress(&app_tick, &job_tick);
+            thread::sleep(Duration::from_millis(800));
+        }
+    });
+
+    // Records the file in the install ledger once it is verified and in place.
+    let result = download::download_file(app, url, dest, sha256);
+    stop.store(true, Ordering::SeqCst);
+    let _ = tick.join();
+    result?;
+    if !download::local_file_complete(dest) {
+        return Err("download incomplete".into());
+    }
+    if let Ok(len) = dest.metadata().map(|m| m.len()) {
+        // What the server actually sent is the size to show for this URL from now on.
+        blueprints::remember_remote_size(url, len);
+        blueprints::save_probe_caches(app);
+        let len = len as i64;
+        let state = app.state::<AppState>();
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let _ = db.update_download_step_status(
+            &step.id,
+            DownloadStatus::Running,
+            None,
+            Some(len),
+            Some(len),
+        );
+    }
+    Ok(())
 }
 
 /// Save the configured install path / version and emit the stored row. The row keeps
@@ -478,6 +522,145 @@ mod tests {
             "the .part counts; finished files need nothing"
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn each_step_kind_reads_its_spec() {
+        let parse = |kind, spec: Value| StepWork::parse(kind, &spec.to_string());
+        assert_eq!(
+            parse(
+                DownloadStepKind::Http,
+                json!({ "url": "https://x/m.safetensors", "dest": "C:/m/m.safetensors", "sha256": "ab" })
+            ),
+            Ok(StepWork::Http {
+                url: "https://x/m.safetensors".into(),
+                dest: PathBuf::from("C:/m/m.safetensors"),
+                sha256: Some("ab".into()),
+            })
+        );
+        assert_eq!(
+            parse(DownloadStepKind::GitNode, json!({ "pinId": "usdu" })),
+            Ok(StepWork::GitNode {
+                pin_id: "usdu".into()
+            })
+        );
+        assert_eq!(
+            parse(DownloadStepKind::Pip, json!({ "action": "qwenvl_deps" })),
+            Ok(StepWork::QwenVlDeps)
+        );
+        assert_eq!(
+            parse(DownloadStepKind::Pip, json!({ "action": "supir_deps" })),
+            Ok(StepWork::SupirDeps)
+        );
+        assert_eq!(
+            parse(
+                DownloadStepKind::Action,
+                json!({ "action": "blueprint_nodes", "id": "flux-dev" })
+            ),
+            Ok(StepWork::BlueprintNodes {
+                id: "flux-dev".into()
+            })
+        );
+        let runtime = |action: &str, force: Option<bool>| {
+            let mut spec = json!({ "action": action, "engine": comfy::ENGINE });
+            if let Some(force) = force {
+                spec["force"] = json!(force);
+            }
+            parse(DownloadStepKind::Action, spec)
+        };
+        assert_eq!(
+            runtime("runtime_extract", Some(true)),
+            Ok(StepWork::RuntimeExtract { force: true })
+        );
+        assert_eq!(
+            runtime("runtime_configure", None),
+            Ok(StepWork::RuntimeConfigure { force: false })
+        );
+        assert_eq!(
+            runtime("runtime_python_deps", None),
+            Ok(StepWork::RuntimePythonDeps)
+        );
+        // Queued by an older version: nothing left to do.
+        assert_eq!(runtime("runtime_extensions", None), Ok(StepWork::Nothing));
+    }
+
+    #[test]
+    fn a_broken_step_spec_is_refused_before_it_runs() {
+        let parse = |kind, spec: &str| StepWork::parse(kind, spec).unwrap_err();
+        assert_eq!(
+            parse(DownloadStepKind::Http, r#"{"dest":"C:/m"}"#),
+            "http step missing url"
+        );
+        assert_eq!(
+            parse(DownloadStepKind::Http, r#"{"url":"https://x"}"#),
+            "http step missing dest"
+        );
+        assert_eq!(
+            parse(DownloadStepKind::Http, "not json"),
+            "http step missing url"
+        );
+        assert_eq!(
+            parse(DownloadStepKind::GitNode, "{}"),
+            "git_node missing pinId"
+        );
+        assert_eq!(
+            parse(DownloadStepKind::Pip, r#"{"action":"torch"}"#),
+            "unknown pip action: torch"
+        );
+        assert_eq!(
+            parse(DownloadStepKind::Action, "{}"),
+            "action step missing action"
+        );
+        assert_eq!(
+            parse(DownloadStepKind::Action, r#"{"action":"blueprint"}"#),
+            "unknown action: blueprint"
+        );
+        assert_eq!(
+            parse(DownloadStepKind::Action, r#"{"action":"blueprint_nodes"}"#),
+            "blueprint id missing"
+        );
+        assert_eq!(
+            parse(DownloadStepKind::Action, r#"{"action":"runtime_extract"}"#),
+            "runtime engine missing"
+        );
+        assert_eq!(
+            parse(
+                DownloadStepKind::Action,
+                r#"{"action":"runtime_configure","engine":"a1111"}"#
+            ),
+            "unknown engine: a1111"
+        );
+    }
+
+    #[test]
+    fn only_http_steps_with_no_size_are_probed() {
+        let dest = Path::new("C:/m/f.bin");
+        let mut sized = step("sized", DownloadStatus::Queued, Some(10), dest);
+        sized.spec_json = json!({ "url": "https://x/sized", "dest": dest }).to_string();
+        let mut action = step("action", DownloadStatus::Queued, None, dest);
+        action.step_kind = DownloadStepKind::Action;
+        let mut no_url = step("no-url", DownloadStatus::Queued, None, dest);
+        no_url.spec_json = json!({ "dest": dest }).to_string();
+        let mut offline = step("offline", DownloadStatus::Queued, None, dest);
+        offline.spec_json = json!({ "url": "https://x/offline", "dest": dest }).to_string();
+        let steps = [
+            step("fresh", DownloadStatus::Queued, None, dest),
+            sized,
+            action,
+            no_url,
+            offline,
+        ];
+        let probed = std::cell::RefCell::new(Vec::new());
+        let found = missing_totals(&steps, |url| {
+            probed.borrow_mut().push(url.to_string());
+            (url != "https://x/offline").then_some(1_234)
+        });
+        let found: Vec<(&str, u64)> = found.iter().map(|(s, n)| (s.id.as_str(), *n)).collect();
+        assert_eq!(found, [("fresh", 1_234)]);
+        assert_eq!(
+            probed.into_inner(),
+            ["https://example.com/f", "https://x/offline"]
+        );
     }
 
     #[test]

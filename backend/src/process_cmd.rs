@@ -90,7 +90,9 @@ fn supervised_output(
     if stop() {
         return Err(stopped());
     }
-    cmd.stdin(Stdio::null())
+    // So a kill at the deadline or on stop ends what it started too (pip, git helpers).
+    own_process_group(cmd)
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = cmd.spawn()?;
@@ -143,23 +145,61 @@ fn stopped() -> io::Error {
     io::Error::new(io::ErrorKind::Interrupted, "stopped before it finished")
 }
 
-/// Kill `child` and wait for it. On Windows the whole process tree goes (pip and git start
-/// helper processes of their own); elsewhere just the child.
-pub fn kill_tree(child: &mut Child) {
-    #[cfg(windows)]
-    {
-        let killed = new("taskkill")
-            .args(["/PID", &child.id().to_string(), "/T", "/F"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
-        if !killed {
-            let _ = child.kill();
-        }
-    }
+/// Start `cmd`'s process as the leader of a new process group, so [`kill_pid_tree`] can end
+/// everything it starts. Only needed outside Windows, where a process tree can't be found
+/// from its root later; on Windows (`taskkill /T` walks the tree) it changes nothing.
+pub fn own_process_group(cmd: &mut Command) -> &mut Command {
     #[cfg(not(windows))]
     {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    cmd
+}
+
+/// Kill process `pid` and everything it started (pip, git and ComfyUI start helper
+/// processes of their own): `taskkill /T` on Windows; elsewhere its process group (see
+/// [`own_process_group`]) and the process itself. Returns whether every kill worked.
+pub fn kill_pid_tree(pid: u32) -> bool {
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut cmd = new("taskkill");
+        cmd.args(["/PID", &pid.to_string(), "/T", "/F"]);
+        cmd
+    };
+    #[cfg(not(windows))]
+    let mut cmd = {
+        // `-<pid>` names the group the process leads. The OS hands out no PID still in use
+        // as a group id, so while that process (or anything in its group) lives this can't
+        // reach anyone else's processes.
+        let mut cmd = new("kill");
+        cmd.args(["-9", &format!("-{pid}"), &pid.to_string()]);
+        cmd
+    };
+    cmd.stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Kill every process in the process group `pgid` (see [`own_process_group`]), and no
+/// process outside it. Unlike [`kill_pid_tree`] it is safe once the leader has been reaped:
+/// its PID may then be reused, but the group id is not while any member still runs. Returns
+/// whether the kill worked (`false` when the group is already gone).
+#[cfg(not(windows))]
+pub fn kill_group(pgid: u32) -> bool {
+    new("kill")
+        .args(["-9", &format!("-{pgid}")])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Kill `child` and everything it started ([`kill_pid_tree`]), and wait for it. When the
+/// tree kill fails, the child itself is still killed.
+pub fn kill_tree(child: &mut Child) {
+    if !kill_pid_tree(child.id()) {
         let _ = child.kill();
     }
     let _ = child.wait();
@@ -298,6 +338,41 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn kill_tree_ends_what_the_child_started() {
+        // A shell whose own child (ping / sleep) holds stdout open for ~30 s.
+        #[cfg(windows)]
+        let mut cmd = {
+            let mut cmd = new("cmd");
+            cmd.args(["/C", "ping -n 30 127.0.0.1"]);
+            cmd
+        };
+        #[cfg(not(windows))]
+        let mut cmd = {
+            let mut cmd = new("sh");
+            // `; true` keeps the shell from replacing itself with `sleep`.
+            cmd.args(["-c", "sleep 30; true"]);
+            cmd
+        };
+        let mut child = own_process_group(&mut cmd)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn test child");
+        let stdout = drain(child.stdout.take());
+        // Let the shell start its child before the kill.
+        std::thread::sleep(Duration::from_millis(500));
+
+        kill_tree(&mut child);
+
+        // The pipe closes only once every process holding it is gone, the grandchild too.
+        assert!(
+            stdout.recv_timeout(Duration::from_secs(10)).is_ok(),
+            "the child's own child outlived the kill"
+        );
     }
 
     #[test]

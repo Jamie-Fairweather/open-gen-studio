@@ -1,5 +1,6 @@
 use crate::db::{GalleryItem, RuntimeInstall};
 use crate::generate::types::ComfyImageRef;
+use crate::safe_path;
 use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::AppHandle;
@@ -203,7 +204,9 @@ fn gallery_sequence_number(filename: &str, prefix: &str, ext: &str) -> Option<u3
     }
 }
 
-/// On-disk ComfyUI file for a `/view` image ref (portable layout).
+/// On-disk ComfyUI file for a `/view` image ref (portable layout). `None` when the
+/// subfolder or filename ComfyUI reported could lead outside its folder (the same checks as
+/// every other untrusted path, see [`safe_path`]).
 pub(crate) fn comfy_disk_path(runtime: &RuntimeInstall, image: &ComfyImageRef) -> Option<PathBuf> {
     if runtime.install_path.is_empty() {
         return None;
@@ -213,28 +216,15 @@ pub(crate) fn comfy_disk_path(runtime: &RuntimeInstall, image: &ComfyImageRef) -
         "input" => "input",
         _ => "output",
     };
-    let mut path = PathBuf::from(&runtime.install_path)
+    let root = PathBuf::from(&runtime.install_path)
         .join("ComfyUI")
         .join(folder);
+    let mut rel = PathBuf::new();
     if !image.subfolder.is_empty() {
-        // Reject path traversal in Comfy-reported subfolders.
-        if image
-            .subfolder
-            .split(['/', '\\'])
-            .any(|p| p == ".." || p.is_empty())
-        {
-            return None;
-        }
-        path.push(&image.subfolder);
+        rel.push(safe_path::safe_relative_path(&image.subfolder).ok()?);
     }
-    if image.filename.contains("..")
-        || image.filename.contains('/')
-        || image.filename.contains('\\')
-    {
-        return None;
-    }
-    path.push(&image.filename);
-    Some(path)
+    rel.push(safe_path::safe_file_name(&image.filename).ok()?);
+    safe_path::contained_join(&root, &rel).ok()
 }
 
 pub(crate) fn remove_comfy_output(runtime: &RuntimeInstall, image: &ComfyImageRef) {

@@ -3,6 +3,12 @@
   "name": "SDXL 1.0 Base",
   "category": "image",
   "description": "The standard SDXL starter model. Reliable for photos and illustration, and works with many community styles.",
+  "license": {
+    "name": "CreativeML Open RAIL++-M",
+    "url": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/blob/main/LICENSE.md",
+    "commercialUse": "yes",
+    "terms": "Commercial use allowed, within the license's use restrictions."
+  },
   "runtime": "comfyui",
   "minimumVramGb": 8,
   "flowType": "txt2img",

@@ -93,6 +93,21 @@ describe("SettingsAboutCard", () => {
     expect(openExternalUrl).toHaveBeenCalledWith(APP_LEGAL.githubUrl)
   })
 
+  it("shows Krea 2's license notice word for word, with a link to read more", async () => {
+    const user = userEvent.setup()
+    render(<SettingsAboutCard />)
+
+    expect(
+      screen.getByText(
+        "Krea 2 is licensed under the Krea 2 Community License Agreement. For more information, visit https://krea.ai/krea-2-licensing."
+      )
+    ).toBeTruthy()
+    await user.click(screen.getByRole("button", { name: "Krea 2 licensing" }))
+    expect(openExternalUrl).toHaveBeenCalledWith(
+      "https://krea.ai/krea-2-licensing"
+    )
+  })
+
   it("uses Tauri getVersion when running in the desktop shell", async () => {
     isTauri.mockReturnValue(true)
     render(<SettingsAboutCard />)

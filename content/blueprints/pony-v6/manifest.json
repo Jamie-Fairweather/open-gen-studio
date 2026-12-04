@@ -3,6 +3,12 @@
   "name": "Pony Diffusion V6 XL",
   "category": "image",
   "description": "Beloved anime and character model. For best results, start prompts with score_9, score_8_up, score_7_up.",
+  "license": {
+    "name": "Modified Fair AI Public License 1.0-SD",
+    "url": "https://civitai.com/models/257749",
+    "commercialUse": "no",
+    "terms": "No use in paid apps or sites that run the model. Read the license before any commercial use."
+  },
   "runtime": "comfyui",
   "minimumVramGb": 8,
   "flowType": "txt2img",

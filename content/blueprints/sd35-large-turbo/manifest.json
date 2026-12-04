@@ -3,6 +3,12 @@
   "name": "SD 3.5 Large Turbo",
   "category": "image",
   "description": "Quick version of SD 3.5 Large. Similar quality in far fewer steps - great when you want speed.",
+  "license": {
+    "name": "Stability AI Community License",
+    "url": "https://stability.ai/community-license-agreement",
+    "commercialUse": "revenueCap",
+    "terms": "Free commercial use under US$1M revenue a year, after registering with Stability AI."
+  },
   "runtime": "comfyui",
   "minimumVramGb": 12,
   "flowType": "txt2img",
@@ -28,7 +34,12 @@
       "path": "checkpoints",
       "url": "https://huggingface.co/stabilityai/stable-diffusion-3.5-large-turbo/resolve/ec07796fc06b096cc56de9762974a28f4c632eda/sd3.5_large_turbo.safetensors",
       "sha256": "fb64610bf8d73eb064b8d528eef85d062bf2b4b1204ff7bc73e57ad28b24489c",
-      "gated": true
+      "acceptance": {
+        "hfPage": "https://huggingface.co/stabilityai/stable-diffusion-3.5-large-turbo",
+        "checkRepo": "stabilityai/stable-diffusion-3.5-large-turbo",
+        "checkRevision": "ec07796fc06b096cc56de9762974a28f4c632eda",
+        "checkFile": "model_index.json"
+      }
     },
     {
       "role": "clip_l",
@@ -43,7 +54,12 @@
       "path": "text_encoders",
       "url": "https://huggingface.co/stabilityai/stable-diffusion-3.5-large/resolve/ceddf0a7fdf2064ea28e2213e3b84e4afa170a0f/text_encoders/clip_g.safetensors",
       "sha256": "ec310df2af79c318e24d20511b601a591ca8cd4f1fce1d8dff822a356bcdb1f4",
-      "gated": true
+      "acceptance": {
+        "hfPage": "https://huggingface.co/stabilityai/stable-diffusion-3.5-large",
+        "checkRepo": "stabilityai/stable-diffusion-3.5-large",
+        "checkRevision": "ceddf0a7fdf2064ea28e2213e3b84e4afa170a0f",
+        "checkFile": "model_index.json"
+      }
     },
     {
       "role": "t5",

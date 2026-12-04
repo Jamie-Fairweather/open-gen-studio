@@ -3,6 +3,12 @@
   "name": "Z-Image Base",
   "category": "image",
   "description": "Full-quality Z-Image (not the turbo shortcut). Better detail, preferred for custom styles; slower than Turbo.",
+  "license": {
+    "name": "Apache-2.0",
+    "url": "https://www.apache.org/licenses/LICENSE-2.0",
+    "commercialUse": "yes",
+    "terms": "Free for any use, including commercial."
+  },
   "runtime": "comfyui",
   "minimumVramGb": 12,
   "flowType": "txt2img",

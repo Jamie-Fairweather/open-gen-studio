@@ -7,6 +7,7 @@ import {
   CatalogCardPicture,
   catalogCardClassName,
 } from "@/components/catalog/catalog-card"
+import { LicenseBadge } from "@/components/catalog/license-info"
 import { VramFitBadge } from "@/components/catalog/vram-fit-badge"
 import {
   FirstRunErrorAlert,
@@ -216,7 +217,16 @@ function BlueprintChoice({
       <CatalogCardPicture
         src={bp.thumbnailPath ? gallerySrc(bp.thumbnailPath) : null}
         fallbackIcon={ImageIcon}
-        badges={<VramFitBadge fit={fit} className="backdrop-blur-sm" />}
+        badges={
+          <>
+            <VramFitBadge fit={fit} className="backdrop-blur-sm" />
+            <LicenseBadge
+              license={bp.license}
+              tooltip={false}
+              className="backdrop-blur-sm"
+            />
+          </>
+        }
       >
         {selected ? (
           <SelectionMark

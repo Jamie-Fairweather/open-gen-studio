@@ -45,6 +45,7 @@ import {
   CatalogCardPicture,
   catalogCardClassName,
 } from "./catalog-card"
+import { LicenseBadge, LicenseLine } from "./license-info"
 import { VramFitBadge } from "./vram-fit-badge"
 
 /** Live install progress for one blueprint: stage, current file, and byte counts. */
@@ -89,7 +90,8 @@ type BlueprintPickerDialogProps = {
 
 /**
  * Catalog picker: search, select, install, or uninstall user/official blueprints. Cards show
- * the manifest's VRAM need and whether it fits the detected GPU.
+ * the manifest's VRAM need and whether it fits the detected GPU, and an Official
+ * Blueprint's license (a badge when it isn't plainly commercial-OK, and its name and terms).
  */
 export function BlueprintPickerDialog({
   open,
@@ -305,6 +307,7 @@ function BlueprintCard({
               fit={blueprintVramFit(bp.minimumVramGb, vramGb)}
               className="backdrop-blur-sm"
             />
+            <LicenseBadge license={bp.license} className="backdrop-blur-sm" />
             {bp.requiresHfToken ? (
               <WithTooltip label="Requires a Hugging Face token in Settings">
                 <Badge
@@ -352,6 +355,7 @@ function BlueprintCard({
             {bp.description || "No description."}
           </p>
         </div>
+        <LicenseLine license={bp.license} />
         <CatalogCardFacts>
           {bp.modelsReady}/{bp.modelCount} models
           {sizeLabel ? ` · ${sizeLabel}` : ""}

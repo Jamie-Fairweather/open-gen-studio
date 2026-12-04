@@ -90,6 +90,12 @@ enum StepWork {
         /// The Blueprint.
         id: String,
     },
+    /// Check that the user accepted, on Hugging Face, each license Blueprint `id`'s files
+    /// still to download need (see [`blueprints::check_acceptances`]).
+    BlueprintAcceptance {
+        /// The Blueprint.
+        id: String,
+    },
     /// Unpack the ComfyUI portable.
     RuntimeExtract {
         /// Replace a working install too.
@@ -140,6 +146,9 @@ impl StepWork {
                 };
                 match action {
                     "blueprint_nodes" => Ok(Self::BlueprintNodes {
+                        id: text("id").ok_or("blueprint id missing")?.to_string(),
+                    }),
+                    "blueprint_acceptance" => Ok(Self::BlueprintAcceptance {
                         id: text("id").ok_or("blueprint id missing")?.to_string(),
                     }),
                     "controlnet_aux_prepare" => Ok(Self::ControlNetAuxPrepare),
@@ -280,6 +289,14 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
             let found = blueprints::locate(app, &id)?;
             let nodes = blueprints::checked_custom_nodes(&id, &found.manifest, found.source)?;
             blueprints::install_custom_nodes(app, nodes)
+        }
+        StepWork::BlueprintAcceptance { id } => {
+            // Read again here, like the nodes: the pack (or what is installed) may have
+            // changed since the job was planned. A Mine pack has no gates (`locate`).
+            let found = blueprints::locate(app, &id)?;
+            let installed = model_assets::InstalledModels::load(app)?;
+            let gates = blueprints::pending_acceptances(&found.manifest, &installed);
+            blueprints::check_acceptances(&gates, crate::providers::hf_access)
         }
         StepWork::RuntimeExtract { force } => {
             comfy::emit_runtime_progress(app, RuntimeStage::Extract, "Extracting ComfyUI…");
@@ -570,6 +587,15 @@ mod tests {
             ),
             Ok(StepWork::BlueprintNodes {
                 id: "flux-dev".into()
+            })
+        );
+        assert_eq!(
+            parse(
+                DownloadStepKind::Action,
+                json!({ "action": "blueprint_acceptance", "id": "krea2-turbo" })
+            ),
+            Ok(StepWork::BlueprintAcceptance {
+                id: "krea2-turbo".into()
             })
         );
         assert_eq!(

@@ -3,6 +3,12 @@
   "name": "Krea 2 Turbo",
   "category": "image",
   "description": "Fast text-to-image from Krea. Strong at following prompts; built for quick everyday generations.",
+  "license": {
+    "name": "Krea 2 Community License",
+    "url": "https://krea.ai/krea-2-licensing",
+    "commercialUse": "revenueCap",
+    "terms": "Free commercial use only while your company makes under US$1M a year. You own your images."
+  },
   "runtime": "comfyui",
   "minimumVramGb": 8,
   "flowType": "txt2img",
@@ -28,7 +34,13 @@
       "filename": "krea2_turbo_fp8_scaled.safetensors",
       "path": "diffusion_models",
       "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/588feaf955b08b9ac4723eeb751752ab045dba71/diffusion_models/krea2_turbo_fp8_scaled.safetensors",
-      "sha256": "eb4dd8c612cfd10f64f25b057e6e6bbcb5737c94a7372177e456dbf7579502f1"
+      "sha256": "eb4dd8c612cfd10f64f25b057e6e6bbcb5737c94a7372177e456dbf7579502f1",
+      "acceptance": {
+        "hfPage": "https://huggingface.co/krea/Krea-2-Turbo",
+        "checkRepo": "krea/Krea-2-Turbo",
+        "checkRevision": "98e0fe118d17c9e3547fbb2e25acdbae2cadf7c7",
+        "checkFile": "model_index.json"
+      }
     },
     {
       "role": "text_encoder",

@@ -3,6 +3,12 @@
   "name": "Flux.2 Dev",
   "category": "image",
   "description": "Next-generation Flux from Black Forest Labs. Sharper, more modern results. Needs up-to-date software and a strong GPU.",
+  "license": {
+    "name": "FLUX [dev] Non-Commercial License",
+    "url": "https://huggingface.co/black-forest-labs/FLUX.2-dev/blob/main/LICENSE.md",
+    "commercialUse": "unclear",
+    "terms": "The model is non-commercial, and the license is unclear about using its images commercially. Read it before any commercial use."
+  },
   "runtime": "comfyui",
   "minimumVramGb": 16,
   "flowType": "txt2img",
@@ -28,7 +34,13 @@
       "filename": "flux2_dev_fp8mixed.safetensors",
       "path": "diffusion_models",
       "url": "https://huggingface.co/Comfy-Org/Flux-2-Dev/resolve/9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7/split_files/diffusion_models/flux2_dev_fp8mixed.safetensors",
-      "sha256": "863a82e4ff950a42a6b0e80bea824828f129eb1a8fbbdbd9e8cb29859127b486"
+      "sha256": "863a82e4ff950a42a6b0e80bea824828f129eb1a8fbbdbd9e8cb29859127b486",
+      "acceptance": {
+        "hfPage": "https://huggingface.co/black-forest-labs/FLUX.2-dev",
+        "checkRepo": "black-forest-labs/FLUX.2-dev",
+        "checkRevision": "e8af80c9dd820ab07ee4171d024f03e5c4b3024b",
+        "checkFile": "model_index.json"
+      }
     },
     {
       "role": "clip",

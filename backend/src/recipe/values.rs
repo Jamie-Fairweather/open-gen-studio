@@ -163,6 +163,7 @@ mod tests {
             sha256: sha256.map(str::to_string),
             gated: false,
             role: role.into(),
+            acceptance: None,
         }
     }
 

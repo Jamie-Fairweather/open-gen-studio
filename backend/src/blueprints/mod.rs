@@ -19,6 +19,7 @@ pub use crud::{
 };
 pub(crate) use crud::{load_manifest, locate};
 pub(crate) use install::format_bytes;
+pub(crate) use install::{check_acceptances, pending_acceptances};
 pub(crate) use install::{checked_custom_nodes, install_custom_nodes};
 pub(crate) use install::{model_dest, model_is_ready};
 pub(crate) use list::{download_files, pack_files, unreadable_packs};
@@ -26,6 +27,8 @@ pub use list::{enqueue_size_probe, list_blueprints};
 pub use models_fs::{list_model_files, open_models_dir};
 pub use paths::{official_dir, open_user_blueprints_dir};
 pub(crate) use paths::{open_dir_in_os, open_path_in_os, path_for_asset_protocol};
+#[cfg(test)]
+pub(crate) use types::LicenseAcceptance;
 pub(crate) use types::ManifestFile;
 pub use types::{
     Blueprint, BlueprintControl, BlueprintDetail, BlueprintProbe, BlueprintSizes, ModelEntry,

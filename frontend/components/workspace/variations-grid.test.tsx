@@ -24,7 +24,7 @@ function renderGrid(props: Partial<Parameters<typeof VariationsGrid>[0]> = {}) {
       slots={[image("a", 41), "live", "queued", "empty"]}
       selectedId="a"
       livePreviewSrc="asset://live.png"
-      srcFor={(p) => `asset://${p}`}
+      srcFor={(item) => `asset://${item.path}`}
       tileWidth={512}
       tileHeight={768}
       onSelectImage={onSelectImage}

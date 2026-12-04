@@ -13,7 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import {
-  gallerySrc,
+  galleryImageSrc,
   type GalleryItem,
   type UpscaleModelInfo,
   type UpscaleRequest,
@@ -104,7 +104,7 @@ function UpscaleForm({
       <DialogPanel className="flex flex-col gap-3">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
-          src={gallerySrc(item.path)}
+          src={galleryImageSrc(item)}
           alt=""
           draggable={false}
           className="mx-auto max-h-40 rounded-lg object-contain"

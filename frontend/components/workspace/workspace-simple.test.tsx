@@ -143,6 +143,7 @@ describe("workspace simple", () => {
       id: "g1",
       path: "/a.png",
       thumbnailPath: "/t.png",
+      thumbnailRev: 0,
       jobId: null,
       createdAt: 0,
       favorite: false,

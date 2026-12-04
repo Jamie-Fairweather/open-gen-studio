@@ -1272,6 +1272,11 @@ export type GalleryItem = {
   jobId: string | null
   path: string
   thumbnailPath: string | null
+  /**
+   *  Goes up each time the thumbnail file is written again. Thumbnail URLs carry it, so
+   *  the screens load the new file instead of the webview's cached copy.
+   */
+  thumbnailRev: number
   metadataJson: string
   createdAt: number
   /**  Starred by the user; the gallery can show only these. */

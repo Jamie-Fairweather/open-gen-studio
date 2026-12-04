@@ -27,7 +27,9 @@ vi.mock("@/lib/generated/bindings", () => ({
 
 import {
   bumpPackThumbnails,
+  galleryImageSrc,
   gallerySrc,
+  galleryThumbSrc,
   listGallery,
   packThumbnailSrc,
   parseGalleryRecipe,
@@ -41,6 +43,7 @@ function item(
     id: "g1",
     jobId: null,
     thumbnailPath: null,
+    thumbnailRev: 0,
     metadataJson: "{}",
     createdAt: 0,
     favorite: false,
@@ -214,6 +217,42 @@ describe("packThumbnailSrc", () => {
     const after = packThumbnailSrc("/pack/thumbnail.png")
     expect(after).not.toBe(before)
     expect(after.startsWith("asset:///pack/thumbnail.png?v=")).toBe(true)
+  })
+})
+
+describe("gallery image URLs", () => {
+  const path = "C:/lib/gallery/2026-12-04/krea2-turbo_00032_.png"
+  const thumb = "C:/lib/previews/2026-12-04/krea2-turbo_00032_.thumb.jpg"
+
+  it("gives two rows at the same path different URLs, so a new image never shows a deleted one", () => {
+    const deleted = item({ id: "old", path, thumbnailPath: thumb })
+    const fresh = item({ id: "new", path, thumbnailPath: thumb })
+    expect(galleryImageSrc(fresh)).not.toBe(galleryImageSrc(deleted))
+    expect(galleryThumbSrc(fresh)).not.toBe(galleryThumbSrc(deleted))
+    // Still the same file: the asset protocol ignores the query.
+    expect(galleryImageSrc(fresh)).toBe(`asset://${path}?v=new`)
+  })
+
+  it("changes a thumbnail's URL when the host writes the thumbnail again", () => {
+    const before = item({ id: "g1", path, thumbnailPath: thumb })
+    const after = { ...before, thumbnailRev: before.thumbnailRev + 1 }
+    expect(galleryThumbSrc(after)).not.toBe(galleryThumbSrc(before))
+    expect(galleryThumbSrc(after).startsWith(`asset://${thumb}?v=`)).toBe(true)
+    // The full image is the same file: its URL stays, and stays cached.
+    expect(galleryImageSrc(after)).toBe(galleryImageSrc(before))
+  })
+
+  it("shows the full image, versioned by its row, when there is no thumbnail", () => {
+    expect(galleryThumbSrc(item({ id: "g1", path }))).toBe(
+      `asset://${path}?v=g1`
+    )
+  })
+
+  it("leaves a path with no version as it is, and escapes a version", () => {
+    expect(gallerySrc("/a.png")).toBe("asset:///a.png")
+    expect(gallerySrc("/a.png", null)).toBe("asset:///a.png")
+    expect(gallerySrc("/a.png", "")).toBe("asset:///a.png")
+    expect(gallerySrc("/a.png", "a&b")).toBe("asset:///a.png?v=a%26b")
   })
 })
 

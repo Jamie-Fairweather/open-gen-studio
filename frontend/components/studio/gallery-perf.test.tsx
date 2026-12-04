@@ -54,6 +54,7 @@ function bigGallery(): GalleryItem[] {
     jobId: null,
     path: `C:/gallery/g${i}.png`,
     thumbnailPath: `C:/gallery/thumb-g${i}.webp`,
+    thumbnailRev: 0,
     metadataJson: JSON.stringify({
       blueprintId: "bp1",
       category: i % 5 === 4 ? "video" : "image",

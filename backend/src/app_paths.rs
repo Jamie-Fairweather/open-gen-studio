@@ -155,13 +155,15 @@ pub fn preferred_default_root(locator: &Path) -> PathBuf {
 /// Strips `\\?\` and expands MSIX AppData redirection.
 pub fn path_visible_outside_msix(path: &Path) -> PathBuf {
     let canon = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let s = canon.to_string_lossy();
-    let stripped = s
-        .strip_prefix(r"\\?\UNC\")
+    PathBuf::from(strip_verbatim_prefix(&canon.to_string_lossy()))
+}
+
+/// `\\?\C:\x` → `C:\x`, `\\?\UNC\srv\share` → `\\srv\share`; anything else unchanged.
+pub(crate) fn strip_verbatim_prefix(path: &str) -> String {
+    path.strip_prefix(r"\\?\UNC\")
         .map(|rest| format!(r"\\{rest}"))
-        .or_else(|| s.strip_prefix(r"\\?\").map(|rest| rest.to_string()))
-        .unwrap_or_else(|| s.into_owned());
-    PathBuf::from(stripped)
+        .or_else(|| path.strip_prefix(r"\\?\").map(str::to_string))
+        .unwrap_or_else(|| path.to_string())
 }
 
 fn pointer_path(locator: &Path) -> PathBuf {

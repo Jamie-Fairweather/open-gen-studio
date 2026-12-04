@@ -2,7 +2,6 @@ use super::state::AppState;
 use super::util::run_blocking;
 use crate::app_paths::{self, DataDirInfo, DataDirProgress, SetDataDirResult};
 use crate::comfy;
-use crate::db::RuntimeStatus;
 use crate::download;
 use crate::download_manager;
 use crate::gpu_jobs::{self, JobKind};
@@ -101,20 +100,7 @@ fn pause_running_downloads(
 }
 
 fn stop_runtime(app: &AppHandle, state: &AppState) -> Result<(), String> {
-    comfy::stop(&state.processes)?;
-    let runtime = {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        db.get_runtime_by_engine(comfy::ENGINE)?
-    };
-    if let Some(rt) = runtime {
-        if rt.status != RuntimeStatus::Stopped {
-            let updated = {
-                let db = state.db.lock().map_err(|e| e.to_string())?;
-                db.update_runtime_status(&rt.id, RuntimeStatus::Stopped, rt.port, None)?
-            };
-            let _ = app.emit("runtimes://updated", &updated);
-        }
-    }
+    comfy::supervisor::stop(app, &state.db, &state.processes)?;
     Ok(())
 }
 

@@ -1,7 +1,7 @@
 use crate::blueprints;
 use crate::comfy;
 use crate::commands::AppState;
-use crate::db::{DownloadStepRow, RuntimeInstall, RuntimeStatus};
+use crate::db::{DownloadStepRow, RuntimeInstall};
 use crate::download::{self, JobControl, StepError};
 use crate::gpu_jobs;
 use crate::prompt_tools;
@@ -227,19 +227,7 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
                     // Stop any running Comfy before wipe/extract (Windows file locks).
                     {
                         let state = app.state::<AppState>();
-                        let _ = comfy::stop(&state.processes);
-                        if let Some(ref rt) = existing {
-                            if rt.status != RuntimeStatus::Stopped {
-                                let db = state.db.lock().map_err(|e| e.to_string())?;
-                                let row = db.update_runtime_status(
-                                    &rt.id,
-                                    RuntimeStatus::Stopped,
-                                    rt.port,
-                                    None,
-                                )?;
-                                let _ = app.emit("runtimes://updated", &row);
-                            }
-                        }
+                        comfy::supervisor::stop(app, &state.db, &state.processes)?;
                     }
                     if let Some(ref rt) = existing {
                         if !rt.install_path.is_empty() {

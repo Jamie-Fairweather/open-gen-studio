@@ -76,16 +76,24 @@ fn shutdown_comfy(app: &tauri::AppHandle) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
-    let _ = comfy::stop(&state.processes);
-    // Keep DB in sync so next launch doesn't think Comfy is still running.
-    let Ok(db) = state.db.lock() else {
-        return;
-    };
-    let Ok(Some(rt)) = db.get_runtime_by_engine(comfy::ENGINE) else {
-        return;
-    };
-    if rt.status != db::RuntimeStatus::Stopped {
-        let _ = db.update_runtime_status(&rt.id, db::RuntimeStatus::Stopped, rt.port, None);
+    // Keep DB in sync so next launch doesn't think Comfy is still running. A crash skips this;
+    // the Job Object ends ComfyUI then, and startup resets the row.
+    let _ = comfy::supervisor::stop(app, &state.db, &state.processes);
+}
+
+/// End a ComfyUI an earlier session left running (one the Job Object couldn't cover), so it
+/// stops holding VRAM before anything starts a new one.
+fn kill_leftover_comfy(app: &tauri::AppHandle) {
+    let state = app.state::<AppState>();
+    let install = state.db.lock().ok().and_then(|db| {
+        db.get_runtime_by_engine(comfy::ENGINE)
+            .ok()
+            .flatten()
+            .map(|rt| rt.install_path)
+            .filter(|p| !p.is_empty())
+    });
+    if let Some(install) = install {
+        comfy::kill_orphan(&state.processes, std::path::Path::new(&install));
     }
 }
 
@@ -197,6 +205,7 @@ pub fn run() {
             // Also waits until the user has confirmed a data folder (or legacy data exists).
             let handle = app.handle().clone();
             std::thread::spawn(move || {
+                kill_leftover_comfy(&handle);
                 std::thread::sleep(Duration::from_millis(800));
                 let locator = match app_paths::locator_dir(&handle) {
                     Ok(p) => p,

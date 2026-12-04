@@ -4,14 +4,9 @@ use crate::blueprints::open_path_in_os;
 use crate::comfy;
 use crate::db::{RuntimeInstall, RuntimeInstallState, RuntimeStatus};
 use crate::download_manager::{self, DownloadSpec, EnsureOpts};
-use crate::relocating;
 use crate::upscale;
 use std::path::Path;
-use tauri::{AppHandle, Emitter, Manager, State};
-
-/// Health polls (2 s apart) before a start counts as failed.
-/// Cold start: CUDA + Manager + custom nodes can exceed 2 minutes on VMs.
-const START_HEALTH_ATTEMPTS: u32 = 90;
+use tauri::{AppHandle, Manager, State};
 
 #[tauri::command]
 #[specta::specta]
@@ -87,147 +82,20 @@ pub fn enqueue_comfy_install(
 #[tauri::command]
 #[specta::specta]
 pub async fn start_comfyui(app: AppHandle) -> Result<RuntimeInstall, String> {
-    run_blocking(move || begin_start(&app)).await
+    run_blocking(move || comfy::supervisor::start_in_background(&app)).await
 }
 
-fn begin_start(app: &AppHandle) -> Result<RuntimeInstall, String> {
-    // Refuse before the row reads "starting": the launch auto-start must not touch a folder
-    // that is being moved. `comfy::start` checks again under its start lock.
-    relocating::ensure_not_relocating()?;
-    let state = app.state::<AppState>();
-    let runtime = {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        db.get_runtime_by_engine(comfy::ENGINE)?
-            .ok_or_else(|| "ComfyUI is not installed".to_string())?
-    };
-    runtime.ensure_installed()?;
-    if matches!(
-        runtime.status,
-        RuntimeStatus::Starting | RuntimeStatus::Running
-    ) && comfy::is_process_alive(&state.processes)?
-    {
-        return Ok(runtime);
-    }
-
-    let (starting, stops_seen) = {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        // Read under the DB lock: Stop bumps the count before it writes "stopped", so a Stop
-        // that cancels this start always lands its row after our "starting".
-        let stops_seen = comfy::stop_count(&state.processes)?;
-        // The port is picked at spawn; the row gets it once ComfyUI is healthy.
-        let starting =
-            db.update_runtime_status(&runtime.id, RuntimeStatus::Starting, None, None)?;
-        (starting, stops_seen)
-    };
-    let _ = app.emit("runtimes://updated", &starting);
-    emit_start_progress(app, "start", "Starting runtime…");
-
-    let app_bg = app.clone();
-    std::thread::spawn(move || run_start(&app_bg, &runtime, stops_seen));
-
-    Ok(starting)
-}
-
-/// Background half of [`start_comfyui`]: preflight + spawn, then wait for health.
-fn run_start(app: &AppHandle, runtime: &RuntimeInstall, stops_seen: u64) {
-    let state = app.state::<AppState>();
-    let token = match comfy::start_unless_stopped(app, &state.processes, runtime, stops_seen) {
-        Ok(token) => token,
-        Err(err) => {
-            // Stopped meanwhile: Stop already recorded "stopped", and nothing failed.
-            if !comfy::stopped_since(&state.processes, stops_seen) {
-                report_start_failure(app, &state, &runtime.id, err);
-            }
-            return;
-        }
-    };
-    emit_start_progress(app, "start", "Waiting for runtime…");
-
-    let result = comfy::wait_until_healthy(&state.processes, START_HEALTH_ATTEMPTS);
-    // Stopped or restarted while we waited: this thread no longer speaks for the process.
-    if !comfy::is_current_start(&state.processes, token) {
-        return;
-    }
-    match result {
-        Ok(port) => {
-            if let Ok(db) = state.db.lock() {
-                // Re-check under the DB lock: Stop writes "stopped" after it bumps the
-                // token, so a Stop that landed after the check above can't be overwritten.
-                if !comfy::is_current_start(&state.processes, token) {
-                    return;
-                }
-                if let Ok(updated) = db.update_runtime_status(
-                    &runtime.id,
-                    RuntimeStatus::Running,
-                    Some(port as i64),
-                    None,
-                ) {
-                    let _ = app.emit("runtimes://updated", &updated);
-                }
-            }
-            emit_start_progress(app, "ready", "Runtime is ready");
-        }
-        Err(err) => {
-            // Only kill the process this start spawned, never a newer one.
-            if !comfy::stop_if_current(&state.processes, token).unwrap_or(false) {
-                return;
-            }
-            report_start_failure(app, &state, &runtime.id, err);
-        }
-    }
-}
-
-fn emit_start_progress(app: &AppHandle, stage: &str, message: &str) {
-    let _ = app.emit(
-        "runtimes://progress",
-        comfy::RuntimeProgress {
-            engine: comfy::ENGINE.into(),
-            stage: stage.into(),
-            message: message.into(),
-        },
-    );
-}
-
-/// Record a failed start and tell the UI (banner via the row, toast via the progress error).
-fn report_start_failure(app: &AppHandle, state: &AppState, runtime_id: &str, err: String) {
-    record_start_failure(app, state, runtime_id, &err);
-    emit_start_progress(app, "error", &err);
-}
-
-/// Process is down after a failed start; keep the install as-is and remember why.
-fn record_start_failure(app: &AppHandle, state: &AppState, runtime_id: &str, err: &str) {
-    let Ok(db) = state.db.lock() else {
-        return;
-    };
-    if let Ok(updated) =
-        db.update_runtime_status(runtime_id, RuntimeStatus::Stopped, None, Some(err))
-    {
-        let _ = app.emit("runtimes://updated", &updated);
-    }
-}
-
-/// Kill ComfyUI (taskkill on Windows) and record "stopped". Also cancels a start still in its
-/// preflight.
+/// Kill ComfyUI (the whole process tree) and record "stopped". Also cancels a start still in
+/// its preflight.
 #[tauri::command]
 #[specta::specta]
 pub async fn stop_comfyui(app: AppHandle) -> Result<RuntimeInstall, String> {
-    run_blocking(move || stop_runtime(&app)).await
-}
-
-fn stop_runtime(app: &AppHandle) -> Result<RuntimeInstall, String> {
-    let state = app.state::<AppState>();
-    comfy::stop(&state.processes)?;
-    let runtime = {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        db.get_runtime_by_engine(comfy::ENGINE)?
-            .ok_or_else(|| "ComfyUI is not installed".to_string())?
-    };
-    let updated = {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        db.update_runtime_status(&runtime.id, RuntimeStatus::Stopped, runtime.port, None)?
-    };
-    let _ = app.emit("runtimes://updated", &updated);
-    Ok(updated)
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        comfy::supervisor::stop(&app, &state.db, &state.processes)?
+            .ok_or_else(|| "ComfyUI is not installed".to_string())
+    })
+    .await
 }
 
 /// Reveal ComfyUI's stdout/stderr log in the OS file manager (Start-failed banner → View log).

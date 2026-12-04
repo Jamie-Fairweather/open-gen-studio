@@ -5,7 +5,7 @@ use super::types::{
     QWENVL_MODEL_ID, QWENVL_MODEL_NAME,
 };
 use crate::comfy::{self, ProcessState};
-use crate::db::{Db, RuntimeInstall, RuntimeStatus};
+use crate::db::{Db, RuntimeInstall};
 use crate::download;
 use crate::upscale;
 use serde_json::Value;
@@ -243,7 +243,7 @@ pub(crate) fn ensure_comfy_with_nodes(
     required: &[&str],
     force_restart: bool,
 ) -> Result<u16, String> {
-    if force_restart {
+    let port = if force_restart {
         emit_progress(
             app,
             "restart",
@@ -251,9 +251,13 @@ pub(crate) fn ensure_comfy_with_nodes(
             None,
             None,
         );
-        let _ = comfy::stop(processes);
-    }
-    let port = ensure_comfy_running(app, db, processes, runtime)?;
+        comfy::supervisor::restart(app, db, processes, runtime)?
+    } else if let Some(port) = comfy::healthy_port(processes)? {
+        port
+    } else {
+        emit_progress(app, "start", "Starting runtime…", None, None);
+        comfy::supervisor::ensure_running(app, db, processes, runtime)?
+    };
     let missing = wait_for_node_types(app, port, required, 20);
     if missing.is_empty() {
         return Ok(port);
@@ -274,8 +278,7 @@ pub(crate) fn ensure_comfy_with_nodes(
         None,
         None,
     );
-    let _ = comfy::stop(processes);
-    let port = ensure_comfy_running(app, db, processes, runtime)?;
+    let port = comfy::supervisor::restart(app, db, processes, runtime)?;
     let still_missing = wait_for_node_types(app, port, required, 20);
     if !still_missing.is_empty() {
         if still_missing.iter().any(|n| n.starts_with("AILab_QwenVL")) {
@@ -398,33 +401,6 @@ fn qwenvl_pip_args<'a>(requirements: &'a str, constraints: &'a str) -> [&'a str;
         "-r",
         requirements,
     ]
-}
-
-/// Port of the ComfyUI this app spawned, starting it first when it isn't up. Never a server
-/// that merely answers on some port (e.g. the user's own ComfyUI).
-pub(crate) fn ensure_comfy_running(
-    app: &AppHandle,
-    db: &Mutex<Db>,
-    processes: &Mutex<ProcessState>,
-    runtime: &RuntimeInstall,
-) -> Result<u16, String> {
-    if let Some(port) = comfy::healthy_port(processes)? {
-        return Ok(port);
-    }
-    if runtime.install_path.is_empty() {
-        return Err("ComfyUI is not installed".into());
-    }
-    emit_progress(app, "start", "Starting runtime…", None, None);
-    comfy::start(app, processes, runtime)?;
-    let port = comfy::wait_until_healthy(processes, 90)?;
-    if let Ok(db) = db.lock() {
-        if let Ok(updated) =
-            db.update_runtime_status(&runtime.id, RuntimeStatus::Running, Some(port as i64), None)
-        {
-            let _ = app.emit("runtimes://updated", &updated);
-        }
-    }
-    Ok(port)
 }
 
 #[cfg(test)]

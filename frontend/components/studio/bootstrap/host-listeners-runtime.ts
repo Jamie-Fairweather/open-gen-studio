@@ -26,6 +26,8 @@ export function registerRuntimeListeners(
         runtime.status === "starting" ||
         runtimeJobActive
     )
+    // Starting again (from any caller) ends the crash state the banner shows.
+    if (runtime.status !== "stopped") getStore().setComfyCrashed(false)
     if (runtime.status === "running") {
       getStore().setComfyHealthy(true)
       getStore().setRuntimeMessage("Runtime is running")
@@ -74,6 +76,17 @@ export function registerRuntimeListeners(
       getStore().setComfyHealthy(false)
       // Same id as the spinner, so "Starting runtime" becomes this error instead of sticking.
       notifyHostError(p.message, "Runtime error", RUNTIME_TOAST_ID)
+    } else if (p.stage === "exited") {
+      // ComfyUI died on its own after it was running; the message ends with its log tail.
+      getStore().setRuntimeBusy(false)
+      getStore().setComfyHealthy(false)
+      getStore().setComfyCrashed(true)
+      getStore().setRuntimeMessage("ComfyUI stopped unexpectedly")
+      notifyHostError(
+        p.message,
+        "ComfyUI stopped unexpectedly",
+        RUNTIME_TOAST_ID
+      )
     }
     // start / extract / configure / download: message only — the starter owns the
     // spinner (quiet auto-start has none), detail lives on Downloads.

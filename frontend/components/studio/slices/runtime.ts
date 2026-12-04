@@ -39,7 +39,8 @@ async function comfyInstallVersion(
 
 /**
  * Installed + idle — safe to warm at app launch or right after a runtime install (not
- * mid-install / already up). A start that already failed waits for the user's "Start again".
+ * mid-install / already up). A start that already failed, or a ComfyUI that crashed (both leave
+ * `lastStartError`), waits for the user's "Start again" or the next job.
  */
 export function canAutoStartComfy(
   runtimes: RuntimeInstall[],
@@ -81,11 +82,18 @@ export type RuntimeSlice = {
   comfyHealthy: boolean
   /** The user pressed Stop; no automatic start runs until they start ComfyUI themselves. */
   comfyStoppedByUser: boolean
+  /**
+   * ComfyUI died on its own after it was running (the host's `exited` event). Its row then
+   * holds the reason in `lastStartError`, so this is what tells a crash from a failed start.
+   * Cleared as soon as ComfyUI starts again.
+   */
+  comfyCrashed: boolean
   setRuntimes: Dispatch<SetStateAction<RuntimeInstall[]>>
   setGpu: Dispatch<SetStateAction<GpuInfo | null>>
   setRuntimeBusy: Dispatch<SetStateAction<boolean>>
   setRuntimeMessage: Dispatch<SetStateAction<string | null>>
   setComfyHealthy: Dispatch<SetStateAction<boolean>>
+  setComfyCrashed: Dispatch<SetStateAction<boolean>>
   handleInstallComfy: () => Promise<void>
   /**
    * Start ComfyUI. Single-flight: a call while a start is in progress joins it. `auto` is a
@@ -141,6 +149,7 @@ export const createRuntimeSlice: StateCreator<
     runtimeMessage: null,
     comfyHealthy: false,
     comfyStoppedByUser: false,
+    comfyCrashed: false,
 
     setRuntimes: (next) =>
       set((s) => ({ runtimes: applySet(s.runtimes, next) })),
@@ -151,6 +160,8 @@ export const createRuntimeSlice: StateCreator<
       set((s) => ({ runtimeMessage: applySet(s.runtimeMessage, next) })),
     setComfyHealthy: (next) =>
       set((s) => ({ comfyHealthy: applySet(s.comfyHealthy, next) })),
+    setComfyCrashed: (next) =>
+      set((s) => ({ comfyCrashed: applySet(s.comfyCrashed, next) })),
 
     handleInstallComfy: async () => {
       const s = get()

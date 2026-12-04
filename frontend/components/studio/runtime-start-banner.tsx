@@ -23,11 +23,13 @@ export function runtimeStartError(
 }
 
 /**
- * Failed ComfyUI start, shown above the studio instead of the setup wizard. The install is
- * fine, so the fix is "Start again"; the log tail lives in the file behind "View log".
+ * Failed ComfyUI start, or a ComfyUI that crashed after it was running, shown above the studio
+ * instead of the setup wizard. The install is fine, so the fix is "Start again"; the log tail
+ * lives in the file behind "View log".
  */
 export function RuntimeStartBanner() {
   const comfy = useStudioSelector(selectComfy)
+  const crashed = useStudioStore((s) => s.comfyCrashed)
   const runtimeBusy = useStudioStore((s) => s.runtimeBusy)
   const handleStartComfy = useStudioStore((s) => s.handleStartComfy)
   const error = runtimeStartError(comfy)
@@ -39,7 +41,9 @@ export function RuntimeStartBanner() {
     <div className="border-b px-3 py-2">
       <Alert variant="error">
         <CircleAlertIcon />
-        <AlertTitle>ComfyUI didn&apos;t start</AlertTitle>
+        <AlertTitle>
+          {crashed ? "ComfyUI stopped unexpectedly" : "ComfyUI didn't start"}
+        </AlertTitle>
         <AlertDescription>
           <span className="line-clamp-2 break-words">{summary}</span>
         </AlertDescription>

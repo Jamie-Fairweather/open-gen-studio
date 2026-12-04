@@ -52,17 +52,17 @@ function input(
 }
 
 describe("deriveFirstRunInstall", () => {
-  it("titles each phase: ComfyUI, then the Blueprint, then finishing", () => {
+  it("uses one Installing title for ComfyUI and the Blueprint, then finishing", () => {
     expect(deriveFirstRunInstall(input({ runtimes: [] })).title).toBe(
-      "Installing ComfyUI"
+      "Installing"
     )
     // Configure marks ComfyUI ready mid-job; the title waits for the job.
     expect(
       deriveFirstRunInstall(
         input({ snapshot: snap({ active: runtimeJob({ status: "running" }) }) })
       ).title
-    ).toBe("Installing ComfyUI")
-    expect(deriveFirstRunInstall(input()).title).toBe("Installing Krea 2 Turbo")
+    ).toBe("Installing")
+    expect(deriveFirstRunInstall(input()).title).toBe("Installing")
     expect(
       deriveFirstRunInstall(
         input({

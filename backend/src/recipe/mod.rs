@@ -6,6 +6,7 @@ mod arch_id;
 mod controls;
 mod defaults;
 mod graph;
+mod img2img;
 mod lora;
 mod profile;
 mod upscale_tail;
@@ -26,6 +27,10 @@ pub use arch_id::RecipeArch;
 pub use controls::synthetic_controls;
 pub(crate) use controls::{check_values, SEED_MAX};
 pub use defaults::{typescript_defaults_consts, ArchDefaults};
+pub use img2img::{
+    read_img2img, set_img2img_image, typescript_img2img_consts, Img2ImgRequest, RecipeFlow,
+    IMG2IMG_DENOISE_DEFAULT, IMG2IMG_KEY,
+};
 pub use profile::{arch_profile, loras_compatible, typescript_profiles_const, ArchProfile};
 pub(crate) use values::{value_f64, value_i64};
 
@@ -36,18 +41,23 @@ use arch::{
 
 /// Compile a Comfy API workflow from a recipe + live User Mode values.
 ///
-/// Number settings are checked against the Blueprint's control ranges first
-/// ([`check_values`]), so a negative seed or 0 steps fails here, not in ComfyUI.
+/// The job's flow ([`RecipeFlow::of_job`]) picks what the graph starts from: empty noise
+/// (txt2img), or the image `values.img2img` names (img2img, "Vary"), which a run stages into
+/// ComfyUI first ([`set_img2img_image`]). Number settings are checked against the
+/// Blueprint's control ranges first ([`check_values`]), so a negative seed or 0 steps fails
+/// here, not in ComfyUI.
 pub fn compile(manifest: &ManifestFile, values: &HashMap<String, Value>) -> Result<Value, String> {
-    let flow = if manifest.flow_type.is_empty() {
-        "txt2img"
-    } else {
-        manifest.flow_type.as_str()
-    };
-    if flow != "txt2img" {
-        return Err(format!("unsupported flowType '{flow}' (v1: txt2img only)"));
-    }
+    // Every arch compiler applies an img2img request itself (`finish_recipe`), so the flow
+    // only has to be one this compiler knows, with an image when it needs one.
+    RecipeFlow::of_job(&manifest.flow_type, values)?;
+    compile_recipe(manifest, values)
+}
 
+/// Compile `manifest`'s arch graph for `values`, whatever its flow.
+fn compile_recipe(
+    manifest: &ManifestFile,
+    values: &HashMap<String, Value>,
+) -> Result<Value, String> {
     if manifest.arch.is_empty() {
         return Err("blueprint missing arch - only recipe blueprints are supported".into());
     }
@@ -84,7 +94,9 @@ pub fn compile(manifest: &ManifestFile, values: &HashMap<String, Value>) -> Resu
 ///
 /// Ultimate SD Upscale refines each tile with the Blueprint's models, prompt and seed, so it
 /// compiles the Blueprint's recipe (`manifest`, the one that made the image) and keeps only
-/// the nodes the refine reads. A plain upscale model or SUPIR needs no Blueprint.
+/// the nodes the refine reads. A plain upscale model or SUPIR needs no Blueprint. The image
+/// is refined as it is: an img2img start image in the values (the image was a Vary) is not
+/// loaded, and an img2img-only Blueprint refines like any other.
 ///
 /// # Errors
 /// When `values.upscale` names no model or no image, when Ultimate SD Upscale is asked for
@@ -99,7 +111,11 @@ pub fn compile_upscale(
         return Err("no image to upscale".into());
     }
     match manifest {
-        Some(manifest) if opts.usdu => compile(manifest, values),
+        Some(manifest) if opts.usdu => {
+            let mut values = values.clone();
+            values.remove(IMG2IMG_KEY);
+            compile_recipe(manifest, &values)
+        }
         _ => upscale_tail::compile_image_upscale(values, &opts),
     }
 }

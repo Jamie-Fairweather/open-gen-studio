@@ -1,9 +1,27 @@
 import type { Dispatch, SetStateAction } from "react"
 import type { StateCreator } from "zustand"
-import { cancelJob, gallerySrc, generateImages } from "@/lib/host"
-import { SIDE_LENGTH_DEFAULT, sizeFromAspectAndSide } from "@/lib/image-size"
+import {
+  cancelJob,
+  discardTempToolImage,
+  gallerySrc,
+  generateImages,
+  isTauri,
+  saveTempToolImage,
+} from "@/lib/host"
+import { imageFileProblem } from "@/lib/host/raw-image"
+import {
+  SIDE_LENGTH_DEFAULT,
+  aspectIdFromSize,
+  sizeFromAspectAndSide,
+} from "@/lib/image-size"
 import { notifyHostError } from "@/lib/host-error"
-import { notify, notifyInfo } from "@/lib/notify"
+import { notify, notifyError, notifyInfo } from "@/lib/notify"
+import {
+  IMG2IMG_DENOISE_DEFAULT,
+  clampVaryStrength,
+  varyRequest,
+  type StartImage,
+} from "@/lib/vary"
 import { isInstalled, resolveUpscaleModelId } from "@/lib/blueprint-helpers"
 import {
   buildGenerateValues,
@@ -32,8 +50,11 @@ import {
   schedulePersistImageSession,
 } from "./session-persist"
 
+/** One toast for start-image problems, so a new one replaces the last. */
+const START_IMAGE_TOAST_ID = "start-image"
+
 /**
- * Prompt, size, live preview, and Generate for the studio store. Whether a
+ * Prompt, size, start image (Vary), live preview, and Generate for the studio store. Whether a
  * generate is running, paused or waiting is read from `jobQueue` (see
  * `selectGenerateLane`), never stored here.
  */
@@ -77,6 +98,30 @@ export type GenerationSlice = {
   setControlValues: Dispatch<SetStateAction<Record<string, unknown>>>
   /** Set the batch count; out-of-range values are clamped. */
   setBatchCount: Dispatch<SetStateAction<number>>
+  /**
+   * The image the next Generate starts from (a Vary), or null to start from
+   * noise. Kept for this session only: an upload it names is deleted at launch.
+   */
+  startImage: StartImage | null
+  /** How much of the start image a Vary redraws (`IMG2IMG_DENOISE_MIN` to 1). */
+  varyStrength: number
+  /**
+   * Start from `image`, or from noise again (null). A dropped image the Studio
+   * lets go of is deleted, unless a queued job still reads it.
+   */
+  setStartImage: (image: StartImage | null) => void
+  /** Set the Vary strength; out-of-range values are clamped. */
+  setVaryStrength: (strength: number) => void
+  /**
+   * The start image's pixels are known: match the size's aspect to it once, so
+   * the Vary isn't cropped. Later calls (or another image's size) do nothing.
+   */
+  fitSizeToStartImage: (path: string, width: number, height: number) => void
+  /**
+   * Save a dropped or picked image file and start from it. Refuses (with a
+   * toast) anything but a PNG, JPEG or WebP image of a sane size.
+   */
+  handleStartImageFile: (file: File) => Promise<void>
   setGenStep: Dispatch<SetStateAction<GenerateStep | null>>
   setGenStatus: Dispatch<SetStateAction<GenerateStatus | null>>
   setAspectId: Dispatch<SetStateAction<string>>
@@ -99,6 +144,8 @@ export const createGenerationSlice: StateCreator<
     sideLength: SIDE_LENGTH_DEFAULT,
     controlValues: {},
     batchCount: 1,
+    startImage: null,
+    varyStrength: IMG2IMG_DENOISE_DEFAULT,
     followLive: true,
     livePreviewSrc: null,
     pendingPreviewSrc: null,
@@ -191,6 +238,8 @@ export const createGenerationSlice: StateCreator<
         usduScale: state.usduScale,
         usduSteps: state.usduSteps,
         usduDenoise: state.usduDenoise,
+        startImage: state.startImage,
+        varyStrength: state.varyStrength,
       }
       const submit = planGenerateSubmit({
         catalogReady: state.blueprintsLoaded,
@@ -208,6 +257,8 @@ export const createGenerationSlice: StateCreator<
           ...payloadInput,
           upscaleModels: state.upscaleModels,
         }),
+        needsStartImage:
+          activeDetail?.flowType === "img2img" && !varyRequest(payloadInput),
       })
       if (submit.action === "wait-catalog") {
         notifyInfo(
@@ -262,6 +313,14 @@ export const createGenerationSlice: StateCreator<
             onClick: () => void get().beginMissingModelsInstall(missing),
           },
         })
+        return
+      }
+      if (submit.action === "need-start-image") {
+        notifyInfo(
+          "Pick an image first",
+          "This blueprint starts from an image. Drop one on the prompt bar, or use Vary on a gallery image.",
+          "generate"
+        )
         return
       }
       if (submit.action === "need-prompt") {
@@ -344,6 +403,56 @@ export const createGenerationSlice: StateCreator<
         batchCount: clampBatchCount(applySet(s.batchCount, next)),
       }))
       schedulePersistImageSession()
+    },
+
+    setStartImage: (image) => {
+      const was = get().startImage
+      set({ startImage: image })
+      // Only a dropped image is ours to delete; the host also keeps one a queued
+      // Vary still reads.
+      if (was && was.sourceId === null && was.path !== image?.path) {
+        void discardTempToolImage(was.path).catch(() => {})
+      }
+    },
+
+    setVaryStrength: (strength) =>
+      set({ varyStrength: clampVaryStrength(strength) }),
+
+    fitSizeToStartImage: (path, width, height) => {
+      const { startImage, sideLength } = get()
+      if (!startImage || startImage.path !== path || startImage.fitted) return
+      if (!(width > 0) || !(height > 0)) return
+      set({ startImage: { ...startImage, fitted: true } })
+      get().applySize(aspectIdFromSize(width, height), sideLength)
+    },
+
+    handleStartImageFile: async (file) => {
+      if (!isTauri()) {
+        notifyInfo(
+          "Desktop app only",
+          "Starting from an image needs the desktop app.",
+          START_IMAGE_TOAST_ID
+        )
+        return
+      }
+      // HEIC, AVIF, a non-image or a huge file: say so now, not after the queue.
+      const problem = imageFileProblem(file)
+      if (problem) {
+        notifyError(
+          problem,
+          "Can't start from that image",
+          START_IMAGE_TOAST_ID
+        )
+        return
+      }
+      try {
+        const path = await saveTempToolImage(
+          new Uint8Array(await file.arrayBuffer())
+        )
+        get().setStartImage({ path, sourceId: null, fitted: false })
+      } catch (e) {
+        notifyHostError(e, "Can't start from that image", START_IMAGE_TOAST_ID)
+      }
     },
 
     setGenStep: (next) => set((s) => ({ genStep: applySet(s.genStep, next) })),

@@ -1,10 +1,12 @@
 //! Every shipped Blueprint in `content/blueprints` compiles to a valid graph: as the UI
-//! first opens it, with a LoRA stack, with each upscaler, and as an upscale-only graph for an
-//! existing image. Plus the compiler's error paths (missing model roles, bad manifests,
+//! first opens it, with a LoRA stack, with each upscaler, starting from an image (img2img),
+//! and as an upscale-only graph for an existing image. Plus the compiler's error paths (missing model roles, bad manifests,
 //! broken LoRA wiring).
 
 use super::graph_check::{assert_valid_graph, link_of, node_spec, nodes_of_class};
+use super::img2img::{IMG2IMG_DENOISE_DEFAULT, IMG2IMG_DENOISE_MIN};
 use super::lora::{apply_lora_stack, lora_stack};
+use super::upscale_tail::denoise_schedule_steps;
 use super::{compile, compile_upscale, synthetic_controls, RecipeArch};
 use crate::blueprints::{read_manifest, ManifestFile};
 use serde_json::{json, Value};
@@ -534,6 +536,8 @@ fn every_shipped_blueprint_compiles_an_upscale_only_graph() {
                 let mut upscale = upscale.clone();
                 upscale["sourceImage"] = json!(SOURCE);
                 values.insert("upscale".into(), upscale);
+                // The image was a Vary: the refine works on it, not on its start image.
+                values = with_img2img(values, 0.5);
                 let graph = compile_upscale(Some(&manifest), &values)
                     .unwrap_or_else(|e| panic!("{label}: {e}"));
                 assert_valid_graph(&label, &graph);
@@ -597,6 +601,191 @@ fn a_refine_without_its_blueprint_is_refused_but_a_plain_upscale_runs() {
     assert!(compile_upscale(None, &HashMap::new()).is_err());
 }
 
+/// The start image's copy in ComfyUI's input folder, as a run names it.
+const START_IMAGE: &str = "oga_img2img_start.png";
+
+/// `values` with a Vary that the run has staged: start from `START_IMAGE`, redraw `denoise`.
+fn with_img2img(mut values: HashMap<String, Value>, denoise: f64) -> HashMap<String, Value> {
+    values.insert(
+        "img2img".into(),
+        json!({ "path": "C:/gallery/start.png", "denoise": denoise, "image": START_IMAGE }),
+    );
+    values
+}
+
+/// Empty latents a txt2img graph starts from.
+const EMPTY_LATENT_CLASSES: &[&str] = &[
+    "EmptyLatentImage",
+    "EmptySD3LatentImage",
+    "EmptyFlux2LatentImage",
+];
+
+/// Check `graph` (`txt2img` compiled the same with a Vary) starts from the image: loaded,
+/// scaled and centre-cropped to the job's size, and encoded with the decode's VAE in the
+/// empty latent's place; and its sampler redraws only `denoise` of the schedule.
+fn assert_img2img(label: &str, graph: &Value, txt2img: &Value, denoise: f64) {
+    let empty: Vec<&str> = EMPTY_LATENT_CLASSES
+        .iter()
+        .flat_map(|class| nodes_of_class(txt2img, class))
+        .collect();
+    assert_eq!(empty.len(), 1, "{label}: want one empty latent in txt2img");
+    let latent = empty[0];
+    for class in EMPTY_LATENT_CLASSES {
+        assert!(
+            nodes_of_class(graph, class).is_empty(),
+            "{label}: img2img still starts from an empty {class}"
+        );
+    }
+
+    let loads: Vec<&str> = nodes_of_class(graph, "LoadImage")
+        .into_iter()
+        .filter(|id| graph[*id]["inputs"]["image"] == START_IMAGE)
+        .collect();
+    assert_eq!(
+        loads.len(),
+        1,
+        "{label}: want one LoadImage of the start image"
+    );
+    let scale = nodes_of_class(graph, "ImageScale");
+    assert_eq!(scale.len(), 1, "{label}: want one ImageScale");
+    let scale = scale[0];
+    assert_eq!(
+        link_of(graph, scale, "image"),
+        Some((loads[0], 0)),
+        "{label}"
+    );
+    for side in ["width", "height"] {
+        assert_eq!(
+            graph[scale]["inputs"][side], txt2img[latent]["inputs"][side],
+            "{label}: the start image is scaled to the job's {side}"
+        );
+    }
+    assert_eq!(graph[scale]["inputs"]["crop"], "center", "{label}");
+
+    assert_eq!(
+        class_of(graph, latent),
+        "VAEEncode",
+        "{label}: encode in place"
+    );
+    assert_eq!(
+        link_of(graph, latent, "pixels"),
+        Some((scale, 0)),
+        "{label}"
+    );
+    let decode = nodes_of_class(graph, "VAEDecode")[0];
+    assert_eq!(
+        link_of(graph, latent, "vae"),
+        link_of(graph, decode, "vae"),
+        "{label}: encode and decode with the same VAE"
+    );
+
+    let samplers: Vec<&str> = ["KSampler", "SamplerCustomAdvanced"]
+        .iter()
+        .flat_map(|class| nodes_of_class(graph, class))
+        .collect();
+    assert_eq!(samplers.len(), 1, "{label}: want one sampler");
+    let sampler = samplers[0];
+    assert_eq!(
+        link_of(graph, sampler, "latent_image"),
+        Some((latent, 0)),
+        "{label}: the sampler starts from the encoded image"
+    );
+    if class_of(graph, sampler) == "KSampler" {
+        assert_eq!(graph[sampler]["inputs"]["denoise"], denoise, "{label}");
+        assert_eq!(txt2img[sampler]["inputs"]["denoise"], 1.0, "{label}");
+        return;
+    }
+    // Custom sampling: the low-noise end of a longer schedule, so Steps still runs.
+    let (split, slot) = link_of(graph, sampler, "sigmas").unwrap();
+    assert_eq!(class_of(graph, split), "SplitSigmasDenoise", "{label}");
+    assert_eq!(slot, 1, "{label}: img2img must sample the low sigmas");
+    assert_eq!(graph[split]["inputs"]["denoise"], denoise, "{label}");
+    let (scheduler, _) = link_of(graph, split, "sigmas").unwrap();
+    assert_eq!(
+        link_of(txt2img, sampler, "sigmas").map(|(id, _)| id),
+        Some(scheduler),
+        "{label}: split the Blueprint's own scheduler"
+    );
+    let steps = txt2img[scheduler]["inputs"]["steps"].as_i64().unwrap();
+    assert_eq!(
+        graph[scheduler]["inputs"]["steps"],
+        json!(denoise_schedule_steps(steps, denoise)),
+        "{label}"
+    );
+}
+
+#[test]
+fn every_shipped_blueprint_compiles_an_img2img_graph() {
+    for id in shipped_ids() {
+        let manifest = load(&id);
+        let txt2img = compile_ok(&id, &manifest, &ui_values(&manifest));
+        for denoise in [IMG2IMG_DENOISE_MIN, 0.35, IMG2IMG_DENOISE_DEFAULT, 1.0] {
+            let label = format!("{id} img2img {denoise}");
+            let values = with_img2img(ui_values(&manifest), denoise);
+            let graph = compile_ok(&label, &manifest, &values);
+            assert_img2img(&label, &graph, &txt2img, denoise);
+        }
+    }
+}
+
+#[test]
+fn every_shipped_blueprint_varies_with_loras_and_each_upscaler() {
+    for id in shipped_ids() {
+        let manifest = load(&id);
+        let txt2img = compile_ok(&id, &manifest, &ui_values(&manifest));
+        for (name, upscale) in upscale_options() {
+            let label = format!("{id} img2img + {name}");
+            let mut values = with_img2img(ui_values(&manifest), 0.5);
+            if manifest.capabilities.loras {
+                values = with_loras(values);
+            }
+            values.insert("upscale".into(), upscale);
+            let graph = compile_ok(&label, &manifest, &values);
+            assert_img2img(&label, &graph, &txt2img, 0.5);
+            if manifest.capabilities.loras {
+                assert_lora_chain(&label, &graph);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_vary_needs_its_image_staged_and_an_img2img_blueprint_needs_a_vary() {
+    let mut manifest = load("sdxl-base");
+    let mut values = ui_values(&manifest);
+    // The Studio's request, not yet staged by the run.
+    values.insert(
+        "img2img".into(),
+        json!({ "path": "C:/gallery/start.png", "denoise": 0.5 }),
+    );
+    let err = compile(&manifest, &values).unwrap_err();
+    assert!(err.contains("not loaded into ComfyUI"), "{err}");
+    values.insert("img2img".into(), json!({ "path": "a.png", "denoise": 3 }));
+    let err = compile(&manifest, &values).unwrap_err();
+    assert!(err.contains("Vary strength must be between"), "{err}");
+
+    // An img2img Blueprint compiles like any other once it has an image.
+    manifest.flow_type = "img2img".into();
+    let txt2img = compile_ok("sdxl-base", &load("sdxl-base"), &ui_values(&manifest));
+    let graph = compile_ok(
+        "img2img",
+        &manifest,
+        &with_img2img(ui_values(&manifest), 0.5),
+    );
+    assert_img2img("img2img Blueprint", &graph, &txt2img, 0.5);
+    let err = compile(&manifest, &ui_values(&manifest)).unwrap_err();
+    assert!(err.contains("starts from an image"), "{err}");
+
+    // Its images still refine: the refine works on the image, not a start image.
+    let (_, usdu) = &upscale_options()[1];
+    let mut upscale = usdu.clone();
+    upscale["sourceImage"] = json!("in.png");
+    let mut values = ui_values(&manifest);
+    values.insert("upscale".into(), upscale);
+    let graph = compile_upscale(Some(&manifest), &values).unwrap();
+    assert_valid_graph("img2img Blueprint refine", &graph);
+}
+
 #[test]
 fn a_missing_model_role_is_an_error_on_every_arch() {
     for id in shipped_ids() {
@@ -654,9 +843,11 @@ fn rejects_unsupported_flows_and_arches() {
     let cases = [
         (
             "flowType",
-            json!("img2img"),
-            "unsupported flowType 'img2img'",
+            json!("inpaint"),
+            "unsupported flowType 'inpaint'",
         ),
+        // An img2img Blueprint with nothing to start from.
+        ("flowType", json!("img2img"), "starts from an image"),
         ("arch", json!(""), "blueprint missing arch"),
         ("arch", json!("dalle"), "unsupported arch 'dalle'"),
     ];

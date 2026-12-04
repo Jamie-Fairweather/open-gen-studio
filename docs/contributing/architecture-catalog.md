@@ -6,7 +6,7 @@ Checklist of ComfyUI graph families worth supporting as a `RecipeArch`, vs what 
 
 **How to add one:** [`adding-model-architectures.md`](./adding-model-architectures.md).
 
-**v1 scope:** `flowType: txt2img` only. Edit / video need a new flow type, not just an arch id.
+**Scope:** `flowType: txt2img`, plus img2img (Vary), which every arch runs from the same recipe. Inpaint / outpaint, edit and video need a new flow type, not just an arch id.
 
 Legend: ✅ supported · ☐ candidate · — covered by an existing arch (no separate id) · ⏸ blocked on new flow type
 

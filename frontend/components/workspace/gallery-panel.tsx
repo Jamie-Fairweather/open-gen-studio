@@ -9,6 +9,7 @@ import {
   ImageIcon,
   ListChecksIcon,
   ScalingIcon,
+  ShuffleIcon,
   SlidersHorizontalIcon,
   StarIcon,
   Trash2Icon,
@@ -69,6 +70,8 @@ type GalleryPanelProps = {
   onImageToPrompt?: (item: GalleryItem) => void
   /** Upscale or refine an image without generating it again. Pass a stable function. */
   onUpscale?: (item: GalleryItem) => void
+  /** Start the next Generate from an image (Vary). Pass a stable function. */
+  onVary?: (item: GalleryItem) => void
   /** More (older) rows exist on the host than `items` holds. */
   hasMore?: boolean
   /** Fetch the next page; resolve true when one loaded. Called as the end scrolls into view. */
@@ -127,6 +130,7 @@ type GalleryTileProps = {
   onReuseSettings: (item: GalleryItem) => void
   onImageToPrompt?: (item: GalleryItem) => void
   onUpscale?: (item: GalleryItem) => void
+  onVary?: (item: GalleryItem) => void
   onSaveAs?: (id: string) => void | Promise<void>
   /** Start dragging this tile (and the picks with it) out of the app. */
   onDragOut?: (id: string) => void
@@ -192,6 +196,7 @@ const GalleryTile = memo(function GalleryTile({
   onReuseSettings,
   onImageToPrompt,
   onUpscale,
+  onVary,
   onSaveAs,
   onDragOut,
 }: GalleryTileProps) {
@@ -355,6 +360,21 @@ const GalleryTile = memo(function GalleryTile({
               aria-label="Upscale or refine"
             >
               <ScalingIcon />
+            </Button>
+          </WithTooltip>
+        ) : null}
+        {onVary ? (
+          <WithTooltip label="Vary: start from this image">
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="default"
+              className="rounded-md shadow-md"
+              tabIndex={actionTabIndex}
+              onClick={() => onVary(item)}
+              aria-label="Vary"
+            >
+              <ShuffleIcon />
             </Button>
           </WithTooltip>
         ) : null}
@@ -580,6 +600,7 @@ export function GalleryPanel({
   onReuseSettings,
   onImageToPrompt,
   onUpscale,
+  onVary,
   hasMore = false,
   onLoadMore,
   showLive = false,
@@ -805,6 +826,7 @@ export function GalleryPanel({
         onReuseSettings={onReuseSettings}
         onImageToPrompt={onImageToPrompt}
         onUpscale={onUpscale}
+        onVary={onVary}
         onSaveAs={onSaveAs}
         onDragOut={onDragOut ? onTileDragOut : undefined}
       />

@@ -12,7 +12,9 @@ use crate::generate::{self, GenerateOutput};
 use crate::ipc::{
     GenerateParams, JobProgress, JobStage, JobStopRequest, JobUpdated, UpscaleImageParams,
 };
-use crate::prompt_tools::{self, PromptToolsResult, RunImageToPromptArgs, RunPromptEnhanceArgs};
+use crate::prompt_tools::{
+    self, PromptToolsOutput, PromptToolsResult, RunImageToPromptArgs, RunPromptEnhanceArgs,
+};
 use serde_json::Value;
 use std::any::Any;
 use std::cell::Cell;
@@ -25,8 +27,8 @@ pub(super) enum JobOutput {
     /// Generate or upscale: the gallery rows it saved (and a note when part of a batch is
     /// missing).
     Images(GenerateOutput),
-    /// Prompt Tools: the prompt it wrote.
-    Prompt(PromptToolsResult),
+    /// Prompt Tools: the prompt it wrote, and the model's reasoning when it thought first.
+    Prompt(PromptToolsOutput),
 }
 
 /// How a run ended, which decides the job's final status. The worker records it; Pause and
@@ -247,21 +249,13 @@ fn finish(app: &AppHandle, job: &Job, ending: Ending<JobOutput>) {
             log::info!("job {} saved {} image(s)", job.id, output.items.len());
             JobProgress::new(&job.id, job.kind, JobStage::Done, output.message)
         }
-        Ending::Completed(JobOutput::Prompt(result)) => {
-            // Keep the result on the job so History can show the prompt after a restart.
-            if let Some(job) = save_prompt_result(&state.db, &updated, &result) {
+        Ending::Completed(JobOutput::Prompt(output)) => {
+            // Keep the result on the job so History can show the prompt after a restart. The
+            // reasoning is not part of it: it rides only on the "done" event.
+            if let Some(job) = save_prompt_result(&state.db, &updated, &output.result) {
                 updated = job;
             }
-            let message = if result.format == "enhance" {
-                "Enhanced prompt ready"
-            } else {
-                "Prompt ready"
-            };
-            JobProgress {
-                text: Some(result.prompt.clone()),
-                result: Some(result),
-                ..JobProgress::new(&job.id, job.kind, JobStage::Done, message)
-            }
+            prompt_done(&job.id, job.kind, output)
         }
         Ending::Failed(err) => {
             log::error!("{} job {} failed: {err}", job.kind.as_str(), job.id);
@@ -278,6 +272,23 @@ fn finish(app: &AppHandle, job: &Job, ending: Ending<JobOutput>) {
     let _ = progress.emit(app);
     let _ = JobUpdated(updated).emit(app);
     emit_history_changed(app);
+}
+
+/// The "done" event of a Prompt Tools job: its prompt, its result, and the reasoning (the
+/// only place the reasoning goes).
+fn prompt_done(job_id: &str, kind: JobKind, output: PromptToolsOutput) -> JobProgress {
+    let PromptToolsOutput { result, reasoning } = output;
+    let message = if result.format == "enhance" {
+        "Enhanced prompt ready"
+    } else {
+        "Prompt ready"
+    };
+    JobProgress {
+        text: Some(result.prompt.clone()),
+        result: Some(result),
+        reasoning,
+        ..JobProgress::new(job_id, kind, JobStage::Done, message)
+    }
 }
 
 fn save_prompt_result(
@@ -425,6 +436,32 @@ mod tests {
         let done = record_ending(&t.db, &job.id, &Ending::Completed(()), Some(note)).unwrap();
         assert_eq!(done.status, JobStatus::Completed);
         assert_eq!(done.error.as_deref(), Some(note));
+    }
+
+    #[test]
+    fn the_reasoning_rides_on_the_done_event_and_is_never_saved_with_the_job() {
+        let output = PromptToolsOutput {
+            result: PromptToolsResult {
+                prompt: "A red fox in snow.".into(),
+                negative: None,
+                provider: "qwen3.5-9b".into(),
+                format: "enhance".into(),
+                target: "flux".into(),
+            },
+            reasoning: Some("The user wants a fox.".into()),
+        };
+
+        let (shared, ids) = crate::db::job_tests::shared_db_with(&[JobKind::PromptTools]);
+        let job = shared.db.lock().unwrap().get_job(&ids[0]).unwrap().unwrap();
+        let saved = save_prompt_result(&shared.db, &job, &output.result).unwrap();
+        assert!(saved.params_json.contains("A red fox in snow."));
+        assert!(!saved.params_json.contains("The user wants a fox."));
+
+        let done = prompt_done(&job.id, job.kind, output);
+        assert_eq!(done.stage, JobStage::Done);
+        assert_eq!(done.message, "Enhanced prompt ready");
+        assert_eq!(done.text.as_deref(), Some("A red fox in snow."));
+        assert_eq!(done.reasoning.as_deref(), Some("The user wants a fox."));
     }
 
     #[test]

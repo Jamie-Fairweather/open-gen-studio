@@ -27,7 +27,7 @@ pub use models::PromptToolsModelId;
 pub use run::{run_image_to_prompt, run_prompt_enhance};
 pub use sections::typescript_sections_const;
 pub use types::{
-    PromptFormat, PromptTarget, PromptToolsModels, PromptToolsResult, RunImageToPromptArgs,
-    RunPromptEnhanceArgs,
+    PromptFormat, PromptTarget, PromptToolsModels, PromptToolsOutput, PromptToolsResult,
+    RunImageToPromptArgs, RunPromptEnhanceArgs,
 };
 pub use uninstall::uninstall;

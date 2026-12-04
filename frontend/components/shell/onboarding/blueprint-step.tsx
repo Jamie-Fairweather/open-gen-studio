@@ -6,8 +6,8 @@ import {
   CatalogCardFacts,
   CatalogCardPicture,
   catalogCardClassName,
-} from "@/components/libraries/catalog-card"
-import { VramFitBadge } from "@/components/libraries/vram-fit-badge"
+} from "@/components/catalog/catalog-card"
+import { VramFitBadge } from "@/components/catalog/vram-fit-badge"
 import {
   OnboardingErrorAlert,
   OnboardingHostErrorAlert,

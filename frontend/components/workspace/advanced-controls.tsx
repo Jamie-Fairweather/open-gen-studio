@@ -3,7 +3,7 @@
 import type { RecipeArch } from "@/lib/arch"
 import { DicesIcon, HistoryIcon } from "lucide-react"
 import { useId, type Dispatch, type SetStateAction } from "react"
-import { LoraStack } from "@/components/libraries"
+import { LoraStack } from "@/components/catalog"
 import { RefineControls } from "./refine-controls"
 import { Button } from "@/components/ui/button"
 import {

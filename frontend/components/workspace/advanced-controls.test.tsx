@@ -9,7 +9,7 @@ vi.mock("@/lib/notify", async () => {
   return createNotifyMock()
 })
 vi.mock("./refine-controls", () => ({ RefineControls: () => null }))
-vi.mock("@/components/libraries", () => ({ LoraStack: () => null }))
+vi.mock("@/components/catalog", () => ({ LoraStack: () => null }))
 
 import { AdvancedControls } from "./advanced-controls"
 import type { BlueprintControl } from "@/lib/host"

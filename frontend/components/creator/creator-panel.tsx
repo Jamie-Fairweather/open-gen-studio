@@ -15,7 +15,7 @@ import {
   CatalogCardFacts,
   CatalogCardPicture,
   catalogCardClassName,
-} from "@/components/libraries/catalog-card"
+} from "@/components/catalog/catalog-card"
 import { useStudioStore } from "@/components/studio/store"
 import {
   DiscardChangesDialog,

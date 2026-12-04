@@ -6,7 +6,7 @@ import {
   BlueprintPickerDialog,
   LoraPickerDialog,
   ModelsLibraryDialog,
-} from "@/components/libraries"
+} from "@/components/catalog"
 import {
   CivitaiTokenDialog,
   GatedModelDialog,

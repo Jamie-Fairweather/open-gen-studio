@@ -70,7 +70,7 @@ vi.mock("@/components/jobs/job-queue-expand-dialog", () => ({
 vi.mock("@/components/studio/studio-upscale-dialog", () => ({
   StudioUpscaleDialog: () => <div>upscale-dialog</div>,
 }))
-vi.mock("@/components/libraries", () => ({
+vi.mock("@/components/catalog", () => ({
   BlueprintPickerDialog: (p: {
     onInstall: (id: string) => void
     onUninstall: (id: string) => void

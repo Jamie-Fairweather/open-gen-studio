@@ -121,7 +121,7 @@ vi.mock("@/components/settings", () => ({
     </div>
   ),
 }))
-vi.mock("@/components/libraries", () => ({
+vi.mock("@/components/catalog", () => ({
   DownloadsPanel: (p: {
     banner: React.ReactNode
     onPause: (id: string) => void

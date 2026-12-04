@@ -10,11 +10,11 @@ import {
   friendlyInstallStatus,
   transferLine,
   withoutTrailingPct,
-} from "@/components/libraries/download-progress"
+} from "@/components/catalog/download-progress"
 import {
   DownloadStepList,
   TransferSummary,
-} from "@/components/libraries/download-progress-view"
+} from "@/components/catalog/download-progress-view"
 import { OnboardingHostErrorAlert } from "@/components/shell/onboarding-error-alert"
 import { currentOrLatestJob, firstRunInstallProgress } from "@/lib/first-run"
 import { getBlueprint } from "@/lib/host/blueprints"

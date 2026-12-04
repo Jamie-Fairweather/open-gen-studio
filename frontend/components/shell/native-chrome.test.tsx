@@ -583,6 +583,13 @@ describe("NativeChrome shortcuts", () => {
       expect(press({ key: "p", ctrlKey: true }).defaultPrevented).toBe(true)
       expect(press({ key: "f", ctrlKey: true }).defaultPrevented).toBe(true)
       expect(press({ key: "c", ctrlKey: true }).defaultPrevented).toBe(false)
+
+      // Still blocked when a component stops the keydown from bubbling.
+      const stop = (event: Event) => event.stopPropagation()
+      document.body.addEventListener("keydown", stop)
+      expect(press({ key: "f", ctrlKey: true }).defaultPrevented).toBe(true)
+      document.body.removeEventListener("keydown", stop)
+
       unmount()
       expect(press({ key: "F5" }).defaultPrevented).toBe(false)
     } finally {

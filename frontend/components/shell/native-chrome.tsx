@@ -386,8 +386,10 @@ function NativeChrome() {
       }
     }
 
-    document.addEventListener("keydown", onKeyDown)
-    return () => document.removeEventListener("keydown", onKeyDown)
+    // Capture phase on window, so a component that stops the keydown from bubbling
+    // (menus, comboboxes) can't let the browser shortcut through.
+    window.addEventListener("keydown", onKeyDown, true)
+    return () => window.removeEventListener("keydown", onKeyDown, true)
   }, [])
 
   // Keep ContextMenu unmounted while idle — Base UI menu roots are not free.

@@ -75,10 +75,15 @@ function upsertReplayClassName(toast: {
   const k = toast.updateKey ?? 0
   if (k <= 0) return undefined
   const isEven = k % 2 === 0
+  // Shake / bounce only when motion is welcome (the text update still shows).
   if (toast.type === "error") {
-    return isEven ? "animate-toast-error-even" : "animate-toast-error-odd"
+    return isEven
+      ? "motion-safe:animate-toast-error-even"
+      : "motion-safe:animate-toast-error-odd"
   }
-  return isEven ? "animate-toast-success-even" : "animate-toast-success-odd"
+  return isEven
+    ? "motion-safe:animate-toast-success-even"
+    : "motion-safe:animate-toast-success-odd"
 }
 
 function Toasts({
@@ -156,6 +161,8 @@ function Toasts({
                 "data-expanded:data-ending-style:data-[swipe-direction=right]:transform-[translateX(calc(var(--toast-swipe-movement-x)+100%+var(--toast-inset)))_translateY(var(--toast-calc-offset-y))]",
                 "data-expanded:data-ending-style:data-[swipe-direction=up]:transform-[translateY(calc(var(--toast-swipe-movement-y)-100%-var(--toast-inset)))]",
                 "data-expanded:data-ending-style:data-[swipe-direction=down]:transform-[translateY(calc(var(--toast-swipe-movement-y)+100%+var(--toast-inset)))]",
+                // Reduced motion: fade in and out without sliding.
+                "motion-reduce:[transition:opacity_.5s,height_.15s,background-color_.5s]",
                 upsertReplayClassName(toast)
               )}
               {...toastData?.rootProps}

@@ -119,6 +119,7 @@ export function CommandInput({
   return (
     <div className="px-2.5 py-1.5">
       <AutocompleteInput
+        // eslint-disable-next-line jsx-a11y/no-autofocus -- the palette's search field takes focus when the palette opens, like a dialog's first field
         autoFocus
         className={cn(
           "border-transparent! bg-transparent! shadow-none before:hidden has-focus-visible:ring-0",

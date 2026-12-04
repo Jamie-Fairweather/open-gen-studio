@@ -261,6 +261,8 @@ export function CreatorPanel({
       <StudioPanelHeader
         title="Creator"
         description={inEditor ? editorDescription : listDescription}
+        // The card grid is wider than the editor column; line up with whichever shows.
+        maxWidth={inEditor ? undefined : LIST_MAX}
         action={
           <div className="flex shrink-0 items-center gap-2">
             {inEditor ? (
@@ -387,19 +389,20 @@ export function CreatorPanel({
                         onClick={openCreate}
                         className="flex flex-col overflow-hidden rounded-xl border border-dashed border-border/80 bg-card/40 text-left transition-colors hover:border-white/25 hover:bg-card/70"
                       >
-                        <div className="relative flex aspect-[4/3] w-full items-center justify-center bg-muted/40">
+                        {/* A button holds phrasing content only: spans, no heading. */}
+                        <span className="relative flex aspect-[4/3] w-full items-center justify-center bg-muted/40">
                           <PlusIcon className="size-10 text-muted-foreground" />
-                        </div>
-                        <div className="flex flex-1 flex-col gap-1 p-3">
-                          <h4 className="leading-tight font-medium">
+                        </span>
+                        <span className="flex flex-1 flex-col gap-1 p-3">
+                          <span className="leading-tight font-medium">
                             Create new
-                          </h4>
-                          <p className="text-xs text-muted-foreground">
+                          </span>
+                          <span className="text-xs text-muted-foreground">
                             {mode === "blueprint"
                               ? "New blueprint. Saves as Mine."
                               : "Add a LoRA pack for your stack"}
-                          </p>
-                        </div>
+                          </span>
+                        </span>
                       </button>
 
                       {mode === "blueprint"
@@ -479,6 +482,38 @@ export function CreatorPanel({
   )
 }
 
+/** Card frame. `relative` anchors the title button's whole-card hit area. */
+const CREATOR_CARD =
+  "group relative flex flex-col overflow-hidden rounded-xl border border-border bg-card text-left transition-colors hover:border-white/20 has-focus-visible:ring-[3px] has-focus-visible:ring-ring/40"
+/** Picture area of a card: decorative, so it is not a control of its own. */
+const CREATOR_CARD_THUMB =
+  "relative aspect-[4/3] w-full overflow-hidden bg-muted"
+
+/**
+ * The card's one control: a button inside its heading, named by the pack's name. Its
+ * `::after` covers the whole card, so a click anywhere (picture included) opens the pack
+ * while Tab and screen readers meet a single, named button.
+ */
+function CreatorCardTitle({
+  name,
+  onSelect,
+}: {
+  name: string
+  onSelect: () => void
+}) {
+  return (
+    <h2 className="leading-tight font-medium">
+      <button
+        type="button"
+        className="block w-full cursor-pointer truncate text-left outline-none after:absolute after:inset-0"
+        onClick={onSelect}
+      >
+        {name}
+      </button>
+    </h2>
+  )
+}
+
 function CreatorBlueprintCard({
   bp,
   onSelect,
@@ -487,18 +522,14 @@ function CreatorBlueprintCard({
   onSelect: () => void
 }) {
   return (
-    <article className="flex flex-col overflow-hidden rounded-xl border border-border bg-card text-left transition-colors hover:border-white/20">
-      <button
-        type="button"
-        className="group relative aspect-[4/3] w-full cursor-pointer overflow-hidden bg-muted text-left"
-        onClick={onSelect}
-      >
+    <article className={CREATOR_CARD}>
+      <div className={CREATOR_CARD_THUMB}>
         {bp.thumbnailPath ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
             src={packThumbnailSrc(bp.thumbnailPath)}
             alt=""
-            className="absolute inset-0 size-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+            className="absolute inset-0 size-full object-cover motion-safe:transition-transform motion-safe:duration-300 motion-safe:group-hover:scale-[1.02]"
           />
         ) : (
           <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-zinc-800 to-zinc-950">
@@ -515,13 +546,9 @@ function CreatorBlueprintCard({
             </Badge>
           ) : null}
         </div>
-      </button>
-      <button
-        type="button"
-        className="flex flex-1 flex-col gap-1 p-3 text-left"
-        onClick={onSelect}
-      >
-        <h4 className="truncate leading-tight font-medium">{bp.name}</h4>
+      </div>
+      <div className="flex flex-1 flex-col gap-1 p-3">
+        <CreatorCardTitle name={bp.name} onSelect={onSelect} />
         <p className="truncate font-mono text-[11px] text-muted-foreground">
           {bp.id}
         </p>
@@ -530,7 +557,7 @@ function CreatorBlueprintCard({
             {bp.description}
           </p>
         ) : null}
-      </button>
+      </div>
     </article>
   )
 }
@@ -548,18 +575,14 @@ function CreatorLoraCard({
       : `${pack.arches.length} arches`
 
   return (
-    <article className="flex flex-col overflow-hidden rounded-xl border border-border bg-card text-left transition-colors hover:border-white/20">
-      <button
-        type="button"
-        className="group relative aspect-[4/3] w-full cursor-pointer overflow-hidden bg-muted text-left"
-        onClick={onSelect}
-      >
+    <article className={CREATOR_CARD}>
+      <div className={CREATOR_CARD_THUMB}>
         {pack.thumbnailPath ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
             src={packThumbnailSrc(pack.thumbnailPath)}
             alt=""
-            className="absolute inset-0 size-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+            className="absolute inset-0 size-full object-cover motion-safe:transition-transform motion-safe:duration-300 motion-safe:group-hover:scale-[1.02]"
           />
         ) : (
           <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-zinc-800 to-zinc-950">
@@ -576,20 +599,16 @@ function CreatorLoraCard({
             </Badge>
           ) : null}
         </div>
-      </button>
-      <button
-        type="button"
-        className="flex flex-1 flex-col gap-1 p-3 text-left"
-        onClick={onSelect}
-      >
-        <h4 className="truncate leading-tight font-medium">{pack.name}</h4>
+      </div>
+      <div className="flex flex-1 flex-col gap-1 p-3">
+        <CreatorCardTitle name={pack.name} onSelect={onSelect} />
         <p className="truncate font-mono text-[11px] text-muted-foreground">
           {pack.id}
         </p>
         <p className="font-mono text-[11px] text-muted-foreground">
           {pack.variantsReady}/{pack.variantCount} files
         </p>
-      </button>
+      </div>
     </article>
   )
 }

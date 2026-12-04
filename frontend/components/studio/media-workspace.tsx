@@ -53,7 +53,7 @@ export function MediaWorkspace() {
   return (
     <>
       <div
-        className="absolute inset-0 flex flex-col transition-[left,right] duration-300 ease-out"
+        className="absolute inset-0 flex flex-col transition-[left,right] duration-300 ease-out motion-reduce:transition-none"
         style={{
           left: stage.stageInsetLeft,
           right: stage.stageInsetRight,

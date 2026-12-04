@@ -27,6 +27,11 @@ type StudioPanelHeaderProps = {
   title: string
   description?: ReactNode
   action?: ReactNode
+  /**
+   * Max-width class for the header row. Defaults to STUDIO_PANEL_MAX; a panel whose body is
+   * wider (a card grid) passes its own so the title lines up with the content below.
+   */
+  maxWidth?: string
 }
 
 /** Title/description row locked to the shared panel gutters and max-width. */
@@ -34,6 +39,7 @@ export function StudioPanelHeader({
   title,
   description,
   action,
+  maxWidth = STUDIO_PANEL_MAX,
 }: StudioPanelHeaderProps) {
   return (
     <header
@@ -45,7 +51,7 @@ export function StudioPanelHeader({
       <div
         className={cn(
           "mx-auto flex w-full items-center justify-between gap-3",
-          STUDIO_PANEL_MAX
+          maxWidth
         )}
       >
         <div className="min-w-0">

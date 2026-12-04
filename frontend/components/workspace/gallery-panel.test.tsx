@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { GalleryItem } from "@/lib/host"
+import { expectNoAxeViolations } from "@/test/axe"
 
 vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (p: string) => `asset://${p}`,
@@ -327,6 +328,13 @@ describe("GalleryPanel highlight", () => {
     fireEvent.click(tileButtons(container)[0]!)
     expect(onSelect).toHaveBeenCalledWith("g0")
     expect(onSelect).not.toHaveBeenCalledWith(null)
+  })
+
+  it("has no axe violations, open or closed", async () => {
+    const { rerender } = render(panel(rows(6), { selectedId: "g1" }))
+    await expectNoAxeViolations()
+    rerender(panel(rows(6), { open: false }))
+    await expectNoAxeViolations()
   })
 })
 

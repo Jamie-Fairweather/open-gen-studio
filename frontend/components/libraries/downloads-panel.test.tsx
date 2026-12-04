@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { DownloadJobView, DownloadSnapshot } from "@/lib/host"
+import { expectNoAxeViolations } from "@/test/axe"
 import { DownloadsPanel } from "./downloads-panel"
 
 function job(partial: Partial<DownloadJobView> = {}): DownloadJobView {
@@ -51,6 +52,23 @@ describe("DownloadsPanel", () => {
     expect(
       screen.queryByRole("button", { name: /Choose a blueprint/i })
     ).toBeNull()
+  })
+
+  it("has no axe violations with a job running and one queued", async () => {
+    render(
+      <DownloadsPanel
+        snapshot={{
+          active: job(),
+          paused: [],
+          queued: [job({ id: "j2", title: "Next", status: "queued" })],
+          history: [],
+        }}
+        onPause={() => {}}
+        onResume={() => {}}
+        onCancel={() => {}}
+      />
+    )
+    await expectNoAxeViolations()
   })
 
   it("status lines for active/queued/history combinations", () => {

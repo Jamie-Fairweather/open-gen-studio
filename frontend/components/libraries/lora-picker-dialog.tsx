@@ -45,6 +45,7 @@ import {
   type LoraVariantInfo,
 } from "@/lib/host"
 import { cn } from "@/lib/utils"
+import { CatalogCardThumbnail } from "./catalog-card-thumbnail"
 
 type LoraPickerDialogProps = {
   open: boolean
@@ -381,38 +382,27 @@ function LoraCard({
           : "border-border hover:border-white/20"
       )}
     >
-      <button
-        type="button"
-        className="group relative aspect-[4/3] w-full cursor-pointer overflow-hidden bg-muted text-left"
-        onClick={onSelect}
-      >
-        {pack.thumbnailPath ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={packThumbnailSrc(pack.thumbnailPath)}
-            alt=""
-            className="absolute inset-0 size-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
-          />
-        ) : (
-          <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-zinc-800 to-zinc-950">
-            <LayersIcon className="size-10 text-muted-foreground opacity-40 transition-opacity group-hover:opacity-70" />
-          </div>
-        )}
-        <div className="absolute inset-x-0 bottom-0 flex flex-wrap gap-1.5 p-2">
-          <Badge
-            variant="secondary"
-            className="rounded-md bg-black/55 text-[10px] text-white backdrop-blur-sm"
-          >
-            {archLabel}
-          </Badge>
-          <Badge
-            variant="secondary"
-            className="rounded-md bg-black/55 text-[10px] text-white backdrop-blur-sm"
-          >
-            {catalogOriginLabel(pack.source)}
-          </Badge>
-        </div>
-      </button>
+      <CatalogCardThumbnail
+        src={pack.thumbnailPath ? packThumbnailSrc(pack.thumbnailPath) : null}
+        fallbackIcon={LayersIcon}
+        onSelect={onSelect}
+        badges={
+          <>
+            <Badge
+              variant="secondary"
+              className="rounded-md bg-black/55 text-[10px] text-white backdrop-blur-sm"
+            >
+              {archLabel}
+            </Badge>
+            <Badge
+              variant="secondary"
+              className="rounded-md bg-black/55 text-[10px] text-white backdrop-blur-sm"
+            >
+              {catalogOriginLabel(pack.source)}
+            </Badge>
+          </>
+        }
+      />
 
       <div className="flex flex-1 flex-col gap-2 p-3">
         <div className="min-w-0">

@@ -105,7 +105,7 @@ export function DownloadsPanel({
                   0 B / -
                 </p>
               </div>
-              <TransferRail value={0} idle />
+              <TransferRail value={0} label="Download progress" idle />
               <p className="font-mono text-[11px] text-muted-foreground/80">
                 Waiting for a model download
               </p>

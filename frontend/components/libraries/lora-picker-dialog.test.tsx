@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { listBrokenLoras, type LoraPack } from "@/lib/host"
+import { expectNoAxeViolations } from "@/test/axe"
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
@@ -501,5 +502,46 @@ describe("LoraPickerDialog", () => {
     expect(
       screen.queryByRole("region", { name: "LoRA packs that can't load" })
     ).toBeNull()
+  })
+})
+
+describe("LoraPickerDialog accessibility", () => {
+  const twoCards = (onSelect = vi.fn()) => (
+    <LoraPickerDialog
+      open
+      onOpenChange={() => {}}
+      packs={[
+        pack({ id: "alpha", name: "Alpha", thumbnailPath: "/t.png" }),
+        pack({ id: "beta", name: "Beta" }),
+      ]}
+      arch="flux"
+      onSelect={onSelect}
+      onInstall={() => {}}
+      onUninstall={() => {}}
+    />
+  )
+
+  it("gives each card only named buttons, no nameless picture button", async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+    render(twoCards(onSelect))
+    const card = screen
+      .getByRole("heading", { level: 4, name: "Alpha" })
+      .closest("article")!
+    const buttons = within(card).getAllByRole("button")
+    expect(buttons.map((b) => b.textContent)).toEqual(["Add", "Install"])
+    for (const button of buttons) expect(button).toHaveAccessibleName()
+
+    // The picture stays a mouse shortcut for Add, out of the accessibility tree.
+    const picture = card.querySelector("img")!
+    expect(picture.closest("[aria-hidden]")).not.toBeNull()
+    await user.click(picture)
+    expect(onSelect).toHaveBeenCalledWith("alpha")
+  })
+
+  it("has no axe violations", async () => {
+    render(twoCards())
+    await waitFor(() => expect(listBrokenLoras).toHaveBeenCalled())
+    await expectNoAxeViolations()
   })
 })

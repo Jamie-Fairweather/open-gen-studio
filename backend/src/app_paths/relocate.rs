@@ -7,7 +7,7 @@
 //! half-written ones) and the new folder are removed, and the old library is left as
 //! it was.
 
-use super::{paths_equal, DataDirProgress, DataDirStage, MIGRATE_NAMES};
+use super::{library_entry, paths_equal, DataDirProgress, DataDirStage, MIGRATE_NAMES};
 use crate::blueprints::format_bytes;
 use std::fs;
 use std::io::{self, Read, Write};
@@ -101,7 +101,10 @@ pub(super) fn plan_move(from: &Path, to: &Path) -> Result<MovePlan, String> {
 
     let mut entries = Vec::new();
     for &name in MIGRATE_NAMES {
-        let path = from.join(name);
+        // Never the user's own folders (a home-folder library's `downloads`).
+        let Some(path) = library_entry(from, name) else {
+            continue;
+        };
         let Ok(meta) = fs::metadata(&path) else {
             continue;
         };

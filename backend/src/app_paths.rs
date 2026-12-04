@@ -276,17 +276,88 @@ fn is_drive_root(path: &Path) -> bool {
         || fs::canonicalize(path).is_ok_and(|resolved| resolved.parent().is_none())
 }
 
-/// Refuse a whole drive as the library folder. The library would mix with
-/// everything else on the drive, and moving or cleaning it up would touch that too.
-fn ensure_not_drive_root(path: &Path) -> Result<(), String> {
-    if is_drive_root(path) {
-        return Err(format!(
+/// Names besides the library's own entries ([`MIGRATE_NAMES`]) that may sit in a library
+/// folder: the pointer and the list of old copies (the locator is the library on older
+/// installs), and the files Windows and macOS add to folders they show.
+const OTHER_LIBRARY_NAMES: &[&str] = &[
+    POINTER_FILE,
+    leftovers::LEFTOVERS_FILE,
+    "desktop.ini",
+    "Thumbs.db",
+    ".DS_Store",
+];
+
+/// True when a file or folder called `name` belongs in a library folder: one of the names
+/// the app keeps there, or the temp file of an atomic write of one.
+fn is_library_name(name: &str) -> bool {
+    let name = name.strip_suffix(".tmp").unwrap_or(name);
+    MIGRATE_NAMES
+        .iter()
+        .chain(OTHER_LIBRARY_NAMES)
+        .any(|own| own.eq_ignore_ascii_case(name))
+}
+
+/// Names in `folder` that don't belong in a library folder, sorted (none when the folder is
+/// missing or can't be listed).
+fn other_entries(folder: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| !is_library_name(name))
+        .collect();
+    names.sort();
+    names
+}
+
+/// Why `folder` can't be the library folder, given the user's own `user_folders`; `None`
+/// when it can. The app finds, moves, counts and deletes its files in the library by name,
+/// so the folder must hold nothing else: not a whole drive, not one of the user's own
+/// folders or one holding them (a home-folder library's `downloads` is the user's
+/// Downloads), and no other files. An empty folder, a missing one and an existing library
+/// are fine.
+fn library_folder_problem(folder: &Path, user_folders: &[PathBuf]) -> Option<String> {
+    let suggestion = folder.join(APP_DATA_FOLDER);
+    if is_drive_root(folder) {
+        return Some(format!(
             "{} is a whole drive. Pick a folder on it instead, for example {}.",
-            path.display(),
-            path.join(APP_DATA_FOLDER).display()
+            folder.display(),
+            suggestion.display()
         ));
     }
-    Ok(())
+    if holds_any(folder, user_folders) {
+        return Some(format!(
+            "{} holds your own files, like Documents or Downloads. Pick a folder just for \
+             the library, for example {}.",
+            folder.display(),
+            suggestion.display()
+        ));
+    }
+    let others = other_entries(folder);
+    if others.is_empty() {
+        return None;
+    }
+    const SHOWN: usize = 3;
+    let mut listed = others[..others.len().min(SHOWN)].join(", ");
+    if others.len() > SHOWN {
+        listed.push_str(", …");
+    }
+    Some(format!(
+        "{} already has other files in it ({listed}). Pick an empty folder, for example {}.",
+        folder.display(),
+        suggestion.display()
+    ))
+}
+
+/// Refuse `folder` as the library folder unless it is a folder of its own (see
+/// [`library_folder_problem`]): the message says why and suggests a subfolder.
+fn ensure_library_folder(folder: &Path) -> Result<(), String> {
+    match library_folder_problem(folder, &user_folders()) {
+        Some(problem) => Err(problem),
+        None => Ok(()),
+    }
 }
 
 fn pointer_path(locator: &Path) -> PathBuf {
@@ -370,6 +441,16 @@ fn holds_any(path: &Path, folders: &[PathBuf]) -> bool {
 /// `downloads` entry that is the user's Downloads folder.
 pub(crate) fn holds_user_folder(path: &Path) -> bool {
     holds_any(path, &user_folders())
+}
+
+/// `root/name` for one of the library's own entries ([`MIGRATE_NAMES`]), or `None` when
+/// that path is (or holds) one of the user's own folders. A library folder is refused when
+/// it holds them ([`library_folder_problem`]), but an older version let the library be the
+/// home folder, whose `downloads` entry is the user's Downloads: a move, the Storage count
+/// and clean-ups must never touch that.
+pub(crate) fn library_entry(root: &Path, name: &str) -> Option<PathBuf> {
+    let path = root.join(name);
+    (!holds_user_folder(&path)).then_some(path)
 }
 
 pub(crate) fn paths_equal(a: &Path, b: &Path) -> bool {
@@ -467,12 +548,13 @@ pub fn use_default_data_dir(locator: &Path) -> Result<PathBuf, String> {
 }
 
 /// Startup recovery: open the library in `folder` (e.g. the drive came back under a
-/// new letter). Nothing is moved; an empty folder starts a new library there.
+/// new letter). Nothing is moved; an empty folder starts a new library there. A folder
+/// that isn't one of its own ([`library_folder_problem`]) is refused.
 pub fn use_existing_data_dir(locator: &Path, folder: &Path) -> Result<PathBuf, String> {
     if !folder.is_absolute() {
         return Err("Data directory must be an absolute path".into());
     }
-    ensure_not_drive_root(folder)?;
+    ensure_library_folder(folder)?;
     if !folder.is_dir() {
         return Err(format!("Folder not found: {}", folder.display()));
     }
@@ -521,6 +603,7 @@ fn dir_has_migrate_payload(root: &Path) -> bool {
 /// Where a Default (`None`) or custom confirm will actually write.
 /// The Tauri command's "are we moving?" check must use this — not `locator_dir`.
 /// Under MSIX, Default is `%USERPROFILE%\Open Gen Studio`, not the Packages path.
+/// A custom folder that isn't one of its own ([`library_folder_problem`]) is refused.
 pub fn set_data_dir_destination(
     locator: &Path,
     requested: Option<&Path>,
@@ -531,7 +614,7 @@ pub fn set_data_dir_destination(
             if !p.is_absolute() {
                 return Err("Data directory must be an absolute path".into());
             }
-            ensure_not_drive_root(p)?;
+            ensure_library_folder(p)?;
             Ok(p.to_path_buf())
         }
     }
@@ -601,7 +684,8 @@ pub fn set_data_dir(app: &AppHandle, requested: Option<&Path>) -> Result<SetData
     })
 }
 
-/// Ask the user for a library folder. A whole drive is refused with a message.
+/// Ask the user for a library folder. A whole drive, one of the user's own folders or a
+/// folder with other files in it is refused with a message ([`library_folder_problem`]).
 pub fn pick_data_dir(app: &AppHandle) -> Result<Option<String>, String> {
     let start = app_data_dir(app).or_else(|_| locator_dir(app))?;
     let picked = rfd::FileDialog::new()
@@ -611,7 +695,7 @@ pub fn pick_data_dir(app: &AppHandle) -> Result<Option<String>, String> {
     let Some(picked) = picked else {
         return Ok(None);
     };
-    ensure_not_drive_root(&picked)?;
+    ensure_library_folder(&picked)?;
     Ok(Some(picked.to_string_lossy().into_owned()))
 }
 
@@ -962,6 +1046,101 @@ mod tests {
         // The temp folder (inside the real home) holds none of the user's folders.
         assert!(!holds_user_folder(&base.join("models")));
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn only_a_folder_of_its_own_can_be_the_library() {
+        let base = tmp("library-folder");
+        let home = base.join("me");
+        let downloads = home.join("Downloads");
+        fs::create_dir_all(&downloads).unwrap();
+        touch_file(&home.join("notes.txt"));
+        let folders = vec![home.clone(), downloads.clone()];
+
+        // Missing, empty, or holding nothing but a library (and what the app and the OS
+        // keep beside it): fine.
+        assert_eq!(library_folder_problem(&base.join("new"), &folders), None);
+        let empty = base.join("empty");
+        fs::create_dir_all(&empty).unwrap();
+        assert_eq!(library_folder_problem(&empty, &folders), None);
+        let library = base.join("library");
+        fs::create_dir_all(library.join("models")).unwrap();
+        for name in [
+            "open-gen-studio.db",
+            "remote-size-cache.json.tmp",
+            POINTER_FILE,
+            leftovers::LEFTOVERS_FILE,
+            "desktop.ini",
+        ] {
+            touch_file(&library.join(name));
+        }
+        assert_eq!(library_folder_problem(&library, &folders), None);
+
+        // The home folder, a folder holding it, and one of the user's own folders.
+        for folder in [&home, &base, &downloads] {
+            let err = library_folder_problem(folder, &folders).unwrap();
+            assert!(err.contains("holds your own files"), "{err}");
+            let suggestion = folder.join(APP_DATA_FOLDER).display().to_string();
+            assert!(err.contains(&suggestion), "{err}");
+        }
+
+        // Any other folder with unrelated files: refused, naming a few of them.
+        let stuff = base.join("stuff");
+        for name in ["a.jpg", "b.txt", "c", "d.png"] {
+            touch_file(&stuff.join(name));
+        }
+        fs::create_dir_all(stuff.join("models")).unwrap();
+        let err = library_folder_problem(&stuff, &folders).unwrap();
+        assert!(
+            err.contains("already has other files in it (a.jpg, b.txt, c, …)"),
+            "{err}"
+        );
+        assert!(
+            err.contains(&stuff.join(APP_DATA_FOLDER).display().to_string()),
+            "{err}"
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn folders_with_other_files_are_never_pointed_at() {
+        let loc = tmp("other-files-loc");
+        let stuff = tmp("other-files");
+        touch_file(&stuff.join("holiday.jpg"));
+        let err = set_data_dir_destination(&loc, Some(&stuff)).unwrap_err();
+        assert!(err.contains("holiday.jpg"), "{err}");
+        let err = use_existing_data_dir(&loc, &stuff).unwrap_err();
+        assert!(err.contains("Pick an empty folder"), "{err}");
+        assert!(read_pointer(&loc).is_none());
+
+        // Its suggested subfolder is fine.
+        let sub = stuff.join(APP_DATA_FOLDER);
+        assert_eq!(set_data_dir_destination(&loc, Some(&sub)).unwrap(), sub);
+        let _ = fs::remove_dir_all(&loc);
+        let _ = fs::remove_dir_all(&stuff);
+    }
+
+    #[test]
+    fn library_entries_are_never_the_users_own_folders() {
+        let lib = tmp("entries");
+        assert_eq!(library_entry(&lib, "models"), Some(lib.join("models")));
+        assert_eq!(
+            library_entry(&lib, "downloads"),
+            Some(lib.join("downloads"))
+        );
+        // A library an older version left in the home folder: its `downloads` entry is the
+        // user's Downloads, which a move, the Storage count and clean-ups must skip. Only
+        // paths are compared; nothing in the home folder is read.
+        if let Some(home) = dirs::home_dir() {
+            assert_eq!(library_entry(&home, "models"), Some(home.join("models")));
+            if dirs::download_dir().is_some_and(|d| d == home.join("Downloads")) {
+                assert_eq!(library_entry(&home, "Downloads"), None);
+                // Windows names ignore case: the library's `downloads` is that folder.
+                #[cfg(windows)]
+                assert_eq!(library_entry(&home, "downloads"), None);
+            }
+        }
+        let _ = fs::remove_dir_all(&lib);
     }
 
     #[test]

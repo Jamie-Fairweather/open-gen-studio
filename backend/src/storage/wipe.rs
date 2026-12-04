@@ -94,9 +94,9 @@ pub(crate) fn plan(bases: &Bases) -> Plan {
     let library = app_paths::resolve_data_dir(&locator);
     let library_entries = MIGRATE_NAMES
         .iter()
-        .map(|name| library.join(name))
         // A library picked as the home folder must never lose the user's Downloads.
-        .filter(|p| p.symlink_metadata().is_ok() && !app_paths::holds_user_folder(p))
+        .filter_map(|name| app_paths::library_entry(&library, name))
+        .filter(|p| p.symlink_metadata().is_ok())
         .collect();
     let short_home = bases.short_home.clone();
     let short_trees = comfy::external_portable_trees(

@@ -383,15 +383,23 @@ pub(crate) fn entry_ready(installed: &InstalledModels, entry: &CatalogEntry) -> 
         .all(|f| installed.file_ready(&f.rel_path(), f.url))
 }
 
-/// The rows with any of their files on disk as the very download the ledger recorded (a
-/// partial style install counts, so Settings > Storage can free it).
+/// The rows Settings > Storage lists: each installed row, and each partial one with a file
+/// on disk as the very download the ledger recorded, so it can be freed. A file another
+/// installed row also lists (the shared ViT-H encoder) does not make a row partial: its
+/// Uninstall would keep that file, so the row could never leave the list.
 pub(crate) fn installed_entries(installed: &InstalledModels) -> Vec<&'static CatalogEntry> {
+    let ready: Vec<&CatalogEntry> = CATALOG
+        .iter()
+        .filter(|e| entry_ready(installed, e))
+        .collect();
     CATALOG
         .iter()
         .filter(|e| {
-            e.files
-                .iter()
-                .any(|f| installed.recorded_download(&f.rel_path()).is_some())
+            ready.iter().any(|r| r.id == e.id)
+                || e.files.iter().any(|f| {
+                    installed.recorded_download(&f.rel_path()).is_some()
+                        && !ready.iter().any(|r| r.files.contains(f))
+                })
         })
         .collect()
 }
@@ -640,6 +648,46 @@ mod tests {
                 assert!(!key.is_empty());
             }
         }
+    }
+
+    #[test]
+    fn storage_lists_installed_and_partial_rows_but_not_one_held_by_a_shared_file() {
+        let root = crate::user_packs::tests::temp_root("control-models-installed");
+        let download = |f: &ModelFile| {
+            let path = root.join(f.rel_path());
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"w").unwrap();
+            crate::db::ModelAsset {
+                rel_path: crate::db::asset_key(f.rel_path().to_str().unwrap()).unwrap(),
+                url: f.url.into(),
+                size: 1,
+                sha256: None,
+                completed_at: 1,
+            }
+        };
+        let ids = |rows: Vec<crate::db::ModelAsset>| -> Vec<&str> {
+            installed_entries(&InstalledModels::new(root.clone(), rows))
+                .into_iter()
+                .map(|e| e.id)
+                .collect()
+        };
+        assert!(ids(Vec::new()).is_empty());
+        // SDXL's IP-Adapter is installed: the SD 1.5 row shares only its encoder.
+        let sdxl = vec![download(&IPADAPTER_PLUS_SDXL), download(&CLIP_VISION_VIT_H)];
+        assert_eq!(ids(sdxl.clone()), ["style-ipadapter-sdxl"]);
+        // Both installed: both listed.
+        let mut both = sdxl;
+        both.push(download(&IPADAPTER_PLUS_SD15));
+        assert_eq!(ids(both), ["style-ipadapter-sd15", "style-ipadapter-sdxl"]);
+        // A partial install (Redux without its encoder) is listed, so it can be freed;
+        // so is the encoder alone once no installed row holds it.
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(ids(vec![download(&FLUX_REDUX)]), ["style-flux-redux"]);
+        assert_eq!(
+            ids(vec![download(&CLIP_VISION_VIT_H)]),
+            ["style-ipadapter-sd15", "style-ipadapter-sdxl"]
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

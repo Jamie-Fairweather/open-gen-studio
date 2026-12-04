@@ -319,7 +319,8 @@ fn extras(app: &AppHandle) -> Result<Vec<StorageExtra>, String> {
 /// The extras to list, given the ledger `installed` and where the SUPIR node is installed
 /// (`supir_node`, whether or not it is there):
 /// - each upscaler whose weights are installed;
-/// - each ControlNet or style reference row with any of its downloads on disk;
+/// - each ControlNet or style reference row that is installed, or partly installed with a
+///   download no installed row shares ([`crate::control_models::installed_entries`]);
 /// - the SUPIR node when it is on disk with no SUPIR model installed (a SUPIR model's own
 ///   Uninstall takes it otherwise);
 /// - the Prompt Tools model while any of its recorded downloads is on disk, so a partial
@@ -347,8 +348,8 @@ fn extra_rows(installed: &InstalledModels, supir_node: Option<&Path>) -> Vec<Sto
             });
         }
     }
-    // ControlNet and style reference models: any of a row's recorded downloads on disk (a
-    // shared encoder counts for each row that lists it; Uninstall keeps it while another needs it).
+    // ControlNet and style reference models: installed rows and partial ones. A shared
+    // encoder counts in the size of each installed row that lists it.
     for entry in crate::control_models::installed_entries(installed) {
         rows.push(StorageExtra {
             spec: DownloadSpec::ControlModel {

@@ -6,7 +6,7 @@ import {
   RefreshCwIcon,
   XIcon,
 } from "lucide-react"
-import { useEffect, useRef, type ChangeEvent } from "react"
+import { useEffect, useId, useRef, type ChangeEvent } from "react"
 import { Button } from "@/components/ui/button"
 import {
   Frame,
@@ -117,6 +117,7 @@ export function ControlNetControls({
   disabled = false,
 }: ControlNetControlsProps) {
   const fileRef = useRef<HTMLInputElement>(null)
+  const preprocessLabelId = useId()
   const family = controlNetFamily(arch)
   const pick = () => fileRef.current?.click()
 
@@ -273,7 +274,7 @@ export function ControlNetControls({
                 <div className="mt-1 flex items-start justify-between gap-2">
                   <div className="flex flex-col gap-0.5">
                     <span
-                      id="controlnet-preprocess-label"
+                      id={preprocessLabelId}
                       className="text-xs text-foreground"
                     >
                       Make it from a photo
@@ -286,7 +287,7 @@ export function ControlNetControls({
                     checked={preprocess}
                     onCheckedChange={onPreprocessChange}
                     disabled={disabled}
-                    aria-labelledby="controlnet-preprocess-label"
+                    aria-labelledby={preprocessLabelId}
                   />
                 </div>
               ) : null}

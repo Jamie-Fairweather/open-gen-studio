@@ -25,6 +25,7 @@ describe("planGenerateSubmit", () => {
         catalogReady: false,
         blueprintId: "bp1",
         installed: true,
+        detailState: "ready",
         prompt: "cat",
       })
     ).toEqual({ action: "wait-catalog" })
@@ -33,6 +34,7 @@ describe("planGenerateSubmit", () => {
         catalogReady: true,
         blueprintId: null,
         installed: false,
+        detailState: "ready",
         prompt: "cat",
       })
     ).toEqual({ action: "pick-blueprint" })
@@ -43,6 +45,7 @@ describe("planGenerateSubmit", () => {
         installed: false,
         modelsReady: 0,
         modelCount: 2,
+        detailState: "ready",
         prompt: "cat",
       })
     ).toEqual({ action: "install-first" })
@@ -51,6 +54,7 @@ describe("planGenerateSubmit", () => {
         catalogReady: true,
         blueprintId: "bp1",
         installed: false,
+        detailState: "ready",
         prompt: "cat",
       })
     ).toEqual({ action: "install-first" })
@@ -59,6 +63,7 @@ describe("planGenerateSubmit", () => {
         catalogReady: true,
         blueprintId: "bp1",
         installed: true,
+        detailState: "ready",
         prompt: "  ",
       })
     ).toEqual({ action: "need-prompt" })
@@ -67,6 +72,7 @@ describe("planGenerateSubmit", () => {
         catalogReady: true,
         blueprintId: "bp1",
         installed: true,
+        detailState: "ready",
         prompt: "cat",
       })
     ).toEqual({ action: "submit", blueprintId: "bp1" })
@@ -77,9 +83,25 @@ describe("planGenerateSubmit", () => {
         installed: false,
         modelsReady: 0,
         modelCount: 0,
+        detailState: "ready",
         prompt: "cat",
       })
     ).toEqual({ action: "submit", blueprintId: "bp1" })
+  })
+
+  it("holds Generate until the Blueprint's detail is loaded, retrying a failed load", () => {
+    const base = {
+      catalogReady: true,
+      blueprintId: "bp1",
+      installed: true,
+      prompt: "cat",
+    }
+    expect(planGenerateSubmit({ ...base, detailState: "loading" })).toEqual({
+      action: "wait-detail",
+    })
+    expect(planGenerateSubmit({ ...base, detailState: "failed" })).toEqual({
+      action: "retry-detail",
+    })
   })
 })
 

@@ -13,6 +13,11 @@ export type PlanGenerateSubmitInput = {
   installed: boolean
   modelsReady?: number
   modelCount?: number
+  /**
+   * Whether the selected Blueprint's detail is loaded into the controls.
+   * Until it is, the controls (steps, CFG, size, LoRAs) belong to another one.
+   */
+  detailState: "ready" | "loading" | "failed"
   prompt: string
 }
 
@@ -21,6 +26,8 @@ export type PlanGenerateSubmitResult =
   | { action: "wait-catalog" }
   | { action: "pick-blueprint" }
   | { action: "install-first" }
+  | { action: "wait-detail" }
+  | { action: "retry-detail" }
   | { action: "need-prompt" }
   | { action: "submit"; blueprintId: string }
 

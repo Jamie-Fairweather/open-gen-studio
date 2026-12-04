@@ -66,17 +66,19 @@ pub(super) fn env_token() -> Option<(&'static str, String)> {
     (!token.is_empty()).then(|| (ENV_VAR, token.to_string()))
 }
 
-/// Remove `token` query params so API keys never land in manifests / UI fields.
+/// Remove `token` query params (any case, as [`super::redact`] does) so API keys never land
+/// in manifests / UI fields.
 pub fn strip_token(url: &str) -> String {
     let Ok(mut parsed) = url::Url::parse(url.trim()) else {
         return url.to_string();
     };
-    if !parsed.query_pairs().any(|(k, _)| k == "token") {
+    let is_token = |key: &str| key.eq_ignore_ascii_case("token");
+    if !parsed.query_pairs().any(|(k, _)| is_token(&k)) {
         return parsed.to_string();
     }
     let pairs: Vec<(String, String)> = parsed
         .query_pairs()
-        .filter(|(k, _)| k != "token")
+        .filter(|(k, _)| !is_token(k))
         .map(|(k, v)| (k.into_owned(), v.into_owned()))
         .collect();
     if pairs.is_empty() {
@@ -717,6 +719,20 @@ mod tests {
         assert!(!needs_version_pin(
             "https://huggingface.co/org/repo/resolve/main/x.safetensors"
         ));
+    }
+
+    #[test]
+    fn a_token_is_stripped_whatever_its_case() {
+        for key in ["token", "Token", "TOKEN"] {
+            let url =
+                format!("https://civitai.com/api/download/models/456?{key}=s3cret&type=Model");
+            let stripped = strip_token(&url);
+            assert_eq!(
+                stripped,
+                "https://civitai.com/api/download/models/456?type=Model"
+            );
+            assert_eq!(stripped, super::super::redact(&url), "{key}");
+        }
     }
 
     #[test]

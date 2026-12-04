@@ -1,6 +1,7 @@
 use crate::commands::AppState;
 use crate::db::{Db, DownloadStatus, DownloadStepKind, DownloadStepRow};
 use crate::download::{JobControl, StepError};
+use crate::notify;
 use crate::providers;
 use crate::relocating;
 use std::any::Any;
@@ -50,9 +51,9 @@ struct BusyGuard;
 
 impl BusyGuard {
     /// `None` while a data-folder move holds the gate: queued jobs stay queued.
-    fn enter() -> Option<Self> {
+    fn enter(host: &dyn WorkerHost) -> Option<Self> {
         let mut busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
-        if relocating::is_held() {
+        if host.gate_held() {
             return None;
         }
         *busy = true;
@@ -79,19 +80,96 @@ pub(crate) fn notify_worker() {
     }
 }
 
+/// What the download worker needs from the app: the library, the screens, each row's hooks
+/// and the real steps. The app passes [`AppWorker`]; tests pass a fake, so picking, running
+/// and finishing a job is checked without a Tauri app.
+pub(crate) trait WorkerHost {
+    /// The library.
+    fn db(&self) -> &Mutex<Db>;
+
+    /// True while a data-folder move holds the relocating gate: the worker takes no job.
+    fn gate_held(&self) -> bool;
+
+    /// Send the download queue to the screens.
+    fn snapshot(&self);
+
+    /// Probe the sizes of a started job's downloads, so its combined % is right.
+    fn seed_totals(&self, job_id: &str);
+
+    /// The steps that run job `job_id`, stopping when `control` asks.
+    fn steps<'a>(&'a self, job_id: &'a str, control: &'a JobControl) -> Box<dyn StepRunner + 'a>;
+
+    /// [`CatalogRow::on_start`].
+    fn row_started(&self, row: &dyn CatalogRow);
+
+    /// [`CatalogRow::on_end`].
+    fn row_ended(&self, row: &dyn CatalogRow, end: &JobEnd);
+
+    /// [`CatalogRow::on_done`].
+    fn row_done(&self, row: &dyn CatalogRow, end: &JobEnd);
+
+    /// [`notify::install_ended`].
+    fn install_ended(&self, ended: Option<(&str, bool)>, queue_empty: bool);
+}
+
+/// The real [`WorkerHost`].
+struct AppWorker {
+    app: AppHandle,
+}
+
+impl WorkerHost for AppWorker {
+    fn db(&self) -> &Mutex<Db> {
+        &self.app.state::<AppState>().inner().db
+    }
+
+    fn gate_held(&self) -> bool {
+        relocating::is_held()
+    }
+
+    fn snapshot(&self) {
+        emit_snapshot(&self.app);
+    }
+
+    fn seed_totals(&self, job_id: &str) {
+        super::steps::seed_http_totals(&self.app, job_id);
+    }
+
+    fn steps<'a>(&'a self, job_id: &'a str, control: &'a JobControl) -> Box<dyn StepRunner + 'a> {
+        Box::new(AppSteps {
+            app: &self.app,
+            job_id,
+            control,
+        })
+    }
+
+    fn row_started(&self, row: &dyn CatalogRow) {
+        row.on_start(&self.app);
+    }
+
+    fn row_ended(&self, row: &dyn CatalogRow, end: &JobEnd) {
+        row.on_end(&self.app, end);
+    }
+
+    fn row_done(&self, row: &dyn CatalogRow, end: &JobEnd) {
+        row.on_done(&self.app, end);
+    }
+
+    fn install_ended(&self, ended: Option<(&str, bool)>, queue_empty: bool) {
+        notify::install_ended(&self.app, ended, queue_empty);
+    }
+}
+
 pub fn start_worker(app: AppHandle) {
+    let host = AppWorker { app };
     thread::spawn(move || {
-        {
-            let state = app.state::<AppState>();
-            if let Ok(db) = state.db.lock() {
-                let _ = db.reset_running_downloads_on_startup();
-            };
-        }
-        emit_snapshot(&app);
+        if let Ok(db) = host.db().lock() {
+            let _ = db.reset_running_downloads_on_startup();
+        };
+        host.snapshot();
         loop {
             // A panic outside a step (a step's own panic fails just its job) must not end the
             // thread: every later download would sit queued until the app restarts.
-            if panic::catch_unwind(AssertUnwindSafe(|| worker_pass(&app))).is_err() {
+            if panic::catch_unwind(AssertUnwindSafe(|| worker_pass(&host))).is_err() {
                 log::error!("download worker recovered from a panic; carrying on");
             }
             let w = wake();
@@ -107,32 +185,33 @@ pub fn start_worker(app: AppHandle) {
     });
 }
 
-fn worker_pass(app: &AppHandle) {
+fn worker_pass(host: &dyn WorkerHost) {
     // Keep combined % accurate for jobs that started before sizes were known.
     // Nothing runs while the data folder moves (the library is closed).
-    if !relocating::is_held() {
-        let state = app.state::<AppState>();
-        if let Ok(db) = state.db.lock() {
+    if !host.gate_held() {
+        if let Ok(db) = host.db().lock() {
             if let Ok(running) =
                 db.list_download_jobs_by_status(&[DownloadStatus::Running, DownloadStatus::Paused])
             {
                 drop(db);
                 for job in running {
-                    super::steps::seed_http_totals(app, &job.id);
+                    host.seed_totals(&job.id);
                 }
             }
         };
     }
-    run_next_job(app);
+    run_next_job(host);
 }
 
-pub(crate) fn run_next_job(app: &AppHandle) {
-    let Some(_busy) = BusyGuard::enter() else {
+/// Take the first queued job (unless a data-folder move holds the gate), run it, and tell its
+/// row, the screens and the install notification how it ended.
+pub(crate) fn run_next_job(host: &dyn WorkerHost) {
+    let Some(_busy) = BusyGuard::enter(host) else {
         return;
     };
-    let state = app.state::<AppState>();
+    let db = host.db();
     let job = {
-        let Ok(db) = state.db.lock() else {
+        let Ok(db) = db.lock() else {
             return;
         };
         // Only queued jobs; a paused one waits for Resume.
@@ -149,7 +228,7 @@ pub(crate) fn run_next_job(app: &AppHandle) {
     // always finds the control (see `control`).
     let job_control = JobControl::new();
     let _registered = control::register(&job.id, &job_control);
-    if !claim(&state.db, &job.id) {
+    if !claim(db, &job.id) {
         // Paused or cancelled between the pick and the claim: that request wins.
         return;
     }
@@ -161,27 +240,23 @@ pub(crate) fn run_next_job(app: &AppHandle) {
         .ok();
 
     run_claimed(
-        &state.db,
+        db,
         &job.id,
         || {
-            emit_snapshot(app);
+            host.snapshot();
             if let Some(row) = &row {
-                row.on_start(app);
+                host.row_started(row.as_ref());
             }
             drive_job(
-                &state.db,
+                db,
                 &job.id,
                 &job_control,
-                &mut AppSteps {
-                    app,
-                    job_id: &job.id,
-                    control: &job_control,
-                },
+                host.steps(&job.id, &job_control).as_mut(),
             )
         },
         |end| {
-            finish_job(app, row.as_deref(), end);
-            notify_install_end(app, &state.db, &job.title, end);
+            finish_job(host, row.as_deref(), end);
+            notify_install_end(host, &job.title, end);
         },
     );
 }
@@ -189,17 +264,17 @@ pub(crate) fn run_next_job(app: &AppHandle) {
 /// Count a done or failed install toward the next "Install finished" notification, which is
 /// posted once nothing is left queued. Paused and cancelled jobs don't count, but can still be
 /// the last of a run.
-fn notify_install_end(app: &AppHandle, db: &Mutex<Db>, title: &str, end: &JobEnd) {
+fn notify_install_end(host: &dyn WorkerHost, title: &str, end: &JobEnd) {
     let ended = match end {
         JobEnd::Done => Some((title, true)),
         JobEnd::Failed(_) => Some((title, false)),
         JobEnd::Paused | JobEnd::Cancelled => None,
     };
-    let queue_empty = lock_db(db)
+    let queue_empty = lock_db(host.db())
         .list_download_jobs_by_status(&[DownloadStatus::Queued])
         .map(|queued| queued.is_empty())
         .unwrap_or(true);
-    crate::notify::install_ended(app, ended, queue_empty);
+    host.install_ended(ended, queue_empty);
 }
 
 /// Run a claimed job: `work` (the row's start hook, then the steps), then `finish` with how it
@@ -251,27 +326,27 @@ fn end_after_crash(db: &Mutex<Db>, job_id: &str, detail: &str) -> JobEnd {
 }
 
 /// Tell the row and the screens how its job ended.
-fn finish_job(app: &AppHandle, row: Option<&dyn CatalogRow>, end: &JobEnd) {
+fn finish_job(host: &dyn WorkerHost, row: Option<&dyn CatalogRow>, end: &JobEnd) {
     // A paused job has not ended: a runtime install keeps reading "installing".
     if *end == JobEnd::Paused {
-        emit_snapshot(app);
+        host.snapshot();
         return;
     }
     if let Some(row) = row {
-        row.on_end(app, end);
+        host.row_ended(row, end);
     }
     if *end == JobEnd::Done {
         // Snapshot first so the UI clears the active runtime job before "done".
         // Otherwise maybeAutoStartComfy sees active.kind === "runtime" and skips.
-        emit_snapshot(app);
+        host.snapshot();
         if let Some(row) = row {
-            row.on_done(app, end);
+            host.row_done(row, end);
         }
     } else {
         if let Some(row) = row {
-            row.on_done(app, end);
+            host.row_done(row, end);
         }
-        emit_snapshot(app);
+        host.snapshot();
     }
 }
 
@@ -1094,5 +1169,234 @@ mod tests {
             assert!(!text.contains("token="), "leaked: {text}");
             assert!(!text.contains(TEST_CIVITAI_KEY), "leaked: {text}");
         }
+    }
+
+    /// A worker host that records what the worker told the app, in order.
+    struct FakeWorker {
+        db: Arc<Mutex<Db>>,
+        gate_held: bool,
+        log: RefCell<Vec<String>>,
+        /// The step that fails, and the one that notices a pause.
+        fail_at: Option<&'static str>,
+        pause_at: Option<&'static str>,
+        /// The row's start hook panics.
+        start_panics: bool,
+    }
+
+    impl FakeWorker {
+        fn new(t: &TestDb) -> Self {
+            Self {
+                db: t.db.clone(),
+                gate_held: false,
+                log: RefCell::new(Vec::new()),
+                fail_at: None,
+                pause_at: None,
+                start_panics: false,
+            }
+        }
+
+        fn note(&self, what: impl Into<String>) {
+            self.log.borrow_mut().push(what.into());
+        }
+
+        fn log(&self) -> Vec<String> {
+            self.log.take()
+        }
+    }
+
+    /// Steps that log each run and fail or pause where the fake host says.
+    struct FakeSteps<'a> {
+        host: &'a FakeWorker,
+        control: &'a JobControl,
+    }
+
+    impl StepRunner for FakeSteps<'_> {
+        fn run(&mut self, step: &DownloadStepRow) -> Result<(), StepError> {
+            self.host.note(format!("run {}", step.label));
+            if self.host.pause_at == Some(step.label.as_str()) {
+                self.control.pause();
+                return self.control.check();
+            }
+            if self.host.fail_at == Some(step.label.as_str()) {
+                return Err("HTTP 404".into());
+            }
+            Ok(())
+        }
+
+        fn changed(&mut self) {}
+    }
+
+    impl WorkerHost for FakeWorker {
+        fn db(&self) -> &Mutex<Db> {
+            &self.db
+        }
+
+        fn gate_held(&self) -> bool {
+            self.gate_held
+        }
+
+        fn snapshot(&self) {
+            self.note("snapshot");
+        }
+
+        fn seed_totals(&self, job_id: &str) {
+            self.note(format!("sizes {job_id}"));
+        }
+
+        fn steps<'a>(
+            &'a self,
+            _job_id: &'a str,
+            control: &'a JobControl,
+        ) -> Box<dyn StepRunner + 'a> {
+            Box::new(FakeSteps {
+                host: self,
+                control,
+            })
+        }
+
+        fn row_started(&self, row: &dyn CatalogRow) {
+            self.note(format!("start {}", row.key()));
+            if self.start_panics {
+                panic!("the row's start hook broke");
+            }
+        }
+
+        fn row_ended(&self, row: &dyn CatalogRow, end: &JobEnd) {
+            self.note(format!("end {} {end:?}", row.key()));
+        }
+
+        fn row_done(&self, row: &dyn CatalogRow, end: &JobEnd) {
+            self.note(format!("done {} {end:?}", row.key()));
+        }
+
+        fn install_ended(&self, ended: Option<(&str, bool)>, queue_empty: bool) {
+            self.note(format!("installs {ended:?} queue_empty={queue_empty}"));
+        }
+    }
+
+    #[test]
+    fn the_worker_runs_a_queued_job_and_tells_the_row_and_screens_in_order() {
+        let t = TestDb::new();
+        let job = t.job("queued", &["a", "b"]);
+        let host = FakeWorker::new(&t);
+        run_next_job(&host);
+        let key = format!("lora:{job}:flux");
+        assert_eq!(
+            host.log(),
+            [
+                "snapshot".to_string(),
+                format!("start {key}"),
+                "run a".into(),
+                "run b".into(),
+                format!("end {key} Done"),
+                // The queue goes out before "done", so the screens drop the active job first.
+                "snapshot".into(),
+                format!("done {key} Done"),
+                "installs Some((\"Test LoRA\", true)) queue_empty=true".into(),
+            ]
+        );
+        assert_eq!(t.job_status(&job), "done");
+    }
+
+    #[test]
+    fn a_failed_job_tells_the_row_before_the_queue_goes_out() {
+        let t = TestDb::new();
+        let job = t.job("queued", &["a", "b"]);
+        let host = FakeWorker {
+            fail_at: Some("a"),
+            ..FakeWorker::new(&t)
+        };
+        run_next_job(&host);
+        let key = format!("lora:{job}:flux");
+        let failed = "Failed(\"HTTP 404\")";
+        assert_eq!(
+            host.log()[3..],
+            [
+                format!("end {key} {failed}"),
+                format!("done {key} {failed}"),
+                "snapshot".into(),
+                "installs Some((\"Test LoRA\", false)) queue_empty=true".into(),
+            ]
+        );
+        assert_eq!(t.job_status(&job), "error");
+    }
+
+    #[test]
+    fn a_paused_job_has_not_ended() {
+        let t = TestDb::new();
+        let job = t.job("queued", &["a", "b"]);
+        let host = FakeWorker {
+            pause_at: Some("a"),
+            ..FakeWorker::new(&t)
+        };
+        run_next_job(&host);
+        assert_eq!(
+            host.log()[2..],
+            [
+                "run a",
+                // No end or done hook: a runtime install keeps reading "installing".
+                "snapshot",
+                "installs None queue_empty=true",
+            ]
+        );
+        assert_eq!(t.job_status(&job), "paused");
+    }
+
+    #[test]
+    fn nothing_is_taken_while_the_data_folder_moves() {
+        let t = TestDb::new();
+        let job = t.job("queued", &["a"]);
+        let running = t.job("running", &["a"]);
+        let host = FakeWorker {
+            gate_held: true,
+            ..FakeWorker::new(&t)
+        };
+        worker_pass(&host);
+        assert!(host.log().is_empty(), "no size probes, no job");
+        assert_eq!(t.job_status(&job), "queued");
+
+        let host = FakeWorker::new(&t);
+        worker_pass(&host);
+        let log = host.log();
+        assert_eq!(log[0], format!("sizes {running}"));
+        assert!(log.contains(&"run a".to_string()));
+        assert_eq!(t.job_status(&job), "done");
+    }
+
+    #[test]
+    fn the_install_notice_waits_until_the_queue_is_empty() {
+        let t = TestDb::new();
+        t.job("queued", &["a"]);
+        t.job("queued", &["a"]);
+        let host = FakeWorker::new(&t);
+        run_next_job(&host);
+        assert!(host
+            .log()
+            .ends_with(&["installs Some((\"Test LoRA\", true)) queue_empty=false".to_string()]));
+        run_next_job(&host);
+        assert!(host
+            .log()
+            .ends_with(&["installs Some((\"Test LoRA\", true)) queue_empty=true".to_string()]));
+        run_next_job(&host);
+        assert!(host.log().is_empty(), "nothing left to take");
+    }
+
+    #[test]
+    fn a_crash_in_the_rows_start_hook_still_ends_the_job_for_its_row() {
+        let t = TestDb::new();
+        let job = t.job("queued", &["a"]);
+        let host = FakeWorker {
+            start_panics: true,
+            ..FakeWorker::new(&t)
+        };
+        run_next_job(&host);
+        let log = host.log();
+        assert!(!log.contains(&"run a".to_string()), "{log:?}");
+        assert!(
+            log.iter()
+                .any(|l| l.starts_with("end ") && l.contains("start hook broke")),
+            "the row hears the failure and lets go of what it took: {log:?}"
+        );
+        assert_eq!(t.job_status(&job), "error");
     }
 }

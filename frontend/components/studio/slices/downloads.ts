@@ -80,6 +80,8 @@ export const createDownloadsSlice: StateCreator<
         return s.beginLoraInstall(row.id, row.arch)
       case "upscale":
         return s.beginUpscaleInstall(row.id)
+      case "control-model":
+        return s.beginControlModelInstall(row.id)
       case "prompt-tools":
         return s.beginPromptToolsInstall(row.provider)
       case "runtime":

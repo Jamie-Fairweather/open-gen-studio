@@ -8,30 +8,53 @@ import {
   type ControlType,
 } from "@/lib/controlnet"
 import {
+  addPendingUpscaleId as addPendingId,
+  dropPendingUpscaleId as dropPendingId,
+  notifyUninstallSummary,
+  startCatalogInstall,
+} from "@/lib/catalog-install"
+import {
   discardTempToolImage,
+  ensureDownload,
+  installComfyui,
   isTauri,
+  listControlModels,
   listModelFiles,
   openModelsDir,
   saveTempToolImage,
+  uninstallCatalogRow,
+  type ControlModelInfo,
+  type GalleryItem,
 } from "@/lib/host"
 import { imageFileProblem } from "@/lib/host/raw-image"
 import { notifyHostError } from "@/lib/host-error"
-import { notifyError, notifyInfo } from "@/lib/notify"
+import { notifyError, notifyInfo, notifySuccess } from "@/lib/notify"
 import type { StudioStore } from "../studio-store-types"
 
 /** One toast for control-image problems, so a new one replaces the last. */
 const CONTROL_IMAGE_TOAST_ID = "control-image"
 
+const catalogHost = {
+  ensureDownload,
+  installRuntime: installComfyui,
+}
+
 /**
  * ControlNet for the studio store: the control image that steers the next
- * Generate, what it shows, the ControlNet model and its strength. Kept for this
- * session only: an upload it names is deleted at launch.
+ * Generate, what it shows, the ControlNet model and its strength, and the
+ * catalog of ControlNet and style reference models to install with one click.
+ * Kept for this session only: an upload it names is deleted at launch.
  */
 export type ControlNetSlice = {
   /** The image the next Generate is steered by, or null for none. */
   controlImage: ControlImage | null
   /** What the control image shows (edges are traced from any picture). */
   controlType: ControlType
+  /**
+   * The control image is a photo: make its depth map, pose or line art first
+   * (the preprocessors install on first use). Only depth, pose and line art.
+   */
+  controlPreprocess: boolean
   /** File name in the shared `controlnet` models folder; empty when none is picked. */
   controlModel: string
   /** How strongly the control image steers (`CONTROLNET_STRENGTH_MIN` to `_MAX`). */
@@ -42,11 +65,19 @@ export type ControlNetSlice = {
    */
   controlNetModels: string[] | null
   /**
-   * Steer with `image`, or with nothing (null). The upload it replaces is
-   * deleted, unless a queued job still reads it.
+   * The ControlNet and style reference models the app installs with one click,
+   * from the last listing; null until the first one lands.
+   */
+  controlModelsCatalog: ControlModelInfo[] | null
+  /** Catalog ids clicked for install before the download queue shows them. */
+  pendingControlModelIds: string[]
+  /**
+   * Steer with `image`, or with nothing (null). An upload it replaces is
+   * deleted, unless a queued job still reads it; a gallery image never is.
    */
   setControlImage: (image: ControlImage | null) => void
   setControlType: (type: ControlType) => void
+  setControlPreprocess: (preprocess: boolean) => void
   setControlModel: (model: string) => void
   /** Set the strength; out-of-range values are clamped. */
   setControlStrength: (strength: number) => void
@@ -56,15 +87,34 @@ export type ControlNetSlice = {
    */
   handleControlImageFile: (file: File) => Promise<void>
   /**
+   * Steer the next Generate with a gallery image (a stable callback for every
+   * tile and the viewer): on the Image tab, with the ControlNet panel open.
+   */
+  handleUseAsControlImage: (item: GalleryItem) => void
+  /**
    * List the ControlNet models installed. With none picked (or the picked one
    * gone), the first one is picked.
    */
   loadControlNetModels: () => Promise<void>
+  /** List the catalog's ControlNet and style reference models again. */
+  loadControlModels: () => Promise<void>
+  /**
+   * Queue the download of catalog row `id`. The lists reload when its job
+   * ends; a failure shows a toast.
+   */
+  beginControlModelInstall: (id: string) => Promise<void>
+  /**
+   * Catalog row `id` changed on disk (its download job ended, however it ended,
+   * or Storage uninstalled it): it is no longer pending, and both lists load again.
+   */
+  refreshControlModels: (id: string) => Promise<void>
+  /** Uninstall catalog row `id`, say what happened, and list both again. */
+  beginControlModelUninstall: (id: string) => Promise<void>
   /** Open the shared models folder, where ControlNet files go in `controlnet`. */
   openControlNetModelsFolder: () => Promise<void>
 }
 
-/** Zustand slice: the ControlNet control image, type, model and strength. */
+/** Zustand slice: the ControlNet control image, type, model and strength, and the model catalog. */
 export const createControlNetSlice: StateCreator<
   StudioStore,
   [],
@@ -73,20 +123,25 @@ export const createControlNetSlice: StateCreator<
 > = (set, get) => ({
   controlImage: null,
   controlType: CONTROL_TYPE_DEFAULT,
+  controlPreprocess: false,
   controlModel: "",
   controlStrength: CONTROLNET_STRENGTH_DEFAULT,
   controlNetModels: null,
+  controlModelsCatalog: null,
+  pendingControlModelIds: [],
 
   setControlImage: (image) => {
     const was = get().controlImage
     set({ controlImage: image })
-    // Every control image is an upload; the host also keeps one a queued job reads.
-    if (was && was.path !== image?.path) {
+    // Only an upload is ours to delete; the host also keeps one a queued job reads.
+    if (was && !was.sourceId && was.path !== image?.path) {
       void discardTempToolImage(was.path).catch(() => {})
     }
   },
 
   setControlType: (controlType) => set({ controlType }),
+
+  setControlPreprocess: (controlPreprocess) => set({ controlPreprocess }),
 
   setControlModel: (controlModel) => set({ controlModel }),
 
@@ -116,12 +171,26 @@ export const createControlNetSlice: StateCreator<
       const path = await saveTempToolImage(
         new Uint8Array(await file.arrayBuffer())
       )
-      get().setControlImage({ path })
+      get().setControlImage({ path, sourceId: null })
     } catch (e) {
       notifyHostError(e, "Can't use that control image", {
         id: CONTROL_IMAGE_TOAST_ID,
       })
     }
+  },
+
+  handleUseAsControlImage: (item) => {
+    if (item.category !== "image") return
+    const state = get()
+    state.navigateTab("image")
+    state.setControlImage({ path: item.path, sourceId: item.id })
+    // The ControlNet panel (what it shows, the model) is in the Advanced rail.
+    state.setAdvancedOpen(true)
+    notifySuccess(
+      "Steering with this image",
+      "Pick what it shows and the model in Advanced > ControlNet, then Generate.",
+      CONTROL_IMAGE_TOAST_ID
+    )
   },
 
   loadControlNetModels: async () => {
@@ -143,6 +212,66 @@ export const createControlNetSlice: StateCreator<
         id: CONTROL_IMAGE_TOAST_ID,
       })
     }
+  },
+
+  loadControlModels: async () => {
+    if (!isTauri()) {
+      set({ controlModelsCatalog: [] })
+      return
+    }
+    try {
+      set({ controlModelsCatalog: await listControlModels() })
+    } catch (e) {
+      set({ controlModelsCatalog: get().controlModelsCatalog ?? [] })
+      notifyHostError(e, "Couldn't list the ControlNet downloads", {
+        id: CONTROL_IMAGE_TOAST_ID,
+      })
+    }
+  },
+
+  beginControlModelInstall: async (id) => {
+    set((s) => ({
+      pendingControlModelIds: addPendingId(s.pendingControlModelIds, id),
+    }))
+    try {
+      const result = await startCatalogInstall(
+        { kind: "control-model", id },
+        catalogHost
+      )
+      // Already installed: no job will clear it, so list again now.
+      if (result.status === "ready" || !result.jobId) {
+        set((s) => ({
+          pendingControlModelIds: dropPendingId(s.pendingControlModelIds, id),
+        }))
+        await get().loadControlModels()
+      }
+    } catch (e) {
+      set((s) => ({
+        pendingControlModelIds: dropPendingId(s.pendingControlModelIds, id),
+      }))
+      notifyHostError(e, "ControlNet model install failed")
+    }
+  },
+
+  refreshControlModels: async (id) => {
+    set((s) => ({
+      pendingControlModelIds: dropPendingId(s.pendingControlModelIds, id),
+    }))
+    // Each load shows its own failure.
+    await Promise.all([get().loadControlModels(), get().loadControlNetModels()])
+  },
+
+  beginControlModelUninstall: async (id) => {
+    const name =
+      get().controlModelsCatalog?.find((m) => m.id === id)?.name ?? id
+    try {
+      const summary = await uninstallCatalogRow({ kind: "control-model", id })
+      notifyUninstallSummary(name, summary)
+    } catch (e) {
+      notifyHostError(e, `Couldn't uninstall ${name}`)
+    }
+    // Whatever went, both lists say so now. Each load shows its own failure.
+    await Promise.all([get().loadControlModels(), get().loadControlNetModels()])
   },
 
   openControlNetModelsFolder: async () => {

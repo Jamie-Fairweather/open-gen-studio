@@ -85,6 +85,22 @@ const controlNet = {
   handleControlImageFile: vi.fn(async () => {}),
   loadControlNetModels: vi.fn(async () => {}),
   openControlNetModelsFolder: vi.fn(async () => {}),
+  controlPreprocess: true,
+  setControlPreprocess: vi.fn(),
+  controlModelsCatalog: [] as unknown[],
+  loadControlModels: vi.fn(async () => {}),
+  beginControlModelInstall: vi.fn(async () => {}),
+}
+
+const styleReference = {
+  styleImage: { path: "C:/gallery/look.png", sourceId: "g9" } as {
+    path: string
+    sourceId: string | null
+  } | null,
+  setStyleImage: vi.fn(),
+  styleStrength: 0.7,
+  setStyleStrength: vi.fn(),
+  handleStyleImageFile: vi.fn(async () => {}),
 }
 /** Props of the last AdvancedControls render. */
 let advancedProps: Record<string, unknown> = {}
@@ -104,6 +120,7 @@ const gallery = {
   onImageToPrompt: vi.fn(),
   openImageToPrompt: vi.fn(),
   onVary: vi.fn(),
+  onUseAsControl: vi.fn(),
   onInpaint: vi.fn(),
   hasMore: false,
   total: 1,
@@ -127,6 +144,8 @@ vi.mock("./use-advanced-rail-props", () => ({
     selected,
     advanced,
     controlNet,
+    styleReference,
+    controlModelBusyIds: ["sd15-canny"],
     advancedControls: [],
     gallerySeed: null,
     supportsLoras: true,
@@ -374,7 +393,16 @@ describe("MediaWorkspace", () => {
       onStrengthChange: controlNet.setControlStrength,
       // Stable, so the frame's first-load effect runs once.
       onRefreshModels: controlNet.loadControlNetModels,
+      preprocess: true,
+      onPreprocessChange: controlNet.setControlPreprocess,
+      catalog: controlNet.controlModelsCatalog,
+      busyIds: ["sd15-canny"],
+      onLoadCatalog: controlNet.loadControlModels,
     })
+    ;(props.onInstallModel as (id: string) => void)("sd15-depth")
+    expect(controlNet.beginControlModelInstall).toHaveBeenCalledWith(
+      "sd15-depth"
+    )
     const file = new File(["x"], "a.png", { type: "image/png" })
     props.onFile(file)
     expect(controlNet.handleControlImageFile).toHaveBeenCalledWith(file)
@@ -395,6 +423,39 @@ describe("MediaWorkspace", () => {
       null
     )
     controlNet.controlImage = { path: "C:/uploads/upload_1.png" }
+  })
+
+  it("hands the style reference frame the store's state and actions, on the Image tab only", () => {
+    const r = render(<MediaWorkspace />)
+    const props = advancedProps.styleReference as Record<string, unknown> & {
+      onFile: (f: File) => void
+      onClear: () => void
+      onInstallModel: (id: string) => void
+    }
+    expect(props).toMatchObject({
+      arch: "z-image",
+      imageSrc: "asset://C:/gallery/look.png",
+      strength: 0.7,
+      onStrengthChange: styleReference.setStyleStrength,
+      catalog: controlNet.controlModelsCatalog,
+      busyIds: ["sd15-canny"],
+      onLoadCatalog: controlNet.loadControlModels,
+    })
+    const file = new File(["x"], "a.png", { type: "image/png" })
+    props.onFile(file)
+    expect(styleReference.handleStyleImageFile).toHaveBeenCalledWith(file)
+    props.onClear()
+    expect(styleReference.setStyleImage).toHaveBeenCalledWith(null)
+    props.onInstallModel("style-flux-redux")
+    expect(controlNet.beginControlModelInstall).toHaveBeenCalledWith(
+      "style-flux-redux"
+    )
+    r.unmount()
+
+    railTab = "video"
+    render(<MediaWorkspace />)
+    expect(advancedProps.styleReference).toBeUndefined()
+    railTab = "image"
   })
 
   it("wires rails, controls, lightbox", async () => {
@@ -584,6 +645,30 @@ describe("MediaWorkspace", () => {
     stage.showLiveStage = true
     rerender(<MediaWorkspace />)
     expect(lightboxProps.onInpaint).toBeUndefined()
+  })
+
+  it("lets the gallery and the lightbox use an image as the control image, on the Image tab only", () => {
+    const item = { id: "g2", path: "/b.png", metadataJson: "{}" }
+    stage.previewItem = item
+    stage.lightboxKey = "g2"
+    const { rerender, unmount } = render(<MediaWorkspace />)
+    expect(galleryProps.onUseAsControl).toBe(gallery.onUseAsControl)
+    ;(lightboxProps.onUseAsControl as () => void)()
+    expect(gallery.onUseAsControl).toHaveBeenCalledWith(item)
+
+    // A live frame is not a gallery image yet.
+    stage.showLiveStage = true
+    rerender(<MediaWorkspace />)
+    expect(lightboxProps.onUseAsControl).toBeUndefined()
+    stage.showLiveStage = false
+    unmount()
+
+    // Video and audio take no control image.
+    railTab = "video"
+    render(<MediaWorkspace />)
+    expect(galleryProps.onUseAsControl).toBeUndefined()
+    expect(lightboxProps.onUseAsControl).toBeUndefined()
+    railTab = "image"
   })
 
   it("counts every image on the tab, older pages still on the host included", () => {

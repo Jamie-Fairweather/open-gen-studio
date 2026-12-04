@@ -1,5 +1,6 @@
 //! The Catalog's shape in code. Every installable thing (a Blueprint, one arch variant of a
-//! LoRA, an upscale model, Ultimate SD Upscale, SUPIR, Prompt Tools, the ComfyUI runtime) is
+//! LoRA, an upscale model, Ultimate SD Upscale, SUPIR, a ControlNet or style reference model,
+//! Prompt Tools, the ComfyUI runtime) is
 //! one [`CatalogRow`]: the key of its download job, its title, how to tell it is installed,
 //! the steps that install it, how it is uninstalled, and what the screens hear when its job
 //! ends.
@@ -18,6 +19,7 @@ use super::worker::JobEnd;
 use crate::blueprints::{self, ManifestFile, UninstallSummary};
 use crate::comfy;
 use crate::commands::AppState;
+use crate::control_models;
 use crate::db::RuntimeInstallState;
 use crate::ipc::{
     BlueprintsUpdated, CatalogOrigin, CatalogProgress, InstallStage, LorasUpdated, UpscaleUpdated,
@@ -136,6 +138,10 @@ pub(crate) fn row(spec: &DownloadSpec) -> Result<Box<dyn CatalogRow>, String> {
         DownloadSpec::Upscale { id } if id == USDU => Box::new(Usdu),
         DownloadSpec::Upscale { id } if id == SUPIR => Box::new(SupirNode),
         DownloadSpec::Upscale { id } => Box::new(UpscaleModel { id: id.clone() }),
+        DownloadSpec::ControlModel { id } => {
+            control_models::catalog_entry(id)?;
+            Box::new(ControlModel { id: id.clone() })
+        }
         DownloadSpec::PromptTools { provider } => {
             if !prompt_tools::is_qwenvl_provider(provider) {
                 return Err(format!("Unknown Prompt Tools provider: {provider}"));
@@ -304,6 +310,52 @@ impl CatalogRow for UpscaleModel {
 
     fn on_done(&self, app: &AppHandle, _end: &JobEnd) {
         upscale_on_done(app, &self.id);
+    }
+}
+
+/// A ControlNet model, or the models a style reference loads, from the ControlNet catalog.
+struct ControlModel {
+    id: String,
+}
+
+impl CatalogRow for ControlModel {
+    fn spec(&self) -> DownloadSpec {
+        DownloadSpec::ControlModel {
+            id: self.id.clone(),
+        }
+    }
+
+    fn key(&self) -> String {
+        format!("control-model:{}", self.id)
+    }
+
+    fn title(&self, _app: &AppHandle) -> String {
+        control_models::catalog_entry(&self.id)
+            .map_or_else(|_| format!("ControlNet {}", self.id), |e| e.name.into())
+    }
+
+    fn is_ready(&self, app: &AppHandle) -> Result<bool, String> {
+        let entry = control_models::catalog_entry(&self.id)?;
+        Ok(control_models::entry_ready(
+            &InstalledModels::load(app)?,
+            entry,
+        ))
+    }
+
+    fn plan(&self, app: &AppHandle, _force: bool) -> Result<Vec<PlannedStep>, String> {
+        Ok(control_models::http_files(app, &self.id)?
+            .into_iter()
+            .map(|(label, url, dest, sha256)| http_step(label, &url, &dest, Some(sha256)))
+            .collect())
+    }
+
+    fn uninstall(&self, app: &AppHandle) -> Result<UninstallSummary, String> {
+        control_models::uninstall_model(app, &self.id)
+    }
+
+    // The toast names the model; the Studio reloads its lists on this event.
+    fn ready_message(&self, app: &AppHandle) -> String {
+        self.title(app)
     }
 }
 
@@ -709,6 +761,12 @@ mod tests {
             (upscale("4x-ultrasharp"), "upscale:4x-ultrasharp"),
             (upscale("usdu"), "upscale:usdu"),
             (upscale("supir"), "upscale:supir"),
+            (
+                DownloadSpec::ControlModel {
+                    id: "sdxl-union-promax".into(),
+                },
+                "control-model:sdxl-union-promax",
+            ),
             (prompt_tools("qwenvl"), "prompt-tools:qwen3-vl-8b"),
             (
                 DownloadSpec::Runtime {
@@ -741,6 +799,14 @@ mod tests {
         // It used to queue the QwenVL install under a key of its own.
         let err = row(&prompt_tools("llava")).err().unwrap();
         assert!(err.contains("Unknown Prompt Tools provider"), "{err}");
+    }
+
+    #[test]
+    fn an_unknown_control_model_is_refused() {
+        let err = row(&DownloadSpec::ControlModel { id: "nope".into() })
+            .err()
+            .unwrap();
+        assert!(err.contains("Unknown ControlNet or style model"), "{err}");
     }
 
     #[test]

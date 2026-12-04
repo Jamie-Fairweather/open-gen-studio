@@ -43,7 +43,8 @@ impl CatalogOrigin {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum JobStage {
-    /// Installing an upscale node or model the job needs.
+    /// Installing a custom node or model the job needs (an upscale node, the ControlNet
+    /// preprocessors, IP-Adapter).
     Upscale,
     /// Getting the job ready: starting (or restarting) ComfyUI, freeing VRAM.
     Start,
@@ -558,6 +559,7 @@ pub fn append_generated_consts(ts_path: &std::path::Path) -> Result<(), String> 
          {img2img}\n\n\
          {inpaint}\n\n\
          {controlnet}\n\n\
+         {style_reference}\n\n\
          {sections}",
         defaults = crate::recipe::typescript_defaults_consts().trim_end(),
         profiles = crate::recipe::typescript_profiles_const().trim_end(),
@@ -566,6 +568,7 @@ pub fn append_generated_consts(ts_path: &std::path::Path) -> Result<(), String> 
         img2img = crate::recipe::typescript_img2img_consts().trim_end(),
         inpaint = crate::recipe::typescript_inpaint_consts().trim_end(),
         controlnet = crate::recipe::typescript_controlnet_consts().trim_end(),
+        style_reference = crate::recipe::typescript_style_reference_consts().trim_end(),
         sections = crate::prompt_tools::typescript_sections_const().trim_end()
     )
     .map_err(|e| e.to_string())?;

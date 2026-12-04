@@ -62,6 +62,7 @@ vi.mock("@/components/ui/slider", () => ({
   ),
 }))
 
+import { makeControlModel } from "@/test/fixtures"
 import {
   ControlNetControls,
   type ControlNetControlsProps,
@@ -79,6 +80,12 @@ function props(
     imageSrc: null,
     controlType: "canny",
     onControlTypeChange: vi.fn(),
+    preprocess: false,
+    onPreprocessChange: vi.fn(),
+    catalog: [],
+    busyIds: [],
+    onInstallModel: vi.fn(),
+    onLoadCatalog: vi.fn(),
     model: "",
     models: [],
     onModelChange: vi.fn(),
@@ -164,9 +171,121 @@ describe("ControlNetControls", () => {
     expect(screen.queryByLabelText("ControlNet model")).not.toBeInTheDocument()
     expect(
       screen.getByText(
-        /No ControlNet models yet\. Put a ControlNet made for SDXL/
+        /No ControlNet models yet\. Download one below, or put a ControlNet made for SDXL/
       )
     ).toBeInTheDocument()
+  })
+
+  it("offers the family's catalog models to download, the one that reads this type first", async () => {
+    const onInstallModel = vi.fn()
+    const catalog = [
+      makeControlModel({
+        id: "sd15-canny",
+        name: "SD 1.5 Canny",
+        family: "sd15",
+        controlTypes: ["canny"],
+      }),
+      makeControlModel({
+        id: "sdxl-canny",
+        name: "SDXL Canny",
+        family: "sdxl",
+        controlTypes: ["canny"],
+      }),
+      makeControlModel({
+        id: "sdxl-union",
+        name: "SDXL Union",
+        family: "sdxl",
+        controlTypes: ["canny", "depth"],
+      }),
+      makeControlModel({
+        id: "sdxl-done",
+        name: "SDXL Done",
+        family: "sdxl",
+        controlTypes: ["pose"],
+        ready: true,
+      }),
+      makeControlModel({
+        id: "style-ipadapter-sdxl",
+        name: "IP-Adapter Plus (SDXL)",
+        kind: "styleReference",
+        family: null,
+        styleReference: "ipAdapterSdxl",
+      }),
+    ]
+    const { container } = render(
+      <ControlNetControls
+        {...props({
+          arch: "illustrious",
+          imageSrc: "asset://a.png",
+          controlType: "depth",
+          models: ["mine.safetensors"],
+          model: "mine.safetensors",
+          catalog,
+          busyIds: ["sdxl-canny"],
+          onInstallModel,
+        })}
+      />
+    )
+    const list = screen.getByRole("list", { name: "Models to download" })
+    // SDXL's only, installed and style rows left out, the depth reader first.
+    expect(
+      [...list.querySelectorAll("li p:first-child")].map((p) => p.textContent)
+    ).toEqual(["SDXL Union", "SDXL Canny"])
+    expect(
+      screen.getByText(/SDXL Union reads this kind of image: download it below/)
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Downloading SDXL Canny" })
+    ).toBeDisabled()
+    await userEvent.click(
+      screen.getByRole("button", { name: "Download SDXL Union" })
+    )
+    expect(onInstallModel).toHaveBeenCalledWith("sdxl-union")
+    await expectNoAxeViolations(container)
+  })
+
+  it("lists the catalog the first time a ControlNet Blueprint shows", () => {
+    const onLoadCatalog = vi.fn()
+    const { rerender } = render(
+      <ControlNetControls {...props({ catalog: null, onLoadCatalog })} />
+    )
+    expect(onLoadCatalog).toHaveBeenCalledTimes(1)
+    rerender(<ControlNetControls {...props({ catalog: [], onLoadCatalog })} />)
+    expect(onLoadCatalog).toHaveBeenCalledTimes(1)
+  })
+
+  it("offers to make a map from a photo only for depth, pose and line art", async () => {
+    const onPreprocessChange = vi.fn()
+    const { rerender, container } = render(
+      <ControlNetControls
+        {...props({
+          imageSrc: "asset://a.png",
+          controlType: "pose",
+          onPreprocessChange,
+        })}
+      />
+    )
+    const toggle = screen.getByRole("switch", { name: "Make it from a photo" })
+    expect(toggle).not.toBeChecked()
+    expect(screen.getByText(/works out the pose first/)).toBeInTheDocument()
+    await userEvent.click(toggle)
+    expect(onPreprocessChange).toHaveBeenCalledWith(true, expect.anything())
+    await expectNoAxeViolations(container)
+
+    for (const controlType of ["canny", "tile"] as const) {
+      rerender(
+        <ControlNetControls
+          {...props({
+            imageSrc: "asset://a.png",
+            controlType,
+            preprocess: true,
+          })}
+        />
+      )
+      expect(
+        screen.queryByRole("switch", { name: "Make it from a photo" })
+      ).not.toBeInTheDocument()
+    }
   })
 
   it("lists the models the first time, and only then", () => {

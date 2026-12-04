@@ -478,6 +478,33 @@ describe("registerHostListeners", () => {
     cleanupHostListeners(handles)
   })
 
+  it("lists the ControlNet models again however a control-model download ended", async () => {
+    const store = createTestStudioStore()
+    const refreshControlModels = vi.fn(async () => {})
+    store.setState({ refreshControlModels })
+    const handles = registerHostListeners(() => store.getState())
+    await vi.waitFor(() => expect(cbs.catalog.get()).toBeTruthy())
+    const spec = { kind: "control-model", id: "sdxl-union-promax" } as const
+
+    cbs.catalog.emit({ spec, stage: "done", message: "SDXL Union ProMax" })
+    expect(notifySuccess).toHaveBeenLastCalledWith(
+      "Model ready",
+      "SDXL Union ProMax"
+    )
+    cbs.catalog.emit({ spec, stage: "error", message: "checksum" })
+    expect(notifyHostError).toHaveBeenLastCalledWith(
+      "checksum",
+      "ControlNet model install failed"
+    )
+    cbs.catalog.emit({ spec, stage: "cancelled", message: "Cancelled" })
+    expect(refreshControlModels).toHaveBeenCalledTimes(3)
+    expect(refreshControlModels).toHaveBeenCalledWith("sdxl-union-promax")
+    // Other rows leave the ControlNet lists alone.
+    cbs.catalog.emit({ spec: BLUEPRINT, stage: "done", message: "Flux" })
+    expect(refreshControlModels).toHaveBeenCalledTimes(3)
+    cleanupHostListeners(handles)
+  })
+
   it("toasts how each Catalog install ended, and stays quiet on a cancel", async () => {
     const store = createTestStudioStore()
     store.getState().setLoraPacks([makeLoraPack({ id: "l1", name: "Ink" })])

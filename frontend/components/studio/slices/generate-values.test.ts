@@ -252,4 +252,33 @@ describe("buildGenerateValues", () => {
       buildGenerateValues({ ...steered, studioTab: "video" }).controlnet
     ).toBeUndefined()
   })
+
+  it("sends a style reference only with a picture set now, never one left in the settings", () => {
+    const stale = {
+      ...base,
+      activeArch: "sdxl",
+      // Reused settings of an image that took a picture's look.
+      controlValues: {
+        ...base.controlValues,
+        styleReference: { path: "C:/old.png", strength: 1 },
+      },
+    }
+    expect(buildGenerateValues(stale).styleReference).toBeUndefined()
+
+    const styled = {
+      ...stale,
+      styleImage: { path: "C:/gallery/look.png", sourceId: "g1" },
+      styleStrength: 0.45,
+    }
+    expect(buildGenerateValues(styled).styleReference).toEqual({
+      path: "C:/gallery/look.png",
+      strength: 0.45,
+    })
+    expect(
+      buildGenerateValues({ ...styled, activeArch: "z-image" }).styleReference
+    ).toBeUndefined()
+    expect(
+      buildGenerateValues({ ...styled, studioTab: "video" }).styleReference
+    ).toBeUndefined()
+  })
 })

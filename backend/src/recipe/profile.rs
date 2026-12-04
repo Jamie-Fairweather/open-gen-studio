@@ -5,7 +5,7 @@
 
 use crate::blueprints::ManifestFile;
 use crate::prompt_tools::PromptTarget;
-use crate::recipe::RecipeArch;
+use crate::recipe::{RecipeArch, StyleReference};
 use serde::Serialize;
 use serde_json::Value;
 use specta::Type;
@@ -126,6 +126,10 @@ pub struct ArchProfile {
     /// `ControlNetApplyAdvanced`), or `None` when the graph takes no ControlNet. Like
     /// LoRAs, Pony and Illustrious run SDXL ControlNets.
     pub controlnet: Option<RecipeArch>,
+    /// How the graph takes a style reference (a picture whose look the image follows), or
+    /// `None` when it takes none. SD 1.5 and the SDXL family run an IP-Adapter, Flux.1 runs
+    /// Flux Redux.
+    pub style_reference: Option<StyleReference>,
     /// The graph can repaint part of a start image: under a painted mask, or in an
     /// outpaint's new border (`InpaintModelConditioning` on a `KSampler`,
     /// `SetLatentNoiseMask` on custom sampling). `false` hides Inpaint in the Studio.
@@ -243,6 +247,7 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
         capabilities: BOTH,
         lora_family: arch,
         controlnet: None,
+        style_reference: None,
         // Every graph's sampler starts from a latent the mask can go on (see
         // `recipe::inpaint`), so every arch inpaints unless its row says otherwise.
         inpaint: true,
@@ -305,6 +310,7 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
             ] },
             capabilities: LORAS_ONLY,
             controlnet: Some(RecipeArch::Flux),
+            style_reference: Some(StyleReference::FluxRedux),
             prompt_target: PromptTarget::Flux,
             tuning: ArchTuning {
                 weight_dtype: Some("default"),
@@ -375,12 +381,14 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
             label: "SDXL",
             slots: const { &[CHECKPOINT, OPTIONAL_VAE] },
             controlnet: Some(RecipeArch::Sdxl),
+            style_reference: Some(StyleReference::IpAdapterSdxl),
             ..base
         },
         RecipeArch::Sd15 => ArchProfile {
             label: "SD 1.5",
             slots: const { &[CHECKPOINT, OPTIONAL_VAE] },
             controlnet: Some(RecipeArch::Sd15),
+            style_reference: Some(StyleReference::IpAdapterSd15),
             ..base
         },
         RecipeArch::Pony => ArchProfile {
@@ -397,6 +405,7 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
             ] },
             lora_family: RecipeArch::Sdxl,
             controlnet: Some(RecipeArch::Sdxl),
+            style_reference: Some(StyleReference::IpAdapterSdxl),
             clip_skip: true,
             ..base
         },
@@ -433,6 +442,7 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
             slots: const { &[CHECKPOINT, OPTIONAL_VAE] },
             lora_family: RecipeArch::Sdxl,
             controlnet: Some(RecipeArch::Sdxl),
+            style_reference: Some(StyleReference::IpAdapterSdxl),
             clip_skip: true,
             v_prediction: true,
             ..base
@@ -624,6 +634,37 @@ mod tests {
         }
         for arch in without {
             assert!(arch_profile(arch).controlnet.is_none(), "{arch}");
+        }
+    }
+
+    #[test]
+    fn style_references_follow_the_family_that_runs_them() {
+        use RecipeArch::*;
+        for arch in RecipeArch::ALL {
+            // A style reference runs on the family's own models, like its LoRAs.
+            assert_eq!(
+                arch_profile(*arch).style_reference,
+                arch_profile(arch_profile(*arch).lora_family).style_reference,
+                "{arch}"
+            );
+        }
+        assert_eq!(
+            arch_profile(Sd15).style_reference,
+            Some(StyleReference::IpAdapterSd15)
+        );
+        for arch in [Sdxl, Pony, Illustrious] {
+            assert_eq!(
+                arch_profile(arch).style_reference,
+                Some(StyleReference::IpAdapterSdxl),
+                "{arch}"
+            );
+        }
+        assert_eq!(
+            arch_profile(Flux).style_reference,
+            Some(StyleReference::FluxRedux)
+        );
+        for arch in [ZImage, Krea2, Flux2, Ideogram4, Chroma, Sd35, QwenImage] {
+            assert_eq!(arch_profile(arch).style_reference, None, "{arch}");
         }
     }
 

@@ -9,8 +9,9 @@
 //!   the queue still reads it or the saved Studio session still shows it (the Vary start
 //!   image and its mask, which are kept across a restart).
 //! - A *staged input* (`ComfyUI/input/oga_prompt_*`, `oga_upscale_*` for an Upscale job,
-//!   `oga_img2img_*` for a Vary, `oga_mask_*` for an inpaint mask, or `oga_control_*` for a
-//!   ControlNet image): the copy ComfyUI loads for one run. [`StagedInput`] deletes it when
+//!   `oga_img2img_*` for a Vary, `oga_mask_*` for an inpaint mask, `oga_control_*` for a
+//!   ControlNet image, or `oga_style_*` for a style reference picture): the copy ComfyUI
+//!   loads for one run. [`StagedInput`] deletes it when
 //!   the run ends, whatever the outcome.
 //!
 //! Only PNG, JPEG and WebP are accepted, decided from the bytes rather than the file name
@@ -46,18 +47,27 @@ const IMG2IMG_STAGED_PREFIX: &str = "oga_img2img_";
 const CONTROLNET_STAGED_PREFIX: &str = "oga_control_";
 /// File name prefix of an inpaint mask staged in ComfyUI's input folder.
 const MASK_STAGED_PREFIX: &str = "oga_mask_";
+/// File name prefix of a style reference picture staged in ComfyUI's input folder.
+const STYLE_STAGED_PREFIX: &str = "oga_style_";
 /// Every staged-input prefix, for the leftover sweep.
-const STAGED_PREFIXES: [&str; 5] = [
+const STAGED_PREFIXES: [&str; 6] = [
     STAGED_PREFIX,
     UPSCALE_STAGED_PREFIX,
     IMG2IMG_STAGED_PREFIX,
     CONTROLNET_STAGED_PREFIX,
     MASK_STAGED_PREFIX,
+    STYLE_STAGED_PREFIX,
 ];
 
 /// Image paths in a generate's values that a queued job reads (JSON pointers under
-/// `values`): the Vary start image and its inpaint mask, and the ControlNet control image.
-const GENERATE_IMAGE_FIELDS: [&str; 3] = ["/img2img/path", "/img2img/maskPath", "/controlnet/path"];
+/// `values`): the Vary start image and its inpaint mask, the ControlNet control image and
+/// the style reference picture.
+const GENERATE_IMAGE_FIELDS: [&str; 4] = [
+    "/img2img/path",
+    "/img2img/maskPath",
+    "/controlnet/path",
+    "/styleReference/path",
+];
 
 /// True for a file name with an extension Prompt Tools writes.
 fn has_image_extension(name: &str) -> bool {
@@ -155,6 +165,16 @@ pub(crate) fn stage_controlnet_input(
 ) -> Result<StagedInput, String> {
     let input_dir = comfy_input_dir(app)?;
     stage_into(image_path, &input_dir, CONTROLNET_STAGED_PREFIX, None)
+}
+
+/// Copy `image_path` into ComfyUI's input folder as a style reference picture, at full size:
+/// the image encoder crops and scales it itself.
+///
+/// # Errors
+/// When the image is missing, isn't a PNG, JPEG or WebP image, or can't be written.
+pub(crate) fn stage_style_input(app: &AppHandle, image_path: &Path) -> Result<StagedInput, String> {
+    let input_dir = comfy_input_dir(app)?;
+    stage_into(image_path, &input_dir, STYLE_STAGED_PREFIX, None)
 }
 
 /// Copy the inpaint mask at `mask_path` into ComfyUI's input folder for one run, as a grey
@@ -630,6 +650,15 @@ mod tests {
         // A cleared control image (null) keeps nothing.
         let cleared = generate(serde_json::json!({ "controlnet": null }));
         assert_eq!(paths_in_use(&[cleared]), HashSet::new());
+        // A queued style reference keeps its picture.
+        let styled = generate(serde_json::json!({
+            "styleReference": { "path": old.display().to_string(), "strength": 0.6 }
+        }));
+        let in_use = paths_in_use(&[
+            job(JobKind::PromptTools, &kept.display().to_string()),
+            styled,
+        ]);
+        assert!(unused_uploads(&dir, &in_use).is_empty());
         // An upload-looking name outside the folder is not ours.
         let elsewhere = dir.join("sub").join(old.file_name().unwrap());
         assert!(!is_upload(&dir, &elsewhere));

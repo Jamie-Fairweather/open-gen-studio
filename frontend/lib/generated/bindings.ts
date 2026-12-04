@@ -285,6 +285,13 @@ export const commands = {
    */
   upscaleGalleryImage: (id: string, upscale: UpscaleRequest) =>
     __TAURI_INVOKE<Job>("upscale_gallery_image", { id, upscale }),
+  /**
+   *  The ControlNet and style reference models the app can install with one click, each with
+   *  whether it is installed. Install and Uninstall go through `ensure_download` and
+   *  `uninstall_catalog_row` with a `control-model` spec.
+   */
+  listControlModels: () =>
+    __TAURI_INVOKE<ControlModelInfo[]>("list_control_models"),
   listModelFiles: () => __TAURI_INVOKE<ModelFileEntry[]>("list_model_files"),
   openModelsDir: () => __TAURI_INVOKE<string>("open_models_dir"),
   getBlueprint: (id: string) =>
@@ -538,6 +545,12 @@ export type ArchProfile = {
    *  LoRAs, Pony and Illustrious run SDXL ControlNets.
    */
   controlnet: RecipeArch | null
+  /**
+   *  How the graph takes a style reference (a picture whose look the image follows), or
+   *  `None` when it takes none. SD 1.5 and the SDXL family run an IP-Adapter, Flux.1 runs
+   *  Flux Redux.
+   */
+  styleReference: StyleReference | null
   /**
    *  The graph can repaint part of a start image: under a painted mask, or in an
    *  outpaint's new border (`InpaintModelConditioning` on a `KSampler`,
@@ -857,6 +870,35 @@ export type ComfyUpdateCheck = {
   spaceProblem: string | null
 }
 
+/**  One catalog row as the Studio shows it. */
+export type ControlModelInfo = {
+  /**  Catalog id, for `ensure_download` and Uninstall. */
+  id: string
+  name: string
+  description: string
+  kind: ControlModelKind
+  /**
+   *  ControlNet only: the family whose Blueprints run it (`sdxl` for Pony and Illustrious
+   *  too, see `ArchProfile::controlnet`).
+   */
+  family: RecipeArch | null
+  /**  ControlNet only: the control images it reads. */
+  controlTypes: ControlType[]
+  /**  Style reference only: what it runs (`ArchProfile::style_reference`). */
+  styleReference: StyleReference | null
+  /**  ControlNet only: its file in the `controlnet` folder, as the model picker names it. */
+  filename: string | null
+  /**  Every file is installed. */
+  ready: boolean
+}
+
+/**  What kind of catalog row a [`ControlModelInfo`] is. */
+export type ControlModelKind =
+  /**  A ControlNet model. */
+  | "controlnet"
+  /**  The files a style reference loads. */
+  | "styleReference"
+
 /**  What the Studio sends as `values.controlnet` to steer a generate with a control image. */
 export type ControlNetRequest = {
   /**
@@ -873,6 +915,13 @@ export type ControlNetRequest = {
    *  [`CONTROLNET_STRENGTH_MAX`]. Missing means [`CONTROLNET_STRENGTH_DEFAULT`].
    */
   strength?: number | null
+  /**
+   *  The image is an ordinary picture: make the depth map, pose or line art from it first
+   *  (`comfyui_controlnet_aux`, installed on first use). Missing or false uses it as the
+   *  map it already is. Edges are always traced and tile needs no map, so it does nothing
+   *  for those.
+   */
+  preprocess?: boolean
 }
 
 /**
@@ -966,6 +1015,8 @@ export type DownloadKind =
   | "lora"
   /**  An upscale model or upscale custom node. */
   | "upscale"
+  /**  A ControlNet model or a style reference's models. */
+  | "control-model"
   /**  The Prompt Tools model and its Python packages. */
   | "prompt-tools"
   /**  The ComfyUI runtime. */
@@ -1020,6 +1071,8 @@ export type DownloadSpec =
   | { kind: "lora"; id: string; arch: RecipeArch }
   /**  An upscale model by catalog id, or an upscale custom node (`usdu`, `supir`). */
   | { kind: "upscale"; id: string }
+  /**  A ControlNet model or a style reference's models, by catalog id. */
+  | { kind: "control-model"; id: string }
   /**  The Prompt Tools model, asked for by any of its tool provider ids. */
   | { kind: "prompt-tools"; provider: string }
   /**  The ComfyUI runtime. */
@@ -1542,7 +1595,10 @@ export type JobQueueSnapshot = {
 
 /**  What a `jobs://progress` event reports about a GPU job. */
 export type JobStage =
-  /**  Installing an upscale node or model the job needs. */
+  /**
+   *  Installing a custom node or model the job needs (an upscale node, the ControlNet
+   *  preprocessors, IP-Adapter).
+   */
   | "upscale"
   /**  Getting the job ready: starting (or restarting) ComfyUI, freeing VRAM. */
   | "start"
@@ -2164,6 +2220,29 @@ export type StorageReport = {
   dataLocations: string[]
 }
 
+/**  How an arch takes a style reference, and so which nodes and files the graph uses. */
+export type StyleReference =
+  /**  IP-Adapter Plus for SD 1.5. */
+  | "ipAdapterSd15"
+  /**  IP-Adapter Plus for SDXL (and Pony, Illustrious). */
+  | "ipAdapterSdxl"
+  /**  Flux Redux, for Flux.1. */
+  | "fluxRedux"
+
+/**  What the Studio sends as `values.styleReference` to carry a picture's look into a generate. */
+export type StyleReferenceRequest = {
+  /**
+   *  The picture: a gallery image, or an image the user dropped or picked (saved by
+   *  `save_temp_tool_image`). Nothing else on disk is read.
+   */
+  path: string
+  /**
+   *  How strongly its look is followed, from [`STYLE_STRENGTH_MIN`] to
+   *  [`STYLE_STRENGTH_MAX`]. Missing means [`STYLE_STRENGTH_DEFAULT`].
+   */
+  strength?: number | null
+}
+
 export type SystemSpecs = {
   /**
    *  Installed RAM in bytes (what the PC was sold with, not Windows' slightly smaller
@@ -2487,6 +2566,7 @@ export const RECIPE_ARCH_PROFILES = {
     capabilities: { negative: false, loras: true },
     loraFamily: "z-image",
     controlnet: null,
+    styleReference: null,
     inpaint: true,
     promptTarget: "zImageKrea",
     namedScheduler: true,
@@ -2539,6 +2619,7 @@ export const RECIPE_ARCH_PROFILES = {
     capabilities: { negative: false, loras: true },
     loraFamily: "krea2",
     controlnet: null,
+    styleReference: null,
     inpaint: true,
     promptTarget: "zImageKrea",
     namedScheduler: true,
@@ -2599,6 +2680,7 @@ export const RECIPE_ARCH_PROFILES = {
     capabilities: { negative: false, loras: true },
     loraFamily: "flux",
     controlnet: "flux",
+    styleReference: "fluxRedux",
     inpaint: true,
     promptTarget: "flux",
     namedScheduler: true,
@@ -2660,6 +2742,7 @@ export const RECIPE_ARCH_PROFILES = {
     capabilities: { negative: false, loras: true },
     loraFamily: "flux2",
     controlnet: null,
+    styleReference: null,
     inpaint: true,
     promptTarget: "flux",
     namedScheduler: false,
@@ -2721,6 +2804,7 @@ export const RECIPE_ARCH_PROFILES = {
     capabilities: { negative: false, loras: true },
     loraFamily: "ideogram4",
     controlnet: null,
+    styleReference: null,
     inpaint: true,
     promptTarget: "ideogram",
     namedScheduler: false,
@@ -2764,6 +2848,7 @@ export const RECIPE_ARCH_PROFILES = {
     capabilities: { negative: true, loras: true },
     loraFamily: "sdxl",
     controlnet: "sdxl",
+    styleReference: "ipAdapterSdxl",
     inpaint: true,
     promptTarget: "stableDiffusion",
     namedScheduler: true,
@@ -2807,6 +2892,7 @@ export const RECIPE_ARCH_PROFILES = {
     capabilities: { negative: true, loras: true },
     loraFamily: "sd15",
     controlnet: "sd15",
+    styleReference: "ipAdapterSd15",
     inpaint: true,
     promptTarget: "stableDiffusion",
     namedScheduler: true,
@@ -2852,6 +2938,7 @@ export const RECIPE_ARCH_PROFILES = {
     capabilities: { negative: true, loras: true },
     loraFamily: "sdxl",
     controlnet: "sdxl",
+    styleReference: "ipAdapterSdxl",
     inpaint: true,
     promptTarget: "stableDiffusion",
     namedScheduler: true,
@@ -2905,6 +2992,7 @@ export const RECIPE_ARCH_PROFILES = {
     capabilities: { negative: true, loras: true },
     loraFamily: "qwen-image",
     controlnet: "qwen-image",
+    styleReference: null,
     inpaint: true,
     promptTarget: "qwenImage",
     namedScheduler: true,
@@ -2948,6 +3036,7 @@ export const RECIPE_ARCH_PROFILES = {
     capabilities: { negative: true, loras: true },
     loraFamily: "sdxl",
     controlnet: "sdxl",
+    styleReference: "ipAdapterSdxl",
     inpaint: true,
     promptTarget: "stableDiffusion",
     namedScheduler: true,
@@ -3010,6 +3099,7 @@ export const RECIPE_ARCH_PROFILES = {
     capabilities: { negative: true, loras: true },
     loraFamily: "sd3.5",
     controlnet: "sd3.5",
+    styleReference: null,
     inpaint: true,
     promptTarget: "stableDiffusion",
     namedScheduler: true,
@@ -3062,6 +3152,7 @@ export const RECIPE_ARCH_PROFILES = {
     capabilities: { negative: true, loras: true },
     loraFamily: "chroma",
     controlnet: null,
+    styleReference: null,
     inpaint: true,
     promptTarget: "flux",
     namedScheduler: true,
@@ -3138,6 +3229,22 @@ export const CONTROL_TYPES = [
   "lineart",
   "tile",
 ] as const satisfies readonly ControlType[]
+
+/** Control types a preprocessor can make from a photo - generated from `ControlType::can_preprocess`. */
+export const PREPROCESSED_CONTROL_TYPES = [
+  "depth",
+  "pose",
+  "lineart",
+] as const satisfies readonly ControlType[]
+
+/** Weakest style reference strength - generated from `recipe::STYLE_STRENGTH_MIN`. */
+export const STYLE_STRENGTH_MIN = 0.05
+
+/** Strongest style reference strength - generated from `recipe::STYLE_STRENGTH_MAX`. */
+export const STYLE_STRENGTH_MAX = 1.5
+
+/** Style reference strength a picture begins at - generated from `recipe::STYLE_STRENGTH_DEFAULT`. */
+export const STYLE_STRENGTH_DEFAULT = 0.6
 
 /** Structured / JSON Image-to-Prompt sections - generated from `IMAGE_TO_PROMPT_SECTIONS`. */
 export const IMAGE_TO_PROMPT_SECTIONS = [

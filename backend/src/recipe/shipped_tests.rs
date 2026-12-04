@@ -10,7 +10,9 @@ use super::graph_check::{assert_valid_graph, link_of, node_spec, nodes_of_class}
 use super::img2img::{IMG2IMG_DENOISE_DEFAULT, IMG2IMG_DENOISE_MIN};
 use super::lora::{apply_lora_stack, lora_stack};
 use super::upscale_tail::denoise_schedule_steps;
-use super::{arch_profile, compile, compile_upscale, synthetic_controls, RecipeArch};
+use super::{
+    arch_profile, compile, compile_upscale, synthetic_controls, RecipeArch, StyleReference,
+};
 use crate::blueprints::{read_manifest, ManifestFile};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -1428,6 +1430,378 @@ fn an_inpaint_takes_the_controlnet_conditioning() {
                 "{label}"
             );
         }
+    }
+}
+
+/// The preprocessor node class each map type is made with, from a photo.
+fn preprocessor_class(control_type: ControlType) -> Option<&'static str> {
+    match control_type {
+        ControlType::Depth => Some("DepthAnythingV2Preprocessor"),
+        ControlType::Pose => Some("OpenposePreprocessor"),
+        ControlType::Lineart => Some("LineArtPreprocessor"),
+        ControlType::Canny | ControlType::Tile => None,
+    }
+}
+
+#[test]
+fn a_photo_is_preprocessed_into_the_map_its_type_reads() {
+    for id in shipped_ids() {
+        let manifest = load(&id);
+        if !takes_controlnet(&manifest) {
+            continue;
+        }
+        for control_type in ControlType::ALL {
+            let label = format!("{id} preprocess {control_type:?}");
+            let mut values = with_controlnet(ui_values(&manifest), *control_type, Some(0.9));
+            values.get_mut("controlnet").unwrap()["preprocess"] = json!(true);
+            let graph = compile_ok(&label, &manifest, &values);
+            let apply = nodes_of_class(&graph, "ControlNetApplyAdvanced")[0];
+            let scale = nodes_of_class(&graph, "ImageScale")
+                .into_iter()
+                .find(|s| class_of(&graph, link_of(&graph, s, "image").unwrap().0) == "LoadImage")
+                .expect("the control image is scaled");
+            let pins = crate::pins::managed_pin_ids_for_workflow(&graph);
+            match preprocessor_class(*control_type) {
+                Some(class) => {
+                    let made = nodes_of_class(&graph, class);
+                    assert_eq!(made.len(), 1, "{label}: want one {class}");
+                    // The map is made from the scaled, cropped picture and read by the
+                    // ControlNet in its place.
+                    assert_eq!(
+                        link_of(&graph, made[0], "image"),
+                        Some((scale, 0)),
+                        "{label}"
+                    );
+                    assert_eq!(
+                        link_of(&graph, apply, "image"),
+                        Some((made[0], 0)),
+                        "{label}"
+                    );
+                    // The run installs the preprocessors on first use.
+                    assert_eq!(pins, [crate::pins::CONTROLNET_AUX_NODE_ID], "{label}");
+                }
+                None => {
+                    // Edges are traced by core Canny and tile reads the picture: nothing
+                    // to install.
+                    assert!(pins.is_empty(), "{label}: {pins:?}");
+                    let plain = compile_ok(&id, &manifest, &ui_values(&manifest));
+                    assert_controlnet(&label, &graph, &plain, *control_type, 0.9);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_catalog_union_controlnet_is_told_what_it_reads() {
+    let union_model = "xinsir-controlnet-union-sdxl-promax.safetensors";
+    assert!(crate::control_models::is_union_controlnet(union_model));
+    for id in ["sdxl-base", "pony-v6", "noobai-vpred"] {
+        let manifest = load(id);
+        for (control_type, want) in [
+            (ControlType::Canny, "canny/lineart/anime_lineart/mlsd"),
+            (ControlType::Depth, "depth"),
+            (ControlType::Pose, "openpose"),
+            (ControlType::Lineart, "canny/lineart/anime_lineart/mlsd"),
+            (ControlType::Tile, "tile"),
+        ] {
+            let label = format!("{id} union {control_type:?}");
+            let mut values = with_controlnet(ui_values(&manifest), control_type, None);
+            values.get_mut("controlnet").unwrap()["model"] = json!(union_model);
+            values.get_mut("controlnet").unwrap()["preprocess"] = json!(true);
+            let graph = compile_ok(&label, &manifest, &values);
+            let loader = nodes_of_class(&graph, "ControlNetLoader")[0];
+            let set = nodes_of_class(&graph, "SetUnionControlNetType");
+            assert_eq!(set.len(), 1, "{label}");
+            assert_eq!(
+                link_of(&graph, set[0], "control_net"),
+                Some((loader, 0)),
+                "{label}"
+            );
+            assert_eq!(graph[set[0]]["inputs"]["type"], want, "{label}");
+            let apply = nodes_of_class(&graph, "ControlNetApplyAdvanced")[0];
+            assert_eq!(
+                link_of(&graph, apply, "control_net"),
+                Some((set[0], 0)),
+                "{label}"
+            );
+            // xinsir's union model was trained on thicker pose sticks.
+            for pose in nodes_of_class(&graph, "OpenposePreprocessor") {
+                assert_eq!(graph[pose]["inputs"]["scale_stick_for_xinsr_cn"], "enable");
+            }
+        }
+        // Any other file is left in its own mode.
+        let values = with_controlnet(ui_values(&manifest), ControlType::Depth, None);
+        let graph = compile_ok(id, &manifest, &values);
+        assert!(
+            nodes_of_class(&graph, "SetUnionControlNetType").is_empty(),
+            "{id}"
+        );
+    }
+}
+
+/// The style reference picture's copy in ComfyUI's input folder, as a run names it.
+const STYLE_IMAGE: &str = "oga_style_look.png";
+
+/// `values` with a style reference the run has staged.
+fn with_style(mut values: HashMap<String, Value>, strength: Option<f64>) -> HashMap<String, Value> {
+    let mut request = json!({ "path": "C:/gallery/look.png", "image": STYLE_IMAGE });
+    if let Some(s) = strength {
+        request["strength"] = json!(s);
+    }
+    values.insert("styleReference".into(), request);
+    values
+}
+
+/// How `manifest`'s arch takes a style reference.
+fn style_of(manifest: &ManifestFile) -> Option<StyleReference> {
+    arch_profile(RecipeArch::parse(&manifest.arch).expect("shipped arch")).style_reference
+}
+
+/// Check `graph` (`plain` compiled the same without a style reference) carries the picture's
+/// look into its one `KSampler`: an IP-Adapter on the model it read in `plain`, or Flux Redux
+/// on the positive conditioning it read there.
+fn assert_style(label: &str, graph: &Value, plain: &Value, style: StyleReference, strength: f64) {
+    let loads: Vec<&str> = nodes_of_class(graph, "LoadImage")
+        .into_iter()
+        .filter(|id| graph[*id]["inputs"]["image"] == STYLE_IMAGE)
+        .collect();
+    assert_eq!(loads.len(), 1, "{label}: want one LoadImage of the picture");
+    let (adapter, encoder) = crate::control_models::style_files(style);
+    let vision = nodes_of_class(graph, "CLIPVisionLoader");
+    assert_eq!(vision.len(), 1, "{label}");
+    assert_eq!(
+        graph[vision[0]]["inputs"]["clip_name"], encoder.filename,
+        "{label}"
+    );
+    let sampler = nodes_of_class(graph, "KSampler")[0];
+    let plain_sampler = nodes_of_class(plain, "KSampler")[0];
+    // The nodes the style needs (the upscale tail's are its own).
+    let pins: Vec<&str> = crate::pins::managed_pin_ids_for_workflow(graph)
+        .into_iter()
+        .filter(|id| !matches!(*id, "usdu" | "supir"))
+        .collect();
+    match style {
+        StyleReference::IpAdapterSd15 | StyleReference::IpAdapterSdxl => {
+            let ipa = nodes_of_class(graph, "IPAdapterAdvanced");
+            assert_eq!(ipa.len(), 1, "{label}");
+            let ipa = ipa[0];
+            assert_eq!(
+                link_of(graph, ipa, "model"),
+                link_of(plain, plain_sampler, "model"),
+                "{label}: the IP-Adapter patches the model the sampler read"
+            );
+            assert_eq!(link_of(graph, sampler, "model"), Some((ipa, 0)), "{label}");
+            assert_eq!(link_of(graph, ipa, "image"), Some((loads[0], 0)), "{label}");
+            assert_eq!(
+                link_of(graph, ipa, "clip_vision"),
+                Some((vision[0], 0)),
+                "{label}"
+            );
+            let loader = link_of(graph, ipa, "ipadapter").unwrap().0;
+            assert_eq!(class_of(graph, loader), "IPAdapterModelLoader", "{label}");
+            assert_eq!(
+                graph[loader]["inputs"]["ipadapter_file"], adapter.filename,
+                "{label}"
+            );
+            assert_eq!(graph[ipa]["inputs"]["weight"], strength, "{label}");
+            let weight_type = if style == StyleReference::IpAdapterSdxl {
+                "style transfer"
+            } else {
+                "linear"
+            };
+            assert_eq!(graph[ipa]["inputs"]["weight_type"], weight_type, "{label}");
+            // The conditioning is the plain one.
+            assert_eq!(
+                link_of(graph, sampler, "positive"),
+                link_of(plain, plain_sampler, "positive"),
+                "{label}"
+            );
+            assert_eq!(pins, [crate::pins::IPADAPTER_NODE_ID], "{label}");
+        }
+        StyleReference::FluxRedux => {
+            let apply = nodes_of_class(graph, "StyleModelApply");
+            assert_eq!(apply.len(), 1, "{label}");
+            let apply = apply[0];
+            assert_eq!(
+                link_of(graph, apply, "conditioning"),
+                link_of(plain, plain_sampler, "positive"),
+                "{label}: Redux adds to the conditioning the sampler read"
+            );
+            assert_eq!(
+                link_of(graph, sampler, "positive"),
+                Some((apply, 0)),
+                "{label}"
+            );
+            let encode = link_of(graph, apply, "clip_vision_output").unwrap().0;
+            assert_eq!(class_of(graph, encode), "CLIPVisionEncode", "{label}");
+            assert_eq!(
+                link_of(graph, encode, "image"),
+                Some((loads[0], 0)),
+                "{label}"
+            );
+            assert_eq!(
+                link_of(graph, encode, "clip_vision"),
+                Some((vision[0], 0)),
+                "{label}"
+            );
+            let loader = link_of(graph, apply, "style_model").unwrap().0;
+            assert_eq!(
+                graph[loader]["inputs"]["style_model_name"], adapter.filename,
+                "{label}"
+            );
+            assert_eq!(graph[apply]["inputs"]["strength"], strength, "{label}");
+            assert_eq!(
+                graph[apply]["inputs"]["strength_type"], "multiply",
+                "{label}"
+            );
+            assert_eq!(
+                link_of(graph, sampler, "model"),
+                link_of(plain, plain_sampler, "model"),
+                "{label}"
+            );
+            // Core nodes only.
+            assert!(pins.is_empty(), "{label}: {pins:?}");
+        }
+    }
+}
+
+#[test]
+fn every_shipped_blueprint_that_takes_a_style_reference_compiles_one() {
+    let mut styled = 0;
+    for id in shipped_ids() {
+        let manifest = load(&id);
+        let Some(style) = style_of(&manifest) else {
+            let err = compile(&manifest, &with_style(ui_values(&manifest), None)).unwrap_err();
+            assert!(
+                err.contains("style reference doesn't work with"),
+                "{id}: {err}"
+            );
+            continue;
+        };
+        styled += 1;
+        let plain = compile_ok(&id, &manifest, &ui_values(&manifest));
+        for strength in [None, Some(0.05), Some(1.5)] {
+            let label = format!("{id} style {strength:?}");
+            let graph = compile_ok(
+                &label,
+                &manifest,
+                &with_style(ui_values(&manifest), strength),
+            );
+            assert_style(
+                &label,
+                &graph,
+                &plain,
+                style,
+                strength.unwrap_or(super::style_reference::STYLE_STRENGTH_DEFAULT),
+            );
+        }
+    }
+    // SD 1.5, SDXL, Pony, NoobAI and both Flux.1 Blueprints.
+    assert!(
+        styled >= 6,
+        "only {styled} shipped Blueprints take a style reference"
+    );
+}
+
+#[test]
+fn a_style_reference_works_with_a_controlnet_loras_a_vary_and_each_upscaler() {
+    for id in shipped_ids() {
+        let manifest = load(&id);
+        let Some(style) = style_of(&manifest) else {
+            continue;
+        };
+        // What the sampler reads before the style goes on: the ControlNet, LoRAs and Vary.
+        let base = |upscale: Option<Value>| {
+            let mut values = with_controlnet(ui_values(&manifest), ControlType::Pose, Some(0.9));
+            values = with_img2img(values, 0.5);
+            if manifest.capabilities.loras {
+                values = with_loras(values);
+            }
+            if let Some(upscale) = upscale {
+                values.insert("upscale".into(), upscale);
+            }
+            values
+        };
+        for (name, upscale) in upscale_options() {
+            let label = format!("{id} style + controlnet + img2img + {name}");
+            let plain = compile_ok(&label, &manifest, &base(Some(upscale.clone())));
+            let graph = compile_ok(
+                &label,
+                &manifest,
+                &with_style(base(Some(upscale)), Some(0.8)),
+            );
+            assert_style(&label, &graph, &plain, style, 0.8);
+            if manifest.capabilities.loras {
+                assert_lora_chain(&label, &graph);
+            }
+            assert_eq!(
+                nodes_of_class(&graph, "ControlNetApplyAdvanced").len(),
+                1,
+                "{label}"
+            );
+            // Ultimate SD Upscale refines tiles with the plain model and conditioning.
+            for usdu in nodes_of_class(&graph, "UltimateSDUpscale") {
+                let plain_usdu = nodes_of_class(&plain, "UltimateSDUpscale")[0];
+                for input in ["model", "positive", "negative"] {
+                    assert_eq!(
+                        link_of(&graph, usdu, input),
+                        link_of(&plain, plain_usdu, input),
+                        "{label}: USDU {input}"
+                    );
+                }
+            }
+        }
+        // An inpaint takes it too.
+        for (name, mask, outpaint) in inpaint_cases() {
+            let label = format!("{id} style + inpaint {name}");
+            let plain = compile_ok(
+                &label,
+                &manifest,
+                &with_inpaint(ui_values(&manifest), 1.0, mask, outpaint.clone()),
+            );
+            let values = with_style(
+                with_inpaint(ui_values(&manifest), 1.0, mask, outpaint),
+                None,
+            );
+            let graph = compile_ok(&label, &manifest, &values);
+            assert_style(
+                &label,
+                &graph,
+                &plain,
+                style,
+                super::style_reference::STYLE_STRENGTH_DEFAULT,
+            );
+        }
+    }
+}
+
+#[test]
+fn a_style_reference_must_be_staged_and_an_upscale_drops_it() {
+    let manifest = load("sdxl-base");
+    let mut values = ui_values(&manifest);
+    values.insert(
+        "styleReference".into(),
+        json!({ "path": "C:/gallery/look.png" }),
+    );
+    let err = compile(&manifest, &values).unwrap_err();
+    assert!(err.contains("not loaded into ComfyUI"), "{err}");
+    values.insert("styleReference".into(), Value::Null);
+    compile_ok("cleared style", &manifest, &values);
+
+    // A refine of an image made with a style reference refines it as it is.
+    let mut values = with_style(ui_values(&manifest), Some(0.7));
+    values.insert(
+        "upscale".into(),
+        json!({
+            "modelId": "realesrgan-x2plus", "filename": "RealESRGAN_x2plus.pth", "scale": 2,
+            "usdu": true, "sourceImage": "oga_upscale_in.png"
+        }),
+    );
+    let graph = compile_upscale(Some(&manifest), &values).unwrap();
+    assert_valid_graph("upscale with style", &graph);
+    for class in ["IPAdapterAdvanced", "CLIPVisionLoader", "StyleModelApply"] {
+        assert!(nodes_of_class(&graph, class).is_empty(), "{class}");
     }
 }
 

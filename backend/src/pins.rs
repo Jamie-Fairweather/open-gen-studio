@@ -190,7 +190,34 @@ pub const MANAGED_NODES: &[NodePin] = &[
         zip_sha256: "d3c694bf6d915d3071de09ade31557dc58b5317f34638c1ae8d63b4972b39cd6",
         submodules: &[],
     },
+    NodePin {
+        id: CONTROLNET_AUX_NODE_ID,
+        label: "ControlNet preprocessors",
+        folder: "comfyui_controlnet_aux",
+        repo: "https://github.com/Fannovel16/comfyui_controlnet_aux.git",
+        // huggingface_hub 1.x downloads (2026-11).
+        commit: "c2655d2970d810d8a3d71deed204cdf416b66132",
+        zip_sha256: "1afd3b708bce982edca19a4a142289eea2e325af45f3839645541afdca1fb2df",
+        submodules: &[],
+    },
+    NodePin {
+        id: IPADAPTER_NODE_ID,
+        label: "IP-Adapter",
+        folder: "ComfyUI_IPAdapter_plus",
+        repo: "https://github.com/cubiq/ComfyUI_IPAdapter_plus.git",
+        // Last commit before the repo went into maintenance mode (2025-04).
+        commit: "a0f451a5113cf9becb0847b92884cb10cbdec0ef",
+        zip_sha256: "c6c49c82aa65cb96b93bdf9f9b547f9c95310a2668a7a9aaa0285cccf4590347",
+        submodules: &[],
+    },
 ];
+
+/// Pin id of `comfyui_controlnet_aux`, which turns a photo into a depth map, a pose or line
+/// art for ControlNet (`control_models::preprocessors`).
+pub const CONTROLNET_AUX_NODE_ID: &str = "controlnet_aux";
+
+/// Pin id of `ComfyUI_IPAdapter_plus`, which runs an SD 1.5 or SDXL style reference.
+pub const IPADAPTER_NODE_ID: &str = "ipadapter";
 
 /// Workflow `class_type` → managed pin id. Every custom class we emit must be here.
 pub const MANAGED_NODE_CLASSES: &[(&str, &str)] = &[
@@ -199,6 +226,11 @@ pub const MANAGED_NODE_CLASSES: &[(&str, &str)] = &[
     ("SUPIR_Upscale", "supir"),
     ("AILab_QwenVL", "qwenvl"),
     ("AILab_QwenVL_PromptEnhancer", "qwenvl"),
+    ("DepthAnythingV2Preprocessor", CONTROLNET_AUX_NODE_ID),
+    ("OpenposePreprocessor", CONTROLNET_AUX_NODE_ID),
+    ("LineArtPreprocessor", CONTROLNET_AUX_NODE_ID),
+    ("IPAdapterModelLoader", IPADAPTER_NODE_ID),
+    ("IPAdapterAdvanced", IPADAPTER_NODE_ID),
 ];
 
 pub fn node_pin(id: &str) -> Option<&'static NodePin> {

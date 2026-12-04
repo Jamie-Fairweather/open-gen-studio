@@ -65,6 +65,7 @@ export function extraKey(spec: DownloadSpec): string {
   switch (spec.kind) {
     case "blueprint":
     case "upscale":
+    case "control-model":
       return `${spec.kind}:${spec.id}`
     case "lora":
       return `lora:${spec.id}:${spec.arch}`

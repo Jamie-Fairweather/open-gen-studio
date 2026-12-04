@@ -385,6 +385,8 @@ pub enum DownloadKind {
     Lora,
     /// An upscale model or upscale custom node.
     Upscale,
+    /// A ControlNet model or a style reference's models.
+    ControlModel,
     /// The Prompt Tools model and its Python packages.
     PromptTools,
     /// The ComfyUI runtime.
@@ -398,6 +400,7 @@ impl DownloadKind {
             Self::Blueprint => "blueprint",
             Self::Lora => "lora",
             Self::Upscale => "upscale",
+            Self::ControlModel => "control-model",
             Self::PromptTools => "prompt-tools",
             Self::Runtime => "runtime",
         }
@@ -409,6 +412,7 @@ impl DownloadKind {
             "blueprint" => Some(Self::Blueprint),
             "lora" => Some(Self::Lora),
             "upscale" => Some(Self::Upscale),
+            "control-model" => Some(Self::ControlModel),
             "prompt-tools" => Some(Self::PromptTools),
             "runtime" => Some(Self::Runtime),
             _ => None,

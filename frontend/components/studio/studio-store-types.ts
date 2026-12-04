@@ -6,13 +6,15 @@ import type { DownloadsSlice } from "./slices/downloads"
 import type { RuntimeSlice } from "./slices/runtime"
 import type { RefineSlice } from "./slices/refine"
 import type { SettingsSlice } from "./slices/settings"
+import type { StyleReferenceSlice } from "./slices/style-reference"
 import type { ToolsSlice } from "./slices/tools"
 import type { UiSlice } from "./slices/ui"
 
-/** Full Zustand studio store: catalog, generate, ControlNet, gallery, downloads, settings, tools, UI. */
+/** Full Zustand studio store: catalog, generate, ControlNet, style reference, gallery, downloads, settings, tools, UI. */
 export type StudioStore = CatalogSlice &
   GenerationSlice &
   ControlNetSlice &
+  StyleReferenceSlice &
   GallerySlice &
   DownloadsSlice &
   RuntimeSlice &

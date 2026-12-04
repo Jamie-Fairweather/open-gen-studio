@@ -8,6 +8,7 @@ use crate::generate::gallery::{
     gallery_day_dir, next_gallery_dest, remove_comfy_output, write_gallery_thumbnail,
 };
 use crate::generate::img2img::{check_start_image, stage_start_image, start_image_source_id};
+use crate::generate::style_reference::{check_style_image, stage_style_image};
 use crate::generate::types::ComfyImageRef;
 use crate::generate::wait::{connect_comfy_ws, wait_for_outputs};
 use crate::gpu_jobs::CancelToken;
@@ -96,13 +97,16 @@ pub fn resolve_random_seeds(values: &mut HashMap<String, Value>) -> bool {
 }
 
 /// Install every managed custom-node pack the compiled graph needs (Ultimate SD Upscale when
-/// the toggle is on, SUPIR) into the same portable tree ComfyUI loads. This is the only place
-/// a generate installs nodes. Each install marks ComfyUI for a restart, so
-/// [`comfy::supervisor::ensure_running`] restarts it before the graph is submitted.
+/// the toggle is on, SUPIR, the ControlNet preprocessors with their packages and weights, and
+/// IP-Adapter for a style reference) into the same portable tree ComfyUI loads, on first use.
+/// This is the only place a generate installs nodes. Each install marks ComfyUI for a
+/// restart, so [`comfy::supervisor::ensure_running`] restarts it before the graph is
+/// submitted.
 fn ensure_workflow_extensions(app: &AppHandle, job: &Job, workflow: &Value) -> Result<(), String> {
     for id in crate::pins::managed_pin_ids_for_workflow(workflow) {
         let ready = match id {
             "supir" => crate::upscale::supir_ready(app),
+            crate::pins::CONTROLNET_AUX_NODE_ID => crate::control_models::preprocessors_ready(app),
             _ => crate::upscale::managed_node_at_pin(app, id),
         };
         if ready {
@@ -118,6 +122,9 @@ fn ensure_workflow_extensions(app: &AppHandle, job: &Job, workflow: &Value) -> R
         .emit(app);
         match id {
             "supir" => crate::upscale::ensure_supir_custom_node(app)?,
+            crate::pins::CONTROLNET_AUX_NODE_ID => {
+                crate::control_models::ensure_preprocessors(app)?
+            }
             _ => crate::upscale::ensure_pinned_node(app, id)?,
         }
         // Refine's card for the node reads installed now. Only Ultimate SD Upscale and SUPIR
@@ -165,6 +172,7 @@ pub fn check_before_queue(
     crate::recipe::check_flow(&manifest, values)?;
     check_start_image(app, values)?;
     check_control_image(app, &manifest, values)?;
+    check_style_image(app, &manifest, values)?;
     crate::recipe::check_values(&manifest, values)?;
     check_lora_support(manifest.capabilities.loras, values)?;
     if manifest.capabilities.loras {
@@ -247,6 +255,8 @@ pub fn run_generate(
     let _start_image = stage_start_image(app, &mut compile_values)?;
     // The same for a ControlNet's control image.
     let _control_image = stage_control_image(app, &manifest, &mut compile_values)?;
+    // And a style reference's picture.
+    let _style_image = stage_style_image(app, &manifest, &mut compile_values)?;
     let mut workflow = crate::recipe::compile(&manifest, &compile_values)?;
     // Per-job save prefix: an identical graph must never be answered from ComfyUI's cache.
     crate::recipe::stamp_output_prefix(&mut workflow, &manifest.id, &job.id);

@@ -10,15 +10,17 @@ const JOB_COLUMNS: &str = "id, status, kind, params_json, error, created_at, upd
 /// The paths in `jobs.params_json` (JSON pointers), stored relative to the library folder:
 /// an Upscale job's source image (`UpscaleImageParams::source_path`), an Image-to-Prompt
 /// job's image (`RunImageToPromptArgs::image_path`), and a generate's Vary start image, its
-/// inpaint mask and ControlNet control image (`GenerateParams::values`: `Img2ImgRequest::path`
-/// and `Img2ImgRequest::mask_path` under `recipe::IMG2IMG_KEY`, `ControlNetRequest::path`
-/// under `recipe::CONTROLNET_KEY`).
+/// inpaint mask, ControlNet control image and style reference picture
+/// (`GenerateParams::values`: `Img2ImgRequest::path` and `Img2ImgRequest::mask_path` under
+/// `recipe::IMG2IMG_KEY`, `ControlNetRequest::path` under `recipe::CONTROLNET_KEY`,
+/// `StyleReferenceRequest::path` under `recipe::STYLE_REFERENCE_KEY`).
 pub(super) const JOB_PATH_FIELDS: &[&str] = &[
     "/sourcePath",
     "/imagePath",
     "/values/img2img/path",
     "/values/img2img/maskPath",
     "/values/controlnet/path",
+    "/values/styleReference/path",
 ];
 
 /// A job row, the paths in its params resolved under the library folder `root`.
@@ -488,15 +490,27 @@ pub(crate) mod tests {
                 control_type: crate::recipe::ControlType::Depth,
                 model: "depth.safetensors".into(),
                 strength: None,
+                preprocess: true,
             })
             .unwrap(),
         );
         let controlnet = generate(values);
+        let mut values = std::collections::HashMap::new();
+        values.insert(
+            crate::recipe::STYLE_REFERENCE_KEY.into(),
+            serde_json::to_value(crate::recipe::StyleReferenceRequest {
+                path: "C:/e.png".into(),
+                strength: None,
+            })
+            .unwrap(),
+        );
+        let style = generate(values);
         for (json, want) in [
             (upscale, "C:/a.png"),
             (image_to_prompt, "C:/b.png"),
             (vary, "C:/c.png"),
             (controlnet, "C:/d.png"),
+            (style, "C:/e.png"),
         ] {
             let value: serde_json::Value = serde_json::from_str(&json).unwrap();
             let found = JOB_PATH_FIELDS

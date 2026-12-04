@@ -6,16 +6,20 @@ import {
   CONTROLNET_STRENGTH_MIN,
   CONTROL_TYPES,
   CONTROL_TYPE_INFO,
+  canPreprocess,
   clampControlStrength,
   controlNetArchList,
+  controlNetCatalogFor,
   controlNetFamily,
   controlNetModelNames,
   controlNetOf,
   controlNetRequest,
   formatControlStrength,
   needsControlNetModel,
+  suggestedControlNet,
   type ControlNetInput,
 } from "./controlnet"
+import { makeControlModel } from "@/test/fixtures"
 
 const ready: ControlNetInput = {
   controlImage: { path: "C:/data/prompt-tools/upload_1.png" },
@@ -115,6 +119,58 @@ describe("controlnet", () => {
       expect(controlNetRequest({ ...ready, controlModel })).toBeNull()
       expect(needsControlNetModel({ ...ready, controlModel })).toBe(true)
     }
+  })
+
+  it("asks for a map from a photo only for a type a preprocessor makes", () => {
+    expect(CONTROL_TYPES.filter(canPreprocess)).toEqual([
+      "depth",
+      "pose",
+      "lineart",
+    ])
+    expect(controlNetRequest({ ...ready, controlPreprocess: true })).toEqual({
+      path: "C:/data/prompt-tools/upload_1.png",
+      controlType: "depth",
+      model: "union.safetensors",
+      strength: 1.2,
+      preprocess: true,
+    })
+    // Edges are traced and tile reads the picture: nothing to make.
+    for (const controlType of ["canny", "tile"] as const) {
+      expect(
+        controlNetRequest({ ...ready, controlType, controlPreprocess: true })
+      ).not.toHaveProperty("preprocess")
+    }
+    expect(
+      controlNetRequest({ ...ready, controlPreprocess: false })
+    ).not.toHaveProperty("preprocess")
+  })
+
+  it("offers the catalog's ControlNets for the family, an installed reader first", () => {
+    const sd15 = makeControlModel({ id: "a", family: "sd15" })
+    const union = makeControlModel({
+      id: "u",
+      family: "sdxl",
+      controlTypes: ["canny", "depth"],
+    })
+    const depth = makeControlModel({
+      id: "d",
+      family: "sdxl",
+      controlTypes: ["depth"],
+      ready: true,
+    })
+    const style = makeControlModel({
+      id: "s",
+      kind: "styleReference",
+      family: null,
+      styleReference: "ipAdapterSdxl",
+    })
+    const catalog = [sd15, union, depth, style]
+    expect(controlNetCatalogFor(catalog, "sdxl")).toEqual([union, depth])
+    expect(controlNetCatalogFor(catalog, null)).toEqual([])
+    expect(suggestedControlNet(catalog, "sdxl", "depth")).toBe(depth)
+    expect(suggestedControlNet(catalog, "sdxl", "canny")).toBe(union)
+    expect(suggestedControlNet(catalog, "sdxl", "pose")).toBeNull()
+    expect(suggestedControlNet(catalog, "flux", "depth")).toBeNull()
   })
 
   it("reads what a gallery image's control image showed", () => {

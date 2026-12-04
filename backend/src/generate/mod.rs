@@ -5,6 +5,7 @@ mod controlnet;
 mod gallery;
 mod img2img;
 mod run;
+mod style_reference;
 mod types;
 mod upscale;
 mod wait;

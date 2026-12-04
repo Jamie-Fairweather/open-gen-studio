@@ -40,6 +40,13 @@ pub const CONTROLNET_STRENGTH_DEFAULT: f64 = 0.8;
 const CANNY_LOW_THRESHOLD: f64 = 0.4;
 const CANNY_HIGH_THRESHOLD: f64 = 0.8;
 
+/// Smallest side a preprocessor works at (the node's own default).
+const PREPROCESS_MIN_SIDE: u64 = 512;
+/// Largest side a preprocessor works at: past it, it gets slow for no better map.
+const PREPROCESS_MAX_SIDE: u64 = 1536;
+/// Side a preprocessor works at when the job's size isn't a plain number.
+const PREPROCESS_DEFAULT_SIDE: u64 = 1024;
+
 /// First node id ControlNet adds (LoRAs start at 100, the upscale tail at 200, img2img at 300).
 const CONTROLNET_FIRST_NODE: u64 = 400;
 
@@ -86,6 +93,35 @@ impl ControlType {
     fn traces_edges(self) -> bool {
         self == ControlType::Canny
     }
+
+    /// The `comfyui_controlnet_aux` node that makes this type's map from an ordinary picture
+    /// (the request's `preprocess`), or `None` for a type that has nothing to make: edges
+    /// are always traced by core `Canny`, and tile reads the picture as it is.
+    fn preprocessor(self) -> Option<&'static str> {
+        match self {
+            ControlType::Depth => Some("DepthAnythingV2Preprocessor"),
+            ControlType::Pose => Some("OpenposePreprocessor"),
+            ControlType::Lineart => Some("LineArtPreprocessor"),
+            ControlType::Canny | ControlType::Tile => None,
+        }
+    }
+
+    /// The `SetUnionControlNetType` type a union ControlNet reads this as (ComfyUI's
+    /// `UNION_CONTROLNET_TYPES`).
+    fn union_type(self) -> &'static str {
+        match self {
+            ControlType::Canny | ControlType::Lineart => "canny/lineart/anime_lineart/mlsd",
+            ControlType::Depth => "depth",
+            ControlType::Pose => "openpose",
+            ControlType::Tile => "tile",
+        }
+    }
+
+    /// True when a preprocessor can make this type's map from a photo, so the Studio offers
+    /// to (see [`ControlType::preprocessor`]).
+    pub fn can_preprocess(self) -> bool {
+        self.preprocessor().is_some()
+    }
 }
 
 /// What the Studio sends as `values.controlnet` to steer a generate with a control image.
@@ -103,6 +139,12 @@ pub struct ControlNetRequest {
     /// [`CONTROLNET_STRENGTH_MAX`]. Missing means [`CONTROLNET_STRENGTH_DEFAULT`].
     #[serde(default)]
     pub strength: Option<f64>,
+    /// The image is an ordinary picture: make the depth map, pose or line art from it first
+    /// (`comfyui_controlnet_aux`, installed on first use). Missing or false uses it as the
+    /// map it already is. Edges are always traced and tile needs no map, so it does nothing
+    /// for those.
+    #[serde(default)]
+    pub preprocess: bool,
 }
 
 impl ControlNetRequest {
@@ -249,6 +291,7 @@ pub(crate) fn finish_with_controlnet(
             }
         }),
     );
+    let union = crate::control_models::is_union_controlnet(&request.model);
     if request.control_type.traces_edges() {
         image_key = insert_node(
             obj,
@@ -261,14 +304,31 @@ pub(crate) fn finish_with_controlnet(
                 }
             }),
         );
+    } else if let Some(node) = preprocessor_node(&request, &image_key, &width, &height, union) {
+        image_key = insert_node(obj, node);
     }
-    let loader_key = insert_node(
+    let mut control_net_key = insert_node(
         obj,
         json!({
             "class_type": "ControlNetLoader",
             "inputs": { "control_net_name": request.model }
         }),
     );
+    // A union ControlNet from the catalog is told what it reads; any other file stays as it
+    // loads (a single-type ControlNet has no type to set, and a union one the user added
+    // keeps its auto mode).
+    if union {
+        control_net_key = insert_node(
+            obj,
+            json!({
+                "class_type": "SetUnionControlNetType",
+                "inputs": {
+                    "control_net": [control_net_key, 0],
+                    "type": request.control_type.union_type()
+                }
+            }),
+        );
+    }
     // The VAE is optional for SD 1.5 / SDXL ControlNets and needed by Flux, SD 3.5 and
     // Qwen Image ones; passing it always is what ComfyUI's templates do.
     let apply_key = insert_node(
@@ -278,7 +338,7 @@ pub(crate) fn finish_with_controlnet(
             "inputs": {
                 "positive": [positive.0, positive.1],
                 "negative": [negative.0, negative.1],
-                "control_net": [loader_key, 0],
+                "control_net": [control_net_key, 0],
                 "image": [image_key, 0],
                 "strength": request.strength_or_default(),
                 "start_percent": 0.0,
@@ -296,6 +356,50 @@ pub(crate) fn finish_with_controlnet(
     sampler.insert("positive".into(), json!([apply_key, 0]));
     sampler.insert("negative".into(), json!([apply_key, 1]));
     Ok(graph)
+}
+
+/// The node that makes `request`'s map from the scaled picture at `image`, when it asks for
+/// one and its type has a preprocessor. It works at the job's shorter side (in steps of
+/// 64, as the node takes it); the ControlNet scales its output to the latent anyway. A pose
+/// for a union (xinsir) ControlNet is drawn with the thicker sticks it was trained on.
+fn preprocessor_node(
+    request: &ControlNetRequest,
+    image: &str,
+    width: &Value,
+    height: &Value,
+    union: bool,
+) -> Option<Value> {
+    if !request.preprocess {
+        return None;
+    }
+    let class_type = request.control_type.preprocessor()?;
+    let resolution = match (width.as_u64(), height.as_u64()) {
+        (Some(w), Some(h)) => (w.min(h) / 64 * 64).clamp(PREPROCESS_MIN_SIDE, PREPROCESS_MAX_SIDE),
+        _ => PREPROCESS_DEFAULT_SIDE,
+    };
+    let enable = |on: bool| if on { "enable" } else { "disable" };
+    let inputs = match request.control_type {
+        ControlType::Depth => json!({
+            "image": [image, 0],
+            "ckpt_name": crate::control_models::DEPTH_PREPROCESSOR_CKPT,
+            "resolution": resolution
+        }),
+        ControlType::Pose => json!({
+            "image": [image, 0],
+            "detect_hand": "enable",
+            "detect_body": "enable",
+            "detect_face": "enable",
+            "resolution": resolution,
+            "scale_stick_for_xinsr_cn": enable(union)
+        }),
+        ControlType::Lineart => json!({
+            "image": [image, 0],
+            "coarse": "disable",
+            "resolution": resolution
+        }),
+        ControlType::Canny | ControlType::Tile => return None,
+    };
+    Some(json!({ "class_type": class_type, "inputs": inputs }))
 }
 
 /// Insert `node` at the next free id from [`CONTROLNET_FIRST_NODE`]; returns its key.
@@ -318,9 +422,18 @@ pub fn typescript_controlnet_consts() -> String {
          /** Shared models folder ControlNet files live in - generated from `recipe::CONTROLNET_MODELS_DIR`. */\n\
          export const CONTROLNET_MODELS_DIR = {}\n\n\
          /** Every control type, in the order the Studio lists them - generated from `ControlType::ALL`. */\n\
-         export const CONTROL_TYPES = {} as const satisfies readonly ControlType[]\n",
+         export const CONTROL_TYPES = {} as const satisfies readonly ControlType[]\n\n\
+         /** Control types a preprocessor can make from a photo - generated from `ControlType::can_preprocess`. */\n\
+         export const PREPROCESSED_CONTROL_TYPES = {} as const satisfies readonly ControlType[]\n",
         Value::from(CONTROLNET_MODELS_DIR),
-        serde_json::to_string(ControlType::ALL).unwrap_or_default()
+        serde_json::to_string(ControlType::ALL).unwrap_or_default(),
+        serde_json::to_string(
+            &ControlType::ALL
+                .iter()
+                .filter(|t| t.can_preprocess())
+                .collect::<Vec<_>>()
+        )
+        .unwrap_or_default()
     )
 }
 
@@ -441,6 +554,7 @@ mod tests {
             control_type: ControlType::Lineart,
             model: "lineart.safetensors".into(),
             strength: Some(1.2),
+            preprocess: true,
         };
         let sent = serde_json::to_value(&request).unwrap();
         assert_eq!(
@@ -449,12 +563,120 @@ mod tests {
                 "path": "C:/gallery/a.png",
                 "controlType": "lineart",
                 "model": "lineart.safetensors",
-                "strength": 1.2
+                "strength": 1.2,
+                "preprocess": true
             })
         );
         assert_eq!(read_controlnet(&with(sent)), Ok(Some(request)));
+        // A request from before preprocessors (a queued job, a gallery image's values) uses
+        // its image as the map it is.
+        let old = read_controlnet(&with(json!({
+            "path": "a.png", "controlType": "depth", "model": "d.safetensors"
+        })))
+        .unwrap()
+        .unwrap();
+        assert!(!old.preprocess);
         for t in ControlType::ALL {
             assert_eq!(serde_json::to_value(t).unwrap(), json!(t.as_str()));
+        }
+    }
+
+    #[test]
+    fn a_preprocessor_makes_the_map_only_when_asked_and_only_for_a_map_type() {
+        let request = |control_type, preprocess| ControlNetRequest {
+            path: "a.png".into(),
+            control_type,
+            model: "m.safetensors".into(),
+            strength: None,
+            preprocess,
+        };
+        let (w, h) = (json!(1216), json!(832));
+        for t in ControlType::ALL {
+            assert_eq!(
+                preprocessor_node(&request(*t, false), "9", &w, &h, false),
+                None
+            );
+        }
+        assert_eq!(
+            preprocessor_node(&request(ControlType::Canny, true), "9", &w, &h, false),
+            None
+        );
+        assert_eq!(
+            preprocessor_node(&request(ControlType::Tile, true), "9", &w, &h, false),
+            None
+        );
+
+        let depth =
+            preprocessor_node(&request(ControlType::Depth, true), "9", &w, &h, false).unwrap();
+        assert_eq!(depth["class_type"], "DepthAnythingV2Preprocessor");
+        assert_eq!(depth["inputs"]["image"], json!(["9", 0]));
+        assert_eq!(depth["inputs"]["ckpt_name"], "depth_anything_v2_vits.pth");
+        // The shorter side, in steps of 64.
+        assert_eq!(depth["inputs"]["resolution"], 832);
+
+        let pose = preprocessor_node(&request(ControlType::Pose, true), "9", &w, &h, true).unwrap();
+        assert_eq!(pose["class_type"], "OpenposePreprocessor");
+        assert_eq!(pose["inputs"]["scale_stick_for_xinsr_cn"], "enable");
+        let pose =
+            preprocessor_node(&request(ControlType::Pose, true), "9", &w, &h, false).unwrap();
+        assert_eq!(pose["inputs"]["scale_stick_for_xinsr_cn"], "disable");
+
+        let lineart = preprocessor_node(
+            &request(ControlType::Lineart, true),
+            "9",
+            &json!(4000),
+            &json!(300),
+            false,
+        )
+        .unwrap();
+        assert_eq!(lineart["class_type"], "LineArtPreprocessor");
+        assert_eq!(lineart["inputs"]["coarse"], "disable");
+        assert_eq!(lineart["inputs"]["resolution"], PREPROCESS_MIN_SIDE);
+        let big = preprocessor_node(
+            &request(ControlType::Depth, true),
+            "9",
+            &json!(4096),
+            &json!(4096),
+            false,
+        )
+        .unwrap();
+        assert_eq!(big["inputs"]["resolution"], PREPROCESS_MAX_SIDE);
+        let linked = preprocessor_node(
+            &request(ControlType::Depth, true),
+            "9",
+            &json!(["5", 0]),
+            &h,
+            false,
+        )
+        .unwrap();
+        assert_eq!(linked["inputs"]["resolution"], PREPROCESS_DEFAULT_SIDE);
+
+        // Every preprocessor class is a pinned custom node the run installs.
+        for t in ControlType::ALL.iter().filter(|t| t.can_preprocess()) {
+            let class = t.preprocessor().unwrap();
+            assert_eq!(
+                crate::pins::pin_id_for_class(class),
+                Some(crate::pins::CONTROLNET_AUX_NODE_ID),
+                "{class}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_type_names_a_union_type_comfyui_knows() {
+        // ComfyUI's `UNION_CONTROLNET_TYPES` keys.
+        let known = [
+            "openpose",
+            "depth",
+            "hed/pidi/scribble/ted",
+            "canny/lineart/anime_lineart/mlsd",
+            "normal",
+            "segment",
+            "tile",
+            "repaint",
+        ];
+        for t in ControlType::ALL {
+            assert!(known.contains(&t.union_type()), "{t:?}");
         }
     }
 
@@ -467,6 +689,7 @@ mod tests {
             "export const CONTROLNET_STRENGTH_DEFAULT = 0.8\n",
             "export const CONTROLNET_MODELS_DIR = \"controlnet\"\n",
             "export const CONTROL_TYPES = [\"canny\",\"depth\",\"pose\",\"lineart\",\"tile\"] as const",
+            "export const PREPROCESSED_CONTROL_TYPES = [\"depth\",\"pose\",\"lineart\"] as const",
         ] {
             assert!(ts.contains(want), "{ts}");
         }

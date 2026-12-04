@@ -2,6 +2,7 @@ import {
   installingBlueprintId,
   installingLoraKey,
   installingUpscaleId,
+  liveControlModelIds,
   liveUpscaleIds,
   queuedBlueprintIds,
   queuedLoraKeys,
@@ -53,5 +54,18 @@ export function selectUpscalePendingIds(s: StudioStore): string[] {
 export function selectUpscaleBusyIds(s: StudioStore): string[] {
   return [
     ...new Set([...s.pendingUpscaleIds, ...liveUpscaleIds(s.downloadSnapshot)]),
+  ]
+}
+
+/**
+ * ControlNet and style catalog ids that are downloading, queued, paused, or
+ * clicked and not in the queue yet: their Download buttons show busy.
+ */
+export function selectControlModelBusyIds(s: StudioStore): string[] {
+  return [
+    ...new Set([
+      ...s.pendingControlModelIds,
+      ...liveControlModelIds(s.downloadSnapshot),
+    ]),
   ]
 }

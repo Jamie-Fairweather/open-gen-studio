@@ -31,6 +31,7 @@ export function useGalleryRailProps() {
       openImageToPrompt: s.openImageToPrompt,
       onUpscale: s.openUpscaleDialog,
       onVary: s.handleVaryGalleryImage,
+      onUseAsControl: s.handleUseAsControlImage,
       onInpaint: s.handleInpaintGalleryImage,
       onShowSource: s.handleShowGallerySource,
       hasMore: Boolean(selectTabGalleryPaging(s)?.next),

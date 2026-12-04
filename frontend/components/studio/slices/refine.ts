@@ -15,7 +15,8 @@ import {
   uninstallLoraVariant,
   type LoraStackEntry,
 } from "@/lib/host"
-import type { RecipeArch } from "@/lib/arch"
+import { isRecipeArch, type RecipeArch } from "@/lib/arch"
+import type { MissingModels } from "@/lib/generate-lane"
 import { notifyHostError } from "@/lib/host-error"
 import { notifySuccess } from "@/lib/notify"
 import type { StudioStore } from "../studio-store-types"
@@ -28,6 +29,13 @@ import {
 const catalogHost = {
   ensureDownload,
   installRuntime: installComfyui,
+}
+
+/** Whether an install is waiting on a token or gated-terms dialog. */
+function tokenDialogOpen(s: StudioStore): boolean {
+  return (
+    s.hfTokenDialogOpen || s.civitaiTokenDialogOpen || s.gatedModelDialogOpen
+  )
 }
 
 /** LoRA stack, Refine/USDU, and catalog-install starts for the studio store. */
@@ -51,6 +59,11 @@ export type RefineSlice = {
   beginLoraInstall: (id: string, arch: RecipeArch) => Promise<void>
   beginLoraUninstall: (id: string, arch: RecipeArch) => Promise<void>
   beginUpscaleInstall: (id: string) => Promise<void>
+  /**
+   * Start installing the LoRAs and upscale model Generate found missing. Stops
+   * at a token dialog, which resumes that LoRA once the token is saved.
+   */
+  beginMissingModelsInstall: (missing: MissingModels) => Promise<void>
   beginUsduInstall: () => Promise<void>
   beginPromptToolsInstall: (provider?: string) => Promise<void>
 }
@@ -130,6 +143,8 @@ export const createRefineSlice: StateCreator<
   beginLoraUninstall: async (id, arch) => {
     try {
       const summary = await uninstallLoraVariant(id, arch)
+      // Its file is gone: leaving it on the stack would send a job that fails.
+      get().setLoraStack((prev) => prev.filter((entry) => entry.id !== id))
       const name = get().loraPacks.find((p) => p.id === id)?.name ?? id
       notifySuccess(name, uninstallToastDescription(summary))
     } catch (e) {
@@ -157,6 +172,16 @@ export const createRefineSlice: StateCreator<
         pendingUpscaleIds: dropPendingUpscaleId(s.pendingUpscaleIds, id),
       }))
       notifyHostError(e, "Upscale install failed")
+    }
+  },
+
+  beginMissingModelsInstall: async (missing) => {
+    if (missing.upscaler) await get().beginUpscaleInstall(missing.upscaler.id)
+    for (const lora of missing.loras) {
+      if (!isRecipeArch(lora.arch)) continue
+      await get().beginLoraInstall(lora.id, lora.arch)
+      // One pending LoRA per token dialog: the next one would replace it.
+      if (tokenDialogOpen(get())) return
     }
   },
 

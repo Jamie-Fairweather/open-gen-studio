@@ -2,7 +2,11 @@ export type {
   ApplyGenerateQueueResult,
   BuildGenerateValuesInput,
   FinishGenerateLaneInput,
+  FindMissingModelsInput,
   FinishGenerateLaneResult,
+  MissingLora,
+  MissingModels,
+  MissingUpscaler,
   PlanGenerateJobUpdateInput,
   PlanGenerateJobUpdateResult,
   PlanGenerateLaneInput,
@@ -15,6 +19,11 @@ export type {
 export { planGenerateSubmit } from "./plan-submit"
 export { planGenerateLane } from "./plan-lane"
 export { buildGenerateValues } from "./payload"
+export {
+  describeMissingModels,
+  findMissingModels,
+  hasMissingModels,
+} from "./missing-models"
 export { finishGenerateJob, finishGenerateLane } from "./finish"
 export type { GenerateLaneHost } from "./finish"
 export { applyGenerateQueue } from "./apply-queue"

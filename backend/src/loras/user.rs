@@ -165,6 +165,28 @@ pub fn resolve_stack_for_generate(
     Ok(())
 }
 
+/// Error unless every LoRA in `values.loras` has its `arch` file installed (the same rules
+/// as [`resolve_stack_for_generate`]), so a generate that would fail is refused when it is
+/// queued instead of after waiting its turn.
+pub fn check_stack_for_generate(
+    app: &AppHandle,
+    arch: &str,
+    values: &HashMap<String, Value>,
+) -> Result<(), String> {
+    let Some(items) = values
+        .get("loras")
+        .and_then(|v| v.as_array())
+        .filter(|items| !items.is_empty())
+    else {
+        return Ok(());
+    };
+    let installed = InstalledModels::load(app)?;
+    resolve_stack(items, arch, &installed, |id| {
+        load_manifest(app, id).map(|(_dir, manifest, _source)| manifest)
+    })
+    .map(|_| ())
+}
+
 /// Resolve each stack entry by its pack `id` to the file of that pack's `arch` variant,
 /// which must be installed. Any `filename` the client sent is ignored: the file name
 /// always comes from the pack's own manifest. The strength is kept inside the pack's

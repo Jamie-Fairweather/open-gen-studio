@@ -1,6 +1,10 @@
+import { hasMissingModels } from "./missing-models"
 import type { PlanGenerateSubmitInput, PlanGenerateSubmitResult } from "./types"
 
-/** Gate a Generate click: Catalog ready, Blueprint Installed and loaded, prompt present. */
+/**
+ * Gate a Generate click: Catalog ready, Blueprint Installed and loaded, its
+ * LoRAs and upscale model installed, prompt present.
+ */
 export function planGenerateSubmit(
   input: PlanGenerateSubmitInput
 ): PlanGenerateSubmitResult {
@@ -11,6 +15,10 @@ export function planGenerateSubmit(
   }
   if (input.detailState === "loading") return { action: "wait-detail" }
   if (input.detailState === "failed") return { action: "retry-detail" }
+  // A job sent with a missing LoRA or upscaler waits its turn, then fails.
+  if (input.missingModels && hasMissingModels(input.missingModels)) {
+    return { action: "install-models-first", missing: input.missingModels }
+  }
   if (!input.prompt.trim()) return { action: "need-prompt" }
   return { action: "submit", blueprintId: input.blueprintId }
 }

@@ -142,4 +142,61 @@ describe("createRefineSlice", () => {
       "LoRA uninstall failed"
     )
   })
+
+  it("takes an uninstalled LoRA off the stack, and keeps it when uninstall fails", async () => {
+    const store = createTestStudioStore()
+    store.setState({
+      loraPacks: [{ id: "detail", name: "Detail" } as never],
+      loraStack: [
+        { id: "detail", strength: 0.8 },
+        { id: "style", strength: 1 },
+      ],
+    })
+
+    host.uninstallLoraVariant.mockRejectedValueOnce(new Error("locked"))
+    await store.getState().beginLoraUninstall("detail", "flux")
+    expect(store.getState().loraStack.map((e) => e.id)).toEqual([
+      "detail",
+      "style",
+    ])
+
+    await store.getState().beginLoraUninstall("detail", "flux")
+    expect(store.getState().loraStack).toEqual([{ id: "style", strength: 1 }])
+  })
+
+  it("installs the missing upscaler and LoRAs, stopping at a token dialog", async () => {
+    const store = createTestStudioStore()
+    store.setState({
+      loraPacks: [
+        { id: "hf", variants: [{ arch: "flux", url: "https://hf.co/a" }] },
+        {
+          id: "civ",
+          variants: [{ arch: "flux", url: "https://civitai.com/b" }],
+        },
+        { id: "after", variants: [{ arch: "flux", url: "https://hf.co/c" }] },
+      ] as never,
+    })
+
+    await store.getState().beginMissingModelsInstall({
+      upscaler: { id: "4x-ultrasharp", name: "4x UltraSharp" },
+      loras: [
+        { id: "hf", name: "HF", arch: "flux" },
+        { id: "bad", name: "Bad", arch: "not-an-arch" },
+        { id: "civ", name: "Civ", arch: "flux" },
+        { id: "after", name: "After", arch: "flux" },
+      ],
+    })
+
+    const started = host.ensureDownload.mock.calls.map(([spec]) => spec)
+    expect(started).toEqual([
+      expect.objectContaining({ kind: "upscale", id: "4x-ultrasharp" }),
+      expect.objectContaining({ kind: "lora", id: "hf", arch: "flux" }),
+    ])
+    // "civ" needs a CivitAI token: its dialog is up, and "after" waits.
+    expect(store.getState().civitaiTokenDialogOpen).toBe(true)
+    expect(store.getState().pendingLoraInstall).toEqual({
+      id: "civ",
+      arch: "flux",
+    })
+  })
 })

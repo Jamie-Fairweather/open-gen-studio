@@ -146,14 +146,17 @@ export function Titlebar({ leading, children, trailing }: TitlebarProps) {
     const win = getCurrentWindow()
     let unlisten: (() => void) | undefined
 
-    void win.isMaximized().then(setMaximized)
-    void win
-      .onResized(() => {
-        void win.isMaximized().then(setMaximized)
-      })
-      .then((fn) => {
+    // The maximize icon only follows the window; if it can't be read it keeps its last look.
+    const syncMaximized = () => {
+      win.isMaximized().then(setMaximized, () => {})
+    }
+    syncMaximized()
+    win.onResized(syncMaximized).then(
+      (fn) => {
         unlisten = fn
-      })
+      },
+      () => {}
+    )
 
     return () => unlisten?.()
   }, [])
@@ -237,7 +240,8 @@ export function Titlebar({ leading, children, trailing }: TitlebarProps) {
   }
 
   const onToggleFullscreen = useEffectEvent(() => {
-    void toggleFullscreen()
+    // toggleFullscreen shows its own failure.
+    toggleFullscreen().catch(() => {})
   })
 
   useEffect(() => {
@@ -268,7 +272,9 @@ export function Titlebar({ leading, children, trailing }: TitlebarProps) {
       )
       return
     }
-    void win().close()
+    win()
+      .close()
+      .catch((e: unknown) => notifyHostError(e, "Couldn't close the window"))
   }
 
   return (
@@ -348,10 +354,14 @@ export function Titlebar({ leading, children, trailing }: TitlebarProps) {
             onClick={() => {
               cancelSnapLayouts()
               if (fullscreen) {
-                void toggleFullscreen()
+                toggleFullscreen().catch(() => {})
                 return
               }
-              void win().toggleMaximize()
+              win()
+                .toggleMaximize()
+                .catch((e: unknown) =>
+                  notifyHostError(e, "Couldn't resize the window")
+                )
             }}
           >
             {fullscreen || maximized ? (

@@ -67,7 +67,7 @@ describe("createCatalogSlice", () => {
     await s.refreshBlueprints()
     expect(store.getState().blueprints).toEqual([makeBlueprint({ id: "bp1" })])
     host.listBlueprints.mockRejectedValueOnce(new Error("boom"))
-    s.refreshBlueprints()
+    await s.refreshBlueprints()
     await vi.waitFor(() =>
       expect(notifyHostError).toHaveBeenCalledWith(
         "boom",
@@ -75,7 +75,7 @@ describe("createCatalogSlice", () => {
       )
     )
     host.listBlueprints.mockRejectedValueOnce("plain")
-    s.refreshBlueprints()
+    await s.refreshBlueprints()
     await vi.waitFor(() =>
       expect(notifyHostError).toHaveBeenCalledWith(
         "plain",

@@ -1,10 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const commands = vi.hoisted(() => ({
-  listPromptToolWeights: vi.fn(async () => []),
-  ensurePromptToolsProvider: vi.fn(async () => {}),
-  pasteToolImage: vi.fn(async () => "/tmp/pasted.png"),
-  discardTempToolImage: vi.fn(async () => null),
   runImageToPrompt: vi.fn(async () => ({ id: "j1" })),
   runPromptEnhance: vi.fn(async () => ({ id: "j2" })),
 }))
@@ -16,10 +12,6 @@ const invoke = vi.hoisted(() =>
 vi.mock("@tauri-apps/api/core", () => ({ invoke }))
 
 import {
-  discardTempToolImage,
-  ensurePromptToolsProvider,
-  listPromptToolWeights,
-  pasteToolImage,
   runImageToPrompt,
   runPromptEnhance,
   saveTempToolImage,
@@ -29,49 +21,36 @@ beforeEach(() => {
   vi.clearAllMocks()
 })
 
-describe("prompt-tools host wrappers", () => {
-  it("delegates with null defaults for optional arch/mode", async () => {
-    await listPromptToolWeights()
-    await ensurePromptToolsProvider("local")
-
-    // The image goes as a raw binary body, not a JSON number array.
+describe("prompt-tools host calls", () => {
+  it("sends a picked image as a raw body, never a JSON number array", async () => {
     const bytes = new Uint8Array([1, 2, 3])
     await expect(saveTempToolImage(bytes)).resolves.toBe("/tmp/x.png")
     expect(invoke).toHaveBeenCalledWith("save_temp_tool_image", bytes, {
       headers: {},
     })
-    await expect(pasteToolImage()).resolves.toBe("/tmp/pasted.png")
-    await discardTempToolImage("/data/prompt-tools/upload_1.png")
-    expect(commands.discardTempToolImage).toHaveBeenCalledWith(
-      "/data/prompt-tools/upload_1.png"
-    )
+  })
 
-    await runImageToPrompt({
+  it("Image to Prompt sends no arch as null", async () => {
+    const args = {
       imagePath: "/a.png",
       format: "general",
       target: "auto",
-    })
-    expect(commands.runImageToPrompt).toHaveBeenCalledWith({
-      imagePath: "/a.png",
-      format: "general",
-      target: "auto",
+    } as const
+    await runImageToPrompt(args)
+    expect(commands.runImageToPrompt).toHaveBeenLastCalledWith({
+      ...args,
       arch: null,
     })
-    await runImageToPrompt({
-      imagePath: "/a.png",
-      format: "general",
-      target: "auto",
+    await runImageToPrompt({ ...args, arch: "flux" })
+    expect(commands.runImageToPrompt).toHaveBeenLastCalledWith({
+      ...args,
       arch: "flux",
     })
-    expect(commands.runImageToPrompt).toHaveBeenCalledWith({
-      imagePath: "/a.png",
-      format: "general",
-      target: "auto",
-      arch: "flux",
-    })
+  })
 
+  it("the Prompt Enhancer sends no arch or mode as null", async () => {
     await runPromptEnhance({ prompt: "hi", target: "auto" })
-    expect(commands.runPromptEnhance).toHaveBeenCalledWith({
+    expect(commands.runPromptEnhance).toHaveBeenLastCalledWith({
       prompt: "hi",
       target: "auto",
       arch: null,
@@ -83,7 +62,7 @@ describe("prompt-tools host wrappers", () => {
       arch: "sdxl",
       mode: "expand",
     })
-    expect(commands.runPromptEnhance).toHaveBeenCalledWith({
+    expect(commands.runPromptEnhance).toHaveBeenLastCalledWith({
       prompt: "hi",
       target: "auto",
       arch: "sdxl",

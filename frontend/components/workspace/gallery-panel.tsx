@@ -546,9 +546,13 @@ function useLoadMoreAtEnd(
   useEffect(() => {
     if (!nearEnd || !hasMore || !onLoadMore) return
     let current = true
-    void Promise.resolve(onLoadMore()).then((loaded) => {
-      if (current && loaded) setLoadedPages((n) => n + 1)
-    })
+    Promise.resolve(onLoadMore()).then(
+      (loaded) => {
+        if (current && loaded) setLoadedPages((n) => n + 1)
+      },
+      // The store shows a failed page itself and keeps the cursor for a retry.
+      () => {}
+    )
     return () => {
       current = false
     }
@@ -697,7 +701,8 @@ export function GalleryPanel({
       const ids = picks.has(id)
         ? items.filter((item) => picks.has(item.id)).map((item) => item.id)
         : [id]
-      void onDragOut(ids)
+      // The store shows a failed drag itself.
+      Promise.resolve(onDragOut(ids)).catch(() => {})
     },
     [onDragOut, picks, items]
   )

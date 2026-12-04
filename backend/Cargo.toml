@@ -9,9 +9,10 @@ edition = "2021"
 rust-version = "1.93"
 default-run = "open-gen-studio"
 
+# A plain Rust library for the two binaries. The Tauri template's `staticlib` / `cdylib`
+# crate types are only for mobile builds, which this Windows desktop app doesn't have.
 [lib]
 name = "app_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
 
 [lints.rust]
 missing_docs = "deny"
@@ -40,7 +41,16 @@ tauri-plugin-notification = "2"
 rusqlite = { version = "0.32", features = ["bundled"] }
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "json"] }
+# The same major as Tauri's own reqwest, so the tree has one copy. `rustls-no-provider` keeps
+# ring as the TLS crypto (installed by `http_client`) instead of building aws-lc, and checks
+# certificates against the Windows certificate store.
+reqwest = { version = "0.13", default-features = false, features = [
+  "blocking",
+  "json",
+  "query",
+  "rustls-no-provider",
+] }
+rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
 url = "2"
 sha2 = "0.10"
 # Platform backends are feature-gated; without them keyring falls back to an

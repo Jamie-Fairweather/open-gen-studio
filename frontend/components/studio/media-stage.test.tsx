@@ -30,69 +30,48 @@ vi.mock("@/components/workspace", () => ({
 }))
 
 describe("MediaStage", () => {
-  it("covers live, preview, empty", async () => {
-    const onOpen = vi.fn()
-    const onPromote = vi.fn()
-    const { rerender } = render(
+  /** The stage with nothing to show; `props` fill in what there is. */
+  function stage(props: Partial<React.ComponentProps<typeof MediaStage>> = {}) {
+    return (
       <MediaStage
-        showLiveStage
-        livePreviewSrc="/live.png"
-        pendingPreviewSrc="/pending.png"
+        showLiveStage={false}
+        livePreviewSrc={null}
+        pendingPreviewSrc={null}
         previewSrc={null}
         stageWidth={512}
         stageHeight={512}
         studioLabel="Image"
-        onOpenLightbox={onOpen}
-        onPromotePending={onPromote}
+        onOpenLightbox={vi.fn()}
+        onPromotePending={vi.fn()}
+        {...props}
       />
+    )
+  }
+
+  it("while generating it shows the live frame, and a click on the finished image puts it on stage", () => {
+    const onPromote = vi.fn()
+    render(
+      stage({
+        showLiveStage: true,
+        livePreviewSrc: "/live.png",
+        pendingPreviewSrc: "/pending.png",
+        onPromotePending: onPromote,
+      })
     )
     expect(screen.getByText("/live.png")).toBeInTheDocument()
     screen.getByText("/pending.png").click()
     expect(onPromote).toHaveBeenCalledWith("/pending.png")
+  })
 
-    rerender(
-      <MediaStage
-        showLiveStage
-        livePreviewSrc={null}
-        pendingPreviewSrc={null}
-        previewSrc={null}
-        stageWidth={512}
-        stageHeight={512}
-        studioLabel="Image"
-        onOpenLightbox={onOpen}
-        onPromotePending={onPromote}
-      />
-    )
-
-    rerender(
-      <MediaStage
-        showLiveStage={false}
-        livePreviewSrc={null}
-        pendingPreviewSrc={null}
-        previewSrc="/prev.png"
-        stageWidth={512}
-        stageHeight={512}
-        studioLabel="Image"
-        onOpenLightbox={onOpen}
-        onPromotePending={onPromote}
-      />
-    )
+  it("a click on the image on stage opens it full size", () => {
+    const onOpen = vi.fn()
+    render(stage({ previewSrc: "/prev.png", onOpenLightbox: onOpen }))
     screen.getByText("/prev.png").click()
     expect(onOpen).toHaveBeenCalled()
+  })
 
-    rerender(
-      <MediaStage
-        showLiveStage={false}
-        livePreviewSrc={null}
-        pendingPreviewSrc={null}
-        previewSrc={null}
-        stageWidth={512}
-        stageHeight={512}
-        studioLabel="Video"
-        onOpenLightbox={onOpen}
-        onPromotePending={onPromote}
-      />
-    )
+  it("the Video studio says video isn't available yet, with no example prompts", () => {
+    render(stage({ studioLabel: "Video" }))
     expect(screen.getByText("Video Studio")).toBeInTheDocument()
     expect(
       screen.getByText(/Video generation isn.t available yet/)

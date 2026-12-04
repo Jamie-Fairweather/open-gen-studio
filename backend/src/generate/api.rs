@@ -14,7 +14,11 @@ use std::time::Duration;
 pub(crate) fn comfy_client() -> Result<&'static Client, String> {
     static CLIENT: OnceLock<Result<Client, String>> = OnceLock::new();
     CLIENT
-        .get_or_init(|| Client::builder().build().map_err(|e| e.to_string()))
+        .get_or_init(|| {
+            crate::http_client::blocking_builder()
+                .build()
+                .map_err(|e| e.to_string())
+        })
         .as_ref()
         .map_err(|e| format!("could not create the ComfyUI HTTP client: {e}"))
 }

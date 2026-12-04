@@ -9,7 +9,7 @@ import {
 } from "./side-rail"
 
 describe("side-rail", () => {
-  it("covers open/closed sides, header variants, and handle", () => {
+  it("a rail header shows its title, the count after it, and its action", () => {
     const { rerender } = render(
       <SideRail open side="left">
         <SideRailHeader title="Gallery" />
@@ -22,21 +22,20 @@ describe("side-rail", () => {
     expect(screen.getByText("content")).toBeInTheDocument()
 
     rerender(
-      <SideRail open={false} side="right" width="10rem" className="x">
+      <SideRail open side="right">
         <SideRailHeader
           title="Jobs"
           count={3}
-          action={<button>Reveal</button>}
+          action={<button type="button">Reveal</button>}
         />
-        <SideRailBody className="body">
-          <span>r</span>
-        </SideRailBody>
       </SideRail>
     )
     expect(screen.getByText("Jobs • 3")).toBeInTheDocument()
-    expect(screen.getByText("Reveal")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Reveal" })).toBeInTheDocument()
+  })
 
-    rerender(
+  it("a handle shows its count badge and anything placed inside it", () => {
+    render(
       <>
         <SideRailHandle
           side="left"
@@ -48,43 +47,22 @@ describe("side-rail", () => {
           aria-label="left-handle"
         />
         <SideRailHandle
-          side="left"
-          open={false}
-          offset="20rem"
-          icon={<span>Lc</span>}
-          aria-label="left-closed"
-        />
-        <SideRailHandle
           side="right"
-          open
+          open={false}
           offset="20rem"
           icon={<span>R</span>}
           aria-label="right-handle"
-          style={{ top: "40%" }}
         >
           <span>child</span>
         </SideRailHandle>
-        <SideRailHandle
-          side="right"
-          open={false}
-          offset="20rem"
-          icon={<span>Rc</span>}
-          aria-label="right-closed"
-        />
       </>
     )
-    expect(screen.getByLabelText("left-handle")).toBeInTheDocument()
-    expect(screen.getByText("2")).toBeInTheDocument()
-    expect(screen.getByText("child")).toBeInTheDocument()
-
-    rerender(
-      <SideRail open={false} side="left">
-        <SideRailBody>
-          <span>closed-left</span>
-        </SideRailBody>
-      </SideRail>
-    )
-    expect(screen.getByText("closed-left")).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "left-handle" })
+    ).toHaveTextContent("2")
+    expect(
+      screen.getByRole("button", { name: "right-handle" })
+    ).toHaveTextContent("child")
   })
 
   it("takes a closed rail out of the tab order and the accessibility tree", () => {

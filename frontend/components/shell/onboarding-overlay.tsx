@@ -46,6 +46,7 @@ import {
   type DataDirInfo,
   type SystemSpecs,
 } from "@/lib/host"
+import { notifyHostError } from "@/lib/host-error"
 import { cn } from "@/lib/utils"
 
 const INITIAL_WIZARD: OnboardingState = {
@@ -124,7 +125,7 @@ export function OnboardingOverlay() {
       return
     }
     let cancelled = false
-    void (async () => {
+    ;(async () => {
       // Startup already asked for the GPU; reuse it. If that answer hasn't landed yet,
       // the backend shares its single probe with this call rather than probing again.
       const knownGpu = useStudioStore.getState().gpu
@@ -155,7 +156,9 @@ export function OnboardingOverlay() {
       applyResume(resume)
       // First-run GPU pick lives in this overlay — never open the dialog.
       setGpuVendorDialogOpen(false)
-    })()
+    })().catch((e: unknown) =>
+      notifyHostError(e, "Couldn't load your setup progress")
+    )
     return () => {
       cancelled = true
     }

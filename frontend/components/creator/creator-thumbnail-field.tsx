@@ -42,7 +42,21 @@ export function CreatorThumbnailField({
       ? packThumbnailSrc(savedPath)
       : null
 
-  async function handleFile(file: File) {
+  /** Run a thumbnail change with the buttons disabled; a failure shows as a toast. */
+  function runBusy(change: () => void | Promise<void>) {
+    setBusy(true)
+    Promise.resolve()
+      .then(change)
+      .then(
+        () => setBusy(false),
+        (e: unknown) => {
+          setBusy(false)
+          notifyHostError(e, "Couldn't change the thumbnail")
+        }
+      )
+  }
+
+  function handleFile(file: File) {
     if (!isTauri()) {
       notifyError("Thumbnails require the desktop app", "Thumbnail")
       return
@@ -53,22 +67,17 @@ export function CreatorThumbnailField({
       notifyError(problem, "Thumbnail")
       return
     }
-    setBusy(true)
-    try {
+    runBusy(async () => {
       const bytes = new Uint8Array(await file.arrayBuffer())
       const previewUrl = URL.createObjectURL(file)
       await onPick({ bytes, previewUrl })
-    } catch (e) {
-      notifyHostError(e, "Couldn't change the thumbnail")
-    } finally {
-      setBusy(false)
-    }
+    })
   }
 
   function onChange(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
     e.target.value = ""
-    if (file) void handleFile(file)
+    if (file) handleFile(file)
   }
 
   return (
@@ -120,18 +129,7 @@ export function CreatorThumbnailField({
             size="sm"
             variant="ghost"
             disabled={disabled || busy}
-            onClick={() => {
-              void (async () => {
-                setBusy(true)
-                try {
-                  await onClear()
-                } catch (e) {
-                  notifyHostError(e, "Couldn't change the thumbnail")
-                } finally {
-                  setBusy(false)
-                }
-              })()
-            }}
+            onClick={() => runBusy(onClear)}
           >
             <Trash2Icon />
             Remove

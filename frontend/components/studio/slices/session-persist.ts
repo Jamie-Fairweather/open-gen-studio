@@ -113,9 +113,15 @@ function persistNow(page: "image" | "tools"): Promise<void> | null {
   const session: StudioSessionV1 = pending
     ? { ...pending, ...serializeToolsSession(src) }
     : serializeStudioSession(src)
-  return setSetting(SETTING_STUDIO_SESSION, JSON.stringify(session)).catch(
-    () => {}
-  )
+  return setSetting(SETTING_STUDIO_SESSION, JSON.stringify(session))
+}
+
+/**
+ * Write the session without waiting. A failed save stays quiet: every write stores the
+ * whole session, so the next edit's write covers it.
+ */
+function persistInBackground(page: "image" | "tools") {
+  persistNow(page)?.catch(() => {})
 }
 
 function clearTimer(which: "image" | "tools") {
@@ -139,7 +145,7 @@ export function schedulePersistImageSession() {
   clearTimer("image")
   debounceImage = setTimeout(() => {
     debounceImage = null
-    void persistNow("image")
+    persistInBackground("image")
   }, DEBOUNCE_MS)
 }
 
@@ -147,7 +153,7 @@ export function schedulePersistImageSession() {
 export function flushPersistImageSession() {
   if (!canWriteImage()) return
   clearTimer("image")
-  void persistNow("image")
+  persistInBackground("image")
 }
 
 /** Debounced tools-session write (path + prompt-tool drafts); no-ops until loaded. */
@@ -156,7 +162,7 @@ export function schedulePersistToolsSession() {
   clearTimer("tools")
   debounceTools = setTimeout(() => {
     debounceTools = null
-    void persistNow("tools")
+    persistInBackground("tools")
   }, DEBOUNCE_MS)
 }
 
@@ -164,7 +170,7 @@ export function schedulePersistToolsSession() {
 export function flushPersistToolsSession() {
   if (!liveSource()) return
   clearTimer("tools")
-  void persistNow("tools")
+  persistInBackground("tools")
 }
 
 /** Image + tools. Image writes no-op while the persist gate is on. */
@@ -191,5 +197,6 @@ export async function flushPendingSessionWrites(): Promise<void> {
   // Every write stores the whole session, so one write covers both timers.
   const write =
     (image ? persistNow("image") : null) ?? (tools ? persistNow("tools") : null)
-  await write
+  // A failed write must not hold the window open.
+  await write?.catch(() => {})
 }

@@ -1,6 +1,6 @@
 # Generated IPC types
 
-`bindings.ts` is produced from Rust `#[derive(specta::Type)]` types. `ipc.ts` re-exports it for older imports.
+`bindings.ts` is produced from Rust `#[derive(specta::Type)]` types.
 
 ```bash
 bun run ipc:types

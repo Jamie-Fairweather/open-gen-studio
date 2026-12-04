@@ -22,7 +22,7 @@ bun run desktop          # Tauri shell + Next on http://localhost:3000
 | `bun run ipc:types`     | After changing Specta/IPC types in Rust — regenerates `frontend/lib/generated/`     |
 | `bun run ipc:check`     | Fail if generated bindings drifted without a regen                                  |
 
-**Coverage:** `bun run test:coverage` reports V8 coverage for app frontend (excludes generated bindings, `components/ui`, `.next`, config/d.ts, test helpers, re-export barrels). Open `coverage/index.html`. Nothing enforces a threshold (no gate runs coverage), so the README has no coverage badge. Raise coverage when you touch code.
+**Coverage:** `bun run test:coverage` reports V8 coverage for app frontend (excludes generated bindings, `components/ui`, `.next`, config/d.ts, test helpers, re-export barrels). Open `coverage/index.html`. Nothing enforces a threshold (no gate runs coverage), so the README has no coverage badge. Use it to find untested behaviour, not as a target: each test checks one thing a user or caller relies on and is named for it, drives real components rather than stand-ins that call a prop, and asserts the result. Don't add a test only to reach a line.
 
 Pre-commit (husky) runs `lint:fix` (ESLint `--fix` on `frontend`), `typecheck` and lint-staged (Prettier on staged files, `cargo fmt` on staged Rust). Commit messages go through commitlint.
 

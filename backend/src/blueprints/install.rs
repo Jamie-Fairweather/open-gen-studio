@@ -1,9 +1,10 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter};
 
 use crate::comfy;
 use crate::download;
+use crate::safe_path;
 
 use super::cache::{cached_remote_size, probe_remote_size};
 use super::crud::load_manifest;
@@ -17,6 +18,12 @@ pub fn install_models(app: &AppHandle, blueprint_id: &str) -> Result<(), String>
     let (_dir, manifest) = load_manifest(app, blueprint_id)?;
     let models_root = comfy::models_dir(app)?;
     fs::create_dir_all(&models_root).map_err(|e| e.to_string())?;
+    // Check every destination before any work, so a bad entry can't stop an install halfway.
+    let dests = manifest
+        .models
+        .iter()
+        .map(|model| model_dest(&models_root, model))
+        .collect::<Result<Vec<PathBuf>, String>>()?;
 
     if !manifest.custom_nodes.is_empty() {
         emit_progress(
@@ -53,10 +60,10 @@ pub fn install_models(app: &AppHandle, blueprint_id: &str) -> Result<(), String>
     let expected_sizes: Vec<Option<u64>> = manifest
         .models
         .iter()
-        .map(|model| {
+        .zip(&dests)
+        .map(|(model, dest)| {
             if model.url.trim().is_empty() {
-                let dest = models_root.join(&model.path).join(&model.filename);
-                Some(download::local_file_len(&dest).unwrap_or(0))
+                Some(download::local_file_len(dest).unwrap_or(0))
             } else {
                 probe_remote_size(&model.url)
             }
@@ -70,16 +77,14 @@ pub fn install_models(app: &AppHandle, blueprint_id: &str) -> Result<(), String>
 
     let mut bytes_done = 0u64;
 
-    for (i, model) in manifest.models.iter().enumerate() {
+    for (i, (model, dest)) in manifest.models.iter().zip(&dests).enumerate() {
         if download::is_cancelled() {
             return Err("cancelled".into());
         }
-        validate_model_paths_allow_empty_url(model)?;
-        let dest = models_root.join(&model.path).join(&model.filename);
 
         // Local-only entries (no URL) - skip download; just report presence.
         if model.url.trim().is_empty() {
-            let local = download::local_file_len(&dest).unwrap_or(0);
+            let local = download::local_file_len(dest).unwrap_or(0);
             bytes_done += local;
             emit_progress(
                 app,
@@ -103,10 +108,10 @@ pub fn install_models(app: &AppHandle, blueprint_id: &str) -> Result<(), String>
         }
 
         let remote = expected_sizes[i].or_else(|| probe_remote_size(&model.url));
-        let local = download::local_file_len(&dest).unwrap_or(0);
+        let local = download::local_file_len(dest).unwrap_or(0);
 
         if let Some(expected) = remote {
-            if download::finished_file_matches(&dest, Some(expected), model.sha256.as_deref()) {
+            if download::finished_file_matches(dest, Some(expected), model.sha256.as_deref()) {
                 bytes_done += local;
                 emit_progress(
                     app,
@@ -153,9 +158,9 @@ pub fn install_models(app: &AppHandle, blueprint_id: &str) -> Result<(), String>
             );
         }
 
-        download::download_file(app, &model.url, &dest, model.sha256.as_deref())?;
+        download::download_file(app, &model.url, dest, model.sha256.as_deref())?;
 
-        let after = download::local_file_len(&dest).unwrap_or(0);
+        let after = download::local_file_len(dest).unwrap_or(0);
         if after == 0 {
             return Err(format!("download produced empty file: {}", model.filename));
         }
@@ -238,8 +243,25 @@ pub(crate) fn install_custom_nodes(app: &AppHandle, nodes: &[CustomNodeDep]) -> 
     Ok(())
 }
 
+/// `model`'s file relative to the models folder, refused when its `path` or `filename`
+/// could lead outside it (see [`safe_path::model_file`]).
+pub(crate) fn model_rel_path(model: &ModelEntry) -> Result<PathBuf, String> {
+    safe_path::model_file(&model.path, &model.filename)
+        .map_err(|_| format!("invalid model entry: {}", model.filename))
+}
+
+/// Where `model` is written in the models library: [`model_rel_path`] joined under
+/// `models_root`, also refused when a link inside the library leads outside it.
+pub(crate) fn model_dest(models_root: &Path, model: &ModelEntry) -> Result<PathBuf, String> {
+    safe_path::contained_join(models_root, &model_rel_path(model)?)
+}
+
 pub(crate) fn model_is_ready(model: &ModelEntry, models_root: &Path) -> bool {
-    let dest = models_root.join(&model.path).join(&model.filename);
+    // An entry that could point outside the library never counts as installed.
+    let Ok(rel) = model_rel_path(model) else {
+        return false;
+    };
+    let dest = models_root.join(rel);
     match download::local_file_len(&dest) {
         Some(n) if n > 0 => {
             if model.url.trim().is_empty() {
@@ -268,17 +290,7 @@ pub(crate) fn validate_model_paths(model: &ModelEntry) -> Result<(), String> {
 }
 
 pub(crate) fn validate_model_paths_allow_empty_url(model: &ModelEntry) -> Result<(), String> {
-    if model.filename.is_empty()
-        || model.path.is_empty()
-        || model.filename.contains("..")
-        || model.path.contains("..")
-        || model.filename.contains('/')
-        || model.filename.contains('\\')
-        || Path::new(&model.path).is_absolute()
-    {
-        return Err(format!("invalid model entry: {}", model.filename));
-    }
-    Ok(())
+    model_rel_path(model).map(|_| ())
 }
 
 /// Human size with 1024-based units, e.g. `1.50 GB`.
@@ -322,4 +334,49 @@ fn emit_progress(
             total,
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(path: &str, filename: &str) -> ModelEntry {
+        ModelEntry {
+            filename: filename.into(),
+            path: path.into(),
+            url: "https://example.com/m.safetensors".into(),
+            sha256: None,
+            gated: false,
+            role: "unet".into(),
+        }
+    }
+
+    #[test]
+    fn model_entries_must_stay_inside_the_models_folder() {
+        assert!(validate_model_paths(&entry("diffusion_models", "flux.safetensors")).is_ok());
+        assert!(validate_model_paths(&entry("loras/flux", "x.safetensors")).is_ok());
+        for (path, filename) in [
+            ("", "x.safetensors"),
+            ("vae", ""),
+            (
+                "\\Users\\me\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu",
+                "x.bat",
+            ),
+            ("C:vae", "x.safetensors"),
+            ("vae", "C:x.safetensors"),
+            ("vae", "x.safetensors:hidden"),
+            ("../vae", "x.safetensors"),
+            ("vae", ".."),
+            ("\\\\server\\share", "x.safetensors"),
+            ("/etc", "x"),
+        ] {
+            let model = entry(path, filename);
+            assert!(
+                validate_model_paths(&model).is_err(),
+                "{path:?} + {filename:?}"
+            );
+            assert!(model_dest(Path::new("."), &model).is_err());
+            assert!(!model_is_ready(&model, Path::new(".")));
+        }
+    }
 }

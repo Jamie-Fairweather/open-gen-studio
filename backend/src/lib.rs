@@ -23,6 +23,7 @@ mod prompt_tools;
 mod providers;
 mod recipe;
 mod relocating;
+mod safe_path;
 mod secrets;
 mod spellcheck;
 mod startup;

@@ -387,6 +387,25 @@ mod tests {
     }
 
     #[test]
+    fn stored_urls_never_keep_the_civitai_token() {
+        assert_eq!(
+            sanitize_url_for_storage(
+                " https://civitai.com/api/download/models/1?token=s3cret&type=Model "
+            ),
+            "https://civitai.com/api/download/models/1?type=Model"
+        );
+        assert_eq!(
+            sanitize_url_for_storage("https://civitai.red/api/download/models/1?token=s3cret"),
+            "https://civitai.red/api/download/models/1"
+        );
+        // Other hosts are only trimmed.
+        assert_eq!(
+            sanitize_url_for_storage(" https://example.com/m.safetensors?x=1 "),
+            "https://example.com/m.safetensors?x=1"
+        );
+    }
+
+    #[test]
     fn filename_keeps_plus_in_path() {
         assert_eq!(
             filename_from_url_path("https://example.com/files/model+v2.safetensors").as_deref(),

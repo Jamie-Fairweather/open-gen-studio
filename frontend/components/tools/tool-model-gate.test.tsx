@@ -3,18 +3,24 @@ import { notifyHostError } from "@/lib/host-error"
 import { withErrorText } from "@/test/mocks/host-error"
 import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import type { DownloadJobView, PromptToolsWeightInfo } from "@/lib/host"
+import type { DownloadJobView, PromptToolsModels } from "@/lib/host"
+import { makePromptToolsModels } from "@/test/fixtures"
 
 const isTauri = vi.fn(() => true)
-const listPromptToolsWeights = vi.fn(
-  async (): Promise<PromptToolsWeightInfo[]> => []
+const listPromptToolsModels = vi.fn(async (): Promise<PromptToolsModels> =>
+  makePromptToolsModels()
 )
+
+/** Neither model installed; Install gets the 4B, named "Qwen3.5 4B". */
+const missing = () => makePromptToolsModels()
+/** The 4B installed and active. */
+const installed = () => makePromptToolsModels({ installed: ["qwen3.5-4b"] })
 const pauseDownload = vi.fn(async () => {})
 const resumeDownload = vi.fn(async () => {})
 const cancelDownload = vi.fn(async () => {})
 const notifyError = vi.fn()
-const beginPromptToolsInstall = vi.fn(async () => {})
-const beginPromptToolsUninstall = vi.fn(async () => {})
+const beginPromptToolsInstall = vi.fn(async (_model: string) => {})
+const beginPromptToolsUninstall = vi.fn(async (_model: string) => {})
 
 vi.mock("@/lib/host-error", async () => {
   const { createHostErrorMock } = await import("@/test/mocks/host-error")
@@ -25,7 +31,7 @@ vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
   return createHostMock({
     isTauri: () => isTauri(),
-    listPromptToolsWeights: () => listPromptToolsWeights(),
+    listPromptToolsModels: () => listPromptToolsModels(),
     pauseDownload: (...a: Parameters<typeof pauseDownload>) =>
       pauseDownload(...a),
     resumeDownload: (...a: Parameters<typeof resumeDownload>) =>
@@ -60,7 +66,7 @@ import { ToolModelGate } from "./tool-model-gate"
 function dl(partial: Partial<DownloadJobView> = {}): DownloadJobView {
   return {
     id: "d1",
-    spec: { kind: "prompt-tools", provider: "qwenvl" },
+    spec: { kind: "prompt-tools", provider: "qwen3.5-4b" },
     title: "Qwen",
     kind: "prompt-tools",
     status: "running",
@@ -102,84 +108,76 @@ function dl(partial: Partial<DownloadJobView> = {}): DownloadJobView {
 describe("ToolModelGate", () => {
   beforeEach(() => {
     isTauri.mockReturnValue(true)
-    listPromptToolsWeights.mockReset().mockResolvedValue([])
+    listPromptToolsModels.mockReset().mockResolvedValue(missing())
     beginPromptToolsInstall.mockReset().mockResolvedValue(undefined)
     notifyError.mockReset()
     useStudioStore.setState({
       downloadSnapshot: { active: null, paused: [], queued: [], history: [] },
       downloadSpeedBps: 100_000,
-      promptToolsWeights: null,
+      promptToolsModels: null,
       beginPromptToolsInstall: (
         ...a: Parameters<typeof beginPromptToolsInstall>
       ) => beginPromptToolsInstall(...a),
-      beginPromptToolsUninstall: () => beginPromptToolsUninstall(),
+      beginPromptToolsUninstall: (
+        ...a: Parameters<typeof beginPromptToolsUninstall>
+      ) => beginPromptToolsUninstall(...a),
     } as never)
     beginPromptToolsUninstall.mockReset().mockResolvedValue(undefined)
   })
 
   it("offers Uninstall under a ready tool, asks first, and locks the tool once it is gone", async () => {
     const user = userEvent.setup()
-    const weight = {
-      provider: "qwenvl",
-      name: "QwenVL",
-      description: "d",
-      ready: true,
-    } as PromptToolsWeightInfo
-    useStudioStore.setState({ promptToolsWeights: [weight] })
-    listPromptToolsWeights.mockResolvedValue([weight])
+    useStudioStore.setState({ promptToolsModels: installed() })
+    listPromptToolsModels.mockResolvedValue(installed())
     render(
-      <ToolModelGate providerId="qwenvl" toolLabel="Tip">
+      <ToolModelGate toolLabel="Tip">
         <p>Ready UI</p>
       </ToolModelGate>
     )
     expect(screen.getByText("Ready UI")).toBeTruthy()
     await user.click(screen.getByRole("button", { name: "Uninstall model" }))
     const dialog = await screen.findByRole("alertdialog")
-    expect(dialog).toHaveTextContent("Uninstall QwenVL?")
-    expect(dialog).toHaveTextContent(/both stop working/)
+    expect(dialog).toHaveTextContent("Uninstall Qwen3.5 4B?")
+    expect(dialog).toHaveTextContent(/about 8\.68 GB/)
+    expect(dialog).toHaveTextContent(/or stop working/)
     expect(beginPromptToolsUninstall).not.toHaveBeenCalled()
 
-    // The store's uninstall checks the model again: it is gone now.
+    // The store's uninstall checks the models again: none is left now.
     beginPromptToolsUninstall.mockImplementationOnce(async () => {
-      useStudioStore.setState({
-        promptToolsWeights: [{ ...weight, ready: false }],
-      })
+      useStudioStore.setState({ promptToolsModels: missing() })
     })
     await user.click(within(dialog).getByRole("button", { name: "Uninstall" }))
-    expect(beginPromptToolsUninstall).toHaveBeenCalledTimes(1)
-    await waitFor(() => expect(screen.getByText(/Install QwenVL/)).toBeTruthy())
+    expect(beginPromptToolsUninstall).toHaveBeenCalledWith("qwen3.5-4b")
+    await waitFor(() =>
+      expect(screen.getByText(/Install Qwen3.5 4B/)).toBeTruthy()
+    )
     expect(screen.queryByText("Ready UI")).toBeNull()
   })
 
   it("checking → missing → install / desktop guard / failed", async () => {
     const user = userEvent.setup()
-    listPromptToolsWeights.mockImplementation(
+    listPromptToolsModels.mockImplementation(
       () => new Promise(() => {}) // stay checking briefly
     )
     const { unmount } = render(
-      <ToolModelGate providerId="qwenvl" toolLabel="Tip">
+      <ToolModelGate toolLabel="Tip">
         <p>Ready UI</p>
       </ToolModelGate>
     )
     expect(screen.getByText(/Checking model/)).toBeTruthy()
     unmount()
 
-    listPromptToolsWeights.mockResolvedValue([
-      {
-        provider: "qwenvl",
-        name: "QwenVL",
-        description: "Need this",
-        ready: false,
-      } as PromptToolsWeightInfo,
-    ])
+    listPromptToolsModels.mockResolvedValue(missing())
     render(
-      <ToolModelGate providerId="qwenvl" toolLabel="Tip">
+      <ToolModelGate toolLabel="Tip">
         <p>Ready UI</p>
       </ToolModelGate>
     )
-    await waitFor(() => expect(screen.getByText(/Install QwenVL/)).toBeTruthy())
+    await waitFor(() =>
+      expect(screen.getByText(/Install Qwen3.5 4B/)).toBeTruthy()
+    )
     await user.click(screen.getByRole("button", { name: /^Install$/i }))
-    expect(beginPromptToolsInstall).toHaveBeenCalledWith("qwenvl")
+    expect(beginPromptToolsInstall).toHaveBeenCalledWith("qwen3.5-4b")
 
     // The store already toasted; the gate keeps the reason by the button.
     beginPromptToolsInstall.mockRejectedValueOnce(new Error("no space left"))
@@ -191,9 +189,9 @@ describe("ToolModelGate", () => {
     expect(notifyError).not.toHaveBeenCalled()
 
     isTauri.mockReturnValue(false)
-    listPromptToolsWeights.mockResolvedValue([])
+    listPromptToolsModels.mockResolvedValue(missing())
     const { unmount: u2 } = render(
-      <ToolModelGate providerId="qwenvl" toolLabel="Tip">
+      <ToolModelGate toolLabel="Tip">
         <p>Ready UI</p>
       </ToolModelGate>
     )
@@ -204,26 +202,19 @@ describe("ToolModelGate", () => {
   })
 
   it("ready children and list error → failed", async () => {
-    listPromptToolsWeights.mockResolvedValue([
-      {
-        provider: "qwenvl",
-        name: "QwenVL",
-        description: "d",
-        ready: true,
-      } as PromptToolsWeightInfo,
-    ])
+    listPromptToolsModels.mockResolvedValue(installed())
     render(
-      <ToolModelGate providerId="qwenvl" toolLabel="Tip">
+      <ToolModelGate toolLabel="Tip">
         <p>Ready UI</p>
       </ToolModelGate>
     )
     await waitFor(() => expect(screen.getByText("Ready UI")).toBeTruthy())
 
     // A first check (nothing known yet) that fails says why.
-    useStudioStore.setState({ promptToolsWeights: null })
-    listPromptToolsWeights.mockRejectedValueOnce(new Error("weights boom"))
+    useStudioStore.setState({ promptToolsModels: null })
+    listPromptToolsModels.mockRejectedValueOnce(new Error("weights boom"))
     render(
-      <ToolModelGate providerId="other" toolLabel="Tip">
+      <ToolModelGate toolLabel="Tip">
         <p>Ready UI</p>
       </ToolModelGate>
     )
@@ -231,17 +222,10 @@ describe("ToolModelGate", () => {
   })
 
   it("remembers the answer, so a later visit shows the tool without Checking model", async () => {
-    const ready = [
-      {
-        provider: "qwenvl",
-        name: "QwenVL",
-        description: "d",
-        ready: true,
-      } as PromptToolsWeightInfo,
-    ]
-    listPromptToolsWeights.mockResolvedValue(ready)
+    const ready = installed()
+    listPromptToolsModels.mockResolvedValue(ready)
     const first = render(
-      <ToolModelGate providerId="qwenvl" toolLabel="Tip">
+      <ToolModelGate toolLabel="Tip">
         <p>Ready UI</p>
       </ToolModelGate>
     )
@@ -249,56 +233,37 @@ describe("ToolModelGate", () => {
     first.unmount()
 
     // The re-check of the second visit is still out: the tool shows anyway.
-    listPromptToolsWeights.mockImplementation(() => new Promise(() => {}))
+    listPromptToolsModels.mockImplementation(() => new Promise(() => {}))
     render(
-      <ToolModelGate providerId="qwenvl" toolLabel="Tip">
+      <ToolModelGate toolLabel="Tip">
         <p>Ready UI</p>
       </ToolModelGate>
     )
     expect(screen.getByText("Ready UI")).toBeTruthy()
     expect(screen.queryByText(/Checking model/)).toBeNull()
     // It still re-checks quietly, once per visit.
-    await waitFor(() => expect(listPromptToolsWeights).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(listPromptToolsModels).toHaveBeenCalledTimes(2))
   })
 
   it("a quiet re-check that finds the model gone locks the tool again", async () => {
     useStudioStore.setState({
-      promptToolsWeights: [
-        {
-          provider: "qwenvl",
-          name: "QwenVL",
-          description: "d",
-          ready: true,
-        } as PromptToolsWeightInfo,
-      ],
+      promptToolsModels: installed(),
     })
-    listPromptToolsWeights.mockResolvedValue([
-      {
-        provider: "qwenvl",
-        name: "QwenVL",
-        description: "d",
-        ready: false,
-      } as PromptToolsWeightInfo,
-    ])
+    listPromptToolsModels.mockResolvedValue(missing())
     render(
-      <ToolModelGate providerId="qwenvl" toolLabel="Tip">
+      <ToolModelGate toolLabel="Tip">
         <p>Ready UI</p>
       </ToolModelGate>
     )
     expect(screen.getByText("Ready UI")).toBeTruthy()
-    await waitFor(() => expect(screen.getByText(/Install QwenVL/)).toBeTruthy())
+    await waitFor(() =>
+      expect(screen.getByText(/Install Qwen3.5 4B/)).toBeTruthy()
+    )
   })
 
   it("installing / queued download cards", async () => {
     const user = userEvent.setup()
-    listPromptToolsWeights.mockResolvedValue([
-      {
-        provider: "qwenvl",
-        name: "QwenVL",
-        description: "d",
-        ready: false,
-      } as PromptToolsWeightInfo,
-    ])
+    listPromptToolsModels.mockResolvedValue(missing())
     useStudioStore.setState({
       downloadSnapshot: { active: dl(), paused: [], queued: [], history: [] },
       downloadSpeedBps: 100_000,
@@ -306,7 +271,7 @@ describe("ToolModelGate", () => {
     } as never)
 
     const { unmount } = render(
-      <ToolModelGate providerId="qwenvl" toolLabel="Tip">
+      <ToolModelGate toolLabel="Tip">
         <p>Ready UI</p>
       </ToolModelGate>
     )
@@ -359,7 +324,7 @@ describe("ToolModelGate", () => {
       },
     })
     render(
-      <ToolModelGate providerId="qwenvl" toolLabel="Tip">
+      <ToolModelGate toolLabel="Tip">
         <p>Ready UI</p>
       </ToolModelGate>
     )
@@ -417,7 +382,7 @@ describe("ToolModelGate", () => {
     await waitFor(() => expect(screen.getByText("50%")).toBeTruthy())
 
     // matched leaves queue → refresh path (line 99)
-    listPromptToolsWeights.mockClear()
+    listPromptToolsModels.mockClear()
     act(() => {
       useStudioStore.setState({
         downloadSnapshot: {
@@ -429,25 +394,18 @@ describe("ToolModelGate", () => {
       })
     })
     await waitFor(() =>
-      expect(listPromptToolsWeights.mock.calls.length).toBeGreaterThan(0)
+      expect(listPromptToolsModels.mock.calls.length).toBeGreaterThan(0)
     )
   })
 
   it("a download that fails after it was queued says why instead of going back to Install", async () => {
     const user = userEvent.setup()
-    listPromptToolsWeights.mockResolvedValue([
-      {
-        provider: "qwenvl",
-        name: "QwenVL",
-        description: "d",
-        ready: false,
-      } as PromptToolsWeightInfo,
-    ])
+    listPromptToolsModels.mockResolvedValue(missing())
     useStudioStore.setState({
       downloadSnapshot: { active: dl(), paused: [], queued: [], history: [] },
     })
     render(
-      <ToolModelGate providerId="qwenvl" toolLabel="Tip">
+      <ToolModelGate toolLabel="Tip">
         <p>Ready UI</p>
       </ToolModelGate>
     )
@@ -475,19 +433,12 @@ describe("ToolModelGate", () => {
 
     // Install again: the old failure goes away while the new job is queued.
     await user.click(screen.getByRole("button", { name: /^Install$/i }))
-    expect(beginPromptToolsInstall).toHaveBeenCalledWith("qwenvl")
+    expect(beginPromptToolsInstall).toHaveBeenCalledWith("qwen3.5-4b")
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull())
   })
 
   it("a failed download with no reason still says it failed; a cancel does not", async () => {
-    listPromptToolsWeights.mockResolvedValue([
-      {
-        provider: "qwenvl",
-        name: "QwenVL",
-        description: "d",
-        ready: false,
-      } as PromptToolsWeightInfo,
-    ])
+    listPromptToolsModels.mockResolvedValue(missing())
     useStudioStore.setState({
       downloadSnapshot: {
         active: null,
@@ -497,7 +448,7 @@ describe("ToolModelGate", () => {
       },
     })
     const { unmount } = render(
-      <ToolModelGate providerId="qwenvl" toolLabel="Tip">
+      <ToolModelGate toolLabel="Tip">
         <p>Ready UI</p>
       </ToolModelGate>
     )
@@ -518,31 +469,26 @@ describe("ToolModelGate", () => {
       },
     })
     render(
-      <ToolModelGate providerId="qwenvl" toolLabel="Tip">
+      <ToolModelGate toolLabel="Tip">
         <p>Ready UI</p>
       </ToolModelGate>
     )
-    await waitFor(() => expect(screen.getByText(/Install QwenVL/)).toBeTruthy())
+    await waitFor(() =>
+      expect(screen.getByText(/Install Qwen3.5 4B/)).toBeTruthy()
+    )
     expect(screen.queryByRole("alert")).toBeNull()
   })
 
   it("says when Pause, Resume or Cancel fails", async () => {
     const user = userEvent.setup()
-    listPromptToolsWeights.mockResolvedValue([
-      {
-        provider: "qwenvl",
-        name: "QwenVL",
-        description: "d",
-        ready: false,
-      } as PromptToolsWeightInfo,
-    ])
+    listPromptToolsModels.mockResolvedValue(missing())
     pauseDownload.mockRejectedValueOnce(new Error("pause no"))
     cancelDownload.mockRejectedValueOnce(new Error("cancel no"))
     useStudioStore.setState({
       downloadSnapshot: { active: dl(), paused: [], queued: [], history: [] },
     })
     render(
-      <ToolModelGate providerId="qwenvl" toolLabel="Tip">
+      <ToolModelGate toolLabel="Tip">
         <p>Ready UI</p>
       </ToolModelGate>
     )
@@ -582,30 +528,47 @@ describe("ToolModelGate", () => {
     )
   })
 
-  it("uses fallback weight provider and non-http active step pct", async () => {
-    listPromptToolsWeights.mockResolvedValue([
-      {
-        provider: "other",
-        name: "Fallback",
-        description: "d",
-        ready: true,
-      } as PromptToolsWeightInfo,
-    ])
+  it("opens with whichever model is installed, and names it under the tool", async () => {
+    // The 9B is recommended but only the 4B is installed: the tools run the 4B.
+    listPromptToolsModels.mockResolvedValue(
+      makePromptToolsModels({
+        installed: ["qwen3.5-4b"],
+        recommended: "qwen3.5-9b",
+      })
+    )
     render(
-      <ToolModelGate providerId="missing-provider" toolLabel="Tip">
+      <ToolModelGate toolLabel="Tip">
         <p>Ready UI</p>
       </ToolModelGate>
     )
     await waitFor(() => expect(screen.getByText("Ready UI")).toBeTruthy())
+    expect(screen.getByText("Qwen3.5 4B")).toBeTruthy()
+  })
 
-    listPromptToolsWeights.mockResolvedValue([
-      {
-        provider: "qwenvl",
-        name: "QwenVL",
-        description: "d",
-        ready: false,
-      } as PromptToolsWeightInfo,
-    ])
+  it("installs the model recommended for this GPU, saying its size and GPU memory", async () => {
+    const user = userEvent.setup()
+    listPromptToolsModels.mockResolvedValue(
+      makePromptToolsModels({ recommended: "qwen3.5-9b" })
+    )
+    render(
+      <ToolModelGate toolLabel="Tip">
+        <p>Ready UI</p>
+      </ToolModelGate>
+    )
+    await waitFor(() =>
+      expect(screen.getByText(/Install Qwen3.5 9B/)).toBeTruthy()
+    )
+    expect(
+      screen.getByText(
+        /a 9\.08 GB download that needs about 12 GB of GPU memory/
+      )
+    ).toBeTruthy()
+    await user.click(screen.getByRole("button", { name: /^Install$/i }))
+    expect(beginPromptToolsInstall).toHaveBeenCalledWith("qwen3.5-9b")
+  })
+
+  it("shows a non-download step of the install job", async () => {
+    listPromptToolsModels.mockResolvedValue(missing())
     useStudioStore.setState({
       downloadSnapshot: {
         active: dl({
@@ -615,7 +578,7 @@ describe("ToolModelGate", () => {
             {
               id: "s1",
               idx: 0,
-              stepKind: "pip",
+              stepKind: "action",
               label: "Prep",
               status: "running",
               bytesDone: 0,
@@ -631,14 +594,11 @@ describe("ToolModelGate", () => {
       },
     } as never)
     render(
-      <ToolModelGate providerId="qwenvl" toolLabel="Tip">
+      <ToolModelGate toolLabel="Tip">
         <p>Ready UI</p>
       </ToolModelGate>
     )
-    await waitFor(() =>
-      expect(
-        screen.getAllByText(/Ready UI|Checking model|Install/).length
-      ).toBeGreaterThan(0)
-    )
+    await waitFor(() => expect(screen.getByText("Qwen")).toBeTruthy())
+    expect(screen.queryByText("Ready UI")).toBeNull()
   })
 })

@@ -14,6 +14,8 @@ import type {
   JobHistoryItem,
   JobHistorySummary,
   LoraPack,
+  PromptToolsModelId,
+  PromptToolsModels,
   ProviderTokenStatus,
   RuntimeInstall,
   UpscaleModelInfo,
@@ -302,6 +304,53 @@ export function makeDownloadJob(
     total: null,
     providers: [],
     ...partial,
+  }
+}
+
+/**
+ * A `list_prompt_tools_models` answer: both Qwen3.5 models, `installed` ready, the
+ * `recommended` one flagged, and `active` (by default the recommended one when installed,
+ * else the first installed, like the host).
+ */
+export function makePromptToolsModels({
+  installed = [],
+  recommended = "qwen3.5-4b",
+  active,
+  vramBytes = null,
+}: {
+  installed?: PromptToolsModelId[]
+  recommended?: PromptToolsModelId
+  active?: PromptToolsModelId | null
+  vramBytes?: number | null
+} = {}): PromptToolsModels {
+  const rows = [
+    {
+      id: "qwen3.5-9b",
+      name: "Qwen3.5 9B",
+      downloadBytes: 9_748_121_532,
+      vramGb: 12,
+    },
+    {
+      id: "qwen3.5-4b",
+      name: "Qwen3.5 4B",
+      downloadBytes: 9_319_828_320,
+      vramGb: 8,
+    },
+  ] as const
+  return {
+    models: rows.map((m) => ({
+      ...m,
+      ready: installed.includes(m.id),
+      recommended: m.id === recommended,
+    })),
+    recommended,
+    active:
+      active !== undefined
+        ? active
+        : installed.includes(recommended)
+          ? recommended
+          : (installed[0] ?? null),
+    vramBytes,
   }
 }
 

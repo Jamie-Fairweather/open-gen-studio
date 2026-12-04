@@ -9,14 +9,16 @@ import {
 } from "./storage-view"
 
 describe("extraKey", () => {
-  it("tells Catalog rows apart, with one key for every Prompt Tools provider", () => {
+  it("tells Catalog rows apart, each Prompt Tools model and the old one included", () => {
     expect(extraKey({ kind: "upscale", id: "supir" })).toBe("upscale:supir")
     expect(extraKey({ kind: "upscale", id: "supir-v0q" })).not.toBe(
       extraKey({ kind: "upscale", id: "supir" })
     )
-    expect(extraKey({ kind: "prompt-tools", provider: "qwenvl" })).toBe(
-      extraKey({ kind: "prompt-tools", provider: "enhancer" })
+    const keys = ["qwen3.5-9b", "qwen3.5-4b", "qwen3-vl-8b-old"].map(
+      (provider) => extraKey({ kind: "prompt-tools", provider })
     )
+    expect(new Set(keys).size).toBe(3)
+    expect(keys[0]).toBe("prompt-tools:qwen3.5-9b")
     expect(extraKey({ kind: "lora", id: "a", arch: "flux" })).toBe(
       "lora:a:flux"
     )

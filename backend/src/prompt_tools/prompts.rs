@@ -1,7 +1,7 @@
 //! Target dialect hints and custom/enhance prompt strings.
 
 use super::sections::{json_key_list, structured_section_lines};
-use super::types::PromptTarget;
+use super::types::{PromptFormat, PromptTarget};
 
 pub(crate) fn target_dialect_hint(target: PromptTarget) -> &'static str {
     match target {
@@ -151,6 +151,26 @@ a movie frame rather than a casual snapshot."
     }
 }
 
+/// What Image to Prompt asks the model about the image, for output `format`.
+pub(crate) fn image_instructions(format: PromptFormat, target: PromptTarget) -> String {
+    match format {
+        PromptFormat::General => general_custom_prompt(target),
+        PromptFormat::Structured => structured_custom_prompt(target),
+        PromptFormat::Json => json_custom_prompt(target),
+        PromptFormat::GraphicDesign => graphic_custom_prompt(target),
+    }
+}
+
+/// The one message Prompt Enhance sends: the rewrite instructions for `mode`, then the
+/// user's `prompt`. `TextGenerate` at our ComfyUI pin takes no separate system prompt, so
+/// both go in the user turn of the model's own chat template.
+pub(crate) fn enhance_request(prompt: &str, target: PromptTarget, mode: &str) -> String {
+    format!(
+        "{}\n\nThe idea to rewrite:\n{prompt}",
+        enhance_system_prompt(target, mode)
+    )
+}
+
 pub(crate) fn enhance_system_prompt(target: PromptTarget, mode: &str) -> String {
     let style_look = mode
         .strip_prefix("style:")
@@ -208,13 +228,32 @@ Output ONLY the final prompt, no preamble. {mode_bit}{style_override}{}",
 
 #[cfg(test)]
 mod tests {
-    use super::enhance_system_prompt;
-    use crate::prompt_tools::PromptTarget;
+    use super::{enhance_request, enhance_system_prompt, image_instructions};
+    use crate::prompt_tools::{PromptFormat, PromptTarget};
 
     #[test]
     fn portrait_style_has_no_typos() {
         let prompt = enhance_system_prompt(PromptTarget::Flux, "style:portrait");
         assert!(prompt.contains("expression and wardrobe detail"));
         assert!(!prompt.contains("andwardrobe"));
+    }
+
+    #[test]
+    fn enhance_sends_the_instructions_then_the_idea() {
+        let request = enhance_request("a fox in snow", PromptTarget::Flux, "short");
+        let instructions = enhance_system_prompt(PromptTarget::Flux, "short");
+        assert!(request.starts_with(&instructions));
+        assert!(request.ends_with("\na fox in snow"));
+        // Never the chat template's own markers: the node adds the template itself.
+        assert!(!request.starts_with("<|im_start|>"));
+    }
+
+    #[test]
+    fn each_format_asks_for_its_own_shape() {
+        let t = PromptTarget::Flux;
+        assert!(image_instructions(PromptFormat::Json, t).contains("valid JSON object"));
+        assert!(image_instructions(PromptFormat::Structured, t).contains("labeled sections"));
+        assert!(image_instructions(PromptFormat::General, t).contains("single dense"));
+        assert!(image_instructions(PromptFormat::GraphicDesign, t).contains("graphic-design"));
     }
 }

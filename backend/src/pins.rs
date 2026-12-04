@@ -181,16 +181,6 @@ pub const MANAGED_NODES: &[NodePin] = &[
         submodules: &[],
     },
     NodePin {
-        id: "qwenvl",
-        label: "Prompt Tools",
-        folder: "ComfyUI-QwenVL",
-        repo: "https://github.com/1038lab/ComfyUI-QwenVL.git",
-        // Qwen3-VL GGUF + Prompt Enhancer nodes (2026-07).
-        commit: "c522c43b15618a4d5c92b2500105ee2a65527f95",
-        zip_sha256: "d3c694bf6d915d3071de09ade31557dc58b5317f34638c1ae8d63b4972b39cd6",
-        submodules: &[],
-    },
-    NodePin {
         id: CONTROLNET_AUX_NODE_ID,
         label: "ControlNet preprocessors",
         folder: "comfyui_controlnet_aux",
@@ -224,8 +214,6 @@ pub const MANAGED_NODE_CLASSES: &[(&str, &str)] = &[
     ("UltimateSDUpscale", "usdu"),
     ("UltimateSDUpscaleGuider", "usdu"),
     ("SUPIR_Upscale", "supir"),
-    ("AILab_QwenVL", "qwenvl"),
-    ("AILab_QwenVL_PromptEnhancer", "qwenvl"),
     ("DepthAnythingV2Preprocessor", CONTROLNET_AUX_NODE_ID),
     ("OpenposePreprocessor", CONTROLNET_AUX_NODE_ID),
     ("LineArtPreprocessor", CONTROLNET_AUX_NODE_ID),

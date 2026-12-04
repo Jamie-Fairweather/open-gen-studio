@@ -16,6 +16,7 @@ import {
   uninstallCatalogRow,
   uninstallLoraVariant,
   type LoraStackEntry,
+  type PromptToolsModelId,
 } from "@/lib/host"
 import { isRecipeArch, type RecipeArch } from "@/lib/arch"
 import type { MissingModels } from "@/lib/generate-lane"
@@ -77,15 +78,16 @@ export type RefineSlice = {
    */
   beginUsduUninstall: () => Promise<void>
   /**
-   * Queue the Prompt Tools download. A failure shows a toast and then rejects, so the
-   * tool's model gate can keep the reason next to its Install button.
+   * Queue the download of Prompt Tools model `model` (`qwen3.5-9b`, `qwen3.5-4b`). A
+   * failure shows a toast and then rejects, so the tool's model gate can keep the reason
+   * next to its Install button.
    */
-  beginPromptToolsInstall: (provider?: string) => Promise<void>
+  beginPromptToolsInstall: (model: string) => Promise<void>
   /**
-   * Uninstall the Prompt Tools model (both tools share it), say what happened, then check
-   * it again so the tools show Install.
+   * Uninstall Prompt Tools model `model` (both tools share it), say what happened, then
+   * check the models again so the tools use the other one or show Install.
    */
-  beginPromptToolsUninstall: () => Promise<void>
+  beginPromptToolsUninstall: (model: PromptToolsModelId) => Promise<void>
 }
 
 /** Zustand slice: LoRA stack, Refine/USDU, and catalog install starts. */
@@ -234,26 +236,29 @@ export const createRefineSlice: StateCreator<
     }
   },
 
-  beginPromptToolsInstall: async (provider = "qwenvl") => {
+  beginPromptToolsInstall: async (model) => {
     try {
-      await startCatalogInstall({ kind: "prompt-tools", provider }, catalogHost)
+      await startCatalogInstall(
+        { kind: "prompt-tools", provider: model },
+        catalogHost
+      )
     } catch (e) {
       notifyHostError(e, "Prompt Tools install failed")
       throw e
     }
   },
 
-  beginPromptToolsUninstall: async () => {
+  beginPromptToolsUninstall: async (model) => {
     try {
       const summary = await uninstallCatalogRow({
         kind: "prompt-tools",
-        provider: "qwenvl",
+        provider: model,
       })
       notifyUninstallSummary("Prompt Tools", summary)
     } catch (e) {
       notifyHostError(e, "Couldn't uninstall Prompt Tools")
     }
     // Also after a refusal or a partial removal: show what is installed now.
-    await get().refreshPromptToolsWeights()
+    await get().refreshPromptToolsModels()
   },
 })

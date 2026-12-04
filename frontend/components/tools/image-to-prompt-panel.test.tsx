@@ -38,15 +38,10 @@ vi.mock("@/lib/host", async () => {
       discardTempToolImage(...a),
     pasteToolImage: () => pasteToolImage(),
     gallerySrc: (p: string) => `asset://${p}`,
-    listPromptToolsWeights: vi.fn(async () => [
-      {
-        id: "qwenvl",
-        provider: "qwenvl",
-        name: "Qwen",
-        description: "d",
-        ready: true,
-      },
-    ]),
+    listPromptToolsModels: vi.fn(async () => {
+      const { makePromptToolsModels } = await import("@/test/fixtures")
+      return makePromptToolsModels({ installed: ["qwen3.5-4b"] })
+    }),
   })
 })
 

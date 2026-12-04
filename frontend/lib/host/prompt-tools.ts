@@ -1,15 +1,27 @@
 import { commands } from "@/lib/generated/bindings"
 import { invokeWithImage } from "./raw-image"
-import type { Job, PromptToolsWeightInfo } from "./types"
+import type { Job, PromptToolsModelId, PromptToolsModels } from "./types"
 
-/** Catalog of Prompt Tools weight files and readiness via `list_prompt_tools_weights`. */
-export async function listPromptToolsWeights(): Promise<
-  PromptToolsWeightInfo[]
-> {
-  return commands.listPromptToolsWeights()
+/**
+ * The Prompt Tools models (Qwen3.5 9B and 4B) via `list_prompt_tools_models`: each one's
+ * size, GPU memory need and readiness, the one recommended for this GPU, and the active
+ * one (null when none is installed, so the tools stay locked).
+ */
+export async function listPromptToolsModels(): Promise<PromptToolsModels> {
+  return commands.listPromptToolsModels()
 }
 
-/** Enqueue a prompt-tools provider install via `ensure_prompt_tools_provider` (Download Manager). */
+/** Save which installed model the tools use via `set_prompt_tools_model`. */
+export async function setPromptToolsModel(
+  model: PromptToolsModelId
+): Promise<void> {
+  await commands.setPromptToolsModel(model)
+}
+
+/**
+ * Enqueue the install of the Prompt Tools model `providerId` names (`qwen3.5-9b`,
+ * `qwen3.5-4b`) via `ensure_prompt_tools_provider` (Download Manager).
+ */
 export async function ensurePromptToolsProvider(
   providerId: string
 ): Promise<void> {
@@ -45,32 +57,46 @@ export async function discardTempToolImage(path: string): Promise<void> {
   await commands.discardTempToolImage(path)
 }
 
-/** Queue image→prompt via `run_image_to_prompt`; returns immediately, result on `jobs://progress`. */
+/**
+ * Queue image→prompt via `run_image_to_prompt`; returns immediately, result on
+ * `jobs://progress`. No `model` runs the active one; `thinking` defaults to off.
+ */
 export async function runImageToPrompt(args: {
   imagePath: string
   format: string
   target: string
   arch?: string | null
+  model?: PromptToolsModelId | null
+  thinking?: boolean
 }): Promise<Job> {
   return commands.runImageToPrompt({
     imagePath: args.imagePath,
     format: args.format,
     target: args.target,
     arch: args.arch ?? null,
+    model: args.model ?? null,
+    thinking: args.thinking ?? false,
   })
 }
 
-/** Queue prompt enhance via `run_prompt_enhance`; returns immediately as a Job. */
+/**
+ * Queue prompt enhance via `run_prompt_enhance`; returns immediately as a Job. No `model`
+ * runs the active one; `thinking` defaults to off.
+ */
 export async function runPromptEnhance(args: {
   prompt: string
   target: string
   arch?: string | null
   mode?: string | null
+  model?: PromptToolsModelId | null
+  thinking?: boolean
 }): Promise<Job> {
   return commands.runPromptEnhance({
     prompt: args.prompt,
     target: args.target,
     arch: args.arch ?? null,
     mode: args.mode ?? null,
+    model: args.model ?? null,
+    thinking: args.thinking ?? false,
   })
 }

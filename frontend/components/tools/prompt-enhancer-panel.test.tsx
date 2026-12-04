@@ -25,15 +25,10 @@ vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
   return createHostMock({
     isTauri: () => true,
-    listPromptToolsWeights: vi.fn(async () => [
-      {
-        id: "enhancer",
-        provider: "enhancer",
-        name: "Enhancer",
-        description: "d",
-        ready: true,
-      },
-    ]),
+    listPromptToolsModels: vi.fn(async () => {
+      const { makePromptToolsModels } = await import("@/test/fixtures")
+      return makePromptToolsModels({ installed: ["qwen3.5-4b"] })
+    }),
   })
 })
 

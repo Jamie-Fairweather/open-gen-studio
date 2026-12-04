@@ -38,10 +38,16 @@ pub(crate) fn managed_node_dir(app: &AppHandle, pin_id: &str) -> Option<PathBuf>
 /// happens when it isn't installed. Its Python packages stay: they live in ComfyUI's own
 /// Python, which other nodes share, and a reinstall finds them there.
 pub(crate) fn remove_managed_node(app: &AppHandle, pin_id: &str, summary: &mut UninstallSummary) {
-    let Some(dest) = managed_node_dir(app, pin_id) else {
-        return;
-    };
-    match remove_node_dir(&dest) {
+    if let Some(dest) = managed_node_dir(app, pin_id) {
+        remove_node_folder(&dest, summary);
+    }
+}
+
+/// Delete the custom node folder `dest` and note it in `summary` (see
+/// [`remove_managed_node`]); also for a node the app no longer pins, such as the old
+/// Prompt Tools node.
+pub(crate) fn remove_node_folder(dest: &Path, summary: &mut UninstallSummary) {
+    match remove_node_dir(dest) {
         Ok(false) => {}
         Ok(true) => summary.removed += 1,
         Err(e) => {
@@ -309,7 +315,7 @@ pub fn ensure_pinned_node(app: &AppHandle, pin_id: &str) -> Result<(), String> {
 ///
 /// Sends no events: whoever asked reports it (a download job's Catalog row when the job
 /// ends, a generate on its own `jobs://progress`). The node is often one step of a bigger
-/// install, such as QwenVL inside Prompt Tools, which is not an upscale pack.
+/// install, such as SUPIR's node inside a SUPIR weights job, which is not a pack of its own.
 pub fn ensure_pinned_custom_node(app: &AppHandle, pin: &NodePin) -> Result<(), String> {
     let custom_dir = custom_nodes_dir(app)?;
     fs::create_dir_all(&custom_dir).map_err(|e| e.to_string())?;
@@ -536,7 +542,7 @@ mod tests {
 
     #[test]
     fn sha_matches_only_the_full_pinned_commit() {
-        let pin = pins::node_pin("qwenvl").expect("qwenvl pin").commit;
+        let pin = pins::node_pin("usdu").expect("usdu pin").commit;
         assert!(sha_matches(pin, pin));
         assert!(sha_matches(&format!("{}\n", pin.to_ascii_uppercase()), pin));
         // The old rule accepted a prefix in either direction, so "c" counted as at pin.

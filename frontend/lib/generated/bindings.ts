@@ -387,9 +387,19 @@ export const commands = {
   unsavePrompt: (id: string) => __TAURI_INVOKE<null>("unsave_prompt", { id }),
   /**  Take a prompt off the recent list; it stays on the saved list if it was saved. */
   forgetPrompt: (id: string) => __TAURI_INVOKE<null>("forget_prompt", { id }),
-  listPromptToolsWeights: () =>
-    __TAURI_INVOKE<PromptToolsWeightInfo[]>("list_prompt_tools_weights"),
-  /**  Enqueue Prompt Tools provider install via Download Manager. */
+  /**
+   *  The Prompt Tools models (Qwen3.5 9B and 4B) with their size, GPU memory need and whether
+   *  each is installed, the one that suits this PC's GPU, and the one runs use.
+   */
+  listPromptToolsModels: () =>
+    __TAURI_INVOKE<PromptToolsModels>("list_prompt_tools_models"),
+  /**  Save `model` as the one Prompt Tools runs use. Refused while it isn't installed. */
+  setPromptToolsModel: (model: PromptToolsModelId) =>
+    __TAURI_INVOKE<null>("set_prompt_tools_model", { model }),
+  /**
+   *  Enqueue the install of the Prompt Tools model `provider_id` names (`qwen3.5-9b`,
+   *  `qwen3.5-4b`; an id older builds used asks for the 4B) via the Download Manager.
+   */
   ensurePromptToolsProvider: (providerId: string) =>
     __TAURI_INVOKE<null>("ensure_prompt_tools_provider", { providerId }),
   ensureDownload: (
@@ -442,10 +452,18 @@ export const commands = {
    */
   discardTempToolImage: (path: string) =>
     __TAURI_INVOKE<null>("discard_temp_tool_image", { path }),
-  /**  Queue image→prompt utility job; returns job immediately; result via jobs://progress. */
+  /**
+   *  Queue image→prompt utility job; returns job immediately; result via jobs://progress.
+   *  The job names the model it runs: `args.model`, or the active one. Refused in plain words
+   *  when that model, or any, isn't installed.
+   */
   runImageToPrompt: (args: RunImageToPromptArgs) =>
     __TAURI_INVOKE<Job>("run_image_to_prompt", { args }),
-  /**  Queue a Prompt Enhancer job; returns job immediately; result via jobs://progress. */
+  /**
+   *  Queue a Prompt Enhancer job; returns job immediately; result via jobs://progress.
+   *  The job names the model it runs: `args.model`, or the active one. Refused in plain words
+   *  when that model, or any, isn't installed.
+   */
   runPromptEnhance: (args: RunPromptEnhanceArgs) =>
     __TAURI_INVOKE<Job>("run_prompt_enhance", { args }),
 }
@@ -1930,20 +1948,56 @@ export type PromptList =
 export type PromptTarget =
   "auto" | "flux" | "stableDiffusion" | "ideogram" | "zImageKrea" | "qwenImage"
 
+/**
+ *  A Prompt Tools model. Its id is what the Catalog row, the saved active model and each
+ *  run request carry.
+ */
+export type PromptToolsModelId =
+  /**  Qwen3.5-9B (int8): the better captions and rewrites, for 12 GB cards and up. */
+  | "qwen3.5-9b"
+  /**  Qwen3.5-4B (bf16): for 8 GB cards, or when the GPU's memory is unknown. */
+  | "qwen3.5-4b"
+
+/**  One Prompt Tools model as the screens show it. */
+export type PromptToolsModelInfo = {
+  /**  Which model. */
+  id: PromptToolsModelId
+  /**  What it is called (`Qwen3.5 9B`). */
+  name: string
+  /**  Size of its download in bytes. */
+  downloadBytes: number
+  /**  Roughly how much GPU memory it needs to run well, in GB. */
+  vramGb: number
+  /**  Its file is installed. */
+  ready: boolean
+  /**  It is the model that suits this PC's GPU. */
+  recommended: boolean
+}
+
+/**  The Prompt Tools models, which one suits this PC, and which one runs use. */
+export type PromptToolsModels = {
+  /**  Every model, largest first. */
+  models: PromptToolsModelInfo[]
+  /**
+   *  The model for this PC's GPU: the 9B from 12 GB of VRAM, else the 4B (also when the
+   *  GPU's memory couldn't be read).
+   */
+  recommended: PromptToolsModelId
+  /**
+   *  The installed model a run uses when it names none (the saved choice, else the
+   *  recommended one, else whichever is installed); null when none is installed.
+   */
+  active: PromptToolsModelId | null
+  /**  The GPU memory the recommendation went by, in bytes; null when it couldn't be read. */
+  vramBytes: number | null
+}
+
 export type PromptToolsResult = {
   prompt: string
   negative: string | null
   provider: string
   format: string
   target: string
-}
-
-export type PromptToolsWeightInfo = {
-  id: string
-  name: string
-  description: string
-  ready: boolean
-  provider: string
 }
 
 /**
@@ -2024,6 +2078,13 @@ export type RunImageToPromptArgs = {
   format: string
   target: string
   arch: string | null
+  /**
+   *  The model to run; null for the active one ([`PromptToolsModels::active`]). The
+   *  queued job always names the model it runs.
+   */
+  model?: PromptToolsModelId | null
+  /**  Let the model reason before it answers (slower). Off by default. */
+  thinking?: boolean
 }
 
 export type RunPromptEnhanceArgs = {
@@ -2031,6 +2092,13 @@ export type RunPromptEnhanceArgs = {
   target: string
   arch: string | null
   mode: string | null
+  /**
+   *  The model to run; null for the active one ([`PromptToolsModels::active`]). The
+   *  queued job always names the model it runs.
+   */
+  model?: PromptToolsModelId | null
+  /**  Let the model reason before it answers (slower). Off by default. */
+  thinking?: boolean
 }
 
 /**  One installed runtime engine (ComfyUI): install state plus a separate process state. */
@@ -2267,7 +2335,7 @@ export type StorageCleanup = {
 }
 
 /**
- *  An installed upscaler, ControlNet or style reference model, optional custom node or the
+ *  An installed upscaler, ControlNet or style reference model, optional custom node or
  *  Prompt Tools model, which Storage offers to uninstall (see the module docs).
  */
 export type StorageExtra = {
@@ -2295,7 +2363,7 @@ export type StorageReport = {
   /**
    *  Installed upscalers, ControlNet and style reference models, optional custom nodes
    *  (a left-over SUPIR node, Ultimate SD Upscale, the ControlNet preprocessors,
-   *  IP-Adapter) and the Prompt Tools model, each with its own Uninstall.
+   *  IP-Adapter), each Prompt Tools model and the old one, each with its own Uninstall.
    */
   extras: StorageExtra[]
   /**  Every place "Remove all app data" deletes from. */

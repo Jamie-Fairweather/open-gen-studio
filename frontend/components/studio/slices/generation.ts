@@ -3,12 +3,15 @@ import type { StateCreator } from "zustand"
 import { cancelJob, gallerySrc, generateImage } from "@/lib/host"
 import { SIDE_LENGTH_DEFAULT, sizeFromAspectAndSide } from "@/lib/image-size"
 import { notifyHostError } from "@/lib/host-error"
-import { notifyError, notifyInfo } from "@/lib/notify"
+import { notify, notifyError, notifyInfo } from "@/lib/notify"
 import { isInstalled, resolveUpscaleModelId } from "@/lib/blueprint-helpers"
 import {
   buildGenerateValues,
+  describeMissingModels,
+  findMissingModels,
   planGenerateLane,
   planGenerateSubmit,
+  type BuildGenerateValuesInput,
 } from "@/lib/generate-lane"
 import type { StudioStore } from "../studio-store-types"
 import { studioRefs } from "../studio-refs"
@@ -139,6 +142,26 @@ export const createGenerationSlice: StateCreator<
       )
       const selected =
         tabBlueprints.find((bp) => bp.id === activeSelectedId) ?? null
+      const activeDetail = computeActiveDetail(state.detail, activeSelectedId)
+      const payloadInput: BuildGenerateValuesInput = {
+        prompt: state.prompt,
+        controlValues: state.controlValues,
+        activeDetail,
+        activeArch: activeDetail?.arch ?? null,
+        loraStack: state.loraStack,
+        loraPacks: state.loraPacks,
+        studioTab: state.studioTab,
+        upscaleEnabled: state.upscaleEnabled,
+        // Same model the Refine menu shows, even when the stored id is stale.
+        upscaleModelId: resolveUpscaleModelId(
+          state.upscaleModels,
+          state.upscaleModelId
+        ),
+        usduEnabled: state.usduEnabled,
+        usduScale: state.usduScale,
+        usduSteps: state.usduSteps,
+        usduDenoise: state.usduDenoise,
+      }
       const submit = planGenerateSubmit({
         catalogReady: state.blueprintsLoaded,
         blueprintId: selected?.id ?? null,
@@ -151,6 +174,10 @@ export const createGenerationSlice: StateCreator<
           activeSelectedId
         ),
         prompt: state.prompt,
+        missingModels: findMissingModels({
+          ...payloadInput,
+          upscaleModels: state.upscaleModels,
+        }),
       })
       if (submit.action === "wait-catalog") {
         notifyInfo(
@@ -192,6 +219,21 @@ export const createGenerationSlice: StateCreator<
         )
         return
       }
+      // Queueing now would only fail once the job's turn comes: offer the install.
+      if (submit.action === "install-models-first") {
+        const { missing } = submit
+        notify({
+          id: "generate",
+          title: "Install first",
+          description: describeMissingModels(missing),
+          type: "info",
+          action: {
+            label: "Install",
+            onClick: () => void get().beginMissingModelsInstall(missing),
+          },
+        })
+        return
+      }
       if (submit.action === "need-prompt") {
         notifyInfo("Prompt required", "Enter a prompt first.", "generate")
         return
@@ -214,26 +256,7 @@ export const createGenerationSlice: StateCreator<
         state.clearLivePreview()
       }
       try {
-        const activeDetail = computeActiveDetail(state.detail, activeSelectedId)
-        const values = buildGenerateValues({
-          prompt: state.prompt,
-          controlValues: state.controlValues,
-          activeDetail,
-          activeArch: activeDetail?.arch ?? null,
-          loraStack: state.loraStack,
-          loraPacks: state.loraPacks,
-          studioTab: state.studioTab,
-          upscaleEnabled: state.upscaleEnabled,
-          // Same model the Refine menu shows, even when the stored id is stale.
-          upscaleModelId: resolveUpscaleModelId(
-            state.upscaleModels,
-            state.upscaleModelId
-          ),
-          usduEnabled: state.usduEnabled,
-          usduScale: state.usduScale,
-          usduSteps: state.usduSteps,
-          usduDenoise: state.usduDenoise,
-        })
+        const values = buildGenerateValues(payloadInput)
 
         const job = await generateImage(submit.blueprintId, values)
         // Cancel / step UI track the GPU lane holder, not the newest enqueue.

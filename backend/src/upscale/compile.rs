@@ -1,10 +1,60 @@
 use crate::model_assets::InstalledModels;
+use crate::upscale::catalog::CatalogEntry;
 use crate::upscale::types::{
     UpscaleCompileOpts, UpscaleKind, DEFAULT_UPSCALE_ID, SUPIR_SDXL_FILENAME,
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use tauri::AppHandle;
+
+/// The `values.upscale` object and the catalog model it names (the default when unset).
+fn requested_model(
+    raw: &Value,
+) -> Result<(&serde_json::Map<String, Value>, &'static CatalogEntry), String> {
+    let obj = raw
+        .as_object()
+        .ok_or_else(|| "upscale value must be an object".to_string())?;
+    let model_id = obj
+        .get("modelId")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_UPSCALE_ID);
+    Ok((obj, super::catalog::catalog_entry(model_id)?))
+}
+
+/// Error unless `entry`'s weight files (and SUPIR's companion SDXL) are installed.
+fn check_model_files(installed: &InstalledModels, entry: &CatalogEntry) -> Result<(), String> {
+    if entry.kind == UpscaleKind::Supir {
+        if !super::catalog::sdxl_ready(installed) {
+            return Err(format!(
+                "SUPIR companion SDXL ({SUPIR_SDXL_FILENAME}) is not installed - install SUPIR from Refine"
+            ));
+        }
+        if !super::catalog::file_ready(installed, entry) {
+            return Err(format!(
+                "SUPIR model '{}' is not installed - install it from Refine or the Models library",
+                entry.name
+            ));
+        }
+    } else if !super::catalog::file_ready(installed, entry) {
+        return Err(format!(
+            "Upscale model '{}' is not installed - install it from Refine or the Models library",
+            entry.name
+        ));
+    }
+    Ok(())
+}
+
+/// Error unless the model files `values.upscale` asks for are installed, so a generate that
+/// would fail is refused when it is queued. Custom nodes are not checked: the job installs
+/// USDU and SUPIR itself when it runs.
+pub fn check_installed(app: &AppHandle, values: &HashMap<String, Value>) -> Result<(), String> {
+    let Some(raw) = values.get("upscale") else {
+        return Ok(());
+    };
+    let (_obj, entry) = requested_model(raw)?;
+    check_model_files(&InstalledModels::load(app)?, entry)
+}
 
 /// Resolve `values.upscale` → fills filename / scale / kind; verifies files/nodes.
 pub fn resolve_for_generate(
@@ -14,18 +64,8 @@ pub fn resolve_for_generate(
     let Some(raw) = values.get("upscale").cloned() else {
         return Ok(());
     };
-    let obj = raw
-        .as_object()
-        .ok_or_else(|| "upscale value must be an object".to_string())?;
-
-    let model_id = obj
-        .get("modelId")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or(DEFAULT_UPSCALE_ID);
+    let (obj, entry) = requested_model(&raw)?;
     let mut usdu = obj.get("usdu").and_then(|v| v.as_bool()).unwrap_or(false);
-
-    let entry = super::catalog::catalog_entry(model_id)?;
     let installed = InstalledModels::load(app)?;
 
     if entry.kind == UpscaleKind::Supir {
@@ -36,23 +76,8 @@ pub fn resolve_for_generate(
                     .into(),
             );
         }
-        if !super::catalog::sdxl_ready(&installed) {
-            return Err(format!(
-                "SUPIR companion SDXL ({SUPIR_SDXL_FILENAME}) is not installed - install SUPIR from Refine"
-            ));
-        }
-        if !super::catalog::file_ready(&installed, entry) {
-            return Err(format!(
-                "SUPIR model '{}' is not installed - install it from Refine or the Models library",
-                entry.name
-            ));
-        }
-    } else if !super::catalog::file_ready(&installed, entry) {
-        return Err(format!(
-            "Upscale model '{}' is not installed - install it from Refine or the Models library",
-            entry.name
-        ));
     }
+    check_model_files(&installed, entry)?;
 
     if usdu && !super::nodes::usdu_installed(app) {
         return Err(
@@ -127,4 +152,72 @@ pub fn parse_upscale_opts(values: &HashMap<String, Value>) -> Option<UpscaleComp
         usdu_steps,
         usdu_denoise,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::{asset_key, ModelAsset};
+    use crate::user_packs::tests::temp_root;
+    use std::fs;
+    use std::path::Path;
+
+    /// A ledger that records `rels` (under `root`) as downloaded, each written to disk.
+    fn installed_with(root: &Path, rels: &[String]) -> InstalledModels {
+        let rows = rels.iter().map(|rel| {
+            let dest = root.join(rel);
+            fs::create_dir_all(dest.parent().unwrap()).unwrap();
+            fs::write(&dest, b"weights").unwrap();
+            ModelAsset {
+                rel_path: asset_key(rel).unwrap(),
+                url: String::new(),
+                size: 7,
+                sha256: None,
+                completed_at: 0,
+            }
+        });
+        InstalledModels::new(root.to_path_buf(), rows.collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn requested_model_defaults_and_rejects_unknown_ids() {
+        let (_, entry) = requested_model(&json!({ "usdu": true })).unwrap();
+        assert_eq!(entry.id, DEFAULT_UPSCALE_ID);
+        let (_, entry) = requested_model(&json!({ "modelId": "supir-v0q" })).unwrap();
+        assert_eq!(entry.kind, UpscaleKind::Supir);
+        let err = requested_model(&json!({ "modelId": "gone" })).unwrap_err();
+        assert!(err.contains("Unknown upscale model"), "{err}");
+        assert!(requested_model(&json!("4x-ultrasharp")).is_err());
+    }
+
+    #[test]
+    fn model_files_must_be_installed() {
+        let root = temp_root("upscale-files");
+        let sr = super::super::catalog::catalog_entry(DEFAULT_UPSCALE_ID).unwrap();
+        let supir = super::super::catalog::catalog_entry("supir-v0q").unwrap();
+
+        let err = check_model_files(&InstalledModels::empty(&root), sr).unwrap_err();
+        assert!(err.contains("is not installed"), "{err}");
+        let sr_rel = format!("upscale_models/{}", sr.filename);
+        assert!(check_model_files(&installed_with(&root, &[sr_rel]), sr).is_ok());
+
+        // SUPIR needs its companion SDXL as well as its own weights.
+        let supir_rel = format!("checkpoints/{}", supir.filename);
+        let err = check_model_files(
+            &installed_with(&root, std::slice::from_ref(&supir_rel)),
+            supir,
+        )
+        .unwrap_err();
+        assert!(err.contains(SUPIR_SDXL_FILENAME), "{err}");
+        let sdxl_rel = format!("checkpoints/{SUPIR_SDXL_FILENAME}");
+        let err = check_model_files(
+            &installed_with(&root, std::slice::from_ref(&sdxl_rel)),
+            supir,
+        )
+        .unwrap_err();
+        assert!(err.contains("SUPIR model"), "{err}");
+        assert!(check_model_files(&installed_with(&root, &[sdxl_rel, supir_rel]), supir).is_ok());
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }

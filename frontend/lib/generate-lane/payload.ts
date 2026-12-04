@@ -1,5 +1,36 @@
 import { DEFAULT_UPSCALE_MODEL_ID } from "@/components/studio/slices/setting-keys"
+import type { LoraStackEntry } from "@/lib/host"
 import type { BuildGenerateValuesInput } from "./types"
+
+/**
+ * LoRA stack entries a generate sends: none when the Blueprint takes no LoRAs
+ * or has no arch, else the entries whose pack has a variant for that arch.
+ */
+export function sentLoraStack(
+  input: Pick<
+    BuildGenerateValuesInput,
+    "activeDetail" | "activeArch" | "loraStack" | "loraPacks"
+  >
+): LoraStackEntry[] {
+  const arch = input.activeArch
+  if (!arch || !input.activeDetail?.capabilities?.loras) return []
+  return input.loraStack.filter((entry) =>
+    input.loraPacks.some(
+      (p) => p.id === entry.id && p.variants.some((v) => v.arch === arch)
+    )
+  )
+}
+
+/** Upscale model id a generate sends, or null when Refine is off. */
+export function sentUpscaleModelId(
+  input: Pick<
+    BuildGenerateValuesInput,
+    "studioTab" | "upscaleEnabled" | "upscaleModelId"
+  >
+): string | null {
+  if (input.studioTab !== "image" || !input.upscaleEnabled) return null
+  return input.upscaleModelId || DEFAULT_UPSCALE_MODEL_ID
+}
 
 /** Compile studio controls into the host generate payload. */
 export function buildGenerateValues(
@@ -24,25 +55,17 @@ export function buildGenerateValues(
     delete values.negative
   }
 
-  const supportsLoras = Boolean(input.activeDetail?.capabilities?.loras)
-  const activeLoraStack = input.activeArch
-    ? input.loraStack.filter((entry) =>
-        input.loraPacks.some(
-          (p) =>
-            p.id === entry.id &&
-            p.variants.some((v) => v.arch === input.activeArch)
-        )
-      )
-    : []
-  if (supportsLoras && activeLoraStack.length > 0) {
-    values.loras = activeLoraStack
+  const loras = sentLoraStack(input)
+  if (loras.length > 0) {
+    values.loras = loras
   } else {
     delete values.loras
   }
 
-  if (input.studioTab === "image" && input.upscaleEnabled) {
+  const upscaleModelId = sentUpscaleModelId(input)
+  if (upscaleModelId) {
     values.upscale = {
-      modelId: input.upscaleModelId || DEFAULT_UPSCALE_MODEL_ID,
+      modelId: upscaleModelId,
       usdu: input.usduEnabled,
       ...(input.usduEnabled
         ? {

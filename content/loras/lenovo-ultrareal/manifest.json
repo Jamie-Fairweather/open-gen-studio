@@ -11,25 +11,32 @@
       "arch": "krea2",
       "filename": "lenovo_krea2.safetensors",
       "path": "loras",
-      "url": "https://civitai.com/api/download/models/3075606"
+      "url": "https://civitai.com/api/download/models/3075606",
+      "sha256": "6967840059e54d0ca6771ae00acdc5979266f761175a8c9380f23f1a3723e9a2"
     },
     {
       "arch": "z-image",
       "filename": "lenovo_z.safetensors",
       "path": "loras",
-      "url": "https://civitai.com/api/download/models/2452071"
+      "url": "https://civitai.com/api/download/models/2452071",
+      "sha256": "b77465f098a65455364d1118a0c2465091f38fa3ced7cfb64be7ac123ec0e773",
+      "triggerWords": ["l3n0v0"]
     },
     {
       "arch": "flux2",
       "filename": "lenovo_flux2.safetensors",
       "path": "loras",
-      "url": "https://civitai.com/api/download/models/2449027"
+      "url": "https://civitai.com/api/download/models/2449027",
+      "sha256": "7bc867cf4bbdb6105177264f26db3d44d72d4b37b67dc1b91350c132f197d464",
+      "triggerWords": ["l3n0v0"]
     },
     {
       "arch": "flux",
       "filename": "IDunnohowtonameLora.safetensors",
       "path": "loras",
-      "url": "https://civitai.com/api/download/models/1881976"
+      "url": "https://civitai.com/api/download/models/1881976",
+      "sha256": "670508bbb8c6111ed9ffc46a6c3d08c0d37f702f14ec2c47007314a62c7e3a99",
+      "triggerWords": ["l3n0v0"]
     }
   ]
 }

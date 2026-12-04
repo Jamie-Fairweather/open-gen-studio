@@ -1,18 +1,20 @@
 use rusqlite::{params, OptionalExtension, Row};
 
+use super::data_path::DataRoot;
 use super::{now_secs, Db, RuntimeInstall, RuntimeInstallState, RuntimeStatus};
 
 const RUNTIME_COLUMNS: &str = "id, engine, version, install_path, port, install_state, status, \
      error, last_start_error, created_at, updated_at";
 
-fn runtime_from_row(row: &Row<'_>) -> rusqlite::Result<RuntimeInstall> {
+/// A runtime row, its install folder resolved under the library folder `root`.
+fn runtime_from_row(row: &Row<'_>, root: &DataRoot) -> rusqlite::Result<RuntimeInstall> {
     let install_state: String = row.get(5)?;
     let status: String = row.get(6)?;
     Ok(RuntimeInstall {
         id: row.get(0)?,
         engine: row.get(1)?,
         version: row.get(2)?,
-        install_path: row.get(3)?,
+        install_path: root.resolve(&row.get::<_, String>(3)?),
         port: row.get(4)?,
         install_state: RuntimeInstallState::parse(&install_state),
         status: RuntimeStatus::parse(&status),
@@ -32,7 +34,7 @@ impl Db {
             ))
             .map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map([], runtime_from_row)
+            .query_map([], |row| runtime_from_row(row, &self.root))
             .map_err(|e| e.to_string())?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())
@@ -46,7 +48,7 @@ impl Db {
                      WHERE engine = ?1 ORDER BY updated_at DESC LIMIT 1"
                 ),
                 params![engine],
-                runtime_from_row,
+                |row| runtime_from_row(row, &self.root),
             )
             .optional()
             .map_err(|e| e.to_string())
@@ -57,7 +59,7 @@ impl Db {
             .query_row(
                 &format!("SELECT {RUNTIME_COLUMNS} FROM runtime_installs WHERE id = ?1"),
                 params![id],
-                runtime_from_row,
+                |row| runtime_from_row(row, &self.root),
             )
             .map_err(|e| e.to_string())
     }
@@ -80,7 +82,7 @@ impl Db {
                     runtime.id,
                     runtime.engine,
                     runtime.version,
-                    runtime.install_path,
+                    self.root.store(&runtime.install_path),
                     runtime.port,
                     runtime.install_state.as_str(),
                     runtime.status.as_str(),

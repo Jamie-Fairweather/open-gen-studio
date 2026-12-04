@@ -2,8 +2,21 @@
 //! transaction, so a crash mid-upgrade leaves the DB at the previous version and the
 //! next launch simply re-runs that step.
 
+use super::data_path::DataRoot;
+use super::downloads::STEP_PATH_FIELDS;
+use super::jobs::JOB_PATH_FIELDS;
+use super::settings::setting_path_fields;
 use super::Db;
-use rusqlite::Connection;
+use rusqlite::{params, Connection};
+
+/// One schema upgrade.
+#[derive(Clone, Copy)]
+enum Step<'a> {
+    /// SQL run as one batch.
+    Sql(&'a str),
+    /// Rust code, for a step that needs the library folder the DB lives in.
+    Code(fn(&Connection, &DataRoot) -> Result<(), String>),
+}
 
 /// `user_version` 1: settings, jobs and gallery.
 const V1: &str = r#"
@@ -279,13 +292,95 @@ const V11: &str = r#"
       LIMIT 200;
 "#;
 
+/// `user_version` 12: store the paths inside the library relative to it ([`DataRoot`]).
+/// Rows written before held full paths, so moving the library meant rewriting every one of
+/// them; now the same rows resolve under whichever folder the library is opened from. Paths
+/// outside the library stay whole.
+///
+/// It reads the same field lists the live code stores through, so a path field added later
+/// that older rows already held in full needs a step of its own.
+fn v12(conn: &Connection, root: &DataRoot) -> Result<(), String> {
+    store_column(conn, "gallery_items", "path", |p| root.store(p))?;
+    store_column(conn, "gallery_items", "thumbnail_path", |p| root.store(p))?;
+    store_column(conn, "runtime_installs", "install_path", |p| root.store(p))?;
+    store_column(conn, "jobs", "params_json", |json| {
+        root.store_json(json, JOB_PATH_FIELDS)
+    })?;
+    store_column(conn, "download_steps", "spec_json", |json| {
+        root.store_json(json, STEP_PATH_FIELDS)
+    })?;
+    let rows: Vec<(String, String)> = {
+        let mut stmt = conn
+            .prepare("SELECT key, value FROM settings")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<_, _>>().map_err(|e| e.to_string())?
+    };
+    for (key, value) in rows {
+        let stored = root.store_json(&value, setting_path_fields(&key));
+        if stored != value {
+            conn.execute(
+                "UPDATE settings SET value = ?1 WHERE key = ?2",
+                params![stored, key],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+/// Pass every non-null `table.column` text through `store`, writing back the ones it
+/// changes.
+fn store_column(
+    conn: &Connection,
+    table: &str,
+    column: &str,
+    store: impl Fn(&str) -> String,
+) -> Result<(), String> {
+    let rows: Vec<(i64, String)> = {
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT rowid, {column} FROM {table} WHERE {column} IS NOT NULL"
+            ))
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<_, _>>().map_err(|e| e.to_string())?
+    };
+    let sql = format!("UPDATE {table} SET {column} = ?1 WHERE rowid = ?2");
+    for (rowid, value) in rows {
+        let stored = store(&value);
+        if stored != value {
+            conn.execute(&sql, params![stored, rowid])
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
 /// Every schema step in order: entry `i` upgrades `user_version` `i` to `i + 1`.
 /// Append new steps; never edit or reorder shipped ones.
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11];
+const MIGRATIONS: &[Step<'static>] = &[
+    Step::Sql(V1),
+    Step::Sql(V2),
+    Step::Sql(V3),
+    Step::Sql(V4),
+    Step::Sql(V5),
+    Step::Sql(V6),
+    Step::Sql(V7),
+    Step::Sql(V8),
+    Step::Sql(V9),
+    Step::Sql(V10),
+    Step::Sql(V11),
+    Step::Code(v12),
+];
 
 impl Db {
     pub(super) fn migrate(&self) -> Result<(), String> {
-        run_migrations(&self.conn, MIGRATIONS)
+        run_migrations(&self.conn, MIGRATIONS, &self.root)
     }
 }
 
@@ -294,22 +389,26 @@ fn user_version(conn: &Connection) -> Result<i64, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Bring `conn` up to `steps.len()`, one transaction per step.
+/// Bring `conn` up to `steps.len()`, one transaction per step. `root` is the library folder
+/// the DB lives in.
 ///
 /// Refuses (without touching the file) a DB whose `user_version` is past the last
 /// step: it was written by a newer app, and older code could corrupt it.
-fn run_migrations(conn: &Connection, steps: &[&str]) -> Result<(), String> {
+fn run_migrations(conn: &Connection, steps: &[Step<'_>], root: &DataRoot) -> Result<(), String> {
     let latest = steps.len() as i64;
     let version = user_version(conn)?;
     if version > latest {
         return Err(newer_db_message(version, latest));
     }
-    for (idx, sql) in steps.iter().enumerate().skip(version.max(0) as usize) {
+    for (idx, step) in steps.iter().enumerate().skip(version.max(0) as usize) {
         let target = idx as i64 + 1;
         // Rolls back on drop, so a failed step leaves no half-made tables behind.
         let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-        tx.execute_batch(sql)
-            .map_err(|e| format!("Database upgrade to version {target} failed: {e}"))?;
+        match step {
+            Step::Sql(sql) => tx.execute_batch(sql).map_err(|e| e.to_string()),
+            Step::Code(run) => run(&tx, root),
+        }
+        .map_err(|e| format!("Database upgrade to version {target} failed: {e}"))?;
         tx.pragma_update(None, "user_version", target)
             .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
@@ -329,6 +428,11 @@ fn newer_db_message(found: i64, latest: i64) -> String {
 mod tests {
     use super::*;
 
+    /// The library folder the test DBs pretend to live in.
+    fn lib() -> DataRoot {
+        super::super::data_path::tests::root_at(r"C:\Users\Me\Open Gen Studio")
+    }
+
     fn table_exists(conn: &Connection, name: &str) -> bool {
         conn.query_row(
             "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
@@ -342,11 +446,11 @@ mod tests {
     #[test]
     fn fresh_db_reaches_latest_version() {
         let conn = Connection::open_in_memory().unwrap();
-        run_migrations(&conn, MIGRATIONS).unwrap();
+        run_migrations(&conn, MIGRATIONS, &lib()).unwrap();
         assert_eq!(user_version(&conn).unwrap(), MIGRATIONS.len() as i64);
         assert!(table_exists(&conn, "runtime_installs"));
         // Running again is a no-op.
-        run_migrations(&conn, MIGRATIONS).unwrap();
+        run_migrations(&conn, MIGRATIONS, &lib()).unwrap();
         assert_eq!(user_version(&conn).unwrap(), MIGRATIONS.len() as i64);
     }
 
@@ -355,10 +459,10 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         // Step 2 creates a table, then dies part way through (like a crash mid-upgrade).
         let broken = [
-            "CREATE TABLE a (id INTEGER);",
-            "CREATE TABLE b (id INTEGER); THIS IS NOT SQL;",
+            Step::Sql("CREATE TABLE a (id INTEGER);"),
+            Step::Sql("CREATE TABLE b (id INTEGER); THIS IS NOT SQL;"),
         ];
-        let err = run_migrations(&conn, &broken).unwrap_err();
+        let err = run_migrations(&conn, &broken, &lib()).unwrap_err();
         assert!(err.contains("version 2"), "{err}");
         assert_eq!(user_version(&conn).unwrap(), 1);
         assert!(table_exists(&conn, "a"));
@@ -369,10 +473,10 @@ mod tests {
 
         // Next launch re-runs step 2 from scratch: no "table b already exists".
         let fixed = [
-            "CREATE TABLE a (id INTEGER);",
-            "CREATE TABLE b (id INTEGER);",
+            Step::Sql("CREATE TABLE a (id INTEGER);"),
+            Step::Sql("CREATE TABLE b (id INTEGER);"),
         ];
-        run_migrations(&conn, &fixed).unwrap();
+        run_migrations(&conn, &fixed, &lib()).unwrap();
         assert_eq!(user_version(&conn).unwrap(), 2);
         assert!(table_exists(&conn, "b"));
     }
@@ -380,15 +484,15 @@ mod tests {
     #[test]
     fn interrupted_real_step_reruns_on_next_open() {
         let conn = Connection::open_in_memory().unwrap();
-        run_migrations(&conn, &MIGRATIONS[..4]).unwrap();
+        run_migrations(&conn, &MIGRATIONS[..4], &lib()).unwrap();
         // V5 with its last statement broken: the two ALTERs must not stick.
         let broken_v5 = format!("{V5}\nNOT SQL;");
-        let mut steps: Vec<&str> = MIGRATIONS[..4].to_vec();
-        steps.push(&broken_v5);
-        assert!(run_migrations(&conn, &steps).is_err());
+        let mut steps: Vec<Step<'_>> = MIGRATIONS[..4].to_vec();
+        steps.push(Step::Sql(&broken_v5));
+        assert!(run_migrations(&conn, &steps, &lib()).is_err());
         assert_eq!(user_version(&conn).unwrap(), 4);
 
-        run_migrations(&conn, MIGRATIONS).unwrap();
+        run_migrations(&conn, MIGRATIONS, &lib()).unwrap();
         assert_eq!(user_version(&conn).unwrap(), MIGRATIONS.len() as i64);
         conn.execute_batch("SELECT install_state, last_start_error FROM runtime_installs")
             .unwrap();
@@ -406,11 +510,11 @@ mod tests {
     #[test]
     fn upgrade_to_v7_adds_the_ledger_and_schedules_the_backfill() {
         let conn = Connection::open_in_memory().unwrap();
-        run_migrations(&conn, &MIGRATIONS[..6]).unwrap();
+        run_migrations(&conn, &MIGRATIONS[..6], &lib()).unwrap();
         assert!(!table_exists(&conn, "model_assets"));
         assert_eq!(backfill_marker(&conn), None);
 
-        run_migrations(&conn, &MIGRATIONS[..7]).unwrap();
+        run_migrations(&conn, &MIGRATIONS[..7], &lib()).unwrap();
         assert_eq!(user_version(&conn).unwrap(), 7);
         assert!(table_exists(&conn, "model_assets"));
         assert_eq!(backfill_marker(&conn).as_deref(), Some("pending"));
@@ -423,7 +527,7 @@ mod tests {
         use crate::download_manager::DownloadSpec;
         use crate::recipe::RecipeArch;
         let conn = Connection::open_in_memory().unwrap();
-        run_migrations(&conn, &MIGRATIONS[..7]).unwrap();
+        run_migrations(&conn, &MIGRATIONS[..7], &lib()).unwrap();
         for arch in RecipeArch::ALL {
             conn.execute(
                 "INSERT INTO download_jobs (id, job_key, title, kind, status, created_at, updated_at)
@@ -433,7 +537,7 @@ mod tests {
             .unwrap();
         }
 
-        run_migrations(&conn, MIGRATIONS).unwrap();
+        run_migrations(&conn, MIGRATIONS, &lib()).unwrap();
 
         for arch in RecipeArch::ALL {
             let spec: String = conn
@@ -456,7 +560,7 @@ mod tests {
     #[test]
     fn upgrade_to_v8_gives_every_download_job_its_spec() {
         let conn = Connection::open_in_memory().unwrap();
-        run_migrations(&conn, &MIGRATIONS[..7]).unwrap();
+        run_migrations(&conn, &MIGRATIONS[..7], &lib()).unwrap();
         let jobs = [
             ("b", "blueprint:official@krea2", "blueprint"),
             ("l", "lora:film-grain:flux", "lora"),
@@ -483,7 +587,7 @@ mod tests {
             .unwrap();
         }
 
-        run_migrations(&conn, MIGRATIONS).unwrap();
+        run_migrations(&conn, MIGRATIONS, &lib()).unwrap();
 
         let spec = |id: &str| -> Option<serde_json::Value> {
             conn.query_row(
@@ -531,7 +635,7 @@ mod tests {
     #[test]
     fn upgrade_to_v9_indexes_the_images_already_saved() {
         let conn = Connection::open_in_memory().unwrap();
-        run_migrations(&conn, &MIGRATIONS[..8]).unwrap();
+        run_migrations(&conn, &MIGRATIONS[..8], &lib()).unwrap();
         let rows = [
             ("a", r#"{"prompt":"Golden retriever","blueprintId":"flux"}"#),
             ("b", r#"{"values":{"prompt":"golden hour"}}"#),
@@ -546,7 +650,7 @@ mod tests {
             .unwrap();
         }
 
-        run_migrations(&conn, MIGRATIONS).unwrap();
+        run_migrations(&conn, MIGRATIONS, &lib()).unwrap();
 
         let found = |sql: &str| -> Vec<String> {
             let mut stmt = conn.prepare(sql).unwrap();
@@ -578,14 +682,14 @@ mod tests {
     #[test]
     fn upgrade_to_v10_drops_the_unused_seeded_settings_and_keeps_the_rest() {
         let conn = Connection::open_in_memory().unwrap();
-        run_migrations(&conn, &MIGRATIONS[..9]).unwrap();
+        run_migrations(&conn, &MIGRATIONS[..9], &lib()).unwrap();
         conn.execute(
             "INSERT INTO settings (key, value) VALUES ('gpu_vendor', 'nvidia')",
             [],
         )
         .unwrap();
 
-        run_migrations(&conn, MIGRATIONS).unwrap();
+        run_migrations(&conn, MIGRATIONS, &lib()).unwrap();
 
         let mut stmt = conn
             .prepare("SELECT key FROM settings ORDER BY key")
@@ -601,7 +705,7 @@ mod tests {
     #[test]
     fn upgrade_to_v11_starts_the_recent_prompts_from_history_and_the_gallery() {
         let conn = Connection::open_in_memory().unwrap();
-        run_migrations(&conn, &MIGRATIONS[..10]).unwrap();
+        run_migrations(&conn, &MIGRATIONS[..10], &lib()).unwrap();
         let jobs = [
             (
                 "j1",
@@ -659,7 +763,7 @@ mod tests {
             .unwrap();
         }
 
-        run_migrations(&conn, MIGRATIONS).unwrap();
+        run_migrations(&conn, MIGRATIONS, &lib()).unwrap();
 
         let mut stmt = conn
             .prepare(
@@ -682,12 +786,113 @@ mod tests {
         );
     }
 
+    fn one(conn: &Connection, sql: &str) -> String {
+        conn.query_row(sql, [], |row| row.get(0)).unwrap()
+    }
+
+    #[test]
+    fn upgrade_to_v12_stores_library_paths_relative_in_every_spelling() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn, &MIGRATIONS[..11], &lib()).unwrap();
+        conn.execute_batch(
+            r#"
+            INSERT INTO gallery_items (id, path, thumbnail_path, metadata_json, created_at) VALUES
+              ('g1', '\\?\C:\Users\Me\Open Gen Studio\gallery\2026-01-01\a.png',
+                     'c:\users\me\OPEN GEN STUDIO\previews\a.webp', '{"prompt":"a fox"}', 1),
+              ('g2', 'C:\Users\Me\Open Gen Studio Old\gallery\b.png', NULL, '{}', 2),
+              ('g3', 'D:\Pictures\c.png', NULL, '{}', 3);
+            INSERT INTO runtime_installs
+              (id, engine, version, install_path, status, created_at, updated_at) VALUES
+              ('comfyui', 'comfyui', 'v1', '\\?\C:\Users\Me\Open Gen Studio\runtimes\comfyui',
+               'stopped', 1, 1),
+              ('other', 'other', 'v1', '', 'stopped', 1, 1);
+            INSERT INTO jobs (id, status, kind, params_json, created_at, updated_at) VALUES
+              ('j1', 'completed', 'upscale',
+               '{"sourceId":"g1","sourcePath":"C:/Users/Me/Open Gen Studio/gallery/a.png"}', 1, 1),
+              ('j2', 'completed', 'prompt-tool',
+               '{"imagePath":"D:\\Photos\\me.png","format":"general"}', 1, 1),
+              ('j3', 'completed', 'generate', '{"blueprintId":"b","values":{}}', 1, 1);
+            INSERT INTO download_jobs
+              (id, job_key, title, kind, status, created_at, updated_at, spec_json) VALUES
+              ('d1', 'upscale:x', 'x', 'upscale', 'done', 1, 1, '{"kind":"upscale","id":"x"}');
+            INSERT INTO download_steps
+              (id, job_id, idx, step_kind, label, spec_json, status, updated_at) VALUES
+              ('s1', 'd1', 0, 'http', 'x',
+               '{"url":"https://x","dest":"C:\\Users\\Me\\Open Gen Studio\\models\\x.pth"}',
+               'done', 1);
+            INSERT INTO settings (key, value) VALUES
+              ('ui_studio_session_v1',
+               '{"v":1,"imageToPrompt":{"imagePath":"\\\\?\\C:\\USERS\\me\\Open Gen Studio\\gallery\\a.png"}}'),
+              ('gpu_vendor', 'nvidia');
+            "#,
+        )
+        .unwrap();
+
+        run_migrations(&conn, MIGRATIONS, &lib()).unwrap();
+
+        let q = |sql: &str| one(&conn, sql);
+        assert_eq!(
+            q("SELECT path FROM gallery_items WHERE id = 'g1'"),
+            "gallery/2026-01-01/a.png"
+        );
+        assert_eq!(
+            q("SELECT thumbnail_path FROM gallery_items WHERE id = 'g1'"),
+            "previews/a.webp"
+        );
+        // Only paths inside the library change: a sibling folder or another drive stay whole.
+        assert_eq!(
+            q("SELECT path FROM gallery_items WHERE id = 'g2'"),
+            r"C:\Users\Me\Open Gen Studio Old\gallery\b.png"
+        );
+        assert_eq!(
+            q("SELECT path FROM gallery_items WHERE id = 'g3'"),
+            r"D:\Pictures\c.png"
+        );
+        assert_eq!(
+            q("SELECT install_path FROM runtime_installs WHERE id = 'comfyui'"),
+            "runtimes/comfyui"
+        );
+        assert_eq!(
+            q("SELECT install_path FROM runtime_installs WHERE id = 'other'"),
+            ""
+        );
+        assert_eq!(
+            q("SELECT json_extract(params_json, '$.sourcePath') FROM jobs WHERE id = 'j1'"),
+            "gallery/a.png"
+        );
+        assert_eq!(
+            q("SELECT params_json FROM jobs WHERE id = 'j2'"),
+            r#"{"imagePath":"D:\\Photos\\me.png","format":"general"}"#
+        );
+        assert_eq!(
+            q("SELECT json_extract(spec_json, '$.dest') FROM download_steps"),
+            "models/x.pth"
+        );
+        assert_eq!(
+            q(
+                "SELECT json_extract(value, '$.imageToPrompt.imagePath') FROM settings
+               WHERE key = 'ui_studio_session_v1'"
+            ),
+            "gallery/a.png"
+        );
+        assert_eq!(
+            q("SELECT value FROM settings WHERE key = 'gpu_vendor'"),
+            "nvidia"
+        );
+        // The search index still matches the gallery.
+        conn.execute(
+            "INSERT INTO gallery_search (gallery_search, rank) VALUES ('integrity-check', 1)",
+            [],
+        )
+        .unwrap();
+    }
+
     #[test]
     fn newer_db_is_refused_and_left_untouched() {
         let conn = Connection::open_in_memory().unwrap();
         let newer = MIGRATIONS.len() as i64 + 1;
         conn.pragma_update(None, "user_version", newer).unwrap();
-        let err = run_migrations(&conn, MIGRATIONS).unwrap_err();
+        let err = run_migrations(&conn, MIGRATIONS, &lib()).unwrap_err();
         assert!(err.contains("newer version of Open Gen Studio"), "{err}");
         assert!(err.contains(&format!("database version {newer}")), "{err}");
         assert_eq!(user_version(&conn).unwrap(), newer);

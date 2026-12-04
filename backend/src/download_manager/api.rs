@@ -504,7 +504,12 @@ mod tests {
         use DownloadStepKind::{Action, Http};
         let t = temp_db();
         let spec = |dest: &str| format!(r#"{{"url":"u","dest":"{dest}"}}"#);
-        let (a, b, c, d) = (spec("m/vae/a"), spec("m/unet/b"), spec("m/c"), spec("m/d"));
+        let (a, b, c, d) = (
+            spec("D:/lib/m/vae/a"),
+            spec("D:/lib/m/unet/b"),
+            spec("D:/lib/m/c"),
+            spec("D:/lib/m/d"),
+        );
         add_job(
             &t.db,
             "installing",
@@ -522,7 +527,7 @@ mod tests {
 
         let mut dests = unfinished_download_dests(&t.db).unwrap();
         dests.sort();
-        let want: Vec<PathBuf> = ["m/c", "m/unet/b", "m/vae/a"]
+        let want: Vec<PathBuf> = ["D:/lib/m/c", "D:/lib/m/unet/b", "D:/lib/m/vae/a"]
             .iter()
             .map(PathBuf::from)
             .collect();

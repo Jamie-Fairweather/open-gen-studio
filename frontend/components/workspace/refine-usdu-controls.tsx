@@ -9,6 +9,7 @@ import {
 } from "@/components/ui/select"
 import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
+import { InstalledNode } from "./installed-node"
 import { RefineInstallButton } from "./refine-install-button"
 import { RefineSelectLabel } from "./refine-select-label"
 
@@ -29,6 +30,11 @@ export type RefineUsduControlsProps = {
   turboArch: boolean
   disabled?: boolean
   onEnsureUsdu: () => void
+  /**
+   * Uninstall the node (shows its own outcome). Left out, an installed node
+   * offers no Uninstall here.
+   */
+  onUninstallUsdu?: () => Promise<void>
 }
 
 /** USDU toggle, scale, steps and denoise (same meaning on every arch). Enabling a missing node kicks install. */
@@ -48,6 +54,7 @@ export function RefineUsduControls({
   turboArch,
   disabled,
   onEnsureUsdu,
+  onUninstallUsdu,
 }: RefineUsduControlsProps) {
   const scaleItems = [
     { value: "2", label: "2×" },
@@ -174,6 +181,15 @@ export function RefineUsduControls({
             />
           </div>
         </div>
+      ) : null}
+
+      {usduReady && onUninstallUsdu ? (
+        <InstalledNode
+          name="Ultimate SD Upscale"
+          description="This deletes the node from ComfyUI. Refine and Upscale install it again the next time they use it."
+          onUninstall={onUninstallUsdu}
+          disabled={disabled}
+        />
       ) : null}
     </div>
   )

@@ -74,6 +74,7 @@ export type {
   UpscaleModelInfo,
   UpscaleRequest,
   ControlModelInfo,
+  CustomNodeInfo,
   StyleReference,
   StyleReferenceRequest,
 } from "@/lib/generated/bindings"

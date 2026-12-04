@@ -20,6 +20,12 @@ describe("extraKey", () => {
     expect(extraKey({ kind: "lora", id: "a", arch: "flux" })).toBe(
       "lora:a:flux"
     )
+    expect(extraKey({ kind: "custom-node", id: "ipadapter" })).toBe(
+      "custom-node:ipadapter"
+    )
+    expect(extraKey({ kind: "custom-node", id: "ipadapter" })).not.toBe(
+      extraKey({ kind: "control-model", id: "ipadapter" })
+    )
   })
 })
 

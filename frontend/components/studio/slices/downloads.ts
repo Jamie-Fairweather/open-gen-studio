@@ -82,6 +82,8 @@ export const createDownloadsSlice: StateCreator<
         return s.beginUpscaleInstall(row.id)
       case "control-model":
         return s.beginControlModelInstall(row.id)
+      case "custom-node":
+        return s.beginCustomNodeInstall(row.id)
       case "prompt-tools":
         return s.beginPromptToolsInstall(row.provider)
       case "runtime":

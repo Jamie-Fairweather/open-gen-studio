@@ -251,6 +251,27 @@ describe("createRefineSlice", () => {
     )
   })
 
+  it("uninstalls Ultimate SD Upscale by its Catalog row", async () => {
+    const store = createTestStudioStore()
+    await store.getState().beginUsduUninstall()
+    expect(host.uninstallCatalogRow).toHaveBeenCalledWith({
+      kind: "upscale",
+      id: "usdu",
+    })
+    expect(notifySuccess).toHaveBeenCalledWith(
+      "Ultimate SD Upscale",
+      "Removed 1 file(s)"
+    )
+
+    // Refused while a queued job refines with it: explained, never thrown.
+    host.uninstallCatalogRow.mockRejectedValueOnce(new Error("in the queue"))
+    await store.getState().beginUsduUninstall()
+    expect(notifyHostError).toHaveBeenCalledWith(
+      new Error("in the queue"),
+      "Couldn't uninstall Ultimate SD Upscale"
+    )
+  })
+
   it("uninstalls Prompt Tools, then checks the model again so the tools lock", async () => {
     const store = createTestStudioStore()
     const ready = {

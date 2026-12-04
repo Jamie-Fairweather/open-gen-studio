@@ -1,4 +1,9 @@
-import { listLoras, onLorasUpdated, onUpscalersUpdated } from "@/lib/host"
+import {
+  listLoras,
+  onCustomNodesUpdated,
+  onLorasUpdated,
+  onUpscalersUpdated,
+} from "@/lib/host"
 import { notifyHostError } from "@/lib/host-error"
 import {
   refreshUpscaleCatalog,
@@ -7,8 +12,8 @@ import {
 } from "@/components/studio/bootstrap/host-listeners-shared"
 
 /**
- * Bind the LoRA and upscale catalog-updated host events; writes catalog state into the
- * store. How an install ended is on `catalog://progress` (`registerCatalogListeners`).
+ * Bind the LoRA, upscale and custom-node updated host events; writes catalog state into
+ * the store. How an install ended is on `catalog://progress` (`registerCatalogListeners`).
  */
 export function registerModelListeners(
   handles: HostListenerHandles,
@@ -25,6 +30,15 @@ export function registerModelListeners(
   handles.add(
     onUpscalersUpdated(() => {
       refreshUpscaleCatalog(getStore)
+    })
+  )
+
+  handles.add(
+    onCustomNodesUpdated(() => {
+      // The load shows its own failure.
+      getStore()
+        .loadCustomNodes()
+        .catch(() => {})
     })
   )
 }

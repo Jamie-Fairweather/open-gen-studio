@@ -27,6 +27,7 @@ import {
   onRuntimeProgress,
   onRuntimesUpdated,
   onUpscalersUpdated,
+  onCustomNodesUpdated,
   onDataDirProgress,
   onDataDirCloseBlocked,
 } from "./events"
@@ -61,6 +62,11 @@ describe("host event listeners", () => {
       {
         fn: onUpscalersUpdated,
         event: "upscale://updated",
+        withPayload: true,
+      },
+      {
+        fn: onCustomNodesUpdated,
+        event: "custom-nodes://updated",
         withPayload: true,
       },
       {

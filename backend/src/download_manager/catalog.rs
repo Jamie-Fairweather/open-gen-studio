@@ -1,6 +1,6 @@
 //! The Catalog's shape in code. Every installable thing (a Blueprint, one arch variant of a
 //! LoRA, an upscale model, Ultimate SD Upscale, SUPIR, a ControlNet or style reference model,
-//! Prompt Tools, the ComfyUI runtime) is
+//! the custom nodes those install on first use, Prompt Tools, the ComfyUI runtime) is
 //! one [`CatalogRow`]: the key of its download job, its title, how to tell it is installed,
 //! the steps that install it, how it is uninstalled, and what the screens hear when its job
 //! ends.
@@ -22,7 +22,8 @@ use crate::commands::AppState;
 use crate::control_models;
 use crate::db::RuntimeInstallState;
 use crate::ipc::{
-    BlueprintsUpdated, CatalogOrigin, CatalogProgress, InstallStage, LorasUpdated, UpscaleUpdated,
+    BlueprintsUpdated, CatalogOrigin, CatalogProgress, CustomNodesUpdated, InstallStage,
+    LorasUpdated, UpscaleUpdated,
 };
 use crate::loras;
 use crate::model_assets::InstalledModels;
@@ -35,7 +36,7 @@ use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 
 /// Upscale id (and custom-node pin id) of Ultimate SD Upscale.
-const USDU: &str = "usdu";
+const USDU: &str = upscale::USDU_NODE_ID;
 /// Upscale id (and custom-node pin id) of the SUPIR custom node on its own.
 const SUPIR: &str = upscale::SUPIR_NODE_ID;
 
@@ -141,6 +142,10 @@ pub(crate) fn row(spec: &DownloadSpec) -> Result<Box<dyn CatalogRow>, String> {
         DownloadSpec::ControlModel { id } => {
             control_models::catalog_entry(id)?;
             Box::new(ControlModel { id: id.clone() })
+        }
+        DownloadSpec::CustomNode { id } => {
+            let (id, name) = control_models::custom_node(id)?;
+            Box::new(CustomNode { id, name })
         }
         DownloadSpec::PromptTools { provider } => {
             if !prompt_tools::is_qwenvl_provider(provider) {
@@ -359,6 +364,51 @@ impl CatalogRow for ControlModel {
     }
 }
 
+/// A custom node ControlNet or style reference installs on first use (the preprocessors,
+/// with their Python packages and weights, or IP-Adapter), at its pin. A generate that needs
+/// it installs it itself; this row is how it is uninstalled (and installed again from
+/// Downloads).
+struct CustomNode {
+    /// Pin id.
+    id: &'static str,
+    /// What the screens call it.
+    name: &'static str,
+}
+
+impl CatalogRow for CustomNode {
+    fn spec(&self) -> DownloadSpec {
+        DownloadSpec::CustomNode { id: self.id.into() }
+    }
+
+    fn key(&self) -> String {
+        format!("custom-node:{}", self.id)
+    }
+
+    fn title(&self, _app: &AppHandle) -> String {
+        self.name.into()
+    }
+
+    fn is_ready(&self, app: &AppHandle) -> Result<bool, String> {
+        Ok(control_models::node_ready(app, self.id))
+    }
+
+    fn plan(&self, _app: &AppHandle, _force: bool) -> Result<Vec<PlannedStep>, String> {
+        Ok(custom_node_steps(self.id, self.name))
+    }
+
+    fn uninstall(&self, app: &AppHandle) -> Result<UninstallSummary, String> {
+        control_models::uninstall_node(app, self.id)
+    }
+
+    fn ready_message(&self, app: &AppHandle) -> String {
+        self.title(app)
+    }
+
+    fn on_done(&self, app: &AppHandle, _end: &JobEnd) {
+        let _ = CustomNodesUpdated(self.id.into()).emit(app);
+    }
+}
+
 /// The Ultimate SD Upscale custom node, at its pin.
 struct Usdu;
 
@@ -381,6 +431,11 @@ impl CatalogRow for Usdu {
 
     fn plan(&self, _app: &AppHandle, _force: bool) -> Result<Vec<PlannedStep>, String> {
         Ok(usdu_steps())
+    }
+
+    // Refused while a queued job refines with it; the next one installs it again.
+    fn uninstall(&self, app: &AppHandle) -> Result<UninstallSummary, String> {
+        upscale::uninstall_usdu(app)
     }
 
     fn on_done(&self, app: &AppHandle, _end: &JobEnd) {
@@ -608,6 +663,20 @@ fn usdu_steps() -> Vec<PlannedStep> {
     vec![git_node_step("Ultimate SD Upscale", USDU)]
 }
 
+/// Steps for custom node `id` (called `name`): the node at its pin, then for the
+/// preprocessors their Python packages and weights (the same work a generate does on first
+/// use).
+fn custom_node_steps(id: &str, name: &str) -> Vec<PlannedStep> {
+    let mut steps = vec![git_node_step(name, id)];
+    if id == crate::pins::CONTROLNET_AUX_NODE_ID {
+        steps.push(action_step(
+            "Preprocessor packages and weights",
+            json!({ "action": "controlnet_aux_prepare" }),
+        ));
+    }
+    steps
+}
+
 /// Steps for the SUPIR node: the node at its pin (with its import fix), then its own Python
 /// dependencies.
 ///
@@ -767,6 +836,18 @@ mod tests {
                 },
                 "control-model:sdxl-union-promax",
             ),
+            (
+                DownloadSpec::CustomNode {
+                    id: "controlnet_aux".into(),
+                },
+                "custom-node:controlnet_aux",
+            ),
+            (
+                DownloadSpec::CustomNode {
+                    id: "ipadapter".into(),
+                },
+                "custom-node:ipadapter",
+            ),
             (prompt_tools("qwenvl"), "prompt-tools:qwen3-vl-8b"),
             (
                 DownloadSpec::Runtime {
@@ -807,6 +888,32 @@ mod tests {
             .err()
             .unwrap();
         assert!(err.contains("Unknown ControlNet or style model"), "{err}");
+    }
+
+    #[test]
+    fn only_the_first_use_nodes_are_custom_node_rows() {
+        // Ultimate SD Upscale, SUPIR and Prompt Tools' node have rows of their own.
+        for id in ["usdu", "supir", "qwenvl", "nope"] {
+            let err = row(&DownloadSpec::CustomNode { id: id.into() })
+                .err()
+                .unwrap();
+            assert!(err.contains("Unknown custom node"), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_custom_node_installs_what_a_generate_would_on_first_use() {
+        let ipadapter = custom_node_steps("ipadapter", "IP-Adapter node");
+        assert_eq!(kinds(&ipadapter), [DownloadStepKind::GitNode]);
+        assert_eq!(ipadapter[0].spec["pinId"], "ipadapter");
+
+        let aux = custom_node_steps("controlnet_aux", "ControlNet preprocessors");
+        assert_eq!(
+            kinds(&aux),
+            [DownloadStepKind::GitNode, DownloadStepKind::Action]
+        );
+        assert_eq!(aux[0].spec["pinId"], "controlnet_aux");
+        assert_eq!(aux[1].spec["action"], "controlnet_aux_prepare");
     }
 
     #[test]
@@ -1054,7 +1161,7 @@ mod tests {
     }
 
     /// One spec for every kind of row.
-    fn every_row() -> [DownloadSpec; 7] {
+    fn every_row() -> [DownloadSpec; 9] {
         [
             DownloadSpec::Blueprint {
                 id: "official@krea2".into(),
@@ -1066,6 +1173,12 @@ mod tests {
             upscale("4x-ultrasharp"),
             upscale("usdu"),
             upscale("supir"),
+            DownloadSpec::ControlModel {
+                id: "sd15-canny".into(),
+            },
+            DownloadSpec::CustomNode {
+                id: "ipadapter".into(),
+            },
             prompt_tools("qwenvl"),
             DownloadSpec::Runtime {
                 engine: "comfyui".into(),

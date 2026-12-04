@@ -91,6 +91,16 @@ export function onUpscalersUpdated(
   return events.upscaleUpdated.listen((e) => handler(e.payload))
 }
 
+/**
+ * Fired on `custom-nodes://updated` when the ControlNet preprocessors or the IP-Adapter
+ * node is installed (by a generate or Downloads) or removed.
+ */
+export function onCustomNodesUpdated(
+  handler: (id: string) => void
+): Promise<UnlistenFn> {
+  return events.customNodesUpdated.listen((e) => handler(e.payload))
+}
+
 /** Step / preview ticks and the one final done / error per job via `jobs://progress`. */
 export function onJobProgress(
   handler: (progress: JobProgress) => void

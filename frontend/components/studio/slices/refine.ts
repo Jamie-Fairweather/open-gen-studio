@@ -72,6 +72,11 @@ export type RefineSlice = {
   beginMissingModelsInstall: (missing: MissingModels) => Promise<void>
   beginUsduInstall: () => Promise<void>
   /**
+   * Uninstall Ultimate SD Upscale (refused while a queued job refines with it) and say
+   * what happened. Its card reloads on `upscale://updated`.
+   */
+  beginUsduUninstall: () => Promise<void>
+  /**
    * Queue the Prompt Tools download. A failure shows a toast and then rejects, so the
    * tool's model gate can keep the reason next to its Install button.
    */
@@ -217,6 +222,16 @@ export const createRefineSlice: StateCreator<
 
   beginUsduInstall: async () => {
     await get().beginUpscaleInstall("usdu")
+  },
+
+  beginUsduUninstall: async () => {
+    const name = "Ultimate SD Upscale"
+    try {
+      const summary = await uninstallCatalogRow({ kind: "upscale", id: "usdu" })
+      notifyUninstallSummary(name, summary)
+    } catch (e) {
+      notifyHostError(e, `Couldn't uninstall ${name}`)
+    }
   },
 
   beginPromptToolsInstall: async (provider = "qwenvl") => {

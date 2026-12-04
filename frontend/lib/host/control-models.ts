@@ -1,5 +1,5 @@
 import { commands } from "@/lib/generated/bindings"
-import type { ControlModelInfo } from "./types"
+import type { ControlModelInfo, CustomNodeInfo } from "./types"
 
 /**
  * The ControlNet and style reference models the app installs with one click, each
@@ -8,4 +8,14 @@ import type { ControlModelInfo } from "./types"
  */
 export async function listControlModels(): Promise<ControlModelInfo[]> {
   return commands.listControlModels()
+}
+
+/**
+ * The custom nodes ControlNet and style reference install on first use (the
+ * preprocessors, IP-Adapter), each with whether it is on disk
+ * (`list_custom_nodes`). Uninstall goes through `uninstallCatalogRow` with a
+ * `custom-node` spec.
+ */
+export async function listCustomNodes(): Promise<CustomNodeInfo[]> {
+  return commands.listCustomNodes()
 }

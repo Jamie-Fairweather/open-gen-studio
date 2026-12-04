@@ -489,6 +489,42 @@ describe("refine ui", () => {
     expect(onEnsureUsdu).toHaveBeenCalledTimes(1)
   })
 
+  it("offers Uninstall for an installed USDU, asking first", async () => {
+    const user = userEvent.setup()
+    const onUninstallUsdu = vi.fn(async () => {})
+    const usdu = (usduReady: boolean) => (
+      <RefineUsduControls
+        usduEnabled={false}
+        onUsduEnabledChange={vi.fn()}
+        usduScale={2}
+        onUsduScaleChange={vi.fn()}
+        usduSteps={8}
+        onUsduStepsChange={vi.fn()}
+        usduDenoise={0.15}
+        onUsduDenoiseChange={vi.fn()}
+        usduReady={usduReady}
+        usduInstalling={false}
+        usduQueued={false}
+        usduBusy={false}
+        turboArch={false}
+        onEnsureUsdu={vi.fn()}
+        onUninstallUsdu={onUninstallUsdu}
+      />
+    )
+    const { rerender } = render(usdu(true))
+    await user.click(
+      screen.getByRole("button", { name: "Uninstall Ultimate SD Upscale" })
+    )
+    await user.click(await screen.findByRole("button", { name: "Uninstall" }))
+    expect(onUninstallUsdu).toHaveBeenCalledTimes(1)
+
+    // Not installed: Install instead, no Uninstall.
+    rerender(usdu(false))
+    expect(
+      screen.queryByRole("button", { name: "Uninstall Ultimate SD Upscale" })
+    ).toBeNull()
+  })
+
   it("a model picked from the list is the one used, and Download asks for that model", async () => {
     const user = userEvent.setup()
     const onModelIdChange = vi.fn()

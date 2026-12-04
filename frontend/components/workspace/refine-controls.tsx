@@ -33,6 +33,8 @@ type RefineControlsProps = {
   pendingIds: string[]
   onInstallModel: (id: string) => void
   onEnsureUsdu: () => void
+  /** Uninstall Ultimate SD Upscale; shows its own outcome. */
+  onUninstallUsdu?: () => Promise<void>
   width?: number
   height?: number
   disabled?: boolean
@@ -61,6 +63,7 @@ export function RefineControls({
   pendingIds,
   onInstallModel,
   onEnsureUsdu,
+  onUninstallUsdu,
   width,
   height,
   disabled,
@@ -145,6 +148,7 @@ export function RefineControls({
                 turboArch={derived.turboArch}
                 disabled={disabled}
                 onEnsureUsdu={onEnsureUsdu}
+                onUninstallUsdu={onUninstallUsdu}
               />
             )}
           </div>

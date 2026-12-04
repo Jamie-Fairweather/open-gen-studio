@@ -12,6 +12,10 @@ import {
 } from "@/components/ui/frame"
 import { Slider } from "@/components/ui/slider"
 import { ControlModelDownloads } from "@/components/workspace/control-model-downloads"
+import {
+  InstalledNode,
+  type InstalledNodeProps,
+} from "@/components/workspace/installed-node"
 import { archLabel } from "@/lib/arch"
 import type { ControlModelInfo } from "@/lib/host"
 import { ACCEPTED_IMAGE_TYPES } from "@/lib/host/raw-image"
@@ -46,6 +50,11 @@ export type StyleReferenceControlsProps = {
   onInstallModel: (id: string) => void
   /** List the catalog's models (the first time the frame shows). */
   onLoadCatalog: () => void
+  /**
+   * The IP-Adapter node, with its Uninstall, while it is on disk; null when it
+   * isn't. Shown only where the arch runs IP-Adapter (not Flux Redux).
+   */
+  ipAdapterNode?: InstalledNodeProps | null
   disabled?: boolean
 }
 
@@ -66,6 +75,7 @@ export function StyleReferenceControls({
   busyIds,
   onInstallModel,
   onLoadCatalog,
+  ipAdapterNode = null,
   disabled = false,
 }: StyleReferenceControlsProps) {
   const fileRef = useRef<HTMLInputElement>(null)
@@ -118,6 +128,8 @@ export function StyleReferenceControls({
   }
 
   const models = styleModelsFor(catalog, style)
+  // Flux Redux runs on core nodes: the IP-Adapter node is only this arch's to offer.
+  const node = style === "fluxRedux" ? null : ipAdapterNode
   return (
     <Frame className="w-full bg-accent/70">
       <FrameHeader className="px-3 py-2.5">
@@ -219,6 +231,11 @@ export function StyleReferenceControls({
             </div>
           </div>
         )}
+        {node ? (
+          <div className="mt-3 border-t border-border/60 pt-2">
+            <InstalledNode {...node} disabled={disabled || node.disabled} />
+          </div>
+        ) : null}
       </FramePanel>
     </Frame>
   )

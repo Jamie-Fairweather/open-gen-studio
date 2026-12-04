@@ -1,9 +1,10 @@
 //! What ControlNet and style reference need besides the graph (`recipe::controlnet`,
 //! `recipe::style_reference`): a pinned catalog of models to install with one click, and the
 //! preprocessors that turn a photo into a depth map, a pose or line art, installed on first
-//! use.
+//! use, like the IP-Adapter node ([`nodes`]).
 
 mod catalog;
+mod nodes;
 mod preprocessors;
 
 use std::path::PathBuf;
@@ -20,6 +21,8 @@ pub(crate) use catalog::{
 pub use catalog::{http_files, list_control_models, style_entry_id, ControlModelInfo};
 #[cfg(test)]
 pub(crate) use catalog::{CLIP_VISION_MODELS_DIR, IPADAPTER_MODELS_DIR, STYLE_MODELS_DIR};
+pub(crate) use nodes::{custom_node, custom_nodes, node_ready};
+pub use nodes::{list_custom_nodes, uninstall_node, CustomNodeInfo};
 pub use preprocessors::{ensure_preprocessors, preprocessors_ready, DEPTH_PREPROCESSOR_CKPT};
 
 /// Remove catalog row `id`'s files that nothing else needs (the ViT-H encoder stays while

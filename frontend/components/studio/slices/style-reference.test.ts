@@ -136,10 +136,13 @@ describe("style reference in the studio store", () => {
       description: "The style reference needs Flux Redux.",
     })
     toast?.action?.onClick?.()
-    expect(host.ensureDownload).toHaveBeenCalledWith({
-      kind: "control-model",
-      id: "style-flux-redux",
-    })
+    // The token and terms gates check first (this row has no gated files).
+    await vi.waitFor(() =>
+      expect(host.ensureDownload).toHaveBeenCalledWith({
+        kind: "control-model",
+        id: "style-flux-redux",
+      })
+    )
   })
 
   it("saves a dropped picture, refusing files it can't use, and deletes only uploads", async () => {

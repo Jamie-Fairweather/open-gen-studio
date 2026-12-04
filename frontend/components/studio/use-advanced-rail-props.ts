@@ -51,6 +51,7 @@ export function useAdvancedRailProps() {
       usduReady: s.usduReady,
       beginUpscaleInstall: s.beginUpscaleInstall,
       beginUsduInstall: s.beginUsduInstall,
+      beginUsduUninstall: s.beginUsduUninstall,
     }))
   )
   const controlNet = useStudioStore(
@@ -72,6 +73,9 @@ export function useAdvancedRailProps() {
       controlModelsCatalog: s.controlModelsCatalog,
       loadControlModels: s.loadControlModels,
       beginControlModelInstall: s.beginControlModelInstall,
+      customNodes: s.customNodes,
+      loadCustomNodes: s.loadCustomNodes,
+      beginCustomNodeUninstall: s.beginCustomNodeUninstall,
     }))
   )
   const styleReference = useStudioStore(

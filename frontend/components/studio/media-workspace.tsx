@@ -7,6 +7,7 @@ import {
   LayoutGridIcon,
   SlidersHorizontalIcon,
 } from "lucide-react"
+import { useEffect } from "react"
 import {
   AdvancedControls,
   AdvancedPanel,
@@ -32,6 +33,15 @@ import {
 } from "@/lib/host"
 import { imageInfo } from "@/lib/image-info"
 import { inpaintSupported } from "@/lib/inpaint"
+import type { InstalledNodeProps } from "@/components/workspace/installed-node"
+
+/** What each first-use custom node's Uninstall confirm says. */
+const NODE_UNINSTALL_DESCRIPTION: Record<string, string> = {
+  controlnet_aux:
+    "This deletes the preprocessors and their weights (about 650 MB) from ComfyUI. The next Generate that makes a control image from a photo installs them again.",
+  ipadapter:
+    "This deletes the IP-Adapter node from ComfyUI. Its models stay. The next Generate with a style reference installs it again.",
+}
 
 /** Stage, prompt bar, and side rails for a media route. The tab comes from the store, which reads it from the pathname. */
 export function MediaWorkspace() {
@@ -62,6 +72,26 @@ export function MediaWorkspace() {
   const stageRecipe = stageItem ? parseGalleryRecipe(stageItem) : null
   // Inpaint is offered only where the Blueprint's arch has a path for it.
   const canInpaint = inpaintSupported(activeArch)
+
+  // The ControlNet and style panels offer Uninstall for the nodes they installed:
+  // list them once (they reload on `custom-nodes://updated`).
+  const customNodesListed = controlNet.customNodes !== null
+  const loadCustomNodes = controlNet.loadCustomNodes
+  useEffect(() => {
+    // The load shows its own failure.
+    if (studioTab === "image" && !customNodesListed)
+      loadCustomNodes().catch(() => {})
+  }, [studioTab, customNodesListed, loadCustomNodes])
+  /** Custom node `id`'s Uninstall line, while it is on disk. */
+  const installedNode = (id: string): InstalledNodeProps | null => {
+    const node = controlNet.customNodes?.find((n) => n.id === id)
+    if (!node?.installed) return null
+    return {
+      name: node.name,
+      description: NODE_UNINSTALL_DESCRIPTION[id] ?? "",
+      onUninstall: () => controlNet.beginCustomNodeUninstall(id),
+    }
+  }
 
   return (
     <>
@@ -190,6 +220,7 @@ export function MediaWorkspace() {
               onEnsureUsdu={() => {
                 advanced.beginUsduInstall().catch(() => {})
               }}
+              onUninstallUsdu={advanced.beginUsduUninstall}
               refineWidth={
                 Number(advanced.controlValues.width) || stage.stageDims.width
               }
@@ -228,6 +259,7 @@ export function MediaWorkspace() {
                       onRefreshModels: controlNet.loadControlNetModels,
                       onOpenModelsFolder: () =>
                         void controlNet.openControlNetModelsFolder(),
+                      preprocessors: installedNode("controlnet_aux"),
                     }
                   : undefined
               }
@@ -250,6 +282,7 @@ export function MediaWorkspace() {
                         controlNet.beginControlModelInstall(id).catch(() => {})
                       },
                       onLoadCatalog: controlNet.loadControlModels,
+                      ipAdapterNode: installedNode("ipadapter"),
                     }
                   : undefined
               }

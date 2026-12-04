@@ -27,6 +27,7 @@ const FAILED_TITLE: Record<DownloadSpec["kind"], string> = {
   lora: "LoRA install failed",
   upscale: "Upscale install failed",
   "control-model": "ControlNet model install failed",
+  "custom-node": "Install failed",
   "prompt-tools": "Prompt Tools install failed",
   runtime: "ComfyUI install failed",
 }
@@ -58,6 +59,9 @@ export function readyToast(
     case "control-model":
       // `message` is the model's name.
       return { title: "Model ready", description: p.message }
+    case "custom-node":
+      // `message` is the node's name.
+      return { title: "Ready", description: p.message }
     case "prompt-tools":
     case "runtime":
       return null

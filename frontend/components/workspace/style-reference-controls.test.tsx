@@ -138,6 +138,41 @@ describe("StyleReferenceControls", () => {
     expect(other).not.toHaveBeenCalled()
   })
 
+  it("offers the IP-Adapter node's Uninstall while it is on disk, never on Flux", async () => {
+    const onUninstall = vi.fn(async () => {})
+    const node = {
+      name: "IP-Adapter node",
+      description: "Installs again with the next style reference.",
+      onUninstall,
+    }
+    const { container, rerender } = render(
+      <StyleReferenceControls {...props({ ipAdapterNode: node })} />
+    )
+    await userEvent.click(
+      screen.getByRole("button", { name: "Uninstall IP-Adapter node" })
+    )
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Uninstall" })
+    )
+    expect(onUninstall).toHaveBeenCalled()
+    await expectNoAxeViolations(container)
+
+    // Not installed: nothing to offer.
+    rerender(<StyleReferenceControls {...props({ ipAdapterNode: null })} />)
+    expect(
+      screen.queryByRole("button", { name: "Uninstall IP-Adapter node" })
+    ).toBeNull()
+    // Flux Redux runs on ComfyUI's own nodes.
+    rerender(
+      <StyleReferenceControls
+        {...props({ arch: "flux", ipAdapterNode: node })}
+      />
+    )
+    expect(
+      screen.queryByRole("button", { name: "Uninstall IP-Adapter node" })
+    ).toBeNull()
+  })
+
   it("says when the Blueprint's arch takes none, and still lets the picture go", async () => {
     const p = props({ arch: "flux2", imageSrc: "asset://a.png" })
     const { container } = render(<StyleReferenceControls {...p} />)

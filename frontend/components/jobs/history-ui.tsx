@@ -1,6 +1,12 @@
 "use client"
 
-import { CopyIcon, SlidersHorizontalIcon, Trash2Icon } from "lucide-react"
+import {
+  ClipboardCopyIcon,
+  CopyIcon,
+  ScrollTextIcon,
+  SlidersHorizontalIcon,
+  Trash2Icon,
+} from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { WithTooltip } from "@/components/ui/tooltip"
@@ -11,7 +17,14 @@ import {
   statusTone,
 } from "@/components/jobs/queue-labels"
 import { parseHistoryItem } from "@/components/jobs/history-parse"
-import { gallerySrc, parseGalleryRecipe, type JobHistoryItem } from "@/lib/host"
+import { explainError } from "@/lib/explain-error"
+import {
+  gallerySrc,
+  isTauri,
+  parseGalleryRecipe,
+  type JobHistoryItem,
+} from "@/lib/host"
+import { copyDiagnostics, openLogs } from "@/lib/host-error"
 import { notifyError, notifySuccess } from "@/lib/notify"
 import { cn } from "@/lib/utils"
 
@@ -58,6 +71,61 @@ function PromptBlock({
             {text}
           </p>
         </ScrollArea>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * A job's error in plain words with Open logs / Copy diagnostics. A failed job shows the
+ * explained message and next step; a completed job with an error is a batch where only some
+ * images were saved, and its note is already written for people, so it is shown as is.
+ */
+function JobErrorBlock({
+  item,
+  error,
+}: {
+  item: JobHistoryItem
+  error: string
+}) {
+  const partial = item.status === "completed"
+  const cancelled = item.status === "cancelled"
+  const explained = explainError(error, `${kindLabel(item.kind)} failed`)
+  if (cancelled) {
+    return <p className="text-xs text-muted-foreground">{error}</p>
+  }
+  return (
+    <div className="space-y-1.5">
+      {partial ? (
+        <p className="text-xs text-warning-foreground">{error}</p>
+      ) : (
+        <div className="text-xs">
+          <p className="font-medium text-destructive">{explained.title}</p>
+          <p className="mt-0.5 text-foreground/90">{explained.message}</p>
+          <p className="mt-0.5 text-muted-foreground">{explained.action}</p>
+        </div>
+      )}
+      <div className="flex flex-wrap gap-1.5">
+        {isTauri() ? (
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            onClick={() => void openLogs()}
+          >
+            <ScrollTextIcon className="size-3.5" />
+            Open logs
+          </Button>
+        ) : null}
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          onClick={() => void copyDiagnostics(explained)}
+        >
+          <ClipboardCopyIcon className="size-3.5" />
+          Copy diagnostics
+        </Button>
       </div>
     </div>
   )
@@ -208,19 +276,7 @@ export function HistoryDetail({ item }: { item: JobHistoryItem }) {
           </p>
         </div>
 
-        {item.error ? (
-          // A completed Job with an error is a batch where only some images were saved.
-          <p
-            className={cn(
-              "text-xs",
-              item.status === "completed"
-                ? "text-warning-foreground"
-                : "text-destructive"
-            )}
-          >
-            {item.error}
-          </p>
-        ) : null}
+        {item.error ? <JobErrorBlock item={item} error={item.error} /> : null}
 
         {thumb && (canCopyPrompt || canReuseSettings) ? (
           <div className="flex flex-wrap gap-1.5">

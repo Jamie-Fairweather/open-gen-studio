@@ -38,6 +38,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             data_dir::set_data_dir,
             data_dir::open_data_dir,
             data_dir::open_logs_dir,
+            data_dir::collect_diagnostics,
             data_dir::relaunch_app,
             jobs::list_jobs,
             jobs::list_job_history,

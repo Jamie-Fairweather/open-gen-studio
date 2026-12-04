@@ -84,6 +84,11 @@ vi.mock("@/lib/host", async () => {
   })
 })
 
+vi.mock("@/lib/host-error", async () => {
+  const { createHostErrorMock } = await import("@/test/mocks/host-error")
+  return createHostErrorMock()
+})
+
 vi.mock("@/lib/notify", async () => {
   const { createNotifyMock } = await import("@/test/mocks/notify")
   return createNotifyMock()
@@ -104,6 +109,7 @@ vi.mock("@/components/studio/store", async () => {
   }
 })
 
+import { notifyHostError } from "@/lib/host-error"
 import {
   notifyDismiss,
   notifyError,
@@ -231,7 +237,7 @@ describe("registerHostListeners", () => {
       type: "success",
     })
     cbs.rtProgress.emit({ stage: "error", message: "e" })
-    expect(notifyError).toHaveBeenLastCalledWith(
+    expect(notifyHostError).toHaveBeenLastCalledWith(
       "e",
       "Runtime error",
       "runtime"
@@ -243,6 +249,12 @@ describe("registerHostListeners", () => {
       status: "failed",
       error: "x",
     })
+    // Explained, with Open logs / Copy diagnostics, under one toast id per job.
+    expect(notifyHostError).toHaveBeenLastCalledWith(
+      "x",
+      "Generation failed",
+      "job-error:j1"
+    )
     cbs.jobs.emit({ id: "j2", kind: "generate", status: "cancelled" })
     cbs.jobs.emit({ id: "j3", kind: "other", status: "completed" })
     expect(store.getState().jobQueue).toEqual([])
@@ -275,6 +287,11 @@ describe("registerHostListeners", () => {
     cbs.jobProgress.emit({ stage: "done", jobId: "g" })
     cbs.jobProgress.emit({ stage: "cancelled", jobId: "g", message: "c" })
     cbs.jobProgress.emit({ stage: "error", jobId: "g", message: "e" })
+    expect(notifyHostError).toHaveBeenLastCalledWith(
+      "e",
+      "Generation failed",
+      "job-error:g"
+    )
     cbs.jobProgress.emit({ stage: "start", message: "s" })
     cbs.jobProgress.emit({ stage: "run", message: "m" })
 

@@ -342,6 +342,22 @@ pub async fn open_logs_dir(app: AppHandle) -> Result<String, String> {
     run_blocking(move || app_paths::open_logs_dir(&app)).await
 }
 
+/// Plain-text report for "Copy diagnostics": app build, OS, GPU, ComfyUI state, and the end
+/// of the app and ComfyUI logs (where the full error text is kept).
+#[tauri::command]
+#[specta::specta]
+pub async fn collect_diagnostics(app: AppHandle) -> Result<String, String> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        Ok(crate::diagnostics::report(
+            &app,
+            &state.db,
+            &state.processes,
+        ))
+    })
+    .await
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn relaunch_app(app: AppHandle) -> Result<(), String> {

@@ -13,6 +13,7 @@ import {
   type GpuInfo,
   type RuntimeInstall,
 } from "@/lib/host"
+import { notifyHostError } from "@/lib/host-error"
 import {
   notifyDismiss,
   notifyError,
@@ -129,11 +130,7 @@ export const createRuntimeSlice: StateCreator<
       s.setRuntimeBusy(false)
       s.setComfyHealthy(false)
       // Same id as the spinner: replaces it (or the last failure) instead of stacking toasts.
-      notifyError(
-        e instanceof Error ? e.message : String(e),
-        "Failed to start runtime",
-        RUNTIME_TOAST_ID
-      )
+      notifyHostError(e, "Failed to start runtime", RUNTIME_TOAST_ID)
     }
   }
 
@@ -193,7 +190,7 @@ export const createRuntimeSlice: StateCreator<
         s.setRuntimeBusy(false)
         s.setRuntimeMessage(null)
         const message = e instanceof Error ? e.message : String(e)
-        notifyError(message, "ComfyUI install failed")
+        notifyHostError(message, "ComfyUI install failed")
         throw e instanceof Error ? e : new Error(message)
       }
     },
@@ -232,10 +229,7 @@ export const createRuntimeSlice: StateCreator<
         notifyDismiss(RUNTIME_TOAST_ID)
         notifySuccess("ComfyUI stopped")
       } catch (e) {
-        notifyError(
-          e instanceof Error ? e.message : String(e),
-          "Failed to stop ComfyUI"
-        )
+        notifyHostError(e, "Failed to stop ComfyUI")
       } finally {
         s.setRuntimeBusy(false)
       }

@@ -23,6 +23,11 @@ export const commands = {
   openDataDir: () => __TAURI_INVOKE<string>("open_data_dir"),
   /**  Open the app's log folder in the OS file manager; returns its path. */
   openLogsDir: () => __TAURI_INVOKE<string>("open_logs_dir"),
+  /**
+   *  Plain-text report for "Copy diagnostics": app build, OS, GPU, ComfyUI state, and the end
+   *  of the app and ComfyUI logs (where the full error text is kept).
+   */
+  collectDiagnostics: () => __TAURI_INVOKE<string>("collect_diagnostics"),
   relaunchApp: () => __TAURI_INVOKE<null>("relaunch_app"),
   listJobs: () => __TAURI_INVOKE<Job[]>("list_jobs"),
   listJobHistory: () => __TAURI_INVOKE<JobHistoryItem[]>("list_job_history"),

@@ -1,4 +1,5 @@
 mod api;
+mod comfy_error;
 mod gallery;
 mod run;
 mod types;

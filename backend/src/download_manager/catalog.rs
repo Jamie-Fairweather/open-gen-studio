@@ -1,0 +1,1016 @@
+//! The Catalog's shape in code. Every installable thing (a Blueprint, one arch variant of a
+//! LoRA, an upscale model, Ultimate SD Upscale, SUPIR, Prompt Tools, the ComfyUI runtime) is
+//! one [`CatalogRow`]: the key of its download job, its title, how to tell it is installed,
+//! the steps that install it, how it is uninstalled, and what the screens hear when its job
+//! ends.
+//!
+//! [`row`] is the only place a [`DownloadSpec`] is matched on. Special cases (the two upscale
+//! custom nodes, the Prompt Tools provider ids) are rows of their own, so nothing else in
+//! the download manager asks which kind a job is.
+
+use super::plan::{action_step, git_node_step, http_step, pip_step, PlannedStep};
+use super::runtime_job;
+use super::types::DownloadSpec;
+use super::worker::JobEnd;
+use crate::blueprints::{self, BlueprintProgress, ManifestFile, UninstallSummary};
+use crate::comfy::{self, RuntimeProgress, RuntimeStage};
+use crate::commands::AppState;
+use crate::db::RuntimeInstallState;
+use crate::ipc::{BlueprintsUpdated, InstallStage, LoraProgress, LorasUpdated, UpscaleUpdated};
+use crate::loras;
+use crate::model_assets::InstalledModels;
+use crate::prompt_tools;
+use crate::recipe::RecipeArch;
+use crate::upscale::{self, UpscaleProgress};
+use serde_json::json;
+use std::path::PathBuf;
+use tauri::{AppHandle, Manager};
+use tauri_specta::Event;
+
+/// Upscale id (and custom-node pin id) of Ultimate SD Upscale.
+const USDU: &str = "usdu";
+/// Upscale id (and custom-node pin id) of the SUPIR custom node on its own.
+const SUPIR: &str = "supir";
+
+/// A file an http step downloads: `(label, url, dest, sha256)`.
+type HttpFile = (String, String, PathBuf, &'static str);
+
+/// One installable thing in the Catalog. See the module docs.
+pub(crate) trait CatalogRow {
+    /// The spec a job for this row records and reports, in its one canonical form (an alias
+    /// the row was asked for by is not kept).
+    fn spec(&self) -> DownloadSpec;
+
+    /// Key of the row's download job: there is at most one unfinished job per key, and
+    /// asking for a row whose job is under way joins that job.
+    fn key(&self) -> String;
+
+    /// What Downloads calls the job, read when it is queued.
+    fn title(&self, app: &AppHandle) -> String;
+
+    /// True when the row is installed and asking for it queues nothing.
+    ///
+    /// # Errors
+    /// When what the row installs can't be read (an unknown Blueprint or pack).
+    fn is_ready(&self, app: &AppHandle) -> Result<bool, String>;
+
+    /// The steps that install the row, in order. `force` re-runs work that is already
+    /// done (a Reinstall).
+    ///
+    /// # Errors
+    /// Why the row can't be installed, in plain words; nothing is queued.
+    fn plan(&self, app: &AppHandle, force: bool) -> Result<Vec<PlannedStep>, String>;
+
+    /// Remove what the row installed that nothing else needs.
+    ///
+    /// # Errors
+    /// When the row can't be uninstalled from the Catalog, or removal is refused.
+    fn uninstall(&self, app: &AppHandle) -> Result<UninstallSummary, String> {
+        Err(format!("{} can't be uninstalled here", self.title(app)))
+    }
+
+    /// The worker took the row's job (first run, or a resume).
+    fn on_start(&self, _app: &AppHandle) {}
+
+    /// The job ended for good (`end` is never [`JobEnd::Paused`]), before the queue is sent
+    /// to the screens. Also called when a queued or paused job is cancelled.
+    fn on_end(&self, _app: &AppHandle, _end: &JobEnd) {}
+
+    /// Tell the screens how the job ended, so the row's card shows it. A `done` makes them
+    /// reload what the row lists; a failure carries the job's error.
+    fn on_done(&self, app: &AppHandle, end: &JobEnd);
+}
+
+/// The row `spec` asks for.
+///
+/// # Errors
+/// A Prompt Tools provider or runtime engine that names nothing installable.
+pub(crate) fn row(spec: &DownloadSpec) -> Result<Box<dyn CatalogRow>, String> {
+    Ok(match spec {
+        DownloadSpec::Blueprint { id } => Box::new(Blueprint { id: id.clone() }),
+        DownloadSpec::Lora { id, arch } => Box::new(LoraVariant {
+            id: id.clone(),
+            arch: *arch,
+        }),
+        DownloadSpec::Upscale { id } if id == USDU => Box::new(Usdu),
+        DownloadSpec::Upscale { id } if id == SUPIR => Box::new(SupirNode),
+        DownloadSpec::Upscale { id } => Box::new(UpscaleModel { id: id.clone() }),
+        DownloadSpec::PromptTools { provider } => {
+            if !prompt_tools::is_qwenvl_provider(provider) {
+                return Err(format!("Unknown Prompt Tools provider: {provider}"));
+            }
+            Box::new(PromptTools)
+        }
+        DownloadSpec::Runtime { engine } => {
+            if engine != comfy::ENGINE {
+                return Err(format!("unknown runtime engine: {engine}"));
+            }
+            Box::new(ComfyRuntime)
+        }
+    })
+}
+
+/// Run `done` for a finished job or `failed` with a failed job's error. A cancelled job
+/// tells the screens nothing (Downloads already shows it), nor does a paused one.
+fn report_end(end: &JobEnd, done: impl FnOnce(), failed: impl FnOnce(&str)) {
+    match end {
+        JobEnd::Done => done(),
+        JobEnd::Failed(err) => failed(err),
+        JobEnd::Paused | JobEnd::Cancelled => {}
+    }
+}
+
+/// An Official or user Blueprint, by its list id (plain, or `official@<id>`).
+struct Blueprint {
+    id: String,
+}
+
+impl CatalogRow for Blueprint {
+    fn spec(&self) -> DownloadSpec {
+        DownloadSpec::Blueprint {
+            id: self.id.clone(),
+        }
+    }
+
+    fn key(&self) -> String {
+        format!("blueprint:{}", self.id)
+    }
+
+    fn title(&self, app: &AppHandle) -> String {
+        blueprints::get_detail(app, &self.id)
+            .map(|b| b.name)
+            .unwrap_or_else(|_| format!("Blueprint {}", self.id))
+    }
+
+    fn is_ready(&self, app: &AppHandle) -> Result<bool, String> {
+        let detail = blueprints::get_detail(app, &self.id)?;
+        Ok(detail.models_ready >= detail.model_count)
+    }
+
+    fn plan(&self, app: &AppHandle, _force: bool) -> Result<Vec<PlannedStep>, String> {
+        let found = blueprints::locate(app, &self.id)?;
+        blueprint_steps(
+            &self.id,
+            &found.manifest,
+            found.source,
+            &InstalledModels::load(app)?,
+        )
+    }
+
+    fn uninstall(&self, app: &AppHandle) -> Result<UninstallSummary, String> {
+        blueprints::uninstall_models(app, &self.id)
+    }
+
+    fn on_done(&self, app: &AppHandle, end: &JobEnd) {
+        report_end(
+            end,
+            || {
+                let _ = BlueprintsUpdated(self.id.clone()).emit(app);
+            },
+            |err| {
+                let _ = BlueprintProgress {
+                    blueprint_id: self.id.clone(),
+                    stage: InstallStage::Error,
+                    message: err.into(),
+                }
+                .emit(app);
+            },
+        );
+    }
+}
+
+/// One arch variant of a LoRA pack.
+struct LoraVariant {
+    id: String,
+    arch: RecipeArch,
+}
+
+impl LoraVariant {
+    fn emit_progress(&self, app: &AppHandle, stage: InstallStage, message: &str) {
+        let _ = LoraProgress {
+            lora_id: self.id.clone(),
+            arch: self.arch,
+            stage,
+            message: message.into(),
+        }
+        .emit(app);
+    }
+}
+
+impl CatalogRow for LoraVariant {
+    fn spec(&self) -> DownloadSpec {
+        DownloadSpec::Lora {
+            id: self.id.clone(),
+            arch: self.arch,
+        }
+    }
+
+    fn key(&self) -> String {
+        format!("lora:{}:{}", self.id, self.arch)
+    }
+
+    fn title(&self, app: &AppHandle) -> String {
+        let name =
+            loras::get_lora(app, &self.id).map_or_else(|_| format!("LoRA {}", self.id), |p| p.name);
+        format!("{name} ({})", self.arch)
+    }
+
+    fn is_ready(&self, app: &AppHandle) -> Result<bool, String> {
+        let pack = loras::get_lora(app, &self.id)?;
+        let arch = self.arch.as_str();
+        Ok(pack.variants.iter().any(|v| v.arch == arch && v.ready))
+    }
+
+    fn plan(&self, app: &AppHandle, _force: bool) -> Result<Vec<PlannedStep>, String> {
+        let plan = loras::variant_download(app, &self.id, self.arch.as_str())?;
+        Ok(vec![http_step(
+            plan.filename.clone(),
+            &plan.url,
+            &plan.dest,
+            plan.sha256.as_deref(),
+        )])
+    }
+
+    fn uninstall(&self, app: &AppHandle) -> Result<UninstallSummary, String> {
+        loras::uninstall_variant(app, &self.id, self.arch.as_str())
+    }
+
+    fn on_done(&self, app: &AppHandle, end: &JobEnd) {
+        report_end(
+            end,
+            || {
+                self.emit_progress(app, InstallStage::Done, "Ready");
+                let _ = LorasUpdated(self.id.clone()).emit(app);
+            },
+            |err| self.emit_progress(app, InstallStage::Error, err),
+        );
+    }
+}
+
+/// What an upscale row tells the screens when its job ends, under its upscale `id`.
+fn upscale_on_done(app: &AppHandle, id: &str, end: &JobEnd) {
+    let emit = |stage, message: &str| {
+        let _ = UpscaleProgress {
+            model_id: id.into(),
+            stage,
+            message: message.into(),
+        }
+        .emit(app);
+    };
+    report_end(
+        end,
+        || {
+            emit(InstallStage::Done, "Ready");
+            let _ = UpscaleUpdated(id.into()).emit(app);
+        },
+        |err| emit(InstallStage::Error, err),
+    );
+}
+
+/// An upscale model from the upscale catalog (its weights, and for SUPIR weights the SUPIR
+/// node and the companion SDXL checkpoint).
+struct UpscaleModel {
+    id: String,
+}
+
+impl CatalogRow for UpscaleModel {
+    fn spec(&self) -> DownloadSpec {
+        DownloadSpec::Upscale {
+            id: self.id.clone(),
+        }
+    }
+
+    fn key(&self) -> String {
+        format!("upscale:{}", self.id)
+    }
+
+    fn title(&self, app: &AppHandle) -> String {
+        upscale::list_upscalers(app)
+            .ok()
+            .and_then(|list| list.into_iter().find(|m| m.id == self.id))
+            .map_or_else(|| format!("Upscale {}", self.id), |m| m.name)
+    }
+
+    fn is_ready(&self, app: &AppHandle) -> Result<bool, String> {
+        Ok(upscale::list_upscalers(app)?
+            .into_iter()
+            .any(|m| m.id == self.id && m.ready))
+    }
+
+    fn plan(&self, app: &AppHandle, _force: bool) -> Result<Vec<PlannedStep>, String> {
+        Ok(upscale_model_steps(
+            upscale::model_needs_supir(&self.id),
+            upscale::http_files(app, &self.id)?,
+        ))
+    }
+
+    fn on_done(&self, app: &AppHandle, end: &JobEnd) {
+        upscale_on_done(app, &self.id, end);
+    }
+}
+
+/// The Ultimate SD Upscale custom node, at its pin.
+struct Usdu;
+
+impl CatalogRow for Usdu {
+    fn spec(&self) -> DownloadSpec {
+        DownloadSpec::Upscale { id: USDU.into() }
+    }
+
+    fn key(&self) -> String {
+        format!("upscale:{USDU}")
+    }
+
+    fn title(&self, _app: &AppHandle) -> String {
+        "Ultimate SD Upscale".into()
+    }
+
+    fn is_ready(&self, app: &AppHandle) -> Result<bool, String> {
+        Ok(upscale::usdu_at_pin(app))
+    }
+
+    fn plan(&self, _app: &AppHandle, _force: bool) -> Result<Vec<PlannedStep>, String> {
+        Ok(usdu_steps())
+    }
+
+    fn on_done(&self, app: &AppHandle, end: &JobEnd) {
+        upscale_on_done(app, USDU, end);
+    }
+}
+
+/// The SUPIR custom node with its import fix and Python dependencies (no weights).
+struct SupirNode;
+
+impl CatalogRow for SupirNode {
+    fn spec(&self) -> DownloadSpec {
+        DownloadSpec::Upscale { id: SUPIR.into() }
+    }
+
+    fn key(&self) -> String {
+        format!("upscale:{SUPIR}")
+    }
+
+    fn title(&self, _app: &AppHandle) -> String {
+        "SUPIR".into()
+    }
+
+    fn is_ready(&self, app: &AppHandle) -> Result<bool, String> {
+        Ok(upscale::supir_ready(app))
+    }
+
+    fn plan(&self, _app: &AppHandle, _force: bool) -> Result<Vec<PlannedStep>, String> {
+        Ok(supir_node_steps())
+    }
+
+    fn on_done(&self, app: &AppHandle, end: &JobEnd) {
+        upscale_on_done(app, SUPIR, end);
+    }
+}
+
+/// The Prompt Tools model (QwenVL): its node, Python packages and weights. Every tool's
+/// provider id asks for this one row.
+struct PromptTools;
+
+impl CatalogRow for PromptTools {
+    fn spec(&self) -> DownloadSpec {
+        DownloadSpec::PromptTools {
+            provider: "qwenvl".into(),
+        }
+    }
+
+    fn key(&self) -> String {
+        format!("prompt-tools:{}", prompt_tools::QWENVL_MODEL_ID)
+    }
+
+    fn title(&self, _app: &AppHandle) -> String {
+        "Qwen3-VL-8B (Prompt Tools)".into()
+    }
+
+    fn is_ready(&self, app: &AppHandle) -> Result<bool, String> {
+        Ok(prompt_tools::provider_ready(app, "qwenvl"))
+    }
+
+    fn plan(&self, app: &AppHandle, _force: bool) -> Result<Vec<PlannedStep>, String> {
+        Ok(prompt_tools_steps(prompt_tools::qwenvl_http_files(app)?))
+    }
+
+    // The job's steps install the node, its deps and the weights directly, so nothing else
+    // sends `done` for it (a tool run only checks that the install is there).
+    fn on_done(&self, app: &AppHandle, end: &JobEnd) {
+        report_end(
+            end,
+            || prompt_tools::emit_install_done(app),
+            |err| prompt_tools::emit_install_error(app, err),
+        );
+    }
+}
+
+/// The ComfyUI runtime, at the pinned portable for this PC's GPU.
+struct ComfyRuntime;
+
+impl CatalogRow for ComfyRuntime {
+    fn spec(&self) -> DownloadSpec {
+        DownloadSpec::Runtime {
+            engine: comfy::ENGINE.into(),
+        }
+    }
+
+    fn key(&self) -> String {
+        format!("runtime:{}", comfy::ENGINE)
+    }
+
+    fn title(&self, _app: &AppHandle) -> String {
+        format!("ComfyUI {}", comfy::pinned_version())
+    }
+
+    fn is_ready(&self, app: &AppHandle) -> Result<bool, String> {
+        // Must match the chosen GPU portable pin (e.g. nvidia vs amd), not just files on disk.
+        let Ok(kind) = comfy::portable_kind_for_app(app) else {
+            return Ok(false);
+        };
+        let state = app.state::<AppState>();
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        Ok(match db.get_runtime_by_engine(comfy::ENGINE)? {
+            // A failed *start* doesn't count against the install; only its install state does.
+            Some(rt) => {
+                rt.install_state == RuntimeInstallState::Installed
+                    && comfy::portable_install_usable(&rt.install_path, kind)
+            }
+            None => false,
+        })
+    }
+
+    fn plan(&self, app: &AppHandle, force: bool) -> Result<Vec<PlannedStep>, String> {
+        let kind = comfy::portable_kind_for_app(app)?;
+        let pin = comfy::resolve_portable_download(kind)?;
+        let dest = comfy::portable_archive_path(app, kind)?;
+        let download = http_step(
+            format!(
+                "Download ComfyUI {} ({})",
+                comfy::pinned_version(),
+                kind.as_str()
+            ),
+            pin.url,
+            &dest,
+            Some(pin.sha256),
+        );
+        Ok(runtime_steps(download, comfy::ENGINE, force))
+    }
+
+    // The runtime row reads "installing", and the GPU lane is held, for the whole job.
+    fn on_start(&self, app: &AppHandle) {
+        if let Err(e) = runtime_job::begin(app) {
+            log::warn!("runtime install state: {e}");
+        }
+    }
+
+    // The row reads "installed" only now, after the last step (not at configure).
+    fn on_end(&self, app: &AppHandle, end: &JobEnd) {
+        let outcome = match end {
+            JobEnd::Done => runtime_job::Outcome::Done,
+            JobEnd::Failed(err) => runtime_job::Outcome::Failed(err),
+            JobEnd::Cancelled => runtime_job::Outcome::Cancelled,
+            // A paused job has not ended: the runtime keeps reading "installing".
+            JobEnd::Paused => return,
+        };
+        runtime_job::finish(app, outcome);
+    }
+
+    fn on_done(&self, app: &AppHandle, end: &JobEnd) {
+        let emit = |stage, message: String| {
+            let _ = RuntimeProgress {
+                engine: comfy::ENGINE.into(),
+                stage,
+                message,
+            }
+            .emit(app);
+        };
+        report_end(
+            end,
+            || {
+                let version = comfy::pinned_version();
+                emit(RuntimeStage::Done, format!("ComfyUI {version} installed"));
+            },
+            // Closing mid-extract leaves runtimeBusy stuck unless the UI sees this.
+            |err| emit(RuntimeStage::Error, err.into()),
+        );
+    }
+}
+
+/// Steps for a Blueprint install: clone its custom nodes (when it has any), then one http
+/// step per model that has a download URL.
+///
+/// Custom nodes must pass [`blueprints::checked_custom_nodes`]: only an Official Blueprint
+/// (`source`) may list them, each pinned to a commit. Anything else is refused here, before
+/// a job is queued.
+///
+/// A file with no URL is one the user places by hand. When any such file is missing the
+/// install is refused, naming the files to put in place: otherwise the job would finish
+/// and the Blueprint would still never be ready. A Blueprint with nothing else to do is
+/// refused rather than queued as a job that does nothing.
+fn blueprint_steps(
+    id: &str,
+    manifest: &ManifestFile,
+    source: &str,
+    installed: &InstalledModels,
+) -> Result<Vec<PlannedStep>, String> {
+    let mut steps = Vec::new();
+    if !blueprints::checked_custom_nodes(id, manifest, source)?.is_empty() {
+        steps.push(action_step(
+            "Install custom nodes",
+            json!({ "action": "blueprint_nodes", "id": id }),
+        ));
+    }
+    let mut missing_local = Vec::new();
+    for model in &manifest.models {
+        if model.url.trim().is_empty() {
+            if !blueprints::model_is_ready(model, installed) {
+                missing_local.push(format!(
+                    "models/{}/{}",
+                    model.path.trim_end_matches(['/', '\\']),
+                    model.filename
+                ));
+            }
+            continue;
+        }
+        let dest = blueprints::model_dest(installed.root(), model)?;
+        steps.push(http_step(
+            model.filename.clone(),
+            &model.url,
+            &dest,
+            model.sha256.as_deref(),
+        ));
+    }
+    if !missing_local.is_empty() {
+        let (these, files) = if missing_local.len() == 1 {
+            ("this file", "it")
+        } else {
+            ("these files", "them")
+        };
+        return Err(format!(
+            "{} needs {these} that it can't download: {}. Put {files} in place yourself, \
+             then install again.",
+            manifest.name,
+            missing_local.join(", ")
+        ));
+    }
+    if steps.is_empty() {
+        return Err(format!("{} has nothing to install", manifest.name));
+    }
+    Ok(steps)
+}
+
+/// Steps for Ultimate SD Upscale: its custom node at the pin.
+fn usdu_steps() -> Vec<PlannedStep> {
+    vec![git_node_step("Ultimate SD Upscale", USDU)]
+}
+
+/// Steps for the SUPIR node: the node at its pin (with its import fix), then its own Python
+/// dependencies.
+///
+/// Each optional pack installs here, through its own job, so a failed pip run fails only
+/// that pack and its row keeps reading not installed.
+fn supir_node_steps() -> Vec<PlannedStep> {
+    vec![
+        git_node_step("SUPIR custom node", SUPIR),
+        pip_step("SUPIR Python dependencies", "supir_deps"),
+    ]
+}
+
+/// Steps for an upscale model: the SUPIR node first when the weights need it, then the
+/// weight `files`.
+fn upscale_model_steps(needs_supir: bool, files: Vec<HttpFile>) -> Vec<PlannedStep> {
+    let mut steps = if needs_supir {
+        supir_node_steps()
+    } else {
+        Vec::new()
+    };
+    for (label, url, dest, sha256) in files {
+        steps.push(http_step(label, &url, &dest, Some(sha256)));
+    }
+    steps
+}
+
+/// Steps for Prompt Tools: the QwenVL node, its Python dependencies, then the weight `files`.
+fn prompt_tools_steps(files: Vec<HttpFile>) -> Vec<PlannedStep> {
+    let mut steps = vec![
+        git_node_step("Prompt Tools", "qwenvl"),
+        pip_step("Python dependencies", "qwenvl_deps"),
+    ];
+    for (label, url, dest, sha256) in files {
+        steps.push(http_step(label, &url, &dest, Some(sha256)));
+    }
+    steps
+}
+
+/// Steps for the ComfyUI runtime: `download` the pinned portable, unpack it, configure it,
+/// and get its Python ready for pip.
+///
+/// Nothing optional: SUPIR, Ultimate SD Upscale and Prompt Tools install through their own
+/// rows when first needed, so a failure in one of them never fails the runtime.
+fn runtime_steps(download: PlannedStep, engine: &str, force: bool) -> Vec<PlannedStep> {
+    vec![
+        download,
+        action_step(
+            "Extract",
+            json!({ "action": "runtime_extract", "engine": engine, "force": force }),
+        ),
+        action_step(
+            "Configure",
+            json!({ "action": "runtime_configure", "engine": engine, "force": force }),
+        ),
+        action_step(
+            "Prepare Python",
+            json!({ "action": "runtime_python_deps", "engine": engine }),
+        ),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::DownloadStepKind;
+    use serde_json::Value;
+
+    /// The kind of each step, in order.
+    fn kinds(steps: &[PlannedStep]) -> Vec<DownloadStepKind> {
+        steps.iter().map(|s| s.step_kind).collect()
+    }
+
+    fn manifest(custom_nodes: Value, models: Value) -> ManifestFile {
+        serde_json::from_value(json!({
+            "id": "pack",
+            "name": "Test Pack",
+            "category": "image",
+            "runtime": "comfyui",
+            "customNodes": custom_nodes,
+            "models": models,
+        }))
+        .unwrap()
+    }
+
+    const OFFICIAL: &str = "official";
+
+    /// A custom node entry pinned the way an Official Blueprint must pin it.
+    fn pinned_node() -> Value {
+        json!({
+            "name": "node",
+            "repo": "https://github.com/example/node.git",
+            "commit": "0123456789abcdef0123456789abcdef01234567",
+        })
+    }
+
+    fn model(path: &str, filename: &str, url: &str) -> Value {
+        json!({ "path": path, "filename": filename, "url": url })
+    }
+
+    /// An empty ledger for a models folder that does not exist, so nothing on disk affects
+    /// the plan.
+    fn empty() -> InstalledModels {
+        InstalledModels::empty(&std::env::temp_dir().join("ogs-plan-missing-models-root"))
+    }
+
+    /// A models folder holding the user-placed file `loras/local.safetensors`.
+    fn with_local_file(tag: &str) -> (std::path::PathBuf, InstalledModels) {
+        let root = crate::user_packs::tests::temp_root(tag);
+        std::fs::create_dir_all(root.join("loras")).unwrap();
+        std::fs::write(root.join("loras").join("local.safetensors"), b"mine").unwrap();
+        let installed = InstalledModels::empty(&root);
+        (root, installed)
+    }
+
+    fn file(name: &str, sha256: &'static str) -> HttpFile {
+        (
+            name.to_string(),
+            format!("https://example.com/{name}"),
+            PathBuf::from(name),
+            sha256,
+        )
+    }
+
+    fn upscale(id: &str) -> DownloadSpec {
+        DownloadSpec::Upscale { id: id.into() }
+    }
+
+    fn prompt_tools(provider: &str) -> DownloadSpec {
+        DownloadSpec::PromptTools {
+            provider: provider.into(),
+        }
+    }
+
+    #[test]
+    fn each_row_keeps_the_job_key_older_builds_stored() {
+        // Unfinished jobs in an existing library are joined by these keys.
+        let cases = [
+            (
+                DownloadSpec::Blueprint {
+                    id: "official@krea2".into(),
+                },
+                "blueprint:official@krea2",
+            ),
+            (
+                DownloadSpec::Lora {
+                    id: "a:b".into(),
+                    arch: RecipeArch::ZImage,
+                },
+                "lora:a:b:z-image",
+            ),
+            (upscale("4x-ultrasharp"), "upscale:4x-ultrasharp"),
+            (upscale("usdu"), "upscale:usdu"),
+            (upscale("supir"), "upscale:supir"),
+            (prompt_tools("qwenvl"), "prompt-tools:qwen3-vl-8b"),
+            (
+                DownloadSpec::Runtime {
+                    engine: "comfyui".into(),
+                },
+                "runtime:comfyui",
+            ),
+        ];
+        for (spec, key) in cases {
+            let row = row(&spec).unwrap();
+            assert_eq!(row.key(), key);
+            assert_eq!(row.spec(), spec, "{key} reports the spec it was asked for");
+            assert_eq!(row.spec().kind(), spec.kind());
+        }
+    }
+
+    #[test]
+    fn every_prompt_tools_provider_id_is_the_one_install() {
+        for provider in [
+            "qwenvl",
+            "qwen3-vl-8b",
+            "enhancer",
+            "instruct-gguf",
+            "joycaption",
+        ] {
+            let row = row(&prompt_tools(provider)).unwrap();
+            assert_eq!(row.key(), "prompt-tools:qwen3-vl-8b", "{provider}");
+            assert_eq!(row.spec(), prompt_tools("qwenvl"), "{provider}");
+        }
+        // It used to queue the QwenVL install under a key of its own.
+        let err = row(&prompt_tools("llava")).err().unwrap();
+        assert!(err.contains("Unknown Prompt Tools provider"), "{err}");
+    }
+
+    #[test]
+    fn an_unknown_runtime_engine_is_refused() {
+        let err = row(&DownloadSpec::Runtime {
+            engine: "a1111".into(),
+        })
+        .err()
+        .unwrap();
+        assert!(err.contains("unknown runtime engine"), "{err}");
+    }
+
+    #[test]
+    fn blueprint_plan_is_custom_nodes_then_one_http_step_per_download() {
+        let m = manifest(
+            json!([pinned_node()]),
+            json!([
+                model("vae", "a.safetensors", "https://example.com/a"),
+                model("loras/", "local.safetensors", ""),
+                model("unet", "b.safetensors", "https://example.com/b"),
+            ]),
+        );
+        let (root, installed) = with_local_file("plan-steps");
+
+        let steps = blueprint_steps("pack", &m, OFFICIAL, &installed).unwrap();
+
+        assert_eq!(
+            kinds(&steps),
+            [
+                DownloadStepKind::Action,
+                DownloadStepKind::Http,
+                DownloadStepKind::Http
+            ]
+        );
+        assert_eq!(steps[0].spec["action"], "blueprint_nodes");
+        assert_eq!(steps[1].spec["url"], "https://example.com/a");
+        assert_eq!(steps[2].spec["url"], "https://example.com/b");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn only_official_blueprints_may_install_custom_nodes() {
+        let downloads = json!([model("vae", "a.safetensors", "https://example.com/a")]);
+        let m = manifest(json!([pinned_node()]), downloads.clone());
+
+        // SEC-9: a Blueprint the user added (or was sent) would run its code on this PC.
+        let err = blueprint_steps("pack", &m, "user", &empty()).unwrap_err();
+        assert!(err.contains("third-party code"), "{err}");
+
+        // The same pack without custom nodes still installs.
+        let plain = manifest(json!([]), downloads);
+        assert_eq!(
+            blueprint_steps("pack", &plain, "user", &empty())
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn official_custom_nodes_must_be_pinned_to_a_commit() {
+        let downloads = json!([model("vae", "a.safetensors", "https://example.com/a")]);
+        // The old shape: a URL and no commit (it cloned the branch tip).
+        let mut unpinned =
+            vec![json!({ "name": "node", "url": "https://github.com/example/node.git" })];
+        for (key, bad) in [
+            ("commit", "main"),
+            ("commit", "0123456"),
+            ("repo", "ssh://git@github.com/example/node.git"),
+            ("repo", "--upload-pack=calc.exe"),
+            ("name", "C:node"),
+            ("name", "node:stream"),
+            ("name", "../node"),
+            ("name", "ComfyUI-SUPIR"),
+        ] {
+            let mut node = pinned_node();
+            node[key] = json!(bad);
+            unpinned.push(node);
+        }
+        for node in unpinned {
+            let m = manifest(json!([node.clone()]), downloads.clone());
+            assert!(
+                blueprint_steps("pack", &m, OFFICIAL, &empty()).is_err(),
+                "{node}"
+            );
+        }
+    }
+
+    #[test]
+    fn blueprint_http_steps_carry_the_pinned_sha256() {
+        let sha = "ab".repeat(32);
+        let mut pinned = model("vae", "a.safetensors", "https://example.com/a");
+        pinned["sha256"] = json!(sha);
+        let m = manifest(
+            json!([]),
+            json!([
+                pinned,
+                model("unet", "b.safetensors", "https://example.com/b")
+            ]),
+        );
+
+        let steps = blueprint_steps("pack", &m, OFFICIAL, &empty()).unwrap();
+
+        // The worker checks the download against this before the file counts as installed.
+        assert_eq!(steps[0].spec["sha256"], json!(sha));
+        assert_eq!(steps[1].spec["sha256"], Value::Null);
+    }
+
+    #[test]
+    fn missing_local_only_file_fails_the_install_even_with_downloads() {
+        // BP-18: this used to queue the downloads, "finish", and never be ready.
+        let m = manifest(
+            json!([]),
+            json!([
+                model("vae", "a.safetensors", "https://example.com/a"),
+                model("checkpoints/", "mine.safetensors", "  "),
+            ]),
+        );
+
+        let err = blueprint_steps("pack", &m, OFFICIAL, &empty()).unwrap_err();
+
+        assert_eq!(
+            err,
+            "Test Pack needs this file that it can't download: \
+             models/checkpoints/mine.safetensors. Put it in place yourself, then install again."
+        );
+    }
+
+    #[test]
+    fn local_only_blueprint_is_refused_with_every_missing_file() {
+        let m = manifest(
+            json!([]),
+            json!([
+                model("checkpoints/", "mine.safetensors", ""),
+                model("loras", "local.safetensors", ""),
+                model("vae", "also.safetensors", ""),
+            ]),
+        );
+        let (root, installed) = with_local_file("plan-local-only");
+
+        let err = blueprint_steps("pack", &m, OFFICIAL, &installed).unwrap_err();
+
+        assert!(err.contains("needs these files"), "{err}");
+        assert!(err.contains("models/checkpoints/mine.safetensors"), "{err}");
+        assert!(err.contains("models/vae/also.safetensors"), "{err}");
+        assert!(
+            !err.contains("local.safetensors"),
+            "present file listed: {err}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn blueprint_with_nothing_left_to_do_is_refused() {
+        let err = blueprint_steps("pack", &manifest(json!([]), json!([])), OFFICIAL, &empty())
+            .unwrap_err();
+        assert_eq!(err, "Test Pack has nothing to install");
+
+        // Every file is user-placed and already there.
+        let (root, installed) = with_local_file("plan-nothing");
+        let m = manifest(json!([]), json!([model("loras", "local.safetensors", "")]));
+        let err = blueprint_steps("pack", &m, OFFICIAL, &installed).unwrap_err();
+        assert_eq!(err, "Test Pack has nothing to install");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn runtime_plan_installs_only_comfyui() {
+        let download = http_step(
+            "Download ComfyUI".into(),
+            "https://example.com/comfy.7z",
+            std::path::Path::new("comfy.7z"),
+            None,
+        );
+
+        let steps = runtime_steps(download, comfy::ENGINE, false);
+
+        let actions: Vec<_> = steps
+            .iter()
+            .map(|s| s.spec["action"].as_str().unwrap_or("download"))
+            .collect();
+        // GAPARCH-1: the last step used to install SUPIR, USDU and QwenVL too.
+        assert_eq!(
+            actions,
+            [
+                "download",
+                "runtime_extract",
+                "runtime_configure",
+                "runtime_python_deps"
+            ]
+        );
+        assert!(steps.iter().all(|s| !matches!(
+            s.step_kind,
+            DownloadStepKind::GitNode | DownloadStepKind::Pip
+        )));
+    }
+
+    #[test]
+    fn supir_installs_its_own_python_deps_before_the_weights() {
+        let steps = upscale_model_steps(true, vec![file("SUPIR-v0Q_fp16.safetensors", "ab")]);
+
+        assert_eq!(
+            kinds(&steps),
+            [
+                DownloadStepKind::GitNode,
+                DownloadStepKind::Pip,
+                DownloadStepKind::Http
+            ]
+        );
+        assert_eq!(steps[0].spec["pinId"], "supir");
+        assert_eq!(steps[1].spec["action"], "supir_deps");
+
+        let node_only = supir_node_steps();
+        assert_eq!(
+            kinds(&node_only),
+            [DownloadStepKind::GitNode, DownloadStepKind::Pip],
+            "the SUPIR row installs node and deps"
+        );
+    }
+
+    #[test]
+    fn usdu_and_sr_models_need_no_pip_step() {
+        let usdu = usdu_steps();
+        assert_eq!(kinds(&usdu), [DownloadStepKind::GitNode]);
+        assert_eq!(usdu[0].spec["pinId"], "usdu");
+
+        let sr = upscale_model_steps(false, vec![file("4x.pth", "cd")]);
+        assert_eq!(kinds(&sr), [DownloadStepKind::Http]);
+        assert_eq!(sr[0].spec["sha256"], "cd");
+    }
+
+    #[test]
+    fn prompt_tools_install_node_then_deps_then_weights() {
+        let steps = prompt_tools_steps(vec![file("config.json", "ef")]);
+        assert_eq!(
+            kinds(&steps),
+            [
+                DownloadStepKind::GitNode,
+                DownloadStepKind::Pip,
+                DownloadStepKind::Http
+            ]
+        );
+        assert_eq!(steps[0].spec["pinId"], "qwenvl");
+        assert_eq!(steps[1].spec["action"], "qwenvl_deps");
+    }
+
+    #[test]
+    fn only_a_finished_or_failed_job_reports_its_end() {
+        let seen = std::cell::RefCell::new(Vec::new());
+        for end in [
+            JobEnd::Done,
+            JobEnd::Failed("disk full".into()),
+            JobEnd::Cancelled,
+            JobEnd::Paused,
+        ] {
+            report_end(
+                &end,
+                || seen.borrow_mut().push("done".to_string()),
+                |err| seen.borrow_mut().push(format!("error: {err}")),
+            );
+        }
+        assert_eq!(*seen.borrow(), ["done", "error: disk full"]);
+    }
+}

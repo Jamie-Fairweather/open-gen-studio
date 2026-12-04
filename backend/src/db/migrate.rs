@@ -134,9 +134,44 @@ const V7: &str = r#"
       ON CONFLICT(key) DO UPDATE SET value = excluded.value;
 "#;
 
+/// `user_version` 8: each download job keeps the typed `DownloadSpec` it installs, so
+/// nothing reads a job's identity back out of its `job_key` text. Existing jobs get theirs
+/// from the key they were written with (`blueprint:{id}`, `lora:{id}:{arch}` where the id
+/// may hold colons, `upscale:{id}`, `prompt-tools:{model}`, `runtime:{engine}`); a job whose
+/// key doesn't match its kind (no build wrote one) is dropped with its steps.
+const V8: &str = r#"
+    ALTER TABLE download_jobs ADD COLUMN spec_json TEXT NOT NULL DEFAULT '';
+
+    UPDATE download_jobs
+      SET spec_json = json_object('kind', 'blueprint', 'id', substr(job_key, 11))
+      WHERE kind = 'blueprint' AND job_key LIKE 'blueprint:_%';
+    UPDATE download_jobs
+      SET spec_json = json_object('kind', 'upscale', 'id', substr(job_key, 9))
+      WHERE kind = 'upscale' AND job_key LIKE 'upscale:_%';
+    UPDATE download_jobs
+      SET spec_json = json_object('kind', 'runtime', 'engine', substr(job_key, 9))
+      WHERE kind = 'runtime' AND job_key LIKE 'runtime:_%';
+    UPDATE download_jobs
+      SET spec_json = json_object('kind', 'promptTools', 'provider', 'qwenvl')
+      WHERE kind = 'promptTools' AND job_key LIKE 'prompt-tools:_%';
+    -- rtrim(key, <every character but ':'>) keeps the key up to its last colon.
+    UPDATE download_jobs
+      SET spec_json = json_object(
+        'kind', 'lora',
+        'id', substr(job_key, 6,
+          length(rtrim(job_key, replace(job_key, ':', ''))) - 6),
+        'arch', substr(job_key,
+          length(rtrim(job_key, replace(job_key, ':', ''))) + 1))
+      WHERE kind = 'lora' AND job_key LIKE 'lora:_%:_%';
+
+    DELETE FROM download_steps
+      WHERE job_id IN (SELECT id FROM download_jobs WHERE spec_json = '');
+    DELETE FROM download_jobs WHERE spec_json = '';
+"#;
+
 /// Every schema step in order: entry `i` upgrades `user_version` `i` to `i + 1`.
 /// Append new steps; never edit or reorder shipped ones.
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7];
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8];
 
 impl Db {
     pub(super) fn migrate(&self) -> Result<(), String> {
@@ -265,12 +300,84 @@ mod tests {
         assert!(!table_exists(&conn, "model_assets"));
         assert_eq!(backfill_marker(&conn), None);
 
-        run_migrations(&conn, MIGRATIONS).unwrap();
+        run_migrations(&conn, &MIGRATIONS[..7]).unwrap();
         assert_eq!(user_version(&conn).unwrap(), 7);
         assert!(table_exists(&conn, "model_assets"));
         assert_eq!(backfill_marker(&conn).as_deref(), Some("pending"));
         conn.execute_batch("SELECT rel_path, url, size, sha256, completed_at FROM model_assets")
             .unwrap();
+    }
+
+    #[test]
+    fn upgrade_to_v8_gives_every_download_job_its_spec() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn, &MIGRATIONS[..7]).unwrap();
+        let jobs = [
+            ("b", "blueprint:official@krea2", "blueprint"),
+            ("l", "lora:film-grain:flux", "lora"),
+            ("lc", "lora:a:b:z-image", "lora"),
+            ("u", "upscale:usdu", "upscale"),
+            ("p", "prompt-tools:qwen3-vl-8b", "promptTools"),
+            ("r", "runtime:comfyui", "runtime"),
+            ("bad", "lora:no-arch", "lora"),
+            ("mismatch", "upscale:x", "blueprint"),
+        ];
+        for (id, key, kind) in jobs {
+            conn.execute(
+                "INSERT INTO download_jobs (id, job_key, title, kind, status, created_at, updated_at)
+                 VALUES (?1, ?2, 't', ?3, 'queued', 0, 0)",
+                [id, key, kind],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO download_steps (id, job_id, idx, step_kind, label, status, updated_at)
+                 VALUES (?1, ?1, 0, 'http', 's', 'queued', 0)",
+                [id],
+            )
+            .unwrap();
+        }
+
+        run_migrations(&conn, MIGRATIONS).unwrap();
+
+        let spec = |id: &str| -> Option<serde_json::Value> {
+            conn.query_row(
+                "SELECT spec_json FROM download_jobs WHERE id = ?1",
+                [id],
+                |row| row.get::<_, String>(0),
+            )
+            .ok()
+            .map(|s| serde_json::from_str(&s).unwrap())
+        };
+        use serde_json::json;
+        assert_eq!(
+            spec("b"),
+            Some(json!({ "kind": "blueprint", "id": "official@krea2" }))
+        );
+        assert_eq!(
+            spec("l"),
+            Some(json!({ "kind": "lora", "id": "film-grain", "arch": "flux" }))
+        );
+        // A pack id may itself hold colons; the arch is the last part.
+        assert_eq!(
+            spec("lc"),
+            Some(json!({ "kind": "lora", "id": "a:b", "arch": "z-image" }))
+        );
+        assert_eq!(spec("u"), Some(json!({ "kind": "upscale", "id": "usdu" })));
+        assert_eq!(
+            spec("p"),
+            Some(json!({ "kind": "promptTools", "provider": "qwenvl" }))
+        );
+        assert_eq!(
+            spec("r"),
+            Some(json!({ "kind": "runtime", "engine": "comfyui" }))
+        );
+        // No build wrote these: dropped, steps and all.
+        assert_eq!(spec("bad"), None);
+        assert_eq!(spec("mismatch"), None);
+        let steps: i64 = conn
+            .query_row("SELECT count(*) FROM download_steps", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(steps, 6);
     }
 
     #[test]

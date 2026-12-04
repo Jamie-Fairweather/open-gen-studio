@@ -3,6 +3,7 @@
 
 mod backoff;
 mod civitai;
+pub(crate) mod http;
 mod huggingface;
 
 use crate::recipe::RecipeArch;
@@ -10,7 +11,6 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
 
 pub(crate) use backoff::Backoff;
 pub use civitai::{expand_lora_url, CivitaiLoraExpand, SETTING_CIVITAI_TOKEN};
@@ -21,16 +21,6 @@ pub use huggingface::{
     gated_check_due as hf_gated_check_due, load_gated_cache as load_hf_gated_cache,
     save_gated_cache as save_hf_gated_cache, HfAccess, SETTING_HF_TOKEN,
 };
-
-/// The User-Agent sent with every request to a model host, with this build's version.
-pub(crate) const USER_AGENT: &str = concat!(
-    "OpenGenStudio/",
-    env!("CARGO_PKG_VERSION"),
-    " (local; +https://github.com/Jamie-Fairweather/open-gen-studio)"
-);
-
-/// How long a token or access check may take before it counts as no answer.
-const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// What a provider said about a token when asked who owns it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,13 +52,14 @@ fn token_check_from_status(status: reqwest::StatusCode) -> TokenCheck {
 /// call it only off the main thread.
 pub fn check_token(provider: ProviderKind, token: &str) -> TokenCheck {
     let token = token.trim();
+    if token.is_empty() {
+        return TokenCheck::Unknown;
+    }
     let url = match provider {
-        _ if token.is_empty() => return TokenCheck::Unknown,
         ProviderKind::HuggingFace => huggingface::WHOAMI_URL,
         ProviderKind::CivitAi => civitai::WHOAMI_URL,
-        ProviderKind::Direct => return TokenCheck::Unknown,
     };
-    let Ok(client) = check_client(reqwest::redirect::Policy::limited(5)) else {
+    let Ok(client) = http::client(http::ClientUse::Check) else {
         return TokenCheck::Unknown;
     };
     match client
@@ -81,33 +72,41 @@ pub fn check_token(provider: ProviderKind, token: &str) -> TokenCheck {
     }
 }
 
-/// A short-timeout client for token and access checks.
-fn check_client(redirect: reqwest::redirect::Policy) -> reqwest::Result<reqwest::blocking::Client> {
-    reqwest::blocking::Client::builder()
-        .redirect(redirect)
-        .user_agent(USER_AGENT)
-        .timeout(CHECK_TIMEOUT)
-        .build()
-}
-
 /// Resolved URLs by (pasted URL, arch it was resolved for).
 type ResolveCache = HashMap<(String, Option<RecipeArch>), ResolvedModelUrl>;
 
 static RESOLVE_CACHE: OnceLock<Mutex<ResolveCache>> = OnceLock::new();
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+/// A model host that takes an API token: the one list of providers. Any other URL is a
+/// plain file link with no provider, fetched with no credentials.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderKind {
+    /// huggingface.co / hf.co.
     HuggingFace,
+    /// civitai.com / civitai.red.
     CivitAi,
-    /// Direct file URL (no special handling).
-    Direct,
+}
+
+impl ProviderKind {
+    /// Every provider, in the order Settings lists them.
+    pub const ALL: [Self; 2] = [Self::HuggingFace, Self::CivitAi];
+
+    /// Name of the provider's token in the OS credential store, and of the plaintext
+    /// setting older versions kept it in.
+    pub fn token_setting(self) -> &'static str {
+        match self {
+            Self::HuggingFace => SETTING_HF_TOKEN,
+            Self::CivitAi => SETTING_CIVITAI_TOKEN,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedModelUrl {
-    pub provider: ProviderKind,
+    /// The host that takes a token, or `None` for a plain file link.
+    pub provider: Option<ProviderKind>,
     /// Original URL the user pasted / stored in the manifest.
     pub source_url: String,
     /// URL to pass to the HTTP downloader.
@@ -118,14 +117,15 @@ pub struct ResolvedModelUrl {
     pub requires_auth: bool,
 }
 
-pub fn detect(url: &str) -> ProviderKind {
+/// The provider whose URL this is, or `None` for any other link.
+pub fn detect(url: &str) -> Option<ProviderKind> {
     let url = url.trim();
     if huggingface::is_url(url) {
-        ProviderKind::HuggingFace
+        Some(ProviderKind::HuggingFace)
     } else if civitai::is_url(url) {
-        ProviderKind::CivitAi
+        Some(ProviderKind::CivitAi)
     } else {
-        ProviderKind::Direct
+        None
     }
 }
 
@@ -156,10 +156,10 @@ pub fn resolve_for_arch(url: &str, arch: Option<RecipeArch>) -> Result<ResolvedM
     let resolved = match detect(&source_url) {
         // Local apart from the gated check, which has its own cache (and must be retried
         // when it failed, so its answer is not frozen here).
-        ProviderKind::HuggingFace => return huggingface::resolve(&source_url),
-        ProviderKind::CivitAi => civitai::resolve(&source_url, arch)?,
-        ProviderKind::Direct => ResolvedModelUrl {
-            provider: ProviderKind::Direct,
+        Some(ProviderKind::HuggingFace) => return huggingface::resolve(&source_url),
+        Some(ProviderKind::CivitAi) => civitai::resolve(&source_url, arch)?,
+        None => ResolvedModelUrl {
+            provider: None,
             download_url: source_url.clone(),
             filename: filename_from_url_path(&source_url),
             source_url: source_url.clone(),
@@ -179,7 +179,7 @@ fn resolve_cache() -> &'static Mutex<ResolveCache> {
 /// True for a link whose file depends on what is newest on the site when it is resolved
 /// (a CivitAI model page without a version). Store the resolved download URL instead.
 pub fn needs_version_pin(url: &str) -> bool {
-    matches!(detect(url), ProviderKind::CivitAi) && civitai::needs_version_pin(url)
+    detect(url) == Some(ProviderKind::CivitAi) && civitai::needs_version_pin(url)
 }
 
 /// Whose credentials may be sent to `url`: a provider's own hosts, and only over https.
@@ -190,10 +190,7 @@ pub(crate) fn credential_provider(url: &str) -> Option<ProviderKind> {
     if parsed.scheme() != "https" {
         return None;
     }
-    match detect(url) {
-        ProviderKind::Direct => None,
-        kind => Some(kind),
-    }
+    detect(url)
 }
 
 /// `Authorization` header value for `url`, when it is a provider URL with a token available.
@@ -201,7 +198,6 @@ pub fn auth_header_for(url: &str) -> Option<String> {
     match credential_provider(url)? {
         ProviderKind::HuggingFace => huggingface::auth_header(),
         ProviderKind::CivitAi => civitai::auth_header(),
-        ProviderKind::Direct => None,
     }
 }
 
@@ -222,7 +218,6 @@ pub fn env_token_var(provider: ProviderKind) -> Option<&'static str> {
     match provider {
         ProviderKind::HuggingFace => huggingface::env_token().map(|(name, _)| name),
         ProviderKind::CivitAi => civitai::env_token().map(|(name, _)| name),
-        ProviderKind::Direct => None,
     }
 }
 
@@ -286,16 +281,16 @@ fn ends_query_value(c: char) -> bool {
 /// (`/resolve/`), so a link copied from the site downloads the file, not an HTML page.
 pub fn sanitize_url_for_storage(url: &str) -> String {
     match detect(url) {
-        ProviderKind::CivitAi => civitai::strip_token(url),
-        ProviderKind::HuggingFace => huggingface::file_link(url),
-        ProviderKind::Direct => url.trim().to_string(),
+        Some(ProviderKind::CivitAi) => civitai::strip_token(url),
+        Some(ProviderKind::HuggingFace) => huggingface::file_link(url),
+        None => url.trim().to_string(),
     }
 }
 
 /// Drop the cached resolves of `provider`'s URLs, keeping every other provider's.
 fn forget_resolved(provider: ProviderKind) {
     if let Ok(mut cache) = resolve_cache().lock() {
-        cache.retain(|_, resolved| resolved.provider != provider);
+        cache.retain(|_, resolved| resolved.provider != Some(provider));
     }
 }
 
@@ -321,7 +316,6 @@ pub fn set_stored_token(provider: ProviderKind, token: Option<String>) {
     let changed = match provider {
         ProviderKind::HuggingFace => huggingface::set_stored_token(token),
         ProviderKind::CivitAi => civitai::set_stored_token(token),
-        ProviderKind::Direct => false,
     };
     if changed {
         forget_resolved(provider);
@@ -333,7 +327,7 @@ pub fn http_status_hint(status: reqwest::StatusCode, url: &str) -> Option<String
     if code != 401 && code != 403 {
         return None;
     }
-    match detect(url) {
+    match detect(url)? {
         ProviderKind::HuggingFace => Some(format!(
             "download failed: HTTP {code} - gated Hugging Face model. \
 Accept the license on the model page, then add your Hugging Face token in Settings and retry."
@@ -342,7 +336,6 @@ Accept the license on the model page, then add your Hugging Face token in Settin
             "download failed: HTTP {code} - CivitAI API key required or invalid. \
 Create an API key at civitai.com/user/account (API Keys section), add it in Settings, and retry."
         )),
-        ProviderKind::Direct => None,
     }
 }
 
@@ -401,13 +394,39 @@ mod tests {
     }
 
     #[test]
-    fn blank_tokens_and_plain_urls_are_never_sent_anywhere() {
-        // Both return before any request is built.
+    fn blank_tokens_are_never_sent_anywhere() {
+        // Returns before any request is built.
+        for provider in ProviderKind::ALL {
+            assert_eq!(check_token(provider, "  "), TokenCheck::Unknown);
+        }
+    }
+
+    #[test]
+    fn plain_file_links_belong_to_no_provider() {
+        let plain = "https://example.com/files/m.safetensors";
+        assert_eq!(detect(plain), None);
+        assert_eq!(resolve(plain).unwrap().provider, None);
         assert_eq!(
-            check_token(ProviderKind::HuggingFace, "  "),
-            TokenCheck::Unknown
+            http_status_hint(reqwest::StatusCode::FORBIDDEN, plain),
+            None
         );
-        assert_eq!(check_token(ProviderKind::Direct, "t"), TokenCheck::Unknown);
+        assert_eq!(
+            detect(" https://huggingface.co/org/repo/resolve/main/m.safetensors"),
+            Some(ProviderKind::HuggingFace)
+        );
+        assert_eq!(
+            detect("https://civitai.com/api/download/models/1"),
+            Some(ProviderKind::CivitAi)
+        );
+    }
+
+    #[test]
+    fn each_provider_keeps_its_token_under_its_own_name() {
+        assert_eq!(
+            ProviderKind::HuggingFace.token_setting(),
+            "huggingface_token"
+        );
+        assert_eq!(ProviderKind::CivitAi.token_setting(), "civitai_api_key");
     }
 
     #[test]
@@ -592,7 +611,7 @@ mod tests {
         assert!(store_token(&slot, None));
     }
 
-    fn cache_resolved(source: &str, provider: ProviderKind) {
+    fn cache_resolved(source: &str, provider: Option<ProviderKind>) {
         let resolved = ResolvedModelUrl {
             provider,
             source_url: source.into(),
@@ -619,8 +638,8 @@ mod tests {
         let direct = "https://example.com/token-sync/model.safetensors";
         // Every test stores this same key, so this sync changes nothing.
         set_stored_token(ProviderKind::CivitAi, Some(TEST_CIVITAI_KEY.into()));
-        cache_resolved(civitai, ProviderKind::CivitAi);
-        cache_resolved(direct, ProviderKind::Direct);
+        cache_resolved(civitai, Some(ProviderKind::CivitAi));
+        cache_resolved(direct, None);
 
         set_stored_token(ProviderKind::CivitAi, Some(TEST_CIVITAI_KEY.into()));
         assert!(
@@ -636,17 +655,5 @@ mod tests {
         forget_resolved(ProviderKind::CivitAi);
         assert!(!is_cached(civitai));
         assert!(is_cached(direct), "direct links never depend on a token");
-    }
-
-    #[test]
-    fn user_agent_reports_the_app_version() {
-        let conf: serde_json::Value =
-            serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
-        let app_version = conf["version"].as_str().unwrap();
-        assert_eq!(app_version, env!("CARGO_PKG_VERSION"));
-        assert!(
-            USER_AGENT.starts_with(&format!("OpenGenStudio/{app_version} ")),
-            "{USER_AGENT}"
-        );
     }
 }

@@ -27,6 +27,7 @@ use tauri::{AppHandle, Manager};
 use crate::blueprints::{self, UninstallSummary};
 use crate::commands::AppState;
 use crate::db::Job;
+use crate::download_manager::DownloadSpec;
 use crate::model_assets::{self, file_identity, InstalledModels, KnownFile};
 use crate::{comfy, download_manager, generate, gpu_jobs, loras, prompt_tools, relocating};
 use crate::{safe_path, upscale};
@@ -91,20 +92,14 @@ impl Target<'_> {
         }
     }
 
-    /// Whether the download job keyed `job_key` installs (part of) this target.
-    fn owns_download(&self, job_key: &str) -> bool {
-        match self {
-            Target::Blueprint(id) => job_key.strip_prefix("blueprint:") == Some(id),
-            Target::Lora { id, arch } => {
-                let Some(rest) = job_key
-                    .strip_prefix("lora:")
-                    .and_then(|k| k.strip_prefix(id))
-                    .and_then(|k| k.strip_prefix(':'))
-                else {
-                    return false;
-                };
-                arch.is_none_or(|arch| arch == rest)
+    /// Whether a download job for `spec` installs (part of) this target.
+    fn owns_download(&self, spec: &DownloadSpec) -> bool {
+        match (self, spec) {
+            (Target::Blueprint(id), DownloadSpec::Blueprint { id: other }) => id == other,
+            (Target::Lora { id, arch }, DownloadSpec::Lora { id: other, arch: a }) => {
+                id == other && arch.is_none_or(|arch| arch == a.as_str())
             }
+            _ => false,
         }
     }
 
@@ -330,7 +325,7 @@ pub(crate) fn uninstall(
 ) -> Result<UninstallSummary, String> {
     relocating::ensure_not_relocating()?;
     refuse_if_queued_jobs_use(app, target, name)?;
-    download_manager::cancel_matching(app, |key| target.owns_download(key), DOWNLOAD_STOP_WAIT)
+    download_manager::cancel_matching(app, |spec| target.owns_download(spec), DOWNLOAD_STOP_WAIT)
         .map_err(|e| format!("Can't remove {name} yet. {e}"))?;
 
     let installed = InstalledModels::load(app)?;
@@ -674,10 +669,16 @@ mod tests {
 
     #[test]
     fn targets_match_their_own_downloads_and_jobs_only() {
+        use crate::recipe::RecipeArch::{Flux, Sdxl};
+        let blueprint = |id: &str| DownloadSpec::Blueprint { id: id.into() };
+        let lora = |id: &str, arch| DownloadSpec::Lora {
+            id: id.into(),
+            arch,
+        };
         let bp = Target::Blueprint("flux-dev");
-        assert!(bp.owns_download("blueprint:flux-dev"));
-        assert!(!bp.owns_download("blueprint:flux-dev-2"));
-        assert!(!bp.owns_download("lora:flux-dev:flux"));
+        assert!(bp.owns_download(&blueprint("flux-dev")));
+        assert!(!bp.owns_download(&blueprint("flux-dev-2")));
+        assert!(!bp.owns_download(&lora("flux-dev", Flux)));
 
         let one = Target::Lora {
             id: "style",
@@ -687,11 +688,13 @@ mod tests {
             id: "style",
             arch: None,
         };
-        assert!(one.owns_download("lora:style:flux"));
-        assert!(!one.owns_download("lora:style:sdxl"));
-        assert!(all.owns_download("lora:style:sdxl"));
-        assert!(!all.owns_download("lora:style2:flux"));
-        assert!(!all.owns_download("blueprint:style"));
+        assert!(one.owns_download(&lora("style", Flux)));
+        assert!(!one.owns_download(&lora("style", Sdxl)));
+        assert!(all.owns_download(&lora("style", Sdxl)));
+        assert!(!all.owns_download(&lora("style2", Flux)));
+        // A pack id that starts like this one's (the old text keys matched by prefix).
+        assert!(!all.owns_download(&lora("style:x", Flux)));
+        assert!(!all.owns_download(&blueprint("style")));
 
         use gpu_jobs::JobKind::{Generate, PromptTool};
         let job = |kind, params: &str| Job {

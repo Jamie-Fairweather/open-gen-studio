@@ -9,9 +9,9 @@ export const commands = {
     __TAURI_INVOKE<{ [key in string]: string }>("list_settings"),
   setSetting: (key: string, value: string) =>
     __TAURI_INVOKE<null>("set_setting", { key, value }),
-  setProviderToken: (provider: TokenProvider, value: string) =>
+  setProviderToken: (provider: ProviderKind, value: string) =>
     __TAURI_INVOKE<TokenSaveCheck>("set_provider_token", { provider, value }),
-  clearProviderToken: (provider: TokenProvider) =>
+  clearProviderToken: (provider: ProviderKind) =>
     __TAURI_INVOKE<null>("clear_provider_token", { provider }),
   providerTokenStatus: () =>
     __TAURI_INVOKE<ProviderTokenStatus>("provider_token_status"),
@@ -517,8 +517,10 @@ export type DataDirStage =
 
 export type DownloadJobView = {
   id: string
-  jobKey: string
+  /**  The Catalog row this job installs, as it was asked for (aliases already resolved). */
+  spec: DownloadSpec
   title: string
+  /**  `spec.kind`, kept for the screens that only sort jobs by kind. */
   kind: DownloadKind
   status: DownloadStatus
   error: string | null
@@ -585,11 +587,21 @@ export type DownloadSnapshot = {
   history: DownloadJobView[]
 }
 
+/**
+ *  One Catalog row to install: what the screens ask `ensure_download` for, and what every
+ *  download job records (`download_jobs.spec_json`) and reports back as
+ *  `DownloadJobView.spec`. The `kind` tag has the same values as `DownloadKind`.
+ */
 export type DownloadSpec =
+  /**  An Official or user Blueprint's models and custom nodes, by its list id. */
   | { kind: "blueprint"; id: string }
+  /**  One arch variant of a LoRA pack. */
   | { kind: "lora"; id: string; arch: RecipeArch }
+  /**  An upscale model by catalog id, or an upscale custom node (`usdu`, `supir`). */
   | { kind: "upscale"; id: string }
+  /**  The Prompt Tools model, asked for by any of its tool provider ids. */
   | { kind: "promptTools"; provider: string }
+  /**  The ComfyUI runtime. */
   | { kind: "runtime"; engine: string }
 
 /**
@@ -1151,11 +1163,15 @@ export type PromptToolsStage =
   /**  Something failed; `message` says why. */
   | "error"
 
+/**
+ *  A model host that takes an API token: the one list of providers. Any other URL is a
+ *  plain file link with no provider, fetched with no credentials.
+ */
 export type ProviderKind =
+  /**  huggingface.co / hf.co. */
   | "huggingFace"
+  /**  civitai.com / civitai.red. */
   | "civitAi"
-  /**  Direct file URL (no special handling). */
-  | "direct"
 
 /**  Which provider tokens exist and where they come from (never the secrets themselves). */
 export type ProviderTokenStatus = {
@@ -1202,7 +1218,8 @@ export type RecipeCapabilities = {
 }
 
 export type ResolvedModelUrl = {
-  provider: ProviderKind
+  /**  The host that takes a token, or `None` for a plain file link. */
+  provider: ProviderKind | null
   /**  Original URL the user pasted / stored in the manifest. */
   sourceUrl: string
   /**  URL to pass to the HTTP downloader. */
@@ -1376,8 +1393,6 @@ export type SystemSpecs = {
   vramBytes: number | null
   gpuName: string | null
 }
-
-export type TokenProvider = "huggingFace" | "civitAi"
 
 /**
  *  Whether the provider confirmed a token as it was saved. A token the provider refuses is

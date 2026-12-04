@@ -217,18 +217,10 @@ pub fn list_upscalers(app: &AppHandle) -> Result<Vec<UpscaleModelInfo>, String> 
         .collect())
 }
 
-/// Managed custom-node pin for a download id (`usdu` / `supir` / SUPIR weights).
-pub fn node_pin_for_download(id: &str) -> Option<&'static str> {
-    if id == "usdu" {
-        return Some("usdu");
-    }
-    if id == "supir" {
-        return Some("supir");
-    }
-    match catalog_entry(id) {
-        Ok(e) if e.kind == UpscaleKind::Supir => Some("supir"),
-        _ => None,
-    }
+/// True when catalog model `id` runs on (and so installs with) the SUPIR custom node: SUPIR
+/// weights do; a plain SR model or an unknown id doesn't.
+pub fn model_needs_supir(id: &str) -> bool {
+    catalog_entry(id).is_ok_and(|e| e.kind == UpscaleKind::Supir)
 }
 
 /// HTTP files for Download Manager progress (label, url, dest, the SHA-256 it must match).

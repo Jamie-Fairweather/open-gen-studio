@@ -1,10 +1,15 @@
 import type { HfAccess } from "@/lib/host"
-import { isCivitaiUrl } from "./job-keys"
 import type {
   PlanCatalogInstallInput,
   PlanCatalogInstallResult,
   TokenStatus,
 } from "./types"
+
+/** True for Civitai CDN / page URLs (token gate uses this). */
+export function isCivitaiUrl(url: string): boolean {
+  const lower = url.toLowerCase()
+  return lower.includes("civitai.com") || lower.includes("civitai.red")
+}
 
 /**
  * Which providers the app has a token for. A token in the environment counts: downloads

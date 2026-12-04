@@ -1,10 +1,10 @@
+use super::http::{self, ClientUse};
 use super::{ProviderKind, ResolvedModelUrl};
 use crate::recipe::RecipeArch;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::HashMap;
 use std::sync::Mutex;
-use std::time::Duration;
 
 pub const SETTING_CIVITAI_TOKEN: &str = "civitai_api_key";
 
@@ -195,7 +195,7 @@ pub fn resolve(url: &str, arch: Option<RecipeArch>) -> Result<ResolvedModelUrl, 
     let filename = pick_file(files, &FileQuery::from_url(url)).and_then(|f| f.name.clone());
 
     Ok(ResolvedModelUrl {
-        provider: ProviderKind::CivitAi,
+        provider: Some(ProviderKind::CivitAi),
         source_url: strip_token(url),
         download_url,
         filename,
@@ -382,15 +382,6 @@ fn parse_model_id(url: &str) -> Option<u64> {
     segs.next()?.parse().ok()
 }
 
-fn client() -> Result<reqwest::blocking::Client, String> {
-    reqwest::blocking::Client::builder()
-        .redirect(reqwest::redirect::Policy::limited(10))
-        .user_agent(super::USER_AGENT)
-        .timeout(Duration::from_secs(45))
-        .build()
-        .map_err(|e| e.to_string())
-}
-
 fn apply_auth(mut req: reqwest::blocking::RequestBuilder) -> reqwest::blocking::RequestBuilder {
     if let Some(auth) = auth_header() {
         req = req.header(reqwest::header::AUTHORIZATION, auth);
@@ -414,7 +405,7 @@ fn api_error(status: reqwest::StatusCode, what: &str) -> String {
 }
 
 fn fetch_version(version_id: u64) -> Result<VersionResponse, String> {
-    let client = client()?;
+    let client = http::client(ClientUse::Api)?;
     let url = format!("https://civitai.com/api/v1/model-versions/{version_id}");
     let res = apply_auth(client.get(&url))
         .send()
@@ -433,7 +424,7 @@ fn fetch_version(version_id: u64) -> Result<VersionResponse, String> {
 }
 
 fn fetch_model(model_id: u64) -> Result<ModelResponse, String> {
-    let client = client()?;
+    let client = http::client(ClientUse::Api)?;
     let url = format!("https://civitai.com/api/v1/models/{model_id}");
     let res = apply_auth(client.get(&url))
         .send()

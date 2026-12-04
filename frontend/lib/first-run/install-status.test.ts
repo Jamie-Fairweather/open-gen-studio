@@ -16,11 +16,15 @@ import {
 } from "./install-status"
 
 const runtimeJob = (partial: Parameters<typeof makeDownloadJob>[0] = {}) =>
-  makeDownloadJob({ kind: "runtime", jobKey: "runtime:comfyui", ...partial })
+  makeDownloadJob({
+    kind: "runtime",
+    spec: { kind: "runtime", engine: "comfyui" },
+    ...partial,
+  })
 const krea = (partial: Parameters<typeof makeDownloadJob>[0] = {}) =>
   makeDownloadJob({
     kind: "blueprint",
-    jobKey: "blueprint:krea2-turbo",
+    spec: { kind: "blueprint", id: "krea2-turbo" },
     ...partial,
   })
 
@@ -194,7 +198,7 @@ describe("deriveFirstRunInstall", () => {
   it("tracks only the picked Blueprint's jobs", () => {
     const other = makeDownloadJob({
       kind: "blueprint",
-      jobKey: "blueprint:flux2-dev",
+      spec: { kind: "blueprint", id: "flux2-dev" },
       status: "error",
     })
     expect(

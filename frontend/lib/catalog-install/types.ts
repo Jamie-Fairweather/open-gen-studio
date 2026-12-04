@@ -1,4 +1,3 @@
-import type { RecipeArch } from "@/lib/arch"
 import type { GatedModelRepo } from "@/lib/hf"
 import type {
   DownloadSpec,
@@ -7,13 +6,11 @@ import type {
   HfAccess,
 } from "@/lib/host"
 
-/** A Catalog row the install module can start (or uninstall, where supported). */
-export type CatalogRow =
-  | { kind: "blueprint"; id: string }
-  | { kind: "lora"; id: string; arch: RecipeArch }
-  | { kind: "upscale"; id: string }
-  | { kind: "promptTools"; provider: string }
-  | { kind: "runtime"; engine: string }
+/**
+ * A Catalog row the install module can start: the same typed `DownloadSpec` the host
+ * queues and reports on every download job, so a job's row is just `job.spec`.
+ */
+export type CatalogRow = DownloadSpec
 
 /**
  * A Catalog row that can wait behind a token or gated-terms dialog. Only one waits at a
@@ -95,13 +92,13 @@ export type CatalogGatePatch = {
   gatedModelRepos?: GatedModelRepo[]
 }
 
-/** Download-manager row that may carry a catalog `jobKey`. */
-export type JobKeyed = {
-  jobKey?: string
+/** A download job, as far as telling which Catalog row it installs goes. */
+export type SpecJob = {
+  spec: DownloadSpec
 }
 
 /** Active + queued jobs used to derive installing / queued catalog ids. */
 export type DownloadSnapshotLike = {
-  active: JobKeyed | null
-  queued: JobKeyed[]
+  active: SpecJob | null
+  queued: SpecJob[]
 }

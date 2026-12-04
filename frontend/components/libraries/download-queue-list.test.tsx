@@ -7,7 +7,7 @@ import { DownloadQueueList } from "./download-queue-list"
 function job(partial: Partial<DownloadJobView>): DownloadJobView {
   return {
     id: "d1",
-    jobKey: "blueprint:x",
+    spec: { kind: "blueprint", id: "x" },
     title: "Model",
     kind: "blueprint",
     status: "queued",

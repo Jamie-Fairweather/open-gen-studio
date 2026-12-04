@@ -3,6 +3,7 @@
 
 use super::types::{
     PromptToolWeightInfo, QWENVL_HF_FILES, QWENVL_HF_REPO, QWENVL_MODEL_ID, QWENVL_MODEL_NAME,
+    QWENVL_PROVIDER_IDS,
 };
 use crate::comfy::supervisor::StartReason;
 use crate::comfy::{self, ProcessState};
@@ -109,11 +110,14 @@ pub fn qwenvl_http_files(
         .collect())
 }
 
+/// True for a tool provider id that names the QwenVL install (see [`QWENVL_PROVIDER_IDS`]).
+pub fn is_qwenvl_provider(provider_id: &str) -> bool {
+    QWENVL_PROVIDER_IDS.contains(&provider_id)
+}
+
+/// True when the install `provider_id` names is ready; false for an id that names none.
 pub fn provider_ready(app: &AppHandle, provider_id: &str) -> bool {
-    match provider_id {
-        "qwenvl" | "qwen3-vl-8b" | "enhancer" | "instruct-gguf" | "joycaption" => qwenvl_ready(app),
-        _ => false,
-    }
+    is_qwenvl_provider(provider_id) && qwenvl_ready(app)
 }
 
 /// QwenVL is installed: the node at its pin, its Python dependencies installed under the

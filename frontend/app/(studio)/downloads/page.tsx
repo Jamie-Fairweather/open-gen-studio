@@ -22,7 +22,6 @@ const KEYS_WARNING_DISMISS = "downloads_provider_keys_warning_dismissed"
 const PROVIDER_NAMES: Record<ModelProvider, string> = {
   huggingFace: "Hugging Face",
   civitAi: "CivitAI",
-  direct: "",
 }
 
 function readKeysWarningDismissed() {

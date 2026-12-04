@@ -52,7 +52,7 @@ import { ToolModelGate } from "./tool-model-gate"
 function dl(partial: Partial<DownloadJobView> = {}): DownloadJobView {
   return {
     id: "d1",
-    jobKey: "prompt-tools:qwenvl",
+    spec: { kind: "promptTools", provider: "qwenvl" },
     title: "Qwen",
     kind: "promptTools",
     status: "running",

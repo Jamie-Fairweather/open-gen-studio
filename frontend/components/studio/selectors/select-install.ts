@@ -14,11 +14,6 @@ export function selectComfy(s: StudioStore) {
   return s.runtimes.find((r) => r.engine === "comfyui")
 }
 
-/** Job key of the download currently transferring. */
-export function selectActiveJobKey(s: StudioStore): string | null {
-  return s.downloadSnapshot.active?.jobKey ?? null
-}
-
 /** Blueprint id currently installing from the download snapshot. */
 export function selectInstallingId(s: StudioStore): string | null {
   return installingBlueprintId(s.downloadSnapshot)

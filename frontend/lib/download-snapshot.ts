@@ -47,12 +47,7 @@ export function providersMissingKeys(
   const missing: ModelProvider[] = []
   for (const job of unfinishedJobs<DownloadJobView>(snapshot)) {
     for (const provider of job.providers) {
-      const hasKey =
-        provider === "huggingFace"
-          ? has.huggingFace
-          : provider === "civitAi"
-            ? has.civitAi
-            : true
+      const hasKey = provider === "huggingFace" ? has.huggingFace : has.civitAi
       if (!hasKey && !missing.includes(provider)) missing.push(provider)
     }
   }

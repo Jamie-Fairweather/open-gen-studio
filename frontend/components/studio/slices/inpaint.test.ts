@@ -291,4 +291,40 @@ describe("Inpaint in the studio store", () => {
     expect(store.getState().prompt).toBe("an owl")
     expect(store.getState().inpaintEditorOpen).toBe(true)
   })
+
+  it("keeps the mask and outpaint when the viewer inpaints the start image again", async () => {
+    const store = readyStore()
+    const item = makeGalleryItem({ id: "g1", path: "C:/gallery/fox.png" })
+    store.getState().setStartImage(fox)
+    await store.getState().applyInpaint({
+      mask: maskPng,
+      outpaint: { ...NO_OUTPAINT, right: 512 },
+      imageSize: { width: 1024, height: 1024 },
+    })
+    store.getState().setInpaintEditorOpen(false)
+    store.getState().setPrompt("my own words")
+
+    store.getState().handleInpaintGalleryImage(item)
+    expect(store.getState().startImage).toMatchObject({
+      path: "C:/gallery/fox.png",
+      sourceId: "g1",
+      maskPath: "C:/data/prompt-tools/upload_mask.png",
+      outpaint: { ...NO_OUTPAINT, right: 512 },
+    })
+    expect(store.getState().aspectId).toBe("3:2")
+    expect(store.getState().prompt).toBe("my own words")
+    expect(store.getState().inpaintEditorOpen).toBe(true)
+    expect(host.discardTempToolImage).not.toHaveBeenCalled()
+
+    // Another image starts afresh, and its mask is let go of.
+    store
+      .getState()
+      .handleInpaintGalleryImage(
+        makeGalleryItem({ id: "g2", path: "C:/gallery/owl.png" })
+      )
+    expect(store.getState().startImage?.maskPath).toBeUndefined()
+    expect(host.discardTempToolImage).toHaveBeenCalledWith(
+      "C:/data/prompt-tools/upload_mask.png"
+    )
+  })
 })

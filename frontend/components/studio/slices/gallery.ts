@@ -230,7 +230,8 @@ export type GallerySlice = {
   handleVaryGalleryImage: (item: GalleryItem) => void
   /**
    * Inpaint or outpaint a gallery image: start from it as Vary does, then open
-   * the mask editor over it.
+   * the mask editor over it. When it is already the start image, its mask and
+   * outpaint are kept to edit on.
    */
   handleInpaintGalleryImage: (item: GalleryItem) => void
   /** The gallery image the Upscale dialog is open for; null while it is closed. */
@@ -853,7 +854,15 @@ export const createGallerySlice: StateCreator<
   },
 
   handleInpaintGalleryImage: (item) => {
-    if (!startFromGalleryImage(get, item)) return
+    const current = get().startImage
+    if (
+      item.category === "image" &&
+      current?.sourceId === item.id &&
+      current.path === item.path
+    ) {
+      // Already the start image: keep its mask, outpaint and size to edit on.
+      get().navigateTab("image")
+    } else if (!startFromGalleryImage(get, item)) return
     get().setInpaintEditorOpen(true)
   },
 

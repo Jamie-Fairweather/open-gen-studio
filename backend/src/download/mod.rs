@@ -11,7 +11,7 @@ mod transfer;
 pub use controls::{migrate_and_load_provider_tokens, sync_provider_tokens};
 pub use job_control::{
     checkpoint, classify, current_control, pause_unmanaged, resume_unmanaged, run_output,
-    run_output_timed, with_control, JobControl, Signal, StepError,
+    run_output_timed, stop_reason, with_control, JobControl, Signal, StepError,
 };
 pub use local::{check_sha256, is_sha256_hex, local_file_complete, local_file_len};
 pub use probe::{gated_check_due, remote_content_length, url_is_gated, url_is_gated_cached};

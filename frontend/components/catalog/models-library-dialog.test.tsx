@@ -225,7 +225,7 @@ describe("ModelsLibraryDialog", () => {
         id: "mine",
         name: "My Pack",
         description: "",
-        source: "user",
+        source: "mine",
         triggerWords: [],
         defaultStrength: 1,
         strengthMin: 0,

@@ -286,7 +286,7 @@ describe("Titlebar", () => {
     isTauri.mockReturnValue(true)
     win.isMaximized.mockResolvedValue(true)
 
-    // E.g. fullscreen entered on the onboarding overlay, left from the studio.
+    // E.g. fullscreen entered on the first-run overlay, left from the studio.
     const first = render(<Titlebar />)
     await user.click(screen.getByRole("button", { name: "Fullscreen" }))
     await waitFor(() => expect(win.unmaximize).toHaveBeenCalled())

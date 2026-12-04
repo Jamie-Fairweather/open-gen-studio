@@ -9,7 +9,7 @@ Practical how-tos for extending Open Gen Studio. Product words: [`CONTEXT.md`](.
 | [Desktop development](./desktop-dev.md)                          | Run/debug Tauri + Next locally; which check/test commands to use                                   |
 | [Release version bumps](./release-version.md)                    | Bump the app version everywhere with one script (`bun run release:version`)                        |
 | [Release notes](../release-notes/)                               | Per-version markdown notes (`docs/release-notes/<semver>.md`)                                      |
-| [Adding a model architecture](./adding-model-architectures.md)   | New Comfy graph family (`RecipeArch`): compiler, Creator form, LoRAs, prompt tools, upscale, tests |
+| [Adding a model architecture](./adding-model-architectures.md)   | New Comfy graph family (`RecipeArch`): compiler, Creator form, LoRAs, Prompt Tools, upscale, tests |
 | [Architecture catalog](./architecture-catalog.md)                | Checklist of shipped vs candidate arches (txt2img, edit, video)                                    |
 | [Blueprint thumbnail prompts](../blueprint-thumbnail-prompts.md) | Example prompts (per-model dialect) for Official pack `thumbnail.png` files                        |
 | [GPU support plan](../gpu-support-plan.md)                       | NVIDIA (modern + cu126), AMD, Intel — detection, portable selection, phased rollout                |

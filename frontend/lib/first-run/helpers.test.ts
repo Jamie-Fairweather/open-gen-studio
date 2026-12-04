@@ -4,7 +4,7 @@ import { makeGpuInfo } from "@/test/fixtures"
 import {
   belowHardwareFloor,
   bytesToGb,
-  forceOnboardingSpecs,
+  forceFirstRunSpecs,
   formatSpecGb,
   gpuUnsupportedReason,
   mergeSystemSpecs,
@@ -13,16 +13,16 @@ import {
   isComfyReady,
   meetsMinimumSpecs,
   needsGpuStep,
-  needsOnboarding,
+  needsFirstRun,
   needsSpecsStep,
   resolveFirstRunComplete,
   soleInstalledOfficialBlueprintId,
-  officialBlueprintsForOnboarding,
-  parseOnboardingState,
+  officialBlueprintsForFirstRun,
+  parseFirstRunState,
   partitionRecommended,
   recommendedBlurb,
-  resolveOnboardingStep,
-  serializeOnboardingState,
+  resolveFirstRunStep,
+  serializeFirstRunState,
   stepAfterStorage,
 } from "./helpers"
 
@@ -71,18 +71,18 @@ function specs(partial: Partial<SystemSpecs> = {}): SystemSpecs {
   }
 }
 
-describe("onboarding helpers", () => {
-  it("round-trips onboarding state", () => {
+describe("first-run helpers", () => {
+  it("round-trips first-run state", () => {
     const state = {
       step: "install" as const,
       blueprintId: "krea2-turbo",
       specsBypassed: true,
     }
-    expect(parseOnboardingState(serializeOnboardingState(state))).toEqual(state)
-    expect(parseOnboardingState("nope")).toBeNull()
-    expect(parseOnboardingState(JSON.stringify({ step: "nope" }))).toBeNull()
+    expect(parseFirstRunState(serializeFirstRunState(state))).toEqual(state)
+    expect(parseFirstRunState("nope")).toBeNull()
+    expect(parseFirstRunState(JSON.stringify({ step: "nope" }))).toBeNull()
     expect(
-      parseOnboardingState(
+      parseFirstRunState(
         JSON.stringify({ step: "storage", blueprintId: null, hfSkipped: false })
       )
     ).toEqual({
@@ -91,7 +91,7 @@ describe("onboarding helpers", () => {
       specsBypassed: false,
     })
     expect(
-      parseOnboardingState(
+      parseFirstRunState(
         JSON.stringify({ step: "specs", blueprintId: null, hfSkipped: false })
       )
     ).toEqual({
@@ -103,7 +103,7 @@ describe("onboarding helpers", () => {
 
   it("reads a save on the retired Hugging Face step as Install", () => {
     expect(
-      parseOnboardingState(
+      parseFirstRunState(
         JSON.stringify({
           step: "hf",
           blueprintId: "krea2-turbo",
@@ -115,7 +115,7 @@ describe("onboarding helpers", () => {
       blueprintId: "krea2-turbo",
       specsBypassed: true,
     })
-    expect(parseOnboardingState(JSON.stringify({ step: 3 }))).toBeNull()
+    expect(parseFirstRunState(JSON.stringify({ step: 3 }))).toBeNull()
   })
 
   it("detects Comfy ready vs not", () => {
@@ -148,10 +148,10 @@ describe("onboarding helpers", () => {
   })
 
   it("gates only on the saved first-run flag", () => {
-    expect(needsOnboarding(false)).toBe(true)
-    expect(needsOnboarding(true)).toBe(false)
+    expect(needsFirstRun(false)).toBe(true)
+    expect(needsFirstRun(true)).toBe(false)
     // Not read yet: never shows the wizard on a guess.
-    expect(needsOnboarding(null)).toBe(false)
+    expect(needsFirstRun(null)).toBe(false)
   })
 
   it("keeps first-run done whatever is installed later", () => {
@@ -181,7 +181,7 @@ describe("onboarding helpers", () => {
     expect(
       resolveFirstRunComplete({
         settings: {
-          ui_onboarding_v1: JSON.stringify({
+          ui_first_run_v1: JSON.stringify({
             step: "install",
             blueprintId: "krea2-turbo",
           }),
@@ -197,7 +197,7 @@ describe("onboarding helpers", () => {
     // Old "done": wizard progress cleared, setup installed.
     expect(
       resolveFirstRunComplete({
-        settings: { ui_onboarding_v1: "" },
+        settings: { ui_first_run_v1: "" },
         runtimes: [runtime()],
         blueprints: [installed],
       })
@@ -223,7 +223,7 @@ describe("onboarding helpers", () => {
   it("finds the only installed Official Blueprint", () => {
     const a = bp({ id: "a", modelsReady: 1 })
     const b = bp({ id: "b", modelsReady: 1 })
-    const mine = bp({ id: "mine", modelsReady: 1, source: "user" })
+    const mine = bp({ id: "mine", modelsReady: 1, source: "mine" })
     const missing = bp({ id: "missing", modelsReady: 0 })
     expect(soleInstalledOfficialBlueprintId([a, mine, missing])).toBe("a")
     expect(soleInstalledOfficialBlueprintId([a, b])).toBeNull()
@@ -238,16 +238,16 @@ describe("onboarding helpers", () => {
     expect(hasInstalledOfficialBlueprint(undefined)).toBe(false)
   })
 
-  it("always hides gated Official blueprints during onboarding", () => {
-    const list = officialBlueprintsForOnboarding([
+  it("always hides gated Official blueprints during first-run", () => {
+    const list = officialBlueprintsForFirstRun([
       bp({ id: "a" }),
       bp({ id: "b", requiresHfToken: true }),
-      bp({ id: "c", source: "user" }),
+      bp({ id: "c", source: "mine" }),
       bp({ id: "d", category: "video" }),
     ])
     expect(list.map((b) => b.id)).toEqual(["a"])
     expect(
-      officialBlueprintsForOnboarding([
+      officialBlueprintsForFirstRun([
         bp({ id: "b", requiresHfToken: true }),
       ]).map((b) => b.id)
     ).toEqual([])
@@ -299,20 +299,20 @@ describe("onboarding helpers", () => {
     expect(formatSpecGb(null)).toBe("Unknown")
   })
 
-  it("forceOnboardingSpecs env previews Hardware even when over min", () => {
-    const prev = process.env.NEXT_PUBLIC_FORCE_ONBOARDING_SPECS
+  it("forceFirstRunSpecs env previews Hardware even when over min", () => {
+    const prev = process.env.NEXT_PUBLIC_FORCE_FIRST_RUN_SPECS
     try {
-      process.env.NEXT_PUBLIC_FORCE_ONBOARDING_SPECS = "1"
-      expect(forceOnboardingSpecs()).toBe(true)
+      process.env.NEXT_PUBLIC_FORCE_FIRST_RUN_SPECS = "1"
+      expect(forceFirstRunSpecs()).toBe(true)
       expect(needsSpecsStep({ specs: specs(), specsBypassed: false })).toBe(
         true
       )
       expect(needsSpecsStep({ specs: specs(), specsBypassed: true })).toBe(
         false
       )
-      expect(needsOnboarding(true)).toBe(true)
+      expect(needsFirstRun(true)).toBe(true)
       expect(
-        resolveOnboardingStep({
+        resolveFirstRunStep({
           persisted: {
             step: "blueprint",
             blueprintId: "krea2-turbo",
@@ -324,13 +324,13 @@ describe("onboarding helpers", () => {
           specs: specs(),
         })
       ).toBe("specs")
-      process.env.NEXT_PUBLIC_FORCE_ONBOARDING_SPECS = "0"
-      expect(forceOnboardingSpecs()).toBe(false)
+      process.env.NEXT_PUBLIC_FORCE_FIRST_RUN_SPECS = "0"
+      expect(forceFirstRunSpecs()).toBe(false)
     } finally {
       if (prev === undefined) {
-        delete process.env.NEXT_PUBLIC_FORCE_ONBOARDING_SPECS
+        delete process.env.NEXT_PUBLIC_FORCE_FIRST_RUN_SPECS
       } else {
-        process.env.NEXT_PUBLIC_FORCE_ONBOARDING_SPECS = prev
+        process.env.NEXT_PUBLIC_FORCE_FIRST_RUN_SPECS = prev
       }
     }
   })
@@ -449,7 +449,7 @@ describe("onboarding helpers", () => {
     const under = specs({ vramBytes: 2 * 1024 ** 3 })
     const ok = specs()
     expect(
-      resolveOnboardingStep({
+      resolveFirstRunStep({
         persisted: null,
         gpu,
         savedVendor: "",
@@ -458,7 +458,7 @@ describe("onboarding helpers", () => {
       })
     ).toBe("specs")
     expect(
-      resolveOnboardingStep({
+      resolveFirstRunStep({
         persisted: {
           step: "specs",
           blueprintId: null,
@@ -471,7 +471,7 @@ describe("onboarding helpers", () => {
       })
     ).toBe("storage")
     expect(
-      resolveOnboardingStep({
+      resolveFirstRunStep({
         persisted: null,
         gpu,
         savedVendor: "",
@@ -480,7 +480,7 @@ describe("onboarding helpers", () => {
       })
     ).toBe("storage")
     expect(
-      resolveOnboardingStep({
+      resolveFirstRunStep({
         persisted: {
           step: "storage",
           blueprintId: null,
@@ -493,7 +493,7 @@ describe("onboarding helpers", () => {
       })
     ).toBe("gpu")
     expect(
-      resolveOnboardingStep({
+      resolveFirstRunStep({
         persisted: null,
         gpu,
         savedVendor: "",
@@ -502,7 +502,7 @@ describe("onboarding helpers", () => {
       })
     ).toBe("gpu")
     expect(
-      resolveOnboardingStep({
+      resolveFirstRunStep({
         persisted: null,
         gpu: { ...gpu, needsVendorChoice: false },
         savedVendor: "",
@@ -511,7 +511,7 @@ describe("onboarding helpers", () => {
       })
     ).toBe("blueprint")
     expect(
-      resolveOnboardingStep({
+      resolveFirstRunStep({
         persisted: {
           step: "blueprint",
           blueprintId: null,
@@ -524,11 +524,11 @@ describe("onboarding helpers", () => {
       })
     ).toBe("blueprint")
     // A save on the old Hugging Face step carries on to Install (with a saved GPU).
-    const oldHfSave = parseOnboardingState(
+    const oldHfSave = parseFirstRunState(
       JSON.stringify({ step: "hf", blueprintId: "krea2-turbo" })
     )
     expect(
-      resolveOnboardingStep({
+      resolveFirstRunStep({
         persisted: oldHfSave,
         gpu,
         savedVendor: "nvidia",
@@ -537,7 +537,7 @@ describe("onboarding helpers", () => {
       })
     ).toBe("install")
     expect(
-      resolveOnboardingStep({
+      resolveFirstRunStep({
         persisted: oldHfSave,
         gpu,
         savedVendor: "",
@@ -546,7 +546,7 @@ describe("onboarding helpers", () => {
       })
     ).toBe("gpu")
     expect(
-      resolveOnboardingStep({
+      resolveFirstRunStep({
         persisted: {
           step: "blueprint",
           blueprintId: null,
@@ -559,8 +559,8 @@ describe("onboarding helpers", () => {
       })
     ).toBe("gpu")
     expect(
-      resolveOnboardingStep({
-        persisted: parseOnboardingState(
+      resolveFirstRunStep({
+        persisted: parseFirstRunState(
           JSON.stringify({ step: "hf", blueprintId: null })
         ),
         gpu,
@@ -570,7 +570,7 @@ describe("onboarding helpers", () => {
       })
     ).toBe("blueprint")
     expect(
-      resolveOnboardingStep({
+      resolveFirstRunStep({
         persisted: {
           step: "install",
           blueprintId: "krea2-turbo",
@@ -584,7 +584,7 @@ describe("onboarding helpers", () => {
     ).toBe("install")
     // Install with no GPU saved yet asks for it first: ComfyUI is built for that GPU.
     expect(
-      resolveOnboardingStep({
+      resolveFirstRunStep({
         persisted: {
           step: "install",
           blueprintId: "krea2-turbo",
@@ -597,7 +597,7 @@ describe("onboarding helpers", () => {
       })
     ).toBe("gpu")
     expect(
-      resolveOnboardingStep({
+      resolveFirstRunStep({
         persisted: {
           step: "gpu",
           blueprintId: null,
@@ -662,7 +662,7 @@ describe("onboarding helpers", () => {
       needsSpecsStep({ specs: specs(), gpu: uhd, specsBypassed: true })
     ).toBe(false)
     expect(
-      resolveOnboardingStep({
+      resolveFirstRunStep({
         persisted: null,
         gpu: uhd,
         savedVendor: "intel",

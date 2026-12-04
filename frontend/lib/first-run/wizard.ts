@@ -2,8 +2,8 @@ import type { GpuInfo, SystemSpecs } from "@/lib/host"
 import {
   belowHardwareFloor,
   stepAfterStorage as resumeStepAfterStorage,
-  type OnboardingState,
-  type OnboardingStep,
+  type FirstRunState,
+  type FirstRunStep,
 } from "./helpers"
 
 /** PC facts the wizard reads to decide which step comes next. */
@@ -32,15 +32,15 @@ function gpuStepApplies(ctx: FirstRunWizardContext): boolean {
   return Boolean(ctx.gpu?.needsVendorChoice)
 }
 
-function stepAfterStorage(ctx: FirstRunWizardContext): OnboardingStep {
+function stepAfterStorage(ctx: FirstRunWizardContext): FirstRunStep {
   // No saved vendor passed on purpose: see `gpuStepApplies`.
   return resumeStepAfterStorage(ctx.gpu, null)
 }
 
 function continueStep(
-  state: OnboardingState,
+  state: FirstRunState,
   ctx: FirstRunWizardContext
-): OnboardingStep | null {
+): FirstRunStep | null {
   switch (state.step) {
     case "specs":
       return ctx.storageChosen ? stepAfterStorage(ctx) : "storage"
@@ -61,9 +61,9 @@ function continueStep(
  * back to Blueprint, so the user can change their pick while ComfyUI keeps installing.
  */
 export function firstRunBackStep(
-  step: OnboardingStep,
+  step: FirstRunStep,
   ctx: FirstRunWizardContext
-): OnboardingStep | null {
+): FirstRunStep | null {
   switch (step) {
     case "storage":
       return ctx.specs != null && belowHardwareFloor(ctx.specs, ctx.gpu)
@@ -86,10 +86,10 @@ export function firstRunBackStep(
  * Specs records the bypass; going back to Specs clears it.
  */
 export function firstRunWizardTransition(
-  state: OnboardingState,
+  state: FirstRunState,
   event: FirstRunWizardEvent,
   ctx: FirstRunWizardContext
-): OnboardingState {
+): FirstRunState {
   switch (event.type) {
     case "select-blueprint":
       return state.blueprintId === event.blueprintId

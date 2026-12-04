@@ -1,8 +1,8 @@
 import { blueprintVramFit } from "@/lib/hardware-fit"
 import {
   bytesToGb,
-  ONBOARDING_RECOMMENDED,
-  resolveOnboardingStep,
+  FIRST_RUN_RECOMMENDED,
+  resolveFirstRunStep,
 } from "./helpers"
 import type {
   FirstRunCatalogRow,
@@ -25,7 +25,7 @@ export function pickFirstRunBlueprintId(
   }
   const fits = (row: FirstRunCatalogRow) =>
     blueprintVramFit(row.minimumVramGb, vramGb) !== "needs-more"
-  for (const { id } of ONBOARDING_RECOMMENDED) {
+  for (const { id } of FIRST_RUN_RECOMMENDED) {
     const row = catalog.find((r) => r.id === id)
     if (row && fits(row)) return row.id
   }
@@ -36,7 +36,7 @@ export function pickFirstRunBlueprintId(
 export function resumeFirstRun(
   input: ResumeFirstRunInput
 ): ResumeFirstRunResult {
-  const step = resolveOnboardingStep({
+  const step = resolveFirstRunStep({
     persisted: input.persisted,
     gpu: input.gpu,
     savedVendor: input.savedVendor,

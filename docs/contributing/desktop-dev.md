@@ -46,15 +46,15 @@ Pre-commit (husky) runs `lint:fix` (ESLint `--fix` on `frontend`), `typecheck` a
 
 HF / CivitAI tokens and paths live in the in-app **Settings** UI and the host credential store — not in `.env` for day-to-day desktop use. If installs fail with gated models, open Settings and set the matching token, then retry the Blueprint or LoRA download.
 
-## Preview the Hardware onboarding step
+## Preview the Hardware first-run step
 
 Machines that meet min specs skip that screen. To force it in dev:
 
 1. Copy `frontend/.env.example` → `frontend/.env.local`
-2. Set `NEXT_PUBLIC_FORCE_ONBOARDING_SPECS=1`
+2. Set `NEXT_PUBLIC_FORCE_FIRST_RUN_SPECS=1`
 3. Restart `bun run desktop`
 
-That re-opens onboarding and lands on Hardware even when RAM/VRAM are fine. **Continue anyway** still advances for the session; each app restart shows Hardware again while the flag is on.
+That re-opens first-run and lands on Hardware even when RAM/VRAM are fine. **Continue anyway** still advances for the session; each app restart shows Hardware again while the flag is on.
 
 `frontend/.env*.local` is ignored by `bun run build` / `bun run desktop:build` so local preview flags are never baked into the packaged app.
 

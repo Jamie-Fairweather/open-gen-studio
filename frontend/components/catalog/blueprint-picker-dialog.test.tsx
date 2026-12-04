@@ -43,7 +43,7 @@ describe("BlueprintPickerDialog", () => {
       bp({
         id: "mine",
         name: "Mine BP",
-        source: "user",
+        source: "mine",
         modelsReady: 2,
         modelCount: 2,
         thumbnailPath: "/t.png",

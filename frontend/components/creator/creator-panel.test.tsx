@@ -167,7 +167,7 @@ describe("CreatorPanel", () => {
       {
         id: "bp1",
         name: "Alpha",
-        source: "user",
+        source: "mine",
         description: "desc",
         arch: "z-image",
         thumbnailPath: "/t.png",
@@ -175,7 +175,7 @@ describe("CreatorPanel", () => {
       {
         id: "bp2",
         name: "Beta",
-        source: "user",
+        source: "mine",
         description: "",
         arch: "",
         thumbnailPath: null,
@@ -185,7 +185,7 @@ describe("CreatorPanel", () => {
       {
         id: "lora1",
         name: "L1",
-        source: "user",
+        source: "mine",
         arches: ["a", "b", "c", "d"],
         variantCount: 4,
         variantsReady: 2,
@@ -194,7 +194,7 @@ describe("CreatorPanel", () => {
       {
         id: "lora2",
         name: "L2",
-        source: "user",
+        source: "mine",
         arches: ["z-image"],
         variantCount: 1,
         variantsReady: 1,
@@ -331,7 +331,7 @@ describe("CreatorPanel", () => {
       {
         id: "bp-no-arch",
         name: "NoArch",
-        source: "user",
+        source: "mine",
         description: "d",
         arch: "unknown-arch",
         thumbnailPath: null,
@@ -341,7 +341,7 @@ describe("CreatorPanel", () => {
       {
         id: "lora-empty",
         name: "Empty",
-        source: "user",
+        source: "mine",
         arches: [],
         variantCount: 0,
         variantsReady: 0,
@@ -350,7 +350,7 @@ describe("CreatorPanel", () => {
       {
         id: "lora-many",
         name: "Many",
-        source: "user",
+        source: "mine",
         arches: ["a", "b", "c", "d", "e"],
         variantCount: 5,
         variantsReady: 3,

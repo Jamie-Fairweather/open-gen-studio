@@ -40,7 +40,6 @@ import { CONTROLNET_STRENGTH_DEFAULT } from "@/lib/controlnet"
 import { notifyHostError } from "@/lib/host-error"
 import { notifyError, notifyInfo } from "@/lib/notify"
 import { createTestStudioStore } from "@/test/create-test-store"
-import { studioRefs } from "../studio-refs"
 
 /** A store ready to Generate with Blueprint `bp1` of `arch`. */
 function readyStore(arch = "sdxl") {
@@ -68,7 +67,6 @@ function pngFile(name = "pose.png") {
 beforeEach(() => {
   vi.clearAllMocks()
   host.isTauri.mockReturnValue(true)
-  studioRefs.navigateTab = vi.fn()
 })
 
 describe("ControlNet in the studio store", () => {

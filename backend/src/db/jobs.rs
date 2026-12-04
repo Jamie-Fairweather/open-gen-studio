@@ -585,7 +585,7 @@ pub(crate) mod tests {
     #[test]
     fn job_kind_is_stored_and_sent_as_the_same_text() {
         let t = temp_db();
-        for kind in [JobKind::Generate, JobKind::PromptTool, JobKind::Upscale] {
+        for kind in [JobKind::Generate, JobKind::PromptTools, JobKind::Upscale] {
             let id = t.db.create_job(kind, "{}").unwrap().id;
             let stored: String =
                 t.db.conn
@@ -656,7 +656,7 @@ pub(crate) mod tests {
     fn the_queue_runs_in_queue_order_one_at_a_time_from_the_db() {
         let t = temp_db();
         let a = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
-        let b = t.db.create_job(JobKind::PromptTool, "{}").unwrap().id;
+        let b = t.db.create_job(JobKind::PromptTools, "{}").unwrap().id;
         let c = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
         // Waiting jobs reordered behind the head.
         t.db.set_queue_orders(&[c.clone(), a.clone(), b.clone()])

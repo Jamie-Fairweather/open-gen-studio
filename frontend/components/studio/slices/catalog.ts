@@ -1,22 +1,19 @@
 import type { Dispatch, SetStateAction } from "react"
 import type { StateCreator } from "zustand"
 import {
-  deleteUserLora as hostDeleteUserLora,
-  listBlueprints as hostListBlueprints,
-  listLoras as hostListLoras,
+  listBlueprints,
   type Blueprint,
   type BlueprintDetail,
   type LoraPack,
   type UpscaleModelInfo,
 } from "@/lib/host"
-import { isInstalled } from "@/lib/blueprint-helpers"
 import {
   persistPreferredBlueprint,
   pickBlueprint,
 } from "@/lib/blueprint-session/pick"
 import { notifyHostError } from "@/lib/host-error"
 import type { StudioStore } from "../studio-store-types"
-import { studioRefs } from "../studio-refs"
+import { pushStudioPath } from "../studio-router"
 import { applySet } from "./helpers"
 
 /**
@@ -63,10 +60,6 @@ export type CatalogSlice = {
   setSizesProbing: Dispatch<SetStateAction<boolean>>
   /** Opens the Creator tab pre-loaded to edit an existing blueprint. */
   openCreatorEdit: (id: string) => void
-  listLoras: typeof hostListLoras
-  listBlueprints: typeof hostListBlueprints
-  deleteUserLora: typeof hostDeleteUserLora
-  isInstalled: typeof isInstalled
 }
 
 /** Zustand slice: blueprint catalog, LoRA packs, upscalers, and Creator edit navigation. */
@@ -109,7 +102,7 @@ export const createCatalogSlice: StateCreator<
 
   reloadBlueprints: async () => {
     try {
-      const bps = await hostListBlueprints()
+      const bps = await listBlueprints()
       set({ blueprints: bps, blueprintsLoaded: true, blueprintsError: null })
       return true
     } catch (e) {
@@ -125,11 +118,7 @@ export const createCatalogSlice: StateCreator<
     set((s) => ({ selectedId: applySet(s.selectedId, next) })),
 
   setLoraPacks: (next) =>
-    set((s) => {
-      const loraPacks = applySet(s.loraPacks, next)
-      studioRefs.loraPacks = loraPacks
-      return { loraPacks }
-    }),
+    set((s) => ({ loraPacks: applySet(s.loraPacks, next) })),
 
   setDetail: (next) => set((s) => ({ detail: applySet(s.detail, next) })),
 
@@ -153,11 +142,6 @@ export const createCatalogSlice: StateCreator<
 
   openCreatorEdit: (id) => {
     get().setEditBlueprintId(id)
-    studioRefs.pushPath(`/creator?edit=${id}`)
+    pushStudioPath(`/creator?edit=${id}`)
   },
-
-  listLoras: hostListLoras,
-  listBlueprints: hostListBlueprints,
-  deleteUserLora: hostDeleteUserLora,
-  isInstalled,
 })

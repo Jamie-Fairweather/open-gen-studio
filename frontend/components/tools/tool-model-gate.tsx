@@ -4,7 +4,7 @@ import { DownloadIcon } from "lucide-react"
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { isPromptToolsJob } from "@/lib/catalog-install"
 import { useStudioStore } from "@/components/studio/store"
-import { DownloadActiveJob } from "@/components/libraries/download-active-job"
+import { DownloadActiveJob } from "@/components/catalog/download-active-job"
 import { ToolSurface } from "@/components/tools/tool-shell"
 import { SectionLabel } from "@/components/shell/section-label"
 import { Button } from "@/components/ui/button"
@@ -12,11 +12,11 @@ import { Spinner } from "@/components/ui/spinner"
 import {
   cancelDownload,
   isTauri,
-  listPromptToolWeights,
+  listPromptToolsWeights,
   pauseDownload,
   resumeDownload,
   type DownloadJobView,
-  type PromptToolWeightInfo,
+  type PromptToolsWeightInfo,
 } from "@/lib/host"
 import { explainError } from "@/lib/explain-error"
 import { notifyHostError } from "@/lib/host-error"
@@ -55,7 +55,7 @@ function findPromptToolsJob(
 }
 
 /**
- * Track prompt-tool weight readiness and the shared install job. Tool UI stays locked until
+ * Track Prompt Tools weight readiness and the shared install job. Tool UI stays locked until
  * ready. The answer is kept in the store, so a later visit shows the tool at once while a
  * quiet re-check runs; only the very first check shows "Checking model…".
  */
@@ -65,15 +65,15 @@ export function useToolModelGate(providerId: string) {
   const beginPromptToolsInstall = useStudioStore(
     (s) => s.beginPromptToolsInstall
   )
-  const weights = useStudioStore((s) => s.promptToolWeights)
-  const setWeights = useStudioStore((s) => s.setPromptToolWeights)
+  const weights = useStudioStore((s) => s.promptToolsWeights)
+  const setWeights = useStudioStore((s) => s.setPromptToolsWeights)
   const [installError, setInstallError] = useState<string | null>(null)
   // The failed download the user already answered with Install, so its error goes away
   // while the new job is being queued.
   const [retriedJobId, setRetriedJobId] = useState<string | null>(null)
   const [checkFailed, setCheckFailed] = useState(false)
 
-  const weight: PromptToolWeightInfo | null = weights
+  const weight: PromptToolsWeightInfo | null = weights
     ? (weights.find((w) => w.provider === providerId) ?? weights[0] ?? null)
     : null
   // Only before the first answer; a failed first check shows its error instead.
@@ -85,7 +85,7 @@ export function useToolModelGate(providerId: string) {
       return
     }
     try {
-      setWeights(await listPromptToolWeights())
+      setWeights(await listPromptToolsWeights())
     } catch (e) {
       setCheckFailed(true)
       setInstallError(plainError(e, "Couldn't check the model"))
@@ -210,7 +210,7 @@ function ToolModelGatePanel({
 }: {
   toolLabel: string
   phase: ToolModelPhase
-  weight: PromptToolWeightInfo | null
+  weight: PromptToolsWeightInfo | null
   job: DownloadJobView | null
   speedBps: number
   installError: string | null

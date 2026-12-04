@@ -1,9 +1,9 @@
 "use client"
 
-import { OnboardingInstallProgress } from "@/components/shell/onboarding-install-progress"
+import { FirstRunInstallProgress } from "@/components/shell/first-run-install-progress"
 import { useStudioStore } from "@/components/studio/store"
 import { Button } from "@/components/ui/button"
-import { OnboardingStepFrame, useStageBusy } from "./step-frame"
+import { FirstRunStepFrame, useStageBusy } from "./step-frame"
 
 /**
  * Install step: ComfyUI then the picked Blueprint download, with Retry on failure. The
@@ -70,7 +70,7 @@ export function InstallStep({
   }
 
   return (
-    <OnboardingStepFrame
+    <FirstRunStepFrame
       step="install"
       title={paused ? `${title} (paused)` : title}
       onBack={onChangeBlueprint}
@@ -79,7 +79,7 @@ export function InstallStep({
       primary={primary()}
     >
       <div className="flex flex-col items-center">
-        <OnboardingInstallProgress
+        <FirstRunInstallProgress
           snapshot={snapshot}
           blueprintId={blueprintId}
           comfyReady={comfyReady}
@@ -90,6 +90,6 @@ export function InstallStep({
           hideRetry
         />
       </div>
-    </OnboardingStepFrame>
+    </FirstRunStepFrame>
   )
 }

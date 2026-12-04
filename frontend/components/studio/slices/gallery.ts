@@ -52,7 +52,6 @@ import { blueprintSession } from "@/lib/blueprint-session/state"
 import { notify, notifyDismiss, notifyInfo, notifySuccess } from "@/lib/notify"
 import { isDeletePending, scheduleUndoableDelete } from "@/lib/undo-delete"
 import type { StudioStore } from "../studio-store-types"
-import { studioRefs } from "../studio-refs"
 import {
   selectCanStepStage,
   selectStageItem,
@@ -389,8 +388,6 @@ export const createGallerySlice: StateCreator<
     // A late host event (e.g. thumb backfill) must not resurrect an image
     // that is waiting out its Undo window.
     if (isDeletePending(galleryDeleteKey(item.id))) return
-    studioRefs.livePreviewSrc = null
-    studioRefs.pendingPreviewSrc = null
     set((s) => {
       const gallery = s.gallery.some((x) => x.id === item.id)
         ? s.gallery

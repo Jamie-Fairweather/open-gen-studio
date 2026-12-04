@@ -2,7 +2,7 @@
 //! run makes before it submits (ComfyUI up to date, its nodes loaded). A run never installs.
 
 use super::types::{
-    PromptToolWeightInfo, QWENVL_HF_FILES, QWENVL_HF_REPO, QWENVL_HF_REVISION, QWENVL_MODEL_ID,
+    PromptToolsWeightInfo, QWENVL_HF_FILES, QWENVL_HF_REPO, QWENVL_HF_REVISION, QWENVL_MODEL_ID,
     QWENVL_MODEL_NAME, QWENVL_PROVIDER_IDS,
 };
 use crate::comfy::supervisor::StartReason;
@@ -40,7 +40,7 @@ pub(crate) fn emit_progress(
 /// Report a tool run's step on `jobs://progress`, under its own job id, so the screens show
 /// it on the tool that started the job (not whichever tool happens to be busy).
 pub(crate) fn report_run(app: &AppHandle, job_id: &str, stage: JobStage, message: &str) {
-    let _ = JobProgress::new(job_id, JobKind::PromptTool, stage, message).emit(app);
+    let _ = JobProgress::new(job_id, JobKind::PromptTools, stage, message).emit(app);
 }
 
 /// Report a failed Prompt Tools install (the download job's error) to the tools screens.
@@ -136,19 +136,19 @@ fn qwenvl_deps_ready(app: &AppHandle) -> bool {
         .is_ok_and(|root| comfy::pip_deps_current(&root, &root.join(QWENVL_DEPS_MARKER)))
 }
 
-pub fn list_weights(app: &AppHandle) -> Result<Vec<PromptToolWeightInfo>, String> {
+pub fn list_weights(app: &AppHandle) -> Result<Vec<PromptToolsWeightInfo>, String> {
     let ready = qwenvl_ready(app);
     let name = "Qwen3-VL-8B Instruct (4-bit)".to_string();
     // Per-tool rows (shared weights today) so each tool can gate on its own provider id.
     Ok(vec![
-        PromptToolWeightInfo {
+        PromptToolsWeightInfo {
             id: "image-to-prompt".into(),
             name: name.clone(),
             description: "Required for Image to Prompt".into(),
             ready,
             provider: "qwenvl".into(),
         },
-        PromptToolWeightInfo {
+        PromptToolsWeightInfo {
             id: "prompt-enhance".into(),
             name,
             description: "Required for Prompt Enhancer".into(),

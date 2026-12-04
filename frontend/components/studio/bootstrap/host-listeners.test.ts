@@ -319,7 +319,7 @@ describe("registerHostListeners", () => {
     })
     cbs.jobProgress.emit({
       jobId: "tool",
-      kind: "prompt-tool",
+      kind: "prompt-tools",
       stage: "run",
       message: "m",
     })
@@ -541,7 +541,7 @@ describe("registerHostListeners", () => {
       seq: 1,
       items: [
         { kind: "generate", status: "running", jobId: "gen" },
-        { kind: "prompt-tool", status: "queued", jobId: "pe" },
+        { kind: "prompt-tools", status: "queued", jobId: "pe" },
       ],
     })
     store.setState({
@@ -568,7 +568,7 @@ describe("registerHostListeners", () => {
     // Tool events of every kind: none may touch the generate lane or say
     // "Generation failed" / "Cancelled".
     const tool = (jobId: string, stage: string, message = "") =>
-      cbs.jobProgress.emit({ jobId, kind: "prompt-tool", stage, message })
+      cbs.jobProgress.emit({ jobId, kind: "prompt-tools", stage, message })
     tool("pe", "start", "Preparing Prompt Enhancer…")
     tool("tip-early", "error", "boom")
     tool("restored", "cancelled", "Cancelled")

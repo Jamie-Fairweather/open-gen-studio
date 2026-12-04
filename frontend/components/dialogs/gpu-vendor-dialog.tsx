@@ -12,7 +12,7 @@ import {
   DialogPopup,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { OptionCard } from "@/components/shell/onboarding/option-card"
+import { OptionCard } from "@/components/shell/first-run/option-card"
 import { SectionLabel } from "@/components/shell/section-label"
 import { explainError } from "@/lib/explain-error"
 import type { GpuAdapter, GpuVendor } from "@/lib/host"

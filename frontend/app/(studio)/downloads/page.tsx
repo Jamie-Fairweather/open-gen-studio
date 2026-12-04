@@ -1,8 +1,8 @@
 "use client"
 
 import { TriangleAlertIcon } from "lucide-react"
-import { DownloadsPanel } from "@/components/libraries"
-import { friendlyInstallStatus } from "@/components/libraries/download-progress"
+import { DownloadsPanel } from "@/components/catalog"
+import { friendlyInstallStatus } from "@/components/catalog/download-progress"
 import { useStudioStore } from "@/components/studio/store"
 import {
   Alert,

@@ -13,7 +13,6 @@ const stage = {
     path: string
     metadataJson?: string
   } | null,
-  gallerySrc: (p: string) => `asset://${p}`,
   stageDims: { width: 512, height: 512 },
   studioLabel: "Image",
   setLightboxOpen: vi.fn(),
@@ -22,7 +21,6 @@ const stage = {
   stageInsetRight: 0,
   showAdvancedRail: true,
   showGalleryRail: true,
-  sideRailWidth: 320,
   showLiveGhost: true,
   followLive: false,
   enterFollowLive: vi.fn(),
@@ -41,6 +39,9 @@ const stage = {
   showLiveVariation: vi.fn(),
 }
 
+/** The selected Blueprint; `modelsReady` below `modelCount` reads as not installed. */
+const selected = { id: "bp1", modelCount: 1, modelsReady: 0 }
+
 const advanced = {
   open: true,
   setOpen: vi.fn((fn) => (typeof fn === "function" ? fn(false) : fn)),
@@ -50,7 +51,6 @@ const advanced = {
   setLoraStack: vi.fn(),
   setLoraPickerOpen: vi.fn(),
   beginLoraInstall: vi.fn(async () => {}),
-  isInstalled: vi.fn(() => false),
   upscaleEnabled: false,
   setUpscaleEnabled: vi.fn(),
   upscaleModelId: "m1",
@@ -122,7 +122,7 @@ vi.mock("./use-rails-fit-window", () => ({ useRailsFitWindow }))
 vi.mock("./use-advanced-rail-props", () => ({
   useAdvancedRailProps: () => ({
     studioTab: railTab,
-    selected: { id: "bp1" },
+    selected,
     advanced,
     controlNet,
     advancedControls: [],
@@ -269,7 +269,12 @@ vi.mock("./media-stage", () => ({
     </button>
   ),
 }))
+vi.mock("@/lib/host", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/host")>()),
+  gallerySrc: (p: string) => `asset://${p}`,
+}))
 vi.mock("@/components/shell", () => ({
+  SIDE_RAIL_WIDTH: "320px",
   SideRailHandle: ({
     children,
     onClick,
@@ -314,7 +319,7 @@ describe("MediaWorkspace", () => {
     gallery.open = true
     gallery.hasMore = false
     gallery.total = 1
-    advanced.isInstalled = vi.fn(() => false)
+    selected.modelsReady = 0
     advanced.controlValues = { width: 512, height: 512 }
     stage.batchSlots = []
     stage.showVariationsGrid = false
@@ -470,7 +475,7 @@ describe("MediaWorkspace", () => {
     stage.stageSrc = null
     stage.previewItem = null
     advanced.controlValues = { width: Number.NaN, height: Number.NaN }
-    advanced.isInstalled = vi.fn(() => true)
+    selected.modelsReady = 1
     cleanup()
     const rMinimal = render(<MediaWorkspace />)
     expect(rMinimal.queryByText("install-lora")).toBeNull()

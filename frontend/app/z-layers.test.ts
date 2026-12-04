@@ -18,7 +18,7 @@ function zLayers(): Record<string, number> {
 describe("z-index layers", () => {
   it("puts toasts above every full-screen overlay", () => {
     const z = zLayers()
-    for (const overlay of ["onboarding", "startup", "data-move"]) {
+    for (const overlay of ["first-run", "startup", "data-move"]) {
       expect(z[overlay], overlay).toBeTypeOf("number")
       expect(z.toast, `toast above ${overlay}`).toBeGreaterThan(z[overlay]!)
     }
@@ -26,12 +26,12 @@ describe("z-index layers", () => {
 
   it("keeps the splash above setup so it can hand off without a flash", () => {
     const z = zLayers()
-    expect(z.startup).toBeGreaterThan(z.onboarding!)
+    expect(z.startup).toBeGreaterThan(z["first-run"]!)
   })
 
   it("shows the crash screen over every overlay but under toasts", () => {
     const z = zLayers()
-    for (const overlay of ["onboarding", "startup", "data-move"]) {
+    for (const overlay of ["first-run", "startup", "data-move"]) {
       expect(z.crash, overlay).toBeGreaterThan(z[overlay]!)
     }
     expect(z.toast).toBeGreaterThan(z.crash!)
@@ -39,7 +39,7 @@ describe("z-index layers", () => {
 
   it("opens the right-click menu above overlays and toasts", () => {
     const z = zLayers()
-    for (const layer of ["onboarding", "startup", "data-move", "toast"]) {
+    for (const layer of ["first-run", "startup", "data-move", "toast"]) {
       expect(z["context-menu"], layer).toBeGreaterThan(z[layer]!)
     }
   })

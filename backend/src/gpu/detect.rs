@@ -9,7 +9,7 @@ use super::portable::{nvidia_variant_for, primary_adapter};
 use super::support::{is_integrated, pick_vendor, unsupported_reason};
 use super::types::{GpuAdapter, GpuInfo, GpuVendor};
 
-/// Probes must not hang install/onboarding (VMs / broken nvidia-smi are common).
+/// Probes must not hang install/first-run (VMs / broken nvidia-smi are common).
 const PROBE_TIMEOUT: Duration = Duration::from_secs(12);
 
 /// This launch's detection result; GPUs don't change while the app runs.

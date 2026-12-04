@@ -12,7 +12,7 @@ use crate::generate::{self, GenerateOutput};
 use crate::ipc::{
     GenerateParams, JobProgress, JobStage, JobStopRequest, JobUpdated, UpscaleImageParams,
 };
-use crate::prompt_tools::{self, PromptToolResult, RunImageToPromptArgs, RunPromptEnhanceArgs};
+use crate::prompt_tools::{self, PromptToolsResult, RunImageToPromptArgs, RunPromptEnhanceArgs};
 use serde_json::Value;
 use std::any::Any;
 use std::cell::Cell;
@@ -26,7 +26,7 @@ pub(super) enum JobOutput {
     /// missing).
     Images(GenerateOutput),
     /// Prompt Tools: the prompt it wrote.
-    Prompt(PromptToolResult),
+    Prompt(PromptToolsResult),
 }
 
 /// How a run ended, which decides the job's final status. The worker records it; Pause and
@@ -192,7 +192,7 @@ fn dispatch(app: &AppHandle, job: &Job, cancel: &CancelToken) -> Result<JobOutpu
             )
             .map(JobOutput::Images)
         }
-        JobKind::PromptTool => {
+        JobKind::PromptTools => {
             if let Ok(args) = serde_json::from_str::<RunImageToPromptArgs>(&job.params_json) {
                 return prompt_tools::run_image_to_prompt(
                     app,
@@ -217,7 +217,7 @@ fn dispatch(app: &AppHandle, job: &Job, cancel: &CancelToken) -> Result<JobOutpu
                 )
                 .map(JobOutput::Prompt);
             }
-            Err("prompt-tool job has unrecognized params".into())
+            Err("Prompt Tools job has unrecognized params".into())
         }
     }
 }
@@ -283,7 +283,7 @@ fn finish(app: &AppHandle, job: &Job, ending: Ending<JobOutput>) {
 fn save_prompt_result(
     db: &std::sync::Mutex<Db>,
     job: &Job,
-    result: &PromptToolResult,
+    result: &PromptToolsResult,
 ) -> Option<Job> {
     let mut params: Value =
         serde_json::from_str(&job.params_json).unwrap_or_else(|_| serde_json::json!({}));

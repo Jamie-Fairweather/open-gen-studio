@@ -1,10 +1,12 @@
 import { commands } from "@/lib/generated/bindings"
 import { invokeWithImage } from "./raw-image"
-import type { Job, PromptToolWeightInfo } from "./types"
+import type { Job, PromptToolsWeightInfo } from "./types"
 
-/** Catalog of prompt-tool weight files and readiness via `list_prompt_tool_weights`. */
-export async function listPromptToolWeights(): Promise<PromptToolWeightInfo[]> {
-  return commands.listPromptToolWeights()
+/** Catalog of Prompt Tools weight files and readiness via `list_prompt_tools_weights`. */
+export async function listPromptToolsWeights(): Promise<
+  PromptToolsWeightInfo[]
+> {
+  return commands.listPromptToolsWeights()
 }
 
 /** Enqueue a prompt-tools provider install via `ensure_prompt_tools_provider` (Download Manager). */

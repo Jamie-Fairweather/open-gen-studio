@@ -210,7 +210,7 @@ mod tests {
         ] {
             assert!(retry_params(&job(JobKind::Generate, status, PARAMS)).is_err());
         }
-        assert!(retry_params(&job(JobKind::PromptTool, JobStatus::Failed, PARAMS)).is_err());
+        assert!(retry_params(&job(JobKind::PromptTools, JobStatus::Failed, PARAMS)).is_err());
         assert!(retry_params(&job(JobKind::Generate, JobStatus::Failed, "{}")).is_err());
         assert!(retry_params(&job(JobKind::Upscale, JobStatus::Completed, UPSCALE)).is_err());
         assert!(retry_params(&job(JobKind::Upscale, JobStatus::Failed, PARAMS)).is_err());

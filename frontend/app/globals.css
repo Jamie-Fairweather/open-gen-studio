@@ -179,7 +179,7 @@
  * ~300ms) is higher.
  */
 :root {
-  --z-onboarding: 120;
+  --z-first-run: 120;
   --z-startup: 130;
   --z-data-move: 200;
   --z-crash: 250;

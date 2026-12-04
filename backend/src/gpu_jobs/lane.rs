@@ -315,7 +315,7 @@ mod tests {
     #[test]
     fn one_job_runs_at_a_time_in_queue_order() {
         let lane = Lane::new();
-        let (t, ids) = shared_db_with(&[JobKind::Generate, JobKind::PromptTool]);
+        let (t, ids) = shared_db_with(&[JobKind::Generate, JobKind::PromptTools]);
         let db = &t.db;
 
         let (first, _) = lane.take_next(db).unwrap();
@@ -327,7 +327,7 @@ mod tests {
         lane.finish(&first.id);
         let (second, _) = lane.take_next(db).unwrap();
         assert_eq!(second.id, ids[1]);
-        assert_eq!(lane.running_kind(), Some(JobKind::PromptTool));
+        assert_eq!(lane.running_kind(), Some(JobKind::PromptTools));
     }
 
     #[test]

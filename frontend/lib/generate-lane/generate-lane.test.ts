@@ -201,11 +201,11 @@ describe("finishGenerateLane", () => {
         jobId: "b",
         queue: [
           item({ jobId: "b", kind: "generate" }),
-          item({ jobId: "t", kind: "prompt-tool" }),
+          item({ jobId: "t", kind: "prompt-tools" }),
         ],
       })
     ).toEqual({
-      queue: [item({ jobId: "t", kind: "prompt-tool" })],
+      queue: [item({ jobId: "t", kind: "prompt-tools" })],
       clearPreview: true,
     })
   })
@@ -228,7 +228,7 @@ describe("gpuLaneHolder", () => {
   it("finds the running or paused Job of any kind", () => {
     const waiting = item({ jobId: "q", kind: "generate" })
     expect(gpuLaneHolder([waiting])).toBeUndefined()
-    const paused = item({ jobId: "p", kind: "prompt-tool", status: "paused" })
+    const paused = item({ jobId: "p", kind: "prompt-tools", status: "paused" })
     expect(gpuLaneHolder([paused, waiting])).toBe(paused)
     const running = item({ jobId: "r", kind: "generate", status: "running" })
     expect(gpuLaneHolder([running, waiting])).toBe(running)
@@ -257,13 +257,13 @@ describe("readGenerateLane", () => {
     // Waiting behind another kind of job (running or paused) is still queued.
     expect(
       readGenerateLane([
-        item({ jobId: "t", kind: "prompt-tool", status: "paused" }),
+        item({ jobId: "t", kind: "prompt-tools", status: "paused" }),
         item({ jobId: "q", kind: "generate" }),
       ])
     ).toEqual({ state: "queued", jobId: null })
     expect(
       readGenerateLane([
-        item({ jobId: "t", kind: "prompt-tool", status: "running" }),
+        item({ jobId: "t", kind: "prompt-tools", status: "running" }),
       ])
     ).toEqual({ state: "idle", jobId: null })
     expect(readGenerateLane([])).toEqual({ state: "idle", jobId: null })
@@ -274,7 +274,7 @@ describe("an upscale of a gallery image", () => {
   it("runs on the generate lane, like a generate", () => {
     expect(onGenerateLane("generate")).toBe(true)
     expect(onGenerateLane("upscale")).toBe(true)
-    expect(onGenerateLane("prompt-tool")).toBe(false)
+    expect(onGenerateLane("prompt-tools")).toBe(false)
 
     const upscale = item({ jobId: "u", kind: "upscale", status: "running" })
     expect(readGenerateLane([upscale])).toEqual({
@@ -506,7 +506,7 @@ describe("planGenerateJobUpdate", () => {
     expect(
       planGenerateJobUpdate({
         id: "j",
-        kind: "prompt-tool",
+        kind: "prompt-tools",
         status: "completed",
       })
     ).toEqual({ action: "prune" })

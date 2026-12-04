@@ -1,7 +1,6 @@
 import type { Dispatch, SetStateAction } from "react"
 import type { StateCreator } from "zustand"
 import {
-  gallerySrc,
   setSetting,
   type JobQueueItem,
   type JobQueueSnapshot,
@@ -9,10 +8,12 @@ import {
   type StudioTab,
   type ToolsHandoff,
 } from "@/lib/host"
-import { SIDE_RAIL_WIDTH } from "@/components/shell/side-rail"
-import { SETTING_FIRST_RUN_COMPLETE, SETTING_ONBOARDING } from "@/lib/first-run"
+import {
+  SETTING_FIRST_RUN_COMPLETE,
+  SETTING_FIRST_RUN_STATE,
+} from "@/lib/first-run"
 import type { StudioStore } from "../studio-store-types"
-import { studioRefs } from "../studio-refs"
+import { pushStudioPath } from "../studio-router"
 import {
   applySet,
   SETTING_ADVANCED_OPEN,
@@ -74,10 +75,10 @@ export type UiSlice = {
    */
   sessionLoaded: boolean
   /**
-   * True while OnboardingOverlay is covering the studio. Startup waits for
-   * this when first-run onboarding is required so the core UI never flashes.
+   * True while FirstRunOverlay is covering the studio. Startup waits for
+   * this when first-run is required so the core UI never flashes.
    */
-  onboardingCoverReady: boolean
+  firstRunCoverReady: boolean
   /**
    * The saved first-run flag: the only gate for the first-run wizard. `null` until
    * startup has read settings, so nothing decides on a guess.
@@ -109,7 +110,7 @@ export type UiSlice = {
   setStageView: Dispatch<SetStateAction<StageView>>
   setStartupHydrated: Dispatch<SetStateAction<boolean>>
   setSessionLoaded: Dispatch<SetStateAction<boolean>>
-  setOnboardingCoverReady: Dispatch<SetStateAction<boolean>>
+  setFirstRunCoverReady: Dispatch<SetStateAction<boolean>>
   setFirstRunComplete: Dispatch<SetStateAction<boolean | null>>
   /** Finish first-run for good: save the flag and drop the wizard's saved progress. */
   markFirstRunComplete: () => Promise<void>
@@ -125,8 +126,6 @@ export type UiSlice = {
   consumeToolsHandoff: () => ToolsHandoff | null
   openImageToPrompt: (handoff?: ToolsHandoff) => void
   openPromptEnhancer: (handoff?: ToolsHandoff) => void
-  gallerySrc: typeof gallerySrc
-  SIDE_RAIL_WIDTH: typeof SIDE_RAIL_WIDTH
 }
 
 /** Zustand slice: chrome, rails, job-queue pulse, and Tools handoff navigation. */
@@ -152,7 +151,7 @@ export const createUiSlice: StateCreator<StudioStore, [], [], UiSlice> = (
   stageView: "single",
   startupHydrated: false,
   sessionLoaded: false,
-  onboardingCoverReady: false,
+  firstRunCoverReady: false,
   firstRunComplete: null,
   queuePulseToken: 0,
   lastQueuedJobId: null,
@@ -173,7 +172,7 @@ export const createUiSlice: StateCreator<StudioStore, [], [], UiSlice> = (
   },
 
   navigateTab: (tab) => {
-    studioRefs.navigateTab(tab)
+    pushStudioPath(`/${tab}`)
   },
 
   setDesktop: (next) => set((s) => ({ desktop: applySet(s.desktop, next) })),
@@ -219,9 +218,9 @@ export const createUiSlice: StateCreator<StudioStore, [], [], UiSlice> = (
     set((s) => ({ startupHydrated: applySet(s.startupHydrated, next) })),
   setSessionLoaded: (next) =>
     set((s) => ({ sessionLoaded: applySet(s.sessionLoaded, next) })),
-  setOnboardingCoverReady: (next) =>
+  setFirstRunCoverReady: (next) =>
     set((s) => ({
-      onboardingCoverReady: applySet(s.onboardingCoverReady, next),
+      firstRunCoverReady: applySet(s.firstRunCoverReady, next),
     })),
 
   setFirstRunComplete: (next) =>
@@ -230,15 +229,11 @@ export const createUiSlice: StateCreator<StudioStore, [], [], UiSlice> = (
     set({ firstRunComplete: true })
     // Flag first: if only it saves, the next launch still skips the wizard.
     await setSetting(SETTING_FIRST_RUN_COMPLETE, "1").catch(() => {})
-    await setSetting(SETTING_ONBOARDING, "").catch(() => {})
+    await setSetting(SETTING_FIRST_RUN_STATE, "").catch(() => {})
   },
 
   setToolsHandoff: (next) =>
-    set((s) => {
-      const toolsHandoff = applySet(s.toolsHandoff, next)
-      studioRefs.toolsHandoff = toolsHandoff
-      return { toolsHandoff }
-    }),
+    set((s) => ({ toolsHandoff: applySet(s.toolsHandoff, next) })),
 
   setJobQueue: (next) => set((s) => ({ jobQueue: applySet(s.jobQueue, next) })),
 
@@ -249,20 +244,14 @@ export const createUiSlice: StateCreator<StudioStore, [], [], UiSlice> = (
   },
 
   consumeToolsHandoff: () => {
-    const current = studioRefs.toolsHandoff
-    if (current) {
-      studioRefs.toolsHandoff = null
-      set({ toolsHandoff: null })
-    }
+    const current = get().toolsHandoff
+    if (current) set({ toolsHandoff: null })
     return current
   },
 
   openImageToPrompt: (handoff) => {
-    if (handoff) {
-      studioRefs.toolsHandoff = handoff
-      set({ toolsHandoff: handoff })
-    }
-    studioRefs.pushPath("/tools/image-to-prompt")
+    if (handoff) set({ toolsHandoff: handoff })
+    pushStudioPath("/tools/image-to-prompt")
   },
 
   openPromptEnhancer: (handoff) => {
@@ -271,12 +260,8 @@ export const createUiSlice: StateCreator<StudioStore, [], [], UiSlice> = (
       // mounts.
       get().seedPromptEnhance(handoff.prompt)
     } else if (handoff) {
-      studioRefs.toolsHandoff = handoff
       set({ toolsHandoff: handoff })
     }
-    studioRefs.pushPath("/tools/prompt-enhancer")
+    pushStudioPath("/tools/prompt-enhancer")
   },
-
-  gallerySrc,
-  SIDE_RAIL_WIDTH,
 })

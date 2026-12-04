@@ -1,13 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { Blueprint, BlueprintDetail, StudioTab } from "@/lib/host"
+import type {
+  Blueprint,
+  BlueprintDetail,
+  LoraPack,
+  StudioTab,
+} from "@/lib/host"
 import { blueprintSession } from "@/lib/blueprint-session/state"
-import { studioRefs } from "@/components/studio/studio-refs"
 import type { DetailLoad } from "@/components/studio/slices/catalog"
 import type { StudioSessionV1 } from "@/components/studio/slices/session-persist"
 import { makeBlueprint } from "@/test/fixtures"
 
-const setAspectId = vi.fn()
-const setSideLength = vi.fn()
+// The size setters write through, as the store's do: the size fallbacks read it back.
+const setAspectId = vi.fn((next: string) => {
+  state.aspectId = next
+})
+const setSideLength = vi.fn((next: number) => {
+  state.sideLength = next
+})
 const setDetail = vi.fn()
 const setControlValues = vi.fn()
 const setPrompt = vi.fn()
@@ -44,6 +53,9 @@ const state = {
   setDetailLoad,
   setSelectedId,
   controlValues: {} as Record<string, unknown>,
+  aspectId: "1:1",
+  sideLength: 1024,
+  loraPacks: [] as LoraPack[],
   startupHydrated: false,
   blueprintsLoaded: true,
   galleryLoaded: true,
@@ -90,6 +102,7 @@ import {
   defaultsFromBlueprintDetail,
   failBlueprintDetailLoad,
 } from "./bootstrap-helpers"
+import { setStartupCatalogReady } from "./startup-hydrate"
 
 function detail(partial: Partial<BlueprintDetail> = {}): BlueprintDetail {
   return {
@@ -97,6 +110,7 @@ function detail(partial: Partial<BlueprintDetail> = {}): BlueprintDetail {
     name: "BP",
     category: "image",
     description: "",
+    source: "official",
     runtime: "comfy",
     minimumVramGb: null,
     modelCount: 1,
@@ -136,31 +150,23 @@ beforeEach(() => {
   blueprintSession.pendingSession = null
   blueprintSession.controlValuesByBlueprintId = {}
   blueprintSession.forceDefaultsId = null
-  studioRefs.aspectId = "1:1"
-  studioRefs.sideLength = 1024
-  studioRefs.loraPacks = []
+  state.aspectId = "1:1"
+  state.sideLength = 1024
+  state.loraPacks = []
   blueprintSession.suppressImagePersist = true
-  studioRefs.startupCatalogReady = true
+  setStartupCatalogReady(true)
 })
 
 describe("applySyncedSizeFromValues", () => {
-  it("syncs aspect/side or returns null", () => {
-    expect(
-      applySyncedSizeFromValues(
-        state as never,
-        { width: "x" },
-        {
-          persistToRefs: false,
-        }
-      )
-    ).toBeNull()
-    const synced = applySyncedSizeFromValues(
-      state as never,
-      { width: 1920, height: 1080 },
-      { persistToRefs: true }
-    )
+  it("syncs aspect/side into the store or returns null", () => {
+    expect(applySyncedSizeFromValues(state as never, { width: "x" })).toBeNull()
+    expect(setAspectId).not.toHaveBeenCalled()
+    const synced = applySyncedSizeFromValues(state as never, {
+      width: 1920,
+      height: 1080,
+    })
     expect(synced).toEqual({ width: 1920, height: 1080 })
-    expect(studioRefs.aspectId).toBe("16:9")
+    expect(state.aspectId).toBe("16:9")
     expect(setAspectId).toHaveBeenCalledWith("16:9")
   })
 })
@@ -352,10 +358,10 @@ describe("applyLoadedBlueprintDetail", () => {
       })
     )
 
-    // restoredControls + non-finite size + no session → studioRefs path (75-79)
+    // restoredControls + non-finite size + no session → the store's current size
     blueprintSession.controlValuesByBlueprintId["size-refs"] = {}
-    studioRefs.aspectId = "1:1"
-    studioRefs.sideLength = 0
+    state.aspectId = "1:1"
+    state.sideLength = 0
     state.detail = detail({ id: "other2" })
     applyLoadedBlueprintDetail(
       detail({
@@ -370,12 +376,12 @@ describe("applyLoadedBlueprintDetail", () => {
       expect.objectContaining({ width: 1024, height: 1024 })
     )
 
-    // !restoredControls path uses studioRefs.sideLength || SIDE_LENGTH_DEFAULT (L83)
+    // !restoredControls path uses the store's sideLength || SIDE_LENGTH_DEFAULT
     blueprintSession.pendingRecipe = null
     blueprintSession.pendingSession = null
     blueprintSession.controlValuesByBlueprintId = {}
-    studioRefs.aspectId = "1:1"
-    studioRefs.sideLength = 0
+    state.aspectId = "1:1"
+    state.sideLength = 0
     state.detail = null
     applyLoadedBlueprintDetail(
       detail({
@@ -538,8 +544,8 @@ describe("applyLoadedBlueprintDetail", () => {
       id: "sd15",
       defaults: { width: 512, height: 512, steps: 20, cfg: 7 },
     })
-    studioRefs.aspectId = "16:9"
-    studioRefs.sideLength = 1024
+    state.aspectId = "16:9"
+    state.sideLength = 1024
     state.detail = detail({ id: "sdxl" })
     state.controlValues = { width: 1366, height: 768, seed: 5 }
     blueprintSession.forceDefaultsId = "sd15"
@@ -551,11 +557,11 @@ describe("applyLoadedBlueprintDetail", () => {
     )
     expect(setAspectId).toHaveBeenLastCalledWith("1:1")
     expect(setSideLength).toHaveBeenLastCalledWith(512)
-    expect(studioRefs.sideLength).toBe(512)
+    expect(state.sideLength).toBe(512)
 
     // First load with no pick and nothing saved: same pack size.
     state.detail = null
-    studioRefs.sideLength = 1024
+    state.sideLength = 1024
     applyLoadedBlueprintDetail(sd15)
     expect(setControlValues).toHaveBeenLastCalledWith(
       expect.objectContaining({ width: 512, height: 512 })

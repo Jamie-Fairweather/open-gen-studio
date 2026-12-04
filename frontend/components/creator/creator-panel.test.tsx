@@ -491,6 +491,19 @@ describe("CreatorPanel", () => {
     )
   })
 
+  it("says that models the user adds are the user's responsibility, on both lists", async () => {
+    const note =
+      "Models you add yourself are your responsibility: follow their license and the law."
+    render(
+      <CreatorPanel onBlueprintsChanged={vi.fn()} onEditCleared={vi.fn()} />
+    )
+    await screen.findByText("Alpha")
+    expect(screen.getByText(note)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole("tab", { name: "LoRA" }))
+    await screen.findByText("L1")
+    expect(screen.getByText(note)).toBeInTheDocument()
+  })
+
   it("ignores invalid tab values", async () => {
     render(
       <CreatorPanel onBlueprintsChanged={vi.fn()} onEditCleared={vi.fn()} />

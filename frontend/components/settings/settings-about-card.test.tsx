@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { render, screen, waitFor } from "@testing-library/react"
+import { render, screen, waitFor, within } from "@testing-library/react"
 import { notifyHostError } from "@/lib/host-error"
 import { withErrorText } from "@/test/mocks/host-error"
 import userEvent from "@testing-library/user-event"
@@ -106,6 +106,49 @@ describe("SettingsAboutCard", () => {
     expect(openExternalUrl).toHaveBeenCalledWith(
       "https://krea.ai/krea-2-licensing"
     )
+  })
+
+  it("lists where to report a problem with a model, and copies Krea's address", async () => {
+    const user = userEvent.setup()
+    const writeText = vi.fn(async () => {})
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    })
+    render(<SettingsAboutCard />)
+
+    const section = screen.getByRole("region", {
+      name: "Report a problem with a model",
+    })
+    const makers = within(section).getByRole("list", { name: "Model makers" })
+    expect(makers.textContent).toContain("Krea 2: safety@krea.ai")
+
+    await user.click(
+      within(section).getByRole("button", {
+        name: "Copy Krea 2 report address",
+      })
+    )
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith("safety@krea.ai")
+    )
+    expect(notifySuccess).toHaveBeenCalledWith("Copied")
+  })
+
+  it("points to the authorities for child abuse images", async () => {
+    const user = userEvent.setup()
+    render(<SettingsAboutCard />)
+
+    expect(
+      screen.getByText(/report them to the police or to a hotline/)
+    ).toBeTruthy()
+    await user.click(
+      screen.getByRole("button", { name: "NCMEC CyberTipline (US)" })
+    )
+    expect(openExternalUrl).toHaveBeenCalledWith("https://report.cybertip.org/")
+    await user.click(
+      screen.getByRole("button", { name: "Internet Watch Foundation (UK)" })
+    )
+    expect(openExternalUrl).toHaveBeenCalledWith("https://report.iwf.org.uk/")
   })
 
   it("uses Tauri getVersion when running in the desktop shell", async () => {

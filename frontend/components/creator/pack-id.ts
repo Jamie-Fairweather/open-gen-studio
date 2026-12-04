@@ -43,3 +43,34 @@ function hashName(text: string): string {
   }
   return (hash >>> 0).toString(36)
 }
+
+/**
+ * The free id the backend suggests when a new pack's id is taken ("… Pick another id,
+ * such as 'my-flux-2'." from `user_packs::ensure_new_id`), or null when `message`
+ * holds none.
+ */
+export function suggestedIdFromError(message: string): string | null {
+  const match = /Pick another id, such as '([a-z0-9][a-z0-9_-]*)'/.exec(message)
+  return match?.[1] ?? null
+}
+
+/** A new pack's id the backend refused as taken, and the free id it suggested. */
+export type IdSuggestion = {
+  /** The id that was refused. */
+  taken: string
+  /** A free id to use instead. */
+  suggestion: string
+}
+
+/**
+ * The suggestion to offer for a failed save of `id`, or null when the error suggests
+ * no id.
+ */
+export function idSuggestionFromError(
+  id: string,
+  error: unknown
+): IdSuggestion | null {
+  const message = error instanceof Error ? error.message : String(error)
+  const suggestion = suggestedIdFromError(message)
+  return suggestion && suggestion !== id ? { taken: id, suggestion } : null
+}

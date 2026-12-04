@@ -67,6 +67,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             blueprints::list_blueprints,
             blueprints::uninstall_blueprint,
             loras::list_loras,
+            loras::list_broken_loras,
             loras::get_lora,
             loras::uninstall_lora_variant,
             loras::save_user_lora,

@@ -7,8 +7,9 @@ import {
   LayersIcon,
   SearchIcon,
   Trash2Icon,
+  TriangleAlertIcon,
 } from "lucide-react"
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import {
   AlertDialog,
   AlertDialogClose,
@@ -37,7 +38,9 @@ import {
   loraTriggerWords,
 } from "@/lib/blueprint-helpers"
 import {
+  listBrokenLoras,
   packThumbnailSrc,
+  type BrokenLoraPack,
   type LoraPack,
   type LoraVariantInfo,
 } from "@/lib/host"
@@ -82,6 +85,30 @@ function installKey(pack: LoraPack, variant: LoraVariantInfo | null) {
   return variant ? `${pack.id}:${variant.arch}` : null
 }
 
+/**
+ * Pack folders the library leaves out (bad manifest), loaded while the picker is open
+ * and again whenever the catalog reloads, so a fixed or newly broken pack shows up.
+ */
+function useBrokenLoras(open: boolean, packs: LoraPack[]): BrokenLoraPack[] {
+  const [broken, setBroken] = useState<BrokenLoraPack[]>([])
+  useEffect(() => {
+    if (!open) return
+    let cancelled = false
+    listBrokenLoras()
+      .then((list) => {
+        if (!cancelled) setBroken(list)
+      })
+      .catch(() => {
+        // Only an extra hint: the picker works the same without it.
+        if (!cancelled) setBroken([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open, packs])
+  return broken
+}
+
 /** Catalog picker scoped to an arch: add to stack or install/uninstall files. */
 export function LoraPickerDialog({
   open,
@@ -122,6 +149,19 @@ export function LoraPickerDialog({
 
   const installed = sorted.filter((p) => isReadyForArch(p, arch))
   const notInstalled = sorted.filter((p) => !isReadyForArch(p, arch))
+
+  // A broken pack's arches are unknown, so it shows whatever arch is open.
+  const broken = useBrokenLoras(open, packs)
+  const visibleBroken = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return q
+      ? broken.filter(
+          (b) =>
+            b.folder.toLowerCase().includes(q) ||
+            b.reason.toLowerCase().includes(q)
+        )
+      : broken
+  }, [broken, query])
 
   const renderCard = (pack: LoraPack) => {
     const variant = variantForArch(pack, arch)
@@ -178,22 +218,25 @@ export function LoraPickerDialog({
           </div>
         </DialogHeader>
         <DialogPanel className="max-h-[min(70vh,640px)]">
-          {sorted.length === 0 ? (
-            <p className="py-12 text-center text-sm text-muted-foreground">
-              {arch
-                ? `No LoRA packs for ${arch}`
-                : "No LoRA packs match your search"}
-            </p>
-          ) : (
-            <div className="flex flex-col gap-8 pb-6">
-              <LoraGridSection title={catalogInstallLabel(true)}>
-                {installed.map(renderCard)}
-              </LoraGridSection>
-              <LoraGridSection title={catalogInstallLabel(false)}>
-                {notInstalled.map(renderCard)}
-              </LoraGridSection>
-            </div>
-          )}
+          <div className="flex flex-col gap-8 pb-6">
+            {sorted.length === 0 ? (
+              <p className="py-12 text-center text-sm text-muted-foreground">
+                {arch
+                  ? `No LoRA packs for ${arch}`
+                  : "No LoRA packs match your search"}
+              </p>
+            ) : (
+              <>
+                <LoraGridSection title={catalogInstallLabel(true)}>
+                  {installed.map(renderCard)}
+                </LoraGridSection>
+                <LoraGridSection title={catalogInstallLabel(false)}>
+                  {notInstalled.map(renderCard)}
+                </LoraGridSection>
+              </>
+            )}
+            <BrokenLoraSection broken={visibleBroken} />
+          </div>
         </DialogPanel>
       </DialogPopup>
 
@@ -254,6 +297,45 @@ function LoraGridSection({
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {children}
       </div>
+    </section>
+  )
+}
+
+/** Packs that can't be loaded, each with what is wrong, so they don't just vanish. */
+function BrokenLoraSection({ broken }: { broken: BrokenLoraPack[] }) {
+  if (broken.length === 0) return null
+  return (
+    <section
+      className="flex flex-col gap-3"
+      aria-label="LoRA packs that can't load"
+    >
+      <h3 className="text-sm font-medium text-muted-foreground">
+        Can&apos;t load
+      </h3>
+      <ul className="flex flex-col gap-2">
+        {broken.map((b) => (
+          <li
+            key={`${b.source}:${b.folder}`}
+            className="flex items-start gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-3"
+          >
+            <TriangleAlertIcon
+              aria-hidden
+              className="mt-0.5 size-4 shrink-0 text-destructive"
+            />
+            <div className="min-w-0 flex-1">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="truncate font-mono text-sm">{b.folder}</span>
+                <Badge variant="outline" className="shrink-0 text-[10px]">
+                  {catalogOriginLabel(b.source)}
+                </Badge>
+              </div>
+              <p className="mt-1 text-xs break-words text-muted-foreground">
+                {b.reason}
+              </p>
+            </div>
+          </li>
+        ))}
+      </ul>
     </section>
   )
 }

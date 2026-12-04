@@ -3,7 +3,12 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { isCivitaiModelPage } from "./civitai-links"
 import type { PendingThumbnail } from "./creator-thumbnail-field"
-import { cleanIdInput, slugify } from "./pack-id"
+import {
+  cleanIdInput,
+  idSuggestionFromError,
+  slugify,
+  type IdSuggestion,
+} from "./pack-id"
 import {
   defaultsForSave,
   draftDefaultsError,
@@ -84,6 +89,8 @@ export function useRecipeBlueprintForm({
     null
   )
   const [removeThumb, setRemoveThumb] = useState(false)
+  // The last id a save refused as taken, with the free id the backend suggested.
+  const [refusedId, setRefusedId] = useState<IdSuggestion | null>(null)
   const editing = Boolean(editBlueprintId)
 
   const arch = useMemo(
@@ -91,6 +98,8 @@ export function useRecipeBlueprintForm({
     [archId]
   )
   const id = editing || idTouched ? idManual : slugify(name, "blueprint")
+  // Offered only while the Id field still holds the refused id.
+  const idSuggestion = !editing && refusedId?.taken === id ? refusedId : null
 
   // Unsaved-changes tracking: compare the form with a snapshot taken when it was
   // loaded (or opened empty) and after each save.
@@ -119,6 +128,14 @@ export function useRecipeBlueprintForm({
 
   function setIdFromInput(raw: string) {
     setIdManual(cleanIdInput(raw))
+  }
+
+  /** Put the suggested free id in the Id field (Save stays a separate click). */
+  function applySuggestedId() {
+    if (!idSuggestion) return
+    setIdTouched(true)
+    setIdManual(idSuggestion.suggestion)
+    setRefusedId(null)
   }
 
   /**
@@ -320,6 +337,7 @@ export function useRecipeBlueprintForm({
       await saveBlueprint(trimmedId)
     } catch (e) {
       notifyError(e instanceof Error ? e.message : String(e), "Save failed")
+      if (!editing) setRefusedId(idSuggestionFromError(trimmedId, e))
     } finally {
       savingRef.current = false
       setBusy(false)
@@ -523,6 +541,8 @@ export function useRecipeBlueprintForm({
     id,
     setIdManual: setIdFromInput,
     setIdTouched,
+    idSuggestion,
+    applySuggestedId,
     description,
     setDescription,
     archId,

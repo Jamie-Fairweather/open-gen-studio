@@ -99,6 +99,8 @@ pub struct LoraVariantInfo {
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LoraPack {
+    /// Id the app uses for this pack: the folder id, or `official@<id>` for an Official
+    /// pack whose id a Mine pack also uses (the Mine pack keeps the plain id).
     pub id: String,
     pub name: String,
     pub description: String,
@@ -116,6 +118,18 @@ pub struct LoraPack {
     /// Absolute path to pack `thumbnail.*` when present.
     #[serde(default)]
     pub thumbnail_path: Option<String>,
+}
+
+/// A LoRA pack folder the library leaves out because its manifest can't be used.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BrokenLoraPack {
+    /// The pack's folder name (the id it would have).
+    pub folder: String,
+    /// `"official"` | `"user"`
+    pub source: String,
+    /// What is wrong with it, e.g. invalid JSON or an id that doesn't match the folder.
+    pub reason: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Type)]

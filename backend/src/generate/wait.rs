@@ -545,9 +545,18 @@ fn wait_via_ws(
                 if last_history_poll.elapsed() >= WS_HISTORY_POLL {
                     last_history_poll = Instant::now();
                     if let Ok(Some(entry)) = history_entry(port, prompt_id) {
-                        if let Ok(Some(images)) = outputs_from_history_entry(&entry) {
-                            let _ = socket.close(None);
-                            return Ok(images);
+                        // A finished prompt sends no more events, so a missed error would
+                        // otherwise sit here until the idle limit.
+                        match outputs_from_history_entry(&entry) {
+                            Ok(Some(images)) => {
+                                let _ = socket.close(None);
+                                return Ok(images);
+                            }
+                            Err(err) => {
+                                let _ = socket.close(None);
+                                return Err(err);
+                            }
+                            Ok(None) => {}
                         }
                     }
                 }

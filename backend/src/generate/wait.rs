@@ -1,23 +1,17 @@
 use crate::generate::types::ComfyImageRef;
+use crate::gpu_jobs::CancelToken;
+use crate::ipc::JobProgress;
 use serde_json::{json, Value};
-use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::net::TcpStream;
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
+use tauri_specta::Event;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{connect, Message, WebSocket};
-
-pub(crate) fn job_cancelled(cancelled: &Mutex<HashSet<String>>, job_id: &str) -> bool {
-    cancelled
-        .lock()
-        .map(|set| set.contains(job_id))
-        .unwrap_or(false)
-}
 
 pub(crate) type ComfySocket = WebSocket<MaybeTlsStream<TcpStream>>;
 
@@ -237,12 +231,11 @@ pub fn wait_for_text(
     port: u16,
     prompt_id: &str,
     timeout: Duration,
-    cancelled: &Mutex<HashSet<String>>,
-    job_id: &str,
+    cancel: &CancelToken,
 ) -> Result<String, String> {
     let started = std::time::Instant::now();
     loop {
-        if job_cancelled(cancelled, job_id) {
+        if cancel.is_cancelled() {
             return Err("cancelled".into());
         }
         if started.elapsed() > timeout {
@@ -295,12 +288,12 @@ pub fn wait_for_outputs(
     port: u16,
     prompt_id: &str,
     timeout: Duration,
-    cancelled: &Mutex<HashSet<String>>,
+    cancel: &CancelToken,
     job_id: &str,
 ) -> Result<Vec<ComfyImageRef>, String> {
     match socket {
-        Some(socket) => wait_via_ws(app, socket, port, prompt_id, timeout, cancelled, job_id),
-        None => wait_via_history(port, prompt_id, timeout, cancelled, job_id),
+        Some(socket) => wait_via_ws(app, socket, port, prompt_id, timeout, cancel, job_id),
+        None => wait_via_history(port, prompt_id, timeout, cancel),
     }
 }
 
@@ -310,7 +303,7 @@ fn wait_via_ws(
     port: u16,
     prompt_id: &str,
     timeout: Duration,
-    cancelled: &Mutex<HashSet<String>>,
+    cancel: &CancelToken,
     job_id: &str,
 ) -> Result<Vec<ComfyImageRef>, String> {
     let started = std::time::Instant::now();
@@ -320,7 +313,7 @@ fn wait_via_ws(
     let mut preview_slot: u8 = 0;
 
     loop {
-        if job_cancelled(cancelled, job_id) {
+        if cancel.is_cancelled() {
             let _ = socket.close(None);
             return Err("cancelled".into());
         }
@@ -349,14 +342,12 @@ fn wait_via_ws(
                         } else {
                             "Sampling…".into()
                         };
-                        let _ = app.emit(
-                            "jobs://progress",
-                            crate::ipc::JobProgress {
-                                step: Some(value as u32),
-                                max: Some(max as u32),
-                                ..crate::ipc::JobProgress::new(job_id, "step", message)
-                            },
-                        );
+                        let _ = JobProgress {
+                            step: Some(value as u32),
+                            max: Some(max as u32),
+                            ..JobProgress::new(job_id, "step", message)
+                        }
+                        .emit(app);
                     }
                 } else if msg_type == "execution_error"
                     && (msg_prompt.is_empty() || msg_prompt == prompt_id)
@@ -383,13 +374,11 @@ fn wait_via_ws(
             Ok(Message::Binary(bin)) => {
                 if let Some(path) = write_preview_frame(app, job_id, preview_slot, &bin) {
                     preview_slot ^= 1;
-                    let _ = app.emit(
-                        "jobs://progress",
-                        crate::ipc::JobProgress {
-                            preview_path: Some(path.display().to_string()),
-                            ..crate::ipc::JobProgress::new(job_id, "preview", "Preview")
-                        },
-                    );
+                    let _ = JobProgress {
+                        preview_path: Some(path.display().to_string()),
+                        ..JobProgress::new(job_id, "preview", "Preview")
+                    }
+                    .emit(app);
                 }
             }
             Ok(Message::Ping(p)) => {
@@ -415,8 +404,7 @@ fn wait_via_ws(
                     port,
                     prompt_id,
                     timeout.saturating_sub(started.elapsed()),
-                    cancelled,
-                    job_id,
+                    cancel,
                 )
                 .map_err(|hist| format!("Comfy /ws error: {e}; history fallback: {hist}"));
             }
@@ -428,12 +416,11 @@ fn wait_via_history(
     port: u16,
     prompt_id: &str,
     timeout: Duration,
-    cancelled: &Mutex<HashSet<String>>,
-    job_id: &str,
+    cancel: &CancelToken,
 ) -> Result<Vec<ComfyImageRef>, String> {
     let started = std::time::Instant::now();
     loop {
-        if job_cancelled(cancelled, job_id) {
+        if cancel.is_cancelled() {
             return Err("cancelled".into());
         }
         if started.elapsed() > timeout {

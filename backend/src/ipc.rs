@@ -2,14 +2,18 @@
 //!
 //! Command bindings + most types come from tauri-specta (`npm run ipc:types` /
 //! debug export). Types that only appear on events are registered via
-//! `commands::specta_builder().typ::<…>()`.
+//! `commands::specta_builder().typ::<…>()`. The GPU job events (`jobs://…`) are typed
+//! tauri-specta events, registered with `.events(…)`, and emitted with `Event::emit`.
 
+use crate::db::{Job, JobStatus};
 use crate::prompt_tools::PromptToolResult;
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use tauri_specta::Event;
 
 /// `jobs://progress` payload (generate + prompt tools).
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+#[tauri_specta(event_name = "jobs://progress")]
 #[serde(rename_all = "camelCase")]
 pub struct JobProgress {
     /// Host job id this event belongs to.
@@ -114,21 +118,32 @@ pub struct JobQueueItem {
     pub kind: String,
     /// Short chip label.
     pub label: String,
-    /// Queue status (`waiting`, `running`, `paused`, …).
-    pub status: String,
+    /// `running` or `paused` for the job holding the GPU lane, `queued` for the rest.
+    pub status: JobStatus,
     /// Truncated positive prompt (generate / enhance), when known.
     pub prompt: Option<String>,
     /// Compact settings line, e.g. `1024×1024 · seed 0`.
     pub meta: Option<String>,
 }
 
-/// Snapshot of generate + Prompt Tools jobs waiting for / holding the GPU slot.
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+/// `jobs://queue` payload: generate + Prompt Tools jobs waiting for / holding the GPU lane.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+#[tauri_specta(event_name = "jobs://queue")]
 #[serde(rename_all = "camelCase")]
 pub struct JobQueueSnapshot {
-    /// Queue in display order (running first, then waiting).
+    /// Queue in display order (running or paused first, then waiting in queue order).
     pub items: Vec<JobQueueItem>,
 }
+
+/// `jobs://updated` payload: a GPU job row after its status or fields changed.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+#[tauri_specta(event_name = "jobs://updated")]
+pub struct JobUpdated(pub Job);
+
+/// `jobs://history` (no payload): finished jobs changed, so History should reload.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+#[tauri_specta(event_name = "jobs://history")]
+pub struct JobHistoryChanged;
 
 /// Finished job row for the expand History view (with linked gallery items).
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -141,7 +156,7 @@ pub struct JobHistoryItem {
     /// Short history-row label.
     pub label: String,
     /// Terminal status (`completed`, `failed`, `cancelled`).
-    pub status: String,
+    pub status: JobStatus,
     /// Failure text when `status` is `failed`.
     pub error: Option<String>,
     /// Original submit params (JSON object as a string).

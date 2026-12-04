@@ -5,14 +5,17 @@ use crate::generate::api::{download_view, queue_prompt};
 use crate::generate::gallery::{
     gallery_day_dir, next_gallery_dest, remove_comfy_output, write_gallery_thumbnail,
 };
-use crate::generate::wait::{connect_comfy_ws, job_cancelled, wait_for_outputs};
+use crate::generate::wait::{connect_comfy_ws, wait_for_outputs};
+use crate::gpu_jobs::CancelToken;
+use crate::ipc::JobProgress;
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
+use tauri_specta::Event;
 use uuid::Uuid;
 
 /// `seed: 0` means “pick a random seed” (common Comfy / UI convention).
@@ -103,18 +106,19 @@ fn start_and_wait(
     Ok(port)
 }
 
-/// Full generate pipeline (blocking) - call from a background thread.
+/// Full generate pipeline (blocking) - the GPU worker calls it through the job runner.
+/// Returns `Err("cancelled")` soon after `cancel` is set, and saves no image after that.
 pub fn run_generate(
     app: &AppHandle,
     db: &Mutex<Db>,
     processes: &Mutex<ProcessState>,
-    cancelled_jobs: &Mutex<HashSet<String>>,
+    cancel: &CancelToken,
     job: &Job,
     blueprint_id: &str,
     mut values: HashMap<String, Value>,
     runtime: &RuntimeInstall,
 ) -> Result<Vec<GalleryItem>, String> {
-    if job_cancelled(cancelled_jobs, &job.id) {
+    if cancel.is_cancelled() {
         return Err("cancelled".into());
     }
 
@@ -127,7 +131,7 @@ pub fn run_generate(
     }
 
     if resolve_random_seeds(&mut values) {
-        // Persist before GPU work so pause/resume / rehydrate keep the same seed.
+        // Persist before GPU work so pause/resume and a restart keep the same seed.
         persist_generate_values(db, job, &values);
     }
     let (manifest, workflow) = {
@@ -154,20 +158,11 @@ pub fn run_generate(
                 .unwrap_or("");
             let is_supir = model_id.starts_with("supir-");
             if is_supir {
-                let _ = app.emit(
-                    "jobs://progress",
-                    crate::ipc::JobProgress::new(&job.id, "upscale", "Ensuring SUPIR…"),
-                );
+                let _ = JobProgress::new(&job.id, "upscale", "Ensuring SUPIR…").emit(app);
                 crate::upscale::ensure_supir_custom_node(app)?;
             } else if usdu {
-                let _ = app.emit(
-                    "jobs://progress",
-                    crate::ipc::JobProgress::new(
-                        &job.id,
-                        "upscale",
-                        "Ensuring Ultimate SD Upscale…",
-                    ),
-                );
+                let _ =
+                    JobProgress::new(&job.id, "upscale", "Ensuring Ultimate SD Upscale…").emit(app);
                 crate::upscale::ensure_usdu_custom_node(app)?;
             }
             crate::upscale::resolve_for_generate(app, &mut values)?;
@@ -185,17 +180,12 @@ pub fn run_generate(
             if runtime.install_path.is_empty() {
                 return Err("ComfyUI is not installed".into());
             }
-            let _ = app.emit(
-                "jobs://progress",
-                crate::ipc::JobProgress::new(&job.id, "start", "Starting runtime…"),
-            );
+            let _ = JobProgress::new(&job.id, "start", "Starting runtime…").emit(app);
             start_and_wait(app, db, processes, runtime)?
         }
         Some(_) if extensions_changed => {
-            let _ = app.emit(
-                "jobs://progress",
-                crate::ipc::JobProgress::new(&job.id, "start", "Reloading runtime for extensions…"),
-            );
+            let _ =
+                JobProgress::new(&job.id, "start", "Reloading runtime for extensions…").emit(app);
             comfy::stop(processes)?;
             // A restart gets a fresh port.
             start_and_wait(app, db, processes, runtime)?
@@ -203,23 +193,17 @@ pub fn run_generate(
         Some(port) => port,
     };
 
-    if job_cancelled(cancelled_jobs, &job.id) {
+    if cancel.is_cancelled() {
         return Err("cancelled".into());
     }
 
     let client_id = Uuid::new_v4().to_string();
     // Subscribe before /prompt so Comfy routes progress + latent previews here.
     let socket = connect_comfy_ws(port, &client_id).ok();
-    let _ = app.emit(
-        "jobs://progress",
-        crate::ipc::JobProgress::new(&job.id, "queue", "Submitting prompt to ComfyUI…"),
-    );
+    let _ = JobProgress::new(&job.id, "queue", "Submitting prompt to ComfyUI…").emit(app);
 
     let prompt_id = queue_prompt(port, &workflow, &client_id)?;
-    let _ = app.emit(
-        "jobs://progress",
-        crate::ipc::JobProgress::new(&job.id, "run", "Generating…"),
-    );
+    let _ = JobProgress::new(&job.id, "run", "Generating…").emit(app);
 
     let images = wait_for_outputs(
         app,
@@ -227,7 +211,7 @@ pub fn run_generate(
         port,
         &prompt_id,
         Duration::from_secs(15 * 60),
-        cancelled_jobs,
+        cancel,
         &job.id,
     )?;
     if images.is_empty() {
@@ -239,6 +223,11 @@ pub fn run_generate(
 
     let mut items = Vec::new();
     for image in images.iter() {
+        // Cancel or Pause may land while ComfyUI finishes: the user already saw the job stop,
+        // so nothing more goes into the gallery.
+        if cancel.is_cancelled() {
+            return Err("cancelled".into());
+        }
         let ext = Path::new(&image.filename)
             .extension()
             .and_then(|s| s.to_str())
@@ -286,10 +275,6 @@ pub fn run_generate(
         items.push(item);
     }
 
-    let _ = app.emit(
-        "jobs://progress",
-        crate::ipc::JobProgress::new(&job.id, "done", format!("Saved {} image(s)", items.len())),
-    );
-
+    // The job runner sends "done" once the job is recorded as completed.
     Ok(items)
 }

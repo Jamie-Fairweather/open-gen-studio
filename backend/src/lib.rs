@@ -175,8 +175,8 @@ pub fn run() {
                 log::warn!("GPU job restore: {e}");
             }
 
-            // Saved remote sizes, so the catalog shows download sizes without probing.
-            blueprints::load_remote_size_cache(app.handle());
+            // Saved remote sizes and gated answers, so the catalog lists without probing.
+            blueprints::load_probe_caches(app.handle());
             // Once per library: record models installed before the install ledger existed.
             // Before anything lists the catalog or the download worker starts.
             model_assets::backfill_once(app.handle());

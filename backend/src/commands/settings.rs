@@ -50,8 +50,10 @@ fn provider_kind(provider: TokenProvider) -> ProviderKind {
     }
 }
 
-fn refresh_after_token_change(app: &AppHandle) {
-    blueprints::clear_remote_size_cache();
+/// After `provider`'s token changed: retry the sizes its files refused to give (known sizes
+/// stay, a token never changes them) and refresh the catalog.
+fn refresh_after_token_change(app: &AppHandle, provider: TokenProvider) {
+    blueprints::forget_failed_size_probes(provider_kind(provider));
     blueprints::enqueue_size_probe(app);
 }
 
@@ -128,7 +130,7 @@ pub async fn set_provider_token(
     run_blocking(move || {
         secrets::set(provider, &value)?;
         crate::providers::set_stored_token(provider_kind(provider), secrets::get(provider)?);
-        refresh_after_token_change(&app);
+        refresh_after_token_change(&app, provider);
         Ok(())
     })
     .await
@@ -140,7 +142,7 @@ pub async fn clear_provider_token(app: AppHandle, provider: TokenProvider) -> Re
     run_blocking(move || {
         secrets::delete(provider)?;
         crate::providers::set_stored_token(provider_kind(provider), None);
-        refresh_after_token_change(&app);
+        refresh_after_token_change(&app, provider);
         Ok(())
     })
     .await

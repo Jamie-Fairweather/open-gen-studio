@@ -10,16 +10,21 @@ use crate::model_assets::{InstalledModels, KnownFile};
 use crate::model_uninstall::{PackFiles, PackRef};
 use crate::providers::{self, ProviderKind};
 
-use super::cache::{cached_remote_size, probe_remote_size, save_remote_size_cache};
+use super::cache::{
+    cached_remote_size, probe_remote_size, remote_size_due, save_probe_caches, size_probe_wanted,
+};
 use super::crud::read_manifest;
 use super::install::{model_is_ready, model_rel_path};
 use super::paths::{official_dir, official_ref, path_for_asset_protocol, user_dir};
-use super::types::{Blueprint, BlueprintProbe, BlueprintSizes, ManifestFile, ProbeStage};
+use super::types::{
+    Blueprint, BlueprintProbe, BlueprintSizes, ManifestFile, ModelEntry, ProbeStage,
+};
 
 static SIZE_PROBE_BUSY: AtomicBool = AtomicBool::new(false);
 static SIZE_PROBE_PENDING: AtomicBool = AtomicBool::new(false);
 
-/// List Official + user blueprints (`probe_remote` runs HEAD/Range size probes).
+/// List Official + user blueprints. Without `probe_remote` it never touches the network
+/// (sizes and gated answers come from the saved caches); with it, cache misses are probed.
 ///
 /// When a Mine pack and an Official one share an id, both are listed: the Mine pack keeps
 /// the plain id and the Official one is listed as `official@<id>` (see `paths::official_ref`).
@@ -165,6 +170,10 @@ fn scan_root(root: &Path) -> Vec<(PathBuf, ManifestFile)> {
 }
 
 /// Kick a background size probe; emits `blueprints://probe` + `blueprints://sizes`.
+///
+/// Only runs when some Blueprint model still needs a network check (an unknown size or
+/// gated answer that isn't waiting after a failure). With the saved caches warm it sends
+/// nothing and emits nothing: the list the caller already has is complete.
 pub fn enqueue_size_probe(app: &AppHandle) {
     if SIZE_PROBE_BUSY.swap(true, Ordering::SeqCst) {
         // Another probe is running (e.g. token saved mid-check) - rerun when it finishes.
@@ -172,37 +181,71 @@ pub fn enqueue_size_probe(app: &AppHandle) {
         return;
     }
     SIZE_PROBE_PENDING.store(false, Ordering::SeqCst);
-    let _ = BlueprintProbe {
-        stage: ProbeStage::Start,
-        message: "Checking remote file sizes…".into(),
-    }
-    .emit(app);
     let app_bg = app.clone();
     std::thread::spawn(move || {
-        let result = list_blueprints(&app_bg, true);
-        match result {
-            Ok(list) => {
-                save_remote_size_cache(&app_bg);
-                let _ = BlueprintSizes(list).emit(&app_bg);
-                let _ = BlueprintProbe {
-                    stage: ProbeStage::Done,
-                    message: "Remote file sizes updated".into(),
-                }
-                .emit(&app_bg);
-            }
-            Err(err) => {
-                let _ = BlueprintProbe {
-                    stage: ProbeStage::Error,
-                    message: err,
-                }
-                .emit(&app_bg);
-            }
+        if remote_probe_needed(&app_bg) {
+            run_size_probe(&app_bg);
         }
         SIZE_PROBE_BUSY.store(false, Ordering::SeqCst);
         if SIZE_PROBE_PENDING.swap(false, Ordering::SeqCst) {
             enqueue_size_probe(&app_bg);
         }
     });
+}
+
+/// List with network probes for whatever is missing, save what was found and send the
+/// new list.
+fn run_size_probe(app: &AppHandle) {
+    let _ = BlueprintProbe {
+        stage: ProbeStage::Start,
+        message: "Checking remote file sizes…".into(),
+    }
+    .emit(app);
+    match list_blueprints(app, true) {
+        Ok(list) => {
+            save_probe_caches(app);
+            let _ = BlueprintSizes(list).emit(app);
+            let _ = BlueprintProbe {
+                stage: ProbeStage::Done,
+                message: "Remote file sizes updated".into(),
+            }
+            .emit(app);
+        }
+        Err(err) => {
+            let _ = BlueprintProbe {
+                stage: ProbeStage::Error,
+                message: err,
+            }
+            .emit(app);
+        }
+    }
+}
+
+/// True when any listed Blueprint has a model [`needs_remote_probe`] picks.
+fn remote_probe_needed(app: &AppHandle) -> bool {
+    let official = official_dir(app).map(|d| scan_root(&d)).unwrap_or_default();
+    let user = user_dir(app).map(|d| scan_root(&d)).unwrap_or_default();
+    official
+        .iter()
+        .chain(&user)
+        .flat_map(|(_, manifest)| &manifest.models)
+        .any(needs_remote_probe)
+}
+
+/// True when listing `model` with probes would go to the network now: its gated answer or
+/// its size is unknown and not waiting after a failed check. Readiness never needs one (it
+/// comes from the install ledger).
+fn needs_remote_probe(model: &ModelEntry) -> bool {
+    let url = model.url.trim();
+    if url.is_empty() {
+        return false;
+    }
+    if !model.gated && download::gated_check_due(url) {
+        return true;
+    }
+    let gated = model.gated || download::url_is_gated_cached(url);
+    // The size cache and its backoff are keyed by the URL as written, like `read_blueprint`.
+    remote_size_due(&model.url, gated)
 }
 
 fn read_blueprint(entry: ListEntry, installed: &InstalledModels, probe_remote: bool) -> Blueprint {
@@ -234,13 +277,13 @@ fn read_blueprint(entry: ListEntry, installed: &InstalledModels, probe_remote: b
             requires_civitai_token = true;
         }
 
-        let gated = if model.gated {
-            true
-        } else if probe_remote && !model.url.trim().is_empty() {
-            download::url_is_gated(&model.url)
-        } else {
-            false
-        };
+        // Without probes, the saved answer (unknown counts as not gated until checked).
+        let gated = model.gated
+            || if probe_remote {
+                download::url_is_gated(&model.url).unwrap_or(false)
+            } else {
+                download::url_is_gated_cached(&model.url)
+            };
         if gated {
             requires_hf_token = true;
         }
@@ -250,7 +293,8 @@ fn read_blueprint(entry: ListEntry, installed: &InstalledModels, probe_remote: b
         }
 
         // Remote sizes are for showing the download size only, never for readiness.
-        let remote = if probe_remote {
+        let can_probe = size_probe_wanted(gated, providers::auth_header_for(&model.url).is_some());
+        let remote = if probe_remote && can_probe {
             probe_remote_size(&model.url)
         } else {
             cached_remote_size(&model.url)
@@ -312,6 +356,43 @@ mod tests {
             "arch": "flux",
         });
         fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
+    }
+
+    fn model(url: &str, gated: bool) -> ModelEntry {
+        ModelEntry {
+            filename: "m.safetensors".into(),
+            path: "checkpoints".into(),
+            url: url.into(),
+            sha256: None,
+            gated,
+            role: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_warm_cache_needs_no_network_check() {
+        let direct = "https://example.com/list-warm/direct.safetensors";
+        let hf = "https://huggingface.co/list-warm/repo/resolve/main/m.safetensors";
+        super::super::cache::remember_remote_size(direct, 10);
+        super::super::cache::remember_remote_size(hf, 20);
+        providers::remember_hf_gated(hf, false);
+
+        assert!(!needs_remote_probe(&model(direct, false)));
+        assert!(!needs_remote_probe(&model(hf, false)));
+        assert!(!needs_remote_probe(&model("", false)), "local-only");
+        assert!(!needs_remote_probe(&model("  ", true)), "local-only");
+    }
+
+    #[test]
+    fn a_missing_size_or_gated_answer_needs_a_check() {
+        let direct = "https://example.com/list-cold/direct.safetensors";
+        assert!(needs_remote_probe(&model(direct, false)), "size unknown");
+
+        let hf = "https://huggingface.co/list-cold/repo/resolve/main/m.safetensors";
+        super::super::cache::remember_remote_size(hf, 20);
+        assert!(needs_remote_probe(&model(hf, false)), "gated unknown");
+        // A manifest that says gated needs no check for it.
+        assert!(!needs_remote_probe(&model(hf, true)));
     }
 
     #[test]

@@ -4,6 +4,7 @@ mod jobs;
 mod migrate;
 mod model_assets;
 mod path_rewrite;
+mod prompts;
 mod runtimes;
 mod settings;
 mod types;
@@ -14,6 +15,7 @@ pub(crate) use jobs::tests as job_tests;
 pub use jobs::Transition;
 pub use model_assets::{asset_key, ModelAsset, BACKFILL_SETTING};
 pub use path_rewrite::{remap_gallery_file, rewrite_data_root_paths_at};
+pub use prompts::{PromptEntry, PromptList};
 pub use settings::SettingKey;
 
 use rusqlite::Connection;

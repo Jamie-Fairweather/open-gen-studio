@@ -5,6 +5,8 @@ import {
   CopyIcon,
   ImageIcon,
   LayersIcon,
+  LibraryIcon,
+  PaletteIcon,
   RatioIcon,
   SparklesIcon,
   WandSparklesIcon,
@@ -35,7 +37,10 @@ import {
   type AspectRatio,
 } from "@/lib/image-size"
 import { GENERATE_BATCH_MAX, type GenerateLaneView } from "@/lib/generate-lane"
+import type { PromptEntry } from "@/lib/host"
+import { hasStyle, PROMPT_STYLES, toggleStyle } from "@/lib/prompt-styles"
 import { cn } from "@/lib/utils"
+import { PromptLibrary } from "./prompt-library"
 
 /** Batch counts the picker offers: 1 to the host's limit. */
 const BATCH_COUNTS = Array.from({ length: GENERATE_BATCH_MAX }, (_, i) => i + 1)
@@ -79,6 +84,8 @@ type PromptBarProps = {
   /** Empty prompt → Image to Prompt; non-empty → Prompt Enhancer. */
   onOpenImageToPrompt?: () => void
   onOpenPromptEnhancer?: () => void
+  /** Put a prompt from the library in the bar. Omitted: no Prompts button. */
+  onUsePrompt?: (entry: PromptEntry) => void
 }
 
 /** Presentational generate bar. Does not subscribe to the store — pair with StudioPromptBar. */
@@ -105,6 +112,7 @@ export function PromptBar({
   queuePulseToken,
   onOpenImageToPrompt,
   onOpenPromptEnhancer,
+  onUsePrompt,
 }: PromptBarProps) {
   const promptEmpty = !prompt.trim()
   // Any generate on the lane (running, paused or waiting): a new one queues behind it.
@@ -124,6 +132,7 @@ export function PromptBar({
   const [expose, setExpose] = useState(false)
   const [pending, setPending] = useState(false)
   const [liveMessage, setLiveMessage] = useState("")
+  const [libraryOpen, setLibraryOpen] = useState(false)
 
   if (queuePulseToken !== pulseEpoch) {
     setPulseEpoch(queuePulseToken)
@@ -469,6 +478,111 @@ export function PromptBar({
           ) : null}
 
           <div className="ms-auto flex items-center gap-2">
+            {onUsePrompt ? (
+              <Popover open={libraryOpen} onOpenChange={setLibraryOpen}>
+                <PopoverTrigger
+                  render={
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="rounded-full"
+                      disabled={!canGenerate}
+                      aria-label="Prompts"
+                    />
+                  }
+                >
+                  <LibraryIcon className="size-3.5" />
+                  <span className="hidden sm:inline">Prompts</span>
+                </PopoverTrigger>
+                <PopoverPopup
+                  align="end"
+                  side="top"
+                  sideOffset={8}
+                  className="w-[24rem] max-w-[calc(100vw-2rem)]"
+                >
+                  {/* Mounted only while open, so it reads the library fresh each time. */}
+                  {libraryOpen ? (
+                    <PromptLibrary
+                      prompt={prompt}
+                      negativePrompt={showNegative ? negativePrompt : ""}
+                      onUse={(entry) => {
+                        onUsePrompt(entry)
+                        setLibraryOpen(false)
+                      }}
+                    />
+                  ) : null}
+                </PopoverPopup>
+              </Popover>
+            ) : null}
+            <Popover>
+              <PopoverTrigger
+                render={
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="rounded-full"
+                    disabled={!canGenerate}
+                    aria-label="Styles"
+                  />
+                }
+              >
+                <PaletteIcon className="size-3.5" />
+                <span className="hidden sm:inline">Styles</span>
+              </PopoverTrigger>
+              <PopoverPopup
+                align="end"
+                side="top"
+                sideOffset={8}
+                className="w-[20rem] max-w-[calc(100vw-2rem)]"
+              >
+                <div className="flex flex-col gap-3">
+                  <div>
+                    <p className="text-sm font-medium">Styles</p>
+                    <p className="mt-1 text-[11px] text-muted-foreground">
+                      A style adds its words to the end of the prompt. Click it
+                      again to take them out.
+                    </p>
+                  </div>
+                  <div
+                    role="group"
+                    aria-label="Styles"
+                    className="flex flex-wrap gap-1.5"
+                  >
+                    {PROMPT_STYLES.map((style) => {
+                      const on = hasStyle(prompt, style)
+                      return (
+                        <button
+                          key={style.id}
+                          type="button"
+                          aria-pressed={on}
+                          title={style.text}
+                          onClick={() =>
+                            onPromptChange(toggleStyle(prompt, style))
+                          }
+                          className={cn(
+                            "rounded-full px-2.5 py-1 text-xs font-medium transition-colors",
+                            on
+                              ? "bg-primary text-primary-foreground"
+                              : "bg-muted/45 text-muted-foreground hover:bg-muted/70 hover:text-foreground"
+                          )}
+                        >
+                          {style.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <p className="border-t border-border/60 pt-3 text-[11px] text-muted-foreground">
+                    Tip: write{" "}
+                    <code className="font-mono text-foreground">
+                      {"{red|blue|green}"}
+                    </code>{" "}
+                    in a prompt and each image picks one of the words.
+                  </p>
+                </div>
+              </PopoverPopup>
+            </Popover>
             {promptEmpty && onOpenImageToPrompt ? (
               <WithTooltip label="Image to Prompt">
                 <Button
@@ -546,6 +660,7 @@ export function StudioPromptBar() {
       setPrompt: s.setPrompt,
       controlValues: s.controlValues,
       setControlValues: s.setControlValues,
+      applyLibraryPrompt: s.applyLibraryPrompt,
       aspectId: s.aspectId,
       sideLength: s.sideLength,
       applySize: s.applySize,
@@ -591,6 +706,7 @@ export function StudioPromptBar() {
       onOpenPromptEnhancer={() =>
         prompt.openPromptEnhancer({ prompt: prompt.value })
       }
+      onUsePrompt={prompt.applyLibraryPrompt}
     />
   )
 }

@@ -8,6 +8,7 @@ mod generate;
 mod jobs;
 mod loras;
 mod prompt_tools;
+mod prompts;
 mod raw_body;
 mod runtime;
 mod settings;
@@ -104,6 +105,10 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             generate::retry_job,
             generate::cancel_job,
             generate::list_job_queue,
+            prompts::list_prompts,
+            prompts::save_prompt,
+            prompts::unsave_prompt,
+            prompts::forget_prompt,
             prompt_tools::list_prompt_tool_weights,
             prompt_tools::ensure_prompt_tools_provider,
             downloads::ensure_download,
@@ -171,6 +176,7 @@ mod tests {
         "clear_job_history",
         "delete_gallery_items",
         "delete_job_history_item",
+        "forget_prompt",
         "is_data_dir_moving",
         "list_downloads",
         "list_jobs",
@@ -183,8 +189,10 @@ mod tests {
         "resume_download",
         "run_image_to_prompt",
         "run_prompt_enhance",
+        "save_prompt",
         "set_gallery_favorite",
         "set_setting",
+        "unsave_prompt",
     ];
 
     /// Names of `#[tauri::command]` functions declared without `async` in `src`.
@@ -215,6 +223,7 @@ mod tests {
             include_str!("jobs.rs"),
             include_str!("loras.rs"),
             include_str!("prompt_tools.rs"),
+            include_str!("prompts.rs"),
             include_str!("runtime.rs"),
             include_str!("settings.rs"),
             include_str!("storage.rs"),

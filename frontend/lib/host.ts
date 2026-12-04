@@ -58,6 +58,8 @@ export type {
   PromptToolResult,
   PromptToolsProgress,
   PromptToolsStage,
+  PromptEntry,
+  PromptList,
   PromptToolWeightInfo,
   RecipeCapabilities,
   ResolvedModelUrl,
@@ -239,6 +241,14 @@ export {
   deleteJobHistoryItem,
   clearJobHistory,
 } from "./host/generate"
+
+export {
+  listPrompts,
+  savePrompt,
+  unsavePrompt,
+  forgetPrompt,
+  PROMPT_LIBRARY_LIMIT,
+} from "./host/prompts"
 
 export {
   defaultUsduSteps,

@@ -14,6 +14,7 @@ export type ErrorKind =
   | "network"
   | "checksum-mismatch"
   | "assets-database"
+  | "refused"
   | "unknown"
 
 /**
@@ -64,6 +65,12 @@ const CHECKSUM_FILE =
  * with `--disable-assets`, so only a ComfyUI whose version it can't read still hits this.
  */
 const ASSETS_STARTUP_FAILED = /ASSETS_STARTUP_FAILED:\s*(\w+)/
+/** An Official Blueprint's prompt filter refused the prompt (`safety::prompt_filter`). */
+const PROMPT_REFUSED =
+  /This prompt can't be used: it pairs words about children/
+/** An Official Blueprint's image check blocked a result made from a picture (`safety::image_check`). */
+const IMAGE_BLOCKED =
+  /This result was blocked: explicit images made from a photo/
 
 /** Our own ComfyUI's address on this PC. */
 const LOCAL_ADDRESS = /127\.0\.0\.1|localhost/i
@@ -116,6 +123,8 @@ export function classifyError(text: string): ErrorKind {
   // First: the message names a model file and holds hex hashes, which other kinds could
   // misread, and it never comes from ComfyUI.
   if (CHECKSUM_MISMATCH.test(text)) return "checksum-mismatch"
+  // The app's own protections say exactly what happened; nothing else to sort.
+  if (PROMPT_REFUSED.test(text) || IMAGE_BLOCKED.test(text)) return "refused"
   // ComfyUI's own reason for exiting at startup; the lines after it name files and folders.
   if (ASSETS_STARTUP_FAILED.test(text)) return "assets-database"
   if (OOM.test(text)) return "out-of-memory"
@@ -378,6 +387,23 @@ export function explainError(
         action:
           "Close any other ComfyUI that is open, then start it again. If it keeps happening, reinstall ComfyUI in Settings: this app starts it with the catalogue turned off.",
       }
+    case "refused":
+      return IMAGE_BLOCKED.test(raw)
+        ? {
+            kind,
+            detail,
+            title: "Result blocked",
+            message: tidy(raw),
+            action:
+              "Nothing was saved. Try another picture or a different prompt.",
+          }
+        : {
+            kind,
+            detail,
+            title: "Prompt refused",
+            message: tidy(raw),
+            action: "Change the prompt, then try again.",
+          }
     case "unknown":
       return {
         kind,

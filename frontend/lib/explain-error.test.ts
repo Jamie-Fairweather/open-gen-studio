@@ -389,6 +389,28 @@ describe("explainError", () => {
   it("caps the detail kept for diagnostics", () => {
     expect(explainError("x".repeat(10_000)).detail.length).toBeLessThan(4100)
   })
+
+  it("says plainly when an Official Blueprint refused a prompt or blocked a result", () => {
+    // The host's own words (`safety::prompt_filter`, `safety::image_check`).
+    const prompt =
+      "This prompt can't be used: it pairs words about children with sexual words, which Official Blueprints don't allow."
+    const image =
+      "This result was blocked: explicit images made from a photo aren't allowed with this model."
+
+    const refused = explainError(prompt, "Generation failed")
+    expect(refused.kind).toBe("refused")
+    expect(refused.title).toBe("Prompt refused")
+    expect(refused.message).toBe(prompt)
+    expect(refused.action).toBe("Change the prompt, then try again.")
+
+    const blocked = explainError(image, "Generation failed")
+    expect(blocked.kind).toBe("refused")
+    expect(blocked.title).toBe("Result blocked")
+    expect(blocked.message).toBe(image)
+    expect(blocked.action).toMatch(/^Nothing was saved\./)
+    // Not a bug to report.
+    expect(blocked.action).not.toMatch(/report/i)
+  })
 })
 
 describe("errorText", () => {

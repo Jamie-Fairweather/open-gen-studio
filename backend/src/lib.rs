@@ -35,6 +35,7 @@ mod providers;
 mod recipe;
 mod relocating;
 mod safe_path;
+mod safety;
 mod secrets;
 mod snap_layouts;
 mod spellcheck;

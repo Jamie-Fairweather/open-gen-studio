@@ -288,7 +288,8 @@ pub fn run_upscale(
         runtime,
     };
     let comfy = run_workflow(&run, &workflow)?;
-    save_run_images(&run, &comfy, &stem, |image| {
+    // An upscale is not checked: its image is already in the gallery.
+    save_run_images(&run, &comfy, &stem, None, |image| {
         source.upscaled_metadata(&item.id, &values, &comfy.prompt_id, &image.filename)
     })
 }

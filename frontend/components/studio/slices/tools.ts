@@ -401,8 +401,10 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
 
     restoreToolJobs: (jobs) => {
       for (const key of TOOL_KEYS) {
-        const id = get()[key].jobId
-        if (!id) continue
+        const { jobId: id, busy } = get()[key]
+        // A restored panel is idle until now; a busy one started a new run while the job
+        // list was loading, and that list may not have its job yet.
+        if (!id || busy) continue
         const job = jobs.find((j) => j.id === id && j.kind === "prompt-tool")
         if (!job) {
           patchTool(key, IDLE)

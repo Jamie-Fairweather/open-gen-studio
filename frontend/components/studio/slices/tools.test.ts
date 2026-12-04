@@ -653,4 +653,24 @@ describe("restoreToolJobs (after a restart)", () => {
       result: "fresh",
     })
   })
+
+  it("leaves alone a run started while the job list was loading", () => {
+    const store = createTestStudioStore()
+    // The panel already started a new run and claimed its job, which the older job
+    // list does not have.
+    store.setState({
+      imageToPrompt: {
+        ...store.getState().imageToPrompt,
+        busy: true,
+        jobId: "tip-new",
+        status: "Waiting in queue…",
+      },
+    })
+    store.getState().restoreToolJobs([])
+    expect(store.getState().imageToPrompt).toMatchObject({
+      busy: true,
+      jobId: "tip-new",
+      status: "Waiting in queue…",
+    })
+  })
 })

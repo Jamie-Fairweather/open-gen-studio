@@ -322,6 +322,7 @@ describe("ImageLightbox info panel and actions", () => {
     loras: [{ name: "Film Grain", strength: 0.8 }],
     varyStrength: null,
     controlNet: null,
+    source: null,
   }
 
   beforeEach(() => {
@@ -421,6 +422,26 @@ describe("ImageLightbox info panel and actions", () => {
     onOpenChange.mockClear()
     await userEvent.click(screen.getByRole("button", { name: "Delete image" }))
     expect(onDelete).toHaveBeenCalledTimes(1)
+    expect(onOpenChange).not.toHaveBeenCalled()
+  })
+
+  it("jumps to the image it was made from and stays open", async () => {
+    const onOpenChange = vi.fn()
+    const onShowSource = vi.fn()
+    render(
+      <ImageLightbox
+        open
+        onOpenChange={onOpenChange}
+        src="/a.png"
+        info={{ ...info, source: { id: "g0", madeBy: "upscale" } }}
+        onShowSource={onShowSource}
+      />
+    )
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Source image" })
+    )
+    expect(onShowSource).toHaveBeenCalledWith("g0")
+    // The source shows in the viewer, like stepping to another image.
     expect(onOpenChange).not.toHaveBeenCalled()
   })
 

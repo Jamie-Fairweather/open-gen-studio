@@ -31,6 +31,7 @@ const info: ImageInfo = {
   loras: [],
   varyStrength: null,
   controlNet: null,
+  source: null,
 }
 
 const writeText = vi.fn(async (_text: string) => {})
@@ -86,6 +87,42 @@ describe("ImageInfoPanel", () => {
     expect(screen.queryByText(/refined/)).toBeNull()
     rerender(<ImageInfoPanel info={info} savedSize={{ w: 2048, h: 2048 }} />)
     expect(screen.getByText("2048 × 2048 (refined)")).toBeInTheDocument()
+  })
+
+  it("links to the image it was made from", async () => {
+    const user = setup()
+    const onShowSource = vi.fn()
+    const { rerender } = render(
+      <ImageInfoPanel
+        info={{ ...info, source: { id: "g1", madeBy: "upscale" } }}
+        onShowSource={onShowSource}
+      />
+    )
+    expect(screen.getByText("Made from")).toBeInTheDocument()
+    expect(screen.getByText("by Upscale")).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Source image" }))
+    expect(onShowSource).toHaveBeenCalledWith("g1")
+    // Copy all stays the settings: the link is not one.
+    await user.click(screen.getByRole("button", { name: "Copy all" }))
+    expect(writeText.mock.lastCall?.[0]).not.toContain("Made from")
+
+    rerender(
+      <ImageInfoPanel
+        info={{ ...info, source: { id: "g2", madeBy: "vary" } }}
+        onShowSource={onShowSource}
+      />
+    )
+    expect(screen.getByText("by Vary")).toBeInTheDocument()
+
+    // Made from scratch, or nowhere to jump to: no link.
+    rerender(<ImageInfoPanel info={info} onShowSource={onShowSource} />)
+    expect(screen.queryByText("Made from")).toBeNull()
+    rerender(
+      <ImageInfoPanel
+        info={{ ...info, source: { id: "g1", madeBy: "vary" } }}
+      />
+    )
+    expect(screen.queryByRole("button", { name: "Source image" })).toBeNull()
   })
 
   it("says plainly when an image recorded nothing", () => {

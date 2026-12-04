@@ -12,6 +12,12 @@ import { formatVaryStrength, varyStrengthOf } from "@/lib/vary"
 export type ImageInfoLora = { name: string; strength: number }
 
 /**
+ * The gallery image an image was made from: an Upscale of it, or a Vary that started
+ * from it. `id` is its gallery row, which may since have been deleted.
+ */
+export type ImageSource = { id: string; madeBy: "upscale" | "vary" }
+
+/**
  * What made a gallery image, read from the recipe stored with it. A field is null when
  * the image did not record it (older builds stored fewer settings), so the panel shows
  * only what is known rather than guessing from today's Blueprint.
@@ -36,6 +42,8 @@ export type ImageInfo = {
   varyStrength: number | null
   /** What its ControlNet control image showed, and how strongly; null without one. */
   controlNet: { controlType: ControlType; strength: number } | null
+  /** The gallery image it was made from; null when it was made from scratch. */
+  source: ImageSource | null
 }
 
 /** One labelled setting line of the info panel and of "Copy all". */
@@ -96,6 +104,22 @@ function lorasOf(raw: unknown, packs: readonly LoraPack[]): ImageInfoLora[] {
   return out
 }
 
+/**
+ * Where the image came from. A Vary names its start image in `values.img2img`; an
+ * Upscale copies its source's values (a Vary's `img2img` included), so a source the
+ * `img2img` does not name was upscaled.
+ */
+function sourceOf(recipe: GalleryRecipe): ImageSource | null {
+  const id = recipe.sourceId
+  if (!id) return null
+  const img2img = recipe.values.img2img
+  const varied =
+    !!img2img &&
+    typeof img2img === "object" &&
+    (img2img as { sourceId?: unknown }).sourceId === id
+  return { id, madeBy: varied ? "vary" : "upscale" }
+}
+
 /** Read an image's settings from its gallery recipe, LoRAs named from `loraPacks`. */
 export function imageInfo(
   recipe: GalleryRecipe,
@@ -117,6 +141,7 @@ export function imageInfo(
     loras: lorasOf(v.loras, loraPacks),
     varyStrength: varyStrengthOf(v),
     controlNet: controlNetOf(v),
+    source: sourceOf(recipe),
   }
 }
 

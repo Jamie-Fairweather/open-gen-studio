@@ -11,6 +11,8 @@ import type {
   GpuInfo,
   GpuVendor,
   Job,
+  JobHistoryItem,
+  JobHistorySummary,
   LoraPack,
   ProviderTokenStatus,
   RuntimeInstall,
@@ -27,6 +29,42 @@ export function makeJob(partial: Partial<Job> = {}): Job {
     error: null,
     createdAt: 0,
     updatedAt: 0,
+    ...partial,
+  }
+}
+
+/** A `JobHistorySummary` with nothing known; pass only the fields a test cares about. */
+export function makeHistorySummary(
+  partial: Partial<JobHistorySummary> = {}
+): JobHistorySummary {
+  return {
+    prompt: null,
+    inputPrompt: null,
+    outputPrompt: null,
+    inputImagePath: null,
+    isEnhance: false,
+    sizeLabel: null,
+    seedLabel: null,
+    metaLine: null,
+    canRetry: false,
+    ...partial,
+  }
+}
+
+/** A complete finished `JobHistoryItem`; pass only the fields a test cares about. */
+export function makeJobHistoryItem(
+  partial: Partial<JobHistoryItem> = {}
+): JobHistoryItem {
+  return {
+    jobId: "job1",
+    kind: "generate",
+    label: "Generate image",
+    status: "completed",
+    error: null,
+    createdAt: 0,
+    updatedAt: 0,
+    galleryItems: [],
+    summary: makeHistorySummary(),
     ...partial,
   }
 }

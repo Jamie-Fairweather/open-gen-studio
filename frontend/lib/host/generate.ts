@@ -18,6 +18,15 @@ export async function generateImages(
   return commands.generateImages(blueprintId, values, count)
 }
 
+/**
+ * Queue a failed or cancelled generate again via `retry_job`: a new job with the same
+ * Blueprint, prompt and seed. Rejects (with the reason) when it can't be queued, e.g. the
+ * Blueprint's models are gone.
+ */
+export async function retryJob(id: string): Promise<Job> {
+  return commands.retryJob(id)
+}
+
 /** Cancel a queued, running or paused job via `cancel_job`; a finished job comes back unchanged. */
 export async function cancelJob(id: string): Promise<Job> {
   return commands.cancelJob(id)

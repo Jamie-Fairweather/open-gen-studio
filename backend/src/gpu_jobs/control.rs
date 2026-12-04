@@ -648,6 +648,51 @@ mod tests {
     }
 
     #[test]
+    fn a_job_stopped_by_a_data_folder_move_is_paused_and_comes_back_first() {
+        use crate::download::{self, StepError};
+        use crate::gpu_jobs::LaneHold;
+
+        // How the run stops once the move asked: pip or git killed (a typed stop), ComfyUI's
+        // start refused by the gate, or ComfyUI itself stopped under it.
+        for stopped in [
+            StepError::Paused.to_string(),
+            crate::relocating::RELOCATING_MESSAGE.to_string(),
+            "ComfyUI closed the connection".to_string(),
+        ] {
+            let lane = Lane::new();
+            let (t, ids) = shared_db_with(&[JobKind::Generate, JobKind::Generate]);
+            let db = &t.db;
+            let (job, token) = lane.take_next(db).unwrap();
+
+            // The move holds the lane, then pauses the running job before the gate refuses
+            // anything (`relocating::hold`).
+            lane.set_hold(LaneHold::Relocate, true);
+            assert!(matches!(
+                pause_in(&lane, db, &job.id).unwrap(),
+                StopOutcome::Asked(_, JobStopRequest::Pause)
+            ));
+            // Node installs inside the job stop on that pause.
+            let checked = download::with_control(token.control(), download::checkpoint);
+            assert_eq!(checked, Err(StepError::Paused));
+
+            worker_records(&lane, db, &job.id, &token, Err(stopped.clone()));
+            let parked = db.lock().unwrap().get_job(&job.id).unwrap().unwrap();
+            assert_eq!(parked.status, JobStatus::Paused, "{stopped}");
+            assert_eq!(parked.error, None, "not a failure: {stopped}");
+            assert!(
+                lane.take_next(db).is_none(),
+                "nothing starts during the move"
+            );
+
+            // The move ends: the gate reopens and the job it paused is resumed, first.
+            lane.set_hold(LaneHold::Relocate, false);
+            resume_in(&lane, db, &job.id).unwrap();
+            let (next, _) = lane.take_next(db).unwrap();
+            assert_eq!(next.id, ids[0]);
+        }
+    }
+
+    #[test]
     fn a_pause_after_cancel_stays_a_cancel() {
         let lane = Lane::new();
         let (t, _) = shared_db_with(&[JobKind::Generate]);

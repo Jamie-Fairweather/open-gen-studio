@@ -88,7 +88,11 @@ pub fn run_pip_install(
     // Even a failed or stopped run may have changed packages. Nothing should have started
     // ComfyUI meanwhile, but if anything did, the next job restarts it.
     super::process::mark_nodes_changed();
-    let output = output.map_err(|e| format!("failed to run pip for {what}: {e}"))?;
+    let output = output.map_err(|e| match crate::download::stop_reason(&e) {
+        // The job's Pause or Cancel (or a data-folder move) killed pip: report that stop.
+        Some(stop) => stop.to_string(),
+        None => format!("failed to run pip for {what}: {e}"),
+    })?;
     if output.status.success() {
         return Ok(());
     }
@@ -216,7 +220,10 @@ pub fn verify_torch_cuda(app: &AppHandle, root: &Path) -> Result<(), String> {
         "-c",
         TORCH_CUDA_PROBE,
     ]))
-    .map_err(|e| format!("failed to run the PyTorch CUDA check: {e}"))?;
+    .map_err(|e| match crate::download::stop_reason(&e) {
+        Some(stop) => stop.to_string(),
+        None => format!("failed to run the PyTorch CUDA check: {e}"),
+    })?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);

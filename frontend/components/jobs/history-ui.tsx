@@ -1,8 +1,10 @@
 "use client"
 
+import { useState } from "react"
 import {
   ClipboardCopyIcon,
   CopyIcon,
+  RotateCcwIcon,
   ScrollTextIcon,
   SlidersHorizontalIcon,
   Trash2Icon,
@@ -16,15 +18,15 @@ import {
   kindLabel,
   statusTone,
 } from "@/components/jobs/queue-labels"
-import { parseHistoryItem } from "@/components/jobs/history-parse"
 import { explainError } from "@/lib/explain-error"
 import {
   gallerySrc,
   isTauri,
   parseGalleryRecipe,
+  retryJob,
   type JobHistoryItem,
 } from "@/lib/host"
-import { copyDiagnostics, openLogs } from "@/lib/host-error"
+import { copyDiagnostics, notifyHostError, openLogs } from "@/lib/host-error"
 import { notifyError, notifySuccess } from "@/lib/notify"
 import { cn } from "@/lib/utils"
 
@@ -147,7 +149,8 @@ export function HistoryRow({
   onSelect: () => void
   onDelete: (shiftKey: boolean) => void
 }) {
-  const { thumb, metaLine } = parseHistoryItem(item)
+  const thumb = item.galleryItems[0]
+  const { metaLine } = item.summary
 
   return (
     <li
@@ -218,10 +221,38 @@ export function HistoryRow({
   )
 }
 
-/** Selected history item: preview, copy/reuse, and prompt or enhance I/O. */
+/**
+ * Queues a failed or cancelled generate again with the params it stored (same prompt and
+ * seed). Disabled while the request is out, so one click queues one job.
+ */
+function RetryButton({ jobId }: { jobId: string }) {
+  const [busy, setBusy] = useState(false)
+  const retry = () => {
+    setBusy(true)
+    retryJob(jobId)
+      .then(() => notifySuccess("Queued again"))
+      .catch((e: unknown) => notifyHostError(e, "Couldn't retry the job"))
+      .finally(() => setBusy(false))
+  }
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      className="h-8 gap-1.5"
+      disabled={busy}
+      onClick={retry}
+    >
+      <RotateCcwIcon className="size-3.5" />
+      Retry
+    </Button>
+  )
+}
+
+/** Selected history item: preview, copy/reuse/retry, and prompt or enhance I/O. */
 export function HistoryDetail({ item }: { item: JobHistoryItem }) {
+  const thumb = item.galleryItems[0]
   const {
-    thumb,
     prompt,
     inputPrompt,
     outputPrompt,
@@ -229,14 +260,16 @@ export function HistoryDetail({ item }: { item: JobHistoryItem }) {
     isEnhance,
     sizeLabel,
     seedLabel,
-  } = parseHistoryItem(item)
+    canRetry,
+  } = item.summary
   const handleReuseGallerySettings = useStudioStore(
     (s) => s.handleReuseGallerySettings
   )
   const setQueueExpandOpen = useStudioStore((s) => s.setQueueExpandOpen)
   const recipe = thumb ? parseGalleryRecipe(thumb) : null
   const canReuseSettings = recipe != null
-  const canCopyPrompt = Boolean(prompt?.trim())
+  // Without an image, the prompt block below has its own Copy button instead.
+  const canCopyPrompt = thumb != null && Boolean(prompt?.trim())
   const previewSrc = thumb
     ? gallerySrc(thumb.path)
     : inputImagePath
@@ -282,8 +315,9 @@ export function HistoryDetail({ item }: { item: JobHistoryItem }) {
 
         {item.error ? <JobErrorBlock item={item} error={item.error} /> : null}
 
-        {thumb && (canCopyPrompt || canReuseSettings) ? (
+        {canRetry || canCopyPrompt || canReuseSettings ? (
           <div className="flex flex-wrap gap-1.5">
+            {canRetry ? <RetryButton jobId={item.jobId} /> : null}
             {canCopyPrompt ? (
               <Button
                 type="button"
@@ -296,7 +330,7 @@ export function HistoryDetail({ item }: { item: JobHistoryItem }) {
                 Copy prompt
               </Button>
             ) : null}
-            {canReuseSettings ? (
+            {thumb && canReuseSettings ? (
               <Button
                 type="button"
                 size="sm"

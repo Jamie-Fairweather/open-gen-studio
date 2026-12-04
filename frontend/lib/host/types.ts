@@ -41,6 +41,7 @@ export type {
   Job,
   JobHistoryItem,
   JobHistoryPage,
+  JobHistorySummary,
   JobKind,
   JobProgress,
   JobQueueItem,

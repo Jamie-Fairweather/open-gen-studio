@@ -384,14 +384,41 @@ pub struct JobHistoryItem {
     pub status: JobStatus,
     /// Failure text when `status` is `failed`.
     pub error: Option<String>,
-    /// Original submit params (JSON object as a string).
-    pub params_json: String,
     /// Unix seconds when the job was created.
     pub created_at: i64,
     /// Unix seconds of the last status write.
     pub updated_at: i64,
     /// Gallery rows produced by this job (empty if none / deleted).
     pub gallery_items: Vec<crate::db::GalleryItem>,
+    /// What History shows for this job, read here from its stored params and first image so
+    /// the screens never parse the params themselves.
+    pub summary: JobHistorySummary,
+}
+
+/// What one History row shows: the prompt, size and seed, or a Prompt Tools run's input and
+/// output, and whether the job can be queued again.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct JobHistorySummary {
+    /// Generate prompt, or the Prompt Tools text to show (the result, or an enhance's idea
+    /// when it made no result).
+    pub prompt: Option<String>,
+    /// Prompt Enhancer input (the original idea).
+    pub input_prompt: Option<String>,
+    /// Prompt Tools output (the enhanced prompt, or Image to Prompt's prompt).
+    pub output_prompt: Option<String>,
+    /// Image to Prompt's source image.
+    pub input_image_path: Option<String>,
+    /// A Prompt Enhancer run, shown as its input and output.
+    pub is_enhance: bool,
+    /// `1024×768`, when the size is known.
+    pub size_label: Option<String>,
+    /// The seed, when known.
+    pub seed_label: Option<String>,
+    /// One-line settings for the row (`1024×768 · seed 7`, `general · expand`).
+    pub meta_line: Option<String>,
+    /// A failed or cancelled generate whose params can be queued again with `retry_job`.
+    pub can_retry: bool,
 }
 
 /// One page of finished jobs for History (`list_job_history`), newest first.

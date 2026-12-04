@@ -43,8 +43,21 @@ fn prepare_for_relocate(app: &AppHandle, state: &AppState) -> Result<Paused, Str
         DataDirStage::Preparing,
         "Pausing queue and stopping ComfyUI…",
     );
-    relocating::hold();
-    let mut paused = Paused::default();
+    // The running studio job and work outside the download manager are paused before the gate
+    // refuses anything: a job whose ComfyUI start then meets the refusal, or whose pip / git
+    // run is killed, has already been asked to pause, so it ends paused, not failed.
+    let job = relocating::hold(|| {
+        // The lane is held by now, so no other job can start meanwhile.
+        let job = gpu_jobs::pause_running(app);
+        // Transfers, pip and git outside the download manager (e.g. a Settings start
+        // bootstrapping pip) stop too. A GPU job's own node installs stop on its token.
+        download::pause_unmanaged();
+        job
+    });
+    let mut paused = Paused {
+        job,
+        ..Paused::default()
+    };
     if let Err(e) = pause_and_drain(app, state, &mut paused) {
         resume_paused_work(app, paused);
         return Err(e);
@@ -53,12 +66,9 @@ fn prepare_for_relocate(app: &AppHandle, state: &AppState) -> Result<Paused, Str
 }
 
 fn pause_and_drain(app: &AppHandle, state: &AppState, paused: &mut Paused) -> Result<(), String> {
-    // The lane is already held, so no other job can start meanwhile.
-    paused.job = gpu_jobs::pause_running(app);
+    // Download steps never meet the gate's refusal, so they are paused after it: once it is
+    // shut the worker takes no new job.
     pause_running_downloads(app, state, &mut paused.downloads)?;
-    // Transfers, pip and git outside the download manager (e.g. a Settings start bootstrapping
-    // pip) stop too. A GPU job's own node installs stop on its token, paused above.
-    download::pause_unmanaged();
     stop_runtime(app, state)?;
 
     emit_stage(

@@ -3,6 +3,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { JobHistoryItem, JobHistoryPage, JobQueueItem } from "@/lib/host"
 import type { UndoableDelete } from "@/lib/undo-delete"
+import { makeHistorySummary, makeJobHistoryItem } from "@/test/fixtures"
 import type { HostFns } from "@/test/mocks/host"
 
 /** Most tests hand over the whole history; `historyPage` wraps it as one host page. */
@@ -114,18 +115,13 @@ const q = (partial: Partial<JobQueueItem>): JobQueueItem => ({
 })
 
 function hist(partial: Partial<JobHistoryItem> = {}): JobHistoryItem {
-  return {
+  return makeJobHistoryItem({
     jobId: "h1",
-    kind: "generate",
     label: "Done",
-    status: "completed",
-    error: null,
-    paramsJson: JSON.stringify({ prompt: "p" }),
-    createdAt: 0,
     updatedAt: 1,
-    galleryItems: [],
+    summary: makeHistorySummary({ prompt: "p" }),
     ...partial,
-  }
+  })
 }
 
 function img(id: string, jobId: string) {

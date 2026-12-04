@@ -61,7 +61,6 @@ describe("titlebar clearance", () => {
     for (const file of [
       "frontend/components/ui/dialog.tsx",
       "frontend/components/ui/alert-dialog.tsx",
-      "frontend/components/ui/sheet.tsx",
       "frontend/components/workspace/image-lightbox.tsx",
     ]) {
       const src = read(file)

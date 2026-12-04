@@ -35,7 +35,7 @@ Related: [Contributing guides](./README.md), [Adding a model architecture](./add
 - Listening from React: add each `on…` promise to a `createListenerScope()` (`frontend/lib/host/listener-scope.ts`) and `dispose()` it in the effect cleanup. `listen` is async and cleanup is sync, so a plain `unlisten?.()` misses listeners that are still registering under StrictMode or hot reload.
 - Prefer a Rust enum over duplicated string unions when the set is closed (`RecipeArch`, `PromptFormat`, `UpscaleKind`, …).
 - Manifests on disk may still store free-form strings (e.g. `"arch": "flux"`); parse into the enum at the boundary (`RecipeArch::parse`).
-- Do not commit hand-edits to `frontend/lib/generated/bindings.ts` or `ipc.ts`.
+- Do not commit hand-edits to `frontend/lib/generated/bindings.ts`.
 - `serde_json::Value` / open maps: mark with `#[specta(type = specta_typescript::Any)]` or use `JsonValue` / `JsonMap` - Specta will stack-overflow if it tries to inline recursive `Value`.
 - Specta is pinned to **2.0.0-rc.25** (+ tauri-specta) - when stable v2 ships, follow [Dev notes: Specta stable v2](./dev-notes-specta-v2.md).
 
@@ -68,7 +68,7 @@ bun run ipc:check   # after IPC/DTO changes - fail if generated bindings drift
 - Prefer existing `frontend/lib/host.ts` wrappers over raw `invoke` in components.
 - Errors from the host or ComfyUI go through `notifyHostError` (`frontend/lib/host-error.ts`): it sorts them into a known kind (`frontend/lib/explain-error.ts`), says them in plain words with a next step, and adds Open logs / Copy diagnostics. Pass the caught value itself (`notifyHostError(e, "Couldn't save the LoRA")`), never `e.message`. Keep `notifyError` for the app's own messages (form checks and the like); ESLint refuses `notifyError(e.message)` and `notifyError(errorMessage(e))`. An error shown in place rather than as a toast (a failed row, an alert, an inline message) goes through `explainError` too: use `HostErrorDetails` / `HostErrorActions` (`frontend/components/shell/host-error-details.tsx`) or `OnboardingHostErrorAlert` for the buttons. On the Rust side, log raw ComfyUI payloads and return a short line (`generate/comfy_error.rs`).
 - Match neighboring file style (imports, naming, coss UI primitives).
-- Do not add `useMemo` / `useCallback` by default; follow React Compiler guidance in the project skills.
+- The React Compiler is on (`reactCompiler` in `frontend/next.config.ts`) and memoizes components and hooks at build time, so do not add `useMemo` / `useCallback` by default. Keep components pure (no writes to refs or outside state during render) so it can compile them.
 - Exported functions and types (`type` / `interface` / `enum`) under `frontend/lib/**` and `frontend/components/**` need a JSDoc description (`jsdoc/require-jsdoc` + `require-description`). Say intent, an invariant, or a trap — not the name. Skip `components/ui` (coss wrappers) and `frontend/lib/generated`. Field-level comments only when a field is a trap.
 - Accessibility: the full `jsx-a11y` recommended rule set runs on `frontend/**`. A handler on a wrapper that only catches keys or clicks bubbling up from real controls may disable its rule on that line, with a `--` reason. Key screens call `expectNoAxeViolations()` (`frontend/test/axe.ts`) in their tests; add one when you build a new screen or dialog.
 - Every control has a name, and a card has one button (no nameless picture button beside it); a heading never sits inside a button.

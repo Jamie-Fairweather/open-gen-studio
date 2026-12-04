@@ -4,9 +4,11 @@ import {
   copyGalleryImageToClipboard,
   deleteGalleryItem,
   galleryItemCategory,
+  listGallery,
   parseGalleryRecipe,
   revealGalleryItem,
   type GalleryItem,
+  type PageCursor,
 } from "@/lib/host"
 import {
   applyReuseAllSettings,
@@ -38,6 +40,8 @@ import { flushPersistImageSession } from "./session-persist"
 
 /** One toast for reuse-from-image results, so a new one replaces the last. */
 const REUSE_TOAST_ID = "reuse"
+/** One toast for failed older-page loads, so retries on scroll don't stack them. */
+const LOAD_MORE_TOAST_ID = "gallery-load-more"
 
 function galleryDeleteKey(id: string) {
   return `gallery:${id}`
@@ -72,12 +76,23 @@ function insertByCreatedAt(
 
 /** Gallery list, selection, and reuse-from-result actions for the studio store. */
 export type GallerySlice = {
+  /** The pages loaded so far, newest first; older rows come in with `loadMoreGallery`. */
   gallery: GalleryItem[]
   /** True after the initial host gallery list has been applied (may be empty). */
   galleryLoaded: boolean
+  /** Where the next host page starts; null once every row is loaded. */
+  galleryNext: PageCursor | null
   selectedGalleryId: string | null
   setGallery: Dispatch<SetStateAction<GalleryItem[]>>
   setGalleryLoaded: Dispatch<SetStateAction<boolean>>
+  setGalleryNext: Dispatch<SetStateAction<PageCursor | null>>
+  /**
+   * Append the next host page. Calls made while a page is loading share it.
+   * Resolves false when there is nothing more or the load failed.
+   */
+  loadMoreGallery: () => Promise<boolean>
+  /** Load pages until row `id` is in `gallery`; false when it is not in the host gallery. */
+  loadGalleryUntil: (id: string) => Promise<boolean>
   setSelectedGalleryId: Dispatch<SetStateAction<string | null>>
   /** Select a real gallery item and leave follow-live stage mode. */
   selectGalleryItem: (id: string | null) => void
@@ -93,6 +108,67 @@ export type GallerySlice = {
   handleCopyGalleryImage: (id: string) => Promise<void>
   handleReuseGalleryPrompt: (item: GalleryItem) => void
   handleReuseGallerySettings: (item: GalleryItem) => void
+  /** Send a gallery image to Image to Prompt (a stable callback for every tile). */
+  handleGalleryImageToPrompt: (item: GalleryItem) => void
+}
+
+type SliceArgs = Parameters<StateCreator<StudioStore, [], [], GallerySlice>>
+
+/** Gallery paging actions. Each store keeps its own in-flight page. */
+function createGalleryPaging(
+  set: SliceArgs[0],
+  get: SliceArgs[1]
+): Pick<GallerySlice, "loadMoreGallery" | "loadGalleryUntil"> {
+  // The page being fetched, so overlapping callers wait on one request.
+  let loadingMore: Promise<boolean> | null = null
+
+  const fetchNextPage = async (cursor: PageCursor): Promise<boolean> => {
+    try {
+      const page = await listGallery(cursor)
+      // A fresh first page landed meanwhile: this one belongs to the old list.
+      if (get().galleryNext !== cursor) return false
+      set((s) => {
+        const known = new Set(s.gallery.map((x) => x.id))
+        // Rows waiting out their Undo window stay hidden, as on every other path.
+        const older = page.items.filter(
+          (x) => !known.has(x.id) && !isDeletePending(galleryDeleteKey(x.id))
+        )
+        return {
+          gallery: older.length > 0 ? [...s.gallery, ...older] : s.gallery,
+          galleryNext: page.next,
+        }
+      })
+      return true
+    } catch (e) {
+      // Keep the cursor so scrolling again retries; one toast, not one per try.
+      notifyError(
+        e instanceof Error ? e.message : String(e),
+        "Couldn't load older images",
+        LOAD_MORE_TOAST_ID
+      )
+      return false
+    }
+  }
+
+  return {
+    loadMoreGallery: () => {
+      if (loadingMore) return loadingMore
+      const cursor = get().galleryNext
+      if (!cursor) return Promise.resolve(false)
+      loadingMore = fetchNextPage(cursor).finally(() => {
+        loadingMore = null
+      })
+      return loadingMore
+    },
+
+    loadGalleryUntil: async (id) => {
+      while (!get().gallery.some((x) => x.id === id)) {
+        if (!get().galleryNext) return false
+        if (!(await get().loadMoreGallery())) return false
+      }
+      return true
+    },
+  }
 }
 
 /** Zustand slice: gallery list, selection, ingest, and reuse from a result. */
@@ -104,12 +180,18 @@ export const createGallerySlice: StateCreator<
 > = (set, get) => ({
   gallery: [],
   galleryLoaded: false,
+  galleryNext: null,
   selectedGalleryId: null,
 
   setGallery: (next) => set((s) => ({ gallery: applySet(s.gallery, next) })),
 
   setGalleryLoaded: (next) =>
     set((s) => ({ galleryLoaded: applySet(s.galleryLoaded, next) })),
+
+  setGalleryNext: (next) =>
+    set((s) => ({ galleryNext: applySet(s.galleryNext, next) })),
+
+  ...createGalleryPaging(set, get),
 
   setSelectedGalleryId: (next) =>
     set((s) => ({ selectedGalleryId: applySet(s.selectedGalleryId, next) })),
@@ -341,5 +423,9 @@ export const createGallerySlice: StateCreator<
       seed === null ? from : `${from} ${seedLockedNote(seed)}`,
       REUSE_TOAST_ID
     )
+  },
+
+  handleGalleryImageToPrompt: (item) => {
+    get().openImageToPrompt({ imagePath: item.path })
   },
 })

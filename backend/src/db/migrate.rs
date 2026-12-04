@@ -107,9 +107,18 @@ const V5: &str = r#"
       WHERE status NOT IN ('starting', 'running');
 "#;
 
+/// `user_version` 6: indexes for the paged gallery and History lists, and for loading
+/// one page's gallery rows by job. Both lists page newest first, ties broken by `rowid`;
+/// an ascending index read backwards gives exactly that order (an index ends in `rowid`).
+const V6: &str = r#"
+    CREATE INDEX gallery_items_created_idx ON gallery_items(created_at);
+    CREATE INDEX gallery_items_job_idx ON gallery_items(job_id);
+    CREATE INDEX jobs_updated_idx ON jobs(updated_at);
+"#;
+
 /// Every schema step in order: entry `i` upgrades `user_version` `i` to `i + 1`.
 /// Append new steps; never edit or reorder shipped ones.
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5];
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6];
 
 impl Db {
     pub(super) fn migrate(&self) -> Result<(), String> {
@@ -217,7 +226,7 @@ mod tests {
         assert_eq!(user_version(&conn).unwrap(), 4);
 
         run_migrations(&conn, MIGRATIONS).unwrap();
-        assert_eq!(user_version(&conn).unwrap(), 5);
+        assert_eq!(user_version(&conn).unwrap(), MIGRATIONS.len() as i64);
         conn.execute_batch("SELECT install_state, last_start_error FROM runtime_installs")
             .unwrap();
     }

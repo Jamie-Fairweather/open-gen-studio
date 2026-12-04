@@ -8,7 +8,7 @@ import {
   Trash2Icon,
   TypeIcon,
 } from "lucide-react"
-import { memo, useMemo } from "react"
+import { memo, useEffect, useState, type ReactNode } from "react"
 import {
   SideRail,
   SideRailBody,
@@ -18,6 +18,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { WithTooltip } from "@/components/ui/tooltip"
 import { gallerySrc, parseGalleryRecipe, type GalleryItem } from "@/lib/host"
+import { useVirtualGrid } from "@/hooks/use-virtual-grid"
 import { cn } from "@/lib/utils"
 
 type GalleryPanelProps = {
@@ -32,7 +33,12 @@ type GalleryPanelProps = {
   onReveal: () => void | Promise<void>
   onReusePrompt: (item: GalleryItem) => void
   onReuseSettings: (item: GalleryItem) => void
+  /** Pass a stable function: a new one each render re-renders every tile. */
   onImageToPrompt?: (item: GalleryItem) => void
+  /** More (older) rows exist on the host than `items` holds. */
+  hasMore?: boolean
+  /** Fetch the next page; resolve true when one loaded. Called as the end scrolls into view. */
+  onLoadMore?: () => Promise<boolean> | void
   /** Show the Live ghost tile while a generate job can be followed. */
   showLive?: boolean
   livePreviewSrc?: string | null
@@ -71,8 +77,6 @@ const GalleryTile = memo(function GalleryTile({
     <div
       className={cn(
         "group relative aspect-square overflow-hidden rounded-lg bg-muted/80",
-        // Skip layout/paint for off-screen cells while scrolling.
-        "[contain-intrinsic-size:auto_9rem] [content-visibility:auto]",
         !selected && "hover:brightness-110"
       )}
     >
@@ -253,7 +257,36 @@ const LiveGalleryTile = memo(function LiveGalleryTile({
   )
 })
 
-/** Right-rail gallery: select, reuse, copy, delete, and optional Live follow tile. */
+/** Matches the grid's `gap-2`. */
+const GRID_GAP_PX = 8
+
+/**
+ * Keep asking for older pages while the rendered rows reach the end of the list.
+ * Re-checks after every page that loaded, since a page may add nothing to this tab.
+ */
+function useLoadMoreAtEnd(
+  nearEnd: boolean,
+  hasMore: boolean,
+  cellCount: number,
+  onLoadMore: (() => Promise<boolean> | void) | undefined
+) {
+  const [loadedPages, setLoadedPages] = useState(0)
+  useEffect(() => {
+    if (!nearEnd || !hasMore || !onLoadMore) return
+    let current = true
+    void Promise.resolve(onLoadMore()).then((loaded) => {
+      if (current && loaded) setLoadedPages((n) => n + 1)
+    })
+    return () => {
+      current = false
+    }
+  }, [nearEnd, hasMore, cellCount, onLoadMore, loadedPages])
+}
+
+/**
+ * Right-rail gallery: select, reuse, copy, delete, and optional Live follow tile.
+ * Only the rows near the viewport mount, and older pages load as the end comes into view.
+ */
 export function GalleryPanel({
   open,
   title = "Gallery",
@@ -266,31 +299,61 @@ export function GalleryPanel({
   onReusePrompt,
   onReuseSettings,
   onImageToPrompt,
+  hasMore = false,
+  onLoadMore,
   showLive = false,
   livePreviewSrc = null,
   followLive = false,
   onSelectLive,
 }: GalleryPanelProps) {
-  const tiles = useMemo(
-    () =>
-      items.map((item) => {
-        const recipe = parseGalleryRecipe(item)
-        return {
-          item,
-          canReusePrompt: Boolean(recipe?.prompt),
-          canReuseSettings: recipe != null,
-        }
-      }),
-    [items]
-  )
+  const live = showLive && onSelectLive ? 1 : 0
+  const cellCount = items.length + live
+  const { attach, start, end, offsetTop, height, nearEnd } = useVirtualGrid({
+    count: cellCount,
+    columns: 2,
+    gap: GRID_GAP_PX,
+  })
+  useLoadMoreAtEnd(nearEnd, hasMore, cellCount, onLoadMore)
 
   const empty = items.length === 0 && !showLive
+
+  const cells: ReactNode[] = []
+  for (let i = start; i < end; i++) {
+    if (i < live) {
+      cells.push(
+        <LiveGalleryTile
+          key="live"
+          previewSrc={livePreviewSrc}
+          selected={followLive}
+          onSelect={onSelectLive!}
+        />
+      )
+      continue
+    }
+    const item = items[i - live]!
+    const recipe = parseGalleryRecipe(item)
+    cells.push(
+      <GalleryTile
+        key={item.id}
+        item={item}
+        selected={!followLive && selectedId === item.id}
+        canReusePrompt={Boolean(recipe?.prompt)}
+        canReuseSettings={recipe != null}
+        onSelect={onSelect}
+        onDelete={onDelete}
+        onCopy={onCopy}
+        onReusePrompt={onReusePrompt}
+        onReuseSettings={onReuseSettings}
+        onImageToPrompt={onImageToPrompt}
+      />
+    )
+  }
 
   return (
     <SideRail open={open} side="right" width={SIDE_RAIL_WIDTH}>
       <SideRailHeader
         title={title}
-        count={items.length}
+        count={hasMore ? `${items.length}+` : items.length}
         action={<RevealInExplorerButton onReveal={onReveal} />}
       />
       <SideRailBody>
@@ -299,29 +362,18 @@ export function GalleryPanel({
             Generate something to fill this shelf.
           </p>
         ) : (
-          <div className="grid grid-cols-2 gap-2">
-            {showLive && onSelectLive ? (
-              <LiveGalleryTile
-                previewSrc={livePreviewSrc}
-                selected={followLive}
-                onSelect={onSelectLive}
-              />
-            ) : null}
-            {tiles.map(({ item, canReusePrompt, canReuseSettings }) => (
-              <GalleryTile
-                key={item.id}
-                item={item}
-                selected={!followLive && selectedId === item.id}
-                canReusePrompt={canReusePrompt}
-                canReuseSettings={canReuseSettings}
-                onSelect={onSelect}
-                onDelete={onDelete}
-                onCopy={onCopy}
-                onReusePrompt={onReusePrompt}
-                onReuseSettings={onReuseSettings}
-                onImageToPrompt={onImageToPrompt}
-              />
-            ))}
+          <div
+            ref={attach}
+            data-slot="gallery-grid"
+            className="relative"
+            style={{ height }}
+          >
+            <div
+              className="grid grid-cols-2 gap-2"
+              style={{ transform: `translateY(${offsetTop}px)` }}
+            >
+              {cells}
+            </div>
           </div>
         )}
       </SideRailBody>

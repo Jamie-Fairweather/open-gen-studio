@@ -43,9 +43,12 @@ import { useStudioStore } from "@/components/studio/store"
 import {
   clearJobHistory,
   deleteJobHistoryItem,
+  HISTORY_PAGE_SIZE,
   listJobHistory,
   onJobHistory,
   type JobHistoryItem,
+  type JobHistoryPage,
+  type PageCursor,
 } from "@/lib/host"
 import { notifyError, notifySuccess } from "@/lib/notify"
 import { isDeletePending, scheduleUndoableDelete } from "@/lib/undo-delete"
@@ -57,6 +60,30 @@ function historyDeleteKey(jobId: string) {
 /** "image" or "3 images". */
 function imagesNoun(count: number) {
   return count === 1 ? "image" : `${count} images`
+}
+
+function isPurgeable(row: JobHistoryItem) {
+  return row.status === "cancelled" || row.status === "failed"
+}
+
+/** Most rows the host returns per call (`PAGE_MAX` in Rust). */
+const HOST_PAGE_MAX = 500
+
+/**
+ * The newest `want` finished jobs, as one page: a refresh reloads as many rows as
+ * the user has scrolled through, so the list doesn't shrink under them.
+ */
+async function fetchHistoryTop(want: number): Promise<JobHistoryPage> {
+  let page = await listJobHistory(null, Math.min(want, HOST_PAGE_MAX))
+  const items = [...page.items]
+  while (page.next && items.length < want) {
+    page = await listJobHistory(
+      page.next,
+      Math.min(want - items.length, HOST_PAGE_MAX)
+    )
+    items.push(...page.items)
+  }
+  return { ...page, items }
 }
 
 /** Put a row back in the newest-first order the host lists history in. */
@@ -78,6 +105,15 @@ export function JobQueueExpandDialog() {
     useJobQueueActions()
   const genStep = useStudioStore((s) => s.genStep)
   const [history, setHistory] = useState<JobHistoryItem[]>([])
+  const [historyNext, setHistoryNext] = useState<PageCursor | null>(null)
+  // Across every page (the host counts them), minus rows hidden for Undo.
+  const [historyCounts, setHistoryCounts] = useState({
+    total: 0,
+    purgeable: 0,
+  })
+  const [loadingOlder, setLoadingOlder] = useState(false)
+  // Bumped by each refresh, so a slower earlier load can't overwrite a newer list.
+  const historyGeneration = useRef(0)
   const [tab, setTab] = useState<"active" | "history">("active")
   const [tabSyncedOpen, setTabSyncedOpen] = useState(open)
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -97,20 +133,59 @@ export function JobQueueExpandDialog() {
   }
 
   const refreshHistory = useEffectEvent(() => {
-    void listJobHistory()
-      .then((all) => {
+    const generation = ++historyGeneration.current
+    void fetchHistoryTop(Math.max(HISTORY_PAGE_SIZE, history.length))
+      .then((page) => {
+        if (generation !== historyGeneration.current) return
         // Rows waiting out their Undo window stay hidden across refreshes.
-        const items = all.filter(
-          (i) => !isDeletePending(historyDeleteKey(i.jobId))
+        const hidden = page.items.filter((i) =>
+          isDeletePending(historyDeleteKey(i.jobId))
         )
+        const items = page.items.filter((i) => !hidden.includes(i))
         setHistory(items)
+        setHistoryNext(page.next)
+        setHistoryCounts({
+          total: page.total - hidden.length,
+          purgeable: page.purgeable - hidden.filter(isPurgeable).length,
+        })
         setSelectedId((prev) => {
           if (prev && items.some((i) => i.jobId === prev)) return prev
           return items[0]?.jobId ?? null
         })
       })
-      .catch(() => setHistory([]))
+      .catch(() => {
+        if (generation !== historyGeneration.current) return
+        setHistory([])
+        setHistoryNext(null)
+        setHistoryCounts({ total: 0, purgeable: 0 })
+      })
   })
+
+  const loadOlderHistory = () => {
+    if (!historyNext || loadingOlder) return
+    const generation = historyGeneration.current
+    setLoadingOlder(true)
+    void listJobHistory(historyNext)
+      .then((page) => {
+        if (generation !== historyGeneration.current) return
+        setHistory((prev) => {
+          const known = new Set(prev.map((h) => h.jobId))
+          const older = page.items.filter(
+            (i) =>
+              !known.has(i.jobId) && !isDeletePending(historyDeleteKey(i.jobId))
+          )
+          return [...prev, ...older]
+        })
+        setHistoryNext(page.next)
+      })
+      .catch((e: unknown) =>
+        notifyError(
+          e instanceof Error ? e.message : String(e),
+          "Couldn't load older jobs"
+        )
+      )
+      .finally(() => setLoadingOlder(false))
+  }
 
   const scheduleHistoryRefresh = useEffectEvent(() => {
     if (historyRefreshTimer.current) clearTimeout(historyRefreshTimer.current)
@@ -146,9 +221,7 @@ export function JobQueueExpandDialog() {
   const runningStep = runningStepLabel(jobQueue, genStep)
 
   const selected = history.find((h) => h.jobId === selectedId) ?? null
-  const purgeableCount = history.filter(
-    (h) => h.status === "cancelled" || h.status === "failed"
-  ).length
+  const purgeableCount = historyCounts.purgeable
   const confirmImages = confirmDelete?.imageCount ?? 0
   const confirmThem = confirmImages === 1 ? "it" : "them"
 
@@ -158,11 +231,17 @@ export function JobQueueExpandDialog() {
     if (index < 0) return
     const row = history[index]!
     const next = history.filter((h) => h.jobId !== id)
+    const purgeable = isPurgeable(row) ? 1 : 0
     setHistory(next)
+    setHistoryCounts((c) => ({
+      total: c.total - 1,
+      purgeable: c.purgeable - purgeable,
+    }))
     if (selectedId === id) {
       setSelectedId((next[index] ?? next[index - 1])?.jobId ?? null)
     }
     const images = row.galleryItems.length
+    let counted = false
     scheduleUndoableDelete({
       key: historyDeleteKey(id),
       title: deleteImages
@@ -177,6 +256,13 @@ export function JobQueueExpandDialog() {
         setHistory((prev) =>
           prev.some((h) => h.jobId === id) ? prev : insertByUpdatedAt(prev, row)
         )
+        // Refreshes kept it hidden and out of the counts until now; count it back once.
+        if (counted) return
+        counted = true
+        setHistoryCounts((c) => ({
+          total: c.total + 1,
+          purgeable: c.purgeable + purgeable,
+        }))
       },
     })
   }
@@ -185,10 +271,9 @@ export function JobQueueExpandDialog() {
   const purgeHistory = async () => {
     try {
       await clearJobHistory(true)
+      setHistoryCounts((c) => ({ total: c.total - c.purgeable, purgeable: 0 }))
       setHistory((prev) => {
-        const next = prev.filter(
-          (h) => h.status !== "cancelled" && h.status !== "failed"
-        )
+        const next = prev.filter((h) => !isPurgeable(h))
         setSelectedId((sel) => {
           if (sel && next.some((h) => h.jobId === sel)) return sel
           return next[0]?.jobId ?? null
@@ -247,9 +332,9 @@ export function JobQueueExpandDialog() {
                     className="h-8 items-center gap-1.5 px-2.5 text-sm"
                   >
                     <span>History</span>
-                    {history.length > 0 ? (
+                    {historyCounts.total > 0 ? (
                       <span className="text-sm leading-none text-muted-foreground tabular-nums">
-                        {history.length}
+                        {historyCounts.total}
                       </span>
                     ) : null}
                   </TabsTab>
@@ -323,6 +408,18 @@ export function JobQueueExpandDialog() {
                         />
                       ))}
                     </ul>
+                    {historyNext ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="mt-1 h-8 w-full text-muted-foreground"
+                        disabled={loadingOlder}
+                        onClick={loadOlderHistory}
+                      >
+                        {loadingOlder ? "Loading…" : "Show older"}
+                      </Button>
+                    ) : null}
                   </ScrollArea>
                   <Button
                     type="button"

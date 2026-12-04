@@ -54,7 +54,7 @@ export function SideRailHeader({
   action,
 }: {
   title: string
-  count?: number
+  count?: number | string
   /** Optional control anchored to the header trailing edge (e.g. reveal). */
   action?: ReactNode
 }) {
@@ -106,7 +106,7 @@ type SideRailHandleProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   open: boolean
   offset: string
   icon: ReactNode
-  count?: number
+  count?: number | string
   tooltip?: string
 }
 

@@ -1,5 +1,5 @@
 import { commands } from "@/lib/generated/bindings"
-import type { Job, JobHistoryItem, JobQueueSnapshot } from "./types"
+import type { Job, JobHistoryPage, JobQueueSnapshot, PageCursor } from "./types"
 
 /** Current GPU jobs via `list_jobs`. */
 export async function listJobs(): Promise<Job[]> {
@@ -24,9 +24,18 @@ export async function listJobQueue(): Promise<JobQueueSnapshot> {
   return commands.listJobQueue()
 }
 
-/** Completed / failed job history via `list_job_history`. */
-export async function listJobHistory(): Promise<JobHistoryItem[]> {
-  return commands.listJobHistory()
+/** Rows per History page. */
+export const HISTORY_PAGE_SIZE = 100
+
+/**
+ * One page of finished jobs via `list_job_history`, newest first, each carrying only
+ * its own gallery rows. Pass the previous page's `next` as `before` for the next page.
+ */
+export async function listJobHistory(
+  before: PageCursor | null = null,
+  limit: number = HISTORY_PAGE_SIZE
+): Promise<JobHistoryPage> {
+  return commands.listJobHistory(before, limit)
 }
 
 /** Pause the running job via `pause_job`; it holds the GPU lane until resumed or cancelled. */

@@ -8,6 +8,10 @@ const host = vi.hoisted(() => ({
   deleteGalleryItem: vi.fn(async () => {}),
   revealGalleryItem: vi.fn(async () => ""),
   copyGalleryImageToClipboard: vi.fn(async () => {}),
+  listGallery: vi.fn<HostFns["listGallery"]>(async () => ({
+    items: [],
+    next: null,
+  })),
 }))
 
 vi.mock("@/lib/host", async () => {
@@ -414,5 +418,95 @@ describe("reuse all settings", () => {
       expect.stringContaining("Seed 1234 is now locked"),
       "reuse"
     )
+  })
+})
+
+describe("gallery paging", () => {
+  const cursor = (seq: number) => ({ at: seq, seq })
+  type Page = Awaited<ReturnType<HostFns["listGallery"]>>
+
+  it("appends the next page, skipping rows it already has, then stops", async () => {
+    const store = createTestStudioStore()
+    store.setState({
+      gallery: [item("n1", 3), item("n2", 2)],
+      galleryNext: cursor(2),
+    })
+    host.listGallery.mockResolvedValueOnce({
+      items: [item("n2", 2), item("n3", 1)],
+      next: null,
+    })
+
+    await expect(store.getState().loadMoreGallery()).resolves.toBe(true)
+    expect(host.listGallery).toHaveBeenCalledWith(cursor(2))
+    expect(ids(store)).toEqual(["n1", "n2", "n3"])
+    expect(store.getState().galleryNext).toBeNull()
+
+    // Nothing left: no host call.
+    await expect(store.getState().loadMoreGallery()).resolves.toBe(false)
+    expect(host.listGallery).toHaveBeenCalledTimes(1)
+  })
+
+  it("shares one request between overlapping calls", async () => {
+    const store = createTestStudioStore()
+    store.setState({ gallery: [item("n1", 2)], galleryNext: cursor(1) })
+    let resolve!: (page: Page) => void
+    host.listGallery.mockReturnValueOnce(new Promise((r) => (resolve = r)))
+
+    const first = store.getState().loadMoreGallery()
+    const second = store.getState().loadMoreGallery()
+    expect(second).toBe(first)
+    resolve({ items: [item("n2", 1)], next: null })
+    await first
+    expect(host.listGallery).toHaveBeenCalledTimes(1)
+    expect(ids(store)).toEqual(["n1", "n2"])
+  })
+
+  it("keeps the cursor and shows one toast when a page fails", async () => {
+    const store = createTestStudioStore()
+    store.setState({ gallery: [item("n1")], galleryNext: cursor(1) })
+    host.listGallery.mockRejectedValueOnce(new Error("disk"))
+
+    await expect(store.getState().loadMoreGallery()).resolves.toBe(false)
+    expect(store.getState().galleryNext).toEqual(cursor(1))
+    expect(notifyError).toHaveBeenCalledWith(
+      "disk",
+      "Couldn't load older images",
+      "gallery-load-more"
+    )
+  })
+
+  it("drops a page that belongs to a list replaced while it loaded", async () => {
+    const store = createTestStudioStore()
+    store.setState({ gallery: [item("n1")], galleryNext: cursor(1) })
+    let resolve!: (page: Page) => void
+    host.listGallery.mockReturnValueOnce(new Promise((r) => (resolve = r)))
+
+    const loading = store.getState().loadMoreGallery()
+    store.setState({ gallery: [item("z")], galleryNext: cursor(9) })
+    resolve({ items: [item("old")], next: null })
+    await expect(loading).resolves.toBe(false)
+    expect(ids(store)).toEqual(["z"])
+    expect(store.getState().galleryNext).toEqual(cursor(9))
+  })
+
+  it("loads pages until a row turns up, or reports it missing", async () => {
+    const store = createTestStudioStore()
+    store.setState({ gallery: [item("n1", 3)], galleryNext: cursor(3) })
+    host.listGallery
+      .mockResolvedValueOnce({ items: [item("n2", 2)], next: cursor(2) })
+      .mockResolvedValueOnce({ items: [item("n3", 1)], next: null })
+
+    await expect(store.getState().loadGalleryUntil("n2")).resolves.toBe(true)
+    expect(host.listGallery).toHaveBeenCalledTimes(1)
+    await expect(store.getState().loadGalleryUntil("gone")).resolves.toBe(false)
+    expect(ids(store)).toEqual(["n1", "n2", "n3"])
+  })
+
+  it("sends a tile's image to Image to Prompt", () => {
+    const store = createTestStudioStore()
+    const open = vi.fn()
+    store.setState({ openImageToPrompt: open })
+    store.getState().handleGalleryImageToPrompt(item("n1"))
+    expect(open).toHaveBeenCalledWith({ imagePath: "n1.png" })
   })
 })

@@ -57,6 +57,11 @@ export function notifySuccess(
   notify({ id, title, description, type: "success" })
 }
 
+/** Warning toast: the action worked, but not completely (say what is left). */
+export function notifyWarning(title: string, description?: string) {
+  notify({ title, description, type: "warning" })
+}
+
 /** Info toast; optional id for later dismiss / replace. */
 export function notifyInfo(title: string, description?: string, id?: string) {
   notify({ id, title, description, type: "info" })

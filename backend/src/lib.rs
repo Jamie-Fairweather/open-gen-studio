@@ -19,6 +19,7 @@ pub mod ipc;
 mod json_any;
 mod loras;
 mod model_assets;
+mod model_uninstall;
 mod pins;
 mod process_cmd;
 mod prompt_tools;

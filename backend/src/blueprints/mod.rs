@@ -23,7 +23,7 @@ pub use crud::{
 pub(crate) use install::format_bytes;
 pub(crate) use install::install_custom_nodes;
 pub(crate) use install::{model_dest, model_is_ready};
-pub(crate) use list::download_files;
+pub(crate) use list::{download_files, pack_files};
 #[allow(unused_imports)]
 pub use list::{enqueue_size_probe, list_blueprints};
 #[allow(unused_imports)]
@@ -39,4 +39,3 @@ pub use types::{
 };
 #[allow(unused_imports)]
 pub use uninstall::uninstall_models;
-pub(crate) use uninstall::{file_key, gc_model_files};

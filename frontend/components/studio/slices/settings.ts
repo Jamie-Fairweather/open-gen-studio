@@ -3,9 +3,9 @@ import type { StateCreator } from "zustand"
 import {
   catalogGatePatch,
   collectGatedRepos,
+  notifyUninstallSummary,
   planCatalogInstall,
   startCatalogInstall,
-  uninstallToastDescription,
 } from "@/lib/catalog-install"
 import {
   clearProviderToken,
@@ -317,7 +317,7 @@ export const createSettingsSlice: StateCreator<
       try {
         const summary = await uninstallBlueprint(id)
         const name = get().blueprints.find((b) => b.id === id)?.name ?? id
-        notifySuccess(name, uninstallToastDescription(summary))
+        notifyUninstallSummary(name, summary)
       } catch (e) {
         notifyError(
           e instanceof Error ? e.message : String(e),

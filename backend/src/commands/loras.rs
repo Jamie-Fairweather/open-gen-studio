@@ -15,7 +15,7 @@ pub async fn get_lora(app: AppHandle, id: String) -> Result<LoraPack, String> {
     run_blocking(move || loras::get_lora(&app, &id)).await
 }
 
-/// Remove a LoRA variant weight file if unused by other ready variants.
+/// Remove a LoRA variant's downloaded weight file if no other pack needs it.
 #[tauri::command]
 #[specta::specta]
 pub async fn uninstall_lora_variant(
@@ -34,7 +34,7 @@ pub async fn save_user_lora(app: AppHandle, args: SaveUserLoraArgs) -> Result<Lo
 
 #[tauri::command]
 #[specta::specta]
-pub async fn delete_user_lora(app: AppHandle, id: String) -> Result<(), String> {
+pub async fn delete_user_lora(app: AppHandle, id: String) -> Result<UninstallSummary, String> {
     run_blocking(move || loras::delete_user_lora(&app, &id)).await
 }
 

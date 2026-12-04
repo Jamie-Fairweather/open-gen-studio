@@ -12,7 +12,7 @@ export type {
 export { collectGatedRepos } from "./gated-repos"
 export { planCatalogInstall } from "./plan"
 export { downloadSpecFor, startCatalogInstall } from "./start"
-export { uninstallToastDescription } from "./uninstall"
+export { notifyUninstallSummary, uninstallToastDescription } from "./uninstall"
 export { catalogGatePatch } from "./apply-gate"
 export {
   addPendingUpscaleId,

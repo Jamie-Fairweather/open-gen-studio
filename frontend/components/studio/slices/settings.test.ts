@@ -12,7 +12,12 @@ const host = vi.hoisted(() => ({
     jobId: "d1",
     message: null,
   })),
-  uninstallBlueprint: vi.fn(async () => ({ removed: 2, kept: 1 })),
+  uninstallBlueprint: vi.fn(async () => ({
+    removed: 2,
+    kept: 1,
+    skipped: 0,
+    failed: [],
+  })),
   // Implementation set in beforeEach (needs fixtures, which load after hoisting).
   getBlueprint: vi.fn<HostFns["getBlueprint"]>(),
 }))
@@ -440,7 +445,12 @@ describe("createSettingsSlice", () => {
       "Flux",
       "Removed 2 file(s); kept 1 shared"
     )
-    host.uninstallBlueprint.mockResolvedValueOnce({ removed: 3, kept: 0 })
+    host.uninstallBlueprint.mockResolvedValueOnce({
+      removed: 3,
+      kept: 0,
+      skipped: 0,
+      failed: [],
+    })
     await store.getState().handleUninstallBlueprint("missing")
     expect(notifySuccess).toHaveBeenCalledWith("missing", "Removed 3 file(s)")
     host.uninstallBlueprint.mockRejectedValueOnce(new Error("gone"))

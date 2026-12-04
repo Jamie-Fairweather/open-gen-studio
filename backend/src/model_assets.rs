@@ -33,8 +33,20 @@ pub(crate) struct KnownFile {
 #[derive(Debug, Clone)]
 pub(crate) struct InstalledModels {
     root: PathBuf,
-    /// Recorded size per ledger key.
-    sizes: HashMap<String, u64>,
+    /// The recorded download per file, by [`file_identity`].
+    recorded: HashMap<String, Recorded>,
+}
+
+/// The ledger's record of one file on disk.
+#[derive(Debug, Clone)]
+struct Recorded {
+    /// Size of the newest recorded download.
+    size: u64,
+    /// When that download finished, to pick the newest of rows that name the same file.
+    completed_at: i64,
+    /// Every ledger key that names this file (more than one only when keys differ in case
+    /// on a file system that ignores case).
+    keys: Vec<String>,
 }
 
 impl InstalledModels {
@@ -54,8 +66,23 @@ impl InstalledModels {
 
     /// A ledger made of `rows` for the models folder `root`.
     pub(crate) fn new(root: PathBuf, rows: impl IntoIterator<Item = ModelAsset>) -> Self {
-        let sizes = rows.into_iter().map(|a| (a.rel_path, a.size)).collect();
-        Self { root, sizes }
+        let mut recorded: HashMap<String, Recorded> = HashMap::new();
+        for row in rows {
+            let Some(id) = file_identity(Path::new(&row.rel_path)) else {
+                continue;
+            };
+            let entry = recorded.entry(id).or_insert(Recorded {
+                size: row.size,
+                completed_at: row.completed_at,
+                keys: Vec::new(),
+            });
+            if row.completed_at > entry.completed_at {
+                entry.size = row.size;
+                entry.completed_at = row.completed_at;
+            }
+            entry.keys.push(row.rel_path);
+        }
+        Self { root, recorded }
     }
 
     /// An empty ledger for `root` (nothing downloaded yet).
@@ -87,15 +114,43 @@ impl InstalledModels {
         if url.trim().is_empty() {
             return meta.len() > 0;
         }
-        rel_key(rel)
-            .and_then(|key| self.sizes.get(&key))
-            .is_some_and(|&size| size == meta.len())
+        self.recorded_at_size(rel, meta.len()).is_some()
+    }
+
+    /// The ledger keys of the file at `rel` when it is the very download the ledger
+    /// recorded: on disk, a file, and still the recorded size. `None` for a file the user
+    /// placed, or replaced since, which is never the app's to delete.
+    pub(crate) fn recorded_download(&self, rel: &Path) -> Option<&[String]> {
+        let meta = fs::metadata(self.root.join(rel)).ok()?;
+        if !meta.is_file() {
+            return None;
+        }
+        self.recorded_at_size(rel, meta.len())
+    }
+
+    /// The ledger keys for `rel` when its recorded size is `len`.
+    fn recorded_at_size(&self, rel: &Path, len: u64) -> Option<&[String]> {
+        let recorded = self.recorded.get(&file_identity(rel)?)?;
+        (recorded.size == len).then_some(recorded.keys.as_slice())
     }
 }
 
 /// The ledger key for `rel`, or `None` when it is not a safe path under the models folder.
 fn rel_key(rel: &Path) -> Option<String> {
     db::asset_key(rel.to_str()?).ok()
+}
+
+/// Which file on disk `rel` (under the models folder) names: its ledger key, in lower case
+/// where file names ignore case (Windows, macOS), so `VAE/ae.safetensors` and
+/// `vae/ae.safetensors` count as the one file they are. `None` when `rel` is not a safe
+/// path under the models folder.
+pub(crate) fn file_identity(rel: &Path) -> Option<String> {
+    let key = rel_key(rel)?;
+    Some(if cfg!(any(windows, target_os = "macos")) {
+        key.to_lowercase()
+    } else {
+        key
+    })
 }
 
 fn now_secs() -> i64 {
@@ -159,18 +214,18 @@ pub(crate) fn record_download(
         .map_err(|e| format!("could not record {} as installed: {e}", asset.rel_path))
 }
 
-/// Forget the files at `rels` (under the models folder) after they were deleted.
-pub(crate) fn forget(app: &AppHandle, rels: &[PathBuf]) {
-    if rels.is_empty() {
+/// Drop the ledger rows `keys` (from [`InstalledModels::recorded_download`]) after their
+/// files were deleted.
+pub(crate) fn forget(app: &AppHandle, keys: &[String]) {
+    if keys.is_empty() {
         return;
     }
-    let keys: Vec<String> = rels.iter().filter_map(|r| rel_key(r)).collect();
     let state = app.state::<AppState>();
     let result = state
         .db
         .lock()
         .map_err(|e| e.to_string())
-        .and_then(|db| db.delete_model_assets(&keys));
+        .and_then(|db| db.delete_model_assets(keys));
     if let Err(e) = result {
         log::warn!("install ledger: could not forget removed files: {e}");
     }

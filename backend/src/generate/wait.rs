@@ -1,17 +1,26 @@
+use crate::generate::api::{comfy_client, write_then_rename};
 use crate::generate::types::ComfyImageRef;
 use crate::gpu_jobs::CancelToken;
 use crate::ipc::JobProgress;
 use serde_json::{json, Value};
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::AppHandle;
 use tauri_specta::Event;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{connect, Message, WebSocket};
+
+/// At most one live preview frame is written to disk per this interval; the sampler can send
+/// several a second, and the UI only shows the latest one.
+const PREVIEW_MIN_INTERVAL: Duration = Duration::from_millis(250);
+/// While the socket is quiet, how often to check `/history` in case the "done" event was missed.
+const WS_HISTORY_POLL: Duration = Duration::from_secs(2);
+/// Poll interval when we only have `/history` (no socket).
+const HISTORY_POLL: Duration = Duration::from_millis(800);
 
 pub(crate) type ComfySocket = WebSocket<MaybeTlsStream<TcpStream>>;
 
@@ -33,7 +42,8 @@ fn preview_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(crate::app_paths::app_data_dir(app)?.join("tmp"))
 }
 
-/// Drop live latent-preview frames for one job (`{job_id}_0.*` / `{job_id}_1.*`).
+/// Drop live latent-preview frames for one job (`{job_id}_0.*` / `{job_id}_1.*`, and any
+/// half-written `.part` file).
 pub fn cleanup_job_previews(app: &AppHandle, job_id: &str) {
     let Ok(dir) = preview_dir(app) else {
         return;
@@ -61,53 +71,163 @@ pub fn clear_preview_dir(app: &AppHandle) {
     let _ = fs::remove_dir_all(&dir);
 }
 
-fn write_preview_frame(app: &AppHandle, job_id: &str, slot: u8, payload: &[u8]) -> Option<PathBuf> {
-    // Classic Comfy binary preview: 4-byte type + 4-byte format + image bytes.
-    let image = if payload.len() > 8
-        && (payload[8..].starts_with(&[0xFF, 0xD8]) || payload[8..].starts_with(&[0x89, 0x50]))
-    {
-        &payload[8..]
-    } else if payload.starts_with(&[0xFF, 0xD8]) || payload.starts_with(&[0x89, 0x50]) {
-        payload
-    } else if payload.len() > 8 {
-        &payload[8..]
-    } else {
-        return None;
+/// ComfyUI binary socket event `PREVIEW_IMAGE`: `[1][image type][image bytes]`.
+const BINARY_PREVIEW_IMAGE: u32 = 1;
+/// ComfyUI binary socket event `PREVIEW_IMAGE_WITH_METADATA`: `[4][json len][json][image bytes]`.
+const BINARY_PREVIEW_IMAGE_WITH_METADATA: u32 = 4;
+
+fn be_u32(bytes: &[u8], at: usize) -> Option<u32> {
+    let raw = bytes.get(at..at.checked_add(4)?)?;
+    Some(u32::from_be_bytes(raw.try_into().ok()?))
+}
+
+/// The JPEG / PNG inside a ComfyUI binary socket message, with its file extension. Anything
+/// else (text progress, unencoded previews, events from custom nodes) is `None`, so it is never
+/// written out as a preview.
+fn preview_image(payload: &[u8]) -> Option<(&[u8], &'static str)> {
+    let image = match be_u32(payload, 0)? {
+        BINARY_PREVIEW_IMAGE => payload.get(8..)?,
+        BINARY_PREVIEW_IMAGE_WITH_METADATA => {
+            let meta_len = usize::try_from(be_u32(payload, 4)?).ok()?;
+            payload.get(8usize.checked_add(meta_len)?..)?
+        }
+        _ => return None,
     };
-    if image.is_empty() {
-        return None;
+    if image.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some((image, "jpg"))
+    } else if image.starts_with(b"\x89PNG") {
+        Some((image, "png"))
+    } else {
+        None
     }
-    let ext = if image.starts_with(&[0xFF, 0xD8]) {
-        "jpg"
-    } else if image.starts_with(&[0x89, 0x50]) {
-        "png"
-    } else {
-        "bin"
-    };
+}
+
+/// Lets one preview frame through per [`PREVIEW_MIN_INTERVAL`]; the rest are dropped.
+struct PreviewThrottle {
+    last: Option<Instant>,
+    every: Duration,
+}
+
+impl PreviewThrottle {
+    fn new(every: Duration) -> Self {
+        Self { last: None, every }
+    }
+
+    fn ready(&mut self, now: Instant) -> bool {
+        if self
+            .last
+            .is_some_and(|last| now.saturating_duration_since(last) < self.every)
+        {
+            return false;
+        }
+        self.last = Some(now);
+        true
+    }
+}
+
+fn write_preview_frame(app: &AppHandle, job_id: &str, slot: u8, payload: &[u8]) -> Option<PathBuf> {
+    let (image, ext) = preview_image(payload)?;
     let dir = preview_dir(app).ok()?;
     let _ = fs::create_dir_all(&dir);
-    // A/B paths so the UI can keep reading the previous frame while we write the next.
+    // A/B paths so the UI can keep reading the previous frame while we write the next. The
+    // write goes through a `.part` file and a rename, so the UI never reads half a frame.
     let path = dir.join(format!("{job_id}_{slot}.{ext}"));
-    fs::write(&path, image).ok()?;
+    write_then_rename(&path, |file| {
+        file.write_all(image).map_err(|e| e.to_string())
+    })
+    .ok()?;
     Some(path)
 }
 
-fn history_entry(port: u16, prompt_id: &str) -> Result<Option<Value>, String> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let url = format!("http://127.0.0.1:{port}/history/{prompt_id}");
-    let res = client.get(&url).send().map_err(|e| {
+/// Gives up on a prompt only when ComfyUI has shown no sign of working on it for `limit`, so
+/// a slow but healthy job (big model load, slow sampler) is never cut off by a fixed deadline.
+struct IdleTimer {
+    last: Instant,
+    limit: Duration,
+}
+
+impl IdleTimer {
+    fn new(limit: Duration) -> Self {
+        Self {
+            last: Instant::now(),
+            limit,
+        }
+    }
+
+    fn touch(&mut self) {
+        self.last = Instant::now();
+    }
+
+    fn expired_at(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.last) > self.limit
+    }
+
+    fn expired(&self) -> bool {
+        self.expired_at(Instant::now())
+    }
+
+    fn error(&self) -> String {
+        let minutes = self.limit.as_secs().div_ceil(60).max(1);
         format!(
-            "ComfyUI is not responding on port {port} (it may have crashed while loading a model). {e}"
+            "ComfyUI showed no progress for {minutes} minute{}, so the job was stopped",
+            if minutes == 1 { "" } else { "s" }
         )
-    })?;
+    }
+}
+
+/// Socket text events that show ComfyUI is working on `prompt_id`. `status` and other
+/// broadcasts go to every client, so they do not count.
+fn is_prompt_activity(msg_type: &str, msg_prompt: &str, prompt_id: &str) -> bool {
+    match msg_type {
+        // Some builds send sampler progress without a prompt id.
+        "progress" => msg_prompt.is_empty() || msg_prompt == prompt_id,
+        "execution_start" | "execution_cached" | "executing" | "executed" | "progress_state"
+        | "execution_success" => msg_prompt == prompt_id,
+        _ => false,
+    }
+}
+
+fn history_entry(port: u16, prompt_id: &str) -> Result<Option<Value>, String> {
+    let url = format!("http://127.0.0.1:{port}/history/{prompt_id}");
+    let res = comfy_client()?
+        .get(&url)
+        .timeout(Duration::from_secs(30))
+        .send()
+        .map_err(|e| {
+            format!(
+                "ComfyUI is not responding on port {port} (it may have crashed while loading a model). {e}"
+            )
+        })?;
     if !res.status().is_success() {
         return Ok(None);
     }
     let history: Value = res.json().map_err(|e| e.to_string())?;
     Ok(history.get(prompt_id).cloned())
+}
+
+/// True when a `/queue` body lists `prompt_id` as running or waiting. Items are
+/// `[number, prompt_id, prompt, extra_data, outputs]`.
+fn queue_lists_prompt(queue: &Value, prompt_id: &str) -> bool {
+    ["queue_running", "queue_pending"]
+        .iter()
+        .filter_map(|key| queue.get(key).and_then(Value::as_array))
+        .flatten()
+        .any(|item| item.get(1).and_then(Value::as_str) == Some(prompt_id))
+}
+
+/// Whether ComfyUI still has `prompt_id` running or waiting (`GET /queue`).
+fn prompt_in_comfy_queue(port: u16, prompt_id: &str) -> Result<bool, String> {
+    let url = format!("http://127.0.0.1:{port}/queue");
+    let res = comfy_client()?
+        .get(&url)
+        .timeout(Duration::from_secs(10))
+        .send()
+        .map_err(|e| e.to_string())?;
+    if !res.status().is_success() {
+        return Ok(false);
+    }
+    let queue: Value = res.json().map_err(|e| e.to_string())?;
+    Ok(queue_lists_prompt(&queue, prompt_id))
 }
 
 /// Collect STRING / text outputs from a finished Comfy history entry (utility jobs).
@@ -246,7 +366,7 @@ pub fn wait_for_text(
                 return Ok(text);
             }
         }
-        thread::sleep(Duration::from_millis(800));
+        thread::sleep(HISTORY_POLL);
     }
 }
 
@@ -282,18 +402,23 @@ fn outputs_from_history_entry(entry: &Value) -> Result<Option<Vec<ComfyImageRef>
 
 /// Wait via Comfy `/ws` for progress + latent previews; fall back to `/history` poll.
 /// Pass an already-open socket from before `/prompt` so previews are routed here.
+///
+/// There is no overall deadline: the wait fails only after `idle_timeout` with no sign that
+/// ComfyUI is working on the prompt. The caller takes the prompt off ComfyUI
+/// ([`super::cancel_prompt`]) when this returns an error.
 pub fn wait_for_outputs(
     app: &AppHandle,
     socket: Option<ComfySocket>,
     port: u16,
     prompt_id: &str,
-    timeout: Duration,
+    idle_timeout: Duration,
     cancel: &CancelToken,
     job_id: &str,
 ) -> Result<Vec<ComfyImageRef>, String> {
+    let idle = IdleTimer::new(idle_timeout);
     match socket {
-        Some(socket) => wait_via_ws(app, socket, port, prompt_id, timeout, cancel, job_id),
-        None => wait_via_history(port, prompt_id, timeout, cancel),
+        Some(socket) => wait_via_ws(app, socket, port, prompt_id, idle, cancel, job_id),
+        None => wait_via_history(port, prompt_id, idle, cancel),
     }
 }
 
@@ -302,14 +427,15 @@ fn wait_via_ws(
     mut socket: ComfySocket,
     port: u16,
     prompt_id: &str,
-    timeout: Duration,
+    mut idle: IdleTimer,
     cancel: &CancelToken,
     job_id: &str,
 ) -> Result<Vec<ComfyImageRef>, String> {
-    let started = std::time::Instant::now();
-    let mut last_step_emit = std::time::Instant::now()
+    let mut last_step_emit = Instant::now()
         .checked_sub(Duration::from_secs(1))
-        .unwrap_or_else(std::time::Instant::now);
+        .unwrap_or_else(Instant::now);
+    let mut last_history_poll = Instant::now();
+    let mut previews = PreviewThrottle::new(PREVIEW_MIN_INTERVAL);
     let mut preview_slot: u8 = 0;
 
     loop {
@@ -317,9 +443,9 @@ fn wait_via_ws(
             let _ = socket.close(None);
             return Err("cancelled".into());
         }
-        if started.elapsed() > timeout {
+        if idle.expired() {
             let _ = socket.close(None);
-            return Err(format!("timed out waiting for Comfy prompt {prompt_id}"));
+            return Err(idle.error());
         }
 
         match socket.read() {
@@ -330,13 +456,16 @@ fn wait_via_ws(
                 let msg_type = msg.get("type").and_then(|v| v.as_str()).unwrap_or("");
                 let data = msg.get("data").cloned().unwrap_or(json!({}));
                 let msg_prompt = data.get("prompt_id").and_then(|v| v.as_str()).unwrap_or("");
+                if is_prompt_activity(msg_type, msg_prompt, prompt_id) {
+                    idle.touch();
+                }
 
                 if msg_type == "progress" && (msg_prompt.is_empty() || msg_prompt == prompt_id) {
                     let value = data.get("value").and_then(|v| v.as_u64()).unwrap_or(0);
                     let max = data.get("max").and_then(|v| v.as_u64()).unwrap_or(0);
                     // Throttle UI emits a bit - sampler can fire very fast.
                     if last_step_emit.elapsed() >= Duration::from_millis(120) || value >= max {
-                        last_step_emit = std::time::Instant::now();
+                        last_step_emit = Instant::now();
                         let message = if max > 0 {
                             format!("Sampling… {value}/{max}")
                         } else {
@@ -354,6 +483,13 @@ fn wait_via_ws(
                 {
                     let _ = socket.close(None);
                     return Err(format!("Comfy execution error: {data}"));
+                } else if msg_type == "execution_interrupted" && msg_prompt == prompt_id {
+                    let _ = socket.close(None);
+                    // Our own cancel / pause interrupts too; report it as that, not a failure.
+                    if cancel.is_cancelled() {
+                        return Err("cancelled".into());
+                    }
+                    return Err("ComfyUI stopped this job before it finished".into());
                 } else if msg_type == "executing"
                     && msg_prompt == prompt_id
                     && data.get("node").is_some_and(|v| v.is_null())
@@ -372,6 +508,11 @@ fn wait_via_ws(
                 }
             }
             Ok(Message::Binary(bin)) => {
+                // Binary frames go only to the client that queued the running prompt (us).
+                idle.touch();
+                if !previews.ready(Instant::now()) {
+                    continue;
+                }
                 if let Some(path) = write_preview_frame(app, job_id, preview_slot, &bin) {
                     preview_slot ^= 1;
                     let _ = JobProgress {
@@ -390,48 +531,60 @@ fn wait_via_ws(
                 if err.kind() == ErrorKind::WouldBlock || err.kind() == ErrorKind::TimedOut =>
             {
                 // Soft-poll history so we still finish if WS misses the done event.
-                if let Ok(Some(entry)) = history_entry(port, prompt_id) {
-                    if let Ok(Some(images)) = outputs_from_history_entry(&entry) {
-                        let _ = socket.close(None);
-                        return Ok(images);
+                if last_history_poll.elapsed() >= WS_HISTORY_POLL {
+                    last_history_poll = Instant::now();
+                    if let Ok(Some(entry)) = history_entry(port, prompt_id) {
+                        // A finished prompt sends no more events, so a missed error would
+                        // otherwise sit here until the idle limit.
+                        match outputs_from_history_entry(&entry) {
+                            Ok(Some(images)) => {
+                                let _ = socket.close(None);
+                                return Ok(images);
+                            }
+                            Err(err) => {
+                                let _ = socket.close(None);
+                                return Err(err);
+                            }
+                            Ok(None) => {}
+                        }
                     }
                 }
             }
             Err(e) => {
                 let _ = socket.close(None);
                 // Fall back to history polling if the socket dies mid-job.
-                return wait_via_history(
-                    port,
-                    prompt_id,
-                    timeout.saturating_sub(started.elapsed()),
-                    cancel,
-                )
-                .map_err(|hist| format!("Comfy /ws error: {e}; history fallback: {hist}"));
+                return wait_via_history(port, prompt_id, idle, cancel)
+                    .map_err(|hist| format!("Comfy /ws error: {e}; history fallback: {hist}"));
             }
         }
     }
 }
 
+/// Without a socket the only sign of life is ComfyUI still listing the prompt as running or
+/// waiting, so that is what keeps the wait going. A prompt ComfyUI lost (neither queued nor in
+/// history) runs into the idle limit.
 fn wait_via_history(
     port: u16,
     prompt_id: &str,
-    timeout: Duration,
+    mut idle: IdleTimer,
     cancel: &CancelToken,
 ) -> Result<Vec<ComfyImageRef>, String> {
-    let started = std::time::Instant::now();
     loop {
         if cancel.is_cancelled() {
             return Err("cancelled".into());
-        }
-        if started.elapsed() > timeout {
-            return Err(format!("timed out waiting for Comfy prompt {prompt_id}"));
         }
         if let Some(entry) = history_entry(port, prompt_id)? {
             if let Some(images) = outputs_from_history_entry(&entry)? {
                 return Ok(images);
             }
         }
-        thread::sleep(Duration::from_millis(800));
+        if prompt_in_comfy_queue(port, prompt_id).unwrap_or(false) {
+            idle.touch();
+        }
+        if idle.expired() {
+            return Err(idle.error());
+        }
+        thread::sleep(HISTORY_POLL);
     }
 }
 
@@ -469,4 +622,106 @@ fn collect_images(entry: &Value) -> Result<Vec<ComfyImageRef>, String> {
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn binary(event: u32, rest: &[u8]) -> Vec<u8> {
+        let mut out = event.to_be_bytes().to_vec();
+        out.extend_from_slice(rest);
+        out
+    }
+
+    const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3];
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest";
+
+    #[test]
+    fn classic_preview_frames_yield_the_image() {
+        let mut jpeg = 1u32.to_be_bytes().to_vec();
+        jpeg.extend_from_slice(JPEG);
+        let msg = binary(BINARY_PREVIEW_IMAGE, &jpeg);
+        assert_eq!(preview_image(&msg), Some((JPEG, "jpg")));
+
+        let mut png = 2u32.to_be_bytes().to_vec();
+        png.extend_from_slice(PNG);
+        let msg = binary(BINARY_PREVIEW_IMAGE, &png);
+        assert_eq!(preview_image(&msg), Some((PNG, "png")));
+    }
+
+    #[test]
+    fn preview_frames_with_metadata_skip_the_json() {
+        let meta = br#"{"node_id":"7"}"#;
+        let mut rest = (meta.len() as u32).to_be_bytes().to_vec();
+        rest.extend_from_slice(meta);
+        rest.extend_from_slice(JPEG);
+        let msg = binary(BINARY_PREVIEW_IMAGE_WITH_METADATA, &rest);
+        assert_eq!(preview_image(&msg), Some((JPEG, "jpg")));
+    }
+
+    #[test]
+    fn non_image_binary_messages_are_ignored() {
+        // Text progress (event 3) long enough to look like an image frame to the old code.
+        let msg = binary(3, b"\x00\x00\x00\x017some text");
+        assert_eq!(preview_image(&msg), None);
+        // A preview event whose bytes are not JPEG / PNG (the old code saved these as `.bin`).
+        let msg = binary(BINARY_PREVIEW_IMAGE, b"\x00\x00\x00\x01raw pixels");
+        assert_eq!(preview_image(&msg), None);
+        // Truncated frames, and a metadata length past the end.
+        assert_eq!(preview_image(&[0, 0]), None);
+        let msg = binary(BINARY_PREVIEW_IMAGE_WITH_METADATA, &u32::MAX.to_be_bytes());
+        assert_eq!(preview_image(&msg), None);
+    }
+
+    #[test]
+    fn preview_throttle_lets_one_frame_through_per_interval() {
+        let mut throttle = PreviewThrottle::new(Duration::from_millis(250));
+        let t0 = Instant::now();
+        assert!(throttle.ready(t0));
+        assert!(!throttle.ready(t0 + Duration::from_millis(100)));
+        assert!(!throttle.ready(t0 + Duration::from_millis(249)));
+        assert!(throttle.ready(t0 + Duration::from_millis(250)));
+        assert!(!throttle.ready(t0 + Duration::from_millis(300)));
+    }
+
+    #[test]
+    fn idle_timer_runs_from_the_last_sign_of_life() {
+        let mut idle = IdleTimer::new(Duration::from_secs(600));
+        let start = idle.last;
+        assert!(!idle.expired_at(start + Duration::from_secs(600)));
+        assert!(idle.expired_at(start + Duration::from_secs(601)));
+        // A slow job that keeps reporting progress never hits the limit.
+        idle.touch();
+        assert!(!idle.expired_at(idle.last + Duration::from_secs(599)));
+        assert!(idle.error().contains("no progress for 10 minutes"));
+        assert!(IdleTimer::new(Duration::from_secs(30))
+            .error()
+            .contains("1 minute,"));
+    }
+
+    #[test]
+    fn only_events_for_our_prompt_count_as_activity() {
+        assert!(is_prompt_activity("progress", "p1", "p1"));
+        assert!(is_prompt_activity("progress", "", "p1"));
+        assert!(is_prompt_activity("executing", "p1", "p1"));
+        assert!(is_prompt_activity("execution_cached", "p1", "p1"));
+        assert!(!is_prompt_activity("executing", "other", "p1"));
+        assert!(!is_prompt_activity("progress", "other", "p1"));
+        // Broadcasts every client gets (queue size, custom-node monitors) are not progress.
+        assert!(!is_prompt_activity("status", "", "p1"));
+        assert!(!is_prompt_activity("crystools.monitor", "", "p1"));
+    }
+
+    #[test]
+    fn queue_lists_running_and_waiting_prompts() {
+        let queue = json!({
+            "queue_running": [[3, "running-id", {}, {}, []]],
+            "queue_pending": [[4, "waiting-id", {}, {}, []]],
+        });
+        assert!(queue_lists_prompt(&queue, "running-id"));
+        assert!(queue_lists_prompt(&queue, "waiting-id"));
+        assert!(!queue_lists_prompt(&queue, "lost-id"));
+        assert!(!queue_lists_prompt(&json!({}), "running-id"));
+    }
 }

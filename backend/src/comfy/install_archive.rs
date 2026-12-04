@@ -1,10 +1,11 @@
 //! 7z archive extraction and completeness checks for Comfy portable install.
 
 use crate::comfy::paths;
+use crate::safe_path;
 use sevenz_rust2::{ArchiveReader, Password};
 use std::fs;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tauri::AppHandle;
 
@@ -49,6 +50,16 @@ impl Read for ExtractProgressRead<'_> {
     }
 }
 
+/// Where an archive entry is written under `dest`. The name must be a plain relative path
+/// (see [`safe_path::safe_relative_path`]): the 7z library only blocks `..`, and joining a
+/// root- or drive-prefixed name (`\x`, `C:x`) would replace `dest` instead of nesting
+/// under it. 7z extraction never creates links, so no on-disk check is needed.
+fn entry_dest(dest: &Path, entry_name: &str) -> Result<PathBuf, String> {
+    safe_path::safe_relative_path(entry_name.trim_end_matches(['/', '\\']))
+        .map(|rel| dest.join(rel))
+        .map_err(|_| format!("archive entry would land outside the install folder: {entry_name:?}"))
+}
+
 fn extract_archive(app: &AppHandle, archive: &Path, dest: &Path) -> Result<(), String> {
     paths::emit_progress(app, "extract", "Extracting… 0%");
 
@@ -65,7 +76,8 @@ fn extract_archive(app: &AppHandle, archive: &Path, dest: &Path) -> Result<(), S
 
     reader
         .for_each_entries(|entry, reader| {
-            let out = dest.join(entry.name());
+            let out =
+                entry_dest(dest, entry.name()).map_err(|e| sevenz_rust2::Error::Other(e.into()))?;
             let mut progress = ExtractProgressRead {
                 inner: reader,
                 extracted: &mut extracted,
@@ -117,6 +129,27 @@ mod tests {
     fn extract_pct_zero_total() {
         assert_eq!(extract_pct(0, 0), 0);
         assert_eq!(extract_pct(10, 0), 0);
+    }
+
+    #[test]
+    fn entry_names_must_stay_inside_dest() {
+        let dest = Path::new("portable");
+        let want: PathBuf = ["portable", "ComfyUI", "main.py"].iter().collect();
+        assert_eq!(entry_dest(dest, "ComfyUI/main.py").unwrap(), want);
+        assert_eq!(entry_dest(dest, "ComfyUI\\main.py").unwrap(), want);
+        assert_eq!(entry_dest(dest, "ComfyUI/").unwrap(), dest.join("ComfyUI"));
+        for bad in [
+            "\\Users\\me\\Startup\\x.bat",
+            "/etc/x",
+            "C:x.bat",
+            "C:\\x.bat",
+            "\\\\server\\share\\x",
+            "../x",
+            "a:b",
+            "",
+        ] {
+            assert!(entry_dest(dest, bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

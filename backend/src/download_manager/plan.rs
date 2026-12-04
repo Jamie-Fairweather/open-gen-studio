@@ -178,17 +178,7 @@ pub(crate) fn plan_steps(
                 if model.url.trim().is_empty() {
                     continue;
                 }
-                if model.filename.is_empty()
-                    || model.path.is_empty()
-                    || model.filename.contains("..")
-                    || model.path.contains("..")
-                    || model.filename.contains('/')
-                    || model.filename.contains('\\')
-                    || std::path::Path::new(&model.path).is_absolute()
-                {
-                    return Err(format!("invalid model entry: {}", model.filename));
-                }
-                let dest = models_root.join(&model.path).join(&model.filename);
+                let dest = blueprints::model_dest(&models_root, model)?;
                 steps.push(http_step(
                     model.filename.clone(),
                     &model.url,

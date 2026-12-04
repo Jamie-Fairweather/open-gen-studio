@@ -13,6 +13,11 @@ export type PlanGenerateSubmitInput = {
   installed: boolean
   modelsReady?: number
   modelCount?: number
+  /**
+   * Whether the selected Blueprint's detail is loaded into the controls.
+   * Until it is, the controls (steps, CFG, size, LoRAs) belong to another one.
+   */
+  detailState: "ready" | "loading" | "failed"
   prompt: string
 }
 
@@ -21,6 +26,8 @@ export type PlanGenerateSubmitResult =
   | { action: "wait-catalog" }
   | { action: "pick-blueprint" }
   | { action: "install-first" }
+  | { action: "wait-detail" }
+  | { action: "retry-detail" }
   | { action: "need-prompt" }
   | { action: "submit"; blueprintId: string }
 
@@ -89,13 +96,15 @@ export type PlanGenerateJobUpdateInput = {
 
 /**
  * Terminal generate updates finish the lane; other kinds only prune
- * themselves from the queue.
+ * themselves from the queue. `partial` is a completed batch where some
+ * images could not be saved.
  */
 export type PlanGenerateJobUpdateResult =
   | { action: "ignore" }
   | { action: "prune" }
   | { action: "finish"; notify: null }
   | { action: "finish"; notify: "failed"; message: string }
+  | { action: "finish"; notify: "partial"; message: string }
   | { action: "finish"; notify: "cancelled" }
 
 /** Studio controls compiled into the host `generate_image` values map. */

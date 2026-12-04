@@ -2,11 +2,16 @@ import { setSetting } from "@/lib/host"
 import { SETTING_SELECTED_BLUEPRINT } from "@/components/studio/slices/setting-keys"
 import { blueprintSession } from "./state"
 
-/** Explicit Catalog pick: next detail apply uses pack defaults, not stash. */
+/**
+ * Explicit Catalog pick: the next detail apply for `id` uses pack defaults,
+ * not stash. Drops any waiting recipe; "Reuse all settings" sets its own
+ * after picking.
+ */
 export function pickBlueprint(id: string) {
   delete blueprintSession.controlValuesByBlueprintId[id]
-  blueprintSession.forceBlueprintDefaults = true
+  blueprintSession.forceDefaultsId = id
   blueprintSession.pendingSession = null
+  blueprintSession.pendingRecipe = null
   blueprintSession.preferredBlueprintId = id
 }
 

@@ -6,8 +6,8 @@ use super::control::{emit_history_changed, installed_runtime};
 use super::lane::CancelToken;
 use super::queue::JobKind;
 use crate::commands::AppState;
-use crate::db::{Db, GalleryItem, Job, JobStatus, Transition};
-use crate::generate;
+use crate::db::{Db, Job, JobStatus, Transition};
+use crate::generate::{self, GenerateOutput};
 use crate::ipc::{JobProgress, JobUpdated};
 use crate::prompt_tools::{self, PromptToolResult, RunImageToPromptArgs, RunPromptEnhanceArgs};
 use serde_json::Value;
@@ -19,8 +19,8 @@ use tauri_specta::Event;
 
 /// What a finished run produced.
 pub(super) enum JobOutput {
-    /// Generate: the gallery rows it saved.
-    Images(Vec<GalleryItem>),
+    /// Generate: the gallery rows it saved (and a note when part of the batch is missing).
+    Images(GenerateOutput),
     /// Prompt Tools: the prompt it wrote.
     Prompt(PromptToolResult),
 }
@@ -66,12 +66,18 @@ pub(super) fn ending<T>(run: Result<Result<T, String>, String>, cancelled: bool)
     }
 }
 
-/// Write `ending` to the job row. Returns the updated row, or `None` when there is nothing to
-/// write or the status had already moved on (e.g. the user cancelled while it finished, so it
-/// must stay cancelled).
-pub(super) fn record_ending<T>(db: &Db, job_id: &str, ending: &Ending<T>) -> Option<Job> {
+/// Write `ending` to the job row. `note` is stored as a completed job's message (a partly
+/// saved batch says which images are missing). Returns the updated row, or `None` when there
+/// is nothing to write or the status had already moved on (e.g. the user cancelled while it
+/// finished, so it must stay cancelled).
+pub(super) fn record_ending<T>(
+    db: &Db,
+    job_id: &str,
+    ending: &Ending<T>,
+    note: Option<&str>,
+) -> Option<Job> {
     let (to, error) = match ending {
-        Ending::Completed(_) => (JobStatus::Completed, None),
+        Ending::Completed(_) => (JobStatus::Completed, note),
         Ending::Failed(err) => (JobStatus::Failed, Some(err.as_str())),
         Ending::Stopped => return None,
     };
@@ -162,8 +168,13 @@ fn dispatch(app: &AppHandle, job: &Job, cancel: &CancelToken) -> Result<JobOutpu
 /// result) or "error". Pause and Cancel already sent theirs.
 fn finish(app: &AppHandle, job: &Job, ending: Ending<JobOutput>) {
     let state = app.state::<AppState>();
+    // A partly saved batch still completes; its note says what is missing.
+    let note = match &ending {
+        Ending::Completed(JobOutput::Images(output)) => output.warning.as_deref(),
+        _ => None,
+    };
     let updated = match state.db.lock() {
-        Ok(db) => record_ending(&db, &job.id, &ending),
+        Ok(db) => record_ending(&db, &job.id, &ending, note),
         Err(e) => {
             log::warn!("job {}: {e}", job.id);
             None
@@ -173,8 +184,9 @@ fn finish(app: &AppHandle, job: &Job, ending: Ending<JobOutput>) {
         return;
     };
     let progress = match ending {
-        Ending::Completed(JobOutput::Images(items)) => {
-            JobProgress::new(&job.id, "done", format!("Saved {} image(s)", items.len()))
+        Ending::Completed(JobOutput::Images(output)) => {
+            log::info!("job {} saved {} image(s)", job.id, output.items.len());
+            JobProgress::new(&job.id, "done", output.message)
         }
         Ending::Completed(JobOutput::Prompt(result)) => {
             // Keep the result on the job so History can show the prompt after a restart.
@@ -252,7 +264,8 @@ mod tests {
         assert_eq!(job.id, created.id);
 
         let ending = ending(guarded::<()>(|| panic!("index out of bounds")), false);
-        let failed = record_ending(&t.db, &job.id, &ending).unwrap();
+        // A note only belongs on a completed job; a failure keeps its own message.
+        let failed = record_ending(&t.db, &job.id, &ending, Some("ignored")).unwrap();
         assert_eq!(failed.status, JobStatus::Failed);
         assert_eq!(
             failed.error.as_deref(),
@@ -268,10 +281,22 @@ mod tests {
         t.db.transition_job(&job.id, JobStatus::Cancelled, Some("Cancelled by user"))
             .unwrap();
 
-        assert!(record_ending(&t.db, &job.id, &Ending::Completed(())).is_none());
-        assert!(record_ending::<()>(&t.db, &job.id, &Ending::Stopped).is_none());
+        assert!(record_ending(&t.db, &job.id, &Ending::Completed(()), None).is_none());
+        assert!(record_ending::<()>(&t.db, &job.id, &Ending::Stopped, None).is_none());
         let job = t.db.get_job(&job.id).unwrap().unwrap();
         assert_eq!(job.status, JobStatus::Cancelled);
         assert_eq!(job.error.as_deref(), Some("Cancelled by user"));
+    }
+
+    #[test]
+    fn a_partly_saved_batch_completes_with_its_note() {
+        let t = temp_db();
+        t.db.create_job("generate", "{}").unwrap();
+        let job = t.db.start_next_job().unwrap().unwrap();
+        let note = "Saved 1 of 2 images. Not saved: b.png: HTTP 404";
+
+        let done = record_ending(&t.db, &job.id, &Ending::Completed(()), Some(note)).unwrap();
+        assert_eq!(done.status, JobStatus::Completed);
+        assert_eq!(done.error.as_deref(), Some(note));
     }
 }

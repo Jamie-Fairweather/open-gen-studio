@@ -5,18 +5,23 @@ type ToastType = "success" | "error" | "info" | "warning" | "loading"
 /** Toast id for "Starting runtime…": a failed start turns this same toast into the error. */
 export const RUNTIME_TOAST_ID = "runtime"
 
-/** App toast via the shared toast manager. */
+/** App toast via the shared toast manager; `action` adds one button that runs `onClick`. */
 export function notify(input: {
   id?: string
   title: string
   description?: string
   type?: ToastType
+  action?: { label: string; onClick: () => void }
 }) {
+  const action = input.action
   toastManager.add({
     id: input.id,
     title: input.title,
     description: input.description,
     type: input.type,
+    ...(action
+      ? { actionProps: { children: action.label, onClick: action.onClick } }
+      : {}),
   })
 }
 

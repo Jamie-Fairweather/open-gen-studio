@@ -16,4 +16,5 @@ export {
 export {
   applyLoadedBlueprintDetail,
   applySyncedSizeFromValues,
+  failBlueprintDetailLoad,
 } from "./apply-detail"

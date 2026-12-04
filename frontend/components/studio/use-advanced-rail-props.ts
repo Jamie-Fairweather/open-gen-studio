@@ -5,7 +5,7 @@ import {
   selectActiveArch,
   selectActiveLoraStack,
   selectAdvancedControls,
-  selectLatestGallerySeed,
+  selectGallerySeed,
   selectLoraInstallingKey,
   selectLoraQueuedKeys,
   selectSelected,
@@ -52,7 +52,7 @@ export function useAdvancedRailProps() {
     }))
   )
   const advancedControls = useStudioSelector(selectAdvancedControls)
-  const latestGallerySeed = useStudioSelector(selectLatestGallerySeed)
+  const gallerySeed = useStudioSelector(selectGallerySeed)
   const supportsLoras = useStudioSelector(selectSupportsLoras)
   const activeArch = useStudioSelector(selectActiveArch)
   const activeLoraStack = useStudioSelector(selectActiveLoraStack)
@@ -67,7 +67,7 @@ export function useAdvancedRailProps() {
     selected,
     advanced,
     advancedControls,
-    latestGallerySeed,
+    gallerySeed,
     supportsLoras,
     activeArch,
     activeLoraStack,

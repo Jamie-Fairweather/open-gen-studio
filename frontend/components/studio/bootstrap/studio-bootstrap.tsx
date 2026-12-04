@@ -8,7 +8,6 @@ import {
 } from "react"
 import { usePathname, useRouter } from "next/navigation"
 import { getOfficialBlueprint, isTauri } from "@/lib/host"
-import { notifyError } from "@/lib/notify"
 import {
   flushPersistImageSession,
   flushPersistToolsSession,
@@ -18,16 +17,16 @@ import { selectActiveSelectedId } from "@/components/studio/selectors"
 import { useStudioSelector, useStudioStore } from "@/components/studio/store"
 import { studioRefs } from "@/components/studio/studio-refs"
 import { tabFromPath } from "@/components/studio/studio-tabs"
-import { applyLoadedBlueprintDetail } from "@/components/studio/bootstrap/bootstrap-helpers"
+import {
+  applyLoadedBlueprintDetail,
+  failBlueprintDetailLoad,
+} from "@/components/studio/bootstrap/bootstrap-helpers"
 import { registerCloseFlush } from "@/components/studio/bootstrap/close-flush"
 import {
   cleanupHostListeners,
   registerHostListeners,
 } from "@/components/studio/bootstrap/host-listeners"
-import {
-  runStartupLoadSafe,
-  tryMarkStartupHydrated,
-} from "@/components/studio/bootstrap/startup-hydrate"
+import { runStartupLoadSafe } from "@/components/studio/bootstrap/startup-hydrate"
 
 const subscribeNoop = () => () => {}
 
@@ -81,7 +80,8 @@ export function StudioBootstrap({ children }: { children: ReactNode }) {
 
   // Load blueprint detail when selection changes (or picker re-selects).
   // Waits for the saved session: a detail applied before it is read would
-  // never merge the session's controls.
+  // never merge the session's controls. `detailLoad` holds Generate until
+  // the detail lands; a failure goes back to the loaded Blueprint.
   const activeSelectedId = useStudioSelector(selectActiveSelectedId)
   const detailReloadToken = useStudioStore((s) => s.detailReloadToken)
   const sessionLoaded = useStudioStore((s) => s.sessionLoaded)
@@ -89,6 +89,9 @@ export function StudioBootstrap({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!sessionLoaded || !activeSelectedId || !isTauri()) return
     let cancelled = false
+    useStudioStore
+      .getState()
+      .setDetailLoad({ id: activeSelectedId, status: "loading" })
     const prefetch = blueprintSession.detailPrefetch
     const detailPromise =
       prefetch?.id === activeSelectedId
@@ -102,13 +105,8 @@ export function StudioBootstrap({ children }: { children: ReactNode }) {
         if (cancelled) return
         applyLoadedBlueprintDetail(d)
       })
-      .catch((e) => {
-        if (!cancelled) {
-          blueprintSession.pendingSession = null
-          blueprintSession.suppressImagePersist = false
-          tryMarkStartupHydrated()
-          notifyError(e instanceof Error ? e.message : String(e))
-        }
+      .catch((e: unknown) => {
+        if (!cancelled) failBlueprintDetailLoad(activeSelectedId, e)
       })
     return () => {
       cancelled = true

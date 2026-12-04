@@ -10,13 +10,13 @@ const {
   isTauri,
   getOfficialBlueprint,
   applyLoadedBlueprintDetail,
+  failBlueprintDetailLoad,
   registerHostListeners,
   cleanupHostListeners,
   runStartupLoadSafe,
   tryMarkStartupHydrated,
   flushPersistImageSession,
   flushPersistToolsSession,
-  notifyError,
   tabFromPath,
   studioRefs,
   blueprintSession,
@@ -48,6 +48,7 @@ const {
       })
     ),
     applyLoadedBlueprintDetail: vi.fn(),
+    failBlueprintDetailLoad: vi.fn(),
     registerHostListeners: vi.fn((_getStore: () => unknown) => ({})),
     cleanupHostListeners: vi.fn(),
     runStartupLoadSafe: vi.fn(async () => {}),
@@ -55,7 +56,6 @@ const {
     flushPersistImageSession: vi.fn(),
     flushPersistToolsSession: vi.fn(),
     blueprintSession,
-    notifyError: vi.fn(),
     tabFromPath: vi.fn(() => "image"),
     studioRefs,
     unlistenClose: vi.fn(),
@@ -70,9 +70,6 @@ vi.mock("@/lib/host", () => ({
   isTauri: () => isTauri(),
   getOfficialBlueprint: (...a: Parameters<typeof getOfficialBlueprint>) =>
     getOfficialBlueprint(...a),
-}))
-vi.mock("@/lib/notify", () => ({
-  notifyError: (...a: Parameters<typeof notifyError>) => notifyError(...a),
 }))
 vi.mock("../store", () => ({
   useStudioStore: Object.assign(
@@ -99,6 +96,8 @@ vi.mock("./bootstrap-helpers", () => ({
   applyLoadedBlueprintDetail: (
     ...a: Parameters<typeof applyLoadedBlueprintDetail>
   ) => applyLoadedBlueprintDetail(...a),
+  failBlueprintDetailLoad: (...a: Parameters<typeof failBlueprintDetailLoad>) =>
+    failBlueprintDetailLoad(...a),
 }))
 vi.mock("./host-listeners", () => ({
   registerHostListeners: (...a: Parameters<typeof registerHostListeners>) =>
@@ -131,6 +130,7 @@ describe("StudioBootstrap", () => {
       galleryLoaded: true,
       detailReloadToken: 0,
       sessionLoaded: true,
+      setDetailLoad: vi.fn(),
       setDesktop: vi.fn(),
       setStudioTab: vi.fn(),
       setSelectedGalleryId: vi.fn(),
@@ -198,7 +198,16 @@ describe("StudioBootstrap", () => {
         <span>err</span>
       </StudioBootstrap>
     )
-    await waitFor(() => expect(notifyError).toHaveBeenCalled())
+    expect(state.setDetailLoad).toHaveBeenCalledWith({
+      id: "bp1",
+      status: "loading",
+    })
+    await waitFor(() =>
+      expect(failBlueprintDetailLoad).toHaveBeenCalledWith(
+        "bp1",
+        new Error("detail fail")
+      )
+    )
 
     isTauri.mockReturnValue(false)
     unmount()
@@ -286,7 +295,10 @@ describe("StudioBootstrap", () => {
     )
     uErr()
     await waitFor(() =>
-      expect(notifyError).not.toHaveBeenCalledWith("plain-fail")
+      expect(failBlueprintDetailLoad).not.toHaveBeenCalledWith(
+        "bp1",
+        "plain-fail"
+      )
     )
 
     tabFromPath.mockReturnValue("settings")
@@ -312,7 +324,9 @@ describe("StudioBootstrap", () => {
         <span>err-str</span>
       </StudioBootstrap>
     )
-    await waitFor(() => expect(notifyError).toHaveBeenCalledWith("plain-fail"))
+    await waitFor(() =>
+      expect(failBlueprintDetailLoad).toHaveBeenCalledWith("bp1", "plain-fail")
+    )
     u1()
   })
 

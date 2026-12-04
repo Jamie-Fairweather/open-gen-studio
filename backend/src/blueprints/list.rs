@@ -9,6 +9,7 @@ use crate::download;
 use crate::providers::{self, ProviderKind};
 
 use super::cache::{cached_remote_size, probe_remote_size, save_remote_size_cache};
+use super::install::model_rel_path;
 use super::paths::{official_dir, path_for_asset_protocol, user_dir};
 use super::types::{Blueprint, BlueprintProgress, ManifestFile};
 
@@ -176,8 +177,12 @@ fn read_blueprint(dir: &Path, models_root: &Path, probe_remote: bool) -> Option<
     let mut requires_civitai_token = false;
 
     for model in &manifest.models {
-        let dest = models_root.join(&model.path).join(&model.filename);
-        let local = download::local_file_len(&dest).unwrap_or(0);
+        // An entry that could point outside the library has no local file.
+        let dest = model_rel_path(model).ok().map(|rel| models_root.join(rel));
+        let local = dest
+            .as_deref()
+            .and_then(download::local_file_len)
+            .unwrap_or(0);
         local_size_bytes += local;
 
         if !model.url.trim().is_empty()
@@ -215,7 +220,7 @@ fn read_blueprint(dir: &Path, models_root: &Path, probe_remote: bool) -> Option<
             if local == remote {
                 models_ready += 1;
             }
-        } else if local > 0 && download::local_file_complete(&dest) {
+        } else if local > 0 && dest.as_deref().is_some_and(download::local_file_complete) {
             // No cached remote size yet - still treat a complete local file as ready
             // so Generate works before the background size probe finishes.
             models_ready += 1;

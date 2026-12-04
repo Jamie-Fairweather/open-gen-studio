@@ -59,5 +59,9 @@ export function planGenerateJobUpdate(
   if (input.status === "cancelled") {
     return { action: "finish", notify: "cancelled" }
   }
+  // A completed Job only carries an error when part of its batch could not be saved.
+  if (input.status === "completed" && input.error) {
+    return { action: "finish", notify: "partial", message: input.error }
+  }
   return { action: "finish", notify: null }
 }

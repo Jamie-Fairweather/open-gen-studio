@@ -422,7 +422,7 @@ describe("coverage gaps", () => {
           text: "t",
         }}
         setControlValues={setControlValues}
-        latestGallerySeed={1}
+        gallerySeed={1}
         supportsLoras={false}
         activeArch={null}
         loraPacks={[]}

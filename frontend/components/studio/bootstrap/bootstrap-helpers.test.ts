@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { BlueprintDetail } from "@/lib/host"
+import type { Blueprint, BlueprintDetail, StudioTab } from "@/lib/host"
 import { blueprintSession } from "@/lib/blueprint-session/state"
 import { studioRefs } from "@/components/studio/studio-refs"
+import type { DetailLoad } from "@/components/studio/slices/catalog"
 import type { StudioSessionV1 } from "@/components/studio/slices/session-persist"
+import { makeBlueprint } from "@/test/fixtures"
 
 const setAspectId = vi.fn()
 const setSideLength = vi.fn()
@@ -17,9 +19,26 @@ const setUsduScale = vi.fn()
 const setUsduSteps = vi.fn()
 const setUsduDenoise = vi.fn()
 const setStartupHydrated = vi.fn()
+const setDetailLoad = vi.fn()
+const setSelectedId = vi.fn()
+
+const host = vi.hoisted(() => ({ setSetting: vi.fn(async () => {}) }))
+vi.mock("@/lib/host", async () => {
+  const { createHostMock } = await import("@/test/mocks/host")
+  return createHostMock(host)
+})
+vi.mock("@/lib/notify", async () => {
+  const { createNotifyMock } = await import("@/test/mocks/notify")
+  return createNotifyMock()
+})
 
 const state = {
   detail: null as BlueprintDetail | null,
+  detailLoad: null as DetailLoad | null,
+  blueprints: [] as Blueprint[],
+  studioTab: "image" as StudioTab,
+  setDetailLoad,
+  setSelectedId,
   controlValues: {} as Record<string, unknown>,
   startupHydrated: false,
   blueprintsLoaded: true,
@@ -60,10 +79,12 @@ vi.mock(
   }
 )
 
+import { notifyError } from "@/lib/notify"
 import {
   applyLoadedBlueprintDetail,
   applySyncedSizeFromValues,
   defaultsFromBlueprintDetail,
+  failBlueprintDetailLoad,
 } from "./bootstrap-helpers"
 
 function detail(partial: Partial<BlueprintDetail> = {}): BlueprintDetail {
@@ -101,12 +122,16 @@ function detail(partial: Partial<BlueprintDetail> = {}): BlueprintDetail {
 beforeEach(() => {
   vi.clearAllMocks()
   state.detail = null
+  state.detailLoad = null
+  state.blueprints = []
+  state.studioTab = "image"
   state.controlValues = {}
   state.startupHydrated = false
+  blueprintSession.preferredBlueprintId = null
   blueprintSession.pendingRecipe = null
   blueprintSession.pendingSession = null
   blueprintSession.controlValuesByBlueprintId = {}
-  blueprintSession.forceBlueprintDefaults = false
+  blueprintSession.forceDefaultsId = null
   studioRefs.aspectId = "1:1"
   studioRefs.sideLength = 1024
   studioRefs.loraPacks = []
@@ -306,7 +331,7 @@ describe("applyLoadedBlueprintDetail", () => {
     )
   })
 
-  it("merges pack defaults for steps/cfg and honors forceBlueprintDefaults", () => {
+  it("merges pack defaults for steps/cfg and honors a forced pick", () => {
     const withSampling = detail({
       id: "krea",
       defaults: { steps: 8, cfg: 1, clipType: "krea2" },
@@ -336,15 +361,15 @@ describe("applyLoadedBlueprintDetail", () => {
     }
     state.detail = detail({ id: "other" })
     state.controlValues = { seed: 1 }
-    blueprintSession.forceBlueprintDefaults = true
+    blueprintSession.forceDefaultsId = "krea"
     applyLoadedBlueprintDetail(withSampling)
-    expect(blueprintSession.forceBlueprintDefaults).toBe(false)
+    expect(blueprintSession.forceDefaultsId).toBeNull()
     expect(setControlValues).toHaveBeenCalledWith(
       expect.objectContaining({ steps: 8, cfg: 1, seed: 0 })
     )
   })
 
-  it("forceBlueprintDefaults beats a pending session's stale steps/CFG", () => {
+  it("a forced pick beats a pending session's stale steps/CFG", () => {
     const withSampling = detail({
       id: "krea2-turbo",
       defaults: { steps: 8, cfg: 1 },
@@ -378,7 +403,7 @@ describe("applyLoadedBlueprintDetail", () => {
       selectedGalleryId: null,
       followLive: true,
     }
-    blueprintSession.forceBlueprintDefaults = true
+    blueprintSession.forceDefaultsId = "krea2-turbo"
     applyLoadedBlueprintDetail(withSampling)
     expect(blueprintSession.pendingSession).toBeNull()
     expect(setControlValues).toHaveBeenCalledWith(
@@ -442,6 +467,137 @@ describe("applyLoadedBlueprintDetail", () => {
     applyLoadedBlueprintDetail(detail({ id: "saved-bp" }))
     expect(setControlValues).toHaveBeenLastCalledWith(
       expect.objectContaining({ seed: 9 })
+    )
+  })
+
+  it("a fresh pick takes the pack's own size, not the global one", () => {
+    // SD 1.5 says its default size is 512x512.
+    const sd15 = detail({
+      id: "sd15",
+      defaults: { width: 512, height: 512, steps: 20, cfg: 7 },
+    })
+    studioRefs.aspectId = "16:9"
+    studioRefs.sideLength = 1024
+    state.detail = detail({ id: "sdxl" })
+    state.controlValues = { width: 1366, height: 768, seed: 5 }
+    blueprintSession.forceDefaultsId = "sd15"
+
+    applyLoadedBlueprintDetail(sd15)
+
+    expect(setControlValues).toHaveBeenLastCalledWith(
+      expect.objectContaining({ width: 512, height: 512 })
+    )
+    expect(setAspectId).toHaveBeenLastCalledWith("1:1")
+    expect(setSideLength).toHaveBeenLastCalledWith(512)
+    expect(studioRefs.sideLength).toBe(512)
+
+    // First load with no pick and nothing saved: same pack size.
+    state.detail = null
+    studioRefs.sideLength = 1024
+    applyLoadedBlueprintDetail(sd15)
+    expect(setControlValues).toHaveBeenLastCalledWith(
+      expect.objectContaining({ width: 512, height: 512 })
+    )
+  })
+
+  it("a forced pick only applies to the Blueprint that was picked", () => {
+    state.detail = detail({ id: "img" })
+    state.controlValues = { width: 1024, height: 1024, seed: 42 }
+    blueprintSession.forceDefaultsId = "vid"
+
+    // The old tab's Blueprint reloads first: it keeps its live values.
+    applyLoadedBlueprintDetail(detail({ id: "img" }))
+    expect(setControlValues).toHaveBeenLastCalledWith(
+      expect.objectContaining({ seed: 42 })
+    )
+    expect(blueprintSession.forceDefaultsId).toBe("vid")
+  })
+
+  it("applies a pending recipe only to its own Blueprint", () => {
+    blueprintSession.pendingRecipe = {
+      blueprintId: "bp2",
+      blueprintName: "BP2",
+      category: "image",
+      runtime: "comfy",
+      prompt: "reuse me",
+      values: { seed: 42, width: 768, height: 768 },
+    }
+
+    applyLoadedBlueprintDetail(detail({ id: "bp1" }))
+    expect(setControlValues).toHaveBeenLastCalledWith(
+      expect.objectContaining({ seed: 0, width: 1024 })
+    )
+    expect(setPrompt).not.toHaveBeenCalled()
+    expect(blueprintSession.pendingRecipe).not.toBeNull()
+
+    state.detail = detail({ id: "bp1" })
+    applyLoadedBlueprintDetail(detail({ id: "bp2" }))
+    expect(setControlValues).toHaveBeenLastCalledWith(
+      expect.objectContaining({ seed: 42, width: 768, height: 768 })
+    )
+    expect(setPrompt).toHaveBeenCalledWith("reuse me")
+    expect(blueprintSession.pendingRecipe).toBeNull()
+  })
+
+  it("clears the load marker once its detail lands", () => {
+    state.detailLoad = { id: "bp1", status: "loading" }
+    applyLoadedBlueprintDetail(detail({ id: "bp1" }))
+    expect(setDetailLoad).toHaveBeenCalledWith(null)
+  })
+})
+
+describe("failBlueprintDetailLoad", () => {
+  it("goes back to the loaded Blueprint and drops anything waiting", () => {
+    state.blueprints = [
+      makeBlueprint({ id: "kept", name: "Kept" }),
+      makeBlueprint({ id: "broken", name: "Broken" }),
+    ]
+    state.detail = detail({ id: "kept", name: "Kept" })
+    blueprintSession.forceDefaultsId = "broken"
+    blueprintSession.pendingRecipe = {
+      blueprintId: "broken",
+      blueprintName: "Broken",
+      category: "image",
+      runtime: null,
+      prompt: "",
+      values: {},
+    }
+
+    failBlueprintDetailLoad("broken", new Error("bad manifest"))
+
+    expect(setSelectedId).toHaveBeenCalledWith("kept")
+    expect(setDetailLoad).toHaveBeenCalledWith(null)
+    expect(blueprintSession.pendingRecipe).toBeNull()
+    // The kept Blueprint reloads with its live values, not pack defaults.
+    expect(blueprintSession.forceDefaultsId).toBeNull()
+    expect(blueprintSession.preferredBlueprintId).toBe("kept")
+    expect(host.setSetting).toHaveBeenCalledWith(
+      "selected_blueprint_id",
+      "kept"
+    )
+    expect(notifyError).toHaveBeenCalledWith(
+      "bad manifest Still using Kept.",
+      "Couldn't load Broken"
+    )
+    expect(setStartupHydrated).toHaveBeenCalledWith(true)
+  })
+
+  it("marks the load failed when there is nothing to go back to", () => {
+    state.blueprints = [makeBlueprint({ id: "broken", name: "Broken" })]
+    blueprintSession.forceDefaultsId = "broken"
+
+    failBlueprintDetailLoad("broken", "offline")
+
+    expect(setSelectedId).not.toHaveBeenCalled()
+    expect(setDetailLoad).toHaveBeenCalledWith({
+      id: "broken",
+      status: "failed",
+    })
+    // A retry still applies the picked pack's defaults.
+    expect(blueprintSession.forceDefaultsId).toBe("broken")
+    expect(notifyError).toHaveBeenCalledWith(
+      "offline Press Generate to try again.",
+      "Couldn't load Broken"
     )
   })
 })

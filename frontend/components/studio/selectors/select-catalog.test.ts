@@ -10,7 +10,7 @@ import {
   selectCfgValue,
   selectHasNegativePrompt,
   selectHasSizeControls,
-  selectLatestGallerySeed,
+  selectGallerySeed,
   selectPreviewItem,
   selectSelected,
   selectSupportsLoras,
@@ -291,9 +291,27 @@ describe("select-catalog", () => {
         })
       ).map((c) => c.id)
     ).toEqual(["steps"])
-    expect(selectLatestGallerySeed(store)).toBe(7)
+    expect(selectGallerySeed(store)).toBe(7)
+    expect(selectGallerySeed(s({ studioTab: "image", gallery: [] }))).toBeNull()
+  })
+
+  it("takes the seed from the selected image, else the newest", () => {
+    const img = (id: string, seed: unknown): GalleryItem => ({
+      id,
+      jobId: null,
+      path: `${id}.png`,
+      thumbnailPath: null,
+      metadataJson: JSON.stringify({ category: "image", values: { seed } }),
+      createdAt: 0,
+    })
+    const gallery = [img("newest", 111), img("older", 222), img("random", 0)]
+    expect(selectGallerySeed(s({ gallery, selectedGalleryId: "older" }))).toBe(
+      222
+    )
+    expect(selectGallerySeed(s({ gallery, selectedGalleryId: null }))).toBe(111)
+    // Seed 0 means random: nothing to lock.
     expect(
-      selectLatestGallerySeed(s({ studioTab: "image", gallery: [] }))
+      selectGallerySeed(s({ gallery, selectedGalleryId: "random" }))
     ).toBeNull()
   })
 })

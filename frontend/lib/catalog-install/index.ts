@@ -11,7 +11,11 @@ export type {
 } from "./types"
 export { collectGatedRepos } from "./gated-repos"
 export { planCatalogInstall } from "./plan"
-export { downloadSpecFor, startCatalogInstall } from "./start"
+export {
+  downloadSpecFor,
+  startCatalogInstall,
+  type CatalogInstallResult,
+} from "./start"
 export { notifyUninstallSummary, uninstallToastDescription } from "./uninstall"
 export { catalogGatePatch } from "./apply-gate"
 export {

@@ -33,7 +33,7 @@ describe("data-dir-move", () => {
 
     listener.mockClear()
     updateDataDirMove({
-      stage: "moving",
+      stage: "copying",
       message: "Moving models…",
       current: 1,
       total: 3,
@@ -53,7 +53,7 @@ describe("data-dir-move", () => {
   it("ignores progress updates when not active", () => {
     expect(getDataDirMoveActive()).toBe(false)
     updateDataDirMove({
-      stage: "moving",
+      stage: "copying",
       message: "noop",
       current: 1,
       total: 1,

@@ -1,6 +1,6 @@
 use rusqlite::{params, OptionalExtension};
 
-use super::{now_secs, Db, DownloadJobRow, DownloadStepRow};
+use super::{now_secs, Db, DownloadJobRow, DownloadStatus, DownloadStepRow};
 
 impl Db {
     fn map_download_job(row: &rusqlite::Row<'_>) -> rusqlite::Result<DownloadJobRow> {
@@ -63,7 +63,7 @@ impl Db {
 
     pub fn list_download_jobs_by_status(
         &self,
-        statuses: &[&str],
+        statuses: &[DownloadStatus],
     ) -> Result<Vec<DownloadJobRow>, String> {
         if statuses.is_empty() {
             return Ok(vec![]);
@@ -193,12 +193,12 @@ impl Db {
     pub fn update_download_job_status(
         &self,
         id: &str,
-        status: &str,
+        status: DownloadStatus,
         error: Option<&str>,
     ) -> Result<(), String> {
         let ts = now_secs();
-        let finished = matches!(status, "done" | "error" | "cancelled");
-        let started = status == "running";
+        let finished = status.is_finished();
+        let started = status == DownloadStatus::Running;
         self.conn
             .execute(
                 "UPDATE download_jobs SET
@@ -237,7 +237,7 @@ impl Db {
     pub fn update_download_step_status(
         &self,
         id: &str,
-        status: &str,
+        status: DownloadStatus,
         error: Option<&str>,
         bytes_done: Option<i64>,
         bytes_total: Option<i64>,
@@ -341,6 +341,7 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::{DownloadKind, DownloadStepKind};
     use std::fs;
 
     fn job(id: &str, error: Option<&str>) -> DownloadJobRow {
@@ -348,8 +349,8 @@ mod tests {
             id: id.into(),
             job_key: format!("lora:{id}:flux"),
             title: id.into(),
-            kind: "lora".into(),
-            status: "error".into(),
+            kind: DownloadKind::Lora,
+            status: DownloadStatus::Error,
             error: error.map(str::to_string),
             sort_order: 0,
             created_at: 0,
@@ -364,15 +365,80 @@ mod tests {
             id: id.into(),
             job_id: job_id.into(),
             idx: 0,
-            step_kind: "action".into(),
+            step_kind: DownloadStepKind::Action,
             label: "Download".into(),
             spec_json: "{}".into(),
-            status: "error".into(),
+            status: DownloadStatus::Error,
             bytes_done: 0,
             bytes_total: None,
             error: error.map(str::to_string),
             updated_at: 0,
         }
+    }
+
+    #[test]
+    fn statuses_and_kinds_round_trip_through_their_stored_text() {
+        let dir = std::env::temp_dir().join(format!("ogs-dl-db-{}", uuid::Uuid::new_v4()));
+        let mut db = Db::open(&dir).unwrap();
+        let mut row = job("j", None);
+        row.kind = DownloadKind::PromptTools;
+        row.status = DownloadStatus::Queued;
+        db.insert_download_job(&row).unwrap();
+        let mut s = step("s", "j", None);
+        s.step_kind = DownloadStepKind::GitNode;
+        s.status = DownloadStatus::Paused;
+        db.insert_download_step(&s).unwrap();
+
+        // The columns hold the same text the screens get.
+        let (kind, status): (String, String) = db
+            .conn
+            .query_row(
+                "SELECT kind, status FROM download_jobs WHERE id = 'j'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((kind.as_str(), status.as_str()), ("promptTools", "queued"));
+        assert_eq!(
+            serde_json::to_value(DownloadKind::PromptTools).unwrap(),
+            "promptTools"
+        );
+        assert_eq!(
+            serde_json::to_value(DownloadStepKind::GitNode).unwrap(),
+            "git_node"
+        );
+
+        let read = db.get_download_job("j").unwrap().unwrap();
+        assert_eq!(read.kind, DownloadKind::PromptTools);
+        assert_eq!(read.status, DownloadStatus::Queued);
+        assert_eq!(
+            db.list_download_jobs_by_status(&[DownloadStatus::Queued])
+                .unwrap()
+                .len(),
+            1
+        );
+        let read = &db.list_download_steps("j").unwrap()[0];
+        assert_eq!(read.step_kind, DownloadStepKind::GitNode);
+        assert_eq!(read.status, DownloadStatus::Paused);
+
+        // An unknown status never runs; an unknown kind is a read error, not a guess.
+        db.conn
+            .execute(
+                "UPDATE download_jobs SET status = 'weird' WHERE id = 'j'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(
+            db.get_download_job("j").unwrap().unwrap().status,
+            DownloadStatus::Error
+        );
+        db.conn
+            .execute("UPDATE download_jobs SET kind = 'weird' WHERE id = 'j'", [])
+            .unwrap();
+        assert!(db.get_download_job("j").is_err());
+
+        let _ = db.close_disk();
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

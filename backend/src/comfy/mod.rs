@@ -21,12 +21,12 @@ pub use paths::{
     live_portable_root_for_app, models_dir, path_too_long_for_pip, portable_pin_matches,
     portable_python_exe, process_portable_root, read_pin_marker, runtimes_dir,
     stage_requirements_for_pip, unblock_embedded_python, ComfyInstance, ProcessState,
-    RuntimeProgress, ENGINE,
+    RuntimeProgress, RuntimeStage, ENGINE,
 };
 pub use pip_guard::{ensure_pip_constraints, verify_torch_cuda};
 
 /// Progress for UI during install / start (Downloads panel + settings).
-pub fn emit_runtime_progress(app: &tauri::AppHandle, stage: &str, message: &str) {
+pub fn emit_runtime_progress(app: &tauri::AppHandle, stage: RuntimeStage, message: &str) {
     paths::emit_progress(app, stage, message);
 }
 #[allow(unused_imports)]

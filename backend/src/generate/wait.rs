@@ -4,7 +4,7 @@ use crate::generate::comfy_error::{
 };
 use crate::generate::types::ComfyImageRef;
 use crate::gpu_jobs::CancelToken;
-use crate::ipc::JobProgress;
+use crate::ipc::{JobProgress, JobStage};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{ErrorKind, Write};
@@ -41,14 +41,16 @@ pub(crate) fn connect_comfy_ws(port: u16, client_id: &str) -> Result<ComfySocket
     Ok(socket)
 }
 
-fn preview_dir(app: &AppHandle) -> Result<PathBuf, String> {
+/// Live latent-preview frames of running jobs (`tmp/`), wiped at launch. Gallery thumbnails
+/// live elsewhere (`gallery::thumbnails_dir`).
+fn live_preview_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(crate::app_paths::app_data_dir(app)?.join("tmp"))
 }
 
 /// Drop live latent-preview frames for one job (`{job_id}_0.*` / `{job_id}_1.*`, and any
 /// half-written `.part` file).
 pub fn cleanup_job_previews(app: &AppHandle, job_id: &str) {
-    let Ok(dir) = preview_dir(app) else {
+    let Ok(dir) = live_preview_dir(app) else {
         return;
     };
     let Ok(entries) = fs::read_dir(&dir) else {
@@ -67,8 +69,8 @@ pub fn cleanup_job_previews(app: &AppHandle, job_id: &str) {
 }
 
 /// Wipe leftover live latent frames (e.g. after a crash). Safe at startup.
-pub fn clear_preview_dir(app: &AppHandle) {
-    let Ok(dir) = preview_dir(app) else {
+pub fn clear_live_previews(app: &AppHandle) {
+    let Ok(dir) = live_preview_dir(app) else {
         return;
     };
     let _ = fs::remove_dir_all(&dir);
@@ -130,7 +132,7 @@ impl PreviewThrottle {
 
 fn write_preview_frame(app: &AppHandle, job_id: &str, slot: u8, payload: &[u8]) -> Option<PathBuf> {
     let (image, ext) = preview_image(payload)?;
-    let dir = preview_dir(app).ok()?;
+    let dir = live_preview_dir(app).ok()?;
     let _ = fs::create_dir_all(&dir);
     // A/B paths so the UI can keep reading the previous frame while we write the next. The
     // write goes through a `.part` file and a rename, so the UI never reads half a frame.
@@ -482,7 +484,7 @@ fn wait_via_ws(
                         let _ = JobProgress {
                             step: Some(value as u32),
                             max: Some(max as u32),
-                            ..JobProgress::new(job_id, "step", message)
+                            ..JobProgress::new(job_id, JobStage::Step, message)
                         }
                         .emit(app);
                     }
@@ -529,7 +531,7 @@ fn wait_via_ws(
                     preview_slot ^= 1;
                     let _ = JobProgress {
                         preview_path: Some(path.display().to_string()),
-                        ..JobProgress::new(job_id, "preview", "Preview")
+                        ..JobProgress::new(job_id, JobStage::Preview, "Preview")
                     }
                     .emit(app);
                 }

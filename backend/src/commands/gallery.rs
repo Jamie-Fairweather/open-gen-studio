@@ -4,10 +4,12 @@ use crate::blueprints::{open_path_in_os, path_for_asset_protocol};
 use crate::db::{GalleryItem, PageCursor};
 use crate::generate;
 use crate::ipc::GalleryPage;
+use crate::ipc::{GalleryDeleted, GalleryUpdated};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Manager, State};
+use tauri_specta::Event;
 
 fn gallery_root(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = generate::gallery_dir(app)?;
@@ -116,7 +118,7 @@ fn list_gallery_items(
         }
         for item in updated_items {
             if updated_ids.contains(&item.id) {
-                let _ = app_bg.emit("gallery://updated", &item);
+                let _ = GalleryUpdated(item).emit(&app_bg);
             }
         }
     });
@@ -129,7 +131,7 @@ fn list_gallery_items(
 pub(crate) fn gallery_file_roots(app: &AppHandle) -> Result<Vec<PathBuf>, String> {
     Ok(vec![
         generate::gallery_dir(app)?,
-        generate::previews_dir(app)?,
+        generate::thumbnails_dir(app)?,
     ])
 }
 
@@ -236,7 +238,7 @@ pub fn delete_gallery_item(
             crate::gpu_jobs::emit_history_changed(&app);
         }
         // Notify UI before disk I/O so deletes feel instant.
-        let _ = app.emit("gallery://deleted", &id);
+        let _ = GalleryDeleted(id).emit(&app);
         std::thread::spawn(move || remove_gallery_files(&item, &roots));
     }
     Ok(())

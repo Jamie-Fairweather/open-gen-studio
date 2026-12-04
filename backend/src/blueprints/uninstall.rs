@@ -1,8 +1,10 @@
 //! Blueprint Uninstall: remove the pack's model files that nothing else needs
 //! ([`crate::model_uninstall`] holds the rules).
 
+use crate::ipc::BlueprintsUpdated;
 use std::path::PathBuf;
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
+use tauri_specta::Event;
 
 use crate::model_uninstall::{self, Target};
 
@@ -35,7 +37,7 @@ pub fn uninstall_models(app: &AppHandle, blueprint_id: &str) -> Result<Uninstall
         &manifest.name,
         &uninstall_candidates(&manifest),
     )?;
-    let _ = app.emit("blueprints://updated", blueprint_id);
+    let _ = BlueprintsUpdated(blueprint_id.to_string()).emit(app);
     Ok(summary)
 }
 

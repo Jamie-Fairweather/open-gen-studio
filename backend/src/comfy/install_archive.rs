@@ -1,6 +1,6 @@
 //! 7z archive extraction and completeness checks for Comfy portable install.
 
-use crate::comfy::paths;
+use crate::comfy::paths::{self, RuntimeStage};
 use crate::download::{self, JobControl};
 use crate::safe_path;
 use sevenz_rust2::{ArchiveReader, Password};
@@ -22,7 +22,7 @@ fn extract_pct(extracted: u64, total: u64) -> u32 {
 fn emit_extract_pct(app: &AppHandle, extracted: u64, total: u64) {
     paths::emit_progress(
         app,
-        "extract",
+        RuntimeStage::Extract,
         &format!("Extracting… {}%", extract_pct(extracted, total)),
     );
 }
@@ -69,7 +69,7 @@ fn entry_dest(dest: &Path, entry_name: &str) -> Result<PathBuf, String> {
 /// next attempt clears the partial tree and starts again.
 fn extract_archive(app: &AppHandle, archive: &Path, dest: &Path) -> Result<(), String> {
     let control = download::current_control();
-    paths::emit_progress(app, "extract", "Extracting… 0%");
+    paths::emit_progress(app, RuntimeStage::Extract, "Extracting… 0%");
 
     let mut reader = ArchiveReader::open(archive, Password::empty()).map_err(|e| e.to_string())?;
     if let Ok(n) = std::thread::available_parallelism() {
@@ -104,7 +104,7 @@ fn extract_archive(app: &AppHandle, archive: &Path, dest: &Path) -> Result<(), S
     control.check()?;
 
     emit_extract_pct(app, total.max(extracted), total);
-    paths::emit_progress(app, "extract", "Extract complete");
+    paths::emit_progress(app, RuntimeStage::Extract, "Extract complete");
     Ok(())
 }
 

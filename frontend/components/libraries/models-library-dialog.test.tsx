@@ -156,7 +156,7 @@ describe("ModelsLibraryDialog", () => {
     loraProgress?.({
       loraId: "p1",
       arch: "flux",
-      stage: "cancelled",
+      stage: "error",
       message: "",
     })
     loraProgress?.({ loraId: "p1", arch: "flux", stage: "done", message: "" })
@@ -168,10 +168,10 @@ describe("ModelsLibraryDialog", () => {
     )
     await user.click(screen.getByRole("button", { name: /^Install$/i }))
     expect(onInstallUpscaler).toHaveBeenCalledWith("u1")
-    upscaleProgress?.({ modelId: "u1", stage: "queued", message: "" })
-    upscaleProgress?.({ modelId: "u1", stage: "queued", message: "" })
     upscaleProgress?.({ modelId: "u1", stage: "download", message: "" })
-    upscaleProgress?.({ modelId: "u1", stage: "cancelled", message: "" })
+    upscaleProgress?.({ modelId: "u1", stage: "download", message: "" })
+    upscaleProgress?.({ modelId: "u1", stage: "download", message: "" })
+    upscaleProgress?.({ modelId: "u1", stage: "error", message: "" })
     upscaleProgress?.({ modelId: "u1", stage: "error", message: "" })
     upscalersUpdated?.("")
 
@@ -274,8 +274,8 @@ describe("ModelsLibraryDialog", () => {
     ])
     await waitFor(() => expect(screen.getByText("desc")).toBeTruthy())
     await user.click(screen.getByRole("button", { name: /^Install$/i }))
-    upscaleProgress?.({ modelId: "u1", stage: "queued", message: "" })
-    upscaleProgress?.({ modelId: "u1", stage: "queued", message: "" })
+    upscaleProgress?.({ modelId: "u1", stage: "download", message: "" })
+    upscaleProgress?.({ modelId: "u1", stage: "download", message: "" })
 
     await user.click(screen.getByRole("button", { name: /^Files$/i }))
     expect(screen.getAllByText(/Loading…/).length).toBeGreaterThan(0)

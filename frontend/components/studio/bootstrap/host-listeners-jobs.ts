@@ -31,92 +31,92 @@ export function registerJobListeners(
   handles: HostListenerHandles,
   getStore: GetStore
 ) {
-  void onJobsUpdated((job) => {
-    const plan = planGenerateJobUpdate(job)
-    if (plan.action === "ignore") return
-    if (plan.action === "prune") {
-      // Defensive: prune even if jobs://queue was missed (ghost chips).
-      getStore().setJobQueue((prev) => prev.filter((i) => i.jobId !== job.id))
-      return
-    }
-    finishGenerateJob(getStore, job.id)
-    if (plan.notify === "failed") {
-      notifyHostError(
-        plan.message,
-        "Generation failed",
-        jobErrorToastId(job.id)
-      )
-    }
-    if (plan.notify === "partial") {
-      notify({
-        title: "Some images were not saved",
-        description: plan.message,
-        type: "warning",
-        actions: errorActions(explainError(plan.message)),
-      })
-    }
-    if (plan.notify === "cancelled") {
-      notifyInfo("Cancelled", "Generation was cancelled", "job")
-    }
-  }).then((u) => {
-    handles.unlistenJobs = u
-  })
+  handles.add(
+    onJobsUpdated((job) => {
+      const plan = planGenerateJobUpdate(job)
+      if (plan.action === "ignore") return
+      if (plan.action === "prune") {
+        // Defensive: prune even if jobs://queue was missed (ghost chips).
+        getStore().setJobQueue((prev) => prev.filter((i) => i.jobId !== job.id))
+        return
+      }
+      finishGenerateJob(getStore, job.id)
+      if (plan.notify === "failed") {
+        notifyHostError(
+          plan.message,
+          "Generation failed",
+          jobErrorToastId(job.id)
+        )
+      }
+      if (plan.notify === "partial") {
+        notify({
+          title: "Some images were not saved",
+          description: plan.message,
+          type: "warning",
+          actions: errorActions(explainError(plan.message)),
+        })
+      }
+      if (plan.notify === "cancelled") {
+        notifyInfo("Cancelled", "Generation was cancelled", "job")
+      }
+    })
+  )
 
-  void onJobProgress((p) => {
-    if (getStore().handleToolJobProgress(p)) return
+  handles.add(
+    onJobProgress((p) => {
+      if (getStore().handleToolJobProgress(p)) return
 
-    const plan = planGenerateProgress(p)
-    if (plan.action === "runtime-start") {
-      notifyProgress("runtime", "Starting runtime", plan.message)
-      return
-    }
-    if (plan.action === "dismiss-runtime") {
+      const plan = planGenerateProgress(p)
+      if (plan.action === "runtime-start") {
+        notifyProgress("runtime", "Starting runtime", plan.message)
+        return
+      }
+      if (plan.action === "dismiss-runtime") {
+        notifyDismiss("runtime")
+        return
+      }
+      if (plan.action === "step") {
+        notifyDismiss("runtime")
+        getStore().setGenStep({
+          jobId: plan.jobId,
+          step: plan.step,
+          max: plan.max,
+        })
+        return
+      }
+      if (plan.action === "preview") {
+        notifyDismiss("runtime")
+        getStore().queueLivePreview(plan.path)
+        return
+      }
       notifyDismiss("runtime")
-      return
-    }
-    if (plan.action === "step") {
-      notifyDismiss("runtime")
-      getStore().setGenStep({
-        jobId: plan.jobId,
-        step: plan.step,
-        max: plan.max,
-      })
-      return
-    }
-    if (plan.action === "preview") {
-      notifyDismiss("runtime")
-      getStore().queueLivePreview(plan.path)
-      return
-    }
-    notifyDismiss("runtime")
-    finishGenerateJob(getStore, p.jobId)
-    if (plan.notify === "cancelled") {
-      notifyInfo("Cancelled", plan.message, "job")
-    }
-    if (plan.notify === "error") {
-      notifyHostError(
-        plan.message,
-        "Generation failed",
-        jobErrorToastId(p.jobId)
-      )
-    }
-  }).then((u) => {
-    handles.unlistenJobProgress = u
-  })
+      finishGenerateJob(getStore, p.jobId)
+      if (plan.notify === "cancelled") {
+        notifyInfo("Cancelled", plan.message, "job")
+      }
+      if (plan.notify === "error") {
+        notifyHostError(
+          plan.message,
+          "Generation failed",
+          jobErrorToastId(p.jobId)
+        )
+      }
+    })
+  )
 
   void listJobQueue()
     .then((snap) => getStore().setJobQueue(snap.items))
     .catch(() => {})
-  void onJobQueue((snap) => {
-    getStore().setJobQueue(snap.items)
-    const plan = applyGenerateQueue(snap.items)
-    getStore().setGenerating(plan.action !== "idle")
-    if (plan.action === "running") {
-      getStore().setActiveJobId(plan.jobId)
-    } else if (plan.action === "idle") {
-      getStore().setActiveJobId(null)
-    }
-  }).then((u) => {
-    handles.unlistenJobQueue = u
-  })
+  handles.add(
+    onJobQueue((snap) => {
+      getStore().setJobQueue(snap.items)
+      const plan = applyGenerateQueue(snap.items)
+      getStore().setGenerating(plan.action !== "idle")
+      if (plan.action === "running") {
+        getStore().setActiveJobId(plan.jobId)
+      } else if (plan.action === "idle") {
+        getStore().setActiveJobId(null)
+      }
+    })
+  )
 }

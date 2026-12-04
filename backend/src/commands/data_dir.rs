@@ -1,7 +1,8 @@
 use super::state::AppState;
 use super::util::run_blocking;
-use crate::app_paths::{self, DataDirInfo, DataDirProgress, SetDataDirResult};
+use crate::app_paths::{self, DataDirInfo, DataDirProgress, DataDirStage, SetDataDirResult};
 use crate::comfy;
+use crate::db::DownloadStatus;
 use crate::download;
 use crate::download_manager;
 use crate::gpu_jobs::{self, JobKind};
@@ -10,7 +11,8 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Manager, State};
+use tauri_specta::Event;
 
 /// Longest the move waits for jobs, downloads and a ComfyUI start-up to stop. After that it
 /// gives up and resumes everything instead of moving files something still has open.
@@ -34,7 +36,11 @@ struct Paused {
 /// kind confirms it stopped. If anything fails, the move is aborted: the gate reopens and
 /// what was paused resumes.
 fn prepare_for_relocate(app: &AppHandle, state: &AppState) -> Result<Paused, String> {
-    emit_stage(app, "preparing", "Pausing queue and stopping ComfyUI…");
+    emit_stage(
+        app,
+        DataDirStage::Preparing,
+        "Pausing queue and stopping ComfyUI…",
+    );
     relocating::hold();
     let mut paused = Paused::default();
     if let Err(e) = pause_and_drain(app, state, &mut paused) {
@@ -53,7 +59,11 @@ fn pause_and_drain(app: &AppHandle, state: &AppState, paused: &mut Paused) -> Re
     download::pause_unmanaged();
     stop_runtime(app, state)?;
 
-    emit_stage(app, "preparing", "Waiting for jobs and downloads to stop…");
+    emit_stage(
+        app,
+        DataDirStage::Preparing,
+        "Waiting for jobs and downloads to stop…",
+    );
     let downloads = RefCell::new(std::mem::take(&mut paused.downloads));
     let mut probes = [
         WorkerProbe::new("a download", || {
@@ -88,7 +98,7 @@ fn pause_running_downloads(
 ) -> Result<(), String> {
     let running = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
-        db.list_download_jobs_by_status(&["running"])?
+        db.list_download_jobs_by_status(&[DownloadStatus::Running])?
     };
     for job in running {
         if !paused.contains(&job.id) {
@@ -121,7 +131,7 @@ fn resume_paused_work(app: &AppHandle, paused: Paused) {
                     .ok()
                     .and_then(|db| db.get_download_job(&id).ok().flatten())
                     .map(|job| job.status);
-                status.as_deref() != Some("running")
+                status != Some(DownloadStatus::Running)
             });
             if let Err(e) = download_manager::resume_job(&app, &id) {
                 log::warn!("resume download {id} after data folder move: {e}");
@@ -200,7 +210,7 @@ pub async fn set_data_dir(
     app_paths::set_move_in_progress(true);
 
     // Refuse a bad destination before pausing anything.
-    emit_stage(&app, "checking", "Checking the new folder…");
+    emit_stage(&app, DataDirStage::Checking, "Checking the new folder…");
     let check = tauri::async_runtime::spawn_blocking(move || {
         app_paths::check_move_destination(&current, &target)
     })
@@ -227,7 +237,7 @@ pub async fn set_data_dir(
         Err(e) => {
             // `prepare_for_relocate` already resumed what it paused.
             app_paths::set_move_in_progress(false);
-            emit_stage(&app, "error", &e);
+            emit_stage(&app, DataDirStage::Error, &e);
             return Err(e);
         }
     };
@@ -241,7 +251,7 @@ pub async fn set_data_dir(
     if let Err(e) = closed {
         app_paths::set_move_in_progress(false);
         resume_paused_work(&app, paused);
-        emit_stage(&app, "error", &e);
+        emit_stage(&app, DataDirStage::Error, &e);
         return Err(e);
     }
 
@@ -262,7 +272,7 @@ pub async fn set_data_dir(
         Ok(r) if r.needs_restart => {
             // The gate stays held: this session still points at the old folder, so nothing
             // may start until the restart. What was paused comes back with it.
-            emit_stage(&app, "done", "Move complete — restarting…");
+            emit_stage(&app, DataDirStage::Done, "Move complete — restarting…");
             Ok(r)
         }
         Ok(r) => {
@@ -285,24 +295,22 @@ pub async fn set_data_dir(
                      Close Open Gen Studio and open it again."
                 ),
             };
-            emit_stage(&app, "error", &err);
+            emit_stage(&app, DataDirStage::Error, &err);
             Err(err)
         }
     }
 }
 
 /// Progress for a stage with no amount to count (`total: 0`); `done` reports full.
-fn emit_stage(app: &AppHandle, stage: &str, message: &str) {
-    let full = u64::from(stage == "done");
-    let _ = app.emit(
-        "data-dir://progress",
-        DataDirProgress {
-            stage: stage.into(),
-            message: message.into(),
-            current: full,
-            total: full,
-        },
-    );
+fn emit_stage(app: &AppHandle, stage: DataDirStage, message: &str) {
+    let full = u64::from(stage == DataDirStage::Done);
+    let _ = DataDirProgress {
+        stage,
+        message: message.into(),
+        current: full,
+        total: full,
+    }
+    .emit(app);
 }
 
 /// Reopen the library the pointer names. Never creates a database: if the file is

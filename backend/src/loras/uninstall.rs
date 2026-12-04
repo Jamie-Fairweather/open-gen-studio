@@ -1,8 +1,10 @@
 //! LoRA Uninstall: remove variant files that nothing else needs
 //! ([`crate::model_uninstall`] holds the rules).
 
+use crate::ipc::LorasUpdated;
 use std::path::PathBuf;
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
+use tauri_specta::Event;
 
 use crate::blueprints::UninstallSummary;
 use crate::model_uninstall::{self, Target};
@@ -41,7 +43,7 @@ pub fn uninstall_variant(
         &manifest.name,
         &uninstall_candidates([variant]),
     )?;
-    let _ = app.emit("loras://updated", id);
+    let _ = LorasUpdated(id.to_string()).emit(app);
     Ok(summary)
 }
 
@@ -58,7 +60,7 @@ pub fn uninstall_all_variants(app: &AppHandle, id: &str) -> Result<UninstallSumm
         &manifest.name,
         &uninstall_candidates(&manifest.variants),
     )?;
-    let _ = app.emit("loras://updated", id);
+    let _ = LorasUpdated(id.to_string()).emit(app);
     Ok(summary)
 }
 

@@ -1,3 +1,4 @@
+use super::paths::RuntimeStage;
 use crate::pins::{COMFY_MANAGER_PIP_SPEC, GET_PIP};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -29,19 +30,19 @@ pub fn ensure_comfy_manager(app: &AppHandle, root: &Path) -> Result<(), String> 
     // Re-check after writing VC DLLs / unblock — never CreateProcess a broken embed.
     super::paths::portable_python_exe(root)?;
 
-    super::paths::emit_progress(app, "python-deps", "Preparing pip…");
+    super::paths::emit_progress(app, RuntimeStage::PythonDeps, "Preparing pip…");
     ensure_pip(app, root)?;
 
     // Capture the portable's torch stack before the first pip run can touch it.
     let constraints = super::pip_guard::ensure_pip_constraints(app, root)?;
 
-    super::paths::emit_progress(app, "python-deps", "Installing Python packages…");
+    super::paths::emit_progress(app, RuntimeStage::PythonDeps, "Installing Python packages…");
 
     install_manager_from_pypi(root, &constraints)
         .map_err(|e| format!("ComfyUI-Manager install failed (Manager is required). {e}"))?;
 
     fs::write(&marker, b"ok").map_err(|e| e.to_string())?;
-    super::paths::emit_progress(app, "python-deps", "Python packages ready");
+    super::paths::emit_progress(app, RuntimeStage::PythonDeps, "Python packages ready");
     Ok(())
 }
 
@@ -49,7 +50,7 @@ fn ensure_pip(app: &AppHandle, root: &Path) -> Result<(), String> {
     if pip_works(root) {
         return Ok(());
     }
-    super::paths::emit_progress(app, "python-deps", "Bootstrapping pip…");
+    super::paths::emit_progress(app, RuntimeStage::PythonDeps, "Bootstrapping pip…");
     let ensure = run_python(root, &["-s", "-m", "ensurepip", "--upgrade"])?;
     if ensure.status.success() && pip_works(root) {
         return Ok(());

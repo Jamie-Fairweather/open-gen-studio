@@ -110,7 +110,7 @@ impl Target<'_> {
 
     /// Whether the GPU job `job` will load this target when it runs.
     fn used_by(&self, job: &Job) -> bool {
-        if gpu_jobs::JobKind::parse(&job.kind) != Some(gpu_jobs::JobKind::Generate) {
+        if job.kind != gpu_jobs::JobKind::Generate {
             return false;
         }
         let Ok(params) = serde_json::from_str::<Value>(&job.params_json) else {
@@ -693,17 +693,18 @@ mod tests {
         assert!(!all.owns_download("lora:style2:flux"));
         assert!(!all.owns_download("blueprint:style"));
 
-        let job = |kind: &str, params: &str| Job {
+        use gpu_jobs::JobKind::{Generate, PromptTool};
+        let job = |kind, params: &str| Job {
             id: "j".into(),
             status: crate::db::JobStatus::Queued,
-            kind: kind.into(),
+            kind,
             params_json: params.into(),
             error: None,
             created_at: 0,
             updated_at: 0,
         };
         let generate = job(
-            "generate",
+            Generate,
             r#"{"blueprintId":"flux-dev","values":{"loras":[{"id":"style","strength":1}]}}"#,
         );
         assert!(bp.used_by(&generate));
@@ -714,7 +715,7 @@ mod tests {
             arch: None
         }
         .used_by(&generate));
-        assert!(!bp.used_by(&job("prompt-tool", r#"{"blueprintId":"flux-dev"}"#)));
-        assert!(!bp.used_by(&job("generate", "not json")));
+        assert!(!bp.used_by(&job(PromptTool, r#"{"blueprintId":"flux-dev"}"#)));
+        assert!(!bp.used_by(&job(Generate, "not json")));
     }
 }

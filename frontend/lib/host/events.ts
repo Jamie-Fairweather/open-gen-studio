@@ -1,7 +1,9 @@
-import { listen, type UnlistenFn } from "@tauri-apps/api/event"
+import type { UnlistenFn } from "@tauri-apps/api/event"
 import { events } from "@/lib/generated/bindings"
 import type {
+  BlueprintProbe,
   BlueprintProgress,
+  DataDirProgress,
   DownloadProgress,
   DownloadSnapshot,
   GalleryItem,
@@ -16,14 +18,17 @@ import type {
   UpscaleProgress,
 } from "./types"
 
+// Every channel below is a typed Rust event (`events` in the generated bindings): its name
+// and payload come from one Rust type, so they can't drift apart.
+
 /** Fired on `gallery://deleted` after a gallery item is removed. */
 export function onGalleryDeleted(
   handler: (id: string) => void
 ): Promise<UnlistenFn> {
-  return listen<string>("gallery://deleted", (e) => handler(e.payload))
+  return events.galleryDeleted.listen((e) => handler(e.payload))
 }
 
-/** Fired on `jobs://updated` when a single job's status or fields change (typed Rust event). */
+/** Fired on `jobs://updated` when a single job's status or fields change. */
 export function onJobsUpdated(
   handler: (job: Job) => void
 ): Promise<UnlistenFn> {
@@ -34,20 +39,17 @@ export function onJobsUpdated(
 export function onGalleryUpdated(
   handler: (item: GalleryItem) => void
 ): Promise<UnlistenFn> {
-  return listen<GalleryItem>("gallery://updated", (e) => handler(e.payload))
+  return events.galleryUpdated.listen((e) => handler(e.payload))
 }
 
-/**
- * Byte-level download ticks via `downloads://progress`. Name and payload come from the typed
- * Rust event, so they can't drift apart.
- */
+/** Byte-level download ticks via `downloads://progress`. */
 export function onDownloadProgress(
   handler: (progress: DownloadProgress) => void
 ): Promise<UnlistenFn> {
   return events.downloadsProgress.listen((e) => handler(e.payload))
 }
 
-/** Full download-manager snapshot via the typed `downloads://manager` event. */
+/** Full download-manager snapshot via `downloads://manager`. */
 export function onDownloadManager(
   handler: (snapshot: DownloadSnapshot) => void
 ): Promise<UnlistenFn> {
@@ -58,130 +60,114 @@ export function onDownloadManager(
 export function onLorasUpdated(
   handler: (id: string) => void
 ): Promise<UnlistenFn> {
-  return listen<string>("loras://updated", (e) => handler(e.payload))
+  return events.lorasUpdated.listen((e) => handler(e.payload))
 }
 
-/** Install-weight progress for a LoRA variant via `loras://progress`. */
+/**
+ * Install result for a LoRA variant via `loras://progress`. Only says ready / failed:
+ * reload the catalog on `loras://updated`, which follows a successful install.
+ */
 export function onLoraProgress(
   handler: (progress: LoraProgress) => void
 ): Promise<UnlistenFn> {
-  return listen<LoraProgress>("loras://progress", (e) => handler(e.payload))
+  return events.lorasProgress.listen((e) => handler(e.payload))
 }
 
-/** Fired on `upscale://updated` when an upscale model is installed or removed. */
+/** Fired on `upscale://updated` when an upscale model or node is installed or removed. */
 export function onUpscalersUpdated(
   handler: (id: string) => void
 ): Promise<UnlistenFn> {
-  return listen<string>("upscale://updated", (e) => handler(e.payload))
+  return events.upscaleUpdated.listen((e) => handler(e.payload))
 }
 
-/** Upscale-weight download ticks via `upscale://progress`. */
+/**
+ * Upscale install ticks via `upscale://progress`. Reload the catalog on
+ * `upscale://updated`, which follows a successful install.
+ */
 export function onUpscaleProgress(
   handler: (progress: UpscaleProgress) => void
 ): Promise<UnlistenFn> {
-  return listen<UpscaleProgress>("upscale://progress", (e) =>
-    handler(e.payload)
-  )
+  return events.upscaleProgress.listen((e) => handler(e.payload))
 }
 
-/** Prompt-tools provider install ticks via `prompt-tools://progress`. */
+/** Prompt Tools install / run ticks via `prompt-tools://progress`. */
 export function onPromptToolsProgress(
   handler: (progress: PromptToolsProgress) => void
 ): Promise<UnlistenFn> {
-  return listen<PromptToolsProgress>("prompt-tools://progress", (e) =>
-    handler(e.payload)
-  )
+  return events.promptToolsProgress.listen((e) => handler(e.payload))
 }
 
-/** Step / preview ticks and the one final done / error per job via `jobs://progress` (typed Rust event). */
+/** Step / preview ticks and the one final done / error per job via `jobs://progress`. */
 export function onJobProgress(
   handler: (progress: JobProgress) => void
 ): Promise<UnlistenFn> {
   return events.jobsProgress.listen((e) => handler(e.payload))
 }
 
-/** GPU-queue snapshot via `jobs://queue` (typed Rust event). */
+/** GPU-queue snapshot via `jobs://queue`. */
 export function onJobQueue(
   handler: (snapshot: JobQueueSnapshot) => void
 ): Promise<UnlistenFn> {
   return events.jobsQueue.listen((e) => handler(e.payload))
 }
 
-/** Fired on `jobs://history` when history changes (typed Rust event, no payload). */
+/** Fired on `jobs://history` (no payload) when finished jobs change. */
 export function onJobHistory(handler: () => void): Promise<UnlistenFn> {
   return events.jobsHistory.listen(() => handler())
 }
 
-/** Official-blueprint install ticks via `blueprints://progress`. */
+/** Blueprint install result via `blueprints://progress` (bytes are on the download events). */
 export function onBlueprintProgress(
   handler: (progress: BlueprintProgress) => void
 ): Promise<UnlistenFn> {
-  return listen<BlueprintProgress>("blueprints://progress", (e) =>
-    handler(e.payload)
-  )
+  return events.blueprintsProgress.listen((e) => handler(e.payload))
 }
 
 /** Fired on `blueprints://updated` when a pack is installed, saved, or removed. */
 export function onBlueprintsUpdated(
   handler: (blueprintId: string) => void
 ): Promise<UnlistenFn> {
-  return listen<string>("blueprints://updated", (e) => handler(e.payload))
+  return events.blueprintsUpdated.listen((e) => handler(e.payload))
 }
 
-/** Fired when background remote size probes finish (or after install refresh). */
+/** Fired on `blueprints://sizes` when background remote size probes finish. */
 export function onBlueprintSizes(
   handler: (blueprints: OfficialBlueprint[]) => void
 ): Promise<UnlistenFn> {
-  return listen<OfficialBlueprint[]>("blueprints://sizes", (e) =>
-    handler(e.payload)
-  )
+  return events.blueprintsSizes.listen((e) => handler(e.payload))
 }
 
-/** Fired when a remote size probe starts / finishes (`stage`: start|done|error). */
+/** Fired on `blueprints://probe` when a remote size probe starts or ends. */
 export function onBlueprintProbe(
-  handler: (progress: BlueprintProgress) => void
+  handler: (probe: BlueprintProbe) => void
 ): Promise<UnlistenFn> {
-  return listen<BlueprintProgress>("blueprints://probe", (e) =>
-    handler(e.payload)
-  )
+  return events.blueprintsProbe.listen((e) => handler(e.payload))
 }
 
 /** Fired on `runtimes://updated` when a runtime install record changes. */
 export function onRuntimesUpdated(
   handler: (runtime: RuntimeInstall) => void
 ): Promise<UnlistenFn> {
-  return listen<RuntimeInstall>("runtimes://updated", (e) => handler(e.payload))
+  return events.runtimesUpdated.listen((e) => handler(e.payload))
 }
 
 /** Runtime install / start ticks via `runtimes://progress`. */
 export function onRuntimeProgress(
   handler: (progress: RuntimeProgress) => void
 ): Promise<UnlistenFn> {
-  return listen<RuntimeProgress>("runtimes://progress", (e) =>
-    handler(e.payload)
-  )
-}
-
-/** Tauri `data-dir://progress` payload; `stage` is a free string from the host move. */
-export type DataDirProgress = {
-  stage: string
-  message: string
-  current: number
-  total: number
+  return events.runtimesProgress.listen((e) => handler(e.payload))
 }
 
 /** Data-directory move ticks via `data-dir://progress`. */
 export function onDataDirProgress(
   handler: (progress: DataDirProgress) => void
 ): Promise<UnlistenFn> {
-  return listen<DataDirProgress>("data-dir://progress", (e) =>
-    handler(e.payload)
-  )
+  return events.dataDirProgress.listen((e) => handler(e.payload))
 }
 
 /** Fired on `data-dir://close-blocked` when quit is refused mid-move. */
 export function onDataDirCloseBlocked(
   handler: (message: string) => void
 ): Promise<UnlistenFn> {
-  return listen<string>("data-dir://close-blocked", (e) => handler(e.payload))
+  return events.dataDirCloseBlocked.listen((e) => handler(e.payload))
 }

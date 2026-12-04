@@ -19,6 +19,6 @@ pub use nodes::{
 };
 #[allow(unused_imports)]
 pub use types::{
-    UpscaleCompileOpts, UpscaleKind, UpscaleModelInfo, UpscaleProgress, DEFAULT_UPSCALE_ID,
-    SUPIR_NODE_NAME, SUPIR_SDXL_FILENAME, USDU_NODE_NAME,
+    UpscaleCompileOpts, UpscaleKind, UpscaleModelInfo, UpscaleProgress, UpscaleRequest,
+    DEFAULT_UPSCALE_ID, SUPIR_NODE_NAME, SUPIR_SDXL_FILENAME, USDU_NODE_NAME,
 };

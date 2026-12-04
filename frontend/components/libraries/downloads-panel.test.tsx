@@ -91,7 +91,7 @@ describe("DownloadsPanel", () => {
               {
                 id: "e",
                 idx: 0,
-                stepKind: "extract",
+                stepKind: "action",
                 label: "Extract",
                 status: "running",
                 bytesDone: 0,
@@ -184,7 +184,7 @@ describe("DownloadsPanel", () => {
               {
                 id: "e",
                 idx: 0,
-                stepKind: "extract",
+                stepKind: "action",
                 label: "Extract",
                 status: "running",
                 bytesDone: 0,

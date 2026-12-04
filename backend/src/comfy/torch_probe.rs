@@ -35,7 +35,11 @@ pub(super) fn ensure_torch_imports(app: &AppHandle, root: &Path) -> Result<(), S
     let result = match probe_torch_import(root) {
         Ok(()) => Ok(()),
         Err(err) if looks_like_missing_native_dll(&err) => {
-            super::paths::emit_progress(app, "start", "Repairing Visual C++ / torch DLLs…");
+            super::paths::emit_progress(
+                app,
+                crate::comfy::RuntimeStage::Start,
+                "Repairing Visual C++ / torch DLLs…",
+            );
             super::paths::unblock_embedded_python(root);
             if let Err(e) = super::vc_redist::force_install_vc_redist(app, root) {
                 log::warn!("VC++ repair skipped: {e}");

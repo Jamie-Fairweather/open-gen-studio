@@ -193,7 +193,7 @@ describe("applyGenerateQueue", () => {
       ])
     ).toEqual({ action: "queued" })
     expect(
-      applyGenerateQueue([item({ jobId: "t", kind: "promptTools" })])
+      applyGenerateQueue([item({ jobId: "t", kind: "prompt-tool" })])
     ).toEqual({ action: "idle" })
   })
 })
@@ -279,7 +279,7 @@ describe("planGenerateJobUpdate", () => {
     expect(
       planGenerateJobUpdate({
         id: "j",
-        kind: "other",
+        kind: "prompt-tool",
         status: "completed",
       })
     ).toEqual({ action: "prune" })

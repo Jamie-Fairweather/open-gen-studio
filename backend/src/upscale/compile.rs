@@ -1,25 +1,24 @@
 use crate::model_assets::InstalledModels;
 use crate::upscale::catalog::CatalogEntry;
 use crate::upscale::types::{
-    UpscaleCompileOpts, UpscaleKind, DEFAULT_UPSCALE_ID, SUPIR_SDXL_FILENAME,
+    UpscaleCompileOpts, UpscaleKind, UpscaleRequest, DEFAULT_UPSCALE_ID, SUPIR_SDXL_FILENAME,
 };
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use tauri::AppHandle;
 
-/// The `values.upscale` object and the catalog model it names (the default when unset).
-fn requested_model(
-    raw: &Value,
-) -> Result<(&serde_json::Map<String, Value>, &'static CatalogEntry), String> {
-    let obj = raw
-        .as_object()
-        .ok_or_else(|| "upscale value must be an object".to_string())?;
-    let model_id = obj
-        .get("modelId")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or(DEFAULT_UPSCALE_ID);
-    Ok((obj, super::catalog::catalog_entry(model_id)?))
+/// The `values.upscale` request and the catalog model it names (the default when unset).
+fn requested_model(raw: &Value) -> Result<(UpscaleRequest, &'static CatalogEntry), String> {
+    let request =
+        UpscaleRequest::deserialize(raw).map_err(|e| format!("invalid upscale settings: {e}"))?;
+    let model_id = if request.model_id.is_empty() {
+        DEFAULT_UPSCALE_ID
+    } else {
+        request.model_id.as_str()
+    };
+    let entry = super::catalog::catalog_entry(model_id)?;
+    Ok((request, entry))
 }
 
 /// Error unless `entry`'s weight files (and SUPIR's companion SDXL) are installed.
@@ -52,7 +51,7 @@ pub fn check_installed(app: &AppHandle, values: &HashMap<String, Value>) -> Resu
     let Some(raw) = values.get("upscale") else {
         return Ok(());
     };
-    let (_obj, entry) = requested_model(raw)?;
+    let (_request, entry) = requested_model(raw)?;
     check_model_files(&InstalledModels::load(app)?, entry)
 }
 
@@ -61,11 +60,11 @@ pub fn resolve_for_generate(
     app: &AppHandle,
     values: &mut HashMap<String, Value>,
 ) -> Result<(), String> {
-    let Some(raw) = values.get("upscale").cloned() else {
+    let Some(raw) = values.get("upscale") else {
         return Ok(());
     };
-    let (obj, entry) = requested_model(&raw)?;
-    let mut usdu = obj.get("usdu").and_then(|v| v.as_bool()).unwrap_or(false);
+    let (request, entry) = requested_model(raw)?;
+    let mut usdu = request.usdu;
     let installed = InstalledModels::load(app)?;
 
     if entry.kind == UpscaleKind::Supir {
@@ -97,10 +96,14 @@ pub fn resolve_for_generate(
         resolved["sdxlFilename"] = json!(SUPIR_SDXL_FILENAME);
     }
     // Preserve optional USDU refine knobs from the client.
-    for key in ["usduScale", "usduSteps", "usduDenoise"] {
-        if let Some(v) = obj.get(key) {
-            resolved[key] = v.clone();
-        }
+    if let Some(v) = request.usdu_scale {
+        resolved["usduScale"] = json!(v);
+    }
+    if let Some(v) = request.usdu_steps {
+        resolved["usduSteps"] = json!(v);
+    }
+    if let Some(v) = request.usdu_denoise {
+        resolved["usduDenoise"] = json!(v);
     }
     values.insert("upscale".into(), resolved);
     Ok(())

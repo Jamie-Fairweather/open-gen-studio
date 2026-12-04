@@ -31,7 +31,7 @@ import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsList, TabsTab } from "@/components/ui/tabs"
 import { notifyUninstallSummary } from "@/lib/catalog-install"
-import { ARCHES } from "@/lib/creator-arches"
+import { archLabel } from "@/lib/creator-arches"
 import {
   deleteUserBlueprint,
   deleteUserLora,
@@ -50,10 +50,6 @@ type CreatorMode = "blueprint" | "lora"
 type CreatorView = "list" | "editor"
 
 const LIST_MAX = "max-w-5xl"
-
-function archLabel(arch: string): string {
-  return ARCHES.find((a) => a.id === arch)?.label ?? arch
-}
 
 type CreatorPanelProps = {
   onBlueprintsChanged: () => void

@@ -9,20 +9,20 @@ export function registerGalleryListeners(
   handles: HostListenerHandles,
   getStore: GetStore
 ) {
-  void onGalleryUpdated((item) => {
-    const s = getStore()
-    if (s.gallery.some((x) => x.id === item.id)) {
-      s.patchGalleryItem(item)
-    } else {
-      s.ingestGalleryItem(item)
-    }
-  }).then((u) => {
-    handles.unlistenGallery = u
-  })
+  handles.add(
+    onGalleryUpdated((item) => {
+      const s = getStore()
+      if (s.gallery.some((x) => x.id === item.id)) {
+        s.patchGalleryItem(item)
+      } else {
+        s.ingestGalleryItem(item)
+      }
+    })
+  )
 
-  void onGalleryDeleted((id) => {
-    getStore().removeGalleryItem(id)
-  }).then((u) => {
-    handles.unlistenGalleryDeleted = u
-  })
+  handles.add(
+    onGalleryDeleted((id) => {
+      getStore().removeGalleryItem(id)
+    })
+  )
 }

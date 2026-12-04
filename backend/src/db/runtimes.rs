@@ -133,7 +133,9 @@ impl Db {
     }
 
     /// Mark `engine` as installing for the length of a runtime job. First installs get a
-    /// placeholder row (empty path) so every "is it installing?" check sees it.
+    /// placeholder row (empty path) so every "is it installing?" check sees it. Its id is the
+    /// engine name, the same id the configure step writes, so the screens never see two rows
+    /// for one install.
     pub fn begin_runtime_install(
         &self,
         engine: &str,
@@ -156,7 +158,7 @@ impl Db {
         }
         let ts = now_secs();
         let placeholder = RuntimeInstall {
-            id: uuid::Uuid::new_v4().to_string(),
+            id: engine.into(),
             engine: engine.into(),
             version: version.into(),
             install_path: String::new(),
@@ -277,6 +279,8 @@ mod tests {
             .unwrap();
         assert_eq!(row.install_state, RuntimeInstallState::Installing);
         assert!(row.install_path.is_empty());
+        // Stable id, not a random one: the screens key runtime rows by id.
+        assert_eq!(row.id, "comfyui");
         assert_eq!(
             db.get_runtime_by_engine("comfyui").unwrap().unwrap().id,
             row.id

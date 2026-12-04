@@ -15,6 +15,7 @@ import {
   updateDataDirMove,
 } from "@/lib/data-dir-move"
 import { formatBytes } from "@/lib/format"
+import { createListenerScope } from "@/lib/host/listener-scope"
 import {
   getDataDirInfo,
   isDataDirMoving,
@@ -54,20 +55,18 @@ export function DataDirMoveOverlay() {
   useEffect(() => {
     if (!isTauri()) return
     let cancelled = false
-    const unsubs: Array<() => void> = []
-    void onDataDirProgress((p) => {
-      if (cancelled) return
-      updateDataDirMove(p)
-    }).then((u) => {
-      if (cancelled) u()
-      else unsubs.push(u)
-    })
-    void onDataDirCloseBlocked((message) => {
-      notifyError(message, "Can't close yet")
-    }).then((u) => {
-      if (cancelled) u()
-      else unsubs.push(u)
-    })
+    const listeners = createListenerScope()
+    listeners.add(
+      onDataDirProgress((p) => {
+        if (cancelled) return
+        updateDataDirMove(p)
+      })
+    )
+    listeners.add(
+      onDataDirCloseBlocked((message) => {
+        notifyError(message, "Can't close yet")
+      })
+    )
     // A webview reload mid-move loses the overlay; ask Rust and put it back.
     void rejoinDataDirMove({
       isMoving: isDataDirMoving,
@@ -79,7 +78,7 @@ export function DataDirMoveOverlay() {
     })
     return () => {
       cancelled = true
-      for (const u of unsubs) u()
+      listeners.dispose()
     }
   }, [])
 

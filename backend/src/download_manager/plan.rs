@@ -2,7 +2,10 @@ use super::types::DownloadSpec;
 use crate::blueprints::{self, ManifestFile};
 use crate::comfy;
 use crate::commands::AppState;
-use crate::db::{DownloadJobRow, DownloadStepRow, RuntimeInstallState};
+use crate::db::{
+    DownloadJobRow, DownloadKind, DownloadStatus, DownloadStepKind, DownloadStepRow,
+    RuntimeInstallState,
+};
 use crate::loras;
 use crate::model_assets::InstalledModels;
 use crate::prompt_tools;
@@ -52,13 +55,13 @@ pub(crate) fn spec_title(spec: &DownloadSpec) -> String {
     }
 }
 
-pub(crate) fn spec_kind(spec: &DownloadSpec) -> &'static str {
+pub(crate) fn spec_kind(spec: &DownloadSpec) -> DownloadKind {
     match spec {
-        DownloadSpec::Blueprint { .. } => "blueprint",
-        DownloadSpec::Lora { .. } => "lora",
-        DownloadSpec::Upscale { .. } => "upscale",
-        DownloadSpec::PromptTools { .. } => "promptTools",
-        DownloadSpec::Runtime { .. } => "runtime",
+        DownloadSpec::Blueprint { .. } => DownloadKind::Blueprint,
+        DownloadSpec::Lora { .. } => DownloadKind::Lora,
+        DownloadSpec::Upscale { .. } => DownloadKind::Upscale,
+        DownloadSpec::PromptTools { .. } => DownloadKind::PromptTools,
+        DownloadSpec::Runtime { .. } => DownloadKind::Runtime,
     }
 }
 
@@ -109,7 +112,7 @@ pub(crate) fn is_ready(app: &AppHandle, spec: &DownloadSpec) -> Result<bool, Str
 
 #[derive(Debug, Clone)]
 pub(crate) struct PlannedStep {
-    step_kind: String,
+    step_kind: DownloadStepKind,
     label: String,
     spec: Value,
     bytes_total: Option<i64>,
@@ -125,7 +128,7 @@ fn http_step(
     // The worker fills bytes_total from the remote size via seed_http_totals.
     // A local file's length is no total either - it may be a leftover partial.
     PlannedStep {
-        step_kind: "http".into(),
+        step_kind: DownloadStepKind::Http,
         label,
         spec: json!({
             "url": url,
@@ -146,13 +149,13 @@ pub(crate) fn plan_steps(
         DownloadSpec::PromptTools { .. } => {
             let mut steps = vec![
                 PlannedStep {
-                    step_kind: "git_node".into(),
+                    step_kind: DownloadStepKind::GitNode,
                     label: "Prompt Tools".into(),
                     spec: json!({ "pinId": "qwenvl" }),
                     bytes_total: None,
                 },
                 PlannedStep {
-                    step_kind: "pip".into(),
+                    step_kind: DownloadStepKind::Pip,
                     label: "Python dependencies".into(),
                     spec: json!({ "action": "qwenvl_deps" }),
                     bytes_total: None,
@@ -180,7 +183,7 @@ pub(crate) fn plan_steps(
             let mut steps = Vec::new();
             if let Some(pin) = upscale::node_pin_for_download(id) {
                 steps.push(PlannedStep {
-                    step_kind: "git_node".into(),
+                    step_kind: DownloadStepKind::GitNode,
                     label: if pin == "usdu" {
                         "Ultimate SD Upscale".into()
                     } else {
@@ -216,7 +219,7 @@ pub(crate) fn plan_steps(
                     Some(pin.sha256),
                 ),
                 PlannedStep {
-                    step_kind: "action".into(),
+                    step_kind: DownloadStepKind::Action,
                     label: "Extract".into(),
                     spec: json!({
                         "action": "runtime_extract",
@@ -226,7 +229,7 @@ pub(crate) fn plan_steps(
                     bytes_total: None,
                 },
                 PlannedStep {
-                    step_kind: "action".into(),
+                    step_kind: DownloadStepKind::Action,
                     label: "Configure".into(),
                     spec: json!({
                         "action": "runtime_configure",
@@ -236,13 +239,13 @@ pub(crate) fn plan_steps(
                     bytes_total: None,
                 },
                 PlannedStep {
-                    step_kind: "action".into(),
+                    step_kind: DownloadStepKind::Action,
                     label: "Install Python packages".into(),
                     spec: json!({ "action": "runtime_python_deps", "engine": engine }),
                     bytes_total: None,
                 },
                 PlannedStep {
-                    step_kind: "action".into(),
+                    step_kind: DownloadStepKind::Action,
                     label: "Install extensions".into(),
                     spec: json!({ "action": "runtime_extensions", "engine": engine }),
                     bytes_total: None,
@@ -267,7 +270,7 @@ fn blueprint_steps(
     let mut steps = Vec::new();
     if !manifest.custom_nodes.is_empty() {
         steps.push(PlannedStep {
-            step_kind: "action".into(),
+            step_kind: DownloadStepKind::Action,
             label: "Install custom nodes".into(),
             spec: json!({ "action": "blueprint_nodes", "id": id }),
             bytes_total: None,
@@ -345,7 +348,7 @@ pub(crate) fn enqueue_job(
 ) -> Result<String, String> {
     let job_key = spec_job_key(spec);
     let title = enrich_title(app, spec);
-    let kind = spec_kind(spec).to_string();
+    let kind = spec_kind(spec);
     let planned = plan_steps(app, spec, force)?;
     let ts = now_secs();
     let job_id = Uuid::new_v4().to_string();
@@ -354,7 +357,7 @@ pub(crate) fn enqueue_job(
         let state = app.state::<AppState>();
         let db = state.db.lock().map_err(|e| e.to_string())?;
         if let Some(existing) = db.get_download_job_by_key(&job_key)? {
-            if matches!(existing.status.as_str(), "queued" | "running" | "paused") {
+            if !existing.status.is_finished() {
                 return Ok(existing.id);
             }
             // Terminal job with same key - allow re-enqueue by deleting old row.
@@ -366,7 +369,7 @@ pub(crate) fn enqueue_job(
             job_key,
             title,
             kind,
-            status: "queued".into(),
+            status: DownloadStatus::Queued,
             error: None,
             sort_order: sort,
             created_at: ts,
@@ -379,10 +382,10 @@ pub(crate) fn enqueue_job(
                 id: Uuid::new_v4().to_string(),
                 job_id: job_id.clone(),
                 idx: i as i64,
-                step_kind: step.step_kind.clone(),
+                step_kind: step.step_kind,
                 label: step.label.clone(),
                 spec_json: step.spec.to_string(),
-                status: "queued".into(),
+                status: DownloadStatus::Queued,
                 bytes_done: 0,
                 bytes_total: step.bytes_total,
                 error: None,
@@ -444,8 +447,15 @@ mod tests {
 
         let steps = blueprint_steps("pack", &m, &installed).unwrap();
 
-        let kinds: Vec<_> = steps.iter().map(|s| s.step_kind.as_str()).collect();
-        assert_eq!(kinds, ["action", "http", "http"]);
+        let kinds: Vec<_> = steps.iter().map(|s| s.step_kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                DownloadStepKind::Action,
+                DownloadStepKind::Http,
+                DownloadStepKind::Http
+            ]
+        );
         assert_eq!(steps[0].spec["action"], "blueprint_nodes");
         assert_eq!(steps[1].spec["url"], "https://example.com/a");
         assert_eq!(steps[2].spec["url"], "https://example.com/b");

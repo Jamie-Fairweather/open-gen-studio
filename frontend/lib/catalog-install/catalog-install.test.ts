@@ -29,7 +29,7 @@ const tokens = { huggingface: false, civitai: false }
 function host(overrides?: Partial<CatalogInstallHost>): CatalogInstallHost {
   return {
     ensureDownload: vi.fn(async () => ({
-      status: "queued",
+      status: "queued" as const,
       jobId: "j1",
       message: null,
     })),

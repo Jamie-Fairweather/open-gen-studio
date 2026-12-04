@@ -52,14 +52,41 @@ pub struct UpscaleModelInfo {
     pub ready: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+/// `upscale://progress` payload: an upscale model or node install.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
+#[tauri_specta(event_name = "upscale://progress")]
 #[serde(rename_all = "camelCase")]
 pub struct UpscaleProgress {
+    /// Catalog id (`usdu` / `supir` for the nodes).
     pub model_id: String,
-    pub stage: String,
+    /// Where the install is.
+    pub stage: crate::ipc::InstallStage,
+    /// Status line (the error text when `stage` is `error`).
     pub message: String,
+}
+
+/// What the Studio sends as `values.upscale` when Refine is on. The host adds the model's
+/// `filename`, `scale` and `kind` before compiling (`resolve_for_generate`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UpscaleRequest {
+    /// Upscale catalog id; empty or missing means [`DEFAULT_UPSCALE_ID`].
     #[serde(default)]
-    pub filename: Option<String>,
+    pub model_id: String,
+    /// Run Ultimate SD Upscale after the upscale model (SR models only).
+    #[serde(default)]
+    pub usdu: bool,
+    /// USDU enlarge factor: 2 or 4. Missing means 2×.
+    #[serde(default)]
+    pub usdu_scale: Option<u32>,
+    /// USDU sampler steps (1–40). Missing means the arch's stock `usdu_steps`
+    /// ([`crate::recipe::ArchDefaults`]).
+    #[serde(default)]
+    pub usdu_steps: Option<i64>,
+    /// USDU denoise (0.05–0.75). Missing means the arch's stock `usdu_denoise`
+    /// ([`crate::recipe::ArchDefaults`]).
+    #[serde(default)]
+    pub usdu_denoise: Option<f64>,
 }
 
 #[derive(Debug, Clone)]

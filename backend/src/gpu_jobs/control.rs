@@ -8,14 +8,16 @@
 //! late, `completed`. So the next job never starts while the old run is still going.
 
 use super::lane::{global, CancelToken, Lane};
-use super::queue::{display_order, reordered_queue, restore_plan, JobKind};
+use super::queue::{display_order, reordered_queue, restore_plan};
 use super::summary::{label_for_job_cached, summarize_params};
 use crate::comfy;
 use crate::commands::AppState;
+use crate::db::JobKind;
 use crate::db::{Db, Job, JobStatus, RuntimeInstall, Transition};
 use crate::generate;
 use crate::ipc::{
-    JobHistoryChanged, JobProgress, JobQueueItem, JobQueueSnapshot, JobStopRequest, JobUpdated,
+    JobHistoryChanged, JobProgress, JobQueueItem, JobQueueSnapshot, JobStage, JobStopRequest,
+    JobUpdated,
 };
 use crate::relocating;
 use std::collections::HashMap;
@@ -70,7 +72,7 @@ pub fn enqueue(
     relocating::ensure_not_relocating()?;
     let state = app.state::<AppState>();
     installed_runtime(&state.db)?;
-    let job = lock_db(&state.db)?.create_job(kind.as_str(), params_json)?;
+    let job = lock_db(&state.db)?.create_job(kind, params_json)?;
     labels().insert(job.id.clone(), label);
     let _ = JobUpdated(job.clone()).emit(app);
     emit_snapshot(app);
@@ -209,8 +211,8 @@ fn cancel_all_in(lane: &Lane, db: &Mutex<Db>) -> Result<(Option<Job>, Vec<Job>),
 fn announce_stopping(app: &AppHandle, job: &Job, request: JobStopRequest) {
     interrupt_comfy(&app.state::<AppState>());
     let progress = match request {
-        JobStopRequest::Pause => JobProgress::new(&job.id, "pausing", "Pausing…"),
-        JobStopRequest::Cancel => JobProgress::new(&job.id, "cancelling", "Cancelling…"),
+        JobStopRequest::Pause => JobProgress::new(&job.id, JobStage::Pausing, "Pausing…"),
+        JobStopRequest::Cancel => JobProgress::new(&job.id, JobStage::Cancelling, "Cancelling…"),
     };
     let _ = progress.emit(app);
     emit_snapshot(app);
@@ -233,7 +235,7 @@ pub fn cancel(app: &AppHandle, id: &str) -> Result<Job, String> {
         StopOutcome::Moved(job) => {
             let _ = JobUpdated(job.clone()).emit(app);
             emit_history_changed(app);
-            let _ = JobProgress::new(id, "cancelled", "Cancelled").emit(app);
+            let _ = JobProgress::new(id, JobStage::Cancelled, "Cancelled").emit(app);
             emit_snapshot(app);
             // A cancelled paused job no longer holds the lane.
             global().wake();
@@ -320,7 +322,7 @@ pub fn cancel_all(app: &AppHandle) -> Result<(), String> {
     let (asked, cancelled) = cancel_all_in(global(), &state.db)?;
     for job in &cancelled {
         let _ = JobUpdated(job.clone()).emit(app);
-        let _ = JobProgress::new(&job.id, "cancelled", "Cancelled").emit(app);
+        let _ = JobProgress::new(&job.id, JobStage::Cancelled, "Cancelled").emit(app);
     }
     if !cancelled.is_empty() {
         emit_history_changed(app);
@@ -350,7 +352,7 @@ pub fn snapshot(app: &AppHandle) -> Result<JobQueueSnapshot, String> {
                 .entry(job.id.clone())
                 .or_insert_with(|| label_for_job_cached(app, &job, &mut blueprint_names))
                 .clone();
-            let (prompt, meta) = summarize_params(&job.kind, &job.params_json);
+            let (prompt, meta) = summarize_params(job.kind, &job.params_json);
             let stopping = match job.status {
                 JobStatus::Running => global().stop_request(&job.id),
                 _ => None,
@@ -428,8 +430,8 @@ mod tests {
     #[test]
     fn launch_restores_the_interrupted_job_as_paused_and_nothing_starts() {
         let t = temp_db();
-        let running = t.db.create_job("generate", "{}").unwrap().id;
-        let waiting = t.db.create_job("generate", "{}").unwrap().id;
+        let running = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
+        let waiting = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
         assert_eq!(t.db.start_next_job().unwrap().unwrap().id, running);
         // The app quits or crashes here.
 
@@ -445,9 +447,9 @@ mod tests {
     #[test]
     fn launch_keeps_the_stored_order_including_the_running_job() {
         let t = temp_db();
-        let a = t.db.create_job("generate", "{}").unwrap().id;
-        let b = t.db.create_job("generate", "{}").unwrap().id;
-        let c = t.db.create_job("generate", "{}").unwrap().id;
+        let a = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
+        let b = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
+        let c = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
         assert_eq!(t.db.start_next_job().unwrap().unwrap().id, a);
         let order =
             reordered_queue(&t.db.list_active_jobs().unwrap(), &[c.clone(), b.clone()]).unwrap();
@@ -470,8 +472,8 @@ mod tests {
     #[test]
     fn launch_requeues_extra_paused_jobs() {
         let t = temp_db();
-        let first = t.db.create_job("generate", "{}").unwrap().id;
-        let second = t.db.create_job("generate", "{}").unwrap().id;
+        let first = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
+        let second = t.db.create_job(JobKind::Generate, "{}").unwrap().id;
         for id in [&first, &second] {
             walk(&t.db, id, &[JobStatus::Running, JobStatus::Paused]);
         }
@@ -500,7 +502,7 @@ mod tests {
     #[test]
     fn cancel_during_start_up_keeps_the_lane_until_the_worker_stops() {
         let lane = Lane::new();
-        let (t, ids) = shared_db_with(&["generate", "generate"]);
+        let (t, ids) = shared_db_with(&[JobKind::Generate, JobKind::Generate]);
         let db = &t.db;
         let (job, token) = lane.take_next(db).unwrap();
 
@@ -531,7 +533,7 @@ mod tests {
     #[test]
     fn cancel_changes_a_waiting_or_paused_job_at_once_and_never_a_finished_one() {
         let lane = Lane::new();
-        let (t, ids) = shared_db_with(&["generate", "generate", "generate"]);
+        let (t, ids) = shared_db_with(&[JobKind::Generate, JobKind::Generate, JobKind::Generate]);
         let db = &t.db;
         {
             let db = db.lock().unwrap();
@@ -553,7 +555,7 @@ mod tests {
     #[test]
     fn a_late_pause_completes_the_job_and_the_queue_moves_on() {
         let lane = Lane::new();
-        let (t, ids) = shared_db_with(&["generate", "generate"]);
+        let (t, ids) = shared_db_with(&[JobKind::Generate, JobKind::Generate]);
         let db = &t.db;
         let (job, token) = lane.take_next(db).unwrap();
 
@@ -583,7 +585,7 @@ mod tests {
     #[test]
     fn pause_parks_the_job_once_its_work_stopped() {
         let lane = Lane::new();
-        let (t, ids) = shared_db_with(&["generate", "generate"]);
+        let (t, ids) = shared_db_with(&[JobKind::Generate, JobKind::Generate]);
         let db = &t.db;
         let (job, token) = lane.take_next(db).unwrap();
         assert!(
@@ -612,7 +614,7 @@ mod tests {
     #[test]
     fn a_pause_after_cancel_stays_a_cancel() {
         let lane = Lane::new();
-        let (t, _) = shared_db_with(&["generate"]);
+        let (t, _) = shared_db_with(&[JobKind::Generate]);
         let db = &t.db;
         let (job, token) = lane.take_next(db).unwrap();
 
@@ -629,7 +631,7 @@ mod tests {
     #[test]
     fn resume_puts_the_job_first_before_anyone_can_take_the_lane() {
         let lane = Lane::new();
-        let (t, ids) = shared_db_with(&["generate", "generate", "generate"]);
+        let (t, ids) = shared_db_with(&[JobKind::Generate, JobKind::Generate, JobKind::Generate]);
         let db = &t.db;
         let (job, token) = lane.take_next(db).unwrap();
         pause_in(&lane, db, &job.id).unwrap();
@@ -649,7 +651,7 @@ mod tests {
     #[test]
     fn clearing_the_queue_asks_the_running_job_and_cancels_the_rest() {
         let lane = Lane::new();
-        let (t, ids) = shared_db_with(&["generate", "generate", "prompt-tool"]);
+        let (t, ids) = shared_db_with(&[JobKind::Generate, JobKind::Generate, JobKind::PromptTool]);
         let db = &t.db;
         let (job, token) = lane.take_next(db).unwrap();
 

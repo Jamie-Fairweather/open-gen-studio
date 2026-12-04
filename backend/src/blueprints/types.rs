@@ -50,24 +50,47 @@ pub struct Blueprint {
     pub requires_civitai_token: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+/// `blueprints://progress` payload: a Blueprint install (its bytes and steps are on the
+/// download-manager events).
+#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
+#[tauri_specta(event_name = "blueprints://progress")]
 #[serde(rename_all = "camelCase")]
 pub struct BlueprintProgress {
+    /// Blueprint being installed.
     pub blueprint_id: String,
-    pub stage: String,
+    /// Where the install is.
+    pub stage: crate::ipc::InstallStage,
+    /// Status line (the error text when `stage` is `error`).
     pub message: String,
-    pub model_index: u32,
-    pub model_total: u32,
-    /// Current model filename when stage is download/skip/missing.
-    #[serde(default)]
-    pub filename: Option<String>,
-    /// Bytes already accounted for (completed models, or offset before the current file).
-    #[serde(default)]
-    pub downloaded: Option<u64>,
-    /// Expected total bytes for all models in this install (when known).
-    #[serde(default)]
-    pub total: Option<u64>,
 }
+
+/// Where the background remote size check is (`blueprints://probe`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ProbeStage {
+    /// The check started.
+    Start,
+    /// The check finished; `blueprints://sizes` carried the new list just before.
+    Done,
+    /// The check failed; `message` says why.
+    Error,
+}
+
+/// `blueprints://probe` payload: the background remote size check started or ended.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
+#[tauri_specta(event_name = "blueprints://probe")]
+#[serde(rename_all = "camelCase")]
+pub struct BlueprintProbe {
+    /// Where the check is.
+    pub stage: ProbeStage,
+    /// Status line.
+    pub message: String,
+}
+
+/// `blueprints://sizes` payload: the Blueprint list after a remote size check.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
+#[tauri_specta(event_name = "blueprints://sizes")]
+pub struct BlueprintSizes(pub Vec<Blueprint>);
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]

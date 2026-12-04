@@ -1,3 +1,4 @@
+use crate::db::{DownloadKind, DownloadStatus, DownloadStepKind};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri_specta::Event;
@@ -31,10 +32,21 @@ pub struct EnsureOpts {
     pub force: bool,
 }
 
+/// What `ensure_download` did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum EnsureStatus {
+    /// Already installed; no job was queued.
+    Ready,
+    /// A download job is in the queue (it may already be running or paused). Follow it by
+    /// `job_id` on the download events.
+    Queued,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct EnsureResult {
-    pub status: String,
+    pub status: EnsureStatus,
     pub job_id: Option<String>,
     pub message: Option<String>,
 }
@@ -44,9 +56,9 @@ pub struct EnsureResult {
 pub struct DownloadStepView {
     pub id: String,
     pub idx: i64,
-    pub step_kind: String,
+    pub step_kind: DownloadStepKind,
     pub label: String,
-    pub status: String,
+    pub status: DownloadStatus,
     pub bytes_done: i64,
     pub bytes_total: Option<i64>,
     pub error: Option<String>,
@@ -58,8 +70,8 @@ pub struct DownloadJobView {
     pub id: String,
     pub job_key: String,
     pub title: String,
-    pub kind: String,
-    pub status: String,
+    pub kind: DownloadKind,
+    pub status: DownloadStatus,
     pub error: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,

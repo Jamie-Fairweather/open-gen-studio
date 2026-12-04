@@ -8,7 +8,7 @@ const host = vi.hoisted(() => ({
   setProviderToken: vi.fn(async () => {}),
   clearProviderToken: vi.fn(async () => {}),
   ensureDownload: vi.fn(async () => ({
-    status: "queued",
+    status: "queued" as const,
     jobId: "d1",
     message: null,
   })),

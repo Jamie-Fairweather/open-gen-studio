@@ -11,8 +11,8 @@ import { COMFY_UPDATE_TOAST_ID, offerComfyUpdate } from "./comfy-update-offer"
 
 const check = (over: Partial<ComfyUpdateCheck>) => async () => ({
   updateReady: true,
-  installed: "v0.27.0|nvidia",
-  expected: "v0.28.0|nvidia",
+  installed: "v0.28.0|nvidia",
+  expected: "v0.46.0|nvidia",
   spaceProblem: null,
   ...over,
 })
@@ -30,7 +30,7 @@ describe("offerComfyUpdate", () => {
     const toast = vi.mocked(notify).mock.calls[0][0]
     expect(toast.id).toBe(COMFY_UPDATE_TOAST_ID)
     expect(toast.timeout).toBe(0)
-    expect(toast.description).toContain("ComfyUI v0.28.0 (you have v0.27.0)")
+    expect(toast.description).toContain("ComfyUI v0.46.0 (you have v0.28.0)")
     expect(toast.description).toContain("keeps working")
     toast.action?.onClick()
     expect(onUpdate).toHaveBeenCalledTimes(1)
@@ -51,10 +51,10 @@ describe("offerComfyUpdate", () => {
   it("explains a same-version rebuild (another GPU build or CPU-only torch)", async () => {
     await offerComfyUpdate(
       vi.fn(),
-      check({ installed: "v0.28.0|amd", expected: "v0.28.0|nvidia" })
+      check({ installed: "v0.46.0|amd", expected: "v0.46.0|nvidia" })
     )
     expect(vi.mocked(notify).mock.calls[0][0].description).toContain(
-      "fresh copy of ComfyUI v0.28.0"
+      "fresh copy of ComfyUI v0.46.0"
     )
   })
 

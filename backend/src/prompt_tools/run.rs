@@ -64,12 +64,17 @@ fn strip_thinking(text: &str) -> String {
     out
 }
 
-/// The prompt to show from the model's raw `text`: its reasoning stripped, then trailing
+/// The prompt to show from the model's `text`: any reasoning stripped, then trailing
 /// chatter. Refused when nothing is left; `thinking` says why that likely happened.
+///
+/// ComfyUI's `TextGenerate` already takes the reasoning out of its answer, and when the
+/// reasoning runs out of room before `</think>` the answer comes back empty. So with
+/// thinking on, an empty answer means the model spent its length thinking.
+/// [`strip_thinking`] stays as a safety net in case raw tags ever come through.
 fn clean_model_text(text: &str, thinking: bool) -> Result<String, String> {
     let cleaned = strip_meta_tail(strip_thinking(text).trim());
     if cleaned.is_empty() {
-        return Err(if thinking && text.contains(THINK_OPEN) {
+        return Err(if thinking {
             "The model used up its answer length while thinking. Try again, or turn thinking off."
                 .into()
         } else {
@@ -419,6 +424,20 @@ mod tests {
         );
         assert_eq!(
             clean_model_text("<think>half", false).unwrap_err(),
+            "No prompt returned"
+        );
+    }
+
+    #[test]
+    fn an_empty_answer_with_thinking_on_says_the_length_ran_out() {
+        // What ComfyUI's TextGenerate returns in its answer slot when `max_length` cuts the
+        // reasoning off: the reasoning went to the other slot and the answer is empty.
+        assert_eq!(
+            clean_model_text("", true).unwrap_err(),
+            "The model used up its answer length while thinking. Try again, or turn thinking off."
+        );
+        assert_eq!(
+            clean_model_text("", false).unwrap_err(),
             "No prompt returned"
         );
     }

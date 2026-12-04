@@ -17,7 +17,8 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(400);
 /// unpacked, 61,443 files, sevenz-rust2 0.21.4, release build), 16 threads buffered for
 /// ~30 s before the first byte came out (Extract sat on 0%) and then ran at 22–24 MB/s,
 /// about 3 minutes in all. One thread had its first byte out in 0.06 s and ran at 56 MB/s,
-/// about 76 s in all (7-Zip's own 7z.exe: 46 s).
+/// about 76 s in all (7-Zip's own 7z.exe: 46 s). The v0.46.0 NVIDIA portable is a little
+/// bigger unpacked: 2.09 GB packed, 4.57 GB unpacked, 64,092 files.
 const DECODER_THREADS: u32 = 1;
 
 fn extract_pct(extracted: u64, total: u64) -> u32 {

@@ -1,12 +1,12 @@
 # GPU support plan
 
-How Open Gen Studio picks a ComfyUI Windows portable for the user's GPU. [Current state](#current-state-as-of-comfy-pin-v0280) and [Where it lives](#where-it-lives) describe the shipped code; the rest is the plan it came from, with each phase marked done or still open.
+How Open Gen Studio picks a ComfyUI Windows portable for the user's GPU. [Current state](#current-state-as-of-comfy-pin-v0460) and [Where it lives](#where-it-lives) describe the shipped code; the rest is the plan it came from, with each phase marked done or still open.
 
-Related: [`PLAN.md`](./PLAN.md) (runtime / portable decision), ComfyUI [Windows portable docs](https://docs.comfy.org/installation/comfyui_portable_windows) and [releases](https://github.com/comfyanonymous/ComfyUI/releases).
+Related: [`PLAN.md`](./PLAN.md) (runtime / portable decision), ComfyUI [Windows portable docs](https://docs.comfy.org/installation/comfyui_portable_windows) and [releases](https://github.com/Comfy-Org/ComfyUI/releases).
 
 ---
 
-## Current state (as of Comfy pin `v0.28.0`)
+## Current state (as of Comfy pin `v0.46.0`)
 
 | Area            | Behavior                                                                                 |
 | --------------- | ---------------------------------------------------------------------------------------- |

@@ -6,6 +6,7 @@ mod run;
 mod types;
 mod upscale;
 mod wait;
+mod wildcards;
 
 #[allow(unused_imports)]
 pub use api::{

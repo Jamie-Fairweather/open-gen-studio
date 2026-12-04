@@ -254,7 +254,7 @@ Borders are soft hairlines on dark (`white/8`). Forms and lists favor gently rou
 
 ### Named Rules
 
-**The Pill Floats.** Full rounding marks controls that float over the image: the prompt card's chips (Blueprint, size, batch count, Image to Prompt, Enhance) and its Generate button, the variations toggle, and the lightbox toolbar. Add badges, status dots and progress tracks. Buttons in rails, panels, dialogs and forms stay `rounded-lg`.
+**The Pill Floats.** Full rounding marks controls that float over the image: the prompt card's chips (Blueprint, size, batch count, Prompts, Styles, Image to Prompt, Enhance) and its Generate button, the variations toggle, and the lightbox toolbar. Add badges, status dots and progress tracks. Buttons in rails, panels, dialogs and forms stay `rounded-lg`.
 
 ## Components
 
@@ -298,7 +298,7 @@ Refined, restrained; primary is the bright exception.
 
 ### Signature: Studio Stage
 
-Media workspace with centered artwork, a floating prompt card (Blueprint chip, size, batch count, Image to Prompt, Enhance, Generate), the Advanced rail (Sampling, Refine, LoRAs, More) and the Gallery rail. Preserve image primacy and lime-only CTA emphasis when extending.
+Media workspace with centered artwork, a floating prompt card (Blueprint chip, size, batch count, Prompts, Styles, Image to Prompt, Enhance, Generate), the Advanced rail (Sampling, Refine, LoRAs, More) and the Gallery rail. Preserve image primacy and lime-only CTA emphasis when extending.
 
 ### Signature: Titlebar
 

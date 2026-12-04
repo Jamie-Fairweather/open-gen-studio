@@ -7,9 +7,10 @@ use crate::gpu_jobs::{self, JobKind};
 use crate::ipc::{GenerateParams, UpscaleImageParams};
 use tauri::{AppHandle, Manager};
 
-/// Queue `count` generate jobs (a batch count from the prompt bar), each with the next seed.
-/// Returns at once with the queued jobs in order; the GPU worker runs them when their turn
-/// comes.
+/// Queue `count` generate jobs (a batch count from the prompt bar), each with the next seed
+/// and its own pick for each wildcard. Returns at once with the queued jobs in order; the GPU
+/// worker runs them when their turn comes. The prompt, as typed, goes to the top of the
+/// prompt library's recent list.
 #[tauri::command]
 #[specta::specta]
 pub async fn generate_images(
@@ -18,7 +19,36 @@ pub async fn generate_images(
     values: crate::JsonMap,
     count: u32,
 ) -> Result<Vec<Job>, String> {
-    run_blocking(move || queue_generate(&app, blueprint_id, values, count)).await
+    run_blocking(move || {
+        // Read before the jobs expand the wildcards: the library keeps what was typed.
+        let (prompt, negative) = (
+            text_value(&values, "prompt"),
+            text_value(&values, "negative"),
+        );
+        let jobs = queue_generate(&app, blueprint_id, values, count)?;
+        let recorded = app
+            .state::<AppState>()
+            .db
+            .lock()
+            .map_err(|e| e.to_string())
+            .and_then(|db| db.record_prompt(&prompt, &negative));
+        // The jobs are queued: a library that can't be written must not fail the Generate.
+        if let Err(e) = recorded {
+            log::warn!("could not add the prompt to the recent list: {e}");
+        }
+        Ok(jobs)
+    })
+    .await
+}
+
+/// The text value `key` of a Generate's values, or empty when it is missing or not text.
+fn text_value(values: &crate::JsonMap, key: &str) -> String {
+    values
+        .0
+        .get(key)
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string()
 }
 
 fn queue_generate(
@@ -156,6 +186,18 @@ mod tests {
             // The seed it was queued with, so the retry makes the same image.
             assert_eq!(params.values.0["seed"], 42);
         }
+    }
+
+    #[test]
+    fn the_library_reads_the_prompt_and_negative_as_text() {
+        let values: crate::JsonMap =
+            serde_json::from_str(r#"{"prompt":"a {red|blue} fox","negative":"blur","seed":3}"#)
+                .unwrap();
+        assert_eq!(text_value(&values, "prompt"), "a {red|blue} fox");
+        assert_eq!(text_value(&values, "negative"), "blur");
+        // Missing or not text: nothing to record.
+        assert_eq!(text_value(&values, "seed"), "");
+        assert_eq!(text_value(&values, "style"), "");
     }
 
     #[test]

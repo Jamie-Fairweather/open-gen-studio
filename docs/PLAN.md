@@ -135,6 +135,7 @@ Simple form synthesized from the Blueprint’s **arch + capabilities** (not a fr
 - Size, seed, steps, CFG / guidance, sampler / scheduler
 - LoRA stack + Refine (shared LoRAs / upscalers — not per-blueprint models)
 - Batch count (one job per image, increasing seeds) + variations grid
+- Prompt library (recent and saved prompts, with search), style chips that add style words to the prompt, and wildcards (`{red|blue}` picks one option per image)
 - Generate → GPU job queue → Gallery
 - **Tools** (Image to Prompt, Prompt Enhancer) - Comfy utility jobs (QwenVL) that write back into the Image studio
 
@@ -313,6 +314,7 @@ Tables are **machine-local**. Catalog Blueprints are not authoritative rows here
 - **runtime_installs** - the installed ComfyUI: version, path, install state, process status, last start error
 - **download_jobs** / **download_steps** - the Downloads queue and each job's steps, with progress and errors
 - **model_assets** - the install ledger: one row per model file (path under the models folder, URL, size, SHA-256 when checked, completed time), written only after a download passed its checks and was renamed into place
+- **prompts** - the prompt library: one row per prompt and negative pair, on the recent list while `used_at` is set (Generate sets it; capped at 200 unsaved rows) and saved while `saved_at` is set
 
 Migrations live in [`backend/src/db/migrate.rs`](../backend/src/db/migrate.rs) (versioned SQL, `user_version`).
 
@@ -327,6 +329,7 @@ Migrations live in [`backend/src/db/migrate.rs`](../backend/src/db/migrate.rs) (
 - Creator New/Edit blueprint; Mine in Catalog; generate from Blueprints only
 - LoRA library + Refine (SR / USDU / SUPIR)
 - Batch count + variations grid
+- Prompt library, style chips and wildcards
 - Tools: Image to Prompt + Prompt Enhance (QwenVL via Comfy)
 - Settings: storage view, cleanup and full uninstall
 

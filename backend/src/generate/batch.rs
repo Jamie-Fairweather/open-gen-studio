@@ -1,6 +1,9 @@
 //! Batch generates: one Generate with a batch count of N queues N jobs. Each job renders one
 //! image with the next seed, so every image in the batch keeps a seed that makes it again.
+//! Each job also expands its own wildcards (`{red|blue}`, see [`super::wildcards`]), so the
+//! images of one batch can differ in words as well as in seed.
 
+use super::wildcards::{expand_wildcards, random_pick, WILDCARD_KEYS};
 use crate::generate::resolve_random_seeds;
 use crate::ipc::GenerateBatch;
 use serde_json::{json, Value};
@@ -21,11 +24,21 @@ pub struct BatchJob {
 
 /// Split one Generate into `count` jobs. The first job keeps the seed the Studio sent (a seed
 /// of 0, or none, is first replaced by a random one); each next job takes the next seed. A
-/// seed that is not a whole number is left alone for the queue check to refuse.
+/// seed that is not a whole number is left alone for the queue check to refuse. Every job
+/// picks its own option for each wildcard in its prompt and negative prompt.
 ///
 /// # Errors
 /// When `count` is 0 or above [`BATCH_MAX`].
 pub fn plan_batch(values: HashMap<String, Value>, count: u32) -> Result<Vec<BatchJob>, String> {
+    plan_batch_with(values, count, &mut random_pick)
+}
+
+/// [`plan_batch`] with `pick` choosing each wildcard's option (see [`expand_wildcards`]).
+fn plan_batch_with(
+    values: HashMap<String, Value>,
+    count: u32,
+    pick: &mut impl FnMut(usize) -> usize,
+) -> Result<Vec<BatchJob>, String> {
     if count == 0 || count > BATCH_MAX {
         return Err(format!(
             "Batch count must be between 1 and {BATCH_MAX}, not {count}"
@@ -38,6 +51,8 @@ pub fn plan_batch(values: HashMap<String, Value>, count: u32) -> Result<Vec<Batc
     }
     let _ = resolve_random_seeds(&mut values);
     if count == 1 {
+        let mut values = values;
+        expand_job_wildcards(&mut values, pick);
         return Ok(vec![BatchJob {
             values,
             batch: None,
@@ -57,6 +72,7 @@ pub fn plan_batch(values: HashMap<String, Value>, count: u32) -> Result<Vec<Batc
             if let Some(base) = base {
                 values.insert("seed".into(), json!(batch_seed(base, index)));
             }
+            expand_job_wildcards(&mut values, pick);
             BatchJob {
                 values,
                 batch: Some(GenerateBatch {
@@ -67,6 +83,19 @@ pub fn plan_batch(values: HashMap<String, Value>, count: u32) -> Result<Vec<Batc
             }
         })
         .collect())
+}
+
+/// Expand the wildcards in one job's prompt and negative prompt. Values that are not text
+/// are left for the queue check.
+fn expand_job_wildcards(
+    values: &mut HashMap<String, Value>,
+    pick: &mut impl FnMut(usize) -> usize,
+) {
+    for key in WILDCARD_KEYS {
+        if let Some(Value::String(text)) = values.get_mut(key) {
+            *text = expand_wildcards(text, pick);
+        }
+    }
 }
 
 /// The seed of image `index` in a batch whose first seed is `base`: `base + index`, wrapping
@@ -176,6 +205,53 @@ mod tests {
         let got = seeds(&plan_batch(values(Value::Null), 3).unwrap());
         assert!(got[0] >= 1, "{got:?}");
         assert_eq!(got, vec![got[0], got[0] + 1, got[0] + 2]);
+    }
+
+    fn texts(jobs: &[BatchJob], key: &str) -> Vec<String> {
+        jobs.iter()
+            .map(|job| job.values[key].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn each_job_expands_its_own_wildcards() {
+        let mut sent = values(json!(7));
+        sent.insert("prompt".into(), json!("a {red|blue|green} car"));
+        sent.insert("negative".into(), json!("{blurry|dark}"));
+        // Each job picks for its prompt, then its negative.
+        let mut picks = [0, 1, 1, 0, 2, 1].into_iter();
+        let jobs = plan_batch_with(sent, 3, &mut |_| picks.next().unwrap()).unwrap();
+        assert_eq!(
+            texts(&jobs, "prompt"),
+            vec!["a red car", "a blue car", "a green car"]
+        );
+        assert_eq!(texts(&jobs, "negative"), vec!["dark", "blurry", "dark"]);
+        // Seeds still count up as before.
+        assert_eq!(seeds(&jobs), vec![7, 8, 9]);
+    }
+
+    #[test]
+    fn a_single_image_expands_its_wildcards_too() {
+        let mut sent = values(json!(1));
+        sent.insert("prompt".into(), json!("{a fox|a cat} at dawn"));
+        let jobs = plan_batch_with(sent, 1, &mut |n| n - 1).unwrap();
+        assert_eq!(texts(&jobs, "prompt"), vec!["a cat at dawn"]);
+        assert_eq!(jobs[0].batch, None);
+        // The real picker always chooses one of the options.
+        let mut sent = values(json!(1));
+        sent.insert("prompt".into(), json!("{a|b}"));
+        let jobs = plan_batch(sent, 4).unwrap();
+        assert!(texts(&jobs, "prompt").iter().all(|p| p == "a" || p == "b"));
+    }
+
+    #[test]
+    fn values_that_are_not_text_are_left_for_the_queue_check() {
+        let mut sent = values(json!(1));
+        sent.insert("prompt".into(), json!(["{a|b}"]));
+        let jobs = plan_batch_with(sent, 2, &mut |_| panic!("nothing to pick")).unwrap();
+        assert!(jobs
+            .iter()
+            .all(|job| job.values["prompt"] == json!(["{a|b}"])));
     }
 
     #[test]

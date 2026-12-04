@@ -310,9 +310,10 @@ export const commands = {
   expandCivitaiLoraUrl: (url: string) =>
     __TAURI_INVOKE<CivitaiLoraExpand>("expand_civitai_lora_url", { url }),
   /**
-   *  Queue `count` generate jobs (a batch count from the prompt bar), each with the next seed.
-   *  Returns at once with the queued jobs in order; the GPU worker runs them when their turn
-   *  comes.
+   *  Queue `count` generate jobs (a batch count from the prompt bar), each with the next seed
+   *  and its own pick for each wildcard. Returns at once with the queued jobs in order; the GPU
+   *  worker runs them when their turn comes. The prompt, as typed, goes to the top of the
+   *  prompt library's recent list.
    */
   generateImages: (blueprintId: string, values: any, count: number) =>
     __TAURI_INVOKE<Job[]>("generate_images", { blueprintId, values, count }),
@@ -327,6 +328,22 @@ export const commands = {
   cancelJob: (id: string) => __TAURI_INVOKE<Job>("cancel_job", { id }),
   /**  The GPU queue: the running or paused job first, then the waiting jobs in order. */
   listJobQueue: () => __TAURI_INVOKE<JobQueueSnapshot>("list_job_queue"),
+  /**
+   *  Up to `limit` prompts of `list`, newest first, holding every word of `query` in any order
+   *  and any case (blank lists them all).
+   */
+  listPrompts: (list: PromptList, query: string, limit: number) =>
+    __TAURI_INVOKE<PromptEntry[]>("list_prompts", { list, query, limit }),
+  /**
+   *  Save a prompt and its negative to the library, and return the saved row. Runs on the main
+   *  thread, in call order, so a quick save then unsave lands in the order it was made.
+   */
+  savePrompt: (prompt: string, negative: string) =>
+    __TAURI_INVOKE<PromptEntry>("save_prompt", { prompt, negative }),
+  /**  Take a prompt off the saved list; it stays on the recent list if Generate used it. */
+  unsavePrompt: (id: string) => __TAURI_INVOKE<null>("unsave_prompt", { id }),
+  /**  Take a prompt off the recent list; it stays on the saved list if it was saved. */
+  forgetPrompt: (id: string) => __TAURI_INVOKE<null>("forget_prompt", { id }),
   listPromptToolWeights: () =>
     __TAURI_INVOKE<PromptToolWeightInfo[]>("list_prompt_tool_weights"),
   /**  Enqueue Prompt Tools provider install via Download Manager. */
@@ -1561,7 +1578,27 @@ export type ProbeStage =
   /**  The check failed; `message` says why. */
   | "error"
 
+/**  One prompt in the library. */
+export type PromptEntry = {
+  id: string
+  /**  The prompt as typed, wildcards (`{red|blue}`) and all. */
+  prompt: string
+  /**  The negative prompt sent with it; empty when none was. */
+  negative: string
+  /**  When Generate last used it (unix seconds); `None` when it is only saved. */
+  usedAt: number | null
+  /**  When it was saved (unix seconds); `None` when it is not saved. */
+  savedAt: number | null
+}
+
 export type PromptFormat = "general" | "structured" | "graphicDesign" | "json"
+
+/**  Which list of the prompt library to read. */
+export type PromptList =
+  /**  Prompts Generate was used with, most recently used first. */
+  | "recent"
+  /**  Prompts the user saved, most recently saved first. */
+  | "saved"
 
 export type PromptTarget =
   "auto" | "flux" | "stableDiffusion" | "ideogram" | "zImageKrea" | "qwenImage"

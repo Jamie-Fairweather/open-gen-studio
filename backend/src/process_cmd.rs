@@ -182,6 +182,20 @@ pub fn kill_pid_tree(pid: u32) -> bool {
         .is_ok_and(|s| s.success())
 }
 
+/// Kill every process in the process group `pgid` (see [`own_process_group`]), and no
+/// process outside it. Unlike [`kill_pid_tree`] it is safe once the leader has been reaped:
+/// its PID may then be reused, but the group id is not while any member still runs. Returns
+/// whether the kill worked (`false` when the group is already gone).
+#[cfg(not(windows))]
+pub fn kill_group(pgid: u32) -> bool {
+    new("kill")
+        .args(["-9", &format!("-{pgid}")])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
 /// Kill `child` and everything it started ([`kill_pid_tree`]), and wait for it. When the
 /// tree kill fails, the child itself is still killed.
 pub fn kill_tree(child: &mut Child) {

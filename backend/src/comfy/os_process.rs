@@ -79,8 +79,11 @@ impl ComfyJob {
     pub fn terminate(&self) {
         #[cfg(windows)]
         win::terminate(self.handle);
+        // Only the group, never the PID on its own: a crashed ComfyUI is reaped before its job
+        // is dropped, so its PID may already belong to someone else. The group id can't be
+        // handed out again while anything ComfyUI started still runs in it.
         #[cfg(not(windows))]
-        crate::process_cmd::kill_pid_tree(self.group);
+        crate::process_cmd::kill_group(self.group);
     }
 }
 

@@ -25,6 +25,7 @@ import {
 import { pickDefaultBlueprintId } from "@/lib/blueprint-helpers"
 import { notifyError, notifyInfo } from "@/lib/notify"
 import { EMPTY_DOWNLOAD_SNAPSHOT } from "@/components/studio/slices/downloads"
+import { offerComfyUpdate } from "@/components/studio/bootstrap/comfy-update-offer"
 import {
   SETTING_ADVANCED_OPEN,
   SETTING_GALLERY_OPEN,
@@ -354,6 +355,13 @@ export async function runStartupLoad(
       }
       // Warm the runtime on launch so Generate isn't the first cold start.
       s.maybeAutoStartComfy()
+      // A working ComfyUI this release wants replaced: ask, never download by itself.
+      void offerComfyUpdate(() => {
+        // Explains its own failures (GPU not chosen, not enough space, …).
+        void getStore()
+          .handleInstallComfy()
+          .catch(() => {})
+      })
     })
     .catch(() => {})
 

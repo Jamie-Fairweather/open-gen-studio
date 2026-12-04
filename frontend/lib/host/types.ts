@@ -6,6 +6,7 @@ export type {
   BlueprintProbe,
   BlueprintProgress,
   ComfyStatus,
+  ComfyUpdateCheck,
   DataDirInfo,
   DataDirProgress,
   DataDirStage,

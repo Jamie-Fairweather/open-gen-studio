@@ -111,6 +111,7 @@ vi.mock("@/components/studio/store", async () => {
 
 import { notifyHostError } from "@/lib/host-error"
 import {
+  notify,
   notifyError,
   notifyInfo,
   notifyProgress,
@@ -244,6 +245,17 @@ describe("registerHostListeners", () => {
       "e",
       "Runtime error",
       "runtime"
+    )
+    // Custom nodes that couldn't go back: a warning that stays until closed.
+    const kept =
+      "Your custom nodes are safe in C:/r/.oga_custom_nodes_backup_1."
+    cbs.rtProgress.emit({ stage: "warning", message: kept })
+    expect(notify).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        description: kept,
+        type: "warning",
+        timeout: 0,
+      })
     )
 
     // ComfyUI dies mid-session: the host's watcher reports it with the log tail.

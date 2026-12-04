@@ -16,7 +16,7 @@ mod util;
 
 pub use state::AppState;
 // Used from `lib.rs` setup (outside this module).
-pub use runtime::{comfy_needs_install, enqueue_comfy_install};
+pub use runtime::{enqueue_comfy_install, launch_install_action, LaunchInstall};
 
 /// Specta + tauri-specta builder: typed commands and TypeScript export.
 ///
@@ -61,6 +61,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             runtime::reveal_comfyui_log,
             runtime::comfyui_status,
             runtime::runtime_pins_status,
+            runtime::comfyui_update_check,
             blueprints::list_blueprints,
             blueprints::uninstall_blueprint,
             loras::list_loras,

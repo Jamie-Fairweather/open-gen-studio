@@ -121,6 +121,12 @@ export const commands = {
   /**  Expected vs installed pins for ComfyUI + managed custom nodes (Settings). */
   runtimePinsStatus: () =>
     __TAURI_INVOKE<RuntimePinsStatus>("runtime_pins_status"),
+  /**
+   *  Whether a ComfyUI update is waiting for the user, and whether the drives can take it.
+   *  The screens ask with this at launch instead of the app downloading 2 GB by itself.
+   */
+  comfyuiUpdateCheck: () =>
+    __TAURI_INVOKE<ComfyUpdateCheck>("comfyui_update_check"),
   listBlueprints: () => __TAURI_INVOKE<Blueprint[]>("list_blueprints"),
   /**  Remove a blueprint's downloaded weight files that no other pack needs. */
   uninstallBlueprint: (id: string) =>
@@ -433,6 +439,21 @@ export type ComfyStatus = {
   port: number | null
   /**  DB row for this install, when one exists. */
   runtime: RuntimeInstall | null
+}
+
+/**  Return type of `comfyui_update_check`: a ComfyUI update waiting for the user's go-ahead. */
+export type ComfyUpdateCheck = {
+  /**
+   *  A working ComfyUI is installed but this release pins another build. Launch no longer
+   *  replaces it by itself; the screens ask first.
+   */
+  updateReady: boolean
+  /**  Pin of the installed build (`v0.27.0|nvidia`), when known. */
+  installed: string | null
+  /**  Pin this release wants (`v0.28.0|nvidia`). */
+  expected: string
+  /**  Why the drives can't hold the update right now (in plain words), if they can't. */
+  spaceProblem: string | null
 }
 
 /**  `data-dir://close-blocked` payload: why closing the window was refused (a move is running). */
@@ -1229,6 +1250,11 @@ export type RuntimeStage =
   | "exited"
   /**  An install step or a start failed; `message` says why. */
   | "error"
+  /**
+   *  The install goes on, but something needs the user's attention (e.g. custom nodes that
+   *  could not be put back, and where they are kept); `message` says what.
+   */
+  | "warning"
 
 /**  ComfyUI process state. Kept apart from install state so a failed start never looks like a broken install. */
 export type RuntimeStatus =

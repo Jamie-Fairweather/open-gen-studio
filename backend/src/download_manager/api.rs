@@ -107,6 +107,19 @@ pub(crate) fn emit_snapshot(app: &AppHandle) {
     }
 }
 
+/// True when a job for `spec` is queued, running or paused: [`ensure`] would join it rather
+/// than start a new one.
+///
+/// # Errors
+/// The library could not be read.
+pub(crate) fn job_unfinished(app: &AppHandle, spec: &DownloadSpec) -> Result<bool, String> {
+    let state = app.state::<AppState>();
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    Ok(db
+        .get_download_job_by_key(&spec_job_key(spec))?
+        .is_some_and(|job| !job.status.is_finished()))
+}
+
 /// Shared ensure: ready → return; else enqueue and return the job at once. Progress and the
 /// outcome arrive as download-manager events.
 pub fn ensure(

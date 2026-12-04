@@ -271,6 +271,21 @@ pub struct ComfyStatus {
     pub runtime: Option<crate::db::RuntimeInstall>,
 }
 
+/// Return type of `comfyui_update_check`: a ComfyUI update waiting for the user's go-ahead.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ComfyUpdateCheck {
+    /// A working ComfyUI is installed but this release pins another build. Launch no longer
+    /// replaces it by itself; the screens ask first.
+    pub update_ready: bool,
+    /// Pin of the installed build (`v0.27.0|nvidia`), when known.
+    pub installed: Option<String>,
+    /// Pin this release wants (`v0.28.0|nvidia`).
+    pub expected: String,
+    /// Why the drives can't hold the update right now (in plain words), if they can't.
+    pub space_problem: Option<String>,
+}
+
 /// What the user asked the running GPU job to do. It keeps running, and holding the GPU lane,
 /// until its work returns; the worker then records how it ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]

@@ -42,6 +42,10 @@ vi.mock(
 
 import { useStudioStore } from "@/components/studio/store"
 import { runningStepLabel, useJobQueueActions } from "./use-job-queue-actions"
+import {
+  selectGenerateLane,
+  selectGenerating,
+} from "@/components/studio/selectors/select-lane"
 
 const q = (partial: Partial<JobQueueItem>): JobQueueItem => ({
   jobId: "j1",
@@ -115,8 +119,6 @@ describe("useJobQueueActions", () => {
     useStudioStore.setState({
       jobQueue: queue,
       jobQueueSeq: 0,
-      generating: true,
-      activeJobId: "run",
     })
   })
 
@@ -140,7 +142,7 @@ describe("useJobQueueActions", () => {
     })
     expect(useStudioStore.getState().jobQueue).toEqual([stopping])
     expect(useStudioStore.getState().jobQueueSeq).toBe(4)
-    expect(useStudioStore.getState().generating).toBe(true)
+    expect(selectGenerating(useStudioStore.getState())).toBe(true)
     expect(notifySuccess).toHaveBeenCalledWith("Queue cleared")
   })
 
@@ -150,7 +152,9 @@ describe("useJobQueueActions", () => {
     await act(() => result.current.clearQueue(true))
     expect(clearJobQueue).toHaveBeenCalledWith(true)
     expect(ids()).toEqual(["run"])
-    expect(useStudioStore.getState().activeJobId).toBe("run")
+    expect(selectGenerateLane(useStudioStore.getState())).toMatchObject({
+      state: "running",
+    })
     expect(notifySuccess).toHaveBeenCalledWith("Waiting jobs cleared")
   })
 
@@ -160,7 +164,7 @@ describe("useJobQueueActions", () => {
     const { result } = renderHook(() => useJobQueueActions())
     await act(() => result.current.clearQueue(false))
     expect(ids()).toEqual(["run", "a", "b"])
-    expect(useStudioStore.getState().generating).toBe(true)
+    expect(selectGenerating(useStudioStore.getState())).toBe(true)
     expect(notifyHostError).toHaveBeenCalledWith(
       err,
       "Couldn't clear the queue"
@@ -172,8 +176,8 @@ describe("useJobQueueActions", () => {
     const { result } = renderHook(() => useJobQueueActions())
     await act(() => result.current.clearQueue(false))
     expect(ids()).toEqual([])
-    expect(useStudioStore.getState().generating).toBe(false)
-    expect(useStudioStore.getState().activeJobId).toBeNull()
+    expect(selectGenerating(useStudioStore.getState())).toBe(false)
+    expect(selectGenerateLane(useStudioStore.getState()).state).toBe("idle")
   })
 
   it("requestClear asks first when a job has started or several wait", async () => {

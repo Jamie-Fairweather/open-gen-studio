@@ -31,7 +31,6 @@ export function useAdvancedRailProps() {
       setLoraStack: s.setLoraStack,
       setLoraPickerOpen: s.setLoraPickerOpen,
       beginLoraInstall: s.beginLoraInstall,
-      generating: s.generating,
       isInstalled: s.isInstalled,
       upscaleEnabled: s.upscaleEnabled,
       setUpscaleEnabled: s.setUpscaleEnabled,

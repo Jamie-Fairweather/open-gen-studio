@@ -18,18 +18,11 @@ import { MediaStage } from "@/components/studio/media-stage"
 import { useAdvancedRailProps } from "@/components/studio/use-advanced-rail-props"
 import { useGalleryRailProps } from "@/components/studio/use-gallery-rail-props"
 import { useMediaStageProps } from "@/components/studio/use-media-stage-props"
-import type { MediaCategory } from "@/lib/host"
+import { StudioGenerationStatus } from "@/components/studio/generation-status"
 import { isRecipeArch } from "@/lib/arch"
 
-type MediaWorkspaceProps = {
-  category: MediaCategory
-}
-
-/** Stage, prompt bar, and side rails for a media-category route. Category is route-only; tab comes from the store. */
-export function MediaWorkspace({ category }: MediaWorkspaceProps) {
-  // Category is encoded in the route; store derives studioTab from pathname.
-  void category
-
+/** Stage, prompt bar, and side rails for a media route. The tab comes from the store, which reads it from the pathname. */
+export function MediaWorkspace() {
   const stage = useMediaStageProps()
   const {
     studioTab,
@@ -70,9 +63,11 @@ export function MediaWorkspace({ category }: MediaWorkspaceProps) {
             stageWidth={stage.stageDims.width}
             stageHeight={stage.stageDims.height}
             studioLabel={stage.studioLabel}
+            dimStill={stage.waitingForFirstFrame}
             onOpenLightbox={() => stage.setLightboxOpen(true)}
             onPromotePending={stage.promotePendingPreview}
           />
+          <StudioGenerationStatus />
         </main>
 
         <StudioPromptBar />
@@ -110,7 +105,6 @@ export function MediaWorkspace({ category }: MediaWorkspaceProps) {
               onLoraStackChange={advanced.setLoraStack}
               loraInstallingKey={loraInstallingKey}
               loraQueuedKeys={loraQueuedKeys}
-              generating={advanced.generating}
               onOpenLoraLibrary={() => advanced.setLoraPickerOpen(true)}
               onInstallLoraVariant={(id, arch) => {
                 if (!isRecipeArch(arch)) return

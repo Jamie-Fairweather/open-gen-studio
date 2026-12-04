@@ -39,7 +39,6 @@ const advanced = {
   setLoraStack: vi.fn(),
   setLoraPickerOpen: vi.fn(),
   beginLoraInstall: vi.fn(async () => {}),
-  generating: false,
   isInstalled: vi.fn(() => false),
   upscaleEnabled: false,
   setUpscaleEnabled: vi.fn(),
@@ -272,7 +271,7 @@ describe("MediaWorkspace", () => {
   afterEach(() => cleanup())
 
   it("wires rails, controls, lightbox", async () => {
-    const r1 = render(<MediaWorkspace category="image" />)
+    const r1 = render(<MediaWorkspace />)
     expect(screen.getByText("prompt")).toBeInTheDocument()
     await userEvent.click(screen.getByText("stage"))
     expect(stage.setLightboxOpen).toHaveBeenCalledWith(true)
@@ -283,7 +282,7 @@ describe("MediaWorkspace", () => {
 
     advanced.open = false
     gallery.open = false
-    const rClosed = render(<MediaWorkspace category="image" />)
+    const rClosed = render(<MediaWorkspace />)
     await userEvent.click(rClosed.getByLabelText("Open advanced"))
     await userEvent.click(rClosed.getByLabelText("Open gallery"))
     rClosed.unmount()
@@ -292,7 +291,7 @@ describe("MediaWorkspace", () => {
 
     advanced.controlValues = { width: 0, height: Number.NaN }
     cleanup()
-    const rDims = render(<MediaWorkspace category="image" />)
+    const rDims = render(<MediaWorkspace />)
     const controls = rDims.container.querySelector(
       '[data-testid="advanced-controls-root"]'
     )
@@ -301,7 +300,7 @@ describe("MediaWorkspace", () => {
     rDims.unmount()
     advanced.controlValues = { width: 512, height: 512 }
 
-    const r1b = render(<MediaWorkspace category="image" />)
+    const r1b = render(<MediaWorkspace />)
     await userEvent.click(r1b.getByText("install-lora"))
     expect(advanced.beginLoraInstall).toHaveBeenCalled()
     await userEvent.click(r1b.getByText("install-bad-arch"))
@@ -329,7 +328,7 @@ describe("MediaWorkspace", () => {
     r1b.unmount()
 
     stage.followLive = true
-    const r2 = render(<MediaWorkspace category="video" />)
+    const r2 = render(<MediaWorkspace />)
     await userEvent.click(screen.getByText("live"))
     expect(gallery.selectItem).toHaveBeenCalled()
     r2.unmount()
@@ -337,7 +336,7 @@ describe("MediaWorkspace", () => {
     stage.showLiveStage = true
     stage.previewItem = { id: "g1", path: "/a.png" }
     gallery.openImageToPrompt.mockClear()
-    render(<MediaWorkspace category="audio" />)
+    render(<MediaWorkspace />)
     await userEvent.click(screen.getByText("lightbox"))
     expect(gallery.openImageToPrompt).not.toHaveBeenCalled()
 
@@ -348,7 +347,7 @@ describe("MediaWorkspace", () => {
     advanced.controlValues = { width: Number.NaN, height: Number.NaN }
     advanced.isInstalled = vi.fn(() => true)
     cleanup()
-    const rMinimal = render(<MediaWorkspace category="image" />)
+    const rMinimal = render(<MediaWorkspace />)
     expect(rMinimal.queryByText("install-lora")).toBeNull()
     expect(rMinimal.queryByText("lightbox")).toBeNull()
   })
@@ -358,29 +357,29 @@ describe("MediaWorkspace", () => {
     stage.stageSrc = "asset:///live.png?t=1"
     stage.lightboxKey = "live"
     lightboxMounts = 0
-    const { rerender } = render(<MediaWorkspace category="image" />)
+    const { rerender } = render(<MediaWorkspace />)
     expect(lightboxMounts).toBe(1)
 
     stage.stageSrc = "asset:///live.png?t=2"
-    rerender(<MediaWorkspace category="image" />)
+    rerender(<MediaWorkspace />)
     expect(lightboxMounts).toBe(1)
 
     stage.showLiveStage = false
     stage.stageSrc = "asset:///a.png"
     stage.lightboxKey = "g1"
-    rerender(<MediaWorkspace category="image" />)
+    rerender(<MediaWorkspace />)
     expect(lightboxMounts).toBe(2)
   })
 
   it("shows a + on the gallery count while older pages remain", () => {
     gallery.hasMore = true
-    const { rerender } = render(<MediaWorkspace category="image" />)
+    const { rerender } = render(<MediaWorkspace />)
     expect(screen.getByLabelText("Close gallery")).toHaveAttribute(
       "data-count",
       "1+"
     )
     gallery.hasMore = false
-    rerender(<MediaWorkspace category="image" />)
+    rerender(<MediaWorkspace />)
     expect(screen.getByLabelText("Close gallery")).toHaveAttribute(
       "data-count",
       "1"

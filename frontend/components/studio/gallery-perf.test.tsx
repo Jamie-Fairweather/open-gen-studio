@@ -85,7 +85,7 @@ describe("gallery with 5,000 images", () => {
   })
 
   it("mounts a window of tiles, not thousands", () => {
-    const { container } = render(<MediaWorkspace category="image" />)
+    const { container } = render(<MediaWorkspace />)
     const tiles = container.querySelectorAll('[aria-label="Select image"]')
     expect(tiles.length).toBeGreaterThan(0)
     expect(tiles.length).toBeLessThan(60)
@@ -93,7 +93,7 @@ describe("gallery with 5,000 images", () => {
   })
 
   it("types without re-parsing metadata or re-rendering tiles", () => {
-    render(<MediaWorkspace category="image" />)
+    render(<MediaWorkspace />)
     const parse = vi.spyOn(JSON, "parse")
     convertFileSrc.mockClear()
     try {
@@ -117,7 +117,7 @@ describe("gallery with 5,000 images", () => {
   })
 
   it("streams preview frames without re-rendering tiles or resetting the lightbox zoom", async () => {
-    render(<MediaWorkspace category="image" />)
+    render(<MediaWorkspace />)
     act(() => {
       useStudioStore.getState().queueLivePreview("C:/tmp/preview.png")
     })

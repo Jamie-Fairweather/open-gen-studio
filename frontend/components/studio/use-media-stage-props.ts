@@ -11,6 +11,7 @@ import {
   selectStudioLabel,
 } from "@/components/studio/selectors"
 import { useStudioSelector, useStudioStore } from "@/components/studio/store"
+import { readGenerateLane } from "@/lib/generate-lane"
 
 /** Stage store bindings: insets, live vs still src, lightbox, and follow-live. */
 export function useMediaStageProps() {
@@ -28,10 +29,15 @@ export function useMediaStageProps() {
   const gallerySrc = useStudioStore((s) => s.gallerySrc)
   const promotePendingPreview = useStudioStore((s) => s.promotePendingPreview)
   const sideRailWidth = useStudioStore((s) => s.SIDE_RAIL_WIDTH)
+  const laneRunning = useStudioStore(
+    (s) => readGenerateLane(s.jobQueue).state === "running"
+  )
 
   const [lightboxWanted, setLightboxOpen] = useState(false)
   const showLiveStage =
     followLive && Boolean(livePreviewSrc || pendingPreviewSrc)
+  // Following a generate that has no frame yet: the still on stage is old.
+  const waitingForFirstFrame = followLive && laneRunning && !showLiveStage
   const showLiveGhost = Boolean(livePreviewSrc || pendingPreviewSrc)
   const stageSrc = showLiveStage
     ? (livePreviewSrc ?? pendingPreviewSrc)
@@ -65,6 +71,7 @@ export function useMediaStageProps() {
     lightboxKey,
     setLightboxOpen,
     showLiveStage,
+    waitingForFirstFrame,
     showLiveGhost,
     stageSrc,
   }

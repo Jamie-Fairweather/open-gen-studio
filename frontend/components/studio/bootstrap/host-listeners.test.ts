@@ -122,6 +122,7 @@ import { makeLoraPack } from "@/test/fixtures"
 import { cleanupHostListeners, registerHostListeners } from "./host-listeners"
 import { blueprintSession } from "@/lib/blueprint-session/state"
 import { useStudioStore } from "@/components/studio/store"
+import { selectGenerateLane } from "@/components/studio/selectors/select-lane"
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -319,7 +320,7 @@ describe("registerHostListeners", () => {
       seq: 1,
       items: [{ kind: "generate", status: "running", jobId: "run" }],
     })
-    expect(store.getState().activeJobId).toBe("run")
+    expect(selectGenerateLane(store.getState()).state).toBe("running")
     cbs.jobQueue.emit({
       seq: 2,
       items: [{ kind: "generate", status: "queued", jobId: "q" }],
@@ -482,6 +483,105 @@ describe("registerHostListeners", () => {
       "LoRA ready",
       "Film Grain · Flux.1"
     )
+    cleanupHostListeners(handles)
+  })
+
+  it("restores a running or paused generate from the first queue load", async () => {
+    const store = createTestStudioStore()
+    cbs.listJobQueue.mockResolvedValueOnce({
+      items: [
+        { kind: "generate", status: "paused", jobId: "p" },
+        { kind: "generate", status: "queued", jobId: "q" },
+      ],
+    } as never)
+    const handles = registerHostListeners(() => store.getState())
+    await vi.waitFor(() =>
+      expect(selectGenerateLane(store.getState()).state).toBe("paused")
+    )
+    expect(selectGenerateLane(store.getState()).message).toBe("Paused")
+    cleanupHostListeners(handles)
+
+    const restarted = createTestStudioStore()
+    cbs.listJobQueue.mockResolvedValueOnce({
+      items: [{ kind: "generate", status: "running", jobId: "r" }],
+    } as never)
+    const again = registerHostListeners(() => restarted.getState())
+    await vi.waitFor(() =>
+      expect(selectGenerateLane(restarted.getState()).state).toBe("running")
+    )
+    cleanupHostListeners(again)
+  })
+
+  it("never lets the first queue load overwrite a newer live snapshot", async () => {
+    const store = createTestStudioStore()
+    let resolveFirst: (snap: unknown) => void = () => {}
+    cbs.listJobQueue.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirst = resolve as never
+        })
+    )
+    const handles = registerHostListeners(() => store.getState())
+    await vi.waitFor(() => expect(cbs.jobQueue.get()).toBeTruthy())
+    cbs.jobQueue.emit({ seq: 2, items: [] })
+    resolveFirst({
+      seq: 1,
+      items: [{ kind: "generate", status: "running", jobId: "gone" }],
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(store.getState().jobQueue).toEqual([])
+    expect(selectGenerateLane(store.getState()).state).toBe("idle")
+    cleanupHostListeners(handles)
+  })
+
+  it("shows stage lines and drops a paused job's step", async () => {
+    const store = createTestStudioStore()
+    const handles = registerHostListeners(() => store.getState())
+    await vi.waitFor(() => expect(cbs.jobProgress.get()).toBeTruthy())
+    cbs.jobQueue.emit({
+      items: [{ kind: "generate", status: "running", jobId: "g" }],
+    })
+    cbs.jobProgress.emit({
+      stage: "upscale",
+      jobId: "g",
+      message: "Ensuring SUPIR…",
+    })
+    expect(selectGenerateLane(store.getState()).message).toBe("Ensuring SUPIR…")
+    cbs.jobProgress.emit({
+      stage: "queue",
+      jobId: "g",
+      message: "Submitting prompt to ComfyUI…",
+    })
+    expect(selectGenerateLane(store.getState()).message).toBe(
+      "Submitting prompt to ComfyUI…"
+    )
+    cbs.jobProgress.emit({ stage: "start", jobId: "g", message: "Booting" })
+    expect(notifyProgress).toHaveBeenCalledWith(
+      "runtime",
+      "Starting runtime",
+      "Booting"
+    )
+    expect(selectGenerateLane(store.getState()).message).toBe("Booting")
+    cbs.jobProgress.emit({ stage: "step", jobId: "g", step: 7, max: 20 })
+    expect(selectGenerateLane(store.getState())).toMatchObject({
+      state: "running",
+      step: 7,
+      max: 20,
+    })
+
+    cbs.jobProgress.emit({ stage: "paused", jobId: "g", message: "Paused" })
+    expect(store.getState().genStep).toBeNull()
+    expect(store.getState().genStatus).toBeNull()
+    cbs.jobQueue.emit({
+      items: [{ kind: "generate", status: "paused", jobId: "g" }],
+    })
+    expect(selectGenerateLane(store.getState())).toEqual({
+      state: "paused",
+      message: "Paused",
+      step: null,
+      max: null,
+    })
     cleanupHostListeners(handles)
   })
 

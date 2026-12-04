@@ -43,9 +43,7 @@ vi.mock("@/components/ui/tooltip", () => ({
   TooltipProvider: ({ children }: { children: React.ReactNode }) => children,
 }))
 vi.mock("@/components/studio/media-workspace", () => ({
-  MediaWorkspace: ({ category }: { category: string }) => (
-    <div>media-{category}</div>
-  ),
+  MediaWorkspace: () => <div>media-workspace</div>,
 }))
 vi.mock("@/components/creator", () => ({
   CreatorPanel: (p: {
@@ -246,9 +244,9 @@ describe("app pages", () => {
     )
     expect(screen.getByText("studio-child")).toBeInTheDocument()
 
-    expect(render(<ImagePage />).getByText("media-image")).toBeTruthy()
-    expect(render(<VideoPage />).getByText("media-video")).toBeTruthy()
-    expect(render(<AudioPage />).getByText("media-audio")).toBeTruthy()
+    expect(render(<ImagePage />).container).toHaveTextContent("media-workspace")
+    expect(render(<VideoPage />).container).toHaveTextContent("media-workspace")
+    expect(render(<AudioPage />).container).toHaveTextContent("media-workspace")
     expect(render(<ToolsPage />).getByText("tools-index")).toBeTruthy()
     expect(render(<ImageToPromptPage />).getByText("i2p")).toBeTruthy()
     expect(render(<PromptEnhancerPage />).getByText("pe")).toBeTruthy()

@@ -13,6 +13,7 @@ import { useEffect, useState } from "react"
 import { useShallow } from "zustand/react/shallow"
 import {
   selectCanGenerate,
+  selectGenerateLane,
   selectHasNegativePrompt,
   selectHasSizeControls,
   selectSelected,
@@ -32,6 +33,7 @@ import {
   SIDE_LENGTH_STEP,
   type AspectRatio,
 } from "@/lib/image-size"
+import type { GenerateLaneView } from "@/lib/generate-lane"
 import { cn } from "@/lib/utils"
 
 /** Mini frame for aspect picker tiles (max edge ~14px). */
@@ -52,8 +54,8 @@ type PromptBarProps = {
   onNegativeChange: (value: string) => void
   canGenerate: boolean
   studioLabel: string
-  generating: boolean
-  genStep: { jobId: string; step: number; max: number } | null
+  /** The generate lane read from the GPU queue (see `selectGenerateLane`). */
+  lane: GenerateLaneView
   blueprintName: string | null
   onOpenBlueprintPicker: () => void
   hasSizeControls: boolean
@@ -78,8 +80,7 @@ export function PromptBar({
   onNegativeChange,
   canGenerate,
   studioLabel,
-  generating,
-  genStep,
+  lane,
   blueprintName,
   onOpenBlueprintPicker,
   hasSizeControls,
@@ -93,6 +94,13 @@ export function PromptBar({
   onOpenPromptEnhancer,
 }: PromptBarProps) {
   const promptEmpty = !prompt.trim()
+  // Any generate on the lane (running, paused or waiting): a new one queues behind it.
+  const generating = lane.state !== "idle"
+  const running = lane.state === "running"
+  const percent =
+    running && lane.step != null && lane.max != null
+      ? Math.min(100, (lane.step / Math.max(lane.max, 1)) * 100)
+      : 0
   const aspectMeta =
     ASPECT_RATIOS.find((a) => a.id === aspectId) ?? ASPECT_RATIOS[0]
   const [pulseEpoch, setPulseEpoch] = useState(0)
@@ -160,26 +168,24 @@ export function PromptBar({
             />
           ) : null}
         </div>
-        {/* Same 1px as the old border - fill grows while sampling. */}
+        {/* A 1px divider at rest; it thickens while a generate runs and fills by
+            sampler step. Paused or waiting jobs show no frozen fill. */}
         <div
-          className="relative h-px w-full bg-white/8"
+          className={cn(
+            "relative w-full bg-white/8 transition-[height] duration-300 ease-out",
+            running ? "h-1" : "h-px"
+          )}
           role="progressbar"
           aria-valuemin={0}
-          aria-valuemax={genStep?.max ?? 100}
-          aria-valuenow={genStep?.step ?? (generating ? 0 : undefined)}
+          aria-valuemax={(running && lane.max) || 100}
+          aria-valuenow={running ? (lane.step ?? 0) : undefined}
+          aria-valuetext={lane.message ?? undefined}
           aria-label="Generation progress"
         >
-          {generating ? (
+          {running ? (
             <div
               className="absolute inset-y-0 left-0 bg-primary transition-[width] duration-300 ease-out"
-              style={{
-                width: genStep
-                  ? `${Math.min(
-                      100,
-                      (genStep.step / Math.max(genStep.max, 1)) * 100
-                    )}%`
-                  : "0%",
-              }}
+              style={{ width: `${percent}%` }}
             />
           ) : null}
         </div>
@@ -394,14 +400,13 @@ export function StudioPromptBar() {
   const hasSizeControls = useStudioSelector(selectHasSizeControls)
   const sizeLabel = useStudioSelector(selectSizeLabel)
   const selected = useStudioSelector(selectSelected)
+  const lane = useStudioSelector(selectGenerateLane)
   const prompt = useStudioStore(
     useShallow((s) => ({
       value: s.prompt,
       setPrompt: s.setPrompt,
       controlValues: s.controlValues,
       setControlValues: s.setControlValues,
-      generating: s.generating,
-      genStep: s.genStep,
       aspectId: s.aspectId,
       sideLength: s.sideLength,
       applySize: s.applySize,
@@ -427,8 +432,7 @@ export function StudioPromptBar() {
       }
       canGenerate={canGenerate}
       studioLabel={studioLabel}
-      generating={prompt.generating}
-      genStep={prompt.genStep}
+      lane={lane}
       blueprintName={selected?.name ?? null}
       onOpenBlueprintPicker={() => prompt.setPickerOpen(true)}
       hasSizeControls={hasSizeControls}

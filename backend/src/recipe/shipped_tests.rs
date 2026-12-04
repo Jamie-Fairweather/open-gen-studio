@@ -159,7 +159,9 @@ fn every_shipped_hugging_face_download_names_a_commit() {
     // moves branch links to the commit their hash was read from.
     for id in shipped_ids() {
         for model in &load(&id).models {
-            if !model.url.contains("huggingface.co") {
+            if crate::providers::detect(&model.url)
+                != Some(crate::providers::ProviderKind::HuggingFace)
+            {
                 continue;
             }
             assert!(

@@ -268,7 +268,9 @@ mod tests {
     fn every_hugging_face_file_names_a_commit() {
         // Each hash is for the file at one commit; a branch link could serve other bytes.
         let urls = CATALOG.iter().map(|e| e.url).chain([SUPIR_SDXL_URL]);
-        for url in urls.filter(|u| u.contains("huggingface.co")) {
+        for url in urls.filter(|u| {
+            crate::providers::detect(u) == Some(crate::providers::ProviderKind::HuggingFace)
+        }) {
             assert!(crate::providers::hf_link_names_commit(url), "{url}");
         }
     }

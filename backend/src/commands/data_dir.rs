@@ -309,10 +309,17 @@ fn emit_stage(app: &AppHandle, stage: &str, message: &str) {
 /// missing, an empty one would look like the whole library was lost.
 fn reopen_live_db(app: &AppHandle, state: &AppState) -> Result<(), String> {
     let dir = app_paths::app_data_dir(app)?;
-    let mut db = state.db.lock().map_err(|e| e.to_string())?;
-    db.reopen(&dir).inspect_err(|e| {
-        log::error!("reopen db after set_data_dir: {e}");
-    })
+    state
+        .db
+        .lock()
+        .map_err(|e| e.to_string())?
+        .reopen(&dir)
+        .inspect_err(|e| {
+            log::error!("reopen db after set_data_dir: {e}");
+        })?;
+    // A library last opened by an older version fills its install ledger here, as at launch.
+    crate::model_assets::backfill_once(app);
+    Ok(())
 }
 
 #[tauri::command]

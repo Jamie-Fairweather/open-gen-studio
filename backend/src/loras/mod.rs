@@ -7,6 +7,7 @@ mod types;
 mod uninstall;
 mod user;
 
+pub(crate) use catalog::download_files;
 #[allow(unused_imports)]
 pub use catalog::{get_lora, list_loras, official_dir, open_user_loras_dir, user_dir};
 #[allow(unused_imports)]

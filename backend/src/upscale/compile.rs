@@ -1,4 +1,4 @@
-use crate::comfy;
+use crate::model_assets::InstalledModels;
 use crate::upscale::types::{
     UpscaleCompileOpts, UpscaleKind, DEFAULT_UPSCALE_ID, SUPIR_SDXL_FILENAME,
 };
@@ -26,7 +26,7 @@ pub fn resolve_for_generate(
     let mut usdu = obj.get("usdu").and_then(|v| v.as_bool()).unwrap_or(false);
 
     let entry = super::catalog::catalog_entry(model_id)?;
-    let models_root = comfy::models_dir(app)?;
+    let installed = InstalledModels::load(app)?;
 
     if entry.kind == UpscaleKind::Supir {
         usdu = false;
@@ -36,18 +36,18 @@ pub fn resolve_for_generate(
                     .into(),
             );
         }
-        if !super::catalog::sdxl_ready(&models_root) {
+        if !super::catalog::sdxl_ready(&installed) {
             return Err(format!(
                 "SUPIR companion SDXL ({SUPIR_SDXL_FILENAME}) is not installed - install SUPIR from Refine"
             ));
         }
-        if !super::catalog::file_ready(&models_root, entry) {
+        if !super::catalog::file_ready(&installed, entry) {
             return Err(format!(
                 "SUPIR model '{}' is not installed - install it from Refine or the Models library",
                 entry.name
             ));
         }
-    } else if !super::catalog::file_ready(&models_root, entry) {
+    } else if !super::catalog::file_ready(&installed, entry) {
         return Err(format!(
             "Upscale model '{}' is not installed - install it from Refine or the Models library",
             entry.name

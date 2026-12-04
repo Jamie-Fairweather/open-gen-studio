@@ -190,10 +190,13 @@ impl TransferHooks for AppHooks<'_> {
 /// Pause and cancel come from the calling thread's job control (see
 /// [`super::current_control`]).
 ///
+/// A model file (one inside the models folder) is then recorded in the install ledger,
+/// which is the only way it comes to count as installed.
+///
 /// # Errors
 /// [`StepError::Paused`] / [`StepError::Cancelled`] when the job is stopped, and
-/// [`StepError::Failed`] for network / HTTP failures and failed size, content or checksum
-/// checks.
+/// [`StepError::Failed`] for network / HTTP failures, failed size, content or checksum
+/// checks, and a ledger write that failed.
 pub fn download_file(
     app: &AppHandle,
     url: &str,
@@ -212,7 +215,10 @@ pub fn download_file(
         dest,
         expected_sha256,
         &mut AppHooks { app, control },
-    )
+    )?;
+    // Only reached after the `.part` passed its checks and was renamed into place.
+    crate::model_assets::record_download(app, url, dest, expected_sha256)?;
+    Ok(())
 }
 
 /// True when `dest` already holds the finished download of `url`, so it can be skipped:

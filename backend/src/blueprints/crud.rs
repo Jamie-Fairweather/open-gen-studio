@@ -2,8 +2,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter};
 
-use crate::comfy;
 use crate::download;
+use crate::model_assets::InstalledModels;
 use crate::providers::{self, ProviderKind};
 use crate::user_packs;
 
@@ -22,16 +22,16 @@ use super::types::{
 /// `blueprint_id` is a list id: a plain id (Mine first, then Official) or `official@<id>`.
 /// The detail keeps that id so callers can match it back to the list.
 pub fn get_detail(app: &AppHandle, blueprint_id: &str) -> Result<BlueprintDetail, String> {
-    let models_root = comfy::models_dir(app)?;
     let Located {
         dir,
         manifest,
         source,
     } = locate(app, blueprint_id)?;
+    let installed = InstalledModels::load(app)?;
     let models_ready = manifest
         .models
         .iter()
-        .filter(|m| model_is_ready(m, &models_root))
+        .filter(|m| model_is_ready(m, &installed))
         .count();
 
     let models: Vec<BlueprintModelInfo> = manifest
@@ -46,7 +46,7 @@ pub fn get_detail(app: &AppHandle, blueprint_id: &str) -> Result<BlueprintDetail
                 sha256: m.sha256.clone(),
                 gated,
                 role: m.role.clone(),
-                ready: model_is_ready(m, &models_root),
+                ready: model_is_ready(m, &installed),
             }
         })
         .collect();

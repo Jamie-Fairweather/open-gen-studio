@@ -4,6 +4,7 @@ use crate::commands::AppState;
 use crate::db::{DownloadStepRow, RuntimeInstall};
 use crate::download::{self, JobControl, StepError};
 use crate::gpu_jobs;
+use crate::model_assets;
 use crate::prompt_tools;
 use crate::upscale;
 use serde_json::{json, Value};
@@ -91,6 +92,10 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
             // Skip only when the remote size is known and matches (and the hash, when
             // given). Offline, an existing file is re-fetched rather than trusted.
             if download::already_downloaded(url, &dest, sha256) {
+                // That fresh check verified the file just as a finished download is, so
+                // record it: otherwise this step "finishes" and the file never counts as
+                // installed (a file put in place by hand, or a re-upload fetched earlier).
+                model_assets::record_download(app, url, &dest, sha256)?;
                 let len = dest.metadata().map(|m| m.len()).unwrap_or(0);
                 // Already on disk — mark complete so Downloads shows the step as done.
                 let state = app.state::<AppState>();
@@ -109,10 +114,12 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
             // Bytes so far live in the `.part` file until the download is verified.
             let part = download::part_path(&dest);
             let existing = part.metadata().map(|m| m.len() as i64).unwrap_or(0);
-            let total = download::remote_content_length(url)
-                .ok()
-                .flatten()
-                .map(|n| n as i64);
+            let total = download::remote_content_length(url).ok().flatten();
+            if let Some(n) = total {
+                // A fresh probe replaces an older saved size (e.g. before a re-upload).
+                blueprints::remember_remote_size(url, n);
+            }
+            let total = total.map(|n| n as i64);
             {
                 let state = app.state::<AppState>();
                 let db = state.db.lock().map_err(|e| e.to_string())?;
@@ -151,6 +158,7 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
                 }
             });
 
+            // Records the file in the install ledger once it is verified and in place.
             let result = download::download_file(app, url, &dest, sha256);
             stop.store(true, Ordering::SeqCst);
             let _ = tick.join();
@@ -158,7 +166,11 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
             if !download::local_file_complete(&dest) {
                 return Err("download incomplete".into());
             }
-            if let Ok(len) = dest.metadata().map(|m| m.len() as i64) {
+            if let Ok(len) = dest.metadata().map(|m| m.len()) {
+                // What the server actually sent is the size to show for this URL from now on.
+                blueprints::remember_remote_size(url, len);
+                blueprints::save_remote_size_cache(app);
+                let len = len as i64;
                 let state = app.state::<AppState>();
                 let db = state.db.lock().map_err(|e| e.to_string())?;
                 let _ =

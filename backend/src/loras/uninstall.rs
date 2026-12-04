@@ -6,6 +6,7 @@ use tauri::{AppHandle, Emitter};
 
 use crate::blueprints::{file_key, gc_model_files, UninstallSummary};
 use crate::comfy;
+use crate::model_assets;
 
 use super::catalog::{list_loras, load_manifest, validate_id, variant_for_arch};
 use super::types::LoraVariant;
@@ -62,7 +63,8 @@ pub fn uninstall_variant(
     let filename = variant.filename.clone();
     let models_root = comfy::models_dir(app)?;
     let protected = protect_ready_keys(app, id, Some(arch))?;
-    let summary = gc_model_files(&models_root, vec![(path, filename)], &protected)?;
+    let (summary, removed) = gc_model_files(&models_root, vec![(path, filename)], &protected)?;
+    model_assets::forget(app, &removed);
     let _ = app.emit("loras://updated", id);
     Ok(summary)
 }
@@ -78,7 +80,8 @@ pub fn uninstall_all_variants(app: &AppHandle, id: &str) -> Result<UninstallSumm
         .iter()
         .map(|v| (variant_path(v), v.filename.clone()))
         .collect();
-    let summary = gc_model_files(&models_root, candidates, &protected)?;
+    let (summary, removed) = gc_model_files(&models_root, candidates, &protected)?;
+    model_assets::forget(app, &removed);
     let _ = app.emit("loras://updated", id);
     Ok(summary)
 }
@@ -106,7 +109,7 @@ mod tests {
         touch(&shared);
         let mut protected = HashSet::new();
         protected.insert(file_key("loras", "shared.safetensors"));
-        let summary = gc_model_files(
+        let (summary, _) = gc_model_files(
             &root,
             vec![("loras".into(), "shared.safetensors".into())],
             &protected,
@@ -124,7 +127,7 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         let f = root.join("loras").join("solo.safetensors");
         touch(&f);
-        let summary = gc_model_files(
+        let (summary, _) = gc_model_files(
             &root,
             vec![("loras".into(), "solo.safetensors".into())],
             &HashSet::new(),

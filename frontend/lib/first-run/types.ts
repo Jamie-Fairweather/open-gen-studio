@@ -11,6 +11,11 @@ export type PlanFirstRunInstallInput = {
   runtimeJobPending: boolean
   runtimeInstalling: boolean
   runtimeStarted: boolean
+  /**
+   * ComfyUI must be installed again (the GPU pick changed after its install began), so
+   * an install already there or finished doesn't count.
+   */
+  runtimeRestart: boolean
   blueprintFound: boolean
   blueprintInstalled: boolean
   blueprintJobError: boolean
@@ -37,7 +42,6 @@ export type ResumeFirstRunInput = {
   savedVendor: string | null | undefined
   storageChosen: boolean
   specs: SystemSpecs | null
-  hasHfToken: boolean
   catalog: readonly FirstRunCatalogRow[]
 }
 

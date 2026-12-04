@@ -29,7 +29,11 @@ vi.mock("@tauri-apps/api/window", () => ({
 
 import { useMediaQuery } from "@/hooks/use-media-query"
 import { isTauri } from "@/lib/host"
-import { canDismissStartupOverlay, StartupOverlay } from "./startup-overlay"
+import {
+  canDismissStartupOverlay,
+  canForceDismissStartupOverlay,
+  StartupOverlay,
+} from "./startup-overlay"
 
 function stubMatchMedia(reduced: boolean) {
   window.matchMedia = vi.fn((query: string) => {
@@ -111,6 +115,39 @@ describe("canDismissStartupOverlay", () => {
   })
 })
 
+describe("canForceDismissStartupOverlay", () => {
+  it("lets the safety timer lift the splash only when setup is known to be done", () => {
+    expect(
+      canForceDismissStartupOverlay({
+        firstRunComplete: true,
+        needsOnboarding: false,
+        tauri: true,
+      })
+    ).toBe(true)
+    expect(
+      canForceDismissStartupOverlay({
+        firstRunComplete: null,
+        needsOnboarding: false,
+        tauri: true,
+      })
+    ).toBe(false)
+    expect(
+      canForceDismissStartupOverlay({
+        firstRunComplete: false,
+        needsOnboarding: true,
+        tauri: true,
+      })
+    ).toBe(false)
+    expect(
+      canForceDismissStartupOverlay({
+        firstRunComplete: null,
+        needsOnboarding: false,
+        tauri: false,
+      })
+    ).toBe(true)
+  })
+})
+
 describe("StartupOverlay", () => {
   beforeEach(() => {
     store.startupHydrated = false
@@ -178,6 +215,48 @@ describe("StartupOverlay", () => {
     await waitFor(() => {
       expect(screen.queryByLabelText("Open Gen Studio is starting")).toBeNull()
     })
+  })
+
+  it("never lets the safety timer show the studio while setup is needed or unknown", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      for (const firstRunComplete of [false, null]) {
+        store.firstRunComplete = firstRunComplete
+        // Slow GPU detection: the setup cover isn't ready yet.
+        store.startupHydrated = true
+        store.onboardingCoverReady = false
+        const { unmount } = render(<StartupOverlay />)
+        await act(async () => {
+          vi.advanceTimersByTime(25_000)
+        })
+        expect(
+          screen.getByLabelText("Open Gen Studio is starting")
+        ).toBeInTheDocument()
+        unmount()
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("still lifts after the safety timer once first-run is known to be done", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      // Hydrate hangs, but setup is done: showing the studio is safe.
+      store.firstRunComplete = true
+      store.startupHydrated = false
+      render(<StartupOverlay />)
+      await act(async () => {
+        vi.advanceTimersByTime(25_000)
+      })
+      await waitFor(() => {
+        expect(
+          screen.queryByLabelText("Open Gen Studio is starting")
+        ).toBeNull()
+      })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("skips exit animation under reduced motion", async () => {

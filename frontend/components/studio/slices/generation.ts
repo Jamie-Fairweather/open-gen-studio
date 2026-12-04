@@ -74,8 +74,9 @@ export type GenerationSlice = {
   sideLength: number
   controlValues: Record<string, unknown>
   /**
-   * Images one Generate queues (1 to `GENERATE_BATCH_MAX`): one job each, with
-   * increasing seeds. Above 1, Generate opens the variations grid.
+   * Images one Generate queues (1 to `GENERATE_BATCH_MAX`): one job each, each with its
+   * own random seed (or the next seeds after a fixed one). Above 1, Generate opens the
+   * variations grid.
    */
   batchCount: number
   /** Stage follows live preview when true; gallery selection wins when false. */

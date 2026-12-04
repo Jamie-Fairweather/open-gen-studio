@@ -220,7 +220,8 @@ pub struct GenerateParams {
 }
 
 /// Where one generate job sits in its batch. A batch count of N queues N jobs that share an
-/// `id`, each with the next seed, so every image keeps its own seed and can be made again.
+/// `id`, each with its own seed (random, or the next one after a fixed seed), so every image
+/// keeps the seed that makes it again.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct GenerateBatch {

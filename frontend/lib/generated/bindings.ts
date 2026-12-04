@@ -353,8 +353,8 @@ export const commands = {
   expandCivitaiLoraUrl: (url: string) =>
     __TAURI_INVOKE<CivitaiLoraExpand>("expand_civitai_lora_url", { url }),
   /**
-   *  Queue `count` generate jobs (a batch count from the prompt bar), each with the next seed
-   *  and its own pick for each wildcard. Returns at once with the queued jobs in order; the GPU
+   *  Queue `count` generate jobs (a batch count from the prompt bar), each with its own seed
+   *  (random for a random seed, else the next seed) and its own pick for each wildcard. Returns at once with the queued jobs in order; the GPU
    *  worker runs them when their turn comes. The prompt, as typed, goes to the top of the
    *  prompt library's recent list.
    */
@@ -1344,7 +1344,8 @@ export type GalleryUpdated = GalleryItem
 
 /**
  *  Where one generate job sits in its batch. A batch count of N queues N jobs that share an
- *  `id`, each with the next seed, so every image keeps its own seed and can be made again.
+ *  `id`, each with its own seed (random, or the next one after a fixed seed), so every image
+ *  keeps the seed that makes it again.
  */
 export type GenerateBatch = {
   /**  Shared by every job (and every gallery image) of one batch. */

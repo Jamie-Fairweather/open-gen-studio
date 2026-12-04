@@ -7,7 +7,7 @@ export async function listJobs(): Promise<Job[]> {
 }
 
 /**
- * Queue `count` generates via `generate_images`, one image each with the next seed; resolves
+ * Queue `count` generates via `generate_images`, one image each with its own seed; resolves
  * at once with the jobs in batch order, which run when the GPU is free.
  */
 export async function generateImages(

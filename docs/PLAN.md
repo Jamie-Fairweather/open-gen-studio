@@ -134,7 +134,7 @@ Simple form synthesized from the Blueprint’s **arch + capabilities** (not a fr
 - Prompt / negative prompt (when capable)
 - Size, seed, steps, CFG / guidance, sampler / scheduler
 - LoRA stack + Refine (shared LoRAs / upscalers — not per-blueprint models)
-- Batch count (one job per image, increasing seeds) + variations grid
+- Batch count (one job per image, each with its own random seed, or increasing seeds after a fixed one) + variations grid
 - Prompt library (recent and saved prompts, with search), style chips that add style words to the prompt, and wildcards (`{red|blue}` picks one option per image)
 - Generate → GPU job queue → Gallery
 - **Tools** (Image to Prompt, Prompt Enhancer) - Comfy utility jobs (QwenVL) that write back into the Image studio

@@ -1,5 +1,7 @@
-//! Batch generates: one Generate with a batch count of N queues N jobs. Each job renders one
-//! image with the next seed, so every image in the batch keeps a seed that makes it again.
+//! Batch generates: one Generate with a batch count of N queues N jobs, one image each. With
+//! a random seed (0) every image gets its own random seed, so the batch explores N different
+//! images; with a fixed seed the images take that seed and the next ones. Either way each image
+//! stores the seed that makes it again.
 //! Each job also expands its own wildcards (`{red|blue}`, see [`super::wildcards`]), so the
 //! images of one batch can differ in words as well as in seed.
 
@@ -22,10 +24,10 @@ pub struct BatchJob {
     pub batch: Option<GenerateBatch>,
 }
 
-/// Split one Generate into `count` jobs. The first job keeps the seed the Studio sent (a seed
-/// of 0, or none, is first replaced by a random one); each next job takes the next seed. A
-/// seed that is not a whole number is left alone for the queue check to refuse. Every job
-/// picks its own option for each wildcard in its prompt and negative prompt.
+/// Split one Generate into `count` jobs. A random seed (0, or none for a batch) gives every
+/// job its own random seed; a fixed seed is kept by the first job and each next job takes the
+/// next seed. A seed that is not a whole number is left alone for the queue check to refuse.
+/// Every job picks its own option for each wildcard in its prompt and negative prompt.
 ///
 /// # Errors
 /// When `count` is 0 or above [`BATCH_MAX`].
@@ -49,7 +51,7 @@ fn plan_batch_with(
         // Without a seed every job would sample the same noise and make the same image.
         values.insert("seed".into(), json!(0));
     }
-    let _ = resolve_random_seeds(&mut values);
+    let random = resolve_random_seeds(&mut values);
     if count == 1 {
         let mut values = values;
         expand_job_wildcards(&mut values, pick);
@@ -69,7 +71,14 @@ fn plan_batch_with(
     Ok((0..count)
         .map(|index| {
             let mut values = values.clone();
-            if let Some(base) = base {
+            if random {
+                // Seeds next to each other give near-identical noise on some samplers, and a
+                // random batch is meant to explore: each image rolls its own seed.
+                if index > 0 {
+                    values.insert("seed".into(), json!(0));
+                    let _ = resolve_random_seeds(&mut values);
+                }
+            } else if let Some(base) = base {
                 values.insert("seed".into(), json!(batch_seed(base, index)));
             }
             expand_job_wildcards(&mut values, pick);
@@ -155,18 +164,26 @@ mod tests {
         assert_ne!(&again[0].batch.as_ref().unwrap().id, id);
     }
 
-    #[test]
-    fn a_random_seed_is_picked_once_for_the_whole_batch() {
-        for seed in [json!(0), json!("0")] {
-            let jobs = plan_batch(values(seed), 3).unwrap();
-            let got = seeds(&jobs);
-            assert!(got[0] >= 1, "{got:?}");
-            assert_eq!(got, vec![got[0], got[0] + 1, got[0] + 2]);
+    /// Every seed is a valid, non-random seed and no two are the same or next to each other.
+    fn assert_independent_random(got: &[i64]) {
+        let max = crate::recipe::SEED_MAX as i64;
+        assert!(got.iter().all(|s| (1..=max).contains(s)), "{got:?}");
+        for (i, a) in got.iter().enumerate() {
+            for b in &got[i + 1..] {
+                assert!((a - b).abs() > 1, "seeds should be independent: {got:?}");
+            }
         }
-        // No seed at all: still one random seed per batch, never the same image three times.
+    }
+
+    #[test]
+    fn a_random_seed_gives_every_image_its_own_random_seed() {
+        for seed in [json!(0), json!("0")] {
+            let jobs = plan_batch(values(seed), 4).unwrap();
+            assert_independent_random(&seeds(&jobs));
+        }
+        // No seed at all: random too, never the same image three times.
         let jobs = plan_batch(HashMap::from([("prompt".into(), json!("a fox"))]), 3).unwrap();
-        let got = seeds(&jobs);
-        assert_eq!(got, vec![got[0], got[0] + 1, got[0] + 2]);
+        assert_independent_random(&seeds(&jobs));
         // A single image without a seed is left as it was.
         let single = plan_batch(HashMap::new(), 1).unwrap();
         assert!(!single[0].values.contains_key("seed"));
@@ -203,8 +220,7 @@ mod tests {
     #[test]
     fn a_null_seed_is_random_for_a_batch() {
         let got = seeds(&plan_batch(values(Value::Null), 3).unwrap());
-        assert!(got[0] >= 1, "{got:?}");
-        assert_eq!(got, vec![got[0], got[0] + 1, got[0] + 2]);
+        assert_independent_random(&got);
     }
 
     fn texts(jobs: &[BatchJob], key: &str) -> Vec<String> {

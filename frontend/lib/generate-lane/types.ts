@@ -38,6 +38,12 @@ export type PlanGenerateSubmitInput = {
    */
   needsStartImage?: boolean
   /**
+   * A start image goes with this Generate (Vary, inpaint or outpaint). The
+   * picture guides the result, so the prompt may be empty: an empty prompt
+   * with a mask fills the area from its surroundings (removing an object).
+   */
+  hasStartImage?: boolean
+  /**
    * The Blueprint only repaints part of an image (`flowType: "inpaint"`) and the
    * start image has no mask or outpaint. Omitted means one isn't needed.
    */

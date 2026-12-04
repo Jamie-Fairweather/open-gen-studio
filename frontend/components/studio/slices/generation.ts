@@ -268,7 +268,8 @@ export const createGenerationSlice: StateCreator<
         styleImage: state.styleImage,
         styleStrength: state.styleStrength,
       }
-      const needs = flowNeeds(activeDetail?.flowType, varyRequest(payloadInput))
+      const vary = varyRequest(payloadInput)
+      const needs = flowNeeds(activeDetail?.flowType, vary)
       const submit = planGenerateSubmit({
         catalogReady: state.blueprintsLoaded,
         blueprintId: selected?.id ?? null,
@@ -286,6 +287,7 @@ export const createGenerationSlice: StateCreator<
           upscaleModels: state.upscaleModels,
         }),
         needsStartImage: needs === "start-image",
+        hasStartImage: vary !== null,
         needsMask: needs === "mask",
         needsControlNetModel: needsControlNetModel(payloadInput),
         missingStyleModels: missingStyleModels(

@@ -8,8 +8,18 @@ export function createHostModuleMock<O extends Partial<HostFns> = object>(
   overrides: HostOverrides<O> = {} as HostOverrides<O>
 ) {
   return createHostMock({
-    deleteUserBlueprint: vi.fn(async () => {}),
-    deleteUserLora: vi.fn(async () => {}),
+    deleteUserBlueprint: vi.fn(async () => ({
+      removed: 0,
+      kept: 0,
+      skipped: 0,
+      failed: [],
+    })),
+    deleteUserLora: vi.fn(async () => ({
+      removed: 0,
+      kept: 0,
+      skipped: 0,
+      failed: [],
+    })),
     openUserBlueprintsDir: vi.fn(async () => "/blueprints"),
     openUserLorasDir: vi.fn(async () => "/loras"),
     getBlueprint: vi.fn(async (id: string) =>

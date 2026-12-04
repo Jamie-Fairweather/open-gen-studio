@@ -1,56 +1,29 @@
-//! Shared-safe LoRA weight uninstall.
-//! Deletes variant files only when no other *ready* LoRA variant still lists them.
+//! LoRA Uninstall: remove variant files that nothing else needs
+//! ([`crate::model_uninstall`] holds the rules).
 
-use std::collections::HashSet;
+use std::path::PathBuf;
 use tauri::{AppHandle, Emitter};
 
-use crate::blueprints::{file_key, gc_model_files, UninstallSummary};
-use crate::comfy;
-use crate::model_assets;
+use crate::blueprints::UninstallSummary;
+use crate::model_uninstall::{self, Target};
 
-use super::catalog::{list_loras, load_manifest, validate_id, variant_for_arch};
+use super::catalog::{load_manifest, validate_id, variant_for_arch, variant_rel_path};
 use super::types::LoraVariant;
 
-fn variant_path(v: &LoraVariant) -> String {
-    if v.path.trim().is_empty() {
-        "loras".into()
-    } else {
-        v.path.trim().to_string()
-    }
+/// The files `variants` name, as paths under the models folder. A variant that could point
+/// outside it is left out: it is never deleted.
+fn uninstall_candidates<'a>(variants: impl IntoIterator<Item = &'a LoraVariant>) -> Vec<PathBuf> {
+    variants
+        .into_iter()
+        .filter_map(|v| variant_rel_path(v).ok())
+        .collect()
 }
 
-/// Build protect set from ready variants on other packs.
-/// When `exclude_arch` is `Some`, other ready arches on `exclude_id` still protect.
-fn protect_ready_keys(
-    app: &AppHandle,
-    exclude_id: &str,
-    exclude_arch: Option<&str>,
-) -> Result<HashSet<String>, String> {
-    let mut protected = HashSet::new();
-    for pack in list_loras(app)? {
-        if pack.id == exclude_id {
-            if let Some(arch) = exclude_arch {
-                for v in &pack.variants {
-                    if v.arch == arch {
-                        continue;
-                    }
-                    if v.ready {
-                        protected.insert(file_key(&v.path, &v.filename));
-                    }
-                }
-            }
-            continue;
-        }
-        for v in &pack.variants {
-            if v.ready {
-                protected.insert(file_key(&v.path, &v.filename));
-            }
-        }
-    }
-    Ok(protected)
-}
-
-/// Remove one LoRA arch variant's weight file if unused by other ready variants.
+/// Remove one LoRA arch variant's downloaded file if no other pack needs it.
+///
+/// # Errors
+/// When the pack or variant is not found, or removal is refused (see
+/// [`model_uninstall::uninstall`]).
 pub fn uninstall_variant(
     app: &AppHandle,
     id: &str,
@@ -59,29 +32,32 @@ pub fn uninstall_variant(
     validate_id(id)?;
     let (_dir, manifest, _source) = load_manifest(app, id)?;
     let variant = variant_for_arch(&manifest, arch)?;
-    let path = variant_path(variant);
-    let filename = variant.filename.clone();
-    let models_root = comfy::models_dir(app)?;
-    let protected = protect_ready_keys(app, id, Some(arch))?;
-    let (summary, removed) = gc_model_files(&models_root, vec![(path, filename)], &protected)?;
-    model_assets::forget(app, &removed);
+    let summary = model_uninstall::uninstall(
+        app,
+        Target::Lora {
+            id,
+            arch: Some(arch),
+        },
+        &manifest.name,
+        &uninstall_candidates([variant]),
+    )?;
     let _ = app.emit("loras://updated", id);
     Ok(summary)
 }
 
-/// Remove every variant file on a pack that is unused by other ready LoRAs.
+/// Remove every variant file of a pack that no other pack needs.
+///
+/// # Errors
+/// When the pack is not found, or removal is refused (see [`model_uninstall::uninstall`]).
 pub fn uninstall_all_variants(app: &AppHandle, id: &str) -> Result<UninstallSummary, String> {
     validate_id(id)?;
     let (_dir, manifest, _source) = load_manifest(app, id)?;
-    let models_root = comfy::models_dir(app)?;
-    let protected = protect_ready_keys(app, id, None)?;
-    let candidates: Vec<(String, String)> = manifest
-        .variants
-        .iter()
-        .map(|v| (variant_path(v), v.filename.clone()))
-        .collect();
-    let (summary, removed) = gc_model_files(&models_root, candidates, &protected)?;
-    model_assets::forget(app, &removed);
+    let summary = model_uninstall::uninstall(
+        app,
+        Target::Lora { id, arch: None },
+        &manifest.name,
+        &uninstall_candidates(&manifest.variants),
+    )?;
     let _ = app.emit("loras://updated", id);
     Ok(summary)
 }
@@ -89,52 +65,34 @@ pub fn uninstall_all_variants(app: &AppHandle, id: &str) -> Result<UninstallSumm
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
-    use std::io::Write;
     use std::path::Path;
 
-    fn touch(path: &Path) {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).unwrap();
+    fn variant(path: &str, filename: &str) -> LoraVariant {
+        LoraVariant {
+            arch: "flux".into(),
+            filename: filename.into(),
+            path: path.into(),
+            url: String::new(),
+            sha256: None,
+            trigger_words: Vec::new(),
         }
-        let mut f = fs::File::create(path).unwrap();
-        f.write_all(b"x").unwrap();
     }
 
     #[test]
-    fn gc_keeps_shared_lora_file() {
-        let root = std::env::temp_dir().join(format!("oga-lora-gc-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let shared = root.join("loras").join("shared.safetensors");
-        touch(&shared);
-        let mut protected = HashSet::new();
-        protected.insert(file_key("loras", "shared.safetensors"));
-        let (summary, _) = gc_model_files(
-            &root,
-            vec![("loras".into(), "shared.safetensors".into())],
-            &protected,
-        )
-        .unwrap();
-        assert_eq!(summary.removed, 0);
-        assert_eq!(summary.kept, 1);
-        assert!(shared.is_file());
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn gc_removes_unprotected_lora_file() {
-        let root = std::env::temp_dir().join(format!("oga-lora-rm-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let f = root.join("loras").join("solo.safetensors");
-        touch(&f);
-        let (summary, _) = gc_model_files(
-            &root,
-            vec![("loras".into(), "solo.safetensors".into())],
-            &HashSet::new(),
-        )
-        .unwrap();
-        assert_eq!(summary.removed, 1);
-        assert!(!f.is_file());
-        let _ = fs::remove_dir_all(&root);
+    fn candidates_skip_variants_outside_the_models_folder() {
+        let variants = [
+            variant("loras", "ok.safetensors"),
+            variant("", "default-folder.safetensors"),
+            variant("..", "escape.safetensors"),
+            variant("C:\\Users\\me", "escape.safetensors"),
+            variant("loras", "..\\escape.safetensors"),
+        ];
+        assert_eq!(
+            uninstall_candidates(&variants),
+            vec![
+                Path::new("loras").join("ok.safetensors"),
+                Path::new("loras").join("default-folder.safetensors"),
+            ]
+        );
     }
 }

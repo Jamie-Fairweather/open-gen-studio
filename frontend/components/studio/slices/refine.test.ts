@@ -15,7 +15,12 @@ const host = vi.hoisted(() => ({
     jobId: "d1",
     message: null,
   })),
-  uninstallLoraVariant: vi.fn(async () => ({ removed: 1, kept: 0 })),
+  uninstallLoraVariant: vi.fn(async () => ({
+    removed: 1,
+    kept: 0,
+    skipped: 0,
+    failed: [] as string[],
+  })),
 }))
 
 vi.mock("@/lib/host", async () => {
@@ -129,7 +134,12 @@ describe("createRefineSlice", () => {
     await store.getState().beginLoraUninstall("lora1", "flux")
     expect(host.uninstallLoraVariant).toHaveBeenCalledWith("lora1", "flux")
     expect(notifySuccess).toHaveBeenCalledWith("Lora One", "Removed 1 file(s)")
-    host.uninstallLoraVariant.mockResolvedValueOnce({ removed: 0, kept: 2 })
+    host.uninstallLoraVariant.mockResolvedValueOnce({
+      removed: 0,
+      kept: 2,
+      skipped: 0,
+      failed: [],
+    })
     await store.getState().beginLoraUninstall("missing", "flux")
     expect(notifySuccess).toHaveBeenCalledWith(
       "missing",
@@ -162,7 +172,25 @@ describe("createRefineSlice", () => {
 
     // Its file is shared with another installed LoRA, so it is kept and
     // this LoRA still works: it stays on the stack.
-    host.uninstallLoraVariant.mockResolvedValueOnce({ removed: 0, kept: 1 })
+    host.uninstallLoraVariant.mockResolvedValueOnce({
+      removed: 0,
+      kept: 1,
+      skipped: 0,
+      failed: [],
+    })
+    await store.getState().beginLoraUninstall("detail", "flux")
+    expect(store.getState().loraStack.map((e) => e.id)).toEqual([
+      "detail",
+      "style",
+    ])
+
+    // Its file couldn't be deleted (locked), so it is still there too.
+    host.uninstallLoraVariant.mockResolvedValueOnce({
+      removed: 0,
+      kept: 0,
+      skipped: 0,
+      failed: ["loras/flux/detail.safetensors"],
+    })
     await store.getState().beginLoraUninstall("detail", "flux")
     expect(store.getState().loraStack.map((e) => e.id)).toEqual([
       "detail",

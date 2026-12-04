@@ -8,20 +8,28 @@ import { Spinner } from "@/components/ui/spinner"
 import { WithTooltip } from "@/components/ui/tooltip"
 import type { JobQueueItem } from "@/lib/host"
 import { cn } from "@/lib/utils"
-import { statusLabel } from "@/components/jobs/queue-labels"
+import {
+  BLOCKED_BY_PAUSED_HINT,
+  statusLabel,
+} from "@/components/jobs/queue-labels"
 
 /** Approx px for icon + gaps + two action buttons + chip padding. */
 export const CHIP_CHROME_PX = 12 + 8 + 48 + 12
 
-/** Shared status column width in ch so chips don't jump as steps change. */
+/** Every fixed status a chip can show (see `statusLabel`). */
+const FIXED_STATUSES = [
+  "Waiting",
+  "Blocked",
+  "Paused",
+  "Running",
+  "Pausing…",
+  "Cancelling…",
+]
+
+/** Shared status column width in ch so chips don't jump as steps or states change. */
 export function statusSlotCh(maxSteps: number): number {
   const stepSample = maxSteps > 0 ? `${maxSteps}/${maxSteps}` : "0/0"
-  return Math.max(
-    "Waiting".length,
-    "Paused".length,
-    "Running".length,
-    stepSample.length
-  )
+  return Math.max(...FIXED_STATUSES.map((s) => s.length), stepSample.length)
 }
 
 /** Shared label column width in ch, capped so one long name doesn't dominate. */
@@ -40,7 +48,10 @@ export function chipWidthPx(labelCh: number, statusCh: number): number {
   return Math.round(CHIP_CHROME_PX + labelCh * 7 + statusCh * 7)
 }
 
-/** Compact rail chip; queued items drag, action slots stay two-wide. */
+/**
+ * Compact rail chip; queued items drag, action slots stay two-wide. `blocked` marks a waiting
+ * job that can't start because a paused job holds the GPU.
+ */
 export function SortableChip({
   item,
   stepLabel,
@@ -48,6 +59,7 @@ export function SortableChip({
   statusCh,
   labelCh,
   fresh,
+  blocked = false,
   onPause,
   onResume,
   onCancel,
@@ -58,6 +70,7 @@ export function SortableChip({
   statusCh: number
   labelCh: number
   fresh?: boolean
+  blocked?: boolean
   onPause: () => void
   onResume: () => void
   onCancel: () => void
@@ -65,6 +78,9 @@ export function SortableChip({
   const running = item.status === "running"
   const paused = item.status === "paused"
   const waiting = item.status === "queued"
+  // Asked to pause or cancel, but it holds the GPU until its run has stopped.
+  const stopping = running ? item.stopping : null
+  const isBlocked = waiting && blocked
   const {
     attributes,
     listeners,
@@ -120,21 +136,34 @@ export function SortableChip({
         >
           {item.label}
         </span>
-        <span
-          className={cn(
-            "shrink-0 font-mono text-[11px] leading-none text-muted-foreground tabular-nums",
-            running && "text-primary",
-            paused && "text-foreground/80"
-          )}
-          style={{ width: `${statusCh}ch` }}
-        >
-          {statusLabel(item, stepLabel)}
-        </span>
+        {isBlocked ? (
+          <WithTooltip label={BLOCKED_BY_PAUSED_HINT}>
+            <span
+              className="shrink-0 cursor-default font-mono text-[11px] leading-none text-warning-foreground tabular-nums"
+              style={{ width: `${statusCh}ch` }}
+            >
+              {statusLabel(item, stepLabel, { blocked: true })}
+              {/* Screen readers get the whole reason, not just "Blocked". */}
+              <span className="sr-only"> by paused job</span>
+            </span>
+          </WithTooltip>
+        ) : (
+          <span
+            className={cn(
+              "shrink-0 font-mono text-[11px] leading-none text-muted-foreground tabular-nums",
+              running && !stopping && "text-primary",
+              paused && "text-foreground/80"
+            )}
+            style={{ width: `${statusCh}ch` }}
+          >
+            {statusLabel(item, stepLabel)}
+          </span>
+        )}
       </p>
 
       {/* Always two action slots so running↔waiting doesn't shift neighbors. */}
       <div className="flex w-12 shrink-0 items-center justify-end">
-        {running ? (
+        {running && !stopping ? (
           <WithTooltip label="Pause job">
             <Button
               type="button"
@@ -170,6 +199,7 @@ export function SortableChip({
             variant="ghost"
             className="size-6 text-muted-foreground hover:text-foreground"
             aria-label={running || paused ? "Cancel job" : "Remove from queue"}
+            disabled={stopping === "cancel"}
             onClick={onCancel}
           >
             <XIcon className="size-3" />

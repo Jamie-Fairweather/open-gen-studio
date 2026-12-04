@@ -12,6 +12,7 @@ function item(
   return {
     label: partial.jobId,
     status: "queued",
+    stopping: null,
     prompt: null,
     meta: null,
     ...partial,

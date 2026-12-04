@@ -8,7 +8,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
-use std::sync::{Mutex, PoisonError, TryLockError};
+use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::time::Duration;
 use tauri::AppHandle;
 
@@ -86,7 +86,7 @@ fn start_serialized<R>(
     preflight: impl FnOnce() -> Result<R, String>,
     spawn: impl FnOnce(R, &mut ProcessState) -> Result<(), String>,
 ) -> Result<u64, String> {
-    let _start = START_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let _start = lock_start()?;
     crate::relocating::ensure_not_relocating()?;
     {
         let mut guard = processes.lock().map_err(|e| e.to_string())?;
@@ -111,7 +111,26 @@ fn start_serialized<R>(
     Ok(guard.start_token)
 }
 
+/// Take [`START_LOCK`], waiting while another start runs its preflight. The wait checks this
+/// thread's job control ([`crate::download::checkpoint`]), so a paused or cancelled GPU job
+/// stops waiting instead of sitting behind someone else's slow start.
+fn lock_start() -> Result<MutexGuard<'static, ()>, String> {
+    loop {
+        match START_LOCK.try_lock() {
+            Ok(guard) => return Ok(guard),
+            Err(TryLockError::Poisoned(poisoned)) => return Ok(poisoned.into_inner()),
+            Err(TryLockError::WouldBlock) => {
+                crate::download::checkpoint()?;
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+}
+
 /// Checks and repairs before a spawn. Returns the portable root to run from.
+///
+/// Stops between its slow steps when this thread's job control asks (a paused or cancelled
+/// GPU job, or a data-folder move); pip and git inside the steps stop on it too.
 fn preflight(
     app: &AppHandle,
     processes: &Mutex<ProcessState>,
@@ -128,15 +147,18 @@ fn preflight(
     kill_orphan(processes, &root);
     super::paths::portable_python_exe(&root)?;
     super::paths::unblock_embedded_python(&root);
+    crate::download::checkpoint()?;
     super::vc_redist::ensure_vc_runtime(app, &root)?;
 
     // Existing installs from before Manager support - install on first start.
+    crate::download::checkpoint()?;
     super::manager::ensure_comfy_manager(app, &root)?;
     // Keep shared model paths current (e.g. LLM for Prompt Tools / QwenVL).
     super::paths::write_extra_model_paths(&root, &super::paths::models_dir(app)?)?;
 
     // Fail before spawn with an actionable message (WinError 126 / missing CUDA). Seconds
     // long, so it runs again only when torch changed or a start failed.
+    crate::download::checkpoint()?;
     super::torch_probe::ensure_torch_imports_once(app, &root)?;
     Ok(root)
 }
@@ -483,13 +505,25 @@ fn read_log_tail(path: &Path, max_bytes: u64) -> Result<String, String> {
     Ok(buf)
 }
 
+/// Error from [`wait_until_healthy`] when `stop_requested` said to give up.
+pub const HEALTH_WAIT_STOPPED: &str = "stopped while waiting for ComfyUI to start";
+
 /// Poll until the ComfyUI we spawned is alive and answering as ours, then return its port.
 /// Fails fast if the process exits; a different server on the port never counts.
 ///
-/// Cold start with custom nodes + CUDA can take a couple of minutes on VMs.
-pub fn wait_until_healthy(processes: &Mutex<ProcessState>, attempts: u32) -> Result<u16, String> {
+/// Cold start with custom nodes + CUDA can take a couple of minutes on VMs, so the wait gives
+/// up with [`HEALTH_WAIT_STOPPED`] as soon as `stop_requested` returns true (a paused or
+/// cancelled job). ComfyUI itself keeps starting; the next job reuses it.
+pub fn wait_until_healthy(
+    processes: &Mutex<ProcessState>,
+    attempts: u32,
+    stop_requested: impl Fn() -> bool,
+) -> Result<u16, String> {
     let mut port = None;
     for i in 0..attempts {
+        if stop_requested() {
+            return Err(HEALTH_WAIT_STOPPED.into());
+        }
         // Alive first: a server on the port means nothing once our child has exited.
         let Some(instance) = live_instance(processes)? else {
             let on_port = port.map(|p| format!(" on port {p}")).unwrap_or_default();
@@ -502,8 +536,8 @@ pub fn wait_until_healthy(processes: &Mutex<ProcessState>, attempts: u32) -> Res
         if serves_instance(&instance) {
             return Ok(instance.port);
         }
-        if i + 1 < attempts {
-            std::thread::sleep(Duration::from_secs(2));
+        if i + 1 < attempts && sleep_unless_stopped(Duration::from_secs(2), &stop_requested) {
+            return Err(HEALTH_WAIT_STOPPED.into());
         }
     }
     let on_port = port.map(|p| format!(" on port {p}")).unwrap_or_default();
@@ -511,6 +545,19 @@ pub fn wait_until_healthy(processes: &Mutex<ProcessState>, attempts: u32) -> Res
         "ComfyUI did not become healthy{on_port} in time.{}",
         log_tail_hint(processes)
     ))
+}
+
+/// Sleep for `total` in short steps. Returns true (early) once `stop_requested` says so.
+fn sleep_unless_stopped(total: Duration, stop_requested: &impl Fn() -> bool) -> bool {
+    const STEP: Duration = Duration::from_millis(100);
+    let started = std::time::Instant::now();
+    while started.elapsed() < total {
+        if stop_requested() {
+            return true;
+        }
+        std::thread::sleep(STEP.min(total.saturating_sub(started.elapsed())));
+    }
+    stop_requested()
 }
 
 /// True while the ComfyUI child we spawned is still running. Forgets an exited child.
@@ -1073,7 +1120,7 @@ mod tests {
         let processes = tracking(our_instance(port));
         assert_eq!(live_port(&processes).unwrap(), Some(port));
         assert_eq!(healthy_port(&processes).unwrap(), None);
-        let err = wait_until_healthy(&processes, 1).unwrap_err();
+        let err = wait_until_healthy(&processes, 1, || false).unwrap_err();
         assert!(err.contains("did not become healthy"), "{err}");
         stop(&processes).unwrap();
     }
@@ -1099,7 +1146,7 @@ mod tests {
 
         let processes = tracking(instance);
         assert_eq!(healthy_port(&processes).unwrap(), Some(port));
-        assert_eq!(wait_until_healthy(&processes, 1).unwrap(), port);
+        assert_eq!(wait_until_healthy(&processes, 1, || false).unwrap(), port);
 
         // Our child died; the server still answering on the port must not be trusted.
         {
@@ -1111,8 +1158,51 @@ mod tests {
         }
         assert_eq!(healthy_port(&processes).unwrap(), None);
         assert_eq!(live_port(&processes).unwrap(), None);
-        let err = wait_until_healthy(&processes, 1).unwrap_err();
+        let err = wait_until_healthy(&processes, 1, || false).unwrap_err();
         assert!(err.contains("exited before becoming healthy"), "{err}");
+    }
+
+    #[test]
+    fn the_health_wait_gives_up_soon_after_pause_or_cancel() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        use std::time::Instant;
+
+        // Our ComfyUI is alive but still booting: nothing answers on its port yet.
+        let port = pick_free_port().unwrap();
+        let processes = tracking(our_instance(port));
+        let stop_asked = Arc::new(AtomicBool::new(false));
+        let asker = {
+            let stop_asked = stop_asked.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                stop_asked.store(true, Ordering::SeqCst);
+            })
+        };
+        let started = Instant::now();
+        // Without the stop this would poll for about three minutes.
+        let err =
+            wait_until_healthy(&processes, 90, || stop_asked.load(Ordering::SeqCst)).unwrap_err();
+        assert_eq!(err, HEALTH_WAIT_STOPPED);
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "took {:?}",
+            started.elapsed()
+        );
+        asker.join().unwrap();
+        // ComfyUI keeps starting; the next job reuses it.
+        assert!(is_process_alive(&processes).unwrap());
+        stop(&processes).unwrap();
+    }
+
+    #[test]
+    fn a_stopped_job_stops_waiting_for_another_start() {
+        let job = crate::download::JobControl::new();
+        job.cancel();
+        let held = START_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let waited = crate::download::with_control(&job, lock_start);
+        drop(held);
+        assert_eq!(waited.unwrap_err(), "cancelled");
     }
 
     #[test]

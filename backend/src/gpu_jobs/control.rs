@@ -1,22 +1,30 @@
 //! What commands do to GPU jobs: enqueue, cancel, pause, resume, reorder and clear. Each one
 //! is a checked status change in the DB plus a wake-up for the worker, and each sends the
 //! typed `jobs://…` events for what changed.
+//!
+//! The running job is the exception: Pause and Cancel only ask it to stop (its
+//! [`CancelToken`] plus a ComfyUI interrupt). It stays `running`, and keeps the lane, until its
+//! work returns; the worker then records `paused`, `cancelled` or, for a pause that came too
+//! late, `completed`. So the next job never starts while the old run is still going.
 
-use super::lane::global;
+use super::lane::{global, CancelToken, Lane};
 use super::queue::{display_order, reordered_queue, restore_plan, JobKind};
 use super::summary::{label_for_job_cached, summarize_params};
 use crate::comfy;
 use crate::commands::AppState;
 use crate::db::{Db, Job, JobStatus, RuntimeInstall, Transition};
 use crate::generate;
-use crate::ipc::{JobHistoryChanged, JobProgress, JobQueueItem, JobQueueSnapshot, JobUpdated};
+use crate::ipc::{
+    JobHistoryChanged, JobProgress, JobQueueItem, JobQueueSnapshot, JobStopRequest, JobUpdated,
+};
 use crate::relocating;
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 
-const CANCELLED_BY_USER: &str = "Cancelled by user";
+/// The message a cancelled job keeps.
+pub(super) const CANCELLED_BY_USER: &str = "Cancelled by user";
 
 /// The one "can ComfyUI run jobs?" check, used when a job is queued and again when it starts.
 ///
@@ -70,15 +78,6 @@ pub fn enqueue(
     Ok(job)
 }
 
-fn transition(
-    state: &AppState,
-    id: &str,
-    to: JobStatus,
-    error: Option<&str>,
-) -> Result<Transition, String> {
-    lock_db(&state.db)?.transition_job(id, to, error)
-}
-
 /// Stop ComfyUI's current prompt. `/interrupt` is global, so only call this for the job the
 /// worker is running, and only on the ComfyUI we spawned.
 fn interrupt_comfy(state: &AppState) {
@@ -87,58 +86,194 @@ fn interrupt_comfy(state: &AppState) {
     }
 }
 
-/// Cancel a queued, running or paused job. A job that already finished is returned as it
-/// is: Cancel never rewrites a finished job.
+/// What Pause or Cancel did to one job.
+#[derive(Debug)]
+enum StopOutcome {
+    /// The running job was asked to stop. It stays `running`, and keeps the lane, until its
+    /// worker confirms it stopped and records how it ended. The request is what the job is
+    /// now doing: a Pause asked after a Cancel stays a Cancel.
+    Asked(Job, JobStopRequest),
+    /// A job with no live run (waiting or paused) changed status right away.
+    Moved(Job),
+    /// Nothing to do: the job already finished, or is already paused. The row as it is.
+    Unchanged(Job),
+}
+
+/// Ask the running job `id` to pause or cancel, if it is the running job. Runs under the lane
+/// lock (see [`Lane::with_running`]); `None` when `id` is not the running job.
+fn ask_running(
+    running: Option<(&str, &CancelToken)>,
+    db: &Mutex<Db>,
+    id: &str,
+    request: JobStopRequest,
+) -> Result<Option<StopOutcome>, String> {
+    let Some((running_id, token)) = running.filter(|(running_id, _)| *running_id == id) else {
+        return Ok(None);
+    };
+    let job = lock_db(db)?
+        .get_job(running_id)?
+        .ok_or_else(|| format!("job not found: {id}"))?;
+    // The worker already recorded how it ended and is about to free the lane.
+    if job.status != JobStatus::Running {
+        return Ok(Some(StopOutcome::Unchanged(job)));
+    }
+    match request {
+        JobStopRequest::Pause => token.pause(),
+        JobStopRequest::Cancel => token.cancel(),
+    }
+    Ok(Some(StopOutcome::Asked(
+        job,
+        token.request().unwrap_or(request),
+    )))
+}
+
+/// Cancel `id`: the running job is asked to stop (the worker records `cancelled` once it has),
+/// a waiting or paused job is cancelled at once. Decided under the lane lock, so the worker
+/// can't start a waiting job between the check and the change.
+fn cancel_in(lane: &Lane, db: &Mutex<Db>, id: &str) -> Result<StopOutcome, String> {
+    lane.with_running(|running| {
+        if let Some(outcome) = ask_running(running, db, id, JobStopRequest::Cancel)? {
+            return Ok(outcome);
+        }
+        Ok(
+            match lock_db(db)?.transition_job(id, JobStatus::Cancelled, Some(CANCELLED_BY_USER))? {
+                Transition::Moved { job, .. } => StopOutcome::Moved(job),
+                Transition::Refused(job) => StopOutcome::Unchanged(job),
+            },
+        )
+    })
+}
+
+/// Pause `id`, which must be the running job: it is asked to stop, and the worker parks it as
+/// `paused` only if its work really stopped. A job that is already paused is left alone.
+fn pause_in(lane: &Lane, db: &Mutex<Db>, id: &str) -> Result<StopOutcome, String> {
+    lane.with_running(|running| {
+        if let Some(outcome) = ask_running(running, db, id, JobStopRequest::Pause)? {
+            return Ok(outcome);
+        }
+        let job = lock_db(db)?
+            .get_job(id)?
+            .ok_or_else(|| format!("job not found: {id}"))?;
+        if job.status == JobStatus::Paused {
+            Ok(StopOutcome::Unchanged(job))
+        } else {
+            Err("only the running job can be paused".into())
+        }
+    })
+}
+
+/// Resume `id`: a paused job becomes the first queued job in one DB transaction, before the
+/// worker is woken, so the job that waited behind it can't take the lane first.
+fn resume_in(lane: &Lane, db: &Mutex<Db>, id: &str) -> Result<Job, String> {
+    let requeued = lock_db(db)?.requeue_at_front(id)?;
+    match requeued {
+        Transition::Moved { job, .. } => Ok(job),
+        Transition::Refused(job)
+            if job.status == JobStatus::Running && lane.stop_request(id).is_some() =>
+        {
+            Err("the job is still stopping - resume it once it shows as paused".into())
+        }
+        Transition::Refused(_) => Err("job is not paused".into()),
+    }
+}
+
+/// Cancel every job in the queue: waiting and paused jobs at once, the running job by asking
+/// it to stop. Returns the running job when it was asked, and the jobs cancelled at once.
+fn cancel_all_in(lane: &Lane, db: &Mutex<Db>) -> Result<(Option<Job>, Vec<Job>), String> {
+    lane.with_running(|running| {
+        let active = lock_db(db)?.list_active_jobs()?;
+        let mut asked = None;
+        let mut cancelled = Vec::new();
+        for job in active {
+            if let Some(outcome) = ask_running(running, db, &job.id, JobStopRequest::Cancel)? {
+                if let StopOutcome::Asked(job, _) = outcome {
+                    asked = Some(job);
+                }
+                continue;
+            }
+            let moved = lock_db(db)?.transition_job(
+                &job.id,
+                JobStatus::Cancelled,
+                Some(CANCELLED_BY_USER),
+            )?;
+            if let Transition::Moved { job, .. } = moved {
+                cancelled.push(job);
+            }
+        }
+        Ok((asked, cancelled))
+    })
+}
+
+/// After the running job was asked to stop: interrupt ComfyUI, then show "Pausing…" /
+/// "Cancelling…" on the job.
+fn announce_stopping(app: &AppHandle, job: &Job, request: JobStopRequest) {
+    interrupt_comfy(&app.state::<AppState>());
+    let progress = match request {
+        JobStopRequest::Pause => JobProgress::new(&job.id, "pausing", "Pausing…"),
+        JobStopRequest::Cancel => JobProgress::new(&job.id, "cancelling", "Cancelling…"),
+    };
+    let _ = progress.emit(app);
+    emit_snapshot(app);
+}
+
+/// Cancel a queued, running or paused job. A waiting or paused job is cancelled at once; the
+/// running job keeps the lane until its worker has stopped, and is then recorded as
+/// cancelled. A job that already finished is returned as it is: Cancel never rewrites a
+/// finished job.
 ///
 /// # Errors
 /// When the job does not exist, or on a DB error.
 pub fn cancel(app: &AppHandle, id: &str) -> Result<Job, String> {
     let state = app.state::<AppState>();
-    let (from, job) = match transition(&state, id, JobStatus::Cancelled, Some(CANCELLED_BY_USER))? {
-        Transition::Refused(job) => return Ok(job),
-        Transition::Moved { from, job } => (from, job),
-    };
-    // A waiting or paused job has no live run, so ComfyUI's current prompt is left alone.
-    if from == JobStatus::Running && global().cancel_running(id) {
-        interrupt_comfy(&state);
+    match cancel_in(global(), &state.db, id)? {
+        StopOutcome::Asked(job, request) => {
+            announce_stopping(app, &job, request);
+            Ok(job)
+        }
+        StopOutcome::Moved(job) => {
+            let _ = JobUpdated(job.clone()).emit(app);
+            emit_history_changed(app);
+            let _ = JobProgress::new(id, "cancelled", "Cancelled").emit(app);
+            emit_snapshot(app);
+            // A cancelled paused job no longer holds the lane.
+            global().wake();
+            Ok(job)
+        }
+        StopOutcome::Unchanged(job) => Ok(job),
     }
-    let _ = JobUpdated(job.clone()).emit(app);
-    emit_history_changed(app);
-    let _ = JobProgress::new(id, "cancelled", "Cancelled").emit(app);
-    emit_snapshot(app);
-    // A cancelled paused job no longer holds the lane.
-    global().wake();
-    Ok(job)
 }
 
-/// Pause the running job. It stays first in the queue and holds the lane until resumed.
-/// Pausing a job that is already paused returns it unchanged.
+/// Ask the running job to pause. It keeps the lane until its work stops; the worker then parks
+/// it as `paused` (first in the queue, holding the lane until resumed or cancelled). If the
+/// work had already finished, it completes instead: a late pause is a no-op. Pausing a job
+/// that is already paused returns it unchanged.
 ///
 /// # Errors
-/// When the job is not running, does not exist, or on a DB error.
+/// When the job is not running or paused, does not exist, or on a DB error.
 pub fn pause(app: &AppHandle, id: &str) -> Result<Job, String> {
-    let state = app.state::<AppState>();
-    let job = match transition(&state, id, JobStatus::Paused, None)? {
-        Transition::Refused(job) if job.status == JobStatus::Paused => return Ok(job),
-        Transition::Refused(_) => return Err("only the running job can be paused".into()),
-        Transition::Moved { job, .. } => job,
-    };
-    if global().cancel_running(id) {
-        interrupt_comfy(&state);
-    }
-    let _ = JobUpdated(job.clone()).emit(app);
-    let _ = JobProgress::new(id, "paused", "Paused").emit(app);
-    emit_snapshot(app);
-    Ok(job)
+    pause_and_announce(app, id).map(|(job, _)| job)
 }
 
-/// Pause whatever job the worker is running (before a data-folder move). Returns its id when
-/// one was paused.
+/// [`pause`], also saying what the running job is now doing (`None` when it was not asked).
+fn pause_and_announce(app: &AppHandle, id: &str) -> Result<(Job, Option<JobStopRequest>), String> {
+    let state = app.state::<AppState>();
+    match pause_in(global(), &state.db, id)? {
+        StopOutcome::Asked(job, request) => {
+            announce_stopping(app, &job, request);
+            Ok((job, Some(request)))
+        }
+        StopOutcome::Moved(job) | StopOutcome::Unchanged(job) => Ok((job, None)),
+    }
+}
+
+/// Ask whatever job the worker is running to pause (before a data-folder move, or when the
+/// user stops ComfyUI). Returns its id when it was asked; wait for the lane to free before
+/// resuming it.
 pub fn pause_running(app: &AppHandle) -> Option<String> {
     let id = global().running_id()?;
-    match pause(app, &id) {
-        Ok(job) if job.status == JobStatus::Paused => Some(id),
-        // It finished (or was cancelled) in the meantime: nothing to resume later.
+    match pause_and_announce(app, &id) {
+        Ok((_, Some(JobStopRequest::Pause))) => Some(id),
+        // It finished, or was cancelled (or is being cancelled): nothing to resume later.
         _ => None,
     }
 }
@@ -146,21 +281,12 @@ pub fn pause_running(app: &AppHandle) -> Option<String> {
 /// Put a paused job back at the front of the queue and wake the worker.
 ///
 /// # Errors
-/// While the data folder moves, when the job is not paused or does not exist, or on a DB
-/// error.
+/// While the data folder moves, when the job is not paused (or is still stopping) or does not
+/// exist, or on a DB error.
 pub fn resume(app: &AppHandle, id: &str) -> Result<Job, String> {
     relocating::ensure_not_relocating()?;
     let state = app.state::<AppState>();
-    let job = {
-        let db = lock_db(&state.db)?;
-        match db.transition_job(id, JobStatus::Queued, None)? {
-            Transition::Refused(_) => return Err("job is not paused".into()),
-            Transition::Moved { job, .. } => {
-                db.move_job_to_front(id)?;
-                job
-            }
-        }
-    };
+    let job = resume_in(global(), &state.db, id)?;
     let _ = JobUpdated(job.clone()).emit(app);
     emit_snapshot(app);
     global().wake();
@@ -184,38 +310,24 @@ pub fn reorder(app: &AppHandle, ordered_ids: &[String]) -> Result<JobQueueSnapsh
     Ok(snap)
 }
 
-/// Cancel every queued, running and paused job.
+/// Cancel every queued, running and paused job. The running job keeps the lane until its
+/// worker has stopped.
 ///
 /// # Errors
 /// On a DB error.
 pub fn cancel_all(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
-    // All rows change under one DB lock, so the worker can't start the next job in between.
-    let cancelled: Vec<Job> = {
-        let db = lock_db(&state.db)?;
-        let mut cancelled = Vec::new();
-        for job in db.list_active_jobs()? {
-            if let Transition::Moved { job, .. } =
-                db.transition_job(&job.id, JobStatus::Cancelled, Some(CANCELLED_BY_USER))?
-            {
-                cancelled.push(job);
-            }
-        }
-        cancelled
-    };
-    if let Some(running) = global().running_id() {
-        if cancelled.iter().any(|j| j.id == running) && global().cancel_running(&running) {
-            interrupt_comfy(&state);
-        }
-    }
-    // One empty snapshot first, so no "next job is running" flashes up.
-    emit_snapshot(app);
+    let (asked, cancelled) = cancel_all_in(global(), &state.db)?;
     for job in &cancelled {
         let _ = JobUpdated(job.clone()).emit(app);
         let _ = JobProgress::new(&job.id, "cancelled", "Cancelled").emit(app);
     }
     if !cancelled.is_empty() {
         emit_history_changed(app);
+    }
+    match &asked {
+        Some(job) => announce_stopping(app, job, JobStopRequest::Cancel),
+        None => emit_snapshot(app),
     }
     global().wake();
     Ok(())
@@ -239,11 +351,16 @@ pub fn snapshot(app: &AppHandle) -> Result<JobQueueSnapshot, String> {
                 .or_insert_with(|| label_for_job_cached(app, &job, &mut blueprint_names))
                 .clone();
             let (prompt, meta) = summarize_params(&job.kind, &job.params_json);
+            let stopping = match job.status {
+                JobStatus::Running => global().stop_request(&job.id),
+                _ => None,
+            };
             JobQueueItem {
                 job_id: job.id,
                 kind: job.kind,
                 label,
                 status: job.status,
+                stopping,
                 prompt,
                 meta,
             }
@@ -302,7 +419,7 @@ fn restore_jobs(db: &Db) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::job_tests::{temp_db, walk};
+    use crate::db::job_tests::{shared_db_with, temp_db, walk};
 
     fn status(db: &Db, id: &str) -> JobStatus {
         db.get_job(id).unwrap().unwrap().status
@@ -344,8 +461,7 @@ mod tests {
         assert_eq!(shown, vec![a.clone(), c.clone(), b]);
 
         // Resume picks the interrupted job up first, then the reordered queue.
-        walk(&t.db, &a, &[JobStatus::Queued]);
-        t.db.move_job_to_front(&a).unwrap();
+        t.db.requeue_at_front(&a).unwrap();
         assert_eq!(t.db.start_next_job().unwrap().unwrap().id, a);
         walk(&t.db, &a, &[JobStatus::Completed]);
         assert_eq!(t.db.start_next_job().unwrap().unwrap().id, c);
@@ -362,5 +478,190 @@ mod tests {
         restore_jobs(&t.db).unwrap();
         assert_eq!(status(&t.db, &first), JobStatus::Paused);
         assert_eq!(status(&t.db, &second), JobStatus::Queued);
+    }
+
+    fn shared_status(db: &Mutex<Db>, id: &str) -> JobStatus {
+        status(&db.lock().unwrap(), id)
+    }
+
+    /// What the worker does when the run returns: record the ending, then free the lane.
+    fn worker_records(
+        lane: &Lane,
+        db: &Mutex<Db>,
+        id: &str,
+        token: &CancelToken,
+        run: Result<(), String>,
+    ) {
+        let ending = super::super::runner::ending(Ok(run), token.request());
+        super::super::runner::record_ending(&db.lock().unwrap(), id, &ending, None);
+        lane.finish(id);
+    }
+
+    #[test]
+    fn cancel_during_start_up_keeps_the_lane_until_the_worker_stops() {
+        let lane = Lane::new();
+        let (t, ids) = shared_db_with(&["generate", "generate"]);
+        let db = &t.db;
+        let (job, token) = lane.take_next(db).unwrap();
+
+        // Cancel lands while the job is still starting ComfyUI.
+        let outcome = cancel_in(&lane, db, &job.id).unwrap();
+        assert!(
+            matches!(outcome, StopOutcome::Asked(ref j, JobStopRequest::Cancel) if j.status == JobStatus::Running)
+        );
+        assert!(token.cancel_requested());
+        assert_eq!(lane.stop_request(&job.id), Some(JobStopRequest::Cancel));
+        assert_eq!(
+            shared_status(db, &job.id),
+            JobStatus::Running,
+            "still running until its worker confirms it stopped"
+        );
+        assert!(
+            lane.take_next(db).is_none(),
+            "the next job does not start yet"
+        );
+
+        // The start-up loop sees the token and returns.
+        worker_records(&lane, db, &job.id, &token, Err("stopped".into()));
+        assert_eq!(shared_status(db, &job.id), JobStatus::Cancelled);
+        let (next, _) = lane.take_next(db).unwrap();
+        assert_eq!(next.id, ids[1]);
+    }
+
+    #[test]
+    fn cancel_changes_a_waiting_or_paused_job_at_once_and_never_a_finished_one() {
+        let lane = Lane::new();
+        let (t, ids) = shared_db_with(&["generate", "generate", "generate"]);
+        let db = &t.db;
+        {
+            let db = db.lock().unwrap();
+            walk(&db, &ids[0], &[JobStatus::Running, JobStatus::Completed]);
+            walk(&db, &ids[1], &[JobStatus::Running, JobStatus::Paused]);
+        }
+        assert!(matches!(
+            cancel_in(&lane, db, &ids[0]).unwrap(),
+            StopOutcome::Unchanged(ref j) if j.status == JobStatus::Completed
+        ));
+        for id in &ids[1..] {
+            assert!(matches!(
+                cancel_in(&lane, db, id).unwrap(),
+                StopOutcome::Moved(ref j) if j.status == JobStatus::Cancelled
+            ));
+        }
+    }
+
+    #[test]
+    fn a_late_pause_completes_the_job_and_the_queue_moves_on() {
+        let lane = Lane::new();
+        let (t, ids) = shared_db_with(&["generate", "generate"]);
+        let db = &t.db;
+        let (job, token) = lane.take_next(db).unwrap();
+
+        // Pause lands while the images are being saved.
+        assert!(matches!(
+            pause_in(&lane, db, &job.id).unwrap(),
+            StopOutcome::Asked(_, JobStopRequest::Pause)
+        ));
+        assert_eq!(shared_status(db, &job.id), JobStatus::Running);
+        // ...but the work finishes anyway.
+        worker_records(&lane, db, &job.id, &token, Ok(()));
+        assert_eq!(shared_status(db, &job.id), JobStatus::Completed);
+        let (next, _) = lane.take_next(db).unwrap();
+        assert_eq!(
+            next.id, ids[1],
+            "nothing is parked, so nothing blocks the queue"
+        );
+
+        // Resume and Cancel of the finished job change nothing.
+        assert!(resume_in(&lane, db, &job.id).is_err());
+        assert!(matches!(
+            cancel_in(&lane, db, &job.id).unwrap(),
+            StopOutcome::Unchanged(ref j) if j.status == JobStatus::Completed
+        ));
+    }
+
+    #[test]
+    fn pause_parks_the_job_once_its_work_stopped() {
+        let lane = Lane::new();
+        let (t, ids) = shared_db_with(&["generate", "generate"]);
+        let db = &t.db;
+        let (job, token) = lane.take_next(db).unwrap();
+        assert!(
+            pause_in(&lane, db, &ids[1]).is_err(),
+            "only the running job can be paused"
+        );
+
+        pause_in(&lane, db, &job.id).unwrap();
+        assert_eq!(
+            resume_in(&lane, db, &job.id).unwrap_err(),
+            "the job is still stopping - resume it once it shows as paused"
+        );
+        worker_records(&lane, db, &job.id, &token, Err("cancelled".into()));
+        assert_eq!(shared_status(db, &job.id), JobStatus::Paused);
+        assert!(
+            lane.take_next(db).is_none(),
+            "the paused job holds the lane"
+        );
+        // Pausing again leaves it as it is.
+        assert!(matches!(
+            pause_in(&lane, db, &job.id).unwrap(),
+            StopOutcome::Unchanged(ref j) if j.status == JobStatus::Paused
+        ));
+    }
+
+    #[test]
+    fn a_pause_after_cancel_stays_a_cancel() {
+        let lane = Lane::new();
+        let (t, _) = shared_db_with(&["generate"]);
+        let db = &t.db;
+        let (job, token) = lane.take_next(db).unwrap();
+
+        cancel_in(&lane, db, &job.id).unwrap();
+        // e.g. Settings Stop or a data-folder move pausing the running job.
+        assert!(matches!(
+            pause_in(&lane, db, &job.id).unwrap(),
+            StopOutcome::Asked(_, JobStopRequest::Cancel)
+        ));
+        worker_records(&lane, db, &job.id, &token, Err("cancelled".into()));
+        assert_eq!(shared_status(db, &job.id), JobStatus::Cancelled);
+    }
+
+    #[test]
+    fn resume_puts_the_job_first_before_anyone_can_take_the_lane() {
+        let lane = Lane::new();
+        let (t, ids) = shared_db_with(&["generate", "generate", "generate"]);
+        let db = &t.db;
+        let (job, token) = lane.take_next(db).unwrap();
+        pause_in(&lane, db, &job.id).unwrap();
+        worker_records(&lane, db, &job.id, &token, Err("cancelled".into()));
+
+        let resumed = resume_in(&lane, db, &job.id).unwrap();
+        assert_eq!(resumed.status, JobStatus::Queued);
+        // The worker wakes after resume returns: the resumed job is first, and it has a
+        // worker to run it (the same single worker; nothing has to be respawned).
+        let (next, _) = lane.take_next(db).unwrap();
+        assert_eq!(next.id, ids[0]);
+        walk(&db.lock().unwrap(), &next.id, &[JobStatus::Completed]);
+        lane.finish(&next.id);
+        assert_eq!(lane.take_next(db).unwrap().0.id, ids[1]);
+    }
+
+    #[test]
+    fn clearing_the_queue_asks_the_running_job_and_cancels_the_rest() {
+        let lane = Lane::new();
+        let (t, ids) = shared_db_with(&["generate", "generate", "prompt-tool"]);
+        let db = &t.db;
+        let (job, token) = lane.take_next(db).unwrap();
+
+        let (asked, cancelled) = cancel_all_in(&lane, db).unwrap();
+        assert_eq!(asked.map(|j| j.id), Some(job.id.clone()));
+        let cancelled: Vec<String> = cancelled.into_iter().map(|j| j.id).collect();
+        assert_eq!(cancelled, ids[1..].to_vec());
+        assert!(token.cancel_requested());
+        assert_eq!(shared_status(db, &job.id), JobStatus::Running);
+
+        worker_records(&lane, db, &job.id, &token, Err("cancelled".into()));
+        assert_eq!(shared_status(db, &job.id), JobStatus::Cancelled);
+        assert!(lane.take_next(db).is_none(), "nothing is left to run");
     }
 }

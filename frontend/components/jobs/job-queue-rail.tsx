@@ -21,6 +21,7 @@ import {
   labelSlotCh,
   statusSlotCh,
 } from "@/components/jobs/sortable-chip"
+import { queueBlockedByPause } from "@/components/jobs/queue-labels"
 import {
   runningStepLabel,
   useJobQueueActions,
@@ -53,6 +54,7 @@ export function JobQueueRail() {
   const labelCh = labelSlotCh(jobQueue.map((i) => i.label))
   const chipWidth = chipWidthPx(labelCh, statusCh)
   const runningStep = runningStepLabel(jobQueue, genStep)
+  const blocked = queueBlockedByPause(jobQueue)
 
   const measure = useEffectEvent(() => {
     const el = stripRef.current
@@ -130,6 +132,7 @@ export function JobQueueRail() {
                       statusCh={statusCh}
                       labelCh={labelCh}
                       fresh={item.jobId === lastQueuedJobId}
+                      blocked={blocked}
                       onPause={() =>
                         void pauseJob(item.jobId).catch((e) =>
                           notifyError(

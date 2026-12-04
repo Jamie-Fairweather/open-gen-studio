@@ -4,6 +4,7 @@ use crate::blueprints::open_path_in_os;
 use crate::comfy;
 use crate::db::{RuntimeInstall, RuntimeInstallState, RuntimeStatus};
 use crate::download_manager::{self, DownloadSpec, EnsureOpts};
+use crate::gpu_jobs;
 use crate::upscale;
 use std::path::Path;
 use tauri::{AppHandle, Manager, State};
@@ -86,12 +87,15 @@ pub async fn start_comfyui(app: AppHandle) -> Result<RuntimeInstall, String> {
 }
 
 /// Kill ComfyUI (the whole process tree) and record "stopped". Also cancels a start still in
-/// its preflight.
+/// its preflight, and pauses the running GPU job so the jobs waiting behind it don't start
+/// ComfyUI again; resuming or cancelling that job lets the queue go on.
 #[tauri::command]
 #[specta::specta]
 pub async fn stop_comfyui(app: AppHandle) -> Result<RuntimeInstall, String> {
     run_blocking(move || {
         let state = app.state::<AppState>();
+        // Ask first, so the job sees the kill as its pause rather than a failure.
+        gpu_jobs::pause_running(&app);
         comfy::supervisor::stop(&app, &state.db, &state.processes)?
             .ok_or_else(|| "ComfyUI is not installed".to_string())
     })

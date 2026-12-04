@@ -97,7 +97,8 @@ function defaultImpls() {
     cancelDownload: async () => {},
     generateImage: async () => makeJob(),
     cancelJob: async (id: string) => makeJob({ id, status: "cancelled" }),
-    pauseJob: async (id: string) => makeJob({ id, status: "paused" }),
+    // Pause only asks: the job stays running until its run has stopped.
+    pauseJob: async (id: string) => makeJob({ id, status: "running" }),
     resumeJob: async (id: string) => makeJob({ id }),
     clearJobQueue: async () => {},
     reorderJobQueue: async () => ({ items: [] }),

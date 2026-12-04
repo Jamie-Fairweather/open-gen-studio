@@ -45,6 +45,7 @@ const item = (partial: Partial<JobQueueItem>): JobQueueItem => ({
   kind: "generate",
   label: "Job",
   status: "queued",
+  stopping: null,
   prompt: "hello",
   meta: "meta",
   ...partial,
@@ -113,5 +114,54 @@ describe("SortableActiveRow", () => {
     cancelJob.mockRejectedValueOnce("cx")
     await user.click(screen.getByLabelText("Cancel"))
     expect(notifyError).toHaveBeenCalledWith("cx")
+  })
+
+  it("shows a stopping job without a Pause button", () => {
+    const { rerender } = render(
+      <ul>
+        <SortableActiveRow
+          item={item({ status: "running", stopping: "pause" })}
+          index={0}
+          total={1}
+          stepLabel="3/8"
+        />
+      </ul>
+    )
+    expect(screen.getByText(/Pausing…/)).toBeTruthy()
+    expect(screen.queryByLabelText("Pause")).toBeNull()
+    expect(
+      (screen.getByLabelText("Cancel") as HTMLButtonElement).disabled
+    ).toBe(false)
+
+    rerender(
+      <ul>
+        <SortableActiveRow
+          item={item({ status: "running", stopping: "cancel" })}
+          index={0}
+          total={1}
+          stepLabel="3/8"
+        />
+      </ul>
+    )
+    expect(screen.getByText(/Cancelling…/)).toBeTruthy()
+    expect(
+      (screen.getByLabelText("Cancel") as HTMLButtonElement).disabled
+    ).toBe(true)
+  })
+
+  it("says a waiting job is blocked by a paused job", () => {
+    render(
+      <ul>
+        <SortableActiveRow
+          item={item({ status: "queued" })}
+          index={1}
+          total={2}
+          stepLabel={null}
+          blocked
+        />
+      </ul>
+    )
+    expect(screen.getByText(/Blocked by paused job/)).toBeTruthy()
+    expect(screen.queryByText(/Waiting/)).toBeNull()
   })
 })

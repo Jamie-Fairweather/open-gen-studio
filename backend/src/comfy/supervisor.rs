@@ -28,13 +28,17 @@ enum StartError {
     Superseded(String),
     /// This start failed. The row's `last_start_error` now says why.
     Failed(String),
+    /// The GPU job this start ran for was paused or cancelled. Nothing failed: the row is
+    /// "stopped" again when nothing was spawned, or a background thread follows ComfyUI's
+    /// start to the end when it already was.
+    JobStopped(String),
 }
 
 impl StartError {
     fn into_message(self) -> String {
         match self {
             Self::Stopped => START_STOPPED.into(),
-            Self::Superseded(err) | Self::Failed(err) => err,
+            Self::Superseded(err) | Self::Failed(err) | Self::JobStopped(err) => err,
         }
     }
 }
@@ -166,6 +170,9 @@ fn mark_starting(
 
 /// Preflight + spawn, then wait for health. Retries once with a new port when another program
 /// took the free port before ComfyUI bound it.
+///
+/// Gives up soon after this thread's job control asks (a paused or cancelled GPU job): the
+/// preflight and the wait for another start's lock check it, and so does the health wait.
 fn finish_start(
     app: &AppHandle,
     db: &Mutex<Db>,
@@ -173,6 +180,7 @@ fn finish_start(
     runtime: &RuntimeInstall,
     stops_seen: u64,
 ) -> Result<u16, StartError> {
+    let control = crate::download::current_control();
     let mut retried_port = false;
     loop {
         let token = match process::start_unless_stopped(app, processes, runtime, stops_seen) {
@@ -181,6 +189,11 @@ fn finish_start(
             Err(_) if process::stopped_since(processes, stops_seen) => {
                 return Err(StartError::Stopped)
             }
+            // The job gave up before the spawn; that is not a failed start.
+            Err(err) if control.stop_requested() => {
+                abandon_start(app, db, processes, &runtime.id);
+                return Err(StartError::JobStopped(err));
+            }
             Err(err) => {
                 record_failure(app, db, &runtime.id, &err);
                 return Err(StartError::Failed(err));
@@ -188,10 +201,17 @@ fn finish_start(
         };
         emit_progress(app, "start", "Waiting for runtime…");
 
-        let err = match process::wait_until_healthy(processes, START_HEALTH_ATTEMPTS) {
+        let err = match process::wait_until_healthy(processes, START_HEALTH_ATTEMPTS, || {
+            control.stop_requested()
+        }) {
             Ok(port) => return mark_running(app, db, processes, runtime, token, port),
             Err(err) => err,
         };
+        if err == process::HEALTH_WAIT_STOPPED {
+            // ComfyUI keeps starting for the next job; someone still has to record how it ends.
+            follow_in_background(app, runtime.clone(), token);
+            return Err(StartError::JobStopped(err));
+        }
         // Stopped or restarted while we waited: this start no longer speaks for the process.
         if !process::is_current_start(processes, token) {
             return Err(StartError::Superseded(err));
@@ -213,6 +233,47 @@ fn finish_start(
         record_failure(app, db, &runtime.id, &err);
         return Err(StartError::Failed(err));
     }
+}
+
+/// A paused or cancelled job ended this start before the spawn: put the row back to "stopped"
+/// with no error. Left alone when another start is in its preflight or ComfyUI is up, since
+/// those record their own outcome.
+fn abandon_start(app: &AppHandle, db: &Mutex<Db>, processes: &Mutex<ProcessState>, id: &str) {
+    let Ok(db) = db.lock() else {
+        return;
+    };
+    if process::start_in_progress() || process::is_process_alive(processes).unwrap_or(true) {
+        return;
+    }
+    if let Ok(updated) = db.update_runtime_status(id, RuntimeStatus::Stopped, None, None) {
+        let _ = app.emit("runtimes://updated", &updated);
+    }
+}
+
+/// The job that waited on start `token` was paused or cancelled; finish the health wait in a
+/// background thread so the row still ends "running" (with its crash watcher) or records the
+/// failed start.
+fn follow_in_background(app: &AppHandle, runtime: RuntimeInstall, token: u64) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let state = app.state::<AppState>();
+        let (db, processes) = (&state.db, &state.processes);
+        let err = match process::wait_until_healthy(processes, START_HEALTH_ATTEMPTS, || false) {
+            Ok(port) => {
+                let _ = mark_running(&app, db, processes, &runtime, token, port);
+                return;
+            }
+            Err(err) => err,
+        };
+        // Only kill the process this start spawned, never a newer one.
+        if !process::stop_if_current(processes, token).unwrap_or(false) {
+            return;
+        }
+        process::forget_torch_probe(processes);
+        record_failure(&app, db, &runtime.id, &err);
+        // The toast; the banner comes from the row.
+        emit_progress(&app, "error", &err);
+    });
 }
 
 /// Record "running" on `port`, then watch the process.

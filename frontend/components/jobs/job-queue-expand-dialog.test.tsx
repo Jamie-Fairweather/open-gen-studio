@@ -101,6 +101,7 @@ const q = (partial: Partial<JobQueueItem>): JobQueueItem => ({
   kind: "generate",
   label: "Gen",
   status: "queued",
+  stopping: null,
   prompt: null,
   meta: null,
   ...partial,

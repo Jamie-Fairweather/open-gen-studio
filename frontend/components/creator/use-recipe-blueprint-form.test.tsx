@@ -934,6 +934,40 @@ describe("useRecipeBlueprintForm edits keep what the form does not show", () => 
     expect(switched.category).toBe("photo")
   })
 
+  it("does not bring back extras an earlier save dropped", async () => {
+    const { result } = await loadEdit()
+    const fillSlots = () => {
+      for (let i = 0; i < result.current.arch.slots.length; i++) {
+        const slot = result.current.arch.slots[i]
+        act(() =>
+          result.current.updateModelUrl(
+            i,
+            `https://cdn.example/${result.current.arch.id}-${slot.role}.safetensors`
+          )
+        )
+      }
+    }
+
+    // Save once on another arch: the flux-only extras are dropped from disk.
+    act(() => result.current.applyArch("z-image"))
+    fillSlots()
+    await act(async () => {
+      await result.current.handleSave()
+    })
+    expect(lastPayload().models.some((m) => m.role === "upscaler")).toBe(false)
+
+    // Back to flux and save again: the pack as first loaded must not leak back in.
+    act(() => result.current.applyArch("flux"))
+    fillSlots()
+    await act(async () => {
+      await result.current.handleSave()
+    })
+    const again = lastPayload()
+    expect(again.models.some((m) => m.role === "upscaler")).toBe(false)
+    expect(again.defaults.myKnob).toBeUndefined()
+    expect(again.defaults.width).toBe(flux.defaults.width)
+  })
+
   it("writes thumbnail changes only on Save", async () => {
     const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
     const { result } = await loadEdit()

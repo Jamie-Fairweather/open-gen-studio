@@ -379,6 +379,17 @@ export function useRecipeBlueprintForm({
       // A new blueprint must never replace an existing one with the same id.
       createNew: !editing,
     })
+    // A later save in this session builds on what was just written, not on the pack as
+    // first loaded: extras dropped by an arch switch must not come back on a switch back.
+    setSaved(
+      (prev) =>
+        prev && {
+          ...prev,
+          arch: arch.id,
+          defaults,
+          models: modelEntries.map((m) => ({ ...m, ready: false })),
+        }
+    )
     if (pendingThumb) {
       const path = await setUserBlueprintThumbnail(
         trimmedId,

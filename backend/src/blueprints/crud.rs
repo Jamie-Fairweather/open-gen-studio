@@ -7,7 +7,7 @@ use crate::download;
 use crate::providers::{self, ProviderKind};
 use crate::user_packs;
 
-use super::install::{model_is_ready, validate_model_paths};
+use super::install::{model_is_ready, validate_model_paths, validate_model_paths_allow_empty_url};
 use super::paths::{
     official_dir, path_for_asset_protocol, split_ref, user_dir, validate_blueprint_id,
 };
@@ -191,7 +191,8 @@ pub(crate) fn read_manifest(dir: &Path, id: &str) -> Result<ManifestFile, String
     Ok(manifest)
 }
 
-/// Save a user recipe blueprint. Never writes to Official. Rejects Official id collisions.
+/// Save a user recipe blueprint. Never writes to Official, and never starts a Mine copy of
+/// an Official id (an existing Mine pack stays editable; see `save_target`).
 /// With `create_new`, also refuses any id already used by another pack (ignoring case),
 /// so saving a new blueprint never overwrites an existing one.
 /// Does not write `controls` or `workflow.api.json` - UI controls are synthesized from `arch`.
@@ -225,8 +226,17 @@ pub fn save_user_blueprint(
     let dir = save_target(&user, official.as_deref(), id, create_new)?;
     let mut models = models;
     for model in &mut models {
-        // Creator packs always ship downloadable model URLs.
-        validate_model_paths(model)?;
+        if create_new {
+            // New Creator packs always ship downloadable model URLs.
+            validate_model_paths(model)?;
+        } else {
+            // An edit may send back a local-only model (no URL) that was hand-added to
+            // the pack: keep it as it is instead of refusing the whole save.
+            validate_model_paths_allow_empty_url(model)?;
+            if model.url.trim().is_empty() {
+                continue;
+            }
+        }
         // Resolve provider pages (CivitAI, …) so filename matches the real file.
         if let Ok(resolved) = providers::resolve(&model.url) {
             if let Some(name) = resolved.filename.filter(|n| !n.is_empty()) {

@@ -171,13 +171,14 @@ export function Titlebar({ leading, children, trailing }: TitlebarProps) {
   async function toggleFullscreen() {
     if (fullscreenToggling) return
     fullscreenToggling = true
-    const win = getCurrentWindow()
     const next = !getFullscreenSnapshot()
     // A fade left over from the last toggle must not hide this toggle's cover.
     for (const id of coverTimersRef.current) window.clearTimeout(id)
     coverTimersRef.current = []
 
     try {
+      // Inside the try: if it throws, `finally` must still clear the guard.
+      const win = getCurrentWindow()
       // Instant opaque cover so the unmaximize↔fullscreen reflow isn't visible.
       // flushSync + a frame wait ensures the cover paints before the OS resize.
       flushSync(() => setFsCover("opaque"))
@@ -227,6 +228,8 @@ export function Titlebar({ leading, children, trailing }: TitlebarProps) {
     cancelSnapLayouts()
     snapTimerRef.current = window.setTimeout(() => {
       snapTimerRef.current = null
+      // F11 during the wait: no flyout over a fullscreen window.
+      if (getFullscreenSnapshot()) return
       // Nice to have: a failure only means no flyout, so it stays quiet.
       void showSnapLayouts().catch(() => {})
     }, SNAP_LAYOUTS_HOVER_MS)

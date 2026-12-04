@@ -28,9 +28,9 @@ const isTauri = vi.hoisted(() => vi.fn(() => false))
 const showSnapLayouts = vi.hoisted(() => vi.fn(async () => {}))
 const notifyError = vi.hoisted(() => vi.fn())
 
-vi.mock("@tauri-apps/api/window", () => ({
-  getCurrentWindow: () => win,
-}))
+const getCurrentWindow = vi.hoisted(() => vi.fn(() => win))
+
+vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow }))
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
@@ -319,6 +319,39 @@ describe("Titlebar", () => {
       // A failure only means no flyout: nothing is shown to the user.
       await act(async () => {})
       expect(notifyError).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("lets the next toggle run after one that fails to reach the window", async () => {
+    const user = userEvent.setup()
+    render(<Titlebar />)
+    // E.g. no Tauri window in a plain browser: the guard must not stay stuck.
+    getCurrentWindow.mockImplementationOnce(() => {
+      throw new Error("no window")
+    })
+    await user.click(screen.getByRole("button", { name: "Fullscreen" }))
+    await waitFor(() => expect(notifyError).toHaveBeenCalledWith("no window"))
+
+    await user.click(screen.getByRole("button", { name: "Fullscreen" }))
+    await waitFor(() => expect(win.setFullscreen).toHaveBeenCalledWith(true))
+  })
+
+  it("drops Snap Layouts when fullscreen starts during the wait", async () => {
+    vi.useFakeTimers()
+    try {
+      isTauri.mockReturnValue(true)
+      render(<Titlebar />)
+      fireEvent.pointerEnter(screen.getByRole("button", { name: "Maximize" }), {
+        pointerType: "mouse",
+      })
+      await act(async () => {
+        pressF11()
+        await vi.advanceTimersByTimeAsync(SNAP_LAYOUTS_HOVER_MS)
+      })
+      expect(win.setFullscreen).toHaveBeenCalledWith(true)
+      expect(showSnapLayouts).not.toHaveBeenCalled()
     } finally {
       vi.useRealTimers()
     }

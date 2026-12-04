@@ -19,12 +19,14 @@ vi.mock("@/lib/host", () => ({
 vi.mock("@/components/ui/select", () => ({
   Select: ({
     onValueChange,
+    disabled,
     children,
   }: {
     onValueChange?: (item: { value: string } | null) => void
+    disabled?: boolean
     children?: React.ReactNode
   }) => (
-    <div>
+    <div data-testid="mock-select" data-disabled={disabled ? "" : undefined}>
       <button type="button" onClick={() => onValueChange?.(null)}>
         mock-sel-null
       </button>
@@ -371,5 +373,93 @@ describe("recipe sections", () => {
     )
     expect(screen.getByText("Sampler")).toBeTruthy()
     expect(screen.getByText("Scheduler")).toBeTruthy()
+  })
+
+  it("disables the architecture picker while loading or saving, and shows the arch hint", () => {
+    const illustrious = ARCHES.find((a) => a.id === "illustrious")!
+    const identity = (props: { busy: boolean; loadingEdit: boolean }) => (
+      <RecipeIdentitySection
+        {...props}
+        editing={false}
+        thumbnailPath={null}
+        pendingThumb={null}
+        onPickThumbnail={vi.fn()}
+        onClearThumbnail={vi.fn()}
+        name=""
+        setName={vi.fn()}
+        id=""
+        setIdTouched={vi.fn()}
+        setIdManual={vi.fn()}
+        archId="illustrious"
+        applyArch={vi.fn()}
+        archHint={illustrious.hint}
+        description=""
+        setDescription={vi.fn()}
+      />
+    )
+    const picker = () => screen.getByTestId("mock-select")
+    const { rerender } = render(identity({ busy: false, loadingEdit: true }))
+    expect(picker().hasAttribute("data-disabled")).toBe(true)
+    rerender(identity({ busy: true, loadingEdit: false }))
+    expect(picker().hasAttribute("data-disabled")).toBe(true)
+    rerender(identity({ busy: false, loadingEdit: false }))
+    expect(picker().hasAttribute("data-disabled")).toBe(false)
+    expect(screen.getByText(/pick SDXL instead/)).toBeTruthy()
+  })
+
+  it("shows the Hugging Face token hint for SD 3.5's models", () => {
+    const sd35 = ARCHES.find((a) => a.id === "sd3.5")!
+    render(
+      <RecipeModelsSection
+        arch={sd35}
+        models={sd35.slots.map((s) => ({
+          role: s.role,
+          path: s.path,
+          filename: "",
+          url: s.defaultUrl ?? "",
+        }))}
+        updateModelUrl={vi.fn()}
+        resolveModelRow={vi.fn(async () => {})}
+      />
+    )
+    expect(screen.getByText(/Hugging Face token in Settings/)).toBeTruthy()
+  })
+
+  it("marks an empty or out-of-range Steps or CFG as invalid, with the reason", () => {
+    const sdxl = ARCHES.find((a) => a.id === "sdxl")!
+    const defaults = (steps: number | null, cfg: number | null) => (
+      <RecipeDefaultsSection
+        archId="sdxl"
+        arch={sdxl}
+        sampler="euler"
+        setSampler={vi.fn()}
+        scheduler="normal"
+        setScheduler={vi.fn()}
+        steps={steps}
+        setSteps={vi.fn()}
+        cfg={cfg}
+        setCfg={vi.fn()}
+        guidance={3}
+        setGuidance={vi.fn()}
+        allowNegative={false}
+        setAllowNegative={vi.fn()}
+      />
+    )
+    const { rerender } = render(defaults(null, 0))
+    expect(screen.getByText("Steps needs a value from 1 to 150")).toBeTruthy()
+    expect(screen.getByText("CFG must be from 1 to 30")).toBeTruthy()
+    expect(
+      screen
+        .getAllByRole("textbox")
+        .filter((el) => el.getAttribute("aria-invalid") === "true")
+    ).toHaveLength(2)
+
+    rerender(defaults(20, 7))
+    expect(screen.queryByText(/must be|needs a value/)).toBeNull()
+    expect(
+      screen
+        .getAllByRole("textbox")
+        .some((el) => el.getAttribute("aria-invalid") === "true")
+    ).toBe(false)
   })
 })

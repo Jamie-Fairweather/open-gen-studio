@@ -3,6 +3,7 @@ import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { ARCHES, ARCH_ITEMS, isArchId } from "./creator-arches"
 import { RECIPE_ARCH_DEFAULTS, RECIPE_ARCHES } from "./arch"
+import { draftDefaultsError } from "@/components/creator/recipe-form-helpers"
 
 /** `path/filename` → download URL for every file a shipped Blueprint downloads. */
 function officialDownloads(): Map<string, string> {
@@ -57,6 +58,35 @@ describe("creator-arches", () => {
       expect(arch.usesGuidance, arch.id).toBe(stock.guidance != null)
       expect(arch.defaults.guidance, arch.id).toBe(stock.guidance ?? undefined)
     }
+  })
+
+  it("stock Steps, CFG and Guidance fit the ranges the Creator form allows", () => {
+    for (const arch of ARCHES) {
+      const draft = {
+        steps: arch.defaults.steps,
+        cfg: arch.defaults.cfg,
+        guidance: arch.defaults.guidance ?? null,
+      }
+      expect(draftDefaultsError(arch, draft), arch.id).toBeNull()
+    }
+  })
+
+  it("says Illustrious is v-pred only and points eps checkpoints at SDXL", () => {
+    // The backend always adds ModelSamplingDiscrete v_prediction for `illustrious`.
+    const illustrious = ARCHES.find((a) => a.id === "illustrious")!
+    expect(illustrious.label).toBe("Illustrious (v-pred)")
+    expect(illustrious.hint).toMatch(/eps/)
+    expect(illustrious.hint).toMatch(/SDXL/)
+  })
+
+  it("tells SD 3.5 users its default downloads need a Hugging Face token", () => {
+    const sd35 = ARCHES.find((a) => a.id === "sd3.5")!
+    expect(
+      sd35.slots.some((s) =>
+        s.defaultUrl?.startsWith("https://huggingface.co/stabilityai/")
+      )
+    ).toBe(true)
+    expect(sd35.modelsHint).toMatch(/Hugging Face token/)
   })
 
   it("prefills shared files from the same URL the Official Blueprints use", () => {

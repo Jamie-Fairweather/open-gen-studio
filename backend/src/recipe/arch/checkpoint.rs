@@ -10,6 +10,8 @@ use crate::recipe::values::{i64_val, model_by_role, sampler_name, scheduler_name
 /// SD1.5 / SDXL / Pony / Illustrious checkpoint txt2img.
 /// Pony & Illustrious: CLIPSetLastLayer (−2).
 /// Illustrious: ModelSamplingDiscrete (v_prediction + zsnr) for NoobAI-style v-pred packs.
+/// `illustrious` always means v-pred (Creator labels it "Illustrious (v-pred)"); a regular
+/// eps Illustrious checkpoint belongs under `sdxl`, or it samples washed out.
 pub(crate) fn compile_checkpoint(
     manifest: &ManifestFile,
     values: &HashMap<String, Value>,

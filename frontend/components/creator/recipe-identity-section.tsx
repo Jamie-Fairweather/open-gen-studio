@@ -38,7 +38,10 @@ export type RecipeIdentitySectionProps = {
   setIdTouched: (touched: boolean) => void
   setIdManual: (id: string) => void
   archId: ArchId
+  /** Pick another arch; the picker is disabled while loading or saving. */
   applyArch: (nextId: ArchId) => void
+  /** When to pick the current arch (or another one), shown under the picker. */
+  archHint?: string
   description: string
   setDescription: (description: string) => void
 }
@@ -59,6 +62,7 @@ export function RecipeIdentitySection({
   setIdManual,
   archId,
   applyArch,
+  archHint,
   description,
   setDescription,
 }: RecipeIdentitySectionProps) {
@@ -115,6 +119,9 @@ export function RecipeIdentitySection({
             onValueChange={(item) => {
               if (item) applyArch(item.value)
             }}
+            // A switch mid-load would be overwritten by the loaded pack; mid-save it
+            // would change what is being written.
+            disabled={busy || loadingEdit}
           >
             <SelectTrigger className="w-full">
               <SelectValue />
@@ -127,6 +134,11 @@ export function RecipeIdentitySection({
               ))}
             </SelectPopup>
           </Select>
+          {archHint ? (
+            <p className="text-[11px] leading-snug text-muted-foreground">
+              {archHint}
+            </p>
+          ) : null}
         </div>
         <label className="flex flex-col gap-1 sm:col-span-2">
           <span className={fieldLabel}>Description</span>

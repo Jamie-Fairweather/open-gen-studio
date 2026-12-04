@@ -54,6 +54,10 @@ Use an existing id; do not invent a duplicate `RecipeArch`.
 | Flux.2 Klein (different TE, same family)    | `flux2`                                          |
 | AuraFlow / Lumina 2                         | Overlap with `z-image` / `flux` for this product |
 
+`illustrious` always forces v-prediction, so Creator labels it **Illustrious (v-pred)** and tells users to pick **SDXL** for a regular (eps) Illustrious checkpoint. An eps checkpoint run as `illustrious` comes out washed out or blown out.
+
+Arch aliases (`sd3` for `sd3.5`, see `RecipeArch::parse`) still load, but every Blueprint read hands the app the canonical id, so the Creator form and labels never see the alias.
+
 ---
 
 ## Needs a new flow type (not just an arch)

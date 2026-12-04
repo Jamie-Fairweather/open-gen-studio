@@ -179,7 +179,7 @@ pub(crate) fn read_manifest(dir: &Path, id: &str) -> Result<ManifestFile, String
     }
     let raw = fs::read_to_string(dir.join("manifest.json"))
         .map_err(|e| format!("Blueprint '{id}': could not read manifest.json ({e})"))?;
-    let manifest: ManifestFile = serde_json::from_str(&raw)
+    let mut manifest: ManifestFile = serde_json::from_str(&raw)
         .map_err(|e| format!("Blueprint '{id}': invalid manifest.json ({e})"))?;
     if manifest.id != id {
         return Err(format!(
@@ -191,6 +191,11 @@ pub(crate) fn read_manifest(dir: &Path, id: &str) -> Result<ManifestFile, String
         return Err(format!(
             "Blueprint '{id}' is missing arch - only recipe blueprints are supported"
         ));
+    }
+    // An alias (`sd3`) names the same arch as its id (`sd3.5`). Hand every reader the id,
+    // so the Creator form, arch labels and LoRA variant matching never see the alias.
+    if let Some(arch) = RecipeArch::parse(manifest.arch.trim()) {
+        manifest.arch = arch.as_str().to_string();
     }
     for model in &manifest.models {
         if let Some(sha256) = &model.sha256 {
@@ -522,6 +527,27 @@ mod tests {
             m.models[0].sha256.as_deref(),
             Some("ab".repeat(32).as_str())
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_arch_alias_loads_as_its_canonical_id() {
+        let root = temp_root("bp-arch-alias");
+        let dir = root.join("pack");
+        fs::create_dir_all(&dir).unwrap();
+        let manifest = |arch: &str| {
+            serde_json::json!({
+                "id": "pack", "name": "Pack", "category": "image",
+                "runtime": "comfyui", "arch": arch,
+            })
+            .to_string()
+        };
+        fs::write(dir.join("manifest.json"), manifest("sd3")).unwrap();
+        assert_eq!(read_manifest(&dir, "pack").unwrap().arch, "sd3.5");
+
+        // An arch this build doesn't know is left as written (the compiler reports it).
+        fs::write(dir.join("manifest.json"), manifest("future-arch")).unwrap();
+        assert_eq!(read_manifest(&dir, "pack").unwrap().arch, "future-arch");
         let _ = fs::remove_dir_all(&root);
     }
 

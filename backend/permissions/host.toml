@@ -1,3 +1,8 @@
+# The app's IPC allowlist. Because this file defines app permissions, Tauri checks
+# every app command against the capabilities and refuses ("not allowed by ACL") any
+# command they don't grant. `capabilities/default.json` grants this list to the main
+# window. Keep it equal to `collect_commands!` in `src/commands/mod.rs`: the tests
+# there fail if a registered command is missing here or a listed one is gone.
 [[permission]]
 identifier = "allow-host"
 description = "Every IPC command the app registers: local store, GPU, downloads, ComfyUI runtime and catalog"

@@ -520,7 +520,7 @@ describe("useRecipeBlueprintForm", () => {
       })
     )
     await waitFor(() => expect(result.current.loadingEdit).toBe(false))
-    expect(result.current.archId).toBe("z-image")
+    expect(result.current.unknownArch).toBe("not-real")
     expect(result.current.description).toBe("")
 
     host.getBlueprint.mockImplementationOnce(
@@ -1161,6 +1161,64 @@ describe("useRecipeBlueprintForm arch switches", () => {
     act(() => result.current.applyArch("sdxl"))
     expect(result.current.archId).toBe("z-image")
     expect(result.current.pendingArch).toBeNull()
+  })
+})
+
+describe("useRecipeBlueprintForm unknown arch", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  function loadPack(arch: string) {
+    host.getBlueprint.mockResolvedValueOnce({
+      id: "future",
+      name: "Future",
+      description: "",
+      arch,
+      capabilities: { negative: true },
+      defaults: { steps: 40, cfg: 5 },
+      models: [
+        {
+          role: "unet",
+          path: "diffusion_models",
+          filename: "f.safetensors",
+          url: "https://x/f.safetensors",
+        },
+      ],
+      thumbnailPath: null,
+    })
+    return renderHook(() =>
+      useRecipeBlueprintForm({ onSaved: vi.fn(), editBlueprintId: "future" })
+    )
+  }
+
+  it("opens read-only and never saves it as another arch", async () => {
+    const { result } = loadPack("hidream")
+    await waitFor(() => expect(result.current.loadingEdit).toBe(false))
+    expect(result.current.unknownArch).toBe("hidream")
+    expect(result.current.name).toBe("Future")
+    expect(result.current.footerStatus).toBe("Unknown model family · read-only")
+
+    // No switch to a known arch either: the picker is not offered.
+    act(() => result.current.applyArch("sdxl"))
+    expect(result.current.pendingArch).toBeNull()
+
+    await act(async () => {
+      await result.current.handleSave()
+    })
+    expect(host.saveUserBlueprint).not.toHaveBeenCalled()
+    expect(notify.notifyError).toHaveBeenCalledWith(
+      expect.stringContaining('"hidream"'),
+      "Can't save this blueprint"
+    )
+    expect(result.current.dirty).toBe(false)
+  })
+
+  it("a known arch (or an alias Rust already resolved) loads as usual", async () => {
+    const { result } = loadPack("sd3.5")
+    await waitFor(() => expect(result.current.loadingEdit).toBe(false))
+    expect(result.current.unknownArch).toBeNull()
+    expect(result.current.archId).toBe("sd3.5")
   })
 })
 

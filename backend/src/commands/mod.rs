@@ -256,6 +256,85 @@ mod tests {
         );
     }
 
+    /// The command access list compiled into the app, resolved the way `generate_context!` does.
+    ///
+    /// Reads the files `tauri-build` writes to `OUT_DIR` (the same ones `generate_context!`
+    /// embeds), so it covers `build.rs`, `permissions/` and `capabilities/` together.
+    fn built_acl() -> tauri::utils::acl::resolved::Resolved {
+        use std::collections::BTreeMap;
+        use tauri::utils::acl::{capability::Capability, manifest::Manifest};
+
+        let manifests: BTreeMap<String, Manifest> = serde_json::from_str(include_str!(concat!(
+            env!("OUT_DIR"),
+            "/acl-manifests.json"
+        )))
+        .expect("acl-manifests.json");
+        let capabilities: BTreeMap<String, Capability> =
+            serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/capabilities.json")))
+                .expect("capabilities.json");
+        tauri::utils::acl::resolved::Resolved::resolve(
+            &manifests,
+            capabilities,
+            tauri::utils::platform::Target::current(),
+        )
+        .expect("ACL resolves")
+    }
+
+    #[test]
+    fn app_commands_outside_the_allowlist_are_refused() {
+        let acl = built_acl();
+        // With an app manifest (`permissions/host.toml`), Tauri checks every app command
+        // against the access list and refuses ones no capability grants. Without it, every
+        // registered command could be called.
+        assert!(
+            acl.has_app_acl,
+            "Tauri does not check app commands: the app ACL manifest is missing"
+        );
+
+        // App commands are the entries without a `plugin:` prefix.
+        let mut granted: Vec<&str> = acl
+            .allowed_commands
+            .keys()
+            .map(String::as_str)
+            .filter(|name| !name.starts_with("plugin:"))
+            .collect();
+        granted.sort_unstable();
+        let registered = registered_commands(include_str!("mod.rs"));
+        let refused: Vec<_> = registered
+            .iter()
+            .filter(|c| !granted.contains(&c.as_str()))
+            .collect();
+        let extra: Vec<_> = granted
+            .iter()
+            .filter(|c| !registered.iter().any(|r| r == *c))
+            .collect();
+        assert!(
+            refused.is_empty() && extra.is_empty(),
+            "the default capability must grant exactly the registered commands: \
+             {refused:?} would be refused, {extra:?} are granted but not registered"
+        );
+
+        // Granted only to the main window's own (local) pages.
+        for name in &registered {
+            let grants = &acl.allowed_commands[name.as_str()];
+            assert!(
+                grants.iter().all(|grant| {
+                    grant.context == tauri::utils::acl::ExecutionContext::Local
+                        && grant.windows.iter().all(|w| w.as_str() == "main")
+                        && grant.webviews.is_empty()
+                }),
+                "{name} is granted beyond the main window"
+            );
+        }
+
+        for unlisted in ["add_gallery_item", "download_url", "not_a_command"] {
+            assert!(
+                !acl.allowed_commands.contains_key(unlisted),
+                "{unlisted} would be callable"
+            );
+        }
+    }
+
     #[test]
     fn removed_commands_stay_removed() {
         // Unused commands that let the webview write or delete files or job state, the

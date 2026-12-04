@@ -69,7 +69,11 @@ function comfy(partial: Partial<RuntimeInstall> = {}): RuntimeInstall {
 beforeEach(() => {
   cleanup()
   vi.clearAllMocks()
-  store.current!.setState({ runtimes: [], runtimeBusy: false })
+  store.current!.setState({
+    runtimes: [],
+    runtimeBusy: false,
+    comfyCrashed: false,
+  })
 })
 
 describe("RuntimeStartBanner", () => {
@@ -108,6 +112,24 @@ describe("RuntimeStartBanner", () => {
       s.getState().setRuntimes([comfy({ status: "starting" })])
     })
     expect(screen.queryByText("ComfyUI didn't start")).toBeNull()
+  })
+
+  it("names a crash after ComfyUI was running, not a failed start", () => {
+    const crash =
+      "ComfyUI stopped unexpectedly (exit code 0xC0000005).\n\nLog (C:/comfy/oga-comfyui.log):\nSegfault"
+    store.current!.setState({
+      runtimes: [comfy({ lastStartError: crash })],
+      comfyCrashed: true,
+    })
+    render(<RuntimeStartBanner />)
+    expect(screen.getByText("ComfyUI stopped unexpectedly")).toBeInTheDocument()
+    expect(screen.queryByText("ComfyUI didn't start")).toBeNull()
+    expect(
+      screen.getByText("ComfyUI stopped unexpectedly (exit code 0xC0000005).")
+    ).toBeInTheDocument()
+    // Nothing warms a crashed ComfyUI back into the same crash on its own.
+    expect(canAutoStartComfy(store.current!.getState().runtimes)).toBe(false)
+    expect(screen.getByRole("button", { name: "Start again" })).toBeEnabled()
   })
 
   it("reports a missing log instead of failing silently", async () => {

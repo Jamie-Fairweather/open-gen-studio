@@ -61,14 +61,14 @@ impl PipConstraints {
     }
 }
 
-fn site_packages(root: &Path) -> PathBuf {
+pub(super) fn site_packages(root: &Path) -> PathBuf {
     root.join("python_embeded")
         .join("Lib")
         .join("site-packages")
 }
 
 /// Portable kind actually extracted at `root` (pin marker), else the app's GPU choice.
-fn installed_kind(app: &AppHandle, root: &Path) -> Option<PortableKind> {
+pub(super) fn installed_kind(app: &AppHandle, root: &Path) -> Option<PortableKind> {
     super::paths::installed_portable_kind(root)
         .or_else(|| super::install::portable_kind_for_app(app).ok())
 }
@@ -135,7 +135,7 @@ pub fn verify_torch_cuda(app: &AppHandle, root: &Path) -> Result<(), String> {
         return Ok(());
     }
     // Same VC++ / DLL repair ComfyUI start uses, so a fixable DLL issue isn't fatal here.
-    super::process::ensure_torch_imports(app, root)?;
+    super::torch_probe::ensure_torch_imports(app, root)?;
     let output = crate::download::run_output(super::paths::command_portable_python(root)?.args([
         "-s",
         "-c",

@@ -1,3 +1,4 @@
+use super::os_process::{self, ComfyJob};
 use crate::comfy::paths::{ComfyInstance, ProcessState};
 use crate::db::RuntimeInstall;
 use crate::process_cmd;
@@ -6,13 +7,21 @@ use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{ExitStatus, Stdio};
 use std::sync::{Mutex, PoisonError, TryLockError};
 use std::time::Duration;
 use tauri::AppHandle;
 
 /// ComfyUI stdout/stderr log, written in the portable root on every spawn.
 pub const LOG_FILE_NAME: &str = "oga-comfyui.log";
+
+/// The log of the spawn before the current one. Each spawn moves the old log here instead of
+/// wiping it, so a crash log survives the restart that follows.
+pub const PREVIOUS_LOG_FILE_NAME: &str = "oga-comfyui.previous.log";
+
+/// PID of the running ComfyUI, in the portable root while it runs. If the app dies in a way
+/// the Job Object can't cover, the next launch finds the orphan by it.
+const PID_FILE_NAME: &str = "oga-comfyui.pid";
 
 /// Held for a whole start, preflight and spawn. Overlapping starts (the launch auto-start, a
 /// Generate, the Creator) queue here and then reuse the child the first one spawned, so the
@@ -42,23 +51,14 @@ pub fn stopped_since(processes: &Mutex<ProcessState>, stops_seen: u64) -> bool {
         .unwrap_or(true)
 }
 
-/// Spawn ComfyUI on a free port picked for this launch (or reuse the live child). Returns the
-/// start token for this process: pass it to [`is_current_start`] / [`stop_if_current`] from
-/// health-wait threads. [`wait_until_healthy`] then returns the port to talk to.
-///
-/// Slow: the preflight can install VC++ and Python deps and probes `import torch`, so never
-/// call this from a command on the main thread.
-pub fn start(
-    app: &AppHandle,
-    processes: &Mutex<ProcessState>,
-    runtime: &RuntimeInstall,
-) -> Result<u64, String> {
-    let stops_seen = stop_count(processes)?;
-    start_unless_stopped(app, processes, runtime, stops_seen)
-}
-
 /// [`start`] that gives up with [`START_STOPPED`] when ComfyUI was stopped after the caller
 /// read `stops_seen`, so a Stop pressed while the preflight runs is not undone by the spawn.
+/// Returns the start token for this process: pass it to [`is_current_start`] /
+/// [`stop_if_current`]. [`wait_until_healthy`] then returns the port to talk to.
+///
+/// Slow: the preflight can install VC++ and Python deps and probes `import torch` (once per
+/// install), so never call this from a command on the main thread. Callers outside this module
+/// go through `comfy::supervisor`, which also keeps the runtime row in step.
 pub fn start_unless_stopped(
     app: &AppHandle,
     processes: &Mutex<ProcessState>,
@@ -68,8 +68,8 @@ pub fn start_unless_stopped(
     start_serialized(
         processes,
         stops_seen,
-        || preflight(app, runtime),
-        |root, guard| spawn_locked(app, guard, runtime, &root),
+        || preflight(app, processes, runtime),
+        |root, guard| spawn_locked(app, guard, &root),
     )
 }
 
@@ -91,8 +91,8 @@ fn start_serialized<R>(
     {
         let mut guard = processes.lock().map_err(|e| e.to_string())?;
         // Already spawned (e.g. app auto-start) — callers wait for health.
-        if let Some(token) = live_start_token(&mut guard)? {
-            return Ok(token);
+        if child_alive_locked(&mut guard)? {
+            return Ok(guard.start_token);
         }
         if guard.stops != stops_seen {
             return Err(START_STOPPED.into());
@@ -111,26 +111,21 @@ fn start_serialized<R>(
     Ok(guard.start_token)
 }
 
-/// The current start token while the tracked child is still running; forgets an exited child.
-fn live_start_token(guard: &mut ProcessState) -> Result<Option<u64>, String> {
-    if let Some(child) = guard.child.as_mut() {
-        match child.try_wait() {
-            Ok(None) => return Ok(Some(guard.start_token)),
-            Ok(Some(_)) => guard.child = None,
-            Err(e) => return Err(e.to_string()),
-        }
-    }
-    Ok(None)
-}
-
 /// Checks and repairs before a spawn. Returns the portable root to run from.
-fn preflight(app: &AppHandle, runtime: &RuntimeInstall) -> Result<PathBuf, String> {
+fn preflight(
+    app: &AppHandle,
+    processes: &Mutex<ProcessState>,
+    runtime: &RuntimeInstall,
+) -> Result<PathBuf, String> {
     let stored_root = PathBuf::from(&runtime.install_path);
     if !stored_root.join("ComfyUI").join("main.py").is_file() {
         return Err("ComfyUI portable install is incomplete".into());
     }
     // Real tree behind any install-time junction (short path on deep data roots).
     let root = super::paths::process_portable_root(&stored_root);
+    // A ComfyUI left over from a session the Job Object couldn't cover still holds VRAM, the
+    // log and the DLLs below.
+    kill_orphan(processes, &root);
     super::paths::portable_python_exe(&root)?;
     super::paths::unblock_embedded_python(&root);
     super::vc_redist::ensure_vc_runtime(app, &root)?;
@@ -140,19 +135,15 @@ fn preflight(app: &AppHandle, runtime: &RuntimeInstall) -> Result<PathBuf, Strin
     // Keep shared model paths current (e.g. LLM for Prompt Tools / QwenVL).
     super::paths::write_extra_model_paths(&root, &super::paths::models_dir(app)?)?;
 
-    // Fail before spawn with an actionable message (WinError 126 / missing CUDA).
-    ensure_torch_imports(app, &root)?;
+    // Fail before spawn with an actionable message (WinError 126 / missing CUDA). Seconds
+    // long, so it runs again only when torch changed or a start failed.
+    super::torch_probe::ensure_torch_imports_once(app, &root)?;
     Ok(root)
 }
 
 /// Spawn ComfyUI from `root` on a free port and track it in `guard` (the caller holds the
 /// process lock).
-fn spawn_locked(
-    app: &AppHandle,
-    guard: &mut ProcessState,
-    runtime: &RuntimeInstall,
-    root: &Path,
-) -> Result<(), String> {
+fn spawn_locked(app: &AppHandle, guard: &mut ProcessState, root: &Path) -> Result<(), String> {
     let python = super::paths::portable_python_exe(root)?;
 
     super::paths::emit_progress(app, "start", "Starting runtime…");
@@ -170,7 +161,7 @@ fn spawn_locked(
         .ok_or("invalid ComfyUI input path")?
         .to_string();
 
-    let log_path = root.join(LOG_FILE_NAME);
+    let log_path = start_new_log(root);
     let log = OpenOptions::new()
         .create(true)
         .write(true)
@@ -214,17 +205,44 @@ fn spawn_locked(
         .current_dir(root)
         .env("PYTHONNOUSERSITE", "1")
         .env("PYTHONHOME", embed)
+        // The log is UTF-8 on every system code page, so the error tail we show reads right.
+        .env("PYTHONUTF8", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(log_err))
         .spawn()
         .map_err(|e| format!("failed to spawn ComfyUI: {e}"))?;
 
+    // Before ComfyUI starts any workers, so they land in the job too.
+    let job = match ComfyJob::adopt(&child) {
+        Ok(job) => Some(job),
+        Err(e) => {
+            log::warn!("ComfyUI runs without a job object (it may outlive a crash): {e}");
+            None
+        }
+    };
+    if let Err(e) = fs::write(root.join(PID_FILE_NAME), child.id().to_string()) {
+        log::warn!("could not record the ComfyUI PID: {e}");
+    }
+
     guard.child = Some(child);
-    guard.runtime_id = Some(runtime.id.clone());
+    guard.job = job;
     guard.instance = Some(ComfyInstance { port, input_dir });
-    guard.log_path = Some(log_path);
+    guard.root = Some(root.to_path_buf());
+    guard.last_exit = None;
     Ok(())
+}
+
+/// Move the last spawn's log aside (keeping one previous log) and return the path for the new
+/// one.
+fn start_new_log(root: &Path) -> PathBuf {
+    let log_path = root.join(LOG_FILE_NAME);
+    if log_path.is_file() {
+        if let Err(e) = fs::rename(&log_path, root.join(PREVIOUS_LOG_FILE_NAME)) {
+            log::warn!("could not keep the previous ComfyUI log: {e}");
+        }
+    }
+    log_path
 }
 
 /// A local port nothing is listening on right now, picked by the OS. Each launch gets its own,
@@ -238,70 +256,21 @@ fn pick_free_port() -> Result<u16, String> {
         .port())
 }
 
-/// Probe `import torch` so we surface WinError 126 before a long health timeout.
-pub(super) fn ensure_torch_imports(app: &AppHandle, root: &Path) -> Result<(), String> {
-    let cuda_driver_ok = crate::gpu::cuda_user_mode_driver_present();
-    match probe_torch_import(root) {
-        Ok(()) => Ok(()),
-        Err(err) if looks_like_missing_native_dll(&err) => {
-            super::paths::emit_progress(app, "start", "Repairing Visual C++ / torch DLLs…");
-            super::paths::unblock_embedded_python(root);
-            let _ = super::vc_redist::force_install_vc_redist(app, root);
-            super::vc_redist::ensure_vc_runtime(app, root)?;
-            super::paths::unblock_embedded_python(root);
-            if probe_torch_import(root).is_ok() {
-                return Ok(());
-            }
-            if !cuda_driver_ok {
-                return Err(format!(
-                    "NVIDIA CUDA driver not found in this Windows install \
-(missing nvcuda.dll / nvidia-smi).\n\n\
-Seeing the GPU name in Open Gen Studio is not enough on Hyper-V GPU-P — \
-install NVIDIA drivers inside the VM (guest), reboot, then Start again.\n\n\
-Underlying error: {err}"
-                ));
-            }
-            Err(format!(
-                "PyTorch failed to load (missing native DLL). {err}\n\n\
-Install the VC++ redistributable from https://aka.ms/vs/17/release/vc_redist.x64.exe \
-and confirm NVIDIA drivers are up to date, then Start again."
-            ))
-        }
-        Err(err) => Err(format!("PyTorch import failed: {err}")),
-    }
-}
-
-fn looks_like_missing_native_dll(err: &str) -> bool {
+/// True when a failed start's error (with its log tail) says ComfyUI couldn't bind its port:
+/// something else took the free port between our pick and ComfyUI's bind.
+pub fn looks_like_port_taken(err: &str) -> bool {
     let lower = err.to_ascii_lowercase();
-    lower.contains("winerror 126")
-        || lower.contains("the specified module could not be found")
-        || lower.contains("torch_python.dll")
-        || lower.contains("c10.dll")
-        || lower.contains("vcruntime")
+    lower.contains("10048")
+        || lower.contains("address already in use")
+        || lower.contains("only one usage of each socket address")
+        || lower.contains("error while attempting to bind")
 }
 
-fn probe_torch_import(root: &Path) -> Result<(), String> {
-    let output = super::paths::command_portable_python(root)?
-        .args(["-s", "-c", "import torch; print(torch.__version__)"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| format!("failed to probe torch: {e}"))?;
-    if output.status.success() {
-        return Ok(());
+/// Make the next start probe `import torch` again: after a failed start, torch may be why.
+pub fn forget_torch_probe(processes: &Mutex<ProcessState>) {
+    if let Some(root) = processes.lock().ok().and_then(|g| g.root.clone()) {
+        super::torch_probe::forget_probe(&root);
     }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let msg = if stderr.trim().is_empty() {
-        stdout.trim().to_string()
-    } else {
-        stderr.trim().to_string()
-    };
-    Err(if msg.is_empty() {
-        "import torch failed".into()
-    } else {
-        msg
-    })
 }
 
 /// Kill the tracked ComfyUI process. Also invalidates the current start token, so a health
@@ -325,10 +294,14 @@ pub fn stop_if_current(processes: &Mutex<ProcessState>, token: u64) -> Result<bo
 
 /// ComfyUI's stdout/stderr log for the last spawn this session (kept after a crash or stop).
 pub fn last_log_path(processes: &Mutex<ProcessState>) -> Option<PathBuf> {
-    processes.lock().ok().and_then(|g| g.log_path.clone())
+    processes
+        .lock()
+        .ok()
+        .and_then(|g| g.root.as_ref().map(|r| r.join(LOG_FILE_NAME)))
 }
 
-/// True while `token` (from [`start`]) is still the latest start and nothing stopped it since.
+/// True while `token` (from [`start_unless_stopped`]) is still the latest start and nothing
+/// stopped it since.
 pub fn is_current_start(processes: &Mutex<ProcessState>, token: u64) -> bool {
     processes
         .lock()
@@ -339,25 +312,61 @@ pub fn is_current_start(processes: &Mutex<ProcessState>, token: u64) -> bool {
 fn stop_locked(guard: &mut ProcessState) {
     guard.start_token = guard.start_token.wrapping_add(1);
     guard.stops = guard.stops.wrapping_add(1);
+    let job = guard.job.take();
     if let Some(mut child) = guard.child.take() {
-        // Comfy spawns worker children - kill the whole tree on Windows.
-        #[cfg(windows)]
-        {
-            let pid = child.id();
-            let _ = process_cmd::new("taskkill")
-                .args(["/PID", &pid.to_string(), "/T", "/F"])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = child.kill();
+        match &job {
+            // The job holds every worker ComfyUI started.
+            Some(job) => job.terminate(),
+            // Comfy spawns worker children - kill the whole tree.
+            None => os_process::kill_tree(child.id()),
         }
         let _ = child.wait();
     }
-    guard.runtime_id = None;
+    drop(job);
+    forget_pid_file(guard);
     guard.instance = None;
+    // Ended on purpose: not a crash to report.
+    guard.last_exit = None;
+}
+
+/// The child is gone: drop its PID file.
+fn forget_pid_file(guard: &ProcessState) {
+    if let Some(root) = &guard.root {
+        let _ = fs::remove_file(root.join(PID_FILE_NAME));
+    }
+}
+
+/// Kill a ComfyUI left running from an earlier session (found by the PID file under `root`),
+/// unless it is the child we track now. The PID only counts while that process still runs
+/// from under `root`, so a reused PID is never killed.
+pub fn kill_orphan(processes: &Mutex<ProcessState>, root: &Path) {
+    // Held while killing: a spawn (which writes a new PID file) can't slip in between.
+    let Ok(guard) = processes.lock() else {
+        return;
+    };
+    let ours = guard.child.as_ref().map(std::process::Child::id);
+    kill_recorded_pid(root, ours);
+}
+
+fn kill_recorded_pid(root: &Path, ours: Option<u32>) {
+    let pid_file = root.join(PID_FILE_NAME);
+    let Some(pid) = fs::read_to_string(&pid_file)
+        .ok()
+        .and_then(|s| s.trim().parse::<u32>().ok())
+    else {
+        return;
+    };
+    if Some(pid) == ours {
+        return;
+    }
+    let spellings = os_process::root_spellings(root);
+    let still_ours = os_process::process_image_path(pid)
+        .is_some_and(|exe| spellings.iter().any(|r| os_process::path_is_under(&exe, r)));
+    if still_ours {
+        log::warn!("stopping ComfyUI left over from an earlier session (PID {pid})");
+        os_process::kill_tree(pid);
+    }
+    let _ = fs::remove_file(&pid_file);
 }
 
 /// Kill orphaned `python.exe` processes whose executable lives under `root`
@@ -365,39 +374,15 @@ fn stop_locked(guard: &mut ProcessState) {
 /// Settings → Reinstall can delete the portable tree on Windows.
 ///
 /// `root` may be a junction or a canonical `\\?\C:\…` path; both it and the real
-/// `C:\…` folder behind it are matched, since that is what Windows reports.
-pub fn kill_portable_python(root: &std::path::Path) {
-    #[cfg(windows)]
-    {
-        let given = root.to_string_lossy().replace('/', "\\");
-        if given.is_empty() {
-            return;
-        }
-        let real = crate::app_paths::path_visible_outside_msix(root)
-            .to_string_lossy()
-            .replace('/', "\\");
-        // Escape single quotes for PowerShell single-quoted strings.
-        let prefixes = [given, real]
-            .iter()
-            .map(|p| format!("'{}'", p.replace('\'', "''")))
-            .collect::<Vec<_>>()
-            .join(",");
-        let script = format!(
-            "$roots = @({prefixes}); \
-             Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | \
-             Where-Object {{ $exe = $_.ExecutablePath; $exe -and ($roots | Where-Object {{ $exe.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }}) }} | \
-             ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}"
-        );
-        let _ = process_cmd::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-        std::thread::sleep(Duration::from_secs(1));
+/// `C:\…` folder behind it are matched (normalised), since that is what Windows reports.
+pub fn kill_portable_python(root: &Path) {
+    let pids = os_process::python_pids_under(&os_process::root_spellings(root));
+    for pid in &pids {
+        os_process::kill_tree(*pid);
     }
-    #[cfg(not(windows))]
-    {
-        let _ = root;
+    if !pids.is_empty() {
+        // Give Windows a moment to release the killed processes' file handles.
+        std::thread::sleep(Duration::from_secs(1));
     }
 }
 
@@ -466,12 +451,7 @@ fn reports_instance(stats: &Value, instance: &ComfyInstance) -> bool {
 }
 
 fn log_tail_hint(processes: &Mutex<ProcessState>) -> String {
-    let path = processes
-        .lock()
-        .ok()
-        .and_then(|g| g.log_path.clone())
-        .filter(|p| p.is_file());
-    let Some(path) = path else {
+    let Some(path) = last_log_path(processes).filter(|p| p.is_file()) else {
         return String::new();
     };
     match read_log_tail(&path, 2500) {
@@ -482,15 +462,18 @@ fn log_tail_hint(processes: &Mutex<ProcessState>) -> String {
     }
 }
 
+/// The last `max_bytes` of a log, decoded lossily: one stray byte (a non-UTF-8 code page, or a
+/// cut through a character) must not throw away the error tail.
 fn read_log_tail(path: &Path, max_bytes: u64) -> Result<String, String> {
     let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
     let len = file.metadata().map_err(|e| e.to_string())?.len();
     if len > max_bytes {
-        file.seek(SeekFrom::End(max_bytes as i64 * -1))
+        file.seek(SeekFrom::End(-(max_bytes as i64)))
             .map_err(|e| e.to_string())?;
     }
-    let mut buf = String::new();
-    file.read_to_string(&mut buf).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    let mut buf = String::from_utf8_lossy(&bytes).into_owned();
     // Drop a partial first line when we seeked mid-file.
     if len > max_bytes {
         if let Some(i) = buf.find('\n') {
@@ -545,14 +528,88 @@ fn child_alive_locked(guard: &mut ProcessState) -> Result<bool, String> {
     };
     match child.try_wait() {
         Ok(None) => Ok(true),
-        Ok(Some(_)) => {
+        Ok(Some(status)) => {
             guard.child = None;
-            guard.runtime_id = None;
             guard.instance = None;
-            // Keep log_path so wait_until_healthy can include the crash log.
+            guard.last_exit = Some(status);
+            // Closing the job ends any worker the dead process left behind.
+            guard.job = None;
+            forget_pid_file(guard);
+            // Keep `root` so error messages can include the crash log.
             Ok(false)
         }
         Err(e) => Err(e.to_string()),
+    }
+}
+
+/// What a watcher following one start sees.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Watch {
+    /// The process is still running.
+    Running,
+    /// Stopped or replaced on purpose (a Stop, a restart): nothing to report.
+    Replaced,
+    /// It ended on its own. [`exited_message`] says how.
+    Exited,
+}
+
+/// Claim the watch for start `token`. `false` when it is no longer the current start or
+/// another watcher already follows it.
+pub fn claim_watch(processes: &Mutex<ProcessState>, token: u64) -> bool {
+    let Ok(mut guard) = processes.lock() else {
+        return false;
+    };
+    if guard.start_token != token || guard.watched_token == Some(token) {
+        return false;
+    }
+    guard.watched_token = Some(token);
+    true
+}
+
+/// Check on start `token` for its watcher.
+///
+/// # Errors
+/// The process lock is poisoned, or the OS can't report the child's state.
+pub fn watch(processes: &Mutex<ProcessState>, token: u64) -> Result<Watch, String> {
+    let mut guard = processes.lock().map_err(|e| e.to_string())?;
+    // Stop and every spawn bump the token; an exit on its own leaves it.
+    if guard.start_token != token {
+        return Ok(Watch::Replaced);
+    }
+    Ok(if child_alive_locked(&mut guard)? {
+        Watch::Running
+    } else {
+        Watch::Exited
+    })
+}
+
+/// [`exited_message`] when our ComfyUI has ended on its own since it was spawned; `None` while
+/// it runs, or when a Stop ended it.
+pub fn crash_message(processes: &Mutex<ProcessState>) -> Option<String> {
+    let crashed = {
+        let mut guard = processes.lock().ok()?;
+        !child_alive_locked(&mut guard).ok()? && guard.last_exit.is_some()
+    };
+    crashed.then(|| exited_message(processes))
+}
+
+/// "ComfyUI stopped unexpectedly", with its exit code and the end of its log.
+pub fn exited_message(processes: &Mutex<ProcessState>) -> String {
+    let status = processes.lock().ok().and_then(|g| g.last_exit);
+    format!(
+        "ComfyUI stopped unexpectedly{}.{}",
+        describe_exit(status),
+        log_tail_hint(processes)
+    )
+}
+
+/// ` (exit code …)` for a known exit status. Windows crash codes read best in hex
+/// (`0xC0000005` is an access violation).
+fn describe_exit(status: Option<ExitStatus>) -> String {
+    match status.and_then(|s| s.code()) {
+        Some(code) if code < 0 => format!(" (exit code 0x{:08X})", code as u32),
+        Some(code) => format!(" (exit code {code})"),
+        None => String::new(),
     }
 }
 
@@ -698,6 +755,223 @@ mod tests {
         let token = processes.lock().unwrap().start_token;
         stop(&processes).unwrap();
         assert!(!is_current_start(&processes, token));
+    }
+
+    /// Process state as if start `token` had spawned `child` from `root`.
+    fn spawned(child: std::process::Child, root: Option<PathBuf>) -> (Mutex<ProcessState>, u64) {
+        let processes = Mutex::new(ProcessState::default());
+        let token = {
+            let mut g = processes.lock().unwrap();
+            g.child = Some(child);
+            g.root = root;
+            g.start_token += 1;
+            g.start_token
+        };
+        (processes, token)
+    }
+
+    fn tmp_root(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "ogs-comfy-proc-{name}-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn the_watcher_sees_a_crash_but_not_a_stop() {
+        let (processes, token) = spawned(long_running_child(), None);
+        assert!(claim_watch(&processes, token));
+        assert!(
+            !claim_watch(&processes, token),
+            "a second start sharing the spawn doesn't watch it again"
+        );
+        assert_eq!(watch(&processes, token).unwrap(), Watch::Running);
+
+        // ComfyUI dies on its own (out of memory, say).
+        {
+            let mut g = processes.lock().unwrap();
+            let child = g.child.as_mut().unwrap();
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+        assert_eq!(watch(&processes, token).unwrap(), Watch::Exited);
+        let message = crash_message(&processes).expect("an exit on its own is a crash");
+        assert!(
+            message.starts_with("ComfyUI stopped unexpectedly"),
+            "{message}"
+        );
+        // A Unix kill is a signal, not an exit code.
+        #[cfg(windows)]
+        assert!(message.contains("exit code"), "{message}");
+        assert!(!is_process_alive(&processes).unwrap());
+
+        // The user's Stop is not a crash.
+        let (processes, token) = spawned(long_running_child(), None);
+        assert!(claim_watch(&processes, token));
+        assert_eq!(crash_message(&processes), None, "still running");
+        stop(&processes).unwrap();
+        assert_eq!(watch(&processes, token).unwrap(), Watch::Replaced);
+        assert!(!claim_watch(&processes, token), "stale start");
+        assert_eq!(crash_message(&processes), None, "a Stop is not a crash");
+    }
+
+    #[test]
+    fn exit_codes_read_like_windows_reports_them() {
+        assert_eq!(describe_exit(None), "");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::ExitStatusExt;
+            assert_eq!(
+                describe_exit(Some(ExitStatus::from_raw(1))),
+                " (exit code 1)"
+            );
+            assert_eq!(
+                describe_exit(Some(ExitStatus::from_raw(0xC000_0005))),
+                " (exit code 0xC0000005)"
+            );
+        }
+    }
+
+    #[test]
+    fn a_crash_message_carries_the_log_tail() {
+        let root = tmp_root("crash-log");
+        fs::write(
+            root.join(LOG_FILE_NAME),
+            "loading model\ntorch.OutOfMemoryError: CUDA out of memory\n",
+        )
+        .unwrap();
+        let (processes, _) = spawned(long_running_child(), Some(root.clone()));
+        {
+            let mut g = processes.lock().unwrap();
+            let child = g.child.as_mut().unwrap();
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+        assert!(!is_process_alive(&processes).unwrap());
+        let message = exited_message(&processes);
+        assert!(message.contains("CUDA out of memory"), "{message}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_new_spawn_keeps_the_previous_log() {
+        let root = tmp_root("rotate");
+        fs::write(root.join(LOG_FILE_NAME), "Traceback: the crash\n").unwrap();
+        let log = start_new_log(&root);
+        assert_eq!(log, root.join(LOG_FILE_NAME));
+        assert!(!log.exists(), "the new spawn starts a fresh log");
+        assert_eq!(
+            fs::read_to_string(root.join(PREVIOUS_LOG_FILE_NAME)).unwrap(),
+            "Traceback: the crash\n"
+        );
+        // Only one previous log is kept.
+        fs::write(&log, "second run\n").unwrap();
+        start_new_log(&root);
+        assert_eq!(
+            fs::read_to_string(root.join(PREVIOUS_LOG_FILE_NAME)).unwrap(),
+            "second run\n"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_log_in_another_code_page_still_shows_its_tail() {
+        let root = tmp_root("lossy");
+        let path = root.join(LOG_FILE_NAME);
+        // cp1252 bytes ("ä", "–"): not valid UTF-8.
+        let bytes = b"start\nFehler: Datei \xe4 nicht gefunden \x96\nRuntimeError: boom\n";
+        fs::write(&path, bytes).unwrap();
+        let tail = read_log_tail(&path, 2500).unwrap();
+        assert!(tail.contains("RuntimeError: boom"), "{tail}");
+        // Seeking into the middle still yields the last whole lines.
+        let tail = read_log_tail(&path, 30).unwrap();
+        assert!(tail.contains("RuntimeError: boom"), "{tail}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_bind_failure_counts_as_a_taken_port() {
+        assert!(looks_like_port_taken(
+            "ComfyUI exited before becoming healthy on port 50123.\n\nLog:\nOSError: [Errno 10048] \
+             error while attempting to bind on address ('127.0.0.1', 50123): only one usage of \
+             each socket address (protocol/network address/port) is normally permitted"
+        ));
+        assert!(looks_like_port_taken(
+            "OSError: [Errno 98] Address already in use"
+        ));
+        assert!(!looks_like_port_taken(
+            "ComfyUI exited before becoming healthy.\n\nLog:\nModuleNotFoundError: torch"
+        ));
+    }
+
+    #[test]
+    fn stop_and_exit_drop_the_pid_file() {
+        let root = tmp_root("pid");
+        let (processes, _) = spawned(long_running_child(), Some(root.clone()));
+        fs::write(root.join(PID_FILE_NAME), "1").unwrap();
+        stop(&processes).unwrap();
+        assert!(!root.join(PID_FILE_NAME).exists());
+
+        let (processes, _) = spawned(long_running_child(), Some(root.clone()));
+        fs::write(root.join(PID_FILE_NAME), "1").unwrap();
+        {
+            let mut g = processes.lock().unwrap();
+            let child = g.child.as_mut().unwrap();
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+        assert!(!is_process_alive(&processes).unwrap());
+        assert!(!root.join(PID_FILE_NAME).exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_recorded_pid_from_elsewhere_is_never_killed() {
+        let root = tmp_root("foreign-pid");
+        // Some unrelated process now has the PID the file names (PID reuse).
+        let mut stranger = long_running_child();
+        fs::write(root.join(PID_FILE_NAME), stranger.id().to_string()).unwrap();
+        kill_orphan(&Mutex::new(ProcessState::default()), &root);
+        assert!(stranger.try_wait().unwrap().is_none(), "still running");
+        assert!(!root.join(PID_FILE_NAME).exists(), "the stale file is gone");
+        let _ = stranger.kill();
+        let _ = stranger.wait();
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_orphan_running_from_the_install_is_killed() {
+        let root = tmp_root("orphan");
+        // A stand-in "python.exe" that lives under the install root.
+        let system32 = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let exe = root.join("orphan.exe");
+        fs::copy(Path::new(&system32).join("System32").join("cmd.exe"), &exe).unwrap();
+        let mut orphan = process_cmd::new(&exe)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        fs::write(root.join(PID_FILE_NAME), orphan.id().to_string()).unwrap();
+
+        // Never our own live child.
+        let (processes, _) = spawned(long_running_child(), Some(root.clone()));
+        let ours = processes.lock().unwrap().child.as_ref().unwrap().id();
+        fs::write(root.join(PID_FILE_NAME), ours.to_string()).unwrap();
+        kill_orphan(&processes, &root);
+        assert!(is_process_alive(&processes).unwrap());
+        stop(&processes).unwrap();
+
+        // The leftover from an earlier session goes, spelled `\\?\` or not.
+        fs::write(root.join(PID_FILE_NAME), orphan.id().to_string()).unwrap();
+        let canonical = fs::canonicalize(&root).unwrap();
+        kill_orphan(&Mutex::new(ProcessState::default()), &canonical);
+        let status = orphan.wait().unwrap();
+        assert!(!status.success());
+        let _ = fs::remove_dir_all(&root);
     }
 
     /// ComfyUI's port before every launch got its own.

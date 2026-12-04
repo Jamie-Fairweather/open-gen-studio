@@ -1,8 +1,11 @@
 mod install;
 mod manager;
+mod os_process;
 mod paths;
 mod pip_guard;
 mod process;
+pub mod supervisor;
+mod torch_probe;
 mod vc_redist;
 
 #[allow(unused_imports)]
@@ -28,7 +31,7 @@ pub fn emit_runtime_progress(app: &tauri::AppHandle, stage: &str, message: &str)
 }
 #[allow(unused_imports)]
 pub use process::{
-    healthy_port, is_current_start, is_process_alive, kill_portable_python, last_log_path,
-    live_port, start, start_in_progress, start_unless_stopped, stop, stop_count, stop_if_current,
-    stopped_since, wait_until_healthy, LOG_FILE_NAME, START_STOPPED,
+    crash_message, healthy_port, is_process_alive, kill_orphan, kill_portable_python,
+    last_log_path, live_port, start_in_progress, stop, LOG_FILE_NAME, PREVIOUS_LOG_FILE_NAME,
+    START_STOPPED,
 };

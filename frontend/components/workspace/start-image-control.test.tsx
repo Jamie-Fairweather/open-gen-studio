@@ -249,8 +249,6 @@ describe("StartImageControl", () => {
     render(<StartImageControl {...controlProps()} onPasteImage={vi.fn()} />)
     await expectNoAxeViolations()
     cleanup()
-    await expectNoAxeViolations()
-    cleanup()
     render(
       <StartImageControl
         {...controlProps()}

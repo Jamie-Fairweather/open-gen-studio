@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { RECIPE_ARCHES } from "@/lib/arch"
 import {
   fillVariantRows,
-  looksLikeCivitai,
   newRow,
   parseTriggerWords,
 } from "./creator-lora-helpers"
@@ -19,14 +18,6 @@ describe("parseTriggerWords", () => {
       "glow",
     ])
     expect(parseTriggerWords("   ")).toEqual([])
-  })
-})
-
-describe("looksLikeCivitai", () => {
-  it("detects civitai hosts", () => {
-    expect(looksLikeCivitai("https://civitai.com/models/1")).toBe(true)
-    expect(looksLikeCivitai("https://civitai.red/models/1")).toBe(true)
-    expect(looksLikeCivitai("https://huggingface.co/x")).toBe(false)
   })
 })
 

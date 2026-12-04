@@ -7,12 +7,6 @@ export type VariantRow = {
   url: string
 }
 
-/** True for civitai.com or civitai.red URLs (page or download). */
-export function looksLikeCivitai(url: string): boolean {
-  const u = url.trim().toLowerCase()
-  return u.includes("civitai.com") || u.includes("civitai.red")
-}
-
 /** Trigger words typed as a comma-separated list: trimmed, blanks and repeats dropped. */
 export function parseTriggerWords(text: string): string[] {
   const words = text

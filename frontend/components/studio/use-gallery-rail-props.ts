@@ -24,6 +24,12 @@ export function useGalleryRailProps() {
       openImageToPrompt: s.openImageToPrompt,
       hasMore: s.galleryNext !== null,
       onLoadMore: s.loadMoreGallery,
+      filter: s.galleryFilter,
+      onFilterChange: s.setGalleryFilter,
+      onFavorite: s.handleFavoriteGalleryItems,
+      onDeleteMany: s.handleDeleteGalleryItems,
+      onExport: s.handleExportGalleryItems,
+      category: s.studioTab,
     }))
   )
   const tabGallery = useStudioSelector(selectTabGallery)

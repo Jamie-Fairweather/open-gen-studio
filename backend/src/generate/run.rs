@@ -10,7 +10,7 @@ use crate::generate::types::ComfyImageRef;
 use crate::generate::wait::{connect_comfy_ws, wait_for_outputs};
 use crate::gpu_jobs::CancelToken;
 use crate::ipc::{
-    GalleryMetadata, GalleryUpdated, GenerateBatch, GenerateParams, JobProgress, JobStage,
+    GalleryAdded, GalleryMetadata, GenerateBatch, GenerateParams, JobProgress, JobStage,
     UpscaleUpdated, GALLERY_METADATA_VERSION,
 };
 use serde_json::{json, Value};
@@ -353,7 +353,7 @@ pub fn run_generate(
         }
         match save_one(image) {
             Ok(item) => {
-                let _ = GalleryUpdated(item.clone()).emit(app);
+                let _ = GalleryAdded(item.clone()).emit(app);
                 saved.push(item);
             }
             Err(err) => {

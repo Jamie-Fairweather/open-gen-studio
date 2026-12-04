@@ -33,6 +33,7 @@ const cbs = await vi.hoisted(async () => {
     jobProgress: make(),
     jobQueue: make(),
     gallery: make(),
+    galleryAdd: make(),
     galleryDel: make(),
     loras: make(),
     loraProgress: make(),
@@ -69,6 +70,7 @@ vi.mock("@/lib/host", async () => {
     onJobProgress: cbs.jobProgress.on,
     onJobQueue: cbs.jobQueue.on,
     onGalleryUpdated: cbs.gallery.on,
+    onGalleryAdded: cbs.galleryAdd.on,
     onGalleryDeleted: cbs.galleryDel.on,
     onLorasUpdated: cbs.loras.on,
     onLoraProgress: cbs.loraProgress.on,
@@ -349,10 +351,15 @@ describe("registerHostListeners", () => {
       thumbnailPath: null,
       metadataJson: "{}",
       createdAt: 0,
+      favorite: false,
     }
+    // A rewrite of a row the list doesn't hold (e.g. a filter hides it) adds nothing.
     cbs.gallery.emit(gItem)
+    expect(store.getState().gallery).toHaveLength(0)
+    cbs.galleryAdd.emit(gItem)
     expect(store.getState().gallery[0].id).toBe("g1")
     cbs.gallery.emit({ ...gItem, path: "b.png" })
+    expect(store.getState().gallery[0].path).toBe("b.png")
     store.setState({ selectedGalleryId: "g1" })
     cbs.galleryDel.emit("g1")
     expect(store.getState().selectedGalleryId).toBeNull()
@@ -401,14 +408,15 @@ describe("registerHostListeners", () => {
 
     // default getStore path (uses mocked useStudioStore)
     const handles2 = registerHostListeners()
-    await vi.waitFor(() => expect(cbs.gallery.get()).toBeTruthy())
-    cbs.gallery.emit({
+    await vi.waitFor(() => expect(cbs.galleryAdd.get()).toBeTruthy())
+    cbs.galleryAdd.emit({
       id: "gx",
       path: "x.png",
       jobId: null,
       thumbnailPath: null,
       metadataJson: "{}",
       createdAt: 0,
+      favorite: false,
     })
     expect(useStudioStore.getState().gallery.some((g) => g.id === "gx")).toBe(
       true

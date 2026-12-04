@@ -23,6 +23,9 @@ export type {
   EnsureOpts,
   EnsureResult,
   EnsureStatus,
+  GalleryBlueprint,
+  GalleryExport,
+  GalleryFilter,
   GalleryItem,
   GalleryMetadata,
   GalleryPage,
@@ -85,12 +88,16 @@ export {
   packThumbnailSrc,
   listGallery,
   GALLERY_PAGE_SIZE,
-  deleteGalleryItem,
+  deleteGalleryItems,
+  setGalleryFavorite,
+  listGalleryBlueprints,
+  exportGalleryItems,
   revealGalleryItem,
   copyGalleryImageToClipboard,
 } from "./host/gallery"
 
 export {
+  onGalleryAdded,
   onGalleryDeleted,
   onJobsUpdated,
   onGalleryUpdated,

@@ -88,6 +88,7 @@ describe("ImageToPromptPanel", () => {
           thumbnailPath: "/t.png",
           metadataJson: "{}",
           createdAt: 0,
+          favorite: false,
         },
         {
           id: "g2",
@@ -96,6 +97,7 @@ describe("ImageToPromptPanel", () => {
           thumbnailPath: null,
           metadataJson: "{}",
           createdAt: 0,
+          favorite: false,
         },
       ],
       imageToPrompt: {
@@ -404,6 +406,7 @@ describe("ImageToPromptPanel", () => {
           thumbnailPath: null,
           metadataJson: "{}",
           createdAt: 0,
+          favorite: false,
         },
       ],
       imageToPrompt: {

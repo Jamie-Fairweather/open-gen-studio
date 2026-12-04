@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import type { GalleryItem } from "@/lib/host"
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -9,6 +10,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }))
 
 import { GalleryPanel } from "./gallery-panel"
+import { SEARCH_DEBOUNCE_MS } from "./gallery-toolbar"
 
 /** Matches the fallback tile edge (9rem) plus the grid gap, used when jsdom measures 0. */
 const ROW_PX = 144 + 8
@@ -21,6 +23,7 @@ function rows(count: number, from = 0): GalleryItem[] {
     thumbnailPath: `thumb-g${from + i}.png`,
     metadataJson: JSON.stringify({ prompt: `p${from + i}` }),
     createdAt: 0,
+    favorite: false,
   }))
 }
 
@@ -324,5 +327,245 @@ describe("GalleryPanel highlight", () => {
     fireEvent.click(tileButtons(container)[0]!)
     expect(onSelect).toHaveBeenCalledWith("g0")
     expect(onSelect).not.toHaveBeenCalledWith(null)
+  })
+})
+
+/** Bulk actions, so the rail offers multi-select. */
+function bulk(extra: Record<string, unknown> = {}) {
+  return {
+    onFavorite: vi.fn(),
+    onDeleteMany: vi.fn(),
+    onExport: vi.fn(),
+    ...extra,
+  }
+}
+
+const pickBoxes = () =>
+  screen.getAllByRole("checkbox", { name: "Select image" })
+
+describe("GalleryPanel multi-select", () => {
+  it("has no pick boxes or selection bar without bulk actions", () => {
+    render(panel(rows(3)))
+    expect(screen.queryByRole("checkbox")).toBeNull()
+    expect(screen.queryByRole("toolbar")).toBeNull()
+  })
+
+  it("picks with the tile box, then plain clicks pick instead of selecting", () => {
+    const onSelect = vi.fn()
+    const actions = bulk()
+    const { container } = render(panel(rows(4), { onSelect, ...actions }))
+
+    fireEvent.click(pickBoxes()[1]!)
+    expect(pickBoxes()[1]).toHaveAttribute("aria-checked", "true")
+    expect(screen.getByText("1 selected")).toBeInTheDocument()
+
+    fireEvent.click(tileButtons(container)[3]!)
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(screen.getByText("2 selected")).toBeInTheDocument()
+    // Clicking a picked tile drops it.
+    fireEvent.click(tileButtons(container)[3]!)
+    expect(screen.getByText("1 selected")).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: "Done selecting" }))
+    expect(screen.queryByRole("toolbar")).toBeNull()
+    fireEvent.click(tileButtons(container)[0]!)
+    expect(onSelect).toHaveBeenCalledWith("g0")
+  })
+
+  it("Ctrl-click picks one more; Shift-click picks the run from the last click", () => {
+    const actions = bulk()
+    const { container } = render(panel(rows(6), actions))
+    const tiles = () => tileButtons(container)
+
+    fireEvent.click(tiles()[1]!, { ctrlKey: true })
+    fireEvent.click(tiles()[4]!, { shiftKey: true })
+    expect(screen.getByText("4 selected")).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete selected" }))
+    expect(actions.onDeleteMany).toHaveBeenCalledWith(["g1", "g2", "g3", "g4"])
+    // The picks are spent once the delete is sent.
+    expect(screen.queryByRole("toolbar")).toBeNull()
+  })
+
+  it("Shift-click runs from the image last shown on stage", () => {
+    const actions = bulk()
+    const onSelect = vi.fn()
+    const { container } = render(panel(rows(5), { onSelect, ...actions }))
+    fireEvent.click(tileButtons(container)[3]!)
+    fireEvent.click(tileButtons(container)[1]!, { shiftKey: true })
+    fireEvent.click(screen.getByRole("button", { name: "Export to folder" }))
+    expect(actions.onExport).toHaveBeenCalledWith(["g1", "g2", "g3"])
+  })
+
+  it("stars every pick, or unstars them when all are favourites", () => {
+    const actions = bulk()
+    const items = rows(3)
+    items[0] = { ...items[0]!, favorite: true }
+    const { container } = render(panel(items, actions))
+    fireEvent.click(tileButtons(container)[0]!, { ctrlKey: true })
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove from favourites" })
+    )
+    expect(actions.onFavorite).toHaveBeenLastCalledWith(["g0"], false)
+
+    fireEvent.click(tileButtons(container)[1]!, { ctrlKey: true })
+    fireEvent.click(screen.getByRole("button", { name: "Add to favourites" }))
+    expect(actions.onFavorite).toHaveBeenLastCalledWith(["g0", "g1"], true)
+  })
+
+  it("Ctrl+A picks every image, Delete takes them all, Escape clears", () => {
+    const actions = bulk()
+    const onDelete = vi.fn()
+    const { container } = render(panel(rows(3), { onDelete, ...actions }))
+    const first = tileButtons(container)[0]!
+    act(() => first.focus())
+
+    fireEvent.keyDown(first, { key: "a", ctrlKey: true })
+    expect(screen.getByText("3 selected")).toBeInTheDocument()
+    fireEvent.keyDown(first, { key: "Escape" })
+    expect(screen.queryByRole("toolbar")).toBeNull()
+
+    fireEvent.keyDown(first, { key: "a", metaKey: true })
+    fireEvent.keyDown(first, { key: "Delete" })
+    expect(actions.onDeleteMany).toHaveBeenCalledWith(["g0", "g1", "g2"])
+    expect(onDelete).not.toHaveBeenCalled()
+  })
+
+  it("drops picks whose images leave the list", () => {
+    const actions = bulk()
+    const items = rows(3)
+    const { container, rerender } = render(panel(items, actions))
+    fireEvent.click(tileButtons(container)[0]!, { ctrlKey: true })
+    fireEvent.click(tileButtons(container)[1]!, { ctrlKey: true })
+    rerender(panel(items.slice(1), actions))
+    expect(screen.getByText("1 selected")).toBeInTheDocument()
+  })
+
+  it("stars one image from its tile", () => {
+    const actions = bulk()
+    const items = rows(2)
+    items[1] = { ...items[1]!, favorite: true }
+    render(panel(items, actions))
+    const stars = screen.getAllByRole("button", { name: "Favourite" })
+    expect(stars.map((s) => s.getAttribute("aria-pressed"))).toEqual([
+      "false",
+      "true",
+    ])
+    fireEvent.click(stars[0]!)
+    expect(actions.onFavorite).toHaveBeenCalledWith(["g0"], true)
+    fireEvent.click(stars[1]!)
+    expect(actions.onFavorite).toHaveBeenLastCalledWith(["g1"], false)
+  })
+})
+
+describe("GalleryPanel search and filters", () => {
+  it("searches once typing pauses, and Enter searches at once", () => {
+    vi.useFakeTimers()
+    try {
+      const onFilterChange = vi.fn()
+      render(
+        panel(rows(2), { onFilterChange, filter: { favoritesOnly: true } })
+      )
+      const box = screen.getByRole("searchbox", { name: "Search prompts" })
+      fireEvent.change(box, { target: { value: "ca" } })
+      fireEvent.change(box, { target: { value: "cat" } })
+      expect(onFilterChange).not.toHaveBeenCalled()
+      act(() => {
+        vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS)
+      })
+      // One search, keeping the other filters.
+      expect(onFilterChange).toHaveBeenCalledTimes(1)
+      expect(onFilterChange).toHaveBeenCalledWith({
+        favoritesOnly: true,
+        query: "cat",
+      })
+
+      fireEvent.change(box, { target: { value: "dog" } })
+      fireEvent.keyDown(box, { key: "Enter" })
+      expect(onFilterChange).toHaveBeenLastCalledWith({
+        favoritesOnly: true,
+        query: "dog",
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("empties the search box when the filters are cleared, without searching again", () => {
+    vi.useFakeTimers()
+    try {
+      const onFilterChange = vi.fn()
+      const { rerender } = render(
+        panel([], { onFilterChange, filter: { query: "zzz" } })
+      )
+      const box = screen.getByRole("searchbox", { name: "Search prompts" })
+      expect(box).toHaveValue("zzz")
+      // "Clear filters" in the empty state goes straight to the store.
+      rerender(panel([], { onFilterChange, filter: {} }))
+      expect(box).toHaveValue("")
+      act(() => {
+        vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS * 2)
+      })
+      expect(onFilterChange).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("toggles favourites only", () => {
+    const onFilterChange = vi.fn()
+    render(panel(rows(2), { onFilterChange }))
+    fireEvent.click(screen.getByRole("button", { name: "Favourites only" }))
+    expect(onFilterChange).toHaveBeenCalledWith({ favoritesOnly: true })
+  })
+
+  it("says when nothing matches and clears every filter", () => {
+    const onFilterChange = vi.fn()
+    render(panel([], { onFilterChange, filter: { query: "zzz" } }))
+    expect(screen.getByText("No images match.")).toBeInTheDocument()
+    const clears = screen.getAllByRole("button", { name: "Clear filters" })
+    fireEvent.click(clears.at(-1)!)
+    expect(onFilterChange).toHaveBeenCalledWith({})
+  })
+
+  it("shows the plain empty shelf when nothing is filtered", () => {
+    render(panel([], { onFilterChange: vi.fn() }))
+    expect(screen.getByText(/Generate something/)).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull()
+  })
+
+  it("loads the gallery's Blueprints for this tab when the menu opens", async () => {
+    const onFilterChange = vi.fn()
+    const loadBlueprints = vi.fn(async () => [
+      { id: "flux", name: "Flux", category: "image", count: 3 },
+      { id: "wan", name: "Wan", category: "video", count: 1 },
+    ])
+    const user = userEvent.setup()
+    render(
+      panel(rows(2), { onFilterChange, loadBlueprints, category: "image" })
+    )
+    await user.click(
+      screen.getByRole("combobox", { name: "Filter by Blueprint" })
+    )
+    await waitFor(() => expect(loadBlueprints).toHaveBeenCalled())
+    const option = await screen.findByRole("option", { name: "Flux (3)" })
+    expect(screen.queryByRole("option", { name: "Wan (1)" })).toBeNull()
+    await user.click(option)
+    expect(onFilterChange).toHaveBeenCalledWith({ blueprintId: "flux" })
+  })
+
+  it("filters by a date range from the menu", async () => {
+    const user = userEvent.setup()
+    const onFilterChange = vi.fn()
+    render(panel(rows(2), { onFilterChange }))
+    await user.click(screen.getByRole("combobox", { name: "Filter by date" }))
+    await user.click(await screen.findByRole("option", { name: "Today" }))
+    const midnight = new Date()
+    midnight.setHours(0, 0, 0, 0)
+    expect(onFilterChange).toHaveBeenCalledWith({
+      range: "today",
+      since: midnight.getTime() / 1000,
+      until: null,
+    })
   })
 })

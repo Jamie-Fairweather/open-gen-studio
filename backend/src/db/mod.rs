@@ -21,8 +21,9 @@ use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub use types::{
-    DownloadJobRow, DownloadKind, DownloadStatus, DownloadStepKind, DownloadStepRow, GalleryItem,
-    Job, JobKind, JobStatus, PageCursor, RuntimeInstall, RuntimeInstallState, RuntimeStatus,
+    DownloadJobRow, DownloadKind, DownloadStatus, DownloadStepKind, DownloadStepRow,
+    GalleryBlueprint, GalleryFilter, GalleryItem, Job, JobKind, JobStatus, PageCursor,
+    RuntimeInstall, RuntimeInstallState, RuntimeStatus,
 };
 
 pub struct Db {

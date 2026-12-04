@@ -1,20 +1,27 @@
 "use client"
 
 import {
+  CheckIcon,
   ClipboardIcon,
+  FolderDownIcon,
   FolderOpenIcon,
   ImageIcon,
+  ListChecksIcon,
   SlidersHorizontalIcon,
+  StarIcon,
   Trash2Icon,
   TypeIcon,
+  XIcon,
 } from "lucide-react"
 import {
   memo,
+  useCallback,
   useEffect,
   useId,
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent,
   type ReactNode,
 } from "react"
 import {
@@ -24,10 +31,25 @@ import {
   SIDE_RAIL_WIDTH,
 } from "@/components/shell"
 import { Button } from "@/components/ui/button"
+import { Toggle } from "@/components/ui/toggle"
 import { WithTooltip } from "@/components/ui/tooltip"
-import { gallerySrc, parseGalleryRecipe, type GalleryItem } from "@/lib/host"
+import {
+  NO_GALLERY_FILTER,
+  isGalleryFiltered,
+  type GalleryView,
+} from "@/lib/gallery-filter"
+import {
+  gallerySrc,
+  parseGalleryRecipe,
+  type GalleryBlueprint,
+  type GalleryItem,
+} from "@/lib/host"
 import { useVirtualGrid } from "@/hooks/use-virtual-grid"
 import { cn } from "@/lib/utils"
+import { GalleryToolbar } from "./gallery-toolbar"
+
+/** How a tile click acts: show it on stage, add or drop it from the picks, or pick a run. */
+type TileClick = "select" | "toggle" | "range"
 
 type GalleryPanelProps = {
   open: boolean
@@ -52,6 +74,19 @@ type GalleryPanelProps = {
   livePreviewSrc?: string | null
   followLive?: boolean
   onSelectLive?: () => void
+  /** What the list is narrowed to. The search and filter bar shows with `onFilterChange`. */
+  filter?: GalleryView
+  onFilterChange?: (filter: GalleryView) => void
+  /** Blueprints the gallery holds images from, for the Blueprint filter. */
+  loadBlueprints?: () => Promise<GalleryBlueprint[]>
+  /** The tab's category (`image`, `video`, `audio`): the Blueprint filter offers only its own. */
+  category?: string
+  /** Star or unstar images. Pass a stable function (a store action). */
+  onFavorite?: (ids: string[], favorite: boolean) => void | Promise<void>
+  /** Delete the picked images together; the store owns the Undo toast. */
+  onDeleteMany?: (ids: string[]) => void
+  /** Copy the picked images to a folder the user chooses. */
+  onExport?: (ids: string[]) => void | Promise<void>
 }
 
 type GalleryTileProps = {
@@ -61,12 +96,19 @@ type GalleryTileProps = {
   /** Accessible name, from the image's prompt. */
   label: string
   selected: boolean
+  /** In the multi-select picks. */
+  picked: boolean
+  /** The rail offers multi-select (it has bulk actions): show the pick box. */
+  pickable: boolean
+  /** Multi-select is on: clicks pick instead of showing on stage. */
+  picking: boolean
   /** The grid's one tab stop; its action buttons are tabbable too. */
   tabbable: boolean
   canReusePrompt: boolean
   canReuseSettings: boolean
-  onSelect: (id: string | null) => void
+  onClick: (id: string, how: TileClick) => void
   onFocusCell: (id: string) => void
+  onFavorite?: (ids: string[], favorite: boolean) => void | Promise<void>
   onDelete: (id: string) => void
   onCopy: (id: string) => void | Promise<void>
   onReusePrompt: (item: GalleryItem) => void
@@ -92,6 +134,13 @@ const TILE_FOCUS_RING =
 const TILE_ACTIONS_VISIBLE =
   "opacity-0 transition-opacity group-hover:opacity-100 group-has-focus-visible:opacity-100"
 
+/** How a click with these keys acts on a tile: Shift picks a run, Ctrl/Cmd one more. */
+function clickKind(e: MouseEvent): TileClick {
+  if (e.shiftKey) return "range"
+  if (e.ctrlKey || e.metaKey) return "toggle"
+  return "select"
+}
+
 /** Focus the main button of the tile at grid position `index`, if it is rendered. */
 function focusCell(grid: HTMLElement | null, index: number) {
   grid?.querySelector<HTMLElement>(`[data-cell-index="${index}"]`)?.focus()
@@ -112,11 +161,15 @@ const GalleryTile = memo(function GalleryTile({
   index,
   label,
   selected,
+  picked,
+  pickable,
+  picking,
   tabbable,
   canReusePrompt,
   canReuseSettings,
-  onSelect,
+  onClick,
   onFocusCell,
+  onFavorite,
   onDelete,
   onCopy,
   onReusePrompt,
@@ -140,7 +193,7 @@ const GalleryTile = memo(function GalleryTile({
         data-cell-index={index}
         tabIndex={tabbable ? 0 : -1}
         // Selecting again keeps it on stage; a second click used to empty the stage.
-        onClick={() => onSelect(item.id)}
+        onClick={(e) => onClick(item.id, clickKind(e))}
         onFocus={() => onFocusCell(item.id)}
         className="absolute inset-0 outline-none"
         aria-label={label}
@@ -162,6 +215,54 @@ const GalleryTile = memo(function GalleryTile({
           aria-hidden
           className="pointer-events-none absolute inset-0 z-10 rounded-lg border-2 border-primary shadow-[inset_0_0_0_1px_rgba(0,0,0,0.35)]"
         />
+      ) : null}
+      {picked ? (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-0 z-10 rounded-lg bg-primary/25 ring-2 ring-primary ring-inset"
+        />
+      ) : null}
+      {pickable ? (
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={picked}
+          aria-label="Select image"
+          tabIndex={actionTabIndex}
+          onClick={(e) => onClick(item.id, e.shiftKey ? "range" : "toggle")}
+          className={cn(
+            "absolute start-1.5 top-1.5 z-20 flex size-5 items-center justify-center rounded-md border-2 shadow-md outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            picked
+              ? "border-primary bg-primary text-primary-foreground"
+              : "border-white/90 bg-black/35 text-transparent",
+            !picking && !picked && TILE_ACTIONS_VISIBLE
+          )}
+        >
+          <CheckIcon className="size-3.5" strokeWidth={3} />
+        </button>
+      ) : null}
+      {onFavorite ? (
+        <WithTooltip
+          label={item.favorite ? "Remove from favourites" : "Add to favourites"}
+        >
+          <Button
+            type="button"
+            size="icon-xs"
+            variant="default"
+            className={cn(
+              "absolute end-1.5 top-1.5 z-20 rounded-md shadow-md",
+              !item.favorite && TILE_ACTIONS_VISIBLE
+            )}
+            tabIndex={actionTabIndex}
+            onClick={() => void onFavorite([item.id], !item.favorite)}
+            aria-label="Favourite"
+            aria-pressed={item.favorite}
+          >
+            <StarIcon
+              className={cn(item.favorite && "fill-warning text-warning")}
+            />
+          </Button>
+        </WithTooltip>
       ) : null}
       <div
         className={cn(
@@ -234,7 +335,9 @@ const GalleryTile = memo(function GalleryTile({
           size="icon-xs"
           variant="destructive"
           className={cn(
-            "absolute end-1.5 top-1.5 z-20 rounded-md shadow-md",
+            "absolute end-1.5 z-20 rounded-md shadow-md",
+            // Under the star when there is one.
+            onFavorite ? "top-9 sm:top-8.5" : "top-1.5",
             TILE_ACTIONS_VISIBLE
           )}
           tabIndex={actionTabIndex}
@@ -364,8 +467,42 @@ function useLoadMoreAtEnd(
   }, [nearEnd, hasMore, cellCount, onLoadMore, loadedPages])
 }
 
+const NO_PICKS: ReadonlySet<string> = new Set()
+
+/** A labelled icon button for the selection bar. */
+function PickAction({
+  label,
+  onClick,
+  disabled,
+  destructive,
+  children,
+}: {
+  label: string
+  onClick: () => void
+  disabled?: boolean
+  destructive?: boolean
+  children: ReactNode
+}) {
+  return (
+    <WithTooltip label={label}>
+      <Button
+        type="button"
+        size="icon-sm"
+        variant={destructive ? "destructive-outline" : "ghost"}
+        disabled={disabled}
+        onClick={onClick}
+        aria-label={label}
+      >
+        {children}
+      </Button>
+    </WithTooltip>
+  )
+}
+
 /**
- * Right-rail gallery: select, reuse, copy, delete, and optional Live follow tile.
+ * Right-rail gallery: search and filters, select, reuse, copy, favourite, delete, and an
+ * optional Live follow tile. Several images can be picked (the Select button, Ctrl/Cmd or
+ * Shift click, Ctrl+A) for a bulk favourite, export or delete.
  * Only the rows near the viewport mount, and older pages load as the end comes into view.
  * The grid is one Tab stop (roving focus): arrows move through it, Delete deletes.
  */
@@ -387,6 +524,13 @@ export function GalleryPanel({
   livePreviewSrc = null,
   followLive = false,
   onSelectLive,
+  filter = NO_GALLERY_FILTER,
+  onFilterChange,
+  loadBlueprints,
+  category,
+  onFavorite,
+  onDeleteMany,
+  onExport,
 }: GalleryPanelProps) {
   const live = showLive && onSelectLive ? 1 : 0
   const cellCount = items.length + live
@@ -404,6 +548,56 @@ export function GalleryPanel({
   // The tile deleted from the keyboard: focus takes its place once it has left the list.
   const focusAfterDelete = useRef<{ id: string; at: number } | null>(null)
 
+  // Multi-select. Picks of images no longer listed (deleted, filtered out) drop away.
+  const canPick = Boolean(onDeleteMany || onExport || onFavorite)
+  const [picks, setPicks] = useState<ReadonlySet<string>>(NO_PICKS)
+  const [selectMode, setSelectMode] = useState(false)
+  // Shift-click picks the run from the last tile clicked.
+  const anchor = useRef<string | null>(null)
+  const pickedItems =
+    picks.size === 0 ? [] : items.filter((item) => picks.has(item.id))
+  const picked = pickedItems.map((item) => item.id)
+  const picking = canPick && (selectMode || picked.length > 0)
+  const allFavorite =
+    pickedItems.length > 0 && pickedItems.every((item) => item.favorite)
+
+  const clearPicks = () => {
+    setPicks(NO_PICKS)
+    setSelectMode(false)
+    anchor.current = null
+  }
+  const pickAll = () => setPicks(new Set(items.map((item) => item.id)))
+
+  // One stable handler for every tile (memoised tiles skip re-rendering). It changes
+  // only when picking starts or stops, or the list itself changes.
+  const onTileClick = useCallback(
+    (id: string, how: TileClick) => {
+      if (how === "select" && !picking) {
+        anchor.current = id
+        onSelect(id)
+        return
+      }
+      if (!canPick) return
+      const from = anchor.current
+      const a = from === null ? -1 : items.findIndex((x) => x.id === from)
+      const b = items.findIndex((x) => x.id === id)
+      if (how === "range" && a >= 0 && b >= 0) {
+        const run = items.slice(Math.min(a, b), Math.max(a, b) + 1)
+        setPicks((prev) => new Set([...prev, ...run.map((x) => x.id)]))
+        return
+      }
+      anchor.current = id
+      setPicks((prev) => {
+        const next = new Set(prev)
+        if (next.has(id)) next.delete(id)
+        else next.add(id)
+        return next
+      })
+    },
+    [picking, canPick, items, onSelect]
+  )
+
+  const filtered = isGalleryFiltered(filter)
   const empty = items.length === 0 && !showLive
   // The stage shows Live while following it; otherwise the selected image, even
   // when following a generate that has finished (its image is now on stage).
@@ -438,7 +632,24 @@ export function GalleryPanel({
   }, [items, cellCount])
 
   // Arrows move focus and what the stage shows; Delete deletes (the store owns Undo).
+  // Ctrl/Cmd+A picks every loaded image; Escape drops the picks.
   const onGridKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (
+      canPick &&
+      (e.ctrlKey || e.metaKey) &&
+      !e.altKey &&
+      e.key.toLowerCase() === "a"
+    ) {
+      e.preventDefault()
+      pickAll()
+      return
+    }
+    if (e.key === "Escape" && picking) {
+      e.preventDefault()
+      e.stopPropagation()
+      clearPicks()
+      return
+    }
     const raw = (e.target as HTMLElement).dataset.cellIndex
     if (raw === undefined || e.altKey || e.ctrlKey || e.metaKey) return
     const at = Number(raw)
@@ -457,8 +668,10 @@ export function GalleryPanel({
       const next = at + delta
       if (next < 0 || next >= cellCount) return
       const id = cellId(next)
-      if (id !== LIVE_CELL) onSelect(id)
-      else if (!followLive) onSelectLive?.()
+      if (id !== LIVE_CELL) {
+        anchor.current = id
+        onSelect(id)
+      } else if (!followLive) onSelectLive?.()
       // One row away at most, so it is rendered (overscan keeps rows around).
       focusCell(gridRef.current, next)
       return
@@ -467,7 +680,13 @@ export function GalleryPanel({
       e.preventDefault()
       const id = cellId(at)
       focusAfterDelete.current = { id, at }
-      onDelete(id)
+      // With images picked, Delete takes all of them.
+      if (picking && picked.length > 0 && onDeleteMany) {
+        onDeleteMany(picked)
+        clearPicks()
+      } else {
+        onDelete(id)
+      }
     }
   }
 
@@ -495,11 +714,15 @@ export function GalleryPanel({
         index={i}
         label={tileLabel(recipe?.prompt)}
         selected={!liveOnStage && selectedId === item.id}
+        picked={picks.has(item.id)}
+        pickable={canPick}
+        picking={picking}
         tabbable={i === tabStop}
         canReusePrompt={Boolean(recipe?.prompt)}
         canReuseSettings={recipe != null}
-        onSelect={onSelect}
+        onClick={onTileClick}
         onFocusCell={setRovingId}
+        onFavorite={onFavorite}
         onDelete={onDelete}
         onCopy={onCopy}
         onReusePrompt={onReusePrompt}
@@ -516,8 +739,48 @@ export function GalleryPanel({
         count={hasMore ? `${items.length}+` : items.length}
         action={<RevealInExplorerButton onReveal={onReveal} />}
       />
+      {onFilterChange ? (
+        <GalleryToolbar
+          filter={filter}
+          onChange={onFilterChange}
+          loadBlueprints={loadBlueprints}
+          category={category}
+          trailing={
+            canPick ? (
+              <WithTooltip label="Select images">
+                <Toggle
+                  size="sm"
+                  variant="outline"
+                  aria-label="Select images"
+                  pressed={picking}
+                  onPressedChange={(pressed) => {
+                    if (pressed) setSelectMode(true)
+                    else clearPicks()
+                  }}
+                >
+                  <ListChecksIcon />
+                </Toggle>
+              </WithTooltip>
+            ) : null
+          }
+        />
+      ) : null}
       <SideRailBody>
-        {empty ? (
+        {empty && filtered ? (
+          <div className="flex flex-col items-center gap-2 px-1 py-16 text-center text-sm text-muted-foreground">
+            <p>No images match.</p>
+            {onFilterChange ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => onFilterChange(NO_GALLERY_FILTER)}
+              >
+                Clear filters
+              </Button>
+            ) : null}
+          </div>
+        ) : empty ? (
           <p className="px-1 py-16 text-center text-sm text-muted-foreground">
             Generate something to fill this shelf.
           </p>
@@ -526,6 +789,9 @@ export function GalleryPanel({
           <div className="py-1">
             <p id={hintId} className="sr-only">
               Arrow keys move between images. Delete deletes one.
+              {canPick
+                ? " Ctrl+A selects them all; Escape clears the selection."
+                : ""}
             </p>
             <div
               ref={attach}
@@ -548,6 +814,61 @@ export function GalleryPanel({
           </div>
         )}
       </SideRailBody>
+      {picking ? (
+        <div
+          role="toolbar"
+          aria-label="Selected images"
+          className="flex shrink-0 items-center gap-1 border-t border-border px-3 py-2"
+        >
+          <p
+            aria-live="polite"
+            className="min-w-0 flex-1 truncate text-sm text-foreground"
+          >
+            {picked.length === 0 ? "Pick images" : `${picked.length} selected`}
+          </p>
+          <PickAction label="Select all" onClick={pickAll}>
+            <ListChecksIcon />
+          </PickAction>
+          {onFavorite ? (
+            <PickAction
+              label={
+                allFavorite ? "Remove from favourites" : "Add to favourites"
+              }
+              disabled={picked.length === 0}
+              onClick={() => void onFavorite(picked, !allFavorite)}
+            >
+              <StarIcon
+                className={cn(allFavorite && "fill-warning text-warning")}
+              />
+            </PickAction>
+          ) : null}
+          {onExport ? (
+            <PickAction
+              label="Export to folder"
+              disabled={picked.length === 0}
+              onClick={() => void onExport(picked)}
+            >
+              <FolderDownIcon />
+            </PickAction>
+          ) : null}
+          {onDeleteMany ? (
+            <PickAction
+              label="Delete selected"
+              destructive
+              disabled={picked.length === 0}
+              onClick={() => {
+                onDeleteMany(picked)
+                clearPicks()
+              }}
+            >
+              <Trash2Icon />
+            </PickAction>
+          ) : null}
+          <PickAction label="Done selecting" onClick={clearPicks}>
+            <XIcon />
+          </PickAction>
+        </div>
+      ) : null}
     </SideRail>
   )
 }

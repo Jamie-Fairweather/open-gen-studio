@@ -35,7 +35,20 @@ export function onJobsUpdated(
   return events.jobsUpdated.listen((e) => handler(e.payload))
 }
 
-/** Fired on `gallery://updated` when a gallery item is added or rewritten. */
+/**
+ * Fired on `gallery://added` when a generate saves an image. It goes at the top of the
+ * gallery even when a search or filter would hide it, so the stage can show it.
+ */
+export function onGalleryAdded(
+  handler: (item: GalleryItem) => void
+): Promise<UnlistenFn> {
+  return events.galleryAdded.listen((e) => handler(e.payload))
+}
+
+/**
+ * Fired on `gallery://updated` when a gallery item is rewritten (e.g. its thumbnail was
+ * made). Patch a listed row only: it may be one the current filter hides.
+ */
 export function onGalleryUpdated(
   handler: (item: GalleryItem) => void
 ): Promise<UnlistenFn> {

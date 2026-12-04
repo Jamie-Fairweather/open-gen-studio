@@ -60,6 +60,7 @@ function bigGallery(): GalleryItem[] {
       values: { seed: i + 1, width: 1024, height: 1024, steps: 8 },
     }),
     createdAt: COUNT - i,
+    favorite: false,
   }))
 }
 

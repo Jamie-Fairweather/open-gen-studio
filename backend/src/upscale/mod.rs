@@ -13,9 +13,9 @@ pub use catalog::{http_files, list_upscalers, node_pin_for_download};
 pub use compile::{check_installed, parse_upscale_opts, resolve_for_generate};
 #[allow(unused_imports)]
 pub use nodes::{
-    ensure_managed_nodes, ensure_pinned_custom_node, ensure_pinned_node, ensure_supir_custom_node,
-    ensure_usdu_custom_node, managed_node_at_pin, managed_nodes_pin_status, supir_at_pin,
-    supir_installed, usdu_at_pin, usdu_installed,
+    ensure_pinned_custom_node, ensure_pinned_node, ensure_supir_custom_node,
+    ensure_usdu_custom_node, managed_node_at_pin, managed_nodes_pin_status, prepare_supir,
+    supir_installed, supir_ready, usdu_at_pin, usdu_installed,
 };
 #[allow(unused_imports)]
 pub use types::{

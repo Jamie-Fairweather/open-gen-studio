@@ -150,9 +150,9 @@ fn preflight(
     crate::download::checkpoint()?;
     super::vc_redist::ensure_vc_runtime(app, &root)?;
 
-    // Existing installs from before Manager support - install on first start.
+    // Installs whose runtime job never got this far: pip and the torch constraints.
     crate::download::checkpoint()?;
-    super::manager::ensure_comfy_manager(app, &root)?;
+    super::python_setup::prepare_portable_python(app, &root)?;
     // Keep shared model paths current (e.g. LLM for Prompt Tools / QwenVL).
     super::paths::write_extra_model_paths(&root, &super::paths::models_dir(app)?)?;
 

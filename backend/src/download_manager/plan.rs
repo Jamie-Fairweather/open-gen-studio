@@ -80,7 +80,7 @@ pub(crate) fn is_ready(app: &AppHandle, spec: &DownloadSpec) -> Result<bool, Str
             if id == "usdu" {
                 upscale::usdu_at_pin(app)
             } else if id == "supir" {
-                upscale::supir_at_pin(app)
+                upscale::supir_ready(app)
             } else {
                 upscale::list_upscalers(app)?
                     .into_iter()
@@ -180,28 +180,12 @@ pub(crate) fn plan_steps(
             )])
         }
         DownloadSpec::Upscale { id } => {
-            let mut steps = Vec::new();
-            if let Some(pin) = upscale::node_pin_for_download(id) {
-                steps.push(PlannedStep {
-                    step_kind: DownloadStepKind::GitNode,
-                    label: if pin == "usdu" {
-                        "Ultimate SD Upscale".into()
-                    } else {
-                        "SUPIR custom node".into()
-                    },
-                    spec: json!({ "pinId": pin }),
-                    bytes_total: None,
-                });
-            }
-            if id != "usdu" && id != "supir" {
-                for (filename, url, dest, sha256) in upscale::http_files(app, id)? {
-                    steps.push(http_step(filename, &url, &dest, Some(sha256)));
-                }
-            }
-            if steps.is_empty() {
-                return Err(format!("Unknown upscale id: {id}"));
-            }
-            Ok(steps)
+            let files = if id != "usdu" && id != "supir" {
+                upscale::http_files(app, id)?
+            } else {
+                Vec::new()
+            };
+            upscale_steps(id, upscale::node_pin_for_download(id), files)
         }
         DownloadSpec::Runtime { engine } => {
             if engine != comfy::ENGINE {
@@ -210,49 +194,96 @@ pub(crate) fn plan_steps(
             let kind = comfy::portable_kind_for_app(app)?;
             let pin = comfy::resolve_portable_download(kind)?;
             let dest = comfy::portable_archive_path(app, kind)?;
-            let ver = comfy::pinned_version();
-            Ok(vec![
-                http_step(
-                    format!("Download ComfyUI {ver} ({})", kind.as_str()),
-                    pin.url,
-                    &dest,
-                    Some(pin.sha256),
+            let download = http_step(
+                format!(
+                    "Download ComfyUI {} ({})",
+                    comfy::pinned_version(),
+                    kind.as_str()
                 ),
-                PlannedStep {
-                    step_kind: DownloadStepKind::Action,
-                    label: "Extract".into(),
-                    spec: json!({
-                        "action": "runtime_extract",
-                        "engine": engine,
-                        "force": force,
-                    }),
-                    bytes_total: None,
-                },
-                PlannedStep {
-                    step_kind: DownloadStepKind::Action,
-                    label: "Configure".into(),
-                    spec: json!({
-                        "action": "runtime_configure",
-                        "engine": engine,
-                        "force": force,
-                    }),
-                    bytes_total: None,
-                },
-                PlannedStep {
-                    step_kind: DownloadStepKind::Action,
-                    label: "Install Python packages".into(),
-                    spec: json!({ "action": "runtime_python_deps", "engine": engine }),
-                    bytes_total: None,
-                },
-                PlannedStep {
-                    step_kind: DownloadStepKind::Action,
-                    label: "Install extensions".into(),
-                    spec: json!({ "action": "runtime_extensions", "engine": engine }),
-                    bytes_total: None,
-                },
-            ])
+                pin.url,
+                &dest,
+                Some(pin.sha256),
+            );
+            Ok(runtime_steps(download, engine, force))
         }
     }
+}
+
+/// Steps for an upscale install: the custom node `pin` (when the id needs one), SUPIR's own
+/// import fix and Python dependencies, then the weight `files`.
+///
+/// Each optional pack installs here, through its own job, so a failed pip run fails only
+/// that pack and its row keeps reading not installed.
+fn upscale_steps(
+    id: &str,
+    pin: Option<&str>,
+    files: Vec<(String, String, std::path::PathBuf, &str)>,
+) -> Result<Vec<PlannedStep>, String> {
+    let mut steps = Vec::new();
+    if let Some(pin) = pin {
+        steps.push(PlannedStep {
+            step_kind: DownloadStepKind::GitNode,
+            label: if pin == "usdu" {
+                "Ultimate SD Upscale".into()
+            } else {
+                "SUPIR custom node".into()
+            },
+            spec: json!({ "pinId": pin }),
+            bytes_total: None,
+        });
+        if pin == "supir" {
+            steps.push(PlannedStep {
+                step_kind: DownloadStepKind::Pip,
+                label: "SUPIR Python dependencies".into(),
+                spec: json!({ "action": "supir_deps" }),
+                bytes_total: None,
+            });
+        }
+    }
+    for (filename, url, dest, sha256) in files {
+        steps.push(http_step(filename, &url, &dest, Some(sha256)));
+    }
+    if steps.is_empty() {
+        return Err(format!("Unknown upscale id: {id}"));
+    }
+    Ok(steps)
+}
+
+/// Steps for the ComfyUI runtime: `download` the pinned portable, unpack it, configure it,
+/// and get its Python ready for pip.
+///
+/// Nothing optional: SUPIR, Ultimate SD Upscale and Prompt Tools install through their own
+/// jobs when first needed, so a failure in one of them never fails the runtime.
+fn runtime_steps(download: PlannedStep, engine: &str, force: bool) -> Vec<PlannedStep> {
+    vec![
+        download,
+        PlannedStep {
+            step_kind: DownloadStepKind::Action,
+            label: "Extract".into(),
+            spec: json!({
+                "action": "runtime_extract",
+                "engine": engine,
+                "force": force,
+            }),
+            bytes_total: None,
+        },
+        PlannedStep {
+            step_kind: DownloadStepKind::Action,
+            label: "Configure".into(),
+            spec: json!({
+                "action": "runtime_configure",
+                "engine": engine,
+                "force": force,
+            }),
+            bytes_total: None,
+        },
+        PlannedStep {
+            step_kind: DownloadStepKind::Action,
+            label: "Prepare Python".into(),
+            spec: json!({ "action": "runtime_python_deps", "engine": engine }),
+            bytes_total: None,
+        },
+    ]
 }
 
 /// Steps for a Blueprint install: clone its custom nodes (when it has any), then one http
@@ -524,6 +555,83 @@ mod tests {
             "present file listed: {err}"
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn runtime_plan_installs_only_comfyui() {
+        let download = http_step(
+            "Download ComfyUI".into(),
+            "https://example.com/comfy.7z",
+            std::path::Path::new("comfy.7z"),
+            None,
+        );
+
+        let steps = runtime_steps(download, comfy::ENGINE, false);
+
+        let actions: Vec<_> = steps
+            .iter()
+            .map(|s| s.spec["action"].as_str().unwrap_or("download"))
+            .collect();
+        // GAPARCH-1: the last step used to install SUPIR, USDU and QwenVL too.
+        assert_eq!(
+            actions,
+            [
+                "download",
+                "runtime_extract",
+                "runtime_configure",
+                "runtime_python_deps"
+            ]
+        );
+        assert!(steps.iter().all(|s| !matches!(
+            s.step_kind,
+            DownloadStepKind::GitNode | DownloadStepKind::Pip
+        )));
+    }
+
+    #[test]
+    fn supir_installs_its_own_python_deps_before_the_weights() {
+        let file = (
+            "SUPIR-v0Q_fp16.safetensors".to_string(),
+            "https://example.com/supir".to_string(),
+            std::path::PathBuf::from("supir.safetensors"),
+            "ab",
+        );
+
+        let steps = upscale_steps("supir-v0q", Some("supir"), vec![file]).unwrap();
+
+        let kinds: Vec<_> = steps.iter().map(|s| s.step_kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                DownloadStepKind::GitNode,
+                DownloadStepKind::Pip,
+                DownloadStepKind::Http
+            ]
+        );
+        assert_eq!(steps[0].spec["pinId"], "supir");
+        assert_eq!(steps[1].spec["action"], "supir_deps");
+
+        let node_only = upscale_steps("supir", Some("supir"), Vec::new()).unwrap();
+        assert_eq!(node_only.len(), 2, "the SUPIR row installs node and deps");
+    }
+
+    #[test]
+    fn usdu_and_sr_models_need_no_pip_step() {
+        let usdu = upscale_steps("usdu", Some("usdu"), Vec::new()).unwrap();
+        assert_eq!(usdu.len(), 1);
+        assert_eq!(usdu[0].spec["pinId"], "usdu");
+
+        let file = (
+            "4x.pth".to_string(),
+            "https://example.com/4x".to_string(),
+            std::path::PathBuf::from("4x.pth"),
+            "cd",
+        );
+        let sr = upscale_steps("4x", None, vec![file]).unwrap();
+        assert_eq!(sr.len(), 1);
+        assert_eq!(sr[0].step_kind, DownloadStepKind::Http);
+
+        assert!(upscale_steps("nope", None, Vec::new()).is_err());
     }
 
     #[test]

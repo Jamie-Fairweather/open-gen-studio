@@ -48,30 +48,20 @@ export function registerModelListeners(
   )
 
   handles.add(
+    // The runtime installs only ComfyUI, so these always come from the pack's own install.
     onUpscaleProgress((p) => {
-      const installingRuntime =
-        getStore().downloadSnapshot.active?.kind === "runtime" ||
-        getStore().runtimes.some(
-          (r) => r.engine === "comfyui" && r.installState === "installing"
-        )
-      if (installingRuntime && p.message) {
-        getStore().setRuntimeMessage(p.message)
-      }
       if (p.stage === "error") {
         notifyHostError(p.message, "Upscale install failed")
       } else if (p.stage === "done") {
-        // Runtime install also pins managed nodes — skip per-node toasts there.
-        if (!installingRuntime) {
-          notifySuccess(
-            p.modelId === "usdu"
-              ? "Ultimate SD Upscale ready"
-              : p.modelId === "supir"
-                ? "SUPIR node ready - restart Comfy if it was running"
-                : p.modelId.startsWith("supir-")
-                  ? "SUPIR weights ready"
-                  : "Upscale model ready"
-          )
-        }
+        notifySuccess(
+          p.modelId === "usdu"
+            ? "Ultimate SD Upscale ready"
+            : p.modelId === "supir"
+              ? "SUPIR node ready - restart Comfy if it was running"
+              : p.modelId.startsWith("supir-")
+                ? "SUPIR weights ready"
+                : "Upscale model ready"
+        )
         // The catalog reloads on `upscale://updated`, which follows every install.
       }
     })

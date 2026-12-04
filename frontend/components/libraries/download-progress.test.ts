@@ -29,15 +29,14 @@ describe("friendlyInstallStatus", () => {
     expect(
       friendlyInstallStatus("Installing ComfyUI-QwenVL Python dependencies…")
     ).toBe("Installing Python dependencies…")
-    expect(friendlyInstallStatus("Ensuring ComfyUI-Manager…")).toBe(
-      "Installing Python packages…"
-    )
     expect(friendlyInstallStatus("Installing Python packages…")).toBe(
       "Installing Python packages…"
     )
     expect(friendlyInstallStatus("Bootstrapping pip…")).toBe(
-      "Installing Python packages…"
+      "Preparing Python…"
     )
+    expect(friendlyInstallStatus("Preparing pip…")).toBe("Preparing Python…")
+    expect(friendlyInstallStatus("Python ready")).toBe("Python ready")
     expect(friendlyInstallStatus("Python packages ready")).toBe(
       "Python packages ready"
     )

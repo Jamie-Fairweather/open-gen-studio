@@ -1,9 +1,9 @@
 mod install;
-mod manager;
 mod os_process;
 mod paths;
 mod pip_guard;
 mod process;
+mod python_setup;
 pub mod supervisor;
 mod torch_probe;
 mod vc_redist;
@@ -14,7 +14,6 @@ pub use install::{
     pinned_version, portable_archive_path, portable_install_usable, portable_kind_for_app,
     resolve_portable_download,
 };
-pub use manager::ensure_comfy_manager;
 #[allow(unused_imports)]
 pub use paths::{
     command_portable_python, find_portable_root, installed_portable_kind, live_portable_root,
@@ -23,7 +22,8 @@ pub use paths::{
     stage_requirements_for_pip, unblock_embedded_python, ComfyInstance, ProcessState,
     RuntimeProgress, RuntimeStage, ENGINE,
 };
-pub use pip_guard::{ensure_pip_constraints, verify_torch_cuda};
+pub use pip_guard::{ensure_pip_constraints, pip_deps_current, verify_torch_cuda};
+pub use python_setup::prepare_portable_python;
 
 /// Progress for UI during install / start (Downloads panel + settings).
 pub fn emit_runtime_progress(app: &tauri::AppHandle, stage: RuntimeStage, message: &str) {

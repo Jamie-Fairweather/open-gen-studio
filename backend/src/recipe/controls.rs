@@ -243,9 +243,12 @@ pub(crate) fn check_values(
         // "Seed (0 = random)" reads as "Seed" in a message.
         let name = control.label.split(" (").next().unwrap_or(&control.id);
         if control.control_type == SAMPLER_CONTROL || control.control_type == SCHEDULER_CONTROL {
+            // The Blueprint's own name always passes, even when a custom node gave it
+            // another shape (`AYS SDXL`): the Studio sends it back unchanged.
+            let own = control.default.as_ref().and_then(Value::as_str);
             if !raw
                 .as_str()
-                .is_some_and(|s| s.is_empty() || is_choice_name(s))
+                .is_some_and(|s| s.is_empty() || is_choice_name(s) || Some(s) == own)
             {
                 return Err(format!(
                     "{name} must be a ComfyUI {} name, not {raw}",
@@ -491,6 +494,15 @@ mod tests {
         }
         let err = check_values(&bp, &values(&[("scheduler", json!("x".repeat(65)))])).unwrap_err();
         assert!(err.starts_with("Scheduler must be a ComfyUI scheduler name"));
+
+        // A Blueprint whose own scheduler comes from a custom node keeps working: the
+        // Studio sends that default back as is.
+        let mut custom = manifest("sdxl", json!({}));
+        custom.scheduler = "AYS SDXL".into();
+        let own = values(&[("scheduler", json!("AYS SDXL"))]);
+        assert_eq!(check_values(&custom, &own), Ok(()));
+        let other = values(&[("scheduler", json!("AYS SD1"))]);
+        assert!(check_values(&custom, &other).is_err());
     }
 
     #[test]

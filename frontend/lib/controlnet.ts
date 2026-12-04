@@ -1,0 +1,222 @@
+import {
+  isRecipeArch,
+  RECIPE_ARCHES,
+  RECIPE_ARCH_PROFILES,
+  type RecipeArch,
+} from "@/lib/arch"
+import {
+  CONTROLNET_MODELS_DIR,
+  CONTROLNET_STRENGTH_DEFAULT,
+  CONTROLNET_STRENGTH_MAX,
+  CONTROLNET_STRENGTH_MIN,
+  CONTROL_TYPES,
+  type ControlNetRequest,
+  type ControlType,
+} from "@/lib/generated/bindings"
+import type { ModelFileEntry, StudioTab } from "@/lib/host"
+
+export {
+  CONTROLNET_STRENGTH_DEFAULT,
+  CONTROLNET_STRENGTH_MAX,
+  CONTROLNET_STRENGTH_MIN,
+  CONTROL_TYPES,
+  type ControlType,
+}
+
+/** Steps of the ControlNet strength slider. */
+export const CONTROLNET_STRENGTH_STEP = 0.05
+
+/** The control type a new control image starts as: edges work from any picture. */
+export const CONTROL_TYPE_DEFAULT: ControlType = "canny"
+
+/**
+ * The image the next Generate is steered by (ControlNet): an image the user
+ * dropped or picked, saved by the host as an upload.
+ */
+export type ControlImage = {
+  /** The upload's file, as `save_temp_tool_image` saved it. */
+  path: string
+}
+
+/** How the Studio names each control type, and what image it wants. */
+export const CONTROL_TYPE_INFO: Record<
+  ControlType,
+  { label: string; hint: string }
+> = {
+  canny: {
+    label: "Edges",
+    hint: "Any picture. The app traces its outlines and the new image follows them.",
+  },
+  depth: {
+    label: "Depth map",
+    hint: "A depth map: near is light, far is dark.",
+  },
+  pose: {
+    label: "Pose",
+    hint: "An OpenPose skeleton: coloured sticks on black.",
+  },
+  lineart: {
+    label: "Line art",
+    hint: "Line art or a scribble: white lines on black.",
+  },
+  tile: {
+    label: "Tile",
+    hint: "The picture itself, for tile and blur ControlNets: keeps its layout and colours.",
+  },
+}
+
+/** Model file types ComfyUI loads (`folder_paths.supported_pt_extensions`). */
+const MODEL_EXTENSIONS = [
+  ".safetensors",
+  ".sft",
+  ".ckpt",
+  ".pt",
+  ".pt2",
+  ".pth",
+  ".bin",
+]
+
+/**
+ * The arch whose ControlNet models an `arch` Blueprint runs (`sdxl` for Pony),
+ * or null when it takes no ControlNet (or the arch is unknown). From the Rust
+ * profile table, the same fact the compiler checks.
+ */
+export function controlNetFamily(
+  arch: string | null | undefined
+): RecipeArch | null {
+  if (!arch || !isRecipeArch(arch)) return null
+  return RECIPE_ARCH_PROFILES[arch].controlnet
+}
+
+/**
+ * The archs whose ControlNets exist, as people read them ("SDXL, SD 1.5 or
+ * Flux.1"), for saying which Blueprints take one. Pony and Illustrious run SDXL
+ * ones, so they are not named apart.
+ */
+export function controlNetArchList(): string {
+  const labels = RECIPE_ARCHES.filter(
+    (arch) => RECIPE_ARCH_PROFILES[arch].controlnet === arch
+  ).map((arch) => RECIPE_ARCH_PROFILES[arch].label)
+  if (labels.length <= 1) return labels.join("")
+  return `${labels.slice(0, -1).join(", ")} or ${labels.at(-1)}`
+}
+
+/**
+ * The ControlNet models a generate can pick: files straight inside the shared
+ * `controlnet` models folder (ComfyUI names a file in a subfolder with the
+ * system's own separator, so only top-level files are offered), sorted by name.
+ */
+export function controlNetModelNames(
+  files: readonly ModelFileEntry[]
+): string[] {
+  const prefix = `${CONTROLNET_MODELS_DIR}/`
+  return files
+    .map((f) => f.relativePath)
+    .filter((rel) => rel.startsWith(prefix))
+    .map((rel) => rel.slice(prefix.length))
+    .filter(
+      (name) =>
+        name !== "" &&
+        !name.includes("/") &&
+        MODEL_EXTENSIONS.some((ext) => name.toLowerCase().endsWith(ext))
+    )
+    .sort((a, b) => a.localeCompare(b))
+}
+
+/**
+ * A strength the host takes: from `CONTROLNET_STRENGTH_MIN` to
+ * `CONTROLNET_STRENGTH_MAX`, in slider steps. Junk (not a number) is the default.
+ */
+export function clampControlStrength(value: number): number {
+  if (!Number.isFinite(value)) return CONTROLNET_STRENGTH_DEFAULT
+  const stepped =
+    Math.round(value / CONTROLNET_STRENGTH_STEP) * CONTROLNET_STRENGTH_STEP
+  const clamped = Math.min(
+    CONTROLNET_STRENGTH_MAX,
+    Math.max(CONTROLNET_STRENGTH_MIN, stepped)
+  )
+  // No float dust (0.35000000000000003) in what is sent and stored.
+  return Math.round(clamped * 100) / 100
+}
+
+/** A strength as people read it: `0.8`, `1.25`. */
+export function formatControlStrength(value: number): string {
+  return String(clampControlStrength(value))
+}
+
+/** The Studio's ControlNet state, as a Generate reads it. */
+export type ControlNetInput = {
+  controlImage?: ControlImage | null
+  controlType?: ControlType
+  /** File name in the `controlnet` models folder; empty when none is picked. */
+  controlModel?: string
+  controlStrength?: number
+  studioTab: StudioTab
+  activeArch: string | null
+}
+
+/**
+ * Whether a Generate would steer with a control image the Blueprint's arch can
+ * take, on the Image tab. Says nothing about the model (see
+ * `needsControlNetModel`).
+ */
+function wantsControlNet(input: ControlNetInput): boolean {
+  return (
+    Boolean(input.controlImage) &&
+    input.studioTab === "image" &&
+    controlNetFamily(input.activeArch) !== null
+  )
+}
+
+/**
+ * The `values.controlnet` a Generate sends, or null when it has none: no
+ * control image or model, a tab other than Image, or a Blueprint whose arch
+ * takes no ControlNet.
+ */
+export function controlNetRequest(
+  input: ControlNetInput
+): ControlNetRequest | null {
+  const model = input.controlModel?.trim() ?? ""
+  if (!wantsControlNet(input) || !input.controlImage || !model) return null
+  return {
+    path: input.controlImage.path,
+    controlType: input.controlType ?? CONTROL_TYPE_DEFAULT,
+    model,
+    strength: clampControlStrength(
+      input.controlStrength ?? CONTROLNET_STRENGTH_DEFAULT
+    ),
+  }
+}
+
+/**
+ * A control image is set for a Blueprint that takes one, but no ControlNet
+ * model is picked: Generate must stop and say so rather than drop the image.
+ */
+export function needsControlNetModel(input: ControlNetInput): boolean {
+  return wantsControlNet(input) && !input.controlModel?.trim()
+}
+
+/**
+ * What a gallery image's stored values say about its control image: its type
+ * and strength, or null when it was made without one (or the record is junk).
+ */
+export function controlNetOf(
+  values: Record<string, unknown>
+): { controlType: ControlType; strength: number } | null {
+  const raw = values.controlnet
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
+  const { path, controlType, strength } = raw as {
+    path?: unknown
+    controlType?: unknown
+    strength?: unknown
+  }
+  if (typeof path !== "string" || !path) return null
+  if (!(CONTROL_TYPES as readonly unknown[]).includes(controlType)) return null
+  return {
+    controlType: controlType as ControlType,
+    strength:
+      typeof strength === "number" && Number.isFinite(strength)
+        ? clampControlStrength(strength)
+        : CONTROLNET_STRENGTH_DEFAULT,
+  }
+}

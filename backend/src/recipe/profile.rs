@@ -122,6 +122,10 @@ pub struct ArchProfile {
     /// LoRAs: Pony and Illustrious are SDXL finetunes, so an `sdxl` LoRA variant runs
     /// on them when a pack has no variant of their own.
     pub lora_family: RecipeArch,
+    /// The arch whose ControlNet models this one runs (`ControlNetLoader` +
+    /// `ControlNetApplyAdvanced`), or `None` when the graph takes no ControlNet. Like
+    /// LoRAs, Pony and Illustrious run SDXL ControlNets.
+    pub controlnet: Option<RecipeArch>,
     /// Prompt dialect Prompt Tools write for this arch on "Auto".
     pub prompt_target: PromptTarget,
     /// The graph samples with a named ComfyUI scheduler (`KSampler`'s `scheduler`).
@@ -234,6 +238,7 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
         slots: &[],
         capabilities: BOTH,
         lora_family: arch,
+        controlnet: None,
         prompt_target: PromptTarget::StableDiffusion,
         named_scheduler: true,
         clip_skip: false,
@@ -292,6 +297,7 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
                 vae("VAE", FLUX_AE),
             ] },
             capabilities: LORAS_ONLY,
+            controlnet: Some(RecipeArch::Flux),
             prompt_target: PromptTarget::Flux,
             tuning: ArchTuning {
                 weight_dtype: Some("default"),
@@ -361,11 +367,13 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
         RecipeArch::Sdxl => ArchProfile {
             label: "SDXL",
             slots: const { &[CHECKPOINT, OPTIONAL_VAE] },
+            controlnet: Some(RecipeArch::Sdxl),
             ..base
         },
         RecipeArch::Sd15 => ArchProfile {
             label: "SD 1.5",
             slots: const { &[CHECKPOINT, OPTIONAL_VAE] },
+            controlnet: Some(RecipeArch::Sd15),
             ..base
         },
         RecipeArch::Pony => ArchProfile {
@@ -381,6 +389,7 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
                 },
             ] },
             lora_family: RecipeArch::Sdxl,
+            controlnet: Some(RecipeArch::Sdxl),
             clip_skip: true,
             ..base
         },
@@ -399,6 +408,7 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
                 ),
                 vae("VAE", QWEN_VAE),
             ] },
+            controlnet: Some(RecipeArch::QwenImage),
             prompt_target: PromptTarget::QwenImage,
             tuning: ArchTuning {
                 clip_type: Some("qwen_image"),
@@ -415,6 +425,7 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
             hint: Some("For v-prediction checkpoints such as NoobAI v-pred. For a regular (eps) Illustrious checkpoint, pick SDXL instead, or images come out washed out."),
             slots: const { &[CHECKPOINT, OPTIONAL_VAE] },
             lora_family: RecipeArch::Sdxl,
+            controlnet: Some(RecipeArch::Sdxl),
             clip_skip: true,
             v_prediction: true,
             ..base
@@ -439,6 +450,7 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
                     "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/t5xxl_fp8_e4m3fn_scaled.safetensors",
                 ),
             ] },
+            controlnet: Some(RecipeArch::Sd35),
             tuning: ArchTuning {
                 sd3_shift: Some(3.0),
                 ..NO_TUNING
@@ -583,6 +595,28 @@ mod tests {
                     .collect();
                 assert_eq!(shared, [arch], "{arch} shares LoRAs only with itself");
             }
+        }
+    }
+
+    #[test]
+    fn controlnet_families_name_an_arch_that_runs_its_own() {
+        use RecipeArch::*;
+        for arch in RecipeArch::ALL {
+            if let Some(family) = arch_profile(*arch).controlnet {
+                // A family is named by the arch whose ControlNets it loads, which is its own.
+                assert_eq!(arch_profile(family).controlnet, Some(family), "{arch}");
+                assert_eq!(family, arch_profile(*arch).lora_family, "{arch}");
+            }
+        }
+        // ControlNetApplyAdvanced runs these; the others have no core ControlNet path.
+        let with = [Sdxl, Sd15, Pony, Illustrious, Sd35, Flux, QwenImage];
+        let without = [ZImage, Krea2, Flux2, Ideogram4, Chroma];
+        assert_eq!(with.len() + without.len(), RecipeArch::ALL.len());
+        for arch in with {
+            assert!(arch_profile(arch).controlnet.is_some(), "{arch}");
+        }
+        for arch in without {
+            assert!(arch_profile(arch).controlnet.is_none(), "{arch}");
         }
     }
 

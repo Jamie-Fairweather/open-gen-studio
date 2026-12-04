@@ -1,0 +1,237 @@
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
+const host = await vi.hoisted(async () => {
+  const { makeJob } = await import("@/test/fixtures")
+  return {
+    isTauri: vi.fn(() => true),
+    generateImages: vi.fn(async () => [makeJob({ id: "cn-job" })]),
+    saveTempToolImage: vi.fn(async () => "C:/data/prompt-tools/upload_1.png"),
+    discardTempToolImage: vi.fn(async () => {}),
+    listModelFiles: vi.fn(async () => [
+      { relativePath: "controlnet/union.safetensors", bytes: 1 },
+      { relativePath: "controlnet/depth.safetensors", bytes: 1 },
+      { relativePath: "loras/style.safetensors", bytes: 1 },
+    ]),
+    openModelsDir: vi.fn(async () => "C:/models"),
+  }
+})
+
+vi.mock("@/lib/host", async () => {
+  const { createHostMock } = await import("@/test/mocks/host")
+  return createHostMock(host as never)
+})
+
+vi.mock("@/lib/host-error", async () => {
+  const { createHostErrorMock } = await import("@/test/mocks/host-error")
+  return createHostErrorMock()
+})
+
+vi.mock("@/lib/notify", async () => {
+  const { createNotifyMock } = await import("@/test/mocks/notify")
+  return createNotifyMock()
+})
+
+vi.mock("./session-persist", () => ({
+  flushPersistImageSession: vi.fn(),
+  schedulePersistImageSession: vi.fn(),
+}))
+
+import { CONTROLNET_STRENGTH_DEFAULT } from "@/lib/controlnet"
+import { notifyHostError } from "@/lib/host-error"
+import { notifyError, notifyInfo } from "@/lib/notify"
+import { createTestStudioStore } from "@/test/create-test-store"
+import { studioRefs } from "../studio-refs"
+
+/** A store ready to Generate with Blueprint `bp1` of `arch`. */
+function readyStore(arch = "sdxl") {
+  const store = createTestStudioStore()
+  store.setState({
+    blueprintsLoaded: true,
+    blueprints: [
+      { id: "bp1", category: "image", modelsReady: 1, modelCount: 1 } as never,
+    ],
+    selectedId: "bp1",
+    detail: { id: "bp1", arch, controls: [] } as never,
+    prompt: "a dancer",
+    jobQueue: [],
+    studioTab: "image",
+  })
+  return store
+}
+
+function pngFile(name = "pose.png") {
+  return new File([new Uint8Array([137, 80, 78, 71])], name, {
+    type: "image/png",
+  })
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  host.isTauri.mockReturnValue(true)
+  studioRefs.navigateTab = vi.fn()
+})
+
+describe("ControlNet in the studio store", () => {
+  it("lists the installed models and picks the first, keeping a pick still there", async () => {
+    const store = readyStore()
+    expect(store.getState().controlNetModels).toBeNull()
+    await store.getState().loadControlNetModels()
+    expect(store.getState().controlNetModels).toEqual([
+      "depth.safetensors",
+      "union.safetensors",
+    ])
+    expect(store.getState().controlModel).toBe("depth.safetensors")
+
+    store.getState().setControlModel("union.safetensors")
+    await store.getState().loadControlNetModels()
+    expect(store.getState().controlModel).toBe("union.safetensors")
+
+    // The picked file is gone: the first one left.
+    host.listModelFiles.mockResolvedValueOnce([
+      { relativePath: "controlnet/depth.safetensors", bytes: 1 },
+    ])
+    await store.getState().loadControlNetModels()
+    expect(store.getState().controlModel).toBe("depth.safetensors")
+
+    host.listModelFiles.mockResolvedValueOnce([])
+    await store.getState().loadControlNetModels()
+    expect(store.getState().controlModel).toBe("")
+
+    host.listModelFiles.mockRejectedValueOnce(new Error("disk"))
+    await store.getState().loadControlNetModels()
+    expect(notifyHostError).toHaveBeenCalledWith(
+      expect.any(Error),
+      "Couldn't list the ControlNet models",
+      { id: "control-image" }
+    )
+    // The last list stays; a first listing that fails stops "looking".
+    expect(store.getState().controlNetModels).toEqual([])
+    const fresh = readyStore()
+    host.listModelFiles.mockRejectedValueOnce(new Error("disk"))
+    await fresh.getState().loadControlNetModels()
+    expect(fresh.getState().controlNetModels).toEqual([])
+
+    // The browser preview has no models folder.
+    host.isTauri.mockReturnValue(false)
+    await store.getState().loadControlNetModels()
+    expect(store.getState().controlNetModels).toEqual([])
+  })
+
+  it("sends the control image with a Generate, and nothing without one", async () => {
+    const store = readyStore()
+    expect(store.getState().controlStrength).toBe(CONTROLNET_STRENGTH_DEFAULT)
+    await store.getState().handleGenerate()
+    expect(host.generateImages).toHaveBeenLastCalledWith(
+      "bp1",
+      expect.not.objectContaining({ controlnet: expect.anything() }),
+      1
+    )
+
+    await store.getState().loadControlNetModels()
+    await store.getState().handleControlImageFile(pngFile())
+    store.getState().setControlType("pose")
+    store.getState().setControlModel("union.safetensors")
+    store.getState().setControlStrength(1.333)
+    expect(store.getState().controlStrength).toBe(1.35)
+    await store.getState().handleGenerate()
+    expect(host.generateImages).toHaveBeenLastCalledWith(
+      "bp1",
+      expect.objectContaining({
+        prompt: "a dancer",
+        controlnet: {
+          path: "C:/data/prompt-tools/upload_1.png",
+          controlType: "pose",
+          model: "union.safetensors",
+          strength: 1.35,
+        },
+      }),
+      1
+    )
+  })
+
+  it("asks for a model before a control image can be sent", async () => {
+    const store = readyStore()
+    store.getState().setControlImage({ path: "C:/uploads/upload_2.png" })
+    await store.getState().handleGenerate()
+    expect(host.generateImages).not.toHaveBeenCalled()
+    expect(notifyInfo).toHaveBeenLastCalledWith(
+      "Pick a ControlNet model",
+      expect.any(String),
+      "generate"
+    )
+    expect(store.getState().advancedOpen).toBe(true)
+
+    store.getState().setControlModel("depth.safetensors")
+    await store.getState().handleGenerate()
+    expect(host.generateImages).toHaveBeenCalledTimes(1)
+  })
+
+  it("leaves the control image out where the arch takes none", async () => {
+    const store = readyStore("flux2")
+    store.getState().setControlImage({ path: "C:/uploads/upload_2.png" })
+    await store.getState().handleGenerate()
+    expect(host.generateImages).toHaveBeenLastCalledWith(
+      "bp1",
+      expect.not.objectContaining({ controlnet: expect.anything() }),
+      1
+    )
+  })
+
+  it("saves a dropped control image, refusing files it can't use", async () => {
+    const store = readyStore()
+    await store.getState().handleControlImageFile(pngFile())
+    expect(store.getState().controlImage).toEqual({
+      path: "C:/data/prompt-tools/upload_1.png",
+    })
+
+    await store
+      .getState()
+      .handleControlImageFile(new File(["x"], "a.heic", { type: "image/heic" }))
+    expect(notifyError).toHaveBeenCalledWith(
+      expect.any(String),
+      "Can't use that control image",
+      "control-image"
+    )
+    expect(host.saveTempToolImage).toHaveBeenCalledTimes(1)
+
+    host.saveTempToolImage.mockRejectedValueOnce(new Error("too big"))
+    await store.getState().handleControlImageFile(pngFile())
+    expect(notifyHostError).toHaveBeenCalledWith(
+      expect.any(Error),
+      "Can't use that control image",
+      { id: "control-image" }
+    )
+
+    host.isTauri.mockReturnValue(false)
+    await store.getState().handleControlImageFile(pngFile())
+    expect(host.saveTempToolImage).toHaveBeenCalledTimes(2)
+  })
+
+  it("deletes the upload it lets go of", () => {
+    const store = readyStore()
+    store.getState().setControlImage({ path: "C:/uploads/upload_1.png" })
+    store.getState().setControlImage({ path: "C:/uploads/upload_2.png" })
+    expect(host.discardTempToolImage).toHaveBeenCalledWith(
+      "C:/uploads/upload_1.png"
+    )
+    // The same image again is not let go of.
+    store.getState().setControlImage({ path: "C:/uploads/upload_2.png" })
+    expect(host.discardTempToolImage).toHaveBeenCalledTimes(1)
+    store.getState().setControlImage(null)
+    expect(host.discardTempToolImage).toHaveBeenLastCalledWith(
+      "C:/uploads/upload_2.png"
+    )
+  })
+
+  it("opens the models folder, saying so when it can't", async () => {
+    const store = readyStore()
+    await store.getState().openControlNetModelsFolder()
+    expect(host.openModelsDir).toHaveBeenCalled()
+    host.openModelsDir.mockRejectedValueOnce(new Error("nope"))
+    await store.getState().openControlNetModelsFolder()
+    expect(notifyHostError).toHaveBeenCalledWith(
+      expect.any(Error),
+      "Couldn't open the models folder"
+    )
+  })
+})

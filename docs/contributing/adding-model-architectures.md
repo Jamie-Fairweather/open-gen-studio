@@ -31,16 +31,18 @@ Supported today: `z-image`, `krea2`, `flux`, `flux2`, `ideogram4`, `sdxl`, `sd15
 
 Flow types are `txt2img` and `img2img` (`RecipeFlow` in `recipe/img2img.rs`). Any recipe can start from an image (a Vary): a job that sends `values.img2img` compiles as img2img, and `finish_recipe` does the work for every arch, so a new arch only has to name its empty latent and its sampler in `RecipeWiring`. A Blueprint whose `flowType` is `img2img` always needs a start image. Inpaint and outpaint are not built yet.
 
+ControlNet (`recipe/controlnet.rs`) is an arch fact, not a Blueprint flag: the profile's `controlnet` names the arch whose ControlNet models it runs (`None` = no ControlNet). A job that sends `values.controlnet` gets `LoadImage` → `ImageScale` (→ `Canny` for edges) → `ControlNetLoader` → `ControlNetApplyAdvanced` between the conditioning and the `KSampler`, again from `finish_recipe`. Set it only when ComfyUI core applies that arch's ControlNets with `ControlNetApplyAdvanced` and its sampler is a `KSampler`.
+
 ---
 
 ## Checklist (do in this order)
 
 1. Design the Comfy API graph and model **roles**.
 2. Add a `RecipeArch` variant in `arch_id.rs` (serde + specta renames).
-3. Add `backend/src/recipe/arch/<name>.rs` with `finish_recipe` (img2img + LoRA + upscale wiring).
+3. Add `backend/src/recipe/arch/<name>.rs` with `finish_recipe` (ControlNet + img2img + LoRA + upscale wiring).
 4. Register the module in `arch/mod.rs` and the match arm in `recipe/mod.rs`.
 5. Add the arch's row to `arch_defaults` in `defaults.rs` (size, steps, CFG or guidance, sampler/scheduler, USDU steps/denoise), taken from its official ComfyUI template.
-6. Add the arch's row to `arch_profile` in `profile.rs`: label, slots (roles the compiler looks up, default URLs), capabilities, `lora_family` (itself, unless its LoRAs are another arch's), `prompt_target`, flags, and the `tuning` values its compiler reads (`tuned_text` / `tuned_number`, never a hard-coded fallback). `profile::tests` compiles a Blueprint built from the row.
+6. Add the arch's row to `arch_profile` in `profile.rs`: label, slots (roles the compiler looks up, default URLs), capabilities, `lora_family` (itself, unless its LoRAs are another arch's), `controlnet` (see above), `prompt_target`, flags, and the `tuning` values its compiler reads (`tuned_text` / `tuned_number`, never a hard-coded fallback). `profile::tests` compiles a Blueprint built from the row.
 7. Upscale / refine: `upscale_tail.rs` reads the defaults row; update `frontend/components/workspace/refine-controls.tsx` if needed.
 8. Run **`bun run ipc:types`**: the new `RecipeArch` variant, `RECIPE_ARCHES`, `RECIPE_ARCH_DEFAULTS` and `RECIPE_ARCH_PROFILES` regenerate, and the Creator picks the arch up with no TypeScript edit.
 9. Prompt tools: a new dialect only if no existing `PromptTarget` fits.
@@ -84,7 +86,7 @@ Pattern (from Z-Image):
 1. Resolve models by role.
 2. Read live values (`prompt`, `width`, `height`, `seed`, `steps`, `cfg` / `guidance`, …).
 3. Build a `serde_json::json!({ ... })` Comfy API graph with stable string node ids.
-4. Call **`finish_recipe`** so img2img, LoRAs and the shared upscale tail rewire correctly.
+4. Call **`finish_recipe`** so ControlNet, img2img, LoRAs and the shared upscale tail rewire correctly.
 
 ```rust
 finish_recipe(
@@ -98,7 +100,7 @@ finish_recipe(
     RecipeWiring {
         vae: ("3", 0),
         latent_id: "6",  // the empty latent: img2img encodes the start image here
-        sampler_id: "8", // KSampler (gets `denoise`) or SamplerCustomAdvanced (sigmas split)
+        sampler_id: "8", // KSampler (gets `denoise`, ControlNet on its positive/negative) or SamplerCustomAdvanced (sigmas split)
         decode_id: "9",
         save_id: "10",
         // UsduSampling::Guider(...) for Flux.2 / Ideogram-style custom sampling
@@ -111,7 +113,7 @@ finish_recipe(
 )?;
 ```
 
-The empty latent must have `width` / `height` inputs (img2img scales the start image to them). On a custom-sampling path, img2img lengthens the scheduler feeding `SamplerCustomAdvanced.sigmas` to `steps / denoise` and keeps the low half of `SplitSigmasDenoise`, so the scheduler must take `steps`. `recipe/shipped_tests.rs` compiles every shipped Blueprint as img2img.
+The empty latent must have `width` / `height` inputs (img2img scales the start image to them, ControlNet the control image). On a custom-sampling path, img2img lengthens the scheduler feeding `SamplerCustomAdvanced.sigmas` to `steps / denoise` and keeps the low half of `SplitSigmasDenoise`, so the scheduler must take `steps`. `recipe/shipped_tests.rs` compiles every shipped Blueprint as img2img, and with a ControlNet when its arch takes one.
 
 If the arch uses a **guider** path for Ultimate SD Upscale, use `UsduSampling::Guider` (see `flux2.rs` / `ideogram4.rs`). Point `scheduler_id` at the base scheduler node: the tail clones it at upscale steps and tile size and feeds USDU the low half of `SplitSigmasDenoise`, never the base schedule (that starts at pure noise). The scheduler must take `steps` / `width` / `height` inputs.
 

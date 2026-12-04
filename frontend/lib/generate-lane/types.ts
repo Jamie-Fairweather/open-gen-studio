@@ -9,6 +9,7 @@ import type {
   StudioTab,
   UpscaleModelInfo,
 } from "@/lib/host"
+import type { ControlImage, ControlType } from "@/lib/controlnet"
 import type { StartImage } from "@/lib/vary"
 
 /** Studio state a Generate click needs before it can submit. */
@@ -34,6 +35,11 @@ export type PlanGenerateSubmitInput = {
    * image is set. Omitted means one isn't needed.
    */
   needsStartImage?: boolean
+  /**
+   * A ControlNet control image is set for a Blueprint that takes one, but no
+   * ControlNet model is picked. Omitted means none is missing.
+   */
+  needsControlNetModel?: boolean
 }
 
 /** Why Generate cannot submit yet, or the Blueprint id to send. */
@@ -45,6 +51,7 @@ export type PlanGenerateSubmitResult =
   | { action: "retry-detail" }
   | { action: "install-models-first"; missing: MissingModels }
   | { action: "need-start-image" }
+  | { action: "need-controlnet-model" }
   | { action: "need-prompt" }
   | { action: "submit"; blueprintId: string }
 
@@ -186,6 +193,14 @@ export type BuildGenerateValuesInput = {
   startImage?: StartImage | null
   /** How much of the start image a Vary redraws (0.05 to 1). */
   varyStrength?: number
+  /** The image a ControlNet steers with; omitted or null steers with none. */
+  controlImage?: ControlImage | null
+  /** What the control image shows. */
+  controlType?: ControlType
+  /** ControlNet model file name in the `controlnet` models folder. */
+  controlModel?: string
+  /** How strongly the control image steers. */
+  controlStrength?: number
 }
 
 /** Install state the missing-models check reads, on top of the payload input. */

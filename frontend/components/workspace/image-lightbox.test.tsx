@@ -321,6 +321,7 @@ describe("ImageLightbox info panel and actions", () => {
     scheduler: "karras",
     loras: [{ name: "Film Grain", strength: 0.8 }],
     varyStrength: null,
+    controlNet: null,
   }
 
   beforeEach(() => {

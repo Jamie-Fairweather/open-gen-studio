@@ -79,6 +79,8 @@ No `workflow.api.json`. No `controls[]`. At generate time the app compiles a Com
 
 `flowType` is `txt2img` (the default) or `img2img`. Every `txt2img` Blueprint can also start from an image (Vary in the Studio); an `img2img` one always needs one.
 
+ControlNet needs no manifest field: a Blueprint takes a control image when its arch does (SD 1.5, SDXL, Pony, Illustrious, SD 3.5, Flux.1, Qwen Image). An old `capabilities.controlnet` flag is ignored.
+
 ### `sha256` (required for every download)
 
 Each model with a `url` pins the SHA-256 of the file it downloads. The app checks the download against it before the file counts as installed; a file that doesn't match is deleted and the install fails with a clear message. After adding or changing a URL, run `bun scripts/pin-hashes.mjs` to fill the hashes in (it reads them from Hugging Face / Civitai / GitHub metadata, so big files are not downloaded). `bun scripts/pin-hashes.mjs --check` compares every pin with upstream.

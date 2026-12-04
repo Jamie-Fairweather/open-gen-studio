@@ -130,6 +130,6 @@ Third-party files shipped with the app (such as Microsoft's VC++ runtime DLLs) k
 
 # Status
 
-🟢 **Shipped:** Comfy runtime install, Blueprint compile, Official packs, Creator form, LoRAs, Refine, prompt Tools, gallery/jobs via IPC.
+🟢 **Shipped:** Comfy runtime install, Blueprint compile, Official packs, Creator form, LoRAs, Refine, ControlNet, prompt Tools, gallery/jobs via IPC.
 
-🟡 **Next:** ControlNet, polish, then audio / video / 3D.
+🟡 **Next:** polish, then audio / video / 3D.

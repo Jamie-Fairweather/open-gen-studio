@@ -55,7 +55,6 @@ const store = vi.hoisted(() => ({
     needsVendorChoice: boolean
     adapters: { vendor: string; name: string; memoryTotal: string | null }[]
   },
-  hasHfToken: false,
   runtimeBusy: false,
   setRuntimeBusy: vi.fn((v: boolean) => {
     store.runtimeBusy = v
@@ -99,7 +98,9 @@ const store = vi.hoisted(() => ({
     >
   >(async () => ({ ok: true, status: "queued", jobId: "bp-job" })),
   selectBlueprint: vi.fn(),
-  refreshProviderTokenStatus: vi.fn(async () => {}),
+  pauseDownload: vi.fn<(jobId: string) => Promise<void>>(async () => {}),
+  resumeDownload: vi.fn<(jobId: string) => Promise<void>>(async () => {}),
+  cancelDownload: vi.fn<(jobId: string) => Promise<void>>(async () => {}),
   setGpu: vi.fn((next: unknown) => {
     store.gpu =
       typeof next === "function"
@@ -118,8 +119,6 @@ const host = await vi.hoisted(async () => {
     setSetting: vi.fn<(key: string, value: string) => Promise<void>>(
       async () => {}
     ),
-    setProviderToken: vi.fn(async () => {}),
-    openExternalUrl: vi.fn(async () => {}),
     getSystemSpecs: vi.fn(async () => ({
       ramBytes: 32 * 1024 ** 3,
       vramBytes: 12 * 1024 ** 3,
@@ -168,10 +167,6 @@ vi.mock("@/lib/host", () => ({
     host.listSettings(...a),
   setSetting: (...a: Parameters<typeof host.setSetting>) =>
     host.setSetting(...a),
-  setProviderToken: (...a: Parameters<typeof host.setProviderToken>) =>
-    host.setProviderToken(...a),
-  openExternalUrl: (...a: Parameters<typeof host.openExternalUrl>) =>
-    host.openExternalUrl(...a),
   getSystemSpecs: (...a: Parameters<typeof host.getSystemSpecs>) =>
     host.getSystemSpecs(...a),
   detectGpu: (...a: Parameters<typeof host.detectGpu>) => host.detectGpu(...a),
@@ -232,8 +227,6 @@ describe("OnboardingOverlay", () => {
     host.isTauri.mockReturnValue(true)
     host.listSettings.mockResolvedValue({})
     host.setSetting.mockResolvedValue(undefined)
-    host.setProviderToken.mockResolvedValue(undefined)
-    host.openExternalUrl.mockResolvedValue(undefined)
     host.getSystemSpecs.mockResolvedValue({
       ramBytes: 32 * 1024 ** 3,
       vramBytes: 12 * 1024 ** 3,
@@ -257,13 +250,11 @@ describe("OnboardingOverlay", () => {
       jobId: "bp-job",
     })
     store.reloadBlueprints.mockResolvedValue(true)
-    store.refreshProviderTokenStatus.mockResolvedValue(undefined)
     store.startupHydrated = true
     store.firstRunComplete = false
     store.blueprintsLoaded = true
     store.blueprintsError = null
     store.runtimes = []
-    store.hasHfToken = false
     store.gpu = null
     store.runtimeBusy = false
     store.runtimeMessage = null
@@ -704,7 +695,7 @@ describe("OnboardingOverlay", () => {
     expect(getDataDirMoveActive()).toBe(false)
   })
 
-  it("shows blueprint first, then HF, then install after skip", async () => {
+  it("goes from Blueprint straight to Install, never asking for a Hugging Face token", async () => {
     const user = userEvent.setup()
     render(<OnboardingOverlay />)
 
@@ -723,72 +714,383 @@ describe("OnboardingOverlay", () => {
     await waitForEnabled("Continue")
     await user.click(screen.getByRole("button", { name: "Continue" }))
 
-    expect(await screen.findByText("Hugging Face token")).toBeInTheDocument()
-    await user.click(
-      screen.getByRole("button", {
-        name: "Create a read-only token on Hugging Face",
+    expect(await screen.findByText("Installing ComfyUI")).toBeInTheDocument()
+    expect(screen.queryByText(/Hugging Face/)).toBeNull()
+    expect(host.setSetting).toHaveBeenCalledWith(
+      "ui_onboarding_v1",
+      JSON.stringify({
+        step: "install",
+        blueprintId: "other-official",
+        specsBypassed: false,
       })
     )
-    expect(host.openExternalUrl).toHaveBeenCalled()
-    await waitForEnabled("Skip for now")
-    await user.click(screen.getByRole("button", { name: "Skip for now" }))
-
-    expect(await screen.findByText("Installing ComfyUI")).toBeInTheDocument()
-    expect(host.setSetting).toHaveBeenCalled()
   })
 
-  it("saves an HF token and continues to install", async () => {
-    const user = userEvent.setup()
+  it("starts the ComfyUI download on the Blueprint step, before Install", async () => {
     render(<OnboardingOverlay />)
-    await waitForEnabled("Continue")
-    await user.click(screen.getByRole("button", { name: "Continue" }))
-    expect(await screen.findByText("Hugging Face token")).toBeInTheDocument()
-    await user.type(
-      screen.getByLabelText("Hugging Face access token"),
-      "hf_test"
-    )
-    await user.click(screen.getByRole("button", { name: "Save and continue" }))
+    expect(
+      await screen.findByText("Pick your first Blueprint")
+    ).toBeInTheDocument()
     await waitFor(() => {
-      expect(host.setProviderToken).toHaveBeenCalledWith(
-        "huggingFace",
-        "hf_test"
-      )
+      expect(store.handleInstallComfy).toHaveBeenCalledTimes(1)
     })
-    expect(await screen.findByText("Installing ComfyUI")).toBeInTheDocument()
+    // The Blueprint download still waits for Install.
+    expect(store.requestBlueprintInstall).not.toHaveBeenCalled()
   })
 
-  it("surfaces an HF save error on the step", async () => {
+  it("doesn't start ComfyUI before storage and the GPU are chosen", async () => {
+    store.gpu = {
+      needsVendorChoice: true,
+      adapters: [
+        { vendor: "nvidia", name: "RTX", memoryTotal: "12 GB" },
+        { vendor: "amd", name: "RX", memoryTotal: null },
+      ],
+    }
+    host.getDataDirInfo.mockResolvedValueOnce({
+      path: "C:/Users/test/AppData/Roaming/Open Gen Studio",
+      isCustom: false,
+      locatorPath: "C:/Users/test/AppData/Roaming/Open Gen Studio",
+      defaultPath: "C:/Users/test/Open Gen Studio",
+      storageChosen: false,
+    })
     const user = userEvent.setup()
-    host.setProviderToken.mockRejectedValueOnce(new Error("token rejected"))
     render(<OnboardingOverlay />)
+    expect(await screen.findByText("Choose data folder")).toBeInTheDocument()
     await waitForEnabled("Continue")
     await user.click(screen.getByRole("button", { name: "Continue" }))
-    expect(await screen.findByText("Hugging Face token")).toBeInTheDocument()
-    await user.type(
-      screen.getByLabelText("Hugging Face access token"),
-      "hf_test"
-    )
-    await user.click(screen.getByRole("button", { name: "Save and continue" }))
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Could not save token"
-    )
-    expect(screen.getByRole("alert")).toHaveTextContent("token rejected")
-    expect(screen.getByText("Hugging Face token")).toBeInTheDocument()
+    expect(await screen.findByText("Choose your GPU")).toBeInTheDocument()
+    expect(store.handleInstallComfy).not.toHaveBeenCalled()
+
+    await waitForEnabled("Continue")
+    await user.click(screen.getByRole("button", { name: "Continue" }))
+    expect(
+      await screen.findByText("Pick your first Blueprint")
+    ).toBeInTheDocument()
+    await waitFor(() => {
+      expect(store.handleInstallComfy).toHaveBeenCalledTimes(1)
+    })
   })
 
-  it("skips HF when a token is already saved", async () => {
+  it("reinstalls ComfyUI with the new GPU when the user goes back and changes it", async () => {
     const user = userEvent.setup()
-    store.hasHfToken = true
+    store.gpu = {
+      needsVendorChoice: true,
+      adapters: [
+        { vendor: "nvidia", name: "RTX", memoryTotal: "12 GB" },
+        { vendor: "amd", name: "RX", memoryTotal: null },
+      ],
+    }
+    host.listSettings.mockResolvedValue({
+      gpu_vendor: "nvidia",
+      ui_onboarding_v1: JSON.stringify({
+        step: "blueprint",
+        blueprintId: null,
+      }),
+    })
+    // ComfyUI is already downloading for the NVIDIA card.
+    store.downloadSnapshot = {
+      active: makeDownloadJob({
+        id: "rt-1",
+        kind: "runtime",
+        jobKey: "runtime:comfyui",
+        status: "running",
+      }),
+      queued: [],
+      history: [],
+    }
+    store.cancelDownload.mockImplementation(async () => {
+      store.downloadSnapshot = { active: null, queued: [], history: [] }
+    })
     render(<OnboardingOverlay />)
+    expect(
+      await screen.findByText("Pick your first Blueprint")
+    ).toBeInTheDocument()
+    expect(store.handleInstallComfy).not.toHaveBeenCalled()
+
+    await waitForEnabled("Back")
+    await user.click(screen.getByRole("button", { name: "Back" }))
+    expect(await screen.findByText("Choose your GPU")).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: /AMD/i }))
+    await waitForEnabled("Continue")
+    await user.click(screen.getByRole("button", { name: "Continue" }))
 
     expect(
       await screen.findByText("Pick your first Blueprint")
     ).toBeInTheDocument()
+    expect(store.cancelDownload).toHaveBeenCalledWith("rt-1")
+    await waitFor(() => {
+      expect(store.handleInstallComfy).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  it("keeps the ComfyUI install when the same GPU is saved again", async () => {
+    const user = userEvent.setup()
+    store.gpu = {
+      needsVendorChoice: true,
+      adapters: [
+        { vendor: "nvidia", name: "RTX", memoryTotal: "12 GB" },
+        { vendor: "amd", name: "RX", memoryTotal: null },
+      ],
+    }
+    host.listSettings.mockResolvedValue({
+      gpu_vendor: "nvidia",
+      ui_onboarding_v1: JSON.stringify({
+        step: "blueprint",
+        blueprintId: null,
+      }),
+    })
+    store.downloadSnapshot = {
+      active: makeDownloadJob({
+        id: "rt-1",
+        kind: "runtime",
+        jobKey: "runtime:comfyui",
+        status: "running",
+      }),
+      queued: [],
+      history: [],
+    }
+    render(<OnboardingOverlay />)
+    await waitForEnabled("Back")
+    await user.click(screen.getByRole("button", { name: "Back" }))
+    expect(await screen.findByText("Choose your GPU")).toBeInTheDocument()
     await waitForEnabled("Continue")
     await user.click(screen.getByRole("button", { name: "Continue" }))
+    expect(
+      await screen.findByText("Pick your first Blueprint")
+    ).toBeInTheDocument()
+    expect(store.cancelDownload).not.toHaveBeenCalled()
+    expect(store.handleInstallComfy).not.toHaveBeenCalled()
+  })
 
-    expect(await screen.findByText("Installing ComfyUI")).toBeInTheDocument()
-    expect(screen.queryByText("Hugging Face token")).toBeNull()
+  describe("Install step controls", () => {
+    function resumeOnInstall() {
+      host.listSettings.mockResolvedValue({
+        ui_onboarding_v1: JSON.stringify({
+          step: "install",
+          blueprintId: "krea2-turbo",
+        }),
+      })
+    }
+
+    it("pauses and resumes the ComfyUI install", async () => {
+      const user = userEvent.setup()
+      resumeOnInstall()
+      store.runtimes = [
+        { ...readyComfy(), installState: "installing" },
+      ] as never[]
+      store.downloadSnapshot = {
+        active: makeDownloadJob({
+          id: "rt-1",
+          kind: "runtime",
+          jobKey: "runtime:comfyui",
+          status: "running",
+        }),
+        queued: [],
+        history: [],
+      }
+      const paused = {
+        ...store.downloadSnapshot,
+        active: { ...store.downloadSnapshot.active!, status: "paused" },
+      }
+      host.listDownloads.mockResolvedValue(paused as never)
+      const { rerender } = render(<OnboardingOverlay />)
+      expect(await screen.findByText("Installing ComfyUI")).toBeInTheDocument()
+
+      await waitForEnabled("Pause")
+      await user.click(screen.getByRole("button", { name: "Pause" }))
+      expect(store.pauseDownload).toHaveBeenCalledWith("rt-1")
+      expect(store.cancelDownload).not.toHaveBeenCalled()
+
+      rerender(<OnboardingOverlay />)
+      expect(
+        await screen.findByText("Installing ComfyUI (paused)")
+      ).toBeInTheDocument()
+      await waitForEnabled("Resume")
+      await user.click(screen.getByRole("button", { name: "Resume" }))
+      expect(store.resumeDownload).toHaveBeenCalledWith("rt-1")
+    })
+
+    it("pauses the Blueprint download once ComfyUI is done", async () => {
+      const user = userEvent.setup()
+      resumeOnInstall()
+      store.runtimes = [readyComfy()] as never[]
+      store.downloadSnapshot = {
+        active: makeDownloadJob({
+          id: "bp-job",
+          kind: "blueprint",
+          jobKey: "blueprint:krea2-turbo",
+          status: "running",
+        }),
+        queued: [],
+        history: [],
+      }
+      render(<OnboardingOverlay />)
+      expect(
+        await screen.findByText("Installing Krea 2 Turbo")
+      ).toBeInTheDocument()
+      await waitForEnabled("Pause")
+      await user.click(screen.getByRole("button", { name: "Pause" }))
+      expect(store.pauseDownload).toHaveBeenCalledWith("bp-job")
+    })
+
+    it("Change Blueprint cancels only the Blueprint download and goes back to the picker", async () => {
+      const user = userEvent.setup()
+      resumeOnInstall()
+      store.runtimes = [readyComfy()] as never[]
+      store.downloadSnapshot = {
+        active: makeDownloadJob({
+          id: "bp-job",
+          kind: "blueprint",
+          jobKey: "blueprint:krea2-turbo",
+          status: "running",
+        }),
+        queued: [],
+        history: [],
+      }
+      const afterCancel = {
+        active: null,
+        queued: [],
+        history: [
+          makeDownloadJob({
+            id: "bp-job",
+            kind: "blueprint",
+            jobKey: "blueprint:krea2-turbo",
+            status: "cancelled",
+          }),
+        ],
+      }
+      host.listDownloads.mockResolvedValue(afterCancel)
+      render(<OnboardingOverlay />)
+      expect(
+        await screen.findByText("Installing Krea 2 Turbo")
+      ).toBeInTheDocument()
+
+      await waitForEnabled("Change Blueprint")
+      await user.click(screen.getByRole("button", { name: "Change Blueprint" }))
+
+      expect(
+        await screen.findByText("Pick your first Blueprint")
+      ).toBeInTheDocument()
+      expect(store.cancelDownload).toHaveBeenCalledTimes(1)
+      expect(store.cancelDownload).toHaveBeenCalledWith("bp-job")
+      expect(host.setSetting).toHaveBeenCalledWith(
+        "ui_onboarding_v1",
+        JSON.stringify({
+          step: "blueprint",
+          blueprintId: "krea2-turbo",
+          specsBypassed: false,
+        })
+      )
+
+      // Picking another one starts that one's download.
+      await user.click(screen.getByRole("button", { name: /Other Pack/i }))
+      await waitForEnabled("Continue")
+      await user.click(screen.getByRole("button", { name: "Continue" }))
+      await waitFor(() => {
+        expect(store.requestBlueprintInstall).toHaveBeenCalledWith(
+          "other-official",
+          { notify: false }
+        )
+      })
+    })
+
+    it("starts afresh when the same Blueprint is picked again after Change Blueprint", async () => {
+      const user = userEvent.setup()
+      resumeOnInstall()
+      store.runtimes = [readyComfy()] as never[]
+      store.downloadSnapshot = {
+        active: makeDownloadJob({
+          id: "bp-job",
+          kind: "blueprint",
+          jobKey: "blueprint:krea2-turbo",
+          status: "running",
+        }),
+        queued: [],
+        history: [],
+      }
+      host.listDownloads.mockResolvedValue({
+        active: null,
+        queued: [],
+        history: [
+          makeDownloadJob({
+            id: "bp-job",
+            kind: "blueprint",
+            jobKey: "blueprint:krea2-turbo",
+            status: "cancelled",
+          }),
+        ],
+      })
+      render(<OnboardingOverlay />)
+      await waitForEnabled("Change Blueprint")
+      await user.click(screen.getByRole("button", { name: "Change Blueprint" }))
+      expect(
+        await screen.findByText("Pick your first Blueprint")
+      ).toBeInTheDocument()
+      await waitForEnabled("Continue")
+      await user.click(screen.getByRole("button", { name: "Continue" }))
+
+      // No "cancelled" error: the same pick just downloads again.
+      await waitFor(() => {
+        expect(store.requestBlueprintInstall).toHaveBeenCalledWith(
+          "krea2-turbo",
+          { notify: false }
+        )
+      })
+      expect(screen.queryByText(/error:/)).toBeNull()
+    })
+
+    it("Change Blueprint while ComfyUI installs leaves ComfyUI running", async () => {
+      const user = userEvent.setup()
+      resumeOnInstall()
+      store.runtimes = [
+        { ...readyComfy(), installState: "installing" },
+      ] as never[]
+      store.downloadSnapshot = {
+        active: makeDownloadJob({
+          id: "rt-1",
+          kind: "runtime",
+          jobKey: "runtime:comfyui",
+          status: "running",
+        }),
+        queued: [],
+        history: [],
+      }
+      render(<OnboardingOverlay />)
+      expect(await screen.findByText("Installing ComfyUI")).toBeInTheDocument()
+      await waitForEnabled("Change Blueprint")
+      await user.click(screen.getByRole("button", { name: "Change Blueprint" }))
+      expect(
+        await screen.findByText("Pick your first Blueprint")
+      ).toBeInTheDocument()
+      expect(store.cancelDownload).not.toHaveBeenCalled()
+      expect(store.handleInstallComfy).not.toHaveBeenCalled()
+    })
+
+    it("stays on Install with the error when the cancel fails", async () => {
+      const user = userEvent.setup()
+      resumeOnInstall()
+      store.runtimes = [readyComfy()] as never[]
+      store.downloadSnapshot = {
+        active: makeDownloadJob({
+          id: "bp-job",
+          kind: "blueprint",
+          jobKey: "blueprint:krea2-turbo",
+          status: "running",
+        }),
+        queued: [],
+        history: [],
+      }
+      store.cancelDownload.mockRejectedValueOnce(new Error("db locked"))
+      render(<OnboardingOverlay />)
+      await waitForEnabled("Change Blueprint")
+      await user.click(screen.getByRole("button", { name: "Change Blueprint" }))
+      expect(
+        await screen.findByText(
+          "error:Couldn't cancel the Blueprint download: db locked"
+        )
+      ).toBeInTheDocument()
+      expect(screen.getByText("Installing Krea 2 Turbo")).toBeInTheDocument()
+    })
   })
 
   it("walks GPU → blueprint with back navigation", async () => {
@@ -883,7 +1185,7 @@ describe("OnboardingOverlay", () => {
     await waitForEnabled("Continue")
     await user.click(screen.getByRole("button", { name: "Continue" }))
     expect(
-      await screen.findByRole("heading", { name: "Hugging Face token" })
+      await screen.findByRole("heading", { name: "Installing ComfyUI" })
     ).toHaveFocus()
   })
 
@@ -959,15 +1261,15 @@ describe("OnboardingOverlay", () => {
     expect(screen.queryByText("Pick your first Blueprint")).toBeNull()
   })
 
-  it("uses reduced-motion stage handoff and HF back", async () => {
+  it("uses reduced-motion stage handoff and Change Blueprint", async () => {
     const user = userEvent.setup()
     useMediaQuery.mockReturnValue(true)
     render(<OnboardingOverlay />)
     await waitForEnabled("Continue")
     await user.click(screen.getByRole("button", { name: "Continue" }))
-    expect(await screen.findByText("Hugging Face token")).toBeInTheDocument()
-    await waitForEnabled("Back")
-    await user.click(screen.getByRole("button", { name: "Back" }))
+    expect(await screen.findByText("Installing ComfyUI")).toBeInTheDocument()
+    await waitForEnabled("Change Blueprint")
+    await user.click(screen.getByRole("button", { name: "Change Blueprint" }))
     expect(
       await screen.findByText("Pick your first Blueprint")
     ).toBeInTheDocument()
@@ -988,18 +1290,17 @@ describe("OnboardingOverlay", () => {
     expect(store.requestBlueprintInstall).not.toHaveBeenCalled()
   })
 
-  it("prefers persisted blueprint id and skips HF resume when token exists", async () => {
-    store.hasHfToken = true
+  it("resumes a save on the old Hugging Face step at Install, with its pick", async () => {
     host.listSettings.mockResolvedValue({
       ui_onboarding_v1: JSON.stringify({
         step: "hf",
         blueprintId: "other-official",
       }),
     })
+    store.runtimes = [readyComfy()] as never[]
     render(<OnboardingOverlay />)
-    expect(
-      await screen.findByText(/Installing Other Pack|Installing ComfyUI/)
-    ).toBeInTheDocument()
+    expect(await screen.findByText("Installing Other Pack")).toBeInTheDocument()
+    expect(screen.queryByText(/Hugging Face/)).toBeNull()
   })
 
   it("enqueues blueprint only after Comfy is ready", async () => {

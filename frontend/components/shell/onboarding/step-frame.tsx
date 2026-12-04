@@ -9,7 +9,6 @@ const STEP_LABEL: Record<OnboardingStep, string> = {
   specs: "Hardware",
   storage: "Storage",
   gpu: "GPU",
-  hf: "Hugging Face",
   blueprint: "Blueprint",
   install: "Install",
 }
@@ -46,6 +45,7 @@ export function OnboardingStepFrame({
   title,
   wide = false,
   onBack,
+  backLabel = "Back",
   backDisabled = false,
   primary,
   children,
@@ -56,6 +56,8 @@ export function OnboardingStepFrame({
   wide?: boolean
   /** Shows Back when set. */
   onBack?: () => void
+  /** The Back button's text, when going back means something more specific. */
+  backLabel?: string
   backDisabled?: boolean
   primary: React.ReactNode
   children: React.ReactNode
@@ -113,7 +115,7 @@ export function OnboardingStepFrame({
                 disabled={backDisabled || busy}
                 onClick={onBack}
               >
-                Back
+                {backLabel}
               </Button>
             ) : null}
           </div>

@@ -37,8 +37,18 @@ export type FirstRunInstallStatus = {
   activeBlueprintJob: DownloadJobView | null
   /** The picked Blueprint's job is running (and not failed) or queued. */
   blueprintJobPending: boolean
-  /** The picked Blueprint's last job failed or was cancelled, once ComfyUI is done. */
+  /** The picked Blueprint's running, paused or queued job: what "Change Blueprint" cancels. */
+  pendingBlueprintJob: DownloadJobView | null
+  /**
+   * The picked Blueprint's last job failed, once ComfyUI is done. A cancelled one isn't a
+   * failure: in setup only "Change Blueprint" cancels, and picking it again starts afresh.
+   */
   blueprintJobFailed: boolean
+  /**
+   * The setup job Pause / Resume acts on: ComfyUI's while it installs, else the picked
+   * Blueprint's. Null while neither has a job running, paused or queued.
+   */
+  setupJob: DownloadJobView | null
   /** The message for whatever failed, or null while nothing has. */
   error: string | null
   /** The Install step's heading. */
@@ -67,12 +77,16 @@ export function deriveFirstRunInstall(
     snapshot.active && isPickedBlueprintJob(snapshot.active)
       ? snapshot.active
       : null
-  const blueprintJobPending =
-    (activeBlueprintJob != null && activeBlueprintJob.status !== "error") ||
-    snapshot.queued.some(isPickedBlueprintJob)
-  const runtimeJobPending =
-    (snapshot.active != null && isRuntimeJob(snapshot.active)) ||
-    snapshot.queued.some(isRuntimeJob)
+  const pendingBlueprintJob =
+    activeBlueprintJob != null && activeBlueprintJob.status !== "error"
+      ? activeBlueprintJob
+      : (snapshot.queued.find(isPickedBlueprintJob) ?? null)
+  const blueprintJobPending = pendingBlueprintJob != null
+  const pendingRuntimeJob =
+    snapshot.active != null && isRuntimeJob(snapshot.active)
+      ? snapshot.active
+      : (snapshot.queued.find(isRuntimeJob) ?? null)
+  const runtimeJobPending = pendingRuntimeJob != null
 
   // A failed job leaves the active slot for history, so look there too — otherwise
   // setup waits forever on a job that already failed.
@@ -84,12 +98,11 @@ export function deriveFirstRunInstall(
     blueprintJobPending || !runtimeReady || runtimeJobPending
       ? null
       : (failedJob(activeBlueprintJob, ["error"]) ??
-        failedJob(latestFinishedJob(snapshot, isPickedBlueprintJob), [
-          "error",
-          "cancelled",
-        ]))
+        failedJob(latestFinishedJob(snapshot, isPickedBlueprintJob), ["error"]))
 
-  const comfyFailed = isComfyInstallFailed(runtimes)
+  // A queued or running runtime job is a fresh attempt: the saved "failed" from the last
+  // one stays until that job starts, and must not show as an error meanwhile.
+  const comfyFailed = !runtimeJobPending && isComfyInstallFailed(runtimes)
   return {
     runtimeReady,
     runtimeInstalling: isComfyInstalling(runtimes),
@@ -99,16 +112,15 @@ export function deriveFirstRunInstall(
     blueprintInstalled,
     activeBlueprintJob,
     blueprintJobPending,
+    pendingBlueprintJob,
     blueprintJobFailed: failedBlueprintJob != null,
+    setupJob: pendingRuntimeJob ?? pendingBlueprintJob,
     error: comfyFailed
       ? comfy?.error || "ComfyUI install failed"
       : failedRuntimeJob
         ? failedRuntimeJob.error || "ComfyUI install failed"
         : failedBlueprintJob
-          ? failedBlueprintJob.error ||
-            (failedBlueprintJob.status === "cancelled"
-              ? "The Blueprint download was cancelled."
-              : "Blueprint install failed")
+          ? failedBlueprintJob.error || "Blueprint install failed"
           : null,
     // Configure marks the runtime ready before the extensions step finishes, so keep
     // the ComfyUI title while a runtime job is still running or queued.

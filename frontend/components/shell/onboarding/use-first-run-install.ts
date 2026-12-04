@@ -10,7 +10,8 @@ import {
   type FirstRunInstallStatus,
   type OnboardingStep,
 } from "@/lib/first-run"
-import { listDownloads } from "@/lib/host"
+import { listDownloads, type DownloadSnapshot } from "@/lib/host"
+import { notifyError } from "@/lib/notify"
 
 /**
  * After a Blueprint install request succeeds, its download job must show up in the
@@ -20,24 +21,52 @@ const BLUEPRINT_JOB_WATCHDOG_MS = 20_000
 const BLUEPRINT_JOB_MISSING_ERROR =
   "The Blueprint download didn't start. Tap Retry."
 
+/**
+ * "Change Blueprint" waits this long for a cancelled download to stop before leaving
+ * Install, checking every `CANCEL_POLL_MS`. A running job stops at its next check.
+ */
+const CANCEL_SETTLE_MS = 10_000
+const CANCEL_POLL_MS = 250
+
 /** The Install step's live state and actions, from `useFirstRunInstall`. */
 export type FirstRunInstall = {
   status: FirstRunInstallStatus
   /** What failed (a request or a job), or null. Shows Retry. */
   error: string | null
   retry: () => void
-  /** Forget this session's install attempts (on entering Install, and on close). */
+  /** Forget this session's install attempts (when the overlay closes). */
   reset: () => void
+  /** Pause the setup job (`status.setupJob`): ComfyUI's, else the Blueprint's. */
+  pause: () => Promise<void>
+  /** Resume the paused setup job. */
+  resume: () => Promise<void>
+  /** A Pause, Resume or Change Blueprint request is in flight. */
+  controlBusy: boolean
+  /**
+   * Cancel the picked Blueprint's download (ComfyUI carries on), wait for it to stop,
+   * then call `leave` to go back to the Blueprint step. A failed cancel shows as the
+   * error instead and stays on Install.
+   */
+  changeBlueprint: (leave: () => void) => Promise<void>
+  /**
+   * The GPU pick changed: cancel a ComfyUI install that started with the old one and
+   * install it again with the new one. Nothing happens when ComfyUI never started.
+   */
+  restartRuntime: () => Promise<void>
 }
 
 function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
 }
 
+const jobIsPending = (snap: DownloadSnapshot, jobId: string) =>
+  snap.active?.id === jobId || snap.queued.some((j) => j.id === jobId)
+
 /**
- * Drives the first-run install while the wizard is on Install: starts ComfyUI, then the
- * picked Blueprint, watches for a job that never appears, and saves first-run as done
- * once both are installed. `planFirstRunInstall` decides each move.
+ * Drives the first-run install: starts ComfyUI as soon as the wizard reaches the
+ * Blueprint step, then the picked Blueprint on Install, watches for a job that never
+ * appears, and saves first-run as done once both are installed. `planFirstRunInstall`
+ * decides each move. Also offers Pause / Resume and Change Blueprint for Install.
  */
 export function useFirstRunInstall({
   step,
@@ -62,13 +91,23 @@ export function useFirstRunInstall({
     (s) => s.requestBlueprintInstall
   )
   const selectBlueprint = useStudioStore((s) => s.selectBlueprint)
+  const pauseDownload = useStudioStore((s) => s.pauseDownload)
+  const resumeDownload = useStudioStore((s) => s.resumeDownload)
+  const cancelDownload = useStudioStore((s) => s.cancelDownload)
 
   const [requestError, setRequestError] = useState<string | null>(null)
   const [installKick, setInstallKick] = useState(0)
+  const [controlBusy, setControlBusy] = useState(false)
+  // Install stays on screen while its Blueprint download is cancelled; meanwhile it
+  // must not start that Blueprint again.
+  const [changingBlueprint, setChangingBlueprint] = useState(false)
+  const [runtimeRestart, setRuntimeRestart] = useState(false)
   const installStartedRef = useRef({ comfy: false, blueprint: false })
   // Bumped per Blueprint request and on reset, so a late answer from an older
   // request never overwrites newer state.
   const blueprintAttemptRef = useRef(0)
+  // Bumped on reset and on a restart, so an older ComfyUI request's answer is ignored.
+  const runtimeAttemptRef = useRef(0)
   /** The last accepted Blueprint request; arms the "no job appeared" watchdog. */
   const [blueprintRequest, setBlueprintRequest] = useState<{
     id: string
@@ -84,10 +123,14 @@ export function useFirstRunInstall({
     blueprintId,
   })
   const error = requestError ?? (step === "install" ? status.error : null)
+  // While Change Blueprint cancels, plan as if already back on the Blueprint step:
+  // ComfyUI carries on, the Blueprint doesn't start again.
+  const planStep: OnboardingStep =
+    changingBlueprint && step === "install" ? "blueprint" : step
 
   // Armed after a request succeeded until its job shows up (or the pack is on disk).
   const blueprintWatchdogArmed =
-    step === "install" &&
+    planStep === "install" &&
     !hidden &&
     blueprintRequest != null &&
     blueprintRequest.id === blueprintId &&
@@ -100,7 +143,7 @@ export function useFirstRunInstall({
 
   const currentPlan = useEffectEvent(() =>
     planFirstRunInstall({
-      step,
+      step: planStep,
       blueprintId,
       hidden,
       runtimeReady: status.runtimeReady,
@@ -108,6 +151,7 @@ export function useFirstRunInstall({
       runtimeJobPending: status.runtimeJobPending,
       runtimeInstalling: status.runtimeInstalling,
       runtimeStarted: installStartedRef.current.comfy,
+      runtimeRestart,
       blueprintFound: status.blueprint != null,
       blueprintInstalled: status.blueprintInstalled,
       blueprintJobError: status.blueprintJobFailed,
@@ -120,8 +164,11 @@ export function useFirstRunInstall({
   function reset() {
     installStartedRef.current = { comfy: false, blueprint: false }
     blueprintAttemptRef.current += 1
+    runtimeAttemptRef.current += 1
     setBlueprintRequest(null)
     setRequestError(null)
+    setChangingBlueprint(false)
+    setRuntimeRestart(false)
   }
 
   // Finish first-run once Runtime + Blueprint are both Installed: save the flag, so
@@ -142,9 +189,38 @@ export function useFirstRunInstall({
     firstRunComplete,
   ])
 
-  // Kick Runtime install. Keep deps narrow — including runtimeBusy/downloadSnapshot
-  // re-ran this effect mid-invoke, cancelled the async, and showed a fake
-  // "did not start" error while swallowing the real failure.
+  /**
+   * Ask for the ComfyUI install. Only the newest attempt's outcome counts, so an older
+   * request finishing late (after a reset or a restart) changes nothing.
+   */
+  async function startRuntimeInstall() {
+    const attempt = runtimeAttemptRef.current
+    installStartedRef.current.comfy = true
+    try {
+      await handleInstallComfy()
+      const snap = await listDownloads()
+      setDownloadSnapshot(snap)
+      const hasRuntime =
+        snap.active?.kind === "runtime" ||
+        snap.queued.some((j) => j.kind === "runtime")
+      if (!hasRuntime) {
+        throw new Error(
+          "ComfyUI install did not queue a download job. Tap Retry."
+        )
+      }
+      if (attempt === runtimeAttemptRef.current) setRuntimeRestart(false)
+    } catch (e) {
+      if (attempt !== runtimeAttemptRef.current) return
+      installStartedRef.current.comfy = false
+      setRuntimeBusy(false)
+      setRequestError(errorMessage(e))
+    }
+  }
+
+  const startRuntimeFromEffect = useEffectEvent(() => startRuntimeInstall())
+
+  // Kick Runtime install from the Blueprint step on. Moving to Install mid-request
+  // re-runs this effect; the request carries on and still reports its own failure.
   useEffect(() => {
     const action = currentPlan().action
     if (action === "reset-runtime-started") {
@@ -152,32 +228,10 @@ export function useFirstRunInstall({
       return
     }
     if (action !== "start-runtime") return
-
-    let showError = true
-    installStartedRef.current.comfy = true
+    // Async so its state updates land after the effect, not inside it.
     void (async () => {
-      try {
-        await handleInstallComfy()
-        const snap = await listDownloads()
-        setDownloadSnapshot(snap)
-        const hasRuntime =
-          snap.active?.kind === "runtime" ||
-          snap.queued.some((j) => j.kind === "runtime")
-        if (!hasRuntime) {
-          throw new Error(
-            "ComfyUI install did not queue a download job. Tap Retry."
-          )
-        }
-      } catch (e) {
-        installStartedRef.current.comfy = false
-        setRuntimeBusy(false)
-        if (showError) setRequestError(errorMessage(e))
-      }
+      await startRuntimeFromEffect()
     })()
-
-    return () => {
-      showError = false
-    }
   }, [
     step,
     blueprintId,
@@ -185,9 +239,7 @@ export function useFirstRunInstall({
     runtimes,
     status.runtimeFailed,
     status.runtimeJobPending,
-    handleInstallComfy,
-    setDownloadSnapshot,
-    setRuntimeBusy,
+    runtimeRestart,
     installKick,
   ])
 
@@ -243,6 +295,8 @@ export function useFirstRunInstall({
     status.activeBlueprintJob?.status,
     downloadSnapshot,
     installKick,
+    changingBlueprint,
+    runtimeRestart,
   ])
 
   // Watchdog: a request that "worked" but never produced a job would otherwise leave
@@ -283,17 +337,10 @@ export function useFirstRunInstall({
     setRequestError(null)
     // Mid-extract quit leaves runtimeBusy true with a failed history job.
     setRuntimeBusy(false)
-    const comfyReadyNow = status.runtimeReady
+    const comfyReadyNow = status.runtimeReady && !runtimeRestart
     void (async () => {
       if (!comfyReadyNow) {
-        installStartedRef.current.comfy = true
-        try {
-          await handleInstallComfy()
-          setDownloadSnapshot(await listDownloads())
-        } catch (e) {
-          setRequestError(errorMessage(e))
-          installStartedRef.current.comfy = false
-        }
+        await startRuntimeInstall()
         setInstallKick((n) => n + 1)
         return
       }
@@ -302,5 +349,97 @@ export function useFirstRunInstall({
     })()
   }
 
-  return { status, error, retry, reset }
+  /** Pull the queue now, so Install shows a control's effect without waiting for events. */
+  async function refreshSnapshot(): Promise<DownloadSnapshot | null> {
+    const snap = await listDownloads().catch(() => null)
+    if (snap) setDownloadSnapshot(snap)
+    return snap
+  }
+
+  async function control(
+    run: (jobId: string) => Promise<void>,
+    failTitle: string
+  ) {
+    const job = status.setupJob
+    if (!job || controlBusy) return
+    setControlBusy(true)
+    try {
+      await run(job.id)
+      await refreshSnapshot()
+    } catch (e) {
+      notifyError(errorMessage(e), failTitle)
+    } finally {
+      setControlBusy(false)
+    }
+  }
+
+  const pause = () => control(pauseDownload, "Could not pause")
+  const resume = () => control(resumeDownload, "Could not resume")
+
+  /** Wait (bounded) until `jobId` has left the running and queued slots. */
+  async function waitForJobToStop(jobId: string) {
+    const deadline = Date.now() + CANCEL_SETTLE_MS
+    for (;;) {
+      const snap = await refreshSnapshot()
+      if (snap && !jobIsPending(snap, jobId)) return
+      if (Date.now() >= deadline) return
+      await new Promise((resolve) => window.setTimeout(resolve, CANCEL_POLL_MS))
+    }
+  }
+
+  async function changeBlueprint(leave: () => void) {
+    if (controlBusy) return
+    const job = status.pendingBlueprintJob
+    // Drop any answer still on its way for the current request.
+    blueprintAttemptRef.current += 1
+    setControlBusy(true)
+    setChangingBlueprint(true)
+    try {
+      if (job) {
+        await cancelDownload(job.id)
+        await waitForJobToStop(job.id)
+      }
+    } catch (e) {
+      setRequestError(
+        `Couldn't cancel the Blueprint download: ${errorMessage(e)}`
+      )
+      setChangingBlueprint(false)
+      setControlBusy(false)
+      return
+    }
+    // All in one go with the step change, so Install never re-plans in between.
+    installStartedRef.current.blueprint = false
+    setBlueprintRequest(null)
+    setRequestError(null)
+    setChangingBlueprint(false)
+    setControlBusy(false)
+    leave()
+  }
+
+  async function restartRuntime() {
+    const started =
+      installStartedRef.current.comfy ||
+      status.runtimeJobPending ||
+      status.runtimeInstalling ||
+      status.runtimeReady
+    if (!started) return
+    const job = status.setupJob?.kind === "runtime" ? status.setupJob : null
+    if (job) await cancelDownload(job.id)
+    runtimeAttemptRef.current += 1
+    installStartedRef.current.comfy = false
+    setRequestError(null)
+    setRuntimeRestart(true)
+  }
+
+  return {
+    status,
+    error,
+    retry,
+    reset,
+    pause,
+    resume,
+    controlBusy,
+    changeBlueprint,
+    restartRuntime,
+  }
 }

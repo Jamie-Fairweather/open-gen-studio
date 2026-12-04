@@ -185,7 +185,6 @@ describe("tools-session", () => {
         target: "auto",
         mode: "expand",
         styleLook: "cinematic",
-        seeded: false,
         jobId: null,
       },
     })

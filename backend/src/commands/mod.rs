@@ -8,6 +8,7 @@ mod generate;
 mod jobs;
 mod loras;
 mod prompt_tools;
+mod raw_body;
 mod runtime;
 mod settings;
 mod state;
@@ -108,6 +109,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             downloads::cancel_download,
             downloads::clear_download_history,
             prompt_tools::save_temp_tool_image,
+            prompt_tools::paste_tool_image,
             prompt_tools::discard_temp_tool_image,
             prompt_tools::run_image_to_prompt,
             prompt_tools::run_prompt_enhance,

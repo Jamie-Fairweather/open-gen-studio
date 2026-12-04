@@ -21,13 +21,14 @@ const commands = vi.hoisted(() => ({
     failed: [],
   })),
   openUserLorasDir: vi.fn(async () => "/loras"),
-  setUserLoraThumbnail: vi.fn(async () => "/t.png"),
   clearUserLoraThumbnail: vi.fn(async () => {}),
 }))
 
 vi.mock("@/lib/generated/bindings", () => ({ commands }))
+const invoke = vi.hoisted(() => vi.fn(async (): Promise<unknown> => "/t.png"))
 vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (p: string) => `asset://${p}`,
+  invoke,
 }))
 
 import {
@@ -69,8 +70,11 @@ describe("loras host wrappers", () => {
     await expect(deleteUserLora("u1")).resolves.toMatchObject({ kept: 1 })
     await openUserLorasDir()
     const srcBefore = packThumbnailSrc("/t.png")
-    await setUserLoraThumbnail("u1", [9], "jpg")
-    expect(commands.setUserLoraThumbnail).toHaveBeenCalledWith("u1", [9], "jpg")
+    const bytes = new Uint8Array([9])
+    await setUserLoraThumbnail("u1", bytes)
+    expect(invoke).toHaveBeenCalledWith("set_user_lora_thumbnail", bytes, {
+      headers: { "ogs-pack-id": "u1" },
+    })
     expect(packThumbnailSrc("/t.png")).not.toBe(srcBefore)
     await clearUserLoraThumbnail("u1")
     expect(commands.clearUserLoraThumbnail).toHaveBeenCalledWith("u1")

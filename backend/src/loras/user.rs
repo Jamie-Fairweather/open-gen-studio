@@ -176,18 +176,13 @@ pub fn delete_user_lora(app: &AppHandle, id: &str) -> Result<UninstallSummary, S
     Ok(summary)
 }
 
-pub fn set_user_lora_thumbnail(
-    app: &AppHandle,
-    id: &str,
-    bytes: Vec<u8>,
-    ext: &str,
-) -> Result<String, String> {
+pub fn set_user_lora_thumbnail(app: &AppHandle, id: &str, bytes: &[u8]) -> Result<String, String> {
     validate_id(id)?;
     let dir = user_dir(app)?.join(id);
     if !dir.join("manifest.json").is_file() {
         return Err(format!("User LoRA not found: {id}"));
     }
-    let path = crate::thumbnails::write_in_dir(&dir, &bytes, ext)?;
+    let path = crate::thumbnails::write_in_dir(&dir, bytes)?;
     let _ = LorasUpdated(id.to_string()).emit(app);
     Ok(crate::blueprints::path_for_asset_protocol(path))
 }

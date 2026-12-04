@@ -1,3 +1,4 @@
+use super::raw_body::RawBody;
 use super::util::run_blocking;
 use crate::db::Job;
 use crate::download_manager::{self, DownloadSpec, EnsureOpts};
@@ -32,11 +33,20 @@ pub async fn ensure_prompt_tools_provider(
 }
 
 /// Save an image the user dropped, pasted or picked for Image to Prompt; returns its path.
-/// Only PNG, JPEG and WebP are accepted, judged by the bytes.
+/// Only PNG, JPEG and WebP up to 50 MB are accepted, judged by the bytes. The image is the
+/// raw request body: call `saveTempToolImage` in `lib/host`, not this binding.
 #[tauri::command]
 #[specta::specta]
-pub async fn save_temp_tool_image(app: AppHandle, bytes: Vec<u8>) -> Result<String, String> {
-    run_blocking(move || prompt_tools::save_temp_image(&app, bytes)).await
+pub async fn save_temp_tool_image(app: AppHandle, body: RawBody) -> Result<String, String> {
+    run_blocking(move || prompt_tools::save_temp_image(&app, &body.into_image_bytes()?)).await
+}
+
+/// Save the image on the system clipboard for Image to Prompt; returns its path, or null
+/// when the clipboard holds no image.
+#[tauri::command]
+#[specta::specta]
+pub async fn paste_tool_image(app: AppHandle) -> Result<Option<String>, String> {
+    run_blocking(move || prompt_tools::paste_clipboard_image(&app)).await
 }
 
 /// Delete an Image to Prompt upload the panel no longer shows. Paths that aren't uploads,

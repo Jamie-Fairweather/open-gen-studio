@@ -29,7 +29,6 @@ export type PersistedPromptEnhance = {
   target: PromptTargetId
   mode: string
   styleLook: string
-  seeded: boolean
   /**
    * The Prompt Tools job this panel is waiting on. Kept so a restart can find the job
    * again and show it (or its result) on this panel.
@@ -64,7 +63,6 @@ export type ToolsSessionSource = {
     target: PromptTargetId
     mode: string
     styleLook: string
-    seeded: boolean
     jobId: string | null
   }
 }

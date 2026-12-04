@@ -101,7 +101,6 @@ function parsePromptEnhance(raw: unknown): PersistedPromptEnhance {
     target: parseTarget(o.target),
     mode: asString(o.mode, "expand") || "expand",
     styleLook: asString(o.styleLook, "cinematic") || "cinematic",
-    seeded: asBool(o.seeded),
     jobId: asJobId(o.jobId),
   }
 }
@@ -135,7 +134,6 @@ export function serializeToolsSession(
       target: state.promptEnhance.target,
       mode: state.promptEnhance.mode,
       styleLook: state.promptEnhance.styleLook,
-      seeded: state.promptEnhance.seeded,
       jobId: state.promptEnhance.jobId,
     },
   }

@@ -1,4 +1,5 @@
 import { commands } from "@/lib/generated/bindings"
+import { invokeWithImage } from "./raw-image"
 import type { Job, PromptToolWeightInfo } from "./types"
 
 /** Catalog of prompt-tool weight files and readiness via `list_prompt_tool_weights`. */
@@ -15,13 +16,20 @@ export async function ensurePromptToolsProvider(
 
 /**
  * Save a dropped, pasted or picked image for Image to Prompt via `save_temp_tool_image`;
- * returns its path. The host decides the type from the bytes and refuses anything but PNG,
- * JPEG and WebP.
+ * returns its path. The bytes go as a raw body, not JSON. The host decides the type from the
+ * bytes and refuses anything but PNG, JPEG and WebP up to `MAX_IMAGE_BYTES`.
  */
-export async function saveTempToolImage(
-  bytes: number[] | Uint8Array
-): Promise<string> {
-  return commands.saveTempToolImage(Array.from(bytes))
+export async function saveTempToolImage(bytes: Uint8Array): Promise<string> {
+  return invokeWithImage<string>("save_temp_tool_image", bytes)
+}
+
+/**
+ * Save the image on the system clipboard for Image to Prompt via `paste_tool_image` (the
+ * Paste button: the host reads the clipboard, so no browser permission is needed). Returns
+ * its path, or null when the clipboard holds no image.
+ */
+export async function pasteToolImage(): Promise<string | null> {
+  return commands.pasteToolImage()
 }
 
 /**

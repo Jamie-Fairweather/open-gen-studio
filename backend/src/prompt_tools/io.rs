@@ -8,12 +8,14 @@
 //! - A *staged input* (`ComfyUI/input/oga_prompt_*`): the copy ComfyUI loads for one run.
 //!   [`StagedInput`] deletes it when the run ends, whatever the outcome.
 //!
-//! Only PNG, JPEG and WebP are accepted, decided from the bytes rather than the file name.
+//! Only PNG, JPEG and WebP are accepted, decided from the bytes rather than the file name
+//! ([`crate::image_bytes`]).
 
 use crate::comfy;
 use crate::commands::AppState;
 use crate::db::Job;
 use crate::gpu_jobs::{self, JobKind};
+use crate::image_bytes::{self, format_extension, UNSUPPORTED_IMAGE};
 use image::imageops::FilterType;
 use image::{GenericImageView, ImageFormat};
 use std::collections::HashSet;
@@ -31,19 +33,6 @@ const UPLOADS_DIR: &str = "prompt-tools";
 const UPLOAD_PREFIX: &str = "upload_";
 /// File name prefix of a staged input in ComfyUI's input folder.
 const STAGED_PREFIX: &str = "oga_prompt_";
-/// Said when an upload is not an image type the tools read.
-const UNSUPPORTED_IMAGE: &str = "That file isn't a PNG, JPEG or WebP image. Use one of those.";
-
-/// File extension for an image of `format`, or `None` for a type Prompt Tools doesn't take.
-fn image_extension(format: ImageFormat) -> Option<&'static str> {
-    match format {
-        ImageFormat::Png => Some("png"),
-        ImageFormat::Jpeg => Some("jpg"),
-        ImageFormat::WebP => Some("webp"),
-        _ => None,
-    }
-}
-
 /// True for a file name with an extension Prompt Tools writes.
 fn has_image_extension(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
@@ -107,7 +96,7 @@ fn stage_into(src: &Path, input_dir: &Path) -> Result<StagedInput, String> {
         .map_err(|e| format!("open input image: {e}"))?;
     let ext = reader
         .format()
-        .and_then(image_extension)
+        .and_then(format_extension)
         .ok_or_else(|| UNSUPPORTED_IMAGE.to_string())?;
     let img = reader
         .decode()
@@ -143,20 +132,66 @@ fn stage_into(src: &Path, input_dir: &Path) -> Result<StagedInput, String> {
 /// its path. Its type comes from its bytes.
 ///
 /// # Errors
-/// When `bytes` is empty or not a PNG, JPEG or WebP image, or the file can't be written.
-pub fn save_temp_image(app: &AppHandle, bytes: Vec<u8>) -> Result<String, String> {
-    let path = save_upload(&uploads_dir(app)?, &bytes)?;
+/// When `bytes` is empty, too large or not a PNG, JPEG or WebP image, or the file can't be
+/// written.
+pub fn save_temp_image(app: &AppHandle, bytes: &[u8]) -> Result<String, String> {
+    let path = save_upload(&uploads_dir(app)?, bytes)?;
     Ok(path.display().to_string())
 }
 
-fn save_upload(dir: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
-    if bytes.is_empty() {
-        return Err("empty image data".into());
-    }
-    let ext = image::guess_format(bytes)
+/// Save the image on the system clipboard as an upload and return its path, or `None` when
+/// the clipboard holds no image. A copied image file (File Explorer's Copy) is taken as is;
+/// a copied picture (a browser's Copy image, a screenshot) is saved as a PNG.
+///
+/// # Errors
+/// When the clipboard can't be opened, the copied file can't be read or isn't a PNG, JPEG
+/// or WebP image, or the upload can't be written.
+pub fn paste_clipboard_image(app: &AppHandle) -> Result<Option<String>, String> {
+    let mut clipboard =
+        arboard::Clipboard::new().map_err(|e| format!("clipboard unavailable: {e}"))?;
+    let bytes = if let Some(file) = clipboard
+        .get()
+        .file_list()
         .ok()
-        .and_then(image_extension)
-        .ok_or_else(|| UNSUPPORTED_IMAGE.to_string())?;
+        .and_then(|files| files.into_iter().next())
+    {
+        read_copied_file(&file)?
+    } else {
+        match clipboard.get_image() {
+            Ok(image) => clipboard_png(image.width, image.height, &image.bytes)?,
+            Err(arboard::Error::ContentNotAvailable) => return Ok(None),
+            Err(e) => return Err(format!("couldn't read the clipboard: {e}")),
+        }
+    };
+    let path = save_upload(&uploads_dir(app)?, &bytes)?;
+    Ok(Some(path.display().to_string()))
+}
+
+/// The bytes of a file copied in the file manager, refused before reading when too large.
+fn read_copied_file(path: &Path) -> Result<Vec<u8>, String> {
+    let len = fs::metadata(path)
+        .map_err(|e| format!("couldn't read the copied file: {e}"))?
+        .len();
+    image_bytes::check_size(usize::try_from(len).unwrap_or(usize::MAX))?;
+    fs::read(path).map_err(|e| format!("couldn't read the copied file: {e}"))
+}
+
+/// Encode a clipboard picture (`width` x `height`, RGBA) as a PNG.
+fn clipboard_png(width: usize, height: usize, rgba: &[u8]) -> Result<Vec<u8>, String> {
+    let (Ok(w), Ok(h)) = (u32::try_from(width), u32::try_from(height)) else {
+        return Err("the clipboard image is too large".into());
+    };
+    let image = image::RgbaImage::from_raw(w, h, rgba.to_vec())
+        .ok_or_else(|| "the clipboard image is damaged".to_string())?;
+    let mut out = std::io::Cursor::new(Vec::new());
+    image
+        .write_to(&mut out, ImageFormat::Png)
+        .map_err(|e| format!("couldn't save the clipboard image: {e}"))?;
+    Ok(out.into_inner())
+}
+
+fn save_upload(dir: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
+    let ext = image_bytes::image_extension(bytes)?;
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let path = dir.join(format!("{UPLOAD_PREFIX}{}.{ext}", Uuid::new_v4().simple()));
     fs::write(&path, bytes).map_err(|e| e.to_string())?;
@@ -291,7 +326,7 @@ pub fn sweep(app: &AppHandle) {
 mod tests {
     use super::*;
     use crate::db::JobStatus;
-    use std::io::Cursor;
+    use crate::image_bytes::tests::encoded;
 
     fn tmp(name: &str) -> PathBuf {
         let p = std::env::temp_dir().join(format!(
@@ -304,14 +339,6 @@ mod tests {
         ));
         fs::create_dir_all(&p).unwrap();
         p
-    }
-
-    fn encoded(format: ImageFormat, w: u32, h: u32) -> Vec<u8> {
-        let mut out = Cursor::new(Vec::new());
-        image::DynamicImage::new_rgb8(w, h)
-            .write_to(&mut out, format)
-            .unwrap();
-        out.into_inner()
     }
 
     fn job(kind: JobKind, image: &str) -> Job {
@@ -345,6 +372,31 @@ mod tests {
             assert!(save_upload(&dir, bad).is_err());
         }
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_clipboard_picture_is_saved_as_a_png() {
+        let dir = tmp("paste");
+        // 2 x 1 RGBA: one red and one see-through pixel.
+        let png = clipboard_png(2, 1, &[255, 0, 0, 255, 0, 0, 0, 0]).unwrap();
+        let saved = save_upload(&dir, &png).unwrap();
+        assert!(saved.to_string_lossy().ends_with(".png"));
+        let back = image::open(&saved).unwrap().to_rgba8();
+        assert_eq!(back.dimensions(), (2, 1));
+        assert_eq!(back.get_pixel(0, 0).0, [255, 0, 0, 255]);
+        // Too few bytes for the size it claims.
+        assert!(clipboard_png(4, 4, &[0; 3]).is_err());
+
+        // A copied file is read as it is, and refused when it isn't an image we take.
+        let file = dir.join("copied.jfif");
+        fs::write(&file, encoded(ImageFormat::Jpeg, 2, 2)).unwrap();
+        let bytes = read_copied_file(&file).unwrap();
+        assert!(save_upload(&dir, &bytes)
+            .unwrap()
+            .to_string_lossy()
+            .ends_with(".jpg"));
+        assert!(read_copied_file(&dir.join("missing.png")).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 

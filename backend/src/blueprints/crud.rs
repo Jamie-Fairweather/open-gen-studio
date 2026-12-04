@@ -82,11 +82,10 @@ pub fn get_detail(app: &AppHandle, blueprint_id: &str) -> Result<BlueprintDetail
 pub fn set_user_blueprint_thumbnail(
     app: &AppHandle,
     id: &str,
-    bytes: Vec<u8>,
-    ext: &str,
+    bytes: &[u8],
 ) -> Result<String, String> {
     let dir = existing_user_pack(app, id)?;
-    let path = crate::thumbnails::write_in_dir(&dir, &bytes, ext)?;
+    let path = crate::thumbnails::write_in_dir(&dir, bytes)?;
     let _ = BlueprintsUpdated(id.to_string()).emit(app);
     Ok(path_for_asset_protocol(path))
 }

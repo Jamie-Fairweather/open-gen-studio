@@ -70,7 +70,7 @@ fn clean_model_text(text: &str, thinking: bool) -> Result<String, String> {
     let cleaned = strip_meta_tail(strip_thinking(text).trim());
     if cleaned.is_empty() {
         return Err(if thinking && text.contains(THINK_OPEN) {
-            "The model used up its answer length while thinking. Try again, or turn thinking              off."
+            "The model used up its answer length while thinking. Try again, or turn thinking off."
                 .into()
         } else {
             "No prompt returned".into()
@@ -413,7 +413,10 @@ mod tests {
     fn reasoning_cut_off_before_its_answer_is_refused_in_plain_words() {
         let err =
             clean_model_text("<think>\nFirst, the fox. Then the snow, the", true).unwrap_err();
-        assert!(err.contains("while thinking"), "{err}");
+        assert_eq!(
+            err,
+            "The model used up its answer length while thinking. Try again, or turn thinking off."
+        );
         assert_eq!(
             clean_model_text("<think>half", false).unwrap_err(),
             "No prompt returned"

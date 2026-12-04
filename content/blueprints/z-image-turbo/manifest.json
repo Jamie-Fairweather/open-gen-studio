@@ -3,6 +3,12 @@
   "name": "Z-Image Turbo",
   "category": "image",
   "description": "Fast bilingual (English and Chinese) image model. A great everyday choice for quick, solid results.",
+  "license": {
+    "name": "Apache-2.0",
+    "url": "https://www.apache.org/licenses/LICENSE-2.0",
+    "commercialUse": "yes",
+    "terms": "Free for any use, including commercial."
+  },
   "runtime": "comfyui",
   "minimumVramGb": 8,
   "flowType": "txt2img",

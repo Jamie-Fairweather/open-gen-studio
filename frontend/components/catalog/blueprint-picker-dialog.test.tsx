@@ -8,9 +8,11 @@ vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
   return createHostMock({
     packThumbnailSrc: (p: string) => `asset://${p}`,
+    openExternalUrl: vi.fn(async () => {}),
   })
 })
 
+import { openExternalUrl } from "@/lib/host"
 import { BlueprintPickerDialog } from "./blueprint-picker-dialog"
 
 function bp(partial: Partial<Blueprint>): Blueprint {
@@ -264,6 +266,62 @@ describe("BlueprintPickerDialog", () => {
     await user.click(screen.getByRole("button", { name: /^Uninstall$/i }))
     expect(screen.getByText(/Uninstall blueprint\?/)).toBeTruthy()
     expect(screen.queryByText("Last Official Blueprint")).toBeNull()
+  })
+
+  it("shows each Official Blueprint's license, badging any that isn't plainly commercial-OK", async () => {
+    const user = userEvent.setup()
+    const license = (
+      commercialUse: "yes" | "no" | "revenueCap",
+      name: string
+    ) => ({
+      name,
+      url: `https://example.com/${name}`,
+      commercialUse,
+      terms: `${name} terms.`,
+    })
+    render(
+      <BlueprintPickerDialog
+        open
+        onOpenChange={() => {}}
+        blueprints={[
+          bp({
+            id: "open",
+            name: "Open",
+            license: license("yes", "Apache-2.0"),
+          }),
+          bp({ id: "nc", name: "NC", license: license("no", "NC License") }),
+          bp({
+            id: "cap",
+            name: "Cap",
+            license: license("revenueCap", "Cap License"),
+          }),
+          bp({ id: "mine", name: "Mine", source: "mine", license: null }),
+        ]}
+        selectedId={null}
+        installingId={null}
+        sizesProbing={false}
+        onSelect={() => {}}
+        onInstall={() => {}}
+        onUninstall={() => {}}
+      />
+    )
+    const card = (name: string) =>
+      screen.getByRole("heading", { name }).closest("article")!
+
+    expect(within(card("Open")).getByText(/Apache-2.0 terms/)).toBeTruthy()
+    expect(within(card("Open")).queryByText("Non-commercial")).toBeNull()
+    expect(within(card("NC")).getByText("Non-commercial")).toBeTruthy()
+    expect(within(card("Cap")).getByText("Revenue cap")).toBeTruthy()
+    expect(within(card("Mine")).queryByText(/terms/)).toBeNull()
+
+    await user.click(
+      within(card("NC")).getByRole("button", {
+        name: "Open the NC License license",
+      })
+    )
+    expect(vi.mocked(openExternalUrl)).toHaveBeenCalledWith(
+      "https://example.com/NC License"
+    )
   })
 
   it("compares each card's VRAM need with the detected GPU", () => {

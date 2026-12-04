@@ -8,6 +8,7 @@ import {
   APP_LEGAL_PRIVACY_URL,
   APP_LEGAL_TERMS_URL,
   APP_VERSION_FALLBACK,
+  MODEL_LICENSE_NOTICES,
 } from "@/lib/legal"
 import { isTauri, openExternalUrl } from "@/lib/host"
 import { copyDiagnostics, openLogs, notifyHostError } from "@/lib/host-error"
@@ -69,6 +70,24 @@ export function SettingsAboutCard() {
         <LegalLink label="Terms of Use" href={APP_LEGAL_TERMS_URL} />
         <LegalLink label="License" href={APP_LEGAL.licenseUrl} />
         <LegalLink label="GitHub" href={APP_LEGAL.githubUrl} />
+      </div>
+      <div className="mt-3 border-t pt-3">
+        <p className="text-xs font-medium">Model licenses</p>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Each Official Blueprint shows its model&apos;s license in the
+          Blueprint picker. Some licenses ask for a notice here:
+        </p>
+        <ul className="mt-2 flex flex-col gap-2" aria-label="Model notices">
+          {MODEL_LICENSE_NOTICES.map((notice) => (
+            <li key={notice.model} className="text-xs text-muted-foreground">
+              <p>{notice.text}</p>
+              <LegalLink
+                label={`${notice.model} licensing`}
+                href={notice.url}
+              />
+            </li>
+          ))}
+        </ul>
       </div>
       {isTauri() ? (
         <div className="mt-3 flex flex-wrap gap-2">

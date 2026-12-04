@@ -3,6 +3,12 @@
   "name": "NoobAI XL V-Pred 1.0",
   "category": "image",
   "description": "Popular anime-style model. Works best with anime/tag-style prompts (character names, clothing, scene keywords).",
+  "license": {
+    "name": "Fair AI Public License 1.0-SD (NoobAI terms)",
+    "url": "https://huggingface.co/Laxhar/noobai-XL-Vpred-1.0",
+    "commercialUse": "no",
+    "terms": "No commercial use of the model or of the images it makes."
+  },
   "runtime": "comfyui",
   "minimumVramGb": 8,
   "flowType": "txt2img",

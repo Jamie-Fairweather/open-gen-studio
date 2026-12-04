@@ -47,6 +47,12 @@ No `workflow.api.json`. No `controls[]`. At generate time the app compiles a Com
   "name": "Z-Image Turbo",
   "category": "image",
   "description": "…",
+  "license": {
+    "name": "Apache-2.0",
+    "url": "https://www.apache.org/licenses/LICENSE-2.0",
+    "commercialUse": "yes",
+    "terms": "Free for any use, including commercial."
+  },
   "runtime": "comfyui",
   "minimumVramGb": 8,
   "flowType": "txt2img",
@@ -82,6 +88,39 @@ No `workflow.api.json`. No `controls[]`. At generate time the app compiles a Com
 `flowType` is `txt2img` (the default), `img2img` or `inpaint`. Every `txt2img` Blueprint can also start from an image (Vary in the Studio), and repaint only part of it (Inpaint and outpaint, with a painted mask or a grown canvas); an `img2img` one always needs a start image, and an `inpaint` one (an inpaint checkpoint, say) a start image with a mask or an outpaint.
 
 ControlNet needs no manifest field: a Blueprint takes a control image when its arch does (SD 1.5, SDXL, Pony, Illustrious, SD 3.5, Flux.1, Qwen Image). An old `capabilities.controlnet` flag is ignored. A style reference is the same: SD 1.5, SDXL, Pony and Illustrious take one through IP-Adapter, Flux.1 through Flux Redux.
+
+### `license` (required, Official only)
+
+Every Official Blueprint states its model's license, and `cargo test` (`every_shipped_blueprint_states_its_license`) checks it:
+
+- `name`: the license's name, e.g. `Apache-2.0` or `Krea 2 Community License`.
+- `url`: an https link to the license.
+- `commercialUse`: `yes`, `no`, `revenueCap` (free only under a yearly revenue cap) or `unclear` (say why in `terms`).
+- `terms`: the commercial terms in one plain line, e.g. "Free commercial use under US$1M revenue a year, after registering with Stability AI."
+
+The Blueprint picker shows the name (a link to `url`) and `terms` on each card, plus a badge for anything but `yes` ("Non-commercial", "Revenue cap", "Check license"); first-run shows the badge. A license that asks for a notice in the app (Krea 2's) gets one in `MODEL_LICENSE_NOTICES` (`frontend/lib/legal.ts`), shown in Settings → About.
+
+### `models[].acceptance` (Official only)
+
+A model file whose license must be accepted on Hugging Face says so here. It replaces `"gated": true` in Official manifests (`cargo test` refuses `"gated"` there):
+
+```json
+"acceptance": {
+  "hfPage": "https://huggingface.co/krea/Krea-2-Turbo",
+  "checkRepo": "krea/Krea-2-Turbo",
+  "checkRevision": "…full 40-character commit id…",
+  "checkFile": "model_index.json"
+}
+```
+
+- `hfPage`: the page the user accepts the license on (`https://huggingface.co/<checkRepo>`).
+- `checkRepo`, `checkRevision`, `checkFile`: a small file in the maker's gated repo. The app asks for `https://huggingface.co/<checkRepo>/resolve/<checkRevision>/<checkFile>` with the user's token: 200 means accepted, 401/403 means not. `model_index.json` works for the diffusers-style repos (it is gated; `README.md` and `LICENSE.md` are not).
+
+A Blueprint with any `acceptance` needs a Hugging Face token. Before it downloads, the install asks for a token if none is saved, sends the user to `hfPage` through the gated-model dialog, and checks acceptance (again on "I've accepted"). The download job's first step checks again, so no file downloads until the license was accepted.
+
+**Get files from the maker's own repo when it publishes ComfyUI-loadable files** (then `checkRepo` is the repo the file comes from). When it doesn't, a mirror is fine (`Comfy-Org/…`), and `checkRepo` names the maker's repo, so the license is still accepted there first: Krea 2 (mirror `Comfy-Org/Krea-2`, accepted on `krea/Krea-2-Turbo` / `krea/Krea-2-Raw`), Flux.2 Dev (FP8 mirror, accepted on `black-forest-labs/FLUX.2-dev`) and Ideogram 4 (mirror, accepted on `ideogram-ai/ideogram-4-fp8`). `cargo test` (`files_under_a_license_to_accept_name_the_makers_repo`, `every_shipped_license_gate_is_well_formed`) checks these. `bun scripts/pin-hashes.mjs --refresh` does not move `checkRevision`.
+
+Both fields are Official-manifest config: the Blueprint Creator has no field for them, and a Blueprint the user adds that copies them behaves exactly as if it didn't.
 
 ### `sha256` (required for every download)
 

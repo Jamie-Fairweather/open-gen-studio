@@ -495,6 +495,16 @@ export const events = {
 }
 
 /* Types */
+/**  A model file's Hugging Face license gate, as the install dialogs use it. */
+export type AcceptanceGate = {
+  /**  The gated repo the license is accepted for, e.g. `krea/Krea-2-Turbo`. */
+  repo: string
+  /**  The page the user accepts the license on. */
+  pageUrl: string
+  /**  The file asked for (with the user's token) to check acceptance. */
+  checkUrl: string
+}
+
 /**  What a Blueprint of this arch can do. The Creator writes these into new Blueprints. */
 export type ArchCapabilities = {
   /**  The graph can take a text negative (used when CFG > 1). */
@@ -682,10 +692,15 @@ export type Blueprint = {
   dir: string
   /**  Absolute path to `thumbnail.png` / `.jpg` / `.webp` when present. */
   thumbnailPath: string | null
-  /**  True if any model URL is a gated Hugging Face repo (token required). */
+  /**
+   *  True if any model URL is a gated Hugging Face repo, or (Official only) any model's
+   *  license must be accepted on Hugging Face: a token is required.
+   */
   requiresHfToken?: boolean
   /**  True if any model URL is from CivitAI (API key required). */
   requiresCivitaiToken?: boolean
+  /**  The model's license. Official Blueprints only: a Mine Blueprint never has one. */
+  license?: ModelLicense | null
 }
 
 /**
@@ -737,6 +752,8 @@ export type BlueprintDetail = {
   defaults?: any
   /**  Absolute path to pack `thumbnail.*` when present. */
   thumbnailPath?: string | null
+  /**  The model's license. Official Blueprints only: a Mine Blueprint never has one. */
+  license?: ModelLicense | null
 }
 
 export type BlueprintModelInfo = {
@@ -744,10 +761,16 @@ export type BlueprintModelInfo = {
   path: string
   url?: string
   sha256?: string | null
+  /**
+   *  True when the file needs a Hugging Face token: it comes from a gated repo, or its
+   *  license must be accepted first (`acceptance`).
+   */
   gated?: boolean
   role?: string
   /**  True when the file is already usable in the shared models library. */
   ready: boolean
+  /**  Official only: the license to accept on Hugging Face before this file downloads. */
+  acceptance?: AcceptanceGate | null
 }
 
 /**  `blueprints://probe` payload: the background remote size check started or ended. */
@@ -897,6 +920,17 @@ export type ComfyUpdateCheck = {
   /**  Why the drives can't hold the update right now (in plain words), if they can't. */
   spaceProblem: string | null
 }
+
+/**  Whether a license lets people use the model commercially, in one word for the badge. */
+export type CommercialUse =
+  /**  Commercial use is allowed (Apache-2.0, MIT, OpenRAIL and the like). */
+  | "yes"
+  /**  Non-commercial use only. */
+  | "no"
+  /**  Free for commercial use only under a yearly revenue cap. */
+  | "revenueCap"
+  /**  The license's wording leaves it unclear. */
+  | "unclear"
 
 /**  One catalog row as the Studio shows it. */
 export type ControlModelInfo = {
@@ -1854,7 +1888,10 @@ export type ModelEntry = {
   /**  Empty = local-only (no download). */
   url?: string
   sha256?: string | null
-  /**  Hugging Face gated repo - anonymous download returns 401. */
+  /**
+   *  Hugging Face gated repo - anonymous download returns 401. Official manifests use
+   *  `acceptance` instead (see [`ModelEntry::is_gated`]).
+   */
   gated?: boolean
   /**  Recipe role: `unet` | `unet_uncond` | `vae` | `text_encoder` | `checkpoint` | … */
   role?: string
@@ -1863,6 +1900,24 @@ export type ModelEntry = {
 export type ModelFileEntry = {
   relativePath: string
   bytes: number
+}
+
+/**
+ *  A model's license, as an Official manifest states it (`"license"`). Not part of the
+ *  Blueprint Creator: a Blueprint the user adds never carries one.
+ */
+export type ModelLicense = {
+  /**  License name, e.g. `Apache-2.0`. */
+  name: string
+  /**  Where to read the license (https). */
+  url: string
+  /**  The commercial terms in one word. */
+  commercialUse: CommercialUse
+  /**
+   *  The commercial terms in one plain line, e.g. "Free commercial use under US$1M
+   *  revenue a year".
+   */
+  terms: string
 }
 
 export type NvidiaVariant = "modern" | "cu126"

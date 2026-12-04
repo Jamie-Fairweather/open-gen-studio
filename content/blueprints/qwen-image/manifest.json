@@ -3,6 +3,12 @@
   "name": "Qwen Image",
   "category": "image",
   "description": "Excellent at readable text in images and many languages. Larger model for detailed layouts and compositions.",
+  "license": {
+    "name": "Apache-2.0",
+    "url": "https://www.apache.org/licenses/LICENSE-2.0",
+    "commercialUse": "yes",
+    "terms": "Free for any use, including commercial."
+  },
   "runtime": "comfyui",
   "minimumVramGb": 16,
   "flowType": "txt2img",

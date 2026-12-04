@@ -127,11 +127,14 @@ fn list_entries(
             manifest,
         }
     });
-    let user = user.into_iter().map(|(dir, manifest)| ListEntry {
-        id: manifest.id.clone(),
-        source: CatalogOrigin::Mine,
-        dir,
-        manifest,
+    let user = user.into_iter().map(|(dir, mut manifest)| {
+        manifest.drop_official_only();
+        ListEntry {
+            id: manifest.id.clone(),
+            source: CatalogOrigin::Mine,
+            dir,
+            manifest,
+        }
     });
     official.chain(user).collect()
 }
@@ -268,10 +271,10 @@ fn needs_remote_probe(model: &ModelEntry) -> bool {
     if url.is_empty() {
         return false;
     }
-    if !model.gated && download::gated_check_due(url) {
+    if !model.url_is_gated() && download::gated_check_due(url) {
         return true;
     }
-    let gated = model.gated || download::url_is_gated_cached(url);
+    let gated = model.url_is_gated() || download::url_is_gated_cached(url);
     // The size cache and its backoff are keyed by the URL as written, like `read_blueprint`.
     remote_size_due(&model.url, gated)
 }
@@ -306,13 +309,14 @@ fn read_blueprint(entry: ListEntry, installed: &InstalledModels, probe_remote: b
         }
 
         // Without probes, the saved answer (unknown counts as not gated until checked).
-        let gated = model.gated
+        let gated = model.url_is_gated()
             || if probe_remote {
                 download::url_is_gated(&model.url).unwrap_or(false)
             } else {
                 download::url_is_gated_cached(&model.url)
             };
-        if gated {
+        // A license accepted on Hugging Face needs the token too, even from an open mirror.
+        if gated || model.is_gated() {
             requires_hf_token = true;
         }
 
@@ -365,6 +369,7 @@ fn read_blueprint(entry: ListEntry, installed: &InstalledModels, probe_remote: b
         thumbnail_path,
         requires_hf_token,
         requires_civitai_token,
+        license: manifest.license,
     }
 }
 
@@ -394,6 +399,7 @@ mod tests {
             sha256: None,
             gated,
             role: String::new(),
+            acceptance: None,
         }
     }
 
@@ -421,6 +427,95 @@ mod tests {
         assert!(needs_remote_probe(&model(hf, false)), "gated unknown");
         // A manifest that says gated needs no check for it.
         assert!(!needs_remote_probe(&model(hf, true)));
+    }
+
+    /// A pack whose one model comes from an open mirror, with a license and a license to
+    /// accept on the maker's page.
+    fn add_licensed(root: &Path, id: &str) {
+        let dir = root.join(id);
+        fs::create_dir_all(&dir).unwrap();
+        let manifest = serde_json::json!({
+            "id": id,
+            "name": id,
+            "runtime": "comfyui",
+            "arch": "krea2",
+            "license": {
+                "name": "Krea 2 Community License",
+                "url": "https://krea.ai/krea-2-licensing",
+                "commercialUse": "revenueCap",
+                "terms": "Under US$1M a year.",
+            },
+            "models": [{
+                "role": "unet",
+                "path": "diffusion_models",
+                "filename": "krea-licensed-test.safetensors",
+                "url": "https://example.com/mirror/krea-licensed-test.safetensors",
+                "acceptance": {
+                    "hfPage": "https://huggingface.co/krea/Krea-2-Turbo",
+                    "checkRepo": "krea/Krea-2-Turbo",
+                    "checkRevision": "0123456789abcdef0123456789abcdef01234567",
+                    "checkFile": "model_index.json",
+                },
+            }],
+        });
+        fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
+    }
+
+    #[test]
+    fn only_official_blueprints_carry_a_license_and_a_license_to_accept() {
+        let root = temp_root("bp-list-license");
+        let (user, official) = (root.join("user"), root.join("official"));
+        add_licensed(&official, "krea-official");
+        add_licensed(&user, "krea-copy");
+        let installed = InstalledModels::empty(&root.join("models"));
+
+        let rows: Vec<Blueprint> = list_entries(scan_root(&official), scan_root(&user))
+            .into_iter()
+            .map(|entry| read_blueprint(entry, &installed, false))
+            .collect();
+        let row = |id: &str| rows.iter().find(|b| b.id == id).unwrap();
+
+        // Official: the license shows, and the open mirror still needs a token.
+        let official_row = row("krea-official");
+        assert_eq!(
+            official_row.license.as_ref().map(|l| l.name.as_str()),
+            Some("Krea 2 Community License")
+        );
+        assert!(official_row.requires_hf_token);
+        // A user Blueprint that copies the fields behaves exactly as without them.
+        let mine = row("krea-copy");
+        assert!(mine.license.is_none());
+        assert!(!mine.requires_hf_token);
+
+        let found =
+            super::super::crud::locate_in(Some(&user), Some(&official), "krea-copy").unwrap();
+        assert!(found.manifest.license.is_none());
+        assert!(found.manifest.models.iter().all(|m| m.acceptance.is_none()));
+        let found =
+            super::super::crud::locate_in(Some(&user), Some(&official), "krea-official").unwrap();
+        assert!(found.manifest.license.is_some());
+        assert!(found.manifest.models[0].acceptance.is_some());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_license_to_accept_on_an_open_mirror_still_lets_its_size_be_read() {
+        let mut mirror = model(
+            "https://huggingface.co/Comfy-Org/Krea-2/resolve/abc/m.safetensors",
+            false,
+        );
+        mirror.acceptance = Some(super::super::types::LicenseAcceptance {
+            hf_page: "https://huggingface.co/krea/Krea-2-Turbo".into(),
+            check_repo: "krea/Krea-2-Turbo".into(),
+            check_revision: "0123456789abcdef0123456789abcdef01234567".into(),
+            check_file: "model_index.json".into(),
+        });
+        assert!(mirror.is_gated(), "a token is needed");
+        assert!(!mirror.url_is_gated(), "but the file itself is open");
+
+        let mut direct = mirror.clone();
+        direct.url = "https://huggingface.co/krea/Krea-2-Turbo/resolve/abc/m.safetensors".into();
+        assert!(direct.url_is_gated());
     }
 
     #[test]

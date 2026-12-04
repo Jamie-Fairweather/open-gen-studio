@@ -636,8 +636,12 @@ impl CatalogRow for ComfyRuntime {
     }
 }
 
-/// Steps for a Blueprint install: clone its custom nodes (when it has any), then one http
-/// step per model that has a download URL.
+/// Steps for a Blueprint install: check its Hugging Face license acceptances (when a file
+/// still to download has one), clone its custom nodes (when it has any), then one http step
+/// per model that has a download URL.
+///
+/// The acceptance check comes first, so no file downloads (not even one from an open
+/// mirror) until the license was accepted on the maker's page.
 ///
 /// Custom nodes must pass [`blueprints::checked_custom_nodes`]: only an Official Blueprint
 /// (`source`) may list them, each pinned to a commit. Anything else is refused here, before
@@ -654,6 +658,15 @@ fn blueprint_steps(
     installed: &InstalledModels,
 ) -> Result<Vec<PlannedStep>, String> {
     let mut steps = Vec::new();
+    // Only Official manifests carry acceptance gates (`locate` drops them from Mine packs).
+    if source == CatalogOrigin::Official
+        && !blueprints::pending_acceptances(manifest, installed).is_empty()
+    {
+        steps.push(action_step(
+            "Check license acceptance",
+            json!({ "action": "blueprint_acceptance", "id": id }),
+        ));
+    }
     if !blueprints::checked_custom_nodes(id, manifest, source)?.is_empty() {
         steps.push(action_step(
             "Install custom nodes",
@@ -1071,6 +1084,50 @@ mod tests {
         // The worker checks the download against this before the file counts as installed.
         assert_eq!(steps[0].spec["sha256"], json!(sha));
         assert_eq!(steps[1].spec["sha256"], Value::Null);
+    }
+
+    #[test]
+    fn a_mirror_download_waits_for_the_license_check_in_the_makers_repo() {
+        // Krea 2's files come from an open mirror; its license is accepted on Krea's page.
+        let mut unet = model(
+            "diffusion_models",
+            "krea.safetensors",
+            "https://huggingface.co/Comfy-Org/Krea-2/resolve/abc/krea.safetensors",
+        );
+        unet["acceptance"] = json!({
+            "hfPage": "https://huggingface.co/krea/Krea-2-Turbo",
+            "checkRepo": "krea/Krea-2-Turbo",
+            "checkRevision": "0123456789abcdef0123456789abcdef01234567",
+            "checkFile": "model_index.json",
+        });
+        let models = json!([unet, model("vae", "a.safetensors", "https://example.com/a")]);
+        let m = manifest(json!([pinned_node()]), models.clone());
+
+        let steps = blueprint_steps("pack", &m, OFFICIAL, &empty()).unwrap();
+
+        // The check runs before anything else, so no file downloads before it passes.
+        assert_eq!(steps[0].spec["action"], "blueprint_acceptance");
+        assert_eq!(steps[0].spec["id"], "pack");
+        assert_eq!(steps[1].spec["action"], "blueprint_nodes");
+        assert_eq!(
+            kinds(&steps[2..]),
+            [DownloadStepKind::Http, DownloadStepKind::Http]
+        );
+
+        // A Blueprint the user added never runs it, even if its manifest copies the field.
+        let plain = manifest(json!([]), models);
+        let mine = blueprint_steps("pack", &plain, CatalogOrigin::Mine, &empty()).unwrap();
+        assert!(mine
+            .iter()
+            .all(|s| s.spec["action"] != "blueprint_acceptance"));
+
+        // Nothing left to download from the gated file: nothing to check.
+        let none = manifest(
+            json!([]),
+            json!([model("vae", "a.safetensors", "https://example.com/a")]),
+        );
+        let steps = blueprint_steps("pack", &none, OFFICIAL, &empty()).unwrap();
+        assert_eq!(kinds(&steps), [DownloadStepKind::Http]);
     }
 
     #[test]

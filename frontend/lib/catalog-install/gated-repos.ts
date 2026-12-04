@@ -1,9 +1,11 @@
 import { hfRepoFromModelUrl } from "@/lib/hf"
+import type { AcceptanceGate } from "@/lib/host"
 import type { GatedRepo } from "./types"
 
 type GatedModel = {
   gated?: boolean
   url?: string | null
+  acceptance?: AcceptanceGate | null
 }
 
 type BlueprintModels = {
@@ -26,19 +28,39 @@ export function gatedReposFromUrls(urls: readonly string[]): GatedRepo[] {
 /**
  * Deduped HF repos from a blueprint's gated models, each with one of its file URLs (to
  * check access with); empty on detail-load failure.
+ *
+ * A model whose license an Official manifest says must be accepted (`acceptance`) names
+ * the maker's repo, page and check file, even when the file itself comes from an open
+ * mirror (Krea 2 on Comfy-Org): the license is accepted, and checked, there.
  */
 export async function collectGatedRepos(
   id: string,
   getBlueprint: (id: string) => Promise<BlueprintModels>
 ): Promise<GatedRepo[]> {
+  let models: GatedModel[]
   try {
-    const detail = await getBlueprint(id)
-    return gatedReposFromUrls(
-      (detail.models ?? [])
-        .filter((model) => model.gated)
-        .map((model) => model.url ?? "")
-    )
+    models = (await getBlueprint(id)).models ?? []
   } catch {
     return []
   }
+  const byId = new Map<string, GatedRepo>()
+  for (const model of models) {
+    const gate = model.acceptance
+    if (gate && !byId.has(gate.repo)) {
+      byId.set(gate.repo, {
+        id: gate.repo,
+        pageUrl: gate.pageUrl,
+        fileUrl: gate.checkUrl,
+      })
+    }
+  }
+  const fromUrls = gatedReposFromUrls(
+    models
+      .filter((model) => model.gated && !model.acceptance)
+      .map((model) => model.url ?? "")
+  )
+  for (const repo of fromUrls) {
+    if (!byId.has(repo.id)) byId.set(repo.id, repo)
+  }
+  return [...byId.values()]
 }

@@ -48,12 +48,100 @@ pub struct Blueprint {
     pub dir: String,
     /// Absolute path to `thumbnail.png` / `.jpg` / `.webp` when present.
     pub thumbnail_path: Option<String>,
-    /// True if any model URL is a gated Hugging Face repo (token required).
+    /// True if any model URL is a gated Hugging Face repo, or (Official only) any model's
+    /// license must be accepted on Hugging Face: a token is required.
     #[serde(default)]
     pub requires_hf_token: bool,
     /// True if any model URL is from CivitAI (API key required).
     #[serde(default)]
     pub requires_civitai_token: bool,
+    /// The model's license. Official Blueprints only: a Mine Blueprint never has one.
+    #[serde(default)]
+    pub license: Option<ModelLicense>,
+}
+
+/// Whether a license lets people use the model commercially, in one word for the badge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum CommercialUse {
+    /// Commercial use is allowed (Apache-2.0, MIT, OpenRAIL and the like).
+    Yes,
+    /// Non-commercial use only.
+    No,
+    /// Free for commercial use only under a yearly revenue cap.
+    RevenueCap,
+    /// The license's wording leaves it unclear.
+    Unclear,
+}
+
+/// A model's license, as an Official manifest states it (`"license"`). Not part of the
+/// Blueprint Creator: a Blueprint the user adds never carries one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelLicense {
+    /// License name, e.g. `Apache-2.0`.
+    pub name: String,
+    /// Where to read the license (https).
+    pub url: String,
+    /// The commercial terms in one word.
+    pub commercial_use: CommercialUse,
+    /// The commercial terms in one plain line, e.g. "Free commercial use under US$1M
+    /// revenue a year".
+    pub terms: String,
+}
+
+/// Official manifest config on a model file whose license must be accepted on Hugging
+/// Face before it is downloaded (`"acceptance"`). It replaces `"gated": true` there.
+///
+/// The user accepts on `hf_page`; acceptance is checked with their token by asking for
+/// `check_file` at `check_revision` in `check_repo` (see [`LicenseAcceptance::check_url`]).
+/// When the file comes from the maker's own gated repo, `check_repo` is that repo. When it
+/// comes from a mirror (Krea 2 on `Comfy-Org/Krea-2`), it is the maker's repo, so the
+/// license is still accepted there before the mirror is downloaded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LicenseAcceptance {
+    /// The Hugging Face page the user accepts the license on.
+    pub hf_page: String,
+    /// The gated repo acceptance is checked in, e.g. `krea/Krea-2-Turbo`.
+    pub check_repo: String,
+    /// Full commit id of `check_repo` the check asks at.
+    pub check_revision: String,
+    /// A small gated file in `check_repo` (e.g. `model_index.json`).
+    pub check_file: String,
+}
+
+impl LicenseAcceptance {
+    /// The file link the acceptance check asks for: 200 means accepted, 401/403 not.
+    pub fn check_url(&self) -> String {
+        format!(
+            "https://huggingface.co/{}/resolve/{}/{}",
+            self.check_repo.trim(),
+            self.check_revision.trim(),
+            self.check_file.trim()
+        )
+    }
+
+    /// What the screens need to send the user to accept, and to check it.
+    pub fn gate(&self) -> AcceptanceGate {
+        AcceptanceGate {
+            repo: self.check_repo.trim().to_string(),
+            page_url: self.hf_page.trim().to_string(),
+            check_url: self.check_url(),
+        }
+    }
+}
+
+/// A model file's Hugging Face license gate, as the install dialogs use it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AcceptanceGate {
+    /// The gated repo the license is accepted for, e.g. `krea/Krea-2-Turbo`.
+    pub repo: String,
+    /// The page the user accepts the license on.
+    pub page_url: String,
+    /// The file asked for (with the user's token) to check acceptance.
+    pub check_url: String,
 }
 
 /// Where the background remote size check is (`blueprints://probe`).
@@ -130,12 +218,17 @@ pub struct BlueprintModelInfo {
     pub url: String,
     #[serde(default)]
     pub sha256: Option<String>,
+    /// True when the file needs a Hugging Face token: it comes from a gated repo, or its
+    /// license must be accepted first (`acceptance`).
     #[serde(default)]
     pub gated: bool,
     #[serde(default)]
     pub role: String,
     /// True when the file is already usable in the shared models library.
     pub ready: bool,
+    /// Official only: the license to accept on Hugging Face before this file downloads.
+    #[serde(default)]
+    pub acceptance: Option<AcceptanceGate>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -172,6 +265,9 @@ pub struct BlueprintDetail {
     /// Absolute path to pack `thumbnail.*` when present.
     #[serde(default)]
     pub thumbnail_path: Option<String>,
+    /// The model's license. Official Blueprints only: a Mine Blueprint never has one.
+    #[serde(default)]
+    pub license: Option<ModelLicense>,
 }
 
 /// What a recipe Blueprint can take beyond a prompt. Only flags the compilers read live here:
@@ -218,6 +314,21 @@ pub(crate) struct ManifestFile {
     pub(crate) capabilities: RecipeCapabilities,
     #[serde(default)]
     pub(crate) defaults: serde_json::Map<String, serde_json::Value>,
+    /// Official only (see [`ManifestFile::drop_official_only`]).
+    #[serde(default)]
+    pub(crate) license: Option<ModelLicense>,
+}
+
+impl ManifestFile {
+    /// Forget what only Official manifests may set: the license and each model's
+    /// acceptance gate. Called on every Blueprint the user adds, so one that copies these
+    /// fields behaves exactly like one without them.
+    pub(crate) fn drop_official_only(&mut self) {
+        self.license = None;
+        for model in &mut self.models {
+            model.acceptance = None;
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -230,12 +341,40 @@ pub struct ModelEntry {
     pub url: String,
     #[serde(default)]
     pub sha256: Option<String>,
-    /// Hugging Face gated repo - anonymous download returns 401.
+    /// Hugging Face gated repo - anonymous download returns 401. Official manifests use
+    /// `acceptance` instead (see [`ModelEntry::is_gated`]).
     #[serde(default)]
     pub gated: bool,
     /// Recipe role: `unet` | `unet_uncond` | `vae` | `text_encoder` | `checkpoint` | …
     #[serde(default)]
     pub role: String,
+    /// Official only: the license to accept on Hugging Face before this file downloads.
+    /// Not part of the Blueprint Creator (left out of its IPC type), and dropped from every
+    /// Blueprint the user adds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(skip)]
+    pub acceptance: Option<LicenseAcceptance>,
+}
+
+impl ModelEntry {
+    /// True when downloading this file needs a Hugging Face token: the manifest marks it
+    /// gated, or its license must be accepted first.
+    pub fn is_gated(&self) -> bool {
+        self.gated || self.acceptance.is_some()
+    }
+
+    /// True when the file's own link refuses an anonymous download: the manifest marks it
+    /// gated, or its acceptance is checked in the repo it downloads from. A file from an
+    /// open mirror whose license is accepted elsewhere (Krea 2) is not: its size can be
+    /// read without a token.
+    pub fn url_is_gated(&self) -> bool {
+        self.gated
+            || self.acceptance.as_ref().is_some_and(|a| {
+                self.url
+                    .trim()
+                    .starts_with(&format!("https://huggingface.co/{}/", a.check_repo.trim()))
+            })
+    }
 }
 
 /// A ComfyUI custom node an Official Blueprint needs: `repo` cloned into

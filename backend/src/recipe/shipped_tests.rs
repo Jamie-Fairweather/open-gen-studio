@@ -4,6 +4,7 @@
 //! the compiler's error paths (missing model roles, bad manifests, broken LoRA wiring).
 
 use super::controlnet::{ControlType, CONTROLNET_STRENGTH_DEFAULT};
+use super::controls::SAVED_DEFAULT_RANGES;
 use super::graph_check::{assert_valid_graph, link_of, node_spec, nodes_of_class};
 use super::img2img::{IMG2IMG_DENOISE_DEFAULT, IMG2IMG_DENOISE_MIN};
 use super::lora::{apply_lora_stack, lora_stack};
@@ -268,6 +269,29 @@ fn every_shipped_default_fits_its_generate_slider() {
             Ok(()),
             "{id}"
         );
+    }
+}
+
+#[test]
+fn every_shipped_default_can_be_saved_in_the_creator() {
+    // The Creator shows the arch's value in place of a saved default outside these
+    // ranges, so a pack opened there and saved would quietly lose its own.
+    for id in shipped_ids() {
+        let manifest = load(&id);
+        for (key, range) in SAVED_DEFAULT_RANGES {
+            let Some(value) = manifest.defaults.get(key) else {
+                continue;
+            };
+            let n = value
+                .as_f64()
+                .unwrap_or_else(|| panic!("{id}: {key} is not a number"));
+            assert!(
+                (range.min..=range.max).contains(&n) && (!range.integer || n.fract() == 0.0),
+                "{id}: {key} {n} is outside the Creator's {}..={}",
+                range.min,
+                range.max
+            );
+        }
     }
 }
 

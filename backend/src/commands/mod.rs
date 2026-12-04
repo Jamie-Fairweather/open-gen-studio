@@ -154,6 +154,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<crate::recipe::RecipeArch>()
         .typ::<crate::recipe::ArchDefaults>()
         .typ::<crate::recipe::ArchProfile>()
+        .typ::<crate::recipe::SavedDefaultRange>()
         .typ::<crate::prompt_tools::PromptFormat>()
         .typ::<crate::prompt_tools::PromptTarget>()
         .typ::<crate::ipc::JobQueueItem>()

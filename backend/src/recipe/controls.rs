@@ -2,7 +2,9 @@ use crate::blueprints::{BlueprintControl, ManifestFile};
 use crate::recipe::defaults::{guidance_default, manifest_arch_defaults};
 use crate::recipe::values::{default_sampler_name, default_scheduler_name, value_f64};
 use crate::recipe::{arch_profile, RecipeArch};
+use serde::Serialize;
 use serde_json::{json, Map, Value};
+use specta::Type;
 use std::collections::HashMap;
 
 /// Largest seed: JavaScript's `Number.MAX_SAFE_INTEGER`, so a seed survives the trip
@@ -65,6 +67,78 @@ impl NumberRange {
             ..self
         }
     }
+}
+
+/// The values a Blueprint's own default for one sampling setting may be saved with. The
+/// Creator refuses anything else, and shows the arch's default in place of a saved value
+/// outside it. Wider than the Generate slider's stock range, which grows to take the saved
+/// default (see `number_range`), so any value saved here can still be sent.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Type)]
+pub struct SavedDefaultRange {
+    /// The setting's name in messages ("Steps").
+    pub label: &'static str,
+    /// Lowest value; the same as the Generate slider's lowest.
+    pub min: f64,
+    /// Highest value.
+    pub max: f64,
+    /// Arrow-key step in the Creator's field.
+    pub step: f64,
+    /// Whole numbers only.
+    pub integer: bool,
+}
+
+/// Saved-default ranges by control id, for the settings the Creator edits: Steps, CFG and
+/// Guidance. Zero, negatives and empty never save: 0 steps samples nothing, and CFG or
+/// guidance below 1 is not a usable setting. Exported to TypeScript as
+/// `SAVED_DEFAULT_RANGES`.
+pub const SAVED_DEFAULT_RANGES: [(&str, SavedDefaultRange); 3] = [
+    (
+        "steps",
+        SavedDefaultRange {
+            label: "Steps",
+            min: 1.0,
+            max: 150.0,
+            step: 1.0,
+            integer: true,
+        },
+    ),
+    (
+        "cfg",
+        SavedDefaultRange {
+            label: "CFG",
+            min: 1.0,
+            max: 30.0,
+            step: 0.5,
+            integer: false,
+        },
+    ),
+    (
+        "guidance",
+        SavedDefaultRange {
+            label: "Guidance",
+            min: 1.0,
+            max: 30.0,
+            step: 0.5,
+            integer: false,
+        },
+    ),
+];
+
+/// `SAVED_DEFAULT_RANGES` as TypeScript, appended to the generated bindings so the
+/// Creator never keeps its own copy.
+pub fn typescript_saved_default_ranges_const() -> String {
+    let rows = SAVED_DEFAULT_RANGES
+        .iter()
+        .map(|(id, range)| {
+            let row = serde_json::to_string(range).unwrap_or_default();
+            format!("  {id}: {row}")
+        })
+        .collect::<Vec<_>>()
+        .join(",\n");
+    format!(
+        "/** Values a Blueprint's own Steps, CFG and Guidance defaults may be saved with - generated from `recipe::SAVED_DEFAULT_RANGES`. */\n\
+         export const SAVED_DEFAULT_RANGES = {{\n{rows},\n}} as const satisfies Record<string, SavedDefaultRange>\n"
+    )
 }
 
 /// The range of the synthetic number control `id` for a Blueprint whose default is
@@ -390,6 +464,55 @@ mod tests {
         assert_eq!(range(&controls, "guidance").1, 12.5);
         let controls = synthetic_controls(&manifest("sdxl", json!({ "cfg": 0.5 })));
         assert_eq!(range(&controls, "cfg").0, 0.5);
+    }
+
+    #[test]
+    fn every_saved_default_range_starts_at_the_slider_floor() {
+        for (id, saved) in SAVED_DEFAULT_RANGES {
+            // A saved default at either end of its range: the Generate slider keeps its
+            // floor (nothing below it can be saved) and stretches to take the top.
+            let low = number_range(id, saved.min).expect("a number control");
+            assert_eq!(low.min, saved.min, "{id}");
+            assert_eq!(low.integer, saved.integer, "{id}");
+            let high = number_range(id, saved.max).expect("a number control");
+            assert!(high.max >= saved.max, "{id}");
+            assert!(saved.min < saved.max && saved.step > 0.0, "{id}");
+        }
+    }
+
+    #[test]
+    fn every_arch_default_can_be_saved_in_the_creator() {
+        // The Creator shows the arch's default when a saved one is missing or unusable,
+        // and Save refuses what is out of range: the stock values must pass.
+        let fits = |id: &str, value: f64| {
+            let (_, range) = SAVED_DEFAULT_RANGES
+                .iter()
+                .find(|(key, _)| *key == id)
+                .expect("a saved-default range");
+            (range.min..=range.max).contains(&value) && (!range.integer || value.fract() == 0.0)
+        };
+        for arch in RecipeArch::ALL {
+            let stock = crate::recipe::defaults::arch_defaults(*arch);
+            assert!(fits("steps", f64::from(stock.steps)), "{arch:?} steps");
+            assert!(fits("cfg", stock.cfg), "{arch:?} cfg");
+            if let Some(guidance) = stock.guidance {
+                assert!(fits("guidance", guidance), "{arch:?} guidance");
+            }
+        }
+    }
+
+    #[test]
+    fn saved_default_ranges_are_exported_by_id() {
+        let ts = typescript_saved_default_ranges_const();
+        for want in [
+            "export const SAVED_DEFAULT_RANGES = {\n",
+            "  steps: {\"label\":\"Steps\",\"min\":1.0,\"max\":150.0,\"step\":1.0,\"integer\":true},\n",
+            "  cfg: {\"label\":\"CFG\",\"min\":1.0,\"max\":30.0,\"step\":0.5,\"integer\":false},\n",
+            "  guidance: {\"label\":\"Guidance\",",
+            "} as const satisfies Record<string, SavedDefaultRange>\n",
+        ] {
+            assert!(ts.contains(want), "{ts}");
+        }
     }
 
     #[test]

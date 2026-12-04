@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { ARCHES, type ArchDef } from "@/lib/creator-arches"
+import { SAVED_DEFAULT_RANGES } from "@/lib/generated/bindings"
 import {
   DEFAULT_RANGES,
   defaultFieldError,
@@ -13,6 +14,30 @@ import {
   needsProviderResolve,
   splitSavedModels,
 } from "./recipe-form-helpers"
+
+describe("DEFAULT_RANGES", () => {
+  it("are the saved-default ranges Rust defines next to the Generate controls", () => {
+    expect(DEFAULT_RANGES).toBe(SAVED_DEFAULT_RANGES)
+    expect(Object.keys(DEFAULT_RANGES).sort()).toEqual([
+      "cfg",
+      "guidance",
+      "steps",
+    ])
+  })
+
+  it("take every arch's own default, so a fresh pack can always be saved", () => {
+    for (const arch of ARCHES) {
+      expect(
+        draftDefaultsError(arch, {
+          steps: arch.defaults.steps,
+          cfg: arch.defaults.cfg,
+          guidance: arch.defaults.guidance ?? null,
+        }),
+        arch.key
+      ).toBeNull()
+    }
+  })
+})
 
 describe("defaultFieldError", () => {
   it("refuses empty, zero, negative, fractional steps and out-of-range values", () => {

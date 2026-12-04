@@ -1,6 +1,6 @@
 "use client"
 
-import { TriangleAlertIcon } from "lucide-react"
+import { InfoIcon } from "lucide-react"
 import { useEffect } from "react"
 import {
   STUDIO_PANEL_GUTTER,
@@ -14,9 +14,10 @@ import { ARCHES } from "@/lib/creator-arches"
 import { cn } from "@/lib/utils"
 import { ChangeArchDialog } from "./change-arch-dialog"
 import { RecipeDefaultsSection } from "./recipe-defaults-section"
-import { unknownArchMessage } from "./recipe-form-helpers"
+import { convertedNote } from "./recipe-form-helpers"
 import { RecipeIdentitySection } from "./recipe-identity-section"
 import { RecipeModelsSection } from "./recipe-models-section"
+import { UnknownArchNotice } from "./unknown-arch-notice"
 import { useRecipeBlueprintForm } from "./use-recipe-blueprint-form"
 
 type RecipeBlueprintFormProps = {
@@ -57,9 +58,20 @@ export function RecipeBlueprintForm({
                 arch={form.unknownArch}
                 name={form.name}
                 id={form.id}
+                disabled={form.busy || form.loadingEdit}
+                onConvert={form.convertUnknownArch}
               />
             ) : (
               <>
+                {form.convertedFrom != null ? (
+                  <Alert variant="info">
+                    <InfoIcon />
+                    <AlertTitle>Converting to {form.arch.label}</AlertTitle>
+                    <AlertDescription>
+                      {convertedNote(form.convertedFrom)}
+                    </AlertDescription>
+                  </Alert>
+                ) : null}
                 <RecipeIdentitySection
                   editing={form.editing}
                   busy={form.busy}
@@ -157,33 +169,5 @@ export function RecipeBlueprintForm({
         onClose={form.cancelArchChange}
       />
     </div>
-  )
-}
-
-/**
- * Shown in place of the form for a Blueprint whose arch this build doesn't know: there
- * are no model slots or defaults to show for it, and saving would change its family.
- */
-function UnknownArchNotice({
-  arch,
-  name,
-  id,
-}: {
-  arch: string
-  name: string
-  id: string
-}) {
-  return (
-    <Alert variant="warning">
-      <TriangleAlertIcon />
-      <AlertTitle>Unknown model family</AlertTitle>
-      <AlertDescription>
-        <p>
-          <span className="font-medium text-foreground">{name || id}</span>{" "}
-          <span className="font-mono text-xs">({id})</span>
-        </p>
-        <p>{unknownArchMessage(arch)}</p>
-      </AlertDescription>
-    </Alert>
   )
 }

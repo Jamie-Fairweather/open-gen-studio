@@ -1997,6 +1997,25 @@ export type SaveUserLoraArgs = {
   createNew: boolean
 }
 
+/**
+ *  The values a Blueprint's own default for one sampling setting may be saved with. The
+ *  Creator refuses anything else, and shows the arch's default in place of a saved value
+ *  outside it. Wider than the Generate slider's stock range, which grows to take the saved
+ *  default (see `number_range`), so any value saved here can still be sent.
+ */
+export type SavedDefaultRange = {
+  /**  The setting's name in messages ("Steps"). */
+  label: string
+  /**  Lowest value; the same as the Generate slider's lowest. */
+  min: number | null
+  /**  Highest value. */
+  max: number | null
+  /**  Arrow-key step in the Creator's field. */
+  step: number | null
+  /**  Whole numbers only. */
+  integer: boolean
+}
+
 export type SetDataDirResult = {
   path: string
   needsRestart: boolean
@@ -3015,6 +3034,19 @@ export const RECIPE_ARCH_PROFILES = {
     variants: [],
   },
 } as const satisfies Record<RecipeArch, ArchProfile>
+
+/** Values a Blueprint's own Steps, CFG and Guidance defaults may be saved with - generated from `recipe::SAVED_DEFAULT_RANGES`. */
+export const SAVED_DEFAULT_RANGES = {
+  steps: { label: "Steps", min: 1.0, max: 150.0, step: 1.0, integer: true },
+  cfg: { label: "CFG", min: 1.0, max: 30.0, step: 0.5, integer: false },
+  guidance: {
+    label: "Guidance",
+    min: 1.0,
+    max: 30.0,
+    step: 0.5,
+    integer: false,
+  },
+} as const satisfies Record<string, SavedDefaultRange>
 
 /** Most images one Generate can queue - generated from `generate::BATCH_MAX`. */
 export const GENERATE_BATCH_MAX = 8

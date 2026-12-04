@@ -8,10 +8,10 @@ mod types;
 mod uninstall;
 
 pub(crate) use cache::{
-    cached_remote_size, probe_remote_size, remember_remote_size, save_remote_size_cache,
+    cached_remote_size, probe_remote_size, remember_remote_size, save_probe_caches,
 };
 #[allow(unused_imports)]
-pub use cache::{clear_remote_size_cache, load_remote_size_cache};
+pub use cache::{forget_failed_size_probes, load_probe_caches};
 #[cfg(test)]
 pub(crate) use crud::read_manifest;
 #[allow(unused_imports)]

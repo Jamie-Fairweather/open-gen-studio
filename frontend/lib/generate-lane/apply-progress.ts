@@ -10,8 +10,27 @@ export function planGenerateProgress(
   input: PlanGenerateProgressInput
 ): PlanGenerateProgressResult {
   if (input.stage === "start") {
-    return { action: "runtime-start", message: input.message ?? "" }
+    return {
+      action: "runtime-start",
+      jobId: input.jobId,
+      message: input.message ?? "",
+    }
   }
+  if (
+    input.stage === "upscale" ||
+    input.stage === "queue" ||
+    input.stage === "run" ||
+    input.stage === "pausing" ||
+    input.stage === "cancelling"
+  ) {
+    return {
+      action: "status",
+      jobId: input.jobId,
+      message: input.message ?? "",
+    }
+  }
+  // Parked: its step count and stage line are over (a resume starts again).
+  if (input.stage === "paused") return { action: "paused", jobId: input.jobId }
   if (input.stage === "step") {
     if (input.step != null && input.max != null && input.max > 0) {
       return {

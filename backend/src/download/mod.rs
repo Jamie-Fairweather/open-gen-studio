@@ -12,7 +12,9 @@ pub use controls::{
     sync_provider_tokens,
 };
 #[allow(unused_imports)]
-pub use http::{remote_content_length, resolve_download_url, url_is_gated, url_is_gated_cached};
+pub use http::{
+    gated_check_due, remote_content_length, resolve_download_url, url_is_gated, url_is_gated_cached,
+};
 #[allow(unused_imports)]
 pub use job_control::{
     checkpoint, classify, current_control, pause_unmanaged, resume_unmanaged, run_output,

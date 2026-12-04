@@ -14,7 +14,6 @@ vi.mock("@/components/studio/store", async () => {
     desktop: true,
     prompt: "",
     controlValues: {},
-    generating: false,
     genStep: null,
     aspectId: "1:1",
     sideLength: 1024,
@@ -53,6 +52,12 @@ vi.mock("@/components/studio/store", async () => {
 })
 vi.mock("@/components/studio/selectors", () => ({
   selectCanGenerate: () => true,
+  selectGenerateLane: () => ({
+    state: "idle",
+    message: null,
+    step: null,
+    max: null,
+  }),
   selectHasNegativePrompt: () => true,
   selectHasSizeControls: () => true,
   selectSelected: () => selectorMocks.selected,
@@ -86,6 +91,14 @@ vi.mock("@/components/ui/slider", () => ({
 }))
 
 import { PromptBar, StudioPromptBar } from "./prompt-bar"
+import type { GenerateLaneView } from "@/lib/generate-lane"
+
+const IDLE: GenerateLaneView = {
+  state: "idle",
+  message: null,
+  step: null,
+  max: null,
+}
 
 describe("PromptBar", () => {
   beforeEach(() => {
@@ -108,8 +121,7 @@ describe("PromptBar", () => {
         onNegativeChange={vi.fn()}
         canGenerate
         studioLabel="Image"
-        generating
-        genStep={{ jobId: "j", step: 2, max: 10 }}
+        lane={{ state: "running", message: "Generating…", step: 2, max: 10 }}
         blueprintName={null}
         onOpenBlueprintPicker={vi.fn()}
         hasSizeControls
@@ -138,8 +150,7 @@ describe("PromptBar", () => {
         onNegativeChange={vi.fn()}
         canGenerate={false}
         studioLabel="Video"
-        generating={false}
-        genStep={null}
+        lane={IDLE}
         blueprintName="BP"
         onOpenBlueprintPicker={vi.fn()}
         hasSizeControls={false}
@@ -176,8 +187,7 @@ describe("PromptBar", () => {
         onNegativeChange={onNegativeChange}
         canGenerate
         studioLabel="Image"
-        generating={false}
-        genStep={null}
+        lane={IDLE}
         blueprintName="BP"
         onOpenBlueprintPicker={vi.fn()}
         hasSizeControls
@@ -216,8 +226,7 @@ describe("PromptBar", () => {
         onNegativeChange={vi.fn()}
         canGenerate
         studioLabel="Image"
-        generating={false}
-        genStep={null}
+        lane={IDLE}
         blueprintName={null}
         onOpenBlueprintPicker={vi.fn()}
         hasSizeControls={false}
@@ -250,8 +259,7 @@ describe("PromptBar", () => {
         onNegativeChange={vi.fn()}
         canGenerate
         studioLabel="Image"
-        generating
-        genStep={null}
+        lane={{ state: "running", message: "Starting…", step: null, max: null }}
         blueprintName="BP"
         onOpenBlueprintPicker={vi.fn()}
         hasSizeControls={false}
@@ -267,7 +275,65 @@ describe("PromptBar", () => {
       name: /Generation progress/i,
     })
     expect(bar).toHaveAttribute("aria-valuenow", "0")
+    expect(bar).toHaveAttribute("aria-valuetext", "Starting…")
     expect(bar.querySelector("[style]")).toHaveStyle({ width: "0%" })
+  })
+
+  it("fills by step while running, and shows no frozen fill when paused or waiting", () => {
+    const props = {
+      prompt: "p",
+      onPromptChange: vi.fn(),
+      showNegative: false,
+      negativePrompt: "",
+      onNegativeChange: vi.fn(),
+      canGenerate: true,
+      studioLabel: "Image",
+      blueprintName: "BP",
+      onOpenBlueprintPicker: vi.fn(),
+      hasSizeControls: false,
+      aspectId: "1:1",
+      sideLength: 1024,
+      sizeLabel: "1024×1024",
+      onApplySize: vi.fn(),
+      onGenerate: vi.fn(),
+      queuePulseToken: 0,
+    }
+    const { rerender } = render(
+      <PromptBar
+        {...props}
+        lane={{ state: "running", message: "Generating…", step: 5, max: 20 }}
+      />
+    )
+    const bar = () =>
+      screen.getByRole("progressbar", { name: /Generation progress/i })
+    expect(bar()).toHaveAttribute("aria-valuenow", "5")
+    expect(bar()).toHaveAttribute("aria-valuemax", "20")
+    expect(bar().querySelector("[style]")).toHaveStyle({ width: "25%" })
+
+    for (const lane of [
+      { state: "paused", message: "Paused", step: null, max: null },
+      {
+        state: "queued",
+        message: "Waiting in the queue",
+        step: null,
+        max: null,
+      },
+    ] as const) {
+      rerender(<PromptBar {...props} lane={lane} />)
+      expect(bar()).not.toHaveAttribute("aria-valuenow")
+      expect(bar()).toHaveAttribute("aria-valuetext", lane.message)
+      expect(bar().querySelector("[style]")).toBeNull()
+      // A new generate still queues behind the paused or waiting one.
+      expect(
+        screen.getByRole("button", { name: /Add to queue/i })
+      ).toBeInTheDocument()
+    }
+
+    rerender(<PromptBar {...props} lane={IDLE} />)
+    expect(
+      screen.getByRole("button", { name: /^Generate$/ })
+    ).toBeInTheDocument()
+    expect(bar()).not.toHaveAttribute("aria-valuetext")
   })
 
   it("StudioPromptBar wires store and size/negative", async () => {

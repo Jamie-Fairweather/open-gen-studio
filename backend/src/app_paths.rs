@@ -54,6 +54,7 @@ const MIGRATE_NAMES: &[&str] = &[
     "downloads",
     "tmp",
     "remote-size-cache.json",
+    "hf-gated-cache.json",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

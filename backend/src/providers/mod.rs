@@ -1,6 +1,7 @@
 //! Model download providers (Hugging Face, CivitAI, …).
 //! Add a new provider by implementing parsing/auth here and registering in `detect`.
 
+mod backoff;
 mod civitai;
 mod huggingface;
 
@@ -10,8 +11,22 @@ use specta::Type;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
+pub(crate) use backoff::Backoff;
 pub use civitai::{expand_lora_url, CivitaiLoraExpand, SETTING_CIVITAI_TOKEN};
-pub use huggingface::{cached_gated as hf_cached_gated, SETTING_HF_TOKEN};
+#[cfg(test)]
+pub(crate) use huggingface::remember_gated as remember_hf_gated;
+pub use huggingface::{
+    cached_gated as hf_cached_gated, gated as hf_gated, gated_check_due as hf_gated_check_due,
+    load_gated_cache as load_hf_gated_cache, save_gated_cache as save_hf_gated_cache,
+    SETTING_HF_TOKEN,
+};
+
+/// The User-Agent sent with every request to a model host, with this build's version.
+pub(crate) const USER_AGENT: &str = concat!(
+    "OpenGenStudio/",
+    env!("CARGO_PKG_VERSION"),
+    " (local; +https://github.com/Jamie-Fairweather/open-gen-studio)"
+);
 
 /// Resolved URLs by (pasted URL, arch it was resolved for).
 type ResolveCache = HashMap<(String, Option<RecipeArch>), ResolvedModelUrl>;
@@ -77,7 +92,9 @@ pub fn resolve_for_arch(url: &str, arch: Option<RecipeArch>) -> Result<ResolvedM
         return Ok(cached);
     }
     let resolved = match detect(&source_url) {
-        ProviderKind::HuggingFace => huggingface::resolve(&source_url)?,
+        // Local apart from the gated check, which has its own cache (and must be retried
+        // when it failed, so its answer is not frozen here).
+        ProviderKind::HuggingFace => return huggingface::resolve(&source_url),
         ProviderKind::CivitAi => civitai::resolve(&source_url, arch)?,
         ProviderKind::Direct => ResolvedModelUrl {
             provider: ProviderKind::Direct,
@@ -213,32 +230,40 @@ pub fn sanitize_url_for_storage(url: &str) -> String {
     }
 }
 
-pub fn clear_resolve_cache() {
+/// Drop the cached resolves of `provider`'s URLs, keeping every other provider's.
+fn forget_resolved(provider: ProviderKind) {
     if let Ok(mut cache) = resolve_cache().lock() {
-        cache.clear();
+        cache.retain(|_, resolved| resolved.provider != provider);
     }
 }
 
-/// Whether this URL needs a provider token (HF gated probe, or any CivitAI URL).
-pub fn requires_auth(url: &str) -> bool {
-    let url = url.trim();
-    if url.is_empty() {
+/// Keep `token` (trimmed; blank means none) in `slot`. True when that changed it.
+fn store_token(slot: &Mutex<Option<String>>, token: Option<String>) -> bool {
+    let cleaned = token
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty());
+    let Ok(mut guard) = slot.lock() else {
+        return false;
+    };
+    if *guard == cleaned {
         return false;
     }
-    match detect(url) {
-        ProviderKind::HuggingFace => huggingface::url_is_gated(url),
-        ProviderKind::CivitAi => true,
-        ProviderKind::Direct => false,
-    }
+    *guard = cleaned;
+    true
 }
 
+/// Keep `provider`'s token in memory for this session. Only a real change drops that
+/// provider's cached resolves: tokens are synced before every download, and clearing the
+/// whole cache each time made every CivitAI file resolve again and again.
 pub fn set_stored_token(provider: ProviderKind, token: Option<String>) {
-    match provider {
+    let changed = match provider {
         ProviderKind::HuggingFace => huggingface::set_stored_token(token),
         ProviderKind::CivitAi => civitai::set_stored_token(token),
-        ProviderKind::Direct => {}
+        ProviderKind::Direct => false,
+    };
+    if changed {
+        forget_resolved(provider);
     }
-    clear_resolve_cache();
 }
 
 pub fn http_status_hint(status: reqwest::StatusCode, url: &str) -> Option<String> {
@@ -464,6 +489,76 @@ mod tests {
             filename_from_url_path("https://example.com/files/my%20model%2Bv2.safetensors")
                 .as_deref(),
             Some("my model+v2.safetensors")
+        );
+    }
+
+    #[test]
+    fn storing_the_same_token_again_is_not_a_change() {
+        let slot = Mutex::new(None);
+        assert!(!store_token(&slot, None));
+        assert!(!store_token(&slot, Some("   ".into())));
+        assert!(store_token(&slot, Some(" key-1 ".into())));
+        assert_eq!(slot.lock().unwrap().as_deref(), Some("key-1"));
+        assert!(!store_token(&slot, Some("key-1".into())));
+        assert!(store_token(&slot, Some("key-2".into())));
+        assert!(store_token(&slot, None));
+    }
+
+    fn cache_resolved(source: &str, provider: ProviderKind) {
+        let resolved = ResolvedModelUrl {
+            provider,
+            source_url: source.into(),
+            download_url: source.into(),
+            filename: None,
+            requires_auth: false,
+        };
+        resolve_cache()
+            .lock()
+            .unwrap()
+            .insert((source.into(), None), resolved);
+    }
+
+    fn is_cached(source: &str) -> bool {
+        resolve_cache()
+            .lock()
+            .unwrap()
+            .contains_key(&(source.to_string(), None))
+    }
+
+    #[test]
+    fn a_token_sync_keeps_resolves_unless_that_providers_token_changed() {
+        let civitai = "https://civitai.com/api/download/models/46001";
+        let direct = "https://example.com/token-sync/model.safetensors";
+        // Every test stores this same key, so this sync changes nothing.
+        set_stored_token(ProviderKind::CivitAi, Some(TEST_CIVITAI_KEY.into()));
+        cache_resolved(civitai, ProviderKind::CivitAi);
+        cache_resolved(direct, ProviderKind::Direct);
+
+        set_stored_token(ProviderKind::CivitAi, Some(TEST_CIVITAI_KEY.into()));
+        assert!(
+            is_cached(civitai),
+            "an unchanged key keeps CivitAI resolves"
+        );
+
+        // A changed Hugging Face token drops only Hugging Face resolves.
+        forget_resolved(ProviderKind::HuggingFace);
+        assert!(is_cached(civitai));
+        assert!(is_cached(direct));
+
+        forget_resolved(ProviderKind::CivitAi);
+        assert!(!is_cached(civitai));
+        assert!(is_cached(direct), "direct links never depend on a token");
+    }
+
+    #[test]
+    fn user_agent_reports_the_app_version() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
+        let app_version = conf["version"].as_str().unwrap();
+        assert_eq!(app_version, env!("CARGO_PKG_VERSION"));
+        assert!(
+            USER_AGENT.starts_with(&format!("OpenGenStudio/{app_version} ")),
+            "{USER_AGENT}"
         );
     }
 }

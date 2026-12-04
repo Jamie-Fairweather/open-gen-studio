@@ -41,40 +41,77 @@ export type PlanGenerateSubmitResult =
   | { action: "need-prompt" }
   | { action: "submit"; blueprintId: string }
 
-/** Whether a generate Job is already holding the GPU slot. */
+/** What a Generate click needs to know about the GPU queue. */
 export type PlanGenerateLaneInput = {
+  /** Some generate Job is on the lane: running, paused or waiting. */
   generating: boolean
-  runningJobId: string | null
+  /** Some Job, of any kind, holds the GPU lane: running or paused. */
+  laneHeld: boolean
 }
 
 /**
- * Start a new generate lane, or enqueue behind the running Job.
+ * Start a new generate lane, or enqueue behind the Job holding the GPU lane.
  * `followLive` is false when the user is already watching another generate.
  */
 export type PlanGenerateLaneResult =
   | { action: "start-lane"; followLive: boolean }
-  | { action: "enqueue"; runningJobId: string; followLive: boolean }
+  | { action: "enqueue"; followLive: boolean }
 
 /** Queue snapshot used to drop a finished generate Job. */
 export type FinishGenerateLaneInput = {
   jobId: string
   queue: readonly JobQueueItem[]
-  activeJobId: string | null
 }
 
 /** Store patch after a generate Job leaves the GPU queue. */
 export type FinishGenerateLaneResult = {
   queue: JobQueueItem[]
-  generating: boolean
-  activeJobId: string | null
+  /** No generate Job is left, so the live preview has nothing to follow. */
   clearPreview: boolean
 }
 
-/** generating / activeJob derived from a `jobs://queue` snapshot. */
-export type ApplyGenerateQueueResult =
-  | { action: "running"; jobId: string }
-  | { action: "queued" }
-  | { action: "idle" }
+/** The `jobs://queue` fields the generate lane reads. */
+export type GenerateQueueItem = Pick<JobQueueItem, "jobId" | "kind" | "status">
+
+/**
+ * Where the generate lane is: `running` or `paused` when a generate Job holds
+ * the GPU lane, `queued` when generate Jobs only wait (behind a Job of another
+ * kind), `idle` when there are none.
+ */
+export type GenerateLaneState = "idle" | "queued" | "running" | "paused"
+
+/** The generate lane read from the GPU queue, with the generate Job holding it. */
+export type GenerateLane =
+  | { state: "idle" | "queued"; jobId: null }
+  | { state: "running" | "paused"; jobId: string }
+
+/** Latest status line a generate Job reported (upscale, start, queue, run, pausing…). */
+export type GenerateStatus = { jobId: string; message: string }
+
+/** Sampler progress of one generate Job. */
+export type GenerateStep = { jobId: string; step: number; max: number }
+
+/** What `viewGenerateLane` reads from the studio store. */
+export type ViewGenerateLaneInput = {
+  queue: readonly GenerateQueueItem[]
+  genStep: GenerateStep | null
+  genStatus: GenerateStatus | null
+}
+
+/**
+ * What the studio shows for the generate lane: its state, a status line, and
+ * the sampler step of the Job holding the lane. Flat, so a shallow-equal
+ * selector can return it without re-rendering on every store change.
+ */
+export type GenerateLaneView = {
+  state: GenerateLaneState
+  /** Status line, e.g. "Ensuring SUPIR…" or "Paused"; null when idle. */
+  message: string | null
+  /** Current sampler step while running; null before the first step. */
+  step: number | null
+  /** Sampler step count while running; null before the first step. */
+  max: number | null
+}
 
 /** Raw `jobs://progress` fields after Prompt Tools are filtered out. */
 export type PlanGenerateProgressInput = {
@@ -86,12 +123,18 @@ export type PlanGenerateProgressInput = {
   message?: string
 }
 
-/** Store / toast patch for one generate progress event. */
+/**
+ * Store / toast patch for one generate progress event. `status` carries the
+ * stage line (upscale, queue, run, pausing, cancelling) shown on the stage;
+ * `paused` drops the Job's step and status so nothing looks frozen.
+ */
 export type PlanGenerateProgressResult =
-  | { action: "runtime-start"; message: string }
+  | { action: "runtime-start"; jobId: string; message: string }
+  | { action: "status"; jobId: string; message: string }
   | { action: "dismiss-runtime" }
   | { action: "step"; jobId: string; step: number; max: number }
   | { action: "preview"; path: string }
+  | { action: "paused"; jobId: string }
   | { action: "finish"; notify: null }
   | { action: "finish"; notify: "cancelled"; message: string }
   | { action: "finish"; notify: "error"; message: string }

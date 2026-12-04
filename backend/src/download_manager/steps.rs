@@ -171,7 +171,7 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
             if let Ok(len) = dest.metadata().map(|m| m.len()) {
                 // What the server actually sent is the size to show for this URL from now on.
                 blueprints::remember_remote_size(url, len);
-                blueprints::save_remote_size_cache(app);
+                blueprints::save_probe_caches(app);
                 let len = len as i64;
                 let state = app.state::<AppState>();
                 let db = state.db.lock().map_err(|e| e.to_string())?;

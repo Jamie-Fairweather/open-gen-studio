@@ -1,8 +1,5 @@
-use crate::providers::{self, ProviderKind};
+use crate::providers::{self, ProviderKind, USER_AGENT};
 use std::time::Duration;
-
-pub(crate) const USER_AGENT: &str =
-    "OpenGenStudio/0.1 (local; +https://github.com/Jamie-Fairweather/open-gen-studio)";
 
 pub(crate) fn http_client() -> Result<reqwest::blocking::Client, String> {
     reqwest::blocking::Client::builder()
@@ -51,12 +48,23 @@ pub(crate) fn http_status_error(status: reqwest::StatusCode, url: &str) -> Strin
     format!("download failed: HTTP {status} ({url})")
 }
 
-/// Probe whether a Hugging Face URL requires auth when fetched anonymously.
-pub fn url_is_gated(url: &str) -> bool {
-    matches!(providers::detect(url), ProviderKind::HuggingFace) && providers::requires_auth(url)
+/// Whether a Hugging Face URL requires auth when fetched anonymously, checking the network
+/// on a cache miss. `None` while unknown (the check failed and waits to be retried). Other
+/// URLs are never gated.
+pub fn url_is_gated(url: &str) -> Option<bool> {
+    match providers::detect(url) {
+        ProviderKind::HuggingFace => providers::hf_gated(url),
+        _ => Some(false),
+    }
 }
 
-/// [`url_is_gated`] from what earlier probes found, never the network: unknown URLs count as
+/// True when [`url_is_gated`] would go to the network for `url` now.
+pub fn gated_check_due(url: &str) -> bool {
+    matches!(providers::detect(url), ProviderKind::HuggingFace)
+        && providers::hf_gated_check_due(url)
+}
+
+/// [`url_is_gated`] from what earlier checks found, never the network: unknown URLs count as
 /// not gated. The blueprint size probe (`enqueue_size_probe`) fills the cache in the background.
 pub fn url_is_gated_cached(url: &str) -> bool {
     matches!(providers::detect(url), ProviderKind::HuggingFace)

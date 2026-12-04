@@ -26,10 +26,14 @@ vi.mock("@/lib/notify", async () => {
   return createNotifyMock()
 })
 vi.mock("./refine-controls", () => ({
-  RefineControls: () => <div>refine</div>,
+  RefineControls: ({ disabled }: { disabled?: boolean }) => (
+    <div data-disabled={String(Boolean(disabled))}>refine</div>
+  ),
 }))
 vi.mock("@/components/libraries", () => ({
-  LoraStack: () => <div>loras</div>,
+  LoraStack: ({ disabled }: { disabled?: boolean }) => (
+    <div data-disabled={String(Boolean(disabled))}>loras</div>
+  ),
 }))
 
 import { AdvancedPanel } from "./advanced-panel"
@@ -185,7 +189,6 @@ describe("workspace simple", () => {
         onLoraStackChange={vi.fn()}
         loraInstallingKey={null}
         loraQueuedKeys={[]}
-        generating={false}
         onOpenLoraLibrary={vi.fn()}
         onInstallLoraVariant={vi.fn()}
         showInstallHint
@@ -211,8 +214,10 @@ describe("workspace simple", () => {
         onEnsureUsdu={vi.fn()}
       />
     )
-    expect(screen.getByText("refine")).toBeInTheDocument()
-    expect(screen.getByText("loras")).toBeInTheDocument()
+    // Each job keeps the values it was queued with, so LoRA and Refine stay
+    // editable whatever the lane is doing.
+    expect(screen.getByText("refine")).toHaveAttribute("data-disabled", "false")
+    expect(screen.getByText("loras")).toHaveAttribute("data-disabled", "false")
     expect(screen.getByText(/Models not installed yet/i)).toBeInTheDocument()
     await userEvent.click(screen.getByLabelText("Random seed"))
     expect(setControlValues).toHaveBeenCalled()
@@ -249,7 +254,6 @@ describe("workspace simple", () => {
         onLoraStackChange={vi.fn()}
         loraInstallingKey={null}
         loraQueuedKeys={[]}
-        generating={false}
         onOpenLoraLibrary={vi.fn()}
         onInstallLoraVariant={vi.fn()}
         showInstallHint={false}
@@ -293,7 +297,6 @@ describe("workspace simple", () => {
         onLoraStackChange={vi.fn()}
         loraInstallingKey={null}
         loraQueuedKeys={[]}
-        generating={false}
         onOpenLoraLibrary={vi.fn()}
         onInstallLoraVariant={vi.fn()}
         showInstallHint={false}
@@ -341,7 +344,6 @@ describe("workspace simple", () => {
         onLoraStackChange={vi.fn()}
         loraInstallingKey={null}
         loraQueuedKeys={[]}
-        generating={false}
         onOpenLoraLibrary={vi.fn()}
         onInstallLoraVariant={vi.fn()}
         showInstallHint={false}

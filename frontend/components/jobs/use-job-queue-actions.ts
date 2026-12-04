@@ -5,7 +5,6 @@ import { arrayMove } from "@dnd-kit/sortable"
 import type { DragEndEvent } from "@dnd-kit/core"
 import { clearNeedsConfirm } from "@/components/jobs/clear-queue-dialog"
 import { useStudioStore } from "@/components/studio/store"
-import { applyJobQueueSnapshot } from "@/lib/generate-lane"
 import { clearJobQueue, reorderJobQueue, type JobQueueItem } from "@/lib/host"
 import { notifyHostError } from "@/lib/host-error"
 import { notifySuccess } from "@/lib/notify"
@@ -29,7 +28,7 @@ export function useJobQueueActions() {
   async function clearQueue(waitingOnly: boolean) {
     try {
       const snap = await clearJobQueue(waitingOnly)
-      applyJobQueueSnapshot(useStudioStore.getState, snap)
+      useStudioStore.getState().receiveJobQueue(snap)
       notifySuccess(waitingOnly ? "Waiting jobs cleared" : "Queue cleared")
     } catch (e) {
       notifyHostError(e, "Couldn't clear the queue")
@@ -62,7 +61,7 @@ export function useJobQueueActions() {
     const guess = [...head, ...arrayMove(waiting, oldIndex, newIndex)]
     setJobQueue(guess)
     void reorderJobQueue(jobId, newIndex).then(
-      (snap) => applyJobQueueSnapshot(useStudioStore.getState, snap),
+      (snap) => useStudioStore.getState().receiveJobQueue(snap),
       (e: unknown) => {
         if (useStudioStore.getState().jobQueue === guess) setJobQueue(before)
         notifyHostError(e, "Couldn't move the job")

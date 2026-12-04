@@ -1,12 +1,19 @@
+use super::backoff::Backoff;
 use super::{ProviderKind, ResolvedModelUrl};
 use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 pub const SETTING_HF_TOKEN: &str = "huggingface_token";
 
 static STORED_TOKEN: Mutex<Option<String>> = Mutex::new(None);
+/// Answers of the gated check by URL. Saved to disk ([`save_gated_cache`]) so the catalog
+/// does not check every URL again at each start.
 static GATED_CACHE: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
+/// URLs whose gated check failed, waiting before the next try.
+static GATED_BACKOFF: Backoff = Backoff::new();
 
 /// Hosts (and their subdomains) that may receive the Hugging Face token.
 const HOSTS: [&str; 2] = ["huggingface.co", "hf.co"];
@@ -39,13 +46,9 @@ pub fn env_token() -> Option<(&'static str, String)> {
     })
 }
 
-pub fn set_stored_token(token: Option<String>) {
-    let cleaned = token
-        .map(|t| t.trim().to_string())
-        .filter(|t| !t.is_empty());
-    if let Ok(mut guard) = STORED_TOKEN.lock() {
-        *guard = cleaned;
-    }
+/// Keep `token` in memory for this session. True when that changed the stored token.
+pub fn set_stored_token(token: Option<String>) -> bool {
+    super::store_token(&STORED_TOKEN, token)
 }
 
 pub fn auth_header() -> Option<String> {
@@ -58,14 +61,16 @@ pub fn auth_header() -> Option<String> {
 }
 
 /// HF resolve URLs are already direct file links; a `/blob/` file page becomes its
-/// `/resolve/` link (see [`file_link`]).
+/// `/resolve/` link (see [`file_link`]). Only the gated check can touch the network, and it
+/// has its own cache, so these results are not kept in the resolve cache. An unknown gated
+/// answer reads as not needing a token.
 pub fn resolve(url: &str) -> Result<ResolvedModelUrl, String> {
     let download_url = file_link(url);
     Ok(ResolvedModelUrl {
         provider: ProviderKind::HuggingFace,
         source_url: url.to_string(),
         filename: super::filename_from_url_path(&download_url),
-        requires_auth: url_is_gated(&download_url),
+        requires_auth: gated(&download_url).unwrap_or(false),
         download_url,
     })
 }
@@ -116,24 +121,40 @@ fn gated_cache() -> &'static Mutex<HashMap<String, bool>> {
     GATED_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Whether a Hugging Face URL is gated. Probes with an anonymous HEAD (up to 30 s) the first
-/// time, so call it only off the main thread; [`cached_gated`] never touches the network.
-pub fn url_is_gated(url: &str) -> bool {
+/// Whether a Hugging Face URL is gated: `Some` once a check answered, `None` while it is
+/// unknown (the check failed, or a failed one is still waiting to be retried). Checks with
+/// an anonymous HEAD (up to 30 s) the first time, so call it only off the main thread;
+/// [`cached_gated`] never touches the network. Other URLs are never gated.
+pub fn gated(url: &str) -> Option<bool> {
+    gated_with(url, probe_gated_uncached)
+}
+
+/// [`gated`] with the network check passed in, so tests can stand in for it.
+fn gated_with(url: &str, probe: impl FnOnce(&str) -> Option<bool>) -> Option<bool> {
     let url = url.trim();
-    if url.is_empty() || !is_url(url) {
-        return false;
+    if !is_url(url) {
+        return Some(false);
     }
     if let Some(known) = cached_gated(url) {
-        return known;
+        return Some(known);
     }
-    let gated = probe_gated_uncached(url);
+    if !GATED_BACKOFF.may_try(url) {
+        return None;
+    }
+    let Some(gated) = probe(url) else {
+        // Unknown, not "not gated": starting offline must not hide the token prompt for
+        // the rest of the session. It is checked again after a wait.
+        GATED_BACKOFF.failed(url);
+        return None;
+    };
+    GATED_BACKOFF.succeeded(url);
     if let Ok(mut guard) = gated_cache().lock() {
         guard.insert(url.to_string(), gated);
     }
-    gated
+    Some(gated)
 }
 
-/// The gated flag an earlier probe found for `url`, or `None` when it was never probed.
+/// The gated flag an earlier check found for `url`, or `None` when it is not known yet.
 /// Never touches the network.
 pub fn cached_gated(url: &str) -> Option<bool> {
     let url = url.trim();
@@ -143,33 +164,89 @@ pub fn cached_gated(url: &str) -> Option<bool> {
     gated_cache().lock().ok()?.get(url).copied()
 }
 
-fn probe_gated_uncached(url: &str) -> bool {
-    let Ok(client) = reqwest::blocking::Client::builder()
-        .redirect(reqwest::redirect::Policy::limited(10))
-        .user_agent(
-            "OpenGenStudio/0.1 (local; +https://github.com/Jamie-Fairweather/open-gen-studio)",
-        )
-        .timeout(Duration::from_secs(30))
-        .build()
-    else {
-        return false;
+/// Store a gated answer as a check would, for tests elsewhere in the crate.
+#[cfg(test)]
+pub(crate) fn remember_gated(url: &str, gated: bool) {
+    gated_cache()
+        .lock()
+        .unwrap()
+        .insert(url.trim().to_string(), gated);
+}
+
+/// True when [`gated`] would go to the network for `url` now: a Hugging Face URL whose
+/// answer is not known and that is not waiting after a failed check.
+pub fn gated_check_due(url: &str) -> bool {
+    is_url(url) && cached_gated(url).is_none() && GATED_BACKOFF.may_try(url.trim())
+}
+
+/// Add the answers saved at `path` (by [`save_gated_cache`]) to the cache, so a restart
+/// does not check every catalog URL again. A missing or unreadable file adds nothing.
+pub fn load_gated_cache(path: &Path) {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return;
     };
-    let Ok(res) = client.head(url).send() else {
-        return false;
+    let Ok(saved) = serde_json::from_str::<HashMap<String, bool>>(&raw) else {
+        log::warn!("ignoring unreadable gated cache {}", path.display());
+        return;
     };
-    if res.status().as_u16() == 401 {
-        return true;
-    }
-    if let Some(code) = res
-        .headers()
-        .get("x-error-code")
-        .and_then(|v| v.to_str().ok())
-    {
-        if code.eq_ignore_ascii_case("GatedRepo") {
-            return true;
+    if let Ok(mut cache) = gated_cache().lock() {
+        for (url, gated) in saved {
+            if is_url(&url) {
+                cache.entry(url).or_insert(gated);
+            }
         }
     }
-    false
+}
+
+/// Save every known answer to `path` (written to a temp file, then renamed into place).
+/// Unknown URLs are not saved, so the next start checks them again.
+///
+/// # Errors
+/// The folder or the file could not be written.
+pub fn save_gated_cache(path: &Path) -> Result<(), String> {
+    // The catalog probe, finished downloads and Creator saves can all save at once; one at a
+    // time, so they never write the same temp file together.
+    static SAVING: Mutex<()> = Mutex::new(());
+    let _saving = SAVING.lock().map_err(|e| e.to_string())?;
+    let snapshot = gated_cache().lock().map_err(|e| e.to_string())?.clone();
+    let raw = serde_json::to_string(&snapshot).map_err(|e| e.to_string())?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, raw)
+        .and_then(|()| fs::rename(&tmp, path))
+        .map_err(|e| format!("could not save {}: {e}", path.display()))
+}
+
+/// The anonymous HEAD check. `None` when it gave no answer: no connection, a timeout, a
+/// server error or a rate limit.
+fn probe_gated_uncached(url: &str) -> Option<bool> {
+    let client = reqwest::blocking::Client::builder()
+        .redirect(reqwest::redirect::Policy::limited(10))
+        .user_agent(super::USER_AGENT)
+        .timeout(Duration::from_secs(30))
+        .build()
+        .ok()?;
+    let res = client.head(url).send().ok()?;
+    let error_code = res
+        .headers()
+        .get("x-error-code")
+        .and_then(|v| v.to_str().ok());
+    gated_from_reply(res.status(), error_code)
+}
+
+/// Read an anonymous HEAD reply: 401 or a `GatedRepo` error code means gated, a server
+/// error or a rate limit (429) is no answer, and anything else means not gated.
+fn gated_from_reply(status: reqwest::StatusCode, error_code: Option<&str>) -> Option<bool> {
+    let gated_code = error_code.is_some_and(|c| c.eq_ignore_ascii_case("GatedRepo"));
+    if status == reqwest::StatusCode::UNAUTHORIZED || gated_code {
+        return Some(true);
+    }
+    if status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        return None;
+    }
+    Some(false)
 }
 
 #[cfg(test)]
@@ -186,10 +263,116 @@ mod tests {
         let known = "https://huggingface.co/known/repo/resolve/main/model.safetensors";
         gated_cache().lock().unwrap().insert(known.into(), true);
         assert_eq!(cached_gated(known), Some(true));
-        assert!(
-            url_is_gated(known),
-            "a cached answer is reused without a probe"
+        assert_eq!(
+            gated_with(known, |_| panic!(
+                "a cached answer is reused without a probe"
+            )),
+            Some(true)
         );
+        assert!(!gated_check_due(known));
+    }
+
+    #[test]
+    fn other_hosts_are_never_gated_and_never_checked() {
+        let url = "https://example.com/not-hf/model.safetensors";
+        assert_eq!(
+            gated_with(url, |_| panic!("only Hugging Face URLs are checked")),
+            Some(false)
+        );
+        assert!(!gated_check_due(url));
+    }
+
+    #[test]
+    fn a_failed_check_is_unknown_and_retried_later_not_cached_as_not_gated() {
+        let url = "https://huggingface.co/offline-start/repo/resolve/main/model.safetensors";
+        assert!(gated_check_due(url));
+
+        assert_eq!(gated_with(url, |_| None), None);
+        assert_eq!(cached_gated(url), None, "a failure is not an answer");
+        assert!(
+            !gated_check_due(url),
+            "a failed check waits before the next try"
+        );
+        assert_eq!(
+            gated_with(url, |_| panic!("no new check while it waits")),
+            None
+        );
+
+        // Once the wait is over (forced here), the next check answers and is kept.
+        GATED_BACKOFF.forget_where(|u| u == url);
+        assert_eq!(gated_with(url, |_| Some(true)), Some(true));
+        assert_eq!(cached_gated(url), Some(true));
+    }
+
+    #[test]
+    fn resolves_follow_the_gated_answer_instead_of_freezing_it() {
+        let page = "https://huggingface.co/not-frozen/repo/blob/main/model.safetensors";
+        let file = "https://huggingface.co/not-frozen/repo/resolve/main/model.safetensors";
+        // Failed first: unknown reads as no token needed, and nothing is cached.
+        assert_eq!(gated_with(file, |_| None), None);
+        let first = super::super::resolve(page).unwrap();
+        assert_eq!(first.download_url, file);
+        assert!(!first.requires_auth);
+        assert!(!super::super::resolve_cache()
+            .lock()
+            .unwrap()
+            .contains_key(&(page.to_string(), None)));
+
+        // Answered later: the next resolve sees it.
+        GATED_BACKOFF.forget_where(|u| u == file);
+        assert_eq!(gated_with(file, |_| Some(true)), Some(true));
+        assert!(super::super::resolve(page).unwrap().requires_auth);
+    }
+
+    #[test]
+    fn head_replies_are_read_as_gated_not_gated_or_unknown() {
+        use reqwest::StatusCode;
+        let cases = [
+            (StatusCode::UNAUTHORIZED, None, Some(true)),
+            (StatusCode::FORBIDDEN, Some("GatedRepo"), Some(true)),
+            (StatusCode::OK, None, Some(false)),
+            (StatusCode::FOUND, None, Some(false)),
+            (StatusCode::NOT_FOUND, Some("EntryNotFound"), Some(false)),
+            (StatusCode::TOO_MANY_REQUESTS, None, None),
+            (StatusCode::INTERNAL_SERVER_ERROR, None, None),
+            (StatusCode::SERVICE_UNAVAILABLE, None, None),
+        ];
+        for (status, code, want) in cases {
+            assert_eq!(gated_from_reply(status, code), want, "{status} {code:?}");
+        }
+    }
+
+    #[test]
+    fn known_answers_survive_a_restart_and_unknown_ones_are_not_saved() {
+        let dir = std::env::temp_dir().join(format!(
+            "ogs-gated-cache-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let path = dir.join("hf-gated-cache.json");
+        let gated_url = "https://huggingface.co/saved-gated/repo/resolve/main/m.safetensors";
+        let open_url = "https://huggingface.co/saved-open/repo/resolve/main/m.safetensors";
+        let unknown_url = "https://huggingface.co/saved-unknown/repo/resolve/main/m.safetensors";
+        assert_eq!(gated_with(gated_url, |_| Some(true)), Some(true));
+        assert_eq!(gated_with(open_url, |_| Some(false)), Some(false));
+        assert_eq!(gated_with(unknown_url, |_| None), None);
+
+        save_gated_cache(&path).unwrap();
+        let saved: HashMap<String, bool> =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved.get(gated_url), Some(&true));
+        assert_eq!(saved.get(open_url), Some(&false));
+        assert!(!saved.contains_key(unknown_url));
+
+        // A fresh start (empty memory) reads the answers back without checking again.
+        gated_cache().lock().unwrap().remove(gated_url);
+        gated_cache().lock().unwrap().remove(open_url);
+        load_gated_cache(&path);
+        assert_eq!(cached_gated(gated_url), Some(true));
+        assert_eq!(cached_gated(open_url), Some(false));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

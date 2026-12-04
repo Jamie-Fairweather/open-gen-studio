@@ -147,6 +147,24 @@ describe("classifyError", () => {
         "error sending request for url (http://127.0.0.1:8190/prompt): connection refused"
       )
     ).toBe("unknown")
+    // A Prompt Tools wait that ran out of time (`generate::wait_for_text`).
+    expect(classifyError("timed out waiting for Comfy prompt 6f1c")).toBe(
+      "unknown"
+    )
+  })
+
+  it("still calls a custom node download failure a network error", () => {
+    // The link names the node's repo (ComfyUI-...), but the download is from the internet.
+    expect(
+      classifyError(
+        "download failed: HTTP 404 Not Found (https://codeload.github.com/ssitu/ComfyUI_UltimateSDUpscale/zip/abc)"
+      )
+    ).toBe("network")
+    expect(
+      classifyError(
+        "error sending request for url (https://codeload.github.com/1038lab/ComfyUI-QwenVL/zip/abc): dns error: No such host is known. (os error 11001)"
+      )
+    ).toBe("network")
   })
 })
 

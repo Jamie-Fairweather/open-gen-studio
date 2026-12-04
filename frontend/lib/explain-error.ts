@@ -46,8 +46,12 @@ const MISSING_MODEL_TEXT =
 const FILE_NOT_FOUND =
   /No such file or directory|FileNotFoundError|\[Errno 2\]|cannot find the (?:file|path) specified/i
 
-/** Errors about our own ComfyUI on this PC: a status code there is not the internet. */
-const LOCAL_COMFY = /ComfyUI|Comfy \/|127\.0\.0\.1|localhost/i
+/** Our own ComfyUI's address on this PC. */
+const LOCAL_ADDRESS = /127\.0\.0\.1|localhost/i
+/** Our messages about our own ComfyUI ("Comfy /view failed", "timed out waiting for Comfy prompt"). */
+const COMFY_WORD = /\bComfy(?:UI)?\b/i
+/** A URL; a custom node's download link (`github.com/x/ComfyUI-Foo`) does not make an error local. */
+const URL_PATTERN = /\b[a-z][a-z0-9+.-]*:\/\/\S+/gi
 const HTTP_STATUS = /\bHTTP (\d{3})\b/
 const CONNECTION =
   /error sending request|dns error|failed to lookup address|No such host is known|connection (?:refused|reset|closed|aborted)|actively refused|tcp connect error|network is unreachable|timed out|certificate|\btls\b/i
@@ -70,15 +74,22 @@ function isMissingModel(text: string): boolean {
   return FILE_NOT_FOUND.test(text) && MODEL_FILE.test(text)
 }
 
+/** Errors about our own ComfyUI on this PC: a status code or timeout there is not the internet. */
+function isLocalComfy(text: string): boolean {
+  return (
+    LOCAL_ADDRESS.test(text) || COMFY_WORD.test(text.replace(URL_PATTERN, ""))
+  )
+}
+
 function httpStatus(text: string): number | null {
-  if (LOCAL_COMFY.test(text)) return null
+  if (isLocalComfy(text)) return null
   const match = HTTP_STATUS.exec(text)
   return match ? Number(match[1]) : null
 }
 
 function isNetwork(text: string): boolean {
   if (httpStatus(text) != null) return true
-  return CONNECTION.test(text) && !LOCAL_COMFY.test(text)
+  return CONNECTION.test(text) && !isLocalComfy(text)
 }
 
 /** Which known kind `text` is. The order matters: an OOM inside a node beats the node name. */

@@ -85,13 +85,6 @@ impl RecipeArch {
         }
     }
 
-    /// Whether the graph samples with a named ComfyUI scheduler (`KSampler`'s
-    /// `scheduler`). Flux.2 and Ideogram 4 use their own scheduler node instead, so a
-    /// scheduler setting would do nothing there.
-    pub(crate) const fn uses_named_scheduler(self) -> bool {
-        !matches!(self, Self::Flux2 | Self::Ideogram4)
-    }
-
     pub fn supported_list() -> String {
         Self::ALL
             .iter()

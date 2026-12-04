@@ -1,8 +1,10 @@
 use crate::blueprints::ManifestFile;
+use crate::recipe::profile::{tuned_number, tuned_text};
+use crate::recipe::ArchProfile;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
-use crate::recipe::defaults::{guidance_val, is_flux_schnell, size_val, steps_val};
+use crate::recipe::defaults::{guidance_default, guidance_val, size_val, steps_val};
 use crate::recipe::upscale_tail::{finish_recipe, UpscaleWiring, UsduSampling};
 use crate::recipe::values::{
     i64_val, model_by_role, model_by_roles, sampler_name, scheduler_name, str_val,
@@ -11,11 +13,12 @@ use crate::recipe::values::{
 /// Flux.1 txt2img: UNET + DualCLIP (t5 + clip_l) + VAE + FluxGuidance + ModelSamplingFlux.
 /// KSampler CFG is fixed at 1; distilled guidance comes from FluxGuidance.
 ///
-/// Flux Schnell (`defaults.fluxVariant: "schnell"`) has no guidance input and samples at
-/// its own shift, so it gets neither node (as in the official Schnell template).
+/// Flux Schnell (the profile's `fluxVariant: "schnell"` variant) has no guidance input and
+/// samples at its own shift, so it gets neither node (as in the official Schnell template).
 pub(crate) fn compile_flux(
     manifest: &ManifestFile,
     values: &HashMap<String, Value>,
+    profile: &ArchProfile,
 ) -> Result<Value, String> {
     let unet = model_by_role(&manifest.models, "unet")?;
     let t5 = model_by_roles(&manifest.models, &["t5", "text_encoder_t5"])?;
@@ -27,23 +30,11 @@ pub(crate) fn compile_flux(
     let seed = i64_val(values, "seed", 0);
     let steps = steps_val(manifest, values);
     let guidance = guidance_val(manifest, values);
-    let weight_dtype = manifest
-        .defaults
-        .get("weightDtype")
-        .and_then(|v| v.as_str())
-        .unwrap_or("default");
-    let max_shift = manifest
-        .defaults
-        .get("maxShift")
-        .and_then(|v| v.as_f64())
-        .unwrap_or(1.15);
-    let base_shift = manifest
-        .defaults
-        .get("baseShift")
-        .and_then(|v| v.as_f64())
-        .unwrap_or(0.5);
+    let weight_dtype = tuned_text(manifest, "weightDtype", profile.tuning.weight_dtype)?;
+    let max_shift = tuned_number(manifest, "maxShift", profile.tuning.max_shift)?;
+    let base_shift = tuned_number(manifest, "baseShift", profile.tuning.base_shift)?;
 
-    let schnell = is_flux_schnell(manifest);
+    let schnell = guidance_default(manifest).is_none();
     // Schnell samples the loader's model with the raw prompt; Dev goes through
     // ModelSamplingFlux (8) and FluxGuidance (5).
     let (model_tip, positive) = if schnell {

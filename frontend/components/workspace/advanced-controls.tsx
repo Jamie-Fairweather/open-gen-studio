@@ -110,6 +110,8 @@ type AdvancedControlsProps = {
   activeArch: string | null
   loraPacks: LoraPack[]
   loraStack: LoraStackEntry[]
+  /** Stack entries this Blueprint's arch leaves out; the LoRA panel names them. */
+  skippedLoras?: LoraStackEntry[]
   onLoraStackChange: (stack: LoraStackEntry[]) => void
   loraInstallingKey: string | null
   loraQueuedKeys: string[]
@@ -154,6 +156,7 @@ export function AdvancedControls({
   activeArch,
   loraPacks,
   loraStack,
+  skippedLoras,
   onLoraStackChange,
   loraInstallingKey,
   loraQueuedKeys,
@@ -443,6 +446,7 @@ export function AdvancedControls({
           arch={activeArch}
           packs={loraPacks}
           stack={loraStack}
+          skipped={skippedLoras}
           onChange={onLoraStackChange}
           installingKey={loraInstallingKey}
           queuedKeys={loraQueuedKeys}

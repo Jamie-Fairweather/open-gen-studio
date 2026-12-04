@@ -15,7 +15,7 @@ use tauri_specta::Event;
 
 use super::catalog::{
     get_lora, load_manifest, official_dir, user_dir, validate_id, validate_ref, validate_variant,
-    variant_for_arch, variant_ready,
+    variant_for_model, variant_ready,
 };
 use super::types::{
     check_strength_range, LoraManifestFile, LoraPack, LoraVariant, SaveUserLoraArgs,
@@ -252,8 +252,9 @@ pub fn check_stack_for_generate(
     .map(|_| ())
 }
 
-/// Resolve each stack entry by its pack `id` to the file of that pack's `arch` variant,
-/// which must be installed. Any `filename` the client sent is ignored: the file name
+/// Resolve each stack entry by its pack `id` to the file of the pack's variant that runs
+/// on `arch` (its own, else one of the same LoRA family, e.g. `sdxl` on Pony), which
+/// must be installed. Any `filename` the client sent is ignored: the file name
 /// always comes from the pack's own manifest. The strength is kept inside the pack's
 /// `strengthMin..=strengthMax` (a missing one means the pack's `defaultStrength`), so a
 /// stale gallery recipe or a hand-made request can't send 50 to the model.
@@ -282,11 +283,12 @@ fn resolve_stack(
                     .and_then(|v| v.as_f64())
                     .unwrap_or(manifest.default_strength),
             );
-            let variant = variant_for_arch(&manifest, arch)?;
+            let variant = variant_for_model(&manifest, arch)?;
             validate_variant(variant)?;
             if !variant_ready(installed, variant) {
                 return Err(format!(
-                    "LoRA '{id}' ({arch}) is not installed - install it from the LoRA library first"
+                    "LoRA '{id}' ({}) is not installed - install it from the LoRA library first",
+                    variant.arch
                 ));
             }
             // Keep pack id alongside filename so gallery metadata can restore the stack.
@@ -503,7 +505,10 @@ mod tests {
             load,
         )
         .unwrap_err();
-        assert!(err.contains("no variant for arch"), "{err}");
+        assert!(
+            err.contains("no variant that runs on arch 'sdxl' (it has: flux)"),
+            "{err}"
+        );
         // Not installed.
         let err = resolve_stack(
             &[json!({ "id": "missing-file" })],
@@ -608,6 +613,55 @@ mod tests {
             err.contains("strengthMin (2) must not be above strengthMax (1)"),
             "{err}"
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sdxl_family_loras_run_on_pony_and_illustrious() {
+        let root = temp_root("lora-family");
+        fs::create_dir_all(root.join("loras")).unwrap();
+        for name in ["xl.safetensors", "pony.safetensors"] {
+            fs::write(root.join("loras").join(name), b"weights").unwrap();
+        }
+        let load = |id: &str| -> Result<LoraManifestFile, String> {
+            let variants = match id {
+                "xl-only" => json!([{ "arch": "sdxl", "filename": "xl.safetensors" }]),
+                "both" => json!([
+                    { "arch": "sdxl", "filename": "xl.safetensors" },
+                    { "arch": "pony", "filename": "pony.safetensors" },
+                ]),
+                "not-here" => json!([{ "arch": "sdxl", "filename": "nowhere.safetensors" }]),
+                _ => json!([{ "arch": "sd15", "filename": "xl.safetensors" }]),
+            };
+            Ok(
+                serde_json::from_value(json!({ "id": id, "name": id, "variants": variants }))
+                    .unwrap(),
+            )
+        };
+        let file = |id: &str, arch: &str| {
+            resolve_stack(
+                &[json!({ "id": id })],
+                arch,
+                &InstalledModels::empty(&root),
+                load,
+            )
+            .map(|out| out[0]["filename"].clone())
+        };
+
+        // An SDXL LoRA runs on every SDXL-family arch.
+        for arch in ["sdxl", "pony", "illustrious"] {
+            assert_eq!(file("xl-only", arch), Ok(json!("xl.safetensors")), "{arch}");
+        }
+        // A pack's own variant wins over a family one.
+        assert_eq!(file("both", "pony"), Ok(json!("pony.safetensors")));
+        assert_eq!(file("both", "illustrious"), Ok(json!("xl.safetensors")));
+        // A family variant that is not on disk names the file it needs.
+        let err = file("not-here", "pony").unwrap_err();
+        assert!(err.contains("(sdxl) is not installed"), "{err}");
+        // SD 1.5 is not part of the SDXL family.
+        let err = file("sd15-only", "sdxl").unwrap_err();
+        assert!(err.contains("no variant that runs on arch 'sdxl'"), "{err}");
 
         let _ = fs::remove_dir_all(&root);
     }

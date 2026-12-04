@@ -88,7 +88,7 @@ export function RecipeBlueprintForm({
                   resolveModelRow={form.resolveModelRow}
                 />
                 <RecipeDefaultsSection
-                  archId={form.archId}
+                  archId={form.arch.id}
                   arch={form.arch}
                   sampler={form.sampler}
                   setSampler={form.setSampler}
@@ -149,7 +149,7 @@ export function RecipeBlueprintForm({
       <ChangeArchDialog
         nextArchLabel={
           form.pendingArch
-            ? (ARCHES.find((a) => a.id === form.pendingArch)?.label ??
+            ? (ARCHES.find((a) => a.key === form.pendingArch)?.label ??
               form.pendingArch)
             : null
         }

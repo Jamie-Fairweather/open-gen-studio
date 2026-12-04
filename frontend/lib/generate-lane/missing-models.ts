@@ -1,3 +1,4 @@
+import { loraVariantFor } from "@/lib/arch"
 import { sentLoraStack, sentUpscaleModelId } from "./payload"
 import type {
   FindMissingModelsInput,
@@ -23,9 +24,10 @@ export function findMissingModels(
   if (arch) {
     for (const entry of sentLoraStack(input)) {
       const pack = input.loraPacks.find((p) => p.id === entry.id)
-      const variant = pack?.variants.find((v) => v.arch === arch)
-      if (pack && !variant?.ready) {
-        loras.push({ id: pack.id, name: pack.name, arch })
+      // The file the generate loads, maybe of the arch's family (`sdxl` on Pony).
+      const variant = pack ? loraVariantFor(pack.variants, arch) : null
+      if (pack && variant && !variant.ready) {
+        loras.push({ id: pack.id, name: pack.name, arch: variant.arch })
       }
     }
   }

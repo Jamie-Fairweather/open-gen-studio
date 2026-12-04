@@ -1,6 +1,6 @@
 "use client"
 
-import { isRecipeArch, type RecipeArch } from "@/lib/arch"
+import { isRecipeArch, loraVariantFor, type RecipeArch } from "@/lib/arch"
 import {
   CheckIcon,
   DownloadIcon,
@@ -50,7 +50,7 @@ type LoraPickerDialogProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
   packs: LoraPack[]
-  /** When set, only packs with a variant for this arch are shown. */
+  /** When set, only packs with a variant that runs on this arch (its own or its LoRA family's) are shown. */
   arch?: string | null
   /** Pack ids already on the generate stack. */
   selectedIds?: string[]
@@ -63,16 +63,17 @@ type LoraPickerDialogProps = {
 }
 
 /**
- * The one variant a card shows, installs and uninstalls: the open arch's, or
- * the pack's first variant when no arch is set. Readiness, the install target
- * and the Downloading / Queued key all come from it, so they never disagree.
+ * The one variant a card shows, installs and uninstalls: the one the open arch
+ * loads (its own, else its LoRA family's: `sdxl` on Pony), or the pack's first
+ * variant when no arch is set. Readiness, the install target and the
+ * Downloading / Queued key all come from it, so they never disagree.
  */
 function variantForArch(
   pack: LoraPack,
   arch: string | null | undefined
 ): LoraVariantInfo | null {
   if (!arch) return pack.variants[0] ?? null
-  return pack.variants.find((v) => v.arch === arch) ?? null
+  return loraVariantFor(pack.variants, arch)
 }
 
 function isReadyForArch(pack: LoraPack, arch: string | null | undefined) {
@@ -132,7 +133,7 @@ export function LoraPickerDialog({
   const sorted = useMemo(() => {
     const q = query.trim().toLowerCase()
     const scoped = arch
-      ? packs.filter((p) => p.variants.some((v) => v.arch === arch))
+      ? packs.filter((p) => variantForArch(p, arch) != null)
       : packs
     const filtered = q
       ? scoped.filter(
@@ -364,8 +365,9 @@ function LoraCard({
 }) {
   const ready = variant?.ready ?? false
   const trigger = loraTriggerWords(pack, variant?.arch)[0]
+  // The file's own arch: an SDXL LoRA picked for Pony says `sdxl`.
   const archLabel = arch
-    ? arch
+    ? (variant?.arch ?? arch)
     : pack.arches.length <= 3
       ? pack.arches.join(", ")
       : `${pack.arches.length} arches`

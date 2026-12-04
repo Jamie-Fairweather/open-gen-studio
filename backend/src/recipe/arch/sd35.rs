@@ -1,4 +1,6 @@
 use crate::blueprints::ManifestFile;
+use crate::recipe::profile::tuned_number;
+use crate::recipe::ArchProfile;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -12,6 +14,7 @@ use crate::recipe::values::{
 pub(crate) fn compile_sd35(
     manifest: &ManifestFile,
     values: &HashMap<String, Value>,
+    profile: &ArchProfile,
 ) -> Result<Value, String> {
     let ckpt = model_by_role(&manifest.models, "checkpoint")?;
     let clip_l = model_by_role(&manifest.models, "clip_l")?;
@@ -24,11 +27,7 @@ pub(crate) fn compile_sd35(
     let seed = i64_val(values, "seed", 0);
     let steps = steps_val(manifest, values);
     let cfg = cfg_val(manifest, values);
-    let shift = manifest
-        .defaults
-        .get("sd3Shift")
-        .and_then(|v| v.as_f64())
-        .unwrap_or(3.0);
+    let shift = tuned_number(manifest, "sd3Shift", profile.tuning.sd3_shift)?;
 
     let use_negative = manifest.capabilities.negative && cfg > 1.0;
     let negative_text = if use_negative {

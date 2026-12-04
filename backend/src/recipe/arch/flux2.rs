@@ -89,7 +89,7 @@ pub(crate) fn compile_flux2(
             },
             "9": {
                 "class_type": "KSamplerSelect",
-                "inputs": { "sampler_name": sampler_name(manifest) }
+                "inputs": { "sampler_name": sampler_name(manifest, values) }
             },
             "10": {
                 "class_type": "Flux2Scheduler",

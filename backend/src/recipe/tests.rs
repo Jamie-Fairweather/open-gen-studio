@@ -949,6 +949,76 @@ fn compile_refuses_out_of_range_settings() {
 }
 
 #[test]
+fn the_studio_sampler_and_scheduler_pick_reaches_every_sampler() {
+    let sdxl = manifest_from(json!({
+        "id": "sdxl-test",
+        "name": "SDXL",
+        "category": "image",
+        "runtime": "comfyui",
+        "arch": "sdxl",
+        "sampler": "euler",
+        "scheduler": "normal",
+        "capabilities": { "negative": true },
+        "models": [
+            { "filename": "sdxl.safetensors", "path": "checkpoints", "role": "checkpoint" }
+        ]
+    }));
+    let mut values = HashMap::from([
+        ("prompt".to_string(), json!("portrait")),
+        ("sampler".to_string(), json!("dpmpp_2m")),
+        ("scheduler".to_string(), json!("karras")),
+        (
+            "upscale".to_string(),
+            json!({ "modelId": "x2", "filename": "x2.pth", "scale": 2, "usdu": true }),
+        ),
+    ]);
+    let g = compile(&sdxl, &values).unwrap();
+    // The base pass and the Ultimate SD Upscale refine both sample with the pick.
+    for node in ["5", "201"] {
+        assert_eq!(g[node]["inputs"]["sampler_name"], "dpmpp_2m", "{node}");
+        assert_eq!(g[node]["inputs"]["scheduler"], "karras", "{node}");
+    }
+
+    // An empty pick (an older Studio, or a cleared one) keeps the Blueprint's own.
+    values.insert("sampler".into(), json!(""));
+    values.remove("scheduler");
+    let g = compile(&sdxl, &values).unwrap();
+    assert_eq!(g["5"]["inputs"]["sampler_name"], "euler");
+    assert_eq!(g["5"]["inputs"]["scheduler"], "normal");
+
+    values.insert("sampler".into(), json!("Euler A"));
+    let err = compile(&sdxl, &values).unwrap_err();
+    assert!(
+        err.starts_with("Sampler must be a ComfyUI sampler name"),
+        "{err}"
+    );
+}
+
+#[test]
+fn flux2_takes_the_sampler_pick_in_its_sampler_select() {
+    let m = manifest_from(json!({
+        "id": "flux2-dev",
+        "name": "Flux.2 Dev",
+        "category": "image",
+        "runtime": "comfyui",
+        "arch": "flux2",
+        "sampler": "euler",
+        "models": [
+            { "filename": "f.safetensors", "path": "diffusion_models", "role": "unet" },
+            { "filename": "m.safetensors", "path": "text_encoders", "role": "clip" },
+            { "filename": "v.safetensors", "path": "vae", "role": "vae" }
+        ]
+    }));
+    let values = HashMap::from([
+        ("prompt".to_string(), json!("a fox")),
+        ("sampler".to_string(), json!("dpmpp_2m")),
+    ]);
+    let g = compile(&m, &values).unwrap();
+    assert_eq!(g["9"]["class_type"], "KSamplerSelect");
+    assert_eq!(g["9"]["inputs"]["sampler_name"], "dpmpp_2m");
+}
+
+#[test]
 fn whole_number_values_never_wrap() {
     assert_eq!(value_i64(&json!(u64::MAX)), None);
     assert_eq!(value_i64(&json!(i64::MAX as u64)), Some(i64::MAX));

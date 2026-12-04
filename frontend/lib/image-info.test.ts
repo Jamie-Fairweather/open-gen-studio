@@ -1,0 +1,128 @@
+import { describe, expect, it } from "vitest"
+import { makeGalleryRecipe, makeLoraPack } from "@/test/fixtures"
+import { imageInfo, imageInfoRows, imageInfoText } from "./image-info"
+
+const packs = [
+  makeLoraPack({ id: "film", name: "Film Grain" }),
+  makeLoraPack({
+    id: "ink",
+    name: "Ink Lines",
+    variants: [
+      {
+        arch: "sdxl",
+        filename: "ink_sdxl.safetensors",
+        path: "loras",
+        url: "",
+        ready: true,
+        triggerWords: [],
+      },
+    ],
+  }),
+]
+
+/** What Rust stores for an SDXL generate with two LoRAs. */
+const recipe = makeGalleryRecipe({
+  blueprintId: "sdxl-base",
+  blueprintName: "SDXL Base",
+  prompt: "a red fox in snow",
+  values: {
+    prompt: "a red fox in snow",
+    negative: "blurry",
+    seed: 123456789,
+    width: 1024,
+    height: 768,
+    steps: 28,
+    cfg: 6.5,
+    sampler: "dpmpp_2m",
+    scheduler: "karras",
+    loras: [
+      { id: "film", strength: 0.8 },
+      // Older rows stored only the resolved filename.
+      { filename: "ink_sdxl.safetensors", strength: 1 },
+      // A pack that is gone keeps its id.
+      { id: "removed-pack", strength: 0.5 },
+      { id: "no-strength" },
+    ],
+  },
+})
+
+describe("imageInfo", () => {
+  it("reads every setting the image recorded, naming LoRAs from their packs", () => {
+    expect(imageInfo(recipe, packs)).toEqual({
+      prompt: "a red fox in snow",
+      negative: "blurry",
+      seed: 123456789,
+      blueprint: "SDXL Base",
+      width: 1024,
+      height: 768,
+      steps: 28,
+      cfg: 6.5,
+      guidance: null,
+      sampler: "dpmpp_2m",
+      scheduler: "karras",
+      loras: [
+        { name: "Film Grain", strength: 0.8 },
+        { name: "Ink Lines", strength: 1 },
+        { name: "removed-pack", strength: 0.5 },
+      ],
+    })
+  })
+
+  it("leaves out what an older image never stored instead of guessing", () => {
+    const info = imageInfo(
+      makeGalleryRecipe({
+        blueprintId: "flux-dev",
+        values: { seed: "42", guidance: 3.5, negative: "  " },
+      }),
+      []
+    )
+    expect(info).toMatchObject({
+      prompt: null,
+      negative: null,
+      seed: 42,
+      blueprint: "flux-dev",
+      cfg: null,
+      guidance: 3.5,
+      sampler: null,
+      loras: [],
+    })
+    expect(imageInfoRows(info)).toEqual([
+      { label: "Blueprint", value: "flux-dev" },
+      { label: "Seed", value: "42", copy: true },
+      { label: "Guidance", value: "3.5" },
+    ])
+  })
+})
+
+describe("imageInfoRows and imageInfoText", () => {
+  it("labels settings for people and copies them as plain lines", () => {
+    const info = imageInfo(recipe, packs)
+    expect(imageInfoRows(info)).toEqual([
+      { label: "Blueprint", value: "SDXL Base" },
+      { label: "Size", value: "1024 × 768" },
+      { label: "Seed", value: "123456789", copy: true },
+      { label: "Steps", value: "28" },
+      { label: "CFG", value: "6.5" },
+      { label: "Sampler", value: "DPM++ 2M" },
+      { label: "Scheduler", value: "Karras" },
+      {
+        label: "LoRAs",
+        value: "Film Grain (0.8), Ink Lines (1), removed-pack (0.5)",
+      },
+    ])
+    expect(imageInfoText(info)).toBe(
+      [
+        "a red fox in snow",
+        "Negative prompt: blurry",
+        "Blueprint: SDXL Base",
+        "Size: 1024 × 768",
+        "Seed: 123456789",
+        "Steps: 28",
+        "CFG: 6.5",
+        "Sampler: DPM++ 2M",
+        "Scheduler: Karras",
+        "LoRAs: Film Grain (0.8), Ink Lines (1), removed-pack (0.5)",
+      ].join("\n")
+    )
+  })
+})

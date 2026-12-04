@@ -20,6 +20,8 @@ export type PersistedImageToPrompt = {
   negative: string | null
   fields: StructuredFields | null
   galleryOpen: boolean
+  /** "Think first" for this tool's runs; false when a session from an older build has none. */
+  thinking: boolean
   /**
    * The Prompt Tools job this panel is waiting on. Kept so a restart can find the job
    * again and show it (or its result) on this panel.
@@ -35,6 +37,8 @@ export type PersistedPromptEnhance = {
   target: PromptTargetId
   mode: string
   styleLook: string
+  /** "Think first" for this tool's runs; false when a session from an older build has none. */
+  thinking: boolean
   /**
    * The Prompt Tools job this panel is waiting on. Kept so a restart can find the job
    * again and show it (or its result) on this panel.
@@ -60,6 +64,7 @@ export type ToolsSessionSource = {
     negative: string | null
     fields: StructuredFields | null
     galleryOpen: boolean
+    thinking: boolean
     jobId: string | null
   }
   promptEnhance: {
@@ -69,6 +74,7 @@ export type ToolsSessionSource = {
     target: PromptTargetId
     mode: string
     styleLook: string
+    thinking: boolean
     jobId: string | null
   }
 }

@@ -25,6 +25,28 @@ describe("tools-session job ids", () => {
   })
 })
 
+describe("tools-session Think first", () => {
+  it("saves each tool's choice, and is off for a session from an older build", () => {
+    const old = parseToolsSessionFields({
+      imageToPrompt: { format: "json" },
+      promptEnhance: { input: "x", thinking: "yes" },
+    })
+    expect(old.imageToPrompt.thinking).toBe(false)
+    expect(old.promptEnhance.thinking).toBe(false)
+
+    const ser = serializeToolsSession({
+      imageToPrompt: { ...old.imageToPrompt, previewUrl: null, thinking: true },
+      promptEnhance: { ...old.promptEnhance, thinking: false },
+    })
+    expect(ser.imageToPrompt.thinking).toBe(true)
+    expect(ser.promptEnhance.thinking).toBe(false)
+
+    const back = parseToolsSessionFields(JSON.parse(JSON.stringify(ser)))
+    expect(back.imageToPrompt.thinking).toBe(true)
+    expect(back.promptEnhance.thinking).toBe(false)
+  })
+})
+
 describe("tools-session uploads", () => {
   it("never saves an Image to Prompt upload, which is deleted at launch", () => {
     const upload = "C:\\Lib\\prompt-tools\\upload_abc.png"
@@ -199,6 +221,7 @@ describe("tools-session", () => {
         negative: null,
         fields: null,
         galleryOpen: false,
+        thinking: false,
         jobId: null,
       },
       promptEnhance: {
@@ -208,6 +231,7 @@ describe("tools-session", () => {
         target: "auto",
         mode: "expand",
         styleLook: "cinematic",
+        thinking: false,
         jobId: null,
       },
     })

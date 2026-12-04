@@ -90,6 +90,7 @@ function parseImageToPrompt(raw: unknown): PersistedImageToPrompt {
     // disagree with it (edits never reached the text, missing sections).
     fields: imageToPromptFields(result, format),
     galleryOpen: asBool(o.galleryOpen),
+    thinking: asBool(o.thinking),
     jobId: asJobId(o.jobId),
   }
 }
@@ -103,6 +104,7 @@ function parsePromptEnhance(raw: unknown): PersistedPromptEnhance {
     target: parseTarget(o.target),
     mode: asString(o.mode, "expand") || "expand",
     styleLook: asString(o.styleLook, "cinematic") || "cinematic",
+    thinking: asBool(o.thinking),
     jobId: asJobId(o.jobId),
   }
 }
@@ -124,6 +126,7 @@ export function serializeToolsSession(
       negative: state.imageToPrompt.negative,
       fields: state.imageToPrompt.fields,
       galleryOpen: state.imageToPrompt.galleryOpen,
+      thinking: state.imageToPrompt.thinking,
       jobId: state.imageToPrompt.jobId,
     },
     promptEnhance: {
@@ -133,6 +136,7 @@ export function serializeToolsSession(
       target: state.promptEnhance.target,
       mode: state.promptEnhance.mode,
       styleLook: state.promptEnhance.styleLook,
+      thinking: state.promptEnhance.thinking,
       jobId: state.promptEnhance.jobId,
     },
   }

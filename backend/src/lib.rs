@@ -2,6 +2,7 @@
 
 mod app_paths;
 mod archive_zip;
+mod asset_scope;
 #[cfg(windows)]
 mod authenticode;
 mod blueprints;
@@ -181,30 +182,13 @@ pub fn run() {
 
             download_manager::start_worker(app.handle().clone());
 
-            // Gallery / previews / tmp / user blueprints live under the human-readable data dir.
-            let canonical_data = data_dir.canonicalize().unwrap_or(data_dir);
-            let _ = app
-                .asset_protocol_scope()
-                .allow_directory(&canonical_data, true);
+            // Only the image folders (and Official pack thumbnails), never the DB.
+            asset_scope::allow_app_assets(app.handle(), &data_dir);
 
             // Stale live-preview frames from crashed/interrupted jobs.
             generate::clear_preview_dir(app.handle());
             // After the stale previews are gone: a job it starts writes fresh ones.
             gpu_jobs::start_worker(app.handle().clone());
-
-            // Blueprint thumbnails (Official + user app-data).
-            if let Ok(dir) = blueprints::official_dir(app.handle()) {
-                let canonical = dir.canonicalize().unwrap_or(dir);
-                let _ = app.asset_protocol_scope().allow_directory(&canonical, true);
-            }
-            if let Ok(dir) = blueprints::user_dir(app.handle()) {
-                let canonical = dir.canonicalize().unwrap_or(dir);
-                let _ = app.asset_protocol_scope().allow_directory(&canonical, true);
-            }
-            if let Ok(dir) = loras::user_dir(app.handle()) {
-                let canonical = dir.canonicalize().unwrap_or(dir);
-                let _ = app.asset_protocol_scope().allow_directory(&canonical, true);
-            }
 
             // Auto-install ComfyUI portable in the background - most Blueprints need it.
             // Skips when mixed GPU vendors and no gpu_vendor setting yet (user must pick).

@@ -1,6 +1,7 @@
 import { commands } from "@/lib/generated/bindings"
 import { bumpPackThumbnails } from "./gallery"
 import type {
+  RecipeArch,
   SaveUserBlueprintArgs,
   UninstallSummary,
 } from "@/lib/generated/bindings"
@@ -18,9 +19,16 @@ export async function listBlueprints(): Promise<Blueprint[]> {
   return commands.listBlueprints()
 }
 
-/** Resolve a model page/file URL to a download URL + suggested filename. */
-export async function resolveModelUrl(url: string): Promise<ResolvedModelUrl> {
-  return commands.resolveModelUrl(url)
+/**
+ * Resolve a model page/file URL to a download URL + suggested filename. Pass the arch
+ * the file is for: a CivitAI model page then resolves to its newest version for that
+ * arch instead of the newest version of any base model.
+ */
+export async function resolveModelUrl(
+  url: string,
+  arch: RecipeArch | null = null
+): Promise<ResolvedModelUrl> {
+  return commands.resolveModelUrl(url, arch)
 }
 
 /** Remove unused weight files for a pack via `uninstall_blueprint`. */

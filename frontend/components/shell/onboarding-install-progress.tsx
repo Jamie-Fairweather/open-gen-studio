@@ -7,13 +7,12 @@ import {
   detailPct,
   formatPct,
   friendlyInstallStatus,
-  jobPct,
   statusLabel,
   stepStatusIcon,
 } from "@/components/libraries/download-progress"
 import { TransferRail } from "@/components/libraries/transfer-rail"
 import { OnboardingErrorAlert } from "@/components/shell/onboarding-error-alert"
-import { currentOrLatestJob } from "@/lib/first-run"
+import { currentOrLatestJob, firstRunInstallProgress } from "@/lib/first-run"
 import { MIN_ETA_SPEED_BPS } from "@/lib/download-thresholds"
 import { formatBytes, formatEta } from "@/lib/format"
 import { getBlueprint } from "@/lib/host/blueprints"
@@ -112,7 +111,10 @@ export type OnboardingInstallProgressProps = {
   hideRetry?: boolean
 }
 
-/** First-run install rail: merges runtime + blueprint jobs, using preview steps until the blueprint job exists. */
+/**
+ * First-run install rail: merges runtime + blueprint jobs, using preview steps until the
+ * blueprint job exists. One bar covers both (`firstRunInstallProgress`), in whole percents.
+ */
 export function OnboardingInstallProgress({
   snapshot,
   blueprintId,
@@ -203,11 +205,12 @@ export function OnboardingInstallProgress({
       : null
   const detailProgress = detailPct(activeDetail)
   const isTransfer = activeStep?.stepKind === "http"
-  const pct = activeJob
-    ? isTransfer
-      ? jobPct(activeJob)
-      : detailProgress
-    : null
+  const paused = activeJob?.status === "paused"
+  const progress = firstRunInstallProgress({
+    runtimeSteps,
+    blueprintSteps,
+    runtimeDetailPct: detailProgress,
+  })
   const bytesDone = isTransfer
     ? activeJob?.total != null
       ? activeJob.downloaded
@@ -239,7 +242,10 @@ export function OnboardingInstallProgress({
   return (
     <div className="w-full max-w-md space-y-4 text-left">
       <div className="space-y-2">
-        <TransferRail value={pct ?? 0} idle={pct == null && !error} />
+        <TransferRail
+          value={progress.pct}
+          working={progress.working && !paused && !error}
+        />
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 font-mono text-[11px] text-muted-foreground tabular-nums">
           <span>
             {isTransfer && bytesTotal != null
@@ -251,7 +257,11 @@ export function OnboardingInstallProgress({
                   : workLabel}
           </span>
           <span className="text-foreground/85">
-            {error ? "Failed" : pct != null ? formatPct(pct) : "-"}
+            {error
+              ? "Failed"
+              : paused
+                ? `Paused · ${formatPct(progress.pct)}`
+                : formatPct(progress.pct)}
           </span>
         </div>
       </div>

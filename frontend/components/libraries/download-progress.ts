@@ -77,9 +77,12 @@ export function jobPct(job: DownloadJobView): number | null {
   return null
 }
 
-/** Two-decimal percent string, clamped at 100. */
+/**
+ * Whole-number percent string, clamped to 0–100. Rounds down, so 99.6% never reads as
+ * 100% before the work is done, and the number doesn't flicker with every few bytes.
+ */
 export function formatPct(pct: number): string {
-  return `${Math.min(100, pct).toFixed(2)}%`
+  return `${Math.floor(Math.min(100, Math.max(0, pct)))}%`
 }
 
 /** Parse "Extracting… 20%" style progress from the live status line. */

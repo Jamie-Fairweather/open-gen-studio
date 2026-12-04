@@ -1,22 +1,45 @@
+import type { OnboardingStep } from "./helpers"
 import type {
   PlanFirstRunInstallInput,
   PlanFirstRunInstallResult,
 } from "./types"
 
-/** Decide the next first-run install kick. Overlay maps snapshot/jobs to booleans. */
+/**
+ * The ComfyUI download may start on this step: storage and the GPU are chosen by then,
+ * which is all its install needs, so it runs while the user picks a Blueprint.
+ */
+export function comfyInstallCanStart(step: OnboardingStep): boolean {
+  return step === "blueprint" || step === "install"
+}
+
+/**
+ * Decide the next first-run install kick. ComfyUI starts from the Blueprint step on; the
+ * Blueprint download starts on Install once ComfyUI is done. The overlay maps
+ * snapshot/jobs to booleans.
+ */
 export function planFirstRunInstall(
   input: PlanFirstRunInstallInput
 ): PlanFirstRunInstallResult {
-  if (input.step !== "install" || !input.blueprintId || input.hidden) {
+  if (input.hidden || !comfyInstallCanStart(input.step)) {
     return { action: "wait" }
   }
+  const onInstall = input.step === "install" && input.blueprintId != null
+  const runtimeDone = input.runtimeReady && !input.runtimeRestart
 
-  if (input.runtimeReady && input.blueprintFound && input.blueprintInstalled) {
+  if (
+    onInstall &&
+    runtimeDone &&
+    input.blueprintFound &&
+    input.blueprintInstalled
+  ) {
     return { action: "done" }
   }
 
-  if (!input.runtimeReady) {
-    if (input.runtimeError) return { action: "reset-runtime-started" }
+  if (!runtimeDone) {
+    // A restart replaces the failed or cancelled install, so its error doesn't count.
+    if (input.runtimeError && !input.runtimeRestart) {
+      return { action: "reset-runtime-started" }
+    }
     if (
       input.runtimeJobPending ||
       input.runtimeInstalling ||
@@ -29,7 +52,7 @@ export function planFirstRunInstall(
     return { action: "start-runtime" }
   }
 
-  if (input.runtimeJobPending) return { action: "wait" }
+  if (!onInstall || input.runtimeJobPending) return { action: "wait" }
   if (input.blueprintJobError) return { action: "reset-blueprint-started" }
   if (
     !input.blueprintFound ||

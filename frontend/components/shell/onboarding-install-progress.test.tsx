@@ -469,7 +469,120 @@ describe("OnboardingInstallProgress", () => {
     )
 
     expect(screen.getByText(/Extracting archive/)).toBeTruthy()
-    expect(screen.getAllByText("42.00%").length).toBeGreaterThan(0)
+    // The Extract row shows its own %; the bar shows setup as a whole.
+    expect(screen.getAllByText("42%").length).toBeGreaterThan(0)
+  })
+
+  it("shows one whole-number % for all of setup that carries on into the Blueprint", () => {
+    const runtimeDone = job({
+      id: "r1",
+      status: "done",
+      steps: [
+        step({ id: "a", label: "Download ComfyUI", status: "done" }),
+        step({ id: "b", label: "Extract", status: "done", stepKind: "action" }),
+      ],
+    })
+    const blueprint = job({
+      id: "b1",
+      kind: "blueprint",
+      jobKey: "blueprint:krea2-turbo",
+      title: "Krea 2 Turbo",
+      status: "running",
+      downloaded: 333,
+      total: 1000,
+      steps: [
+        step({
+          id: "m",
+          label: "krea.safetensors",
+          status: "running",
+          bytesDone: 333,
+          bytesTotal: 1000,
+        }),
+      ],
+    })
+
+    const { container } = render(
+      <OnboardingInstallProgress
+        snapshot={snap({ active: blueprint, history: [runtimeDone] })}
+        blueprintId="krea2-turbo"
+        comfyReady
+        speedBps={0}
+        runtimeMessage={null}
+        error={null}
+        onRetry={vi.fn()}
+      />
+    )
+
+    // ComfyUI's 30% plus a third of the Blueprint's 70% → 53.31%, shown as 53%.
+    expect(screen.getByText("53%")).toBeTruthy()
+    expect(container.textContent).not.toMatch(/\d+\.\d+%/)
+    const bar = container.querySelector('[role="progressbar"]')
+    expect(Number(bar?.getAttribute("aria-valuenow"))).toBeCloseTo(53.31)
+  })
+
+  it("keeps the bar alive during a Python step that reports no %", () => {
+    const runtime = job({
+      id: "r1",
+      status: "running",
+      steps: [
+        step({ id: "a", label: "Download ComfyUI", status: "done" }),
+        step({
+          id: "d",
+          label: "Install Python packages",
+          status: "running",
+          stepKind: "action",
+        }),
+      ],
+    })
+
+    const { container } = render(
+      <OnboardingInstallProgress
+        snapshot={snap({ active: runtime })}
+        blueprintId="krea2-turbo"
+        comfyReady={false}
+        speedBps={0}
+        runtimeMessage="Installing Python packages…"
+        error={null}
+        onRetry={vi.fn()}
+      />
+    )
+
+    const track = container.querySelector('[data-slot="progress-track"]')
+    expect(track).toHaveAttribute("data-working")
+    // Half of ComfyUI's steps are done, so the bar isn't empty either: 15%.
+    expect(screen.getByText("15%")).toBeTruthy()
+  })
+
+  it("says when setup is paused and stops the busy pulse", () => {
+    const runtime = job({
+      id: "r1",
+      status: "paused",
+      steps: [
+        step({ id: "a", label: "Download ComfyUI", status: "done" }),
+        step({
+          id: "d",
+          label: "Install Python packages",
+          status: "paused",
+          stepKind: "action",
+        }),
+      ],
+    })
+
+    const { container } = render(
+      <OnboardingInstallProgress
+        snapshot={snap({ active: runtime })}
+        blueprintId="krea2-turbo"
+        comfyReady={false}
+        speedBps={0}
+        runtimeMessage={null}
+        error={null}
+        onRetry={vi.fn()}
+      />
+    )
+
+    expect(screen.getByText("Paused · 15%")).toBeTruthy()
+    const track = container.querySelector('[data-slot="progress-track"]')
+    expect(track).not.toHaveAttribute("data-working")
   })
 
   it("shows an install error alert and retry", () => {

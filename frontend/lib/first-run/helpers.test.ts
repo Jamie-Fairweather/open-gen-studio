@@ -101,6 +101,23 @@ describe("onboarding helpers", () => {
     })
   })
 
+  it("reads a save on the retired Hugging Face step as Install", () => {
+    expect(
+      parseOnboardingState(
+        JSON.stringify({
+          step: "hf",
+          blueprintId: "krea2-turbo",
+          specsBypassed: true,
+        })
+      )
+    ).toEqual({
+      step: "install",
+      blueprintId: "krea2-turbo",
+      specsBypassed: true,
+    })
+    expect(parseOnboardingState(JSON.stringify({ step: 3 }))).toBeNull()
+  })
+
   it("detects Comfy ready vs not", () => {
     expect(isComfyReady([])).toBe(false)
     expect(
@@ -503,26 +520,22 @@ describe("onboarding helpers", () => {
         specs: ok,
       })
     ).toBe("blueprint")
+    // A save on the old Hugging Face step carries on to Install (with a saved GPU).
+    const oldHfSave = parseOnboardingState(
+      JSON.stringify({ step: "hf", blueprintId: "krea2-turbo" })
+    )
     expect(
       resolveOnboardingStep({
-        persisted: {
-          step: "hf",
-          blueprintId: "krea2-turbo",
-          specsBypassed: false,
-        },
+        persisted: oldHfSave,
         gpu,
         savedVendor: "nvidia",
         storageChosen: true,
         specs: ok,
       })
-    ).toBe("hf")
+    ).toBe("install")
     expect(
       resolveOnboardingStep({
-        persisted: {
-          step: "hf",
-          blueprintId: "krea2-turbo",
-          specsBypassed: false,
-        },
+        persisted: oldHfSave,
         gpu,
         savedVendor: "",
         storageChosen: true,
@@ -544,11 +557,9 @@ describe("onboarding helpers", () => {
     ).toBe("gpu")
     expect(
       resolveOnboardingStep({
-        persisted: {
-          step: "hf",
-          blueprintId: null,
-          specsBypassed: false,
-        },
+        persisted: parseOnboardingState(
+          JSON.stringify({ step: "hf", blueprintId: null })
+        ),
         gpu,
         savedVendor: "nvidia",
         storageChosen: true,
@@ -563,11 +574,25 @@ describe("onboarding helpers", () => {
           specsBypassed: false,
         },
         gpu,
-        savedVendor: "",
+        savedVendor: "nvidia",
         storageChosen: true,
         specs: ok,
       })
     ).toBe("install")
+    // Install with no GPU saved yet asks for it first: ComfyUI is built for that GPU.
+    expect(
+      resolveOnboardingStep({
+        persisted: {
+          step: "install",
+          blueprintId: "krea2-turbo",
+          specsBypassed: false,
+        },
+        gpu,
+        savedVendor: "",
+        storageChosen: true,
+        specs: ok,
+      })
+    ).toBe("gpu")
     expect(
       resolveOnboardingStep({
         persisted: {

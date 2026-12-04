@@ -4,7 +4,8 @@ use tauri::{AppHandle, Emitter};
 
 use crate::download;
 use crate::model_assets::InstalledModels;
-use crate::providers::{self, ProviderKind};
+use crate::providers::{self, ProviderKind, ResolvedModelUrl};
+use crate::recipe::RecipeArch;
 use crate::user_packs;
 
 use super::install::{model_is_ready, validate_model_paths, validate_model_paths_allow_empty_url};
@@ -235,6 +236,7 @@ pub fn save_user_blueprint(
     let official = official_dir(app).ok();
     // Check before resolving model URLs so a taken id fails fast.
     let dir = save_target(&user, official.as_deref(), id, create_new)?;
+    let recipe_arch = RecipeArch::parse(arch.trim());
     let mut models = models;
     for model in &mut models {
         if create_new {
@@ -248,18 +250,7 @@ pub fn save_user_blueprint(
                 continue;
             }
         }
-        // Resolve provider pages (CivitAI, …) so filename matches the real file.
-        if let Ok(resolved) = providers::resolve(&model.url) {
-            if let Some(name) = resolved.filename.filter(|n| !n.is_empty()) {
-                if model.filename.trim().is_empty()
-                    || !model.filename.contains('.')
-                    || matches!(resolved.provider, ProviderKind::CivitAi)
-                {
-                    model.filename = name;
-                }
-            }
-        }
-        model.url = providers::sanitize_url_for_storage(&model.url);
+        pin_model_url(model, recipe_arch)?;
         // Re-probe anonymously so the flag stays correct even if the UI skipped it.
         model.gated = download::url_is_gated(&model.url);
     }
@@ -293,6 +284,46 @@ pub fn save_user_blueprint(
 
     let _ = app.emit("blueprints://updated", id);
     Ok(dir)
+}
+
+/// Point `model` at the file it will really download, then clean its URL for storage.
+///
+/// A CivitAI link is stored as its version-pinned download URL: a model page would fetch
+/// whatever is newest at install time (maybe built for another base model) under the old
+/// filename. With `arch`, a model page pins to its newest version for that arch.
+///
+/// # Errors
+/// A CivitAI model page could not be pinned to a version (the CivitAI error is passed
+/// through). A link that already names its file is kept when resolving fails.
+fn pin_model_url(model: &mut ModelEntry, arch: Option<RecipeArch>) -> Result<(), String> {
+    match providers::resolve_for_arch(&model.url, arch) {
+        Ok(resolved) => apply_resolved(model, resolved),
+        Err(e) if providers::needs_version_pin(&model.url) => {
+            let label = if model.role.is_empty() {
+                &model.filename
+            } else {
+                &model.role
+            };
+            return Err(format!("{label}: {e}"));
+        }
+        Err(_) => {}
+    }
+    model.url = providers::sanitize_url_for_storage(&model.url);
+    Ok(())
+}
+
+/// Take the resolved filename (always for CivitAI, else only when the entry has no usable
+/// one) and, for CivitAI, the version-pinned download URL.
+fn apply_resolved(model: &mut ModelEntry, resolved: ResolvedModelUrl) {
+    let civitai = matches!(resolved.provider, ProviderKind::CivitAi);
+    if let Some(name) = resolved.filename.filter(|n| !n.is_empty()) {
+        if model.filename.trim().is_empty() || !model.filename.contains('.') || civitai {
+            model.filename = name;
+        }
+    }
+    if civitai && !resolved.download_url.is_empty() {
+        model.url = resolved.download_url;
+    }
 }
 
 /// Folder a user blueprint save writes to. A new blueprint (`create_new`) refuses any id
@@ -333,6 +364,70 @@ pub fn delete_user_blueprint(app: &AppHandle, id: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::user_packs::tests::{add_pack, temp_root};
+
+    fn entry(url: &str, filename: &str) -> ModelEntry {
+        ModelEntry {
+            filename: filename.into(),
+            path: "checkpoints".into(),
+            url: url.into(),
+            sha256: None,
+            gated: false,
+            role: "checkpoint".into(),
+        }
+    }
+
+    fn resolved(provider: ProviderKind, download_url: &str, filename: &str) -> ResolvedModelUrl {
+        ResolvedModelUrl {
+            provider,
+            source_url: String::new(),
+            download_url: download_url.into(),
+            filename: Some(filename.into()),
+            requires_auth: false,
+        }
+    }
+
+    #[test]
+    fn civitai_models_are_saved_with_the_version_pinned_download_url() {
+        let mut model = entry("https://civitai.com/models/1/my-model", "");
+        apply_resolved(
+            &mut model,
+            resolved(
+                ProviderKind::CivitAi,
+                "https://civitai.com/api/download/models/42",
+                "my-model-v3.safetensors",
+            ),
+        );
+        assert_eq!(model.url, "https://civitai.com/api/download/models/42");
+        assert_eq!(model.filename, "my-model-v3.safetensors");
+    }
+
+    #[test]
+    fn other_links_keep_their_url_and_a_usable_filename() {
+        let url = "https://huggingface.co/org/repo/resolve/main/model.safetensors";
+        let mut model = entry(url, "renamed.safetensors");
+        apply_resolved(
+            &mut model,
+            resolved(ProviderKind::HuggingFace, url, "model.safetensors"),
+        );
+        assert_eq!(model.url, url);
+        assert_eq!(model.filename, "renamed.safetensors");
+
+        let mut model = entry(url, "");
+        apply_resolved(
+            &mut model,
+            resolved(ProviderKind::HuggingFace, url, "model.safetensors"),
+        );
+        assert_eq!(model.filename, "model.safetensors");
+    }
+
+    #[test]
+    fn a_model_page_that_cannot_be_pinned_is_not_saved() {
+        // No network is needed to refuse it: the link is not CivitAI's model page shape.
+        let mut model = entry("https://civitai.com/user/someone", "x.safetensors");
+        let err = pin_model_url(&mut model, Some(RecipeArch::Sdxl)).unwrap_err();
+        assert!(err.starts_with("checkpoint: "), "{err}");
+        assert_eq!(model.url, "https://civitai.com/user/someone");
+    }
 
     #[test]
     fn new_blueprint_refuses_taken_id_and_suggests_a_free_one() {

@@ -151,10 +151,31 @@ export const commands = {
   /**  Open an http(s) URL in the user's default system browser. */
   openExternalUrl: (url: string) =>
     __TAURI_INVOKE<null>("open_external_url", { url }),
-  /**  Resolve a model page/file URL (Hugging Face, CivitAI, direct) to a download URL + filename. */
-  resolveModelUrl: (url: string) =>
-    __TAURI_INVOKE<ResolvedModelUrl>("resolve_model_url", { url }),
-  /**  Expand a CivitAI model URL into latest download URLs per supported architecture. */
+  /**
+   *  Resolve a model page/file URL (Hugging Face, CivitAI, direct) to a download URL + filename.
+   *  With `arch`, a CivitAI model page resolves to its newest version for that architecture.
+   */
+  resolveModelUrl: (
+    url: string,
+    arch:
+      | "z-image"
+      | "krea2"
+      | "flux"
+      | "flux2"
+      | "ideogram4"
+      | "sdxl"
+      | "sd15"
+      | "pony"
+      | "qwen-image"
+      | "illustrious"
+      | "sd3.5"
+      | "chroma"
+      | null
+  ) => __TAURI_INVOKE<ResolvedModelUrl>("resolve_model_url", { url, arch }),
+  /**
+   *  Expand a CivitAI model page into latest download URLs per supported architecture.
+   *  A link to one version is refused, so it is never swapped for "latest".
+   */
   expandCivitaiLoraUrl: (url: string) =>
     __TAURI_INVOKE<CivitaiLoraExpand>("expand_civitai_lora_url", { url }),
   /**  Queue a generate job: returns immediately; the GPU worker runs it when its turn comes. */

@@ -4,7 +4,6 @@ import { useEffect, useEffectEvent, useRef, useState } from "react"
 import { BrandMark } from "@/components/brand/brand-mark"
 import { BlueprintStep } from "@/components/shell/onboarding/blueprint-step"
 import { GpuStep } from "@/components/shell/onboarding/gpu-step"
-import { HfStep } from "@/components/shell/onboarding/hf-step"
 import { InstallStep } from "@/components/shell/onboarding/install-step"
 import { SpecsStep } from "@/components/shell/onboarding/specs-step"
 import { OnboardingStageProvider } from "@/components/shell/onboarding/step-frame"
@@ -71,10 +70,6 @@ export function OnboardingOverlay() {
   const sizesProbing = useStudioStore((s) => s.sizesProbing)
   const runtimes = useStudioStore((s) => s.runtimes)
   const gpu = useStudioStore((s) => s.gpu)
-  const hasHfToken = useStudioStore((s) => s.hasHfToken)
-  const refreshProviderTokenStatus = useStudioStore(
-    (s) => s.refreshProviderTokenStatus
-  )
   const setGpu = useStudioStore((s) => s.setGpu)
   const setGpuVendorDialogOpen = useStudioStore((s) => s.setGpuVendorDialogOpen)
   const setOnboardingCoverReady = useStudioStore(
@@ -147,15 +142,12 @@ export function OnboardingOverlay() {
       setSystemSpecs(specs)
       const vendor = settings[SETTING_GPU_VENDOR]?.trim() || ""
       setSavedVendor(vendor || null)
-      await refreshProviderTokenStatus()
-      if (cancelled) return
       const resume = resumeFirstRun({
         persisted: parseOnboardingState(settings[SETTING_ONBOARDING]),
         gpu,
         savedVendor: vendor,
         storageChosen: dataDir?.storageChosen ?? true,
         specs,
-        hasHfToken: useStudioStore.getState().hasHfToken,
         catalog: officialBlueprintsForOnboarding(
           useStudioStore.getState().blueprints
         ),
@@ -172,7 +164,6 @@ export function OnboardingOverlay() {
     startupHydrated,
     blueprintsLoaded,
     bootstrapped,
-    refreshProviderTokenStatus,
     setGpu,
     setGpuVendorDialogOpen,
   ])
@@ -187,7 +178,6 @@ export function OnboardingOverlay() {
     gpu,
     specs: systemSpecs,
     storageChosen: storageInfo?.storageChosen ?? true,
-    hasHfToken,
   }
   const catalog = officialBlueprintsForOnboarding(blueprints)
   const vramGb = bytesToGb(systemSpecs?.vramBytes)
@@ -198,7 +188,6 @@ export function OnboardingOverlay() {
     if (next === wizard) return
     setWizard(next)
     if (next.step === wizard.step) return
-    if (next.step === "install") install.reset()
     await setSetting(SETTING_ONBOARDING, serializeOnboardingState(next)).catch(
       () => {}
     )
@@ -253,6 +242,11 @@ export function OnboardingOverlay() {
             gpu={gpu}
             savedVendor={savedVendor}
             onSaved={async (vendor) => {
+              // ComfyUI starts on the Blueprint step with the GPU saved then; coming
+              // back and picking another vendor needs that install redone.
+              if (savedVendor && vendor !== savedVendor) {
+                await install.restartRuntime()
+              }
               setSavedVendor(vendor)
               await send({ type: "continue" })
             }}
@@ -275,10 +269,6 @@ export function OnboardingOverlay() {
             onBack={goBack}
           />
         )
-      case "hf":
-        return (
-          <HfStep onDone={() => send({ type: "continue" })} onBack={goBack} />
-        )
       case "install":
         return (
           <InstallStep
@@ -287,6 +277,11 @@ export function OnboardingOverlay() {
             comfyReady={install.status.runtimeReady}
             error={install.error}
             onRetry={install.retry}
+            setupJobStatus={install.status.setupJob?.status ?? null}
+            controlBusy={install.controlBusy}
+            onPause={() => void install.pause()}
+            onResume={() => void install.resume()}
+            onChangeBlueprint={() => void install.changeBlueprint(goBack)}
           />
         )
     }

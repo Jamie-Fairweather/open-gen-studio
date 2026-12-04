@@ -29,6 +29,11 @@ export function RecipeModelsSection({
         <h2 className={sectionTitle}>Models</h2>
         <p className="text-[11px] text-muted-foreground">Filename from URL</p>
       </div>
+      {arch.modelsHint ? (
+        <p className="text-[11px] leading-snug text-muted-foreground">
+          {arch.modelsHint}
+        </p>
+      ) : null}
       <div className="divide-y divide-border/50">
         {arch.slots.map((slot) => {
           const index = models.findIndex((m) => m.role === slot.role)

@@ -6,8 +6,11 @@ import type { PendingThumbnail } from "./creator-thumbnail-field"
 import { cleanIdInput, slugify } from "./pack-id"
 import {
   defaultsForSave,
+  draftDefaultsError,
   draftsForArch,
   filenameFromUrl,
+  hasEnteredModelUrls,
+  loadedDefault,
   needsProviderResolve,
   savedModelEntry,
   splitSavedModels,
@@ -59,9 +62,14 @@ export function useRecipeBlueprintForm({
   const [models, setModels] = useState<ModelDraft[]>(() =>
     draftsForArch(ARCHES[0])
   )
-  const [steps, setSteps] = useState(ARCHES[0].defaults.steps)
-  const [cfg, setCfg] = useState(ARCHES[0].defaults.cfg)
-  const [guidance, setGuidance] = useState(ARCHES[0].defaults.guidance ?? 3.5)
+  // `null` while the field is empty: Save refuses it instead of writing 0.
+  const [steps, setSteps] = useState<number | null>(ARCHES[0].defaults.steps)
+  const [cfg, setCfg] = useState<number | null>(ARCHES[0].defaults.cfg)
+  const [guidance, setGuidance] = useState<number | null>(
+    ARCHES[0].defaults.guidance ?? 3.5
+  )
+  // An arch switch waiting for the user to confirm it may replace entered model URLs.
+  const [pendingArch, setPendingArch] = useState<ArchId | null>(null)
   const [allowNegative, setAllowNegative] = useState(
     ARCHES[0].capabilities.negative
   )
@@ -108,7 +116,32 @@ export function useRecipeBlueprintForm({
     setIdManual(cleanIdInput(raw))
   }
 
+  /**
+   * Pick another arch. Its slots and defaults replace the form's, so when that would
+   * throw away model URLs the user entered, it waits in `pendingArch` for
+   * {@link confirmArchChange}. Ignored while a blueprint loads or saves.
+   */
   function applyArch(nextId: ArchId) {
+    if (loadingEdit || busy || nextId === archId) return
+    if (hasEnteredModelUrls(arch, models)) {
+      setPendingArch(nextId)
+      return
+    }
+    switchArch(nextId)
+  }
+
+  /** Go ahead with the pending arch switch. */
+  function confirmArchChange() {
+    if (pendingArch) switchArch(pendingArch)
+    setPendingArch(null)
+  }
+
+  /** Keep the current arch and the entered URLs. */
+  function cancelArchChange() {
+    setPendingArch(null)
+  }
+
+  function switchArch(nextId: ArchId) {
     const next = ARCHES.find((a) => a.id === nextId) ?? ARCHES[0]
     setArchId(next.id)
     setSampler(next.sampler)
@@ -156,16 +189,17 @@ export function useRecipeBlueprintForm({
           detail.capabilities?.negative ?? archDef.capabilities.negative
         )
 
+        // A missing or unusable saved value (0 from an older save, a negative, …)
+        // shows the arch's default instead.
         const defaults = detail.defaults ?? {}
-        const stepsVal = Number(defaults.steps)
-        setSteps(Number.isFinite(stepsVal) ? stepsVal : archDef.defaults.steps)
-        const cfgVal = Number(defaults.cfg)
-        setCfg(Number.isFinite(cfgVal) ? cfgVal : archDef.defaults.cfg)
-        const guidanceVal = Number(defaults.guidance)
+        setSteps(loadedDefault("steps", defaults.steps, archDef.defaults.steps))
+        setCfg(loadedDefault("cfg", defaults.cfg, archDef.defaults.cfg))
         setGuidance(
-          Number.isFinite(guidanceVal)
-            ? guidanceVal
-            : (archDef.defaults.guidance ?? 3.5)
+          loadedDefault(
+            "guidance",
+            defaults.guidance,
+            archDef.defaults.guidance ?? 3.5
+          )
         )
 
         const { bySlot } = splitSavedModels(archDef, detail.models ?? [])
@@ -259,6 +293,11 @@ export function useRecipeBlueprintForm({
     const trimmedId = id.trim()
     if (!trimmedId || !name.trim()) {
       notifyError("Name and id are required")
+      return
+    }
+    const defaultsError = draftDefaultsError(arch, { steps, cfg, guidance })
+    if (defaultsError) {
+      notifyError(defaultsError, "Check Generate defaults")
       return
     }
 
@@ -366,7 +405,12 @@ export function useRecipeBlueprintForm({
     const defaults = defaultsForSave(
       arch,
       (keep?.defaults as Record<string, unknown> | undefined) ?? null,
-      { steps, cfg, guidance }
+      // The shown fields passed `draftDefaultsError`; a hidden one is never written.
+      {
+        steps: steps ?? arch.defaults.steps,
+        cfg: cfg ?? arch.defaults.cfg,
+        guidance: guidance ?? arch.defaults.guidance ?? 3.5,
+      }
     )
 
     await saveUserBlueprint({
@@ -469,6 +513,9 @@ export function useRecipeBlueprintForm({
     setDescription,
     archId,
     applyArch,
+    pendingArch,
+    confirmArchChange,
+    cancelArchChange,
     arch,
     sampler,
     setSampler,

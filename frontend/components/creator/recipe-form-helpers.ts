@@ -83,6 +83,102 @@ export type EditedDefaults = {
   guidance: number
 }
 
+/** The edited defaults as the form holds them: `null` while a field is empty. */
+export type DraftDefaults = {
+  [K in keyof EditedDefaults]: number | null
+}
+
+/** Allowed values for one edited default. */
+export type DefaultRange = {
+  label: string
+  min: number
+  max: number
+  /** Arrow-key step in the field. */
+  step: number
+  /** Whole numbers only. */
+  integer: boolean
+}
+
+/**
+ * Allowed values for Steps, CFG and Guidance. Zero, negatives and empty never save:
+ * 0 steps samples nothing, and CFG or guidance below 1 is not a usable setting.
+ */
+export const DEFAULT_RANGES: Record<keyof EditedDefaults, DefaultRange> = {
+  steps: { label: "Steps", min: 1, max: 150, step: 1, integer: true },
+  cfg: { label: "CFG", min: 1, max: 30, step: 0.5, integer: false },
+  guidance: { label: "Guidance", min: 1, max: 30, step: 0.5, integer: false },
+}
+
+/** What is wrong with one field's value, or `null` when it is in range. */
+export function defaultFieldError(
+  range: DefaultRange,
+  value: number | null
+): string | null {
+  const allowed = `${range.min} to ${range.max}`
+  if (value == null || !Number.isFinite(value)) {
+    return `${range.label} needs a value from ${allowed}`
+  }
+  if (range.integer && !Number.isInteger(value)) {
+    return `${range.label} must be a whole number from ${allowed}`
+  }
+  if (value < range.min || value > range.max) {
+    return `${range.label} must be from ${allowed}`
+  }
+  return null
+}
+
+/** The fields this arch's form shows: Guidance for distilled-guidance archs, else CFG. */
+export function editedDefaultKeys(arch: ArchDef): (keyof EditedDefaults)[] {
+  return arch.usesGuidance ? ["steps", "guidance"] : ["steps", "cfg"]
+}
+
+/**
+ * The first shown field that can't be saved, as a message; `null` when all are fine.
+ * Hidden fields are not checked (Save writes CFG 1 for guidance archs).
+ */
+export function draftDefaultsError(
+  arch: ArchDef,
+  draft: DraftDefaults
+): string | null {
+  for (const key of editedDefaultKeys(arch)) {
+    const error = defaultFieldError(DEFAULT_RANGES[key], draft[key])
+    if (error) return error
+  }
+  return null
+}
+
+/** A saved default if it is a usable value for `key`, else `fallback` (the arch's). */
+export function loadedDefault(
+  key: keyof EditedDefaults,
+  saved: unknown,
+  fallback: number
+): number {
+  // `Number(null)` is 0: only real numbers (or numeric strings) count as saved.
+  const value =
+    typeof saved === "number" || typeof saved === "string"
+      ? Number(saved)
+      : Number.NaN
+  return defaultFieldError(DEFAULT_RANGES[key], value) == null
+    ? value
+    : fallback
+}
+
+/**
+ * True when a model row holds a URL the user typed (or a saved pack loaded) rather
+ * than the arch's prefilled default: switching arch would throw it away.
+ */
+export function hasEnteredModelUrls(
+  arch: ArchDef,
+  models: ModelDraft[]
+): boolean {
+  return models.some((m) => {
+    const url = m.url.trim()
+    if (!url) return false
+    const slot = arch.slots.find((s) => s.role === m.role)
+    return url !== (slot?.defaultUrl ?? "")
+  })
+}
+
 /**
  * Defaults to save: the arch's product defaults, then the saved pack's own defaults
  * (only while the arch is unchanged, so a hand-set size, seed or extra key survives an

@@ -8,7 +8,9 @@ import {
 } from "@/components/shell"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { ARCHES } from "@/lib/creator-arches"
 import { cn } from "@/lib/utils"
+import { ChangeArchDialog } from "./change-arch-dialog"
 import { RecipeDefaultsSection } from "./recipe-defaults-section"
 import { RecipeIdentitySection } from "./recipe-identity-section"
 import { RecipeModelsSection } from "./recipe-models-section"
@@ -62,6 +64,7 @@ export function RecipeBlueprintForm({
               setIdManual={form.setIdManual}
               archId={form.archId}
               applyArch={form.applyArch}
+              archHint={form.arch.hint}
               description={form.description}
               setDescription={form.setDescription}
             />
@@ -126,6 +129,17 @@ export function RecipeBlueprintForm({
           </Button>
         </div>
       </StudioPanelFooter>
+
+      <ChangeArchDialog
+        nextArchLabel={
+          form.pendingArch
+            ? (ARCHES.find((a) => a.id === form.pendingArch)?.label ??
+              form.pendingArch)
+            : null
+        }
+        onConfirm={form.confirmArchChange}
+        onClose={form.cancelArchChange}
+      />
     </div>
   )
 }

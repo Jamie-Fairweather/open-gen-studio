@@ -35,6 +35,17 @@ path = "src/bin/export_ipc.rs"
 [profile.dev.package."*"]
 opt-level = 3
 
+# The 7z decoder ports 7-Zip's C code, whose 32-bit counters are meant to wrap (BCJ2's
+# `ip` passes 4 GiB in archives that unpack to more than that, such as the ComfyUI v0.46.0
+# portable at 4.57 GB). lzma-rust2 0.18 writes those as plain `+=`, so dev builds' overflow
+# checks panicked mid-extract ("attempt to add with overflow"). Release builds never check
+# overflow; dev builds now behave the same for these two crates.
+[profile.dev.package.lzma-rust2]
+overflow-checks = false
+
+[profile.dev.package.sevenz-rust2]
+overflow-checks = false
+
 [build-dependencies]
 tauri-build = { version = "2.6.3", features = [] }
 

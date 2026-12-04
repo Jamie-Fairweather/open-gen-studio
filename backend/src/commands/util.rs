@@ -168,6 +168,53 @@ mod tests {
         }));
         assert!(panicked.unwrap_err().starts_with("background task failed"));
     }
+
+    /// The string `open_url_with` hands to the OS opener, or its error.
+    fn opened(url: &str) -> Result<String, String> {
+        let mut seen = None;
+        open_url_with(url, |u| {
+            seen = Some(u.to_string());
+            Ok(())
+        })?;
+        Ok(seen.expect("opener was called"))
+    }
+
+    #[test]
+    fn url_with_ampersands_reaches_the_opener_unchanged() {
+        // Under `cmd /C start` the first would run `calc`, the second would be cut at `&`.
+        for url in [
+            "https://huggingface.co/a&calc&/b/resolve/main/x.safetensors",
+            "https://example.com/search?q=a&b=c|d^e",
+        ] {
+            assert_eq!(opened(url).as_deref(), Ok(url));
+        }
+        assert_eq!(
+            opened("  https://huggingface.co/org/repo \n").as_deref(),
+            Ok("https://huggingface.co/org/repo")
+        );
+    }
+
+    #[test]
+    fn only_absolute_http_urls_are_opened() {
+        for bad in [
+            "",
+            "file:///C:/Windows/System32/calc.exe",
+            "javascript:alert(1)",
+            "ms-settings:",
+            "C:\\Windows\\System32\\calc.exe",
+            "https://",
+            "https://example.com/a b",
+            "https://example.com/\ncalc",
+        ] {
+            let called = std::cell::Cell::new(false);
+            let result = open_url_with(bad, |_| {
+                called.set(true);
+                Ok(())
+            });
+            assert!(result.is_err(), "{bad:?} was accepted");
+            assert!(!called.get(), "{bad:?} reached the opener");
+        }
+    }
 }
 
 /// OS spell suggestions for the custom editable context menu (empty if correct / unavailable).
@@ -181,34 +228,77 @@ pub async fn spellcheck_suggestions(word: String) -> Result<Vec<String>, String>
 #[tauri::command]
 #[specta::specta]
 pub async fn open_external_url(url: String) -> Result<(), String> {
-    run_blocking(move || open_url_in_browser(url.trim())).await
+    run_blocking(move || open_url_with(&url, open_url_in_browser)).await
 }
 
+/// Check that `raw` is an absolute http(s) URL, then hand it to `open` exactly as
+/// given (trimmed). The URL never reaches a shell, so `&`, `|` or `^` in it are
+/// only URL characters, never extra commands.
+fn open_url_with(raw: &str, open: impl FnOnce(&str) -> Result<(), String>) -> Result<(), String> {
+    let url = raw.trim();
+    let only_http = || "only http(s) URLs can be opened".to_string();
+    // Spaces and control characters are never part of a valid URL; refusing them
+    // keeps the string the OS gets the same one that was checked.
+    if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(only_http());
+    }
+    let parsed = url::Url::parse(url).map_err(|_| only_http())?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+        return Err(only_http());
+    }
+    open(url)
+}
+
+/// Windows: `ShellExecuteW` passes the URL straight to the default browser's
+/// URL handler. (`cmd /C start` would read `&` in the URL as a new command.)
+#[cfg(windows)]
 fn open_url_in_browser(url: &str) -> Result<(), String> {
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return Err("only http(s) URLs can be opened".into());
+    use windows::core::{w, HSTRING, PCWSTR};
+    use windows::Win32::System::Com::{
+        CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+    };
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    // ShellExecute can hand off to COM shell extensions, so COM must be up on this
+    // thread. SAFETY: no reserved pointer; balanced by `CoUninitialize` below.
+    let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+    let file = HSTRING::from(url);
+    // SAFETY: every string is a NUL-terminated wide string that outlives the call.
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            &file,
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if com.is_ok() {
+        // SAFETY: pairs with the successful `CoInitializeEx` on this thread.
+        unsafe { CoUninitialize() };
     }
-    #[cfg(windows)]
-    {
-        // `start` treats the first quoted arg as the window title.
-        crate::process_cmd::new("cmd")
-            .args(["/C", "start", "", url])
-            .spawn()
-            .map_err(|e| format!("failed to open browser: {e}"))?;
+    // Values above 32 mean success; anything else is an error code.
+    let code = result.0 as isize;
+    if code > 32 {
+        Ok(())
+    } else {
+        Err(format!("failed to open browser (error {code})"))
     }
-    #[cfg(target_os = "macos")]
-    {
-        crate::process_cmd::new("open")
-            .arg(url)
-            .spawn()
-            .map_err(|e| format!("failed to open browser: {e}"))?;
-    }
-    #[cfg(target_os = "linux")]
-    {
-        crate::process_cmd::new("xdg-open")
-            .arg(url)
-            .spawn()
-            .map_err(|e| format!("failed to open browser: {e}"))?;
-    }
-    Ok(())
+}
+
+/// macOS / Linux: the URL is one argument to `open` / `xdg-open`; no shell is involved.
+#[cfg(not(windows))]
+fn open_url_in_browser(url: &str) -> Result<(), String> {
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    crate::process_cmd::new(opener)
+        .arg(url)
+        .spawn()
+        .map(drop)
+        .map_err(|e| format!("failed to open browser: {e}"))
 }

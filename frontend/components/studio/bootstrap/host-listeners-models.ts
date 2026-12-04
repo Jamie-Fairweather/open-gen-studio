@@ -68,8 +68,8 @@ export function registerModelListeners(
   )
 
   handles.add(
+    // Install only: a tool run reports on `jobs://progress` under its own job id.
     onPromptToolsProgress((p) => {
-      if (p.message) getStore().handlePromptToolsStatus(p.message)
       if (p.stage === "error") {
         notifyHostError(p.message, "Prompt Tools install failed")
       }

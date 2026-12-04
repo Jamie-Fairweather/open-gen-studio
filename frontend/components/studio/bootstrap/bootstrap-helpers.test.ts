@@ -269,6 +269,7 @@ describe("applyLoadedBlueprintDetail", () => {
         negative: null,
         fields: null,
         galleryOpen: false,
+        jobId: null,
       },
       promptEnhance: {
         input: "",
@@ -278,6 +279,7 @@ describe("applyLoadedBlueprintDetail", () => {
         mode: "expand",
         styleLook: "cinematic",
         seeded: false,
+        jobId: null,
       },
     }
     blueprintSession.pendingSession = session
@@ -491,6 +493,7 @@ describe("applyLoadedBlueprintDetail", () => {
         negative: null,
         fields: null,
         galleryOpen: false,
+        jobId: null,
       },
       promptEnhance: {
         input: "",
@@ -500,6 +503,7 @@ describe("applyLoadedBlueprintDetail", () => {
         mode: "expand",
         styleLook: "cinematic",
         seeded: false,
+        jobId: null,
       },
     }
     blueprintSession.pendingSession = session

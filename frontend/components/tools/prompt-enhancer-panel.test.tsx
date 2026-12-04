@@ -40,6 +40,8 @@ vi.mock("@/lib/host", async () => {
 vi.mock("@/lib/notify", () => ({
   notifySuccess: vi.fn(),
   notifyError: vi.fn(),
+  notifyInfo: vi.fn(),
+  notify: vi.fn(),
 }))
 
 vi.mock(

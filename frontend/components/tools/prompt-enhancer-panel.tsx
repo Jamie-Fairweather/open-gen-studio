@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect } from "react"
-import { selectActiveArch } from "@/components/studio/selectors"
+import { selectPromptToolsArch } from "@/components/studio/selectors"
 import { useStudioSelector, useStudioStore } from "@/components/studio/store"
 import { ToolModelGate } from "@/components/tools/tool-model-gate"
 import { ToolPanelChrome } from "@/components/tools/tool-panel-chrome"
@@ -15,9 +15,10 @@ import {
 } from "@/components/tools/tool-shell"
 import { useToolStudioBridge } from "@/components/tools/use-tool-studio-bridge"
 import { Textarea } from "@/components/ui/textarea"
+import { archLabel } from "@/lib/creator-arches"
 import {
   ENHANCE_MODES,
-  PROMPT_TARGETS,
+  promptTargetOptions,
   STYLE_LOOKS,
   targetFromArch,
 } from "@/lib/prompt-tools"
@@ -30,7 +31,7 @@ export function PromptEnhancerPanel() {
   const patch = useStudioStore((s) => s.patchPromptEnhance)
   const run = useStudioStore((s) => s.runPromptEnhanceTool)
   const cancel = useStudioStore((s) => s.cancelPromptEnhanceTool)
-  const activeArch = useStudioSelector(selectActiveArch)
+  const activeArch = useStudioSelector(selectPromptToolsArch)
   const { sendToStudio } = useToolStudioBridge()
 
   const {
@@ -43,7 +44,7 @@ export function PromptEnhancerPanel() {
     busy,
     status,
     error,
-    jobId,
+    cancelling,
     seeded,
   } = state
 
@@ -114,7 +115,7 @@ export function PromptEnhancerPanel() {
             ) : null}
             <ToolChipRow
               label="Target"
-              options={PROMPT_TARGETS}
+              options={promptTargetOptions(activeArch && archLabel(activeArch))}
               value={target}
               onChange={(v) => patch({ target: v })}
               disabled={busy}
@@ -124,7 +125,7 @@ export function PromptEnhancerPanel() {
               label="Enhance"
               busy={busy}
               disabled={!input.trim()}
-              jobId={jobId}
+              cancelling={cancelling}
               status={status}
               error={error}
               onRun={() => void run()}

@@ -6,10 +6,21 @@ import {
   IMAGE_TO_PROMPT_SECTIONS,
   imageToPromptFields,
   parseStructuredPrompt,
+  PROMPT_TARGETS,
+  promptTargetOptions,
   renderStructuredFields,
   STRUCTURED_FIELDS,
   targetFromArch,
 } from "./prompt-tools"
+
+describe("promptTargetOptions", () => {
+  it("names the model Auto writes for, once the Blueprint is known", () => {
+    const options = promptTargetOptions("SDXL")
+    expect(options[0]).toEqual({ id: "auto", label: "Auto · SDXL" })
+    expect(options.slice(1)).toEqual(PROMPT_TARGETS.slice(1))
+    expect(promptTargetOptions(null)).toBe(PROMPT_TARGETS)
+  })
+})
 
 describe("enhanceModePayload", () => {
   it("encodes style looks and passes other modes through", () => {

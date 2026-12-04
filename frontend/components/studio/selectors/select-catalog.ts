@@ -157,6 +157,15 @@ export function selectActiveArch(s: StudioStore): string | null {
   return selectActiveDetail(s)?.arch ?? null
 }
 
+/**
+ * Architecture Prompt Tools write for: the active Image Blueprint's (the Tools pages work
+ * on the Image tab's Blueprints). Falls back to the Blueprint row while its detail loads,
+ * so "Auto" never guesses; null with no Blueprint at all.
+ */
+export function selectPromptToolsArch(s: StudioStore): string | null {
+  return selectActiveArch(s) ?? selectSelected(s)?.arch ?? null
+}
+
 /** LoRA stack entries whose pack has a variant for the active architecture; empty with no arch. */
 export function selectActiveLoraStack(s: StudioStore): LoraStackEntry[] {
   const activeArch = selectActiveArch(s)

@@ -179,6 +179,7 @@ fn dispatch(app: &AppHandle, job: &Job, cancel: &CancelToken) -> Result<JobOutpu
             if let Ok(args) = serde_json::from_str::<RunImageToPromptArgs>(&job.params_json) {
                 return prompt_tools::run_image_to_prompt(
                     app,
+                    &job.id,
                     &state.db,
                     &state.processes,
                     cancel,
@@ -190,6 +191,7 @@ fn dispatch(app: &AppHandle, job: &Job, cancel: &CancelToken) -> Result<JobOutpu
             if let Ok(args) = serde_json::from_str::<RunPromptEnhanceArgs>(&job.params_json) {
                 return prompt_tools::run_prompt_enhance(
                     app,
+                    &job.id,
                     &state.db,
                     &state.processes,
                     cancel,
@@ -226,7 +228,7 @@ fn finish(app: &AppHandle, job: &Job, ending: Ending<JobOutput>) {
     let progress = match ending {
         Ending::Completed(JobOutput::Images(output)) => {
             log::info!("job {} saved {} image(s)", job.id, output.items.len());
-            JobProgress::new(&job.id, JobStage::Done, output.message)
+            JobProgress::new(&job.id, job.kind, JobStage::Done, output.message)
         }
         Ending::Completed(JobOutput::Prompt(result)) => {
             // Keep the result on the job so History can show the prompt after a restart.
@@ -241,20 +243,20 @@ fn finish(app: &AppHandle, job: &Job, ending: Ending<JobOutput>) {
             JobProgress {
                 text: Some(result.prompt.clone()),
                 result: Some(result),
-                ..JobProgress::new(&job.id, JobStage::Done, message)
+                ..JobProgress::new(&job.id, job.kind, JobStage::Done, message)
             }
         }
         Ending::Failed(err) => {
             log::error!("{} job {} failed: {err}", job.kind.as_str(), job.id);
-            JobProgress::new(&job.id, JobStage::Error, err)
+            JobProgress::new(&job.id, job.kind, JobStage::Error, err)
         }
         Ending::Paused => {
             // Parked, not finished: History does not change.
             let _ = JobUpdated(updated).emit(app);
-            let _ = JobProgress::new(&job.id, JobStage::Paused, "Paused").emit(app);
+            let _ = JobProgress::new(&job.id, job.kind, JobStage::Paused, "Paused").emit(app);
             return;
         }
-        Ending::Cancelled => JobProgress::new(&job.id, JobStage::Cancelled, "Cancelled"),
+        Ending::Cancelled => JobProgress::new(&job.id, job.kind, JobStage::Cancelled, "Cancelled"),
     };
     let _ = progress.emit(app);
     let _ = JobUpdated(updated).emit(app);

@@ -31,6 +31,7 @@ vi.mock(
 )
 
 import { useStudioStore } from "@/components/studio/store"
+import { makeBlueprint, makeBlueprintDetail } from "@/test/fixtures"
 import { useToolStudioBridge } from "./use-tool-studio-bridge"
 
 describe("useToolStudioBridge", () => {
@@ -46,7 +47,8 @@ describe("useToolStudioBridge", () => {
     })
   })
 
-  it("sendToStudio forwards to applyPromptToStudio", () => {
+  it("sendToStudio forwards to applyPromptToStudio with what Studio holds now", () => {
+    useStudioStore.setState({ prompt: "mine", controlValues: { seed: 3 } })
     const { result } = renderHook(() => useToolStudioBridge())
     act(() => {
       result.current.sendToStudio("hello", "neg")
@@ -55,8 +57,25 @@ describe("useToolStudioBridge", () => {
       expect.objectContaining({
         prompt: "hello",
         negative: "neg",
+        previous: { prompt: "mine", controlValues: { seed: 3 } },
         router: { push },
       })
     )
+  })
+
+  it("on /tools, sees the active Image Blueprint's negative control", () => {
+    useStudioStore.setState({
+      studioTab: "tools",
+      blueprints: [makeBlueprint({ id: "img", category: "image" })],
+      selectedId: "img",
+      detail: makeBlueprintDetail({
+        id: "img",
+        arch: "sdxl",
+        capabilities: { negative: true },
+      }),
+      controlValues: { cfg: 6 },
+    })
+    const { result } = renderHook(() => useToolStudioBridge())
+    expect(result.current.hasNegativePrompt).toBe(true)
   })
 })

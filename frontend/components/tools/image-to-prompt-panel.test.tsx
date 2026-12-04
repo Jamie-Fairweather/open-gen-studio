@@ -51,6 +51,8 @@ vi.mock("@/lib/notify", () => ({
   notifySuccess: (...a: Parameters<typeof notifySuccess>) =>
     notifySuccess(...a),
   notifyError: vi.fn(),
+  notifyInfo: vi.fn(),
+  notify: vi.fn(),
 }))
 
 vi.mock(

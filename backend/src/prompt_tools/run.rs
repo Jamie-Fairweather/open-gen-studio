@@ -1,6 +1,6 @@
 //! Blocking Image→Prompt and Prompt Enhancer pipelines.
 
-use super::ensure::{check_tool_nodes_loaded, emit_progress, start_comfy};
+use super::ensure::{check_tool_nodes_loaded, report_run, start_comfy};
 use super::io::stage_input_image;
 use super::types::{
     provider_for_format, PromptFormat, PromptTarget, PromptToolResult, Provider,
@@ -11,7 +11,7 @@ use crate::comfy::ProcessState;
 use crate::db::{Db, RuntimeInstall};
 use crate::generate;
 use crate::gpu_jobs::CancelToken;
-use crate::ipc::PromptToolsStage;
+use crate::ipc::JobStage;
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::AppHandle;
@@ -104,9 +104,14 @@ fn suggest_negative(target: PromptTarget, _format: PromptFormat) -> Option<Strin
     }
 }
 
-/// Blocking image→prompt pipeline. The job runner sends the "done" event with the result.
+/// Blocking image→prompt pipeline for job `job_id`, reporting its steps on that job. The job
+/// runner sends the "done" event with the result.
+///
+/// # Errors
+/// When the model is not installed, ComfyUI can't run the graph, or the run fails or stops.
 pub fn run_image_to_prompt(
     app: &AppHandle,
+    job_id: &str,
     db: &Mutex<Db>,
     processes: &Mutex<ProcessState>,
     cancel: &CancelToken,
@@ -117,24 +122,17 @@ pub fn run_image_to_prompt(
     let target = PromptTarget::from_str(&args.target)?.resolve(args.arch.as_deref());
     let provider = provider_for_format(format);
 
-    emit_progress(
-        app,
-        PromptToolsStage::Prepare,
-        "Preparing Prompt Tools…",
-        Some(provider.id()),
-        None,
-    );
+    report_run(app, job_id, JobStage::Start, "Preparing Prompt Tools…");
     // The only install check: a run never installs (the Download Manager does).
     if !crate::prompt_tools::provider_ready(app, provider.pin_id()) {
         return Err("Model not installed. Install it from this tool page first.".into());
     }
-    let port = start_comfy(app, db, processes, runtime)?;
-    emit_progress(
+    let port = start_comfy(app, job_id, db, processes, runtime)?;
+    report_run(
         app,
-        PromptToolsStage::Free,
+        job_id,
+        JobStage::Start,
         "Freeing VRAM before tool run…",
-        None,
-        None,
     );
     let _ = generate::free_vram(port);
 
@@ -147,13 +145,7 @@ pub fn run_image_to_prompt(
     check_tool_nodes_loaded(app, port, &workflow)?;
 
     let client_id = Uuid::new_v4().to_string();
-    emit_progress(
-        app,
-        PromptToolsStage::Queue,
-        "Running image→prompt…",
-        None,
-        None,
-    );
+    report_run(app, job_id, JobStage::Run, "Running image→prompt…");
     let prompt_id = generate::queue_prompt(port, &workflow, &client_id)?;
     let text = reject_model_error_text(&wait_for_text_or_cancel(
         port,
@@ -162,13 +154,7 @@ pub fn run_image_to_prompt(
         cancel,
     )?)?;
 
-    emit_progress(
-        app,
-        PromptToolsStage::Free,
-        "Freeing tool models from VRAM…",
-        None,
-        None,
-    );
+    report_run(app, job_id, JobStage::Run, "Freeing tool models from VRAM…");
     let _ = generate::free_vram(port);
 
     Ok(PromptToolResult {
@@ -180,9 +166,15 @@ pub fn run_image_to_prompt(
     })
 }
 
-/// Blocking prompt enhance pipeline. The job runner sends the "done" event with the result.
+/// Blocking prompt enhance pipeline for job `job_id`, reporting its steps on that job. The
+/// job runner sends the "done" event with the result.
+///
+/// # Errors
+/// When the prompt is empty, the model is not installed, ComfyUI can't run the graph, or the
+/// run fails or stops.
 pub fn run_prompt_enhance(
     app: &AppHandle,
+    job_id: &str,
     db: &Mutex<Db>,
     processes: &Mutex<ProcessState>,
     cancel: &CancelToken,
@@ -196,24 +188,17 @@ pub fn run_prompt_enhance(
     let target = PromptTarget::from_str(&args.target)?.resolve(args.arch.as_deref());
     let mode = args.mode.as_deref().unwrap_or("expand");
 
-    emit_progress(
-        app,
-        PromptToolsStage::Prepare,
-        "Preparing Prompt Enhancer…",
-        None,
-        None,
-    );
+    report_run(app, job_id, JobStage::Start, "Preparing Prompt Enhancer…");
     // The only install check: a run never installs (the Download Manager does).
     if !crate::prompt_tools::provider_ready(app, "qwenvl") {
         return Err("Model not installed. Install it from this tool page first.".into());
     }
-    let port = start_comfy(app, db, processes, runtime)?;
-    emit_progress(
+    let port = start_comfy(app, job_id, db, processes, runtime)?;
+    report_run(
         app,
-        PromptToolsStage::Free,
+        job_id,
+        JobStage::Start,
         "Freeing VRAM before tool run…",
-        None,
-        None,
     );
     let _ = generate::free_vram(port);
 
@@ -224,13 +209,7 @@ pub fn run_prompt_enhance(
     check_tool_nodes_loaded(app, port, &workflow)?;
 
     let client_id = Uuid::new_v4().to_string();
-    emit_progress(
-        app,
-        PromptToolsStage::Queue,
-        "Enhancing prompt…",
-        None,
-        None,
-    );
+    report_run(app, job_id, JobStage::Run, "Enhancing prompt…");
     let prompt_id = generate::queue_prompt(port, &workflow, &client_id)?;
     let text = reject_model_error_text(&wait_for_text_or_cancel(
         port,
@@ -239,13 +218,7 @@ pub fn run_prompt_enhance(
         cancel,
     )?)?;
 
-    emit_progress(
-        app,
-        PromptToolsStage::Free,
-        "Freeing tool models from VRAM…",
-        None,
-        None,
-    );
+    report_run(app, job_id, JobStage::Run, "Freeing tool models from VRAM…");
     let _ = generate::free_vram(port);
 
     Ok(PromptToolResult {

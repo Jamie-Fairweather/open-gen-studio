@@ -37,10 +37,16 @@ describe("computeTabBlueprints", () => {
     ])
   })
 
-  it("returns all blueprints on downloads, empty on tools/creator", () => {
+  it("returns all blueprints on downloads, empty on creator/settings", () => {
     expect(computeTabBlueprints(list, "downloads")).toEqual(list)
-    expect(computeTabBlueprints(list, "tools")).toEqual([])
     expect(computeTabBlueprints(list, "creator")).toEqual([])
+    expect(computeTabBlueprints(list, "settings")).toEqual([])
+  })
+
+  it("gives Tools the Image tab's blueprints (Prompt Tools write for them)", () => {
+    expect(computeTabBlueprints(list, "tools").map((b) => b.id)).toEqual([
+      "img",
+    ])
   })
 })
 

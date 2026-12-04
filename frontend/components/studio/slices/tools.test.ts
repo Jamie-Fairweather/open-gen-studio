@@ -32,12 +32,39 @@ vi.mock("./session-persist", () => ({
   schedulePersistToolsSession: vi.fn(),
 }))
 
+import type { Job, JobProgress } from "@/lib/host"
 import { notifyHostError } from "@/lib/host-error"
-import { notifySuccess } from "@/lib/notify"
+import { notify, notifyError, notifyInfo, notifySuccess } from "@/lib/notify"
 import { createTestStudioStore } from "@/test/create-test-store"
+import { makeBlueprint, makeBlueprintDetail, makeJob } from "@/test/fixtures"
 import { emptyStructuredFields } from "./tools"
 
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => {
+  vi.clearAllMocks()
+  host.isTauri.mockReturnValue(false)
+})
+
+type Store = ReturnType<typeof createTestStudioStore>
+
+/** A Prompt Tools `jobs://progress` event. */
+function toolEvent(
+  jobId: string,
+  stage: JobProgress["stage"],
+  extra: Partial<JobProgress> = {}
+): JobProgress {
+  return { jobId, kind: "prompt-tool", stage, message: "", ...extra }
+}
+
+/** A run call that returns only when the test says so. */
+function deferredJob() {
+  let resolve!: (job: Job) => void
+  let reject!: (e: unknown) => void
+  const promise = new Promise<Job>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
 
 const STRUCTURED_REPLY = [
   "Medium: flash snapshot",
@@ -50,7 +77,7 @@ const STRUCTURED_REPLY = [
 ].join("\n")
 
 function finishImageToPrompt(
-  store: ReturnType<typeof createTestStudioStore>,
+  store: Store,
   format: "structured" | "json" | "graphicDesign" | "general",
   text: string
 ) {
@@ -62,12 +89,16 @@ function finishImageToPrompt(
       format,
     },
   })
-  store.getState().handleToolJobProgress({
-    jobId: "tip-sections",
-    stage: "done",
-    text,
-  } as never)
+  store
+    .getState()
+    .handleToolJobProgress(
+      toolEvent("tip-sections", "done", { result: resultOf(text) })
+    )
   return store.getState().imageToPrompt
+}
+
+function resultOf(prompt: string, negative: string | null = null) {
+  return { prompt, negative, provider: "qwenvl", format: "", target: "" }
 }
 
 describe("Image-to-Prompt sections", () => {
@@ -126,283 +157,520 @@ describe("Image-to-Prompt sections", () => {
     })
   })
 
-  it("Graphic design is plain text, so edits to it are what is sent", () => {
+  it("Graphic design and General are plain text, so edits to them are what is sent", () => {
     const store = createTestStudioStore()
     const text = "Style: bold Swiss poster\nLayout: three-column grid"
     const done = finishImageToPrompt(store, "graphicDesign", text)
     expect(done.fields).toBeNull()
     expect(done.result).toBe(text)
+    expect(finishImageToPrompt(store, "general", "plain").fields).toBeNull()
   })
 })
 
-describe("createToolsSlice", () => {
-  it("patches, run/cancel, and progress handlers", async () => {
-    expect(emptyStructuredFields()).toBeTruthy()
-
-    const store = createTestStudioStore()
-    const s = store.getState()
-    s.patchImageToPrompt({ imagePath: "/i.png" })
-    s.patchPromptEnhance({ input: "x" })
-    s.setImageToPrompt((p) => ({ ...p, format: "json" }))
-    s.setPromptEnhance((p) => ({ ...p, mode: "style" }))
-
+describe("Prompt Tools job events", () => {
+  function busyWith(store: Store, tip: string | null, pe: string | null) {
     store.setState({
-      detail: { id: "bp1", arch: "flux", controls: [] } as never,
-      selectedId: "bp1",
-      blueprints: [{ id: "bp1", category: "image" } as never],
+      imageToPrompt: {
+        ...store.getState().imageToPrompt,
+        busy: true,
+        jobId: tip,
+      },
+      promptEnhance: {
+        ...store.getState().promptEnhance,
+        busy: true,
+        jobId: pe,
+      },
     })
-    s.seedPromptEnhance("  hello  ")
+  }
+
+  it("sends each event only to the tool whose job it is", () => {
+    const store = createTestStudioStore()
+    busyWith(store, "tip-a", "pe-a")
+    const s = store.getState()
+
+    s.handleToolJobProgress(
+      toolEvent("pe-a", "run", { message: "Enhancing prompt…" })
+    )
+    expect(store.getState().promptEnhance.status).toBe("Enhancing prompt…")
+    expect(store.getState().imageToPrompt.status).toBeNull()
+
+    s.handleToolJobProgress(
+      toolEvent("tip-a", "start", { message: "Starting runtime…" })
+    )
+    expect(store.getState().imageToPrompt.status).toBe("Starting runtime…")
+    expect(store.getState().promptEnhance.status).toBe("Enhancing prompt…")
+
+    s.handleToolJobProgress(
+      toolEvent("pe-a", "done", {
+        result: resultOf("a long prompt", "blurry, low quality"),
+      })
+    )
+    expect(store.getState().promptEnhance).toMatchObject({
+      busy: false,
+      jobId: null,
+      result: "a long prompt",
+      negative: "blurry, low quality",
+    })
+    expect(notifySuccess).toHaveBeenCalledWith("Enhanced prompt ready")
+    // The other tool is still running its own job.
+    expect(store.getState().imageToPrompt).toMatchObject({
+      busy: true,
+      jobId: "tip-a",
+      result: "",
+    })
+
+    s.handleToolJobProgress(toolEvent("tip-a", "error", { message: "boom" }))
+    expect(notifyHostError).toHaveBeenCalledWith("boom", "Prompt tool failed")
+    expect(store.getState().imageToPrompt).toMatchObject({
+      busy: false,
+      jobId: null,
+      error: "boom",
+    })
+    expect(store.getState().promptEnhance.result).toBe("a long prompt")
+  })
+
+  it("ignores events of jobs no tool started", () => {
+    const store = createTestStudioStore()
+    const before = store.getState()
+    before.handleToolJobProgress(toolEvent("stranger", "done"))
+    before.handleToolJobProgress(toolEvent("stranger", "error"))
+    expect(store.getState().imageToPrompt).toBe(before.imageToPrompt)
+    expect(store.getState().promptEnhance).toBe(before.promptEnhance)
+    expect(notifyHostError).not.toHaveBeenCalled()
+  })
+
+  it("an empty result is an error, and a cancel goes back to idle", () => {
+    const store = createTestStudioStore()
+    busyWith(store, "tip-e", "pe-c")
+    store.getState().handleToolJobProgress(toolEvent("tip-e", "done"))
+    expect(store.getState().imageToPrompt.error).toBe("No prompt returned")
+    expect(notifyError).toHaveBeenCalledWith("No prompt returned")
+    store.getState().handleToolJobProgress(toolEvent("pe-c", "cancelled"))
+    expect(store.getState().promptEnhance).toMatchObject({
+      busy: false,
+      jobId: null,
+      error: null,
+      status: null,
+    })
+  })
+
+  it("keeps events that arrive before the run call returns, and replays them", async () => {
+    host.isTauri.mockReturnValue(true)
+    const run = deferredJob()
+    host.runPromptEnhance.mockReturnValueOnce(run.promise)
+    const store = createTestStudioStore()
+    store.getState().patchPromptEnhance({ input: "a cat" })
+
+    const pending = store.getState().runPromptEnhanceTool()
+    // The worker failed the job before its id reached the screen.
+    store
+      .getState()
+      .handleToolJobProgress(
+        toolEvent("pe-early", "error", { message: "boom" })
+      )
+    expect(store.getState().promptEnhance.busy).toBe(true)
+
+    run.resolve(makeJob({ id: "pe-early", kind: "prompt-tool" }))
+    await pending
+    expect(store.getState().promptEnhance).toMatchObject({
+      busy: false,
+      jobId: null,
+      error: "boom",
+    })
+    expect(notifyHostError).toHaveBeenCalledWith("boom", "Enhance failed")
+  })
+
+  it("does not hand one tool's early events to the other tool", async () => {
+    host.isTauri.mockReturnValue(true)
+    const enhance = deferredJob()
+    const caption = deferredJob()
+    host.runPromptEnhance.mockReturnValueOnce(enhance.promise)
+    host.runImageToPrompt.mockReturnValueOnce(caption.promise)
+    const store = createTestStudioStore()
+    store.getState().patchPromptEnhance({ input: "a cat" })
+    store.getState().patchImageToPrompt({ imagePath: "/i.png" })
+
+    const runs = [
+      store.getState().runPromptEnhanceTool(),
+      store.getState().runImageToPromptTool(),
+    ]
+    store
+      .getState()
+      .handleToolJobProgress(
+        toolEvent("tip-x", "run", { message: "Running image→prompt…" })
+      )
+    store
+      .getState()
+      .handleToolJobProgress(
+        toolEvent("pe-x", "run", { message: "Enhancing prompt…" })
+      )
+    caption.resolve(makeJob({ id: "tip-x", kind: "prompt-tool" }))
+    enhance.resolve(makeJob({ id: "pe-x", kind: "prompt-tool" }))
+    await Promise.all(runs)
+
+    expect(store.getState().imageToPrompt).toMatchObject({
+      jobId: "tip-x",
+      status: "Running image→prompt…",
+    })
+    expect(store.getState().promptEnhance).toMatchObject({
+      jobId: "pe-x",
+      status: "Enhancing prompt…",
+    })
+  })
+})
+
+describe("Prompt Tools cancel", () => {
+  it("can cancel before the run call returns; the cancel goes out with the id", async () => {
+    host.isTauri.mockReturnValue(true)
+    const run = deferredJob()
+    host.runImageToPrompt.mockReturnValueOnce(run.promise)
+    const store = createTestStudioStore()
+    store.getState().patchImageToPrompt({ imagePath: "/i.png" })
+
+    const pending = store.getState().runImageToPromptTool()
+    await store.getState().cancelImageToPromptTool()
+    expect(store.getState().imageToPrompt).toMatchObject({
+      busy: true,
+      cancelling: true,
+      status: "Cancelling…",
+    })
+    expect(host.cancelJob).not.toHaveBeenCalled()
+
+    run.resolve(makeJob({ id: "tip-c", kind: "prompt-tool" }))
+    await pending
+    expect(host.cancelJob).toHaveBeenCalledWith("tip-c")
+    // Host progress lines don't hide that Cancel is on its way.
+    store
+      .getState()
+      .handleToolJobProgress(toolEvent("tip-c", "run", { message: "Running" }))
+    expect(store.getState().imageToPrompt.status).toBe("Cancelling…")
+
+    store.getState().handleToolJobProgress(toolEvent("tip-c", "cancelled"))
+    expect(store.getState().imageToPrompt).toMatchObject({
+      busy: false,
+      cancelling: false,
+      jobId: null,
+    })
+  })
+
+  it("a failed cancel is reported and Cancel can be pressed again", async () => {
+    host.cancelJob.mockRejectedValueOnce(new Error("lane is busy"))
+    const store = createTestStudioStore()
     store.setState({
       promptEnhance: {
         ...store.getState().promptEnhance,
         busy: true,
-        jobId: "old",
+        jobId: "pe-f",
+        status: "Enhancing prompt…",
       },
     })
-    store.getState().seedPromptEnhance("again")
-    expect(host.cancelJob).toHaveBeenCalledWith("old")
+    await store.getState().cancelPromptEnhanceTool()
+    expect(notifyHostError).toHaveBeenCalledWith(
+      expect.any(Error),
+      "Couldn't cancel"
+    )
+    expect(store.getState().promptEnhance).toMatchObject({
+      busy: true,
+      cancelling: false,
+      jobId: "pe-f",
+    })
 
+    await store.getState().cancelPromptEnhanceTool()
+    expect(host.cancelJob).toHaveBeenLastCalledWith("pe-f")
+    expect(store.getState().promptEnhance.cancelling).toBe(true)
+  })
+
+  it("does nothing when no job is running", async () => {
+    const store = createTestStudioStore()
+    await store.getState().cancelImageToPromptTool()
+    await store.getState().cancelPromptEnhanceTool()
+    expect(host.cancelJob).not.toHaveBeenCalled()
+  })
+})
+
+describe("seedPromptEnhance (studio Enhance)", () => {
+  it("never cancels or wipes a running enhance", () => {
+    const store = createTestStudioStore()
+    const running = {
+      ...store.getState().promptEnhance,
+      input: "old idea",
+      busy: true,
+      jobId: "pe-run",
+      status: "Enhancing prompt…",
+    }
+    store.setState({ promptEnhance: running })
+    store.getState().seedPromptEnhance("new idea")
+    expect(host.cancelJob).not.toHaveBeenCalled()
+    expect(store.getState().promptEnhance).toEqual(running)
+    expect(notifyInfo).toHaveBeenCalledWith(
+      "An enhance is already running",
+      expect.any(String),
+      "tools-enhance-busy"
+    )
+  })
+
+  it("starts fresh, and Undo brings back the draft it cleared", () => {
+    const store = createTestStudioStore()
+    const draft = {
+      ...store.getState().promptEnhance,
+      input: "my draft",
+      result: "my enhanced draft",
+      negative: "blurry",
+    }
+    store.setState({ promptEnhance: draft })
+    store.getState().seedPromptEnhance("  from studio  ")
+    expect(store.getState().promptEnhance).toMatchObject({
+      input: "from studio",
+      result: "",
+      negative: null,
+      seeded: true,
+    })
+
+    const toast = vi.mocked(notify).mock.calls.at(-1)![0]
+    expect(toast).toMatchObject({ title: "Prompt Enhancer started fresh" })
+    toast.action!.onClick()
+    expect(store.getState().promptEnhance).toEqual(draft)
+  })
+
+  it("offers no Undo when nothing was lost", () => {
+    const store = createTestStudioStore()
+    store.getState().seedPromptEnhance("hello")
+    store.getState().seedPromptEnhance("hello")
+    expect(notify).not.toHaveBeenCalled()
+  })
+
+  it("aims at the active Image Blueprint", () => {
+    const store = createTestStudioStore()
+    store.setState({
+      studioTab: "image",
+      detail: makeBlueprintDetail({ id: "bp1", arch: "sdxl" }),
+      selectedId: "bp1",
+      blueprints: [makeBlueprint({ id: "bp1", category: "image" })],
+    })
+    store.getState().seedPromptEnhance("x")
+    expect(store.getState().promptEnhance.target).toBe("stableDiffusion")
+    store.setState({ detail: null, selectedId: null, blueprints: [] })
+    store.getState().seedPromptEnhance("y")
+    expect(store.getState().promptEnhance.target).toBe("auto")
+  })
+})
+
+describe("Prompt Tools runs", () => {
+  it("send the active Image Blueprint's arch from /tools", async () => {
+    host.isTauri.mockReturnValue(true)
+    const store = createTestStudioStore()
+    store.setState({
+      studioTab: "tools",
+      blueprints: [
+        makeBlueprint({ id: "vid", category: "video", arch: "flux" }),
+        makeBlueprint({ id: "img", category: "image", arch: "sdxl" }),
+      ],
+      selectedId: "img",
+      detail: makeBlueprintDetail({ id: "img", arch: "sdxl" }),
+    })
+    store.getState().patchPromptEnhance({ input: "a cat" })
+    await store.getState().runPromptEnhanceTool()
+    expect(host.runPromptEnhance).toHaveBeenCalledWith(
+      expect.objectContaining({ arch: "sdxl", target: "auto" })
+    )
+
+    // Detail still loading: the Blueprint row's arch is used, never a Flux guess.
     store.setState({
       detail: null,
-      selectedId: null,
-      blueprints: [],
-    })
-    store.getState().seedPromptEnhance("no arch")
-    expect(store.getState().promptEnhance.target).toBe("auto")
-
-    store.setState({
-      imageToPrompt: { ...store.getState().imageToPrompt, busy: true },
-    })
-    store.getState().handlePromptToolsStatus("s1")
-    expect(store.getState().imageToPrompt.status).toBe("s1")
-    store.setState({
-      imageToPrompt: { ...store.getState().imageToPrompt, busy: false },
-      promptEnhance: { ...store.getState().promptEnhance, busy: true },
-    })
-    store.getState().handlePromptToolsStatus("s2")
-    store.setState({
-      promptEnhance: { ...store.getState().promptEnhance, busy: false },
-    })
-    store.getState().handlePromptToolsStatus("s3")
-
-    expect(
-      store.getState().handleToolJobProgress({ jobId: "nope" } as never)
-    ).toBe(false)
-
-    store.setState({
       imageToPrompt: {
         ...store.getState().imageToPrompt,
-        jobId: "tip1",
-        format: "structured",
-      },
-    })
-    store.getState().handleToolJobProgress({
-      jobId: "tip1",
-      stage: "run",
-      message: "working",
-    } as never)
-    store.getState().handleToolJobProgress({
-      jobId: "tip1",
-      stage: "done",
-      result: { prompt: "Subject: cat", negative: "n" },
-    } as never)
-    expect(notifySuccess).toHaveBeenCalled()
-
-    store.setState({
-      imageToPrompt: { ...store.getState().imageToPrompt, jobId: "tip2" },
-    })
-    store.getState().handleToolJobProgress({
-      jobId: "tip2",
-      stage: "done",
-    } as never)
-    store.setState({
-      imageToPrompt: { ...store.getState().imageToPrompt, jobId: "tip3" },
-    })
-    store.getState().handleToolJobProgress({
-      jobId: "tip3",
-      stage: "error",
-      message: "",
-    } as never)
-    store.setState({
-      imageToPrompt: { ...store.getState().imageToPrompt, jobId: "tip4" },
-    })
-    store.getState().handleToolJobProgress({
-      jobId: "tip4",
-      stage: "cancelled",
-    } as never)
-
-    store.setState({
-      promptEnhance: { ...store.getState().promptEnhance, jobId: "pe1" },
-    })
-    store.getState().handleToolJobProgress({
-      jobId: "pe1",
-      stage: "run",
-      message: "e",
-    } as never)
-    store.getState().handleToolJobProgress({
-      jobId: "pe1",
-      stage: "done",
-      text: "enhanced",
-    } as never)
-    store.setState({
-      promptEnhance: { ...store.getState().promptEnhance, jobId: "pe2" },
-    })
-    store.getState().handleToolJobProgress({
-      jobId: "pe2",
-      stage: "done",
-    } as never)
-    store.setState({
-      promptEnhance: { ...store.getState().promptEnhance, jobId: "pe3" },
-    })
-    store.getState().handleToolJobProgress({
-      jobId: "pe3",
-      stage: "error",
-    } as never)
-    store.setState({
-      promptEnhance: { ...store.getState().promptEnhance, jobId: "pe4" },
-    })
-    store.getState().handleToolJobProgress({
-      jobId: "pe4",
-      stage: "cancelled",
-    } as never)
-
-    store.setState({
-      imageToPrompt: {
-        ...store.getState().imageToPrompt,
-        busy: true,
         imagePath: "/i.png",
       },
     })
     await store.getState().runImageToPromptTool()
-    store.setState({
-      imageToPrompt: {
-        ...store.getState().imageToPrompt,
-        busy: false,
-        imagePath: null,
-      },
-    })
+    expect(host.runImageToPrompt).toHaveBeenCalledWith(
+      expect.objectContaining({ arch: "sdxl" })
+    )
+  })
+
+  it("check their input and the desktop app, and report a failed run call", async () => {
+    expect(emptyStructuredFields()).toBeTruthy()
+    const store = createTestStudioStore()
+
     await store.getState().runImageToPromptTool()
-    store.setState({
-      imageToPrompt: {
-        ...store.getState().imageToPrompt,
-        imagePath: "/i.png",
-        error: null,
-      },
-    })
+    expect(store.getState().imageToPrompt.error).toBe("Choose an image first.")
+    store.getState().patchImageToPrompt({ imagePath: "/i.png", error: null })
     await store.getState().runImageToPromptTool()
     expect(store.getState().imageToPrompt.error).toContain("desktop")
 
-    host.isTauri.mockReturnValue(true)
-    await store.getState().runImageToPromptTool()
-    host.runImageToPrompt.mockRejectedValueOnce(new Error("fail"))
-    store.setState({
-      imageToPrompt: {
-        ...store.getState().imageToPrompt,
-        busy: false,
-        imagePath: "/i.png",
-      },
-    })
-    await store.getState().runImageToPromptTool()
-    expect(notifyHostError).toHaveBeenCalled()
+    await store.getState().runPromptEnhanceTool()
+    expect(store.getState().promptEnhance.error).toBe(
+      "Enter a prompt to enhance."
+    )
+    store.getState().patchPromptEnhance({ input: "x", error: null })
+    await store.getState().runPromptEnhanceTool()
+    expect(store.getState().promptEnhance.error).toContain("desktop")
 
+    host.isTauri.mockReturnValue(true)
     host.runImageToPrompt.mockRejectedValueOnce("plain-fail")
-    store.setState({
-      imageToPrompt: {
-        ...store.getState().imageToPrompt,
-        busy: false,
-        imagePath: "/i.png",
-      },
-    })
     await store.getState().runImageToPromptTool()
     expect(notifyHostError).toHaveBeenCalledWith(
       "plain-fail",
       "Prompt tool failed"
     )
-    expect(store.getState().imageToPrompt.error).toBe("plain-fail")
+    expect(store.getState().imageToPrompt).toMatchObject({
+      busy: false,
+      error: "plain-fail",
+    })
 
-    host.isTauri.mockReturnValue(false)
-    store.setState({
-      promptEnhance: {
-        ...store.getState().promptEnhance,
-        busy: true,
-        input: "x",
-      },
-    })
-    await store.getState().runPromptEnhanceTool()
-    store.setState({
-      promptEnhance: {
-        ...store.getState().promptEnhance,
-        busy: false,
-        input: "  ",
-      },
-    })
-    await store.getState().runPromptEnhanceTool()
-    store.setState({
-      promptEnhance: {
-        ...store.getState().promptEnhance,
-        input: "prompt",
-      },
-    })
-    await store.getState().runPromptEnhanceTool()
-    host.isTauri.mockReturnValue(true)
-    await store.getState().runPromptEnhanceTool()
     host.runPromptEnhance.mockRejectedValueOnce(new Error("fail"))
-    store.setState({
-      promptEnhance: {
-        ...store.getState().promptEnhance,
-        busy: false,
-        input: "prompt",
-      },
-    })
     await store.getState().runPromptEnhanceTool()
-    host.runPromptEnhance.mockRejectedValueOnce("x")
-    store.setState({
-      promptEnhance: {
-        ...store.getState().promptEnhance,
-        busy: false,
-        input: "prompt",
-      },
-    })
+    expect(notifyHostError).toHaveBeenCalledWith(
+      expect.any(Error),
+      "Enhance failed"
+    )
+
     await store.getState().runPromptEnhanceTool()
-
-    store.setState({
-      imageToPrompt: { ...store.getState().imageToPrompt, jobId: "c1" },
-      promptEnhance: { ...store.getState().promptEnhance, jobId: "c2" },
+    expect(store.getState().promptEnhance).toMatchObject({
+      busy: true,
+      jobId: "pe1",
+      status: "Waiting in queue…",
     })
-    await store.getState().cancelImageToPromptTool()
-    await store.getState().cancelPromptEnhanceTool()
-    store.setState({
-      imageToPrompt: { ...store.getState().imageToPrompt, jobId: null },
-      promptEnhance: { ...store.getState().promptEnhance, jobId: null },
-    })
-    await store.getState().cancelImageToPromptTool()
-    await store.getState().cancelPromptEnhanceTool()
+    // Already running: a second press does not queue another job.
+    await store.getState().runPromptEnhanceTool()
+    expect(host.runPromptEnhance).toHaveBeenCalledTimes(2)
+  })
+})
 
+describe("restoreToolJobs (after a restart)", () => {
+  function waitingOn(store: Store, tip: string | null, pe: string | null) {
+    store.setState({
+      imageToPrompt: { ...store.getState().imageToPrompt, jobId: tip },
+      promptEnhance: { ...store.getState().promptEnhance, jobId: pe },
+    })
+  }
+
+  it("shows a job still in the queue as running again", () => {
+    const store = createTestStudioStore()
+    waitingOn(store, "tip-q", "pe-p")
+    store
+      .getState()
+      .restoreToolJobs([
+        makeJob({ id: "tip-q", kind: "prompt-tool", status: "queued" }),
+        makeJob({ id: "pe-p", kind: "prompt-tool", status: "paused" }),
+      ])
+    expect(store.getState().imageToPrompt).toMatchObject({
+      busy: true,
+      jobId: "tip-q",
+      status: "Waiting in queue…",
+    })
+    expect(store.getState().promptEnhance).toMatchObject({
+      busy: true,
+      status: "Paused",
+    })
+    // Its later events still reach the panel.
+    store
+      .getState()
+      .handleToolJobProgress(
+        toolEvent("tip-q", "done", { result: resultOf("caption") })
+      )
+    expect(store.getState().imageToPrompt.result).toBe("caption")
+  })
+
+  it("shows the result or error of a job that ended while nobody listened", () => {
+    const store = createTestStudioStore()
+    waitingOn(store, "tip-done", "pe-failed")
+    store.getState().restoreToolJobs([
+      makeJob({
+        id: "tip-done",
+        kind: "prompt-tool",
+        status: "completed",
+        paramsJson: JSON.stringify({
+          imagePath: "/i.png",
+          result: resultOf("a red fox", "blurry"),
+        }),
+      }),
+      makeJob({
+        id: "pe-failed",
+        kind: "prompt-tool",
+        status: "failed",
+        error: "ComfyUI stopped",
+      }),
+    ])
+    expect(store.getState().imageToPrompt).toMatchObject({
+      busy: false,
+      jobId: null,
+      result: "a red fox",
+      negative: "blurry",
+    })
+    expect(store.getState().promptEnhance).toMatchObject({
+      busy: false,
+      jobId: null,
+      error: "ComfyUI stopped",
+    })
+  })
+
+  it("lets go of a job that is gone, cancelled, or not a Prompt Tools job", () => {
+    const store = createTestStudioStore()
+    waitingOn(store, "tip-gone", "pe-cancelled")
+    store.getState().restoreToolJobs([
+      makeJob({
+        id: "pe-cancelled",
+        kind: "prompt-tool",
+        status: "cancelled",
+      }),
+    ])
+    expect(store.getState().imageToPrompt).toMatchObject({
+      busy: false,
+      jobId: null,
+    })
+    expect(store.getState().promptEnhance).toMatchObject({
+      busy: false,
+      jobId: null,
+      error: null,
+    })
+
+    waitingOn(store, "gen", null)
+    store
+      .getState()
+      .restoreToolJobs([
+        makeJob({ id: "gen", kind: "generate", status: "queued" }),
+      ])
+    expect(store.getState().imageToPrompt.jobId).toBeNull()
+  })
+
+  it("does not undo an ending that arrived before the job list", () => {
+    const store = createTestStudioStore()
+    waitingOn(store, "tip-race", null)
+    store
+      .getState()
+      .handleToolJobProgress(
+        toolEvent("tip-race", "done", { result: resultOf("fresh") })
+      )
+    store
+      .getState()
+      .restoreToolJobs([
+        makeJob({ id: "tip-race", kind: "prompt-tool", status: "running" }),
+      ])
+    expect(store.getState().imageToPrompt).toMatchObject({
+      busy: false,
+      jobId: null,
+      result: "fresh",
+    })
+  })
+
+  it("leaves alone a run started while the job list was loading", () => {
+    const store = createTestStudioStore()
+    // The panel already started a new run and claimed its job, which the older job
+    // list does not have.
     store.setState({
       imageToPrompt: {
         ...store.getState().imageToPrompt,
-        jobId: "tip5",
-        format: "graphicDesign",
+        busy: true,
+        jobId: "tip-new",
+        status: "Waiting in queue…",
       },
     })
-    store.getState().handleToolJobProgress({
-      jobId: "tip5",
-      stage: "done",
-      text: "Subject: x",
-    } as never)
-
-    store.setState({
-      imageToPrompt: {
-        ...store.getState().imageToPrompt,
-        jobId: "tip6",
-        format: "general",
-      },
+    store.getState().restoreToolJobs([])
+    expect(store.getState().imageToPrompt).toMatchObject({
+      busy: true,
+      jobId: "tip-new",
+      status: "Waiting in queue…",
     })
-    store.getState().handleToolJobProgress({
-      jobId: "tip6",
-      stage: "done",
-      text: "plain prompt",
-    } as never)
-    expect(store.getState().imageToPrompt.fields).toBeNull()
   })
 })

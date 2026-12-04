@@ -6,9 +6,9 @@ use super::types::{
 };
 use crate::comfy::supervisor::StartReason;
 use crate::comfy::{self, ProcessState};
-use crate::db::{Db, RuntimeInstall};
+use crate::db::{Db, JobKind, RuntimeInstall};
 use crate::generate;
-use crate::ipc::{PromptToolsProgress, PromptToolsStage};
+use crate::ipc::{JobProgress, JobStage, PromptToolsProgress, PromptToolsStage};
 use crate::model_assets::{InstalledModels, KnownFile};
 use crate::pins;
 use crate::upscale;
@@ -34,6 +34,12 @@ pub(crate) fn emit_progress(
         filename: filename.map(str::to_string),
     }
     .emit(app);
+}
+
+/// Report a tool run's step on `jobs://progress`, under its own job id, so the screens show
+/// it on the tool that started the job (not whichever tool happens to be busy).
+pub(crate) fn report_run(app: &AppHandle, job_id: &str, stage: JobStage, message: &str) {
+    let _ = JobProgress::new(job_id, JobKind::PromptTool, stage, message).emit(app);
 }
 
 /// Report a failed Prompt Tools install (the download job's error) to the tools screens.
@@ -152,19 +158,17 @@ pub fn list_weights(app: &AppHandle) -> Result<Vec<PromptToolWeightInfo>, String
 /// were installed since it started (it loads them only at start).
 pub(crate) fn start_comfy(
     app: &AppHandle,
+    job_id: &str,
     db: &Mutex<Db>,
     processes: &Mutex<ProcessState>,
     runtime: &RuntimeInstall,
 ) -> Result<u16, String> {
     comfy::supervisor::ensure_running(app, db, processes, runtime, |reason| {
-        let (stage, message) = match reason {
-            StartReason::NotRunning => (PromptToolsStage::Start, "Starting runtime…"),
-            StartReason::NodesChanged => (
-                PromptToolsStage::Restart,
-                "Restarting ComfyUI to load Prompt Tools nodes…",
-            ),
+        let message = match reason {
+            StartReason::NotRunning => "Starting runtime…",
+            StartReason::NodesChanged => "Restarting ComfyUI to load Prompt Tools nodes…",
         };
-        emit_progress(app, stage, message, None, None);
+        report_run(app, job_id, JobStage::Start, message);
     })
 }
 

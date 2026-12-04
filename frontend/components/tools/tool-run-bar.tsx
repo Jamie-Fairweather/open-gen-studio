@@ -3,12 +3,15 @@
 import { Loader2Icon, SparklesIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 
-/** Run/cancel strip plus status/error for a tool job. */
+/**
+ * Run/cancel strip plus status/error for a tool job. Cancel shows for the whole run,
+ * including before the host has given the job an id (the store sends it once it has).
+ */
 export function ToolRunBar({
   label,
   busy,
+  cancelling,
   disabled,
-  jobId,
   status,
   error,
   onRun,
@@ -16,8 +19,8 @@ export function ToolRunBar({
 }: {
   label: string
   busy: boolean
+  cancelling: boolean
   disabled: boolean
-  jobId: string | null
   status: string | null
   error: string | null
   onRun: () => void
@@ -39,11 +42,12 @@ export function ToolRunBar({
           )}
           {label}
         </Button>
-        {busy && jobId ? (
+        {busy ? (
           <Button
             type="button"
             variant="ghost"
             className="min-h-9"
+            disabled={cancelling}
             onClick={onCancel}
           >
             Cancel

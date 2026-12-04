@@ -514,6 +514,23 @@ describe("GalleryPanel multi-select", () => {
     fireEvent.click(buttons[0]!)
     expect(onVary).toHaveBeenCalledWith(items[0])
   })
+
+  it("offers Use as control image on each tile when the rail can steer", () => {
+    const items = rows(2)
+    const { rerender } = render(panel(items))
+    expect(screen.queryByRole("button", { name: "Use as control image" })).toBe(
+      null
+    )
+
+    const onUseAsControl = vi.fn()
+    rerender(panel(items, { onUseAsControl }))
+    const buttons = screen.getAllByRole("button", {
+      name: "Use as control image",
+    })
+    expect(buttons).toHaveLength(2)
+    fireEvent.click(buttons[1]!)
+    expect(onUseAsControl).toHaveBeenCalledWith(items[1])
+  })
 })
 
 describe("GalleryPanel search and filters", () => {

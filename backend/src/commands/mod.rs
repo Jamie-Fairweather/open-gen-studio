@@ -1,6 +1,7 @@
 //! Tauri IPC command handlers, split by domain (mirrors `providers/` layout).
 
 mod blueprints;
+mod control_models;
 mod data_dir;
 mod downloads;
 mod gallery;
@@ -92,6 +93,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             upscale::list_upscalers,
             upscale::usdu_node_ready,
             upscale::upscale_gallery_image,
+            control_models::list_control_models,
             blueprints::list_model_files,
             blueprints::open_models_dir,
             blueprints::get_blueprint,
@@ -166,6 +168,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<crate::recipe::Img2ImgRequest>()
         .typ::<crate::recipe::ControlNetRequest>()
         .typ::<crate::recipe::ControlType>()
+        .typ::<crate::recipe::StyleReferenceRequest>()
 }
 
 #[cfg(test)]

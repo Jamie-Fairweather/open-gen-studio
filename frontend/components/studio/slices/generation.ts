@@ -33,6 +33,7 @@ import {
 } from "@/lib/inpaint"
 import { isInstalled, resolveUpscaleModelId } from "@/lib/blueprint-helpers"
 import { needsControlNetModel } from "@/lib/controlnet"
+import { missingStyleModels } from "@/lib/style-reference"
 import {
   buildGenerateValues,
   clampBatchCount,
@@ -254,6 +255,9 @@ export const createGenerationSlice: StateCreator<
         controlType: state.controlType,
         controlModel: state.controlModel,
         controlStrength: state.controlStrength,
+        controlPreprocess: state.controlPreprocess,
+        styleImage: state.styleImage,
+        styleStrength: state.styleStrength,
       }
       const needs = flowNeeds(activeDetail?.flowType, varyRequest(payloadInput))
       const submit = planGenerateSubmit({
@@ -275,6 +279,10 @@ export const createGenerationSlice: StateCreator<
         needsStartImage: needs === "start-image",
         needsMask: needs === "mask",
         needsControlNetModel: needsControlNetModel(payloadInput),
+        missingStyleModels: missingStyleModels(
+          payloadInput,
+          state.controlModelsCatalog
+        ),
       })
       if (submit.action === "wait-catalog") {
         notifyInfo(
@@ -356,6 +364,22 @@ export const createGenerationSlice: StateCreator<
           "Pick the model that reads your control image in Advanced > ControlNet, or remove the image.",
           "generate"
         )
+        return
+      }
+      if (submit.action === "install-style-models-first") {
+        const { row } = submit
+        // The Style reference panel shows the download's progress.
+        state.setAdvancedOpen(true)
+        notify({
+          id: "generate",
+          title: "Download the style models first",
+          description: `The style reference needs ${row.name}.`,
+          type: "info",
+          action: {
+            label: "Download",
+            onClick: () => void get().beginControlModelInstall(row.id),
+          },
+        })
         return
       }
       if (submit.action === "need-prompt") {

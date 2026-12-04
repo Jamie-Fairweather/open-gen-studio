@@ -2,6 +2,7 @@ import { DEFAULT_UPSCALE_MODEL_ID } from "@/lib/setting-keys"
 import { loraVariantFor } from "@/lib/arch"
 import { normalizeControlValues } from "@/lib/control-values"
 import { controlNetRequest } from "@/lib/controlnet"
+import { styleReferenceRequest } from "@/lib/style-reference"
 import type { LoraPack, LoraStackEntry } from "@/lib/host"
 import { varyRequest } from "@/lib/vary"
 import type { BuildGenerateValuesInput } from "./types"
@@ -128,6 +129,14 @@ export function buildGenerateValues(
     values.controlnet = controlnet
   } else {
     delete values.controlnet
+  }
+
+  // And for the picture whose look it took.
+  const styleReference = styleReferenceRequest(input)
+  if (styleReference) {
+    values.styleReference = styleReference
+  } else {
+    delete values.styleReference
   }
 
   return values

@@ -1,0 +1,155 @@
+/** @vitest-environment jsdom */
+import { describe, expect, it, vi } from "vitest"
+import { render, screen } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { expectNoAxeViolations } from "@/test/axe"
+import { makeControlModel } from "@/test/fixtures"
+
+vi.mock("@/components/ui/slider", () => ({
+  Slider: ({
+    onValueChange,
+    "aria-label": label,
+  }: {
+    onValueChange?: (v: number[]) => void
+    "aria-label"?: string
+  }) => (
+    <button type="button" onClick={() => onValueChange?.([0.9])}>
+      {label}
+    </button>
+  ),
+}))
+
+import {
+  StyleReferenceControls,
+  type StyleReferenceControlsProps,
+} from "./style-reference-controls"
+
+const sdxlRow = makeControlModel({
+  id: "style-ipadapter-sdxl",
+  name: "IP-Adapter Plus (SDXL)",
+  description: "Style reference for SDXL",
+  kind: "styleReference",
+  family: null,
+  controlTypes: [],
+  styleReference: "ipAdapterSdxl",
+  filename: null,
+})
+
+function props(
+  over: Partial<StyleReferenceControlsProps> = {}
+): StyleReferenceControlsProps {
+  return {
+    arch: "sdxl",
+    imageSrc: null,
+    strength: 0.6,
+    onStrengthChange: vi.fn(),
+    onFile: vi.fn(),
+    onClear: vi.fn(),
+    catalog: [sdxlRow],
+    busyIds: [],
+    onInstallModel: vi.fn(),
+    onLoadCatalog: vi.fn(),
+    ...over,
+  }
+}
+
+describe("StyleReferenceControls", () => {
+  it("adds a picture when there is none", async () => {
+    const p = props()
+    const { container } = render(<StyleReferenceControls {...p} />)
+    const input = screen.getByLabelText("Style reference picture")
+    expect(input).toHaveAttribute("accept", "image/png,image/jpeg,image/webp")
+    expect(
+      screen.getByRole("button", { name: "Add a picture" })
+    ).toBeInTheDocument()
+    await userEvent.upload(
+      input as HTMLInputElement,
+      new File([new Uint8Array([1])], "look.png", { type: "image/png" })
+    )
+    expect(p.onFile).toHaveBeenCalledWith(expect.any(File))
+    await expectNoAxeViolations(container)
+  })
+
+  it("sets the strength and downloads the models it needs", async () => {
+    const p = props({ imageSrc: "asset://C:/gallery/look.png" })
+    const { container } = render(<StyleReferenceControls {...p} />)
+    expect(screen.getByAltText("Take the look of this")).toHaveAttribute(
+      "src",
+      "asset://C:/gallery/look.png"
+    )
+    expect(screen.getByText("60%")).toBeInTheDocument()
+    await userEvent.click(
+      screen.getByRole("button", { name: "Style strength" })
+    )
+    expect(p.onStrengthChange).toHaveBeenCalledWith(0.9)
+    expect(
+      screen.getByText("IP-Adapter needs its models before you Generate.")
+    ).toBeInTheDocument()
+    await userEvent.click(
+      screen.getByRole("button", { name: "Download IP-Adapter Plus (SDXL)" })
+    )
+    expect(p.onInstallModel).toHaveBeenCalledWith("style-ipadapter-sdxl")
+    await userEvent.click(screen.getByRole("button", { name: "Remove" }))
+    expect(p.onClear).toHaveBeenCalled()
+    await expectNoAxeViolations(container)
+  })
+
+  it("says what runs it once its models are in, and shows a download in progress", () => {
+    const { rerender } = render(
+      <StyleReferenceControls
+        {...props({
+          arch: "pony",
+          imageSrc: "asset://a.png",
+          catalog: [{ ...sdxlRow, ready: true }],
+        })}
+      />
+    )
+    expect(screen.getByText("Runs IP-Adapter.")).toBeInTheDocument()
+    expect(screen.queryByRole("list")).not.toBeInTheDocument()
+    rerender(
+      <StyleReferenceControls
+        {...props({
+          imageSrc: "asset://a.png",
+          busyIds: ["style-ipadapter-sdxl"],
+        })}
+      />
+    )
+    expect(
+      screen.getByRole("button", { name: "Downloading IP-Adapter Plus (SDXL)" })
+    ).toBeDisabled()
+  })
+
+  it("lists the catalog the first time, only for an arch that takes one", () => {
+    const onLoadCatalog = vi.fn()
+    const { rerender } = render(
+      <StyleReferenceControls {...props({ catalog: null, onLoadCatalog })} />
+    )
+    expect(onLoadCatalog).toHaveBeenCalledTimes(1)
+    rerender(
+      <StyleReferenceControls {...props({ catalog: [], onLoadCatalog })} />
+    )
+    expect(onLoadCatalog).toHaveBeenCalledTimes(1)
+    const other = vi.fn()
+    render(
+      <StyleReferenceControls
+        {...props({ arch: "z-image", catalog: null, onLoadCatalog: other })}
+      />
+    )
+    expect(other).not.toHaveBeenCalled()
+  })
+
+  it("says when the Blueprint's arch takes none, and still lets the picture go", async () => {
+    const p = props({ arch: "flux2", imageSrc: "asset://a.png" })
+    const { container } = render(<StyleReferenceControls {...p} />)
+    expect(
+      screen.getByText(/A style reference doesn't work with Flux\.2 models yet/)
+    ).toBeInTheDocument()
+    await userEvent.click(screen.getByRole("button", { name: "Remove" }))
+    expect(p.onClear).toHaveBeenCalled()
+    await expectNoAxeViolations(container)
+    render(<StyleReferenceControls {...props({ arch: null })} />)
+    expect(
+      screen.getByText("Pick a Blueprint to use a style reference.")
+    ).toBeInTheDocument()
+  })
+})

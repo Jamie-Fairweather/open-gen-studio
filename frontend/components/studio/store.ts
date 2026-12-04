@@ -10,6 +10,7 @@ import { createDownloadsSlice } from "./slices/downloads"
 import { createRuntimeSlice } from "./slices/runtime"
 import { createRefineSlice } from "./slices/refine"
 import { createSettingsSlice } from "./slices/settings"
+import { createStyleReferenceSlice } from "./slices/style-reference"
 import { createToolsSlice } from "./slices/tools"
 import { createUiSlice } from "./slices/ui"
 import { bindSessionPersist } from "./slices/session-persist"
@@ -21,6 +22,7 @@ export const useStudioStore = create<StudioStore>()((...a) => ({
   ...createCatalogSlice(...a),
   ...createGenerationSlice(...a),
   ...createControlNetSlice(...a),
+  ...createStyleReferenceSlice(...a),
   ...createGallerySlice(...a),
   ...createDownloadsSlice(...a),
   ...createRuntimeSlice(...a),

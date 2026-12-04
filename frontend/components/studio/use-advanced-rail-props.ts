@@ -7,6 +7,7 @@ import {
   selectActiveLoraStack,
   selectSkippedLoraStack,
   selectAdvancedControls,
+  selectControlModelBusyIds,
   selectGallerySeed,
   selectLoraInstallingKey,
   selectLoraQueuedKeys,
@@ -18,7 +19,7 @@ import {
 } from "@/components/studio/selectors"
 import { useStudioSelector, useStudioStore } from "@/components/studio/store"
 
-/** Advanced-rail store bindings: controls, LoRA stack, ControlNet, Refine, and install chips. */
+/** Advanced-rail store bindings: controls, LoRA stack, ControlNet, style reference, Refine, and install chips. */
 export function useAdvancedRailProps() {
   const studioTab = useStudioStore((s) => s.studioTab)
   const selected = useStudioSelector(selectSelected)
@@ -66,8 +67,23 @@ export function useAdvancedRailProps() {
       handleControlImageFile: s.handleControlImageFile,
       loadControlNetModels: s.loadControlNetModels,
       openControlNetModelsFolder: s.openControlNetModelsFolder,
+      controlPreprocess: s.controlPreprocess,
+      setControlPreprocess: s.setControlPreprocess,
+      controlModelsCatalog: s.controlModelsCatalog,
+      loadControlModels: s.loadControlModels,
+      beginControlModelInstall: s.beginControlModelInstall,
     }))
   )
+  const styleReference = useStudioStore(
+    useShallow((s) => ({
+      styleImage: s.styleImage,
+      setStyleImage: s.setStyleImage,
+      styleStrength: s.styleStrength,
+      setStyleStrength: s.setStyleStrength,
+      handleStyleImageFile: s.handleStyleImageFile,
+    }))
+  )
+  const controlModelBusyIds = useStudioSelector(selectControlModelBusyIds)
   const advancedControls = useStudioSelector(selectAdvancedControls)
   const gallerySeed = useStudioSelector(selectGallerySeed)
   const supportsLoras = useStudioSelector(selectSupportsLoras)
@@ -85,6 +101,8 @@ export function useAdvancedRailProps() {
     selected,
     advanced,
     controlNet,
+    styleReference,
+    controlModelBusyIds,
     advancedControls,
     gallerySeed,
     supportsLoras,

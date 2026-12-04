@@ -323,6 +323,7 @@ describe("ImageLightbox info panel and actions", () => {
     varyStrength: null,
     varyMode: null,
     controlNet: null,
+    styleStrength: null,
     source: null,
   }
 
@@ -482,6 +483,25 @@ describe("ImageLightbox info panel and actions", () => {
     expect(onOpenChange).toHaveBeenLastCalledWith(false)
   })
 
+  it("hands the image to ControlNet as the control image and closes", async () => {
+    const onOpenChange = vi.fn()
+    const onUseAsControl = vi.fn()
+    render(
+      <ImageLightbox
+        open
+        onOpenChange={onOpenChange}
+        src="/a.png"
+        info={info}
+        onUseAsControl={onUseAsControl}
+      />
+    )
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Use as control image" })
+    )
+    expect(onUseAsControl).toHaveBeenCalledTimes(1)
+    expect(onOpenChange).toHaveBeenLastCalledWith(false)
+  })
+
   it("hands the image to the mask editor and closes", async () => {
     const onOpenChange = vi.fn()
     const onInpaint = vi.fn()
@@ -509,6 +529,7 @@ describe("ImageLightbox info panel and actions", () => {
       "Reuse all settings",
       "Upscale or refine",
       "Vary",
+      "Use as control image",
       "Inpaint or outpaint",
       "Delete image",
     ]) {

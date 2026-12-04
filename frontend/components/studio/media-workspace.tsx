@@ -42,6 +42,8 @@ export function MediaWorkspace() {
     selected,
     advanced,
     controlNet,
+    styleReference,
+    controlModelBusyIds,
     advancedControls,
     gallerySeed,
     supportsLoras,
@@ -204,6 +206,16 @@ export function MediaWorkspace() {
                         : null,
                       controlType: controlNet.controlType,
                       onControlTypeChange: controlNet.setControlType,
+                      preprocess: controlNet.controlPreprocess,
+                      onPreprocessChange: controlNet.setControlPreprocess,
+                      catalog: controlNet.controlModelsCatalog,
+                      busyIds: controlModelBusyIds,
+                      onInstallModel: (id) => {
+                        // The install shows its own failure.
+                        controlNet.beginControlModelInstall(id).catch(() => {})
+                      },
+                      // The store's own function: stable, so the first-load effect runs once.
+                      onLoadCatalog: controlNet.loadControlModels,
                       model: controlNet.controlModel,
                       models: controlNet.controlNetModels,
                       onModelChange: controlNet.setControlModel,
@@ -216,6 +228,28 @@ export function MediaWorkspace() {
                       onRefreshModels: controlNet.loadControlNetModels,
                       onOpenModelsFolder: () =>
                         void controlNet.openControlNetModelsFolder(),
+                    }
+                  : undefined
+              }
+              styleReference={
+                studioTab === "image"
+                  ? {
+                      arch: activeArch,
+                      imageSrc: styleReference.styleImage
+                        ? gallerySrc(styleReference.styleImage.path)
+                        : null,
+                      strength: styleReference.styleStrength,
+                      onStrengthChange: styleReference.setStyleStrength,
+                      onFile: (file) =>
+                        void styleReference.handleStyleImageFile(file),
+                      onClear: () => styleReference.setStyleImage(null),
+                      catalog: controlNet.controlModelsCatalog,
+                      busyIds: controlModelBusyIds,
+                      onInstallModel: (id) => {
+                        // The install shows its own failure.
+                        controlNet.beginControlModelInstall(id).catch(() => {})
+                      },
+                      onLoadCatalog: controlNet.loadControlModels,
                     }
                   : undefined
               }
@@ -257,6 +291,9 @@ export function MediaWorkspace() {
             onImageToPrompt={gallery.onImageToPrompt}
             onUpscale={studioTab === "image" ? gallery.onUpscale : undefined}
             onVary={studioTab === "image" ? gallery.onVary : undefined}
+            onUseAsControl={
+              studioTab === "image" ? gallery.onUseAsControl : undefined
+            }
             hasMore={gallery.hasMore}
             total={gallery.total}
             onLoadMore={gallery.onLoadMore}
@@ -311,6 +348,11 @@ export function MediaWorkspace() {
           onVary={
             stageItem && studioTab === "image"
               ? () => gallery.onVary(stageItem)
+              : undefined
+          }
+          onUseAsControl={
+            stageItem && studioTab === "image"
+              ? () => gallery.onUseAsControl(stageItem)
               : undefined
           }
           onInpaint={

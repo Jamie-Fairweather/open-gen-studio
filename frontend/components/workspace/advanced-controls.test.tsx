@@ -15,6 +15,11 @@ vi.mock("./controlnet-controls", () => ({
     <p>ControlNet frame for {arch}</p>
   ),
 }))
+vi.mock("./style-reference-controls", () => ({
+  StyleReferenceControls: ({ arch }: { arch: string | null }) => (
+    <p>Style frame for {arch}</p>
+  ),
+}))
 
 import { AdvancedControls } from "./advanced-controls"
 import { notifySuccess } from "@/lib/notify"
@@ -341,6 +346,12 @@ describe("AdvancedControls number validation", () => {
           imageSrc: null,
           controlType: "canny",
           onControlTypeChange: vi.fn(),
+          preprocess: false,
+          onPreprocessChange: vi.fn(),
+          catalog: [],
+          busyIds: [],
+          onInstallModel: vi.fn(),
+          onLoadCatalog: vi.fn(),
           model: "",
           models: [],
           onModelChange: vi.fn(),
@@ -357,6 +368,31 @@ describe("AdvancedControls number validation", () => {
     expect(
       screen.getAllByText("No advanced controls for this blueprint.")
     ).toHaveLength(1)
+  })
+
+  it("shows the style reference frame when it is given one, in place of the empty note", () => {
+    renderControls(
+      [],
+      {},
+      {
+        styleReference: {
+          arch: "flux",
+          imageSrc: null,
+          strength: 0.6,
+          onStrengthChange: vi.fn(),
+          onFile: vi.fn(),
+          onClear: vi.fn(),
+          catalog: null,
+          busyIds: [],
+          onInstallModel: vi.fn(),
+          onLoadCatalog: vi.fn(),
+        },
+      }
+    )
+    expect(screen.getByText("Style frame for flux")).toBeInTheDocument()
+    expect(
+      screen.queryByText("No advanced controls for this blueprint.")
+    ).not.toBeInTheDocument()
   })
 })
 

@@ -104,6 +104,7 @@ mod tests {
             control_type: ControlType::Canny,
             model: model.into(),
             strength: None,
+            preprocess: false,
         }
     }
 

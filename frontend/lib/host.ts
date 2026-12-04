@@ -70,6 +70,9 @@ export type {
   UpscaleKind,
   UpscaleModelInfo,
   UpscaleRequest,
+  ControlModelInfo,
+  StyleReference,
+  StyleReferenceRequest,
   OfficialBlueprint,
   BlueprintModelEntry,
   ModelProvider,
@@ -255,3 +258,5 @@ export {
   upscaleGalleryImage,
   usduNodeReady,
 } from "./host/upscale"
+
+export { listControlModels } from "./host/control-models"

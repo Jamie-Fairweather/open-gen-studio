@@ -10,6 +10,8 @@ import type {
   UpscaleModelInfo,
 } from "@/lib/host"
 import type { ControlImage, ControlType } from "@/lib/controlnet"
+import type { ControlModelInfo } from "@/lib/generated/bindings"
+import type { StyleImage } from "@/lib/style-reference"
 import type { StartImage } from "@/lib/vary"
 
 /** Studio state a Generate click needs before it can submit. */
@@ -45,6 +47,11 @@ export type PlanGenerateSubmitInput = {
    * ControlNet model is picked. Omitted means none is missing.
    */
   needsControlNetModel?: boolean
+  /**
+   * The catalog row a style reference needs that is not installed (its
+   * adapter and image encoder). Omitted or null means none is missing.
+   */
+  missingStyleModels?: ControlModelInfo | null
 }
 
 /** Why Generate cannot submit yet, or the Blueprint id to send. */
@@ -58,6 +65,7 @@ export type PlanGenerateSubmitResult =
   | { action: "need-start-image" }
   | { action: "need-mask" }
   | { action: "need-controlnet-model" }
+  | { action: "install-style-models-first"; row: ControlModelInfo }
   | { action: "need-prompt" }
   | { action: "submit"; blueprintId: string }
 
@@ -207,6 +215,12 @@ export type BuildGenerateValuesInput = {
   controlModel?: string
   /** How strongly the control image steers. */
   controlStrength?: number
+  /** The control image is a photo: make its map first (depth, pose, line art). */
+  controlPreprocess?: boolean
+  /** The picture whose look the image takes; omitted or null takes none. */
+  styleImage?: StyleImage | null
+  /** How strongly the style reference's look is followed. */
+  styleStrength?: number
 }
 
 /** Install state the missing-models check reads, on top of the payload input. */

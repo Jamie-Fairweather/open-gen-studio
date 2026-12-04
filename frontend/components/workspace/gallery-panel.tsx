@@ -9,6 +9,7 @@ import {
   ImageIcon,
   ListChecksIcon,
   ScalingIcon,
+  ScanIcon,
   ShuffleIcon,
   SlidersHorizontalIcon,
   StarIcon,
@@ -73,6 +74,8 @@ type GalleryPanelProps = {
   onUpscale?: (item: GalleryItem) => void
   /** Start the next Generate from an image (Vary). Pass a stable function. */
   onVary?: (item: GalleryItem) => void
+  /** Steer the next Generate with an image (ControlNet). Pass a stable function. */
+  onUseAsControl?: (item: GalleryItem) => void
   /** More (older) rows exist on the host than `items` holds. */
   hasMore?: boolean
   /**
@@ -137,6 +140,7 @@ type GalleryTileProps = {
   onImageToPrompt?: (item: GalleryItem) => void
   onUpscale?: (item: GalleryItem) => void
   onVary?: (item: GalleryItem) => void
+  onUseAsControl?: (item: GalleryItem) => void
   onSaveAs?: (id: string) => void | Promise<void>
   /** Start dragging this tile (and the picks with it) out of the app. */
   onDragOut?: (id: string) => void
@@ -210,6 +214,7 @@ const GalleryTile = memo(function GalleryTile({
   onImageToPrompt,
   onUpscale,
   onVary,
+  onUseAsControl,
   onSaveAs,
   onDragOut,
 }: GalleryTileProps) {
@@ -389,6 +394,21 @@ const GalleryTile = memo(function GalleryTile({
               aria-label="Vary"
             >
               <ShuffleIcon />
+            </Button>
+          </WithTooltip>
+        ) : null}
+        {onUseAsControl ? (
+          <WithTooltip label="Use as control image (ControlNet)">
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="outline"
+              className={TILE_ACTION}
+              tabIndex={actionTabIndex}
+              onClick={() => onUseAsControl(item)}
+              aria-label="Use as control image"
+            >
+              <ScanIcon />
             </Button>
           </WithTooltip>
         ) : null}
@@ -619,6 +639,7 @@ export function GalleryPanel({
   onImageToPrompt,
   onUpscale,
   onVary,
+  onUseAsControl,
   hasMore = false,
   total,
   onLoadMore,
@@ -847,6 +868,7 @@ export function GalleryPanel({
         onImageToPrompt={onImageToPrompt}
         onUpscale={onUpscale}
         onVary={onVary}
+        onUseAsControl={onUseAsControl}
         onSaveAs={onSaveAs}
         onDragOut={onDragOut ? onTileDragOut : undefined}
       />

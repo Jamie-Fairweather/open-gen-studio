@@ -7,6 +7,7 @@ import { createGenerationSlice } from "@/components/studio/slices/generation"
 import { createRefineSlice } from "@/components/studio/slices/refine"
 import { createRuntimeSlice } from "@/components/studio/slices/runtime"
 import { createSettingsSlice } from "@/components/studio/slices/settings"
+import { createStyleReferenceSlice } from "@/components/studio/slices/style-reference"
 import { createToolsSlice } from "@/components/studio/slices/tools"
 import { createUiSlice } from "@/components/studio/slices/ui"
 import type { StudioStore } from "@/components/studio/studio-store-types"
@@ -17,6 +18,7 @@ export function createTestStudioStore() {
     ...createCatalogSlice(...a),
     ...createGenerationSlice(...a),
     ...createControlNetSlice(...a),
+    ...createStyleReferenceSlice(...a),
     ...createGallerySlice(...a),
     ...createDownloadsSlice(...a),
     ...createRuntimeSlice(...a),

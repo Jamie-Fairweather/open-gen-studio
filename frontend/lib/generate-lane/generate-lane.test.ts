@@ -10,6 +10,7 @@ import {
 } from "./lane-state"
 import { planGenerateLane } from "./plan-lane"
 import { planGenerateSubmit } from "./plan-submit"
+import { makeControlModel } from "@/test/fixtures"
 
 function item(
   partial: Partial<JobQueueItem> & Pick<JobQueueItem, "jobId" | "kind">
@@ -152,6 +153,33 @@ describe("planGenerateSubmit", () => {
         prompt: "cat",
         needsControlNetModel: false,
       })
+    ).toEqual({ action: "submit", blueprintId: "bp1" })
+  })
+
+  it("offers the style models before a style reference is sent", () => {
+    const base = {
+      catalogReady: true,
+      blueprintId: "bp1",
+      installed: true,
+      detailState: "ready" as const,
+      prompt: "",
+    }
+    const row = makeControlModel({ id: "style-flux-redux" })
+    // Before the prompt: the job would fail once its turn came.
+    expect(planGenerateSubmit({ ...base, missingStyleModels: row })).toEqual({
+      action: "install-style-models-first",
+      row,
+    })
+    // A ControlNet model to pick comes first: it is picked here, not downloaded.
+    expect(
+      planGenerateSubmit({
+        ...base,
+        needsControlNetModel: true,
+        missingStyleModels: row,
+      })
+    ).toEqual({ action: "need-controlnet-model" })
+    expect(
+      planGenerateSubmit({ ...base, prompt: "cat", missingStyleModels: null })
     ).toEqual({ action: "submit", blueprintId: "bp1" })
   })
 

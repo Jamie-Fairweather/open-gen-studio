@@ -10,6 +10,8 @@ import {
   CONTROLNET_STRENGTH_MAX,
   CONTROLNET_STRENGTH_MIN,
   CONTROL_TYPES,
+  PREPROCESSED_CONTROL_TYPES,
+  type ControlModelInfo,
   type ControlNetRequest,
   type ControlType,
 } from "@/lib/generated/bindings"
@@ -30,12 +32,53 @@ export const CONTROLNET_STRENGTH_STEP = 0.05
 export const CONTROL_TYPE_DEFAULT: ControlType = "canny"
 
 /**
- * The image the next Generate is steered by (ControlNet): an image the user
- * dropped or picked, saved by the host as an upload.
+ * The image the next Generate is steered by (ControlNet): a gallery image, or
+ * an image the user dropped or picked, saved by the host as an upload.
  */
 export type ControlImage = {
-  /** The upload's file, as `save_temp_tool_image` saved it. */
+  /** The image's file: a gallery image, or the upload `save_temp_tool_image` saved. */
   path: string
+  /**
+   * The gallery row, when it is a gallery image (never deleted when it is let
+   * go of); missing or null for an upload, which is.
+   */
+  sourceId?: string | null
+}
+
+/**
+ * Whether a preprocessor can make `type`'s map from an ordinary photo (depth,
+ * pose and line art). Edges are always traced and tile reads the picture, so
+ * those never need one. From the Rust list.
+ */
+export function canPreprocess(type: ControlType): boolean {
+  return (PREPROCESSED_CONTROL_TYPES as readonly ControlType[]).includes(type)
+}
+
+/**
+ * The catalog ControlNets made for `family` (the arch whose ControlNets a
+ * Blueprint runs), in catalog order. Empty for no family.
+ */
+export function controlNetCatalogFor(
+  models: readonly ControlModelInfo[],
+  family: RecipeArch | null
+): ControlModelInfo[] {
+  if (!family) return []
+  return models.filter((m) => m.kind === "controlnet" && m.family === family)
+}
+
+/**
+ * The catalog ControlNet that reads `type` best for `family`: an installed one
+ * first, then one to download; null when the catalog has none for it.
+ */
+export function suggestedControlNet(
+  models: readonly ControlModelInfo[],
+  family: RecipeArch | null,
+  type: ControlType
+): ControlModelInfo | null {
+  const fits = controlNetCatalogFor(models, family).filter((m) =>
+    m.controlTypes.includes(type)
+  )
+  return fits.find((m) => m.ready) ?? fits[0] ?? null
 }
 
 /** How the Studio names each control type, and what image it wants. */
@@ -49,15 +92,15 @@ export const CONTROL_TYPE_INFO: Record<
   },
   depth: {
     label: "Depth map",
-    hint: "A depth map: near is light, far is dark.",
+    hint: "A depth map: near is light, far is dark. Or a photo, with Make it from a photo on.",
   },
   pose: {
     label: "Pose",
-    hint: "An OpenPose skeleton: coloured sticks on black.",
+    hint: "An OpenPose skeleton: coloured sticks on black. Or a photo of people, with Make it from a photo on.",
   },
   lineart: {
     label: "Line art",
-    hint: "Line art or a scribble: white lines on black.",
+    hint: "Line art or a scribble: white lines on black. Or a photo, with Make it from a photo on.",
   },
   tile: {
     label: "Tile",
@@ -151,6 +194,11 @@ export type ControlNetInput = {
   /** File name in the `controlnet` models folder; empty when none is picked. */
   controlModel?: string
   controlStrength?: number
+  /**
+   * The control image is a photo: make its depth map, pose or line art first.
+   * Ignored for a type with nothing to make (see `canPreprocess`).
+   */
+  controlPreprocess?: boolean
   studioTab: StudioTab
   activeArch: string | null
 }
@@ -178,13 +226,17 @@ export function controlNetRequest(
 ): ControlNetRequest | null {
   const model = input.controlModel?.trim() ?? ""
   if (!wantsControlNet(input) || !input.controlImage || !model) return null
+  const controlType = input.controlType ?? CONTROL_TYPE_DEFAULT
+  const preprocess =
+    Boolean(input.controlPreprocess) && canPreprocess(controlType)
   return {
     path: input.controlImage.path,
-    controlType: input.controlType ?? CONTROL_TYPE_DEFAULT,
+    controlType,
     model,
     strength: clampControlStrength(
       input.controlStrength ?? CONTROLNET_STRENGTH_DEFAULT
     ),
+    ...(preprocess ? { preprocess } : {}),
   }
 }
 

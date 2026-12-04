@@ -492,6 +492,8 @@ pub(crate) fn write_extra_model_paths(portable_root: &Path, models: &Path) -> Re
         "clip",
         "clip_vision",
         "controlnet",
+        "style_models",
+        "ipadapter",
         "embeddings",
         "upscale_models",
         "LLM",
@@ -516,6 +518,8 @@ open_gen_studio:
   clip: clip
   clip_vision: clip_vision
   controlnet: controlnet
+  style_models: style_models
+  ipadapter: ipadapter
   embeddings: embeddings
   upscale_models: upscale_models
   LLM: LLM
@@ -698,6 +702,16 @@ mod tests {
             fs::read_to_string(portable.join("ComfyUI").join("extra_model_paths.yaml")).unwrap();
         assert!(yaml.contains("base_path: \""), "{yaml}");
         assert!(yaml.contains("checkpoints: checkpoints"), "{yaml}");
+        // Every folder a catalog style reference or ControlNet file goes in.
+        for folder in [
+            crate::recipe::CONTROLNET_MODELS_DIR,
+            crate::control_models::IPADAPTER_MODELS_DIR,
+            crate::control_models::STYLE_MODELS_DIR,
+            crate::control_models::CLIP_VISION_MODELS_DIR,
+        ] {
+            assert!(yaml.contains(&format!("  {folder}: {folder}\n")), "{yaml}");
+            assert!(models.join(folder).is_dir(), "{folder}");
+        }
         let _ = fs::remove_dir_all(&root);
     }
 }

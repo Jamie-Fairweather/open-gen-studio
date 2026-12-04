@@ -11,6 +11,7 @@ import {
   PlusIcon,
   RotateCcwIcon,
   ScalingIcon,
+  ScanIcon,
   ShuffleIcon,
   SlidersHorizontalIcon,
   Trash2Icon,
@@ -64,6 +65,8 @@ type ImageLightboxProps = {
   onUpscale?: () => void
   /** Start the next Generate from the image shown (Vary), then close the viewer. */
   onVary?: () => void
+  /** Steer the next Generate with the image shown (ControlNet), then close the viewer. */
+  onUseAsControl?: () => void
   /** Inpaint or outpaint the image shown: start from it and open the mask editor. */
   onInpaint?: () => void
   /**
@@ -113,6 +116,7 @@ export function ImageLightbox({
   onReuseSettings,
   onUpscale,
   onVary,
+  onUseAsControl,
   onInpaint,
   onShowSource,
 }: ImageLightboxProps) {
@@ -358,6 +362,7 @@ export function ImageLightbox({
     onReuseSettings ||
     onUpscale ||
     onVary ||
+    onUseAsControl ||
     onInpaint
   )
 
@@ -524,6 +529,20 @@ export function ImageLightbox({
                       onClick={() => handOff(onVary)}
                     >
                       <ShuffleIcon className="size-4" />
+                    </Button>
+                  </WithTooltip>
+                ) : null}
+                {onUseAsControl ? (
+                  <WithTooltip label="Use as control image (ControlNet)">
+                    <Button
+                      type="button"
+                      size="icon-sm"
+                      variant="ghost"
+                      className="size-9 rounded-full"
+                      aria-label="Use as control image"
+                      onClick={() => handOff(onUseAsControl)}
+                    >
+                      <ScanIcon className="size-4" />
                     </Button>
                   </WithTooltip>
                 ) : null}

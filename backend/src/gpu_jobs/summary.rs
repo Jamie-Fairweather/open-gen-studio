@@ -144,6 +144,17 @@ fn controlnet_label<'a>(field: impl Fn(&str) -> Option<&'a Value>) -> Option<Str
     Some(format!("controlnet {}", request.control_type.as_str()))
 }
 
+/// `style 60%`: how strongly a generate followed its style reference picture, when it had
+/// one (`None` for a cleared or junk `values.styleReference`).
+fn style_label<'a>(field: impl Fn(&str) -> Option<&'a Value>) -> Option<String> {
+    let request: crate::recipe::StyleReferenceRequest =
+        serde_json::from_value(field(crate::recipe::STYLE_REFERENCE_KEY)?.clone()).ok()?;
+    Some(format!(
+        "style {}%",
+        (request.strength_or_default() * 100.0).round() as i64
+    ))
+}
+
 /// `parts` joined with ` · `, or `None` when there are none.
 fn meta_line(parts: Vec<String>) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" · "))
@@ -172,6 +183,7 @@ pub(super) fn summarize_params(
         }
         parts.extend(img2img_of(|id| values.get(id)).map(vary_label));
         parts.extend(controlnet_label(|id| values.get(id)));
+        parts.extend(style_label(|id| values.get(id)));
         if let Some(batch) = batch {
             parts.push(format!("{} of {}", batch.index + 1, batch.count));
         }
@@ -297,6 +309,7 @@ fn generate_history(
     parts.extend(seed_label.as_ref().map(|s| format!("seed {s}")));
     parts.extend(img2img.map(vary_label));
     parts.extend(controlnet_label(|id| values?.get(id)));
+    parts.extend(style_label(|id| values?.get(id)));
     JobHistorySummary {
         prompt,
         size_label,
@@ -437,6 +450,37 @@ mod tests {
         for junk in [r#"null"#, r#"{"path":"a.png"}"#, r#""a.png""#] {
             let params =
                 format!(r#"{{"blueprintId":"b","values":{{"seed":1,"controlnet":{junk}}}}}"#);
+            assert_eq!(
+                summarize_params(JobKind::Generate, &params).1.as_deref(),
+                Some("seed 1"),
+                "{junk}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_style_reference_generate_says_how_strongly_it_follows_the_picture() {
+        let params = r#"{"blueprintId":"b","values":{"seed":3,"controlnet":{"path":"c.png","controlType":"depth","model":"d.safetensors"},"styleReference":{"path":"C:/gallery/look.png","strength":0.75}}}"#;
+        let (_, meta) = summarize_params(JobKind::Generate, params);
+        assert_eq!(
+            meta.as_deref(),
+            Some("seed 3 · controlnet depth · style 75%")
+        );
+        let done = history_summary(JobKind::Generate, JobStatus::Completed, params, None);
+        assert_eq!(
+            done.meta_line.as_deref(),
+            Some("seed 3 · controlnet depth · style 75%")
+        );
+        // The default strength when none was sent; cleared or junk says nothing.
+        let default =
+            r#"{"blueprintId":"b","values":{"seed":1,"styleReference":{"path":"a.png"}}}"#;
+        assert_eq!(
+            summarize_params(JobKind::Generate, default).1.as_deref(),
+            Some("seed 1 · style 60%")
+        );
+        for junk in [r#"null"#, r#"{"strength":0.5}"#, r#""a.png""#] {
+            let params =
+                format!(r#"{{"blueprintId":"b","values":{{"seed":1,"styleReference":{junk}}}}}"#);
             assert_eq!(
                 summarize_params(JobKind::Generate, &params).1.as_deref(),
                 Some("seed 1"),

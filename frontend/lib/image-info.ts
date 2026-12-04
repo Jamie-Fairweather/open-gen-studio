@@ -6,6 +6,7 @@ import {
   type ControlType,
 } from "@/lib/controlnet"
 import type { GalleryRecipe, LoraPack } from "@/lib/host"
+import { formatStyleStrength, styleStrengthOf } from "@/lib/style-reference"
 import {
   VARY_MODE_LABEL,
   formatVaryStrength,
@@ -50,6 +51,8 @@ export type ImageInfo = {
   varyMode: VaryMode | null
   /** What its ControlNet control image showed, and how strongly; null without one. */
   controlNet: { controlType: ControlType; strength: number } | null
+  /** How strongly it followed its style reference picture; null without one. */
+  styleStrength: number | null
   /** The gallery image it was made from; null when it was made from scratch. */
   source: ImageSource | null
 }
@@ -150,6 +153,7 @@ export function imageInfo(
     varyStrength: varyStrengthOf(v),
     varyMode: varyModeOf(v),
     controlNet: controlNetOf(v),
+    styleStrength: styleStrengthOf(v),
     source: sourceOf(recipe),
   }
 }
@@ -196,6 +200,10 @@ export function imageInfoRows(info: ImageInfo): ImageInfoRow[] {
     info.controlNet === null
       ? null
       : `${CONTROL_TYPE_INFO[info.controlNet.controlType].label} (${formatControlStrength(info.controlNet.strength)})`
+  )
+  add(
+    "Style reference",
+    info.styleStrength === null ? null : formatStyleStrength(info.styleStrength)
   )
   return rows
 }

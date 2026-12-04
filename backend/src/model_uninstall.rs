@@ -57,6 +57,8 @@ pub(crate) enum PackRef {
     },
     /// An upscaler catalog entry (a SUPIR entry includes its SDXL checkpoint).
     Upscale(&'static str),
+    /// A ControlNet or style reference catalog entry.
+    ControlModel(&'static str),
     /// The Prompt Tools model.
     PromptTools,
 }
@@ -84,6 +86,8 @@ pub(crate) enum Target<'a> {
     },
     /// An upscale catalog model, by its catalog id.
     Upscale(&'a str),
+    /// A ControlNet or style reference catalog entry, by its catalog id.
+    ControlModel(&'a str),
     /// The Prompt Tools model.
     PromptTools,
 }
@@ -97,6 +101,7 @@ impl Target<'_> {
                 id == other && arch.is_none_or(|arch| arch == a)
             }
             (Target::Upscale(id), PackRef::Upscale(other)) => id == other,
+            (Target::ControlModel(id), PackRef::ControlModel(other)) => id == other,
             (Target::PromptTools, PackRef::PromptTools) => true,
             _ => false,
         }
@@ -110,6 +115,7 @@ impl Target<'_> {
                 id == other && arch.is_none_or(|arch| arch == a.as_str())
             }
             (Target::Upscale(id), DownloadSpec::Upscale { id: other }) => id == other,
+            (Target::ControlModel(id), DownloadSpec::ControlModel { id: other }) => id == other,
             // Every Prompt Tools provider id asks for the one install.
             (Target::PromptTools, DownloadSpec::PromptTools { .. }) => true,
             _ => false,
@@ -121,6 +127,7 @@ impl Target<'_> {
         match self {
             Target::Blueprint(_) | Target::Lora { .. } => self.generate_uses(job),
             Target::Upscale(id) => job_upscale_model(job).is_some_and(|model| model == *id),
+            Target::ControlModel(id) => job_control_models(job).contains(id),
             Target::PromptTools => job.kind == gpu_jobs::JobKind::PromptTools,
         }
     }
@@ -144,9 +151,32 @@ impl Target<'_> {
                         .iter()
                         .any(|entry| entry.get("id").and_then(Value::as_str) == Some(id))
                 }),
-            Target::Upscale(_) | Target::PromptTools => false,
+            Target::Upscale(_) | Target::ControlModel(_) | Target::PromptTools => false,
         }
     }
+}
+
+/// The ControlNet and style reference catalog ids the GPU job `job` will load: a
+/// generate's ControlNet model (`values.controlnet.model`) and, when it sends a style
+/// reference, every style row (which one depends on its Blueprint's arch, so none may go).
+pub(crate) fn job_control_models(job: &Job) -> Vec<&'static str> {
+    if job.kind != gpu_jobs::JobKind::Generate {
+        return Vec::new();
+    }
+    let Some(values) = serde_json::from_str::<Value>(&job.params_json)
+        .ok()
+        .and_then(|params| params.get("values").cloned())
+    else {
+        return Vec::new();
+    };
+    let model = values
+        .get(crate::recipe::CONTROLNET_KEY)
+        .and_then(|c| c.get("model"))
+        .and_then(Value::as_str);
+    let style = values
+        .get(crate::recipe::STYLE_REFERENCE_KEY)
+        .is_some_and(|s| !s.is_null());
+    crate::control_models::ids_used(model, style)
 }
 
 /// The upscale catalog id the GPU job `job` will load: a generate's Refine
@@ -315,6 +345,7 @@ fn all_packs(app: &AppHandle) -> Vec<PackFiles> {
     let mut packs = blueprints::pack_files(app);
     packs.extend(loras::pack_files(app));
     packs.extend(upscale::pack_files());
+    packs.extend(crate::control_models::pack_files());
     packs.push(PackFiles {
         pack: PackRef::PromptTools,
         files: prompt_tools::download_files(),

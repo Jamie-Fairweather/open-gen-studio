@@ -9,6 +9,7 @@ use crate::commands::AppState;
 use crate::db::{RuntimeInstall, RuntimeInstallState};
 use crate::gpu_jobs::{self, LaneHold};
 use crate::ipc::RuntimeUpdated;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 
@@ -21,17 +22,39 @@ pub(crate) enum Outcome<'a> {
 
 const CANCELLED_MESSAGE: &str = "ComfyUI install was cancelled before it finished";
 
+/// Set when the runtime did not read `installed` (or `installing`) as the current job began:
+/// a retry of an install that never finished. Such a job can't leave the runtime installed by
+/// failing, even when the files it left start. Unknown after an app restart mid-job (the row
+/// then reads `installing`), when it stays clear and the files decide.
+static NOT_INSTALLED_BEFORE_JOB: AtomicBool = AtomicBool::new(false);
+
 /// Mark the runtime `installing` and hold the GPU lane. Safe to call again on resume.
 pub(crate) fn begin(app: &AppHandle) -> Result<(), String> {
     gpu_jobs::set_hold(LaneHold::Install, true);
     let state = app.state::<AppState>();
     let row = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
+        let before = db
+            .get_runtime_by_engine(comfy::ENGINE)?
+            .map(|r| r.install_state);
+        if let Some(not_installed) = not_installed_at_begin(before) {
+            NOT_INSTALLED_BEFORE_JOB.store(not_installed, Ordering::SeqCst);
+        }
         // No port: ComfyUI gets a free one each launch.
         db.begin_runtime_install(comfy::ENGINE, comfy::pinned_version(), None)?
     };
     let _ = RuntimeUpdated(row).emit(app);
     Ok(())
+}
+
+/// What [`begin`] records in [`NOT_INSTALLED_BEFORE_JOB`] for the row's state `before` it,
+/// or `None` to keep what the job's first begin saw (a resume finds the row `installing`).
+fn not_installed_at_begin(before: Option<RuntimeInstallState>) -> Option<bool> {
+    match before {
+        Some(RuntimeInstallState::Installing) => None,
+        Some(RuntimeInstallState::Installed) => Some(false),
+        _ => Some(true),
+    }
 }
 
 /// Settle the install state when the job ends and release the GPU lane. A finished install
@@ -50,10 +73,12 @@ pub(crate) fn finish(app: &AppHandle, outcome: Outcome<'_>) {
 fn settle(app: &AppHandle, outcome: Outcome<'_>) -> Option<RuntimeInstall> {
     // Read (and reset) even when the row is missing, so the next job starts clean.
     let replaced = comfy::take_replaced_flag();
+    let not_installed_before = NOT_INSTALLED_BEFORE_JOB.swap(false, Ordering::SeqCst);
     let state = app.state::<AppState>();
     let db = state.db.lock().ok()?;
     let row = db.get_runtime_by_engine(comfy::ENGINE).ok()??;
-    let survived = comfy::old_install_survived(&row.install_path, replaced);
+    let survived =
+        !not_installed_before && comfy::old_install_survived(&row.install_path, replaced);
     let (install_state, error) = settled_state(&outcome, survived);
     db.set_runtime_install_state(&row.id, install_state, error)
         .ok()
@@ -78,6 +103,25 @@ fn settled_state<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_job_that_began_on_an_installed_runtime_can_leave_it_installed() {
+        assert_eq!(
+            not_installed_at_begin(Some(RuntimeInstallState::Installed)),
+            Some(false)
+        );
+        // A retry of an install that never finished: failing again must read failed.
+        assert_eq!(
+            not_installed_at_begin(Some(RuntimeInstallState::Failed)),
+            Some(true)
+        );
+        assert_eq!(not_installed_at_begin(None), Some(true));
+        // Resume: keep what the first begin saw.
+        assert_eq!(
+            not_installed_at_begin(Some(RuntimeInstallState::Installing)),
+            None
+        );
+    }
 
     #[test]
     fn a_failed_update_that_never_swapped_keeps_the_old_install() {

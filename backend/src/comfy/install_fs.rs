@@ -46,8 +46,9 @@ pub(crate) enum Restore {
 /// outside every extract tree) and mark it as the one configure puts back.
 ///
 /// It moves with a rename; on another drive it copies instead and leaves the original. An
-/// existing backup is never touched. App-managed packs are dropped from the backup: they
-/// reinstall fresh at their pin, and an old copy could bring back a broken one.
+/// existing backup is never touched. App-managed packs stay in it until configure puts it
+/// back (and drops them then): a failed swap moves the folder back into the old tree, which
+/// still needs them.
 ///
 /// # Errors
 /// When the folder can't be moved or copied, or the backup can't be marked as waiting (the
@@ -61,7 +62,6 @@ pub(crate) fn backup_custom_nodes(root: &Path, base: &Path) -> Result<Option<Bac
     let dest = unique_backup_path(base);
     let moved = move_tree(&src, &dest)
         .map_err(|e| format!("Could not back up your custom nodes before the reinstall: {e}"))?;
-    purge_managed_folders(&dest);
     let backup = Backup { path: dest, moved };
     if let Err(e) = set_pending(base, &backup.path) {
         let _ = undo_backup(root, base, &backup);
@@ -125,6 +125,9 @@ pub(crate) fn restore_pending_custom_nodes(base: &Path, root: &Path) -> Restore 
 }
 
 fn restore_custom_nodes(root: &Path, backup: &Path) -> Result<(), String> {
+    // App-managed packs reinstall fresh at their pin; an old copy could bring back a broken
+    // one. Dropped from the backup first, so a backup that is kept holds only the user's own.
+    purge_managed_folders(backup);
     let dest = custom_nodes_dir(root);
     // The fresh tree's stock folder: the backup holds the user's copy of the same files.
     if fs::symlink_metadata(&dest).is_ok() {
@@ -403,7 +406,8 @@ mod tests {
         assert!(first.moved, "same drive: moved with a rename");
         assert!(!custom_nodes_dir(&root).exists());
         assert!(first.path.join("my_node").join("__init__.py").is_file());
-        assert!(!first.path.join(pins::MANAGED_NODES[0].folder).exists());
+        // Kept until configure: a failed swap moves the folder back into the old tree.
+        assert!(first.path.join(pins::MANAGED_NODES[0].folder).is_dir());
         assert_eq!(pending_backup(&base).as_deref(), Some(first.path.as_path()));
 
         // A second backup in the same second gets its own folder; the first is left alone.
@@ -439,6 +443,10 @@ mod tests {
             other => panic!("expected Kept, got {other:?}"),
         }
         assert!(backup.path.join("my_node").join("__init__.py").is_file());
+        assert!(
+            !backup.path.join(pins::MANAGED_NODES[0].folder).exists(),
+            "a kept backup holds only the user's own nodes"
+        );
         assert_eq!(pending_backup(&base), None, "no longer waiting");
         let _ = fs::remove_dir_all(&dir);
     }
@@ -457,6 +465,7 @@ mod tests {
         let nodes = custom_nodes_dir(&new);
         assert!(nodes.join("my_node").join("__init__.py").is_file());
         assert!(!nodes.join("stock_node").exists());
+        assert!(!nodes.join(pins::MANAGED_NODES[0].folder).exists());
         assert!(!backup.path.exists(), "moved into place");
         assert_eq!(restore_pending_custom_nodes(&base, &new), Restore::Nothing);
         let _ = fs::remove_dir_all(&dir);
@@ -483,6 +492,12 @@ mod tests {
         let backup = backup_custom_nodes(&root, &base).unwrap().unwrap();
         undo_backup(&root, &base, &backup).unwrap();
         assert!(custom_nodes_dir(&root).join("my_node").is_dir());
+        assert!(
+            custom_nodes_dir(&root)
+                .join(pins::MANAGED_NODES[0].folder)
+                .is_dir(),
+            "the old tree keeps its app-managed packs"
+        );
         assert!(!backup.path.exists());
         assert_eq!(pending_backup(&base), None);
         let _ = fs::remove_dir_all(&dir);

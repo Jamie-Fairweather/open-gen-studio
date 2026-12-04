@@ -141,21 +141,31 @@ impl PortableLayout {
     /// app closed or crashed in between) goes back where it was; set-aside trees a finished
     /// swap couldn't delete, and unfinished extracts, are deleted.
     ///
+    /// Every slot is tidied even when an earlier one fails, so one locked leftover never keeps
+    /// another slot's set-aside tree from going back.
+    ///
     /// # Errors
     /// When a set-aside tree can't be put back or deleted: the next swap needs its place.
+    /// The first such error is returned.
     pub(crate) fn tidy(&self) -> Result<(), String> {
+        let mut first_err = None;
         for slot in self.slots() {
             let aside = with_suffix(slot, RETIRED_SUFFIX);
             if exists_no_follow(&aside) {
-                if exists_no_follow(slot) {
-                    remove_dir_retries(&aside, 3)?;
+                let done = if exists_no_follow(slot) {
+                    remove_dir_retries(&aside, 3)
                 } else {
-                    rename_retries(&aside, slot, 3)?;
+                    rename_retries(&aside, slot, 3)
+                };
+                if let Err(e) = done {
+                    first_err.get_or_insert(e);
                 }
             }
-            remove_dir_retries(&with_suffix(slot, STAGING_SUFFIX), 3)?;
+            if let Err(e) = remove_dir_retries(&with_suffix(slot, STAGING_SUFFIX), 3) {
+                first_err.get_or_insert(e);
+            }
         }
-        Ok(())
+        first_err.map_or(Ok(()), Err)
     }
 
     /// Unpack a fresh portable into [`Self::staging_dir`] via `unpack(dest)`. The live tree

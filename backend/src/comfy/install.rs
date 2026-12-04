@@ -237,8 +237,10 @@ pub fn extract_portable_core(
     // Exists before the short-folder name is derived from its real path.
     fs::create_dir_all(&base).map_err(|e| format!("failed to create {}: {e}", base.display()))?;
     let layout = PortableLayout::for_runtimes_dir(&base);
-    // A swap the app never finished puts the old tree back before anything looks at it.
-    layout.tidy()?;
+    // A swap the app never finished puts the old tree back before anything looks at it. A
+    // leftover it can't delete (still locked) only matters once a new tree has to go in, so
+    // it never fails an install that is already current.
+    let tidied = layout.tidy();
     let mut misplaced = false;
 
     let live = super::paths::find_portable_root(layout.extract_to())
@@ -278,6 +280,7 @@ pub fn extract_portable_core(
         );
     }
 
+    tidied?;
     // Hashing 2 GB takes a few seconds: once, and only when the archive is unpacked.
     super::paths::emit_progress(app, RuntimeStage::Extract, "Checking the ComfyUI download…");
     check_archive(&archive, portable_pin(kind).sha256)?;

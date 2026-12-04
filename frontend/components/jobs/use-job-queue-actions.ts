@@ -19,6 +19,8 @@ export function useJobQueueActions() {
   const jobQueue = useStudioStore((s) => s.jobQueue)
   const setJobQueue = useStudioStore((s) => s.setJobQueue)
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false)
+  // Nothing left to clear: drop the confirm, so it doesn't pop up again with the next job.
+  if (clearConfirmOpen && jobQueue.length === 0) setClearConfirmOpen(false)
 
   const waiting = jobQueue.filter((i) => i.status === "queued")
   const waitingIds = waiting.map((w) => w.jobId)

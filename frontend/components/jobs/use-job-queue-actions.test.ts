@@ -183,6 +183,20 @@ describe("useJobQueueActions", () => {
     expect(clearJobQueue).not.toHaveBeenCalled()
   })
 
+  it("the confirm forgets itself when the queue empties under it", () => {
+    const { result } = renderHook(() => useJobQueueActions())
+    act(() => result.current.requestClear())
+    expect(result.current.clearConfirmOpen).toBe(true)
+
+    // Every job ended while the confirm was up.
+    act(() => useStudioStore.setState({ jobQueue: [] }))
+    expect(result.current.clearConfirmOpen).toBe(false)
+
+    // The next job must not bring the old confirm back.
+    act(() => useStudioStore.setState({ jobQueue: [q({ jobId: "next" })] }))
+    expect(result.current.clearConfirmOpen).toBe(false)
+  })
+
   it("requestClear clears a lone waiting job at once", async () => {
     useStudioStore.setState({ jobQueue: [q({ jobId: "only" })] })
     const { result } = renderHook(() => useJobQueueActions())

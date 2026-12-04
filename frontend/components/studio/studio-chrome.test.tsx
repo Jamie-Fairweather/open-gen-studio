@@ -7,7 +7,11 @@ const { state, push } = vi.hoisted(() => ({
   state: {
     desktop: false,
     studioTab: "image",
-    downloadSnapshot: { active: null as unknown, queued: [] as unknown[] },
+    downloadSnapshot: {
+      active: null as unknown,
+      paused: [] as unknown[],
+      queued: [] as unknown[],
+    },
     unsavedEdits: false,
     setUnsavedEdits: vi.fn(),
   },
@@ -91,7 +95,11 @@ describe("StudioChrome", () => {
 
     state.desktop = true
     state.studioTab = "image"
-    state.downloadSnapshot = { active: null, queued: [{ id: "q1" }] }
+    state.downloadSnapshot = {
+      active: null,
+      paused: [],
+      queued: [{ id: "q1" }],
+    }
     rerender(
       <StudioChrome>
         <span>kid</span>
@@ -100,9 +108,23 @@ describe("StudioChrome", () => {
     expect(screen.getByLabelText("Download in progress")).toBeInTheDocument()
     expect(screen.getByText("Video")).toBeInTheDocument()
 
+    // A paused download still waits on the user, so the dot stays.
+    state.downloadSnapshot = {
+      active: null,
+      paused: [{ id: "p1" }],
+      queued: [],
+    }
+    rerender(
+      <StudioChrome>
+        <span>kid</span>
+      </StudioChrome>
+    )
+    expect(screen.getByLabelText("Download in progress")).toBeInTheDocument()
+
     state.studioTab = "tools"
     state.downloadSnapshot = {
       active: { id: "d1" },
+      paused: [],
       queued: [],
     }
     rerender(
@@ -128,7 +150,7 @@ describe("StudioChrome", () => {
   it("asks before a tab switch drops unsaved edits", async () => {
     state.desktop = true
     state.studioTab = "creator"
-    state.downloadSnapshot = { active: null, queued: [] }
+    state.downloadSnapshot = { active: null, paused: [], queued: [] }
 
     render(
       <StudioChrome>

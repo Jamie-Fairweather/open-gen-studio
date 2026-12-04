@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import { render, screen } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import type { DownloadJobView, DownloadSnapshot } from "@/lib/host"
 import { DownloadsPanel } from "./downloads-panel"
 
@@ -28,6 +29,7 @@ function job(partial: Partial<DownloadJobView> = {}): DownloadJobView {
     activeLabel: null,
     downloaded: 1,
     total: 10,
+    providers: [],
     ...partial,
   }
 }
@@ -36,7 +38,7 @@ describe("DownloadsPanel", () => {
   it("empty state has no blueprint CTA", () => {
     render(
       <DownloadsPanel
-        snapshot={{ active: null, queued: [], history: [] }}
+        snapshot={{ active: null, paused: [], queued: [], history: [] }}
         onPause={() => {}}
         onResume={() => {}}
         onCancel={() => {}}
@@ -54,6 +56,7 @@ describe("DownloadsPanel", () => {
   it("status lines for active/queued/history combinations", () => {
     const snap = (s: Partial<DownloadSnapshot>): DownloadSnapshot => ({
       active: null,
+      paused: [],
       queued: [],
       history: [],
       ...s,
@@ -72,16 +75,27 @@ describe("DownloadsPanel", () => {
     rerender(
       <DownloadsPanel
         snapshot={snap({
-          active: job({
-            status: "paused",
-            steps: [{ ...job().steps[0]!, status: "paused" }],
-          }),
+          active: job(),
+          paused: [job({ id: "p1", status: "paused" })],
           queued: [job({ id: "q1", status: "queued" })],
         })}
         {...handlers}
       />
     )
-    expect(screen.getByText(/Paused · 1 waiting/)).toBeTruthy()
+    expect(screen.getByText("Transferring · 1 waiting · 1 paused")).toBeTruthy()
+
+    rerender(
+      <DownloadsPanel
+        snapshot={snap({
+          paused: [
+            job({ id: "p1", status: "paused" }),
+            job({ id: "p2", status: "paused" }),
+          ],
+        })}
+        {...handlers}
+      />
+    )
+    expect(screen.getByText("2 paused")).toBeTruthy()
 
     rerender(
       <DownloadsPanel
@@ -152,29 +166,18 @@ describe("DownloadsPanel", () => {
     )
     expect(screen.getByText("Transferring")).toBeTruthy()
 
+    // INSTALL-22: no bytes for a while reads as stalled, with no frozen speed or ETA.
     rerender(
       <DownloadsPanel
-        snapshot={snap({
-          active: job({
-            status: "paused",
-            steps: [
-              {
-                id: "s",
-                idx: 0,
-                stepKind: "http",
-                label: "File",
-                status: "paused",
-                bytesDone: 1,
-                bytesTotal: 10,
-                error: null,
-              },
-            ],
-          }),
-        })}
+        snapshot={snap({ active: job() })}
+        speedBps={5 * 1024 * 1024}
+        stalled
         {...handlers}
       />
     )
-    expect(screen.getByText("Paused")).toBeTruthy()
+    expect(screen.getByText("Stalled")).toBeTruthy()
+    expect(screen.getByText(/stalled, waiting for data/)).toBeTruthy()
+    expect(screen.queryByText(/ETA/)).toBeNull()
 
     rerender(
       <DownloadsPanel
@@ -199,5 +202,71 @@ describe("DownloadsPanel", () => {
       />
     )
     expect(screen.getAllByText(/Extract…/).length).toBeGreaterThan(0)
+  })
+
+  it("keeps every paused job visible next to the running one (DL-4)", async () => {
+    const user = userEvent.setup()
+    const handlers = {
+      onPause: vi.fn(),
+      onResume: vi.fn(),
+      onCancel: vi.fn(),
+    }
+    render(
+      <DownloadsPanel
+        snapshot={{
+          // A was paused, so B started; C was paused before it ran.
+          active: job({ id: "b", title: "Bravo" }),
+          paused: [
+            job({ id: "a", title: "Alpha", status: "paused" }),
+            job({ id: "c", title: "Charlie", status: "paused" }),
+          ],
+          queued: [job({ id: "d", title: "Delta", status: "queued" })],
+          history: [],
+        }}
+        {...handlers}
+      />
+    )
+    for (const title of ["Bravo", "Alpha", "Charlie", "Delta"]) {
+      expect(screen.getByText(new RegExp(title))).toBeTruthy()
+    }
+    // B's own controls show, and each paused job can be resumed.
+    await user.click(screen.getByRole("button", { name: /Pause/ }))
+    expect(handlers.onPause).toHaveBeenCalledWith("b")
+    const resumes = screen.getAllByRole("button", { name: /Resume/ })
+    expect(resumes).toHaveLength(2)
+    await user.click(resumes[1]!)
+    expect(handlers.onResume).toHaveBeenCalledWith("c")
+  })
+
+  it("offers Retry on failed and cancelled history rows, and Clear finished", async () => {
+    const user = userEvent.setup()
+    const onRetry = vi.fn()
+    const onClearHistory = vi.fn()
+    const failed = job({ id: "f", title: "Flux", status: "error", error: "x" })
+    render(
+      <DownloadsPanel
+        snapshot={{
+          active: null,
+          paused: [],
+          queued: [],
+          history: [
+            job({ id: "ok", title: "Done one", status: "done" }),
+            failed,
+            job({ id: "c", title: "Stopped", status: "cancelled" }),
+          ],
+        }}
+        onPause={vi.fn()}
+        onResume={vi.fn()}
+        onCancel={vi.fn()}
+        onRetry={onRetry}
+        onClearHistory={onClearHistory}
+      />
+    )
+    expect(screen.queryByRole("button", { name: "Retry Done one" })).toBeNull()
+    expect(screen.getByRole("button", { name: "Retry Stopped" })).toBeTruthy()
+    await user.click(screen.getByRole("button", { name: "Retry Flux" }))
+    expect(onRetry).toHaveBeenCalledWith(failed)
+    await user.click(screen.getByRole("button", { name: "Clear finished" }))
+    expect(onClearHistory).toHaveBeenCalled()
   })
 })

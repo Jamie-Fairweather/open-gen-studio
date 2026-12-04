@@ -41,6 +41,7 @@ export {
 } from "./snapshot"
 export {
   blueprintIdFromJobKey,
+  catalogRowFromJob,
   isCivitaiUrl,
   isPromptToolsJobKey,
   loraKeyFromJobKey,

@@ -1,7 +1,7 @@
 "use client"
 
 import type { ReactNode } from "react"
-import type { DownloadSnapshot } from "@/lib/host"
+import type { DownloadJobView, DownloadSnapshot } from "@/lib/host"
 import {
   StudioPanel,
   StudioPanelBody,
@@ -16,6 +16,8 @@ type DownloadsPanelProps = {
   snapshot: DownloadSnapshot
   /** Smoothed bytes/sec for the active transfer (0 when unknown). */
   speedBps?: number
+  /** No bytes have arrived for a while: show "stalled" instead of speed and ETA. */
+  stalled?: boolean
   /** Live status line for non-transfer steps (e.g. extract progress). */
   activeDetail?: string | null
   /** Optional notice above the queue (e.g. missing provider keys). */
@@ -23,49 +25,72 @@ type DownloadsPanelProps = {
   onPause: (jobId: string) => void
   onResume: (jobId: string) => void
   onCancel: (jobId: string) => void
+  /** Start a failed or cancelled job again (Retry in history). */
+  onRetry?: (job: DownloadJobView) => void
+  /** Drop every finished job from history. */
+  onClearHistory?: () => void
 }
 
-/** Downloads tab: active transfer, queue, and recent history. */
+/**
+ * The header line: what runs now, then how many wait and how many are paused, else how
+ * many finished recently.
+ */
+export function downloadsStatusLine({
+  snapshot,
+  activeDetail = null,
+  stalled = false,
+}: {
+  snapshot: DownloadSnapshot
+  activeDetail?: string | null
+  stalled?: boolean
+}): string {
+  const { active, paused, queued, history } = snapshot
+  const parts: string[] = []
+  if (active) {
+    const step = active.steps.find(
+      (s) => s.status === "running" || s.status === "paused"
+    )
+    parts.push(
+      step?.stepKind === "http"
+        ? stalled
+          ? "Stalled"
+          : "Transferring"
+        : activeDetail?.trim() || (step ? `${step.label}…` : "Working…")
+    )
+  }
+  if (queued.length > 0) parts.push(`${queued.length} waiting`)
+  if (paused.length > 0) parts.push(`${paused.length} paused`)
+  if (parts.length > 0) return parts.join(" · ")
+  return history.length > 0 ? `${history.length} recent` : "Idle"
+}
+
+/** Downloads tab: the running transfer, paused and waiting jobs, and recent history. */
 export function DownloadsPanel({
   snapshot,
   speedBps = 0,
+  stalled = false,
   activeDetail = null,
   banner = null,
   onPause,
   onResume,
   onCancel,
+  onRetry,
+  onClearHistory,
 }: DownloadsPanelProps) {
-  const active = snapshot.active
-  const queued = snapshot.queued
-  const history = snapshot.history
-  const empty = !active && queued.length === 0 && history.length === 0
+  const { active, paused, queued, history } = snapshot
+  const empty =
+    !active &&
+    paused.length === 0 &&
+    queued.length === 0 &&
+    history.length === 0
   const pendingCount = (active ? 1 : 0) + queued.length
-
-  const activeStep = active?.steps.find(
-    (s) => s.status === "running" || s.status === "paused"
-  )
-  const isTransfer = activeStep?.stepKind === "http"
-  const workLabel =
-    activeDetail?.trim() ||
-    (activeStep ? `${activeStep.label}…` : null) ||
-    "Working…"
-  const statusLine = active
-    ? queued.length > 0
-      ? `${isTransfer ? (active.status === "paused" ? "Paused" : "Transferring") : workLabel} · ${queued.length} waiting`
-      : active.status === "paused"
-        ? "Paused"
-        : isTransfer
-          ? "Transferring"
-          : workLabel
-    : queued.length > 0
-      ? `${queued.length} waiting`
-      : history.length > 0
-        ? `${history.length} recent`
-        : "Idle"
 
   return (
     <StudioPanel>
-      <StudioPanelHeader title="Downloads" description={statusLine} />
+      <StudioPanelHeader
+        title="Downloads"
+        description={downloadsStatusLine({ snapshot, activeDetail, stalled })}
+      />
 
       <StudioPanelBody>
         {banner}
@@ -103,18 +128,24 @@ export function DownloadsPanel({
                 active={active}
                 pendingCount={pendingCount}
                 speedBps={speedBps}
+                stalled={stalled}
                 activeDetail={activeDetail}
                 onPause={onPause}
                 onResume={onResume}
                 onCancel={onCancel}
               />
             ) : null}
+            {/* Paused first: they only move again when the user resumes them. */}
             <DownloadQueueList
-              queued={queued}
+              queued={[...paused, ...queued]}
               onResume={onResume}
               onCancel={onCancel}
             />
-            <DownloadHistoryList history={history} />
+            <DownloadHistoryList
+              history={history}
+              onRetry={onRetry}
+              onClear={onClearHistory}
+            />
           </ul>
         )}
       </StudioPanelBody>

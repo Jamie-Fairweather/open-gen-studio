@@ -84,6 +84,7 @@ function dl(partial: Partial<DownloadJobView> = {}): DownloadJobView {
     activeLabel: null,
     downloaded: 50,
     total: 100,
+    providers: [],
     ...partial,
   }
 }
@@ -95,7 +96,7 @@ describe("ToolModelGate", () => {
     beginPromptToolsInstall.mockReset().mockResolvedValue(undefined)
     notifyError.mockReset()
     useStudioStore.setState({
-      downloadSnapshot: { active: null, queued: [], history: [] },
+      downloadSnapshot: { active: null, paused: [], queued: [], history: [] },
       downloadSpeedBps: 100_000,
       beginPromptToolsInstall: (
         ...a: Parameters<typeof beginPromptToolsInstall>
@@ -188,7 +189,7 @@ describe("ToolModelGate", () => {
       } as PromptToolWeightInfo,
     ])
     useStudioStore.setState({
-      downloadSnapshot: { active: dl(), queued: [], history: [] },
+      downloadSnapshot: { active: dl(), paused: [], queued: [], history: [] },
       downloadSpeedBps: 100_000,
       beginPromptToolsInstall,
     } as never)
@@ -224,6 +225,7 @@ describe("ToolModelGate", () => {
             total: null,
             downloaded: 0,
           }),
+          paused: [],
           queued: [],
           history: [],
         },
@@ -239,6 +241,7 @@ describe("ToolModelGate", () => {
     useStudioStore.setState({
       downloadSnapshot: {
         active: null,
+        paused: [],
         queued: [dl({ id: "q1", status: "queued" })],
         history: [],
       },
@@ -253,6 +256,7 @@ describe("ToolModelGate", () => {
     // preparing / working / step statuses + jobPct from step bytes
     useStudioStore.setState({
       downloadSnapshot: {
+        paused: [],
         active: dl({
           total: null,
           downloaded: 0,
@@ -302,6 +306,7 @@ describe("ToolModelGate", () => {
       useStudioStore.setState({
         downloadSnapshot: {
           active: null,
+          paused: [],
           queued: [],
           history: [{ ...dl({ id: "done", status: "done" }) }],
         },
@@ -323,7 +328,7 @@ describe("ToolModelGate", () => {
       } as PromptToolWeightInfo,
     ])
     useStudioStore.setState({
-      downloadSnapshot: { active: dl(), queued: [], history: [] },
+      downloadSnapshot: { active: dl(), paused: [], queued: [], history: [] },
     })
     render(
       <ToolModelGate providerId="qwenvl" toolLabel="Tip">
@@ -336,6 +341,7 @@ describe("ToolModelGate", () => {
       useStudioStore.setState({
         downloadSnapshot: {
           active: null,
+          paused: [],
           queued: [],
           history: [
             dl({ id: "d1", status: "error", error: "Checksum mismatch" }),
@@ -368,6 +374,7 @@ describe("ToolModelGate", () => {
     useStudioStore.setState({
       downloadSnapshot: {
         active: null,
+        paused: [],
         queued: [],
         history: [dl({ status: "error", error: null })],
       },
@@ -385,6 +392,7 @@ describe("ToolModelGate", () => {
     useStudioStore.setState({
       downloadSnapshot: {
         active: null,
+        paused: [],
         queued: [],
         history: [
           dl({ id: "c", status: "cancelled" }),
@@ -414,7 +422,7 @@ describe("ToolModelGate", () => {
     pauseDownload.mockRejectedValueOnce(new Error("pause no"))
     cancelDownload.mockRejectedValueOnce(new Error("cancel no"))
     useStudioStore.setState({
-      downloadSnapshot: { active: dl(), queued: [], history: [] },
+      downloadSnapshot: { active: dl(), paused: [], queued: [], history: [] },
     })
     render(
       <ToolModelGate providerId="qwenvl" toolLabel="Tip">
@@ -436,6 +444,7 @@ describe("ToolModelGate", () => {
       useStudioStore.setState({
         downloadSnapshot: {
           active: dl({ status: "paused" }),
+          paused: [],
           queued: [],
           history: [],
         },
@@ -489,6 +498,7 @@ describe("ToolModelGate", () => {
             },
           ],
         }),
+        paused: [],
         queued: [],
         history: [],
       },

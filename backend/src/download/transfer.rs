@@ -7,14 +7,14 @@ use super::local::{
 };
 use crate::providers;
 use reqwest::header::{
-    HeaderMap, CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_RANGE, LAST_MODIFIED, RANGE,
+    HeaderMap, CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_RANGE, LAST_MODIFIED, RANGE, RETRY_AFTER,
 };
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tauri::AppHandle;
@@ -113,9 +113,36 @@ fn read_part_meta(dest: &Path) -> Option<PartMeta> {
     serde_json::from_slice(&raw).ok()
 }
 
-fn write_part_meta(dest: &Path, meta: &PartMeta) -> Result<(), String> {
-    let raw = serde_json::to_vec(meta).map_err(|e| e.to_string())?;
-    fs::write(part_meta_path(dest), raw).map_err(|e| e.to_string())
+fn write_part_meta(dest: &Path, meta: &PartMeta) -> io::Result<()> {
+    let raw = serde_json::to_vec(meta).map_err(io::Error::other)?;
+    fs::write(part_meta_path(dest), raw)
+}
+
+/// True when a write failed because the drive (or the user's quota on it) is full.
+fn is_disk_full(err: &io::Error) -> bool {
+    // Windows' ERROR_DISK_FULL (os error 112) and Unix's ENOSPC both read as StorageFull.
+    matches!(
+        err.kind(),
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
+    )
+}
+
+/// What to say when writing the download of `dest` failed. A full drive gets a plain message,
+/// and its `.part` is deleted to give the space back (call with the file closed).
+fn write_failed(dest: &Path, err: &io::Error) -> String {
+    if !is_disk_full(err) {
+        return err.to_string();
+    }
+    discard_part(dest);
+    let name = dest
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    format!(
+        "Your disk is full, so the download of {name} stopped and its partial file was \
+         removed. Free up some space (or move your data folder to a bigger drive in \
+         Settings), then press Retry."
+    )
 }
 
 /// Delete a `.part` and its sidecar so the next attempt starts from zero.
@@ -146,7 +173,15 @@ pub(crate) enum TransferError {
     /// The `.part` can't be continued: the server answered 416, started its body at a
     /// different byte, or served a different version of the file. Discard it and start over.
     StalePartial(String),
-    /// Paused, cancelled, or any other failure: network, HTTP status, or failed checks.
+    /// The network let the transfer down: the connection failed or dropped, a read stalled,
+    /// or the server was busy (HTTP 408, 429 or 5xx). The `.part` is kept, so trying again
+    /// resumes it.
+    Network {
+        message: String,
+        /// How long the server asked us to wait (`Retry-After`), when it said.
+        retry_after: Option<Duration>,
+    },
+    /// Paused, cancelled, or any other failure: HTTP status, the disk, or failed checks.
     Step(StepError),
 }
 
@@ -154,8 +189,73 @@ impl From<TransferError> for StepError {
     fn from(err: TransferError) -> Self {
         match err {
             TransferError::StalePartial(msg) => StepError::Failed(msg),
+            TransferError::Network { message, .. } => StepError::Failed(message),
             TransferError::Step(err) => err,
         }
+    }
+}
+
+/// How a transfer the network broke is tried again. Each try resumes from the `.part`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RetryPolicy {
+    /// Tries after the first one. The count starts over whenever a try got further than any
+    /// before it, so a long download survives many separate blips.
+    pub retries: u32,
+    /// Wait before the first retry; it doubles each time, up to `max_delay`.
+    pub first_delay: Duration,
+    /// Longest wait between tries, also the cap on a server's `Retry-After`.
+    pub max_delay: Duration,
+}
+
+impl RetryPolicy {
+    /// For model and runtime downloads: about two minutes of retries before giving up.
+    pub(crate) const DOWNLOADS: Self = Self {
+        retries: 6,
+        first_delay: Duration::from_secs(2),
+        max_delay: Duration::from_secs(60),
+    };
+
+    /// No retries: the first network failure is final.
+    #[cfg(test)]
+    pub(crate) const NEVER: Self = Self {
+        retries: 0,
+        first_delay: Duration::ZERO,
+        max_delay: Duration::ZERO,
+    };
+
+    /// Wait before retry number `attempt` (1-based).
+    fn delay(&self, attempt: u32) -> Duration {
+        let factor = 2u32.saturating_pow(attempt.saturating_sub(1));
+        self.first_delay.saturating_mul(factor).min(self.max_delay)
+    }
+}
+
+/// HTTP statuses that mean "try again later" rather than "no".
+fn is_retryable_status(status: StatusCode) -> bool {
+    matches!(
+        status,
+        StatusCode::REQUEST_TIMEOUT
+            | StatusCode::TOO_MANY_REQUESTS
+            | StatusCode::INTERNAL_SERVER_ERROR
+            | StatusCode::BAD_GATEWAY
+            | StatusCode::SERVICE_UNAVAILABLE
+            | StatusCode::GATEWAY_TIMEOUT
+    )
+}
+
+/// A `Retry-After` given in seconds (the date form is rare and ignored).
+fn retry_after(headers: &HeaderMap) -> Option<Duration> {
+    header_str(headers, RETRY_AFTER)?
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .map(Duration::from_secs)
+}
+
+fn network(message: impl Into<String>, retry_after: Option<Duration>) -> TransferError {
+    TransferError::Network {
+        message: message.into(),
+        retry_after,
     }
 }
 
@@ -217,6 +317,7 @@ pub fn download_file(
         dest,
         expected_sha256,
         &mut AppHooks { app, control },
+        RetryPolicy::DOWNLOADS,
     )?;
     // Only reached after the `.part` passed its checks and was renamed into place.
     crate::model_assets::record_download(app, url, dest, expected_sha256)?;
@@ -235,7 +336,9 @@ pub fn already_downloaded(url: &str, dest: &Path, expected_sha256: Option<&str>)
 }
 
 /// [`download_file`] without the app: `source_url` identifies the file for resume,
-/// `url` is the resolved HTTP URL. A stale partial is discarded and fetched again once.
+/// `url` is the resolved HTTP URL. A stale partial is discarded and fetched again once. A
+/// network failure is tried again per `retry`, resuming from the `.part`; pause and cancel
+/// still work while it waits.
 pub(crate) fn fetch_to(
     client: &reqwest::blocking::Client,
     source_url: &str,
@@ -243,18 +346,102 @@ pub(crate) fn fetch_to(
     dest: &Path,
     expected_sha256: Option<&str>,
     hooks: &mut dyn TransferHooks,
+    retry: RetryPolicy,
 ) -> Result<(), StepError> {
-    match fetch_once(client, source_url, url, dest, expected_sha256, hooks, true) {
-        Err(TransferError::StalePartial(reason)) => {
-            log::info!(
-                "download: restarting {} from zero ({reason})",
-                dest.display()
-            );
-            discard_part(dest);
-            fetch_once(client, source_url, url, dest, expected_sha256, hooks, false)
-                .map_err(StepError::from)
+    let mut allow_resume = true;
+    let mut restarted = false;
+    let mut failures = 0u32;
+    let mut furthest = local_file_len(&part_path(dest)).unwrap_or(0);
+    loop {
+        match fetch_once(
+            client,
+            source_url,
+            url,
+            dest,
+            expected_sha256,
+            hooks,
+            allow_resume,
+        ) {
+            Err(TransferError::StalePartial(reason)) if !restarted => {
+                log::info!(
+                    "download: restarting {} from zero ({reason})",
+                    dest.display()
+                );
+                discard_part(dest);
+                restarted = true;
+                allow_resume = false;
+            }
+            Err(TransferError::Network {
+                message,
+                retry_after,
+            }) => {
+                let reached = local_file_len(&part_path(dest)).unwrap_or(0);
+                if reached > furthest {
+                    furthest = reached;
+                    failures = 0;
+                }
+                failures += 1;
+                let shown = providers::redact(&message);
+                if failures > retry.retries {
+                    hooks.progress(DownloadProgress {
+                        url: providers::redact(url),
+                        dest: dest.display().to_string(),
+                        downloaded: reached,
+                        total: None,
+                        status: DownloadProgressStatus::Failed,
+                        error: Some(shown),
+                    });
+                    return Err(StepError::Failed(message));
+                }
+                let wait = retry_after
+                    .unwrap_or_else(|| retry.delay(failures))
+                    .min(retry.max_delay);
+                log::warn!(
+                    "download: {shown}; trying again in {}s ({failures}/{})",
+                    wait.as_secs(),
+                    retry.retries
+                );
+                wait_before_retry(hooks, dest, url, reached, wait)?;
+                allow_resume = true;
+            }
+            other => return other.map_err(StepError::from),
         }
-        other => other.map_err(StepError::from),
+    }
+}
+
+/// Sleep `wait` before trying again, checking for pause and cancel as a transfer does. A
+/// cancel deletes the `.part`; a pause keeps it.
+fn wait_before_retry(
+    hooks: &mut dyn TransferHooks,
+    dest: &Path,
+    url: &str,
+    downloaded: u64,
+    wait: Duration,
+) -> Result<(), StepError> {
+    let until = Instant::now() + wait;
+    loop {
+        if let Err(stop) = hooks.check() {
+            let status = if stop == StepError::Cancelled {
+                discard_part(dest);
+                DownloadProgressStatus::Cancelled
+            } else {
+                DownloadProgressStatus::Paused
+            };
+            hooks.progress(DownloadProgress {
+                url: providers::redact(url),
+                dest: dest.display().to_string(),
+                downloaded,
+                total: None,
+                status,
+                error: None,
+            });
+            return Err(stop);
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(());
+        }
+        std::thread::sleep(left.min(Duration::from_millis(200)));
     }
 }
 
@@ -274,7 +461,7 @@ fn fetch_once(
     use TransferError::StalePartial;
 
     if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent).map_err(|e| failed(e.to_string()))?;
+        fs::create_dir_all(parent).map_err(|e| failed(write_failed(dest, &e)))?;
     }
     let part = part_path(dest);
     let source = providers::sanitize_url_for_storage(source_url);
@@ -296,7 +483,14 @@ fn fetch_once(
             request = request.header(IF_RANGE, validator);
         }
     }
-    let mut response = request.send().map_err(|e| failed(e.to_string()))?;
+    let mut response = request.send().map_err(|e| {
+        if e.is_builder() {
+            failed(e.to_string())
+        } else {
+            // Couldn't connect, or the connection dropped / timed out before a reply.
+            network(e.to_string(), None)
+        }
+    })?;
     let status = response.status();
 
     let mut transfer = Transfer {
@@ -323,7 +517,12 @@ fn fetch_once(
     }
 
     if !status.is_success() {
-        return Err(failed(http_status_error(status, url)));
+        let message = http_status_error(status, url);
+        return Err(if is_retryable_status(status) {
+            network(message, retry_after(response.headers()))
+        } else {
+            failed(message)
+        });
     }
 
     // HF (and others) often return 200 text/html for login / gate pages.
@@ -360,15 +559,18 @@ fn fetch_once(
         OpenOptions::new()
             .append(true)
             .open(&part)
-            .map_err(|e| failed(e.to_string()))?
+            .map_err(|e| failed(write_failed(dest, &e)))?
     } else {
         // Fresh download, or the server sent the whole file because it changed
         // (If-Range mismatch) or ignores ranges: start from zero.
         transfer.downloaded = 0;
         transfer.total = response.content_length();
-        let file = File::create(&part).map_err(|e| failed(e.to_string()))?;
-        write_part_meta(dest, &PartMeta::from_headers(&source, response.headers()))
-            .map_err(failed)?;
+        let file = File::create(&part).map_err(|e| failed(write_failed(dest, &e)))?;
+        if let Err(e) = write_part_meta(dest, &PartMeta::from_headers(&source, response.headers()))
+        {
+            drop(file);
+            return Err(failed(write_failed(dest, &e)));
+        }
         file
     };
 
@@ -389,15 +591,19 @@ fn fetch_once(
             transfer.emit(status, None);
             return Err(TransferError::Step(stop));
         }
-        // A dropped connection keeps the part, so the next attempt resumes.
-        let n = response
-            .read(&mut buf)
-            .map_err(|e| transfer.fail(e.to_string()))?;
+        // A dropped or stalled connection keeps the part, so the retry resumes it.
+        let n = match response.read(&mut buf) {
+            Ok(n) => n,
+            Err(e) => return Err(network(e.to_string(), None)),
+        };
         if n == 0 {
             break;
         }
-        file.write_all(&buf[..n])
-            .map_err(|e| transfer.fail(e.to_string()))?;
+        if let Err(e) = file.write_all(&buf[..n]) {
+            // Closed first: Windows can't delete a file that is still open.
+            drop(file);
+            return Err(transfer.fail(write_failed(dest, &e)));
+        }
         transfer.downloaded += n as u64;
 
         if last_emit.elapsed() >= Duration::from_millis(300) {
@@ -405,8 +611,11 @@ fn fetch_once(
             last_emit = Instant::now();
         }
     }
-    file.sync_all().map_err(|e| transfer.fail(e.to_string()))?;
+    let synced = file.sync_all();
     drop(file);
+    if let Err(e) = synced {
+        return Err(transfer.fail(write_failed(dest, &e)));
+    }
     transfer.finish(expected_sha256)
 }
 
@@ -517,6 +726,11 @@ mod tests {
         always_416: bool,
         /// Claim a different first byte in `Content-Range` than was asked for.
         wrong_range_start: bool,
+        /// Answer this many more requests with 503 + `Retry-After: 0`.
+        busy_left: u32,
+        /// Cut this many more replies off after `drop_after` body bytes.
+        drops_left: u32,
+        drop_after: usize,
         /// `(Range, If-Range)` headers of each request received.
         requests: Vec<(Option<String>, Option<String>)>,
     }
@@ -536,6 +750,9 @@ mod tests {
                 honor_if_range: true,
                 always_416: false,
                 wrong_range_start: false,
+                busy_left: 0,
+                drops_left: 0,
+                drop_after: 0,
                 requests: Vec::new(),
             }));
             let shared = state.clone();
@@ -577,10 +794,17 @@ mod tests {
             }
         }
 
-        let (head, body) = {
+        let (head, mut body) = {
             let mut s = state.lock().unwrap();
             s.requests.push((range.clone(), if_range.clone()));
-            if request_line.contains("/missing") {
+            if s.busy_left > 0 {
+                s.busy_left -= 1;
+                (
+                    "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 0\r\nContent-Length: 0\r\n"
+                        .to_string(),
+                    Vec::new(),
+                )
+            } else if request_line.contains("/missing") {
                 (
                     "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n".to_string(),
                     Vec::new(),
@@ -622,6 +846,14 @@ mod tests {
                 }
             }
         };
+        {
+            let mut s = state.lock().unwrap();
+            if s.drops_left > 0 && body.len() > s.drop_after {
+                // The headers promise the whole body; the connection then drops mid-way.
+                s.drops_left -= 1;
+                body.truncate(s.drop_after);
+            }
+        }
         let mut stream = stream;
         stream.write_all(head.as_bytes())?;
         stream.write_all(b"Connection: close\r\n\r\n")?;
@@ -702,8 +934,15 @@ mod tests {
         sha: Option<&str>,
         hooks: &mut TestHooks,
     ) -> Result<(), StepError> {
-        fetch_to(&client(), url, url, dest, sha, hooks)
+        fetch_to(&client(), url, url, dest, sha, hooks, RetryPolicy::NEVER)
     }
+
+    /// Retries without real waits.
+    const QUICK_RETRY: RetryPolicy = RetryPolicy {
+        retries: 3,
+        first_delay: Duration::from_millis(1),
+        max_delay: Duration::from_millis(5),
+    };
 
     /// Leave a paused `.part` holding the first chunks of `url`.
     fn pause_partway(url: &str, dest: &Path) -> u64 {
@@ -992,5 +1231,158 @@ mod tests {
                 .join("loras")
                 .join("x.safetensors.part.json")
         );
+    }
+
+    fn retry_fetch(url: &str, dest: &Path, hooks: &mut TestHooks) -> Result<(), StepError> {
+        fetch_to(&client(), url, url, dest, None, hooks, QUICK_RETRY)
+    }
+
+    #[test]
+    fn a_dropped_connection_is_retried_and_resumes() {
+        let server = TestServer::start(body(SIZE, 20), "v1");
+        {
+            let mut s = server.state.lock().unwrap();
+            s.drops_left = 2;
+            s.drop_after = 256 * 1024;
+        }
+        let dir = temp_dir("drop");
+        let dest = dir.join("model.bin");
+        let mut hooks = TestHooks::new();
+        retry_fetch(&server.url("model.bin"), &dest, &mut hooks).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), body(SIZE, 20));
+        let requests = server.requests();
+        assert_eq!(requests.len(), 3, "two drops, then the rest");
+        assert_eq!(requests[0].0, None);
+        assert_eq!(requests[1].0.as_deref(), Some("bytes=262144-"), "resumed");
+        assert_eq!(requests[2].0.as_deref(), Some("bytes=524288-"), "resumed");
+        assert!(
+            hooks
+                .events
+                .iter()
+                .all(|e| e.status != DownloadProgressStatus::Failed),
+            "a retried blip never reads as failed"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_busy_server_is_retried_then_the_download_fails() {
+        let server = TestServer::start(body(1024, 21), "v1");
+        server.state.lock().unwrap().busy_left = 2;
+        let dir = temp_dir("busy-ok");
+        let dest = dir.join("model.bin");
+        retry_fetch(&server.url("model.bin"), &dest, &mut TestHooks::new()).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), body(1024, 21));
+        assert_eq!(server.requests().len(), 3);
+
+        server.state.lock().unwrap().busy_left = 100;
+        let dest = dir.join("other.bin");
+        let mut hooks = TestHooks::new();
+        let err = retry_fetch(&server.url("other.bin"), &dest, &mut hooks).unwrap_err();
+        assert!(
+            matches!(&err, StepError::Failed(m) if m.contains("503")),
+            "{err:?}"
+        );
+        assert_eq!(server.requests().len(), 3 + 4, "one try and three retries");
+        let last = hooks.events.last().unwrap();
+        assert_eq!(last.status, DownloadProgressStatus::Failed);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_missing_file_is_not_retried() {
+        let server = TestServer::start(body(1024, 22), "v1");
+        let dir = temp_dir("missing");
+        let dest = dir.join("model.bin");
+        let err = retry_fetch(&server.url("missing"), &dest, &mut TestHooks::new()).unwrap_err();
+        assert!(matches!(err, StepError::Failed(_)));
+        assert_eq!(server.requests().len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pause_or_cancel_while_waiting_to_retry_stops_at_once() {
+        let dir = temp_dir("retry-wait");
+        let dest = dir.join("model.bin");
+        for (stop, kept, status) in [
+            (StepError::Paused, true, DownloadProgressStatus::Paused),
+            (
+                StepError::Cancelled,
+                false,
+                DownloadProgressStatus::Cancelled,
+            ),
+        ] {
+            fs::write(part_path(&dest), b"partial").unwrap();
+            let mut hooks = TestHooks::stopping(stop.clone(), 0);
+            let started = Instant::now();
+            let err = wait_before_retry(
+                &mut hooks,
+                &dest,
+                "http://x/model.bin",
+                7,
+                Duration::from_secs(30),
+            )
+            .unwrap_err();
+            assert_eq!(err, stop);
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "didn't sit out the wait"
+            );
+            assert_eq!(part_path(&dest).exists(), kept);
+            let last = hooks.events.last().unwrap();
+            assert_eq!((last.status, last.downloaded), (status, 7));
+        }
+        // Nothing asked: it waits the time out and carries on.
+        let mut hooks = TestHooks::new();
+        wait_before_retry(&mut hooks, &dest, "u", 0, Duration::from_millis(5)).unwrap();
+        assert!(hooks.events.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn retry_waits_double_up_to_the_cap() {
+        let p = RetryPolicy {
+            retries: 6,
+            first_delay: Duration::from_secs(2),
+            max_delay: Duration::from_secs(10),
+        };
+        let waits: Vec<u64> = (1..=5).map(|n| p.delay(n).as_secs()).collect();
+        assert_eq!(waits, [2, 4, 8, 10, 10]);
+        assert!(is_retryable_status(StatusCode::TOO_MANY_REQUESTS));
+        assert!(is_retryable_status(StatusCode::BAD_GATEWAY));
+        assert!(!is_retryable_status(StatusCode::NOT_FOUND));
+        assert!(!is_retryable_status(StatusCode::UNAUTHORIZED));
+    }
+
+    #[test]
+    fn a_full_disk_gives_a_plain_message_and_frees_the_part() {
+        let dir = temp_dir("disk-full");
+        let dest = dir.join("flux.safetensors");
+        fs::write(part_path(&dest), b"partial").unwrap();
+        fs::write(part_meta_path(&dest), b"{}").unwrap();
+
+        let full = io::Error::from(io::ErrorKind::StorageFull);
+        let msg = write_failed(&dest, &full);
+        assert!(msg.contains("disk is full"), "{msg}");
+        assert!(msg.contains("flux.safetensors"), "{msg}");
+        assert!(!msg.contains("os error"), "{msg}");
+        assert!(!part_path(&dest).exists());
+        assert!(!part_meta_path(&dest).exists());
+
+        // Any other write error is passed on, and the partial stays for a resume.
+        fs::write(part_path(&dest), b"partial").unwrap();
+        let other = io::Error::from(io::ErrorKind::PermissionDenied);
+        assert_eq!(write_failed(&dest, &other), other.to_string());
+        assert!(part_path(&dest).exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_disk_full_errors_count_as_full() {
+        // ERROR_DISK_FULL, ERROR_HANDLE_DISK_FULL.
+        assert!(is_disk_full(&io::Error::from_raw_os_error(112)));
+        assert!(is_disk_full(&io::Error::from_raw_os_error(39)));
+        assert!(!is_disk_full(&io::Error::from_raw_os_error(5)));
     }
 }

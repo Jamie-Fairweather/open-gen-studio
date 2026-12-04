@@ -8,6 +8,7 @@ const host = await vi.hoisted(async () => {
     listSettings: vi.fn<HostFns["listSettings"]>(async () => ({})),
     listDownloads: vi.fn<HostFns["listDownloads"]>(async () => ({
       active: null,
+      paused: [],
       queued: [],
       history: [],
     })),
@@ -99,12 +100,14 @@ describe("canAutoStartComfy", () => {
     expect(
       canAutoStartComfy([comfy()], {
         active: { kind: "runtime" },
+        paused: [],
         queued: [],
       })
     ).toBe(false)
     expect(
       canAutoStartComfy([comfy()], {
         active: null,
+        paused: [],
         queued: [{ kind: "runtime" }],
       })
     ).toBe(false)
@@ -114,6 +117,7 @@ describe("canAutoStartComfy", () => {
     expect(
       canAutoStartComfy([comfy({ lastStartError: "did not become healthy" })], {
         active: null,
+        paused: [],
         queued: [],
       })
     ).toBe(false)
@@ -207,7 +211,7 @@ describe("createRuntimeSlice", () => {
     const fresh = createTestStudioStore()
     fresh.setState({
       runtimes: [comfy()],
-      downloadSnapshot: { active: null, queued: [], history: [] },
+      downloadSnapshot: { active: null, paused: [], queued: [], history: [] },
     })
     host.startComfyui.mockClear()
     fresh.getState().maybeAutoStartComfy()
@@ -296,7 +300,7 @@ describe("handleStartComfy", () => {
     const store = createTestStudioStore()
     store.setState({
       runtimes: [comfy()],
-      downloadSnapshot: { active: null, queued: [], history: [] },
+      downloadSnapshot: { active: null, paused: [], queued: [], history: [] },
     })
     let release!: () => void
     host.startComfyui.mockImplementationOnce(
@@ -405,6 +409,7 @@ describe("user Stop", () => {
       runtimes: [comfy({ status: "running" })],
       downloadSnapshot: {
         active: { kind: "lora" } as never,
+        paused: [],
         queued: [],
         history: [],
       },
@@ -438,7 +443,7 @@ describe("user Stop", () => {
     const store = createTestStudioStore()
     store.setState({
       runtimes: [comfy()],
-      downloadSnapshot: { active: null, queued: [], history: [] },
+      downloadSnapshot: { active: null, paused: [], queued: [], history: [] },
     })
     host.stopComfyui.mockRejectedValueOnce(new Error("busy"))
     await store.getState().handleStopComfy()
@@ -451,7 +456,7 @@ describe("user Stop", () => {
     const store = createTestStudioStore()
     store.setState({
       runtimes: [comfy()],
-      downloadSnapshot: { active: null, queued: [], history: [] },
+      downloadSnapshot: { active: null, paused: [], queued: [], history: [] },
     })
     beginDataDirMove()
     store.getState().maybeAutoStartComfy()

@@ -565,17 +565,50 @@ pub(crate) struct DriveSpace {
     pub id: Option<u64>,
     /// Bytes this user may still write.
     pub free: Option<u64>,
+    /// Size of the whole drive.
+    pub total: Option<u64>,
 }
 
 /// [`DriveSpace`] for the drive holding `path`, or its nearest folder that exists (so it works
-/// for a folder about to be made). Both fields are `None` when the OS can't say.
+/// for a folder about to be made). Every field is `None` when the OS can't say.
 pub(crate) fn drive_space(path: &Path) -> DriveSpace {
     volume::info(path)
         .map(|v| DriveSpace {
             id: v.id,
             free: v.free,
+            total: v.total,
         })
         .unwrap_or_default()
+}
+
+/// One write that is about to happen: `bytes` landing on `drive`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SpaceNeed {
+    /// The drive the bytes land on.
+    pub drive: DriveSpace,
+    /// How many bytes land there.
+    pub bytes: u64,
+}
+
+/// The first drive that can't hold what lands on it, as `(needed, free)`. Needs on one drive
+/// add up; a drive the OS can't measure is not checked.
+pub(crate) fn space_shortfall(needs: &[SpaceNeed]) -> Option<(u64, u64)> {
+    let mut drives: Vec<(DriveSpace, u64)> = Vec::new();
+    for need in needs {
+        match drives
+            .iter_mut()
+            .find(|(drive, _)| drive.id.is_some() && drive.id == need.drive.id)
+        {
+            Some((_, total)) => *total += need.bytes,
+            None => drives.push((need.drive, need.bytes)),
+        }
+    }
+    drives.into_iter().find_map(|(drive, total)| {
+        drive
+            .free
+            .filter(|&free| total > free)
+            .map(|free| (total, free))
+    })
 }
 
 /// What we can learn about the drive a path is on.
@@ -590,6 +623,8 @@ mod volume {
         pub fs_name: Option<String>,
         /// Bytes this user may still write.
         pub free: Option<u64>,
+        /// Size of the whole drive.
+        pub total: Option<u64>,
     }
 
     /// The nearest folder at or above `path` that exists.
@@ -631,15 +666,23 @@ mod volume {
         });
 
         let mut free = 0u64;
-        // SAFETY: `wide` is NUL-terminated; `free` is a valid out pointer.
-        let free_ok =
-            unsafe { GetDiskFreeSpaceExW(PCWSTR(wide.as_ptr()), Some(&mut free), None, None) }
-                .is_ok();
+        let mut total = 0u64;
+        // SAFETY: `wide` is NUL-terminated; `free` and `total` are valid out pointers.
+        let space_ok = unsafe {
+            GetDiskFreeSpaceExW(
+                PCWSTR(wide.as_ptr()),
+                Some(&mut free),
+                Some(&mut total),
+                None,
+            )
+        }
+        .is_ok();
 
         Some(VolumeInfo {
             id: vol_ok.then_some(serial as u64),
             fs_name,
-            free: free_ok.then_some(free),
+            free: space_ok.then_some(free),
+            total: space_ok.then_some(total),
         })
     }
 
@@ -652,6 +695,7 @@ mod volume {
             id: Some(meta.dev()),
             fs_name: None,
             free: None,
+            total: None,
         })
     }
 
@@ -995,6 +1039,36 @@ mod tests {
         assert!(space_problem(5, 5).is_none());
     }
 
+    #[test]
+    fn needs_on_one_drive_add_up() {
+        let c = DriveSpace {
+            id: Some(1),
+            free: Some(6_000),
+            total: None,
+        };
+        let d = DriveSpace {
+            id: Some(2),
+            free: Some(10_000),
+            total: None,
+        };
+        let need = |drive, bytes| SpaceNeed { drive, bytes };
+        assert_eq!(space_shortfall(&[need(c, 5_000), need(d, 5_000)]), None);
+        assert_eq!(
+            space_shortfall(&[need(c, 5_000), need(c, 2_000)]),
+            Some((7_000, 6_000))
+        );
+        // A drive the OS can't measure is never a reason to refuse.
+        let unknown = DriveSpace::default();
+        assert_eq!(space_shortfall(&[need(unknown, u64::MAX)]), None);
+        // Unknown ids are not lumped together.
+        let a = DriveSpace {
+            id: None,
+            free: Some(6_000),
+            total: None,
+        };
+        assert_eq!(space_shortfall(&[need(a, 5_000), need(a, 5_000)]), None);
+    }
+
     #[cfg(windows)]
     #[test]
     fn volume_info_reads_the_temp_drive() {
@@ -1002,6 +1076,7 @@ mod tests {
         let info = volume::info(&dir.join("not-yet")).unwrap();
         assert!(info.id.is_some());
         assert!(info.free.is_some_and(|f| f > 0));
+        assert!(info.total.is_some_and(|t| t >= info.free.unwrap()));
         assert!(info.fs_name.is_some());
         let _ = fs::remove_dir_all(&dir);
     }

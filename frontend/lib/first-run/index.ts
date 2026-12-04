@@ -43,11 +43,17 @@ export { comfyInstallCanStart, planFirstRunInstall } from "./plan-install"
 export type { FirstRunProgress, FirstRunProgressInput } from "./progress"
 export { COMFY_PROGRESS_SHARE, firstRunInstallProgress } from "./progress"
 export { pickFirstRunBlueprintId, resumeFirstRun } from "./resume"
-export type { StorageChoice, StorageConfirmPlan } from "./storage"
+export type {
+  StorageChoice,
+  StorageConfirmPlan,
+  StorageSpaceSummary,
+} from "./storage"
 export {
+  MIN_FREE_STORAGE_BYTES,
   planStorageConfirm,
   sameDataDirPath,
   storageChoiceFromInfo,
+  storageSpaceSummary,
 } from "./storage"
 export type { FirstRunWizardContext, FirstRunWizardEvent } from "./wizard"
 export { firstRunBackStep, firstRunWizardTransition } from "./wizard"

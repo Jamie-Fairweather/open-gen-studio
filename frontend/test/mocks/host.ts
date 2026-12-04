@@ -43,7 +43,12 @@ function defaultImpls() {
     listGallery: async () => ({ items: [], next: null }),
     listJobs: async () => [],
     listJobQueue: async () => ({ seq: 0, items: [] }),
-    listDownloads: async () => ({ active: null, queued: [], history: [] }),
+    listDownloads: async () => ({
+      active: null,
+      paused: [],
+      queued: [],
+      history: [],
+    }),
     listLoras: async () => [],
     listUpscalers: async () => [],
     listRuntimes: async () => [],
@@ -112,6 +117,7 @@ function defaultImpls() {
     pauseDownload: async () => {},
     resumeDownload: async () => {},
     cancelDownload: async () => {},
+    clearDownloadHistory: async () => {},
     generateImage: async () => makeJob(),
     cancelJob: async (id: string) => makeJob({ id, status: "cancelled" }),
     // Pause only asks: the job stays running until its run has stopped.
@@ -135,6 +141,10 @@ function defaultImpls() {
       locatorPath: "C:/data",
       defaultPath: "C:/data",
       storageChosen: true,
+    }),
+    getDriveSpace: async () => ({
+      freeBytes: 500 * 1024 ** 3,
+      totalBytes: 1000 * 1024 ** 3,
     }),
     pickDataDir: async (): Promise<string | null> => null,
     isDataDirMoving: async () => false,

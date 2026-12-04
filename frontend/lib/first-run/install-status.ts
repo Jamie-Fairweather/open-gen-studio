@@ -1,5 +1,6 @@
 import { blueprintIdFromJobKey } from "@/lib/catalog-install"
 import { isInstalled } from "@/lib/blueprint-helpers"
+import { unfinishedJobs } from "@/lib/download-snapshot"
 import type {
   Blueprint,
   DownloadJobView,
@@ -73,19 +74,19 @@ export function deriveFirstRunInstall(
     blueprintIdFromJobKey(job.jobKey) === blueprintId
   const isRuntimeJob = (job: DownloadJobView) => job.kind === "runtime"
 
+  // A paused job is still this setup's job: it waits for Resume, not for a new start.
+  const unfinished = unfinishedJobs(snapshot)
   const activeBlueprintJob =
-    snapshot.active && isPickedBlueprintJob(snapshot.active)
-      ? snapshot.active
-      : null
+    [snapshot.active, ...snapshot.paused].find(
+      (job): job is DownloadJobView => job != null && isPickedBlueprintJob(job)
+    ) ?? null
+  // A job that already reads "error" is done, wherever a snapshot lists it.
   const pendingBlueprintJob =
-    activeBlueprintJob != null && activeBlueprintJob.status !== "error"
-      ? activeBlueprintJob
-      : (snapshot.queued.find(isPickedBlueprintJob) ?? null)
+    unfinished.find(
+      (job) => isPickedBlueprintJob(job) && job.status !== "error"
+    ) ?? null
   const blueprintJobPending = pendingBlueprintJob != null
-  const pendingRuntimeJob =
-    snapshot.active != null && isRuntimeJob(snapshot.active)
-      ? snapshot.active
-      : (snapshot.queued.find(isRuntimeJob) ?? null)
+  const pendingRuntimeJob = unfinished.find(isRuntimeJob) ?? null
   const runtimeJobPending = pendingRuntimeJob != null
 
   // A failed job leaves the active slot for history, so look there too — otherwise

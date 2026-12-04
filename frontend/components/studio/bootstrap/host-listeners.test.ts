@@ -159,6 +159,7 @@ describe("registerHostListeners", () => {
 
     cbs.dlManager.emit({
       active: { kind: "runtime", jobKey: "runtime:comfyui" },
+      paused: [],
       queued: [],
       history: [],
     })
@@ -192,7 +193,7 @@ describe("registerHostListeners", () => {
       url: "https://a/file",
     })
     perf.mockRestore()
-    cbs.dlManager.emit({ active: null, queued: [], history: [] })
+    cbs.dlManager.emit({ active: null, paused: [], queued: [], history: [] })
 
     const rt = {
       id: "r1",
@@ -222,6 +223,7 @@ describe("registerHostListeners", () => {
     store.setState({
       downloadSnapshot: {
         active: { kind: "runtime" } as never,
+        paused: [],
         queued: [],
         history: [],
       },
@@ -369,7 +371,7 @@ describe("registerHostListeners", () => {
 
     cbs.upscalers.emit()
     store.setState({
-      downloadSnapshot: { active: null, queued: [], history: [] },
+      downloadSnapshot: { active: null, paused: [], queued: [], history: [] },
       runtimes: [{ engine: "other", status: "ready" } as never],
     })
     cbs.upscaleProgress.emit({
@@ -701,6 +703,7 @@ describe("registerHostListeners", () => {
       runtimeMessage: "Extracting…",
       downloadSnapshot: {
         active: { kind: "runtime", jobKey: "runtime:comfyui" } as never,
+        paused: [],
         queued: [],
         history: [],
       },
@@ -710,6 +713,7 @@ describe("registerHostListeners", () => {
 
     cbs.dlManager.emit({
       active: null,
+      paused: [],
       queued: [],
       history: [
         {
@@ -723,6 +727,66 @@ describe("registerHostListeners", () => {
 
     expect(store.getState().runtimeBusy).toBe(false)
     expect(store.getState().runtimeMessage).toBe("extract interrupted")
+    cleanupHostListeners(handles)
+  })
+
+  it("shows the newest ComfyUI failure, not the oldest (history is newest first)", async () => {
+    const store = createTestStudioStore()
+    store.setState({ runtimeBusy: true, runtimeMessage: "Extracting…" })
+    const handles = registerHostListeners(() => store.getState())
+    await vi.waitFor(() => expect(cbs.dlManager.get()).toBeTruthy())
+
+    const failed = (id: string, error: string) =>
+      ({
+        id,
+        kind: "runtime",
+        jobKey: "runtime:comfyui",
+        status: "error",
+        error,
+      }) as never
+    cbs.dlManager.emit({
+      active: null,
+      paused: [],
+      queued: [],
+      history: [failed("new", "disk full"), failed("old", "HTTP 404")],
+    })
+    expect(store.getState().runtimeMessage).toBe("disk full")
+
+    // The latest install worked: an older failure further down says nothing.
+    store.setState({ runtimeBusy: false, runtimeMessage: "Runtime is running" })
+    cbs.dlManager.emit({
+      active: null,
+      paused: [],
+      queued: [],
+      history: [
+        { kind: "runtime", jobKey: "runtime:comfyui", status: "done" } as never,
+        failed("old", "HTTP 404"),
+      ],
+    })
+    expect(store.getState().runtimeMessage).toBe("Runtime is running")
+    cleanupHostListeners(handles)
+  })
+
+  it("treats a paused runtime download as still pending", async () => {
+    const store = createTestStudioStore()
+    store.setState({ runtimeBusy: true, runtimeMessage: "Paused" })
+    const handles = registerHostListeners(() => store.getState())
+    await vi.waitFor(() => expect(cbs.dlManager.get()).toBeTruthy())
+    cbs.dlManager.emit({
+      active: null,
+      paused: [{ kind: "runtime", jobKey: "runtime:comfyui" } as never],
+      queued: [],
+      history: [
+        {
+          kind: "runtime",
+          jobKey: "runtime:comfyui",
+          status: "error",
+          error: "old failure",
+        } as never,
+      ],
+    })
+    expect(store.getState().runtimeBusy).toBe(true)
+    expect(store.getState().runtimeMessage).toBe("Paused")
     cleanupHostListeners(handles)
   })
 
@@ -741,6 +805,7 @@ describe("registerHostListeners", () => {
         kind: "blueprint",
         jobKey: "blueprint:krea2-turbo",
       },
+      paused: [],
       queued: [{ kind: "runtime", jobKey: "runtime:comfyui" }],
       history: [
         {
@@ -777,6 +842,7 @@ describe("registerHostListeners", () => {
       runtimes: [comfyRow("stopped")],
       downloadSnapshot: {
         active: { kind: "runtime", jobKey: "runtime:comfyui" } as never,
+        paused: [],
         queued: [],
         history: [],
       },
@@ -788,10 +854,11 @@ describe("registerHostListeners", () => {
     // The backend clears the runtime job from the snapshot before it sends "done".
     cbs.dlManager.emit({
       active: { kind: "blueprint", jobKey: "blueprint:krea2-turbo" },
+      paused: [],
       queued: [],
       history: [],
     })
-    cbs.dlManager.emit({ active: null, queued: [], history: [] })
+    cbs.dlManager.emit({ active: null, paused: [], queued: [], history: [] })
     expect(cbs.startComfyui).not.toHaveBeenCalled()
 
     cbs.rtProgress.emit({ stage: "done", message: "ComfyUI installed" })
@@ -804,7 +871,12 @@ describe("registerHostListeners", () => {
     const loraJob = { kind: "lora", jobKey: "lora:x:flux" } as never
     store.setState({
       runtimes: [comfyRow("running")],
-      downloadSnapshot: { active: loraJob, queued: [], history: [] },
+      downloadSnapshot: {
+        active: loraJob,
+        paused: [],
+        queued: [],
+        history: [],
+      },
     })
     const handles = registerHostListeners(() => store.getState())
     await vi.waitFor(() => expect(cbs.dlManager.get()).toBeTruthy())
@@ -817,7 +889,12 @@ describe("registerHostListeners", () => {
 
     // Snapshots (every ~800 ms) and progress keep coming while the LoRA downloads.
     for (let i = 0; i < 5; i++) {
-      cbs.dlManager.emit({ active: loraJob, queued: [], history: [] })
+      cbs.dlManager.emit({
+        active: loraJob,
+        paused: [],
+        queued: [],
+        history: [],
+      })
       cbs.dlProgress.emit({
         downloaded: i * 100,
         total: 1_000,
@@ -831,7 +908,7 @@ describe("registerHostListeners", () => {
       status: "done",
       url: "https://a/lora",
     })
-    cbs.dlManager.emit({ active: null, queued: [], history: [] })
+    cbs.dlManager.emit({ active: null, paused: [], queued: [], history: [] })
     // Even a finished runtime install doesn't override the Stop.
     cbs.rtProgress.emit({ stage: "done", message: "ComfyUI installed" })
     await Promise.resolve()
@@ -851,6 +928,7 @@ describe("registerHostListeners", () => {
     store.setState({
       downloadSnapshot: {
         active: { kind: "runtime", jobKey: "runtime:comfyui" } as never,
+        paused: [],
         queued: [],
         history: [],
       },

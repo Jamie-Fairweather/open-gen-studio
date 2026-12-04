@@ -33,3 +33,8 @@ export async function resumeDownload(jobId: string): Promise<void> {
 export async function cancelDownload(jobId: string): Promise<void> {
   await commands.cancelDownload(jobId)
 }
+
+/** Drop every finished job from Downloads history; installed files stay. */
+export async function clearDownloadHistory(): Promise<void> {
+  await commands.clearDownloadHistory()
+}

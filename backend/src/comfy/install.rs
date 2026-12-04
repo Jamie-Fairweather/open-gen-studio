@@ -6,7 +6,7 @@ mod install_fs;
 mod install_placement;
 
 use super::paths::RuntimeStage;
-use crate::app_paths::{drive_space, DriveSpace};
+use crate::app_paths::{drive_space, space_shortfall, SpaceNeed};
 use crate::blueprints::format_bytes;
 use crate::commands::AppState;
 use crate::db::{RuntimeInstall, RuntimeInstallState, RuntimeStatus};
@@ -403,33 +403,6 @@ fn keep_custom_nodes(
     backup_custom_nodes(root, base)
 }
 
-/// One write an install makes: `bytes` on `drive`.
-struct SpaceNeed {
-    drive: DriveSpace,
-    bytes: u64,
-}
-
-/// The first drive that can't hold what lands on it, as `(needed, free)`. Needs on one drive
-/// add up; a drive the OS can't measure is not checked.
-fn space_shortfall(needs: &[SpaceNeed]) -> Option<(u64, u64)> {
-    let mut drives: Vec<(DriveSpace, u64)> = Vec::new();
-    for need in needs {
-        match drives
-            .iter_mut()
-            .find(|(drive, _)| drive.id.is_some() && drive.id == need.drive.id)
-        {
-            Some((_, total)) => *total += need.bytes,
-            None => drives.push((need.drive, need.bytes)),
-        }
-    }
-    drives.into_iter().find_map(|(drive, total)| {
-        drive
-            .free
-            .filter(|&free| total > free)
-            .map(|free| (total, free))
-    })
-}
-
 fn space_message((needed, free): (u64, u64)) -> String {
     format!(
         "There isn't enough free space for ComfyUI: it needs about {} and only {} is free. \
@@ -785,31 +758,9 @@ mod replace_tests {
     }
 
     #[test]
-    fn needs_on_one_drive_add_up() {
-        let c = DriveSpace {
-            id: Some(1),
-            free: Some(6_000),
-        };
-        let d = DriveSpace {
-            id: Some(2),
-            free: Some(10_000),
-        };
-        let need = |drive, bytes| SpaceNeed { drive, bytes };
-        assert_eq!(space_shortfall(&[need(c, 5_000), need(d, 5_000)]), None);
-        assert_eq!(
-            space_shortfall(&[need(c, 5_000), need(c, 2_000)]),
-            Some((7_000, 6_000))
-        );
-        // A drive the OS can't measure is never a reason to refuse.
-        let unknown = DriveSpace::default();
-        assert_eq!(space_shortfall(&[need(unknown, u64::MAX)]), None);
-        // Unknown ids are not lumped together.
-        let a = DriveSpace {
-            id: None,
-            free: Some(6_000),
-        };
-        assert_eq!(space_shortfall(&[need(a, 5_000), need(a, 5_000)]), None);
-        assert!(space_message((7_000, 6_000)).contains("not changed"));
+    fn space_message_says_the_old_install_was_kept() {
+        let msg = space_message((7_000, 6_000));
+        assert!(msg.contains("not changed"), "{msg}");
     }
 
     #[test]

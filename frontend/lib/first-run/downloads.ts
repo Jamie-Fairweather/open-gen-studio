@@ -1,13 +1,13 @@
+import { unfinishedJobs } from "@/lib/download-snapshot"
 import type { DownloadJobView, DownloadSnapshot } from "@/lib/host"
 
-/** The download job id is anywhere in the queue snapshot (running, queued, or finished). */
+/** The download job id is anywhere in the queue snapshot (running, paused, queued, or finished). */
 export function snapshotHasJob(
   snapshot: DownloadSnapshot,
   jobId: string
 ): boolean {
   return (
-    snapshot.active?.id === jobId ||
-    snapshot.queued.some((job) => job.id === jobId) ||
+    unfinishedJobs(snapshot).some((job) => job.id === jobId) ||
     snapshot.history.some((job) => job.id === jobId)
   )
 }
@@ -23,11 +23,15 @@ export function latestFinishedJob(
   return snapshot.history.find(match) ?? null
 }
 
-/** The job to show for `match`: the running one, else the next queued, else the newest finished. */
+/**
+ * The job to show for `match`: the running one, else a paused or queued one, else the
+ * newest finished.
+ */
 export function currentOrLatestJob(
   snapshot: DownloadSnapshot,
   match: (job: DownloadJobView) => boolean
 ): DownloadJobView | null {
-  if (snapshot.active && match(snapshot.active)) return snapshot.active
-  return snapshot.queued.find(match) ?? latestFinishedJob(snapshot, match)
+  return (
+    unfinishedJobs(snapshot).find(match) ?? latestFinishedJob(snapshot, match)
+  )
 }

@@ -23,7 +23,9 @@
     "test:rust": "bun scripts/test-rust.mjs",
     "ipc:types": "cargo run --manifest-path backend/Cargo.toml --bin export-ipc",
     "ipc:check": "bun run ipc:types && git diff --exit-code -- frontend/lib/generated/",
-    "check": "bun run typecheck && bun run lint",
+    "release:version": "bun scripts/release-version.mjs",
+    "release:check": "bun scripts/release-version.mjs --check",
+    "check": "bun run typecheck && bun run lint && bun run release:check",
     "check:full": "bun run check && bun run test:rust && bun run test",
     "cleanup": "bun run lint:fix && bun run typecheck && bun run format && graphify update .",
     "prepare": "husky"

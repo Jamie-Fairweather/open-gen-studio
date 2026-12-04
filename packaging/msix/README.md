@@ -29,13 +29,17 @@ Keep the Partner Center product type as **MSIX or PWA app** (not EXE/MSI).
 bun run desktop:pack:msix
 ```
 
-This runs `tauri build`, stages `open-gen-studio.exe` plus `blueprints/`, `loras/`, and Store logos, then `winapp pack` into:
+This runs `tauri build`, stages `open-gen-studio.exe`, the bundle resources listed in `backend/tauri.conf.json` (`blueprints/`, `loras/`) and Store logos, then `winapp pack` into:
 
 `packaging/msix/out/OpenGenStudio_<version>_x64.msix`
 
+The resources are copied from their sources in `content/`, the same files `tauri build` bundles. They are never taken from `backend/target/release/`, which keeps files from earlier builds (a deleted Blueprint would ship again).
+
 The pack script **refuses to continue** if staged `blueprints/` or `loras/` have no `manifest.json` files (an empty catalog fails Store certification on the first-run Blueprint picker).
 
-Reuse an existing release build:
+The package version comes from the app version (`0.3.0` packs as `0.3.0.0`); set it with `bun run release:version`, never in `identity.json` or `Package.appxmanifest`. Store packs refuse a pre-release version. See [release version bumps](../../docs/contributing/release-version.md#version-format).
+
+Reuse an existing release build (it still stages the current `content/` catalogs):
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File packaging/msix/pack.ps1 -SkipBuild
@@ -112,6 +116,10 @@ Then install the generated cert (once) and the package:
 winapp cert install packaging\msix\devcert.pfx
 Add-AppxPackage packaging\msix\out\OpenGenStudio_*_x64.msix
 ```
+
+To install it on another test PC, follow [docs/local-sign.md](../../docs/local-sign.md). It trusts the certificate for app packages only (Trusted People), never as a root authority.
+
+A pre-release app version (e.g. `0.3.0-beta.2`) can be packed this way, as MSIX `0.3.0.2`.
 
 ## Also available
 

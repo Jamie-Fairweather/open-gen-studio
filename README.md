@@ -110,7 +110,7 @@ bun run desktop:pack:msix # unsigned MSIX for Microsoft Store (see packaging/msi
 | [Contributing](docs/contributing/README.md)                                    | How-tos + local quality gates      |
 | [Desktop development](docs/contributing/desktop-dev.md)                        | Run/debug Tauri + Next locally     |
 | [MSIX / Microsoft Store](packaging/msix/README.md)                             | Unsigned Store package via winapp  |
-| [Release version bumps](docs/contributing/release-version.md)                  | Sync app version across files      |
+| [Release version bumps](docs/contributing/release-version.md)                  | Bump the app version everywhere    |
 | [Release notes](docs/release-notes/)                                           | Per-version changelog (`0.x.y.md`) |
 | [Coding standards](docs/contributing/coding-standards.md)                      | IPC: Rust → Specta → TypeScript    |
 | [Adding a model architecture](docs/contributing/adding-model-architectures.md) | New `RecipeArch` end-to-end        |
@@ -126,6 +126,8 @@ bun run desktop:pack:msix # unsigned MSIX for Microsoft Store (see packaging/msi
 # License
 
 [Elastic License 2.0](LICENSE) — free to use, modify, and share for local use. You may **not** offer Open Gen Studio to others as a hosted or managed service. The copyright holder retains the right to operate a commercial hosted product.
+
+Third-party files shipped with the app (such as Microsoft's VC++ runtime DLLs) keep their own licenses: see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 # Status
 

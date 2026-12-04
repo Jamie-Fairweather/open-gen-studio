@@ -20,8 +20,16 @@ vi.mock("@/components/ui/popover", () => ({
       {children}
     </button>
   ),
-  PopoverPopup: ({ children }: { children?: React.ReactNode }) => (
-    <div>{children}</div>
+  PopoverPopup: ({
+    children,
+    onPaste,
+  }: {
+    children?: React.ReactNode
+    onPaste?: React.ClipboardEventHandler
+  }) => (
+    <div data-testid="popover" onPaste={onPaste}>
+      {children}
+    </div>
   ),
 }))
 vi.mock("@/components/ui/slider", () => ({
@@ -168,10 +176,79 @@ describe("StartImageControl", () => {
     ).toBeInTheDocument()
   })
 
+  it("pastes an image to start from with Paste, or Ctrl+V on the control", async () => {
+    const onPasteImage = vi.fn()
+    const { rerender } = render(
+      <StartImageControl {...controlProps()} onPasteImage={onPasteImage} />
+    )
+    await userEvent.click(
+      screen.getByRole("button", { name: "Paste an image to start from" })
+    )
+    expect(onPasteImage).toHaveBeenCalledTimes(1)
+    // Ctrl+V on the focused Vary button: taken here, not left to the page.
+    const vary = screen.getByRole("button", { name: "Start from an image" })
+    vary.focus()
+    expect(fireEvent.paste(vary)).toBe(false)
+    expect(onPasteImage).toHaveBeenCalledTimes(2)
+
+    // With an image: Paste in the popover, and Ctrl+V on the chip or in the
+    // open popover.
+    rerender(
+      <StartImageControl
+        {...controlProps()}
+        src="asset://C:/gallery/a.png"
+        onPasteImage={onPasteImage}
+      />
+    )
+    await userEvent.click(screen.getByRole("button", { name: "Paste" }))
+    expect(onPasteImage).toHaveBeenCalledTimes(3)
+    fireEvent.paste(screen.getByText("Vary · 60%").closest("button")!)
+    fireEvent.paste(screen.getByTestId("popover"))
+    expect(onPasteImage).toHaveBeenCalledTimes(5)
+  })
+
+  it("offers no Paste without a handler, and takes none while disabled", () => {
+    const onPasteImage = vi.fn()
+    const { rerender } = render(<StartImageControl {...controlProps()} />)
+    expect(
+      screen.queryByRole("button", { name: "Paste an image to start from" })
+    ).toBeNull()
+    expect(
+      fireEvent.paste(
+        screen.getByRole("button", { name: "Start from an image" })
+      )
+    ).toBe(true)
+
+    rerender(
+      <StartImageControl
+        {...controlProps()}
+        onPasteImage={onPasteImage}
+        disabled
+      />
+    )
+    // (A tooltip keeps a disabled button focusable: aria-disabled.)
+    const paste = screen.getByRole("button", {
+      name: "Paste an image to start from",
+    })
+    expect(paste).toHaveAttribute("aria-disabled", "true")
+    fireEvent.click(paste)
+    fireEvent.paste(screen.getByRole("button", { name: "Start from an image" }))
+    expect(onPasteImage).not.toHaveBeenCalled()
+  })
+
   it("has no axe violations", async () => {
     render(
-      <StartImageControl {...controlProps()} src="asset://C:/gallery/a.png" />
+      <StartImageControl
+        {...controlProps()}
+        src="asset://C:/gallery/a.png"
+        onPasteImage={vi.fn()}
+      />
     )
+    await expectNoAxeViolations()
+    cleanup()
+    render(<StartImageControl {...controlProps()} onPasteImage={vi.fn()} />)
+    await expectNoAxeViolations()
+    cleanup()
     await expectNoAxeViolations()
     cleanup()
     render(
@@ -245,6 +322,64 @@ describe("PromptBar start image", () => {
     const bar = screen.getByLabelText("Prompt").closest(".rounded-3xl")!
     fireEvent.dragEnter(bar, { dataTransfer: { files: [], types: ["Files"] } })
     expect(screen.queryByRole("status")).not.toBeInTheDocument()
+  })
+
+  /** Ctrl+V into `field` with a clipboard of `types` (and `text` as plain text). */
+  function pasteInto(field: Element, types: string[], text = "") {
+    return fireEvent.paste(field, {
+      clipboardData: {
+        types,
+        getData: (type: string) => (type === "text/plain" ? text : ""),
+      },
+    })
+  }
+
+  it("starts from an image pasted into the prompt box, and leaves text to it", () => {
+    const onPasteStartImage = vi.fn()
+    render(
+      <PromptBar
+        {...barProps()}
+        onStartImageFile={vi.fn()}
+        onPasteStartImage={onPasteStartImage}
+      />
+    )
+    const promptBox = screen.getByLabelText("Prompt")
+
+    // A copied picture or file, no text: it becomes the start image.
+    expect(pasteInto(promptBox, ["Files"])).toBe(false)
+    expect(onPasteStartImage).toHaveBeenCalledTimes(1)
+
+    // Text pastes as text, even with an image beside it.
+    expect(pasteInto(promptBox, ["text/plain"], "a red fox")).toBe(true)
+    expect(pasteInto(promptBox, ["text/plain", "Files"], "fox.png")).toBe(true)
+    // Nothing that is an image: left alone.
+    expect(pasteInto(promptBox, ["text/html"])).toBe(true)
+    expect(onPasteStartImage).toHaveBeenCalledTimes(1)
+
+    // The Vary control's own Paste is the same action.
+    fireEvent.click(
+      screen.getByRole("button", { name: "Paste an image to start from" })
+    )
+    expect(onPasteStartImage).toHaveBeenCalledTimes(2)
+  })
+
+  it("takes no pasted image without a start-image handler, or while generation is unavailable", () => {
+    const onPasteStartImage = vi.fn()
+    const { rerender } = render(
+      <PromptBar {...barProps()} onPasteStartImage={onPasteStartImage} />
+    )
+    expect(pasteInto(screen.getByLabelText("Prompt"), ["Files"])).toBe(true)
+
+    rerender(
+      <PromptBar
+        {...barProps()}
+        canGenerate={false}
+        onStartImageFile={vi.fn()}
+        onPasteStartImage={onPasteStartImage}
+      />
+    )
+    expect(pasteInto(screen.getByLabelText("Prompt"), ["Files"])).toBe(true)
+    expect(onPasteStartImage).not.toHaveBeenCalled()
   })
 
   it("takes no drop while generation is unavailable", () => {

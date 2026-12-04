@@ -6,6 +6,7 @@ const host = await vi.hoisted(async () => {
     isTauri: vi.fn(() => true),
     generateImages: vi.fn(async () => [makeJob({ id: "cn-job" })]),
     saveTempToolImage: vi.fn(async () => "C:/data/prompt-tools/upload_1.png"),
+    pasteToolImage: vi.fn(async (): Promise<string | null> => null),
     discardTempToolImage: vi.fn(async () => {}),
     listModelFiles: vi.fn(async () => [
       { relativePath: "controlnet/union.safetensors", bytes: 1 },
@@ -602,5 +603,54 @@ describe("ControlNet in the studio store", () => {
     )
     expect(store.getState().controlImage).toBeNull()
     expect(notifyHostError).not.toHaveBeenCalled()
+  })
+
+  it("steers with a pasted image from the clipboard, and says when there is none", async () => {
+    const store = readyStore()
+    host.pasteToolImage.mockResolvedValueOnce(
+      "C:/data/prompt-tools/upload_p.png"
+    )
+    await store.getState().handleControlImagePaste()
+    expect(store.getState().controlImage).toEqual({
+      path: "C:/data/prompt-tools/upload_p.png",
+      sourceId: null,
+    })
+
+    // No image on the clipboard: said, and the image is kept.
+    await store.getState().handleControlImagePaste()
+    expect(notifyInfo).toHaveBeenLastCalledWith(
+      "Nothing to paste",
+      "No image on the clipboard. Copy an image first.",
+      "control-image"
+    )
+    expect(store.getState().controlImage?.path).toBe(
+      "C:/data/prompt-tools/upload_p.png"
+    )
+
+    // A copied file it can't use (or a clipboard it can't read): the host's
+    // error, said in plain words.
+    const error = new Error("That file isn't a PNG, JPEG or WebP image.")
+    host.pasteToolImage.mockRejectedValueOnce(error)
+    await store.getState().handleControlImagePaste()
+    expect(notifyHostError).toHaveBeenLastCalledWith(
+      error,
+      "Can't use that control image",
+      {
+        id: "control-image",
+      }
+    )
+    expect(store.getState().controlImage?.path).toBe(
+      "C:/data/prompt-tools/upload_p.png"
+    )
+
+    // The browser preview has no clipboard to read.
+    host.isTauri.mockReturnValue(false)
+    await store.getState().handleControlImagePaste()
+    expect(host.pasteToolImage).toHaveBeenCalledTimes(3)
+    expect(notifyInfo).toHaveBeenLastCalledWith(
+      "Desktop app only",
+      expect.any(String),
+      "control-image"
+    )
   })
 })

@@ -92,6 +92,7 @@ function props(
     strength: 0.8,
     onStrengthChange: vi.fn(),
     onFile: vi.fn(),
+    onPasteImage: vi.fn(),
     onClear: vi.fn(),
     onRefreshModels: vi.fn(),
     onOpenModelsFolder: vi.fn(),
@@ -294,6 +295,61 @@ describe("ControlNetControls", () => {
     await userEvent.click(screen.getByRole("button", { name: "Change" }))
     expect(click).toHaveBeenCalledTimes(2)
     click.mockRestore()
+  })
+
+  it("pastes a control image with Paste, or Ctrl+V while the frame has focus", async () => {
+    const p = props()
+    const { rerender } = render(<ControlNetControls {...p} />)
+    await userEvent.click(screen.getByRole("button", { name: "Paste" }))
+    expect(p.onPasteImage).toHaveBeenCalledTimes(1)
+    // Ctrl+V on the focused Add button: taken here, not left to the page.
+    const add = screen.getByRole("button", { name: "Add a control image" })
+    add.focus()
+    expect(fireEvent.paste(add)).toBe(false)
+    expect(p.onPasteImage).toHaveBeenCalledTimes(2)
+
+    // With an image, Paste sits beside Change and Remove, and Ctrl+V on any
+    // of the frame's controls replaces it.
+    rerender(<ControlNetControls {...p} imageSrc="asset://a.png" />)
+    await userEvent.click(screen.getByRole("button", { name: "Paste" }))
+    expect(p.onPasteImage).toHaveBeenCalledTimes(3)
+    fireEvent.paste(screen.getByLabelText("The image shows"))
+    expect(p.onPasteImage).toHaveBeenCalledTimes(4)
+  })
+
+  it("takes no paste while disabled, on an arch without ControlNet, or from a dialog it opened", async () => {
+    const p = props({ imageSrc: "asset://a.png", disabled: true })
+    const { rerender } = render(<ControlNetControls {...p} />)
+    expect(screen.getByRole("button", { name: "Paste" })).toBeDisabled()
+    expect(
+      fireEvent.paste(screen.getByRole("button", { name: "Remove" }))
+    ).toBe(true)
+
+    // Like Upload, there is no Paste where the arch takes no ControlNet.
+    rerender(<ControlNetControls {...p} arch="flux2" disabled={false} />)
+    expect(screen.queryByRole("button", { name: "Paste" })).toBeNull()
+    fireEvent.paste(screen.getByRole("button", { name: "Remove" }))
+
+    // Ctrl+V in the Uninstall confirm (portalled out of the frame) is not for it.
+    const preprocessors = {
+      name: "ControlNet preprocessors",
+      description: "Installs again with the next photo.",
+      onUninstall: vi.fn(async () => {}),
+    }
+    rerender(
+      <ControlNetControls
+        {...p}
+        disabled={false}
+        preprocessors={preprocessors}
+      />
+    )
+    await userEvent.click(
+      screen.getByRole("button", { name: "Uninstall ControlNet preprocessors" })
+    )
+    fireEvent.paste(
+      await screen.findByText("Installs again with the next photo.")
+    )
+    expect(p.onPasteImage).not.toHaveBeenCalled()
   })
 
   it("a file picker closed without a file changes nothing", () => {

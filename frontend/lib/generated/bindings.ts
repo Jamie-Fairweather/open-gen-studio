@@ -424,14 +424,16 @@ export const commands = {
    */
   clearDownloadHistory: () => __TAURI_INVOKE<null>("clear_download_history"),
   /**
-   *  Save an image the user dropped, pasted or picked for Image to Prompt; returns its path.
+   *  Save an image the user dropped, pasted or picked for Image to Prompt or one of the
+   *  Studio's image inputs (Vary start image, style reference, ControlNet image); returns its path.
    *  Only PNG, JPEG and WebP up to 50 MB are accepted, judged by the bytes. The image is the
    *  raw request body: call `saveTempToolImage` in `lib/host`, not this binding.
    */
   saveTempToolImage: () => __TAURI_INVOKE<string>("save_temp_tool_image"),
   /**
-   *  Save the image on the system clipboard for Image to Prompt; returns its path, or null
-   *  when the clipboard holds no image.
+   *  Save the image on the system clipboard as an upload, like `save_temp_tool_image` (the
+   *  Paste of Image to Prompt and of the Studio's start, style and control images); returns
+   *  its path, or null when the clipboard holds no image.
    */
   pasteToolImage: () => __TAURI_INVOKE<string | null>("paste_tool_image"),
   /**

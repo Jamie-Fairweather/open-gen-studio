@@ -3,11 +3,12 @@
 import {
   BrushIcon,
   ChevronDownIcon,
+  ClipboardPasteIcon,
   ImagePlusIcon,
   ShuffleIcon,
   XIcon,
 } from "lucide-react"
-import { useRef, type ChangeEvent } from "react"
+import { useRef, type ChangeEvent, type ClipboardEvent } from "react"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverPopup, PopoverTrigger } from "@/components/ui/popover"
 import { Slider } from "@/components/ui/slider"
@@ -31,6 +32,12 @@ type StartImageControlProps = {
   onStrengthChange: (strength: number) => void
   /** A picked image file to start from (the store saves and checks it). */
   onFile: (file: File) => void
+  /**
+   * Start from the image on the clipboard (the store reads, saves and checks
+   * it): the Paste button, and Ctrl+V while the control or its popover has
+   * focus. Omitted: no Paste.
+   */
+  onPasteImage?: () => void
   /** Start from noise again. */
   onClear: () => void
   /** The start image's pixel size, once it has loaded. */
@@ -57,9 +64,10 @@ const MODE_SAYS: Record<VaryMode, string> = {
 
 /**
  * The prompt bar's Vary control. With no start image it is a button that picks
- * one (an image can also be dropped on the bar, or sent from the gallery). With
- * one, it shows the image and opens the strength slider, the mask editor
- * (inpaint and outpaint, when the Blueprint can), Change and Remove.
+ * one and a Paste button (an image can also be dropped on the bar, pasted into
+ * the prompt, or sent from the gallery). With one, it shows the image and opens
+ * the strength slider, the mask editor (inpaint and outpaint, when the
+ * Blueprint can), Change, Paste and Remove.
  */
 export function StartImageControl({
   src,
@@ -67,6 +75,7 @@ export function StartImageControl({
   disabled = false,
   onStrengthChange,
   onFile,
+  onPasteImage,
   onClear,
   onImageSize,
   mode = "vary",
@@ -85,6 +94,14 @@ export function StartImageControl({
     const file = e.target.files?.[0]
     e.target.value = ""
     if (file) onFile(file)
+  }
+
+  // Ctrl+V while the control (or its popover) has focus takes the clipboard's
+  // image, as Paste does.
+  const onPasteKey = (e: ClipboardEvent) => {
+    if (!onPasteImage || disabled) return
+    e.preventDefault()
+    onPasteImage()
   }
 
   const fileInput = (
@@ -111,6 +128,7 @@ export function StartImageControl({
             variant="ghost"
             className="rounded-full"
             onClick={pick}
+            onPaste={onPasteKey}
             disabled={disabled}
             aria-label="Start from an image"
           >
@@ -118,6 +136,22 @@ export function StartImageControl({
             <span className="hidden sm:inline">Vary</span>
           </Button>
         </WithTooltip>
+        {onPasteImage ? (
+          <WithTooltip label="Paste an image to start from (or press Ctrl+V in the prompt)">
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              className="-ms-1.5 rounded-full"
+              onClick={onPasteImage}
+              onPaste={onPasteKey}
+              disabled={disabled}
+              aria-label="Paste an image to start from"
+            >
+              <ClipboardPasteIcon className="size-3.5" />
+            </Button>
+          </WithTooltip>
+        ) : null}
       </>
     )
   }
@@ -137,6 +171,7 @@ export function StartImageControl({
               aria-label={`${label}: ${MODE_SAYS[shownMode]}, ${percent} changed`}
             />
           }
+          onPaste={onPasteKey}
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
@@ -160,6 +195,7 @@ export function StartImageControl({
           side="top"
           sideOffset={8}
           className="w-[18rem]"
+          onPaste={onPasteKey}
         >
           <div className="flex flex-col gap-3">
             <div className="overflow-hidden rounded-lg border border-border/60 bg-muted/30">
@@ -238,8 +274,21 @@ export function StartImageControl({
                 onClick={pick}
               >
                 <ImagePlusIcon className="size-3.5" />
-                Change image
+                Change
               </Button>
+              {onPasteImage ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  className="flex-1"
+                  onClick={onPasteImage}
+                  disabled={disabled}
+                >
+                  <ClipboardPasteIcon className="size-3.5" />
+                  Paste
+                </Button>
+              ) : null}
               <Button
                 type="button"
                 size="sm"

@@ -83,6 +83,7 @@ const controlNet = {
   controlNetModels: ["union.safetensors"],
   setControlImage: vi.fn(),
   handleControlImageFile: vi.fn(async () => {}),
+  handleControlImagePaste: vi.fn(async () => {}),
   loadControlNetModels: vi.fn(async () => {}),
   openControlNetModelsFolder: vi.fn(async () => {}),
   controlPreprocess: true,
@@ -101,6 +102,7 @@ const styleReference = {
   styleStrength: 0.7,
   setStyleStrength: vi.fn(),
   handleStyleImageFile: vi.fn(async () => {}),
+  handleStyleImagePaste: vi.fn(async () => {}),
 }
 /** Props of the last AdvancedControls render. */
 let advancedProps: Record<string, unknown> = {}
@@ -378,6 +380,7 @@ describe("MediaWorkspace", () => {
     const r = render(<MediaWorkspace />)
     const props = advancedProps.controlNet as Record<string, unknown> & {
       onFile: (f: File) => void
+      onPasteImage: () => void
       onClear: () => void
       onOpenModelsFolder: () => void
     }
@@ -406,6 +409,8 @@ describe("MediaWorkspace", () => {
     const file = new File(["x"], "a.png", { type: "image/png" })
     props.onFile(file)
     expect(controlNet.handleControlImageFile).toHaveBeenCalledWith(file)
+    props.onPasteImage()
+    expect(controlNet.handleControlImagePaste).toHaveBeenCalled()
     props.onClear()
     expect(controlNet.setControlImage).toHaveBeenCalledWith(null)
     props.onOpenModelsFolder()
@@ -429,6 +434,7 @@ describe("MediaWorkspace", () => {
     const r = render(<MediaWorkspace />)
     const props = advancedProps.styleReference as Record<string, unknown> & {
       onFile: (f: File) => void
+      onPasteImage: () => void
       onClear: () => void
       onInstallModel: (id: string) => void
     }
@@ -444,6 +450,8 @@ describe("MediaWorkspace", () => {
     const file = new File(["x"], "a.png", { type: "image/png" })
     props.onFile(file)
     expect(styleReference.handleStyleImageFile).toHaveBeenCalledWith(file)
+    props.onPasteImage()
+    expect(styleReference.handleStyleImagePaste).toHaveBeenCalled()
     props.onClear()
     expect(styleReference.setStyleImage).toHaveBeenCalledWith(null)
     props.onInstallModel("style-flux-redux")

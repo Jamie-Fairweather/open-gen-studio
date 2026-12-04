@@ -1,29 +1,45 @@
 //! ComfyUI graphs for Image to Prompt and Prompt Enhance: ComfyUI's built-in `CLIPLoader`
-//! loads the Qwen3.5 file and its `TextGenerate` node writes the text.
+//! loads the Qwen3.5 file and its `TextGenerateV2` node writes the text, with our
+//! instructions as the system prompt.
 //!
 //! Every input name and value matches ComfyUI's source at our pinned tag (v0.46.0):
-//! `CLIPLoader` in `nodes.py` (`clip_name`, `type`, optional `device`; a Qwen3.5 file is
-//! recognised from its weights whatever the `type`), and `TextGenerate` in
-//! `comfy_extras/nodes_textgen.py` (`clip`, `prompt`, optional `image`, `max_length`, the
-//! `sampling_mode` combo whose `on` option adds `sampling_mode.<name>` inputs, optional
-//! `thinking` and `use_default_template`). With the default template, Qwen3.5's tokenizer
-//! (`comfy/text_encoders/qwen35.py`) wraps the prompt in its chat turn, puts the image in
-//! it, and with `thinking` off closes an empty `<think>` block so the model answers at once.
+//! - `CLIPLoader` in `nodes.py`: `clip_name`, `type`, optional `device`. A Qwen3.5 file is
+//!   recognised from its weights whatever the `type`.
+//! - `PrimitiveStringMultiline` ("Text (Multiline)") in `comfy_extras/nodes_primitive.py`:
+//!   one `value` input, one STRING output.
+//! - `TextGenerateV2` ("Generate Text") in `comfy_extras/nodes_textgen.py`: `clip`, `prompt`,
+//!   the optional `images` autogrow group whose inputs are named `images.image1` to
+//!   `images.image50`, `max_length`, the `sampling_mode` combo whose `on` option adds
+//!   `sampling_mode.<name>` inputs (all seven required), and optional `thinking`,
+//!   `use_default_template`, `mtp` and `system_prompt`.
 //!
-//! At v0.46.0 `TextGenerate` is marked deprecated in favour of `TextGenerateV2` (which takes
-//! its images as `images.image1`…), but it is still registered with the same inputs. It has
-//! two outputs: slot 0 is the answer with the `<think>` reasoning taken out, slot 1 is the
-//! reasoning. When the reasoning is cut off by `max_length`, slot 0 is empty. Its optional
-//! `mtp` input (speculative decoding with a file's multi-token-prediction weights) is left
-//! at its default, `auto`, and its optional `system_prompt` is not sent.
+//! `system_prompt` is declared with `force_input`: the ComfyUI page only offers it as a
+//! socket, never as a text box. ComfyUI's server does not check that flag, but a link from a
+//! core text node is the form the input is built for, so the instructions come from a
+//! `PrimitiveStringMultiline` node. The node only uses the system prompt with the default
+//! template, so `use_default_template` is always true.
+//!
+//! With the default template, Qwen3.5's tokenizer (`comfy/text_encoders/qwen35.py`) puts the
+//! system prompt in its own `system` turn, wraps `prompt` in the user turn with the image in
+//! it, and with `thinking` off closes an empty `<think>` block so the model answers at once.
+//! (A `prompt` that starts with `<|im_start|>` would skip the template and the system prompt
+//! with it; ours never does.)
+//!
+//! The node has two outputs: slot 0 is the answer with the `<think>` reasoning taken out,
+//! slot 1 is the reasoning. When the reasoning is cut off by `max_length`, slot 0 is empty.
+//! Its optional `mtp` input (speculative decoding with a file's multi-token-prediction
+//! weights) is left at its default, `auto`.
+//!
+//! The older `TextGenerate` (deprecated at v0.44.0, input `image` instead of the `images`
+//! group) is no longer used.
 
 use super::models::PromptToolsModelId;
-use super::prompts::{enhance_request, image_instructions};
+use super::prompts::{enhance_request, enhance_system_prompt, image_instructions, image_request};
 use super::types::{PromptFormat, PromptTarget};
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
-/// Largest seed a run uses; `TextGenerate` takes up to `2**64 - 1`, and a smaller range
+/// Largest seed a run uses; `TextGenerateV2` takes up to `2**64 - 1`, and a smaller range
 /// keeps seeds readable in ComfyUI's logs. The smallest is 1.
 const SEED_MAX: u64 = u32::MAX as u64;
 
@@ -32,6 +48,15 @@ const ANSWER_TOKENS: u32 = 1024;
 
 /// Most tokens with thinking on: the reasoning comes first and counts too.
 const THINKING_TOKENS: u32 = 4096;
+
+/// The node class that writes the text.
+const TEXT_GENERATE: &str = "TextGenerateV2";
+
+/// The node class that holds the system prompt.
+const SYSTEM_PROMPT_TEXT: &str = "PrimitiveStringMultiline";
+
+/// `TextGenerateV2`'s input for the first image of its `images` group.
+const FIRST_IMAGE_INPUT: &str = "images.image1";
 
 /// A fresh seed for one run, in `1..=SEED_MAX`, so running a tool again ("Enhance again",
 /// Generate again) samples new text instead of repeating the last answer.
@@ -80,7 +105,7 @@ impl Sampling {
     }
 }
 
-/// Comfy rejects graphs with no `OUTPUT_NODE`. `TextGenerate` returns STRINGs but is not
+/// Comfy rejects graphs with no `OUTPUT_NODE`. `TextGenerateV2` returns STRINGs but is not
 /// an output node - terminate every text graph with built-in PreviewAny on its answer
 /// (slot 0).
 fn preview_any_node(source: (&str, usize)) -> Value {
@@ -104,26 +129,42 @@ fn loader_node(model: PromptToolsModelId) -> Value {
     })
 }
 
-/// `TextGenerate` on the CLIP from node `"1"`, asking `prompt`, with the image from node
-/// `image` when there is one.
-fn text_generate_node(prompt: &str, image: Option<&str>, sampling: Sampling) -> Value {
+/// The core text node holding our instructions, linked into `system_prompt`.
+fn system_prompt_node(instructions: &str) -> Value {
+    json!({
+        "class_type": SYSTEM_PROMPT_TEXT,
+        "inputs": { "value": instructions }
+    })
+}
+
+/// `TextGenerateV2` on the CLIP from node `"1"`, with the system prompt from node `system`,
+/// asking `prompt`, with the image from node `image` when there is one.
+fn text_generate_node(
+    prompt: &str,
+    system: &str,
+    image: Option<&str>,
+    sampling: Sampling,
+) -> Value {
     let mut inputs = Map::new();
     inputs.insert("clip".into(), json!(["1", 0]));
     inputs.insert("prompt".into(), json!(prompt));
     if let Some(node) = image {
-        inputs.insert("image".into(), json!([node, 0]));
+        inputs.insert(FIRST_IMAGE_INPUT.into(), json!([node, 0]));
     }
     inputs.insert("max_length".into(), json!(sampling.max_length()));
     for (name, value) in sampling.inputs() {
         inputs.insert(name.into(), value);
     }
     inputs.insert("thinking".into(), json!(sampling.thinking));
+    // The node ignores `system_prompt` without the default template.
     inputs.insert("use_default_template".into(), json!(true));
-    json!({ "class_type": "TextGenerate", "inputs": inputs })
+    inputs.insert("system_prompt".into(), json!([system, 0]));
+    json!({ "class_type": TEXT_GENERATE, "inputs": inputs })
 }
 
 /// Image to Prompt: `model` looks at the uploaded image `filename` (in ComfyUI's input
-/// folder) and answers our instructions for `format`.
+/// folder) and follows our rules for `format` (the system prompt), asked for `format` and
+/// `target` in the user turn.
 pub(crate) fn build_image_workflow(
     model: PromptToolsModelId,
     format: PromptFormat,
@@ -131,19 +172,20 @@ pub(crate) fn build_image_workflow(
     filename: &str,
     sampling: Sampling,
 ) -> Value {
-    let prompt = image_instructions(format, target);
     json!({
         "1": loader_node(model),
-        "2": {
+        "2": system_prompt_node(&image_instructions(format)),
+        "3": {
             "class_type": "LoadImage",
             "inputs": { "image": filename }
         },
-        "3": text_generate_node(&prompt, Some("2"), sampling),
-        "4": preview_any_node(("3", 0))
+        "4": text_generate_node(&image_request(format, target), "2", Some("3"), sampling),
+        "5": preview_any_node(("4", 0))
     })
 }
 
-/// Prompt Enhance: `model` rewrites `prompt` for `target` in `mode`, from text alone.
+/// Prompt Enhance: `model` rewrites `prompt` for `target` in `mode`, from text alone. The
+/// rules for `mode` are the system prompt; the user turn is the target hint and `prompt`.
 pub(crate) fn build_enhance_workflow(
     model: PromptToolsModelId,
     prompt: &str,
@@ -151,11 +193,11 @@ pub(crate) fn build_enhance_workflow(
     mode: &str,
     sampling: Sampling,
 ) -> Value {
-    let request = enhance_request(prompt, target, mode);
     json!({
         "1": loader_node(model),
-        "2": text_generate_node(&request, None, sampling),
-        "3": preview_any_node(("2", 0))
+        "2": system_prompt_node(&enhance_system_prompt(mode)),
+        "3": text_generate_node(&enhance_request(prompt, target), "2", None, sampling),
+        "4": preview_any_node(("3", 0))
     })
 }
 
@@ -174,8 +216,15 @@ mod tests {
         seed: 7,
     };
 
+    /// Which tool built a graph, and what it was asked.
+    #[derive(Debug, Clone, Copy)]
+    enum Tool {
+        Image(PromptFormat),
+        Enhance,
+    }
+
     /// Every graph a tool can send: each tool, model and thinking setting.
-    fn every_graph() -> Vec<(String, Value, PromptToolsModelId, Sampling)> {
+    fn every_graph() -> Vec<(String, Value, PromptToolsModelId, Sampling, Tool)> {
         let mut graphs = Vec::new();
         for model in PromptToolsModelId::ALL {
             for sampling in [OFF, ON] {
@@ -190,6 +239,7 @@ mod tests {
                         build_image_workflow(model, format, PromptTarget::Flux, "in.png", sampling),
                         model,
                         sampling,
+                        Tool::Image(format),
                     ));
                 }
                 graphs.push((
@@ -197,10 +247,18 @@ mod tests {
                     build_enhance_workflow(model, "a cat", PromptTarget::Flux, "expand", sampling),
                     model,
                     sampling,
+                    Tool::Enhance,
                 ));
             }
         }
         graphs
+    }
+
+    /// The id of the graph's only `TextGenerateV2` node.
+    fn generate_node(graph: &Value) -> &str {
+        let nodes = nodes_of_class(graph, TEXT_GENERATE);
+        assert_eq!(nodes.len(), 1, "one {TEXT_GENERATE} per graph");
+        nodes[0]
     }
 
     #[test]
@@ -213,14 +271,16 @@ mod tests {
 
     #[test]
     fn every_graph_is_wired_for_comfyui() {
-        for (what, graph, _, _) in every_graph() {
+        for (what, graph, _, _, _) in every_graph() {
             assert_valid_graph(&what, &graph);
+            // Never the deprecated node, whose `image` input goes away with it.
+            assert!(nodes_of_class(&graph, "TextGenerate").is_empty(), "{what}");
         }
     }
 
     #[test]
     fn the_loader_names_the_chosen_models_file() {
-        for (what, graph, model, _) in every_graph() {
+        for (what, graph, model, _, _) in every_graph() {
             let loader = &graph[nodes_of_class(&graph, "CLIPLoader")[0]]["inputs"];
             assert_eq!(loader["clip_name"], model.clip_name(), "{what}");
             assert_eq!(loader["type"], "stable_diffusion", "{what}");
@@ -235,20 +295,24 @@ mod tests {
 
     #[test]
     fn thinking_is_sent_as_the_nodes_input_with_its_own_sampling() {
-        for (what, graph, _, sampling) in every_graph() {
-            let node = nodes_of_class(&graph, "TextGenerate")[0];
-            let inputs = &graph[node]["inputs"];
+        for (what, graph, _, sampling, _) in every_graph() {
+            let inputs = &graph[generate_node(&graph)]["inputs"];
             assert_eq!(inputs["thinking"], sampling.thinking, "{what}");
             assert_eq!(inputs["use_default_template"], true, "{what}");
             assert_eq!(inputs["sampling_mode"], "on", "{what}");
             assert_eq!(inputs["sampling_mode.seed"], sampling.seed, "{what}");
-            let (max_length, temperature) = if sampling.thinking {
-                (THINKING_TOKENS, 1.0)
+            let (max_length, temperature, top_p) = if sampling.thinking {
+                (THINKING_TOKENS, 1.0, 0.95)
             } else {
-                (ANSWER_TOKENS, 0.7)
+                (ANSWER_TOKENS, 0.7, 0.8)
             };
             assert_eq!(inputs["max_length"], max_length, "{what}");
             assert_eq!(inputs["sampling_mode.temperature"], temperature, "{what}");
+            assert_eq!(inputs["sampling_mode.top_p"], top_p, "{what}");
+            assert_eq!(inputs["sampling_mode.top_k"], 20, "{what}");
+            assert_eq!(inputs["sampling_mode.presence_penalty"], 1.5, "{what}");
+            // `mtp` stays at the node's default.
+            assert!(inputs.get("mtp").is_none(), "{what}");
             // Every sampling input the `on` option has at v0.46.0, and no other.
             let sampling_keys: Vec<&str> = inputs
                 .as_object()
@@ -274,6 +338,59 @@ mod tests {
     }
 
     #[test]
+    fn every_input_name_is_one_text_generate_v2_takes() {
+        // `TextGenerateV2`'s inputs at v0.46.0, with the image group's first slot.
+        let known = [
+            "clip",
+            "prompt",
+            FIRST_IMAGE_INPUT,
+            "max_length",
+            "sampling_mode",
+            "thinking",
+            "use_default_template",
+            "mtp",
+            "system_prompt",
+        ];
+        for (what, graph, _, _, _) in every_graph() {
+            for name in graph[generate_node(&graph)]["inputs"]
+                .as_object()
+                .unwrap()
+                .keys()
+            {
+                assert!(
+                    known.contains(&name.as_str()) || name.starts_with("sampling_mode."),
+                    "{what}: unknown input {name}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn our_instructions_are_the_system_prompt_and_the_user_turn_is_only_the_ask() {
+        for (what, graph, _, _, tool) in every_graph() {
+            let generate = generate_node(&graph);
+            let inputs = &graph[generate]["inputs"];
+            let (system, _) = link_of(&graph, generate, "system_prompt")
+                .unwrap_or_else(|| panic!("{what}: system_prompt is not linked"));
+            assert_eq!(graph[system]["class_type"], SYSTEM_PROMPT_TEXT, "{what}");
+            let (rules, ask) = match tool {
+                Tool::Image(format) => (
+                    image_instructions(format),
+                    image_request(format, PromptTarget::Flux),
+                ),
+                Tool::Enhance => (
+                    enhance_system_prompt("expand"),
+                    enhance_request("a cat", PromptTarget::Flux),
+                ),
+            };
+            assert_eq!(graph[system]["inputs"]["value"], rules, "{what}");
+            assert_eq!(inputs["prompt"], ask, "{what}");
+            // The rules are not repeated in the user turn.
+            assert!(!ask.contains(&rules), "{what}");
+        }
+    }
+
+    #[test]
     fn image_to_prompt_sends_the_image_and_enhance_sends_text_only() {
         let image = build_image_workflow(
             Qwen4B,
@@ -282,18 +399,25 @@ mod tests {
             "in.png",
             OFF,
         );
-        assert_eq!(image["2"]["inputs"]["image"], "in.png");
-        assert_eq!(link_of(&image, "3", "image"), Some(("2", 0)));
-        assert_eq!(link_of(&image, "3", "clip"), Some(("1", 0)));
+        let generate = generate_node(&image);
+        let load = nodes_of_class(&image, "LoadImage")[0];
+        assert_eq!(image[load]["inputs"]["image"], "in.png");
         assert_eq!(
-            image["3"]["inputs"]["prompt"],
-            image_instructions(PromptFormat::Json, PromptTarget::Flux)
+            link_of(&image, generate, FIRST_IMAGE_INPUT),
+            Some((load, 0))
         );
+        assert!(image[generate]["inputs"].get("image").is_none());
+        assert_eq!(link_of(&image, generate, "clip"), Some(("1", 0)));
 
         let enhance = build_enhance_workflow(Qwen4B, "a cat", PromptTarget::Flux, "expand", OFF);
+        let generate = generate_node(&enhance);
         assert!(nodes_of_class(&enhance, "LoadImage").is_empty());
-        assert!(enhance["2"]["inputs"].get("image").is_none());
-        assert!(enhance["2"]["inputs"]["prompt"]
+        assert!(enhance[generate]["inputs"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .all(|k| !k.starts_with("images.") && k != "image"));
+        assert!(enhance[generate]["inputs"]["prompt"]
             .as_str()
             .unwrap()
             .ends_with("\na cat"));
@@ -301,9 +425,9 @@ mod tests {
 
     #[test]
     fn the_preview_shows_the_answer_slot_not_the_reasoning() {
-        // `TextGenerate` slot 0 is the answer, slot 1 the reasoning (ComfyUI v0.46.0).
-        for (what, graph, _, _) in every_graph() {
-            let generate = nodes_of_class(&graph, "TextGenerate")[0];
+        // `TextGenerateV2` slot 0 is the answer, slot 1 the reasoning (ComfyUI v0.46.0).
+        for (what, graph, _, _, _) in every_graph() {
+            let generate = generate_node(&graph);
             let preview = nodes_of_class(&graph, "PreviewAny")[0];
             assert_eq!(
                 link_of(&graph, preview, "source"),

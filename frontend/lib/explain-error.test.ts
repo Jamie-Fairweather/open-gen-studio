@@ -24,6 +24,12 @@ const OOM_OLD_JSON = `Comfy execution error: ${JSON.stringify({
   traceback: ['  File "execution.py", line 327, in execute\n'],
 })}`
 
+/** The host's message for a download that failed its pinned SHA-256 (`checksum_mismatch`). */
+const CHECKSUM_MISMATCH_TEXT = `ae.safetensors doesn't match the file this app expects, so the download was deleted. The file has most likely changed at its source since this version of the app was made. Try again; if it fails the same way, update the app or report the problem. (checksum mismatch: expected SHA-256 ${"a".repeat(64)}, got ${"0f".repeat(32)})`
+
+/** How older builds worded the same failure (still in download history). */
+const CHECKSUM_MISMATCH_OLD = `flux1-dev.safetensors didn't match the file this app expects, so it was deleted (checksum mismatch: expected SHA-256 ${"a".repeat(64)}, got ${"b".repeat(64)}). Try again; if it keeps failing, the file has changed at its source.`
+
 /** ComfyUI's `/prompt` reply for a workflow using a node that is not installed. */
 const MISSING_NODE_JSON = `Comfy /prompt failed (400 Bad Request): ${JSON.stringify(
   {
@@ -156,6 +162,11 @@ describe("classifyError", () => {
     expect(classifyError("timed out waiting for Comfy prompt 6f1c")).toBe(
       "unknown"
     )
+  })
+
+  it("sorts a failed checksum before anything its file name or hashes could look like", () => {
+    expect(classifyError(CHECKSUM_MISMATCH_TEXT)).toBe("checksum-mismatch")
+    expect(classifyError(CHECKSUM_MISMATCH_OLD)).toBe("checksum-mismatch")
   })
 
   it("still calls a custom node download failure a network error", () => {
@@ -292,6 +303,31 @@ describe("explainError", () => {
     expect(explainError("").message).toBe("No details were given.")
     expect(explainError("Folder not found: D:/models").message).toBe(
       "Folder not found: D:/models"
+    )
+  })
+
+  it("says plainly that a file which failed its checksum changed at its source", () => {
+    const e = explainError(CHECKSUM_MISMATCH_TEXT, "Download failed")
+    expect(e).toEqual({
+      kind: "checksum-mismatch",
+      title: "The file online has changed",
+      message:
+        "ae.safetensors is not the file this app expects, so it was deleted. It has most likely been changed at its source since this version of the app was made.",
+      action: expect.stringContaining("Try again"),
+      detail: CHECKSUM_MISMATCH_TEXT,
+    })
+    // No hashes in what the user reads; they stay in the diagnostics.
+    expect(`${e.title} ${e.message} ${e.action}`).not.toMatch(/[0-9a-f]{64}/)
+
+    expect(explainError(CHECKSUM_MISMATCH_OLD).message).toMatch(
+      /^flux1-dev\.safetensors is not the file/
+    )
+    // Wrapped by a step label, or with no file name: still the same plain message.
+    expect(
+      explainError(`Download step failed: ${CHECKSUM_MISMATCH_TEXT}`).message
+    ).toMatch(/^ae\.safetensors is not/)
+    expect(explainError("Checksum mismatch").message).toMatch(
+      /^A downloaded file is not the file this app expects/
     )
   })
 

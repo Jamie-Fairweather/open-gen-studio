@@ -113,12 +113,17 @@ pub fn is_sha256_hex(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// What a failed hash check says, naming the file the user knows (`name`).
+/// What a failed hash check says, naming the file the user knows (`name`). Plain words
+/// first: the file at the source has most likely changed since this app version pinned it
+/// (a download damaged on the way is the other cause, which a retry fixes). The hashes go
+/// last, in brackets, for bug reports; the frontend's `explainError` keys on the
+/// "checksum mismatch" words.
 pub(crate) fn checksum_mismatch(name: &str, expected: &str, actual: &str) -> String {
     format!(
-        "{name} didn't match the file this app expects, so it was deleted (checksum mismatch: \
-         expected SHA-256 {}, got {actual}). Try again; if it keeps failing, the file has \
-         changed at its source.",
+        "{name} doesn't match the file this app expects, so the download was deleted. The \
+         file has most likely changed at its source since this version of the app was made. \
+         Try again; if it fails the same way, update the app or report the problem. \
+         (checksum mismatch: expected SHA-256 {}, got {actual})",
         expected.trim().to_ascii_lowercase()
     )
 }
@@ -437,11 +442,22 @@ mod tests {
             !path.exists(),
             "a file that failed its hash must not be kept"
         );
+        // Plain words first: what happened, the likely cause (the upstream file changed),
+        // and what to do; the hashes come last.
         assert!(
-            err.starts_with("ComfyUI_windows_portable_nvidia.7z didn't match"),
+            err.starts_with("ComfyUI_windows_portable_nvidia.7z doesn't match"),
             "{err}"
         );
-        assert!(err.contains("so it was deleted"), "{err}");
+        assert!(err.contains("so the download was deleted"), "{err}");
+        assert!(
+            err.contains("has most likely changed at its source"),
+            "{err}"
+        );
+        assert!(err.contains("Try again"), "{err}");
+        assert!(
+            err.find("changed at its source") < err.find("checksum mismatch"),
+            "{err}"
+        );
         assert!(
             err.contains(&format!("expected SHA-256 {}", "0".repeat(64))),
             "{err}"

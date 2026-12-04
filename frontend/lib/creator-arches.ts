@@ -99,7 +99,7 @@ const ARCHES: ArchDef[] = [
         label: "Text encoder",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/z_image_turbo/resolve/main/split_files/text_encoders/qwen_3_4b.safetensors",
+          "https://huggingface.co/Comfy-Org/Z-Image-Turbo/resolve/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files/text_encoders/qwen_3_4b.safetensors",
       },
       {
         role: "vae",
@@ -107,7 +107,7 @@ const ARCHES: ArchDef[] = [
         label: "VAE",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/Lumina_Image_2.0_Repackaged/resolve/main/split_files/vae/ae.safetensors",
+          "https://huggingface.co/Comfy-Org/Lumina-Image-2/resolve/5b072540ef86570fecb8249c505f23d5bdeb88cd/split_files/vae/ae.safetensors",
       },
     ],
     ...stockSettings("z-image"),
@@ -137,7 +137,7 @@ const ARCHES: ArchDef[] = [
         label: "Text encoder",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors",
+          "https://huggingface.co/Comfy-Org/Krea-2/resolve/588feaf955b08b9ac4723eeb751752ab045dba71/text_encoders/qwen3vl_4b_fp8_scaled.safetensors",
       },
       {
         role: "vae",
@@ -145,7 +145,7 @@ const ARCHES: ArchDef[] = [
         label: "VAE",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/vae/qwen_image_vae.safetensors",
+          "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/vae/qwen_image_vae.safetensors",
       },
     ],
     ...stockSettings("krea2"),
@@ -175,7 +175,7 @@ const ARCHES: ArchDef[] = [
         label: "T5 text encoder",
         required: true,
         defaultUrl:
-          "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/t5xxl_fp16.safetensors",
+          "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/t5xxl_fp16.safetensors",
       },
       {
         role: "clip_l",
@@ -183,7 +183,7 @@ const ARCHES: ArchDef[] = [
         label: "CLIP-L",
         required: true,
         defaultUrl:
-          "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/clip_l.safetensors",
+          "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/clip_l.safetensors",
       },
       {
         role: "vae",
@@ -191,7 +191,7 @@ const ARCHES: ArchDef[] = [
         label: "VAE",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/Lumina_Image_2.0_Repackaged/resolve/main/split_files/vae/ae.safetensors",
+          "https://huggingface.co/Comfy-Org/Lumina-Image-2/resolve/5b072540ef86570fecb8249c505f23d5bdeb88cd/split_files/vae/ae.safetensors",
       },
     ],
     ...stockSettings("flux"),
@@ -220,7 +220,7 @@ const ARCHES: ArchDef[] = [
         label: "Text encoder",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/text_encoders/mistral_3_small_flux2_bf16.safetensors",
+          "https://huggingface.co/Comfy-Org/Flux-2-Dev/resolve/9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7/split_files/text_encoders/mistral_3_small_flux2_bf16.safetensors",
       },
       {
         role: "vae",
@@ -228,7 +228,7 @@ const ARCHES: ArchDef[] = [
         label: "VAE",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/vae/flux2-vae.safetensors",
+          "https://huggingface.co/Comfy-Org/Flux-2-Dev/resolve/9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7/split_files/vae/flux2-vae.safetensors",
       },
     ],
     ...stockSettings("flux2"),
@@ -251,7 +251,7 @@ const ARCHES: ArchDef[] = [
         label: "Diffusion model",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/Ideogram-4/resolve/main/diffusion_models/ideogram4_fp8_scaled.safetensors",
+          "https://huggingface.co/Comfy-Org/Ideogram-4/resolve/2aa6c75ce6d5fabded0ca4d0f76abbfaf8edc87d/diffusion_models/ideogram4_fp8_scaled.safetensors",
       },
       {
         role: "unet_uncond",
@@ -259,7 +259,7 @@ const ARCHES: ArchDef[] = [
         label: "Unconditional diffusion model",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/Ideogram-4/resolve/main/diffusion_models/ideogram4_unconditional_fp8_scaled.safetensors",
+          "https://huggingface.co/Comfy-Org/Ideogram-4/resolve/2aa6c75ce6d5fabded0ca4d0f76abbfaf8edc87d/diffusion_models/ideogram4_unconditional_fp8_scaled.safetensors",
       },
       {
         role: "text_encoder",
@@ -267,7 +267,7 @@ const ARCHES: ArchDef[] = [
         label: "Text encoder",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/Ideogram-4/resolve/main/text_encoders/qwen3vl_8b_fp8_scaled.safetensors",
+          "https://huggingface.co/Comfy-Org/Ideogram-4/resolve/2aa6c75ce6d5fabded0ca4d0f76abbfaf8edc87d/text_encoders/qwen3vl_8b_fp8_scaled.safetensors",
       },
       {
         role: "vae",
@@ -277,7 +277,7 @@ const ARCHES: ArchDef[] = [
         // Same bytes as Flux.2 — do not use Ideogram-4's similarly named file
         // (different size/hash; overwriting breaks Flux.2).
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/vae/flux2-vae.safetensors",
+          "https://huggingface.co/Comfy-Org/Flux-2-Dev/resolve/9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7/split_files/vae/flux2-vae.safetensors",
       },
     ],
     ...stockSettings("ideogram4"),
@@ -347,7 +347,7 @@ const ARCHES: ArchDef[] = [
         label: "Checkpoint",
         required: true,
         defaultUrl:
-          "https://huggingface.co/LyliaEngine/Pony_Diffusion_V6_XL/resolve/main/ponyDiffusionV6XL_v6StartWithThisOne.safetensors",
+          "https://huggingface.co/LyliaEngine/Pony_Diffusion_V6_XL/resolve/14885f1c01d7723bcbf676773def286c1fd733bc/ponyDiffusionV6XL_v6StartWithThisOne.safetensors",
       },
       {
         role: "vae",
@@ -355,7 +355,7 @@ const ARCHES: ArchDef[] = [
         label: "VAE (optional)",
         required: false,
         defaultUrl:
-          "https://huggingface.co/stabilityai/sdxl-vae/resolve/main/sdxl_vae.safetensors",
+          "https://huggingface.co/stabilityai/sdxl-vae/resolve/6f5909a7e596173e25d4e97b07fd19cdf9611c76/sdxl_vae.safetensors",
       },
     ],
     ...stockSettings("pony"),
@@ -377,7 +377,7 @@ const ARCHES: ArchDef[] = [
         label: "Diffusion model",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/diffusion_models/qwen_image_fp8_e4m3fn.safetensors",
+          "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/diffusion_models/qwen_image_fp8_e4m3fn.safetensors",
       },
       {
         role: "text_encoder",
@@ -385,7 +385,7 @@ const ARCHES: ArchDef[] = [
         label: "Text encoder",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors",
+          "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors",
       },
       {
         role: "vae",
@@ -393,7 +393,7 @@ const ARCHES: ArchDef[] = [
         label: "VAE",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/vae/qwen_image_vae.safetensors",
+          "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/vae/qwen_image_vae.safetensors",
       },
     ],
     ...stockSettings("qwen-image"),
@@ -444,7 +444,7 @@ const ARCHES: ArchDef[] = [
         label: "Checkpoint",
         required: true,
         defaultUrl:
-          "https://huggingface.co/stabilityai/stable-diffusion-3.5-large/resolve/main/sd3.5_large.safetensors",
+          "https://huggingface.co/stabilityai/stable-diffusion-3.5-large/resolve/ceddf0a7fdf2064ea28e2213e3b84e4afa170a0f/sd3.5_large.safetensors",
       },
       {
         role: "clip_l",
@@ -452,7 +452,7 @@ const ARCHES: ArchDef[] = [
         label: "CLIP-L",
         required: true,
         defaultUrl:
-          "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/clip_l.safetensors",
+          "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/clip_l.safetensors",
       },
       {
         role: "clip_g",
@@ -460,7 +460,7 @@ const ARCHES: ArchDef[] = [
         label: "CLIP-G",
         required: true,
         defaultUrl:
-          "https://huggingface.co/stabilityai/stable-diffusion-3.5-large/resolve/main/text_encoders/clip_g.safetensors",
+          "https://huggingface.co/stabilityai/stable-diffusion-3.5-large/resolve/ceddf0a7fdf2064ea28e2213e3b84e4afa170a0f/text_encoders/clip_g.safetensors",
       },
       {
         role: "t5",
@@ -468,7 +468,7 @@ const ARCHES: ArchDef[] = [
         label: "T5-XXL",
         required: true,
         defaultUrl:
-          "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/t5xxl_fp8_e4m3fn_scaled.safetensors",
+          "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/t5xxl_fp8_e4m3fn_scaled.safetensors",
       },
     ],
     ...stockSettings("sd3.5"),
@@ -497,7 +497,7 @@ const ARCHES: ArchDef[] = [
         label: "T5 text encoder",
         required: true,
         defaultUrl:
-          "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/t5xxl_fp16.safetensors",
+          "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/t5xxl_fp16.safetensors",
       },
       {
         role: "vae",
@@ -505,7 +505,7 @@ const ARCHES: ArchDef[] = [
         label: "VAE",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/Lumina_Image_2.0_Repackaged/resolve/main/split_files/vae/ae.safetensors",
+          "https://huggingface.co/Comfy-Org/Lumina-Image-2/resolve/5b072540ef86570fecb8249c505f23d5bdeb88cd/split_files/vae/ae.safetensors",
       },
     ],
     ...stockSettings("chroma"),

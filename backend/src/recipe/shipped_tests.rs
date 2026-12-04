@@ -153,6 +153,27 @@ fn every_shipped_download_pins_a_sha256() {
 }
 
 #[test]
+fn every_shipped_hugging_face_download_names_a_commit() {
+    // A branch link (`resolve/main`) serves whatever was uploaded last, so one upstream
+    // re-upload would fail the pinned sha256 on every install. `bun scripts/pin-hashes.mjs`
+    // moves branch links to the commit their hash was read from.
+    for id in shipped_ids() {
+        for model in &load(&id).models {
+            if crate::providers::detect(&model.url)
+                != Some(crate::providers::ProviderKind::HuggingFace)
+            {
+                continue;
+            }
+            assert!(
+                crate::providers::hf_link_names_commit(&model.url),
+                "{id}: {} is not pinned to a commit (run bun scripts/pin-hashes.mjs)",
+                model.url
+            );
+        }
+    }
+}
+
+#[test]
 fn every_shipped_custom_node_is_pinned_to_a_commit() {
     // An unpinned entry would fail every install of the pack; catch it here instead.
     for id in shipped_ids() {

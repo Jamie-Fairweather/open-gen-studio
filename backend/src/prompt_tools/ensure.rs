@@ -2,8 +2,8 @@
 //! run makes before it submits (ComfyUI up to date, its nodes loaded). A run never installs.
 
 use super::types::{
-    PromptToolWeightInfo, QWENVL_HF_FILES, QWENVL_HF_REPO, QWENVL_MODEL_ID, QWENVL_MODEL_NAME,
-    QWENVL_PROVIDER_IDS,
+    PromptToolWeightInfo, QWENVL_HF_FILES, QWENVL_HF_REPO, QWENVL_HF_REVISION, QWENVL_MODEL_ID,
+    QWENVL_MODEL_NAME, QWENVL_PROVIDER_IDS,
 };
 use crate::comfy::supervisor::StartReason;
 use crate::comfy::{self, ProcessState};
@@ -208,8 +208,9 @@ fn clear_qwenvl_deps_marker(app: &AppHandle) {
     }
 }
 
+/// Download link for one hub file, at the pinned commit its hash was taken from.
 fn hf_resolve_url(filename: &str) -> String {
-    format!("https://huggingface.co/{QWENVL_HF_REPO}/resolve/main/{filename}")
+    format!("https://huggingface.co/{QWENVL_HF_REPO}/resolve/{QWENVL_HF_REVISION}/{filename}")
 }
 
 /// Marker for QwenVL's pip step; holds the constraints hash it ran under.
@@ -302,6 +303,24 @@ mod tests {
             assert!(
                 crate::download::is_sha256_hex(sha256),
                 "{filename} has no valid sha256"
+            );
+        }
+    }
+
+    #[test]
+    fn hub_files_download_from_the_pinned_commit() {
+        // The hashes are for one commit; a branch link would fail them after a re-upload.
+        for (file, (filename, _)) in download_files().iter().zip(QWENVL_HF_FILES) {
+            assert!(
+                crate::providers::hf_link_names_commit(&file.url),
+                "{}",
+                file.url
+            );
+            assert!(
+                file.url
+                    .ends_with(&format!("/resolve/{QWENVL_HF_REVISION}/{filename}")),
+                "{}",
+                file.url
             );
         }
     }

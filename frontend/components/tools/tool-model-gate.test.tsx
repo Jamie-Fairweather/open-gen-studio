@@ -232,6 +232,26 @@ describe("ToolModelGate", () => {
     await waitFor(() => expect(screen.getByText(/weights boom/)).toBeTruthy())
   })
 
+  it("a failed first check offers Check again, which then shows the models", async () => {
+    const user = userEvent.setup()
+    useStudioStore.setState({ promptToolsModels: null })
+    listPromptToolsModels.mockRejectedValueOnce(new Error("weights boom"))
+    render(
+      <ToolModelGate toolLabel="Tip">
+        <p>Ready UI</p>
+      </ToolModelGate>
+    )
+    await waitFor(() => expect(screen.getByText(/weights boom/)).toBeTruthy())
+    // No models to pick from yet, so no Install.
+    expect(screen.queryByRole("button", { name: /^Install$/i })).toBeNull()
+
+    listPromptToolsModels.mockResolvedValueOnce(missing())
+    await user.click(screen.getByRole("button", { name: "Check again" }))
+    await screen.findByRole("radiogroup", { name: "Model" })
+    expect(screen.getByRole("button", { name: /^Install$/i })).toBeTruthy()
+    expect(screen.queryByText(/weights boom/)).toBeNull()
+  })
+
   it("remembers the answer, so a later visit shows the tool without Checking model", async () => {
     const ready = installed()
     listPromptToolsModels.mockResolvedValue(ready)

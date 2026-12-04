@@ -1,6 +1,11 @@
 "use client"
 
-import { DownloadIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
+import {
+  DownloadIcon,
+  RotateCwIcon,
+  Trash2Icon,
+  TriangleAlertIcon,
+} from "lucide-react"
 import { useEffect, useId, useRef, useState, type ReactNode } from "react"
 import { isPromptToolsJob } from "@/lib/catalog-install"
 import { useStudioStore } from "@/components/studio/store"
@@ -123,6 +128,11 @@ export function useToolModelGate() {
     }
     try {
       setModels(await listPromptToolsModels())
+      // A check that works again clears the failed check's error.
+      if (checkFailed) {
+        setCheckFailed(false)
+        setInstallError(null)
+      }
     } catch (e) {
       setCheckFailed(true)
       setInstallError(plainError(e, "Couldn't check the model"))
@@ -265,6 +275,7 @@ export function ToolModelGate({ toolLabel, children }: ToolModelGateProps) {
       speedBps={gate.speedBps}
       installError={gate.installError}
       onInstall={(model) => void gate.install(model)}
+      onRetryCheck={() => void gate.refresh()}
     />
   )
 }
@@ -368,6 +379,7 @@ function ToolModelGatePanel({
   speedBps,
   installError,
   onInstall,
+  onRetryCheck,
 }: {
   toolLabel: string
   phase: ToolModelPhase
@@ -378,6 +390,8 @@ function ToolModelGatePanel({
   speedBps: number
   installError: string | null
   onInstall: (model: PromptToolsModelId) => void
+  /** Ask the host for the models again, after the first check failed. */
+  onRetryCheck: () => void
 }) {
   // The recommended model until the user picks the other one.
   const [picked, setPicked] = useState<PromptToolsModelId | null>(null)
@@ -454,7 +468,21 @@ function ToolModelGatePanel({
               </Button>
             </div>
           </>
-        ) : null}
+        ) : (
+          // The first check failed, so there are no models to pick from yet.
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="min-h-9 gap-1.5"
+              onClick={onRetryCheck}
+            >
+              <RotateCwIcon className="size-3.5" />
+              Check again
+            </Button>
+          </div>
+        )}
         {installError || phase === "failed" ? (
           <p className="text-sm text-destructive" role="alert">
             {installError ?? "Install failed. Try again."}

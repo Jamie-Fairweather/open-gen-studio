@@ -389,35 +389,40 @@ describe("useRecipeBlueprintForm", () => {
     expect(onSaved).not.toHaveBeenCalled()
   })
 
-  it("covers load cancel, resolve skip, footer, and arch default fields", async () => {
-    const onSaved = vi.fn()
-    host.getBlueprint.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          setTimeout(
-            () =>
-              resolve({
-                id: "slow",
-                name: "Slow",
-                arch: "z-image",
-                models: [],
-                defaults: {},
-                capabilities: { negative: false },
-                thumbnailPath: null,
-              }),
-            50
-          )
-        })
+  /** Fill every model slot of the form's current arch with its default (or a stand-in) URL. */
+  function fillSlots(form: ReturnType<typeof useRecipeBlueprintForm>) {
+    form.arch.slots.forEach((slot, i) =>
+      form.updateModelUrl(
+        i,
+        slot.defaultUrl ?? `https://cdn/${slot.role}.safetensors`
+      )
     )
-    const { unmount } = renderHook(() =>
-      useRecipeBlueprintForm({
-        onSaved,
-        editBlueprintId: "slow",
-      })
-    )
-    unmount()
+  }
 
-    const { result } = renderHook(() => useRecipeBlueprintForm({ onSaved }))
+  /** A `getBlueprint` answer that lands after `ms`. */
+  function slowBlueprint(ms: number) {
+    return () =>
+      new Promise((resolve) => {
+        setTimeout(
+          () =>
+            resolve({
+              id: "slow",
+              name: "Slow",
+              arch: "z-image",
+              models: [],
+              defaults: {},
+              capabilities: { negative: false },
+              thumbnailPath: null,
+            }),
+          ms
+        )
+      })
+  }
+
+  it("the footer says what is missing until the Blueprint can be saved", () => {
+    const { result } = renderHook(() =>
+      useRecipeBlueprintForm({ onSaved: vi.fn() })
+    )
     act(() => {
       result.current.applyArch("chroma")
       result.current.setName("")
@@ -428,31 +433,51 @@ describe("useRecipeBlueprintForm", () => {
       result.current.setName("Chroma")
       result.current.setIdTouched(true)
       result.current.setIdManual("chroma")
-      for (let i = 0; i < result.current.arch.slots.length; i++) {
-        const slot = result.current.arch.slots[i]
-        result.current.updateModelUrl(
-          i,
-          slot.defaultUrl ?? `https://f/${slot.role}.safetensors`
-        )
-      }
+      fillSlots(result.current)
     })
     expect(result.current.footerStatus).toContain("models ready")
 
+    act(() => result.current.updateModelUrl(0, ""))
+    expect(result.current.footerStatus).toContain("model missing")
+    expect(result.current.missingSlots.length).toBeGreaterThan(0)
+
+    act(() => {
+      result.current.arch.slots.forEach((_, i) =>
+        result.current.updateModelUrl(i, "")
+      )
+    })
+    expect(result.current.footerStatus).toContain("models missing")
+  })
+
+  it("closing the form while a Blueprint loads leaves nothing behind", async () => {
+    host.getBlueprint.mockImplementationOnce(slowBlueprint(50))
+    const onEditCleared = vi.fn()
+    const { unmount } = renderHook(() =>
+      useRecipeBlueprintForm({
+        onSaved: vi.fn(),
+        editBlueprintId: "slow",
+        onEditCleared,
+      })
+    )
+    unmount()
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60))
+    })
+    expect(onEditCleared).not.toHaveBeenCalled()
+    expect(notifyHostError).not.toHaveBeenCalled()
+  })
+
+  it("a blank URL is never sent to the provider", async () => {
+    const { result } = renderHook(() =>
+      useRecipeBlueprintForm({ onSaved: vi.fn() })
+    )
     await act(async () => {
       await result.current.resolveModelRow(0, "   ")
     })
     expect(host.resolveModelUrl).not.toHaveBeenCalled()
+  })
 
-    act(() => {
-      result.current.updateModelUrl(0, "https://cdn.example/direct.safetensors")
-    })
-    await act(async () => {
-      await result.current.resolveModelRow(
-        0,
-        "https://cdn.example/direct.safetensors"
-      )
-    })
-
+  it("a thumbnail picked while the Blueprint loads gives way to the loaded one", async () => {
     host.getBlueprint.mockResolvedValueOnce({
       id: "with-thumb",
       name: "WT",
@@ -463,41 +488,45 @@ describe("useRecipeBlueprintForm", () => {
       thumbnailPath: "/t.png",
     })
     const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
-    const { result: r2 } = renderHook(() =>
-      useRecipeBlueprintForm({ onSaved, editBlueprintId: "with-thumb" })
+    const { result } = renderHook(() =>
+      useRecipeBlueprintForm({
+        onSaved: vi.fn(),
+        editBlueprintId: "with-thumb",
+      })
     )
     act(() => {
-      r2.current.pickThumbnail({
+      result.current.pickThumbnail({
         bytes: new Uint8Array([1]),
         previewUrl: "blob:x",
       })
     })
-    await waitFor(() => expect(r2.current.loadingEdit).toBe(false))
-    expect(revoke).toHaveBeenCalled()
+    await waitFor(() => expect(result.current.loadingEdit).toBe(false))
+    expect(revoke).toHaveBeenCalledWith("blob:x")
+    expect(result.current.thumbnailPath).toBe("/t.png")
     revoke.mockRestore()
+  })
 
+  it("a provider answer for a URL the user has since changed is dropped", async () => {
+    const { result } = renderHook(() =>
+      useRecipeBlueprintForm({ onSaved: vi.fn() })
+    )
     act(() => {
-      r2.current.updateModelUrl(0, "https://civitai.com/models/1")
-    })
-    await act(async () => {
-      await r2.current.resolveModelRow(0, "https://civitai.com/models/1")
-    })
-    act(() => {
-      r2.current.updateModelUrl(0, "https://other.example/file.safetensors")
+      result.current.updateModelUrl(0, "https://other.example/file.safetensors")
     })
     host.resolveModelUrl.mockResolvedValueOnce({
       filename: "late.safetensors",
       downloadUrl: "https://civitai.com/models/1",
     })
     await act(async () => {
-      await r2.current.resolveModelRow(0, "https://civitai.com/models/1")
+      await result.current.resolveModelRow(0, "https://civitai.com/models/1")
+    })
+    expect(result.current.models[0]).toMatchObject({
+      url: "https://other.example/file.safetensors",
+      filename: "file.safetensors",
     })
   })
 
-  it("covers load edge cases, invalid arch, and footer missing slots", async () => {
-    const onSaved = vi.fn()
-    const onEditCleared = vi.fn()
-
+  it("a Blueprint with an unknown arch opens read-only, with missing text as empty", async () => {
     host.getBlueprint.mockResolvedValueOnce({
       id: "rich",
       name: "Rich",
@@ -514,103 +543,59 @@ describe("useRecipeBlueprintForm", () => {
           filename: "orphan.safetensors",
           url: "https://x/o.safetensors",
         },
-        {
-          role: "unet",
-          path: "diffusion_models",
-          filename: "u.safetensors",
-          url: "https://x/u.safetensors",
-        },
       ],
       thumbnailPath: null,
     })
     const { result } = renderHook(() =>
       useRecipeBlueprintForm({
-        onSaved,
+        onSaved: vi.fn(),
         editBlueprintId: "rich",
-        onEditCleared,
+        onEditCleared: vi.fn(),
       })
     )
     await waitFor(() => expect(result.current.loadingEdit).toBe(false))
     expect(result.current.unknownArch).toBe("not-real")
     expect(result.current.description).toBe("")
+  })
 
-    host.getBlueprint.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          setTimeout(
-            () =>
-              resolve({
-                id: "slow",
-                name: "Slow",
-                arch: "z-image",
-                models: [],
-                defaults: {},
-                capabilities: { negative: false },
-                thumbnailPath: null,
-              }),
-            50
-          )
-        })
-    )
-    const { unmount } = renderHook(() =>
-      useRecipeBlueprintForm({ onSaved, editBlueprintId: "slow" })
-    )
-    unmount()
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 60))
-    })
-
+  it("a Blueprint that fails to load leaves edit mode", async () => {
     host.getBlueprint.mockRejectedValueOnce("load string")
+    const onEditCleared = vi.fn()
     renderHook(() =>
       useRecipeBlueprintForm({
-        onSaved,
+        onSaved: vi.fn(),
         editBlueprintId: "bad",
         onEditCleared,
       })
     )
     await waitFor(() => expect(onEditCleared).toHaveBeenCalled())
+  })
 
-    const { result: r3 } = renderHook(() => useRecipeBlueprintForm({ onSaved }))
-    act(() => r3.current.applyArch("not-an-arch" as never))
-    expect(r3.current.archId).toBe("z-image")
+  it("an arch the app doesn't know can't be picked", () => {
+    const { result } = renderHook(() =>
+      useRecipeBlueprintForm({ onSaved: vi.fn() })
+    )
+    act(() => result.current.applyArch("not-an-arch" as never))
+    expect(result.current.archId).toBe("z-image")
+  })
 
-    act(() => {
-      r3.current.setName("Miss")
-      r3.current.setIdTouched(true)
-      r3.current.setIdManual("miss")
-      r3.current.applyArch("z-image")
-      r3.current.updateModelUrl(0, "")
-    })
-    expect(r3.current.footerStatus).toContain("model missing")
-    expect(r3.current.missingSlots.length).toBeGreaterThan(0)
+  it("a model URL with no file name in it leaves the file name to the provider", () => {
+    const { result } = renderHook(() =>
+      useRecipeBlueprintForm({ onSaved: vi.fn() })
+    )
+    act(() =>
+      result.current.updateModelUrl(0, "https://civitai.com/models/no-ext")
+    )
+    expect(result.current.models[0].filename).toBe("")
+  })
 
-    act(() => {
-      for (let i = 0; i < r3.current.arch.slots.length; i++) {
-        const slot = r3.current.arch.slots[i]
-        r3.current.updateModelUrl(
-          i,
-          slot.defaultUrl ?? `https://cdn/${slot.role}.safetensors`
-        )
-      }
-    })
-    expect(r3.current.footerStatus).toContain("models ready")
-
-    act(() => {
-      r3.current.updateModelUrl(0, "https://civitai.com/models/no-ext")
-    })
-    expect(r3.current.models[0].filename).toBe("")
-
-    host.resolveModelUrl.mockResolvedValueOnce({
-      filename: "",
-      downloadUrl: "https://civitai.com/models/no-ext",
-    })
-    await act(async () => {
-      await r3.current.resolveModelRow(0, "https://civitai.com/models/no-ext")
-    })
-
+  it("a failed URL lookup or save says so", async () => {
+    const { result } = renderHook(() =>
+      useRecipeBlueprintForm({ onSaved: vi.fn() })
+    )
     host.resolveModelUrl.mockRejectedValueOnce("resolve str")
     await act(async () => {
-      await r3.current.resolveModelRow(0, "https://civitai.com/models/1")
+      await result.current.resolveModelRow(0, "https://civitai.com/models/1")
     })
     expect(notifyHostError).toHaveBeenCalledWith(
       withErrorText("resolve str"),
@@ -619,46 +604,44 @@ describe("useRecipeBlueprintForm", () => {
 
     host.saveUserBlueprint.mockRejectedValueOnce("save str")
     act(() => {
-      r3.current.setName("Save")
-      r3.current.setIdManual("save")
-      for (let i = 0; i < r3.current.arch.slots.length; i++) {
-        const slot = r3.current.arch.slots[i]
-        r3.current.updateModelUrl(
-          i,
-          slot.defaultUrl ?? `https://cdn/${slot.role}.safetensors`
-        )
-      }
+      result.current.setName("Save")
+      result.current.setIdTouched(true)
+      result.current.setIdManual("save")
+      fillSlots(result.current)
     })
     await act(async () => {
-      await r3.current.handleSave()
+      await result.current.handleSave()
     })
     expect(notifyHostError).toHaveBeenCalledWith(
       withErrorText("save str"),
       "Couldn't save the Blueprint"
     )
+  })
 
+  it("an arch without negative prompts never saves one turned on", async () => {
     const negArch = ARCHES.find((a) => !a.capabilities.negative)!
+    const { result } = renderHook(() =>
+      useRecipeBlueprintForm({ onSaved: vi.fn() })
+    )
     act(() => {
-      r3.current.applyArch(negArch.id)
-      r3.current.setAllowNegative(true)
-      r3.current.setName("Neg")
-      r3.current.setIdManual("neg")
-      for (let i = 0; i < r3.current.arch.slots.length; i++) {
-        const slot = r3.current.arch.slots[i]
-        r3.current.updateModelUrl(
-          i,
-          slot.defaultUrl ?? `https://cdn/${slot.role}.safetensors`
-        )
-      }
+      result.current.applyArch(negArch.id)
+      result.current.setAllowNegative(true)
+      result.current.setName("Neg")
+      result.current.setIdTouched(true)
+      result.current.setIdManual("neg")
+      fillSlots(result.current)
     })
-    host.saveUserBlueprint.mockResolvedValueOnce(undefined)
     await act(async () => {
-      await r3.current.handleSave()
+      await result.current.handleSave()
     })
-    const negPayload = host.saveUserBlueprint.mock.calls.at(-1)?.[0] as
-      { capabilities: { negative: boolean } } | undefined
-    expect(negPayload?.capabilities.negative).toBe(false)
+    expect(host.saveUserBlueprint).toHaveBeenCalledWith(
+      expect.objectContaining({
+        capabilities: expect.objectContaining({ negative: false }),
+      })
+    )
+  })
 
+  it("an edit saved with a blank sampler or scheduler keeps the arch's own", async () => {
     host.getBlueprint.mockResolvedValueOnce({
       id: "edit2",
       name: "Edit2",
@@ -668,33 +651,33 @@ describe("useRecipeBlueprintForm", () => {
       capabilities: { negative: false },
       thumbnailPath: null,
     })
-    const { result: r4 } = renderHook(() =>
-      useRecipeBlueprintForm({ onSaved, editBlueprintId: "edit2" })
+    const { result } = renderHook(() =>
+      useRecipeBlueprintForm({ onSaved: vi.fn(), editBlueprintId: "edit2" })
     )
-    await waitFor(() => expect(r4.current.loadingEdit).toBe(false))
+    await waitFor(() => expect(result.current.loadingEdit).toBe(false))
     act(() => {
-      r4.current.setSampler("  ")
-      r4.current.setScheduler("  ")
-      for (let i = 0; i < r4.current.arch.slots.length; i++) {
-        const slot = r4.current.arch.slots[i]
-        r4.current.updateModelUrl(
-          i,
-          slot.defaultUrl ?? `https://cdn/${slot.role}.safetensors`
-        )
-      }
+      result.current.setSampler("  ")
+      result.current.setScheduler("  ")
+      fillSlots(result.current)
     })
-    host.saveUserBlueprint.mockResolvedValueOnce(undefined)
     await act(async () => {
-      await r4.current.handleSave()
+      await result.current.handleSave()
     })
+    const zImage = ARCHES.find((a) => a.id === "z-image")!
+    expect(host.saveUserBlueprint).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sampler: zImage.sampler,
+        scheduler: zImage.scheduler,
+        createNew: false,
+      })
+    )
     expect(notify.notifySuccess).toHaveBeenCalledWith(
       "Blueprint updated",
       "edit2"
     )
   })
 
-  it("covers non-finite defaults, optional slot errors, and resolve reuse", async () => {
-    const onSaved = vi.fn()
+  it("saved defaults that aren't numbers load as the arch's own", async () => {
     host.getBlueprint.mockResolvedValueOnce({
       id: "nan",
       name: "Nan",
@@ -705,22 +688,30 @@ describe("useRecipeBlueprintForm", () => {
       thumbnailPath: null,
     })
     const { result } = renderHook(() =>
-      useRecipeBlueprintForm({ onSaved, editBlueprintId: "nan" })
+      useRecipeBlueprintForm({ onSaved: vi.fn(), editBlueprintId: "nan" })
     )
     await waitFor(() => expect(result.current.loadingEdit).toBe(false))
+    const zImage = ARCHES.find((a) => a.id === "z-image")!
+    expect(result.current.steps).toBe(zImage.defaults.steps)
+    expect(result.current.cfg).toBe(zImage.defaults.cfg)
+  })
 
+  it("refuses a provider file name with a folder in it", async () => {
     const requiredArch = ARCHES.find((a) => a.slots.every((s) => s.required))!
+    const { result } = renderHook(() =>
+      useRecipeBlueprintForm({ onSaved: vi.fn() })
+    )
     act(() => {
       result.current.applyArch(requiredArch.id)
       result.current.setName("Req")
       result.current.setIdManual("req")
       result.current.setIdTouched(true)
-      for (let i = 0; i < result.current.arch.slots.length; i++) {
+      result.current.arch.slots.forEach((_, i) =>
         result.current.updateModelUrl(
           i,
           `https://civitai.com/models/${i}?modelVersionId=1`
         )
-      }
+      )
     })
     host.resolveModelUrl.mockResolvedValue({
       filename: "bad/name.safetensors",
@@ -732,38 +723,31 @@ describe("useRecipeBlueprintForm", () => {
     expect(notify.notifyError).toHaveBeenCalledWith(
       expect.stringMatching(/could not read a filename/i)
     )
+    expect(host.saveUserBlueprint).not.toHaveBeenCalled()
+  })
 
-    host.resolveModelUrl.mockImplementation(async (url: string) => ({
-      filename: "already.safetensors",
-      downloadUrl: url,
-    }))
+  it("direct links that name their file are saved without asking the provider", async () => {
+    const requiredArch = ARCHES.find((a) => a.slots.every((s) => s.required))!
+    const { result } = renderHook(() =>
+      useRecipeBlueprintForm({ onSaved: vi.fn() })
+    )
     act(() => {
-      for (let i = 0; i < result.current.arch.slots.length; i++) {
+      result.current.applyArch(requiredArch.id)
+      result.current.setName("Req")
+      result.current.setIdManual("req")
+      result.current.setIdTouched(true)
+      result.current.arch.slots.forEach((slot, i) =>
         result.current.updateModelUrl(
           i,
-          `https://cdn.example.com/${result.current.arch.slots[i].role}.safetensors`
+          `https://cdn.example.com/${slot.role}.safetensors`
         )
-      }
+      )
     })
-    const resolveCallsBefore = host.resolveModelUrl.mock.calls.length
-    host.saveUserBlueprint.mockResolvedValueOnce(undefined)
     await act(async () => {
       await result.current.handleSave()
     })
-    expect(host.resolveModelUrl.mock.calls.length).toBe(resolveCallsBefore)
-
-    act(() => {
-      result.current.setName("")
-    })
-    expect(result.current.footerStatus).toContain("needs a name")
-    act(() => {
-      result.current.setName("Two")
-      result.current.setIdManual("two")
-      for (let i = 0; i < result.current.arch.slots.length; i++) {
-        result.current.updateModelUrl(i, "")
-      }
-    })
-    expect(result.current.footerStatus).toContain("models missing")
+    expect(host.resolveModelUrl).not.toHaveBeenCalled()
+    expect(host.saveUserBlueprint).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -1420,5 +1404,43 @@ describe("useRecipeBlueprintForm Generate defaults", () => {
     await waitFor(() => expect(result.current.loadingEdit).toBe(false))
     expect(result.current.steps).toBe(sdxl.defaults.steps)
     expect(result.current.cfg).toBe(sdxl.defaults.cfg)
+  })
+
+  it("a new Blueprint saves for every model family with that family's stock sampler and scheduler", async () => {
+    for (const def of ARCHES) {
+      host.saveUserBlueprint.mockClear()
+      const { result, unmount } = renderHook(() =>
+        useRecipeBlueprintForm({ onSaved: vi.fn() })
+      )
+      const slug = def.id.replace(/[^a-z0-9]+/g, "-")
+      act(() => {
+        result.current.applyArch(def.id)
+        result.current.setName(def.label)
+        result.current.setIdTouched(true)
+        result.current.setIdManual(slug)
+      })
+      expect(result.current.archId).toBe(def.id)
+      act(() => {
+        result.current.arch.slots.forEach((slot, i) =>
+          result.current.updateModelUrl(
+            i,
+            slot.defaultUrl ?? `https://files.example/${slot.role}.safetensors`
+          )
+        )
+      })
+      await act(async () => {
+        await result.current.handleSave()
+      })
+      expect(host.saveUserBlueprint, def.id).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: slug,
+          arch: result.current.arch.id,
+          sampler: def.sampler,
+          scheduler: def.scheduler,
+          createNew: true,
+        })
+      )
+      unmount()
+    }
   })
 })

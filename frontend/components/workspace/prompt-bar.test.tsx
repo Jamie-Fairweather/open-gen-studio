@@ -130,97 +130,68 @@ describe("PromptBar", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
   })
 
-  it("covers generate, size, tools, pulse", async () => {
+  it("Add to queue generates, and a queued Generate is announced for a moment", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     const onGenerate = vi.fn(async () => {})
-    const onApplySize = vi.fn()
-    const onOpenImageToPrompt = vi.fn()
-    const onOpenPromptEnhancer = vi.fn()
-    const { rerender } = render(
+    render(
       <PromptBar
-        prompt=""
-        onPromptChange={vi.fn()}
-        showNegative
-        negativePrompt=""
-        onNegativeChange={vi.fn()}
-        canGenerate
-        studioLabel="Image"
+        {...barProps()}
         lane={{ state: "running", message: "Generating…", step: 2, max: 10 }}
-        blueprintName={null}
-        onOpenBlueprintPicker={vi.fn()}
-        hasSizeControls
-        aspectId="1:1"
-        sideLength={1024}
-        sizeLabel="1024×1024"
-        onApplySize={onApplySize}
         onGenerate={onGenerate}
         queuePulseToken={1}
+      />
+    )
+    expect(screen.getByText("Image added to the queue")).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: /Add to queue/i }))
+    expect(onGenerate).toHaveBeenCalled()
+    act(() => {
+      vi.advanceTimersByTime(1200)
+    })
+    expect(screen.queryByText("Image added to the queue")).toBeNull()
+  })
+
+  it("an empty prompt offers Image to Prompt; a written one offers Enhance prompt", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const onOpenImageToPrompt = vi.fn()
+    const onOpenPromptEnhancer = vi.fn()
+    const bar = (prompt: string) => (
+      <PromptBar
+        {...barProps()}
+        prompt={prompt}
         onOpenImageToPrompt={onOpenImageToPrompt}
         onOpenPromptEnhancer={onOpenPromptEnhancer}
       />
     )
-    expect(screen.getByText("Image added to the queue")).toBeInTheDocument()
+    const { rerender } = render(bar(""))
+    expect(screen.queryByLabelText("Enhance prompt")).toBeNull()
     await user.click(screen.getByLabelText("Image to Prompt"))
     expect(onOpenImageToPrompt).toHaveBeenCalled()
-    await user.click(screen.getByRole("button", { name: /Add to queue/i }))
-    expect(onGenerate).toHaveBeenCalled()
 
-    rerender(
-      <PromptBar
-        prompt="hello"
-        onPromptChange={vi.fn()}
-        showNegative={false}
-        negativePrompt=""
-        onNegativeChange={vi.fn()}
-        canGenerate={false}
-        studioLabel="Video"
-        lane={IDLE}
-        blueprintName="BP"
-        onOpenBlueprintPicker={vi.fn()}
-        hasSizeControls={false}
-        aspectId="1:1"
-        sideLength={1024}
-        sizeLabel="1024×1024"
-        onApplySize={onApplySize}
-        onGenerate={onGenerate}
-        queuePulseToken={0}
-        onOpenImageToPrompt={onOpenImageToPrompt}
-        onOpenPromptEnhancer={onOpenPromptEnhancer}
-      />
+    rerender(bar("hello"))
+    expect(screen.queryByLabelText("Image to Prompt")).toBeNull()
+    await user.click(screen.getByLabelText("Enhance prompt"))
+    expect(onOpenPromptEnhancer).toHaveBeenCalled()
+  })
+
+  it("a studio that can't generate yet says so in the prompt box", () => {
+    render(
+      <PromptBar {...barProps()} canGenerate={false} studioLabel="Video" />
     )
     expect(
       screen.getByPlaceholderText(/not available yet/i)
     ).toBeInTheDocument()
-    await user.click(screen.getByLabelText("Enhance prompt"))
-    expect(onOpenPromptEnhancer).toHaveBeenCalled()
+  })
 
-    act(() => {
-      vi.advanceTimersByTime(2000)
-    })
-    vi.useRealTimers()
-
+  it("reports what is typed in the prompt and the negative prompt", () => {
     const onPromptChange = vi.fn()
     const onNegativeChange = vi.fn()
-    const onApply = vi.fn()
     render(
       <PromptBar
-        prompt="p"
+        {...barProps()}
         onPromptChange={onPromptChange}
         showNegative
         negativePrompt="n"
         onNegativeChange={onNegativeChange}
-        canGenerate
-        studioLabel="Image"
-        lane={IDLE}
-        blueprintName="BP"
-        onOpenBlueprintPicker={vi.fn()}
-        hasSizeControls
-        aspectId="1:1"
-        sideLength={1024}
-        sizeLabel="1024×1024"
-        onApplySize={onApply}
-        onGenerate={vi.fn()}
-        queuePulseToken={0}
       />
     )
     fireEvent.change(screen.getByDisplayValue("p"), {
@@ -231,68 +202,23 @@ describe("PromptBar", () => {
       target: { value: "n2" },
     })
     expect(onNegativeChange).toHaveBeenCalledWith("n2")
-    const aspect = screen
-      .getAllByRole("button")
-      .find((b) => /16:9/.test(b.textContent ?? ""))
-    if (aspect) await userEvent.click(aspect)
-    expect(onApply).toHaveBeenCalled()
-    await userEvent.click(screen.getByText("mock-side-slider"))
-    expect(onApply).toHaveBeenCalledWith("1:1", 768)
   })
 
-  it("covers pulse cleanup, unknown aspect, and generating without genStep", async () => {
-    const { unmount } = render(
-      <PromptBar
-        prompt="p"
-        onPromptChange={vi.fn()}
-        showNegative={false}
-        negativePrompt=""
-        onNegativeChange={vi.fn()}
-        canGenerate
-        studioLabel="Image"
-        lane={IDLE}
-        blueprintName={null}
-        onOpenBlueprintPicker={vi.fn()}
-        hasSizeControls={false}
-        aspectId="not-a-ratio"
-        sideLength={1024}
-        sizeLabel="1024×1024"
-        onApplySize={vi.fn()}
-        onGenerate={vi.fn()}
-        queuePulseToken={3}
-      />
-    )
-    expect(screen.getByText("Image added to the queue")).toBeInTheDocument()
-    act(() => {
-      vi.advanceTimersByTime(450)
-    })
-    act(() => {
-      vi.advanceTimersByTime(1200)
-    })
-    unmount()
-    act(() => {
-      vi.advanceTimersByTime(2000)
-    })
+  it("picking an aspect or a side length applies that size", async () => {
+    vi.useRealTimers()
+    const onApply = vi.fn()
+    render(<PromptBar {...barProps()} hasSizeControls onApplySize={onApply} />)
+    await userEvent.click(screen.getByRole("button", { name: /16:9/ }))
+    expect(onApply).toHaveBeenLastCalledWith("16:9", 1024)
+    await userEvent.click(screen.getByText("mock-side-slider"))
+    expect(onApply).toHaveBeenLastCalledWith("1:1", 768)
+  })
 
+  it("while a job starts, before its first step, the progress bar is empty and says so", () => {
     render(
       <PromptBar
-        prompt="p"
-        onPromptChange={vi.fn()}
-        showNegative={false}
-        negativePrompt=""
-        onNegativeChange={vi.fn()}
-        canGenerate
-        studioLabel="Image"
+        {...barProps()}
         lane={{ state: "running", message: "Starting…", step: null, max: null }}
-        blueprintName="BP"
-        onOpenBlueprintPicker={vi.fn()}
-        hasSizeControls={false}
-        aspectId="1:1"
-        sideLength={1024}
-        sizeLabel="1024×1024"
-        onApplySize={vi.fn()}
-        onGenerate={vi.fn()}
-        queuePulseToken={0}
       />
     )
     const bar = screen.getByRole("progressbar", {

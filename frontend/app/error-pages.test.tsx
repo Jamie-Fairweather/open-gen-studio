@@ -27,7 +27,7 @@ import RootError from "./error"
 import GlobalError from "./global-error"
 
 describe("error boundaries", () => {
-  it("root error covers the window", () => {
+  it("root error fills the window", () => {
     render(
       <RootError error={new Error("shell broke")} unstable_retry={vi.fn()} />
     )

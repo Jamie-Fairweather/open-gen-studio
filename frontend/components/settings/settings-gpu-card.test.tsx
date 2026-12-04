@@ -10,80 +10,6 @@ import type {
 } from "@/lib/host"
 import { gpuCardUnsupportedReason, SettingsGpuCard } from "./settings-gpu-card"
 
-vi.mock("@/components/ui/select", () => ({
-  Select: ({
-    onValueChange,
-    children,
-  }: {
-    onValueChange?: (item: { value: string; label: string } | null) => void
-    children?: React.ReactNode
-  }) => (
-    <div>
-      <button
-        type="button"
-        role="combobox"
-        aria-label="override"
-        aria-controls="override-options"
-        aria-expanded
-      >
-        combobox
-      </button>
-      <button
-        type="button"
-        role="option"
-        aria-selected={false}
-        onClick={() =>
-          onValueChange?.({ value: "auto", label: "Automatic (recommended)" })
-        }
-      >
-        Automatic (recommended)
-      </button>
-      <button
-        type="button"
-        role="option"
-        aria-selected={false}
-        onClick={() =>
-          onValueChange?.({ value: "modern", label: "Newer cards (CUDA 13)" })
-        }
-      >
-        Newer cards (CUDA 13)
-      </button>
-      <button
-        type="button"
-        role="option"
-        aria-selected={false}
-        onClick={() =>
-          onValueChange?.({ value: "cu126", label: "Older cards (CUDA 12.6)" })
-        }
-      >
-        Older cards (CUDA 12.6)
-      </button>
-      <button type="button" onClick={() => onValueChange?.(null)}>
-        mock-sel-null
-      </button>
-      {children}
-    </div>
-  ),
-  SelectTrigger: ({
-    children,
-    "aria-labelledby": labelledBy,
-  }: {
-    children?: React.ReactNode
-    "aria-labelledby"?: string
-  }) => (
-    <div data-testid="override-trigger" aria-labelledby={labelledBy}>
-      {children}
-    </div>
-  ),
-  SelectValue: () => null,
-  SelectPopup: ({ children }: { children?: React.ReactNode }) => (
-    <div>{children}</div>
-  ),
-  SelectItem: ({ children }: { children?: React.ReactNode }) => (
-    <div>{children}</div>
-  ),
-}))
-
 function gpu(partial: Partial<GpuInfo> & { adapters: GpuAdapter[] }): GpuInfo {
   return {
     available: true,
@@ -139,68 +65,63 @@ describe("SettingsGpuCard", () => {
         onSaveNvidiaOverride={vi.fn()}
       />
     )
-    const labelId = screen
-      .getByTestId("override-trigger")
-      .getAttribute("aria-labelledby")
-    expect(labelId).toBeTruthy()
-    expect(document.getElementById(labelId!)).toHaveTextContent("NVIDIA build")
+    expect(
+      screen.getByRole("combobox", { name: "NVIDIA build" })
+    ).toBeInTheDocument()
   })
 
-  it("covers available/unavailable GPU branches and override select", async () => {
-    const user = userEvent.setup()
-    const onChangeGpu = vi.fn()
-    const onSaveNvidiaOverride = vi.fn()
-
-    const { rerender } = render(
+  /** The card with an NVIDIA GPU detected; `props` override any field. */
+  function nvidiaCard(
+    props: Partial<React.ComponentProps<typeof SettingsGpuCard>> = {}
+  ) {
+    return (
       <SettingsGpuCard
-        gpu={null}
-        activeVendor={null}
-        activeAdapter={null}
+        gpu={gpu({ adapters: [nvidiaAdapter] })}
+        activeVendor="nvidia"
+        activeAdapter={nvidiaAdapter}
         installedBuild={null}
-        expectedBuild={null}
+        expectedBuild="nvidiaModern"
         nvidiaOverride=""
         canChangeVendor={false}
         overrideBusy={false}
-        onChangeGpu={onChangeGpu}
-        onSaveNvidiaOverride={onSaveNvidiaOverride}
+        onChangeGpu={vi.fn()}
+        onSaveNvidiaOverride={vi.fn()}
+        {...props}
       />
     )
+  }
+
+  it("says when no supported GPU was found, or why detection failed", () => {
+    const { rerender } = render(nvidiaCard({ gpu: null, activeAdapter: null }))
     expect(screen.getByText("No supported GPU detected")).toBeInTheDocument()
 
     rerender(
-      <SettingsGpuCard
-        gpu={gpu({
+      nvidiaCard({
+        gpu: gpu({
           available: false,
           error: "GPU blew up",
           adapters: [],
           vendor: null,
-        })}
-        activeVendor={null}
-        activeAdapter={null}
-        installedBuild={null}
-        expectedBuild={null}
-        nvidiaOverride=""
-        canChangeVendor={false}
-        overrideBusy={false}
-        onChangeGpu={onChangeGpu}
-        onSaveNvidiaOverride={onSaveNvidiaOverride}
-      />
+        }),
+        activeVendor: null,
+        activeAdapter: null,
+      })
     )
     expect(screen.getByText("GPU blew up")).toBeInTheDocument()
+  })
 
-    rerender(
-      <SettingsGpuCard
-        gpu={gpu({ adapters: [nvidiaAdapter], nvidiaVariant: "cu126" })}
-        activeVendor="nvidia"
-        activeAdapter={nvidiaAdapter}
-        installedBuild="nvidiaCu126"
-        expectedBuild="nvidiaCu126"
-        nvidiaOverride="cu126"
-        canChangeVendor
-        overrideBusy={false}
-        onChangeGpu={onChangeGpu}
-        onSaveNvidiaOverride={onSaveNvidiaOverride}
-      />
+  it("shows the NVIDIA card's VRAM, driver and the build the user chose; Change GPU asks to change it", async () => {
+    const user = userEvent.setup()
+    const onChangeGpu = vi.fn()
+    render(
+      nvidiaCard({
+        gpu: gpu({ adapters: [nvidiaAdapter], nvidiaVariant: "cu126" }),
+        installedBuild: "nvidiaCu126",
+        expectedBuild: "nvidiaCu126",
+        nvidiaOverride: "cu126",
+        canChangeVendor: true,
+        onChangeGpu,
+      })
     )
     expect(screen.getByText("NVIDIA")).toBeInTheDocument()
     expect(screen.getByText("VRAM: 24 GB")).toBeInTheDocument()
@@ -210,18 +131,28 @@ describe("SettingsGpuCard", () => {
 
     await user.click(screen.getByRole("button", { name: /Change GPU/i }))
     expect(onChangeGpu).toHaveBeenCalled()
+  })
 
-    await user.click(screen.getByRole("combobox"))
-    await user.click(await screen.findByRole("option", { name: /Auto/i }))
-    expect(onSaveNvidiaOverride).toHaveBeenCalledWith("")
+  it("the NVIDIA build picker saves the pick, and Automatic as no override", async () => {
+    const user = userEvent.setup()
+    const onSaveNvidiaOverride = vi.fn()
+    render(nvidiaCard({ nvidiaOverride: "cu126", onSaveNvidiaOverride }))
 
-    await user.click(screen.getByRole("combobox"))
+    await user.click(screen.getByRole("combobox", { name: "NVIDIA build" }))
     await user.click(
-      await screen.findByRole("option", { name: /Newer cards/i })
+      await screen.findByRole("option", { name: "Automatic (recommended)" })
     )
-    expect(onSaveNvidiaOverride).toHaveBeenCalledWith("modern")
+    expect(onSaveNvidiaOverride).toHaveBeenLastCalledWith("")
 
-    rerender(
+    await user.click(screen.getByRole("combobox", { name: "NVIDIA build" }))
+    await user.click(
+      await screen.findByRole("option", { name: "Newer cards (CUDA 13)" })
+    )
+    expect(onSaveNvidiaOverride).toHaveBeenLastCalledWith("modern")
+  })
+
+  it("an AMD card shows its build, with no NVIDIA picker and no VRAM or driver it doesn't know", () => {
+    render(
       <SettingsGpuCard
         gpu={gpu({
           adapters: [amdAdapter],
@@ -239,8 +170,8 @@ describe("SettingsGpuCard", () => {
         nvidiaOverride=""
         canChangeVendor={false}
         overrideBusy
-        onChangeGpu={onChangeGpu}
-        onSaveNvidiaOverride={onSaveNvidiaOverride}
+        onChangeGpu={vi.fn()}
+        onSaveNvidiaOverride={vi.fn()}
       />
     )
     expect(screen.getByText(/ComfyUI build:/)).toBeInTheDocument()
@@ -248,56 +179,18 @@ describe("SettingsGpuCard", () => {
     expect(screen.queryByText(/NVIDIA build/)).toBeNull()
     expect(screen.queryByText(/VRAM:/)).toBeNull()
     expect(screen.queryByText(/Driver:/)).toBeNull()
+  })
 
-    rerender(
-      <SettingsGpuCard
-        gpu={gpu({ adapters: [nvidiaAdapter] })}
-        activeVendor={null}
-        activeAdapter={nvidiaAdapter}
-        installedBuild={null}
-        expectedBuild="nvidiaModern"
-        nvidiaOverride=""
-        canChangeVendor={false}
-        overrideBusy={false}
-        onChangeGpu={onChangeGpu}
-        onSaveNvidiaOverride={onSaveNvidiaOverride}
-      />
-    )
+  it("with no GPU chosen yet the vendor reads Unknown", () => {
+    render(nvidiaCard({ activeVendor: null }))
     expect(screen.getByText("Unknown")).toBeInTheDocument()
+  })
 
-    onSaveNvidiaOverride.mockClear()
-    rerender(
-      <SettingsGpuCard
-        gpu={gpu({ adapters: [nvidiaAdapter] })}
-        activeVendor="nvidia"
-        activeAdapter={nvidiaAdapter}
-        installedBuild={null}
-        expectedBuild="nvidiaModern"
-        nvidiaOverride=""
-        canChangeVendor={false}
-        overrideBusy={false}
-        onChangeGpu={onChangeGpu}
-        onSaveNvidiaOverride={onSaveNvidiaOverride}
-      />
-    )
-    await user.click(screen.getByText("mock-sel-null"))
-    expect(onSaveNvidiaOverride).not.toHaveBeenCalled()
-
-    rerender(
-      <SettingsGpuCard
-        gpu={gpu({ adapters: [nvidiaAdapter] })}
-        activeVendor="nvidia"
-        activeAdapter={nvidiaAdapter}
-        installedBuild={null}
-        expectedBuild="nvidiaModern"
-        nvidiaOverride={"bogus" as "" | "modern" | "cu126"}
-        canChangeVendor={false}
-        overrideBusy={false}
-        onChangeGpu={onChangeGpu}
-        onSaveNvidiaOverride={onSaveNvidiaOverride}
-      />
-    )
-    expect(screen.getByRole("combobox")).toBeInTheDocument()
+  it("an override value it doesn't know shows as Automatic", () => {
+    render(nvidiaCard({ nvidiaOverride: "bogus" as "" | "modern" | "cu126" }))
+    expect(
+      screen.getByRole("combobox", { name: "NVIDIA build" })
+    ).toHaveTextContent("Automatic (recommended)")
   })
 
   it("shows the build actually installed, and the next one when it differs", () => {

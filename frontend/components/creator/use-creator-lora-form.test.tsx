@@ -247,16 +247,15 @@ describe("useCreatorLoraForm", () => {
     expect(r2.current.variants).toHaveLength(1)
   })
 
-  it("covers cancel, expand edge cases, and resolve fallback", async () => {
-    const onSaved = vi.fn()
+  it("filling from CivitAI keeps a typed name and says which families it filled", async () => {
     host.expandCivitaiLoraUrl.mockResolvedValueOnce({
       name: "One",
       triggerWords: [],
       variants: [{ arch: "z-image", url: "https://civitai.com/dl/1" }],
       skippedBaseModels: [],
     })
-    const { result, unmount } = renderHook(() =>
-      useCreatorLoraForm({ onSaved })
+    const { result } = renderHook(() =>
+      useCreatorLoraForm({ onSaved: vi.fn() })
     )
     act(() => {
       result.current.setName("Keep")
@@ -272,9 +271,12 @@ describe("useCreatorLoraForm", () => {
       "Filled 1 model family",
       "Z-Image"
     )
+  })
 
-    // A link to one version is never expanded.
-    host.expandCivitaiLoraUrl.mockClear()
+  it("a link to one CivitAI version is used as it is, never expanded", async () => {
+    const { result } = renderHook(() =>
+      useCreatorLoraForm({ onSaved: vi.fn() })
+    )
     act(() => {
       result.current.updateVariant(result.current.variants[0].key, {
         url: "https://civitai.com/models/1/x?modelVersionId=5",
@@ -287,7 +289,33 @@ describe("useCreatorLoraForm", () => {
     expect(result.current.variants[0].url).toBe(
       "https://civitai.com/models/1/x?modelVersionId=5"
     )
+  })
 
+  it("a fill names the base models it had to skip", async () => {
+    host.expandCivitaiLoraUrl.mockResolvedValueOnce({
+      name: "Skip",
+      triggerWords: [],
+      variants: [{ arch: "z-image", url: "https://civitai.com/dl/1" }],
+      skippedBaseModels: ["SD1.5"],
+    })
+    const { result } = renderHook(() =>
+      useCreatorLoraForm({ onSaved: vi.fn() })
+    )
+    act(() => {
+      result.current.updateVariant(result.current.variants[0].key, {
+        url: "https://civitai.com/models/9",
+      })
+    })
+    await act(async () => {
+      await result.current.fillFromCivitai(result.current.variants[0].key)
+    })
+    expect(notify.notifySuccess).toHaveBeenCalledWith(
+      "Filled 1 model family",
+      expect.stringContaining("skipped SD1.5")
+    )
+  })
+
+  it("closing the form while a LoRA loads leaves nothing behind", async () => {
     host.getLora.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
@@ -304,33 +332,23 @@ describe("useCreatorLoraForm", () => {
           )
         })
     )
-    const { unmount: u2 } = renderHook(() =>
-      useCreatorLoraForm({ editLoraId: "slow", onSaved })
+    const onEditCleared = vi.fn()
+    const { unmount } = renderHook(() =>
+      useCreatorLoraForm({
+        editLoraId: "slow",
+        onSaved: vi.fn(),
+        onEditCleared,
+      })
     )
-    u2()
+    unmount()
     await act(async () => {
       await new Promise((r) => setTimeout(r, 60))
     })
+    expect(onEditCleared).not.toHaveBeenCalled()
+    expect(notifyHostError).not.toHaveBeenCalled()
+  })
 
-    host.expandCivitaiLoraUrl.mockResolvedValueOnce({
-      name: "Skip",
-      triggerWords: [],
-      variants: [{ arch: "z-image", url: "https://civitai.com/dl/1" }],
-      skippedBaseModels: ["SD1.5"],
-    })
-    act(() => {
-      result.current.updateVariant(result.current.variants[0].key, {
-        url: "https://civitai.com/models/9",
-      })
-    })
-    await act(async () => {
-      await result.current.fillFromCivitai(result.current.variants[0].key)
-    })
-    expect(notify.notifySuccess).toHaveBeenCalledWith(
-      "Filled 1 model family",
-      expect.stringContaining("skipped SD1.5")
-    )
-
+  it("a thumbnail picked while the LoRA loads gives way to the loaded one", async () => {
     host.getLora.mockResolvedValueOnce({
       id: "thumb",
       name: "T",
@@ -341,24 +359,27 @@ describe("useCreatorLoraForm", () => {
       thumbnailPath: null,
     })
     const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
-    const { result: r3 } = renderHook(() =>
-      useCreatorLoraForm({ editLoraId: "thumb", onSaved })
+    const { result } = renderHook(() =>
+      useCreatorLoraForm({ editLoraId: "thumb", onSaved: vi.fn() })
     )
     act(() => {
-      r3.current.pickThumbnail({
+      result.current.pickThumbnail({
         bytes: new Uint8Array([1]),
         previewUrl: "blob:pending",
       })
     })
-    await waitFor(() => expect(r3.current.loadingEdit).toBe(false))
-    expect(revoke).toHaveBeenCalled()
+    await waitFor(() => expect(result.current.loadingEdit).toBe(false))
+    expect(revoke).toHaveBeenCalledWith("blob:pending")
+    expect(result.current.pendingThumb).toBeNull()
     revoke.mockRestore()
+  })
 
+  it("a LoRA that fails to load says so", async () => {
     host.getLora.mockRejectedValueOnce("load string")
     renderHook(() =>
       useCreatorLoraForm({
         editLoraId: "bad",
-        onSaved,
+        onSaved: vi.fn(),
         onEditCleared: vi.fn(),
       })
     )
@@ -368,11 +389,15 @@ describe("useCreatorLoraForm", () => {
         "Couldn't load the LoRA"
       )
     )
+  })
 
+  it("saves when the provider gives a download URL but no file name", async () => {
     host.resolveModelUrl.mockResolvedValueOnce({
       filename: "",
       downloadUrl: "https://x/a.safetensors",
     })
+    const onSaved = vi.fn()
+    const { result } = renderHook(() => useCreatorLoraForm({ onSaved }))
     act(() => {
       result.current.setName("Fallback")
       result.current.setIdTouched(true)
@@ -390,7 +415,6 @@ describe("useCreatorLoraForm", () => {
       await result.current.handleSave()
     })
     expect(onSaved).toHaveBeenCalled()
-    unmount()
   })
 
   it("fills only empty rows and keeps pinned or typed links", async () => {
@@ -554,8 +578,7 @@ describe("useCreatorLoraForm", () => {
     )
   })
 
-  it("covers null variant url, cancelled load error, and resolve url fallback", async () => {
-    const onSaved = vi.fn()
+  it("a family saved without a URL loads as an empty field", async () => {
     host.getLora.mockResolvedValueOnce({
       id: "nullurl",
       name: "NullUrl",
@@ -566,32 +589,41 @@ describe("useCreatorLoraForm", () => {
       thumbnailPath: null,
     })
     const { result } = renderHook(() =>
-      useCreatorLoraForm({ editLoraId: "nullurl", onSaved })
+      useCreatorLoraForm({ editLoraId: "nullurl", onSaved: vi.fn() })
     )
     await waitFor(() => expect(result.current.loadingEdit).toBe(false))
     expect(result.current.variants[0]?.url).toBe("")
+  })
 
+  it("a load that fails after the form closed shows nothing", async () => {
     host.getLora.mockImplementationOnce(
       () =>
         new Promise((_resolve, reject) => {
           setTimeout(() => reject(new Error("late")), 50)
         })
     )
+    const onEditCleared = vi.fn()
     const { unmount } = renderHook(() =>
       useCreatorLoraForm({
         editLoraId: "late",
-        onSaved,
-        onEditCleared: vi.fn(),
+        onSaved: vi.fn(),
+        onEditCleared,
       })
     )
     unmount()
     await act(async () => {
       await new Promise((r) => setTimeout(r, 60))
     })
+    expect(notifyHostError).not.toHaveBeenCalled()
+    expect(onEditCleared).not.toHaveBeenCalled()
+  })
 
-    const { result: r2 } = renderHook(() => useCreatorLoraForm({ onSaved }))
+  it("editing one family's URL leaves the others alone", () => {
+    const { result } = renderHook(() =>
+      useCreatorLoraForm({ onSaved: vi.fn() })
+    )
     act(() => {
-      r2.current.setVariants([
+      result.current.setVariants([
         {
           key: "a",
           arch: "z-image",
@@ -605,18 +637,27 @@ describe("useCreatorLoraForm", () => {
           triggerWords: "",
         },
       ])
-      r2.current.updateVariant("a", { url: "https://x/updated.safetensors" })
-      r2.current.updateVariant("missing", { url: "nope" })
+      result.current.updateVariant("a", {
+        url: "https://x/updated.safetensors",
+      })
+      result.current.updateVariant("missing", { url: "nope" })
     })
-    expect(r2.current.variants[0]?.url).toBe("https://x/updated.safetensors")
-    expect(r2.current.variants[1]?.url).toBe("https://x/b.safetensors")
+    expect(result.current.variants.map((v) => v.url)).toEqual([
+      "https://x/updated.safetensors",
+      "https://x/b.safetensors",
+    ])
+  })
 
+  it("saves the typed URL when the provider resolves no download URL", async () => {
     host.resolveModelUrl.mockResolvedValueOnce({
       filename: "",
       downloadUrl: "",
     })
+    const { result } = renderHook(() =>
+      useCreatorLoraForm({ onSaved: vi.fn() })
+    )
     act(() => {
-      r2.current.setVariants([
+      result.current.setVariants([
         {
           key: "a",
           arch: "z-image",
@@ -624,12 +665,12 @@ describe("useCreatorLoraForm", () => {
           triggerWords: "",
         },
       ])
-      r2.current.setName("Direct")
-      r2.current.setIdTouched(true)
-      r2.current.setIdManual("direct")
+      result.current.setName("Direct")
+      result.current.setIdTouched(true)
+      result.current.setIdManual("direct")
     })
     await act(async () => {
-      await r2.current.handleSave()
+      await result.current.handleSave()
     })
     expect(host.saveUserLora).toHaveBeenCalledWith(
       expect.objectContaining({

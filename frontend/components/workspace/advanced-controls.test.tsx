@@ -165,6 +165,29 @@ describe("AdvancedControls number validation", () => {
     expect(input).toHaveValue("13")
   })
 
+  it("a free-text control keeps what is typed, named by its id when it has no label", async () => {
+    const style = makeControl({
+      id: "style",
+      type: "text",
+      label: "Style",
+      default: "",
+    })
+    const bare = makeControl({ id: "bare_text", type: "text" })
+    const seen = renderControls([style, bare], { style: "ink" })
+
+    const styleInput = screen.getByRole("textbox", { name: "Style" })
+    expect(styleInput).toHaveValue("ink")
+    await userEvent.clear(styleInput)
+    await userEvent.type(styleInput, "oil paint")
+    expect(seen.values.style).toBe("oil paint")
+
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "bare_text" }),
+      "x"
+    )
+    expect(seen.values).toMatchObject({ style: "oil paint", bare_text: "x" })
+  })
+
   it("clearing a number field restores its default, not 0", async () => {
     const seen = renderControls([seed, width], { seed: 77, width: 640 })
     const widthInput = screen.getByLabelText("Width")

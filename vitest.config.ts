@@ -20,6 +20,15 @@ const coverage = {
     "frontend/**/index.ts",
     "frontend/.next/**",
   ],
+  // A floor about half a point under the suite's numbers when it was set, so
+  // `test:coverage` (and `check:full`) fail when tests are lost. Raise it when
+  // coverage has really grown; never lower it to let a change through.
+  thresholds: {
+    statements: 96,
+    branches: 93.5,
+    functions: 92.5,
+    lines: 97,
+  },
 }
 
 export default defineConfig({

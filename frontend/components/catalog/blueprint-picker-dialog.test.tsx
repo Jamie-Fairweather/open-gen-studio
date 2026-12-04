@@ -34,91 +34,118 @@ function bp(partial: Partial<Blueprint>): Blueprint {
 }
 
 describe("BlueprintPickerDialog", () => {
-  it("searches, pills, select/install branches", async () => {
-    const user = userEvent.setup()
-    const onSelect = vi.fn()
-    const onInstall = vi.fn()
-    const onOpenChange = vi.fn()
-    const items = [
-      bp({
-        id: "mine",
-        name: "Mine BP",
-        source: "mine",
-        modelsReady: 2,
-        modelCount: 2,
-        thumbnailPath: "/t.png",
-        requiresHfToken: true,
-        requiresCivitaiToken: true,
-        totalSizeBytes: null,
-        localSizeBytes: 50,
-      }),
-      bp({
-        id: "inst",
-        name: "Installed",
-        modelsReady: 2,
-        modelCount: 2,
-        localSizeBytes: 0,
-        totalSizeBytes: null,
-      }),
-      bp({
-        id: "part",
-        name: "Partial",
-        modelsReady: 1,
-        modelCount: 2,
-        arch: "unknown-arch",
-      }),
-      bp({
-        id: "fresh",
-        name: "Fresh",
-        modelsReady: 0,
-        modelCount: 2,
-        description: "",
-        minimumVramGb: null,
-        requiresCivitaiToken: true,
-      }),
-    ]
+  /** Four cards: Mine and Official installed, one half-installed, one fresh. */
+  const catalog = () => [
+    bp({
+      id: "mine",
+      name: "Mine BP",
+      source: "mine",
+      modelsReady: 2,
+      modelCount: 2,
+      thumbnailPath: "/t.png",
+      requiresHfToken: true,
+      requiresCivitaiToken: true,
+      totalSizeBytes: null,
+      localSizeBytes: 50,
+    }),
+    bp({
+      id: "inst",
+      name: "Installed",
+      modelsReady: 2,
+      modelCount: 2,
+      localSizeBytes: 0,
+      totalSizeBytes: null,
+    }),
+    bp({
+      id: "part",
+      name: "Partial",
+      modelsReady: 1,
+      modelCount: 2,
+      arch: "unknown-arch",
+    }),
+    bp({
+      id: "fresh",
+      name: "Fresh",
+      modelsReady: 0,
+      modelCount: 2,
+      description: "",
+      minimumVramGb: null,
+      requiresCivitaiToken: true,
+    }),
+  ]
 
+  function renderCatalog(
+    props: Partial<Parameters<typeof BlueprintPickerDialog>[0]> = {}
+  ) {
     render(
       <BlueprintPickerDialog
         open
-        onOpenChange={onOpenChange}
-        blueprints={items}
-        selectedId="inst"
-        installingId="part"
-        queuedIds={["fresh"]}
-        sizesProbing
-        onSelect={onSelect}
-        onInstall={onInstall}
+        onOpenChange={() => {}}
+        blueprints={catalog()}
+        selectedId={null}
+        installingId={null}
+        sizesProbing={false}
+        onSelect={() => {}}
+        onInstall={() => {}}
         onUninstall={() => {}}
+        {...props}
       />
     )
+  }
 
-    expect(screen.getByText("Mine")).toBeTruthy()
-    expect(screen.getAllByText("Official").length).toBeGreaterThan(0)
-    expect(
-      screen.getByRole("heading", { level: 3, name: "Installed" })
-    ).toBeTruthy()
-    expect(
-      screen.getByRole("heading", { level: 3, name: "Not installed" })
-    ).toBeTruthy()
-    expect(screen.getAllByText(/checking size/).length).toBeGreaterThan(0)
-    expect(screen.getAllByText("Downloading").length).toBeGreaterThan(0)
-    expect(screen.getByText("Queued")).toBeTruthy()
+  const card = (name: RegExp) =>
+    screen.getByRole("heading", { level: 4, name }).closest("article")!
+  /** The group heading a card is listed under. */
+  const groupOf = (name: RegExp) =>
+    card(name).closest("section")!.querySelector("h3")!.textContent
 
-    await user.type(
-      screen.getByRole("textbox", { name: "Search blueprints" }),
-      "zzzz-no-match"
-    )
+  it("lists installed Blueprints apart from the ones still to install, each with its origin", () => {
+    renderCatalog()
+    expect(groupOf(/Mine BP/)).toBe("Installed")
+    expect(groupOf(/^Installed$/)).toBe("Installed")
+    expect(groupOf(/Partial/)).toBe("Not installed")
+    expect(groupOf(/Fresh/)).toBe("Not installed")
+
+    expect(within(card(/Mine BP/)).getByText("Mine")).toBeInTheDocument()
+    expect(
+      within(card(/^Installed$/)).getByText("Official")
+    ).toBeInTheDocument()
+    expect(within(card(/Fresh/)).getByText("No description.")).toBeTruthy()
+  })
+
+  it("shows which Blueprint is downloading or queued, and sizes still being checked", () => {
+    renderCatalog({
+      installingId: "part",
+      queuedIds: ["fresh"],
+      sizesProbing: true,
+    })
+    expect(within(card(/Partial/)).getByText("Downloading")).toBeTruthy()
+    expect(within(card(/Fresh/)).queryByText("Downloading")).toBeNull()
+    expect(within(card(/Fresh/)).getByText("Queued")).toBeTruthy()
+    // Only cards whose total size is still unknown wait on the size check.
+    expect(within(card(/Mine BP/)).getByText(/checking size/)).toBeTruthy()
+    expect(within(card(/Partial/)).queryByText(/checking size/)).toBeNull()
+  })
+
+  it("search narrows the cards, says when nothing matches, and Select picks the card found", async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+    const onOpenChange = vi.fn()
+    renderCatalog({ selectedId: "inst", onSelect, onOpenChange })
+    const search = screen.getByRole("textbox", { name: "Search blueprints" })
+
+    await user.type(search, "zzzz-no-match")
     expect(screen.getByText(/No blueprints match/)).toBeTruthy()
-    await user.clear(screen.getByRole("textbox", { name: "Search blueprints" }))
-    await user.type(
-      screen.getByRole("textbox", { name: "Search blueprints" }),
-      "Mine"
-    )
-    expect(screen.getByText("Mine BP")).toBeTruthy()
+    expect(screen.queryAllByRole("article")).toHaveLength(0)
+
+    await user.clear(search)
+    await user.type(search, "Mine")
+    expect(
+      screen.getAllByRole("heading", { level: 4 }).map((h) => h.textContent)
+    ).toEqual(["Mine BP"])
 
     await user.click(screen.getByRole("button", { name: /^Select$/i }))
-    expect(onSelect).toHaveBeenCalled()
+    expect(onSelect).toHaveBeenCalledWith("mine")
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 

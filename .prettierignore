@@ -5,3 +5,10 @@ node_modules/
 coverage/
 pnpm-lock.yaml
 .pnpm-store/
+
+# Cargo output (backend/.gitignore; Prettier reads only the root .gitignore)
+backend/target/
+backend/gen/
+
+# Agent worktrees: full checkouts of other branches nested in this one
+.claude/worktrees/

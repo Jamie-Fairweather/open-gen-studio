@@ -10,7 +10,7 @@ Upstream: [specta releases](https://github.com/specta-rs/specta/releases) · [cr
 ## What we use today
 
 - **`tauri-specta`** collects commands (`commands::specta_builder`) and exports `frontend/lib/generated/bindings.ts` (typed `commands.*` + DTO types).
-- **`bun run ipc:types`** → `cargo run --bin export-ipc`. This is the only thing that writes `frontend/lib/generated/`; the Rust unit test exports into a temp dir so `cargo test` never rewrites committed bindings.
+- **`bun run ipc:types`** → `cargo run --bin export-ipc`, then Prettier on `frontend/lib/generated/` (Specta's output is not Prettier-formatted, so without it `ipc:check` would always see a diff). This is the only thing that writes `frontend/lib/generated/`; the Rust unit test exports into a temp dir so `cargo test` never rewrites committed bindings.
 - **`ErrorHandlingMode::Throw`** so generated invokes match prior `host.ts` / raw `invoke` (errors throw).
 - Opaque JSON (`serde_json::Value`) must not be inlined by Specta - use `#[specta(type = specta_typescript::Any)]` on fields, or `JsonValue` / `JsonMap` at command boundaries (`backend/src/json_any.rs`).
 - `RECIPE_ARCHES` (from `RecipeArch::ALL`), `RECIPE_ARCH_DEFAULTS` and `RECIPE_ARCH_PROFILES` (the per-arch tables the Creator builds `ARCHES` from) are appended after export.

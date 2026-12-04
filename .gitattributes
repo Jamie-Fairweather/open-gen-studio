@@ -1,0 +1,9 @@
+# Check text files out with LF on every OS. Prettier writes LF (`endOfLine` in
+# .prettierrc), so without this a Windows clone with core.autocrlf=true gets CRLF
+# files and `bun run format:check` fails on every one of them.
+* text=auto eol=lf
+
+*.png binary
+*.ico binary
+*.icns binary
+*.dll binary

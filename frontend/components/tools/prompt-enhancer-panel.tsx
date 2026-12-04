@@ -40,7 +40,6 @@ export function PromptEnhancerPanel() {
       tool="promptEnhance"
       title="Prompt Enhancer"
       description="Expand a short idea into a model-ready prompt."
-      providerId="enhancer"
       runLabel="Enhance"
       canRun={Boolean(input.trim())}
       resultTitle="Enhanced prompt"

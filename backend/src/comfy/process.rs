@@ -302,7 +302,7 @@ fn preflight(
     // Installs whose runtime job never got this far: pip and the torch constraints.
     crate::download::checkpoint()?;
     host.prepare_python(&root)?;
-    // Keep shared model paths current (e.g. LLM for Prompt Tools / QwenVL).
+    // Keep shared model paths current (e.g. text_encoders for the Prompt Tools models).
     super::paths::write_extra_model_paths(&root, &host.models_dir()?)?;
 
     // Fail before spawn with an actionable message (WinError 126 / missing CUDA). Seconds

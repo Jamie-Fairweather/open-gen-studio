@@ -33,7 +33,7 @@ function refreshUninstalledExtra(spec: DownloadSpec) {
   // A failed check keeps the last answer; the tool checks again when it opens.
   useStudioStore
     .getState()
-    .refreshPromptToolsWeights()
+    .refreshPromptToolsModels()
     .catch(() => {})
 }
 

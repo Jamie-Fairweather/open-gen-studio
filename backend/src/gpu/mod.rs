@@ -1,11 +1,13 @@
 //! GPU detection and Comfy portable variant selection (Windows).
 
 mod detect;
+mod memory;
 mod portable;
 mod support;
 mod types;
 
 pub use detect::{cuda_user_mode_driver_present, detect_gpus, detected_cuda_indexes};
+pub use memory::vram_bytes;
 pub use portable::{choose_gpu, DetectedBuild};
 #[cfg(test)]
 pub use types::GpuAdapter;

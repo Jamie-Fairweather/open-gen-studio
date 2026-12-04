@@ -7,7 +7,6 @@ use crate::download::{self, JobControl, StepError};
 use crate::gpu_jobs;
 use crate::ipc::RuntimeUpdated;
 use crate::model_assets;
-use crate::prompt_tools;
 use crate::upscale;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -82,8 +81,6 @@ enum StepWork {
         /// The node's pin id.
         pin_id: String,
     },
-    /// Install QwenVL's Python packages.
-    QwenVlDeps,
     /// Install SUPIR's Python packages.
     SupirDeps,
     /// Install the ControlNet preprocessors' Python packages and weights (after their node).
@@ -129,7 +126,6 @@ impl StepWork {
                 pin_id: text("pinId").ok_or("git_node missing pinId")?.to_string(),
             }),
             DownloadStepKind::Pip => match text("action").unwrap_or("") {
-                "qwenvl_deps" => Ok(Self::QwenVlDeps),
                 "supir_deps" => Ok(Self::SupirDeps),
                 other => Err(format!("unknown pip action: {other}")),
             },
@@ -276,7 +272,6 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
             run_http_step(app, job_id, step, &url, &dest, sha256.as_deref())
         }
         StepWork::GitNode { pin_id } => upscale::ensure_pinned_node(app, &pin_id),
-        StepWork::QwenVlDeps => prompt_tools::install_qwenvl_python_deps(app),
         StepWork::SupirDeps => upscale::prepare_supir(app),
         StepWork::ControlNetAuxPrepare => crate::control_models::ensure_preprocessors(app),
         StepWork::BlueprintNodes { id } => {
@@ -559,9 +554,10 @@ mod tests {
                 pin_id: "usdu".into()
             })
         );
+        // The old Prompt Tools pip step is gone: a job older builds left reads as unknown.
         assert_eq!(
             parse(DownloadStepKind::Pip, json!({ "action": "qwenvl_deps" })),
-            Ok(StepWork::QwenVlDeps)
+            Err("unknown pip action: qwenvl_deps".into())
         );
         assert_eq!(
             parse(DownloadStepKind::Pip, json!({ "action": "supir_deps" })),

@@ -1,15 +1,30 @@
-//! Comfy utility workflow builders for Image→Prompt and Prompt Enhancer.
+//! ComfyUI graphs for Image to Prompt and Prompt Enhance: ComfyUI's built-in `CLIPLoader`
+//! loads the Qwen3.5 file and its `TextGenerate` node writes the text.
+//!
+//! Every input name and value matches ComfyUI's source at our pinned tag (v0.28.0):
+//! `CLIPLoader` in `nodes.py` (`clip_name`, `type`, optional `device`; a Qwen3.5 file is
+//! recognised from its weights whatever the `type`), and `TextGenerate` in
+//! `comfy_extras/nodes_textgen.py` (`clip`, `prompt`, optional `image`, `max_length`, the
+//! `sampling_mode` combo whose `on` option adds `sampling_mode.<name>` inputs, optional
+//! `thinking` and `use_default_template`). With the default template, Qwen3.5's tokenizer
+//! (`comfy/text_encoders/qwen35.py`) wraps the prompt in its chat turn, puts the image in
+//! it, and with `thinking` off closes an empty `<think>` block so the model answers at once.
 
-use super::prompts::{
-    enhance_system_prompt, general_custom_prompt, graphic_custom_prompt, json_custom_prompt,
-    structured_custom_prompt,
-};
-use super::types::{PromptFormat, PromptTarget, QWENVL_MODEL_NAME, QWENVL_QUANT};
-use serde_json::{json, Value};
+use super::models::PromptToolsModelId;
+use super::prompts::{enhance_request, image_instructions};
+use super::types::{PromptFormat, PromptTarget};
+use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
-/// Largest seed the QwenVL nodes take (`2**32 - 1`); their smallest is 1.
+/// Largest seed a run uses; `TextGenerate` takes up to `2**64 - 1`, and a smaller range
+/// keeps seeds readable in ComfyUI's logs. The smallest is 1.
 const SEED_MAX: u64 = u32::MAX as u64;
+
+/// Most tokens an answer may take without thinking: a long JSON caption fits.
+const ANSWER_TOKENS: u32 = 1024;
+
+/// Most tokens with thinking on: the reasoning comes first and counts too.
+const THINKING_TOKENS: u32 = 4096;
 
 /// A fresh seed for one run, in `1..=SEED_MAX`, so running a tool again ("Enhance again",
 /// Generate again) samples new text instead of repeating the last answer.
@@ -17,8 +32,49 @@ pub(crate) fn random_seed() -> u64 {
     (Uuid::new_v4().as_u128() % u128::from(SEED_MAX)) as u64 + 1
 }
 
-/// Comfy rejects graphs with no `OUTPUT_NODE`. Caption nodes return STRING but are not
-/// output nodes - terminate every utility graph with built-in PreviewAny.
+/// How one run samples: thinking on or off, and its seed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Sampling {
+    /// Send `thinking` to the node: the model reasons in a `<think>` block first.
+    pub(crate) thinking: bool,
+    /// The run's seed ([`random_seed`]).
+    pub(crate) seed: u64,
+}
+
+impl Sampling {
+    /// `max_length`: room for the answer, and for the reasoning before it when thinking.
+    fn max_length(self) -> u32 {
+        if self.thinking {
+            THINKING_TOKENS
+        } else {
+            ANSWER_TOKENS
+        }
+    }
+
+    /// The `sampling_mode` inputs: Qwen3.5's recommended settings for each mode
+    /// (temperature 0.7 / top-p 0.8 answering at once, 1.0 / 0.95 thinking; top-k 20, no
+    /// min-p, presence penalty 1.5, no repetition penalty).
+    fn inputs(self) -> [(&'static str, Value); 8] {
+        let (temperature, top_p) = if self.thinking {
+            (1.0, 0.95)
+        } else {
+            (0.7, 0.8)
+        };
+        [
+            ("sampling_mode", json!("on")),
+            ("sampling_mode.temperature", json!(temperature)),
+            ("sampling_mode.top_k", json!(20)),
+            ("sampling_mode.top_p", json!(top_p)),
+            ("sampling_mode.min_p", json!(0.0)),
+            ("sampling_mode.repetition_penalty", json!(1.0)),
+            ("sampling_mode.seed", json!(self.seed)),
+            ("sampling_mode.presence_penalty", json!(1.5)),
+        ]
+    }
+}
+
+/// Comfy rejects graphs with no `OUTPUT_NODE`. `TextGenerate` returns a STRING but is not
+/// an output node - terminate every text graph with built-in PreviewAny.
 fn preview_any_node(source: (&str, usize)) -> Value {
     json!({
         "class_type": "PreviewAny",
@@ -28,79 +84,116 @@ fn preview_any_node(source: (&str, usize)) -> Value {
     })
 }
 
-pub(crate) fn build_qwenvl_image(filename: &str, custom_prompt: &str, seed: u64) -> Value {
+/// `CLIPLoader` for `model`'s file in `text_encoders`.
+fn loader_node(model: PromptToolsModelId) -> Value {
     json!({
-        "1": {
-            "class_type": "LoadImage",
-            "inputs": { "image": filename }
-        },
-        "2": {
-            "class_type": "AILab_QwenVL",
-            "inputs": {
-                "image": ["1", 0],
-                "model_name": QWENVL_MODEL_NAME,
-                "quantization": QWENVL_QUANT,
-                "attention_mode": "auto",
-                "preset_prompt": "🖼️ Detailed Description",
-                "custom_prompt": custom_prompt,
-                "max_tokens": 1024,
-                "keep_model_loaded": false,
-                "seed": seed
-            }
-        },
-        "3": preview_any_node(("2", 0))
+        "class_type": "CLIPLoader",
+        "inputs": {
+            "clip_name": model.clip_name(),
+            "type": "stable_diffusion",
+            "device": "default"
+        }
     })
 }
 
-pub(crate) fn build_enhance_workflow(
-    prompt: &str,
-    target: PromptTarget,
-    mode: &str,
-    seed: u64,
-) -> Value {
-    let system = enhance_system_prompt(target, mode);
-    json!({
-        "1": {
-            "class_type": "AILab_QwenVL_PromptEnhancer",
-            "inputs": {
-                "model_name": QWENVL_MODEL_NAME,
-                "quantization": QWENVL_QUANT,
-                "attention_mode": "auto",
-                "use_torch_compile": false,
-                "device": "auto",
-                "prompt_text": prompt,
-                "enhancement_style": "📝 Enhance",
-                "custom_system_prompt": system,
-                "max_tokens": 768,
-                "temperature": 0.7,
-                "top_p": 0.9,
-                "repetition_penalty": 1.1,
-                "keep_model_loaded": false,
-                "seed": seed
-            }
-        },
-        "2": preview_any_node(("1", 0))
-    })
+/// `TextGenerate` on the CLIP from node `"1"`, asking `prompt`, with the image from node
+/// `image` when there is one.
+fn text_generate_node(prompt: &str, image: Option<&str>, sampling: Sampling) -> Value {
+    let mut inputs = Map::new();
+    inputs.insert("clip".into(), json!(["1", 0]));
+    inputs.insert("prompt".into(), json!(prompt));
+    if let Some(node) = image {
+        inputs.insert("image".into(), json!([node, 0]));
+    }
+    inputs.insert("max_length".into(), json!(sampling.max_length()));
+    for (name, value) in sampling.inputs() {
+        inputs.insert(name.into(), value);
+    }
+    inputs.insert("thinking".into(), json!(sampling.thinking));
+    inputs.insert("use_default_template".into(), json!(true));
+    json!({ "class_type": "TextGenerate", "inputs": inputs })
 }
 
-pub(crate) fn build_workflow(
+/// Image to Prompt: `model` looks at the uploaded image `filename` (in ComfyUI's input
+/// folder) and answers our instructions for `format`.
+pub(crate) fn build_image_workflow(
+    model: PromptToolsModelId,
     format: PromptFormat,
     target: PromptTarget,
     filename: &str,
-    seed: u64,
-) -> Result<Value, String> {
-    let custom_prompt = match format {
-        PromptFormat::General => general_custom_prompt(target),
-        PromptFormat::Structured => structured_custom_prompt(target),
-        PromptFormat::Json => json_custom_prompt(target),
-        PromptFormat::GraphicDesign => graphic_custom_prompt(target),
-    };
-    Ok(build_qwenvl_image(filename, &custom_prompt, seed))
+    sampling: Sampling,
+) -> Value {
+    let prompt = image_instructions(format, target);
+    json!({
+        "1": loader_node(model),
+        "2": {
+            "class_type": "LoadImage",
+            "inputs": { "image": filename }
+        },
+        "3": text_generate_node(&prompt, Some("2"), sampling),
+        "4": preview_any_node(("3", 0))
+    })
+}
+
+/// Prompt Enhance: `model` rewrites `prompt` for `target` in `mode`, from text alone.
+pub(crate) fn build_enhance_workflow(
+    model: PromptToolsModelId,
+    prompt: &str,
+    target: PromptTarget,
+    mode: &str,
+    sampling: Sampling,
+) -> Value {
+    let request = enhance_request(prompt, target, mode);
+    json!({
+        "1": loader_node(model),
+        "2": text_generate_node(&request, None, sampling),
+        "3": preview_any_node(("2", 0))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::recipe::graph_check::{assert_valid_graph, link_of, nodes_of_class};
+    use PromptToolsModelId::{Qwen4B, Qwen9B};
+
+    const OFF: Sampling = Sampling {
+        thinking: false,
+        seed: 42,
+    };
+    const ON: Sampling = Sampling {
+        thinking: true,
+        seed: 7,
+    };
+
+    /// Every graph a tool can send: each tool, model and thinking setting.
+    fn every_graph() -> Vec<(String, Value, PromptToolsModelId, Sampling)> {
+        let mut graphs = Vec::new();
+        for model in PromptToolsModelId::ALL {
+            for sampling in [OFF, ON] {
+                for format in [
+                    PromptFormat::General,
+                    PromptFormat::Structured,
+                    PromptFormat::GraphicDesign,
+                    PromptFormat::Json,
+                ] {
+                    graphs.push((
+                        format!("image {model:?} {format:?} thinking={}", sampling.thinking),
+                        build_image_workflow(model, format, PromptTarget::Flux, "in.png", sampling),
+                        model,
+                        sampling,
+                    ));
+                }
+                graphs.push((
+                    format!("enhance {model:?} thinking={}", sampling.thinking),
+                    build_enhance_workflow(model, "a cat", PromptTarget::Flux, "expand", sampling),
+                    model,
+                    sampling,
+                ));
+            }
+        }
+        graphs
+    }
 
     #[test]
     fn each_run_gets_a_fresh_seed_in_the_node_range() {
@@ -111,11 +204,90 @@ mod tests {
     }
 
     #[test]
-    fn workflows_carry_the_seed_they_are_given() {
-        let enhance = build_enhance_workflow("a cat", PromptTarget::Flux, "expand", 42);
-        assert_eq!(enhance["1"]["inputs"]["seed"], 42);
-        let caption = build_workflow(PromptFormat::Json, PromptTarget::Flux, "in.png", 7).unwrap();
-        assert_eq!(caption["2"]["inputs"]["seed"], 7);
-        assert_eq!(caption["1"]["inputs"]["image"], "in.png");
+    fn every_graph_is_wired_for_comfyui() {
+        for (what, graph, _, _) in every_graph() {
+            assert_valid_graph(&what, &graph);
+        }
+    }
+
+    #[test]
+    fn the_loader_names_the_chosen_models_file() {
+        for (what, graph, model, _) in every_graph() {
+            let loader = &graph[nodes_of_class(&graph, "CLIPLoader")[0]]["inputs"];
+            assert_eq!(loader["clip_name"], model.clip_name(), "{what}");
+            assert_eq!(loader["type"], "stable_diffusion", "{what}");
+        }
+        let nine = build_enhance_workflow(Qwen9B, "a", PromptTarget::Flux, "expand", OFF);
+        let four = build_enhance_workflow(Qwen4B, "a", PromptTarget::Flux, "expand", OFF);
+        assert_ne!(
+            nine["1"]["inputs"]["clip_name"],
+            four["1"]["inputs"]["clip_name"]
+        );
+    }
+
+    #[test]
+    fn thinking_is_sent_as_the_nodes_input_with_its_own_sampling() {
+        for (what, graph, _, sampling) in every_graph() {
+            let node = nodes_of_class(&graph, "TextGenerate")[0];
+            let inputs = &graph[node]["inputs"];
+            assert_eq!(inputs["thinking"], sampling.thinking, "{what}");
+            assert_eq!(inputs["use_default_template"], true, "{what}");
+            assert_eq!(inputs["sampling_mode"], "on", "{what}");
+            assert_eq!(inputs["sampling_mode.seed"], sampling.seed, "{what}");
+            let (max_length, temperature) = if sampling.thinking {
+                (THINKING_TOKENS, 1.0)
+            } else {
+                (ANSWER_TOKENS, 0.7)
+            };
+            assert_eq!(inputs["max_length"], max_length, "{what}");
+            assert_eq!(inputs["sampling_mode.temperature"], temperature, "{what}");
+            // Every sampling input the `on` option has at v0.28.0, and no other.
+            let sampling_keys: Vec<&str> = inputs
+                .as_object()
+                .unwrap()
+                .keys()
+                .filter(|k| k.starts_with("sampling_mode."))
+                .map(String::as_str)
+                .collect();
+            let mut want = vec![
+                "sampling_mode.min_p",
+                "sampling_mode.presence_penalty",
+                "sampling_mode.repetition_penalty",
+                "sampling_mode.seed",
+                "sampling_mode.temperature",
+                "sampling_mode.top_k",
+                "sampling_mode.top_p",
+            ];
+            want.sort_unstable();
+            let mut got = sampling_keys;
+            got.sort_unstable();
+            assert_eq!(got, want, "{what}");
+        }
+    }
+
+    #[test]
+    fn image_to_prompt_sends_the_image_and_enhance_sends_text_only() {
+        let image = build_image_workflow(
+            Qwen4B,
+            PromptFormat::Json,
+            PromptTarget::Flux,
+            "in.png",
+            OFF,
+        );
+        assert_eq!(image["2"]["inputs"]["image"], "in.png");
+        assert_eq!(link_of(&image, "3", "image"), Some(("2", 0)));
+        assert_eq!(link_of(&image, "3", "clip"), Some(("1", 0)));
+        assert_eq!(
+            image["3"]["inputs"]["prompt"],
+            image_instructions(PromptFormat::Json, PromptTarget::Flux)
+        );
+
+        let enhance = build_enhance_workflow(Qwen4B, "a cat", PromptTarget::Flux, "expand", OFF);
+        assert!(nodes_of_class(&enhance, "LoadImage").is_empty());
+        assert!(enhance["2"]["inputs"].get("image").is_none());
+        assert!(enhance["2"]["inputs"]["prompt"]
+            .as_str()
+            .unwrap()
+            .ends_with("\na cat"));
     }
 }

@@ -9,10 +9,10 @@
 //! - old copies a library move couldn't delete (`app_paths::move_leftovers`);
 //! - the ComfyUI archive kept for Reinstall, while no runtime install runs.
 //!
-//! Upscalers, ControlNet and style reference models, the app's optional custom nodes and
-//! the Prompt Tools model are listed on their own ([`StorageExtra`]): their catalogs always
-//! list their files, so they are never "unused", and each one is removed by its Catalog
-//! row's Uninstall.
+//! Upscalers, ControlNet and style reference models, the app's optional custom nodes, each
+//! Prompt Tools model and the old one older builds installed are listed on their own
+//! ([`StorageExtra`]): their catalogs always list their files, so they are never "unused",
+//! and each one is removed by its Catalog row's Uninstall.
 
 mod scan;
 pub mod wipe;
@@ -22,6 +22,7 @@ use crate::commands::AppState;
 use crate::db::{DownloadKind, DownloadStatus};
 use crate::download_manager::DownloadSpec;
 use crate::model_assets::InstalledModels;
+use crate::prompt_tools::PromptToolsModelId;
 use crate::{comfy, download_manager, model_uninstall, prompt_tools, relocating, upscale};
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -88,7 +89,7 @@ pub struct StorageCleanup {
     pub items: Vec<String>,
 }
 
-/// An installed upscaler, ControlNet or style reference model, optional custom node or the
+/// An installed upscaler, ControlNet or style reference model, optional custom node or
 /// Prompt Tools model, which Storage offers to uninstall (see the module docs).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -116,7 +117,7 @@ pub struct StorageReport {
     pub cleanups: Vec<StorageCleanup>,
     /// Installed upscalers, ControlNet and style reference models, optional custom nodes
     /// (a left-over SUPIR node, Ultimate SD Upscale, the ControlNet preprocessors,
-    /// IP-Adapter) and the Prompt Tools model, each with its own Uninstall.
+    /// IP-Adapter), each Prompt Tools model and the old one, each with its own Uninstall.
     pub extras: Vec<StorageExtra>,
     /// Every place "Remove all app data" deletes from.
     pub data_locations: Vec<String>,
@@ -308,15 +309,19 @@ fn doomed(app: &AppHandle, kind: CleanupKind, library: &Path) -> Result<Vec<Doom
     })
 }
 
-/// What Storage calls the Prompt Tools model.
-const PROMPT_TOOLS_NAME: &str = "Prompt Tools (Qwen3-VL-8B)";
+/// What Storage calls Prompt Tools model `model`.
+fn prompt_tools_name(model: PromptToolsModelId) -> String {
+    format!("Prompt Tools ({})", model.name())
+}
 
 /// The extras in the open library.
 fn extras(app: &AppHandle) -> Result<Vec<StorageExtra>, String> {
     let installed = InstalledModels::load(app)?;
-    Ok(extra_rows(&installed, |pin_id| {
-        upscale::managed_node_dir(app, pin_id)
-    }))
+    Ok(extra_rows(
+        &installed,
+        |pin_id| upscale::managed_node_dir(app, pin_id),
+        prompt_tools::legacy_node_dir(app),
+    ))
 }
 
 /// The extras to list, given the ledger `installed` and where each managed custom node is
@@ -329,11 +334,13 @@ fn extras(app: &AppHandle) -> Result<Vec<StorageExtra>, String> {
 ///   download no installed row shares ([`crate::control_models::installed_entries`]);
 /// - the ControlNet preprocessors and the IP-Adapter node when on disk (their weights live
 ///   in the node folder, so its size counts them);
-/// - the Prompt Tools model while any of its recorded downloads is on disk, so a partial
-///   install can be freed too.
+/// - each Prompt Tools model whose recorded download is on disk;
+/// - the old Prompt Tools model (Qwen3-VL) while any of its recorded weights, or its old
+///   custom node (`legacy_node`, when on disk), is left.
 fn extra_rows(
     installed: &InstalledModels,
     node_dir: impl Fn(&str) -> Option<PathBuf>,
+    legacy_node: Option<PathBuf>,
 ) -> Vec<StorageExtra> {
     let on_disk = |pin_id: &str| node_dir(pin_id).filter(|dir| dir.exists());
     let models = installed.root();
@@ -392,18 +399,30 @@ fn extra_rows(
             });
         }
     }
-    let prompt_tools_bytes: u64 = prompt_tools::download_files()
+    for model in PromptToolsModelId::ALL {
+        let rel = model.rel_path();
+        if installed.recorded_download(&rel).is_some() {
+            rows.push(StorageExtra {
+                spec: DownloadSpec::PromptTools {
+                    provider: model.as_str().into(),
+                },
+                name: prompt_tools_name(model),
+                bytes: scan::tree_size(&models.join(rel)),
+            });
+        }
+    }
+    let legacy_weights: u64 = prompt_tools::legacy_files(installed)
         .iter()
-        .filter(|f| installed.recorded_download(&f.rel).is_some())
-        .map(|f| scan::tree_size(&models.join(&f.rel)))
+        .map(|rel| scan::tree_size(&models.join(rel)))
         .sum();
-    if prompt_tools_bytes > 0 {
+    let legacy_node = legacy_node.filter(|dir| dir.exists());
+    if legacy_weights > 0 || legacy_node.is_some() {
         rows.push(StorageExtra {
             spec: DownloadSpec::PromptTools {
-                provider: "qwenvl".into(),
+                provider: prompt_tools::LEGACY_PROVIDER_ID.into(),
             },
-            name: PROMPT_TOOLS_NAME.into(),
-            bytes: prompt_tools_bytes,
+            name: prompt_tools::LEGACY_NAME.into(),
+            bytes: legacy_weights + legacy_node.map_or(0, |dir| scan::tree_size(&dir)),
         });
     }
     rows
@@ -602,22 +621,22 @@ mod tests {
         let models = base.join("models");
         let node = base.join("custom_nodes").join("ComfyUI-SUPIR");
         let sr_url = upscale_url("4x-UltraSharp.pth");
-        let qwen = prompt_tools::download_files();
-        let qwen_rel = crate::db::asset_key(qwen[0].rel.to_str().unwrap()).unwrap();
+        let qwen = PromptToolsModelId::Qwen9B.known_file();
+        let qwen_rel = crate::db::asset_key(qwen.rel.to_str().unwrap()).unwrap();
         let rows = vec![
             downloaded(&models, "upscale_models/4x-UltraSharp.pth", &sr_url, 40),
-            downloaded(&models, &qwen_rel, &qwen[0].url, 70),
+            downloaded(&models, &qwen_rel, &qwen.url, 70),
         ];
         let installed = InstalledModels::new(models.clone(), rows.clone());
 
         let nodes = |pin_id: &str| (pin_id == "supir").then(|| node.clone());
         // No SUPIR node on disk yet.
-        let extras = extra_rows(&installed, nodes);
+        let extras = extra_rows(&installed, nodes, None);
         let listed: Vec<(&str, u64)> = extras.iter().map(|e| (e.name.as_str(), e.bytes)).collect();
         assert_eq!(
             listed,
-            vec![("4x UltraSharp", 40), (PROMPT_TOOLS_NAME, 70)],
-            "a partial Prompt Tools install is listed too"
+            vec![("4x UltraSharp", 40), ("Prompt Tools (Qwen3.5 9B)", 70)],
+            "only the installed Prompt Tools model is listed"
         );
         assert_eq!(
             extras[0].spec,
@@ -625,12 +644,17 @@ mod tests {
                 id: "4x-ultrasharp".into()
             }
         );
-        assert!(matches!(extras[1].spec, DownloadSpec::PromptTools { .. }));
+        assert_eq!(
+            extras[1].spec,
+            DownloadSpec::PromptTools {
+                provider: "qwen3.5-9b".into()
+            }
+        );
 
         // A SUPIR node with no SUPIR model is a left-over, listed with its size.
         fs::create_dir_all(&node).unwrap();
         fs::write(node.join("nodes.py"), vec![0u8; 5]).unwrap();
-        let extras = extra_rows(&installed, nodes);
+        let extras = extra_rows(&installed, nodes, None);
         let node_row = extras
             .iter()
             .find(|e| e.spec == DownloadSpec::Upscale { id: "supir".into() })
@@ -647,7 +671,7 @@ mod tests {
             9,
         ));
         let installed = InstalledModels::new(models.clone(), with_supir);
-        let ids: Vec<String> = extra_rows(&installed, nodes)
+        let ids: Vec<String> = extra_rows(&installed, nodes, None)
             .into_iter()
             .filter_map(|e| match e.spec {
                 DownloadSpec::Upscale { id } => Some(id),
@@ -658,7 +682,90 @@ mod tests {
 
         // Nothing installed, no ComfyUI: nothing listed.
         let empty = InstalledModels::empty(&base.join("nothing"));
-        assert!(extra_rows(&empty, |_| None).is_empty());
+        assert!(extra_rows(&empty, |_| None, None).is_empty());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn extras_list_both_prompt_tools_models_each_with_its_own_uninstall() {
+        let base = crate::user_packs::tests::temp_root("storage-extra-qwen35");
+        let models = base.join("models");
+        let rows: Vec<crate::db::ModelAsset> = PromptToolsModelId::ALL
+            .into_iter()
+            .zip([9, 4])
+            .map(|(model, bytes)| {
+                let f = model.known_file();
+                let rel = crate::db::asset_key(f.rel.to_str().unwrap()).unwrap();
+                downloaded(&models, &rel, &f.url, bytes)
+            })
+            .collect();
+        let installed = InstalledModels::new(models, rows);
+        let listed: Vec<(DownloadSpec, String, u64)> = extra_rows(&installed, |_| None, None)
+            .into_iter()
+            .map(|e| (e.spec, e.name, e.bytes))
+            .collect();
+        let tools = |provider: &str| DownloadSpec::PromptTools {
+            provider: provider.into(),
+        };
+        assert_eq!(
+            listed,
+            vec![
+                (tools("qwen3.5-9b"), "Prompt Tools (Qwen3.5 9B)".into(), 9),
+                (tools("qwen3.5-4b"), "Prompt Tools (Qwen3.5 4B)".into(), 4),
+            ]
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_old_prompt_tools_model_is_listed_while_any_of_it_is_left() {
+        let base = crate::user_packs::tests::temp_root("storage-extra-qwenvl");
+        let models = base.join("models");
+        let old_node = base.join("custom_nodes").join("ComfyUI-QwenVL");
+        let old = |bytes: usize| {
+            vec![
+                downloaded(
+                    &models,
+                    "LLM/Qwen-VL/Qwen3-VL-8B-Instruct/config.json",
+                    "https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct/resolve/x/config.json",
+                    bytes,
+                ),
+                downloaded(
+                    &models,
+                    "LLM/Qwen-VL/Qwen3-VL-8B-Instruct/model-00001-of-00004.safetensors",
+                    "https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct/resolve/x/m.safetensors",
+                    bytes * 10,
+                ),
+            ]
+        };
+        let installed = InstalledModels::new(models.clone(), old(3));
+        let tools_old = DownloadSpec::PromptTools {
+            provider: prompt_tools::LEGACY_PROVIDER_ID.into(),
+        };
+
+        // The old weights: one row, with their size, never as two models.
+        let listed: Vec<(DownloadSpec, String, u64)> = extra_rows(&installed, |_| None, None)
+            .into_iter()
+            .map(|e| (e.spec, e.name, e.bytes))
+            .collect();
+        assert_eq!(
+            listed,
+            vec![(tools_old.clone(), prompt_tools::LEGACY_NAME.into(), 33)]
+        );
+
+        // The old node counts too, and keeps the row once the weights are gone.
+        fs::create_dir_all(&old_node).unwrap();
+        fs::write(old_node.join("nodes.py"), vec![0u8; 2]).unwrap();
+        let extras = extra_rows(&installed, |_| None, Some(old_node.clone()));
+        assert_eq!(extras[0].bytes, 35);
+        fs::remove_dir_all(models.join("LLM")).unwrap();
+        let extras = extra_rows(&installed, |_| None, Some(old_node.clone()));
+        assert_eq!(extras.len(), 1);
+        assert_eq!((extras[0].spec.clone(), extras[0].bytes), (tools_old, 2));
+
+        // Nothing left: no row.
+        fs::remove_dir_all(&old_node).unwrap();
+        assert!(extra_rows(&installed, |_| None, Some(old_node)).is_empty());
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -670,14 +777,14 @@ mod tests {
             |pin_id: &str| crate::pins::node_pin(pin_id).map(|pin| custom_nodes.join(pin.folder));
         let installed = InstalledModels::empty(&base.join("models"));
         // ComfyUI is there but none of the nodes is: nothing to list.
-        assert!(extra_rows(&installed, dir).is_empty());
+        assert!(extra_rows(&installed, dir, None).is_empty());
 
         for (pin_id, bytes) in [("usdu", 3), ("controlnet_aux", 11), ("ipadapter", 7)] {
             let node = dir(pin_id).unwrap();
             fs::create_dir_all(&node).unwrap();
             fs::write(node.join("nodes.py"), vec![0u8; bytes]).unwrap();
         }
-        let listed: Vec<(DownloadSpec, String, u64)> = extra_rows(&installed, dir)
+        let listed: Vec<(DownloadSpec, String, u64)> = extra_rows(&installed, dir, None)
             .into_iter()
             .map(|e| (e.spec, e.name, e.bytes))
             .collect();

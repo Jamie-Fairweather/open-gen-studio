@@ -137,7 +137,7 @@ Simple form synthesized from the Blueprint’s **arch + capabilities** (not a fr
 - Batch count (one job per image, each with its own random seed, or increasing seeds after a fixed one) + variations grid
 - Prompt library (recent and saved prompts, with search), style chips that add style words to the prompt, and wildcards (`{red|blue}` picks one option per image)
 - Generate → GPU job queue → Gallery
-- **Tools** (Image to Prompt, Prompt Enhancer) - Comfy utility jobs (QwenVL) that write back into the Image studio
+- **Tools** (Image to Prompt, Prompt Enhancer) - Comfy utility jobs (Qwen3.5 9B or 4B on ComfyUI's built-in `TextGenerate` node) that write back into the Image studio
 
 No graph. No nodes. Only the Image tab shows for now: Video and Audio get a tab once a Blueprint of that kind can generate. A Blueprint's `category` and each gallery row's `category` are the same `MediaCategory` enum (`backend/src/media.rs`).
 
@@ -331,7 +331,7 @@ Migrations live in [`backend/src/db/migrate.rs`](../backend/src/db/migrate.rs) (
 - LoRA library + Refine (SR / USDU / SUPIR)
 - Batch count + variations grid
 - Prompt library, style chips and wildcards
-- Tools: Image to Prompt + Prompt Enhance (QwenVL via Comfy)
+- Tools: Image to Prompt + Prompt Enhance (Qwen3.5 on ComfyUI's built-in TextGenerate)
 - Settings: storage view, cleanup and full uninstall
 
 ---

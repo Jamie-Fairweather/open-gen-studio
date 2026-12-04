@@ -1,12 +1,12 @@
 //! Blocking Image→Prompt and Prompt Enhancer pipelines.
 
-use super::ensure::{check_tool_nodes_loaded, report_run, start_comfy};
+use super::ensure::{check_tool_nodes_loaded, model_for_run, report_run, start_comfy};
 use super::io::stage_input_image;
+use super::models::PromptToolsModelId;
 use super::types::{
-    provider_for_format, PromptFormat, PromptTarget, PromptToolsResult, Provider,
-    RunImageToPromptArgs, RunPromptEnhanceArgs,
+    PromptFormat, PromptTarget, PromptToolsResult, RunImageToPromptArgs, RunPromptEnhanceArgs,
 };
-use super::workflows::{build_enhance_workflow, build_workflow, random_seed};
+use super::workflows::{build_enhance_workflow, build_image_workflow, random_seed, Sampling};
 use crate::comfy::ProcessState;
 use crate::db::{Db, RuntimeInstall};
 use crate::generate;
@@ -33,22 +33,48 @@ fn wait_for_text_or_cancel(
     })
 }
 
-fn reject_model_error_text(text: &str) -> Result<String, String> {
-    let t = text.trim();
-    let lower = t.to_ascii_lowercase();
-    if lower.starts_with("error loading model")
-        || lower.starts_with("error:")
-        || lower.contains("error loading model:")
-        || lower.contains("object has no attribute")
-        || lower.contains("qwen3vlchathandler")
-    {
-        return Err(format!(
-            "QwenVL failed to load: {t}. Dependencies were installed - if this persists, restart ComfyUI from Settings and retry."
-        ));
+/// Opening and closing tags of the model's reasoning.
+const THINK_OPEN: &str = "<think>";
+const THINK_CLOSE: &str = "</think>";
+
+/// The model's answer without its reasoning: every `<think>…</think>` block goes, as does
+/// everything before a `</think>` that has no opening tag (the chat template can open the
+/// block itself) and everything after an opening tag that never closes (the answer ran
+/// out of room while still thinking).
+fn strip_thinking(text: &str) -> String {
+    let mut rest = text;
+    if let Some(close) = rest.find(THINK_CLOSE) {
+        if !rest[..close].contains(THINK_OPEN) {
+            rest = &rest[close + THINK_CLOSE.len()..];
+        }
     }
-    let cleaned = strip_meta_tail(t);
+    let mut out = String::with_capacity(rest.len());
+    while let Some(open) = rest.find(THINK_OPEN) {
+        out.push_str(&rest[..open]);
+        let inside = &rest[open + THINK_OPEN.len()..];
+        match inside.find(THINK_CLOSE) {
+            Some(close) => rest = &inside[close + THINK_CLOSE.len()..],
+            None => {
+                rest = "";
+                break;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The prompt to show from the model's raw `text`: its reasoning stripped, then trailing
+/// chatter. Refused when nothing is left; `thinking` says why that likely happened.
+fn clean_model_text(text: &str, thinking: bool) -> Result<String, String> {
+    let cleaned = strip_meta_tail(strip_thinking(text).trim());
     if cleaned.is_empty() {
-        return Err("No prompt returned".into());
+        return Err(if thinking && text.contains(THINK_OPEN) {
+            "The model used up its answer length while thinking. Try again, or turn thinking off."
+                .into()
+        } else {
+            "No prompt returned".into()
+        });
     }
     Ok(cleaned)
 }
@@ -97,6 +123,15 @@ fn strip_meta_tail(text: &str) -> String {
     parts[..end].join("\n\n").trim().to_string()
 }
 
+/// The progress line while the model runs: `running`, or that it is thinking first.
+fn running_message(running: &'static str, thinking: bool) -> &'static str {
+    if thinking {
+        "Thinking before answering…"
+    } else {
+        running
+    }
+}
+
 fn suggest_negative(target: PromptTarget, _format: PromptFormat) -> Option<String> {
     if matches!(target, PromptTarget::StableDiffusion) {
         Some("blurry, low quality, distorted, watermark, text artifacts, extra limbs".into())
@@ -105,22 +140,20 @@ fn suggest_negative(target: PromptTarget, _format: PromptFormat) -> Option<Strin
     }
 }
 
-/// The steps before a tool builds its graph: refuse when `provider_pin` is not installed (a
-/// run never installs; the Download Manager does), start ComfyUI and free VRAM for the model.
-/// Returns ComfyUI's port.
+/// The steps before a tool builds its graph: pick the model (`requested`, or the active
+/// one), refusing when it is not installed (a run never installs; the Download Manager
+/// does), start ComfyUI and free VRAM for the model. Returns the model and ComfyUI's port.
 fn prepare_comfy(
     app: &AppHandle,
     job_id: &str,
     db: &Mutex<Db>,
     processes: &Mutex<ProcessState>,
     runtime: &RuntimeInstall,
-    provider_pin: &str,
+    requested: Option<PromptToolsModelId>,
     preparing: &str,
-) -> Result<u16, String> {
+) -> Result<(PromptToolsModelId, u16), String> {
     report_run(app, job_id, JobStage::Start, preparing);
-    if !crate::prompt_tools::provider_ready(app, provider_pin) {
-        return Err("Model not installed. Install it from this tool page first.".into());
-    }
+    let model = model_for_run(app, requested)?;
     let port = start_comfy(app, job_id, db, processes, runtime)?;
     report_run(
         app,
@@ -129,12 +162,13 @@ fn prepare_comfy(
         "Freeing VRAM before tool run…",
     );
     let _ = generate::free_vram(port);
-    Ok(port)
+    Ok((model, port))
 }
 
 /// Run a tool's text `workflow` on ComfyUI and return the model's prompt: stop here when the
-/// job was cancelled, check ComfyUI has the nodes, queue it, wait up to `timeout`, and free
-/// the model from VRAM again.
+/// job was cancelled, check ComfyUI has the nodes, queue it, wait up to `timeout`, strip
+/// the reasoning (`thinking`) from the answer, and free the model from VRAM again.
+#[allow(clippy::too_many_arguments)] // One tool run's context; a struct would only wrap it.
 fn run_text_workflow(
     app: &AppHandle,
     job_id: &str,
@@ -142,18 +176,21 @@ fn run_text_workflow(
     cancel: &CancelToken,
     workflow: &Value,
     running: &str,
+    thinking: bool,
     timeout: Duration,
 ) -> Result<String, String> {
     if cancel.stop_requested() {
         return Err("cancelled".into());
     }
-    check_tool_nodes_loaded(app, port, workflow)?;
+    check_tool_nodes_loaded(port, workflow)?;
 
     let client_id = Uuid::new_v4().to_string();
     report_run(app, job_id, JobStage::Run, running);
     let prompt_id = generate::queue_prompt(port, workflow, &client_id)?;
-    let text =
-        reject_model_error_text(&wait_for_text_or_cancel(port, &prompt_id, timeout, cancel)?)?;
+    let text = clean_model_text(
+        &wait_for_text_or_cancel(port, &prompt_id, timeout, cancel)?,
+        thinking,
+    )?;
 
     report_run(app, job_id, JobStage::Run, "Freeing tool models from VRAM…");
     let _ = generate::free_vram(port);
@@ -176,27 +213,31 @@ pub fn run_image_to_prompt(
 ) -> Result<PromptToolsResult, String> {
     let format = PromptFormat::from_str(&args.format)?;
     let target = PromptTarget::from_str(&args.target)?.resolve(args.arch.as_deref());
-    let provider = provider_for_format(format);
 
-    let port = prepare_comfy(
+    let (model, port) = prepare_comfy(
         app,
         job_id,
         db,
         processes,
         runtime,
-        provider.pin_id(),
+        args.model,
         "Preparing Prompt Tools…",
     )?;
     // Deleted from ComfyUI's input folder when this run ends, however it ends.
     let staged = stage_input_image(app, &args.image_path)?;
-    let workflow = build_workflow(format, target, &staged.filename(), random_seed())?;
+    let sampling = Sampling {
+        thinking: args.thinking,
+        seed: random_seed(),
+    };
+    let workflow = build_image_workflow(model, format, target, &staged.filename(), sampling);
     let text = run_text_workflow(
         app,
         job_id,
         port,
         cancel,
         &workflow,
-        "Running image→prompt…",
+        running_message("Running image→prompt…", args.thinking),
+        args.thinking,
         Duration::from_secs(20 * 60),
     )?;
     // One-prompt formats: drop anything the model wrote after the prompt.
@@ -212,7 +253,7 @@ pub fn run_image_to_prompt(
     Ok(PromptToolsResult {
         prompt: text,
         negative: suggest_negative(target, format),
-        provider: provider.id().into(),
+        provider: model.as_str().into(),
         format: format.as_str().into(),
         target: target.as_str().into(),
     })
@@ -239,25 +280,29 @@ pub fn run_prompt_enhance(
     }
     let target = PromptTarget::from_str(&args.target)?.resolve(args.arch.as_deref());
     let mode = args.mode.as_deref().unwrap_or("expand");
-    let provider = Provider::QwenVl;
 
-    let port = prepare_comfy(
+    let (model, port) = prepare_comfy(
         app,
         job_id,
         db,
         processes,
         runtime,
-        provider.pin_id(),
+        args.model,
         "Preparing Prompt Enhancer…",
     )?;
-    let workflow = build_enhance_workflow(prompt, target, mode, random_seed());
+    let sampling = Sampling {
+        thinking: args.thinking,
+        seed: random_seed(),
+    };
+    let workflow = build_enhance_workflow(model, prompt, target, mode, sampling);
     let text = run_text_workflow(
         app,
         job_id,
         port,
         cancel,
         &workflow,
-        "Enhancing prompt…",
+        running_message("Enhancing prompt…", args.thinking),
+        args.thinking,
         Duration::from_secs(15 * 60),
     )?;
     let text = super::chatter::keep_first_prompt(&text);
@@ -268,7 +313,7 @@ pub fn run_prompt_enhance(
     Ok(PromptToolsResult {
         prompt: text,
         negative: suggest_negative(target, PromptFormat::General),
-        provider: provider.id().into(),
+        provider: model.as_str().into(),
         format: "enhance".into(),
         target: target.as_str().into(),
     })
@@ -276,7 +321,7 @@ pub fn run_prompt_enhance(
 
 #[cfg(test)]
 mod tests {
-    use super::{reject_model_error_text, strip_meta_tail};
+    use super::{clean_model_text, running_message, strip_meta_tail, strip_thinking};
 
     #[test]
     fn strips_trailing_meta_paragraphs() {
@@ -323,12 +368,70 @@ mod tests {
     }
 
     #[test]
-    fn rejects_model_errors_and_empty_output() {
-        assert!(reject_model_error_text("Error loading model: boom").is_err());
-        assert!(reject_model_error_text("   ").is_err());
+    fn rejects_empty_output_and_keeps_the_answer() {
+        assert!(clean_model_text("   ", false).is_err());
         assert_eq!(
-            reject_model_error_text("  Subject: cat\nNotebook: none  ").unwrap(),
+            clean_model_text("  Subject: cat\nNotebook: none  ", false).unwrap(),
             "Subject: cat\nNotebook: none"
+        );
+    }
+
+    #[test]
+    fn strips_the_reasoning_before_the_answer_is_shown_or_parsed() {
+        let cases = [
+            // Thinking on: the model's block, then its answer.
+            (
+                "<think>\nThe image shows a fox.\n</think>\n\nA red fox in snow.",
+                "A red fox in snow.",
+            ),
+            // Thinking off: the template's empty block can come back too.
+            (
+                "<think>\n\n</think>\n\nA red fox in snow.",
+                "A red fox in snow.",
+            ),
+            // The template opened the block, so only its end comes back.
+            (
+                "Let me look closely.\n</think>\nA red fox in snow.",
+                "A red fox in snow.",
+            ),
+            // JSON after the reasoning parses on its own.
+            (
+                "<think>keys first</think>{\"subject\": \"fox\"}",
+                "{\"subject\": \"fox\"}",
+            ),
+            // No reasoning at all: untouched.
+            ("A red fox in snow.", "A red fox in snow."),
+        ];
+        for (raw, want) in cases {
+            assert_eq!(clean_model_text(raw, true).unwrap(), want, "{raw:?}");
+            assert_eq!(clean_model_text(raw, false).unwrap(), want, "{raw:?}");
+        }
+        assert_eq!(strip_thinking("a<think>x</think>b<think>y</think>c"), "abc");
+    }
+
+    #[test]
+    fn reasoning_cut_off_before_its_answer_is_refused_in_plain_words() {
+        let err =
+            clean_model_text("<think>\nFirst, the fox. Then the snow, the", true).unwrap_err();
+        assert_eq!(
+            err,
+            "The model used up its answer length while thinking. Try again, or turn thinking off."
+        );
+        assert_eq!(
+            clean_model_text("<think>half", false).unwrap_err(),
+            "No prompt returned"
+        );
+    }
+
+    #[test]
+    fn the_progress_line_says_when_the_model_thinks_first() {
+        assert_eq!(
+            running_message("Enhancing prompt…", false),
+            "Enhancing prompt…"
+        );
+        assert_eq!(
+            running_message("Enhancing prompt…", true),
+            "Thinking before answering…"
         );
     }
 }

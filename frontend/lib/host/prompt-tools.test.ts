@@ -40,12 +40,38 @@ describe("prompt-tools host calls", () => {
     expect(commands.runImageToPrompt).toHaveBeenLastCalledWith({
       ...args,
       arch: null,
+      model: null,
+      thinking: false,
     })
     await runImageToPrompt({ ...args, arch: "flux" })
     expect(commands.runImageToPrompt).toHaveBeenLastCalledWith({
       ...args,
       arch: "flux",
+      model: null,
+      thinking: false,
     })
+  })
+
+  it("sends the chosen model and thinking with a run", async () => {
+    await runImageToPrompt({
+      imagePath: "/a.png",
+      format: "json",
+      target: "auto",
+      model: "qwen3.5-9b",
+      thinking: true,
+    })
+    expect(commands.runImageToPrompt).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "qwen3.5-9b", thinking: true })
+    )
+    await runPromptEnhance({
+      prompt: "hi",
+      target: "auto",
+      model: "qwen3.5-4b",
+      thinking: true,
+    })
+    expect(commands.runPromptEnhance).toHaveBeenLastCalledWith(
+      expect.objectContaining({ model: "qwen3.5-4b", thinking: true })
+    )
   })
 
   it("the Prompt Enhancer sends no arch or mode as null", async () => {
@@ -55,6 +81,8 @@ describe("prompt-tools host calls", () => {
       target: "auto",
       arch: null,
       mode: null,
+      model: null,
+      thinking: false,
     })
     await runPromptEnhance({
       prompt: "hi",
@@ -67,6 +95,8 @@ describe("prompt-tools host calls", () => {
       target: "auto",
       arch: "sdxl",
       mode: "expand",
+      model: null,
+      thinking: false,
     })
   })
 })

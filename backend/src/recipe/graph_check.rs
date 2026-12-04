@@ -1,4 +1,5 @@
-//! Test-only structural check for compiled Comfy API graphs.
+//! Test-only structural check for compiled Comfy API graphs (Generate's recipes and the
+//! Prompt Tools text graphs).
 //!
 //! ComfyUI rejects a prompt whose links point at a missing node or output, and a link
 //! into the wrong kind of input (a CLIP into `model`) fails at run time. This check
@@ -26,19 +27,33 @@ const CLIP_VISION_OUTPUT: &str = "CLIP_VISION_OUTPUT";
 const STYLE_MODEL: &str = "STYLE_MODEL";
 const IPADAPTER: &str = "IPADAPTER";
 const POSE_KEYPOINT: &str = "POSE_KEYPOINT";
+const STRING: &str = "STRING";
+/// A link input that takes any type (`*` in ComfyUI), such as PreviewAny's `source`.
+const ANY: &str = "*";
 
-/// A node class: its outputs in slot order, and every link input it takes (name, type).
-/// All listed link inputs are required.
+/// The output nodes the check walks back from: every other node must feed one.
+const OUTPUT_CLASSES: [&str; 2] = ["SaveImage", "PreviewAny"];
+
+/// A node class: its outputs in slot order, and every link input it takes (name, type):
+/// the required ones in `links`, the ones it may go without in `optional_links`.
 pub(crate) struct NodeSpec {
     pub(crate) outputs: &'static [&'static str],
     pub(crate) links: &'static [(&'static str, &'static str)],
+    pub(crate) optional_links: &'static [(&'static str, &'static str)],
 }
 
-/// Outputs and link inputs of each node class the recipe compiler emits (ComfyUI core,
-/// Ultimate SD Upscale, SUPIR, the ControlNet preprocessors and IP-Adapter). `None` = a class this check doesn't know yet: add it
-/// here when a compiler starts emitting it.
+/// Outputs and link inputs of each node class the recipe compiler and Prompt Tools emit
+/// (ComfyUI core, Ultimate SD Upscale, SUPIR, the ControlNet preprocessors and
+/// IP-Adapter). `None` = a class this check doesn't know yet: add it here when a compiler
+/// starts emitting it.
 pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
-    let spec = |outputs, links| Some(NodeSpec { outputs, links });
+    let spec = |outputs, links| {
+        Some(NodeSpec {
+            outputs,
+            links,
+            optional_links: &[],
+        })
+    };
     match class_type {
         // Loaders.
         "CheckpointLoaderSimple" => spec(&[MODEL, CLIP, VAE], &[]),
@@ -201,6 +216,13 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         ),
         "SUPIR_Upscale" => spec(&[IMAGE], &[("image", IMAGE)]),
         "SaveImage" => spec(&[], &[("images", IMAGE)]),
+        // Text (Prompt Tools). `video` and `audio` are optional too; nothing wires them.
+        "TextGenerate" => Some(NodeSpec {
+            outputs: &[STRING],
+            links: &[("clip", CLIP)],
+            optional_links: &[("image", IMAGE)],
+        }),
+        "PreviewAny" => spec(&[], &[("source", ANY)]),
         _ => None,
     }
 }
@@ -216,8 +238,8 @@ fn as_link(value: &Value) -> Option<(&str, usize)> {
 /// Every problem with `graph`, empty when it is a valid prompt for ComfyUI:
 /// each node has a known `class_type` and an `inputs` object; each link points at an
 /// existing node and output, of the type the input takes; no required link is missing;
-/// and every node feeds a `SaveImage` (ComfyUI skips anything else, so a node that
-/// feeds nothing means the compiler wired around it).
+/// and every node feeds an output node, `SaveImage` or `PreviewAny` (ComfyUI skips
+/// anything else, so a node that feeds nothing means the compiler wired around it).
 pub(crate) fn graph_problems(graph: &Value) -> Vec<String> {
     let mut problems = Vec::new();
     let Some(nodes) = graph.as_object().filter(|n| !n.is_empty()) else {
@@ -245,7 +267,13 @@ pub(crate) fn graph_problems(graph: &Value) -> Vec<String> {
                 problems.push(format!("{id}.{name} is a list but not a [node, slot] link"));
                 continue;
             };
-            let Some(want) = spec.links.iter().find(|(n, _)| n == name).map(|(_, t)| *t) else {
+            let Some(want) = spec
+                .links
+                .iter()
+                .chain(spec.optional_links)
+                .find(|(n, _)| n == name)
+                .map(|(_, t)| *t)
+            else {
                 problems.push(format!(
                     "{id}.{name}: {class_type} takes no link input '{name}'"
                 ));
@@ -267,7 +295,7 @@ pub(crate) fn graph_problems(graph: &Value) -> Vec<String> {
                     "{id}.{name} links to output {slot} of {from} ({source_class}), which has {}",
                     source_spec.outputs.len()
                 )),
-                Some(got) if *got != want => problems.push(format!(
+                Some(got) if want != ANY && *got != want => problems.push(format!(
                     "{id}.{name} wants {want} but {from} ({source_class}) output {slot} is {got}"
                 )),
                 Some(_) => {}
@@ -282,14 +310,18 @@ pub(crate) fn graph_problems(graph: &Value) -> Vec<String> {
         }
     }
 
-    // Walk back from every SaveImage; whatever is never reached is dead weight.
+    // Walk back from every output node; whatever is never reached is dead weight.
     let mut stack: Vec<&str> = nodes
         .iter()
-        .filter(|(_, n)| n.get("class_type").and_then(Value::as_str) == Some("SaveImage"))
+        .filter(|(_, n)| {
+            n.get("class_type")
+                .and_then(Value::as_str)
+                .is_some_and(|c| OUTPUT_CLASSES.contains(&c))
+        })
         .map(|(id, _)| id.as_str())
         .collect();
     if stack.is_empty() {
-        problems.push("graph has no SaveImage node".into());
+        problems.push("graph has no output node (SaveImage or PreviewAny)".into());
     }
     let mut reached: HashSet<&str> = HashSet::new();
     while let Some(id) = stack.pop() {
@@ -310,7 +342,7 @@ pub(crate) fn graph_problems(graph: &Value) -> Vec<String> {
     }
     for id in nodes.keys() {
         if !reached.contains(id.as_str()) {
-            problems.push(format!("node {id} never reaches a SaveImage"));
+            problems.push(format!("node {id} never reaches an output node"));
         }
     }
     problems
@@ -407,6 +439,40 @@ mod tests {
         }
     }
 
+    /// A Prompt Tools text graph: a Qwen3.5 file, an image, TextGenerate, PreviewAny.
+    fn text_graph() -> Value {
+        json!({
+            "1": { "class_type": "CLIPLoader", "inputs": { "clip_name": "q.safetensors", "type": "stable_diffusion" } },
+            "2": { "class_type": "LoadImage", "inputs": { "image": "in.png" } },
+            "3": { "class_type": "TextGenerate", "inputs": {
+                "clip": ["1", 0], "prompt": "describe", "image": ["2", 0], "max_length": 8,
+                "sampling_mode": "off", "thinking": false
+            } },
+            "4": { "class_type": "PreviewAny", "inputs": { "source": ["3", 0] } }
+        })
+    }
+
+    #[test]
+    fn accepts_a_text_graph_with_or_without_its_optional_image() {
+        assert_eq!(graph_problems(&text_graph()), Vec::<String>::new());
+        let mut g = text_graph();
+        g["3"]["inputs"].as_object_mut().unwrap().remove("image");
+        g.as_object_mut().unwrap().remove("2");
+        assert_eq!(graph_problems(&g), Vec::<String>::new());
+
+        // The image must still be an IMAGE, and the CLIP is required.
+        let mut g = text_graph();
+        set(&mut g, "3", "image", json!(["1", 0]));
+        assert!(graph_problems(&g)
+            .iter()
+            .any(|p| p.contains("3.image wants IMAGE but 1 (CLIPLoader) output 0 is CLIP")));
+        let mut g = text_graph();
+        g["3"]["inputs"].as_object_mut().unwrap().remove("clip");
+        assert!(graph_problems(&g)
+            .iter()
+            .any(|p| p.contains("missing link input 'clip'")));
+    }
+
     #[test]
     fn reports_unknown_classes_dead_nodes_and_no_output() {
         let mut g = minimal();
@@ -418,13 +484,13 @@ mod tests {
             .any(|p| p.contains("unknown class_type MysteryNode")));
         assert!(problems
             .iter()
-            .any(|p| p.contains("node 8 never reaches a SaveImage")));
+            .any(|p| p.contains("node 8 never reaches an output node")));
 
         let mut g = minimal();
         g.as_object_mut().unwrap().remove("6");
         let problems = graph_problems(&g);
         assert!(
-            problems.iter().any(|p| p.contains("no SaveImage")),
+            problems.iter().any(|p| p.contains("no output node")),
             "{problems:?}"
         );
         assert_eq!(

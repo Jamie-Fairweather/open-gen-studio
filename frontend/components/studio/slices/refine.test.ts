@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { HostFns } from "@/test/mocks/host"
+import { makePromptToolsModels } from "@/test/fixtures"
 
 const host = vi.hoisted(() => ({
   providerTokenStatus: vi.fn<HostFns["providerTokenStatus"]>(async () => ({
@@ -28,8 +29,8 @@ const host = vi.hoisted(() => ({
     failed: [],
   })),
   isTauri: vi.fn(() => true),
-  listPromptToolsWeights: vi.fn<HostFns["listPromptToolsWeights"]>(
-    async () => []
+  listPromptToolsModels: vi.fn<HostFns["listPromptToolsModels"]>(async () =>
+    makePromptToolsModels()
   ),
 }))
 
@@ -202,15 +203,15 @@ describe("createRefineSlice", () => {
     expect(store.getState().pendingUpscaleIds).toEqual(["usdu"])
   })
 
-  it("Prompt Tools installs the Qwen model unless told otherwise", async () => {
+  it("Prompt Tools installs the model it is asked for", async () => {
     const store = createTestStudioStore()
-    await store.getState().beginPromptToolsInstall()
+    await store.getState().beginPromptToolsInstall("qwen3.5-9b")
     expect(host.ensureDownload).toHaveBeenLastCalledWith(
-      expect.objectContaining({ kind: "prompt-tools", provider: "qwenvl" })
+      expect.objectContaining({ kind: "prompt-tools", provider: "qwen3.5-9b" })
     )
-    await store.getState().beginPromptToolsInstall("other")
+    await store.getState().beginPromptToolsInstall("qwen3.5-4b")
     expect(host.ensureDownload).toHaveBeenLastCalledWith(
-      expect.objectContaining({ kind: "prompt-tools", provider: "other" })
+      expect.objectContaining({ kind: "prompt-tools", provider: "qwen3.5-4b" })
     )
   })
 
@@ -373,45 +374,43 @@ describe("createRefineSlice", () => {
     )
   })
 
-  it("uninstalls Prompt Tools, then checks the model again so the tools lock", async () => {
+  it("uninstalls one Prompt Tools model, then checks the models again", async () => {
     const store = createTestStudioStore()
-    const ready = {
-      id: "image-to-prompt",
-      name: "Qwen3-VL-8B Instruct (4-bit)",
-      description: "d",
-      ready: true,
-      provider: "qwenvl",
-    }
-    store.setState({ promptToolsWeights: [ready] })
-    host.listPromptToolsWeights.mockResolvedValueOnce([
-      { ...ready, ready: false },
-    ])
+    const both = makePromptToolsModels({
+      installed: ["qwen3.5-9b", "qwen3.5-4b"],
+      active: "qwen3.5-9b",
+    })
+    store.setState({ promptToolsModels: both })
+    host.listPromptToolsModels.mockResolvedValueOnce(
+      makePromptToolsModels({ installed: ["qwen3.5-4b"] })
+    )
 
-    await store.getState().beginPromptToolsUninstall()
+    await store.getState().beginPromptToolsUninstall("qwen3.5-9b")
     expect(host.uninstallCatalogRow).toHaveBeenCalledWith({
       kind: "prompt-tools",
-      provider: "qwenvl",
+      provider: "qwen3.5-9b",
     })
     expect(notifySuccess).toHaveBeenCalledWith(
       "Prompt Tools",
       "Removed 1 file(s)"
     )
-    expect(store.getState().promptToolsWeights?.[0]?.ready).toBe(false)
+    // The tools now run the other model.
+    expect(store.getState().promptToolsModels?.active).toBe("qwen3.5-4b")
 
     // Refused: said why, and the answer is checked again all the same.
     host.uninstallCatalogRow.mockRejectedValueOnce(new Error("job queued"))
-    host.listPromptToolsWeights.mockResolvedValueOnce([ready])
-    await store.getState().beginPromptToolsUninstall()
+    host.listPromptToolsModels.mockResolvedValueOnce(both)
+    await store.getState().beginPromptToolsUninstall("qwen3.5-9b")
     expect(notifyHostError).toHaveBeenCalledWith(
       new Error("job queued"),
       "Couldn't uninstall Prompt Tools"
     )
-    expect(store.getState().promptToolsWeights?.[0]?.ready).toBe(true)
+    expect(store.getState().promptToolsModels?.active).toBe("qwen3.5-9b")
 
     // A failed check keeps the last answer.
-    host.listPromptToolsWeights.mockRejectedValueOnce(new Error("offline"))
-    await store.getState().refreshPromptToolsWeights()
-    expect(store.getState().promptToolsWeights?.[0]?.ready).toBe(true)
+    host.listPromptToolsModels.mockRejectedValueOnce(new Error("offline"))
+    await store.getState().refreshPromptToolsModels()
+    expect(store.getState().promptToolsModels?.active).toBe("qwen3.5-9b")
   })
 
   it("installs the missing upscaler and LoRAs, stopping at a token dialog", async () => {

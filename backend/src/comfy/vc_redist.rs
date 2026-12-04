@@ -54,28 +54,75 @@ mod windows {
     use std::time::Duration;
     use tauri::AppHandle;
 
-    /// App-local MSVC DLLs shipped under resources/vc140/ (python + torch).
-    const BUNDLED_RUNTIME_DLLS: &[&str] = &[
-        "vcruntime140.dll",
-        "vcruntime140_1.dll",
-        "msvcp140.dll",
-        "msvcp140_1.dll",
-        "msvcp140_2.dll",
-        "concrt140.dll",
-        "vcomp140.dll",
+    /// One app-local MSVC runtime DLL from `resources/vc140/`, embedded in the app.
+    struct BundledDll {
+        /// File name, both in `resources/vc140/` and next to `python.exe`.
+        name: &'static str,
+        /// The file's bytes, as embedded at build time.
+        bytes: &'static [u8],
+        /// Lowercase hex SHA-256 those bytes are pinned to. The bytes are fixed at build time,
+        /// so the tests check them against it (`bundled_dlls_match_their_pinned_sha256`).
+        #[cfg_attr(not(test), expect(dead_code, reason = "checked by the tests"))]
+        sha256: &'static str,
+    }
+
+    /// Embed `resources/vc140/<name>` with its pinned SHA-256.
+    macro_rules! bundled_dll {
+        ($name:literal, $sha256:literal) => {
+            BundledDll {
+                name: $name,
+                bytes: include_bytes!(concat!("../../resources/vc140/", $name)),
+                sha256: $sha256,
+            }
+        };
+    }
+
+    /// Microsoft's VC++ runtime DLLs (python + torch), version 14.51.36247.0. Microsoft's code
+    /// under its redistributable terms: see `resources/vc140/README.md` and
+    /// `THIRD-PARTY-NOTICES.md`. Refresh all of them together, with their hashes.
+    const BUNDLED_RUNTIME: [BundledDll; 7] = [
+        bundled_dll!(
+            "vcruntime140.dll",
+            "d1f4225df2cd877dbf130d5668a021dce3f94118455ff5ec952061c30afc9ce7"
+        ),
+        bundled_dll!(
+            "vcruntime140_1.dll",
+            "a7146c08f89fe5b04541ab507cdb59ff7b44534d4ba3c668a426c6450a03434e"
+        ),
+        bundled_dll!(
+            "msvcp140.dll",
+            "7c26614e1d733892c2deac7e245ce115504b1d80592dd0a01b08e3e5a55f89ca"
+        ),
+        bundled_dll!(
+            "msvcp140_1.dll",
+            "206c931bf90fdad8816de3b5e2ef80b2bcaa9406c89ecc05fe6fddffe251e982"
+        ),
+        bundled_dll!(
+            "msvcp140_2.dll",
+            "d50d7883f20d1dc6191768d3746f52dd9cac89c346ffaed5be1f110c2f34a838"
+        ),
+        bundled_dll!(
+            "concrt140.dll",
+            "54716f0738af891f283d213b5c8d11b25896bb8ee3097d301eae718560cf974e"
+        ),
+        bundled_dll!(
+            "vcomp140.dll",
+            "95d4ce4a6802d1e18b5e0e1722cc30ea72ca7e033f83828f05c0b7b993fe7cbf"
+        ),
     ];
+
+    /// The names of [`BUNDLED_RUNTIME`], for copying the same set from other folders.
+    const BUNDLED_RUNTIME_DLLS: [&str; BUNDLED_RUNTIME.len()] = {
+        let mut names = [""; BUNDLED_RUNTIME.len()];
+        let mut i = 0;
+        while i < names.len() {
+            names[i] = BUNDLED_RUNTIME[i].name;
+            i += 1;
+        }
+        names
+    };
     /// msvcp140_1.dll is legitimately ~35KB on current MSVC redists.
     const MIN_DLL_BYTES: u64 = 20_000;
-
-    // Official MSVC redistributable DLLs (see backend/resources/vc140/README.md).
-    const BUNDLED_VCRUNTIME140: &[u8] = include_bytes!("../../resources/vc140/vcruntime140.dll");
-    const BUNDLED_VCRUNTIME140_1: &[u8] =
-        include_bytes!("../../resources/vc140/vcruntime140_1.dll");
-    const BUNDLED_MSVCP140: &[u8] = include_bytes!("../../resources/vc140/msvcp140.dll");
-    const BUNDLED_MSVCP140_1: &[u8] = include_bytes!("../../resources/vc140/msvcp140_1.dll");
-    const BUNDLED_MSVCP140_2: &[u8] = include_bytes!("../../resources/vc140/msvcp140_2.dll");
-    const BUNDLED_CONCRT140: &[u8] = include_bytes!("../../resources/vc140/concrt140.dll");
-    const BUNDLED_VCOMP140: &[u8] = include_bytes!("../../resources/vc140/vcomp140.dll");
 
     pub(super) fn ensure(app: &AppHandle, root: &Path) -> Result<(), String> {
         let embed = root.join("python_embeded");
@@ -92,7 +139,7 @@ mod windows {
         }
 
         // 2) Copy from System32 / host exe dir if bundle write failed.
-        let _ = copy_named_runtime_from_dir(&embed, &system32_dir(), BUNDLED_RUNTIME_DLLS);
+        let _ = copy_named_runtime_from_dir(&embed, &system32_dir(), &BUNDLED_RUNTIME_DLLS);
         let _ = copy_runtime_from_host_exe_dir(&embed);
         if has_app_local_vcruntime(&embed) {
             unblock_runtime_dlls(&embed);
@@ -103,7 +150,7 @@ mod windows {
         if let Err(err) = install_machine_vc_redist(app) {
             log::warn!("VC redist install skipped or failed: {err}");
         }
-        let _ = copy_named_runtime_from_dir(&embed, &system32_dir(), BUNDLED_RUNTIME_DLLS);
+        let _ = copy_named_runtime_from_dir(&embed, &system32_dir(), &BUNDLED_RUNTIME_DLLS);
         if has_app_local_vcruntime(&embed) {
             unblock_runtime_dlls(&embed);
             return Ok(());
@@ -124,7 +171,7 @@ then tap Retry."
         }
         // Declined, or needs admin / fails under MSIX: still refresh app-local DLLs.
         let installed = install_machine_vc_redist(app);
-        let _ = copy_named_runtime_from_dir(&embed, &system32_dir(), BUNDLED_RUNTIME_DLLS);
+        let _ = copy_named_runtime_from_dir(&embed, &system32_dir(), &BUNDLED_RUNTIME_DLLS);
         write_bundled_runtime_dlls(&embed)?;
         unblock_runtime_dlls(&embed);
         installed
@@ -167,29 +214,16 @@ administrator permission.",
         install_vc_redist_quiet(&installer, VC_REDIST_TIMEOUT)
     }
 
-    /// The bundled DLLs, written together as one set.
-    fn bundled_runtime_files() -> [(&'static str, &'static [u8]); 7] {
-        [
-            ("vcruntime140.dll", BUNDLED_VCRUNTIME140),
-            ("vcruntime140_1.dll", BUNDLED_VCRUNTIME140_1),
-            ("msvcp140.dll", BUNDLED_MSVCP140),
-            ("msvcp140_1.dll", BUNDLED_MSVCP140_1),
-            ("msvcp140_2.dll", BUNDLED_MSVCP140_2),
-            ("concrt140.dll", BUNDLED_CONCRT140),
-            ("vcomp140.dll", BUNDLED_VCOMP140),
-        ]
-    }
-
     /// Write the bundled DLLs as one matched set: any copy that differs from ours (such as the
     /// older `vcruntime140.dll` Python ships) is replaced, so an old runtime never sits next to
     /// a newer `msvcp140.dll`.
     fn write_bundled_runtime_dlls(embed: &Path) -> Result<(), String> {
-        for (name, bytes) in bundled_runtime_files() {
+        for BundledDll { name, bytes, .. } in &BUNDLED_RUNTIME {
             if (bytes.len() as u64) < MIN_DLL_BYTES {
                 return Err(format!("bundled {name} looks corrupt"));
             }
             let dest = embed.join(name);
-            if fs::read(&dest).is_ok_and(|on_disk| on_disk == bytes) {
+            if fs::read(&dest).is_ok_and(|on_disk| on_disk == *bytes) {
                 continue;
             }
             if let Err(e) = fs::write(&dest, bytes) {
@@ -245,7 +279,7 @@ administrator permission.",
         let Some(dir) = exe.parent() else {
             return Ok(());
         };
-        let _ = copy_named_runtime_from_dir(embed, dir, BUNDLED_RUNTIME_DLLS);
+        let _ = copy_named_runtime_from_dir(embed, dir, &BUNDLED_RUNTIME_DLLS);
         Ok(())
     }
 
@@ -298,15 +332,55 @@ administrator permission.",
     mod tests {
         use super::*;
 
+        use sha2::{Digest, Sha256};
+
+        /// `resources/vc140/<name>` in the source tree: the file `include_bytes!` embedded.
+        fn resource_path(name: &str) -> PathBuf {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("resources/vc140")
+                .join(name)
+        }
+
         #[test]
         fn bundled_dlls_meet_min_size() {
-            assert!(BUNDLED_VCRUNTIME140.len() as u64 >= MIN_DLL_BYTES);
-            assert!(BUNDLED_VCRUNTIME140_1.len() as u64 >= MIN_DLL_BYTES);
-            assert!(BUNDLED_MSVCP140.len() as u64 >= MIN_DLL_BYTES);
-            assert!(BUNDLED_MSVCP140_1.len() as u64 >= MIN_DLL_BYTES);
-            assert!(BUNDLED_MSVCP140_2.len() as u64 >= MIN_DLL_BYTES);
-            assert!(BUNDLED_CONCRT140.len() as u64 >= MIN_DLL_BYTES);
-            assert!(BUNDLED_VCOMP140.len() as u64 >= MIN_DLL_BYTES);
+            for dll in &BUNDLED_RUNTIME {
+                assert!(dll.bytes.len() as u64 >= MIN_DLL_BYTES, "{}", dll.name);
+            }
+        }
+
+        #[test]
+        fn bundled_dlls_match_their_pinned_sha256() {
+            for dll in &BUNDLED_RUNTIME {
+                let actual = format!("{:x}", Sha256::digest(dll.bytes));
+                assert_eq!(
+                    actual, dll.sha256,
+                    "{} changed: refresh it as resources/vc140/README.md says, with its hash",
+                    dll.name
+                );
+            }
+        }
+
+        #[test]
+        fn bundled_dlls_are_signed_by_microsoft() {
+            for dll in &BUNDLED_RUNTIME {
+                crate::authenticode::check_publisher(&resource_path(dll.name), VC_REDIST_PUBLISHER)
+                    .unwrap_or_else(|e| panic!("{}: {e}", dll.name));
+            }
+        }
+
+        #[test]
+        fn every_bundled_dll_is_pinned_once_and_shipped() {
+            let mut names: Vec<_> = BUNDLED_RUNTIME_DLLS.to_vec();
+            names.sort_unstable();
+            names.dedup();
+            assert_eq!(names.len(), BUNDLED_RUNTIME.len(), "a DLL is listed twice");
+            let mut on_disk: Vec<String> = fs::read_dir(resource_path(""))
+                .unwrap()
+                .filter_map(|e| e.ok()?.file_name().into_string().ok())
+                .filter(|n| n.ends_with(".dll"))
+                .collect();
+            on_disk.sort_unstable();
+            assert_eq!(on_disk, names, "every DLL in resources/vc140 is pinned");
         }
 
         #[test]
@@ -323,8 +397,8 @@ administrator permission.",
             )
             .unwrap();
             write_bundled_runtime_dlls(&root).unwrap();
-            for (name, bytes) in bundled_runtime_files() {
-                assert_eq!(fs::read(root.join(name)).unwrap(), bytes, "{name} is ours");
+            for BundledDll { name, bytes, .. } in &BUNDLED_RUNTIME {
+                assert_eq!(fs::read(root.join(name)).unwrap(), *bytes, "{name} is ours");
             }
             let _ = fs::remove_dir_all(&root);
         }
@@ -337,7 +411,7 @@ administrator permission.",
             // A real Microsoft-signed file, but not the pinned installer: the hash stops it
             // before the signature is even looked at.
             let installer = root.join("vc_redist.x64.exe");
-            fs::write(&installer, BUNDLED_VCRUNTIME140).unwrap();
+            fs::write(&installer, BUNDLED_RUNTIME[0].bytes).unwrap();
             let err = check_installer(&installer).unwrap_err();
             assert!(err.contains("checksum mismatch"), "{err}");
             assert!(

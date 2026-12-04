@@ -2912,6 +2912,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-window-state",
  "tauri-specta",
+ "tauri-winrt-notification",
  "trash",
  "tungstenite",
  "url",

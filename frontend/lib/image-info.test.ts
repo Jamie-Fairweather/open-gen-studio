@@ -67,7 +67,31 @@ describe("imageInfo", () => {
       ],
       varyStrength: null,
       controlNet: null,
+      source: null,
     })
+  })
+
+  it("names the image it was upscaled or varied from", () => {
+    const sourceOf = (sourceId: string | null, values = {}) =>
+      imageInfo(makeGalleryRecipe({ sourceId, values }), []).source
+    expect(sourceOf(null)).toBeNull()
+    // An Upscale stores only its source.
+    expect(sourceOf("g1", { upscale: { modelId: "x" } })).toEqual({
+      id: "g1",
+      madeBy: "upscale",
+    })
+    // A Vary names its start image in img2img too.
+    expect(
+      sourceOf("g1", { img2img: { path: "a.png", sourceId: "g1" } })
+    ).toEqual({ id: "g1", madeBy: "vary" })
+    // An Upscale of a Vary keeps the Vary's img2img, which names another image.
+    expect(
+      sourceOf("v1", { img2img: { path: "a.png", sourceId: "g1" } })
+    ).toEqual({ id: "v1", madeBy: "upscale" })
+    // It is a link, not a setting: not in the rows or Copy all.
+    const info = imageInfo(makeGalleryRecipe({ sourceId: "g1" }), [])
+    expect(imageInfoRows(info)).toEqual([])
+    expect(imageInfoText(info)).toBe("")
   })
 
   it("says what a ControlNet image showed and how strongly", () => {

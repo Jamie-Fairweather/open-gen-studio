@@ -87,6 +87,10 @@ function readRecipe(item: GalleryItem): GalleryRecipe | null {
       prompt,
       values: Object.freeze(values),
       batch: readBatch(meta.batch),
+      sourceId:
+        typeof meta.sourceId === "string" && meta.sourceId.trim()
+          ? meta.sourceId
+          : null,
     })
   } catch {
     return null

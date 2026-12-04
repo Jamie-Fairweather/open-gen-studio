@@ -113,6 +113,14 @@ pub fn is_sha256_hex(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// A manifest's pinned `sha256` in lowercase, or `None` when it has none or it is not 64
+/// hex digits (a hand-edited manifest may hold anything).
+pub fn pinned_sha256(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|s| is_sha256_hex(s))
+        .map(str::to_ascii_lowercase)
+}
+
 /// What a failed hash check says, naming the file the user knows (`name`). Plain words
 /// first: the file at the source has most likely changed since this app version pinned it
 /// (a download damaged on the way is the other cause, which a retry fixes). The hashes go
@@ -476,5 +484,14 @@ mod tests {
         assert!(!is_sha256_hex(&"a".repeat(63)));
         assert!(!is_sha256_hex(&"g".repeat(64)));
         assert!(!is_sha256_hex(""));
+    }
+
+    #[test]
+    fn a_pinned_sha256_is_lowercased_and_checked() {
+        let upper = format!(" {} ", "AB".repeat(32));
+        assert_eq!(pinned_sha256(Some(&upper)), Some("ab".repeat(32)));
+        assert_eq!(pinned_sha256(Some("not a hash")), None);
+        assert_eq!(pinned_sha256(Some("")), None);
+        assert_eq!(pinned_sha256(None), None);
     }
 }

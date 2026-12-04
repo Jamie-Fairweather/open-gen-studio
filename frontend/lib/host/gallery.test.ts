@@ -80,6 +80,7 @@ describe("parseGalleryRecipe", () => {
       prompt: "hi",
       values: { seed: 1, prompt: "from-values" },
       batch: null,
+      sourceId: null,
     })
     expect(
       parseGalleryRecipe(
@@ -134,6 +135,22 @@ describe("parseGalleryRecipe", () => {
     expect(batchOf({ id: "b1", index: 0.5, count: 4 })).toBeNull()
     expect(batchOf({ id: "b1", index: "0", count: 4 })).toBeNull()
     expect(batchOf([1, 2])).toBeNull()
+  })
+
+  it("reads the gallery image an image was made from", () => {
+    const sourceOf = (sourceId: unknown) =>
+      parseGalleryRecipe(
+        item({
+          path: "a.png",
+          metadataJson: JSON.stringify({ prompt: "cat", sourceId }),
+        })
+      )?.sourceId
+    expect(sourceOf("g1")).toBe("g1")
+    // Made from scratch, by an older build, or junk: none.
+    expect(sourceOf(null)).toBeNull()
+    expect(sourceOf(undefined)).toBeNull()
+    expect(sourceOf("  ")).toBeNull()
+    expect(sourceOf(7)).toBeNull()
   })
 
   it("parses each row's metadata once, however often it is read", () => {

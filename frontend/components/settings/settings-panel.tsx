@@ -313,7 +313,7 @@ export function SettingsPanel({
           />
           <SettingsSwitchCard
             title="Add prompt and settings to saved images"
-            description="When you export, save as or drag out a PNG, its prompt, negative prompt, seed, steps and other settings go into the file, in the same form as Automatic1111. Sites like Civitai read them from there. Your gallery copy is never changed."
+            description="When you export, save as or drag out an image, its prompt, negative prompt, seed, steps and other settings go into the file, in the same form as Automatic1111. Sites like Civitai read them from there. Your gallery copy is never changed."
             enabled={exportParameters}
             saving={exportParametersSaving || (isTauri() && !settingsLoaded)}
             onChange={(next) => void saveExportParameters(next)}

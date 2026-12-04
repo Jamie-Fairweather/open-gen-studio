@@ -1,17 +1,24 @@
 "use client"
 
-import { CopyIcon } from "lucide-react"
+import { ArrowUpRightIcon, CopyIcon } from "lucide-react"
 import { SectionLabel } from "@/components/shell/section-label"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { WithTooltip } from "@/components/ui/tooltip"
 import { copyText } from "@/lib/clipboard"
-import { imageInfoRows, imageInfoText, type ImageInfo } from "@/lib/image-info"
+import {
+  imageInfoRows,
+  imageInfoText,
+  type ImageInfo,
+  type ImageSource,
+} from "@/lib/image-info"
 
 type ImageInfoPanelProps = {
   info: ImageInfo
   /** The file's own pixel size, once loaded; shown when Refine made it bigger. */
   savedSize?: { w: number; h: number } | null
+  /** Show gallery image `id` (the one this was made from). Omit to hide the link. */
+  onShowSource?: (id: string) => void
 }
 
 function CopyButton({ what, text }: { what: string; text: string }) {
@@ -48,15 +55,50 @@ function PromptText({ label, text }: { label: string; text: string }) {
 }
 
 /**
+ * The "Made from" row: a link that shows the source image, and whether this image is an
+ * Upscale or a Vary of it.
+ */
+function SourceRow({
+  source,
+  onShow,
+}: {
+  source: ImageSource
+  onShow: (id: string) => void
+}) {
+  const how = source.madeBy === "vary" ? "Vary" : "Upscale"
+  return (
+    <div className="contents">
+      <dt className="text-muted-foreground">Made from</dt>
+      <dd className="flex min-h-7 min-w-0 items-center gap-1.5">
+        <Button
+          type="button"
+          size="xs"
+          variant="link"
+          className="-ms-2 underline"
+          onClick={() => onShow(source.id)}
+        >
+          Source image
+          <ArrowUpRightIcon className="size-3.5" />
+        </Button>
+        <span className="text-muted-foreground">by {how}</span>
+      </dd>
+    </div>
+  )
+}
+
+/**
  * The image viewer's side panel: what made the image (prompt, negative, Blueprint,
  * size, seed, steps, CFG or guidance, sampler, LoRAs) with copy buttons, read from
- * the gallery recipe. Settings the image did not record are left out, not guessed.
+ * the gallery recipe, and a link to the image it was upscaled or varied from.
+ * Settings the image did not record are left out, not guessed.
  */
 export function ImageInfoPanel({
   info,
   savedSize = null,
+  onShowSource,
 }: ImageInfoPanelProps) {
   const rows = imageInfoRows(info)
+  const source = onShowSource ? info.source : null
   const upscaled =
     savedSize !== null &&
     info.width !== null &&
@@ -92,7 +134,7 @@ export function ImageInfoPanel({
           {info.negative ? (
             <PromptText label="Negative prompt" text={info.negative} />
           ) : null}
-          {rows.length > 0 ? (
+          {rows.length > 0 || source ? (
             <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 text-xs">
               {rows.map((row) => (
                 <div key={row.label} className="contents">
@@ -117,6 +159,9 @@ export function ImageInfoPanel({
                     {savedSize.w} × {savedSize.h} (refined)
                   </dd>
                 </div>
+              ) : null}
+              {source && onShowSource ? (
+                <SourceRow source={source} onShow={onShowSource} />
               ) : null}
             </dl>
           ) : (

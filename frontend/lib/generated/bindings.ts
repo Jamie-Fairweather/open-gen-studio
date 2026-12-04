@@ -152,8 +152,8 @@ export const commands = {
   /**
    *  Copy the gallery images in `ids` (full resolution, as saved) into a folder the user
    *  picks. `None` when the picker is cancelled. Nothing in that folder is overwritten: a
-   *  name already there gets ` (2)`, ` (3)` … added. PNG copies get the prompt and settings
-   *  as A1111-style `parameters` text unless Settings turned that off.
+   *  name already there gets ` (2)`, ` (3)` … added. PNG, JPEG and WebP copies get the prompt
+   *  and settings as A1111-style `parameters` text unless Settings turned that off.
    */
   exportGalleryItems: (ids: string[]) =>
     __TAURI_INVOKE<{
@@ -167,7 +167,7 @@ export const commands = {
   /**
    *  Save a copy of one gallery image wherever the user picks in a Save dialog, under any
    *  name (the dialog asks before replacing a file). Returns where it went, or `None` when
-   *  the dialog is cancelled. A PNG gets the prompt and settings as A1111-style
+   *  the dialog is cancelled. A PNG, JPEG or WebP gets the prompt and settings as A1111-style
    *  `parameters` text unless Settings turned that off.
    */
   saveGalleryItemAs: (id: string) =>
@@ -179,7 +179,7 @@ export const commands = {
    *  drag is cancelled.
    *
    *  Only gallery files can be dragged, and only as a copy, so a drop never takes an image
-   *  out of the gallery. A PNG that gets the prompt and settings (see [`gallery_export`])
+   *  out of the gallery. An image that gets the prompt and settings (see [`gallery_export`])
    *  is dragged as a copy holding them, written under `tmp/drag-out/` in the data folder.
    */
   startGalleryDrag: (ids: string[]) =>
@@ -1198,6 +1198,12 @@ export type GalleryMetadata = {
    *  image).
    */
   sourceId?: string | null
+  /**
+   *  SHA-256 of the Blueprint's main model file (its checkpoint, else its diffusion model)
+   *  as the manifest pins it, when it pins one. Exports write it as A1111's `Model hash`,
+   *  which Civitai links to the model. Each LoRA's hash is in its `values.loras` entry.
+   */
+  modelSha256?: string | null
 }
 
 /**  One page of the gallery (`list_gallery`), newest first. */
@@ -2021,7 +2027,8 @@ export type SettingKey =
   | "notify_when_done"
   /**
    *  `0` stops Export, Save as and drag-out from writing the prompt and settings into
-   *  PNG copies (A1111-style `parameters` text); anything else (or no row) writes them.
+   *  image copies (A1111-style `parameters` text: a PNG text chunk, or EXIF `UserComment`
+   *  in a JPEG or WebP); anything else (or no row) writes them.
    */
   | "export_parameters"
 

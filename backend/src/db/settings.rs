@@ -43,7 +43,8 @@ pub enum SettingKey {
     #[serde(rename = "notify_when_done")]
     NotifyWhenDone,
     /// `0` stops Export, Save as and drag-out from writing the prompt and settings into
-    /// PNG copies (A1111-style `parameters` text); anything else (or no row) writes them.
+    /// image copies (A1111-style `parameters` text: a PNG text chunk, or EXIF `UserComment`
+    /// in a JPEG or WebP); anything else (or no row) writes them.
     #[serde(rename = "export_parameters")]
     ExportParameters,
 }

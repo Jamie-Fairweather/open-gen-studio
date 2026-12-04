@@ -34,6 +34,8 @@ struct SourceRecord {
     runtime: String,
     prompt: String,
     values: HashMap<String, Value>,
+    /// The main model's hash ([`GalleryMetadata::model_sha256`]); the upscaled image keeps it.
+    model_sha256: Option<String>,
 }
 
 impl SourceRecord {
@@ -72,6 +74,10 @@ impl SourceRecord {
             runtime: text("runtime"),
             prompt,
             values,
+            model_sha256: meta
+                .get("modelSha256")
+                .and_then(Value::as_str)
+                .map(str::to_string),
         }
     }
 
@@ -145,6 +151,7 @@ impl SourceRecord {
             values: values.clone().into(),
             batch: None,
             source_id: Some(source_id.to_string()),
+            model_sha256: self.model_sha256.clone(),
         }
     }
 }
@@ -297,6 +304,7 @@ mod tests {
         "category": "image",
         "runtime": "comfyui",
         "prompt": "a red fox",
+        "modelSha256": "31e35c80fc4829d14f90153f4c74cd59c90b779f6afe05a74cd6ffd78bb02ab3",
         "promptId": "p1",
         "filename": "sdxl-base_00001_.png",
         "upscaleModel": "4x-ultrasharp",
@@ -377,6 +385,11 @@ mod tests {
         assert!(meta.usdu_enabled);
         assert_eq!(meta.values.0["seed"], 42);
         assert!(meta.batch.is_none());
+        assert_eq!(
+            meta.model_sha256.as_deref(),
+            Some("31e35c80fc4829d14f90153f4c74cd59c90b779f6afe05a74cd6ffd78bb02ab3"),
+            "the same model made it"
+        );
 
         // Saved and read back the way the screens read it.
         let stored = serde_json::to_value(&meta).unwrap();

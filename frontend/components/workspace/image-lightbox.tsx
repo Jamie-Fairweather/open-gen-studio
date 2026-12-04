@@ -63,6 +63,11 @@ type ImageLightboxProps = {
   onUpscale?: () => void
   /** Start the next Generate from the image shown (Vary), then close the viewer. */
   onVary?: () => void
+  /**
+   * Show gallery image `id` in the viewer: the one the image shown was upscaled or
+   * varied from (the info panel's "Made from" link).
+   */
+  onShowSource?: (id: string) => void
 }
 
 type Size = { w: number; h: number }
@@ -105,6 +110,7 @@ export function ImageLightbox({
   onReuseSettings,
   onUpscale,
   onVary,
+  onShowSource,
 }: ImageLightboxProps) {
   // Shown by default so "what made this?" is never hidden; I or the button hides it.
   const [infoOpen, setInfoOpen] = useState(true)
@@ -623,7 +629,13 @@ export function ImageLightbox({
             </div>
           </div>
 
-          {showInfo ? <ImageInfoPanel info={info} savedSize={natural} /> : null}
+          {showInfo ? (
+            <ImageInfoPanel
+              info={info}
+              savedSize={natural}
+              onShowSource={onShowSource}
+            />
+          ) : null}
         </DialogPrimitive.Popup>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>

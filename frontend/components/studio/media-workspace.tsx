@@ -311,6 +311,10 @@ export function MediaWorkspace() {
               : undefined
           }
           info={stageRecipe ? imageInfo(stageRecipe, advanced.loraPacks) : null}
+          // The action says itself when the image can't be found or loaded.
+          onShowSource={(id) => {
+            gallery.onShowSource(id).catch(() => {})
+          }}
           onReusePrompt={
             stageItem && stageRecipe?.prompt
               ? () => gallery.onReusePrompt(stageItem)

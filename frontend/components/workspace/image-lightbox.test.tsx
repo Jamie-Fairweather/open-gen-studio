@@ -298,3 +298,96 @@ describe("ImageLightbox", () => {
     await userEvent.click(screen.getByLabelText("Zoom out"))
   })
 })
+
+describe("ImageLightbox keys and stepping", () => {
+  beforeEach(() => {
+    global.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver
+  })
+
+  it("steps with the arrow keys and deletes with Delete", async () => {
+    const onPrevious = vi.fn()
+    const onNext = vi.fn()
+    const onDelete = vi.fn()
+    render(
+      <ImageLightbox
+        open
+        onOpenChange={vi.fn()}
+        src="/a.png"
+        onPrevious={onPrevious}
+        onNext={onNext}
+        onDelete={onDelete}
+      />
+    )
+    const root = await waitFor(() =>
+      document.querySelector<HTMLElement>('[data-slot="image-lightbox"]')!
+    )
+    fireEvent.keyDown(root, { key: "ArrowLeft" })
+    fireEvent.keyDown(root, { key: "ArrowRight" })
+    fireEvent.keyDown(root, { key: "Delete" })
+    fireEvent.keyDown(root, { key: "Backspace" })
+    expect(onPrevious).toHaveBeenCalledTimes(1)
+    expect(onNext).toHaveBeenCalledTimes(1)
+    expect(onDelete).toHaveBeenCalledTimes(2)
+
+    // Modified keys belong to someone else.
+    fireEvent.keyDown(root, { key: "ArrowRight", altKey: true })
+    expect(onNext).toHaveBeenCalledTimes(1)
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Previous image" })
+    )
+    await userEvent.click(screen.getByRole("button", { name: "Next image" }))
+    expect(onPrevious).toHaveBeenCalledTimes(2)
+    expect(onNext).toHaveBeenCalledTimes(2)
+  })
+
+  it("offers no step buttons where there is nowhere to go", async () => {
+    render(<ImageLightbox open onOpenChange={vi.fn()} src="/a.png" />)
+    await screen.findByAltText("Generated image")
+    expect(screen.queryByRole("button", { name: "Previous image" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Next image" })).toBeNull()
+    const root = document.querySelector<HTMLElement>(
+      '[data-slot="image-lightbox"]'
+    )!
+    // Without handlers the keys do nothing (and don't throw).
+    fireEvent.keyDown(root, { key: "ArrowRight" })
+    fireEvent.keyDown(root, { key: "Delete" })
+  })
+
+  it("resets zoom for another image, but keeps it across frames of the same one", async () => {
+    const { rerender } = render(
+      <ImageLightbox
+        open
+        onOpenChange={vi.fn()}
+        src="/live-1.png"
+        viewKey="live"
+      />
+    )
+    const img = await screen.findByAltText("Generated image")
+    prepViewport(img.parentElement as HTMLElement)
+    prepImg(img, 1600, 1200)
+    fireEvent.load(img)
+    await userEvent.click(screen.getByLabelText("Zoom in"))
+    const zoomed = screen.getByText(/^\d+%$/).textContent
+    expect(screen.getByLabelText("Fit to screen")).toBeEnabled()
+
+    rerender(
+      <ImageLightbox
+        open
+        onOpenChange={vi.fn()}
+        src="/live-2.png"
+        viewKey="live"
+      />
+    )
+    expect(screen.getByText(/^\d+%$/).textContent).toBe(zoomed)
+
+    rerender(
+      <ImageLightbox open onOpenChange={vi.fn()} src="/g1.png" viewKey="g1" />
+    )
+    expect(screen.getByLabelText("Fit to screen")).toBeDisabled()
+  })
+})

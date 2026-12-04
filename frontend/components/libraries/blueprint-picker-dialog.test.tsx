@@ -104,10 +104,16 @@ describe("BlueprintPickerDialog", () => {
     expect(screen.getAllByText("Downloading").length).toBeGreaterThan(0)
     expect(screen.getByText("Queued")).toBeTruthy()
 
-    await user.type(screen.getByPlaceholderText("Search…"), "zzzz-no-match")
+    await user.type(
+      screen.getByRole("textbox", { name: "Search blueprints" }),
+      "zzzz-no-match"
+    )
     expect(screen.getByText(/No blueprints match/)).toBeTruthy()
-    await user.clear(screen.getByPlaceholderText("Search…"))
-    await user.type(screen.getByPlaceholderText("Search…"), "Mine")
+    await user.clear(screen.getByRole("textbox", { name: "Search blueprints" }))
+    await user.type(
+      screen.getByRole("textbox", { name: "Search blueprints" }),
+      "Mine"
+    )
     expect(screen.getByText("Mine BP")).toBeTruthy()
 
     await user.click(screen.getByRole("button", { name: /^Select$/i }))

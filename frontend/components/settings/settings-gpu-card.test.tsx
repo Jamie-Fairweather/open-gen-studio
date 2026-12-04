@@ -64,8 +64,16 @@ vi.mock("@/components/ui/select", () => ({
       {children}
     </div>
   ),
-  SelectTrigger: ({ children }: { children?: React.ReactNode }) => (
-    <div>{children}</div>
+  SelectTrigger: ({
+    children,
+    "aria-labelledby": labelledBy,
+  }: {
+    children?: React.ReactNode
+    "aria-labelledby"?: string
+  }) => (
+    <div data-testid="override-trigger" aria-labelledby={labelledBy}>
+      {children}
+    </div>
   ),
   SelectValue: () => null,
   SelectPopup: ({ children }: { children?: React.ReactNode }) => (
@@ -114,6 +122,30 @@ const amdAdapter: GpuAdapter = {
 }
 
 describe("SettingsGpuCard", () => {
+  it("names the NVIDIA override select from its visible label", () => {
+    render(
+      <SettingsGpuCard
+        gpu={gpu({ adapters: [nvidiaAdapter] })}
+        activeVendor="nvidia"
+        activeAdapter={nvidiaAdapter}
+        installedBuild="nvidiaModern"
+        expectedBuild="nvidiaModern"
+        nvidiaOverride=""
+        canChangeVendor
+        overrideBusy={false}
+        onChangeGpu={vi.fn()}
+        onSaveNvidiaOverride={vi.fn()}
+      />
+    )
+    const labelId = screen
+      .getByTestId("override-trigger")
+      .getAttribute("aria-labelledby")
+    expect(labelId).toBeTruthy()
+    expect(document.getElementById(labelId!)).toHaveTextContent(
+      "NVIDIA portable override"
+    )
+  })
+
   it("covers available/unavailable GPU branches and override select", async () => {
     const user = userEvent.setup()
     const onChangeGpu = vi.fn()

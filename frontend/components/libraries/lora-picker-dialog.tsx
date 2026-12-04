@@ -171,6 +171,7 @@ export function LoraPickerDialog({
             <Input
               className="h-10 rounded-xl bg-muted/60 **:[input]:h-10 **:[input]:ps-9 **:[input]:leading-10 sm:**:[input]:h-10 sm:**:[input]:leading-10"
               placeholder="Search…"
+              aria-label="Search LoRAs"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />

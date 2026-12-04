@@ -42,6 +42,9 @@ vi.mock("./selectors", () => ({
   selectStageInsetRight: () => 0,
   selectStageDims: () => ({ width: 512, height: 512 }),
   selectPreviewItem: () => previewItem.current,
+  selectShowLiveStage: (s: Record<string, unknown>) =>
+    Boolean(s.followLive) && Boolean(s.livePreviewSrc || s.pendingPreviewSrc),
+  selectCanStepStage: () => false,
   selectSelected: () => ({ id: "bp1" }),
   selectAdvancedControls: () => [],
   selectGallerySeed: () => 1,

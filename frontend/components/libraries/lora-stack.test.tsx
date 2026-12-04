@@ -6,12 +6,14 @@ import type { LoraPack } from "@/lib/host"
 vi.mock("@/components/ui/slider", () => ({
   Slider: ({
     onValueChange,
+    "aria-label": label,
   }: {
     onValueChange?: (v: number[] | number) => void
+    "aria-label"?: string
   }) => (
     <button
       type="button"
-      aria-label="strength"
+      aria-label={label}
       onClick={() => {
         onValueChange?.([1.25])
         onValueChange?.(1.5)
@@ -191,7 +193,9 @@ describe("LoraStack", () => {
       />
     )
     expect(screen.getByText("0.75")).toBeTruthy()
-    await user.click(screen.getAllByLabelText("strength")[0]!)
+    // Each slider is named after its pack.
+    expect(screen.getByLabelText("B strength")).toBeTruthy()
+    await user.click(screen.getByLabelText("Style strength"))
     expect(onChange).toHaveBeenCalledWith([
       expect.objectContaining({ id: "p1", strength: 1.25 }),
       expect.objectContaining({ id: "p2", strength: 0.5 }),

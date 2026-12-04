@@ -203,10 +203,21 @@ export function MediaWorkspace() {
 
       {stage.stageSrc ? (
         <ImageLightbox
-          key={stage.lightboxKey}
+          viewKey={stage.lightboxKey}
           open={stage.lightboxOpen}
           onOpenChange={stage.setLightboxOpen}
           src={stage.stageSrc}
+          onPrevious={
+            stage.canStepBack ? () => void stage.stepStage(-1) : undefined
+          }
+          onNext={
+            stage.canStepForward ? () => void stage.stepStage(1) : undefined
+          }
+          onDelete={
+            !stage.showLiveStage && stage.previewItem
+              ? () => stage.deleteGalleryItem(stage.previewItem!.id)
+              : undefined
+          }
           onImageToPrompt={
             !stage.showLiveStage && stage.previewItem
               ? () =>

@@ -1,6 +1,6 @@
 import type { Dispatch, SetStateAction } from "react"
 import type { StateCreator } from "zustand"
-import { gallerySrc, generateImage } from "@/lib/host"
+import { cancelJob, gallerySrc, generateImage } from "@/lib/host"
 import { SIDE_LENGTH_DEFAULT, sizeFromAspectAndSide } from "@/lib/image-size"
 import { notifyHostError } from "@/lib/host-error"
 import { notify, notifyInfo } from "@/lib/notify"
@@ -54,6 +54,11 @@ export type GenerationSlice = {
   promotePendingPreview: (loaded: string) => void
   enterFollowLive: () => void
   handleGenerate: () => Promise<void>
+  /**
+   * Cancel the generate Job holding the GPU lane (running or paused). Generates
+   * only waiting their turn are left alone; the queue rail cancels those.
+   */
+  cancelGenerate: () => Promise<void>
   /** Forget the step and stage line of a Job that paused or finished. */
   dropGenProgress: (jobId: string) => void
   setPrompt: Dispatch<SetStateAction<string>>
@@ -271,6 +276,16 @@ export const createGenerationSlice: StateCreator<
         get().acknowledgeQueuedJob(job.id)
       } catch (e) {
         notifyHostError(e, "Generation failed")
+      }
+    },
+
+    cancelGenerate: async () => {
+      const { jobId } = readGenerateLane(get().jobQueue)
+      if (!jobId) return
+      try {
+        await cancelJob(jobId)
+      } catch (e) {
+        notifyHostError(e, "Couldn't cancel the image")
       }
     },
 

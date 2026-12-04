@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest"
 import type { GpuInfo, SystemSpecs } from "@/lib/host"
-import { needsFirstRun, needsOnboarding } from "./helpers"
 import { planFirstRunInstall } from "./plan-install"
 import { resumeFirstRun } from "./resume"
 import type { PlanFirstRunInstallInput } from "./types"
@@ -148,7 +147,6 @@ describe("resumeFirstRun", () => {
     const persisted = {
       step: "install" as const,
       blueprintId: "other-official",
-      hfSkipped: true,
       specsBypassed: true,
     }
     expect(
@@ -164,7 +162,6 @@ describe("resumeFirstRun", () => {
     ).toEqual({
       step: "install",
       blueprintId: "other-official",
-      hfSkipped: true,
       specsBypassed: true,
     })
     expect(
@@ -206,7 +203,6 @@ describe("resumeFirstRun", () => {
     const persisted = {
       step: "hf" as const,
       blueprintId: "krea2-turbo",
-      hfSkipped: false,
       specsBypassed: false,
     }
     expect(
@@ -254,9 +250,5 @@ describe("resumeFirstRun", () => {
         catalog: [{ id: "krea2-turbo" }],
       }).step
     ).toBe("hf")
-  })
-
-  it("aliases the studio gate as needsFirstRun", () => {
-    expect(needsFirstRun).toBe(needsOnboarding)
   })
 })

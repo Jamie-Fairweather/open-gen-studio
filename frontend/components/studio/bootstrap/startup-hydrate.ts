@@ -20,7 +20,7 @@ import {
 import {
   resolveFirstRunComplete,
   SETTING_FIRST_RUN_COMPLETE,
-} from "@/lib/onboarding"
+} from "@/lib/first-run"
 import { pickDefaultBlueprintId } from "@/lib/blueprint-helpers"
 import { notifyError, notifyInfo } from "@/lib/notify"
 import { EMPTY_DOWNLOAD_SNAPSHOT } from "@/components/studio/slices/downloads"

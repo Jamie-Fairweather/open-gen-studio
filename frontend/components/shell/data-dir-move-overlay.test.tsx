@@ -142,6 +142,29 @@ describe("DataDirMoveOverlay", () => {
     expect(screen.getByText(/Copying models…/)).toBeInTheDocument()
   })
 
+  it("makes the studio inert and takes focus during a move, then gives both back", () => {
+    render(
+      <>
+        <button type="button">Generate</button>
+        <DataDirMoveOverlay />
+      </>
+    )
+    const generate = screen.getByRole("button", { name: "Generate" })
+    generate.focus()
+
+    act(() => beginDataDirMove())
+    const dialog = screen.getByRole("alertdialog", {
+      name: "Moving data folder",
+    })
+    expect(dialog).toHaveAttribute("aria-modal", "true")
+    expect(generate).toHaveAttribute("inert")
+    expect(dialog).toHaveFocus()
+
+    act(() => endDataDirMove())
+    expect(generate).not.toHaveAttribute("inert")
+    expect(generate).toHaveFocus()
+  })
+
   it("stays hidden on mount when no move is running", async () => {
     const { container } = render(<DataDirMoveOverlay />)
     await waitFor(() => expect(host.isDataDirMoving).toHaveBeenCalled())

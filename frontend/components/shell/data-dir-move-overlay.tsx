@@ -2,9 +2,10 @@
 
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import { HardDriveIcon } from "lucide-react"
-import { useEffect, useSyncExternalStore } from "react"
+import { useEffect, useRef, useSyncExternalStore } from "react"
 import { Titlebar } from "@/components/shell/titlebar"
 import { Button } from "@/components/ui/button"
+import { useModalLayer } from "@/hooks/use-modal-layer"
 import {
   getDataDirMoveActive,
   getDataDirMoveProgress,
@@ -25,7 +26,11 @@ import {
 import { notifyError } from "@/lib/notify"
 import { cn } from "@/lib/utils"
 
-/** Full-screen blocker during data-dir relocate. Subscribes to the move store and host progress; do not dismiss until inactive. */
+/**
+ * Full-screen modal blocker during data-dir relocate: the studio (and the setup wizard,
+ * if open) is inert until it closes. Subscribes to the move store and host progress; do
+ * not dismiss until inactive.
+ */
 export function DataDirMoveOverlay() {
   const active = useSyncExternalStore(
     subscribeDataDirMove,
@@ -42,6 +47,9 @@ export function DataDirMoveOverlay() {
     getDataDirMoveProgress,
     () => null
   )
+  const coverRef = useRef<HTMLDivElement>(null)
+  const showing = active || restartNeeded
+  useModalLayer(coverRef, showing)
 
   useEffect(() => {
     if (!isTauri()) return
@@ -75,7 +83,7 @@ export function DataDirMoveOverlay() {
     }
   }, [])
 
-  if (!active && !restartNeeded) return null
+  if (!showing) return null
 
   // `total: 0` means a stage with nothing to count yet (pausing, checking).
   const indeterminate = !progress || progress.total === 0
@@ -87,7 +95,9 @@ export function DataDirMoveOverlay() {
 
   return (
     <div
-      className="fixed inset-0 z-(--z-data-move) flex flex-col bg-background"
+      ref={coverRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-(--z-data-move) flex flex-col bg-background outline-none"
       role="alertdialog"
       aria-modal="true"
       aria-label="Moving data folder"

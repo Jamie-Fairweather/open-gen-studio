@@ -15,7 +15,8 @@ import {
 import type { GpuAdapter, GpuVendor } from "@/lib/host"
 import { cn } from "@/lib/utils"
 
-const VENDOR_LABEL: Record<GpuVendor, string> = {
+/** Display name for each GPU vendor id. */
+export const GPU_VENDOR_LABEL: Record<GpuVendor, string> = {
   nvidia: "NVIDIA",
   amd: "AMD",
   intel: "Intel",
@@ -121,7 +122,9 @@ export function GpuVendorDialog({
                 )}
               >
                 <span className="flex w-full items-center justify-between gap-2">
-                  <span className="font-medium">{VENDOR_LABEL[vendor]}</span>
+                  <span className="font-medium">
+                    {GPU_VENDOR_LABEL[vendor]}
+                  </span>
                   {isRecommended ? (
                     <span className="text-[10px] font-medium tracking-wide text-primary uppercase">
                       Recommended

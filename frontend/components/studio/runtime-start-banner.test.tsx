@@ -42,7 +42,7 @@ vi.mock("@/components/studio/store", async () => {
 })
 
 import { notifyError } from "@/lib/notify"
-import { resolveFirstRunComplete } from "@/lib/onboarding"
+import { resolveFirstRunComplete } from "@/lib/first-run"
 import { canAutoStartComfy } from "./slices/runtime"
 import { RuntimeStartBanner, runtimeStartError } from "./runtime-start-banner"
 

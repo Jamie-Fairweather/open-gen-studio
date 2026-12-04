@@ -8,10 +8,7 @@ import {
   type ToolsHandoff,
 } from "@/lib/host"
 import { SIDE_RAIL_WIDTH } from "@/components/shell/side-rail"
-import {
-  SETTING_FIRST_RUN_COMPLETE,
-  SETTING_ONBOARDING,
-} from "@/lib/onboarding"
+import { SETTING_FIRST_RUN_COMPLETE, SETTING_ONBOARDING } from "@/lib/first-run"
 import type { StudioStore } from "../studio-store-types"
 import { studioRefs } from "../studio-refs"
 import {

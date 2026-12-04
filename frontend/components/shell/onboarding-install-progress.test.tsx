@@ -327,6 +327,33 @@ describe("OnboardingInstallProgress", () => {
     })
   })
 
+  it("shows the newest finished runtime job, not an older one", () => {
+    // History arrives newest first.
+    const newest = job({
+      id: "r-new",
+      status: "done",
+      steps: [step({ id: "n", label: "Newest run step", status: "done" })],
+    })
+    const older = job({
+      id: "r-old",
+      status: "error",
+      steps: [step({ id: "o", label: "Older run step", status: "error" })],
+    })
+    render(
+      <OnboardingInstallProgress
+        snapshot={snap({ history: [newest, older] })}
+        blueprintId={null}
+        comfyReady
+        speedBps={0}
+        runtimeMessage={null}
+        error={null}
+        onRetry={vi.fn()}
+      />
+    )
+    expect(screen.getByText(/Newest run step/)).toBeInTheDocument()
+    expect(screen.queryByText(/Older run step/)).toBeNull()
+  })
+
   it("falls back to done Comfy steps when runtime job is gone", async () => {
     render(
       <OnboardingInstallProgress

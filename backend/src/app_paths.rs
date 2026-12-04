@@ -278,10 +278,13 @@ fn is_drive_root(path: &Path) -> bool {
 
 /// Names besides the library's own entries ([`MIGRATE_NAMES`]) that may sit in a library
 /// folder: the pointer and the list of old copies (the locator is the library on older
-/// installs), and the files Windows and macOS add to folders they show.
+/// installs), the database's rollback journal (left behind when the app or the drive went
+/// away mid-write, which is when startup recovery asks for the folder), and the files
+/// Windows and macOS add to folders they show.
 const OTHER_LIBRARY_NAMES: &[&str] = &[
     POINTER_FILE,
     leftovers::LEFTOVERS_FILE,
+    "open-gen-studio.db-journal",
     "desktop.ini",
     "Thumbs.db",
     ".DS_Store",
@@ -1067,6 +1070,7 @@ mod tests {
         fs::create_dir_all(library.join("models")).unwrap();
         for name in [
             "open-gen-studio.db",
+            "open-gen-studio.db-journal",
             "remote-size-cache.json.tmp",
             POINTER_FILE,
             leftovers::LEFTOVERS_FILE,

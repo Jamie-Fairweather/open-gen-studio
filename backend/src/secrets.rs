@@ -72,5 +72,7 @@ mod tests {
     fn debug_builds_keep_their_tokens_apart_from_release() {
         // Tests are debug builds: they save, read and clear tokens under their own name.
         assert_ne!(SERVICE, RELEASE_SERVICE);
+        // Renaming the release service would lose every release user's saved tokens.
+        assert_eq!(RELEASE_SERVICE, "Open Gen Studio");
     }
 }

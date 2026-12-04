@@ -1,13 +1,14 @@
-//! Image staging for Prompt Tools, Upscale jobs and img2img ("Vary") generates.
+//! Image staging for Prompt Tools, Upscale jobs, and img2img ("Vary") and ControlNet
+//! generates.
 //!
 //! Two kinds of copies exist, and neither is kept for long (they can be personal photos):
 //! - An *upload* (`{library}/prompt-tools/upload_*`): an image the user dropped, pasted or
-//!   picked from disk, saved so the panel (Image to Prompt, or the Studio's start image) can
-//!   show it and run on it. It is deleted when the panel lets go of it ([`discard_upload`])
-//!   and at launch ([`sweep`]), unless a job in the queue still reads it.
-//! - A *staged input* (`ComfyUI/input/oga_prompt_*`, `oga_upscale_*` for an Upscale job, or
-//!   `oga_img2img_*` for a Vary): the copy ComfyUI loads for one run. [`StagedInput`] deletes
-//!   it when the run ends, whatever the outcome.
+//!   picked from disk, saved so the panel (Image to Prompt, or the Studio's start or control
+//!   image) can show it and run on it. It is deleted when the panel lets go of it
+//!   ([`discard_upload`]) and at launch ([`sweep`]), unless a job in the queue still reads it.
+//! - A *staged input* (`ComfyUI/input/oga_prompt_*`, `oga_upscale_*` for an Upscale job,
+//!   `oga_img2img_*` for a Vary, or `oga_control_*` for a ControlNet image): the copy ComfyUI
+//!   loads for one run. [`StagedInput`] deletes it when the run ends, whatever the outcome.
 //!
 //! Only PNG, JPEG and WebP are accepted, decided from the bytes rather than the file name
 //! ([`crate::image_bytes`]).
@@ -38,8 +39,15 @@ const STAGED_PREFIX: &str = "oga_prompt_";
 const UPSCALE_STAGED_PREFIX: &str = "oga_upscale_";
 /// File name prefix of a Vary's start image staged in ComfyUI's input folder.
 const IMG2IMG_STAGED_PREFIX: &str = "oga_img2img_";
+/// File name prefix of a ControlNet's control image staged in ComfyUI's input folder.
+const CONTROLNET_STAGED_PREFIX: &str = "oga_control_";
 /// Every staged-input prefix, for the leftover sweep.
-const STAGED_PREFIXES: [&str; 3] = [STAGED_PREFIX, UPSCALE_STAGED_PREFIX, IMG2IMG_STAGED_PREFIX];
+const STAGED_PREFIXES: [&str; 4] = [
+    STAGED_PREFIX,
+    UPSCALE_STAGED_PREFIX,
+    IMG2IMG_STAGED_PREFIX,
+    CONTROLNET_STAGED_PREFIX,
+];
 
 /// True for a file name with an extension Prompt Tools writes.
 fn has_image_extension(name: &str) -> bool {
@@ -124,6 +132,19 @@ pub(crate) fn stage_img2img_input(
 ) -> Result<StagedInput, String> {
     let input_dir = comfy_input_dir(app)?;
     stage_into(image_path, &input_dir, IMG2IMG_STAGED_PREFIX, None)
+}
+
+/// Copy `image_path` into ComfyUI's input folder as a ControlNet's control image, at full
+/// size: the graph scales it to the job's size itself.
+///
+/// # Errors
+/// When the image is missing, isn't a PNG, JPEG or WebP image, or can't be written.
+pub(crate) fn stage_controlnet_input(
+    app: &AppHandle,
+    image_path: &Path,
+) -> Result<StagedInput, String> {
+    let input_dir = comfy_input_dir(app)?;
+    stage_into(image_path, &input_dir, CONTROLNET_STAGED_PREFIX, None)
 }
 
 /// True when `path` is an upload this app saved (an image the user dropped, pasted or
@@ -261,21 +282,24 @@ fn path_key(path: &Path) -> String {
 }
 
 /// Image paths that jobs in the queue (waiting, running or paused) will read: a Prompt Tools
-/// job's `imagePath`, and a Vary generate's start image (`values.img2img.path`).
+/// job's `imagePath`, and a generate's Vary start image (`values.img2img.path`) and
+/// ControlNet control image (`values.controlnet.path`).
 fn paths_in_use(jobs: &[Job]) -> HashSet<String> {
     jobs.iter()
         .filter_map(|job| {
             let params = serde_json::from_str::<serde_json::Value>(&job.params_json).ok()?;
-            let path = match job.kind {
-                JobKind::PromptTool => params.get("imagePath"),
-                JobKind::Generate => params
-                    .get("values")?
-                    .get(crate::recipe::IMG2IMG_KEY)?
-                    .get("path"),
-                JobKind::Upscale => None,
-            }?;
-            path.as_str().map(|p| path_key(Path::new(p)))
+            Some(match job.kind {
+                JobKind::PromptTool => vec![params.get("imagePath").cloned()],
+                JobKind::Generate => [crate::recipe::IMG2IMG_KEY, crate::recipe::CONTROLNET_KEY]
+                    .iter()
+                    .map(|key| params.get("values")?.get(key)?.get("path").cloned())
+                    .collect(),
+                JobKind::Upscale => Vec::new(),
+            })
         })
+        .flatten()
+        .flatten()
+        .filter_map(|path| path.as_str().map(|p| path_key(Path::new(p))))
         .collect()
 }
 
@@ -485,6 +509,28 @@ mod tests {
         };
         let in_use = paths_in_use(&[job(JobKind::PromptTool, &kept.display().to_string()), vary]);
         assert!(unused_uploads(&dir, &in_use).is_empty());
+        // So does a queued ControlNet generate its control image, and one with both keeps both.
+        let generate = |values: serde_json::Value| Job {
+            params_json: serde_json::json!({ "blueprintId": "sdxl-base", "values": values })
+                .to_string(),
+            ..job(JobKind::Generate, "")
+        };
+        let control = serde_json::json!({
+            "path": old.display().to_string(), "controlType": "depth", "model": "d.safetensors"
+        });
+        let in_use = paths_in_use(&[
+            job(JobKind::PromptTool, &kept.display().to_string()),
+            generate(serde_json::json!({ "controlnet": control })),
+        ]);
+        assert!(unused_uploads(&dir, &in_use).is_empty());
+        let both = generate(serde_json::json!({
+            "img2img": { "path": kept.display().to_string() },
+            "controlnet": control
+        }));
+        assert!(unused_uploads(&dir, &paths_in_use(&[both])).is_empty());
+        // A cleared control image (null) keeps nothing.
+        let cleared = generate(serde_json::json!({ "controlnet": null }));
+        assert_eq!(paths_in_use(&[cleared]), HashSet::new());
         // An upload-looking name outside the folder is not ours.
         let elsewhere = dir.join("sub").join(old.file_name().unwrap());
         assert!(!is_upload(&dir, &elsewhere));
@@ -530,6 +576,14 @@ mod tests {
         let staged = stage_into(&big, &input, IMG2IMG_STAGED_PREFIX, None).unwrap();
         let name = staged.filename();
         assert!(name.starts_with(IMG2IMG_STAGED_PREFIX) && name.ends_with(".png"));
+        assert_eq!(staged_inputs(&input), vec![input.join(&name)]);
+        drop(staged);
+        assert!(staged_inputs(&input).is_empty());
+
+        // And a ControlNet's control image.
+        let staged = stage_into(&big, &input, CONTROLNET_STAGED_PREFIX, None).unwrap();
+        let name = staged.filename();
+        assert!(name.starts_with(CONTROLNET_STAGED_PREFIX) && name.ends_with(".png"));
         assert_eq!(staged_inputs(&input), vec![input.join(&name)]);
         drop(staged);
         assert!(staged_inputs(&input).is_empty());

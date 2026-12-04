@@ -529,6 +529,12 @@ export type ArchProfile = {
    *  on them when a pack has no variant of their own.
    */
   loraFamily: RecipeArch
+  /**
+   *  The arch whose ControlNet models this one runs (`ControlNetLoader` +
+   *  `ControlNetApplyAdvanced`), or `None` when the graph takes no ControlNet. Like
+   *  LoRAs, Pony and Illustrious run SDXL ControlNets.
+   */
+  controlnet: RecipeArch | null
   /**  Prompt dialect Prompt Tools write for this arch on "Auto". */
   promptTarget: PromptTarget
   /**
@@ -816,6 +822,41 @@ export type ComfyUpdateCheck = {
   /**  Why the drives can't hold the update right now (in plain words), if they can't. */
   spaceProblem: string | null
 }
+
+/**  What the Studio sends as `values.controlnet` to steer a generate with a control image. */
+export type ControlNetRequest = {
+  /**
+   *  The control image: a gallery image, or an image the user dropped, pasted or picked
+   *  (saved by `save_temp_tool_image`). Nothing else on disk is read.
+   */
+  path: string
+  /**  What the image shows. */
+  controlType: ControlType
+  /**  The ControlNet model: a file name in the shared `controlnet` models folder. */
+  model: string
+  /**
+   *  How strongly the image steers the result, from [`CONTROLNET_STRENGTH_MIN`] to
+   *  [`CONTROLNET_STRENGTH_MAX`]. Missing means [`CONTROLNET_STRENGTH_DEFAULT`].
+   */
+  strength?: number | null
+}
+
+/**
+ *  What the control image shows, which picks how the graph reads it. Only `canny` is
+ *  worked out from an ordinary picture (ComfyUI's core `Canny` node traces its edges); the
+ *  others are maps the user already has, used as they are.
+ */
+export type ControlType =
+  /**  Any picture: its outlines are traced and the new image follows them. */
+  | "canny"
+  /**  A depth map (near is light, far is dark). */
+  | "depth"
+  /**  An OpenPose skeleton. */
+  | "pose"
+  /**  Line art or a scribble (light lines on a dark background). */
+  | "lineart"
+  /**  The picture itself, for tile and blur ControlNets. */
+  | "tile"
 
 /**  `data-dir://close-blocked` payload: why closing the window was refused (a move is running). */
 export type DataDirCloseBlocked = string
@@ -1784,8 +1825,9 @@ export type RecipeArch =
 
 /**
  *  What a recipe Blueprint can take beyond a prompt. Only flags the compilers read live here:
- *  Refine (upscale) works on every arch, and older manifests' `controlnet` / `upscale` flags are
- *  ignored when read and dropped when saved.
+ *  Refine (upscale) works on every arch, ControlNet works on every arch whose profile names a
+ *  ControlNet family (`recipe::ArchProfile::controlnet`), and older manifests' `controlnet` /
+ *  `upscale` flags are ignored when read and dropped when saved.
  */
 export type RecipeCapabilities = {
   /**  Takes a text negative prompt (used when CFG > 1). */
@@ -2371,6 +2413,7 @@ export const RECIPE_ARCH_PROFILES = {
     ],
     capabilities: { negative: false, loras: true },
     loraFamily: "z-image",
+    controlnet: null,
     promptTarget: "zImageKrea",
     namedScheduler: true,
     clipSkip: false,
@@ -2421,6 +2464,7 @@ export const RECIPE_ARCH_PROFILES = {
     ],
     capabilities: { negative: false, loras: true },
     loraFamily: "krea2",
+    controlnet: null,
     promptTarget: "zImageKrea",
     namedScheduler: true,
     clipSkip: false,
@@ -2479,6 +2523,7 @@ export const RECIPE_ARCH_PROFILES = {
     ],
     capabilities: { negative: false, loras: true },
     loraFamily: "flux",
+    controlnet: "flux",
     promptTarget: "flux",
     namedScheduler: true,
     clipSkip: false,
@@ -2538,6 +2583,7 @@ export const RECIPE_ARCH_PROFILES = {
     ],
     capabilities: { negative: false, loras: true },
     loraFamily: "flux2",
+    controlnet: null,
     promptTarget: "flux",
     namedScheduler: false,
     clipSkip: false,
@@ -2597,6 +2643,7 @@ export const RECIPE_ARCH_PROFILES = {
     ],
     capabilities: { negative: false, loras: true },
     loraFamily: "ideogram4",
+    controlnet: null,
     promptTarget: "ideogram",
     namedScheduler: false,
     clipSkip: false,
@@ -2638,6 +2685,7 @@ export const RECIPE_ARCH_PROFILES = {
     ],
     capabilities: { negative: true, loras: true },
     loraFamily: "sdxl",
+    controlnet: "sdxl",
     promptTarget: "stableDiffusion",
     namedScheduler: true,
     clipSkip: false,
@@ -2679,6 +2727,7 @@ export const RECIPE_ARCH_PROFILES = {
     ],
     capabilities: { negative: true, loras: true },
     loraFamily: "sd15",
+    controlnet: "sd15",
     promptTarget: "stableDiffusion",
     namedScheduler: true,
     clipSkip: false,
@@ -2722,6 +2771,7 @@ export const RECIPE_ARCH_PROFILES = {
     ],
     capabilities: { negative: true, loras: true },
     loraFamily: "sdxl",
+    controlnet: "sdxl",
     promptTarget: "stableDiffusion",
     namedScheduler: true,
     clipSkip: true,
@@ -2773,6 +2823,7 @@ export const RECIPE_ARCH_PROFILES = {
     ],
     capabilities: { negative: true, loras: true },
     loraFamily: "qwen-image",
+    controlnet: "qwen-image",
     promptTarget: "qwenImage",
     namedScheduler: true,
     clipSkip: false,
@@ -2814,6 +2865,7 @@ export const RECIPE_ARCH_PROFILES = {
     ],
     capabilities: { negative: true, loras: true },
     loraFamily: "sdxl",
+    controlnet: "sdxl",
     promptTarget: "stableDiffusion",
     namedScheduler: true,
     clipSkip: true,
@@ -2874,6 +2926,7 @@ export const RECIPE_ARCH_PROFILES = {
     ],
     capabilities: { negative: true, loras: true },
     loraFamily: "sd3.5",
+    controlnet: "sd3.5",
     promptTarget: "stableDiffusion",
     namedScheduler: true,
     clipSkip: false,
@@ -2924,6 +2977,7 @@ export const RECIPE_ARCH_PROFILES = {
     ],
     capabilities: { negative: true, loras: true },
     loraFamily: "chroma",
+    controlnet: null,
     promptTarget: "flux",
     namedScheduler: true,
     clipSkip: false,
@@ -2956,6 +3010,27 @@ export const IMG2IMG_DENOISE_MAX = 1.0
 
 /** Vary strength a start image begins at - generated from `recipe::IMG2IMG_DENOISE_DEFAULT`. */
 export const IMG2IMG_DENOISE_DEFAULT = 0.6
+
+/** Weakest ControlNet strength - generated from `recipe::CONTROLNET_STRENGTH_MIN`. */
+export const CONTROLNET_STRENGTH_MIN = 0.05
+
+/** Strongest ControlNet strength - generated from `recipe::CONTROLNET_STRENGTH_MAX`. */
+export const CONTROLNET_STRENGTH_MAX = 2.0
+
+/** ControlNet strength a control image begins at - generated from `recipe::CONTROLNET_STRENGTH_DEFAULT`. */
+export const CONTROLNET_STRENGTH_DEFAULT = 0.8
+
+/** Shared models folder ControlNet files live in - generated from `recipe::CONTROLNET_MODELS_DIR`. */
+export const CONTROLNET_MODELS_DIR = "controlnet"
+
+/** Every control type, in the order the Studio lists them - generated from `ControlType::ALL`. */
+export const CONTROL_TYPES = [
+  "canny",
+  "depth",
+  "pose",
+  "lineart",
+  "tile",
+] as const satisfies readonly ControlType[]
 
 /** Structured / JSON Image-to-Prompt sections - generated from `IMAGE_TO_PROMPT_SECTIONS`. */
 export const IMAGE_TO_PROMPT_SECTIONS = [

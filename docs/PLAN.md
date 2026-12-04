@@ -376,7 +376,7 @@ Today the UI calls image-specific commands (generate, Prompt Tools) and the host
 
 ### Next - ControlNet & polish
 
-- ControlNet group (adds a `controlnet` capability flag when it has a code path)
+- ControlNet: shipped for SD 1.5, SDXL (Pony, Illustrious), SD 3.5, Flux.1 and Qwen Image, as the arch profile's `controlnet` family (not a per-Blueprint flag). Next: preprocessors beyond edges (depth, pose), one-click ControlNet model downloads, and a style reference (IP-Adapter / Redux)
 - Auto-update, Official Catalog polish
 
 ### Later - Audio

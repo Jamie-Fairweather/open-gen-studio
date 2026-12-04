@@ -30,6 +30,7 @@ const info: ImageInfo = {
   scheduler: null,
   loras: [],
   varyStrength: null,
+  controlNet: null,
 }
 
 const writeText = vi.fn(async (_text: string) => {})

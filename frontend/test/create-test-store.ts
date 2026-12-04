@@ -1,5 +1,6 @@
 import { create } from "zustand"
 import { createCatalogSlice } from "@/components/studio/slices/catalog"
+import { createControlNetSlice } from "@/components/studio/slices/controlnet"
 import { createDownloadsSlice } from "@/components/studio/slices/downloads"
 import { createGallerySlice } from "@/components/studio/slices/gallery"
 import { createGenerationSlice } from "@/components/studio/slices/generation"
@@ -15,6 +16,7 @@ export function createTestStudioStore() {
   return create<StudioStore>()((...a) => ({
     ...createCatalogSlice(...a),
     ...createGenerationSlice(...a),
+    ...createControlNetSlice(...a),
     ...createGallerySlice(...a),
     ...createDownloadsSlice(...a),
     ...createRuntimeSlice(...a),

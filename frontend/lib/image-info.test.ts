@@ -66,7 +66,53 @@ describe("imageInfo", () => {
         { name: "removed-pack", strength: 0.5 },
       ],
       varyStrength: null,
+      controlNet: null,
     })
+  })
+
+  it("says what a ControlNet image showed and how strongly", () => {
+    const info = imageInfo(
+      makeGalleryRecipe({
+        blueprintId: "sdxl-base",
+        values: {
+          controlnet: {
+            path: "C:/uploads/pose.png",
+            controlType: "pose",
+            model: "union.safetensors",
+            strength: 1.25,
+          },
+        },
+      }),
+      []
+    )
+    expect(info.controlNet).toEqual({ controlType: "pose", strength: 1.25 })
+    expect(imageInfoRows(info)).toContainEqual({
+      label: "ControlNet",
+      value: "Pose (1.25)",
+    })
+    // No strength stored: the default. Junk or a cleared image: none.
+    const noStrength = imageInfo(
+      makeGalleryRecipe({
+        values: {
+          controlnet: { path: "a.png", controlType: "canny", model: "c" },
+        },
+      }),
+      []
+    )
+    expect(noStrength.controlNet).toEqual({
+      controlType: "canny",
+      strength: 0.8,
+    })
+    for (const controlnet of [
+      null,
+      "a.png",
+      { path: "", controlType: "canny" },
+      { path: "a.png", controlType: "segment" },
+    ]) {
+      expect(
+        imageInfo(makeGalleryRecipe({ values: { controlnet } }), []).controlNet
+      ).toBeNull()
+    }
   })
 
   it("says how much a Vary changed its start image", () => {

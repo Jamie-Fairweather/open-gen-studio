@@ -129,6 +129,14 @@ fn vary_label(img2img: &Value) -> String {
     format!("vary {}%", (denoise * 100.0).round() as i64)
 }
 
+/// `controlnet depth`: what a generate's control image showed, when it had one (`None` for a
+/// cleared or junk `values.controlnet`).
+fn controlnet_label<'a>(field: impl Fn(&str) -> Option<&'a Value>) -> Option<String> {
+    let request: crate::recipe::ControlNetRequest =
+        serde_json::from_value(field(crate::recipe::CONTROLNET_KEY)?.clone()).ok()?;
+    Some(format!("controlnet {}", request.control_type.as_str()))
+}
+
 /// `parts` joined with ` · `, or `None` when there are none.
 fn meta_line(parts: Vec<String>) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" · "))
@@ -156,6 +164,7 @@ pub(super) fn summarize_params(
             parts.push(format!("seed {seed}"));
         }
         parts.extend(img2img_of(|id| values.get(id)).map(vary_label));
+        parts.extend(controlnet_label(|id| values.get(id)));
         if let Some(batch) = batch {
             parts.push(format!("{} of {}", batch.index + 1, batch.count));
         }
@@ -280,6 +289,7 @@ fn generate_history(
     parts.extend(size_label.clone());
     parts.extend(seed_label.as_ref().map(|s| format!("seed {s}")));
     parts.extend(img2img.map(vary_label));
+    parts.extend(controlnet_label(|id| values?.get(id)));
     JobHistorySummary {
         prompt,
         size_label,
@@ -378,6 +388,31 @@ mod tests {
         );
         let plain = history_summary(JobKind::Generate, JobStatus::Failed, cleared, None);
         assert_eq!(plain.input_image_path, None);
+    }
+
+    #[test]
+    fn a_controlnet_generate_says_what_its_control_image_shows() {
+        let params = r#"{"blueprintId":"b","values":{"seed":7,"img2img":{"path":"s.png","denoise":0.5},"controlnet":{"path":"C:/gallery/pose.png","controlType":"pose","model":"p.safetensors","strength":0.8}}}"#;
+        let (_, meta) = summarize_params(JobKind::Generate, params);
+        assert_eq!(meta.as_deref(), Some("seed 7 · vary 50% · controlnet pose"));
+        let failed = history_summary(JobKind::Generate, JobStatus::Failed, params, None);
+        assert_eq!(
+            failed.meta_line.as_deref(),
+            Some("seed 7 · vary 50% · controlnet pose")
+        );
+        // The history thumbnail stays the Vary's start image.
+        assert_eq!(failed.input_image_path.as_deref(), Some("s.png"));
+
+        // Cleared (null) or junk: no label.
+        for junk in [r#"null"#, r#"{"path":"a.png"}"#, r#""a.png""#] {
+            let params =
+                format!(r#"{{"blueprintId":"b","values":{{"seed":1,"controlnet":{junk}}}}}"#);
+            assert_eq!(
+                summarize_params(JobKind::Generate, &params).1.as_deref(),
+                Some("seed 1"),
+                "{junk}"
+            );
+        }
     }
 
     #[test]

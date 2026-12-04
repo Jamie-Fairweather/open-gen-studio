@@ -1,0 +1,331 @@
+"use client"
+
+import {
+  FolderOpenIcon,
+  ImagePlusIcon,
+  RefreshCwIcon,
+  XIcon,
+} from "lucide-react"
+import { useEffect, useRef, type ChangeEvent } from "react"
+import { Button } from "@/components/ui/button"
+import {
+  Frame,
+  FrameDescription,
+  FrameHeader,
+  FramePanel,
+  FrameTitle,
+} from "@/components/ui/frame"
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import { Slider } from "@/components/ui/slider"
+import { WithTooltip } from "@/components/ui/tooltip"
+import { archLabel } from "@/lib/arch"
+import {
+  CONTROLNET_STRENGTH_MAX,
+  CONTROLNET_STRENGTH_MIN,
+  CONTROLNET_STRENGTH_STEP,
+  CONTROL_TYPES,
+  CONTROL_TYPE_INFO,
+  controlNetArchList,
+  controlNetFamily,
+  formatControlStrength,
+  type ControlType,
+} from "@/lib/controlnet"
+import { ACCEPTED_IMAGE_TYPES } from "@/lib/host/raw-image"
+
+/** The control-type picker's items, in the order Rust lists them. */
+const TYPE_ITEMS = CONTROL_TYPES.map((value) => ({
+  value,
+  label: CONTROL_TYPE_INFO[value].label,
+}))
+
+/** Props of the Advanced rail's ControlNet frame. */
+export type ControlNetControlsProps = {
+  /** The active Blueprint's arch; null when none is loaded. */
+  arch: string | null
+  /** The control image as the webview loads it; null for none. */
+  imageSrc: string | null
+  controlType: ControlType
+  onControlTypeChange: (type: ControlType) => void
+  /** Picked model file name; empty when none is. */
+  model: string
+  /** Installed ControlNet model files; null until they are listed. */
+  models: string[] | null
+  onModelChange: (model: string) => void
+  strength: number
+  onStrengthChange: (strength: number) => void
+  /** A picked image file to steer with (the store saves and checks it). */
+  onFile: (file: File) => void
+  /** Steer with no image again. */
+  onClear: () => void
+  /** List the installed models again (after adding a file to the folder). */
+  onRefreshModels: () => void
+  onOpenModelsFolder: () => void
+  disabled?: boolean
+}
+
+/**
+ * Advanced rail frame for ControlNet: a control image (edges, a depth map, a
+ * pose, line art or the picture itself) that steers the layout of the next
+ * Generate, read by a ControlNet model from the shared `controlnet` models
+ * folder. A Blueprint whose arch takes no ControlNet says so instead.
+ */
+export function ControlNetControls({
+  arch,
+  imageSrc,
+  controlType,
+  onControlTypeChange,
+  model,
+  models,
+  onModelChange,
+  strength,
+  onStrengthChange,
+  onFile,
+  onClear,
+  onRefreshModels,
+  onOpenModelsFolder,
+  disabled = false,
+}: ControlNetControlsProps) {
+  const fileRef = useRef<HTMLInputElement>(null)
+  const family = controlNetFamily(arch)
+  const pick = () => fileRef.current?.click()
+
+  // The model list loads the first time a Blueprint that takes a ControlNet shows.
+  const listed = models !== null
+  useEffect(() => {
+    if (family && !listed) onRefreshModels()
+  }, [family, listed, onRefreshModels])
+
+  const onFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ""
+    if (file) onFile(file)
+  }
+
+  const removeButton = (
+    <Button
+      type="button"
+      size="sm"
+      variant="ghost"
+      className="flex-1"
+      onClick={onClear}
+    >
+      <XIcon className="size-3.5" />
+      Remove
+    </Button>
+  )
+
+  if (!family) {
+    return (
+      <Frame className="w-full bg-accent/70">
+        <FrameHeader className="px-3 py-2.5">
+          <FrameTitle>ControlNet</FrameTitle>
+        </FrameHeader>
+        <FramePanel className="bg-card px-3 py-3">
+          <div className="flex flex-col gap-2">
+            <FrameDescription className="text-xs">
+              {arch
+                ? `ControlNet doesn't work with ${archLabel(arch)} models yet. Pick a ${controlNetArchList()} Blueprint to use one.`
+                : "Pick a Blueprint to use ControlNet."}
+            </FrameDescription>
+            {imageSrc ? <div className="flex">{removeButton}</div> : null}
+          </div>
+        </FramePanel>
+      </Frame>
+    )
+  }
+
+  const typeItem = TYPE_ITEMS.find((item) => item.value === controlType) ?? null
+  const modelItems = (models ?? []).map((name) => ({
+    value: name,
+    label: name,
+  }))
+  const modelItem = modelItems.find((item) => item.value === model) ?? null
+
+  return (
+    <Frame className="w-full bg-accent/70">
+      <FrameHeader className="px-3 py-2.5">
+        <FrameTitle>ControlNet</FrameTitle>
+      </FrameHeader>
+      <FramePanel className="bg-card px-3 py-3">
+        <input
+          ref={fileRef}
+          type="file"
+          accept={ACCEPTED_IMAGE_TYPES.join(",")}
+          className="sr-only"
+          tabIndex={-1}
+          aria-label="Control image"
+          onChange={onFileChange}
+          disabled={disabled}
+        />
+        {!imageSrc ? (
+          <div className="flex flex-col gap-2">
+            <FrameDescription className="text-xs">
+              Steer the layout with a control image: the edges of any picture, a
+              depth map, a pose or line art.
+            </FrameDescription>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={pick}
+              disabled={disabled}
+            >
+              <ImagePlusIcon className="size-3.5" />
+              Add a control image
+            </Button>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-3">
+            <div className="overflow-hidden rounded-lg border border-border/60 bg-muted/30">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={imageSrc}
+                alt="Steer with this"
+                className="mx-auto max-h-32 w-full object-contain"
+              />
+            </div>
+            <div className="flex gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                className="flex-1"
+                onClick={pick}
+                disabled={disabled}
+              >
+                <ImagePlusIcon className="size-3.5" />
+                Change
+              </Button>
+              {removeButton}
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <span className="text-[10px] text-muted-foreground">
+                The image shows
+              </span>
+              <Select
+                items={TYPE_ITEMS}
+                value={typeItem}
+                onValueChange={(item) => {
+                  if (item) onControlTypeChange(item.value)
+                }}
+              >
+                <SelectTrigger
+                  size="sm"
+                  className="w-full"
+                  aria-label="The image shows"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectPopup alignItemWithTrigger={false}>
+                  {TYPE_ITEMS.map((item) => (
+                    <SelectItem key={item.value} value={item}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+              <p className="text-[10px] text-muted-foreground">
+                {CONTROL_TYPE_INFO[controlType].hint}
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] text-muted-foreground">
+                  ControlNet model
+                </span>
+                <div className="flex items-center gap-1">
+                  <WithTooltip label="Look for new models">
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label="Look for new ControlNet models"
+                      onClick={onRefreshModels}
+                    >
+                      <RefreshCwIcon className="size-3" />
+                    </Button>
+                  </WithTooltip>
+                  <WithTooltip label="Open the models folder">
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label="Open the models folder"
+                      onClick={onOpenModelsFolder}
+                    >
+                      <FolderOpenIcon className="size-3" />
+                    </Button>
+                  </WithTooltip>
+                </div>
+              </div>
+              {modelItems.length > 0 ? (
+                <Select
+                  items={modelItems}
+                  value={modelItem}
+                  onValueChange={(item) => {
+                    if (item) onModelChange(item.value)
+                  }}
+                >
+                  <SelectTrigger
+                    size="sm"
+                    className="w-full"
+                    aria-label="ControlNet model"
+                  >
+                    <SelectValue placeholder="Pick a model" />
+                  </SelectTrigger>
+                  <SelectPopup alignItemWithTrigger={false}>
+                    {modelItems.map((item) => (
+                      <SelectItem key={item.value} value={item}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              ) : null}
+              <p className="text-[10px] text-muted-foreground">
+                {models === null
+                  ? "Looking for ControlNet models…"
+                  : modelItems.length === 0
+                    ? `No ControlNet models yet. Put a ControlNet made for ${archLabel(family)} in the controlnet folder of the models folder, then look again.`
+                    : `Use one made for ${archLabel(family)}.`}
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] text-muted-foreground">
+                  Strength
+                </span>
+                <span className="font-mono text-xs text-foreground tabular-nums">
+                  {formatControlStrength(strength)}
+                </span>
+              </div>
+              <Slider
+                aria-label="ControlNet strength"
+                min={CONTROLNET_STRENGTH_MIN}
+                max={CONTROLNET_STRENGTH_MAX}
+                step={CONTROLNET_STRENGTH_STEP}
+                value={[strength]}
+                onValueChange={(value) => {
+                  const next = Array.isArray(value) ? value[0] : value
+                  if (typeof next === "number") onStrengthChange(next)
+                }}
+              />
+              <p className="text-[10px] text-muted-foreground">
+                Low leaves the prompt more room. High follows the image closely.
+              </p>
+            </div>
+          </div>
+        )}
+      </FramePanel>
+    </Frame>
+  )
+}

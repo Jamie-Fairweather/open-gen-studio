@@ -1,4 +1,10 @@
 import { comfyChoiceLabel } from "@/lib/comfy-samplers"
+import {
+  CONTROL_TYPE_INFO,
+  controlNetOf,
+  formatControlStrength,
+  type ControlType,
+} from "@/lib/controlnet"
 import type { GalleryRecipe, LoraPack } from "@/lib/host"
 import { formatVaryStrength, varyStrengthOf } from "@/lib/vary"
 
@@ -28,6 +34,8 @@ export type ImageInfo = {
   loras: ImageInfoLora[]
   /** How much of its start image a Vary redrew (0.05 to 1); null when made from noise. */
   varyStrength: number | null
+  /** What its ControlNet control image showed, and how strongly; null without one. */
+  controlNet: { controlType: ControlType; strength: number } | null
 }
 
 /** One labelled setting line of the info panel and of "Copy all". */
@@ -108,6 +116,7 @@ export function imageInfo(
     scheduler: text(v.scheduler),
     loras: lorasOf(v.loras, loraPacks),
     varyStrength: varyStrengthOf(v),
+    controlNet: controlNetOf(v),
   }
 }
 
@@ -147,6 +156,12 @@ export function imageInfoRows(info: ImageInfo): ImageInfoRow[] {
     info.varyStrength === null
       ? null
       : `${formatVaryStrength(info.varyStrength)} changed`
+  )
+  add(
+    "ControlNet",
+    info.controlNet === null
+      ? null
+      : `${CONTROL_TYPE_INFO[info.controlNet.controlType].label} (${formatControlStrength(info.controlNet.strength)})`
   )
   return rows
 }

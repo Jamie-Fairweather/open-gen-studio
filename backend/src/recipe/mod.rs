@@ -3,6 +3,7 @@
 
 mod arch;
 mod arch_id;
+mod controlnet;
 mod controls;
 mod defaults;
 mod graph;
@@ -24,6 +25,10 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 pub use arch_id::RecipeArch;
+pub use controlnet::{
+    read_controlnet, set_controlnet_image, typescript_controlnet_consts, ControlNetRequest,
+    ControlType, CONTROLNET_KEY, CONTROLNET_MODELS_DIR,
+};
 pub use controls::synthetic_controls;
 pub(crate) use controls::{check_values, SEED_MAX};
 pub use defaults::{typescript_defaults_consts, ArchDefaults};
@@ -43,7 +48,8 @@ use arch::{
 ///
 /// The job's flow ([`RecipeFlow::of_job`]) picks what the graph starts from: empty noise
 /// (txt2img), or the image `values.img2img` names (img2img, "Vary"), which a run stages into
-/// ComfyUI first ([`set_img2img_image`]). Number settings are checked against the
+/// ComfyUI first ([`set_img2img_image`]). A `values.controlnet` control image (staged the
+/// same way, [`set_controlnet_image`]) steers the sampler on archs that take one. Number settings are checked against the
 /// Blueprint's control ranges first ([`check_values`]), so a negative seed or 0 steps fails
 /// here, not in ComfyUI.
 pub fn compile(manifest: &ManifestFile, values: &HashMap<String, Value>) -> Result<Value, String> {
@@ -73,6 +79,7 @@ fn compile_recipe(
     check_values(manifest, values)?;
 
     let profile = arch_profile(arch);
+    controlnet::check_controlnet(&profile, values)?;
     match arch {
         RecipeArch::ZImage => compile_z_image(manifest, values, &profile),
         RecipeArch::Krea2 => compile_krea2(manifest, values, &profile),
@@ -88,6 +95,24 @@ fn compile_recipe(
     }
 }
 
+/// Read a generate's ControlNet request (`values.controlnet`) and check `manifest`'s arch
+/// takes one, so a queued job fails at once rather than when its turn comes. `None` when the
+/// job has no control image.
+///
+/// # Errors
+/// When the request is not valid, or the Blueprint's arch has no ControlNet support.
+pub fn controlnet_request(
+    manifest: &ManifestFile,
+    values: &HashMap<String, Value>,
+) -> Result<Option<ControlNetRequest>, String> {
+    if read_controlnet(values)?.is_none() {
+        return Ok(None);
+    }
+    let arch = RecipeArch::parse(&manifest.arch)
+        .ok_or_else(|| format!("unsupported arch '{}'", manifest.arch))?;
+    controlnet::check_controlnet(&arch_profile(arch), values)
+}
+
 /// Compile an Upscale job: load an existing image and run the upscale tail on it, with no
 /// sampling. `values.upscale` must be resolved and name the image
 /// ([`crate::upscale::set_source_image`]).
@@ -95,8 +120,9 @@ fn compile_recipe(
 /// Ultimate SD Upscale refines each tile with the Blueprint's models, prompt and seed, so it
 /// compiles the Blueprint's recipe (`manifest`, the one that made the image) and keeps only
 /// the nodes the refine reads. A plain upscale model or SUPIR needs no Blueprint. The image
-/// is refined as it is: an img2img start image in the values (the image was a Vary) is not
-/// loaded, and an img2img-only Blueprint refines like any other.
+/// is refined as it is: an img2img start image or a ControlNet control image in the values
+/// (the image was made with one) is not loaded, and an img2img-only Blueprint refines like
+/// any other.
 ///
 /// # Errors
 /// When `values.upscale` names no model or no image, when Ultimate SD Upscale is asked for
@@ -114,6 +140,7 @@ pub fn compile_upscale(
         Some(manifest) if opts.usdu => {
             let mut values = values.clone();
             values.remove(IMG2IMG_KEY);
+            values.remove(CONTROLNET_KEY);
             compile_recipe(manifest, &values)
         }
         _ => upscale_tail::compile_image_upscale(values, &opts),

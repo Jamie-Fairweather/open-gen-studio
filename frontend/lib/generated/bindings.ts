@@ -429,9 +429,9 @@ export const commands = {
 /** Events */
 export const events = {
   blueprintsProbe: makeEvent<BlueprintProbe>("blueprints://probe"),
-  blueprintsProgress: makeEvent<BlueprintProgress>("blueprints://progress"),
   blueprintsSizes: makeEvent<BlueprintSizes>("blueprints://sizes"),
   blueprintsUpdated: makeEvent<BlueprintsUpdated>("blueprints://updated"),
+  catalogProgress: makeEvent<CatalogProgress>("catalog://progress"),
   dataDirCloseBlocked: makeEvent<DataDirCloseBlocked>(
     "data-dir://close-blocked"
   ),
@@ -445,14 +445,9 @@ export const events = {
   jobsProgress: makeEvent<JobProgress>("jobs://progress"),
   jobsQueue: makeEvent<JobQueueSnapshot>("jobs://queue"),
   jobsUpdated: makeEvent<JobUpdated>("jobs://updated"),
-  lorasProgress: makeEvent<LoraProgress>("loras://progress"),
   lorasUpdated: makeEvent<LorasUpdated>("loras://updated"),
-  promptToolsProgress: makeEvent<PromptToolsProgress>(
-    "prompt-tools://progress"
-  ),
   runtimesProgress: makeEvent<RuntimeProgress>("runtimes://progress"),
   runtimesUpdated: makeEvent<RuntimeUpdated>("runtimes://updated"),
-  upscaleProgress: makeEvent<UpscaleProgress>("upscale://progress"),
   upscaleUpdated: makeEvent<UpscaleUpdated>("upscale://updated"),
 }
 
@@ -708,19 +703,6 @@ export type BlueprintProbe = {
   message: string
 }
 
-/**
- *  `blueprints://progress` payload: how a Blueprint install ended (its bytes and steps are on
- *  the download-manager events).
- */
-export type BlueprintProgress = {
-  /**  Blueprint being installed. */
-  blueprintId: string
-  /**  How the install ended. */
-  stage: InstallStage
-  /**  The Blueprint's name when `stage` is `done`, the error text when it is `error`. */
-  message: string
-}
-
 /**  `blueprints://sizes` payload: the Blueprint list after a remote size check. */
 export type BlueprintSizes = Blueprint[]
 
@@ -749,6 +731,24 @@ export type CatalogOrigin =
   | "official"
   /**  Made or added by the user (the `user` folder). */
   | "mine"
+
+/**
+ *  `catalog://progress` payload: how the install of one Catalog row (a Blueprint, a LoRA
+ *  variant, an upscale model or node, Prompt Tools, the ComfyUI runtime) ended. Every row
+ *  sends one when its job is done, fails or is cancelled (a queued or paused job too), and
+ *  none for a pause.
+ */
+export type CatalogProgress = {
+  /**  The row whose job ended, as its job records it. */
+  spec: DownloadSpec
+  /**  How the install ended. */
+  stage: InstallStage
+  /**
+   *  Status line: the row's ready line when `stage` is `done` (a Blueprint's name, "Ready"
+   *  for a LoRA), the error text when it is `error`.
+   */
+  message: string
+}
 
 /**  One downloadable file suggested for a RecipeArch (latest published version). */
 export type CivitaiExpandedVariant = {
@@ -1337,9 +1337,8 @@ export type Img2ImgRequest = {
 }
 
 /**
- *  How a LoRA, upscale or Blueprint install ended (`loras://progress`, `upscale://progress`,
- *  `blueprints://progress`). Its job's row sends exactly one, when the job ends; the bytes
- *  and steps along the way are on the download-manager events.
+ *  How a Catalog install ended ([`CatalogProgress`]). Its job's row sends exactly one, when
+ *  the job ends; the bytes and steps along the way are on the download-manager events.
  */
 export type InstallStage =
   /**  Installed and ready. */
@@ -1609,18 +1608,6 @@ export type LoraPack = {
   thumbnailPath?: string | null
 }
 
-/**  `loras://progress` payload. */
-export type LoraProgress = {
-  /**  Official or user LoRA pack id. */
-  loraId: string
-  /**  Recipe arch this variant is installing for. */
-  arch: RecipeArch
-  /**  How the install ended. */
-  stage: InstallStage
-  /**  Status line (the error text when `stage` is `error`). */
-  message: string
-}
-
 /**  One architecture's file of a LoRA pack, as stored in its `manifest.json`. */
 export type LoraVariant = {
   arch: string
@@ -1750,20 +1737,6 @@ export type PromptList =
 export type PromptTarget =
   "auto" | "flux" | "stableDiffusion" | "ideogram" | "zImageKrea" | "qwenImage"
 
-/**  `prompt-tools://progress` payload. */
-export type PromptToolsProgress = {
-  /**  What is happening. */
-  stage: PromptToolsStage
-  /**  Status line for the tools toast. */
-  message: string
-  /**  Weight id being installed or used. */
-  modelId: string
-  /**  Provider that owns the weight (`qwenvl`, …). */
-  providerId?: string | null
-  /**  Weight filename when a specific file is in flight. */
-  filename?: string | null
-}
-
 export type PromptToolsResult = {
   prompt: string
   negative: string | null
@@ -1771,22 +1744,6 @@ export type PromptToolsResult = {
   format: string
   target: string
 }
-
-/**
- *  What a `prompt-tools://progress` event reports while Prompt Tools install. A run reports
- *  on `jobs://progress` instead, under its own job id.
- */
-export type PromptToolsStage =
-  /**  Installing the Prompt Tools nodes or their Python packages. */
-  | "install"
-  /**  Downloading a model file. */
-  | "download"
-  /**  Waiting for ComfyUI to finish loading the nodes. */
-  | "wait"
-  /**  The model is installed and ready. */
-  | "done"
-  /**  Something failed; `message` says why. */
-  | "error"
 
 export type PromptToolsWeightInfo = {
   id: string
@@ -1928,7 +1885,10 @@ export type RuntimePinsStatus = {
   comfyBuildInstalled: PortableKind | null
 }
 
-/**  `runtimes://progress` payload: ComfyUI install and start ticks. */
+/**
+ *  `runtimes://progress` payload: ComfyUI install ticks and start / stop status, for the
+ *  ComfyUI card's status line.
+ */
 export type RuntimeProgress = {
   /**  Runtime engine (`comfyui`). */
   engine: string
@@ -1938,7 +1898,11 @@ export type RuntimeProgress = {
   message: string
 }
 
-/**  What a `runtimes://progress` event reports about installing or running ComfyUI. */
+/**
+ *  What a `runtimes://progress` event reports about installing or running ComfyUI. How an
+ *  install job ended (done, failed, cancelled) is not here: the runtime row sends that on
+ *  `catalog://progress`, like every other Catalog row.
+ */
 export type RuntimeStage =
   /**  Unpacking (or re-unpacking) the portable. */
   | "extract"
@@ -1949,15 +1913,13 @@ export type RuntimeStage =
    *  constraints). Installs no packages.
    */
   | "python-deps"
-  /**  The install finished. */
-  | "done"
   /**  Starting ComfyUI (or repairing it before a start). */
   | "start"
   /**  ComfyUI answered and is ready for jobs. */
   | "ready"
   /**  ComfyUI stopped by itself after it was running; `message` ends with its log tail. */
   | "exited"
-  /**  An install step or a start failed; `message` says why. */
+  /**  A start failed, or an install could not be queued; `message` says why. */
   | "error"
   /**
    *  The install goes on, but something needs the user's attention (e.g. custom nodes that
@@ -2161,16 +2123,6 @@ export type UpscaleModelInfo = {
   scale: number
   kind: UpscaleKind
   ready: boolean
-}
-
-/**  `upscale://progress` payload: how an upscale model or node install ended. */
-export type UpscaleProgress = {
-  /**  Catalog id (`usdu` / `supir` for the nodes). */
-  modelId: string
-  /**  How the install ended. */
-  stage: InstallStage
-  /**  Status line (the error text when `stage` is `error`). */
-  message: string
 }
 
 /**

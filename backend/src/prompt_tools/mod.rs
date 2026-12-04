@@ -11,8 +11,7 @@ mod workflows;
 
 pub(crate) use ensure::download_files;
 pub use ensure::{
-    emit_install_done, emit_install_error, install_qwenvl_python_deps, is_qwenvl_provider,
-    list_weights, provider_ready, qwenvl_http_files,
+    install_qwenvl_python_deps, is_qwenvl_provider, list_weights, provider_ready, qwenvl_http_files,
 };
 pub use io::{discard_upload, paste_clipboard_image, save_temp_image, sweep as sweep_uploads};
 pub(crate) use io::{

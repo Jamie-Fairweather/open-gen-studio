@@ -105,7 +105,7 @@ pub(crate) trait WorkerHost {
     /// [`CatalogRow::on_end`].
     fn row_ended(&self, row: &dyn CatalogRow, end: &JobEnd);
 
-    /// [`CatalogRow::on_done`].
+    /// [`catalog::report_end`]: the row's `catalog://progress`, then its own done hook.
     fn row_done(&self, row: &dyn CatalogRow, end: &JobEnd);
 
     /// [`notify::install_ended`].
@@ -151,7 +151,7 @@ impl WorkerHost for AppWorker {
     }
 
     fn row_done(&self, row: &dyn CatalogRow, end: &JobEnd) {
-        row.on_done(&self.app, end);
+        catalog::report_end(&self.app, row, end);
     }
 
     fn install_ended(&self, ended: Option<(&str, bool)>, queue_empty: bool) {

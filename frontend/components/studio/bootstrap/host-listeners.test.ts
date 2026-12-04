@@ -24,7 +24,7 @@ const cbs = await vi.hoisted(async () => {
   return {
     probe: make(),
     sizes: make(),
-    bpProgress: make(),
+    catalog: make(),
     bpUpdated: make(),
     dlManager: make(),
     dlProgress: make(),
@@ -37,10 +37,7 @@ const cbs = await vi.hoisted(async () => {
     galleryAdd: make(),
     galleryDel: make(),
     loras: make(),
-    loraProgress: make(),
     upscalers: make(),
-    upscaleProgress: make(),
-    promptTools: make(),
     listBlueprints: vi.fn(async () => [makeBlueprint({ id: "bp1" })]),
     listLoras: vi.fn(async () => [makeLoraPack({ id: "l1" })]),
     listUpscalers: vi.fn(async () => [makeUpscaler({ id: "u1" })]),
@@ -61,7 +58,7 @@ vi.mock("@/lib/host", async () => {
   return createHostMock({
     onBlueprintProbe: cbs.probe.on,
     onBlueprintSizes: cbs.sizes.on,
-    onBlueprintProgress: cbs.bpProgress.on,
+    onCatalogProgress: cbs.catalog.on,
     onBlueprintsUpdated: cbs.bpUpdated.on,
     onDownloadManager: cbs.dlManager.on,
     onDownloadProgress: cbs.dlProgress.on,
@@ -74,10 +71,7 @@ vi.mock("@/lib/host", async () => {
     onGalleryAdded: cbs.galleryAdd.on,
     onGalleryDeleted: cbs.galleryDel.on,
     onLorasUpdated: cbs.loras.on,
-    onLoraProgress: cbs.loraProgress.on,
     onUpscalersUpdated: cbs.upscalers.on,
-    onUpscaleProgress: cbs.upscaleProgress.on,
-    onPromptToolsProgress: cbs.promptTools.on,
     listBlueprints: cbs.listBlueprints,
     listLoras: cbs.listLoras,
     listUpscalers: cbs.listUpscalers,
@@ -132,6 +126,12 @@ beforeEach(() => {
   blueprintSession.preferredBlueprintId = null
 })
 
+const BLUEPRINT = { kind: "blueprint", id: "official@flux" } as const
+const LORA = { kind: "lora", id: "l1", arch: "flux" } as const
+const upscaleSpec = (id: string) => ({ kind: "upscale", id }) as const
+const PROMPT_TOOLS = { kind: "prompt-tools", provider: "qwenvl" } as const
+const RUNTIME = { kind: "runtime", engine: "comfyui" } as const
+
 describe("registerHostListeners", () => {
   it("wires all listeners and cleanup", async () => {
     const store = createTestStudioStore()
@@ -143,9 +143,9 @@ describe("registerHostListeners", () => {
     expect(store.getState().sizesProbing).toBe(true)
     cbs.sizes.emit([{ id: "bp1", category: "image" }])
     expect(store.getState().blueprints).toHaveLength(1)
-    cbs.bpProgress.emit({ stage: "done", message: "ok" })
-    cbs.bpProgress.emit({ stage: "error", message: "e" })
-    cbs.bpProgress.emit({ stage: "cancelled", message: "Cancelled" })
+    cbs.catalog.emit({ spec: BLUEPRINT, stage: "done", message: "ok" })
+    cbs.catalog.emit({ spec: BLUEPRINT, stage: "error", message: "e" })
+    cbs.catalog.emit({ spec: BLUEPRINT, stage: "cancelled", message: "x" })
     expect(notifyHostError).toHaveBeenCalledWith(
       "e",
       "Blueprint install failed"
@@ -243,7 +243,7 @@ describe("registerHostListeners", () => {
     cbs.runtimes.emit({ ...rt, id: "r2", installState: "installed" })
 
     cbs.rtProgress.emit({ stage: "download", message: "d" })
-    cbs.rtProgress.emit({ stage: "done", message: "ok" })
+    cbs.catalog.emit({ spec: RUNTIME, stage: "done", message: "ok" })
     vi.mocked(notifyProgress).mockClear()
     cbs.rtProgress.emit({ stage: "start", message: "s" })
     // A quiet auto-start opens no spinner; the starter owns it.
@@ -407,25 +407,24 @@ describe("registerHostListeners", () => {
       downloadSnapshot: { active: null, paused: [], queued: [], history: [] },
       runtimes: [{ engine: "other", status: "ready" } as never],
     })
-    cbs.upscaleProgress.emit({
-      stage: "done",
-      modelId: "usdu",
-      message: "m",
-    })
-    cbs.upscaleProgress.emit({ stage: "done", modelId: "supir" })
-    cbs.upscaleProgress.emit({ stage: "done", modelId: "supir-weights" })
-    cbs.upscaleProgress.emit({ stage: "done", modelId: "other" })
-    cbs.upscaleProgress.emit({ stage: "error", message: "e" })
-    cbs.upscaleProgress.emit({ stage: "progress", message: "p" })
-    expect(notifySuccess).toHaveBeenCalledWith("Upscale model ready")
+    for (const id of ["usdu", "supir", "supir-weights", "other"]) {
+      cbs.catalog.emit({ spec: upscaleSpec(id), stage: "done", message: "m" })
+    }
+    for (const title of [
+      "Ultimate SD Upscale ready",
+      "SUPIR ready",
+      "SUPIR weights ready",
+      "Upscale model ready",
+    ]) {
+      expect(notifySuccess).toHaveBeenCalledWith(title, undefined)
+    }
+    cbs.catalog.emit({ spec: upscaleSpec("u"), stage: "error", message: "e" })
 
-    cbs.promptTools.emit({ message: "pt", stage: "run" })
-    cbs.promptTools.emit({ stage: "error" })
-    cbs.promptTools.emit({ message: "e", stage: "error" })
+    cbs.catalog.emit({ spec: PROMPT_TOOLS, stage: "error", message: "e" })
 
-    cbs.loraProgress.emit({ stage: "error", message: "e" })
-    cbs.loraProgress.emit({ stage: "cancelled", message: "Cancelled" })
-    cbs.loraProgress.emit({ stage: "done", loraId: "l", arch: "flux" })
+    cbs.catalog.emit({ spec: LORA, stage: "error", message: "e" })
+    cbs.catalog.emit({ spec: LORA, stage: "cancelled", message: "Cancelled" })
+    cbs.catalog.emit({ spec: LORA, stage: "done", message: "Ready" })
     await Promise.resolve()
 
     cleanupHostListeners(handles)
@@ -457,20 +456,20 @@ describe("registerHostListeners", () => {
       runtimes: [{ engine: "comfyui", installState: "installing" } as never],
     })
     const handles = registerHostListeners(() => store.getState())
-    await vi.waitFor(() => expect(cbs.upscaleProgress.get()).toBeTruthy())
+    await vi.waitFor(() => expect(cbs.catalog.get()).toBeTruthy())
 
-    cbs.upscaleProgress.emit({
+    cbs.catalog.emit({
+      spec: upscaleSpec("supir"),
       stage: "done",
-      modelId: "supir",
-      message: "SUPIR ready",
+      message: "Ready",
     })
-    cbs.upscaleProgress.emit({
+    cbs.catalog.emit({
+      spec: upscaleSpec("supir"),
       stage: "error",
-      modelId: "supir",
       message: "SUPIR pip install failed",
     })
 
-    expect(notifySuccess).toHaveBeenCalledWith("SUPIR ready")
+    expect(notifySuccess).toHaveBeenCalledWith("SUPIR ready", undefined)
     expect(notifyHostError).toHaveBeenCalledWith(
       "SUPIR pip install failed",
       "Upscale install failed"
@@ -479,54 +478,87 @@ describe("registerHostListeners", () => {
     cleanupHostListeners(handles)
   })
 
-  it("toasts how each LoRA, upscale and Blueprint install ended, and stays quiet on a cancel", async () => {
+  it("toasts how each Catalog install ended, and stays quiet on a cancel", async () => {
     const store = createTestStudioStore()
     store.getState().setLoraPacks([makeLoraPack({ id: "l1", name: "Ink" })])
     const handles = registerHostListeners(() => store.getState())
-    await vi.waitFor(() => expect(cbs.bpProgress.get()).toBeTruthy())
+    await vi.waitFor(() => expect(cbs.catalog.get()).toBeTruthy())
 
-    // The Blueprint row now sends `done` with the Blueprint's name (it used to send
-    // only `blueprints://updated`, so this toast never showed).
-    cbs.bpProgress.emit({
-      blueprintId: "official@flux",
-      stage: "done",
-      message: "Flux Dev",
-    })
+    // One event for every row kind, named by its spec.
+    cbs.catalog.emit({ spec: BLUEPRINT, stage: "done", message: "Flux Dev" })
     expect(notifySuccess).toHaveBeenLastCalledWith(
       "Blueprint ready",
       "Flux Dev"
     )
-    cbs.loraProgress.emit({
-      loraId: "l1",
-      arch: "flux",
+    cbs.catalog.emit({ spec: LORA, stage: "done", message: "Ready" })
+    expect(notifySuccess).toHaveBeenLastCalledWith("LoRA ready", "Ink · Flux.1")
+    cbs.catalog.emit({
+      spec: upscaleSpec("u1"),
       stage: "done",
       message: "Ready",
     })
-    expect(notifySuccess).toHaveBeenLastCalledWith("LoRA ready", "Ink · Flux.1")
-    cbs.upscaleProgress.emit({ modelId: "u1", stage: "done", message: "Ready" })
-    expect(notifySuccess).toHaveBeenLastCalledWith("Upscale model ready")
+    expect(notifySuccess).toHaveBeenLastCalledWith(
+      "Upscale model ready",
+      undefined
+    )
+    // The tool's own panel unlocks; no toast repeats it.
+    cbs.catalog.emit({
+      spec: PROMPT_TOOLS,
+      stage: "done",
+      message: "Qwen3-VL-8B ready",
+    })
     expect(notifySuccess).toHaveBeenCalledTimes(3)
 
     // Cancelled in Downloads: each row hears its end, and Downloads already says so.
     vi.clearAllMocks()
-    cbs.bpProgress.emit({
-      blueprintId: "official@flux",
-      stage: "cancelled",
-      message: "Cancelled",
-    })
-    cbs.loraProgress.emit({
-      loraId: "l1",
-      arch: "flux",
-      stage: "cancelled",
-      message: "Cancelled",
-    })
-    cbs.upscaleProgress.emit({
-      modelId: "u1",
-      stage: "cancelled",
-      message: "Cancelled",
-    })
+    for (const spec of [BLUEPRINT, LORA, upscaleSpec("u1"), PROMPT_TOOLS]) {
+      cbs.catalog.emit({ spec, stage: "cancelled", message: "Cancelled" })
+    }
     expect(notifySuccess).not.toHaveBeenCalled()
     expect(notifyHostError).not.toHaveBeenCalled()
+    cleanupHostListeners(handles)
+  })
+
+  it("ends the ComfyUI install on its Catalog event, a cancel included", async () => {
+    const store = createTestStudioStore()
+    store.setState({ runtimeBusy: true, runtimeMessage: "Extracting…" })
+    const handles = registerHostListeners(() => store.getState())
+    await vi.waitFor(() => expect(cbs.catalog.get()).toBeTruthy())
+
+    // A cancel used to send nothing, so a cancelled reinstall left the card busy.
+    cbs.catalog.emit({
+      spec: RUNTIME,
+      stage: "cancelled",
+      message: "Cancelled",
+    })
+    expect(store.getState().runtimeBusy).toBe(false)
+    expect(store.getState().runtimeMessage).toBe("ComfyUI install cancelled")
+    expect(notifyHostError).not.toHaveBeenCalled()
+    expect(cbs.startComfyui).not.toHaveBeenCalled()
+
+    store.setState({ runtimeBusy: true, comfyHealthy: true })
+    cbs.catalog.emit({ spec: RUNTIME, stage: "error", message: "disk full" })
+    expect(store.getState().runtimeBusy).toBe(false)
+    expect(store.getState().comfyHealthy).toBe(false)
+    expect(store.getState().runtimeMessage).toBe("disk full")
+    expect(notifyHostError).toHaveBeenLastCalledWith(
+      "disk full",
+      "ComfyUI install failed",
+      { id: "runtime" }
+    )
+
+    store.setState({ runtimeBusy: true })
+    cbs.catalog.emit({
+      spec: RUNTIME,
+      stage: "done",
+      message: "ComfyUI v1 installed",
+    })
+    expect(store.getState().runtimeBusy).toBe(false)
+    expect(store.getState().runtimeMessage).toBe("ComfyUI v1 installed")
+    expect(notifySuccess).toHaveBeenLastCalledWith(
+      "Runtime Installed",
+      "ComfyUI v1 installed"
+    )
     cleanupHostListeners(handles)
   })
 
@@ -612,14 +644,12 @@ describe("registerHostListeners", () => {
     const handles = registerHostListeners(() =>
       createTestStudioStore().getState()
     )
-    await vi.waitFor(() => expect(cbs.promptTools.get()).toBeTruthy())
+    await vi.waitFor(() => expect(cbs.catalog.get()).toBeTruthy())
 
-    cbs.promptTools.emit({
+    cbs.catalog.emit({
+      spec: PROMPT_TOOLS,
       stage: "error",
       message: "QwenVL requirements.txt pip install failed",
-      modelId: "qwen3-vl-8b",
-      providerId: "qwenvl",
-      filename: null,
     })
 
     expect(notifyHostError).toHaveBeenCalledWith(
@@ -635,19 +665,18 @@ describe("registerHostListeners", () => {
       loraPacks: [makeLoraPack({ id: "l1", name: "Film Grain" })],
     })
     const handles = registerHostListeners(() => store.getState())
-    await vi.waitFor(() => expect(cbs.loraProgress.get()).toBeTruthy())
+    await vi.waitFor(() => expect(cbs.catalog.get()).toBeTruthy())
     cbs.listLoras.mockClear()
     cbs.listUpscalers.mockClear()
 
     // What the host sends for one successful install: `done`, then `updated`.
-    cbs.loraProgress.emit({
-      loraId: "l1",
-      arch: "flux",
+    cbs.catalog.emit({ spec: LORA, stage: "done", message: "Ready" })
+    cbs.loras.emit("l1")
+    cbs.catalog.emit({
+      spec: upscaleSpec("u1"),
       stage: "done",
       message: "Ready",
     })
-    cbs.loras.emit("l1")
-    cbs.upscaleProgress.emit({ modelId: "u1", stage: "done", message: "Ready" })
     cbs.upscalers.emit("u1")
     await Promise.resolve()
 
@@ -949,7 +978,7 @@ describe("registerHostListeners", () => {
     })
     const handles = registerHostListeners(() => store.getState())
     await vi.waitFor(() => expect(cbs.dlManager.get()).toBeTruthy())
-    await vi.waitFor(() => expect(cbs.rtProgress.get()).toBeTruthy())
+    await vi.waitFor(() => expect(cbs.catalog.get()).toBeTruthy())
 
     // The backend clears the runtime job from the snapshot before it sends "done".
     cbs.dlManager.emit({
@@ -964,7 +993,11 @@ describe("registerHostListeners", () => {
     cbs.dlManager.emit({ active: null, paused: [], queued: [], history: [] })
     expect(cbs.startComfyui).not.toHaveBeenCalled()
 
-    cbs.rtProgress.emit({ stage: "done", message: "ComfyUI installed" })
+    cbs.catalog.emit({
+      spec: RUNTIME,
+      stage: "done",
+      message: "ComfyUI installed",
+    })
     await vi.waitFor(() => expect(cbs.startComfyui).toHaveBeenCalledTimes(1))
     cleanupHostListeners(handles)
   })

@@ -7,23 +7,26 @@
 //! [`row`] is the only place a [`DownloadSpec`] is matched on. Special cases (the two upscale
 //! custom nodes, the Prompt Tools provider ids) are rows of their own, so nothing else in
 //! the download manager asks which kind a job is.
+//!
+//! Every row's job end goes out the same way, through [`report_end`]: one
+//! [`CatalogProgress`] naming the row by its spec, for a finished, failed or cancelled job.
 
 use super::plan::{action_step, git_node_step, http_step, pip_step, PlannedStep};
 use super::runtime_job;
 use super::types::DownloadSpec;
 use super::worker::JobEnd;
-use crate::blueprints::{self, BlueprintProgress, ManifestFile, UninstallSummary};
-use crate::comfy::{self, RuntimeProgress, RuntimeStage};
+use crate::blueprints::{self, ManifestFile, UninstallSummary};
+use crate::comfy;
 use crate::commands::AppState;
 use crate::db::RuntimeInstallState;
 use crate::ipc::{
-    BlueprintsUpdated, CatalogOrigin, InstallStage, LoraProgress, LorasUpdated, UpscaleUpdated,
+    BlueprintsUpdated, CatalogOrigin, CatalogProgress, InstallStage, LorasUpdated, UpscaleUpdated,
 };
 use crate::loras;
 use crate::model_assets::InstalledModels;
 use crate::prompt_tools;
 use crate::recipe::RecipeArch;
-use crate::upscale::{self, UpscaleProgress};
+use crate::upscale;
 use serde_json::json;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
@@ -78,9 +81,45 @@ pub(crate) trait CatalogRow {
     /// to the screens. Also called when a queued or paused job is cancelled.
     fn on_end(&self, _app: &AppHandle, _end: &JobEnd) {}
 
-    /// Tell the screens how the job ended, so the row's card shows it. Called for every end
-    /// but a pause, including a queued or paused job cancelled outside the worker.
-    fn on_done(&self, app: &AppHandle, end: &JobEnd);
+    /// The status line a finished job's [`CatalogProgress`] carries.
+    fn ready_message(&self, _app: &AppHandle) -> String {
+        "Ready".into()
+    }
+
+    /// What else the screens hear when the job ends, after its [`CatalogProgress`]: the list
+    /// the row is shown in reloads. Called by [`report_end`] for every end but a pause.
+    fn on_done(&self, _app: &AppHandle, _end: &JobEnd) {}
+}
+
+/// Tell the screens how `row`'s job ended: one [`CatalogProgress`], then the row's own
+/// [`CatalogRow::on_done`]. Called for every end but a pause (which sends nothing),
+/// including a queued or paused job cancelled outside the worker.
+pub(crate) fn report_end(app: &AppHandle, row: &dyn CatalogRow, end: &JobEnd) {
+    let Some(progress) = end_progress(row.spec(), end, || row.ready_message(app)) else {
+        return;
+    };
+    let _ = progress.emit(app);
+    row.on_done(app, end);
+}
+
+/// The [`CatalogProgress`] for a job of `spec` that ended with `end`, with `ready` giving
+/// the status line of a finished job. `None` for a pause, which is not an end.
+fn end_progress(
+    spec: DownloadSpec,
+    end: &JobEnd,
+    ready: impl FnOnce() -> String,
+) -> Option<CatalogProgress> {
+    let (stage, message) = match end {
+        JobEnd::Done => (InstallStage::Done, ready()),
+        JobEnd::Failed(err) => (InstallStage::Error, err.clone()),
+        JobEnd::Cancelled => (InstallStage::Cancelled, "Cancelled".into()),
+        JobEnd::Paused => return None,
+    };
+    Some(CatalogProgress {
+        spec,
+        stage,
+        message,
+    })
 }
 
 /// The row `spec` asks for.
@@ -110,29 +149,6 @@ pub(crate) fn row(spec: &DownloadSpec) -> Result<Box<dyn CatalogRow>, String> {
             Box::new(ComfyRuntime)
         }
     })
-}
-
-/// Run `done` for a finished job or `failed` with a failed job's error. A cancelled job
-/// tells the screens nothing, nor does a paused one: the rows that use this (Prompt Tools,
-/// the runtime) read their state from the download queue, which already shows it.
-fn report_end(end: &JobEnd, done: impl FnOnce(), failed: impl FnOnce(&str)) {
-    match end {
-        JobEnd::Done => done(),
-        JobEnd::Failed(err) => failed(err),
-        JobEnd::Paused | JobEnd::Cancelled => {}
-    }
-}
-
-/// The stage and status line a LoRA, upscale or Blueprint row sends when its job ends (see
-/// [`InstallStage`]), with `ready` giving the line for a finished job. `None` for a pause,
-/// which is not an end.
-fn install_end(end: &JobEnd, ready: impl FnOnce() -> String) -> Option<(InstallStage, String)> {
-    match end {
-        JobEnd::Done => Some((InstallStage::Done, ready())),
-        JobEnd::Failed(err) => Some((InstallStage::Error, err.clone())),
-        JobEnd::Cancelled => Some((InstallStage::Cancelled, "Cancelled".into())),
-        JobEnd::Paused => None,
-    }
 }
 
 /// An Official or user Blueprint, by its list id (plain, or `official@<id>`).
@@ -176,16 +192,12 @@ impl CatalogRow for Blueprint {
         blueprints::uninstall_models(app, &self.id)
     }
 
-    fn on_done(&self, app: &AppHandle, end: &JobEnd) {
-        let Some((stage, message)) = install_end(end, || self.title(app)) else {
-            return;
-        };
-        let _ = BlueprintProgress {
-            blueprint_id: self.id.clone(),
-            stage,
-            message,
-        }
-        .emit(app);
+    // The toast names the Blueprint.
+    fn ready_message(&self, app: &AppHandle) -> String {
+        self.title(app)
+    }
+
+    fn on_done(&self, app: &AppHandle, _end: &JobEnd) {
         // Models a failed or cancelled job finished stay installed: the lists reload anyway.
         let _ = BlueprintsUpdated(self.id.clone()).emit(app);
     }
@@ -195,18 +207,6 @@ impl CatalogRow for Blueprint {
 struct LoraVariant {
     id: String,
     arch: RecipeArch,
-}
-
-impl LoraVariant {
-    fn emit_progress(&self, app: &AppHandle, stage: InstallStage, message: &str) {
-        let _ = LoraProgress {
-            lora_id: self.id.clone(),
-            arch: self.arch,
-            stage,
-            message: message.into(),
-        }
-        .emit(app);
-    }
 }
 
 impl CatalogRow for LoraVariant {
@@ -247,28 +247,16 @@ impl CatalogRow for LoraVariant {
         loras::uninstall_variant(app, &self.id, self.arch.as_str())
     }
 
-    fn on_done(&self, app: &AppHandle, end: &JobEnd) {
-        let Some((stage, message)) = install_end(end, || "Ready".into()) else {
-            return;
-        };
-        self.emit_progress(app, stage, &message);
+    fn on_done(&self, app: &AppHandle, _end: &JobEnd) {
         let _ = LorasUpdated(self.id.clone()).emit(app);
     }
 }
 
-/// What an upscale row tells the screens when its job ends, under its upscale `id`. This is
-/// the only `upscale://progress` an install sends: the custom-node steps inside it (SUPIR's
-/// node in a weights job, QwenVL's in Prompt Tools) report nothing of their own.
-fn upscale_on_done(app: &AppHandle, id: &str, end: &JobEnd) {
-    let Some((stage, message)) = install_end(end, || "Ready".into()) else {
-        return;
-    };
-    let _ = UpscaleProgress {
-        model_id: id.into(),
-        stage,
-        message,
-    }
-    .emit(app);
+/// What else an upscale row tells the screens when its job ends, under its upscale `id`.
+/// Its [`CatalogProgress`] is the only end event an install sends: the custom-node steps
+/// inside it (SUPIR's node in a weights job, QwenVL's in Prompt Tools) report nothing of
+/// their own.
+fn upscale_on_done(app: &AppHandle, id: &str) {
     // A weights job cancelled after its SUPIR node step leaves SUPIR installed: reload.
     let _ = UpscaleUpdated(id.into()).emit(app);
 }
@@ -310,8 +298,8 @@ impl CatalogRow for UpscaleModel {
         ))
     }
 
-    fn on_done(&self, app: &AppHandle, end: &JobEnd) {
-        upscale_on_done(app, &self.id, end);
+    fn on_done(&self, app: &AppHandle, _end: &JobEnd) {
+        upscale_on_done(app, &self.id);
     }
 }
 
@@ -339,8 +327,8 @@ impl CatalogRow for Usdu {
         Ok(usdu_steps())
     }
 
-    fn on_done(&self, app: &AppHandle, end: &JobEnd) {
-        upscale_on_done(app, USDU, end);
+    fn on_done(&self, app: &AppHandle, _end: &JobEnd) {
+        upscale_on_done(app, USDU);
     }
 }
 
@@ -368,8 +356,8 @@ impl CatalogRow for SupirNode {
         Ok(supir_node_steps())
     }
 
-    fn on_done(&self, app: &AppHandle, end: &JobEnd) {
-        upscale_on_done(app, SUPIR, end);
+    fn on_done(&self, app: &AppHandle, _end: &JobEnd) {
+        upscale_on_done(app, SUPIR);
     }
 }
 
@@ -400,14 +388,11 @@ impl CatalogRow for PromptTools {
         Ok(prompt_tools_steps(prompt_tools::qwenvl_http_files(app)?))
     }
 
-    // The job's steps install the node, its deps and the weights directly, so nothing else
-    // sends `done` for it (a tool run only checks that the install is there).
-    fn on_done(&self, app: &AppHandle, end: &JobEnd) {
-        report_end(
-            end,
-            || prompt_tools::emit_install_done(app),
-            |err| prompt_tools::emit_install_error(app, err),
-        );
+    // The job's steps install the node, its deps and the weights directly, so its
+    // CatalogProgress is the only end the screens hear (a tool run only checks that the
+    // install is there). The tools re-check readiness when the job leaves the queue.
+    fn ready_message(&self, _app: &AppHandle) -> String {
+        "Qwen3-VL-8B ready".into()
     }
 }
 
@@ -482,24 +467,10 @@ impl CatalogRow for ComfyRuntime {
         runtime_job::finish(app, outcome);
     }
 
-    fn on_done(&self, app: &AppHandle, end: &JobEnd) {
-        let emit = |stage, message: String| {
-            let _ = RuntimeProgress {
-                engine: comfy::ENGINE.into(),
-                stage,
-                message,
-            }
-            .emit(app);
-        };
-        report_end(
-            end,
-            || {
-                let version = comfy::pinned_version();
-                emit(RuntimeStage::Done, format!("ComfyUI {version} installed"));
-            },
-            // Closing mid-extract leaves runtimeBusy stuck unless the UI sees this.
-            |err| emit(RuntimeStage::Error, err.into()),
-        );
+    // Its CatalogProgress is what ends runtimeBusy on the ComfyUI card, a cancel included
+    // (closing mid-extract leaves it stuck otherwise), and what warm-starts a fresh install.
+    fn ready_message(&self, _app: &AppHandle) -> String {
+        format!("ComfyUI {} installed", comfy::pinned_version())
     }
 }
 
@@ -1002,40 +973,53 @@ mod tests {
         assert_eq!(steps[1].spec["action"], "qwenvl_deps");
     }
 
-    #[test]
-    fn only_a_finished_or_failed_job_reports_its_end() {
-        let seen = std::cell::RefCell::new(Vec::new());
-        for end in [
-            JobEnd::Done,
-            JobEnd::Failed("disk full".into()),
-            JobEnd::Cancelled,
-            JobEnd::Paused,
-        ] {
-            report_end(
-                &end,
-                || seen.borrow_mut().push("done".to_string()),
-                |err| seen.borrow_mut().push(format!("error: {err}")),
-            );
-        }
-        assert_eq!(*seen.borrow(), ["done", "error: disk full"]);
+    /// One spec for every kind of row.
+    fn every_row() -> [DownloadSpec; 7] {
+        [
+            DownloadSpec::Blueprint {
+                id: "official@krea2".into(),
+            },
+            DownloadSpec::Lora {
+                id: "l1".into(),
+                arch: RecipeArch::ZImage,
+            },
+            upscale("4x-ultrasharp"),
+            upscale("usdu"),
+            upscale("supir"),
+            prompt_tools("qwenvl"),
+            DownloadSpec::Runtime {
+                engine: "comfyui".into(),
+            },
+        ]
     }
 
     #[test]
-    fn a_catalog_install_reports_every_end_but_a_pause() {
-        let ready = || "Flux Dev".to_string();
-        assert_eq!(
-            install_end(&JobEnd::Done, ready),
-            Some((InstallStage::Done, "Flux Dev".into()))
-        );
-        assert_eq!(
-            install_end(&JobEnd::Failed("disk full".into()), ready),
-            Some((InstallStage::Error, "disk full".into()))
-        );
-        // A cancel used to send nothing, so the LoRA and upscale cards never heard of it.
-        assert_eq!(
-            install_end(&JobEnd::Cancelled, ready),
-            Some((InstallStage::Cancelled, "Cancelled".into()))
-        );
-        assert_eq!(install_end(&JobEnd::Paused, ready), None);
+    fn every_row_reports_every_end_but_a_pause_under_its_spec() {
+        for spec in every_row() {
+            let row = row(&spec).unwrap();
+            let progress = |end: &JobEnd| end_progress(row.spec(), end, || "Flux Dev".into());
+            let stage_and_line = |end: &JobEnd| {
+                let p = progress(end).expect("an end is reported");
+                assert_eq!(p.spec, spec, "the event names the row it ended");
+                (p.stage, p.message)
+            };
+
+            assert_eq!(
+                stage_and_line(&JobEnd::Done),
+                (InstallStage::Done, "Flux Dev".into())
+            );
+            assert_eq!(
+                stage_and_line(&JobEnd::Failed("disk full".into())),
+                (InstallStage::Error, "disk full".into())
+            );
+            // A cancel used to send nothing for Prompt Tools and the runtime, so their
+            // cards never heard of it.
+            assert_eq!(
+                stage_and_line(&JobEnd::Cancelled),
+                (InstallStage::Cancelled, "Cancelled".into()),
+                "{spec:?}"
+            );
+            assert_eq!(progress(&JobEnd::Paused), None, "a pause is not an end");
+        }
     }
 }

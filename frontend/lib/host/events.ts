@@ -2,7 +2,7 @@ import type { UnlistenFn } from "@tauri-apps/api/event"
 import { events } from "@/lib/generated/bindings"
 import type {
   BlueprintProbe,
-  BlueprintProgress,
+  CatalogProgress,
   DataDirProgress,
   DownloadProgress,
   DownloadSnapshot,
@@ -10,12 +10,9 @@ import type {
   Job,
   JobProgress,
   JobQueueSnapshot,
-  LoraProgress,
   OfficialBlueprint,
-  PromptToolsProgress,
   RuntimeInstall,
   RuntimeProgress,
-  UpscaleProgress,
 } from "./types"
 
 // Every channel below is a typed Rust event (`events` in the generated bindings): its name
@@ -77,13 +74,14 @@ export function onLorasUpdated(
 }
 
 /**
- * Install result for a LoRA variant via `loras://progress`. Only says ready / failed:
- * reload the catalog on `loras://updated`, which follows a successful install.
+ * How a Catalog row's install ended, via `catalog://progress`: one per job (done, error or
+ * cancelled; never a pause) for every row kind, named by its `spec`. Lists reload on their
+ * own `*://updated` events, which follow it.
  */
-export function onLoraProgress(
-  handler: (progress: LoraProgress) => void
+export function onCatalogProgress(
+  handler: (progress: CatalogProgress) => void
 ): Promise<UnlistenFn> {
-  return events.lorasProgress.listen((e) => handler(e.payload))
+  return events.catalogProgress.listen((e) => handler(e.payload))
 }
 
 /** Fired on `upscale://updated` when an upscale model or node is installed or removed. */
@@ -91,23 +89,6 @@ export function onUpscalersUpdated(
   handler: (id: string) => void
 ): Promise<UnlistenFn> {
   return events.upscaleUpdated.listen((e) => handler(e.payload))
-}
-
-/**
- * Upscale install ticks via `upscale://progress`. Reload the catalog on
- * `upscale://updated`, which follows a successful install.
- */
-export function onUpscaleProgress(
-  handler: (progress: UpscaleProgress) => void
-): Promise<UnlistenFn> {
-  return events.upscaleProgress.listen((e) => handler(e.payload))
-}
-
-/** Prompt Tools install ticks via `prompt-tools://progress` (runs report on `jobs://progress`). */
-export function onPromptToolsProgress(
-  handler: (progress: PromptToolsProgress) => void
-): Promise<UnlistenFn> {
-  return events.promptToolsProgress.listen((e) => handler(e.payload))
 }
 
 /** Step / preview ticks and the one final done / error per job via `jobs://progress`. */
@@ -127,13 +108,6 @@ export function onJobQueue(
 /** Fired on `jobs://history` (no payload) when finished jobs change. */
 export function onJobHistory(handler: () => void): Promise<UnlistenFn> {
   return events.jobsHistory.listen(() => handler())
-}
-
-/** Blueprint install result via `blueprints://progress` (bytes are on the download events). */
-export function onBlueprintProgress(
-  handler: (progress: BlueprintProgress) => void
-): Promise<UnlistenFn> {
-  return events.blueprintsProgress.listen((e) => handler(e.payload))
 }
 
 /** Fired on `blueprints://updated` when a pack is installed, saved, or removed. */
@@ -164,7 +138,10 @@ export function onRuntimesUpdated(
   return events.runtimesUpdated.listen((e) => handler(e.payload))
 }
 
-/** Runtime install / start ticks via `runtimes://progress`. */
+/**
+ * ComfyUI install ticks and start / stop status via `runtimes://progress`. How an install
+ * job ended is on `catalog://progress` (`onCatalogProgress`).
+ */
 export function onRuntimeProgress(
   handler: (progress: RuntimeProgress) => void
 ): Promise<UnlistenFn> {

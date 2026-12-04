@@ -127,6 +127,30 @@ describe("planGenerateSubmit", () => {
     ).toEqual({ action: "submit", blueprintId: "bp1" })
   })
 
+  it("lets a Vary, inpaint or outpaint go without a prompt", () => {
+    const base = {
+      catalogReady: true,
+      blueprintId: "bp1",
+      installed: true,
+      detailState: "ready" as const,
+      prompt: "  ",
+    }
+    // The start image guides it: an empty prompt with a mask fills from the
+    // surroundings, which is how an object is removed.
+    expect(planGenerateSubmit({ ...base, hasStartImage: true })).toEqual({
+      action: "submit",
+      blueprintId: "bp1",
+    })
+    // A plain generate still needs words to go on.
+    expect(planGenerateSubmit({ ...base, hasStartImage: false })).toEqual({
+      action: "need-prompt",
+    })
+    // The image's own gates still come first.
+    expect(
+      planGenerateSubmit({ ...base, hasStartImage: true, needsMask: true })
+    ).toEqual({ action: "need-mask" })
+  })
+
   it("asks for a ControlNet model before a control image is sent", () => {
     const base = {
       catalogReady: true,

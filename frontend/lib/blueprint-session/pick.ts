@@ -1,5 +1,5 @@
 import { setSetting } from "@/lib/host"
-import { SETTING_SELECTED_BLUEPRINT } from "@/components/studio/slices/setting-keys"
+import { SETTING_SELECTED_BLUEPRINT } from "@/lib/setting-keys"
 import { blueprintSession } from "./state"
 
 /**

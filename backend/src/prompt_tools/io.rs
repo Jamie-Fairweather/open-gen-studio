@@ -289,7 +289,7 @@ fn paths_in_use(jobs: &[Job]) -> HashSet<String> {
         .filter_map(|job| {
             let params = serde_json::from_str::<serde_json::Value>(&job.params_json).ok()?;
             Some(match job.kind {
-                JobKind::PromptTool => vec![params.get("imagePath").cloned()],
+                JobKind::PromptTools => vec![params.get("imagePath").cloned()],
                 JobKind::Generate => [crate::recipe::IMG2IMG_KEY, crate::recipe::CONTROLNET_KEY]
                     .iter()
                     .map(|key| params.get("values")?.get(key)?.get("path").cloned())
@@ -492,7 +492,7 @@ mod tests {
         fs::write(dir.join("gallery.png"), b"x").unwrap();
 
         let in_use = paths_in_use(&[
-            job(JobKind::PromptTool, &kept.display().to_string()),
+            job(JobKind::PromptTools, &kept.display().to_string()),
             job(JobKind::Generate, &old.display().to_string()),
         ]);
         assert_eq!(unused_uploads(&dir, &in_use), vec![old.clone()]);
@@ -507,7 +507,7 @@ mod tests {
             .to_string(),
             ..job(JobKind::Generate, "")
         };
-        let in_use = paths_in_use(&[job(JobKind::PromptTool, &kept.display().to_string()), vary]);
+        let in_use = paths_in_use(&[job(JobKind::PromptTools, &kept.display().to_string()), vary]);
         assert!(unused_uploads(&dir, &in_use).is_empty());
         // So does a queued ControlNet generate its control image, and one with both keeps both.
         let generate = |values: serde_json::Value| Job {
@@ -519,7 +519,7 @@ mod tests {
             "path": old.display().to_string(), "controlType": "depth", "model": "d.safetensors"
         });
         let in_use = paths_in_use(&[
-            job(JobKind::PromptTool, &kept.display().to_string()),
+            job(JobKind::PromptTools, &kept.display().to_string()),
             generate(serde_json::json!({ "controlnet": control })),
         ]);
         assert!(unused_uploads(&dir, &in_use).is_empty());

@@ -1,5 +1,6 @@
 import type {
   Blueprint,
+  CatalogOrigin,
   GalleryRecipe,
   LoraPack,
   LoraStackEntry,
@@ -13,14 +14,17 @@ export function isInstalled(bp: Blueprint): boolean {
   return bp.modelCount === 0 || bp.modelsReady >= bp.modelCount
 }
 
-/** Catalog card origin pill — Mine is user-authored; Official until Registry ships. */
-export type CatalogOriginLabel = "Official" | "Mine" | "Registry"
+/** Catalog card origin pill text: the glossary's word for each origin. */
+export type CatalogOriginLabel = "Official" | "Mine"
 
-/** Origin pill. `user` is Mine; anything else Official until Registry ships. */
-export function catalogOriginLabel(source: string): CatalogOriginLabel {
-  if (source === "user") return "Mine"
-  if (source === "registry") return "Registry"
-  return "Official"
+const ORIGIN_LABELS: Record<CatalogOrigin, CatalogOriginLabel> = {
+  official: "Official",
+  mine: "Mine",
+}
+
+/** The origin pill for a Catalog row (Blueprint or LoRA pack). */
+export function catalogOriginLabel(origin: CatalogOrigin): CatalogOriginLabel {
+  return ORIGIN_LABELS[origin]
 }
 
 /** Catalog card badge: Installed vs Not installed. */

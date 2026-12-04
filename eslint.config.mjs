@@ -115,6 +115,27 @@ const eslintConfig = defineConfig([
     },
   },
   {
+    // Layers run one way: screens and the studio store use `lib/`, never the reverse, so
+    // `lib/` stays free of React state and can be tested on its own (issue #88). The coss
+    // primitives in `components/ui` hold no app state, so `lib/` may use them (the toast).
+    files: ["frontend/lib/**/*.{ts,tsx}"],
+    ignores: ["frontend/lib/**/*.test.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              regex: "^(@/|(\\.\\./)+)components/(?!ui/)",
+              message:
+                "lib/ must not import screens or the studio store; move the code that needs them into components/.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     // Tests often name a mock's parameters only to type it (`vi.fn((_id:
     // string) => ...)`); a leading underscore marks them as unused on purpose.
     files: ["frontend/**/*.test.{ts,tsx}", "frontend/test/**/*.{ts,tsx}"],

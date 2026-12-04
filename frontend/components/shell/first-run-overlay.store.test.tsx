@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-// OnboardingOverlay against the real studio store slices (only the host is mocked),
+// FirstRunOverlay against the real studio store slices (only the host is mocked),
 // so the overlay sees exactly what `requestBlueprintInstall` and the first-run flag
 // really do — no store behaviour the app can't produce.
 import type React from "react"
@@ -58,8 +58,8 @@ vi.mock("@/components/shell/titlebar", () => ({
   ),
 }))
 
-vi.mock("@/components/shell/onboarding-install-progress", () => ({
-  OnboardingInstallProgress: ({ error }: { error: string | null }) => (
+vi.mock("@/components/shell/first-run-install-progress", () => ({
+  FirstRunInstallProgress: ({ error }: { error: string | null }) => (
     <div data-testid="install-progress">
       {error ? `error:${error}` : "progress"}
     </div>
@@ -80,7 +80,7 @@ vi.mock("@/components/studio/store", async () => {
 })
 
 import { notifyError } from "@/lib/notify"
-import { OnboardingOverlay } from "./onboarding-overlay"
+import { FirstRunOverlay } from "./first-run-overlay"
 
 const DIALOG = { name: "Set up Open Gen Studio" }
 
@@ -130,7 +130,7 @@ beforeEach(() => {
   host.isTauri.mockReturnValue(true)
   // Resume on the install step with ComfyUI done: next is the Blueprint download.
   host.listSettings.mockResolvedValue({
-    ui_onboarding_v1: JSON.stringify({
+    ui_first_run_v1: JSON.stringify({
       step: "install",
       blueprintId: "krea2-turbo",
     }),
@@ -152,11 +152,11 @@ beforeEach(() => {
   })
 })
 
-describe("OnboardingOverlay with the real store", () => {
+describe("FirstRunOverlay with the real store", () => {
   it("shows a Blueprint enqueue failure in the overlay with Retry", async () => {
     const user = userEvent.setup()
     host.ensureDownload.mockRejectedValueOnce(new Error("disk full"))
-    render(<OnboardingOverlay />)
+    render(<FirstRunOverlay />)
 
     await waitFor(() => {
       expect(screen.getByTestId("install-progress")).toHaveTextContent(
@@ -181,7 +181,7 @@ describe("OnboardingOverlay with the real store", () => {
   it("saves first_run_complete when done, and uninstalling later never brings it back", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
-      render(<OnboardingOverlay />)
+      render(<FirstRunOverlay />)
       expect(await screen.findByRole("dialog", DIALOG)).toBeInTheDocument()
       await waitFor(() => {
         expect(host.ensureDownload).toHaveBeenCalledTimes(1)
@@ -196,7 +196,7 @@ describe("OnboardingOverlay with the real store", () => {
       await waitFor(() => {
         expect(host.setSetting).toHaveBeenCalledWith("first_run_complete", "1")
       })
-      expect(host.setSetting).toHaveBeenCalledWith("ui_onboarding_v1", "")
+      expect(host.setSetting).toHaveBeenCalledWith("ui_first_run_v1", "")
       expect(s().getState().firstRunComplete).toBe(true)
       await act(async () => {
         await vi.advanceTimersByTimeAsync(500)

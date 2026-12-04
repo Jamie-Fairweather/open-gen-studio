@@ -52,7 +52,7 @@ function toolEvent(
   stage: JobProgress["stage"],
   extra: Partial<JobProgress> = {}
 ): JobProgress {
-  return { jobId, kind: "prompt-tool", stage, message: "", ...extra }
+  return { jobId, kind: "prompt-tools", stage, message: "", ...extra }
 }
 
 /** A run call that returns only when the test says so. */
@@ -270,7 +270,7 @@ describe("Prompt Tools job events", () => {
       )
     expect(store.getState().promptEnhance.busy).toBe(true)
 
-    run.resolve(makeJob({ id: "pe-early", kind: "prompt-tool" }))
+    run.resolve(makeJob({ id: "pe-early", kind: "prompt-tools" }))
     await pending
     expect(store.getState().promptEnhance).toMatchObject({
       busy: false,
@@ -304,8 +304,8 @@ describe("Prompt Tools job events", () => {
       .handleToolJobProgress(
         toolEvent("pe-x", "run", { message: "Enhancing prompt…" })
       )
-    caption.resolve(makeJob({ id: "tip-x", kind: "prompt-tool" }))
-    enhance.resolve(makeJob({ id: "pe-x", kind: "prompt-tool" }))
+    caption.resolve(makeJob({ id: "tip-x", kind: "prompt-tools" }))
+    enhance.resolve(makeJob({ id: "pe-x", kind: "prompt-tools" }))
     await Promise.all(runs)
 
     expect(store.getState().imageToPrompt).toMatchObject({
@@ -336,7 +336,7 @@ describe("Prompt Tools cancel", () => {
     })
     expect(host.cancelJob).not.toHaveBeenCalled()
 
-    run.resolve(makeJob({ id: "tip-c", kind: "prompt-tool" }))
+    run.resolve(makeJob({ id: "tip-c", kind: "prompt-tools" }))
     await pending
     expect(host.cancelJob).toHaveBeenCalledWith("tip-c")
     // Host progress lines don't hide that Cancel is on its way.
@@ -588,8 +588,8 @@ describe("restoreToolJobs (after a restart)", () => {
     store
       .getState()
       .restoreToolJobs([
-        makeJob({ id: "tip-q", kind: "prompt-tool", status: "queued" }),
-        makeJob({ id: "pe-p", kind: "prompt-tool", status: "paused" }),
+        makeJob({ id: "tip-q", kind: "prompt-tools", status: "queued" }),
+        makeJob({ id: "pe-p", kind: "prompt-tools", status: "paused" }),
       ])
     expect(store.getState().imageToPrompt).toMatchObject({
       busy: true,
@@ -615,7 +615,7 @@ describe("restoreToolJobs (after a restart)", () => {
     store.getState().restoreToolJobs([
       makeJob({
         id: "tip-done",
-        kind: "prompt-tool",
+        kind: "prompt-tools",
         status: "completed",
         paramsJson: JSON.stringify({
           imagePath: "/i.png",
@@ -624,7 +624,7 @@ describe("restoreToolJobs (after a restart)", () => {
       }),
       makeJob({
         id: "pe-failed",
-        kind: "prompt-tool",
+        kind: "prompt-tools",
         status: "failed",
         error: "ComfyUI stopped",
       }),
@@ -648,7 +648,7 @@ describe("restoreToolJobs (after a restart)", () => {
     store.getState().restoreToolJobs([
       makeJob({
         id: "pe-cancelled",
-        kind: "prompt-tool",
+        kind: "prompt-tools",
         status: "cancelled",
       }),
     ])
@@ -682,7 +682,7 @@ describe("restoreToolJobs (after a restart)", () => {
     store
       .getState()
       .restoreToolJobs([
-        makeJob({ id: "tip-race", kind: "prompt-tool", status: "running" }),
+        makeJob({ id: "tip-race", kind: "prompt-tools", status: "running" }),
       ])
     expect(store.getState().imageToPrompt).toMatchObject({
       busy: false,

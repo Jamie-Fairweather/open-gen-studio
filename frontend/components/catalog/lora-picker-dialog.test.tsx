@@ -49,7 +49,7 @@ describe("LoraPickerDialog", () => {
       pack({
         id: "mine",
         name: "Mine Lora",
-        source: "user",
+        source: "mine",
         thumbnailPath: "/t.png",
         variants: [
           {
@@ -144,7 +144,7 @@ describe("LoraPickerDialog", () => {
       pack({
         id: "mine2",
         name: "My Ready",
-        source: "user",
+        source: "mine",
         variants: [
           {
             arch: "flux",
@@ -472,7 +472,7 @@ describe("LoraPickerDialog", () => {
         open
         onOpenChange={() => {}}
         packs={[
-          pack({ id: "detail", name: "Detail", source: "user" }),
+          pack({ id: "detail", name: "Detail", source: "mine" }),
           pack({ id: "official@detail", name: "Detail", source: "official" }),
         ]}
         arch="flux"
@@ -496,7 +496,7 @@ describe("LoraPickerDialog", () => {
     vi.mocked(listBrokenLoras).mockResolvedValue([
       {
         folder: "old-style",
-        source: "user",
+        source: "mine",
         reason: "LoRA 'old-style': invalid manifest.json (expected value)",
       },
       {

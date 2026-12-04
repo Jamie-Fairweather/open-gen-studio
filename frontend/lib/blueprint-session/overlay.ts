@@ -1,5 +1,5 @@
 import type { LoraStackEntry } from "@/lib/host"
-import { DEFAULT_UPSCALE_MODEL_ID } from "@/components/studio/slices/setting-keys"
+import { DEFAULT_UPSCALE_MODEL_ID } from "@/lib/setting-keys"
 
 /** Overlay saved control values onto blueprint defaults; only known control ids. */
 export function overlayControlValues(

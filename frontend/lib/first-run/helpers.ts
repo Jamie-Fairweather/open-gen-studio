@@ -8,22 +8,21 @@ import type {
   SystemSpecs,
 } from "@/lib/host"
 
-export const SETTING_ONBOARDING = "ui_onboarding_v1" satisfies SettingKey
+export const SETTING_FIRST_RUN_STATE = "ui_first_run_v1" satisfies SettingKey
 
 /** Saved as "1" once the first-run wizard has finished; the only gate for the wizard. */
 export const SETTING_FIRST_RUN_COMPLETE =
   "first_run_complete" satisfies SettingKey
 
-/** First-run wizard page; `resolveOnboardingStep` may skip GPU/Specs when they don't apply. */
-export type OnboardingStep =
-  "specs" | "storage" | "gpu" | "blueprint" | "install"
+/** First-run wizard page; `resolveFirstRunStep` may skip GPU/Specs when they don't apply. */
+export type FirstRunStep = "specs" | "storage" | "gpu" | "blueprint" | "install"
 
 /**
- * Persisted first-run snapshot (`ui_onboarding_v1`); invalid/unknown `step` parses as null.
+ * Persisted first-run snapshot (`ui_first_run_v1`); invalid/unknown `step` parses as null.
  * Older saves also carry `hfSkipped`; nothing reads it, so parsing drops it.
  */
-export type OnboardingState = {
-  step: OnboardingStep
+export type FirstRunState = {
+  step: FirstRunStep
   blueprintId: string | null
   /** User bypassed the under-spec hardware warning. */
   specsBypassed: boolean
@@ -36,9 +35,9 @@ export const MIN_VRAM_GB = 8
 export const REC_RAM_GB = 32
 export const REC_VRAM_GB = 16
 
-/** Dev/test: `NEXT_PUBLIC_FORCE_ONBOARDING_SPECS=1` in `frontend/.env.local` (not used by desktop:build). */
-export function forceOnboardingSpecs(): boolean {
-  const v = process.env.NEXT_PUBLIC_FORCE_ONBOARDING_SPECS?.trim().toLowerCase()
+/** Dev/test: `NEXT_PUBLIC_FORCE_FIRST_RUN_SPECS=1` in `frontend/.env.local` (not used by desktop:build). */
+export function forceFirstRunSpecs(): boolean {
+  const v = process.env.NEXT_PUBLIC_FORCE_FIRST_RUN_SPECS?.trim().toLowerCase()
   return v === "1" || v === "true" || v === "yes"
 }
 
@@ -46,7 +45,7 @@ export function forceOnboardingSpecs(): boolean {
  * Featured first-run Blueprints, best first. A pick only shows as Recommended when it fits
  * the detected GPU (`partitionRecommended`); its VRAM need comes from the manifest, not here.
  */
-export const ONBOARDING_RECOMMENDED: {
+export const FIRST_RUN_RECOMMENDED: {
   id: string
   blurb: string
 }[] = [
@@ -64,7 +63,7 @@ export const ONBOARDING_RECOMMENDED: {
   },
 ]
 
-const ONBOARDING_STEPS: OnboardingStep[] = [
+const FIRST_RUN_STEPS: FirstRunStep[] = [
   "specs",
   "storage",
   "gpu",
@@ -77,21 +76,21 @@ const ONBOARDING_STEPS: OnboardingStep[] = [
  * used to ask for a Hugging Face token between Blueprint and Install; gated Blueprints are
  * hidden there, so that step is gone and a save on it carries on to Install.
  */
-const RETIRED_STEPS: Partial<Record<string, OnboardingStep>> = {
+const RETIRED_STEPS: Partial<Record<string, FirstRunStep>> = {
   hf: "install",
 }
 
-/** Parse persisted onboarding JSON; invalid / unknown step → null. */
-export function parseOnboardingState(
+/** Parse persisted first-run JSON; invalid / unknown step → null. */
+export function parseFirstRunState(
   raw: string | null | undefined
-): OnboardingState | null {
+): FirstRunState | null {
   if (!raw?.trim()) return null
   try {
     const parsed = JSON.parse(raw) as { step?: unknown } & Partial<
-      Omit<OnboardingState, "step">
+      Omit<FirstRunState, "step">
     >
     if (typeof parsed.step !== "string") return null
-    const step = ONBOARDING_STEPS.find((s) => s === parsed.step)
+    const step = FIRST_RUN_STEPS.find((s) => s === parsed.step)
     const resumed = step ?? RETIRED_STEPS[parsed.step]
     if (!resumed) return null
     return {
@@ -107,8 +106,8 @@ export function parseOnboardingState(
   }
 }
 
-/** Persist onboarding wizard state as a settings string. */
-export function serializeOnboardingState(state: OnboardingState): string {
+/** Persist first-run wizard state as a settings string. */
+export function serializeFirstRunState(state: FirstRunState): string {
   return JSON.stringify(state)
 }
 
@@ -175,7 +174,7 @@ export function resolveFirstRunComplete(opts: {
     return { complete: true, migrate: false }
   }
   // Mid-wizard: the overlay saves its step on every move and clears it when done.
-  if (parseOnboardingState(settings?.[SETTING_ONBOARDING]) !== null) {
+  if (parseFirstRunState(settings?.[SETTING_FIRST_RUN_STATE]) !== null) {
     return { complete: false, migrate: false }
   }
   const comfy = runtimes?.find((r) => r.engine === "comfyui")
@@ -190,8 +189,8 @@ export function resolveFirstRunComplete(opts: {
  * (`null`, settings not read yet) never shows it; uninstalling Blueprints or a failed
  * ComfyUI start later never brings it back.
  */
-export function needsOnboarding(firstRunComplete: boolean | null): boolean {
-  if (forceOnboardingSpecs()) return true
+export function needsFirstRun(firstRunComplete: boolean | null): boolean {
+  if (forceFirstRunSpecs()) return true
   return firstRunComplete === false
 }
 
@@ -295,7 +294,7 @@ export function needsSpecsStep(opts: {
   specsBypassed: boolean
 }): boolean {
   if (opts.specsBypassed) return false
-  if (forceOnboardingSpecs()) return true
+  if (forceFirstRunSpecs()) return true
   return belowHardwareFloor(opts.specs, opts.gpu)
 }
 
@@ -303,7 +302,7 @@ export function needsSpecsStep(opts: {
 export function stepAfterStorage(
   gpu: GpuInfo | null,
   savedVendor: string | null | undefined
-): OnboardingStep {
+): FirstRunStep {
   return needsGpuStep(gpu, savedVendor) ? "gpu" : "blueprint"
 }
 
@@ -311,16 +310,16 @@ export function stepAfterStorage(
  * First-run order: Specs (if under min) → Storage → GPU (if needed) → Blueprint → Install.
  * Gated Blueprints stay out of the picker, so first-run never asks for a Hugging Face token.
  */
-export function resolveOnboardingStep(opts: {
-  persisted: OnboardingState | null
+export function resolveFirstRunStep(opts: {
+  persisted: FirstRunState | null
   gpu: GpuInfo | null
   savedVendor: string | null | undefined
   storageChosen: boolean
   specs: SystemSpecs | null
-}): OnboardingStep {
+}): FirstRunStep {
   const { persisted, gpu, savedVendor, storageChosen, specs } = opts
   // Force flag: re-show Hardware on each cold start (session Continue still works).
-  const specsBypassed = forceOnboardingSpecs()
+  const specsBypassed = forceFirstRunSpecs()
     ? false
     : Boolean(persisted?.specsBypassed)
   if (needsSpecsStep({ specs, gpu, specsBypassed })) return "specs"
@@ -340,7 +339,7 @@ export function resolveOnboardingStep(opts: {
 }
 
 /** Official image blueprints for first-run — gated (HF) packs are always hidden. */
-export function officialBlueprintsForOnboarding(
+export function officialBlueprintsForFirstRun(
   blueprints: Blueprint[]
 ): Blueprint[] {
   return blueprints.filter((bp) => {
@@ -365,7 +364,7 @@ export function partitionRecommended(
 } {
   const byId = new Map(blueprints.map((bp) => [bp.id, bp]))
   const recommended: Blueprint[] = []
-  for (const { id } of ONBOARDING_RECOMMENDED) {
+  for (const { id } of FIRST_RUN_RECOMMENDED) {
     const bp = byId.get(id)
     if (bp && blueprintVramFit(bp.minimumVramGb, vramGb) !== "needs-more") {
       recommended.push(bp)
@@ -380,7 +379,7 @@ export function partitionRecommended(
 
 /** Marketing blurb for a featured first-run Blueprint id. */
 export function recommendedBlurb(id: string): string | null {
-  return ONBOARDING_RECOMMENDED.find((r) => r.id === id)?.blurb ?? null
+  return FIRST_RUN_RECOMMENDED.find((r) => r.id === id)?.blurb ?? null
 }
 
 /** Display GB for Hardware copy; floors so 15.6GB cannot look like 16. */

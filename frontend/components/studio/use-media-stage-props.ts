@@ -17,6 +17,7 @@ import {
 } from "@/components/studio/selectors"
 import { useStudioSelector, useStudioStore } from "@/components/studio/store"
 import { readGenerateLane } from "@/lib/generate-lane"
+import { gallerySrc } from "@/lib/host"
 
 /** Stage store bindings: insets, live vs still src, lightbox (with stepping), and follow-live. */
 export function useMediaStageProps() {
@@ -33,9 +34,7 @@ export function useMediaStageProps() {
   const pendingPreviewSrc = useStudioStore((s) => s.pendingPreviewSrc)
   const enterFollowLive = useStudioStore((s) => s.enterFollowLive)
   const previewItem = useStudioSelector(selectPreviewItem)
-  const gallerySrc = useStudioStore((s) => s.gallerySrc)
   const promotePendingPreview = useStudioStore((s) => s.promotePendingPreview)
-  const sideRailWidth = useStudioStore((s) => s.SIDE_RAIL_WIDTH)
   const laneRunning = useStudioStore(
     (s) => readGenerateLane(s.jobQueue).state === "running"
   )
@@ -82,9 +81,7 @@ export function useMediaStageProps() {
     pendingPreviewSrc,
     enterFollowLive,
     previewItem,
-    gallerySrc,
     promotePendingPreview,
-    sideRailWidth,
     lightboxOpen,
     lightboxKey,
     setLightboxOpen,

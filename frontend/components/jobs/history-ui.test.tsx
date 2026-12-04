@@ -170,7 +170,7 @@ describe("HistoryRow", () => {
   it("renders glyph when no thumb", () => {
     render(
       <HistoryRow
-        item={hist({ kind: "prompt-tool", jobId: "no-thumb", updatedAt: 11 })}
+        item={hist({ kind: "prompt-tools", jobId: "no-thumb", updatedAt: 11 })}
         selected={false}
         onSelect={() => {}}
         onDelete={() => {}}
@@ -263,7 +263,7 @@ describe("HistoryDetail", () => {
         item={hist({
           jobId: "enhance-1",
           updatedAt: 100,
-          kind: "prompt-tool",
+          kind: "prompt-tools",
           summary: makeHistorySummary({
             isEnhance: true,
             inputPrompt: "in",
@@ -281,7 +281,7 @@ describe("HistoryDetail", () => {
         item={hist({
           jobId: "enhance-2",
           updatedAt: 101,
-          kind: "prompt-tool",
+          kind: "prompt-tools",
           summary: makeHistorySummary({
             isEnhance: true,
             inputPrompt: "in",
@@ -298,7 +298,7 @@ describe("HistoryDetail", () => {
         item={hist({
           jobId: "enhance-blank",
           updatedAt: 106,
-          kind: "prompt-tool",
+          kind: "prompt-tools",
           summary: makeHistorySummary({
             isEnhance: true,
             outputPrompt: "out",
@@ -316,7 +316,7 @@ describe("HistoryDetail", () => {
         item={hist({
           jobId: "i2p-1",
           updatedAt: 102,
-          kind: "prompt-tool",
+          kind: "prompt-tools",
           summary: makeHistorySummary({
             inputImagePath: "/in.png",
             outputPrompt: "from img",

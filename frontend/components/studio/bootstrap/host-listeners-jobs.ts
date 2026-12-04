@@ -75,7 +75,7 @@ export function registerJobListeners(
     onJobProgress((p) => {
       // Routed on the job's kind, not on the ids the tools hold: a Prompt Tools event
       // never reaches the generate lane, even before its tool knows the job id.
-      if (p.kind === "prompt-tool") {
+      if (p.kind === "prompt-tools") {
         getStore().handleToolJobProgress(p)
         return
       }

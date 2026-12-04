@@ -3,9 +3,9 @@ import { render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { DownloadJobView, DownloadSnapshot } from "@/lib/host"
 import {
-  OnboardingInstallProgress,
+  FirstRunInstallProgress,
   previewBlueprintSteps,
-} from "./onboarding-install-progress"
+} from "./first-run-install-progress"
 
 vi.mock("@/lib/host/blueprints", () => ({
   getBlueprint: vi.fn(),
@@ -111,7 +111,7 @@ describe("previewBlueprintSteps", () => {
   })
 })
 
-describe("OnboardingInstallProgress", () => {
+describe("FirstRunInstallProgress", () => {
   beforeEach(() => {
     vi.mocked(getBlueprint).mockReset()
     vi.mocked(getBlueprint).mockResolvedValue({
@@ -119,6 +119,7 @@ describe("OnboardingInstallProgress", () => {
       name: "Krea 2 Turbo",
       category: "image",
       description: "",
+      source: "official",
       runtime: "comfy",
       minimumVramGb: null,
       modelCount: 1,
@@ -185,7 +186,7 @@ describe("OnboardingInstallProgress", () => {
     })
 
     render(
-      <OnboardingInstallProgress
+      <FirstRunInstallProgress
         snapshot={snap({ active: blueprint, history: [runtime] })}
         blueprintId="krea2-turbo"
         comfyReady
@@ -255,7 +256,7 @@ describe("OnboardingInstallProgress", () => {
     })
 
     render(
-      <OnboardingInstallProgress
+      <FirstRunInstallProgress
         snapshot={snap({ active: runtime, paused: [], queued: [blueprint] })}
         blueprintId="krea2-turbo"
         comfyReady={false}
@@ -275,7 +276,7 @@ describe("OnboardingInstallProgress", () => {
 
   it("previews blueprint steps before the job is enqueued", async () => {
     render(
-      <OnboardingInstallProgress
+      <FirstRunInstallProgress
         snapshot={snap()}
         blueprintId="krea2-turbo"
         comfyReady={false}
@@ -296,7 +297,7 @@ describe("OnboardingInstallProgress", () => {
   it("falls back when blueprint detail fetch fails", async () => {
     vi.mocked(getBlueprint).mockRejectedValue(new Error("missing"))
     render(
-      <OnboardingInstallProgress
+      <FirstRunInstallProgress
         snapshot={snap()}
         blueprintId="krea2-turbo"
         comfyReady={false}
@@ -327,7 +328,7 @@ describe("OnboardingInstallProgress", () => {
       steps: [step({ id: "o", label: "Older run step", status: "error" })],
     })
     render(
-      <OnboardingInstallProgress
+      <FirstRunInstallProgress
         snapshot={snap({ history: [newest, older] })}
         blueprintId={null}
         comfyReady
@@ -343,7 +344,7 @@ describe("OnboardingInstallProgress", () => {
 
   it("falls back to done Comfy steps when runtime job is gone", async () => {
     render(
-      <OnboardingInstallProgress
+      <FirstRunInstallProgress
         snapshot={snap()}
         blueprintId="krea2-turbo"
         comfyReady
@@ -399,7 +400,7 @@ describe("OnboardingInstallProgress", () => {
     })
 
     render(
-      <OnboardingInstallProgress
+      <FirstRunInstallProgress
         snapshot={snap({ active: runtime })}
         blueprintId="krea2-turbo"
         comfyReady={false}
@@ -436,7 +437,7 @@ describe("OnboardingInstallProgress", () => {
     })
 
     render(
-      <OnboardingInstallProgress
+      <FirstRunInstallProgress
         snapshot={snap({ active: runtime })}
         blueprintId="krea2-turbo"
         comfyReady={false}
@@ -481,7 +482,7 @@ describe("OnboardingInstallProgress", () => {
     })
 
     const { container } = render(
-      <OnboardingInstallProgress
+      <FirstRunInstallProgress
         snapshot={snap({ active: blueprint, history: [runtimeDone] })}
         blueprintId="krea2-turbo"
         comfyReady
@@ -515,7 +516,7 @@ describe("OnboardingInstallProgress", () => {
     })
 
     const { container } = render(
-      <OnboardingInstallProgress
+      <FirstRunInstallProgress
         snapshot={snap({ active: runtime })}
         blueprintId="krea2-turbo"
         comfyReady={false}
@@ -548,7 +549,7 @@ describe("OnboardingInstallProgress", () => {
     })
 
     const { container } = render(
-      <OnboardingInstallProgress
+      <FirstRunInstallProgress
         snapshot={snap({ active: runtime })}
         blueprintId="krea2-turbo"
         comfyReady={false}
@@ -567,7 +568,7 @@ describe("OnboardingInstallProgress", () => {
   it("shows an install error alert and retry", () => {
     const onRetry = vi.fn()
     render(
-      <OnboardingInstallProgress
+      <FirstRunInstallProgress
         snapshot={snap({})}
         blueprintId="krea2-turbo"
         comfyReady={false}
@@ -588,7 +589,7 @@ describe("OnboardingInstallProgress", () => {
 
   it("hides retry when the parent footer owns it", () => {
     render(
-      <OnboardingInstallProgress
+      <FirstRunInstallProgress
         snapshot={snap({})}
         blueprintId="krea2-turbo"
         comfyReady={false}

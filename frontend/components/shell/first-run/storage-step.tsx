@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { OnboardingHostErrorAlert } from "@/components/shell/onboarding-error-alert"
+import { FirstRunHostErrorAlert } from "@/components/shell/first-run-error-alert"
 import { Button } from "@/components/ui/button"
 import {
   beginDataDirMove,
@@ -24,7 +24,7 @@ import {
 } from "@/lib/host"
 import { cn } from "@/lib/utils"
 import { OptionCard } from "./option-card"
-import { OnboardingStepFrame, useStageBusy } from "./step-frame"
+import { FirstRunStepFrame, useStageBusy } from "./step-frame"
 
 /** A failed folder pick or move: what was being done, and the host's error. */
 type StorageError = { title: string; error: unknown }
@@ -146,7 +146,7 @@ export function StorageStep({
   }
 
   return (
-    <OnboardingStepFrame
+    <FirstRunStepFrame
       step="storage"
       title="Choose data folder"
       onBack={onBack}
@@ -214,12 +214,12 @@ export function StorageStep({
           </p>
         ) : null}
         {error ? (
-          <OnboardingHostErrorAlert
+          <FirstRunHostErrorAlert
             error={error.error}
             fallbackTitle={error.title}
           />
         ) : null}
       </div>
-    </OnboardingStepFrame>
+    </FirstRunStepFrame>
   )
 }

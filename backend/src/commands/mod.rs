@@ -112,7 +112,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             prompts::save_prompt,
             prompts::unsave_prompt,
             prompts::forget_prompt,
-            prompt_tools::list_prompt_tool_weights,
+            prompt_tools::list_prompt_tools_weights,
             prompt_tools::ensure_prompt_tools_provider,
             downloads::ensure_download,
             downloads::list_downloads,

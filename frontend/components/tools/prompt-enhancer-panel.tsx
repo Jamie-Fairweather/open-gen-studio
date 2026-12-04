@@ -2,7 +2,7 @@
 
 import { useEffect } from "react"
 import { useStudioStore } from "@/components/studio/store"
-import { PromptToolPanel } from "@/components/tools/prompt-tool-panel"
+import { PromptToolsPanel } from "@/components/tools/prompt-tools-panel"
 import { ToolChipRow, ToolFieldLabel } from "@/components/tools/tool-shell"
 import { Textarea } from "@/components/ui/textarea"
 import { ENHANCE_MODES, STYLE_LOOKS } from "@/lib/prompt-tools"
@@ -36,7 +36,7 @@ export function PromptEnhancerPanel() {
   }, [])
 
   return (
-    <PromptToolPanel
+    <PromptToolsPanel
       tool="promptEnhance"
       title="Prompt Enhancer"
       description="Expand a short idea into a model-ready prompt."
@@ -84,6 +84,6 @@ export function PromptEnhancerPanel() {
         rows={10}
         className="min-h-48 resize-y"
       />
-    </PromptToolPanel>
+    </PromptToolsPanel>
   )
 }

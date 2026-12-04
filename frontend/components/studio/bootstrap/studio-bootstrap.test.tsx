@@ -18,16 +18,11 @@ const {
   flushPersistImageSession,
   flushPersistToolsSession,
   tabFromPath,
-  studioRefs,
   blueprintSession,
   unlistenClose,
 } = await vi.hoisted(async () => {
   const { makeBlueprintDetail } = await import("@/test/fixtures")
   const state: Record<string, unknown> = {}
-  const studioRefs = {
-    navigateTab: null as null | ((t: string) => void),
-    pushPath: null as null | ((p: string) => void),
-  }
   const blueprintSession = {
     suppressImagePersist: false,
     detailPrefetch: null as null | { id: string; promise: Promise<unknown> },
@@ -57,7 +52,6 @@ const {
     flushPersistToolsSession: vi.fn(),
     blueprintSession,
     tabFromPath: vi.fn(() => "image"),
-    studioRefs,
     unlistenClose: vi.fn(),
   }
 })
@@ -110,12 +104,12 @@ vi.mock("./startup-hydrate", () => ({
   tryMarkStartupHydrated: (...a: Parameters<typeof tryMarkStartupHydrated>) =>
     tryMarkStartupHydrated(...a),
 }))
-vi.mock("../studio-refs", () => ({ studioRefs }))
 vi.mock("./close-flush", () => ({
   registerCloseFlush: () => unlistenClose,
 }))
 
 import { StudioBootstrap } from "./studio-bootstrap"
+import { bindStudioRouter, pushStudioPath } from "../studio-router"
 import { makeBlueprintDetail } from "@/test/fixtures"
 
 describe("StudioBootstrap", () => {
@@ -142,8 +136,7 @@ describe("StudioBootstrap", () => {
     })
     blueprintSession.suppressImagePersist = false
     blueprintSession.detailPrefetch = null
-    studioRefs.navigateTab = null
-    studioRefs.pushPath = null
+    bindStudioRouter(null)
   })
 
   it("hydrates, syncs tab, loads blueprint, settings refresh", async () => {
@@ -160,13 +153,16 @@ describe("StudioBootstrap", () => {
     expect(applyLoadedBlueprintDetail).toHaveBeenCalled()
     expect(state.setSelectedGalleryId).toHaveBeenCalledWith(null)
 
-    studioRefs.navigateTab?.("creator")
-    expect(router.push).toHaveBeenCalledWith("/creator")
-    studioRefs.pushPath?.("/tools")
+    // Store actions change page through the router the bootstrap handed them.
+    pushStudioPath("/tools")
     expect(router.push).toHaveBeenCalledWith("/tools")
 
     tabFromPath.mockReturnValue("settings")
     unmount()
+    // Unmounted, it lets go of the router.
+    router.push.mockClear()
+    pushStudioPath("/video")
+    expect(router.push).not.toHaveBeenCalled()
     render(
       <StudioBootstrap>
         <span>ok</span>

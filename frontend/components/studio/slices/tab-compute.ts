@@ -17,7 +17,10 @@ export function computeTabBlueprints(
   return blueprints.filter((bp) => bp.category === category)
 }
 
-/** Mirrors StudioProvider's `activeSelectedId` - falls back to the first installed blueprint. */
+/**
+ * The Blueprint this tab works with: the selected one when it belongs to the tab, else the
+ * tab's first installed Blueprint, else its first one.
+ */
 export function computeActiveSelectedId(
   tabBlueprints: Blueprint[],
   selectedId: string | null
@@ -27,7 +30,7 @@ export function computeActiveSelectedId(
     : (tabBlueprints.find(isInstalled)?.id ?? tabBlueprints[0]?.id ?? null)
 }
 
-/** Mirrors StudioProvider's `activeDetail` - only valid when it matches the active selection. */
+/** The loaded detail, only while it is the active selection's (a stale one reads as null). */
 export function computeActiveDetail(
   detail: BlueprintDetail | null,
   activeSelectedId: string | null

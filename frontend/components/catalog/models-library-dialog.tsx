@@ -25,6 +25,7 @@ import {
   type UpscaleModelInfo,
 } from "@/lib/host"
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs"
+import { catalogOriginLabel } from "@/lib/blueprint-helpers"
 import { formatBytes } from "@/lib/format"
 import { createListenerScope } from "@/lib/host/listener-scope"
 import { notifyHostError } from "@/lib/host-error"
@@ -147,7 +148,7 @@ function ModelsLibraryBody({
                           {pack.name}
                         </p>
                         <p className="mt-0.5 text-2xs text-muted-foreground">
-                          {pack.source === "official" ? "Official" : "Mine"}
+                          {catalogOriginLabel(pack.source)}
                           {" · "}
                           {pack.variantsReady}/{pack.variantCount} files
                           {" · "}

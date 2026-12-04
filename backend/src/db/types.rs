@@ -115,7 +115,7 @@ pub enum JobKind {
     /// Image generation from a Blueprint.
     Generate,
     /// Image to Prompt or Prompt Enhancer.
-    PromptTool,
+    PromptTools,
     /// Upscale (and optionally refine) an image already in the gallery.
     Upscale,
 }
@@ -125,7 +125,7 @@ impl JobKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Generate => "generate",
-            Self::PromptTool => "prompt-tool",
+            Self::PromptTools => "prompt-tools",
             Self::Upscale => "upscale",
         }
     }
@@ -134,7 +134,7 @@ impl JobKind {
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "generate" => Some(Self::Generate),
-            "prompt-tool" => Some(Self::PromptTool),
+            "prompt-tools" => Some(Self::PromptTools),
             "upscale" => Some(Self::Upscale),
             _ => None,
         }
@@ -377,7 +377,7 @@ sql_text_enum!(DownloadStatus, total);
 
 /// What a download job installs (`download_jobs.kind`): one per `DownloadSpec` variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "kebab-case")]
 pub enum DownloadKind {
     /// An Official or user Blueprint's models and custom nodes.
     Blueprint,
@@ -398,7 +398,7 @@ impl DownloadKind {
             Self::Blueprint => "blueprint",
             Self::Lora => "lora",
             Self::Upscale => "upscale",
-            Self::PromptTools => "promptTools",
+            Self::PromptTools => "prompt-tools",
             Self::Runtime => "runtime",
         }
     }
@@ -409,7 +409,7 @@ impl DownloadKind {
             "blueprint" => Some(Self::Blueprint),
             "lora" => Some(Self::Lora),
             "upscale" => Some(Self::Upscale),
-            "promptTools" => Some(Self::PromptTools),
+            "prompt-tools" => Some(Self::PromptTools),
             "runtime" => Some(Self::Runtime),
             _ => None,
         }

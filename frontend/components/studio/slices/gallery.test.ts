@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { withErrorText } from "@/test/mocks/host-error"
 import type { HostFns } from "@/test/mocks/host"
 import { blueprintSession } from "@/lib/blueprint-session/state"
-import { studioRefs } from "../studio-refs"
 
 const host = vi.hoisted(() => ({
   parseGalleryRecipe: vi.fn<HostFns["parseGalleryRecipe"]>(() => null),
@@ -129,8 +128,6 @@ beforeEach(() => {
   vi.clearAllMocks()
   host.listGallery.mockImplementation(async () => page([]))
   blueprintSession.pendingRecipe = null
-  studioRefs.livePreviewSrc = "x"
-  studioRefs.pendingPreviewSrc = "y"
 })
 
 describe("gallery delete with undo", () => {

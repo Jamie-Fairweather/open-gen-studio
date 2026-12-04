@@ -6,6 +6,7 @@ use tauri::AppHandle;
 use tauri_specta::Event;
 
 use crate::download;
+use crate::ipc::CatalogOrigin;
 use crate::model_assets::{InstalledModels, KnownFile};
 use crate::model_uninstall::{PackFiles, PackRef};
 use crate::providers::{self, ProviderKind};
@@ -42,11 +43,8 @@ pub fn list_blueprints(app: &AppHandle, probe_remote: bool) -> Result<Vec<Bluepr
         if by_name != std::cmp::Ordering::Equal {
             return by_name;
         }
-        let by_source = match (a.source.as_str(), b.source.as_str()) {
-            ("user", "official") => std::cmp::Ordering::Less,
-            ("official", "user") => std::cmp::Ordering::Greater,
-            _ => std::cmp::Ordering::Equal,
-        };
+        // Mine before Official on a name tie.
+        let by_source = b.source.cmp(&a.source);
         by_source.then_with(|| a.id.cmp(&b.id))
     });
     Ok(merged)
@@ -104,7 +102,7 @@ pub(crate) fn pack_files(app: &AppHandle) -> Vec<PackFiles> {
 struct ListEntry {
     /// Id the rest of the app uses for this row (plain, or `official@<id>`).
     id: String,
-    source: &'static str,
+    source: CatalogOrigin,
     dir: PathBuf,
     manifest: ManifestFile,
 }
@@ -124,14 +122,14 @@ fn list_entries(
         };
         ListEntry {
             id,
-            source: "official",
+            source: CatalogOrigin::Official,
             dir,
             manifest,
         }
     });
     let user = user.into_iter().map(|(dir, manifest)| ListEntry {
         id: manifest.id.clone(),
-        source: "user",
+        source: CatalogOrigin::Mine,
         dir,
         manifest,
     });
@@ -357,7 +355,7 @@ fn read_blueprint(entry: ListEntry, installed: &InstalledModels, probe_remote: b
         description: manifest.description,
         arch: manifest.arch,
         runtime: manifest.runtime,
-        source: source.into(),
+        source,
         minimum_vram_gb: manifest.minimum_vram_gb,
         model_count: manifest.models.len() as u32,
         models_ready: models_ready as u32,
@@ -436,13 +434,13 @@ mod tests {
         let entries = list_entries(scan_root(&official), scan_root(&user));
         let mut rows: Vec<(String, &str, String)> = entries
             .iter()
-            .map(|e| (e.id.clone(), e.source, e.manifest.name.clone()))
+            .map(|e| (e.id.clone(), e.source.as_str(), e.manifest.name.clone()))
             .collect();
         rows.sort();
         assert_eq!(
             rows,
             vec![
-                ("flux-dev".into(), "user", "Flux Dev (Mine)".into()),
+                ("flux-dev".into(), "mine", "Flux Dev (Mine)".into()),
                 (
                     "official@flux-dev".into(),
                     "official",
@@ -505,7 +503,7 @@ mod tests {
             );
         }
         let shared = super::super::crud::locate_in(Some(&user), Some(&official), "shared").unwrap();
-        assert_eq!(shared.source, "official");
+        assert_eq!(shared.source, CatalogOrigin::Official);
         let _ = fs::remove_dir_all(&root);
     }
 }

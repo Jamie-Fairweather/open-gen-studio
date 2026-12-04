@@ -1,5 +1,5 @@
 import type { LoraStackEntry } from "@/lib/host"
-import { DEFAULT_UPSCALE_MODEL_ID } from "@/components/studio/slices/setting-keys"
+import { DEFAULT_UPSCALE_MODEL_ID } from "@/lib/setting-keys"
 import { clampBatchCount } from "@/lib/generate-lane/batch-count"
 import type { ImageSessionSource, ImageSessionV1 } from "./types"
 

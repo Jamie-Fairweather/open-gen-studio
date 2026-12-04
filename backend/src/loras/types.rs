@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+use crate::ipc::CatalogOrigin;
+
 /// One architecture's file of a LoRA pack, as stored in its `manifest.json`.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -104,8 +106,8 @@ pub struct LoraPack {
     pub id: String,
     pub name: String,
     pub description: String,
-    /// `"official"` | `"user"`
-    pub source: String,
+    /// Official or Mine.
+    pub source: CatalogOrigin,
     pub trigger_words: Vec<String>,
     pub default_strength: f64,
     pub strength_min: f64,
@@ -126,8 +128,8 @@ pub struct LoraPack {
 pub struct BrokenLoraPack {
     /// The pack's folder name (the id it would have).
     pub folder: String,
-    /// `"official"` | `"user"`
-    pub source: String,
+    /// Official or Mine.
+    pub source: CatalogOrigin,
     /// What is wrong with it, e.g. invalid JSON or an id that doesn't match the folder.
     pub reason: String,
 }

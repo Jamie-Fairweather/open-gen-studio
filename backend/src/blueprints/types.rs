@@ -2,6 +2,8 @@ use crate::media::MediaCategory;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+use crate::ipc::CatalogOrigin;
+
 /// What an Uninstall or Delete did with the pack's model files.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -32,8 +34,8 @@ pub struct Blueprint {
     /// Recipe architecture id (e.g. `flux`, `pony`).
     pub arch: String,
     pub runtime: String,
-    /// `"official"` | `"user"`
-    pub source: String,
+    /// Official or Mine.
+    pub source: CatalogOrigin,
     pub minimum_vram_gb: Option<u32>,
     pub model_count: u32,
     pub models_ready: u32,
@@ -168,9 +170,8 @@ pub struct BlueprintDetail {
     pub arch: String,
     #[serde(default)]
     pub capabilities: RecipeCapabilities,
-    /// `"official"` | `"user"`
-    #[serde(default)]
-    pub source: String,
+    /// Official or Mine.
+    pub source: CatalogOrigin,
     #[serde(default)]
     pub sampler: String,
     #[serde(default)]

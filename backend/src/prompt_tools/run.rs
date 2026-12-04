@@ -3,7 +3,7 @@
 use super::ensure::{check_tool_nodes_loaded, report_run, start_comfy};
 use super::io::stage_input_image;
 use super::types::{
-    provider_for_format, PromptFormat, PromptTarget, PromptToolResult, Provider,
+    provider_for_format, PromptFormat, PromptTarget, PromptToolsResult, Provider,
     RunImageToPromptArgs, RunPromptEnhanceArgs,
 };
 use super::workflows::{build_enhance_workflow, build_workflow, random_seed};
@@ -117,7 +117,7 @@ pub fn run_image_to_prompt(
     cancel: &CancelToken,
     args: &RunImageToPromptArgs,
     runtime: &RuntimeInstall,
-) -> Result<PromptToolResult, String> {
+) -> Result<PromptToolsResult, String> {
     let format = PromptFormat::from_str(&args.format)?;
     let target = PromptTarget::from_str(&args.target)?.resolve(args.arch.as_deref());
     let provider = provider_for_format(format);
@@ -158,7 +158,7 @@ pub fn run_image_to_prompt(
     report_run(app, job_id, JobStage::Run, "Freeing tool models from VRAM…");
     let _ = generate::free_vram(port);
 
-    Ok(PromptToolResult {
+    Ok(PromptToolsResult {
         prompt: text,
         negative: suggest_negative(target, format),
         provider: provider.id().into(),
@@ -181,7 +181,7 @@ pub fn run_prompt_enhance(
     cancel: &CancelToken,
     args: &RunPromptEnhanceArgs,
     runtime: &RuntimeInstall,
-) -> Result<PromptToolResult, String> {
+) -> Result<PromptToolsResult, String> {
     let prompt = args.prompt.trim();
     if prompt.is_empty() {
         return Err("Prompt is empty - use Image to Prompt or type an idea first".into());
@@ -222,7 +222,7 @@ pub fn run_prompt_enhance(
     report_run(app, job_id, JobStage::Run, "Freeing tool models from VRAM…");
     let _ = generate::free_vram(port);
 
-    Ok(PromptToolResult {
+    Ok(PromptToolsResult {
         prompt: text,
         negative: suggest_negative(target, PromptFormat::General),
         provider: Provider::QwenVl.id().into(),

@@ -1,5 +1,6 @@
 /** IPC DTOs from Rust (`bun run ipc:types`). Prefer these over importing bindings. */
 export type {
+  CatalogOrigin,
   Blueprint,
   BlueprintControl,
   BlueprintDetail,
@@ -57,12 +58,12 @@ export type {
   PageCursor,
   PinStatus,
   ProbeStage,
-  PromptToolResult,
+  PromptToolsResult,
   PromptToolsProgress,
   PromptToolsStage,
   PromptEntry,
   PromptList,
-  PromptToolWeightInfo,
+  PromptToolsWeightInfo,
   RecipeCapabilities,
   ResolvedModelUrl,
   RuntimeInstall,
@@ -114,9 +115,6 @@ export type GalleryRecipe = {
   /** The batch the image belongs to; null for a single image or an older row. */
   batch: GenerateBatch | null
 }
-
-/** Narrowing helper - IPC stores source as string. */
-export type BlueprintSource = "official" | "user"
 
 /** Selected LoRA for generate - host resolves id → filename for the blueprint arch. */
 export type LoraStackEntry = {

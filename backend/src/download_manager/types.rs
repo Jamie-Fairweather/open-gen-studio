@@ -24,7 +24,7 @@ pub enum DownloadSpec {
     #[serde(rename = "upscale")]
     Upscale { id: String },
     /// The Prompt Tools model, asked for by any of its tool provider ids.
-    #[serde(rename = "promptTools")]
+    #[serde(rename = "prompt-tools")]
     PromptTools { provider: String },
     /// The ComfyUI runtime.
     #[serde(rename = "runtime")]

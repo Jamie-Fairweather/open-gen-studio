@@ -17,7 +17,7 @@ export function upscaleIdOf(job: SpecJob): string | null {
 
 /** True when the download installs Prompt Tools (every tool shares one install job). */
 export function isPromptToolsJob(job: SpecJob): boolean {
-  return job.spec.kind === "promptTools"
+  return job.spec.kind === "prompt-tools"
 }
 
 /** Each of `jobs`' values from `pick`, skipping the jobs it gives null for. */

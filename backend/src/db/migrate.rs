@@ -361,6 +361,27 @@ const V13: &str = r#"
     CREATE INDEX gallery_items_category_idx ON gallery_items(category, created_at);
 "#;
 
+/// `user_version` 14: Prompt Tools has one spelling in stored kinds, `prompt-tools`, as its
+/// events, job keys and folders already had. GPU jobs said `prompt-tool` and download jobs
+/// `promptTools`; `JobKind` and `DownloadKind` now read only the new text.
+const V14: &str = r#"
+    UPDATE jobs SET kind = 'prompt-tools' WHERE kind = 'prompt-tool';
+    UPDATE download_jobs SET kind = 'prompt-tools' WHERE kind = 'promptTools';
+    UPDATE download_jobs
+      SET spec_json = json_set(spec_json, '$.kind', 'prompt-tools')
+      WHERE json_valid(spec_json) AND json_extract(spec_json, '$.kind') = 'promptTools';
+"#;
+
+/// `user_version` 15: the first-run wizard's saved place moves from `ui_onboarding_v1` to
+/// `ui_first_run_v1` (`SettingKey::FirstRunState`), so the app says first-run, never
+/// onboarding. The value is unchanged.
+const V15: &str = r#"
+    UPDATE settings SET key = 'ui_first_run_v1'
+      WHERE key = 'ui_onboarding_v1'
+        AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'ui_first_run_v1');
+    DELETE FROM settings WHERE key = 'ui_onboarding_v1';
+"#;
+
 /// Pass every non-null `table.column` text through `store`, writing back the ones it
 /// changes.
 fn store_column(
@@ -407,6 +428,8 @@ const MIGRATIONS: &[Step<'static>] = &[
     Step::Sql(V11),
     Step::Code(v12),
     Step::Sql(V13),
+    Step::Sql(V14),
+    Step::Sql(V15),
 ];
 
 impl Db {
@@ -458,6 +481,8 @@ fn newer_db_message(found: i64, latest: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::{DownloadKind, JobKind, SettingKey};
+    use crate::download_manager::DownloadSpec;
 
     /// The library folder the test DBs pretend to live in.
     fn lib() -> DataRoot {
@@ -618,7 +643,7 @@ mod tests {
             .unwrap();
         }
 
-        run_migrations(&conn, MIGRATIONS, &lib()).unwrap();
+        run_migrations(&conn, &MIGRATIONS[..8], &lib()).unwrap();
 
         let spec = |id: &str| -> Option<serde_json::Value> {
             conn.query_row(
@@ -980,6 +1005,90 @@ mod tests {
         )
         .unwrap();
         assert_eq!(category("plain"), "video");
+    }
+
+    #[test]
+    fn upgrade_to_v14_spells_prompt_tools_one_way() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn, &MIGRATIONS[..13], &lib()).unwrap();
+        conn.execute_batch(
+            r#"
+            INSERT INTO jobs (id, status, kind, params_json, created_at, updated_at) VALUES
+              ('p', 'completed', 'prompt-tool', '{"prompt":"x","mode":"expand"}', 1, 1),
+              ('g', 'completed', 'generate', '{"blueprintId":"b","values":{}}', 1, 1);
+            INSERT INTO download_jobs
+              (id, job_key, title, kind, status, created_at, updated_at, spec_json) VALUES
+              ('d', 'prompt-tools:qwen3-vl-8b', 'Prompt Tools', 'promptTools', 'done', 1, 1,
+               '{"kind":"promptTools","provider":"qwenvl"}'),
+              ('u', 'upscale:x', 'x', 'upscale', 'done', 1, 1, '{"kind":"upscale","id":"x"}');
+            "#,
+        )
+        .unwrap();
+
+        run_migrations(&conn, MIGRATIONS, &lib()).unwrap();
+
+        let q = |sql: &str| one(&conn, sql);
+        assert_eq!(q("SELECT kind FROM jobs WHERE id = 'p'"), "prompt-tools");
+        assert_eq!(q("SELECT kind FROM jobs WHERE id = 'g'"), "generate");
+        assert_eq!(
+            q("SELECT kind FROM download_jobs WHERE id = 'd'"),
+            "prompt-tools"
+        );
+        assert_eq!(
+            q("SELECT spec_json FROM download_jobs WHERE id = 'd'"),
+            r#"{"kind":"prompt-tools","provider":"qwenvl"}"#
+        );
+        assert_eq!(
+            q("SELECT spec_json FROM download_jobs WHERE id = 'u'"),
+            r#"{"kind":"upscale","id":"x"}"#
+        );
+        // What the app reads back parses into the typed kinds.
+        assert_eq!(
+            JobKind::parse(&q("SELECT kind FROM jobs WHERE id = 'p'")),
+            Some(JobKind::PromptTools)
+        );
+        assert_eq!(
+            DownloadKind::parse(&q("SELECT kind FROM download_jobs WHERE id = 'd'")),
+            Some(DownloadKind::PromptTools)
+        );
+        let spec: DownloadSpec =
+            serde_json::from_str(&q("SELECT spec_json FROM download_jobs WHERE id = 'd'")).unwrap();
+        assert_eq!(spec.kind(), DownloadKind::PromptTools);
+    }
+
+    #[test]
+    fn upgrade_to_v15_keeps_the_first_run_place_under_its_new_key() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn, &MIGRATIONS[..14], &lib()).unwrap();
+        conn.execute_batch(
+            r#"
+            INSERT INTO settings (key, value) VALUES
+              ('ui_onboarding_v1', '{"v":1,"step":"gpu"}'),
+              ('first_run_complete', '0');
+            "#,
+        )
+        .unwrap();
+
+        run_migrations(&conn, MIGRATIONS, &lib()).unwrap();
+
+        let q = |sql: &str| one(&conn, sql);
+        assert_eq!(
+            q("SELECT value FROM settings WHERE key = 'ui_first_run_v1'"),
+            r#"{"v":1,"step":"gpu"}"#
+        );
+        assert_eq!(
+            q("SELECT CAST(count(*) AS TEXT) FROM settings WHERE key = 'ui_onboarding_v1'"),
+            "0"
+        );
+        assert_eq!(
+            q("SELECT value FROM settings WHERE key = 'first_run_complete'"),
+            "0"
+        );
+        assert_eq!(
+            SettingKey::FirstRunState.as_str(),
+            "ui_first_run_v1",
+            "the key the screens read is the one the step wrote"
+        );
     }
 
     #[test]

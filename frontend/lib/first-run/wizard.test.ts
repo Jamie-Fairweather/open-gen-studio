@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { SystemSpecs } from "@/lib/host"
 import { makeGpuInfo } from "@/test/fixtures"
-import type { OnboardingState, OnboardingStep } from "./helpers"
+import type { FirstRunState, FirstRunStep } from "./helpers"
 import {
   firstRunBackStep,
   firstRunWizardTransition,
@@ -31,9 +31,9 @@ function ctx(partial: Partial<FirstRunWizardContext> = {}) {
 }
 
 function state(
-  step: OnboardingStep,
-  partial: Partial<OnboardingState> = {}
-): OnboardingState {
+  step: FirstRunStep,
+  partial: Partial<FirstRunState> = {}
+): FirstRunState {
   return { step, blueprintId: "krea2-turbo", specsBypassed: false, ...partial }
 }
 
@@ -42,7 +42,7 @@ const BACK: FirstRunWizardEvent = { type: "back" }
 const mixedGpu = makeGpuInfo({ needsVendorChoice: true })
 
 function next(
-  from: OnboardingState,
+  from: FirstRunState,
   event: FirstRunWizardEvent,
   context = ctx()
 ) {
@@ -139,7 +139,7 @@ describe("firstRunWizardTransition", () => {
 
 describe("firstRunBackStep", () => {
   it("matches what Back does", () => {
-    const steps: OnboardingStep[] = [
+    const steps: FirstRunStep[] = [
       "specs",
       "storage",
       "gpu",

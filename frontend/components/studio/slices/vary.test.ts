@@ -36,7 +36,9 @@ import { notifyError, notifyInfo, notifySuccess } from "@/lib/notify"
 import { IMG2IMG_DENOISE_DEFAULT } from "@/lib/vary"
 import { createTestStudioStore } from "@/test/create-test-store"
 import { makeGalleryItem, makeGalleryRecipe } from "@/test/fixtures"
-import { studioRefs } from "../studio-refs"
+import { bindStudioRouter } from "../studio-router"
+
+const push = vi.fn()
 
 /** A store ready to Generate with Blueprint `bp1` (detail as given). */
 function readyStore(detail: Record<string, unknown> = {}) {
@@ -64,7 +66,7 @@ function pngFile(name = "photo.png") {
 beforeEach(() => {
   vi.clearAllMocks()
   host.isTauri.mockReturnValue(true)
-  studioRefs.navigateTab = vi.fn()
+  bindStudioRouter({ push })
 })
 
 describe("Vary in the studio store", () => {
@@ -211,7 +213,7 @@ describe("Vary in the studio store", () => {
     const item = makeGalleryItem({ id: "g7", path: "C:/gallery/g7.png" })
     store.getState().handleVaryGalleryImage(item)
 
-    expect(studioRefs.navigateTab).toHaveBeenCalledWith("image")
+    expect(push).toHaveBeenCalledWith("/image")
     expect(store.getState().startImage).toEqual({
       path: "C:/gallery/g7.png",
       sourceId: "g7",

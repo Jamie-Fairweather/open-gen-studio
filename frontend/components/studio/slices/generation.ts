@@ -38,7 +38,6 @@ import {
   type GenerateStep,
 } from "@/lib/generate-lane"
 import type { StudioStore } from "../studio-store-types"
-import { studioRefs } from "../studio-refs"
 import {
   applySet,
   computeActiveSelectedId,
@@ -136,9 +135,6 @@ export const createGenerationSlice: StateCreator<
   [],
   GenerationSlice
 > = (set, get) => {
-  studioRefs.aspectId = "1:1"
-  studioRefs.sideLength = SIDE_LENGTH_DEFAULT
-
   return {
     prompt: "",
     aspectId: "1:1",
@@ -158,8 +154,6 @@ export const createGenerationSlice: StateCreator<
         nextAspectId,
         nextSideLength
       )
-      studioRefs.aspectId = nextAspectId
-      studioRefs.sideLength = nextSideLength
       set((s) => ({
         aspectId: nextAspectId,
         sideLength: nextSideLength,
@@ -170,8 +164,6 @@ export const createGenerationSlice: StateCreator<
     },
 
     clearLivePreview: () => {
-      studioRefs.livePreviewSrc = null
-      studioRefs.pendingPreviewSrc = null
       set({
         livePreviewSrc: null,
         pendingPreviewSrc: null,
@@ -184,23 +176,18 @@ export const createGenerationSlice: StateCreator<
       const next = `${gallerySrc(path)}?t=${Date.now()}`
       // Crossfade buffer only while the stage is following live; browsing
       // updates the ghost thumb immediately.
-      if (!get().followLive || !studioRefs.livePreviewSrc) {
-        studioRefs.livePreviewSrc = next
-        studioRefs.pendingPreviewSrc = null
+      if (!get().followLive || !get().livePreviewSrc) {
         set({ livePreviewSrc: next, pendingPreviewSrc: null })
         return
       }
-      studioRefs.pendingPreviewSrc = next
       set({ pendingPreviewSrc: next })
     },
 
     promotePendingPreview: (loaded) => {
-      studioRefs.livePreviewSrc = loaded
-      set({ livePreviewSrc: loaded })
-      if (studioRefs.pendingPreviewSrc === loaded) {
-        studioRefs.pendingPreviewSrc = null
-        set({ pendingPreviewSrc: null })
-      }
+      set((s) => ({
+        livePreviewSrc: loaded,
+        ...(s.pendingPreviewSrc === loaded ? { pendingPreviewSrc: null } : {}),
+      }))
     },
 
     enterFollowLive: () => {
@@ -479,20 +466,12 @@ export const createGenerationSlice: StateCreator<
       set((s) => ({ genStatus: applySet(s.genStatus, next) })),
 
     setAspectId: (next) => {
-      set((s) => {
-        const aspectId = applySet(s.aspectId, next)
-        studioRefs.aspectId = aspectId
-        return { aspectId }
-      })
+      set((s) => ({ aspectId: applySet(s.aspectId, next) }))
       schedulePersistImageSession()
     },
 
     setSideLength: (next) => {
-      set((s) => {
-        const sideLength = applySet(s.sideLength, next)
-        studioRefs.sideLength = sideLength
-        return { sideLength }
-      })
+      set((s) => ({ sideLength: applySet(s.sideLength, next) }))
       schedulePersistImageSession()
     },
   }

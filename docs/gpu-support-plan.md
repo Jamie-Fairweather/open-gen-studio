@@ -128,17 +128,17 @@ This is an **app** concern (which Comfy portable to install), not Comfy multi-GP
 
 ## Where it lives
 
-| File                                                                                                     | What it does                                                                                                         |
-| -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `backend/src/gpu/detect.rs`                                                                              | Enumerates adapters (WMI, DXGI, `nvidia-smi`) and merges them into one entry per card                                |
-| `backend/src/gpu/support.rs`                                                                             | Integrated vs discrete; flags cards no build can run; which vendor setup should use                                  |
-| `backend/src/gpu/portable.rs`                                                                            | NVIDIA modern vs cu126 choice and the saved GPU choice                                                               |
-| `backend/src/pins.rs`                                                                                    | `COMFY_NVIDIA_PORTABLE`, `COMFY_NVIDIA_CU126_PORTABLE`, `COMFY_AMD_PORTABLE`, `COMFY_INTEL_PORTABLE` (URL + SHA-256) |
-| `backend/src/comfy/install.rs`                                                                           | `effective_gpu_choice` + `resolve_portable_download`; archive names include the variant                              |
-| `backend/src/download_manager/catalog.rs`                                                                | Builds the runtime download from that resolve                                                                        |
-| `frontend/components/dialogs/gpu-vendor-dialog.tsx`, `frontend/components/shell/onboarding/gpu-step.tsx` | Mixed-vendor picker (first run and Settings)                                                                         |
-| `frontend/components/settings/settings-gpu-card.tsx`                                                     | Shows the chosen vendor and build; Change GPU…; force modern / cu126                                                 |
-| Settings keys                                                                                            | `gpu_vendor`, `nvidia_portable_override`, `gpu_nvidia_variant`, `gpu_nvidia_variant_card`                            |
+| File                                                                                                    | What it does                                                                                                         |
+| ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `backend/src/gpu/detect.rs`                                                                             | Enumerates adapters (WMI, DXGI, `nvidia-smi`) and merges them into one entry per card                                |
+| `backend/src/gpu/support.rs`                                                                            | Integrated vs discrete; flags cards no build can run; which vendor setup should use                                  |
+| `backend/src/gpu/portable.rs`                                                                           | NVIDIA modern vs cu126 choice and the saved GPU choice                                                               |
+| `backend/src/pins.rs`                                                                                   | `COMFY_NVIDIA_PORTABLE`, `COMFY_NVIDIA_CU126_PORTABLE`, `COMFY_AMD_PORTABLE`, `COMFY_INTEL_PORTABLE` (URL + SHA-256) |
+| `backend/src/comfy/install.rs`                                                                          | `effective_gpu_choice` + `resolve_portable_download`; archive names include the variant                              |
+| `backend/src/download_manager/catalog.rs`                                                               | Builds the runtime download from that resolve                                                                        |
+| `frontend/components/dialogs/gpu-vendor-dialog.tsx`, `frontend/components/shell/first-run/gpu-step.tsx` | Mixed-vendor picker (first run and Settings)                                                                         |
+| `frontend/components/settings/settings-gpu-card.tsx`                                                    | Shows the chosen vendor and build; Change GPU…; force modern / cu126                                                 |
+| Settings keys                                                                                           | `gpu_vendor`, `nvidia_portable_override`, `gpu_nvidia_variant`, `gpu_nvidia_variant_card`                            |
 
 The launch path (`comfy/process.rs`) is vendor-agnostic. Add a vendor flag (e.g. AMD cross-attention) only after hardware QA shows it is needed.
 

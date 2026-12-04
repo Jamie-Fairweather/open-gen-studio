@@ -69,7 +69,7 @@ vi.mock("./close-flush", () => ({ registerCloseFlush: () => () => {} }))
 
 import { SETTING_STUDIO_SESSION } from "@/components/studio/slices/helpers"
 import { useStudioStore } from "@/components/studio/store"
-import { studioRefs } from "@/components/studio/studio-refs"
+import { setStartupCatalogReady } from "./startup-hydrate"
 import { resetBlueprintSession } from "@/lib/blueprint-session/state"
 import { StudioBootstrap } from "./studio-bootstrap"
 
@@ -130,7 +130,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   useStudioStore.setState(initialStore, true)
   resetBlueprintSession()
-  studioRefs.startupCatalogReady = false
+  setStartupCatalogReady(false)
   nav.pathname = "/image"
 })
 

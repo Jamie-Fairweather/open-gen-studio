@@ -5,6 +5,7 @@ export type {
   BlueprintProbe,
   BlueprintProgress,
   BrokenLoraPack,
+  CatalogOrigin,
   ComfyStatus,
   ComfyUpdateCheck,
   DataDirInfo,
@@ -56,12 +57,12 @@ export type {
   PageCursor,
   PinStatus,
   ProbeStage,
-  PromptToolResult,
+  PromptToolsResult,
   PromptToolsProgress,
   PromptToolsStage,
   PromptEntry,
   PromptList,
-  PromptToolWeightInfo,
+  PromptToolsWeightInfo,
   RecipeCapabilities,
   ResolvedModelUrl,
   RuntimeInstall,
@@ -80,7 +81,6 @@ export type {
   StudioTab,
   ToolsHandoff,
   GalleryRecipe,
-  BlueprintSource,
   LoraStackEntry,
 } from "./host/types"
 
@@ -220,7 +220,7 @@ export {
 } from "./host/downloads"
 
 export {
-  listPromptToolWeights,
+  listPromptToolsWeights,
   ensurePromptToolsProvider,
   saveTempToolImage,
   pasteToolImage,

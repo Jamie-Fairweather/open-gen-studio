@@ -200,7 +200,7 @@ export const createRefineSlice: StateCreator<
 
   beginPromptToolsInstall: async (provider = "qwenvl") => {
     try {
-      await startCatalogInstall({ kind: "promptTools", provider }, catalogHost)
+      await startCatalogInstall({ kind: "prompt-tools", provider }, catalogHost)
     } catch (e) {
       notifyHostError(e, "Prompt Tools install failed")
       throw e

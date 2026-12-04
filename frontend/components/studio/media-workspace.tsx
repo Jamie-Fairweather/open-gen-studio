@@ -16,7 +16,7 @@ import {
   VariationsGrid,
 } from "@/components/workspace"
 import { Button } from "@/components/ui/button"
-import { SideRailHandle } from "@/components/shell"
+import { SIDE_RAIL_WIDTH, SideRailHandle } from "@/components/shell"
 import { MediaStage } from "@/components/studio/media-stage"
 import { useAdvancedRailProps } from "@/components/studio/use-advanced-rail-props"
 import { useGalleryRailProps } from "@/components/studio/use-gallery-rail-props"
@@ -24,7 +24,12 @@ import { useMediaStageProps } from "@/components/studio/use-media-stage-props"
 import { useRailsFitWindow } from "@/components/studio/use-rails-fit-window"
 import { StudioGenerationStatus } from "@/components/studio/generation-status"
 import { isRecipeArch } from "@/lib/arch"
-import { listGalleryBlueprints, parseGalleryRecipe } from "@/lib/host"
+import { isInstalled } from "@/lib/blueprint-helpers"
+import {
+  gallerySrc,
+  listGalleryBlueprints,
+  parseGalleryRecipe,
+} from "@/lib/host"
 import { imageInfo } from "@/lib/image-info"
 
 /** Stage, prompt bar, and side rails for a media route. The tab comes from the store, which reads it from the pathname. */
@@ -68,7 +73,7 @@ export function MediaWorkspace() {
               slots={stage.batchSlots}
               selectedId={stage.selectedGalleryId}
               livePreviewSrc={stage.livePreviewSrc ?? stage.pendingPreviewSrc}
-              srcFor={stage.gallerySrc}
+              srcFor={gallerySrc}
               tileWidth={stage.stageDims.width}
               tileHeight={stage.stageDims.height}
               onSelectImage={stage.showVariation}
@@ -80,9 +85,7 @@ export function MediaWorkspace() {
               livePreviewSrc={stage.livePreviewSrc}
               pendingPreviewSrc={stage.pendingPreviewSrc}
               previewSrc={
-                stage.previewItem
-                  ? stage.gallerySrc(stage.previewItem.path)
-                  : null
+                stage.previewItem ? gallerySrc(stage.previewItem.path) : null
               }
               stageWidth={stage.stageDims.width}
               stageHeight={stage.stageDims.height}
@@ -119,7 +122,7 @@ export function MediaWorkspace() {
           <SideRailHandle
             side="left"
             open={advanced.open}
-            offset={stage.sideRailWidth}
+            offset={SIDE_RAIL_WIDTH}
             count={activeLoraStack.length}
             icon={<SlidersHorizontalIcon className="size-3.5 opacity-90" />}
             onClick={() => advanced.setOpen(!advanced.open)}
@@ -153,9 +156,7 @@ export function MediaWorkspace() {
                 // The begin…Install actions show their own failures.
                 advanced.beginLoraInstall(id, arch).catch(() => {})
               }}
-              showInstallHint={Boolean(
-                selected && !advanced.isInstalled(selected)
-              )}
+              showInstallHint={Boolean(selected && !isInstalled(selected))}
               showRefine={studioTab === "image"}
               upscaleEnabled={advanced.upscaleEnabled}
               onUpscaleEnabledChange={advanced.setUpscaleEnabled}
@@ -196,7 +197,7 @@ export function MediaWorkspace() {
                   ? {
                       arch: activeArch,
                       imageSrc: controlNet.controlImage
-                        ? stage.gallerySrc(controlNet.controlImage.path)
+                        ? gallerySrc(controlNet.controlImage.path)
                         : null,
                       controlType: controlNet.controlType,
                       onControlTypeChange: controlNet.setControlType,
@@ -225,7 +226,7 @@ export function MediaWorkspace() {
           <SideRailHandle
             side="right"
             open={gallery.open}
-            offset={stage.sideRailWidth}
+            offset={SIDE_RAIL_WIDTH}
             count={gallery.total}
             icon={<ImagesIcon className="size-3.5 opacity-90" />}
             onClick={() => gallery.setOpen(!gallery.open)}

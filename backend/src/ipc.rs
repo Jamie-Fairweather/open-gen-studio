@@ -8,10 +8,36 @@
 //! and kind fields are enums here and string unions in TypeScript.
 
 use crate::db::{GalleryItem, Job, JobKind, JobStatus, PageCursor, RuntimeInstall};
-use crate::prompt_tools::PromptToolResult;
+use crate::prompt_tools::PromptToolsResult;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri_specta::Event;
+
+/// Where a Catalog row (a Blueprint or a LoRA pack) comes from, shown as its origin pill.
+/// Mine rows live in the library's `user` folder: that folder name is the only place the
+/// app still says "user" for them.
+///
+/// Ordered Official before Mine (the order a sort by this field gives).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum CatalogOrigin {
+    /// Ships with the app (the `official` folder).
+    Official,
+    /// Made or added by the user (the `user` folder).
+    Mine,
+}
+
+impl CatalogOrigin {
+    /// The text the screens get (`official` or `mine`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Official => "official",
+            Self::Mine => "mine",
+        }
+    }
+}
 
 /// What a `jobs://progress` event reports about a GPU job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -71,7 +97,7 @@ pub struct JobProgress {
     pub text: Option<String>,
     /// Structured prompt-tools result (enhance / image-to-prompt).
     #[serde(default)]
-    pub result: Option<PromptToolResult>,
+    pub result: Option<PromptToolsResult>,
 }
 
 impl JobProgress {
@@ -623,20 +649,25 @@ mod wire_tests {
             text(json!(crate::app_paths::DataDirStage::Copying)),
             "copying"
         );
-        assert_eq!(text(json!(JobKind::PromptTool)), "prompt-tool");
+        assert_eq!(text(json!(JobKind::PromptTools)), "prompt-tools");
+        // The origin pill: the screens say Mine, never the `user` folder name.
+        for origin in [CatalogOrigin::Official, CatalogOrigin::Mine] {
+            assert_eq!(text(json!(origin)), origin.as_str());
+        }
+        assert_eq!(CatalogOrigin::Mine.as_str(), "mine");
     }
 
     #[test]
     fn job_progress_says_which_pipeline_the_job_runs() {
         let p = JobProgress::new(
             "j1",
-            JobKind::PromptTool,
+            JobKind::PromptTools,
             JobStage::Run,
             "Enhancing prompt…",
         );
         let v = json!(p);
         assert_eq!(v["jobId"], "j1");
-        assert_eq!(v["kind"], "prompt-tool");
+        assert_eq!(v["kind"], "prompt-tools");
         assert_eq!(v["stage"], "run");
         assert_eq!(
             json!(JobProgress::new(

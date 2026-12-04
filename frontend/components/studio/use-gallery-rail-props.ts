@@ -34,6 +34,8 @@ export function useGalleryRailProps() {
       onFavorite: s.handleFavoriteGalleryItems,
       onDeleteMany: s.handleDeleteGalleryItems,
       onExport: s.handleExportGalleryItems,
+      onSaveAs: s.handleSaveGalleryItemAs,
+      onDragOut: s.handleDragOutGalleryItems,
       category: s.studioTab,
     }))
   )

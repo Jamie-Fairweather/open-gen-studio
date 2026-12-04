@@ -38,6 +38,8 @@ commands.allow = [
   "set_gallery_favorite",
   "list_gallery_blueprints",
   "export_gallery_items",
+  "save_gallery_item_as",
+  "start_gallery_drag",
   "reveal_gallery_item",
   "copy_gallery_image_to_clipboard",
   "detect_gpu",

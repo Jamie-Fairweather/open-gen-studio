@@ -592,3 +592,55 @@ describe("GalleryPanel search and filters", () => {
     })
   })
 })
+
+describe("GalleryPanel save as and drag-out", () => {
+  /** Fire `dragstart` on a tile; returns whether the webview's own drag was cancelled. */
+  function dragTile(tile: HTMLElement) {
+    const drag = new Event("dragstart", { bubbles: true, cancelable: true })
+    act(() => {
+      tile.dispatchEvent(drag)
+    })
+    return drag.defaultPrevented
+  }
+
+  it("saves one image from its tile", () => {
+    const onSaveAs = vi.fn()
+    render(panel(rows(2), { onSaveAs }))
+    fireEvent.click(screen.getAllByRole("button", { name: "Save as" })[1]!)
+    expect(onSaveAs).toHaveBeenCalledWith("g1")
+  })
+
+  it("has no Save as button without the action", () => {
+    render(panel(rows(2)))
+    expect(screen.queryByRole("button", { name: "Save as" })).toBeNull()
+  })
+
+  it("drags a tile out alone, cancelling the webview's own drag", () => {
+    const onDragOut = vi.fn()
+    const { container } = render(panel(rows(3), { onDragOut }))
+    const tile = tileButtons(container)[2]!
+    expect(tile).toHaveAttribute("draggable", "true")
+    expect(dragTile(tile)).toBe(true)
+    expect(onDragOut).toHaveBeenCalledWith(["g2"])
+  })
+
+  it("drags every pick along when a picked tile is dragged", () => {
+    const onDragOut = vi.fn()
+    const { container } = render(panel(rows(4), bulk({ onDragOut })))
+    fireEvent.click(tileButtons(container)[3]!, { ctrlKey: true })
+    fireEvent.click(tileButtons(container)[1]!, { ctrlKey: true })
+
+    dragTile(tileButtons(container)[3]!)
+    expect(onDragOut).toHaveBeenLastCalledWith(["g1", "g3"])
+    // A tile outside the picks still goes alone.
+    dragTile(tileButtons(container)[0]!)
+    expect(onDragOut).toHaveBeenLastCalledWith(["g0"])
+  })
+
+  it("tiles are not draggable without drag-out", () => {
+    const { container } = render(panel(rows(2)))
+    const tile = tileButtons(container)[0]!
+    expect(tile).not.toHaveAttribute("draggable")
+    expect(dragTile(tile)).toBe(false)
+  })
+})

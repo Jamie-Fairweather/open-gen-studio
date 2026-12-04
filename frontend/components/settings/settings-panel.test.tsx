@@ -17,7 +17,10 @@ import {
   SETTING_GPU_VENDOR,
   SETTING_NVIDIA_PORTABLE_OVERRIDE,
 } from "@/components/studio/slices/helpers"
-import { SETTING_NOTIFY_WHEN_DONE } from "@/components/studio/slices/setting-keys"
+import {
+  SETTING_EXPORT_PARAMETERS,
+  SETTING_NOTIFY_WHEN_DONE,
+} from "@/components/studio/slices/setting-keys"
 
 const host = vi.hoisted(() => ({
   isTauri: vi.fn(() => false),
@@ -505,6 +508,25 @@ describe("SettingsPanel", () => {
     const reread = await screen.findByRole("switch", {
       name: "Notify me when work finishes",
     })
+    await waitFor(() => expect(reread).not.toBeChecked())
+  })
+
+  it("turns the prompt and settings in saved images off and reads it back", async () => {
+    const user = userEvent.setup()
+    host.isTauri.mockReturnValue(true)
+    const name = "Add prompt and settings to saved images"
+    const { unmount } = render(<SettingsPanel {...props()} />)
+    const toggle = await screen.findByRole("switch", { name })
+    await waitFor(() => expect(toggle).toBeEnabled())
+    expect(toggle).toBeChecked()
+    await user.click(toggle)
+    expect(host.setSetting).toHaveBeenCalledWith(SETTING_EXPORT_PARAMETERS, "0")
+    await waitFor(() => expect(toggle).not.toBeChecked())
+    unmount()
+
+    host.listSettings.mockResolvedValue({ [SETTING_EXPORT_PARAMETERS]: "0" })
+    render(<SettingsPanel {...props()} />)
+    const reread = await screen.findByRole("switch", { name })
     await waitFor(() => expect(reread).not.toBeChecked())
   })
 

@@ -236,6 +236,8 @@ export function MediaWorkspace() {
             onFavorite={gallery.onFavorite}
             onDeleteMany={gallery.onDeleteMany}
             onExport={gallery.onExport}
+            onSaveAs={gallery.onSaveAs}
+            onDragOut={gallery.onDragOut}
             showLive={stage.showLiveGhost}
             livePreviewSrc={stage.livePreviewSrc ?? stage.pendingPreviewSrc}
             followLive={stage.followLive}

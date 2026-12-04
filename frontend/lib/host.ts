@@ -94,6 +94,8 @@ export {
   setGalleryFavorite,
   listGalleryBlueprints,
   exportGalleryItems,
+  saveGalleryItemAs,
+  startGalleryDrag,
   revealGalleryItem,
   copyGalleryImageToClipboard,
 } from "./host/gallery"

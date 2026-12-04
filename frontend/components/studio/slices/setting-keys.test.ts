@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import {
   DEFAULT_UPSCALE_MODEL_ID,
   SETTING_ADVANCED_OPEN,
+  SETTING_EXPORT_PARAMETERS,
   SETTING_GALLERY_OPEN,
   SETTING_GPU_VENDOR,
   SETTING_NOTIFY_WHEN_DONE,
@@ -20,5 +21,6 @@ describe("setting keys", () => {
     expect(SETTING_ADVANCED_OPEN).toBe("ui_advanced_open")
     expect(SETTING_STUDIO_SESSION).toBe("ui_studio_session_v1")
     expect(SETTING_NOTIFY_WHEN_DONE).toBe("notify_when_done")
+    expect(SETTING_EXPORT_PARAMETERS).toBe("export_parameters")
   })
 })

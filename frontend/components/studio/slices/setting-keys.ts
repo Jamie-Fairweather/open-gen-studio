@@ -14,3 +14,9 @@ export const SETTING_STUDIO_SESSION =
   "ui_studio_session_v1" satisfies SettingKey
 /** `0` turns off the OS notification when work finishes in the background; on by default. */
 export const SETTING_NOTIFY_WHEN_DONE = "notify_when_done" satisfies SettingKey
+/**
+ * `0` stops Export, Save as and drag-out from writing the prompt and settings into PNG
+ * copies (A1111-style `parameters` text); on by default.
+ */
+export const SETTING_EXPORT_PARAMETERS =
+  "export_parameters" satisfies SettingKey

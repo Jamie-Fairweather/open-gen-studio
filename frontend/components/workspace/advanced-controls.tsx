@@ -30,15 +30,29 @@ import { isNumberControl, normalizeControlNumber } from "@/lib/control-values"
 import { notifySuccess } from "@/lib/notify"
 import { cn } from "@/lib/utils"
 
-/** Slider range for a sampling control whose definition carries none. */
-type SliderRange = { min: number; max: number; step: number }
+/** Sampling controls drawn as sliders, in this order. */
+const SAMPLING_SLIDER_IDS = ["steps", "cfg", "guidance"] as const
 
-/** Sampling controls drawn as sliders, with a range used only if Rust sent none. */
-const SAMPLING_SLIDERS: Record<string, SliderRange> = {
-  steps: { min: 1, max: 50, step: 1 },
-  cfg: { min: 1, max: 20, step: 0.1 },
-  cfg_scale: { min: 1, max: 20, step: 0.1 },
-  guidance: { min: 1, max: 10, step: 0.1 },
+/** A control with its full slider range, all of it from Rust. */
+type RangedControl = BlueprintControl & {
+  min: number
+  max: number
+  step: number
+}
+
+/**
+ * Whether `control` is a sampling slider. Its range must come whole from Rust
+ * (`recipe::controls::number_range`, the same one that checks values before a run),
+ * so the slider never offers a value the Blueprint refuses or hides its own default.
+ * A control without one is shown as a plain number field.
+ */
+function isSamplingSlider(control: BlueprintControl): control is RangedControl {
+  return (
+    (SAMPLING_SLIDER_IDS as readonly string[]).includes(control.id) &&
+    control.min != null &&
+    control.max != null &&
+    control.step != null
+  )
 }
 
 /** Decimal places a step implies: 1 → 0, 0.1 → 1, 0.05 → 2. */
@@ -133,11 +147,11 @@ export function AdvancedControls({
 }: AdvancedControlsProps) {
   const idPrefix = useId()
   const seedControl = controls.find((c) => c.id === "seed")
-  const sliderControls = Object.keys(SAMPLING_SLIDERS)
-    .map((id) => controls.find((c) => c.id === id))
-    .filter((c): c is BlueprintControl => c != null)
+  const sliderControls = SAMPLING_SLIDER_IDS.map((id) =>
+    controls.find((c) => c.id === id)
+  ).filter((c): c is RangedControl => c != null && isSamplingSlider(c))
   const otherControls = controls.filter(
-    (c) => c.id !== "seed" && !Object.hasOwn(SAMPLING_SLIDERS, c.id)
+    (c) => c.id !== "seed" && !isSamplingSlider(c)
   )
 
   /** Store a number control's value, clamped to its range; junk or empty restores the default. */
@@ -237,14 +251,10 @@ export function AdvancedControls({
     )
   }
 
-  function renderSliderControl(control: BlueprintControl) {
-    const fallback = SAMPLING_SLIDERS[control.id]
-    const min = control.min ?? fallback.min
-    const max = control.max ?? fallback.max
-    const step = control.step ?? fallback.step
+  function renderSliderControl(control: RangedControl) {
+    const { min, max, step } = control
     // Stored values are clamped to this same range, so the slider shows what is sent.
-    const ranged: BlueprintControl = { ...control, min, max }
-    const value = normalizeControlNumber(ranged, controlValues[control.id])
+    const value = normalizeControlNumber(control, controlValues[control.id])
     const label = control.label || control.id
     const display = String(Number(value.toFixed(stepDecimals(step))))
     return (
@@ -265,7 +275,7 @@ export function AdvancedControls({
           onValueChange={(nextValue) => {
             const next = Array.isArray(nextValue) ? nextValue[0] : nextValue
             if (typeof next !== "number") return
-            setNumber(ranged, next)
+            setNumber(control, next)
           }}
         />
       </div>

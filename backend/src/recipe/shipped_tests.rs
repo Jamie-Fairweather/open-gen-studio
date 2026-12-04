@@ -176,6 +176,50 @@ fn a_shared_file_has_one_url_and_one_hash() {
 }
 
 #[test]
+fn every_shipped_default_fits_its_generate_slider() {
+    // The Generate rail draws Steps, CFG and Guidance from these same controls, and
+    // `check_values` refuses anything outside them, so a pack default past the range
+    // could not be sent as is (Krea 2 RAW's 52 steps were once over a fixed 50).
+    for id in shipped_ids() {
+        let manifest = load(&id);
+        for control in synthetic_controls(&manifest) {
+            let (Some(min), Some(max)) = (control.min, control.max) else {
+                continue;
+            };
+            let name = format!("{id}: {}", control.id);
+            let default = control
+                .default
+                .as_ref()
+                .and_then(Value::as_f64)
+                .unwrap_or_else(|| panic!("{name} has no number default"));
+            // The pack's own value is the one shown, not silently swapped for the arch's.
+            if let Some(own) = manifest.defaults.get(&control.id) {
+                assert_eq!(own.as_f64(), Some(default), "{name}: pack default dropped");
+            }
+            assert!(
+                (min..=max).contains(&default),
+                "{name}: default {default} is outside {min}..={max}"
+            );
+            if control.integer {
+                assert_eq!(default.fract(), 0.0, "{name}: {default} is not whole");
+            }
+            if ["steps", "cfg", "guidance"].contains(&control.id.as_str()) {
+                assert!(
+                    default < max,
+                    "{name}: default {default} sits at the slider's top ({max})"
+                );
+            }
+        }
+        // What the Studio sends for a freshly opened pack passes the run-time check.
+        assert_eq!(
+            super::check_values(&manifest, &ui_values(&manifest)),
+            Ok(()),
+            "{id}"
+        );
+    }
+}
+
+#[test]
 fn every_shipped_blueprint_compiles_to_a_valid_graph() {
     for id in shipped_ids() {
         let manifest = load(&id);

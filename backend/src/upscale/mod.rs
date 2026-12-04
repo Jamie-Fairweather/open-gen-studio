@@ -21,5 +21,5 @@ pub use types::{
     UpscaleCompileOpts, UpscaleKind, UpscaleModelInfo, UpscaleRequest, DEFAULT_UPSCALE_ID,
     SUPIR_SDXL_FILENAME,
 };
-pub(crate) use uninstall::{installed_models, supir_node_left_over, SUPIR_NODE_ID};
-pub use uninstall::{uninstall_model, uninstall_supir_node};
+pub(crate) use uninstall::{installed_models, supir_node_left_over, SUPIR_NODE_ID, USDU_NODE_ID};
+pub use uninstall::{uninstall_model, uninstall_supir_node, uninstall_usdu};

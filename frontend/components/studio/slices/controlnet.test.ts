@@ -22,6 +22,19 @@ const host = await vi.hoisted(async () => {
       }> => ({ status: "queued", jobId: "d1", message: null })
     ),
     uninstallCatalogRow: vi.fn(async () => ({ removed: 0, failed: [] })),
+    listCustomNodes: vi.fn(async (): Promise<unknown[]> => []),
+    providerTokenStatus: vi.fn(async () => ({
+      huggingface: false,
+      civitai: false,
+      huggingfaceEnvVar: null as string | null,
+      civitaiEnvVar: null,
+      huggingfaceError: null,
+      civitaiError: null,
+    })),
+    setProviderToken: vi.fn(async () => "verified"),
+    checkHfAccess: vi.fn(async (urls: string[]): Promise<string[]> =>
+      urls.map(() => "unknown")
+    ),
   }
 })
 
@@ -342,6 +355,129 @@ describe("ControlNet in the studio store", () => {
       "Couldn't list the ControlNet downloads",
       { id: "control-image" }
     )
+  })
+
+  it("asks for the Hugging Face token and the terms before a gated model downloads", async () => {
+    const fileUrl =
+      "https://huggingface.co/stabilityai/stable-diffusion-3.5-controlnets/resolve/0ef9/sd3.5_large_controlnet_canny.safetensors"
+    const store = readyStore("sd3.5")
+    store.setState({
+      controlModelsCatalog: [
+        makeControlModel({
+          id: "sd35-large-canny",
+          name: "SD 3.5 Large Canny",
+          family: "sd3.5",
+          gatedUrls: [fileUrl],
+        }),
+      ],
+    })
+
+    // No token: the token dialog opens and nothing is queued.
+    await store.getState().beginControlModelInstall("sd35-large-canny")
+    expect(host.ensureDownload).not.toHaveBeenCalled()
+    expect(store.getState().hfTokenDialogOpen).toBe(true)
+    expect(store.getState().pendingInstall).toEqual({
+      kind: "control-model",
+      id: "sd35-large-canny",
+    })
+    expect(store.getState().pendingControlModelIds).toEqual([])
+
+    // The token is saved; Hugging Face says the terms aren't accepted yet.
+    const withToken = {
+      huggingface: true,
+      civitai: false,
+      huggingfaceEnvVar: null,
+      civitaiEnvVar: null,
+      huggingfaceError: null,
+      civitaiError: null,
+    }
+    // Read again by each confirm's gate check.
+    host.providerTokenStatus
+      .mockResolvedValueOnce(withToken)
+      .mockResolvedValueOnce(withToken)
+    host.checkHfAccess.mockResolvedValueOnce(["termsNotAccepted"])
+    await store.getState().handleHfTokenDialogConfirm("hf_token")
+    expect(host.checkHfAccess).toHaveBeenCalledWith([fileUrl])
+    expect(store.getState().hfTokenDialogOpen).toBe(false)
+    expect(store.getState().gatedModelDialogOpen).toBe(true)
+    expect(store.getState().gatedModelRepos).toEqual([
+      expect.objectContaining({
+        id: "stabilityai/stable-diffusion-3.5-controlnets",
+      }),
+    ])
+    expect(host.ensureDownload).not.toHaveBeenCalled()
+
+    // Accepted: the confirm resumes the same install.
+    host.checkHfAccess.mockResolvedValueOnce(["granted"])
+    await store.getState().handleGatedModelDialogConfirm()
+    expect(host.ensureDownload).toHaveBeenCalledWith({
+      kind: "control-model",
+      id: "sd35-large-canny",
+    })
+    expect(store.getState().gatedModelDialogOpen).toBe(false)
+    expect(store.getState().pendingInstall).toBeNull()
+    expect(store.getState().pendingControlModelIds).toEqual([
+      "sd35-large-canny",
+    ])
+  })
+
+  it("checks a gated model the Studio hasn't listed yet (a Retry from Downloads)", async () => {
+    const store = readyStore("flux")
+    host.listControlModels.mockResolvedValueOnce([
+      makeControlModel({
+        id: "style-flux-redux",
+        gatedUrls: [
+          "https://huggingface.co/black-forest-labs/FLUX.1-Redux-dev/resolve/11de/flux1-redux-dev.safetensors",
+        ],
+      }),
+    ])
+    await store.getState().beginControlModelInstall("style-flux-redux")
+    expect(host.listControlModels).toHaveBeenCalled()
+    expect(store.getState().hfTokenDialogOpen).toBe(true)
+    expect(host.ensureDownload).not.toHaveBeenCalled()
+
+    // Cancel forgets it.
+    store.getState().dismissInstallGate()
+    expect(store.getState().pendingInstall).toBeNull()
+  })
+
+  it("lists the first-use custom nodes and uninstalls one", async () => {
+    const store = readyStore()
+    const aux = {
+      id: "controlnet_aux",
+      name: "ControlNet preprocessors",
+      installed: true,
+    }
+    host.listCustomNodes.mockResolvedValueOnce([aux])
+    await store.getState().loadCustomNodes()
+    expect(store.getState().customNodes).toEqual([aux])
+
+    host.uninstallCatalogRow.mockResolvedValueOnce({ removed: 1, failed: [] })
+    host.listCustomNodes.mockResolvedValueOnce([{ ...aux, installed: false }])
+    await store.getState().beginCustomNodeUninstall("controlnet_aux")
+    expect(host.uninstallCatalogRow).toHaveBeenCalledWith({
+      kind: "custom-node",
+      id: "controlnet_aux",
+    })
+    expect(notifySuccess).toHaveBeenCalled()
+    expect(store.getState().customNodes?.[0]?.installed).toBe(false)
+
+    // Refused while a queued job uses it: said, and the list is read again.
+    host.uninstallCatalogRow.mockRejectedValueOnce(
+      new Error("ControlNet preprocessors is used by a job in the queue.")
+    )
+    host.listCustomNodes.mockResolvedValueOnce([aux])
+    await store.getState().beginCustomNodeUninstall("controlnet_aux")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      expect.any(Error),
+      "Couldn't uninstall ControlNet preprocessors"
+    )
+    expect(store.getState().customNodes).toEqual([aux])
+
+    // A failed listing keeps the last one.
+    host.listCustomNodes.mockRejectedValueOnce(new Error("disk"))
+    await store.getState().loadCustomNodes()
+    expect(store.getState().customNodes).toEqual([aux])
   })
 
   it("uninstalls a catalog row and lists both again", async () => {

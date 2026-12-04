@@ -18,7 +18,17 @@ export type CatalogRow = DownloadSpec
  */
 export type PendingInstall = Extract<
   CatalogRow,
-  { kind: "blueprint" } | { kind: "lora" }
+  { kind: "blueprint" } | { kind: "lora" } | { kind: "control-model" }
+>
+
+/**
+ * A Catalog row whose files can come from gated Hugging Face repos, so its install asks
+ * for a token and the repos' terms first: a Blueprint, or a ControlNet or style reference
+ * model.
+ */
+export type HfGatedInstall = Extract<
+  PendingInstall,
+  { kind: "blueprint" } | { kind: "control-model" }
 >
 
 /** A gated Hugging Face repo plus one of its files, used to check access. */
@@ -49,6 +59,12 @@ export type BlueprintGate = {
   requiresCivitaiToken?: boolean
 }
 
+/** What a ControlNet or style reference model's install must ask for first. */
+export type ControlModelGate = {
+  /** Download links of its files from gated Hugging Face repos; empty when none are. */
+  gatedUrls: readonly string[]
+}
+
 /** Catalog row plus token / gated-terms state for `planCatalogInstall`. */
 export type PlanCatalogInstallInput = {
   row: CatalogRow
@@ -61,6 +77,8 @@ export type PlanCatalogInstallInput = {
   /** First-run already collected or skipped tokens. */
   tokensAlreadyDecided?: boolean
   blueprint?: BlueprintGate | null
+  /** For a `control-model` row: its catalog entry's gated files. */
+  controlModel?: ControlModelGate | null
   loraUrl?: string
   collectGatedRepos?: (id: string) => Promise<GatedRepo[]>
   /** Access for each repo (same order), checked with the token downloads will use. */

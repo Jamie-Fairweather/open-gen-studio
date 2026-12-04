@@ -13,8 +13,8 @@ use crate::generate::types::ComfyImageRef;
 use crate::generate::wait::{connect_comfy_ws, wait_for_outputs};
 use crate::gpu_jobs::CancelToken;
 use crate::ipc::{
-    GalleryAdded, GalleryMetadata, GenerateBatch, GenerateParams, JobProgress, JobStage,
-    UpscaleUpdated, GALLERY_METADATA_VERSION,
+    CustomNodesUpdated, GalleryAdded, GalleryMetadata, GenerateBatch, GenerateParams, JobProgress,
+    JobStage, UpscaleUpdated, GALLERY_METADATA_VERSION,
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -128,9 +128,12 @@ fn ensure_workflow_extensions(app: &AppHandle, job: &Job, workflow: &Value) -> R
             _ => crate::upscale::ensure_pinned_node(app, id)?,
         }
         // Refine's card for the node reads installed now. Only Ultimate SD Upscale and SUPIR
-        // are upscale rows: Prompt Tools reads its state from the download queue.
+        // are upscale rows; the preprocessors and IP-Adapter are custom-node rows (their
+        // panels offer Uninstall). Prompt Tools reads its state from the download queue.
         if matches!(id, "usdu" | "supir") {
             let _ = UpscaleUpdated(id.into()).emit(app);
+        } else if crate::control_models::custom_node(id).is_ok() {
+            let _ = CustomNodesUpdated(id.into()).emit(app);
         }
     }
     Ok(())

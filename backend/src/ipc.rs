@@ -164,6 +164,12 @@ pub struct LorasUpdated(pub String);
 #[tauri_specta(event_name = "upscale://updated")]
 pub struct UpscaleUpdated(pub String);
 
+/// `custom-nodes://updated` payload: the pin id of a custom node ControlNet or style
+/// reference uses (`controlnet_aux`, `ipadapter`) that was installed or removed.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+#[tauri_specta(event_name = "custom-nodes://updated")]
+pub struct CustomNodesUpdated(pub String);
+
 /// `blueprints://updated` payload: the id of a Blueprint that was installed, saved or removed.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 #[tauri_specta(event_name = "blueprints://updated")]

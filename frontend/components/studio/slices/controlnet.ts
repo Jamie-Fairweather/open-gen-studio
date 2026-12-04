@@ -19,11 +19,13 @@ import {
   installComfyui,
   isTauri,
   listControlModels,
+  listCustomNodes,
   listModelFiles,
   openModelsDir,
   saveTempToolImage,
   uninstallCatalogRow,
   type ControlModelInfo,
+  type CustomNodeInfo,
   type GalleryItem,
 } from "@/lib/host"
 import { imageFileProblem } from "@/lib/host/raw-image"
@@ -41,9 +43,10 @@ const catalogHost = {
 
 /**
  * ControlNet for the studio store: the control image that steers the next
- * Generate, what it shows, the ControlNet model and its strength, and the
- * catalog of ControlNet and style reference models to install with one click.
- * Kept for this session only: an upload it names is deleted at launch.
+ * Generate, what it shows, the ControlNet model and its strength, the catalog
+ * of ControlNet and style reference models to install with one click, and the
+ * custom nodes those install on first use. Kept for this session only: an
+ * upload it names is deleted at launch.
  */
 export type ControlNetSlice = {
   /** The image the next Generate is steered by, or null for none. */
@@ -72,6 +75,11 @@ export type ControlNetSlice = {
   /** Catalog ids clicked for install before the download queue shows them. */
   pendingControlModelIds: string[]
   /**
+   * The custom nodes ControlNet and style reference install on first use (the
+   * preprocessors, IP-Adapter) and whether each is on disk; null until listed.
+   */
+  customNodes: CustomNodeInfo[] | null
+  /**
    * Steer with `image`, or with nothing (null). An upload it replaces is
    * deleted, unless a queued job still reads it; a gallery image never is.
    */
@@ -99,10 +107,17 @@ export type ControlNetSlice = {
   /** List the catalog's ControlNet and style reference models again. */
   loadControlModels: () => Promise<void>
   /**
-   * Queue the download of catalog row `id`. The lists reload when its job
-   * ends; a failure shows a toast.
+   * Install catalog row `id`: the Hugging Face token and gated-terms dialogs
+   * come first when its files need them (SD 3.5 ControlNets, Flux Redux), and
+   * a confirm there resumes it. The lists reload when its job ends; a failure
+   * shows a toast.
    */
   beginControlModelInstall: (id: string) => Promise<void>
+  /**
+   * Queue the download of catalog row `id` without the token and terms gates
+   * (they already passed). A failure shows a toast.
+   */
+  startControlModelInstall: (id: string) => Promise<void>
   /**
    * Catalog row `id` changed on disk (its download job ended, however it ended,
    * or Storage uninstalled it): it is no longer pending, and both lists load again.
@@ -110,6 +125,15 @@ export type ControlNetSlice = {
   refreshControlModels: (id: string) => Promise<void>
   /** Uninstall catalog row `id`, say what happened, and list both again. */
   beginControlModelUninstall: (id: string) => Promise<void>
+  /** List the custom nodes again; a failure keeps the last list (with a toast). */
+  loadCustomNodes: () => Promise<void>
+  /** Queue the install of custom node `id` (a Retry from Downloads); a failure shows a toast. */
+  beginCustomNodeInstall: (id: string) => Promise<void>
+  /**
+   * Uninstall custom node `id` and say what happened (refused while a queued
+   * job runs it). The list reloads on `custom-nodes://updated`, and here too.
+   */
+  beginCustomNodeUninstall: (id: string) => Promise<void>
   /** Open the shared models folder, where ControlNet files go in `controlnet`. */
   openControlNetModelsFolder: () => Promise<void>
 }
@@ -129,6 +153,7 @@ export const createControlNetSlice: StateCreator<
   controlNetModels: null,
   controlModelsCatalog: null,
   pendingControlModelIds: [],
+  customNodes: null,
 
   setControlImage: (image) => {
     const was = get().controlImage
@@ -230,6 +255,22 @@ export const createControlNetSlice: StateCreator<
   },
 
   beginControlModelInstall: async (id) => {
+    // Busy while the gates check: the Hugging Face access check can take a moment.
+    set((s) => ({
+      pendingControlModelIds: addPendingId(s.pendingControlModelIds, id),
+    }))
+    const go = await get().checkInstallGates({ kind: "control-model", id })
+    if (!go) {
+      // A dialog opened (its confirm resumes the install) or the check failed.
+      set((s) => ({
+        pendingControlModelIds: dropPendingId(s.pendingControlModelIds, id),
+      }))
+      return
+    }
+    await get().startControlModelInstall(id)
+  },
+
+  startControlModelInstall: async (id) => {
     set((s) => ({
       pendingControlModelIds: addPendingId(s.pendingControlModelIds, id),
     }))
@@ -272,6 +313,42 @@ export const createControlNetSlice: StateCreator<
     }
     // Whatever went, both lists say so now. Each load shows its own failure.
     await Promise.all([get().loadControlModels(), get().loadControlNetModels()])
+  },
+
+  loadCustomNodes: async () => {
+    if (!isTauri()) {
+      set({ customNodes: [] })
+      return
+    }
+    try {
+      set({ customNodes: await listCustomNodes() })
+    } catch (e) {
+      set({ customNodes: get().customNodes ?? [] })
+      notifyHostError(e, "Couldn't check the ControlNet add-ons", {
+        id: CONTROL_IMAGE_TOAST_ID,
+      })
+    }
+  },
+
+  beginCustomNodeInstall: async (id) => {
+    try {
+      await startCatalogInstall({ kind: "custom-node", id }, catalogHost)
+    } catch (e) {
+      const name = get().customNodes?.find((n) => n.id === id)?.name ?? id
+      notifyHostError(e, `Couldn't install ${name}`)
+    }
+  },
+
+  beginCustomNodeUninstall: async (id) => {
+    const name = get().customNodes?.find((n) => n.id === id)?.name ?? id
+    try {
+      const summary = await uninstallCatalogRow({ kind: "custom-node", id })
+      notifyUninstallSummary(name, summary)
+    } catch (e) {
+      notifyHostError(e, `Couldn't uninstall ${name}`)
+    }
+    // Whatever went, the panels say so now. The load shows its own failure.
+    await get().loadCustomNodes()
   },
 
   openControlNetModelsFolder: async () => {

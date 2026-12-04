@@ -221,6 +221,7 @@ export function makeControlModel(
     controlTypes: ["canny"],
     styleReference: null,
     filename: "union.safetensors",
+    gatedUrls: [],
     ready: false,
     ...partial,
   }

@@ -4,6 +4,7 @@ import {
   catalogGatePatch,
   CLOSED_INSTALL_GATE,
   collectGatedRepos,
+  gatedReposFromUrls,
   notifyUninstallSummary,
   parseAcceptedRepos,
   planCatalogInstall,
@@ -12,7 +13,9 @@ import {
   tokenStatusFrom,
   withAcceptedRepos,
   withoutAcceptedRepos,
+  type HfGatedInstall,
   type PendingInstall,
+  type PlanCatalogInstallInput,
 } from "@/lib/catalog-install"
 import {
   checkHfAccess,
@@ -20,6 +23,7 @@ import {
   ensureDownload,
   getBlueprint,
   installComfyui,
+  listControlModels,
   listSettings,
   providerTokenStatus,
   setProviderToken,
@@ -129,6 +133,17 @@ export type SettingsSlice = {
   handleHfTokenDialogConfirm: (token: string) => Promise<void>
   handleCivitaiTokenDialogConfirm: (token: string) => Promise<void>
   /**
+   * Run the token and gated-terms gates for a Blueprint or a ControlNet / style reference
+   * model, in order. True when it may be queued; false when a dialog opened (the row then
+   * waits as `pendingInstall`, and a confirm resumes it) or the check failed (with a toast).
+   * `stillWanted` is asked once the checks are back: false (the user cancelled meanwhile)
+   * stops there without queueing or opening a dialog.
+   */
+  checkInstallGates: (
+    row: HfGatedInstall,
+    stillWanted?: () => boolean
+  ) => Promise<boolean>
+  /**
    * Queue a Blueprint download. A failure shows a toast unless `notify` is false (for
    * callers that show the error themselves), and is always returned.
    */
@@ -191,25 +206,46 @@ export const createSettingsSlice: StateCreator<
   }
 
   /**
-   * Run the token / gated-terms gates for a Blueprint. True when it may be queued; false
-   * when a dialog opened (the Blueprint then waits as `pendingInstall`) or the check failed.
-   * `stillWanted` is asked once the checks are back: false (the user cancelled meanwhile)
-   * stops here without queueing or opening a dialog.
+   * What the planner needs to know about `row`: a Blueprint's token flags and where its
+   * gated repos come from, or a catalog model's gated files (listed again when the Studio
+   * hasn't listed the catalog yet, e.g. a Retry from Downloads).
    */
+  async function gateFacts(
+    row: HfGatedInstall
+  ): Promise<
+    Pick<
+      PlanCatalogInstallInput,
+      "blueprint" | "controlModel" | "collectGatedRepos"
+    >
+  > {
+    if (row.kind === "blueprint") {
+      return {
+        blueprint: get().blueprints.find((b) => b.id === row.id),
+        collectGatedRepos: (blueprintId) =>
+          collectGatedRepos(blueprintId, getBlueprint),
+      }
+    }
+    const listed = get().controlModelsCatalog ?? (await listControlModels())
+    const gatedUrls = listed.find((m) => m.id === row.id)?.gatedUrls ?? []
+    return {
+      controlModel: { gatedUrls },
+      collectGatedRepos: async () => gatedReposFromUrls(gatedUrls),
+    }
+  }
+
+  /** See {@link SettingsSlice.checkInstallGates}. */
   async function ensureInstallGates(
-    id: string,
+    row: HfGatedInstall,
     stillWanted: () => boolean = () => true
   ): Promise<boolean> {
     try {
       const status = await refreshStatus()
       const accepted = await loadAcceptedRepos()
       const plan = await planCatalogInstall({
-        row: { kind: "blueprint", id },
+        row,
         tokens: tokenStatusFrom(status),
         acceptedRepos: accepted,
-        blueprint: get().blueprints.find((b) => b.id === id),
-        collectGatedRepos: (blueprintId) =>
-          collectGatedRepos(blueprintId, getBlueprint),
+        ...(await gateFacts(row)),
         checkGatedAccess: (repos) =>
           checkHfAccess(repos.map((repo) => repo.fileUrl)),
       })
@@ -233,10 +269,17 @@ export const createSettingsSlice: StateCreator<
           "Hugging Face token"
         )
       }
-      set(catalogGatePatch(need, { kind: "blueprint", id }))
+      // A new row object: `continuePendingInstall` tells a gate that opened again from
+      // the one it resumed by identity.
+      set(catalogGatePatch(need, { ...row }))
       return false
     } catch (e) {
-      notifyHostError(e, "Couldn't check what this Blueprint needs")
+      notifyHostError(
+        e,
+        row.kind === "blueprint"
+          ? "Couldn't check what this Blueprint needs"
+          : "Couldn't check what this model needs"
+      )
       return false
     }
   }
@@ -295,14 +338,16 @@ export const createSettingsSlice: StateCreator<
       // dialog keeps its state; a gate that still blocks swaps in a new row
       // object, and Cancel clears it.
       const stillWaiting = () => get().pendingInstall === pending
-      if (pending.kind === "blueprint") {
-        if (await ensureInstallGates(pending.id, stillWaiting)) {
-          set(CLOSED_INSTALL_GATE)
-          await get().requestBlueprintInstall(pending.id)
-          return
-        }
-      } else {
+      if (pending.kind === "lora") {
         await get().beginLoraInstall(pending.id, pending.arch)
+      } else if (await ensureInstallGates(pending, stillWaiting)) {
+        set(CLOSED_INSTALL_GATE)
+        if (pending.kind === "blueprint") {
+          await get().requestBlueprintInstall(pending.id)
+        } else {
+          await get().startControlModelInstall(pending.id)
+        }
+        return
       }
       // Queued or failed (already reported): no dialog left to show.
       if (stillWaiting()) set(CLOSED_INSTALL_GATE)
@@ -424,9 +469,12 @@ export const createSettingsSlice: StateCreator<
     },
 
     handleInstallBlueprint: async (id) => {
-      if (!(await ensureInstallGates(id))) return
+      if (!(await ensureInstallGates({ kind: "blueprint", id }))) return
       await get().requestBlueprintInstall(id)
     },
+
+    checkInstallGates: (row, stillWanted) =>
+      ensureInstallGates(row, stillWanted),
 
     handleUninstallBlueprint: async (id) => {
       try {

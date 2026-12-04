@@ -292,6 +292,12 @@ export const commands = {
    */
   listControlModels: () =>
     __TAURI_INVOKE<ControlModelInfo[]>("list_control_models"),
+  /**
+   *  The custom nodes ControlNet and style reference install on first use (the preprocessors,
+   *  IP-Adapter), each with whether it is on disk. Uninstall goes through
+   *  `uninstall_catalog_row` with a `custom-node` spec.
+   */
+  listCustomNodes: () => __TAURI_INVOKE<CustomNodeInfo[]>("list_custom_nodes"),
   listModelFiles: () => __TAURI_INVOKE<ModelFileEntry[]>("list_model_files"),
   openModelsDir: () => __TAURI_INVOKE<string>("open_models_dir"),
   getBlueprint: (id: string) =>
@@ -398,9 +404,10 @@ export const commands = {
   ) => __TAURI_INVOKE<EnsureResult>("ensure_download", { spec, opts }),
   /**
    *  Remove what the Catalog row `spec` installed that nothing else needs: an upscale model
-   *  (and SUPIR's node with the last SUPIR model), the SUPIR node on its own, or the Prompt
-   *  Tools model. Blueprints and LoRAs work too, though their screens have their own
-   *  commands. Refused for the ComfyUI runtime and Ultimate SD Upscale.
+   *  (and SUPIR's node with the last SUPIR model), the SUPIR node on its own, Ultimate SD
+   *  Upscale, a ControlNet or style reference model, the ControlNet preprocessors or
+   *  IP-Adapter node, or the Prompt Tools model. Blueprints and LoRAs work too, though their
+   *  screens have their own commands. Refused for the ComfyUI runtime.
    */
   uninstallCatalogRow: (spec: DownloadSpec) =>
     __TAURI_INVOKE<UninstallSummary>("uninstall_catalog_row", { spec }),
@@ -447,6 +454,7 @@ export const events = {
   blueprintsSizes: makeEvent<BlueprintSizes>("blueprints://sizes"),
   blueprintsUpdated: makeEvent<BlueprintsUpdated>("blueprints://updated"),
   catalogProgress: makeEvent<CatalogProgress>("catalog://progress"),
+  customNodesUpdated: makeEvent<CustomNodesUpdated>("custom-nodes://updated"),
   dataDirCloseBlocked: makeEvent<DataDirCloseBlocked>(
     "data-dir://close-blocked"
   ),
@@ -888,6 +896,11 @@ export type ControlModelInfo = {
   styleReference: StyleReference | null
   /**  ControlNet only: its file in the `controlnet` folder, as the model picker names it. */
   filename: string | null
+  /**
+   *  Download links of its files from gated Hugging Face repos. Install asks for a token
+   *  and the repos' terms first when there are any.
+   */
+  gatedUrls: string[]
   /**  Every file is installed. */
   ready: boolean
 }
@@ -940,6 +953,24 @@ export type ControlType =
   | "lineart"
   /**  The picture itself, for tile and blur ControlNets. */
   | "tile"
+
+/**  One custom node as the Studio shows it. */
+export type CustomNodeInfo = {
+  /**  Pin id; `{ kind: "custom-node", id }` is its Catalog row. */
+  id: string
+  name: string
+  /**
+   *  Its folder is in ComfyUI's `custom_nodes`, so Uninstall has something to remove
+   *  (also when an install stopped part way).
+   */
+  installed: boolean
+}
+
+/**
+ *  `custom-nodes://updated` payload: the pin id of a custom node ControlNet or style
+ *  reference uses (`controlnet_aux`, `ipadapter`) that was installed or removed.
+ */
+export type CustomNodesUpdated = string
 
 /**  `data-dir://close-blocked` payload: why closing the window was refused (a move is running). */
 export type DataDirCloseBlocked = string
@@ -1017,6 +1048,8 @@ export type DownloadKind =
   | "upscale"
   /**  A ControlNet model or a style reference's models. */
   | "control-model"
+  /**  A custom node ControlNet or style reference installs on first use. */
+  | "custom-node"
   /**  The Prompt Tools model and its Python packages. */
   | "prompt-tools"
   /**  The ComfyUI runtime. */
@@ -1073,6 +1106,11 @@ export type DownloadSpec =
   | { kind: "upscale"; id: string }
   /**  A ControlNet model or a style reference's models, by catalog id. */
   | { kind: "control-model"; id: string }
+  /**
+   *  A custom node that ControlNet or style reference installs on first use, by its pin
+   *  id (`controlnet_aux`, `ipadapter`).
+   */
+  | { kind: "custom-node"; id: string }
   /**  The Prompt Tools model, asked for by any of its tool provider ids. */
   | { kind: "prompt-tools"; provider: string }
   /**  The ComfyUI runtime. */
@@ -2186,8 +2224,8 @@ export type StorageCleanup = {
 }
 
 /**
- *  An installed upscaler, the SUPIR node or the Prompt Tools model, which Storage offers to
- *  uninstall (see the module docs).
+ *  An installed upscaler, ControlNet or style reference model, optional custom node or the
+ *  Prompt Tools model, which Storage offers to uninstall (see the module docs).
  */
 export type StorageExtra = {
   /**  Its Catalog row; `uninstall_catalog_row` removes it. */
@@ -2212,8 +2250,9 @@ export type StorageReport = {
   /**  What can be freed now; only kinds with something to free. */
   cleanups: StorageCleanup[]
   /**
-   *  Installed upscalers, a left-over SUPIR node and the Prompt Tools model, each with
-   *  its own Uninstall.
+   *  Installed upscalers, ControlNet and style reference models, optional custom nodes
+   *  (a left-over SUPIR node, Ultimate SD Upscale, the ControlNet preprocessors,
+   *  IP-Adapter) and the Prompt Tools model, each with its own Uninstall.
    */
   extras: StorageExtra[]
   /**  Every place "Remove all app data" deletes from. */

@@ -3,16 +3,18 @@ export type {
   CatalogGatePatch,
   CatalogInstallHost,
   CatalogRow,
+  ControlModelGate,
   DownloadSnapshotLike,
   GatedRepo,
   GateNeed,
+  HfGatedInstall,
   PendingInstall,
   PlanCatalogInstallInput,
   PlanCatalogInstallResult,
   SpecJob,
   TokenStatus,
 } from "./types"
-export { collectGatedRepos } from "./gated-repos"
+export { collectGatedRepos, gatedReposFromUrls } from "./gated-repos"
 export { isCivitaiUrl, planCatalogInstall, tokenStatusFrom } from "./plan"
 export { startCatalogInstall, type CatalogInstallResult } from "./start"
 export { notifyUninstallSummary, uninstallToastDescription } from "./uninstall"

@@ -843,7 +843,7 @@ export type DataDirStage =
   | "copying"
   /**  Checking the copied files. */
   | "verifying"
-  /**  Rewriting saved paths and pointing the app at the new folder. */
+  /**  Pointing the app at the new folder. */
   | "switching"
   /**  Removing the old copy. */
   | "cleaning"

@@ -148,7 +148,6 @@ describe("session-persist", () => {
       loraStack: [{ id: "a", strength: 1 }],
       imageToPrompt: {
         imagePath: "/img.png",
-        previewUrl: "/prev.png",
         negative: "bad",
       },
       promptEnhance: { negative: "neg" },
@@ -173,7 +172,6 @@ describe("session-persist", () => {
       selectedGalleryId: null,
       imageToPrompt: {
         imagePath: null,
-        previewUrl: null,
         negative: null,
       },
       promptEnhance: { negative: null },

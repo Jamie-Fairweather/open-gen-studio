@@ -17,17 +17,44 @@ fn gallery_root(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// If `stored` is missing, the same file under `gallery_root`: first by its path below a
+/// `gallery` folder, then by its name. A row that still names a folder the library is no
+/// longer in (saved whole by an older build, or moved by hand) finds its image again.
+fn remap_gallery_file(stored: &str, gallery_root: &Path) -> Option<PathBuf> {
+    let stored_path = PathBuf::from(stored);
+    if stored_path.is_file() {
+        return None;
+    }
+    let normalized = stored.replace('\\', "/");
+    if let Some(idx) = normalized.rfind("/gallery/") {
+        let rel = &normalized[idx + "/gallery/".len()..];
+        if !rel.is_empty() {
+            let candidate = gallery_root.join(rel);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    if let Some(name) = stored_path.file_name() {
+        let candidate = gallery_root.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 fn repair_stale_gallery_paths(app: &AppHandle, items: &mut [GalleryItem]) -> Result<(), String> {
     let root = gallery_root(app)?;
     let mut updates: Vec<(String, String, Option<String>)> = Vec::new();
     for item in items.iter_mut() {
         let mut changed = false;
-        if let Some(next) = crate::db::remap_gallery_file(&item.path, &root) {
+        if let Some(next) = remap_gallery_file(&item.path, &root) {
             item.path = next.to_string_lossy().into_owned();
             changed = true;
         }
         if let Some(thumb) = item.thumbnail_path.clone() {
-            if let Some(next) = crate::db::remap_gallery_file(&thumb, &root) {
+            if let Some(next) = remap_gallery_file(&thumb, &root) {
                 item.thumbnail_path = Some(next.to_string_lossy().into_owned());
                 changed = true;
             }
@@ -616,6 +643,22 @@ fn copy_image_to_clipboard(app: &AppHandle, state: &AppState, id: String) -> Res
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    #[test]
+    fn remaps_missing_gallery_file_under_new_root() {
+        let gallery =
+            std::env::temp_dir().join(format!("ogs-gallery-remap-{}", uuid::Uuid::new_v4()));
+        let day = gallery.join("2026-01-01");
+        fs::create_dir_all(&day).unwrap();
+        let file = day.join("car.png");
+        fs::write(&file, b"x").unwrap();
+
+        let stale = r"C:\Users\jamie\AppData\Roaming\test\gallery\2026-01-01\car.png";
+        let remapped = remap_gallery_file(stale, &gallery).unwrap();
+        assert_eq!(remapped, file);
+        assert!(remap_gallery_file(file.to_str().unwrap(), &gallery).is_none());
+        let _ = fs::remove_dir_all(&gallery);
+    }
 
     /// A data folder with `gallery/` and `previews/` (each with a day folder), plus
     /// those two as the delete roots.

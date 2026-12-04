@@ -2,6 +2,7 @@ import type { AppRouterInstance } from "next/dist/shared/lib/app-router-context.
 import {
   comfyuiStatus,
   detectGpu,
+  gallerySrc,
   getBlueprint,
   listBlueprints,
   listDownloads,
@@ -93,9 +94,11 @@ function restoreSessionFields(s: Store, session: StudioSession) {
   s.setUsduSteps(session.usduSteps)
   s.setUsduDenoise(session.usduDenoise)
   s.setBatchCount(session.batchCount)
+  const { imagePath } = session.imageToPrompt
   s.setImageToPrompt((prev) => ({
     ...prev,
     ...session.imageToPrompt,
+    previewUrl: imagePath ? gallerySrc(imagePath) : null,
     busy: false,
     cancelling: false,
     status: null,

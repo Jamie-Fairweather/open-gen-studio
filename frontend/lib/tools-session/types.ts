@@ -4,10 +4,16 @@ import type {
   StructuredFields,
 } from "@/lib/prompt-tools"
 
-/** Image-to-prompt fields written to the tools session file. */
+/**
+ * Image-to-prompt fields written to the tools session file. No preview URL: it is made
+ * from `imagePath` on restore, so nothing saved names the data folder.
+ */
 export type PersistedImageToPrompt = {
+  /**
+   * The host stores this relative to the data folder (`db::settings`) and returns it
+   * whole, so it survives a data-folder move. Keep the field name in step with Rust.
+   */
   imagePath: string | null
-  previewUrl: string | null
   format: PromptFormatId
   target: PromptTargetId
   result: string

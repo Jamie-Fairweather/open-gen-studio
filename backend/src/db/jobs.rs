@@ -1,18 +1,26 @@
 use rusqlite::{params, OptionalExtension, Row};
 
+use super::data_path::DataRoot;
 use super::{
     finish_page, now_secs, page_fetch, Db, GalleryItem, Job, JobKind, JobStatus, PageCursor,
 };
 
 const JOB_COLUMNS: &str = "id, status, kind, params_json, error, created_at, updated_at";
 
-fn job_from_row(row: &Row<'_>) -> rusqlite::Result<Job> {
+/// The paths in `jobs.params_json` (JSON pointers), stored relative to the library folder:
+/// an Upscale job's source image (`UpscaleImageParams::source_path`) and an Image-to-Prompt
+/// job's image (`RunImageToPromptArgs::image_path`).
+pub(super) const JOB_PATH_FIELDS: &[&str] = &["/sourcePath", "/imagePath"];
+
+/// A job row, the paths in its params resolved under the library folder `root`.
+fn job_from_row(row: &Row<'_>, root: &DataRoot) -> rusqlite::Result<Job> {
     let status: String = row.get(1)?;
+    let params_json: String = row.get(3)?;
     Ok(Job {
         id: row.get(0)?,
         status: JobStatus::parse(&status),
         kind: row.get(2)?,
-        params_json: row.get(3)?,
+        params_json: root.resolve_json(&params_json, JOB_PATH_FIELDS),
         error: row.get(4)?,
         created_at: row.get(5)?,
         updated_at: row.get(6)?,
@@ -37,7 +45,7 @@ impl Db {
     fn query_jobs(&self, sql: &str) -> Result<Vec<Job>, String> {
         let mut stmt = self.conn.prepare(sql).map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map([], job_from_row)
+            .query_map([], |row| job_from_row(row, &self.root))
             .map_err(|e| e.to_string())?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())
@@ -78,7 +86,7 @@ impl Db {
         let order = "ORDER BY updated_at DESC, rowid DESC";
         let fetch = page_fetch(limit);
         let page_row = |row: &Row<'_>| {
-            let job = job_from_row(row)?;
+            let job = job_from_row(row, &self.root)?;
             let cursor = PageCursor {
                 at: job.updated_at,
                 seq: row.get(7)?,
@@ -130,7 +138,7 @@ impl Db {
             .query_row(
                 &format!("SELECT {JOB_COLUMNS} FROM jobs WHERE id = ?1"),
                 params![id],
-                job_from_row,
+                |row| job_from_row(row, &self.root),
             )
             .optional()
             .map_err(|e| e.to_string())
@@ -153,7 +161,13 @@ impl Db {
             .execute(
                 "INSERT INTO jobs (id, status, kind, params_json, created_at, updated_at, queue_order)
                  VALUES (?1, 'queued', ?2, ?3, ?4, ?4, ?5)",
-                params![id, kind, params_json, ts, queue_order],
+                params![
+                    id,
+                    kind,
+                    self.root.store_json(params_json, JOB_PATH_FIELDS),
+                    ts,
+                    queue_order
+                ],
             )
             .map_err(|e| e.to_string())?;
         Ok(Job {
@@ -242,7 +256,7 @@ impl Db {
         self.conn
             .execute(
                 "UPDATE jobs SET params_json = ?1, updated_at = ?2 WHERE id = ?3",
-                params![params_json, ts, id],
+                params![self.root.store_json(params_json, JOB_PATH_FIELDS), ts, id],
             )
             .map_err(|e| e.to_string())?;
         self.get_job(id)?
@@ -419,6 +433,56 @@ pub(crate) mod tests {
 
     fn status(db: &Db, id: &str) -> JobStatus {
         db.get_job(id).unwrap().unwrap().status
+    }
+
+    /// The JSON pointer of each job input path, as the params types write it.
+    #[test]
+    fn job_path_fields_name_the_params_that_hold_paths() {
+        let upscale = crate::ipc::UpscaleImageParams::parse(
+            r#"{"sourceId":"g1","sourcePath":"C:/a.png","upscale":{"modelId":"x","usdu":false}}"#,
+        )
+        .unwrap()
+        .to_json();
+        let image_to_prompt = serde_json::to_string(&crate::prompt_tools::RunImageToPromptArgs {
+            image_path: "C:/b.png".into(),
+            format: "general".into(),
+            target: "auto".into(),
+            arch: None,
+        })
+        .unwrap();
+        for (json, want) in [(upscale, "C:/a.png"), (image_to_prompt, "C:/b.png")] {
+            let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+            let found = JOB_PATH_FIELDS
+                .iter()
+                .filter_map(|field| value.pointer(field))
+                .collect::<Vec<_>>();
+            assert_eq!(found, vec![want], "{json}");
+        }
+    }
+
+    #[test]
+    fn job_input_paths_are_stored_relative_and_read_back_whole() {
+        let t = temp_db();
+        let inside = t.dir.join("gallery").join("a.png");
+        let inside = inside.to_string_lossy();
+        let params = serde_json::json!({ "sourceId": "g1", "sourcePath": inside });
+        let job =
+            t.db.create_job(JobKind::Upscale, &params.to_string())
+                .unwrap();
+        let raw: String =
+            t.db.conn
+                .query_row("SELECT params_json FROM jobs", [], |r| r.get(0))
+                .unwrap();
+        assert!(raw.contains(r#""sourcePath":"gallery/a.png""#), "{raw}");
+        let read: serde_json::Value =
+            serde_json::from_str(&t.db.get_job(&job.id).unwrap().unwrap().params_json).unwrap();
+        assert_eq!(read["sourcePath"], *inside);
+
+        let moved = serde_json::json!({ "imagePath": inside, "result": { "prompt": "p" } });
+        let updated = t.db.update_job_params(&job.id, &moved.to_string()).unwrap();
+        let read: serde_json::Value = serde_json::from_str(&updated.params_json).unwrap();
+        assert_eq!(read["imagePath"], *inside);
+        assert_eq!(read["result"]["prompt"], "p");
     }
 
     const ALL: [JobStatus; 6] = [

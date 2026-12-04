@@ -1,12 +1,13 @@
 import type { Dispatch, SetStateAction } from "react"
 import type { StateCreator } from "zustand"
-import { cancelJob, gallerySrc, generateImage } from "@/lib/host"
+import { cancelJob, gallerySrc, generateImages } from "@/lib/host"
 import { SIDE_LENGTH_DEFAULT, sizeFromAspectAndSide } from "@/lib/image-size"
 import { notifyHostError } from "@/lib/host-error"
 import { notify, notifyInfo } from "@/lib/notify"
 import { isInstalled, resolveUpscaleModelId } from "@/lib/blueprint-helpers"
 import {
   buildGenerateValues,
+  clampBatchCount,
   describeMissingModels,
   findMissingModels,
   gpuLaneHolder,
@@ -41,6 +42,11 @@ export type GenerationSlice = {
   aspectId: string
   sideLength: number
   controlValues: Record<string, unknown>
+  /**
+   * Images one Generate queues (1 to `GENERATE_BATCH_MAX`): one job each, with
+   * increasing seeds. Above 1, Generate opens the variations grid.
+   */
+  batchCount: number
   /** Stage follows live preview when true; gallery selection wins when false. */
   followLive: boolean
   livePreviewSrc: string | null
@@ -63,6 +69,8 @@ export type GenerationSlice = {
   dropGenProgress: (jobId: string) => void
   setPrompt: Dispatch<SetStateAction<string>>
   setControlValues: Dispatch<SetStateAction<Record<string, unknown>>>
+  /** Set the batch count; out-of-range values are clamped. */
+  setBatchCount: Dispatch<SetStateAction<number>>
   setGenStep: Dispatch<SetStateAction<GenerateStep | null>>
   setGenStatus: Dispatch<SetStateAction<GenerateStatus | null>>
   setAspectId: Dispatch<SetStateAction<string>>
@@ -84,6 +92,7 @@ export const createGenerationSlice: StateCreator<
     aspectId: "1:1",
     sideLength: SIDE_LENGTH_DEFAULT,
     controlValues: {},
+    batchCount: 1,
     followLive: true,
     livePreviewSrc: null,
     pendingPreviewSrc: null,
@@ -262,8 +271,13 @@ export const createGenerationSlice: StateCreator<
         laneHeld: gpuLaneHolder(state.jobQueue) !== undefined,
       })
       // Generate re-enters follow-live; Add to queue leaves browse alone.
+      const batchCount = clampBatchCount(state.batchCount)
       if (lane.followLive) {
-        set({ followLive: true })
+        // A batch is watched as a grid; one image as itself.
+        set({
+          followLive: true,
+          stageView: batchCount > 1 ? "grid" : "single",
+        })
       }
       // Only reset stage preview/step when starting a fresh lane — queueing
       // while something holds the lane must not blank the live preview.
@@ -272,8 +286,12 @@ export const createGenerationSlice: StateCreator<
       }
       try {
         const values = buildGenerateValues(payloadInput)
-        const job = await generateImage(submit.blueprintId, values)
-        get().acknowledgeQueuedJob(job.id)
+        const jobs = await generateImages(
+          submit.blueprintId,
+          values,
+          batchCount
+        )
+        if (jobs[0]) get().acknowledgeQueuedJob(jobs[0].id)
       } catch (e) {
         notifyHostError(e, "Generation failed")
       }
@@ -302,6 +320,13 @@ export const createGenerationSlice: StateCreator<
 
     setControlValues: (next) => {
       set((s) => ({ controlValues: applySet(s.controlValues, next) }))
+      schedulePersistImageSession()
+    },
+
+    setBatchCount: (next) => {
+      set((s) => ({
+        batchCount: clampBatchCount(applySet(s.batchCount, next)),
+      }))
       schedulePersistImageSession()
     },
 

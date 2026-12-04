@@ -26,7 +26,6 @@ pub(crate) fn compile_flux(
     let (width, height) = size_val(manifest, values);
     let seed = i64_val(values, "seed", 0);
     let steps = steps_val(manifest, values);
-    let batch = i64_val(values, "batch", 1).max(1);
     let guidance = guidance_val(manifest, values);
     let weight_dtype = manifest
         .defaults
@@ -101,7 +100,7 @@ pub(crate) fn compile_flux(
             "inputs": {
                 "width": width,
                 "height": height,
-                "batch_size": batch
+                "batch_size": 1
             }
         },
         "8": {

@@ -5,7 +5,7 @@ const host = await vi.hoisted(async () => {
   const { makeJob } = await import("@/test/fixtures")
   return {
     gallerySrc: vi.fn((p: string) => `asset://${p}`),
-    generateImage: vi.fn(async () => makeJob({ id: "newjob" })),
+    generateImages: vi.fn(async () => [makeJob({ id: "newjob" })]),
     cancelJob: vi.fn(async (id: string) =>
       makeJob({ id, status: "cancelled" })
     ),
@@ -50,6 +50,7 @@ function makeQueueItem(
     stopping: null,
     prompt: null,
     meta: null,
+    batch: null,
     ...partial,
   }
 }
@@ -126,7 +127,7 @@ describe("createGenerationSlice", () => {
       jobQueue: [],
     })
     await store.getState().handleGenerate()
-    expect(host.generateImage).not.toHaveBeenCalled()
+    expect(host.generateImages).not.toHaveBeenCalled()
     expect(notifyInfo).toHaveBeenLastCalledWith(
       "Loading blueprint",
       expect.any(String),
@@ -137,7 +138,7 @@ describe("createGenerationSlice", () => {
     store.setState({ detailLoad: { id: "bp1", status: "failed" } })
     const token = store.getState().detailReloadToken
     await store.getState().handleGenerate()
-    expect(host.generateImage).not.toHaveBeenCalled()
+    expect(host.generateImages).not.toHaveBeenCalled()
     expect(store.getState().detailReloadToken).toBe(token + 1)
 
     store.setState({
@@ -145,10 +146,10 @@ describe("createGenerationSlice", () => {
       detailLoad: null,
     })
     await store.getState().handleGenerate()
-    expect(host.generateImage).toHaveBeenCalled()
+    expect(host.generateImages).toHaveBeenCalled()
 
     await store.getState().handleGenerate()
-    expect(host.generateImage).toHaveBeenCalledTimes(2)
+    expect(host.generateImages).toHaveBeenCalledTimes(2)
     expect(store.getState().lastQueuedJobId).toBe("newjob")
 
     store.setState({
@@ -157,7 +158,7 @@ describe("createGenerationSlice", () => {
       pickerOpen: false,
     })
     await store.getState().handleGenerate()
-    expect(host.generateImage).toHaveBeenCalledTimes(3)
+    expect(host.generateImages).toHaveBeenCalledTimes(3)
 
     store.setState({
       blueprints: [
@@ -168,7 +169,7 @@ describe("createGenerationSlice", () => {
       pickerOpen: false,
     })
     await store.getState().handleGenerate()
-    expect(host.generateImage).toHaveBeenCalledTimes(3)
+    expect(host.generateImages).toHaveBeenCalledTimes(3)
 
     store.setState({
       blueprints: [readyBp() as never],
@@ -176,7 +177,7 @@ describe("createGenerationSlice", () => {
       detail: { id: "bp1", arch: "flux", controls: [] } as never,
       jobQueue: [],
     })
-    host.generateImage.mockRejectedValueOnce(new Error("gen"))
+    host.generateImages.mockRejectedValueOnce(new Error("gen"))
     await store.getState().handleGenerate()
     expect(notifyHostError).toHaveBeenCalledWith(
       expect.any(Error),
@@ -195,6 +196,70 @@ describe("createGenerationSlice", () => {
     store.getState().queueLivePreview("/c.png")
   })
 
+  it("queues the batch count and watches a batch as a grid", async () => {
+    const store = createTestStudioStore()
+    store.setState({
+      blueprintsLoaded: true,
+      blueprints: [readyBp() as never],
+      selectedId: "bp1",
+      detail: { id: "bp1", arch: "flux", controls: [] } as never,
+      prompt: "cat",
+      jobQueue: [],
+    })
+    store.getState().setBatchCount(4)
+    host.generateImages.mockResolvedValueOnce([
+      makeJob({ id: "b1" }),
+      makeJob({ id: "b2" }),
+      makeJob({ id: "b3" }),
+      makeJob({ id: "b4" }),
+    ])
+    await store.getState().handleGenerate()
+    expect(host.generateImages).toHaveBeenCalledWith(
+      "bp1",
+      expect.objectContaining({ prompt: "cat" }),
+      4
+    )
+    expect(store.getState().stageView).toBe("grid")
+    expect(store.getState().followLive).toBe(true)
+    expect(store.getState().lastQueuedJobId).toBe("b1")
+
+    // One image shows alone again.
+    store.getState().setBatchCount(1)
+    await store.getState().handleGenerate()
+    expect(host.generateImages).toHaveBeenLastCalledWith(
+      "bp1",
+      expect.any(Object),
+      1
+    )
+    expect(store.getState().stageView).toBe("single")
+
+    // Add to queue (another generate is being watched) leaves the stage alone.
+    store.setState({
+      jobQueue: [makeQueueItem({ jobId: "run", status: "running" })],
+      stageView: "single",
+      followLive: false,
+    })
+    store.getState().setBatchCount(3)
+    await store.getState().handleGenerate()
+    expect(host.generateImages).toHaveBeenLastCalledWith(
+      "bp1",
+      expect.any(Object),
+      3
+    )
+    expect(store.getState().stageView).toBe("single")
+  })
+
+  it("keeps the batch count in range", () => {
+    const store = createTestStudioStore()
+    expect(store.getState().batchCount).toBe(1)
+    store.getState().setBatchCount(99)
+    expect(store.getState().batchCount).toBe(8)
+    store.getState().setBatchCount((n) => n - 20)
+    expect(store.getState().batchCount).toBe(1)
+    store.getState().setBatchCount(Number.NaN)
+    expect(store.getState().batchCount).toBe(1)
+  })
+
   it("sends the upscale model the Refine menu shows when the stored id is stale", async () => {
     const store = createTestStudioStore()
     store.setState({
@@ -211,11 +276,12 @@ describe("createGenerationSlice", () => {
       ] as never,
     })
     await store.getState().handleGenerate()
-    expect(host.generateImage).toHaveBeenCalledWith(
+    expect(host.generateImages).toHaveBeenCalledWith(
       "bp1",
       expect.objectContaining({
         upscale: expect.objectContaining({ modelId: "4x-nomos2-hq-dat2" }),
-      })
+      }),
+      1
     )
   })
 
@@ -250,7 +316,7 @@ describe("createGenerationSlice", () => {
     })
 
     await store.getState().handleGenerate()
-    expect(host.generateImage).not.toHaveBeenCalled()
+    expect(host.generateImages).not.toHaveBeenCalled()
     expect(store.getState().jobQueue).toEqual([])
     const missing = {
       loras: [{ id: "detail", name: "Detail", arch: "flux" }],
@@ -281,12 +347,13 @@ describe("createGenerationSlice", () => {
       ] as never,
     })
     await store.getState().handleGenerate()
-    expect(host.generateImage).toHaveBeenCalledWith(
+    expect(host.generateImages).toHaveBeenCalledWith(
       "bp1",
       expect.objectContaining({
         loras: [{ id: "detail", strength: 1 }],
         upscale: expect.objectContaining({ modelId: "4x-ultrasharp" }),
-      })
+      }),
+      1
     )
   })
 })
@@ -313,7 +380,7 @@ describe("generate lane in the store", () => {
       livePreviewSrc: "asset://live.png",
       genStep: { jobId: "run1", step: 4, max: 20 },
     })
-    host.generateImage.mockRejectedValueOnce(new Error("nope"))
+    host.generateImages.mockRejectedValueOnce(new Error("nope"))
     await store.getState().handleGenerate()
 
     const state = store.getState()
@@ -330,14 +397,14 @@ describe("generate lane in the store", () => {
 
   it("a job that fails before Generate returns leaves the lane idle", async () => {
     const store = readyStore()
-    host.generateImage.mockImplementationOnce(async () => {
+    host.generateImages.mockImplementationOnce(async () => {
       // jobs://queue shows it, then it fails and is pruned, all before the
       // command resolves.
       store
         .getState()
         .setJobQueue([makeQueueItem({ jobId: "fast", status: "running" })])
       finishGenerateJob(() => store.getState(), "fast")
-      return makeJob({ id: "fast" })
+      return [makeJob({ id: "fast" })]
     })
     await store.getState().handleGenerate()
 
@@ -355,7 +422,7 @@ describe("generate lane in the store", () => {
       livePreviewSrc: "asset://paused.png",
     })
     await store.getState().handleGenerate()
-    expect(host.generateImage).toHaveBeenCalled()
+    expect(host.generateImages).toHaveBeenCalled()
     expect(store.getState().livePreviewSrc).toBe("asset://paused.png")
     expect(selectGenerateLane(store.getState()).state).toBe("paused")
   })

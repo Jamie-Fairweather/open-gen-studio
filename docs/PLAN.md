@@ -156,7 +156,7 @@ Blueprint
 ├── Arch + flowType   (e.g. z-image / txt2img)
 ├── Models            (role, filename, path, URL)
 ├── Sampler / scheduler + defaults
-├── Capabilities      (negative, loras, controlnet, …)
+├── Capabilities      (negative, loras)
 ├── Runtime           (engine + constraints)
 ├── customNodes[]     (optional, Official only: name + https repo + pinned commit)
 ├── Documentation / thumbnail / examples
@@ -350,12 +350,13 @@ Migrations live in the Rust host (versioned SQL / rusqlite).
 - Official Blueprints + runtime graph compiler (`backend/src/recipe/`)
 - Creator New/Edit blueprint; Mine in Catalog; generate from Blueprints only
 - LoRA library + Refine (SR / USDU / SUPIR)
+- Batch count (one job per image, increasing seeds) + variations grid
 - Tools: Image to Prompt + Prompt Enhance (QwenVL via Comfy)
 
 ### Next - ControlNet & polish
 
-- ControlNet group (capability-gated)
-- Batch gen, auto-update, Official Catalog polish
+- ControlNet group (adds a `controlnet` capability flag when it has a code path)
+- Auto-update, Official Catalog polish
 
 ### Later - Audio
 

@@ -26,6 +26,7 @@ export type {
   GalleryItem,
   GalleryMetadata,
   GalleryPage,
+  GenerateBatch,
   GenerateParams,
   GpuAdapter,
   GpuInfo,
@@ -210,7 +211,7 @@ export {
 
 export {
   listJobs,
-  generateImage,
+  generateImages,
   cancelJob,
   listJobQueue,
   listJobHistory,

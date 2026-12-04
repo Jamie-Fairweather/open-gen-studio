@@ -9,7 +9,7 @@
 
 use super::lane::{global, CancelToken, Lane};
 use super::queue::{display_order, moved_queue, restore_plan};
-use super::summary::{label_for_job_cached, summarize_params};
+use super::summary::{generate_batch, label_for_job_cached, summarize_params};
 use crate::comfy;
 use crate::commands::AppState;
 use crate::db::JobKind;
@@ -389,6 +389,7 @@ pub fn snapshot(app: &AppHandle) -> Result<JobQueueSnapshot, String> {
                 .or_insert_with(|| label_for_job_cached(app, &job, &mut blueprint_names))
                 .clone();
             let (prompt, meta) = summarize_params(job.kind, &job.params_json);
+            let batch = generate_batch(job.kind, &job.params_json);
             let stopping = match job.status {
                 JobStatus::Running => global().stop_request(&job.id),
                 _ => None,
@@ -401,6 +402,7 @@ pub fn snapshot(app: &AppHandle) -> Result<JobQueueSnapshot, String> {
                 stopping,
                 prompt,
                 meta,
+                batch,
             }
         })
         .collect();

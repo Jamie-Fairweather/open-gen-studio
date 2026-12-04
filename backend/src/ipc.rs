@@ -208,6 +208,22 @@ pub struct GenerateParams {
     /// Control values by control id (prompt, seed, size, steps, `loras`, `upscale`, …).
     #[serde(default)]
     pub values: crate::JsonMap,
+    /// Set when this job is one image of a batch (one Generate with a batch count above 1).
+    #[serde(default)]
+    pub batch: Option<GenerateBatch>,
+}
+
+/// Where one generate job sits in its batch. A batch count of N queues N jobs that share an
+/// `id`, each with the next seed, so every image keeps its own seed and can be made again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GenerateBatch {
+    /// Shared by every job (and every gallery image) of one batch.
+    pub id: String,
+    /// This job's place in the batch, from 0.
+    pub index: u32,
+    /// How many jobs the batch queued.
+    pub count: u32,
 }
 
 impl GenerateParams {
@@ -252,6 +268,9 @@ pub struct GalleryMetadata {
     pub usdu_enabled: bool,
     /// Every control value used for this generate (prompt, seed, size, steps, …).
     pub values: crate::JsonMap,
+    /// The batch this image belongs to, when it was made with a batch count above 1.
+    #[serde(default)]
+    pub batch: Option<GenerateBatch>,
 }
 
 /// Version written into [`GalleryMetadata::version`].
@@ -316,6 +335,8 @@ pub struct JobQueueItem {
     pub prompt: Option<String>,
     /// Compact settings line, e.g. `1024×1024 · seed 0`.
     pub meta: Option<String>,
+    /// The batch a generate job belongs to, when it was queued with a batch count above 1.
+    pub batch: Option<GenerateBatch>,
 }
 
 /// `jobs://queue` payload: generate + Prompt Tools jobs waiting for / holding the GPU lane.
@@ -432,8 +453,11 @@ pub fn append_generated_consts(ts_path: &std::path::Path) -> Result<(), String> 
          /** Closed set of recipe arch ids - generated from `RecipeArch::ALL`. */\n\
          export const RECIPE_ARCHES = [\n{items}\n] as const satisfies readonly RecipeArch[]\n\n\
          {defaults}\n\n\
+         /** Most images one Generate can queue - generated from `generate::BATCH_MAX`. */\n\
+         export const GENERATE_BATCH_MAX = {batch_max}\n\n\
          {sections}",
         defaults = crate::recipe::typescript_defaults_consts().trim_end(),
+        batch_max = crate::generate::BATCH_MAX,
         sections = crate::prompt_tools::typescript_sections_const().trim_end()
     )
     .map_err(|e| e.to_string())?;
@@ -543,11 +567,30 @@ mod wire_tests {
         let params = GenerateParams {
             blueprint_id: "bp".into(),
             values: values.into(),
+            batch: None,
         };
         let stored = params.to_json();
         let back = GenerateParams::parse(&stored).unwrap();
         assert_eq!(back.blueprint_id, "bp");
         assert_eq!(back.values.0["seed"], json!(7));
+        assert_eq!(back.batch, None);
+        let batched = GenerateParams {
+            batch: Some(GenerateBatch {
+                id: "b1".into(),
+                index: 2,
+                count: 4,
+            }),
+            ..params
+        };
+        let back = GenerateParams::parse(&batched.to_json()).unwrap();
+        assert_eq!(
+            back.batch,
+            Some(GenerateBatch {
+                id: "b1".into(),
+                index: 2,
+                count: 4
+            })
+        );
         // Same layout older builds stored with `json!`.
         let old = GenerateParams::parse(r#"{"blueprintId":"x","values":{"steps":4}}"#).unwrap();
         assert_eq!(old.values.0["steps"], json!(4));

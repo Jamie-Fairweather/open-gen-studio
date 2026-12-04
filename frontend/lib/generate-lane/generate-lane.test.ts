@@ -15,6 +15,7 @@ function item(
     stopping: null,
     prompt: null,
     meta: null,
+    batch: null,
     ...partial,
   }
 }

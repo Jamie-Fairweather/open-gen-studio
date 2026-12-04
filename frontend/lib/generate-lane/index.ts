@@ -22,6 +22,7 @@ export type {
   PlanGenerateSubmitResult,
   ViewGenerateLaneInput,
 } from "./types"
+export { clampBatchCount, GENERATE_BATCH_MAX } from "./batch-count"
 export { planGenerateSubmit } from "./plan-submit"
 export { planGenerateLane } from "./plan-lane"
 export { buildGenerateValues } from "./payload"

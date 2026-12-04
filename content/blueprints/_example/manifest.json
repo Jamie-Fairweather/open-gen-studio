@@ -11,9 +11,7 @@
   "scheduler": "normal",
   "capabilities": {
     "negative": true,
-    "loras": false,
-    "controlnet": false,
-    "upscale": false
+    "loras": false
   },
   "defaults": {
     "width": 1024,

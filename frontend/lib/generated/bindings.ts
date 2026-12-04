@@ -225,9 +225,13 @@ export const commands = {
    */
   expandCivitaiLoraUrl: (url: string) =>
     __TAURI_INVOKE<CivitaiLoraExpand>("expand_civitai_lora_url", { url }),
-  /**  Queue a generate job: returns immediately; the GPU worker runs it when its turn comes. */
-  generateImage: (blueprintId: string, values: any) =>
-    __TAURI_INVOKE<Job>("generate_image", { blueprintId, values }),
+  /**
+   *  Queue `count` generate jobs (a batch count from the prompt bar), each with the next seed.
+   *  Returns at once with the queued jobs in order; the GPU worker runs them when their turn
+   *  comes.
+   */
+  generateImages: (blueprintId: string, values: any, count: number) =>
+    __TAURI_INVOKE<Job[]>("generate_images", { blueprintId, values, count }),
   /**  Cancel a queued, running or paused GPU job. A finished job is returned unchanged. */
   cancelJob: (id: string) => __TAURI_INVOKE<Job>("cancel_job", { id }),
   /**  The GPU queue: the running or paused job first, then the waiting jobs in order. */
@@ -789,6 +793,8 @@ export type GalleryMetadata = {
   usduEnabled: boolean
   /**  Every control value used for this generate (prompt, seed, size, steps, …). */
   values: any
+  /**  The batch this image belongs to, when it was made with a batch count above 1. */
+  batch?: GenerateBatch | null
 }
 
 /**  One page of the gallery (`list_gallery`), newest first. */
@@ -803,6 +809,19 @@ export type GalleryPage = {
 export type GalleryUpdated = GalleryItem
 
 /**
+ *  Where one generate job sits in its batch. A batch count of N queues N jobs that share an
+ *  `id`, each with the next seed, so every image keeps its own seed and can be made again.
+ */
+export type GenerateBatch = {
+  /**  Shared by every job (and every gallery image) of one batch. */
+  id: string
+  /**  This job's place in the batch, from 0. */
+  index: number
+  /**  How many jobs the batch queued. */
+  count: number
+}
+
+/**
  *  What a generate job stores in `jobs.params_json`: the Blueprint and the control values the
  *  Studio sent. The seed is resolved before the job is stored, and the upscale request is
  *  filled in (filename, scale, kind) once the run starts.
@@ -812,6 +831,8 @@ export type GenerateParams = {
   blueprintId: string
   /**  Control values by control id (prompt, seed, size, steps, `loras`, `upscale`, …). */
   values?: any
+  /**  Set when this job is one image of a batch (one Generate with a batch count above 1). */
+  batch?: GenerateBatch | null
 }
 
 export type GpuAdapter = {
@@ -986,6 +1007,8 @@ export type JobQueueItem = {
   prompt: string | null
   /**  Compact settings line, e.g. `1024×1024 · seed 0`. */
   meta: string | null
+  /**  The batch a generate job belongs to, when it was queued with a batch count above 1. */
+  batch: GenerateBatch | null
 }
 
 /**  `jobs://queue` payload: generate + Prompt Tools jobs waiting for / holding the GPU lane. */
@@ -1281,11 +1304,16 @@ export type RecipeArch =
   | "sd3.5"
   | "chroma"
 
+/**
+ *  What a recipe Blueprint can take beyond a prompt. Only flags the compilers read live here:
+ *  Refine (upscale) works on every arch, and older manifests' `controlnet` / `upscale` flags are
+ *  ignored when read and dropped when saved.
+ */
 export type RecipeCapabilities = {
+  /**  Takes a text negative prompt (used when CFG > 1). */
   negative?: boolean
+  /**  Takes a LoRA stack. */
   loras?: boolean
-  controlnet?: boolean
-  upscale?: boolean
 }
 
 export type ResolvedModelUrl = {
@@ -1795,6 +1823,9 @@ export const FALLBACK_ARCH_DEFAULTS = {
 
 /** Upscale model Refine picks first - generated from `upscale::DEFAULT_UPSCALE_ID`. */
 export const DEFAULT_UPSCALE_MODEL_ID = "4x-nomos2-hq-dat2"
+
+/** Most images one Generate can queue - generated from `generate::BATCH_MAX`. */
+export const GENERATE_BATCH_MAX = 8
 
 /** Structured / JSON Image-to-Prompt sections - generated from `IMAGE_TO_PROMPT_SECTIONS`. */
 export const IMAGE_TO_PROMPT_SECTIONS = [

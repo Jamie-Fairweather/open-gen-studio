@@ -1,0 +1,164 @@
+//! Batch generates: one Generate with a batch count of N queues N jobs. Each job renders one
+//! image with the next seed, so every image in the batch keeps a seed that makes it again.
+
+use crate::generate::resolve_random_seeds;
+use crate::ipc::GenerateBatch;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use uuid::Uuid;
+
+/// Most images one Generate can queue.
+pub const BATCH_MAX: u32 = 8;
+
+/// One job of a batch: its control values and, for a batch of more than one, where it sits.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BatchJob {
+    /// The values this job runs with: the Studio's values with this job's seed.
+    pub values: HashMap<String, Value>,
+    /// `None` for a single image: it is not part of a batch.
+    pub batch: Option<GenerateBatch>,
+}
+
+/// Split one Generate into `count` jobs. The first job keeps the seed the Studio sent (a seed
+/// of 0, or none, is first replaced by a random one); each next job takes the next seed.
+///
+/// # Errors
+/// When `count` is 0 or above [`BATCH_MAX`].
+pub fn plan_batch(values: HashMap<String, Value>, count: u32) -> Result<Vec<BatchJob>, String> {
+    if count == 0 || count > BATCH_MAX {
+        return Err(format!(
+            "Batch count must be between 1 and {BATCH_MAX}, not {count}"
+        ));
+    }
+    let mut values = values;
+    if count > 1 && !values.contains_key("seed") {
+        // Without a seed every job would sample the same noise and make the same image.
+        values.insert("seed".into(), json!(0));
+    }
+    let _ = resolve_random_seeds(&mut values);
+    if count == 1 {
+        return Ok(vec![BatchJob {
+            values,
+            batch: None,
+        }]);
+    }
+    let base = values
+        .get("seed")
+        .and_then(crate::recipe::value_i64)
+        .unwrap_or(1);
+    let id = Uuid::new_v4().to_string();
+    Ok((0..count)
+        .map(|index| {
+            let mut values = values.clone();
+            values.insert("seed".into(), json!(batch_seed(base, index)));
+            BatchJob {
+                values,
+                batch: Some(GenerateBatch {
+                    id: id.clone(),
+                    index,
+                    count,
+                }),
+            }
+        })
+        .collect())
+}
+
+/// The seed of image `index` in a batch whose first seed is `base`: `base + index`, wrapping
+/// from the top of the seed range back to 1, so it stays a valid seed and never becomes 0
+/// ("random"). A `base` outside the range is left out of range for the queue check to refuse.
+fn batch_seed(base: i64, index: u32) -> i64 {
+    let max = crate::recipe::SEED_MAX as i64;
+    let next = base.saturating_add(i64::from(index));
+    if (1..=max).contains(&base) && next > max {
+        next - max
+    } else {
+        next
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn values(seed: Value) -> HashMap<String, Value> {
+        HashMap::from([
+            ("prompt".to_string(), json!("a fox")),
+            ("seed".to_string(), seed),
+        ])
+    }
+
+    fn seeds(jobs: &[BatchJob]) -> Vec<i64> {
+        jobs.iter()
+            .map(|job| job.values["seed"].as_i64().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_single_image_is_one_job_with_no_batch() {
+        let jobs = plan_batch(values(json!(42)), 1).unwrap();
+        assert_eq!(
+            jobs,
+            vec![BatchJob {
+                values: values(json!(42)),
+                batch: None
+            }]
+        );
+    }
+
+    #[test]
+    fn a_batch_queues_one_job_per_image_with_increasing_seeds() {
+        let jobs = plan_batch(values(json!(42)), 4).unwrap();
+        assert_eq!(seeds(&jobs), vec![42, 43, 44, 45]);
+        let id = &jobs[0].batch.as_ref().unwrap().id;
+        for (i, job) in jobs.iter().enumerate() {
+            let batch = job.batch.as_ref().unwrap();
+            assert_eq!((&batch.id, batch.index, batch.count), (id, i as u32, 4));
+            assert_eq!(job.values["prompt"], json!("a fox"));
+        }
+        // Two Generates are two batches.
+        let again = plan_batch(values(json!(42)), 2).unwrap();
+        assert_ne!(&again[0].batch.as_ref().unwrap().id, id);
+    }
+
+    #[test]
+    fn a_random_seed_is_picked_once_for_the_whole_batch() {
+        for seed in [json!(0), json!("0")] {
+            let jobs = plan_batch(values(seed), 3).unwrap();
+            let got = seeds(&jobs);
+            assert!(got[0] >= 1, "{got:?}");
+            assert_eq!(got, vec![got[0], got[0] + 1, got[0] + 2]);
+        }
+        // No seed at all: still one random seed per batch, never the same image three times.
+        let jobs = plan_batch(HashMap::from([("prompt".into(), json!("a fox"))]), 3).unwrap();
+        let got = seeds(&jobs);
+        assert_eq!(got, vec![got[0], got[0] + 1, got[0] + 2]);
+        // A single image without a seed is left as it was.
+        let single = plan_batch(HashMap::new(), 1).unwrap();
+        assert!(!single[0].values.contains_key("seed"));
+    }
+
+    #[test]
+    fn seeds_wrap_from_the_top_of_the_range_to_one() {
+        let max = crate::recipe::SEED_MAX as i64;
+        let jobs = plan_batch(values(json!(max - 1)), 4).unwrap();
+        assert_eq!(seeds(&jobs), vec![max - 1, max, 1, 2]);
+    }
+
+    #[test]
+    fn an_out_of_range_seed_stays_out_of_range() {
+        // The queue check refuses it, as it would for a single image.
+        let jobs = plan_batch(values(json!(-5)), 2).unwrap();
+        assert_eq!(seeds(&jobs), vec![-5, -4]);
+    }
+
+    #[test]
+    fn the_count_must_be_in_range() {
+        for count in [0, BATCH_MAX + 1] {
+            assert_eq!(
+                plan_batch(values(json!(1)), count).unwrap_err(),
+                format!("Batch count must be between 1 and {BATCH_MAX}, not {count}")
+            );
+        }
+        assert_eq!(plan_batch(values(json!(1)), BATCH_MAX).unwrap().len(), 8);
+    }
+}

@@ -29,6 +29,12 @@ export {
 } from "./select-stage"
 export { selectGenerateLane, selectGenerating } from "./select-lane"
 export {
+  selectStageBatch,
+  selectStageBatchSlots,
+  selectShowVariationsGrid,
+  type BatchSlot,
+} from "./select-batch"
+export {
   selectComfy,
   selectInstallingId,
   selectInstallQueue,

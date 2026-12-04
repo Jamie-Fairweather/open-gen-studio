@@ -4,6 +4,7 @@ import { useShallow } from "zustand/react/shallow"
 import { SettingsPanel } from "@/components/settings"
 import { selectComfy } from "@/components/studio/selectors"
 import { useStudioSelector, useStudioStore } from "@/components/studio/store"
+import type { DownloadSpec } from "@/lib/host"
 import { isToolUpload } from "@/lib/prompt-tools"
 
 /** Storage deleted Image to Prompt uploads: stop showing one that is gone. */
@@ -13,6 +14,19 @@ function dropDeletedToolUpload() {
   if (!imageToPrompt.busy && isToolUpload(imageToPrompt.imagePath)) {
     patchImageToPrompt({ imagePath: null, previewUrl: null })
   }
+}
+
+/**
+ * Storage uninstalled an extra. The tools' cached Prompt Tools answer is checked again;
+ * upscalers reload on their own `upscale://updated`.
+ */
+function refreshUninstalledExtra(spec: DownloadSpec) {
+  if (spec.kind !== "prompt-tools") return
+  // A failed check keeps the last answer; the tool checks again when it opens.
+  useStudioStore
+    .getState()
+    .refreshPromptToolsWeights()
+    .catch(() => {})
 }
 
 export default function SettingsStudioPage() {
@@ -94,6 +108,7 @@ export default function SettingsStudioPage() {
         civitaiTokenReadError={settings.civitaiTokenReadError}
         gpu={settings.gpu}
         onToolUploadsCleaned={dropDeletedToolUpload}
+        onExtraUninstalled={refreshUninstalledExtra}
         onRescanGallery={settings.onRescanGallery}
       />
     </div>

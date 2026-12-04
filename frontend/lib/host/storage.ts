@@ -11,6 +11,7 @@ export type {
   StorageCategory,
   StorageCategoryKind,
   StorageCleanup,
+  StorageExtra,
   StorageReport,
 } from "@/lib/generated/bindings"
 

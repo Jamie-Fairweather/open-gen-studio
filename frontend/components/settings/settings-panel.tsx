@@ -30,6 +30,7 @@ import {
   setComfyLaunchOptions,
   setSetting,
   type ComfyLaunchState,
+  type DownloadSpec,
   type GpuInfo,
   type GpuVendor,
   type LaunchOptions,
@@ -85,6 +86,8 @@ type SettingsPanelProps = {
   gpu: GpuInfo | null
   /** Storage just deleted Image to Prompt uploads; the panel drops one it was showing. */
   onToolUploadsCleaned?: () => void
+  /** Storage just uninstalled an upscaler or Prompt Tools; cached readiness is checked again. */
+  onExtraUninstalled?: (spec: DownloadSpec) => void
   /** List the gallery folder's images that are not in the gallery again; says how it went. */
   onRescanGallery: () => Promise<void>
 }
@@ -127,6 +130,7 @@ export function SettingsPanel({
   civitaiTokenReadError,
   gpu,
   onToolUploadsCleaned,
+  onExtraUninstalled,
   onRescanGallery,
 }: SettingsPanelProps) {
   const [pins, setPins] = useState<RuntimePinsStatus | null>(null)
@@ -280,7 +284,10 @@ export function SettingsPanel({
             onSaveNvidiaOverride={(next) => void saveNvidiaOverride(next)}
           />
           <SettingsModelsCard onBrowseModels={onBrowseModels} />
-          <SettingsStorageCard onUploadsCleaned={onToolUploadsCleaned} />
+          <SettingsStorageCard
+            onUploadsCleaned={onToolUploadsCleaned}
+            onExtraUninstalled={onExtraUninstalled}
+          />
           <SettingsGalleryCard onRescan={onRescanGallery} />
           <SettingsComfyCard
             comfy={comfy}

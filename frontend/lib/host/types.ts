@@ -69,6 +69,7 @@ export type {
   RuntimeStage,
   SetDataDirResult,
   SystemSpecs,
+  UninstallSummary,
   UpscaleKind,
   UpscaleModelInfo,
   UpscaleRequest,

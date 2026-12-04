@@ -423,6 +423,18 @@ pub(crate) fn cancel_matching(
     }
 }
 
+/// The Catalog row of every unfinished download (queued, running or paused).
+///
+/// # Errors
+/// When the library can't be read.
+pub(crate) fn unfinished_specs(db: &Db) -> Result<Vec<DownloadSpec>, String> {
+    Ok(db
+        .list_download_jobs_by_status(&UNFINISHED)?
+        .into_iter()
+        .map(|job| job.spec)
+        .collect())
+}
+
 /// Where every unfinished download writes its files (each http step's `dest`, finished
 /// steps included): a pack that is still installing needs all of them.
 ///

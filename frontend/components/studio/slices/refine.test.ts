@@ -21,6 +21,16 @@ const host = vi.hoisted(() => ({
     skipped: 0,
     failed: [] as string[],
   })),
+  uninstallCatalogRow: vi.fn<HostFns["uninstallCatalogRow"]>(async () => ({
+    removed: 1,
+    kept: 0,
+    skipped: 0,
+    failed: [],
+  })),
+  isTauri: vi.fn(() => true),
+  listPromptToolsWeights: vi.fn<HostFns["listPromptToolsWeights"]>(
+    async () => []
+  ),
 }))
 
 vi.mock("@/lib/host", async () => {
@@ -44,7 +54,7 @@ vi.mock("./session-persist", () => ({
 }))
 
 import { notifyHostError } from "@/lib/host-error"
-import { notifySuccess } from "@/lib/notify"
+import { notifySuccess, notifyWarning } from "@/lib/notify"
 import { createTestStudioStore } from "@/test/create-test-store"
 import { makeProviderTokenStatus } from "@/test/fixtures"
 
@@ -204,6 +214,82 @@ describe("createRefineSlice", () => {
 
     await store.getState().beginLoraUninstall("detail", "flux")
     expect(store.getState().loraStack).toEqual([{ id: "style", strength: 1 }])
+  })
+
+  it("uninstalls an upscaler by its Catalog row and names it in the toast", async () => {
+    const store = createTestStudioStore()
+    store.setState({
+      upscaleModels: [{ id: "supir-v0q", name: "SUPIR v0Q" }] as never,
+    })
+
+    await store.getState().beginUpscaleUninstall("supir-v0q")
+    expect(host.uninstallCatalogRow).toHaveBeenCalledWith({
+      kind: "upscale",
+      id: "supir-v0q",
+    })
+    expect(notifySuccess).toHaveBeenCalledWith("SUPIR v0Q", "Removed 1 file(s)")
+
+    // A file held open stays installed: warned, not a success.
+    host.uninstallCatalogRow.mockResolvedValueOnce({
+      removed: 0,
+      kept: 1,
+      skipped: 0,
+      failed: ["checkpoints/SUPIR-v0Q_fp16.safetensors"],
+    })
+    await store.getState().beginUpscaleUninstall("supir-v0q")
+    expect(notifyWarning).toHaveBeenCalledWith(
+      "SUPIR v0Q",
+      expect.stringContaining("checkpoints/SUPIR-v0Q_fp16.safetensors")
+    )
+
+    // Refused (a queued job uses it): explained, never thrown.
+    host.uninstallCatalogRow.mockRejectedValueOnce(new Error("in the queue"))
+    await store.getState().beginUpscaleUninstall("unknown")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      new Error("in the queue"),
+      "Couldn't uninstall unknown"
+    )
+  })
+
+  it("uninstalls Prompt Tools, then checks the model again so the tools lock", async () => {
+    const store = createTestStudioStore()
+    const ready = {
+      id: "image-to-prompt",
+      name: "Qwen3-VL-8B Instruct (4-bit)",
+      description: "d",
+      ready: true,
+      provider: "qwenvl",
+    }
+    store.setState({ promptToolsWeights: [ready] })
+    host.listPromptToolsWeights.mockResolvedValueOnce([
+      { ...ready, ready: false },
+    ])
+
+    await store.getState().beginPromptToolsUninstall()
+    expect(host.uninstallCatalogRow).toHaveBeenCalledWith({
+      kind: "prompt-tools",
+      provider: "qwenvl",
+    })
+    expect(notifySuccess).toHaveBeenCalledWith(
+      "Prompt Tools",
+      "Removed 1 file(s)"
+    )
+    expect(store.getState().promptToolsWeights?.[0]?.ready).toBe(false)
+
+    // Refused: said why, and the answer is checked again all the same.
+    host.uninstallCatalogRow.mockRejectedValueOnce(new Error("job queued"))
+    host.listPromptToolsWeights.mockResolvedValueOnce([ready])
+    await store.getState().beginPromptToolsUninstall()
+    expect(notifyHostError).toHaveBeenCalledWith(
+      new Error("job queued"),
+      "Couldn't uninstall Prompt Tools"
+    )
+    expect(store.getState().promptToolsWeights?.[0]?.ready).toBe(true)
+
+    // A failed check keeps the last answer.
+    host.listPromptToolsWeights.mockRejectedValueOnce(new Error("offline"))
+    await store.getState().refreshPromptToolsWeights()
+    expect(store.getState().promptToolsWeights?.[0]?.ready).toBe(true)
   })
 
   it("installs the missing upscaler and LoRAs, stopping at a token dialog", async () => {

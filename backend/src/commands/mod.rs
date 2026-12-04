@@ -115,6 +115,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             prompt_tools::list_prompt_tools_weights,
             prompt_tools::ensure_prompt_tools_provider,
             downloads::ensure_download,
+            downloads::uninstall_catalog_row,
             downloads::list_downloads,
             downloads::pause_download,
             downloads::resume_download,

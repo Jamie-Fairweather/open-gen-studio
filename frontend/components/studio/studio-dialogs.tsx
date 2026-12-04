@@ -75,6 +75,7 @@ export function StudioDialogs() {
   const setModelsOpen = useStudioStore((s) => s.setModelsOpen)
   const activeDetail = useStudioSelector(selectActiveDetail)
   const beginUpscaleInstall = useStudioStore((s) => s.beginUpscaleInstall)
+  const beginUpscaleUninstall = useStudioStore((s) => s.beginUpscaleUninstall)
   const upscaleBusyIds = useStudioSelector(selectUpscaleBusyIds)
 
   const tokens = useStudioStore(
@@ -176,6 +177,10 @@ export function StudioDialogs() {
         }}
         onInstallUpscaler={(id) => {
           beginUpscaleInstall(id).catch(() => {})
+        }}
+        onUninstallUpscaler={(id) => {
+          // Shows its own outcome and failure.
+          beginUpscaleUninstall(id).catch(() => {})
         }}
       />
 

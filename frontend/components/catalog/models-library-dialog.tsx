@@ -1,7 +1,16 @@
 "use client"
 
-import { DownloadIcon, FolderOpenIcon } from "lucide-react"
+import { DownloadIcon, FolderOpenIcon, Trash2Icon } from "lucide-react"
 import { useCallback, useEffect, useState } from "react"
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -39,6 +48,8 @@ type ModelsLibraryBodyProps = {
   onInstallLora?: (id: string, arch: RecipeArch) => void
   /** Global download queue - upscale model install. */
   onInstallUpscaler?: (id: string) => void
+  /** Remove an installed upscale model's files (after the user confirms). */
+  onUninstallUpscaler?: (id: string) => void
   /**
    * `id:arch` keys of LoRA variants installing or queued, from the download queue. Busy
    * comes only from the queue: a click that stops at a token dialog, is cancelled or
@@ -61,10 +72,13 @@ function ModelsLibraryBody({
   preferArch,
   onInstallLora,
   onInstallUpscaler,
+  onUninstallUpscaler,
   loraBusyKeys = [],
   upscaleBusyIds = [],
 }: ModelsLibraryBodyProps) {
   const [tab, setTab] = useState<LibraryTab>("loras")
+  const [pendingUninstall, setPendingUninstall] =
+    useState<UpscaleModelInfo | null>(null)
   const [files, setFiles] = useState<ModelFileEntry[] | null>(null)
   const [packs, setPacks] = useState<LoraPack[] | null>(null)
   const [upscalers, setUpscalers] = useState<UpscaleModelInfo[] | null>(null)
@@ -223,19 +237,33 @@ function ModelsLibraryBody({
                             </p>
                           ) : null}
                         </div>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant={model.ready ? "secondary" : "outline"}
-                          className="shrink-0 rounded-full before:hidden"
-                          disabled={model.ready || busy}
-                          onClick={() => onInstallUpscaler?.(model.id)}
-                        >
-                          {!model.ready ? (
-                            <DownloadIcon className="size-3.5" />
-                          ) : null}
-                          {model.ready ? "Ready" : busy ? "…" : "Install"}
-                        </Button>
+                        {model.ready && onUninstallUpscaler ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="shrink-0 rounded-full before:hidden"
+                            aria-label={`Uninstall ${model.name}`}
+                            onClick={() => setPendingUninstall(model)}
+                          >
+                            <Trash2Icon className="size-3.5" />
+                            Uninstall
+                          </Button>
+                        ) : (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={model.ready ? "secondary" : "outline"}
+                            className="shrink-0 rounded-full before:hidden"
+                            disabled={model.ready || busy}
+                            onClick={() => onInstallUpscaler?.(model.id)}
+                          >
+                            {!model.ready ? (
+                              <DownloadIcon className="size-3.5" />
+                            ) : null}
+                            {model.ready ? "Ready" : busy ? "…" : "Install"}
+                          </Button>
+                        )}
                       </li>
                     )
                   })}
@@ -292,6 +320,44 @@ function ModelsLibraryBody({
           Open folder
         </Button>
       </DialogFooter>
+
+      <AlertDialog
+        open={pendingUninstall != null}
+        onOpenChange={(next) => {
+          if (!next) setPendingUninstall(null)
+        }}
+      >
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Uninstall upscaler?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Remove the weight files of{" "}
+              <span className="font-medium text-foreground">
+                {pendingUninstall?.name}
+              </span>
+              .{" "}
+              {pendingUninstall?.kind === "supir"
+                ? "The SDXL checkpoint stays while an SDXL Blueprint or the other SUPIR model needs it, and the SUPIR node goes with the last SUPIR model."
+                : "Files still used by something else are kept."}{" "}
+              You can install it again later.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="outline" />}>
+              Cancel
+            </AlertDialogClose>
+            <AlertDialogClose
+              render={<Button variant="destructive" />}
+              onClick={() => {
+                if (pendingUninstall) onUninstallUpscaler?.(pendingUninstall.id)
+                setPendingUninstall(null)
+              }}
+            >
+              Uninstall
+            </AlertDialogClose>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
     </>
   )
 }

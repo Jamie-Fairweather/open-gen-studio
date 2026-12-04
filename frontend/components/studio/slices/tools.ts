@@ -5,6 +5,7 @@ import {
   discardTempToolImage,
   gallerySrc,
   isTauri,
+  listPromptToolsWeights,
   runImageToPrompt,
   runPromptEnhance,
   type Job,
@@ -81,6 +82,11 @@ export type ToolsSlice = {
   promptToolsWeights: PromptToolsWeightInfo[] | null
   /** Keep the latest weight check (memory only: never saved with the session). */
   setPromptToolsWeights: (weights: PromptToolsWeightInfo[]) => void
+  /**
+   * Check the Prompt Tools model again, after it was uninstalled. A failed check keeps the
+   * last answer; the model gate checks again whenever a tool opens.
+   */
+  refreshPromptToolsWeights: () => Promise<void>
   patchImageToPrompt: (patch: Partial<ImageToPromptToolState>) => void
   patchPromptEnhance: (patch: Partial<PromptEnhanceToolState>) => void
   setImageToPrompt: Dispatch<SetStateAction<ImageToPromptToolState>>
@@ -381,6 +387,15 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
     promptToolsWeights: null,
 
     setPromptToolsWeights: (weights) => set({ promptToolsWeights: weights }),
+
+    refreshPromptToolsWeights: async () => {
+      if (!isTauri()) return
+      try {
+        set({ promptToolsWeights: await listPromptToolsWeights() })
+      } catch {
+        // Keep the last answer: the gate's own check reports a failure when a tool opens.
+      }
+    },
 
     patchImageToPrompt: (patch) =>
       updateTool("imageToPrompt", (cur) => ({ ...cur, ...patch })),

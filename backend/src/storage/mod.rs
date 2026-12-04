@@ -8,6 +8,10 @@
 //! - partial downloads no download will continue, and old ones of paused downloads;
 //! - old copies a library move couldn't delete (`app_paths::move_leftovers`);
 //! - the ComfyUI archive kept for Reinstall, while no runtime install runs.
+//!
+//! Upscalers, the SUPIR node and the Prompt Tools model are listed on their own
+//! ([`StorageExtra`]): their catalogs always list their files, so they are never "unused",
+//! and each one is removed by its Catalog row's Uninstall.
 
 mod scan;
 pub mod wipe;
@@ -15,7 +19,9 @@ pub mod wipe;
 use crate::app_paths::{self, MIGRATE_NAMES};
 use crate::commands::AppState;
 use crate::db::{DownloadKind, DownloadStatus};
-use crate::{comfy, download_manager, model_uninstall, prompt_tools, relocating};
+use crate::download_manager::DownloadSpec;
+use crate::model_assets::InstalledModels;
+use crate::{comfy, download_manager, model_uninstall, prompt_tools, relocating, upscale};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::HashSet;
@@ -81,6 +87,20 @@ pub struct StorageCleanup {
     pub items: Vec<String>,
 }
 
+/// An installed upscaler, the SUPIR node or the Prompt Tools model, which Storage offers to
+/// uninstall (see the module docs).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageExtra {
+    /// Its Catalog row; `uninstall_catalog_row` removes it.
+    pub spec: DownloadSpec,
+    /// What it is called.
+    pub name: String,
+    /// Space its own files take. A file it shares (SUPIR's SDXL checkpoint) isn't counted,
+    /// and Uninstall keeps that file while another pack needs it.
+    pub bytes: u64,
+}
+
 /// The Storage view: space by category, what can be freed, and where the app keeps data.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -93,6 +113,9 @@ pub struct StorageReport {
     pub total_bytes: u64,
     /// What can be freed now; only kinds with something to free.
     pub cleanups: Vec<StorageCleanup>,
+    /// Installed upscalers, a left-over SUPIR node and the Prompt Tools model, each with
+    /// its own Uninstall.
+    pub extras: Vec<StorageExtra>,
     /// Every place "Remove all app data" deletes from.
     pub data_locations: Vec<String>,
 }
@@ -283,6 +306,63 @@ fn doomed(app: &AppHandle, kind: CleanupKind, library: &Path) -> Result<Vec<Doom
     })
 }
 
+/// What Storage calls the Prompt Tools model.
+const PROMPT_TOOLS_NAME: &str = "Prompt Tools (Qwen3-VL-8B)";
+
+/// Installed upscalers, the SUPIR node and the Prompt Tools model in the open library.
+fn extras(app: &AppHandle) -> Result<Vec<StorageExtra>, String> {
+    let installed = InstalledModels::load(app)?;
+    let supir_node = upscale::managed_node_dir(app, upscale::SUPIR_NODE_ID);
+    Ok(extra_rows(&installed, supir_node.as_deref()))
+}
+
+/// The extras to list, given the ledger `installed` and where the SUPIR node is installed
+/// (`supir_node`, whether or not it is there):
+/// - each upscaler whose weights are installed;
+/// - the SUPIR node when it is on disk with no SUPIR model installed (a SUPIR model's own
+///   Uninstall takes it otherwise);
+/// - the Prompt Tools model while any of its recorded downloads is on disk, so a partial
+///   install can be freed too.
+fn extra_rows(installed: &InstalledModels, supir_node: Option<&Path>) -> Vec<StorageExtra> {
+    let models = installed.root();
+    let mut rows: Vec<StorageExtra> = upscale::installed_models(installed)
+        .into_iter()
+        .map(|(entry, rel)| StorageExtra {
+            spec: DownloadSpec::Upscale {
+                id: entry.id.into(),
+            },
+            name: entry.name.into(),
+            bytes: scan::tree_size(&models.join(rel)),
+        })
+        .collect();
+    if let Some(dir) = supir_node.filter(|d| d.exists()) {
+        if upscale::supir_node_left_over(installed, true) {
+            rows.push(StorageExtra {
+                spec: DownloadSpec::Upscale {
+                    id: upscale::SUPIR_NODE_ID.into(),
+                },
+                name: "SUPIR node".into(),
+                bytes: scan::tree_size(dir),
+            });
+        }
+    }
+    let prompt_tools_bytes: u64 = prompt_tools::download_files()
+        .iter()
+        .filter(|f| installed.recorded_download(&f.rel).is_some())
+        .map(|f| scan::tree_size(&models.join(&f.rel)))
+        .sum();
+    if prompt_tools_bytes > 0 {
+        rows.push(StorageExtra {
+            spec: DownloadSpec::PromptTools {
+                provider: "qwenvl".into(),
+            },
+            name: PROMPT_TOOLS_NAME.into(),
+            bytes: prompt_tools_bytes,
+        });
+    }
+    rows
+}
+
 const ALL_CLEANUPS: [CleanupKind; 5] = [
     CleanupKind::OrphanedModels,
     CleanupKind::PartialDownloads,
@@ -326,11 +406,16 @@ pub fn report(app: &AppHandle) -> Result<StorageReport, String> {
                 .collect(),
         });
     }
+    let extras = extras(app).unwrap_or_else(|e| {
+        log::warn!("storage: couldn't list upscalers and Prompt Tools: {e}");
+        Vec::new()
+    });
     Ok(StorageReport {
         library_path: library.to_string_lossy().into_owned(),
         total_bytes: categories.iter().map(|c| c.bytes).sum(),
         categories,
         cleanups,
+        extras,
         data_locations: plan
             .locations()
             .into_iter()
@@ -436,6 +521,95 @@ mod tests {
         // Files the app didn't make aren't counted.
         assert_eq!(bytes(StorageCategoryKind::Other), 3);
         assert_eq!(cats[0].kind, StorageCategoryKind::Models, "largest first");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// Download link of the upscale catalog file named `file`.
+    fn upscale_url(file: &str) -> String {
+        upscale::download_files()
+            .into_iter()
+            .find(|f| f.rel.ends_with(file))
+            .unwrap()
+            .url
+    }
+
+    /// Write `bytes` at `rel` under `root` and return the ledger row a download of it from
+    /// `url` would have left.
+    fn downloaded(root: &Path, rel: &str, url: &str, bytes: usize) -> crate::db::ModelAsset {
+        let p = root.join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(&p, vec![0u8; bytes]).unwrap();
+        crate::db::ModelAsset {
+            rel_path: rel.into(),
+            url: url.into(),
+            size: bytes as u64,
+            sha256: None,
+            completed_at: 1,
+        }
+    }
+
+    #[test]
+    fn extras_list_installed_upscalers_a_left_over_supir_node_and_prompt_tools() {
+        let base = crate::user_packs::tests::temp_root("storage-extras");
+        let models = base.join("models");
+        let node = base.join("custom_nodes").join("ComfyUI-SUPIR");
+        let sr_url = upscale_url("4x-UltraSharp.pth");
+        let qwen = prompt_tools::download_files();
+        let qwen_rel = crate::db::asset_key(qwen[0].rel.to_str().unwrap()).unwrap();
+        let rows = vec![
+            downloaded(&models, "upscale_models/4x-UltraSharp.pth", &sr_url, 40),
+            downloaded(&models, &qwen_rel, &qwen[0].url, 70),
+        ];
+        let installed = InstalledModels::new(models.clone(), rows.clone());
+
+        // No SUPIR node on disk yet.
+        let extras = extra_rows(&installed, Some(&node));
+        let listed: Vec<(&str, u64)> = extras.iter().map(|e| (e.name.as_str(), e.bytes)).collect();
+        assert_eq!(
+            listed,
+            vec![("4x UltraSharp", 40), (PROMPT_TOOLS_NAME, 70)],
+            "a partial Prompt Tools install is listed too"
+        );
+        assert_eq!(
+            extras[0].spec,
+            DownloadSpec::Upscale {
+                id: "4x-ultrasharp".into()
+            }
+        );
+        assert!(matches!(extras[1].spec, DownloadSpec::PromptTools { .. }));
+
+        // A SUPIR node with no SUPIR model is a left-over, listed with its size.
+        fs::create_dir_all(&node).unwrap();
+        fs::write(node.join("nodes.py"), vec![0u8; 5]).unwrap();
+        let extras = extra_rows(&installed, Some(&node));
+        let node_row = extras
+            .iter()
+            .find(|e| e.spec == DownloadSpec::Upscale { id: "supir".into() })
+            .expect("left-over SUPIR node listed");
+        assert_eq!(node_row.bytes, 5);
+
+        // With a SUPIR model installed the node is part of it: only the model is listed.
+        let supir_url = upscale_url("SUPIR-v0Q_fp16.safetensors");
+        let mut with_supir = rows;
+        with_supir.push(downloaded(
+            &models,
+            "checkpoints/SUPIR-v0Q_fp16.safetensors",
+            &supir_url,
+            9,
+        ));
+        let installed = InstalledModels::new(models.clone(), with_supir);
+        let ids: Vec<String> = extra_rows(&installed, Some(&node))
+            .into_iter()
+            .filter_map(|e| match e.spec {
+                DownloadSpec::Upscale { id } => Some(id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ids, vec!["4x-ultrasharp", "supir-v0q"]);
+
+        // Nothing installed, no ComfyUI: nothing listed.
+        let empty = InstalledModels::empty(&base.join("nothing"));
+        assert!(extra_rows(&empty, None).is_empty());
         let _ = fs::remove_dir_all(&base);
     }
 

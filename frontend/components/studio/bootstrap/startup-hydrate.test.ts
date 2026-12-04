@@ -602,7 +602,7 @@ describe("startup-hydrate", () => {
   it("saves the vendor detection chose unless two discrete vendors need a pick", async () => {
     host.listSettings.mockResolvedValue({})
     host.listBlueprints.mockResolvedValue([])
-    host.listGallery.mockResolvedValue([])
+    host.listGallery.mockResolvedValue({ items: [], next: null })
     host.listLoras.mockResolvedValue([])
     host.listUpscalers.mockResolvedValue([])
     host.usduNodeReady.mockResolvedValue(false)

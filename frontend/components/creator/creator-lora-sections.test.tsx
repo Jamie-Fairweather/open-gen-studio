@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it, vi, beforeEach } from "vitest"
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 
 const { setUserLoraThumbnail, clearUserLoraThumbnail, notifySuccess } =
@@ -133,7 +133,7 @@ describe("creator lora sections", () => {
     expect(notifySuccess).not.toHaveBeenCalled()
   })
 
-  it("variants add/remove/paste/blur", async () => {
+  it("variants add/remove, and never expand on paste or blur", async () => {
     let variants = [
       { key: "k1", arch: "z-image", url: "" },
       { key: "k2", arch: "custom-arch", url: "https://x" },
@@ -142,7 +142,7 @@ describe("creator lora sections", () => {
       variants = typeof fn === "function" ? fn(variants) : fn
     })
     const updateVariant = vi.fn()
-    const tryExpandFromUrl = vi.fn(async () => {})
+    const fillFromCivitai = vi.fn(async () => {})
     render(
       <CreatorLoraVariantsSection
         variants={variants}
@@ -152,7 +152,7 @@ describe("creator lora sections", () => {
         loadingEdit={false}
         expanding={false}
         updateVariant={updateVariant}
-        tryExpandFromUrl={tryExpandFromUrl}
+        fillFromCivitai={fillFromCivitai}
       />
     )
     const selects = document.querySelectorAll("select")
@@ -164,19 +164,16 @@ describe("creator lora sections", () => {
     fireEvent.paste(url0, {
       clipboardData: { getData: () => "https://civitai.com/models/1" },
     })
-    await waitFor(() => expect(tryExpandFromUrl).toHaveBeenCalled())
-    fireEvent.paste(url0, {
-      clipboardData: {
-        getData: () => "https://example.com/direct.safetensors",
-      },
-    })
     fireEvent.blur(url0)
-    expect(tryExpandFromUrl).toHaveBeenCalledTimes(2)
     const url1 = screen.getByPlaceholderText("Download URL")
     fireEvent.change(url1, { target: { value: "https://y/b.safetensors" } })
     fireEvent.paste(url1, {
       clipboardData: { getData: () => "https://civitai.com/models/2" },
     })
+    fireEvent.blur(url1)
+    await new Promise((r) => setTimeout(r, 0))
+    expect(fillFromCivitai).not.toHaveBeenCalled()
+    expect(screen.queryByRole("button", { name: /Fill/ })).toBeNull()
     await userEvent.click(
       screen.getAllByRole("button", { name: /Remove architecture/i })[0]
     )
@@ -187,6 +184,52 @@ describe("creator lora sections", () => {
     )
     expect(setVariants).toHaveBeenCalled()
     expect(variants).toHaveLength(2)
+  })
+
+  it("shows Fill only for a CivitAI model page row", async () => {
+    const fillFromCivitai = vi.fn(async () => {})
+    const props = {
+      setVariants: vi.fn(),
+      usedArches: new Set(["sdxl", "flux", "pony"]),
+      busy: false,
+      loadingEdit: false,
+      updateVariant: vi.fn(),
+      fillFromCivitai,
+    }
+    const { rerender } = render(
+      <CreatorLoraVariantsSection
+        {...props}
+        expanding={false}
+        variants={[
+          { key: "page", arch: "sdxl", url: "https://civitai.com/models/5/x" },
+          {
+            key: "version",
+            arch: "flux",
+            url: "https://civitai.com/models/5/x?modelVersionId=9",
+          },
+          {
+            key: "dl",
+            arch: "pony",
+            url: "https://civitai.com/api/download/models/9",
+          },
+        ]}
+      />
+    )
+    const fill = screen.getAllByRole("button", { name: /Fill/ })
+    expect(fill).toHaveLength(1)
+    await userEvent.click(fill[0])
+    expect(fillFromCivitai).toHaveBeenCalledWith("page")
+
+    rerender(
+      <CreatorLoraVariantsSection
+        {...props}
+        expanding
+        variants={[
+          { key: "page", arch: "sdxl", url: "https://civitai.com/models/5/x" },
+        ]}
+      />
+    )
+    expect(screen.getByRole("button", { name: /Filling/ })).toBeDisabled()
   })
 
   it("single row hides remove and caps add at recipe arch count", async () => {
@@ -203,7 +246,7 @@ describe("creator lora sections", () => {
         loadingEdit={false}
         expanding={false}
         updateVariant={vi.fn()}
-        tryExpandFromUrl={vi.fn()}
+        fillFromCivitai={vi.fn()}
       />
     )
     expect(
@@ -228,7 +271,7 @@ describe("creator lora sections", () => {
         loadingEdit={false}
         expanding={false}
         updateVariant={vi.fn()}
-        tryExpandFromUrl={vi.fn()}
+        fillFromCivitai={vi.fn()}
       />
     )
     expect(
@@ -250,7 +293,7 @@ describe("creator lora sections", () => {
         loadingEdit={false}
         expanding={false}
         updateVariant={vi.fn()}
-        tryExpandFromUrl={vi.fn()}
+        fillFromCivitai={vi.fn()}
       />
     )
     await userEvent.click(
@@ -281,7 +324,7 @@ describe("creator lora sections", () => {
         loadingEdit={false}
         expanding={false}
         updateVariant={vi.fn()}
-        tryExpandFromUrl={vi.fn()}
+        fillFromCivitai={vi.fn()}
       />
     )
     await userEvent.click(
@@ -302,7 +345,7 @@ describe("creator lora sections", () => {
         loadingEdit={false}
         expanding={false}
         updateVariant={vi.fn()}
-        tryExpandFromUrl={vi.fn()}
+        fillFromCivitai={vi.fn()}
       />
     )
     expect(screen.getByRole("option", { name: "legacy-arch" })).toBeTruthy()

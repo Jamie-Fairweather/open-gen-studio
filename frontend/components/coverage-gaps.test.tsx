@@ -546,7 +546,7 @@ describe("coverage gaps", () => {
     expect(host.saveUserBlueprint).toHaveBeenCalled()
     cleanup()
 
-    const tryExpand = vi.fn()
+    const fill = vi.fn()
     render(
       <CreatorLoraVariantsSection
         variants={[
@@ -559,13 +559,13 @@ describe("coverage gaps", () => {
         loadingEdit={false}
         expanding={false}
         updateVariant={vi.fn()}
-        tryExpandFromUrl={tryExpand}
+        fillFromCivitai={fill}
       />
     )
     fireEvent.paste(screen.getByPlaceholderText("Download URL"), {
       clipboardData: { getData: () => "https://civitai.com/models/1" },
     })
-    expect(tryExpand).not.toHaveBeenCalled()
+    expect(fill).not.toHaveBeenCalled()
     cleanup()
 
     render(
@@ -577,7 +577,7 @@ describe("coverage gaps", () => {
         loadingEdit={false}
         expanding={false}
         updateVariant={vi.fn()}
-        tryExpandFromUrl={vi.fn()}
+        fillFromCivitai={vi.fn()}
       />
     )
     expect(

@@ -70,7 +70,7 @@ export function CreatorLoraForm({
               loadingEdit={form.loadingEdit}
               expanding={form.expanding}
               updateVariant={form.updateVariant}
-              tryExpandFromUrl={form.tryExpandFromUrl}
+              fillFromCivitai={form.fillFromCivitai}
             />
           </StudioPanelColumn>
         </div>

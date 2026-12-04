@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { RECIPE_ARCHES } from "@/lib/arch"
 import {
-  looksLikeCivitai,
+  fillVariantRows,
   newRow,
   parseTriggerWords,
 } from "./creator-lora-helpers"
@@ -21,11 +21,77 @@ describe("parseTriggerWords", () => {
   })
 })
 
-describe("looksLikeCivitai", () => {
-  it("detects civitai hosts", () => {
-    expect(looksLikeCivitai("https://civitai.com/models/1")).toBe(true)
-    expect(looksLikeCivitai("https://civitai.red/models/1")).toBe(true)
-    expect(looksLikeCivitai("https://huggingface.co/x")).toBe(false)
+describe("fillVariantRows", () => {
+  const page = "https://civitai.com/models/5/my-lora"
+  const dl = (id: number) => `https://civitai.com/api/download/models/${id}`
+  const pairs = (rows: { arch: string; url: string }[]) =>
+    rows.map((r) => [r.arch, r.url])
+
+  it("fills empty rows and adds missing arches, never replacing a link", () => {
+    const rows = [
+      { key: "src", arch: "sdxl", url: page },
+      { key: "pinned", arch: "flux", url: dl(1) },
+      { key: "typed", arch: "pony", url: "https://x/mine.safetensors" },
+      { key: "blank", arch: "sd15", url: "" },
+    ]
+    const result = fillVariantRows(rows, "src", [
+      { arch: "flux", url: dl(10) },
+      { arch: "illustrious", url: dl(11) },
+      { arch: "pony", url: dl(12) },
+      { arch: "sd15", url: dl(13) },
+      { arch: "sdxl", url: dl(14) },
+    ])
+    expect(pairs(result.rows)).toEqual([
+      ["sdxl", dl(14)],
+      ["flux", dl(1)],
+      ["pony", "https://x/mine.safetensors"],
+      ["sd15", dl(13)],
+      ["illustrious", dl(11)],
+    ])
+    expect(result.filled).toEqual(["illustrious", "sd15", "sdxl"])
+    expect(result.kept).toEqual(["flux", "pony"])
+    // The input rows are not changed.
+    expect(rows[0].url).toBe(page)
+  })
+
+  it("reuses a blank row CivitAI has nothing for, including the page row", () => {
+    vi.spyOn(crypto, "randomUUID").mockReturnValue("new")
+    // The default first row (z-image) holds the pasted page of an SDXL-only LoRA.
+    const result = fillVariantRows(
+      [{ key: "src", arch: "z-image", url: page }],
+      "src",
+      [
+        { arch: "sdxl", url: dl(1) },
+        { arch: "pony", url: dl(2) },
+      ]
+    )
+    expect(result.rows).toEqual([
+      { key: "src", arch: "sdxl", url: dl(1) },
+      { key: "new", arch: "pony", url: dl(2) },
+    ])
+  })
+
+  it("drops the page row when nothing landed in it", () => {
+    const result = fillVariantRows(
+      [
+        { key: "flux", arch: "flux", url: "" },
+        { key: "src", arch: "z-image", url: page },
+      ],
+      "src",
+      [{ arch: "flux", url: dl(1) }]
+    )
+    expect(pairs(result.rows)).toEqual([["flux", dl(1)]])
+  })
+
+  it("changes nothing when every arch already has a link", () => {
+    const rows = [
+      { key: "src", arch: "z-image", url: page },
+      { key: "flux", arch: "flux", url: dl(1) },
+    ]
+    const result = fillVariantRows(rows, "src", [{ arch: "flux", url: dl(2) }])
+    expect(result.rows).toBe(rows)
+    expect(result.filled).toEqual([])
+    expect(result.kept).toEqual(["flux"])
   })
 })
 

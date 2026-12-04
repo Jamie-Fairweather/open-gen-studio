@@ -4,6 +4,7 @@
 mod civitai;
 mod huggingface;
 
+use crate::recipe::RecipeArch;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::HashMap;
@@ -12,7 +13,10 @@ use std::sync::{Mutex, OnceLock};
 pub use civitai::{expand_lora_url, CivitaiLoraExpand, SETTING_CIVITAI_TOKEN};
 pub use huggingface::{cached_gated as hf_cached_gated, SETTING_HF_TOKEN};
 
-static RESOLVE_CACHE: OnceLock<Mutex<HashMap<String, ResolvedModelUrl>>> = OnceLock::new();
+/// Resolved URLs by (pasted URL, arch it was resolved for).
+type ResolveCache = HashMap<(String, Option<RecipeArch>), ResolvedModelUrl>;
+
+static RESOLVE_CACHE: OnceLock<Mutex<ResolveCache>> = OnceLock::new();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -50,20 +54,31 @@ pub fn detect(url: &str) -> ProviderKind {
 
 /// Resolve a user-facing model URL (page or direct) into a downloadable URL + filename.
 pub fn resolve(url: &str) -> Result<ResolvedModelUrl, String> {
+    resolve_for_arch(url, None)
+}
+
+/// [`resolve`] for a model used by `arch`: a CivitAI model page then resolves to its newest
+/// version built for that arch, never to a file for another base model.
+///
+/// # Errors
+/// The URL is empty, or the provider could not resolve it (CivitAI API errors are passed
+/// through with their HTTP status).
+pub fn resolve_for_arch(url: &str, arch: Option<RecipeArch>) -> Result<ResolvedModelUrl, String> {
     let source_url = url.trim().to_string();
     if source_url.is_empty() {
         return Err("empty model url".into());
     }
+    let key = (source_url.clone(), arch);
     if let Some(cached) = resolve_cache()
         .lock()
         .ok()
-        .and_then(|c| c.get(&source_url).cloned())
+        .and_then(|c| c.get(&key).cloned())
     {
         return Ok(cached);
     }
     let resolved = match detect(&source_url) {
         ProviderKind::HuggingFace => huggingface::resolve(&source_url)?,
-        ProviderKind::CivitAi => civitai::resolve(&source_url)?,
+        ProviderKind::CivitAi => civitai::resolve(&source_url, arch)?,
         ProviderKind::Direct => ResolvedModelUrl {
             provider: ProviderKind::Direct,
             download_url: source_url.clone(),
@@ -73,13 +88,19 @@ pub fn resolve(url: &str) -> Result<ResolvedModelUrl, String> {
         },
     };
     if let Ok(mut cache) = resolve_cache().lock() {
-        cache.insert(source_url, resolved.clone());
+        cache.insert(key, resolved.clone());
     }
     Ok(resolved)
 }
 
-fn resolve_cache() -> &'static Mutex<HashMap<String, ResolvedModelUrl>> {
+fn resolve_cache() -> &'static Mutex<ResolveCache> {
     RESOLVE_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// True for a link whose file depends on what is newest on the site when it is resolved
+/// (a CivitAI model page without a version). Store the resolved download URL instead.
+pub fn needs_version_pin(url: &str) -> bool {
+    matches!(detect(url), ProviderKind::CivitAi) && civitai::needs_version_pin(url)
 }
 
 /// Whose credentials may be sent to `url`: a provider's own hosts, and only over https.
@@ -181,11 +202,14 @@ fn ends_query_value(c: char) -> bool {
         )
 }
 
-/// Strip secrets (e.g. CivitAI `?token=`) before writing URLs into manifests.
+/// The shared URL cleaner for anything stored or downloaded: strips secrets (CivitAI
+/// `?token=`) and turns a Hugging Face file page (`/blob/`) into its file link
+/// (`/resolve/`), so a link copied from the site downloads the file, not an HTML page.
 pub fn sanitize_url_for_storage(url: &str) -> String {
     match detect(url) {
         ProviderKind::CivitAi => civitai::strip_token(url),
-        _ => url.trim().to_string(),
+        ProviderKind::HuggingFace => huggingface::file_link(url),
+        ProviderKind::Direct => url.trim().to_string(),
     }
 }
 
@@ -403,6 +427,27 @@ mod tests {
             sanitize_url_for_storage(" https://example.com/m.safetensors?x=1 "),
             "https://example.com/m.safetensors?x=1"
         );
+        assert_eq!(
+            sanitize_url_for_storage("https://example.com/org/repo/blob/main/m.safetensors"),
+            "https://example.com/org/repo/blob/main/m.safetensors"
+        );
+    }
+
+    #[test]
+    fn stored_hugging_face_links_point_at_the_file_not_its_page() {
+        assert_eq!(
+            sanitize_url_for_storage(
+                " https://huggingface.co/org/repo/blob/main/split/model.safetensors "
+            ),
+            "https://huggingface.co/org/repo/resolve/main/split/model.safetensors"
+        );
+        assert!(!needs_version_pin(
+            "https://huggingface.co/org/repo/blob/main/model.safetensors"
+        ));
+        assert!(needs_version_pin("https://civitai.com/models/1/x"));
+        assert!(!needs_version_pin(
+            "https://civitai.com/api/download/models/2"
+        ));
     }
 
     #[test]

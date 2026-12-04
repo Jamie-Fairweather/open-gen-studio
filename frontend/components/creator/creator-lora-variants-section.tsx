@@ -1,17 +1,14 @@
 "use client"
 
 import type { Dispatch, SetStateAction } from "react"
-import {
-  looksLikeCivitai,
-  newRow,
-  type VariantRow,
-} from "./creator-lora-helpers"
+import { isCivitaiModelPage } from "./civitai-links"
+import { newRow, type VariantRow } from "./creator-lora-helpers"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { RECIPE_ARCHES, isRecipeArch } from "@/lib/arch"
-import { PlusIcon, Trash2Icon } from "lucide-react"
+import { PlusIcon, Trash2Icon, WandSparklesIcon } from "lucide-react"
 
-/** Per-arch download URLs and the CivitAI expand action for a LoRA pack. */
+/** Per-arch download URLs and the CivitAI fill action for a LoRA pack. */
 export type CreatorLoraVariantsSectionProps = {
   variants: VariantRow[]
   setVariants: Dispatch<SetStateAction<VariantRow[]>>
@@ -20,10 +17,15 @@ export type CreatorLoraVariantsSectionProps = {
   loadingEdit: boolean
   expanding: boolean
   updateVariant: (key: string, patch: Partial<VariantRow>) => void
-  tryExpandFromUrl: (raw: string) => Promise<void>
+  /** Fill empty rows from the CivitAI model page in row `key`. */
+  fillFromCivitai: (key: string) => Promise<void>
 }
 
-/** Per-arch download URLs; first-row CivitAI paste expands the pack. */
+/**
+ * Per-arch download URLs. A row holding a CivitAI model page gets a Fill button that
+ * fills the other arches; nothing expands on paste or blur, so a pinned version or a
+ * hand-typed link is never replaced.
+ */
 export function CreatorLoraVariantsSection({
   variants,
   setVariants,
@@ -32,7 +34,7 @@ export function CreatorLoraVariantsSection({
   loadingEdit,
   expanding,
   updateVariant,
-  tryExpandFromUrl,
+  fillFromCivitai,
 }: CreatorLoraVariantsSectionProps) {
   return (
     <section className="space-y-3">
@@ -41,7 +43,7 @@ export function CreatorLoraVariantsSection({
           Architectures
         </p>
         <p className="text-[11px] text-muted-foreground">
-          Paste a CivitAI model link to auto-fill
+          Paste a CivitAI model page, then Fill to add every architecture
         </p>
       </div>
 
@@ -77,20 +79,21 @@ export function CreatorLoraVariantsSection({
               value={row.url}
               disabled={loadingEdit || expanding}
               onChange={(e) => updateVariant(row.key, { url: e.target.value })}
-              onPaste={(e) => {
-                if (index !== 0) return
-                const pasted = e.clipboardData.getData("text")
-                if (looksLikeCivitai(pasted)) {
-                  window.setTimeout(() => {
-                    void tryExpandFromUrl(pasted)
-                  }, 0)
-                }
-              }}
-              onBlur={() => {
-                if (index === 0) void tryExpandFromUrl(row.url)
-              }}
               className="min-w-0 flex-1 font-mono text-sm"
             />
+            {isCivitaiModelPage(row.url) ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busy || loadingEdit || expanding}
+                title="Add a download link for every architecture this CivitAI model has. Rows that already have a link are kept."
+                onClick={() => void fillFromCivitai(row.key)}
+              >
+                <WandSparklesIcon className="size-3.5" />
+                {expanding ? "Filling…" : "Fill"}
+              </Button>
+            ) : null}
             {variants.length > 1 ? (
               <Button
                 type="button"

@@ -227,8 +227,10 @@ fn announce_stopping(app: &AppHandle, job: &Job, request: JobStopRequest) {
 fn signal_stopping(app: &AppHandle, job: &Job, request: JobStopRequest) {
     interrupt_comfy(&app.state::<AppState>());
     let progress = match request {
-        JobStopRequest::Pause => JobProgress::new(&job.id, JobStage::Pausing, "Pausing…"),
-        JobStopRequest::Cancel => JobProgress::new(&job.id, JobStage::Cancelling, "Cancelling…"),
+        JobStopRequest::Pause => JobProgress::new(&job.id, job.kind, JobStage::Pausing, "Pausing…"),
+        JobStopRequest::Cancel => {
+            JobProgress::new(&job.id, job.kind, JobStage::Cancelling, "Cancelling…")
+        }
     };
     let _ = progress.emit(app);
 }
@@ -250,7 +252,7 @@ pub fn cancel(app: &AppHandle, id: &str) -> Result<Job, String> {
         StopOutcome::Moved(job) => {
             let _ = JobUpdated(job.clone()).emit(app);
             emit_history_changed(app);
-            let _ = JobProgress::new(id, JobStage::Cancelled, "Cancelled").emit(app);
+            let _ = JobProgress::new(id, job.kind, JobStage::Cancelled, "Cancelled").emit(app);
             emit_snapshot(app);
             // A cancelled paused job no longer holds the lane.
             global().wake();
@@ -345,7 +347,7 @@ pub fn clear(app: &AppHandle, waiting_only: bool) -> Result<JobQueueSnapshot, St
     let (asked, cancelled) = clear_in(global(), &state.db, waiting_only)?;
     for job in &cancelled {
         let _ = JobUpdated(job.clone()).emit(app);
-        let _ = JobProgress::new(&job.id, JobStage::Cancelled, "Cancelled").emit(app);
+        let _ = JobProgress::new(&job.id, job.kind, JobStage::Cancelled, "Cancelled").emit(app);
     }
     if !cancelled.is_empty() {
         emit_history_changed(app);

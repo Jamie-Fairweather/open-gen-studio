@@ -2,19 +2,19 @@ import type { Blueprint, BlueprintDetail, StudioTab } from "@/lib/host"
 import { isInstalled } from "@/lib/blueprint-helpers"
 import type { DetailLoad } from "./catalog"
 
-/** Mirrors StudioProvider's `tabBlueprints` memo - blueprints scoped to the active tab. */
+/**
+ * Blueprints scoped to the active tab. Tools works on the Image tab's Blueprints: Prompt
+ * Tools write prompts for the active Image Blueprint (its arch picks "Auto", its negative
+ * control takes Use in Studio's negative), so that Blueprint stays loaded on /tools.
+ */
 export function computeTabBlueprints(
   blueprints: Blueprint[],
   studioTab: StudioTab
 ): Blueprint[] {
-  if (
-    studioTab === "creator" ||
-    studioTab === "downloads" ||
-    studioTab === "tools"
-  ) {
-    return studioTab === "downloads" ? blueprints : []
-  }
-  return blueprints.filter((bp) => bp.category.toLowerCase() === studioTab)
+  if (studioTab === "downloads") return blueprints
+  if (studioTab === "creator" || studioTab === "settings") return []
+  const category = studioTab === "tools" ? "image" : studioTab
+  return blueprints.filter((bp) => bp.category.toLowerCase() === category)
 }
 
 /** Mirrors StudioProvider's `activeSelectedId` - falls back to the first installed blueprint. */

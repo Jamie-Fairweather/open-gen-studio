@@ -6,6 +6,25 @@ import {
   serializeToolsSession,
 } from "./index"
 
+describe("tools-session job ids", () => {
+  it("keeps the job each panel waits on, so a restart can find it", () => {
+    const parsed = parseToolsSessionFields({
+      imageToPrompt: { jobId: "tip-1" },
+      promptEnhance: { jobId: "" },
+    })
+    expect(parsed.imageToPrompt.jobId).toBe("tip-1")
+    expect(parsed.promptEnhance.jobId).toBeNull()
+    expect(parseToolsSessionFields({}).imageToPrompt.jobId).toBeNull()
+
+    const ser = serializeToolsSession({
+      imageToPrompt: { ...parsed.imageToPrompt },
+      promptEnhance: { ...parsed.promptEnhance, jobId: "pe-2" },
+    })
+    expect(ser.imageToPrompt.jobId).toBe("tip-1")
+    expect(ser.promptEnhance.jobId).toBe("pe-2")
+  })
+})
+
 describe("tools-session", () => {
   it("rebuilds section editors from the saved result, not stale saved fields", () => {
     const parsed = parseToolsSessionFields({
@@ -128,6 +147,7 @@ describe("tools-session", () => {
         negative: null,
         fields: null,
         galleryOpen: false,
+        jobId: null,
       },
       promptEnhance: {
         input: "",
@@ -137,6 +157,7 @@ describe("tools-session", () => {
         mode: "expand",
         styleLook: "cinematic",
         seeded: false,
+        jobId: null,
       },
     })
     expect(ser.toolsPath).toBeNull()

@@ -90,7 +90,7 @@ export function onUpscaleProgress(
   return events.upscaleProgress.listen((e) => handler(e.payload))
 }
 
-/** Prompt Tools install / run ticks via `prompt-tools://progress`. */
+/** Prompt Tools install ticks via `prompt-tools://progress` (runs report on `jobs://progress`). */
 export function onPromptToolsProgress(
   handler: (progress: PromptToolsProgress) => void
 ): Promise<UnlistenFn> {

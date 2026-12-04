@@ -14,6 +14,7 @@ export {
   selectCfgValue,
   selectSupportsLoras,
   selectActiveArch,
+  selectPromptToolsArch,
   selectActiveLoraStack,
   selectHasNegativePrompt,
   selectAdvancedControls,

@@ -28,6 +28,10 @@ function asBool(v: unknown, fallback = false): boolean {
   return typeof v === "boolean" ? v : fallback
 }
 
+function asJobId(v: unknown): string | null {
+  return typeof v === "string" && v.trim() ? v : null
+}
+
 /** True for the three Prompt Tools routes we persist. */
 export function isKnownToolsPath(
   path: string | null | undefined
@@ -77,6 +81,7 @@ function parseImageToPrompt(raw: unknown): PersistedImageToPrompt {
     // disagree with it (edits never reached the text, missing sections).
     fields: imageToPromptFields(result, format),
     galleryOpen: asBool(o.galleryOpen),
+    jobId: asJobId(o.jobId),
   }
 }
 
@@ -90,6 +95,7 @@ function parsePromptEnhance(raw: unknown): PersistedPromptEnhance {
     mode: asString(o.mode, "expand") || "expand",
     styleLook: asString(o.styleLook, "cinematic") || "cinematic",
     seeded: asBool(o.seeded),
+    jobId: asJobId(o.jobId),
   }
 }
 
@@ -108,6 +114,7 @@ export function serializeToolsSession(
       negative: state.imageToPrompt.negative,
       fields: state.imageToPrompt.fields,
       galleryOpen: state.imageToPrompt.galleryOpen,
+      jobId: state.imageToPrompt.jobId,
     },
     promptEnhance: {
       input: state.promptEnhance.input,
@@ -117,6 +124,7 @@ export function serializeToolsSession(
       mode: state.promptEnhance.mode,
       styleLook: state.promptEnhance.styleLook,
       seeded: state.promptEnhance.seeded,
+      jobId: state.promptEnhance.jobId,
     },
   }
 }

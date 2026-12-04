@@ -19,7 +19,7 @@ use tauri_specta::Event;
 pub enum JobStage {
     /// Installing an upscale node or model the job needs.
     Upscale,
-    /// Starting (or restarting) ComfyUI for the job.
+    /// Getting the job ready: starting (or restarting) ComfyUI, freeing VRAM.
     Start,
     /// Sending the prompt to ComfyUI.
     Queue,
@@ -50,6 +50,9 @@ pub enum JobStage {
 pub struct JobProgress {
     /// Host job id this event belongs to.
     pub job_id: String,
+    /// Which pipeline the job runs. The screens route on it, so a Prompt Tools event never
+    /// reaches the image-generation handlers (even before they know the job id).
+    pub kind: JobKind,
     /// What happened.
     pub stage: JobStage,
     /// Human-readable status line for the toast / runtime strip.
@@ -73,9 +76,15 @@ pub struct JobProgress {
 
 impl JobProgress {
     /// Progress event with no step / preview / result yet.
-    pub fn new(job_id: impl Into<String>, stage: JobStage, message: impl Into<String>) -> Self {
+    pub fn new(
+        job_id: impl Into<String>,
+        kind: JobKind,
+        stage: JobStage,
+        message: impl Into<String>,
+    ) -> Self {
         Self {
             job_id: job_id.into(),
+            kind,
             stage,
             message: message.into(),
             step: None,
@@ -131,26 +140,17 @@ pub struct UpscaleUpdated(pub String);
 #[tauri_specta(event_name = "blueprints://updated")]
 pub struct BlueprintsUpdated(pub String);
 
-/// What a `prompt-tools://progress` event reports while Prompt Tools install or run.
+/// What a `prompt-tools://progress` event reports while Prompt Tools install. A run reports
+/// on `jobs://progress` instead, under its own job id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum PromptToolsStage {
-    /// Checking what the tool needs before a run.
-    Prepare,
     /// Installing the Prompt Tools nodes or their Python packages.
     Install,
     /// Downloading a model file.
     Download,
-    /// Restarting ComfyUI so it loads the Prompt Tools nodes.
-    Restart,
     /// Waiting for ComfyUI to finish loading the nodes.
     Wait,
-    /// Starting ComfyUI.
-    Start,
-    /// Freeing VRAM before or after a run.
-    Free,
-    /// Running the tool's prompt on ComfyUI.
-    Queue,
     /// The model is installed and ready.
     Done,
     /// Something failed; `message` says why.
@@ -493,7 +493,7 @@ mod wire_tests {
         let text = |v: serde_json::Value| v.as_str().unwrap().to_string();
         assert_eq!(text(json!(JobStage::Cancelling)), "cancelling");
         assert_eq!(text(json!(InstallStage::Download)), "download");
-        assert_eq!(text(json!(PromptToolsStage::Restart)), "restart");
+        assert_eq!(text(json!(PromptToolsStage::Install)), "install");
         assert_eq!(
             text(json!(crate::comfy::RuntimeStage::PythonDeps)),
             "python-deps"
@@ -503,6 +503,30 @@ mod wire_tests {
             "copying"
         );
         assert_eq!(text(json!(JobKind::PromptTool)), "prompt-tool");
+    }
+
+    #[test]
+    fn job_progress_says_which_pipeline_the_job_runs() {
+        let p = JobProgress::new(
+            "j1",
+            JobKind::PromptTool,
+            JobStage::Run,
+            "Enhancing prompt…",
+        );
+        let v = json!(p);
+        assert_eq!(v["jobId"], "j1");
+        assert_eq!(v["kind"], "prompt-tool");
+        assert_eq!(v["stage"], "run");
+        assert_eq!(
+            json!(JobProgress::new(
+                "j2",
+                JobKind::Generate,
+                JobStage::Done,
+                ""
+            ))
+            .get("kind"),
+            Some(&json!("generate"))
+        );
     }
 
     #[test]

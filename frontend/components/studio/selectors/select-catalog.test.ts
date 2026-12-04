@@ -12,6 +12,7 @@ import {
   selectHasSizeControls,
   selectGallerySeed,
   selectPreviewItem,
+  selectPromptToolsArch,
   selectSelected,
   selectSupportsLoras,
   selectTabBlueprints,
@@ -55,6 +56,38 @@ function s(partial: Partial<StudioStore>): StudioStore {
     ...partial,
   } as StudioStore
 }
+
+describe("selectPromptToolsArch", () => {
+  const list = [
+    bp({ id: "img", category: "image", arch: "sdxl" }),
+    bp({ id: "vid", category: "video", arch: "flux" }),
+  ]
+
+  it("on /tools, is the active Image Blueprint's arch", () => {
+    const detail = { id: "img", arch: "sdxl", controls: [] } as never
+    expect(
+      selectPromptToolsArch(
+        s({ studioTab: "tools", blueprints: list, selectedId: "img", detail })
+      )
+    ).toBe("sdxl")
+    // Its detail is still loading: the Blueprint row says the same.
+    expect(
+      selectPromptToolsArch(
+        s({ studioTab: "tools", blueprints: list, selectedId: "img" })
+      )
+    ).toBe("sdxl")
+    // A video Blueprint was picked last: Tools still uses the Image tab's.
+    expect(
+      selectPromptToolsArch(
+        s({ studioTab: "tools", blueprints: list, selectedId: "vid" })
+      )
+    ).toBe("sdxl")
+  })
+
+  it("is null with no Image Blueprint", () => {
+    expect(selectPromptToolsArch(s({ studioTab: "tools" }))).toBeNull()
+  })
+})
 
 describe("select-catalog", () => {
   it("scopes blueprints/gallery and derives active selection", () => {

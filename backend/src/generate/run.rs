@@ -1,7 +1,7 @@
 use crate::blueprints;
 use crate::comfy::supervisor::StartReason;
 use crate::comfy::{self, ProcessState};
-use crate::db::{Db, GalleryItem, Job, RuntimeInstall};
+use crate::db::{Db, GalleryItem, Job, JobKind, RuntimeInstall};
 use crate::generate::api::{cancel_prompt, check_nodes_loaded, download_view, queue_prompt};
 use crate::generate::gallery::{
     gallery_day_dir, next_gallery_dest, remove_comfy_output, write_gallery_thumbnail,
@@ -111,8 +111,13 @@ fn ensure_workflow_extensions(
             continue;
         }
         let label = crate::pins::node_pin(id).map_or(id, |pin| pin.label);
-        let _ =
-            JobProgress::new(job_id, JobStage::Upscale, format!("Installing {label}…")).emit(app);
+        let _ = JobProgress::new(
+            job_id,
+            JobKind::Generate,
+            JobStage::Upscale,
+            format!("Installing {label}…"),
+        )
+        .emit(app);
         match id {
             "supir" => crate::upscale::ensure_supir_custom_node(app)?,
             _ => crate::upscale::ensure_pinned_node(app, id)?,
@@ -221,7 +226,7 @@ pub fn run_generate(
             StartReason::NotRunning => "Starting runtime…",
             StartReason::NodesChanged => "Restarting runtime to load new nodes…",
         };
-        let _ = JobProgress::new(&job.id, JobStage::Start, message).emit(app);
+        let _ = JobProgress::new(&job.id, JobKind::Generate, JobStage::Start, message).emit(app);
     })?;
 
     if cancel.stop_requested() {
@@ -232,10 +237,16 @@ pub fn run_generate(
     let client_id = Uuid::new_v4().to_string();
     // Subscribe before /prompt so Comfy routes progress + latent previews here.
     let socket = connect_comfy_ws(port, &client_id).ok();
-    let _ = JobProgress::new(&job.id, JobStage::Queue, "Submitting prompt to ComfyUI…").emit(app);
+    let _ = JobProgress::new(
+        &job.id,
+        JobKind::Generate,
+        JobStage::Queue,
+        "Submitting prompt to ComfyUI…",
+    )
+    .emit(app);
 
     let prompt_id = queue_prompt(port, &workflow, &client_id)?;
-    let _ = JobProgress::new(&job.id, JobStage::Run, "Generating…").emit(app);
+    let _ = JobProgress::new(&job.id, JobKind::Generate, JobStage::Run, "Generating…").emit(app);
 
     let images = match wait_for_outputs(
         app,

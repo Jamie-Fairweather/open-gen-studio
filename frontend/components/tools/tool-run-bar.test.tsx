@@ -12,14 +12,15 @@ describe("ToolRunBar", () => {
       <ToolRunBar
         label="Go"
         busy={false}
+        cancelling={false}
         disabled={false}
-        jobId={null}
         status={null}
         error={null}
         onRun={onRun}
         onCancel={onCancel}
       />
     )
+    expect(screen.queryByRole("button", { name: /Cancel/i })).toBeNull()
     await user.click(screen.getByRole("button", { name: /Go/i }))
     expect(onRun).toHaveBeenCalled()
 
@@ -27,8 +28,8 @@ describe("ToolRunBar", () => {
       <ToolRunBar
         label="Go"
         busy
+        cancelling={false}
         disabled={false}
-        jobId="j1"
         status="Working"
         error="boom"
         onRun={onRun}
@@ -39,5 +40,38 @@ describe("ToolRunBar", () => {
     expect(screen.getByText("boom")).toBeTruthy()
     await user.click(screen.getByRole("button", { name: /Cancel/i }))
     expect(onCancel).toHaveBeenCalled()
+  })
+
+  it("offers Cancel as soon as a run starts, and only once", () => {
+    const { rerender } = render(
+      <ToolRunBar
+        label="Go"
+        busy
+        cancelling={false}
+        disabled={false}
+        status="Queued…"
+        error={null}
+        onRun={() => {}}
+        onCancel={() => {}}
+      />
+    )
+    const cancel = screen.getByRole("button", { name: /Cancel/i })
+    expect((cancel as HTMLButtonElement).disabled).toBe(false)
+    rerender(
+      <ToolRunBar
+        label="Go"
+        busy
+        cancelling
+        disabled={false}
+        status="Cancelling…"
+        error={null}
+        onRun={() => {}}
+        onCancel={() => {}}
+      />
+    )
+    expect(
+      (screen.getByRole("button", { name: /Cancel/i }) as HTMLButtonElement)
+        .disabled
+    ).toBe(true)
   })
 })

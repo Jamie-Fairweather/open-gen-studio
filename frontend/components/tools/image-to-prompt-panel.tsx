@@ -8,7 +8,7 @@ import {
   XIcon,
 } from "lucide-react"
 import { useEffect, useRef, type ChangeEvent, type DragEvent } from "react"
-import { selectActiveArch } from "@/components/studio/selectors"
+import { selectPromptToolsArch } from "@/components/studio/selectors"
 import { useStudioSelector, useStudioStore } from "@/components/studio/store"
 import { ToolModelGate } from "@/components/tools/tool-model-gate"
 import { ToolPanelChrome } from "@/components/tools/tool-panel-chrome"
@@ -24,6 +24,7 @@ import { useToolStudioBridge } from "@/components/tools/use-tool-studio-bridge"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Textarea } from "@/components/ui/textarea"
+import { archLabel } from "@/lib/creator-arches"
 import {
   galleryItemCategory,
   gallerySrc,
@@ -34,7 +35,7 @@ import {
 import { notifySuccess } from "@/lib/notify"
 import {
   PROMPT_FORMATS,
-  PROMPT_TARGETS,
+  promptTargetOptions,
   STRUCTURED_FIELDS,
   targetFromArch,
 } from "@/lib/prompt-tools"
@@ -60,7 +61,7 @@ export function ImageToPromptPanel() {
   const editField = useStudioStore((s) => s.editImageToPromptField)
   const run = useStudioStore((s) => s.runImageToPromptTool)
   const cancel = useStudioStore((s) => s.cancelImageToPromptTool)
-  const activeArch = useStudioSelector(selectActiveArch)
+  const activeArch = useStudioSelector(selectPromptToolsArch)
   const { sendToStudio } = useToolStudioBridge()
   const fileRef = useRef<HTMLInputElement>(null)
 
@@ -75,7 +76,7 @@ export function ImageToPromptPanel() {
     busy,
     status,
     error,
-    jobId,
+    cancelling,
     galleryOpen,
   } = state
 
@@ -305,7 +306,7 @@ export function ImageToPromptPanel() {
             />
             <ToolChipRow
               label="Target"
-              options={PROMPT_TARGETS}
+              options={promptTargetOptions(activeArch && archLabel(activeArch))}
               value={target}
               onChange={(v) => patch({ target: v })}
               disabled={busy}
@@ -315,7 +316,7 @@ export function ImageToPromptPanel() {
               label="Generate"
               busy={busy}
               disabled={!imagePath}
-              jobId={jobId}
+              cancelling={cancelling}
               status={status}
               error={error}
               onRun={() => void run()}

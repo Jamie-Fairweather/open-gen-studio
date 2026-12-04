@@ -339,7 +339,7 @@ fn install_node_from_zip(
     let url = archive_zip::github_commit_zip_url(pin.repo, pin.commit)?;
     let zip_path = custom_dir.join(format!(".oga_{}_pin.zip", pin.id));
     let extract_to = custom_dir.join(format!(".oga_{}_extract", pin.id));
-    archive_zip::download_and_extract_zip(app, &url, &zip_path, &extract_to)?;
+    archive_zip::download_and_extract_zip(app, &url, pin.zip_sha256, &zip_path, &extract_to)?;
     let nested = archive_zip::single_top_level_dir(&extract_to)?;
     if dest.exists() {
         fs::remove_dir_all(dest).map_err(|e| e.to_string())?;
@@ -363,7 +363,7 @@ fn ensure_node_submodules(app: &AppHandle, pin: &NodePin, dest: &Path) -> Result
         let url = archive_zip::github_commit_zip_url(sub.repo, sub.commit)?;
         let zip_path = dest.join(format!(".oga_{}_sub.zip", pin.id));
         let extract_to = dest.join(format!(".oga_{}_sub_extract", pin.id));
-        archive_zip::download_and_extract_zip(app, &url, &zip_path, &extract_to)?;
+        archive_zip::download_and_extract_zip(app, &url, sub.zip_sha256, &zip_path, &extract_to)?;
         let nested = archive_zip::single_top_level_dir(&extract_to)?;
         let sub_dest = dest.join(sub.path);
         if sub_dest.exists() {

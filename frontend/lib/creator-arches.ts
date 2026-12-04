@@ -103,7 +103,7 @@ const ARCHES: ArchDef[] = [
         label: "VAE",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/z_image_turbo/resolve/main/split_files/vae/ae.safetensors",
+          "https://huggingface.co/Comfy-Org/Lumina_Image_2.0_Repackaged/resolve/main/split_files/vae/ae.safetensors",
       },
     ],
     ...stockSettings("z-image"),
@@ -143,7 +143,7 @@ const ARCHES: ArchDef[] = [
         label: "VAE",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors",
+          "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/vae/qwen_image_vae.safetensors",
       },
     ],
     ...stockSettings("krea2"),
@@ -463,7 +463,7 @@ const ARCHES: ArchDef[] = [
         label: "CLIP-L",
         required: true,
         defaultUrl:
-          "https://huggingface.co/stabilityai/stable-diffusion-3.5-large/resolve/main/text_encoders/clip_l.safetensors",
+          "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/clip_l.safetensors",
       },
       {
         role: "clip_g",

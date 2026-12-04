@@ -13,15 +13,15 @@ use crate::gpu::{
     SETTING_NVIDIA_PORTABLE_OVERRIDE, SETTING_NVIDIA_VARIANT, SETTING_NVIDIA_VARIANT_CARD,
 };
 use crate::pins::{
-    self, COMFY_AMD_PORTABLE_URL, COMFY_INTEL_PORTABLE_URL, COMFY_NVIDIA_CU126_PORTABLE_URL,
-    COMFY_NVIDIA_PORTABLE_URL, COMFY_PINNED_VERSION,
+    self, PinnedFile, COMFY_AMD_PORTABLE, COMFY_INTEL_PORTABLE, COMFY_NVIDIA_CU126_PORTABLE,
+    COMFY_NVIDIA_PORTABLE, COMFY_PINNED_VERSION,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use tauri::{AppHandle, Manager};
 
-use install_archive::{archive_looks_complete, extract_7z};
+use install_archive::{check_archive, extract_7z};
 use install_fs::{
     backup_custom_nodes, custom_nodes_backup_path, purge_managed_custom_nodes_in_backup,
     remove_dir_retries, restore_custom_nodes,
@@ -93,16 +93,24 @@ pub fn portable_kind_for_app(app: &AppHandle) -> Result<PortableKind, String> {
     Ok(PortableKind::from_choice(vendor, nvidia))
 }
 
-pub fn resolve_portable_url(kind: PortableKind) -> Result<&'static str, String> {
+/// The pinned portable archive (URL and SHA-256) for `kind`.
+///
+/// # Errors
+/// Off Windows, where there is no portable build.
+pub fn resolve_portable_download(kind: PortableKind) -> Result<PinnedFile, String> {
     if !cfg!(target_os = "windows") {
         return Err("ComfyUI portable install is Windows-only for now".into());
     }
-    Ok(match kind {
-        PortableKind::NvidiaModern => COMFY_NVIDIA_PORTABLE_URL,
-        PortableKind::NvidiaCu126 => COMFY_NVIDIA_CU126_PORTABLE_URL,
-        PortableKind::Amd => COMFY_AMD_PORTABLE_URL,
-        PortableKind::Intel => COMFY_INTEL_PORTABLE_URL,
-    })
+    Ok(portable_pin(kind))
+}
+
+fn portable_pin(kind: PortableKind) -> PinnedFile {
+    match kind {
+        PortableKind::NvidiaModern => COMFY_NVIDIA_PORTABLE,
+        PortableKind::NvidiaCu126 => COMFY_NVIDIA_CU126_PORTABLE,
+        PortableKind::Amd => COMFY_AMD_PORTABLE,
+        PortableKind::Intel => COMFY_INTEL_PORTABLE,
+    }
 }
 
 #[cfg(test)]
@@ -112,18 +120,35 @@ mod portable_url_tests {
 
     #[test]
     fn urls_match_kind() {
-        assert!(resolve_portable_url(PortableKind::NvidiaModern)
-            .unwrap()
+        assert!(portable_pin(PortableKind::NvidiaModern)
+            .url
             .ends_with("ComfyUI_windows_portable_nvidia.7z"));
-        assert!(resolve_portable_url(PortableKind::NvidiaCu126)
-            .unwrap()
+        assert!(portable_pin(PortableKind::NvidiaCu126)
+            .url
             .ends_with("ComfyUI_windows_portable_nvidia_cu126.7z"));
-        assert!(resolve_portable_url(PortableKind::Amd)
-            .unwrap()
+        assert!(portable_pin(PortableKind::Amd)
+            .url
             .ends_with("ComfyUI_windows_portable_amd.7z"));
-        assert!(resolve_portable_url(PortableKind::Intel)
-            .unwrap()
+        assert!(portable_pin(PortableKind::Intel)
+            .url
             .ends_with("ComfyUI_windows_portable_intel.7z"));
+    }
+
+    #[test]
+    fn every_build_has_its_own_hash() {
+        let kinds = [
+            PortableKind::NvidiaModern,
+            PortableKind::NvidiaCu126,
+            PortableKind::Amd,
+            PortableKind::Intel,
+        ];
+        let hashes: std::collections::HashSet<_> =
+            kinds.iter().map(|k| portable_pin(*k).sha256).collect();
+        assert_eq!(
+            hashes.len(),
+            kinds.len(),
+            "a hash was copied between builds"
+        );
     }
 }
 
@@ -188,6 +213,12 @@ pub fn extract_portable_core(
     let extract_to = layout.extract_to().to_path_buf();
     let backup_path = custom_nodes_backup_path(&base);
     let mut misplaced = false;
+    // Hashing 2 GB takes a few seconds: do it once, and only when the archive is unpacked.
+    let check = || {
+        super::paths::emit_progress(app, RuntimeStage::Extract, "Checking the ComfyUI download…");
+        check_archive(&archive, portable_pin(kind).sha256)
+    };
+    let mut checked = false;
 
     if let Ok(root) = super::paths::find_portable_root(&extract_to) {
         if super::paths::portable_ready(&root) {
@@ -209,6 +240,9 @@ pub fn extract_portable_core(
                 );
                 return Ok(());
             }
+            // Before anything is wiped: a bad download must not cost the working install.
+            check()?;
+            checked = true;
 
             super::paths::emit_progress(
                 app,
@@ -242,11 +276,8 @@ pub fn extract_portable_core(
         }
     }
 
-    if !archive_looks_complete(&archive) {
-        return Err(format!(
-            "ComfyUI archive missing or incomplete at {}",
-            archive.display()
-        ));
+    if !checked {
+        check()?;
     }
 
     if layout.has_leftovers() {

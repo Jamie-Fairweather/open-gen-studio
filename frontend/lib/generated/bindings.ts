@@ -910,6 +910,11 @@ export type LoraVariant = {
   path?: string
   url?: string
   /**
+   *  SHA-256 the download must match; a file that doesn't is deleted. Official packs pin
+   *  one for every URL (`bun scripts/pin-hashes.mjs`).
+   */
+  sha256?: string | null
+  /**
    *  Trigger words for this variant's file only. When set they replace the pack's
    *  `triggerWords` for this arch (each arch's LoRA is often trained on its own word).
    */

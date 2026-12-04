@@ -112,6 +112,61 @@ fn ships_a_blueprint_for_every_arch() {
 }
 
 #[test]
+fn every_shipped_download_pins_a_sha256() {
+    // `bun scripts/pin-hashes.mjs` fills these in after a URL is added or changed.
+    for id in shipped_ids() {
+        for model in &load(&id).models {
+            if model.url.trim().is_empty() {
+                continue;
+            }
+            let sha = model.sha256.as_deref().unwrap_or_default();
+            assert!(
+                crate::download::is_sha256_hex(sha) && sha == sha.to_ascii_lowercase(),
+                "{id}: {} has no sha256 (run bun scripts/pin-hashes.mjs)",
+                model.filename
+            );
+        }
+    }
+}
+
+#[test]
+fn a_shared_file_has_one_url_and_one_hash() {
+    // Blueprints that save the same `path/filename` share one file on disk: whichever
+    // installs first decides what the others get, so they must agree on where it comes from.
+    let mut seen: HashMap<String, (String, String, Option<String>)> = HashMap::new();
+    for id in shipped_ids() {
+        for model in &load(&id).models {
+            if model.url.trim().is_empty() {
+                continue;
+            }
+            let dest = format!(
+                "{}/{}",
+                model.path.trim_end_matches(['/', '\\']),
+                model.filename
+            );
+            let this = (id.clone(), model.url.clone(), model.sha256.clone());
+            if let Some((first, url, sha)) = seen.get(&dest) {
+                assert_eq!(
+                    (url, sha),
+                    (&this.1, &this.2),
+                    "{dest}: {first} and {id} download it from different sources"
+                );
+            } else {
+                seen.insert(dest, this);
+            }
+        }
+    }
+    // The audit's examples: each was fetched from two to four URLs before.
+    for dest in [
+        "vae/ae.safetensors",
+        "text_encoders/clip_l.safetensors",
+        "vae/qwen_image_vae.safetensors",
+    ] {
+        assert!(seen.contains_key(dest), "{dest} is no longer shipped");
+    }
+}
+
+#[test]
 fn every_shipped_blueprint_compiles_to_a_valid_graph() {
     for id in shipped_ids() {
         let manifest = load(&id);

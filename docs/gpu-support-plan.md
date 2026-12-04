@@ -18,7 +18,7 @@ Related: [`PLAN.md`](./PLAN.md) (runtime / portable decision), ComfyUI [Windows 
 | Mixed vendors   | Discrete card auto-picked; picker only for two discrete vendors; Settings     |
 | Launch          | Vendor-agnostic: `python_embeded\python.exe -s ComfyUI\main.py …` (no `.bat`) |
 
-Pinned URLs live in [`backend/src/pins.rs`](../backend/src/pins.rs). Selection gate is [`resolve_portable_url`](../backend/src/comfy/install.rs) + `effective_gpu_choice`.
+Pinned URLs and their SHA-256 values live in [`backend/src/pins.rs`](../backend/src/pins.rs). Selection gate is [`resolve_portable_download`](../backend/src/comfy/install.rs) + `effective_gpu_choice`.
 
 ---
 
@@ -33,7 +33,7 @@ Same release tag we pin today ships four GPU builds:
 | `ComfyUI_windows_portable_amd.7z`          | AMD (ROCm on Windows; hardware/driver limits apply)   |
 | `ComfyUI_windows_portable_intel.7z`        | Intel GPUs                                            |
 
-We keep pinning a **specific Comfy release tag** (no `/latest`). Each vendor variant we support gets its own pinned URL constant next to `COMFY_NVIDIA_PORTABLE_URL`.
+We keep pinning a **specific Comfy release tag** (no `/latest`). Each vendor variant we support gets its own pinned `PinnedFile` (URL + SHA-256) next to `COMFY_NVIDIA_PORTABLE`.
 
 ---
 
@@ -130,15 +130,15 @@ This is an **app** concern (which Comfy portable to install), not Comfy multi-GP
 
 Touch points (expected):
 
-| File                                   | Change                                                                                                 |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `backend/src/gpu.rs`                   | Enumerate adapters; multi-vendor detect; CUDA signal for NVIDIA                                        |
-| `backend/src/pins.rs`                  | `COMFY_NVIDIA_CU126_PORTABLE_URL`, AMD, Intel URL constants                                            |
-| `backend/src/comfy/install.rs`         | `resolve_portable_url` branches on _chosen_ vendor + NVIDIA variant; archive filename includes variant |
-| `backend/src/download_manager/plan.rs` | Uses updated resolve (already calls it)                                                                |
-| First-run / Settings UI                | Mixed-vendor picker dialog; show chosen vendor + portable; clearer errors                              |
-| Persist preference                     | Setting / DB key for `chosen_vendor`                                                                   |
-| `docs/PLAN.md`                         | Point here for GPU matrix detail                                                                       |
+| File                                   | Change                                                                                                      |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `backend/src/gpu.rs`                   | Enumerate adapters; multi-vendor detect; CUDA signal for NVIDIA                                             |
+| `backend/src/pins.rs`                  | `COMFY_NVIDIA_CU126_PORTABLE`, AMD, Intel pins (URL + SHA-256)                                              |
+| `backend/src/comfy/install.rs`         | `resolve_portable_download` branches on _chosen_ vendor + NVIDIA variant; archive filename includes variant |
+| `backend/src/download_manager/plan.rs` | Uses updated resolve (already calls it)                                                                     |
+| First-run / Settings UI                | Mixed-vendor picker dialog; show chosen vendor + portable; clearer errors                                   |
+| Persist preference                     | Setting / DB key for `chosen_vendor`                                                                        |
+| `docs/PLAN.md`                         | Point here for GPU matrix detail                                                                            |
 
 Launch path (`comfy/process.rs`) should stay vendor-agnostic unless a portable needs a specific flag (e.g. AMD cross-attention). Prefer documenting optional flags after hardware QA, not guessing up front.
 
@@ -152,7 +152,7 @@ Archive on disk today is named like `ComfyUI_windows_portable_nvidia_{version}.7
 
 1. Detect CUDA/driver capability.
 2. Pin both NVIDIA URLs for the same Comfy tag.
-3. Branch `resolve_portable_url`.
+3. Branch `resolve_portable_download`.
 4. Settings copy: which build was chosen and why.
 5. Smoke: install + one Official blueprint on a modern GPU and on a machine that needs cu126 (or a forced override).
 

@@ -2,7 +2,9 @@ use super::http::{
     apply_auth, http_status_error, parse_content_range_start, parse_content_range_total,
 };
 use super::job_control::{JobControl, StepError};
-use super::local::{file_complete_as, file_usable_as, local_file_len, sha256_file};
+use super::local::{
+    checksum_mismatch, file_complete_as, file_usable_as, local_file_len, sha256_file,
+};
 use crate::providers;
 use reqwest::header::{
     HeaderMap, CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_RANGE, LAST_MODIFIED, RANGE,
@@ -476,9 +478,11 @@ impl Transfer<'_> {
             if !actual.eq_ignore_ascii_case(expected.trim()) {
                 // Never keep (or later trust) a file that failed its hash.
                 discard_part(dest);
-                return Err(self.fail(format!(
-                    "checksum mismatch: expected {expected}, got {actual}"
-                )));
+                let name = dest
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                return Err(self.fail(checksum_mismatch(&name, expected, &actual)));
             }
         }
 
@@ -928,9 +932,12 @@ mod tests {
         )
         .unwrap_err()
         .to_string();
+        assert!(err.starts_with("model.bin didn't match"), "{err}");
         assert!(err.contains("checksum mismatch"), "{err}");
+        assert!(err.contains("so it was deleted"), "{err}");
         assert!(!dest.exists());
         assert!(!part_path(&dest).exists());
+        assert!(!part_meta_path(&dest).exists(), "nothing left to resume");
         let _ = fs::remove_dir_all(&dir);
     }
 

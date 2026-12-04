@@ -62,7 +62,7 @@ pub(crate) fn download_files() -> Vec<KnownFile> {
     let dir = qwenvl_rel_dir();
     QWENVL_HF_FILES
         .iter()
-        .map(|f| KnownFile {
+        .map(|(f, _)| KnownFile {
             rel: dir.join(f),
             url: hf_resolve_url(f),
         })
@@ -80,12 +80,14 @@ pub fn qwenvl_weights_ready(app: &AppHandle) -> bool {
     InstalledModels::load(app).is_ok_and(|installed| weights_ready(&installed))
 }
 
-/// `(filename, url, dest)` for Download Manager expansion.
-pub fn qwenvl_http_files(app: &AppHandle) -> Result<Vec<(String, String, PathBuf)>, String> {
+/// `(filename, url, dest, sha256)` for Download Manager expansion.
+pub fn qwenvl_http_files(
+    app: &AppHandle,
+) -> Result<Vec<(String, String, PathBuf, &'static str)>, String> {
     let dir = qwenvl_model_dir(app)?;
     Ok(QWENVL_HF_FILES
         .iter()
-        .map(|f| ((*f).to_string(), hf_resolve_url(f), dir.join(f)))
+        .map(|&(f, sha256)| (f.to_string(), hf_resolve_url(f), dir.join(f), sha256))
         .collect())
 }
 
@@ -326,7 +328,7 @@ fn ensure_qwenvl_weights(app: &AppHandle) -> Result<bool, String> {
     let rel_dir = qwenvl_rel_dir();
     let mut changed = false;
     let total = QWENVL_HF_FILES.len();
-    for (i, filename) in QWENVL_HF_FILES.iter().enumerate() {
+    for (i, &(filename, sha256)) in QWENVL_HF_FILES.iter().enumerate() {
         let dest = dir.join(filename);
         let url = hf_resolve_url(filename);
         if installed.file_ready(&rel_dir.join(filename), &url) {
@@ -335,8 +337,8 @@ fn ensure_qwenvl_weights(app: &AppHandle) -> Result<bool, String> {
         // On disk but not recorded (e.g. fetched by the QwenVL node itself): when a fresh
         // probe shows it is already the finished download, record it rather than fetching
         // gigabytes again, as a Download Manager step does.
-        if download::already_downloaded(&url, &dest, None) {
-            model_assets::record_download(app, &url, &dest, None)?;
+        if download::already_downloaded(&url, &dest, Some(sha256)) {
+            model_assets::record_download(app, &url, &dest, Some(sha256))?;
             continue;
         }
         let resume = download::part_path(&dest).is_file();
@@ -352,7 +354,7 @@ fn ensure_qwenvl_weights(app: &AppHandle) -> Result<bool, String> {
             None,
             Some(filename),
         );
-        download::download_file(app, &url, &dest, None)?;
+        download::download_file(app, &url, &dest, Some(sha256))?;
         if !download::local_file_complete(&dest) {
             return Err(format!(
                 "download incomplete for {filename} - reopen Downloads / retry Image→Prompt to resume"
@@ -450,6 +452,16 @@ mod tests {
         assert_eq!(args[c + 1], "constraints.txt");
         let r = args.iter().position(|a| *a == "-r").expect("-r flag");
         assert_eq!(args[r + 1], "reqs.txt");
+    }
+
+    #[test]
+    fn every_hub_file_pins_a_sha256() {
+        for (filename, sha256) in QWENVL_HF_FILES {
+            assert!(
+                crate::download::is_sha256_hex(sha256),
+                "{filename} has no valid sha256"
+            );
+        }
     }
 
     #[test]

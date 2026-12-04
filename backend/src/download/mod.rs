@@ -19,7 +19,7 @@ pub use job_control::{
     run_status, with_control, JobControl, Signal, StepError,
 };
 #[allow(unused_imports)]
-pub use local::{local_file_complete, local_file_len};
+pub use local::{check_sha256, is_sha256_hex, local_file_complete, local_file_len};
 #[allow(unused_imports)]
 pub use transfer::{
     already_downloaded, download_file, part_path, DownloadProgress, DownloadProgressStatus,

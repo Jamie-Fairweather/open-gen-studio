@@ -161,8 +161,8 @@ pub(crate) fn plan_steps(
                     bytes_total: None,
                 },
             ];
-            for (filename, url, dest) in prompt_tools::qwenvl_http_files(app)? {
-                steps.push(http_step(filename, &url, &dest, None));
+            for (filename, url, dest, sha256) in prompt_tools::qwenvl_http_files(app)? {
+                steps.push(http_step(filename, &url, &dest, Some(sha256)));
             }
             Ok(steps)
         }
@@ -176,7 +176,7 @@ pub(crate) fn plan_steps(
                 plan.filename.clone(),
                 &plan.url,
                 &plan.dest,
-                None,
+                plan.sha256.as_deref(),
             )])
         }
         DownloadSpec::Upscale { id } => {
@@ -194,8 +194,8 @@ pub(crate) fn plan_steps(
                 });
             }
             if id != "usdu" && id != "supir" {
-                for (filename, url, dest) in upscale::http_files(app, id)? {
-                    steps.push(http_step(filename, &url, &dest, None));
+                for (filename, url, dest, sha256) in upscale::http_files(app, id)? {
+                    steps.push(http_step(filename, &url, &dest, Some(sha256)));
                 }
             }
             if steps.is_empty() {
@@ -208,15 +208,15 @@ pub(crate) fn plan_steps(
                 return Err(format!("unknown runtime engine: {engine}"));
             }
             let kind = comfy::portable_kind_for_app(app)?;
-            let url = comfy::resolve_portable_url(kind)?;
+            let pin = comfy::resolve_portable_download(kind)?;
             let dest = comfy::portable_archive_path(app, kind)?;
             let ver = comfy::pinned_version();
             Ok(vec![
                 http_step(
                     format!("Download ComfyUI {ver} ({})", kind.as_str()),
-                    url,
+                    pin.url,
                     &dest,
-                    None,
+                    Some(pin.sha256),
                 ),
                 PlannedStep {
                     step_kind: DownloadStepKind::Action,
@@ -460,6 +460,26 @@ mod tests {
         assert_eq!(steps[1].spec["url"], "https://example.com/a");
         assert_eq!(steps[2].spec["url"], "https://example.com/b");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn blueprint_http_steps_carry_the_pinned_sha256() {
+        let sha = "ab".repeat(32);
+        let mut pinned = model("vae", "a.safetensors", "https://example.com/a");
+        pinned["sha256"] = json!(sha);
+        let m = manifest(
+            json!([]),
+            json!([
+                pinned,
+                model("unet", "b.safetensors", "https://example.com/b")
+            ]),
+        );
+
+        let steps = blueprint_steps("pack", &m, &empty()).unwrap();
+
+        // The worker checks the download against this before the file counts as installed.
+        assert_eq!(steps[0].spec["sha256"], json!(sha));
+        assert_eq!(steps[1].spec["sha256"], Value::Null);
     }
 
     #[test]

@@ -43,7 +43,8 @@ pub fn force_install_vc_redist(app: &AppHandle, root: &Path) -> Result<(), Strin
 
 #[cfg(windows)]
 mod windows {
-    use crate::pins::VC_REDIST_X64_URL;
+    use crate::download;
+    use crate::pins::{VC_REDIST_PUBLISHER, VC_REDIST_X64};
     use crate::process_cmd;
     use rfd::{MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
     use std::env;
@@ -252,17 +253,23 @@ administrator permission.",
         let dest = crate::app_paths::app_data_dir(app)?
             .join("downloads")
             .join("vc_redist.x64.exe");
-        if !dest.is_file()
-            || fs::metadata(&dest)
-                .map(|m| m.len() < 1_000_000)
-                .unwrap_or(true)
-        {
-            crate::download::download_file(app, VC_REDIST_X64_URL, &dest, None)?;
+        // A copy from an earlier run is reused only while it is the pinned build; any
+        // other file there is deleted by the check and downloaded again.
+        if !(dest.is_file() && download::check_sha256(&dest, VC_REDIST_X64.sha256).is_ok()) {
+            download::download_file(app, VC_REDIST_X64.url, &dest, Some(VC_REDIST_X64.sha256))?;
         }
         Ok(dest)
     }
 
+    /// Right before it runs: the installer is still the pinned build (deleted otherwise)
+    /// and carries a valid signature from Microsoft.
+    fn check_installer(installer: &Path) -> Result<(), String> {
+        download::check_sha256(installer, VC_REDIST_X64.sha256)?;
+        crate::authenticode::check_publisher(installer, VC_REDIST_PUBLISHER)
+    }
+
     fn install_vc_redist_quiet(installer: &Path, timeout: Duration) -> Result<(), String> {
+        check_installer(installer)?;
         let mut cmd = process_cmd::new(installer);
         cmd.args(["/install", "/quiet", "/norestart"]);
         let output = process_cmd::output_timed(cmd, timeout)
@@ -319,6 +326,24 @@ administrator permission.",
             for (name, bytes) in bundled_runtime_files() {
                 assert_eq!(fs::read(root.join(name)).unwrap(), bytes, "{name} is ours");
             }
+            let _ = fs::remove_dir_all(&root);
+        }
+
+        #[test]
+        fn installer_that_is_not_the_pinned_build_is_deleted_not_run() {
+            let root = std::env::temp_dir()
+                .join(format!("oga_vc_check_{}", uuid::Uuid::new_v4().simple()));
+            fs::create_dir_all(&root).unwrap();
+            // A real Microsoft-signed file, but not the pinned installer: the hash stops it
+            // before the signature is even looked at.
+            let installer = root.join("vc_redist.x64.exe");
+            fs::write(&installer, BUNDLED_VCRUNTIME140).unwrap();
+            let err = check_installer(&installer).unwrap_err();
+            assert!(err.contains("checksum mismatch"), "{err}");
+            assert!(
+                !installer.exists(),
+                "a mismatched installer must not stay around"
+            );
             let _ = fs::remove_dir_all(&root);
         }
 

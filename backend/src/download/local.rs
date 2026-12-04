@@ -108,6 +108,41 @@ pub(crate) fn finished_file_matches(
     true
 }
 
+/// True when `s` is a SHA-256 written as 64 hex digits (either case).
+pub fn is_sha256_hex(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// What a failed hash check says, naming the file the user knows (`name`).
+pub(crate) fn checksum_mismatch(name: &str, expected: &str, actual: &str) -> String {
+    format!(
+        "{name} didn't match the file this app expects, so it was deleted (checksum mismatch: \
+         expected SHA-256 {}, got {actual}). Try again; if it keeps failing, the file has \
+         changed at its source.",
+        expected.trim().to_ascii_lowercase()
+    )
+}
+
+/// Check that the file at `path` has the SHA-256 `expected`, before it is unpacked or run.
+/// A file that doesn't match is deleted, so the next attempt downloads it again instead of
+/// failing on the same bad copy forever.
+///
+/// # Errors
+/// The file is missing or unreadable, or its hash differs (the message says it was deleted).
+pub fn check_sha256(path: &Path, expected: &str) -> Result<(), String> {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string());
+    let actual =
+        sha256_file(path).map_err(|e| format!("could not read {name} to check it: {e}"))?;
+    if actual.eq_ignore_ascii_case(expected.trim()) {
+        return Ok(());
+    }
+    let _ = fs::remove_file(path);
+    Err(checksum_mismatch(&name, expected, &actual))
+}
+
 /// Hex SHA-256 of a file's contents.
 pub(crate) fn sha256_file(path: &Path) -> Result<String, String> {
     let mut file = File::open(path).map_err(|e| e.to_string())?;
@@ -384,5 +419,46 @@ mod tests {
         ));
         assert!(!path.exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn check_sha256_keeps_a_matching_file_and_deletes_a_mismatch() {
+        let dir = temp_dir("check-sha");
+        let path = dir.join("ComfyUI_windows_portable_nvidia.7z");
+        fs::write(&path, b"archive bytes").unwrap();
+        let good = sha256_file(&path).unwrap();
+
+        // Case and stray whitespace in a pinned value don't matter.
+        check_sha256(&path, &format!(" {} ", good.to_ascii_uppercase())).unwrap();
+        assert!(path.exists());
+
+        let err = check_sha256(&path, &"0".repeat(64)).unwrap_err();
+        assert!(
+            !path.exists(),
+            "a file that failed its hash must not be kept"
+        );
+        assert!(
+            err.starts_with("ComfyUI_windows_portable_nvidia.7z didn't match"),
+            "{err}"
+        );
+        assert!(err.contains("so it was deleted"), "{err}");
+        assert!(
+            err.contains(&format!("expected SHA-256 {}", "0".repeat(64))),
+            "{err}"
+        );
+        assert!(err.contains(&format!("got {good}")), "{err}");
+
+        let err = check_sha256(&path, &good).unwrap_err();
+        assert!(err.contains("could not read"), "{err}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sha256_hex_is_64_hex_digits() {
+        assert!(is_sha256_hex(&"a".repeat(64)));
+        assert!(is_sha256_hex(&"A".repeat(64)));
+        assert!(!is_sha256_hex(&"a".repeat(63)));
+        assert!(!is_sha256_hex(&"g".repeat(64)));
+        assert!(!is_sha256_hex(""));
     }
 }

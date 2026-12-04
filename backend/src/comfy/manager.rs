@@ -1,5 +1,5 @@
 use super::paths::RuntimeStage;
-use crate::pins::COMFY_MANAGER_PIP_SPEC;
+use crate::pins::{COMFY_MANAGER_PIP_SPEC, GET_PIP};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -55,10 +55,11 @@ fn ensure_pip(app: &AppHandle, root: &Path) -> Result<(), String> {
     if ensure.status.success() && pip_works(root) {
         return Ok(());
     }
-    // Last resort: get-pip.py from the official bootstrap host.
+    // Last resort: pip's pinned bootstrap script. Its hash is checked before the rename into
+    // place, so Python never runs a script that isn't the pinned one.
     let get_pip = root.join("python_embeded").join("get-pip.py");
     let get_pip = fs::canonicalize(&get_pip).unwrap_or(get_pip);
-    crate::download::download_file(app, "https://bootstrap.pypa.io/get-pip.py", &get_pip, None)?;
+    crate::download::download_file(app, GET_PIP.url, &get_pip, Some(GET_PIP.sha256))?;
     let boot = run_python(
         root,
         &["-s", get_pip.to_str().ok_or("invalid get-pip.py path")?],

@@ -12,7 +12,7 @@ mod vc_redist;
 pub use install::{
     comfy_pin_status, configure_portable_core, effective_gpu_choice, extract_portable_core,
     pinned_version, portable_archive_path, portable_install_usable, portable_kind_for_app,
-    resolve_portable_url,
+    resolve_portable_download,
 };
 pub use manager::ensure_comfy_manager;
 #[allow(unused_imports)]

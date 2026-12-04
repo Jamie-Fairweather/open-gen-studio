@@ -6,9 +6,7 @@ const commands = vi.hoisted(() => ({
     url: "https://x/y",
     filename: "y.safetensors",
   })),
-  installOfficialBlueprint: vi.fn(async () => {}),
   uninstallBlueprint: vi.fn(async () => ({ removed: 1, kept: 0 })),
-  cancelBlueprintInstall: vi.fn(async () => {}),
   listModelFiles: vi.fn(async () => []),
   openModelsDir: vi.fn(async () => "/models"),
   getBlueprint: vi.fn(async () => ({ id: "bp1", controls: [] })),
@@ -25,16 +23,12 @@ vi.mock("@tauri-apps/api/core", () => ({
 }))
 
 import {
-  cancelBlueprintInstall,
   clearUserBlueprintThumbnail,
   deleteUserBlueprint,
   getBlueprint,
-  getOfficialBlueprint,
-  installOfficialBlueprint,
   uninstallBlueprint,
   listBlueprints,
   listModelFiles,
-  listOfficialBlueprints,
   openModelsDir,
   openUserBlueprintsDir,
   resolveModelUrl,
@@ -48,29 +42,23 @@ beforeEach(() => {
 })
 
 describe("blueprints host wrappers", () => {
-  it("delegates list/get/install/save/thumbnail APIs", async () => {
+  it("delegates list/get/uninstall/save/thumbnail APIs", async () => {
     await expect(listBlueprints()).resolves.toEqual([{ id: "bp1" }])
-    await expect(listOfficialBlueprints()).resolves.toEqual([{ id: "bp1" }])
-    expect(commands.listBlueprints).toHaveBeenCalledTimes(2)
+    expect(commands.listBlueprints).toHaveBeenCalledTimes(1)
 
     await resolveModelUrl("https://hf.co/x")
     expect(commands.resolveModelUrl).toHaveBeenCalledWith("https://hf.co/x")
 
-    await installOfficialBlueprint("bp1")
     await expect(uninstallBlueprint("bp1")).resolves.toEqual({
       removed: 1,
       kept: 0,
     })
     expect(commands.uninstallBlueprint).toHaveBeenCalledWith("bp1")
-    await cancelBlueprintInstall()
     await listModelFiles()
     await openModelsDir()
 
     await expect(getBlueprint("bp1")).resolves.toMatchObject({ id: "bp1" })
-    await expect(getOfficialBlueprint("bp1")).resolves.toMatchObject({
-      id: "bp1",
-    })
-    expect(commands.getBlueprint).toHaveBeenCalledTimes(2)
+    expect(commands.getBlueprint).toHaveBeenCalledWith("bp1")
 
     const input = { id: "u1", name: "User" } as never
     await saveUserBlueprint(input)

@@ -1,10 +1,9 @@
-//! LoRA variant download and install.
+//! Where a LoRA variant downloads from and to (the Download Manager fetches it).
 
 use crate::comfy;
-use crate::download;
 use crate::safe_path;
 use std::path::PathBuf;
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 
 use super::catalog::{load_manifest, validate_variant, variant_for_arch, variant_rel_path};
 
@@ -33,44 +32,4 @@ pub fn variant_download(app: &AppHandle, id: &str, arch: &str) -> Result<Variant
         dest,
         filename: variant.filename.clone(),
     })
-}
-
-/// Download one arch variant into the shared models library.
-pub fn install_variant(app: &AppHandle, id: &str, arch: &str) -> Result<(), String> {
-    let arch_id = crate::recipe::RecipeArch::parse(arch)
-        .ok_or_else(|| format!("unknown LoRA arch: {arch}"))?;
-    let plan = variant_download(app, id, arch)?;
-
-    let _ = app.emit(
-        "loras://progress",
-        crate::ipc::LoraProgress {
-            lora_id: id.into(),
-            arch: arch_id,
-            stage: "download".into(),
-            message: format!("Downloading {}", plan.filename),
-            filename: Some(plan.filename.clone()),
-        },
-    );
-
-    download::download_file(app, &plan.url, &plan.dest, None)?;
-
-    if !download::local_file_usable(&plan.dest) {
-        return Err(format!(
-            "download produced unusable file: {}",
-            plan.filename
-        ));
-    }
-
-    let _ = app.emit(
-        "loras://progress",
-        crate::ipc::LoraProgress {
-            lora_id: id.into(),
-            arch: arch_id,
-            stage: "done".into(),
-            message: format!("Ready: {}", plan.filename),
-            filename: Some(plan.filename.clone()),
-        },
-    );
-    let _ = app.emit("loras://updated", id);
-    Ok(())
 }

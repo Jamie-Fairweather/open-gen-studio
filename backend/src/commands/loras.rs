@@ -1,6 +1,5 @@
 use super::util::run_blocking;
 use crate::blueprints::UninstallSummary;
-use crate::download_manager::{self, DownloadSpec, EnsureOpts};
 use crate::loras::{self, LoraPack, SaveUserLoraArgs};
 use tauri::AppHandle;
 
@@ -14,22 +13,6 @@ pub async fn list_loras(app: AppHandle) -> Result<Vec<LoraPack>, String> {
 #[specta::specta]
 pub async fn get_lora(app: AppHandle, id: String) -> Result<LoraPack, String> {
     run_blocking(move || loras::get_lora(&app, &id)).await
-}
-
-/// Enqueue LoRA variant install via Download Manager.
-#[tauri::command]
-#[specta::specta]
-pub async fn install_lora_variant(
-    app: AppHandle,
-    id: String,
-    arch: crate::recipe::RecipeArch,
-) -> Result<(), String> {
-    run_blocking(move || {
-        let _ =
-            download_manager::ensure(&app, DownloadSpec::Lora { id, arch }, EnsureOpts::default())?;
-        Ok(())
-    })
-    .await
 }
 
 /// Remove a LoRA variant weight file if unused by other ready variants.

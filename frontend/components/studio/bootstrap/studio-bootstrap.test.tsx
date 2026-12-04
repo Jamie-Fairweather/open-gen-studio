@@ -8,7 +8,7 @@ const {
   state,
   router,
   isTauri,
-  getOfficialBlueprint,
+  getBlueprint,
   applyLoadedBlueprintDetail,
   failBlueprintDetailLoad,
   registerHostListeners,
@@ -37,7 +37,7 @@ const {
     state,
     router: { push: vi.fn(), replace: vi.fn() },
     isTauri: vi.fn(() => true),
-    getOfficialBlueprint: vi.fn(async (id: string) =>
+    getBlueprint: vi.fn(async (id: string) =>
       makeBlueprintDetail({
         id,
         name: "BP",
@@ -68,8 +68,7 @@ vi.mock("next/navigation", () => ({
 }))
 vi.mock("@/lib/host", () => ({
   isTauri: () => isTauri(),
-  getOfficialBlueprint: (...a: Parameters<typeof getOfficialBlueprint>) =>
-    getOfficialBlueprint(...a),
+  getBlueprint: (...a: Parameters<typeof getBlueprint>) => getBlueprint(...a),
 }))
 vi.mock("../store", () => ({
   useStudioStore: Object.assign(
@@ -189,7 +188,7 @@ describe("StudioBootstrap", () => {
     )
     await waitFor(() => expect(applyLoadedBlueprintDetail).toHaveBeenCalled())
 
-    getOfficialBlueprint.mockRejectedValueOnce(new Error("detail fail"))
+    getBlueprint.mockRejectedValueOnce(new Error("detail fail"))
     unmount()
     // force non-prefetch path
     blueprintSession.detailPrefetch = null
@@ -231,7 +230,7 @@ describe("StudioBootstrap", () => {
       </StudioBootstrap>
     )
     await waitFor(() => expect(runStartupLoadSafe).toHaveBeenCalled())
-    expect(getOfficialBlueprint).not.toHaveBeenCalled()
+    expect(getBlueprint).not.toHaveBeenCalled()
     expect(applyLoadedBlueprintDetail).not.toHaveBeenCalled()
 
     state.sessionLoaded = true
@@ -271,7 +270,7 @@ describe("StudioBootstrap", () => {
     expect(state.setSelectedGalleryId).not.toHaveBeenCalledWith(null)
 
     let resolveDetail: (v: BlueprintDetail) => void = () => {}
-    getOfficialBlueprint.mockReturnValueOnce(
+    getBlueprint.mockReturnValueOnce(
       new Promise((r) => {
         resolveDetail = r
       })
@@ -286,7 +285,7 @@ describe("StudioBootstrap", () => {
     resolveDetail(makeBlueprintDetail({ id: "bp1" }))
     await Promise.resolve()
 
-    getOfficialBlueprint.mockRejectedValueOnce("plain-fail")
+    getBlueprint.mockRejectedValueOnce("plain-fail")
     blueprintSession.detailPrefetch = null
     const { unmount: uErr } = render(
       <StudioBootstrap>
@@ -317,7 +316,7 @@ describe("StudioBootstrap", () => {
     await new Promise((r) => setTimeout(r, 60))
     expect(state.setHfToken).not.toHaveBeenCalled()
 
-    getOfficialBlueprint.mockRejectedValueOnce("plain-fail")
+    getBlueprint.mockRejectedValueOnce("plain-fail")
     blueprintSession.detailPrefetch = null
     render(
       <StudioBootstrap>

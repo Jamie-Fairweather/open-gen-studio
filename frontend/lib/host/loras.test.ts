@@ -4,7 +4,6 @@ const commands = vi.hoisted(() => ({
   expandCivitaiLoraUrl: vi.fn(async () => ({ id: "c1" })),
   listLoras: vi.fn(async () => []),
   getLora: vi.fn(async () => ({ id: "l1" })),
-  installLoraVariant: vi.fn(async () => {}),
   uninstallLoraVariant: vi.fn(async () => ({ removed: 1, kept: 0 })),
   saveUserLora: vi.fn(async () => ({ id: "u1" })),
   deleteUserLora: vi.fn(async () => {}),
@@ -23,7 +22,6 @@ import {
   deleteUserLora,
   expandCivitaiLoraUrl,
   getLora,
-  installLoraVariant,
   uninstallLoraVariant,
   listLoras,
   openUserLorasDir,
@@ -37,12 +35,10 @@ beforeEach(() => {
 })
 
 describe("loras host wrappers", () => {
-  it("delegates expand/list/install/thumbnail APIs", async () => {
+  it("delegates expand/list/uninstall/thumbnail APIs", async () => {
     await expandCivitaiLoraUrl("https://civitai.com/models/1")
     await listLoras()
     await getLora("l1")
-    await installLoraVariant("l1", "flux")
-    expect(commands.installLoraVariant).toHaveBeenCalledWith("l1", "flux")
     await expect(uninstallLoraVariant("l1", "flux")).resolves.toEqual({
       removed: 1,
       kept: 0,

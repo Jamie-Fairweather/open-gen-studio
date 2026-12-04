@@ -14,7 +14,7 @@ pub use ensure::{
     ensure_provider, install_qwenvl_python_deps, list_weights, provider_ready, qwenvl_http_files,
     qwenvl_weights_ready,
 };
-pub use io::{free_comfy_vram, save_temp_image};
+pub use io::save_temp_image;
 pub use run::{run_image_to_prompt, run_prompt_enhance};
 pub use sections::typescript_sections_const;
 #[allow(unused_imports)]

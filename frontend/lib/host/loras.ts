@@ -29,14 +29,6 @@ export async function getLora(id: string): Promise<LoraPack> {
   return commands.getLora(id)
 }
 
-/** Enqueue a LoRA variant install via `install_lora_variant` (Download Manager). */
-export async function installLoraVariant(
-  id: string,
-  arch: RecipeArch
-): Promise<void> {
-  await commands.installLoraVariant(id, arch)
-}
-
 /** Remove a variant weight if unused via `uninstall_lora_variant`. */
 export async function uninstallLoraVariant(
   id: string,

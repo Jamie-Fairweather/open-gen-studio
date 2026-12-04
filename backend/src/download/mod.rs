@@ -18,9 +18,8 @@ pub use job_control::{
     checkpoint, classify, current_control, pause_unmanaged, resume_unmanaged, run_output,
     run_status, with_control, JobControl, Signal, StepError,
 };
-pub(crate) use local::finished_file_matches;
 #[allow(unused_imports)]
-pub use local::{local_file_complete, local_file_len, local_file_usable};
+pub use local::{local_file_complete, local_file_len};
 #[allow(unused_imports)]
 pub use transfer::{
     already_downloaded, download_file, part_path, DownloadProgress, DownloadProgressStatus,

@@ -32,7 +32,7 @@ const host = await vi.hoisted(async () => {
     listGallery: vi.fn(async () => []),
     listLoras: vi.fn(async () => [makeLoraPack({ id: "l1" })]),
     listUpscalers: vi.fn(async () => []),
-    getOfficialBlueprint: vi.fn(async (id: string) =>
+    getBlueprint: vi.fn(async (id: string) =>
       makeBlueprintDetail({
         id,
         name: "BP",

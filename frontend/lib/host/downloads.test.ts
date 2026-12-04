@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const commands = vi.hoisted(() => ({
-  downloadUrl: vi.fn(async () => "job1"),
   ensureDownload: vi.fn(async () => ({ status: "queued", jobId: "j1" })),
   listDownloads: vi.fn(async () => ({
     active: null,
@@ -17,7 +16,6 @@ vi.mock("@/lib/generated/bindings", () => ({ commands }))
 
 import {
   cancelDownload,
-  downloadUrl,
   ensureDownload,
   listDownloads,
   pauseDownload,
@@ -30,19 +28,6 @@ beforeEach(() => {
 
 describe("downloads host wrappers", () => {
   it("delegates with nullish defaults for optional args", async () => {
-    await downloadUrl("https://x", "rel/path")
-    expect(commands.downloadUrl).toHaveBeenCalledWith(
-      "https://x",
-      "rel/path",
-      null
-    )
-    await downloadUrl("https://x", "rel/path", "abc")
-    expect(commands.downloadUrl).toHaveBeenCalledWith(
-      "https://x",
-      "rel/path",
-      "abc"
-    )
-
     const spec = { url: "https://x", relativePath: "a" } as never
     await ensureDownload(spec)
     expect(commands.ensureDownload).toHaveBeenCalledWith(spec, null)

@@ -8,16 +8,10 @@ import type {
   Blueprint,
   BlueprintDetail,
   ModelFileEntry,
-  OfficialBlueprint,
   ResolvedModelUrl,
 } from "./types"
 
 export type { UninstallSummary }
-
-/** Installed + user catalog via `list_blueprints`. Does not call `list_official_blueprints`. */
-export async function listOfficialBlueprints(): Promise<OfficialBlueprint[]> {
-  return listBlueprints()
-}
 
 /** Catalog of official, installed, and user blueprints via `list_blueprints`. */
 export async function listBlueprints(): Promise<Blueprint[]> {
@@ -29,21 +23,11 @@ export async function resolveModelUrl(url: string): Promise<ResolvedModelUrl> {
   return commands.resolveModelUrl(url)
 }
 
-/** Enqueue an official pack install via `install_official_blueprint` (Download Manager, non-blocking). */
-export async function installOfficialBlueprint(id: string): Promise<void> {
-  await commands.installOfficialBlueprint(id)
-}
-
 /** Remove unused weight files for a pack via `uninstall_blueprint`. */
 export async function uninstallBlueprint(
   id: string
 ): Promise<UninstallSummary> {
   return commands.uninstallBlueprint(id)
-}
-
-/** Abort an in-flight official install via `cancel_blueprint_install`. */
-export async function cancelBlueprintInstall(): Promise<void> {
-  await commands.cancelBlueprintInstall()
 }
 
 /** Scan the models folder via `list_model_files`. */
@@ -54,13 +38,6 @@ export async function listModelFiles(): Promise<ModelFileEntry[]> {
 /** Open the models folder in the OS file manager via `open_models_dir`. */
 export async function openModelsDir(): Promise<string> {
   return commands.openModelsDir()
-}
-
-/** Blueprint detail via `get_blueprint`. Does not call `get_official_blueprint`. */
-export async function getOfficialBlueprint(
-  id: string
-): Promise<BlueprintDetail> {
-  return getBlueprint(id)
 }
 
 /** Full blueprint detail (nodes, files, install state) via `get_blueprint`. */

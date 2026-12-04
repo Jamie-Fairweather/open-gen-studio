@@ -1,10 +1,7 @@
 import { commands } from "@/lib/generated/bindings"
 import type {
-  CapturedWorkflow,
   ComfyStatus,
-  EmbeddedModel,
   GpuInfo,
-  PackagingSuggestions,
   RuntimeInstall,
   RuntimePinsStatus,
   SystemSpecs,
@@ -110,29 +107,6 @@ export async function openExternalUrl(url: string): Promise<void> {
     return
   }
   await commands.openExternalUrl(url)
-}
-
-/** Start or wait for Comfy for the creator flow via `creator_ensure_comfy`. */
-export async function creatorEnsureComfy(): Promise<string> {
-  return commands.creatorEnsureComfy()
-}
-
-/** Open ComfyUI in the system browser via `creator_open_comfy`. */
-export async function creatorOpenComfy(): Promise<string> {
-  return commands.creatorOpenComfy()
-}
-
-/** Snapshot the live Comfy workflow via `creator_capture_workflow`. */
-export async function creatorCaptureWorkflow(): Promise<CapturedWorkflow> {
-  return commands.creatorCaptureWorkflow()
-}
-
-/** Suggest blueprint packaging for a captured workflow via `creator_suggest_packaging`. */
-export async function creatorSuggestPackaging(
-  workflow: unknown,
-  embeddedModels?: EmbeddedModel[]
-): Promise<PackagingSuggestions> {
-  return commands.creatorSuggestPackaging(workflow, embeddedModels ?? null)
 }
 
 /** Current data-directory path and whether a move is in flight. */

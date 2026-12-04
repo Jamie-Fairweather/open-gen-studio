@@ -6,15 +6,6 @@ import type {
   EnsureResult,
 } from "./types"
 
-/** Download a URL into the models tree via `download_url`; optional SHA-256 check. */
-export async function downloadUrl(
-  url: string,
-  relativePath: string,
-  expectedSha256?: string
-): Promise<string> {
-  return commands.downloadUrl(url, relativePath, expectedSha256 ?? null)
-}
-
 /** Start or reuse a managed download via `ensure_download`. Returns once queued; progress comes from download events. */
 export async function ensureDownload(
   spec: DownloadSpec,

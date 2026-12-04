@@ -36,10 +36,6 @@ const commands = vi.hoisted(() => ({
     comfy: { expected: "v1", installed: null, matches: false },
   })),
   openExternalUrl: vi.fn(async () => {}),
-  creatorEnsureComfy: vi.fn(async () => "ok"),
-  creatorOpenComfy: vi.fn(async () => "http://127.0.0.1"),
-  creatorCaptureWorkflow: vi.fn(async () => ({ workflow: {} })),
-  creatorSuggestPackaging: vi.fn(async () => ({ models: [], controls: [] })),
   getDataDirInfo: vi.fn(async () => ({
     path: "C:/data",
     isCustom: false,
@@ -66,10 +62,6 @@ import {
   clearProviderToken,
   collectDiagnostics,
   comfyuiStatus,
-  creatorCaptureWorkflow,
-  creatorEnsureComfy,
-  creatorOpenComfy,
-  creatorSuggestPackaging,
   detectGpu,
   getDataDirInfo,
   getSystemSpecs,
@@ -141,19 +133,7 @@ describe("runtime command wrappers", () => {
     await stopComfyui()
     await comfyuiStatus()
     await runtimePinsStatus()
-    await creatorEnsureComfy()
-    await creatorOpenComfy()
-    await creatorCaptureWorkflow()
-    await creatorSuggestPackaging({ nodes: [] })
-    expect(commands.creatorSuggestPackaging).toHaveBeenCalledWith(
-      { nodes: [] },
-      null
-    )
-    await creatorSuggestPackaging({ nodes: [] }, [{ name: "m.safetensors" }])
-    expect(commands.creatorSuggestPackaging).toHaveBeenCalledWith(
-      { nodes: [] },
-      [{ name: "m.safetensors" }]
-    )
+    expect(commands.runtimePinsStatus).toHaveBeenCalled()
   })
 
   it("delegates data directory commands", async () => {

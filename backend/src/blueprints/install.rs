@@ -8,10 +8,77 @@ use crate::git;
 use crate::ipc::CatalogOrigin;
 use crate::model_assets::InstalledModels;
 use crate::pins::{MANAGED_NODES, NODE_PIN_MARKER};
+use crate::providers::HfAccess;
 use crate::safe_path;
 use crate::upscale;
 
-use super::types::{CustomNodeDep, ManifestFile, ModelEntry};
+use super::types::{CustomNodeDep, LicenseAcceptance, ManifestFile, ModelEntry};
+
+/// The license gates (see [`LicenseAcceptance`]) of `manifest`'s model files that are not
+/// installed yet, one per check link. Empty for a Blueprint the user added: those never
+/// carry one.
+pub(crate) fn pending_acceptances<'a>(
+    manifest: &'a ManifestFile,
+    installed: &InstalledModels,
+) -> Vec<&'a LicenseAcceptance> {
+    let mut gates: Vec<&LicenseAcceptance> = Vec::new();
+    for model in &manifest.models {
+        let Some(gate) = &model.acceptance else {
+            continue;
+        };
+        if model_is_ready(model, installed) {
+            continue;
+        }
+        if !gates.iter().any(|g| g.check_url() == gate.check_url()) {
+            gates.push(gate);
+        }
+    }
+    gates
+}
+
+/// Check that the user has accepted each of `gates` on Hugging Face, asking `access` (the
+/// token downloads use; [`crate::providers::hf_access`] outside tests) for each check
+/// file. Runs before any of the Blueprint's files download, so a file from a mirror is never
+/// fetched until its license was accepted on the maker's page.
+///
+/// # Errors
+/// The first gate not accepted, or that could not be checked, in plain words with the
+/// next step.
+pub(crate) fn check_acceptances(
+    gates: &[&LicenseAcceptance],
+    access: impl Fn(&str) -> HfAccess,
+) -> Result<(), String> {
+    for gate in gates {
+        acceptance_verdict(gate, access(&gate.check_url()))?;
+    }
+    Ok(())
+}
+
+/// What Hugging Face's `answer` about `gate`'s check file means for the install.
+fn acceptance_verdict(gate: &LicenseAcceptance, answer: HfAccess) -> Result<(), String> {
+    let repo = gate.check_repo.trim();
+    let page = gate.hf_page.trim();
+    match answer {
+        HfAccess::Granted => Ok(()),
+        HfAccess::TermsNotAccepted => Err(format!(
+            "The license for {repo} hasn't been accepted on Hugging Face yet. Open {page} \
+             while signed in with the account your token belongs to, accept it, then press \
+             Retry."
+        )),
+        HfAccess::TokenRejected => Err(format!(
+            "Hugging Face refused your token, so the license for {repo} couldn't be checked. \
+             Save a new token in Settings, then press Retry."
+        )),
+        HfAccess::NoToken => Err(format!(
+            "A Hugging Face token is needed to check that you've accepted the license for \
+             {repo} ({page}). Add one in Settings, then press Retry."
+        )),
+        HfAccess::Unknown => Err(format!(
+            "Couldn't check with Hugging Face that you've accepted the license for {repo}. \
+             Check your connection, then press Retry."
+        )),
+    }
+}
 
 /// The custom nodes Blueprint `id` (from `source`, Official or Mine) installs, each
 /// checked to be a pin ([`check_custom_node`]).
@@ -195,7 +262,93 @@ mod tests {
             sha256: None,
             gated: false,
             role: "unet".into(),
+            acceptance: None,
         }
+    }
+
+    fn gate(repo: &str) -> LicenseAcceptance {
+        LicenseAcceptance {
+            hf_page: format!("https://huggingface.co/{repo}"),
+            check_repo: repo.into(),
+            check_revision: COMMIT.into(),
+            check_file: "model_index.json".into(),
+        }
+    }
+
+    #[test]
+    fn the_acceptance_check_asks_for_the_check_file_in_the_makers_repo() {
+        let krea = gate("krea/Krea-2-Turbo");
+        assert_eq!(
+            krea.check_url(),
+            format!("https://huggingface.co/krea/Krea-2-Turbo/resolve/{COMMIT}/model_index.json")
+        );
+        let asked = std::cell::RefCell::new(Vec::new());
+        let ok = check_acceptances(&[&krea], |url| {
+            asked.borrow_mut().push(url.to_string());
+            HfAccess::Granted
+        });
+        assert_eq!(ok, Ok(()));
+        assert_eq!(asked.into_inner(), [krea.check_url()]);
+    }
+
+    #[test]
+    fn only_an_accepted_license_lets_the_install_go_on() {
+        let krea = gate("krea/Krea-2-Turbo");
+        let verdict = |answer| check_acceptances(&[&krea], |_| answer);
+        assert_eq!(verdict(HfAccess::Granted), Ok(()));
+
+        // 403 GatedRepo: the account hasn't accepted. The message links the page.
+        let err = verdict(HfAccess::TermsNotAccepted).unwrap_err();
+        assert!(err.contains("hasn't been accepted"), "{err}");
+        assert!(
+            err.contains("https://huggingface.co/krea/Krea-2-Turbo"),
+            "{err}"
+        );
+        // 401: the token itself was refused.
+        let err = verdict(HfAccess::TokenRejected).unwrap_err();
+        assert!(err.contains("refused your token"), "{err}");
+        // No token: one is needed even though the mirror itself is open.
+        let err = verdict(HfAccess::NoToken).unwrap_err();
+        assert!(err.contains("token is needed"), "{err}");
+        // Offline or a server error: not checked, so not downloaded.
+        let err = verdict(HfAccess::Unknown).unwrap_err();
+        assert!(err.contains("Couldn't check"), "{err}");
+    }
+
+    #[test]
+    fn every_gate_is_checked_and_the_first_refusal_stops_the_install() {
+        let (a, b) = (gate("org/a"), gate("org/b"));
+        let err = check_acceptances(&[&a, &b], |url| {
+            if url.contains("org/b") {
+                HfAccess::TermsNotAccepted
+            } else {
+                HfAccess::Granted
+            }
+        })
+        .unwrap_err();
+        assert!(err.contains("org/b"), "{err}");
+    }
+
+    #[test]
+    fn pending_gates_are_one_per_check_link_and_never_from_a_mine_pack() {
+        let root = crate::user_packs::tests::temp_root("bp-pending-gates");
+        let installed = InstalledModels::empty(&root);
+        let mut unet = entry("diffusion_models", "a.safetensors");
+        unet.acceptance = Some(gate("org/a"));
+        let mut twin = entry("diffusion_models", "b.safetensors");
+        twin.acceptance = Some(gate("org/a"));
+        let mut manifest: ManifestFile = serde_json::from_value(serde_json::json!({
+            "id": "pack", "name": "Pack", "runtime": "comfyui",
+        }))
+        .unwrap();
+        manifest.models = vec![unet, twin, entry("vae", "open.safetensors")];
+
+        let pending = pending_acceptances(&manifest, &installed);
+        assert_eq!(pending, [&gate("org/a")], "one check per check link");
+
+        manifest.drop_official_only();
+        assert!(pending_acceptances(&manifest, &installed).is_empty());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

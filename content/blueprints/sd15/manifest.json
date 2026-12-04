@@ -3,6 +3,12 @@
   "name": "Stable Diffusion 1.5",
   "category": "image",
   "description": "Classic Stable Diffusion 1.5. Lightest to run, huge library of community styles. Default size is 512x512.",
+  "license": {
+    "name": "CreativeML OpenRAIL-M",
+    "url": "https://huggingface.co/spaces/CompVis/stable-diffusion-license",
+    "commercialUse": "yes",
+    "terms": "Commercial use allowed, within the license's use restrictions."
+  },
   "runtime": "comfyui",
   "minimumVramGb": 4,
   "flowType": "txt2img",

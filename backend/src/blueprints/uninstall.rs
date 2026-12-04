@@ -57,6 +57,7 @@ mod tests {
             sha256: None,
             gated: false,
             role: "unet".into(),
+            acceptance: None,
         }
     }
 
@@ -76,6 +77,7 @@ mod tests {
             scheduler: String::new(),
             capabilities: Default::default(),
             defaults: Default::default(),
+            license: None,
         }
     }
 

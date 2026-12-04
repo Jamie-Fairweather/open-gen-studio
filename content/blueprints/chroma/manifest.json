@@ -3,6 +3,12 @@
   "name": "Chroma Unlocked",
   "category": "image",
   "description": "Flux-style quality with classic positive and negative prompts - more creative control when you want to dial results in.",
+  "license": {
+    "name": "Apache-2.0",
+    "url": "https://www.apache.org/licenses/LICENSE-2.0",
+    "commercialUse": "yes",
+    "terms": "Free for any use, including commercial."
+  },
   "runtime": "comfyui",
   "minimumVramGb": 12,
   "flowType": "txt2img",

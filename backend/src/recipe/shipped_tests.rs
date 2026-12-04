@@ -196,10 +196,133 @@ fn every_shipped_custom_node_is_pinned_to_a_commit() {
 }
 
 #[test]
+fn every_shipped_blueprint_states_its_license() {
+    for id in shipped_ids() {
+        let license = load(&id)
+            .license
+            .unwrap_or_else(|| panic!("{id} has no \"license\""));
+        assert!(!license.name.trim().is_empty(), "{id}: license name");
+        assert!(!license.terms.trim().is_empty(), "{id}: license terms");
+        assert!(
+            license.url.starts_with("https://"),
+            "{id}: license url {:?} must be https",
+            license.url
+        );
+    }
+}
+
+/// True for one `org/repo` Hugging Face repo id.
+fn is_hf_repo_id(repo: &str) -> bool {
+    let parts: Vec<&str> = repo.split('/').collect();
+    parts.len() == 2
+        && parts.iter().all(|p| {
+            !p.is_empty()
+                && !p.starts_with('.')
+                && p.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        })
+}
+
+#[test]
+fn every_shipped_license_gate_is_well_formed() {
+    for id in shipped_ids() {
+        for model in &load(&id).models {
+            // Official manifests say `acceptance`, which gives the token gate too.
+            assert!(
+                !model.gated,
+                "{id}: {} says \"gated\"; use \"acceptance\" instead",
+                model.filename
+            );
+            let Some(gate) = &model.acceptance else {
+                continue;
+            };
+            let file = &model.filename;
+            assert!(is_hf_repo_id(&gate.check_repo), "{id}: {file} checkRepo");
+            assert!(
+                gate.check_revision.len() == 40
+                    && gate
+                        .check_revision
+                        .chars()
+                        .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
+                "{id}: {file} checkRevision must be a full commit id"
+            );
+            let check_file = gate.check_file.as_str();
+            assert!(
+                !check_file.is_empty()
+                    && !check_file.starts_with('/')
+                    && !check_file.contains('\\')
+                    && check_file.split('/').all(|s| !s.is_empty() && s != ".."),
+                "{id}: {file} checkFile {check_file:?}"
+            );
+            assert_eq!(
+                gate.hf_page,
+                format!("https://huggingface.co/{}", gate.check_repo),
+                "{id}: {file} hfPage is the page of the repo acceptance is checked in"
+            );
+        }
+    }
+}
+
+#[test]
+fn files_under_a_license_to_accept_name_the_makers_repo() {
+    // Downloads from the makers' own gated repos are checked there.
+    for id in shipped_ids() {
+        for model in &load(&id).models {
+            let gated_maker = ["black-forest-labs/", "stabilityai/stable-diffusion-3.5"]
+                .iter()
+                .any(|p| {
+                    model
+                        .url
+                        .starts_with(&format!("https://huggingface.co/{p}"))
+                });
+            if gated_maker {
+                let gate = model
+                    .acceptance
+                    .as_ref()
+                    .unwrap_or_else(|| panic!("{id}: {} comes from a gated repo", model.filename));
+                assert!(
+                    model
+                        .url
+                        .starts_with(&format!("https://huggingface.co/{}/", gate.check_repo)),
+                    "{id}: {} is checked in another repo than it downloads from",
+                    model.filename
+                );
+            }
+        }
+    }
+    // Mirrors of licenses the maker gates: checked in the maker's repo first.
+    for (id, role, repo) in [
+        ("krea2-turbo", "unet", "krea/Krea-2-Turbo"),
+        ("krea2-raw", "unet", "krea/Krea-2-Raw"),
+        ("flux2-dev", "unet", "black-forest-labs/FLUX.2-dev"),
+        ("ideogram4", "unet", "ideogram-ai/ideogram-4-fp8"),
+        ("ideogram4", "unet_uncond", "ideogram-ai/ideogram-4-fp8"),
+    ] {
+        let manifest = load(id);
+        let model = manifest
+            .models
+            .iter()
+            .find(|m| m.role == role)
+            .unwrap_or_else(|| panic!("{id} has no {role}"));
+        assert_eq!(
+            model.acceptance.as_ref().map(|g| g.check_repo.as_str()),
+            Some(repo),
+            "{id}: {role}"
+        );
+    }
+}
+
+#[test]
 fn a_shared_file_has_one_url_and_one_hash() {
     // Blueprints that save the same `path/filename` share one file on disk: whichever
     // installs first decides what the others get, so they must agree on where it comes from.
-    let mut seen: HashMap<String, (String, String, Option<String>)> = HashMap::new();
+    type Source = (
+        String,
+        String,
+        Option<String>,
+        Option<crate::blueprints::LicenseAcceptance>,
+    );
+    let mut seen: HashMap<String, Source> = HashMap::new();
     for id in shipped_ids() {
         for model in &load(&id).models {
             if model.url.trim().is_empty() {
@@ -210,12 +333,21 @@ fn a_shared_file_has_one_url_and_one_hash() {
                 model.path.trim_end_matches(['/', '\\']),
                 model.filename
             );
-            let this = (id.clone(), model.url.clone(), model.sha256.clone());
-            if let Some((first, url, sha)) = seen.get(&dest) {
+            let this = (
+                id.clone(),
+                model.url.clone(),
+                model.sha256.clone(),
+                model.acceptance.clone(),
+            );
+            if let Some((first, url, sha, acceptance)) = seen.get(&dest) {
                 assert_eq!(
                     (url, sha),
                     (&this.1, &this.2),
                     "{dest}: {first} and {id} download it from different sources"
+                );
+                assert_eq!(
+                    acceptance, &this.3,
+                    "{dest}: {first} and {id} gate it behind different licenses"
                 );
             } else {
                 seen.insert(dest, this);

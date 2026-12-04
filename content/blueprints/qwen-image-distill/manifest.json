@@ -3,6 +3,12 @@
   "name": "Qwen Image Distill",
   "category": "image",
   "description": "Faster take on Qwen Image - similar look with fewer steps. Great when you want text-in-image without the wait.",
+  "license": {
+    "name": "Apache-2.0",
+    "url": "https://www.apache.org/licenses/LICENSE-2.0",
+    "commercialUse": "yes",
+    "terms": "Free for any use, including commercial."
+  },
   "runtime": "comfyui",
   "minimumVramGb": 16,
   "flowType": "txt2img",

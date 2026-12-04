@@ -365,6 +365,84 @@ describe("collectGatedRepos", () => {
   })
 })
 
+describe("license acceptance gates", () => {
+  const mirrorUrl =
+    "https://huggingface.co/Comfy-Org/Krea-2/resolve/abc/krea2_turbo.safetensors"
+  const krea = {
+    repo: "krea/Krea-2-Turbo",
+    pageUrl: "https://huggingface.co/krea/Krea-2-Turbo",
+    checkUrl:
+      "https://huggingface.co/krea/Krea-2-Turbo/resolve/def/model_index.json",
+  }
+  const kreaRepo = {
+    id: krea.repo,
+    pageUrl: krea.pageUrl,
+    fileUrl: krea.checkUrl,
+  }
+  const kreaBlueprint = async () => ({
+    models: [
+      { gated: true, url: mirrorUrl, acceptance: krea },
+      {
+        gated: false,
+        url: "https://huggingface.co/Comfy-Org/Krea-2/resolve/abc/te.safetensors",
+      },
+      {
+        gated: true,
+        url: "https://huggingface.co/org/other/resolve/abc/x.safetensors",
+      },
+    ],
+  })
+
+  it("names the maker's repo, page and check file, never the mirror", async () => {
+    expect(await collectGatedRepos("krea2-turbo", kreaBlueprint)).toEqual([
+      kreaRepo,
+      {
+        id: "org/other",
+        pageUrl: "https://huggingface.co/org/other",
+        fileUrl: "https://huggingface.co/org/other/resolve/abc/x.safetensors",
+      },
+    ])
+  })
+
+  const plan = (
+    tokens: { huggingface: boolean; civitai: boolean },
+    check: (repos: { fileUrl: string }[]) => Promise<HfAccess[]>
+  ) =>
+    planCatalogInstall({
+      row: { kind: "blueprint", id: "krea2-turbo" },
+      tokens,
+      blueprint: { requiresHfToken: true },
+      collectGatedRepos: async (id) =>
+        (await collectGatedRepos(id, kreaBlueprint)).slice(0, 1),
+      checkGatedAccess: check,
+    })
+
+  it("asks for a HF token first, even though the mirror itself is open", async () => {
+    const check = vi.fn(async (): Promise<HfAccess[]> => ["granted"])
+    expect(await plan(tokens, check)).toEqual({
+      action: "gate",
+      need: { type: "hf-token" },
+    })
+    expect(check).not.toHaveBeenCalled()
+  })
+
+  it("checks the maker's file before the mirror download is queued", async () => {
+    const both = { huggingface: true, civitai: false }
+    const check = vi.fn(async (): Promise<HfAccess[]> => ["termsNotAccepted"])
+    expect(await plan(both, check)).toEqual({
+      action: "gate",
+      need: { type: "gated-terms", repos: [kreaRepo] },
+    })
+    expect(check).toHaveBeenCalledWith([kreaRepo])
+    expect(
+      await plan(both, async (): Promise<HfAccess[]> => ["granted"])
+    ).toEqual({ action: "proceed" })
+    expect(
+      await plan(both, async (): Promise<HfAccess[]> => ["tokenRejected"])
+    ).toEqual({ action: "gate", need: { type: "hf-token", rejected: true } })
+  })
+})
+
 describe("gatedReposFromUrls", () => {
   it("dedupes repos, keeps the first file of each, and drops links that aren't HF files", () => {
     expect(

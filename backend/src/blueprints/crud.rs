@@ -16,8 +16,8 @@ use super::paths::{
     official_dir, path_for_asset_protocol, split_ref, user_dir, validate_blueprint_id,
 };
 use super::types::{
-    BlueprintDetail, BlueprintModelInfo, ManifestFile, ModelEntry, RecipeCapabilities,
-    UninstallSummary,
+    BlueprintDetail, BlueprintModelInfo, LicenseAcceptance, ManifestFile, ModelEntry,
+    RecipeCapabilities, UninstallSummary,
 };
 
 /// Blueprint detail from disk. Never touches the network: a model's gated flag comes from the
@@ -43,7 +43,7 @@ pub fn get_detail(app: &AppHandle, blueprint_id: &str) -> Result<BlueprintDetail
         .models
         .iter()
         .map(|m| {
-            let gated = m.gated || download::url_is_gated_cached(&m.url);
+            let gated = m.is_gated() || download::url_is_gated_cached(&m.url);
             BlueprintModelInfo {
                 filename: m.filename.clone(),
                 path: m.path.clone(),
@@ -52,6 +52,7 @@ pub fn get_detail(app: &AppHandle, blueprint_id: &str) -> Result<BlueprintDetail
                 gated,
                 role: m.role.clone(),
                 ready: model_is_ready(m, &installed),
+                acceptance: m.acceptance.as_ref().map(LicenseAcceptance::gate),
             }
         })
         .collect();
@@ -75,6 +76,7 @@ pub fn get_detail(app: &AppHandle, blueprint_id: &str) -> Result<BlueprintDetail
         models,
         defaults: manifest.defaults.clone(),
         thumbnail_path: crate::thumbnails::find_in_dir(&dir).map(path_for_asset_protocol),
+        license: manifest.license.clone(),
     })
 }
 
@@ -158,12 +160,15 @@ pub(crate) fn locate_in(
             continue;
         }
         match read_manifest(&dir, id) {
-            Ok(manifest) => {
+            Ok(mut manifest) => {
+                if source == CatalogOrigin::Mine {
+                    manifest.drop_official_only();
+                }
                 return Ok(Located {
                     dir,
                     manifest,
                     source,
-                })
+                });
             }
             Err(e) => {
                 first_error.get_or_insert(e);
@@ -254,6 +259,8 @@ pub fn save_user_blueprint(
     let recipe_arch = RecipeArch::parse(arch.trim());
     let mut models = models;
     for model in &mut models {
+        // Official-only config: a Blueprint the user saves never carries it.
+        model.acceptance = None;
         if create_new {
             // New Creator packs always ship downloadable model URLs.
             validate_model_paths(model)?;
@@ -403,6 +410,7 @@ mod tests {
             sha256: None,
             gated: false,
             role: "checkpoint".into(),
+            acceptance: None,
         }
     }
 

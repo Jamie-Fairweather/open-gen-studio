@@ -142,6 +142,21 @@ export function upscaleFromRecipe(
   }
 }
 
+/**
+ * Trigger words for `pack` on `arch`. A variant's own words replace the pack's (each
+ * arch's file is often trained on a different word); with no arch, or a variant
+ * without words of its own, the pack's words apply.
+ */
+export function loraTriggerWords(
+  pack: LoraPack,
+  arch?: string | null
+): string[] {
+  const own = arch
+    ? pack.variants.find((v) => v.arch === arch)?.triggerWords
+    : undefined
+  return own && own.length > 0 ? own : pack.triggerWords
+}
+
 /** Rebuild LoRA stack from gallery `values.loras`; older items map filename → pack id. */
 export function lorasFromRecipe(
   recipe: GalleryRecipe,

@@ -46,6 +46,7 @@ export function createHostModuleMock<O extends Partial<HostFns> = object>(
             path: "loras/a.safetensors",
             url: "https://x/a.safetensors",
             ready: true,
+            triggerWords: [],
           },
         ],
         variantCount: 1,

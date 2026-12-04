@@ -34,6 +34,7 @@ import { WithTooltip } from "@/components/ui/tooltip"
 import {
   catalogInstallLabel,
   catalogOriginLabel,
+  loraTriggerWords,
 } from "@/lib/blueprint-helpers"
 import { packThumbnailSrc, type LoraPack } from "@/lib/host"
 import { cn } from "@/lib/utils"
@@ -257,7 +258,7 @@ function LoraCard({
 }) {
   const variant = variantForArch(pack, arch)
   const ready = variant?.ready ?? false
-  const trigger = pack.triggerWords?.[0]
+  const trigger = loraTriggerWords(pack, arch)[0]
   const archLabel = arch
     ? arch
     : pack.arches.length <= 3

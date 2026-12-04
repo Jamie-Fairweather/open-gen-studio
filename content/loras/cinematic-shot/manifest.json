@@ -2,7 +2,7 @@
   "id": "cinematic-shot",
   "name": "Cinematic Shot",
   "description": "Cinematic color grading / still-image look. Trigger tip: zy_cinematic (Krea 2).",
-  "triggerWords": ["zy_cinematic"],
+  "triggerWords": [],
   "defaultStrength": 1,
   "strengthMin": 0,
   "strengthMax": 2,
@@ -11,7 +11,8 @@
       "arch": "krea2",
       "filename": "zy_Cinematic_Shot_K2.safetensors",
       "path": "loras",
-      "url": "https://civitai.com/api/download/models/3085969"
+      "url": "https://civitai.com/api/download/models/3085969",
+      "triggerWords": ["zy_cinematic"]
     },
     {
       "arch": "z-image",

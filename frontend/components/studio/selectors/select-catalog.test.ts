@@ -117,6 +117,7 @@ describe("select-catalog", () => {
               path: "loras",
               url: "",
               ready: true,
+              triggerWords: [],
             },
           ],
           variantsReady: 1,

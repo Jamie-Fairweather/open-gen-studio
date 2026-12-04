@@ -84,6 +84,7 @@ describe("ModelsLibraryDialog", () => {
             path: "",
             url: "u",
             ready: false,
+            triggerWords: [],
           },
           {
             arch: "bogus",
@@ -91,6 +92,7 @@ describe("ModelsLibraryDialog", () => {
             path: "",
             url: "u",
             ready: false,
+            triggerWords: [],
           },
         ],
         variantsReady: 0,
@@ -238,6 +240,7 @@ describe("ModelsLibraryDialog", () => {
             path: "",
             url: "u",
             ready: true,
+            triggerWords: [],
           },
           {
             arch: "z-image",
@@ -245,6 +248,7 @@ describe("ModelsLibraryDialog", () => {
             path: "",
             url: "u",
             ready: false,
+            triggerWords: [],
           },
         ],
         variantsReady: 1,

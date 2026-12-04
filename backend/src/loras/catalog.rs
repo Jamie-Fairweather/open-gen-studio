@@ -675,6 +675,15 @@ mod tests {
                     "{id}: {} is not pinned to a commit (run bun scripts/pin-hashes.mjs)",
                     v.url
                 );
+                // Like the Blueprints: every download is checked against a pinned hash.
+                if !v.url.trim().is_empty() {
+                    let sha = v.sha256.as_deref().unwrap_or_default();
+                    assert!(
+                        crate::download::is_sha256_hex(sha) && sha == sha.to_ascii_lowercase(),
+                        "{id}: {} variant has no sha256 (run bun scripts/pin-hashes.mjs)",
+                        v.arch
+                    );
+                }
                 arches.push(v.arch.clone());
             }
         }
@@ -688,6 +697,21 @@ mod tests {
         for arch in ["z-image", "sdxl", "flux"] {
             assert!(variant_for_arch(&m, arch).unwrap().trigger_words.is_empty());
         }
+
+        // Lenovo UltraReal was trained on `l3n0v0` everywhere but its Krea 2 file.
+        let m = read_manifest(&root.join("lenovo-ultrareal"), "lenovo-ultrareal").unwrap();
+        assert!(m.trigger_words.is_empty());
+        for arch in ["z-image", "flux2", "flux"] {
+            assert_eq!(
+                variant_for_arch(&m, arch).unwrap().trigger_words,
+                vec!["l3n0v0"],
+                "{arch}"
+            );
+        }
+        assert!(variant_for_arch(&m, "krea2")
+            .unwrap()
+            .trigger_words
+            .is_empty());
     }
 
     #[test]

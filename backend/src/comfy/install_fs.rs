@@ -9,6 +9,7 @@
 use super::install_placement::create_junction;
 use crate::comfy::paths;
 use crate::pins;
+use crate::safe_path;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -101,7 +102,7 @@ pub(crate) fn pending_backup(base: &Path) -> Option<PathBuf> {
     let name = fs::read_to_string(base.join(PENDING_FILE)).ok()?;
     let name = name.trim();
     // Only one of our backup folders, directly in the runtimes dir.
-    if !name.starts_with(BACKUP_PREFIX) || name.contains(['/', '\\']) || name.contains("..") {
+    if !name.starts_with(BACKUP_PREFIX) || safe_path::safe_file_name(name).is_err() {
         return None;
     }
     let path = base.join(name);
@@ -258,7 +259,10 @@ fn adopt_legacy_backup(base: &Path) {
 
 /// Move `src` to `dest`: a rename when it can (`Ok(true)`), else a copy that leaves `src`
 /// alone (`Ok(false)`), e.g. across drives. A failed copy removes what it wrote.
-fn move_tree(src: &Path, dest: &Path) -> Result<bool, String> {
+///
+/// # Errors
+/// When neither the rename nor the copy worked.
+pub(crate) fn move_tree(src: &Path, dest: &Path) -> Result<bool, String> {
     let rename_err = match fs::rename(src, dest) {
         Ok(()) => return Ok(true),
         Err(e) => e,
@@ -278,7 +282,7 @@ fn move_tree(src: &Path, dest: &Path) -> Result<bool, String> {
 
 /// Copy `src` to `dest` without following links: a link (junction or symlink) is recreated
 /// pointing where it points, so a linked dev node stays linked and a link loop can't recurse.
-pub(crate) fn copy_tree_no_follow(src: &Path, dest: &Path) -> Result<(), String> {
+fn copy_tree_no_follow(src: &Path, dest: &Path) -> Result<(), String> {
     let meta = fs::symlink_metadata(src).map_err(|e| format!("{}: {e}", src.display()))?;
     if meta.file_type().is_symlink() {
         return copy_link(src, dest);
@@ -500,6 +504,50 @@ mod tests {
         );
         assert!(!backup.path.exists());
         assert_eq!(pending_backup(&base), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// `a.txt`, and `sub/b.txt` two folders down, as a downloaded node folder has.
+    fn nested_tree(root: &Path) {
+        fs::create_dir_all(root.join("sub").join("deeper")).unwrap();
+        fs::write(root.join("a.txt"), b"a").unwrap();
+        fs::write(root.join("sub").join("deeper").join("b.txt"), b"b").unwrap();
+    }
+
+    fn assert_nested_tree(root: &Path) {
+        assert_eq!(fs::read(root.join("a.txt")).unwrap(), b"a");
+        assert_eq!(
+            fs::read(root.join("sub").join("deeper").join("b.txt")).unwrap(),
+            b"b"
+        );
+    }
+
+    #[test]
+    fn move_renames_a_tree_into_place() {
+        let dir = tmp("move");
+        let src = dir.join("extract").join("node-abc123");
+        nested_tree(&src);
+        let dest = dir.join("custom_nodes").join("node");
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+
+        assert!(move_tree(&src, &dest).unwrap(), "same drive: a rename");
+        assert!(!src.exists());
+        assert_nested_tree(&dest);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn copy_copies_nested_folders_and_leaves_the_source() {
+        // What a move across drives falls back to.
+        let dir = tmp("copy");
+        let src = dir.join("src");
+        nested_tree(&src);
+        let dest = dir.join("dest");
+
+        copy_tree_no_follow(&src, &dest).unwrap();
+
+        assert_nested_tree(&dest);
+        assert_nested_tree(&src);
         let _ = fs::remove_dir_all(&dir);
     }
 

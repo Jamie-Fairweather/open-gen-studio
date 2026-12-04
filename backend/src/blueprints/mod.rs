@@ -10,11 +10,9 @@ mod uninstall;
 pub(crate) use cache::{
     cached_remote_size, probe_remote_size, remember_remote_size, save_probe_caches,
 };
-#[allow(unused_imports)]
 pub use cache::{forget_failed_size_probes, load_probe_caches};
 #[cfg(test)]
 pub(crate) use crud::read_manifest;
-#[allow(unused_imports)]
 pub use crud::{
     clear_user_blueprint_thumbnail, delete_user_blueprint, get_detail, save_user_blueprint,
     set_user_blueprint_thumbnail,
@@ -24,19 +22,13 @@ pub(crate) use install::format_bytes;
 pub(crate) use install::{checked_custom_nodes, install_custom_nodes};
 pub(crate) use install::{model_dest, model_is_ready};
 pub(crate) use list::{download_files, pack_files, unreadable_packs};
-#[allow(unused_imports)]
 pub use list::{enqueue_size_probe, list_blueprints};
-#[allow(unused_imports)]
 pub use models_fs::{list_model_files, open_models_dir};
-#[allow(unused_imports)]
-pub use paths::{official_dir, open_user_blueprints_dir, user_dir};
+pub use paths::{official_dir, open_user_blueprints_dir};
 pub(crate) use paths::{open_dir_in_os, open_path_in_os, path_for_asset_protocol};
 pub(crate) use types::ManifestFile;
-#[allow(unused_imports)]
 pub use types::{
-    Blueprint, BlueprintControl, BlueprintDetail, BlueprintModelInfo, BlueprintProbe,
-    BlueprintSizes, CustomNodeDep, ModelEntry, ModelFileEntry, RecipeCapabilities,
-    UninstallSummary,
+    Blueprint, BlueprintControl, BlueprintDetail, BlueprintProbe, BlueprintSizes, ModelEntry,
+    ModelFileEntry, RecipeCapabilities, UninstallSummary,
 };
-#[allow(unused_imports)]
 pub use uninstall::uninstall_models;

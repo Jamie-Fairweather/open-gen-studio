@@ -184,8 +184,9 @@ pub struct BlueprintDetail {
 }
 
 /// What a recipe Blueprint can take beyond a prompt. Only flags the compilers read live here:
-/// Refine (upscale) works on every arch, and older manifests' `controlnet` / `upscale` flags are
-/// ignored when read and dropped when saved.
+/// Refine (upscale) works on every arch, ControlNet works on every arch whose profile names a
+/// ControlNet family (`recipe::ArchProfile::controlnet`), and older manifests' `controlnet` /
+/// `upscale` flags are ignored when read and dropped when saved.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RecipeCapabilities {

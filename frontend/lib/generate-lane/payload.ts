@@ -1,6 +1,7 @@
 import { DEFAULT_UPSCALE_MODEL_ID } from "@/lib/setting-keys"
 import { loraVariantFor } from "@/lib/arch"
 import { normalizeControlValues } from "@/lib/control-values"
+import { controlNetRequest } from "@/lib/controlnet"
 import type { LoraPack, LoraStackEntry } from "@/lib/host"
 import { varyRequest } from "@/lib/vary"
 import type { BuildGenerateValuesInput } from "./types"
@@ -119,6 +120,14 @@ export function buildGenerateValues(
     values.img2img = img2img
   } else {
     delete values.img2img
+  }
+
+  // The same for the control image it was steered by.
+  const controlnet = controlNetRequest(input)
+  if (controlnet) {
+    values.controlnet = controlnet
+  } else {
+    delete values.controlnet
   }
 
   return values

@@ -116,6 +116,35 @@ describe("planGenerateSubmit", () => {
     ).toEqual({ action: "submit", blueprintId: "bp1" })
   })
 
+  it("asks for a ControlNet model before a control image is sent", () => {
+    const base = {
+      catalogReady: true,
+      blueprintId: "bp1",
+      installed: true,
+      detailState: "ready" as const,
+      prompt: "",
+    }
+    // Before the prompt: without a model the control image would be dropped.
+    expect(planGenerateSubmit({ ...base, needsControlNetModel: true })).toEqual(
+      { action: "need-controlnet-model" }
+    )
+    // The start image an img2img Blueprint needs comes first.
+    expect(
+      planGenerateSubmit({
+        ...base,
+        needsStartImage: true,
+        needsControlNetModel: true,
+      })
+    ).toEqual({ action: "need-start-image" })
+    expect(
+      planGenerateSubmit({
+        ...base,
+        prompt: "cat",
+        needsControlNetModel: false,
+      })
+    ).toEqual({ action: "submit", blueprintId: "bp1" })
+  })
+
   it("holds Generate until the Blueprint's detail is loaded, retrying a failed load", () => {
     const base = {
       catalogReady: true,

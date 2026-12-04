@@ -215,4 +215,41 @@ describe("buildGenerateValues", () => {
     })
     expect(video.img2img).toBeUndefined()
   })
+
+  it("sends a ControlNet only with a control image set now, never one left in the settings", () => {
+    const stale = {
+      ...base,
+      // Reused settings of an image that was steered by a control image.
+      controlValues: {
+        ...base.controlValues,
+        controlnet: {
+          path: "C:/old.png",
+          controlType: "pose",
+          model: "old.safetensors",
+        },
+      },
+    }
+    expect(buildGenerateValues(stale).controlnet).toBeUndefined()
+
+    const steered = {
+      ...stale,
+      controlImage: { path: "C:/uploads/upload_1.png" },
+      controlType: "canny" as const,
+      controlModel: "flux-union.safetensors",
+      controlStrength: 0.6,
+    }
+    expect(buildGenerateValues(steered).controlnet).toEqual({
+      path: "C:/uploads/upload_1.png",
+      controlType: "canny",
+      model: "flux-union.safetensors",
+      strength: 0.6,
+    })
+    // Not on a Blueprint whose arch takes none, nor off the Image tab.
+    expect(
+      buildGenerateValues({ ...steered, activeArch: "flux2" }).controlnet
+    ).toBeUndefined()
+    expect(
+      buildGenerateValues({ ...steered, studioTab: "video" }).controlnet
+    ).toBeUndefined()
+  })
 })

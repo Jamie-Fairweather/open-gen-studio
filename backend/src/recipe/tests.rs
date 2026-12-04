@@ -1029,8 +1029,9 @@ fn whole_number_values_never_wrap() {
 
 #[test]
 fn manifests_with_the_old_controlnet_and_upscale_flags_still_load() {
-    // Those flags were never read: Refine works on every arch and ControlNet has no code
-    // path yet. Older user Blueprints that still carry them must keep loading.
+    // Those flags are not read: Refine works on every arch, and whether a Blueprint takes a
+    // ControlNet is its arch's (`ArchProfile::controlnet`), never a flag a manifest can claim.
+    // Older user Blueprints that still carry them must keep loading.
     let m = manifest_from(json!({
         "id": "old",
         "name": "Old",

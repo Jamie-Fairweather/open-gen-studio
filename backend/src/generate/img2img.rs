@@ -12,14 +12,21 @@ use tauri::AppHandle;
 const NOT_ALLOWED: &str =
     "Vary can only start from a gallery image or an image you dropped, pasted or picked.";
 
-/// The start image's file: `path` when it exists and is a gallery image or an upload.
+/// An image a generate reads (a Vary's start image, a ControlNet's control image): `path`
+/// when it exists and is a gallery image or an upload. `gone` and `not_allowed` are the
+/// errors for a missing file and for any other file on disk.
 ///
 /// # Errors
 /// When the file is gone, or is some other file on disk.
-fn start_image_file(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
+pub(super) fn input_image_file(
+    app: &AppHandle,
+    path: &str,
+    gone: &str,
+    not_allowed: &str,
+) -> Result<PathBuf, String> {
     let file = Path::new(path);
     if !file.is_file() {
-        return Err("The image to start from is gone. Pick it again.".into());
+        return Err(gone.into());
     }
     if let Ok(resolved) = ensure_under_gallery(app, file) {
         return Ok(resolved);
@@ -27,7 +34,17 @@ fn start_image_file(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
     if crate::prompt_tools::is_saved_upload(app, file)? {
         return Ok(file.to_path_buf());
     }
-    Err(NOT_ALLOWED.into())
+    Err(not_allowed.into())
+}
+
+/// The start image's file (see [`input_image_file`]).
+fn start_image_file(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
+    input_image_file(
+        app,
+        path,
+        "The image to start from is gone. Pick it again.",
+        NOT_ALLOWED,
+    )
 }
 
 /// Refuse a Vary whose settings are not valid or whose start image can't be read, so it fails

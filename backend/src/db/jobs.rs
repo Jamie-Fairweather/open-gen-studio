@@ -9,9 +9,15 @@ const JOB_COLUMNS: &str = "id, status, kind, params_json, error, created_at, upd
 
 /// The paths in `jobs.params_json` (JSON pointers), stored relative to the library folder:
 /// an Upscale job's source image (`UpscaleImageParams::source_path`), an Image-to-Prompt
-/// job's image (`RunImageToPromptArgs::image_path`) and a Vary generate's start image
-/// (`GenerateParams::values`, `Img2ImgRequest::path` under `recipe::IMG2IMG_KEY`).
-pub(super) const JOB_PATH_FIELDS: &[&str] = &["/sourcePath", "/imagePath", "/values/img2img/path"];
+/// job's image (`RunImageToPromptArgs::image_path`), and a generate's Vary start image and
+/// ControlNet control image (`GenerateParams::values`: `Img2ImgRequest::path` under
+/// `recipe::IMG2IMG_KEY`, `ControlNetRequest::path` under `recipe::CONTROLNET_KEY`).
+pub(super) const JOB_PATH_FIELDS: &[&str] = &[
+    "/sourcePath",
+    "/imagePath",
+    "/values/img2img/path",
+    "/values/controlnet/path",
+];
 
 /// A job row, the paths in its params resolved under the library folder `root`.
 fn job_from_row(row: &Row<'_>, root: &DataRoot) -> rusqlite::Result<Job> {
@@ -461,16 +467,32 @@ pub(crate) mod tests {
             })
             .unwrap(),
         );
-        let vary = crate::ipc::GenerateParams {
-            blueprint_id: "b".into(),
-            values: values.into(),
-            batch: None,
-        }
-        .to_json();
+        let generate = |values: std::collections::HashMap<String, serde_json::Value>| {
+            crate::ipc::GenerateParams {
+                blueprint_id: "b".into(),
+                values: values.into(),
+                batch: None,
+            }
+            .to_json()
+        };
+        let vary = generate(values);
+        let mut values = std::collections::HashMap::new();
+        values.insert(
+            crate::recipe::CONTROLNET_KEY.into(),
+            serde_json::to_value(crate::recipe::ControlNetRequest {
+                path: "C:/d.png".into(),
+                control_type: crate::recipe::ControlType::Depth,
+                model: "depth.safetensors".into(),
+                strength: None,
+            })
+            .unwrap(),
+        );
+        let controlnet = generate(values);
         for (json, want) in [
             (upscale, "C:/a.png"),
             (image_to_prompt, "C:/b.png"),
             (vary, "C:/c.png"),
+            (controlnet, "C:/d.png"),
         ] {
             let value: serde_json::Value = serde_json::from_str(&json).unwrap();
             let found = JOB_PATH_FIELDS
@@ -507,7 +529,10 @@ pub(crate) mod tests {
 
         let vary = serde_json::json!({
             "blueprintId": "b",
-            "values": { "img2img": { "path": inside, "denoise": 0.5 } },
+            "values": {
+                "img2img": { "path": inside, "denoise": 0.5 },
+                "controlnet": { "path": inside, "controlType": "canny", "model": "c.safetensors" }
+            },
         });
         let job =
             t.db.create_job(JobKind::Generate, &vary.to_string())
@@ -520,10 +545,11 @@ pub(crate) mod tests {
                     |r| r.get(0),
                 )
                 .unwrap();
-        assert!(raw.contains(r#""path":"gallery/a.png""#), "{raw}");
+        assert_eq!(raw.matches(r#""path":"gallery/a.png""#).count(), 2, "{raw}");
         let read: serde_json::Value =
             serde_json::from_str(&t.db.get_job(&job.id).unwrap().unwrap().params_json).unwrap();
         assert_eq!(read["values"]["img2img"]["path"], *inside);
+        assert_eq!(read["values"]["controlnet"]["path"], *inside);
     }
 
     const ALL: [JobStatus; 6] = [

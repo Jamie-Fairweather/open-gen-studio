@@ -40,6 +40,7 @@ export function MediaWorkspace() {
     studioTab,
     selected,
     advanced,
+    controlNet,
     advancedControls,
     gallerySeed,
     supportsLoras,
@@ -189,6 +190,31 @@ export function MediaWorkspace() {
               }
               refineHeight={
                 Number(advanced.controlValues.height) || stage.stageDims.height
+              }
+              // Only images take a control image for now.
+              controlNet={
+                studioTab === "image"
+                  ? {
+                      arch: activeArch,
+                      imageSrc: controlNet.controlImage
+                        ? gallerySrc(controlNet.controlImage.path)
+                        : null,
+                      controlType: controlNet.controlType,
+                      onControlTypeChange: controlNet.setControlType,
+                      model: controlNet.controlModel,
+                      models: controlNet.controlNetModels,
+                      onModelChange: controlNet.setControlModel,
+                      strength: controlNet.controlStrength,
+                      onStrengthChange: controlNet.setControlStrength,
+                      onFile: (file) =>
+                        void controlNet.handleControlImageFile(file),
+                      onClear: () => controlNet.setControlImage(null),
+                      // The store's own function: stable, so the frame's first-load effect runs once.
+                      onRefreshModels: controlNet.loadControlNetModels,
+                      onOpenModelsFolder: () =>
+                        void controlNet.openControlNetModelsFolder(),
+                    }
+                  : undefined
               }
             />
           </AdvancedPanel>

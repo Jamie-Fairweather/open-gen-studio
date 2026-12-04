@@ -16,8 +16,8 @@ pub use ensure::{
 };
 pub use io::{discard_upload, paste_clipboard_image, save_temp_image, sweep as sweep_uploads};
 pub(crate) use io::{
-    is_saved_upload, leftover_files as leftover_uploads, stage_img2img_input, stage_upscale_input,
-    StagedInput,
+    is_saved_upload, leftover_files as leftover_uploads, stage_controlnet_input,
+    stage_img2img_input, stage_upscale_input, StagedInput,
 };
 pub use run::{run_image_to_prompt, run_prompt_enhance};
 pub use sections::typescript_sections_const;

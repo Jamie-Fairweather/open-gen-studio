@@ -18,7 +18,7 @@ import {
 } from "@/components/studio/selectors"
 import { useStudioSelector, useStudioStore } from "@/components/studio/store"
 
-/** Advanced-rail store bindings: controls, LoRA stack, Refine, and install chips. */
+/** Advanced-rail store bindings: controls, LoRA stack, ControlNet, Refine, and install chips. */
 export function useAdvancedRailProps() {
   const studioTab = useStudioStore((s) => s.studioTab)
   const selected = useStudioSelector(selectSelected)
@@ -52,6 +52,22 @@ export function useAdvancedRailProps() {
       beginUsduInstall: s.beginUsduInstall,
     }))
   )
+  const controlNet = useStudioStore(
+    useShallow((s) => ({
+      controlImage: s.controlImage,
+      controlType: s.controlType,
+      setControlType: s.setControlType,
+      controlModel: s.controlModel,
+      setControlModel: s.setControlModel,
+      controlStrength: s.controlStrength,
+      setControlStrength: s.setControlStrength,
+      controlNetModels: s.controlNetModels,
+      setControlImage: s.setControlImage,
+      handleControlImageFile: s.handleControlImageFile,
+      loadControlNetModels: s.loadControlNetModels,
+      openControlNetModelsFolder: s.openControlNetModelsFolder,
+    }))
+  )
   const advancedControls = useStudioSelector(selectAdvancedControls)
   const gallerySeed = useStudioSelector(selectGallerySeed)
   const supportsLoras = useStudioSelector(selectSupportsLoras)
@@ -68,6 +84,7 @@ export function useAdvancedRailProps() {
     studioTab,
     selected,
     advanced,
+    controlNet,
     advancedControls,
     gallerySeed,
     supportsLoras,

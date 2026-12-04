@@ -4,7 +4,7 @@ import type { PlanGenerateSubmitInput, PlanGenerateSubmitResult } from "./types"
 /**
  * Gate a Generate click: Catalog ready, Blueprint Installed and loaded, its
  * LoRAs and upscale model installed, a start image when the Blueprint needs
- * one, prompt present.
+ * one, a ControlNet model for a control image, prompt present.
  */
 export function planGenerateSubmit(
   input: PlanGenerateSubmitInput
@@ -21,6 +21,7 @@ export function planGenerateSubmit(
     return { action: "install-models-first", missing: input.missingModels }
   }
   if (input.needsStartImage) return { action: "need-start-image" }
+  if (input.needsControlNetModel) return { action: "need-controlnet-model" }
   if (!input.prompt.trim()) return { action: "need-prompt" }
   return { action: "submit", blueprintId: input.blueprintId }
 }

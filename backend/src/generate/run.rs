@@ -3,6 +3,7 @@ use crate::comfy::supervisor::StartReason;
 use crate::comfy::{self, ProcessState};
 use crate::db::{Db, GalleryItem, Job, JobKind, RuntimeInstall};
 use crate::generate::api::{cancel_prompt, check_nodes_loaded, download_view, queue_prompt};
+use crate::generate::controlnet::{check_control_image, stage_control_image};
 use crate::generate::gallery::{
     gallery_day_dir, next_gallery_dest, remove_comfy_output, write_gallery_thumbnail,
 };
@@ -143,10 +144,11 @@ pub(super) fn check_lora_support(
     Ok(())
 }
 
-/// Refuse a generate whose number settings are out of range, whose LoRA or upscale model
-/// files are not installed, or whose Vary start image can't be read (or that an img2img
-/// Blueprint gets without one), so it fails when it is queued instead of after waiting its
-/// turn on the GPU. The run checks again (`recipe::compile` checks the settings; a file can
+/// Refuse a generate whose number settings are out of range, whose LoRA, upscale or
+/// ControlNet model files are not installed, whose Vary start image or ControlNet control
+/// image can't be read (or that an img2img Blueprint gets without a start image), or that
+/// asks for a ControlNet its arch can't take, so it fails when it is queued instead of after
+/// waiting its turn on the GPU. The run checks again (`recipe::compile` checks the settings; a file can
 /// go while the job waits) and installs any custom nodes it needs itself.
 ///
 /// # Errors
@@ -159,6 +161,7 @@ pub fn check_before_queue(
     let (_dir, manifest) = blueprints::load_manifest(app, blueprint_id)?;
     crate::recipe::RecipeFlow::of_job(&manifest.flow_type, values)?;
     check_start_image(app, values)?;
+    check_control_image(app, &manifest, values)?;
     crate::recipe::check_values(&manifest, values)?;
     check_lora_support(manifest.capabilities.loras, values)?;
     if manifest.capabilities.loras {
@@ -238,6 +241,8 @@ pub fn run_generate(
     // when `_start_image` drops, however the run ends. The stored values keep its path.
     let mut compile_values = values.clone();
     let _start_image = stage_start_image(app, &mut compile_values)?;
+    // The same for a ControlNet's control image.
+    let _control_image = stage_control_image(app, &manifest, &mut compile_values)?;
     let mut workflow = crate::recipe::compile(&manifest, &compile_values)?;
     // Per-job save prefix: an identical graph must never be answered from ComfyUI's cache.
     crate::recipe::stamp_output_prefix(&mut workflow, &manifest.id, &job.id);

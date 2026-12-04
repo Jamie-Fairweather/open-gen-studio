@@ -1,13 +1,14 @@
 //! Every shipped Blueprint in `content/blueprints` compiles to a valid graph: as the UI
 //! first opens it, with a LoRA stack, with each upscaler, starting from an image (img2img),
-//! and as an upscale-only graph for an existing image. Plus the compiler's error paths (missing model roles, bad manifests,
-//! broken LoRA wiring).
+//! steered by a ControlNet image, and as an upscale-only graph for an existing image. Plus
+//! the compiler's error paths (missing model roles, bad manifests, broken LoRA wiring).
 
+use super::controlnet::{ControlType, CONTROLNET_STRENGTH_DEFAULT};
 use super::graph_check::{assert_valid_graph, link_of, node_spec, nodes_of_class};
 use super::img2img::{IMG2IMG_DENOISE_DEFAULT, IMG2IMG_DENOISE_MIN};
 use super::lora::{apply_lora_stack, lora_stack};
 use super::upscale_tail::denoise_schedule_steps;
-use super::{compile, compile_upscale, synthetic_controls, RecipeArch};
+use super::{arch_profile, compile, compile_upscale, synthetic_controls, RecipeArch};
 use crate::blueprints::{read_manifest, ManifestFile};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -542,6 +543,11 @@ fn every_shipped_blueprint_compiles_an_upscale_only_graph() {
                 values.insert("upscale".into(), upscale);
                 // The image was a Vary: the refine works on it, not on its start image.
                 values = with_img2img(values, 0.5);
+                // Nor on the control image it was made with (never staged for a refine).
+                values.insert(
+                    "controlnet".into(),
+                    json!({ "path": "C:/gallery/pose.png", "controlType": "pose", "model": "p.safetensors" }),
+                );
                 let graph = compile_upscale(Some(&manifest), &values)
                     .unwrap_or_else(|e| panic!("{label}: {e}"));
                 assert_valid_graph(&label, &graph);
@@ -650,14 +656,13 @@ fn assert_img2img(label: &str, graph: &Value, txt2img: &Value, denoise: f64) {
         1,
         "{label}: want one LoadImage of the start image"
     );
-    let scale = nodes_of_class(graph, "ImageScale");
-    assert_eq!(scale.len(), 1, "{label}: want one ImageScale");
+    // A ControlNet scales its control image too: pick the start image's.
+    let scale: Vec<&str> = nodes_of_class(graph, "ImageScale")
+        .into_iter()
+        .filter(|id| link_of(graph, id, "image") == Some((loads[0], 0)))
+        .collect();
+    assert_eq!(scale.len(), 1, "{label}: want the start image scaled once");
     let scale = scale[0];
-    assert_eq!(
-        link_of(graph, scale, "image"),
-        Some((loads[0], 0)),
-        "{label}"
-    );
     for side in ["width", "height"] {
         assert_eq!(
             graph[scale]["inputs"][side], txt2img[latent]["inputs"][side],
@@ -788,6 +793,250 @@ fn a_vary_needs_its_image_staged_and_an_img2img_blueprint_needs_a_vary() {
     values.insert("upscale".into(), upscale);
     let graph = compile_upscale(Some(&manifest), &values).unwrap();
     assert_valid_graph("img2img Blueprint refine", &graph);
+}
+
+/// The control image's copy in ComfyUI's input folder, as a run names it.
+const CONTROL_IMAGE: &str = "oga_control_map.png";
+/// The ControlNet model file the tests pick.
+const CONTROL_MODEL: &str = "union.safetensors";
+
+/// `values` with a ControlNet request the run has staged.
+fn with_controlnet(
+    mut values: HashMap<String, Value>,
+    control_type: ControlType,
+    strength: Option<f64>,
+) -> HashMap<String, Value> {
+    let mut request = json!({
+        "path": "C:/gallery/map.png",
+        "controlType": control_type,
+        "model": CONTROL_MODEL,
+        "image": CONTROL_IMAGE
+    });
+    if let Some(s) = strength {
+        request["strength"] = json!(s);
+    }
+    values.insert("controlnet".into(), request);
+    values
+}
+
+/// Whether `manifest`'s arch takes a ControlNet.
+fn takes_controlnet(manifest: &ManifestFile) -> bool {
+    let arch = RecipeArch::parse(&manifest.arch).expect("shipped arch");
+    arch_profile(arch).controlnet.is_some()
+}
+
+/// Check `graph` (`plain` compiled the same without a control image) steers its sampler
+/// with the control image: loaded, scaled and centre-cropped to the job's size (edges traced
+/// for Canny), read by the ControlNet model through `ControlNetApplyAdvanced`, which takes
+/// the conditioning the sampler read in `plain` and feeds both of the sampler's inputs.
+fn assert_controlnet(
+    label: &str,
+    graph: &Value,
+    plain: &Value,
+    control_type: ControlType,
+    strength: f64,
+) {
+    let loads: Vec<&str> = nodes_of_class(graph, "LoadImage")
+        .into_iter()
+        .filter(|id| graph[*id]["inputs"]["image"] == CONTROL_IMAGE)
+        .collect();
+    assert_eq!(
+        loads.len(),
+        1,
+        "{label}: want one LoadImage of the control image"
+    );
+    let scale: Vec<&str> = nodes_of_class(graph, "ImageScale")
+        .into_iter()
+        .filter(|id| link_of(graph, id, "image") == Some((loads[0], 0)))
+        .collect();
+    assert_eq!(scale.len(), 1, "{label}: want the control image scaled");
+    let scale = scale[0];
+    let latent: Vec<&str> = EMPTY_LATENT_CLASSES
+        .iter()
+        .flat_map(|class| nodes_of_class(plain, class))
+        .collect();
+    for side in ["width", "height"] {
+        assert_eq!(
+            graph[scale]["inputs"][side], plain[latent[0]]["inputs"][side],
+            "{label}: the control image is scaled to the job's {side}"
+        );
+    }
+    assert_eq!(graph[scale]["inputs"]["crop"], "center", "{label}");
+
+    let canny = nodes_of_class(graph, "Canny");
+    let control_image = if control_type == ControlType::Canny {
+        assert_eq!(canny.len(), 1, "{label}: Canny traces the edges");
+        assert_eq!(
+            link_of(graph, canny[0], "image"),
+            Some((scale, 0)),
+            "{label}"
+        );
+        canny[0]
+    } else {
+        assert!(
+            canny.is_empty(),
+            "{label}: a {control_type:?} map is used as it is"
+        );
+        scale
+    };
+
+    let loaders = nodes_of_class(graph, "ControlNetLoader");
+    assert_eq!(loaders.len(), 1, "{label}: want one ControlNetLoader");
+    assert_eq!(
+        graph[loaders[0]]["inputs"]["control_net_name"], CONTROL_MODEL,
+        "{label}"
+    );
+    let applies = nodes_of_class(graph, "ControlNetApplyAdvanced");
+    assert_eq!(
+        applies.len(),
+        1,
+        "{label}: want one ControlNetApplyAdvanced"
+    );
+    let apply = applies[0];
+    assert_eq!(
+        link_of(graph, apply, "control_net"),
+        Some((loaders[0], 0)),
+        "{label}"
+    );
+    assert_eq!(
+        link_of(graph, apply, "image"),
+        Some((control_image, 0)),
+        "{label}"
+    );
+    assert_eq!(graph[apply]["inputs"]["strength"], strength, "{label}");
+    assert_eq!(graph[apply]["inputs"]["start_percent"], 0.0, "{label}");
+    assert_eq!(graph[apply]["inputs"]["end_percent"], 1.0, "{label}");
+    let decode = nodes_of_class(graph, "VAEDecode")[0];
+    assert_eq!(
+        link_of(graph, apply, "vae"),
+        link_of(graph, decode, "vae"),
+        "{label}: the ControlNet gets the decode's VAE"
+    );
+
+    let samplers = nodes_of_class(graph, "KSampler");
+    assert_eq!(samplers.len(), 1, "{label}: want one KSampler");
+    let sampler = samplers[0];
+    for (input, slot) in [("positive", 0), ("negative", 1)] {
+        assert_eq!(
+            link_of(graph, apply, input),
+            link_of(plain, sampler, input),
+            "{label}: the ControlNet takes the sampler's own {input}"
+        );
+        assert_eq!(
+            link_of(graph, sampler, input),
+            Some((apply, slot)),
+            "{label}: the sampler reads the steered {input}"
+        );
+    }
+}
+
+#[test]
+fn every_shipped_blueprint_that_takes_a_controlnet_compiles_one() {
+    let mut steered = 0;
+    for id in shipped_ids() {
+        let manifest = load(&id);
+        if !takes_controlnet(&manifest) {
+            continue;
+        }
+        steered += 1;
+        let plain = compile_ok(&id, &manifest, &ui_values(&manifest));
+        for control_type in ControlType::ALL {
+            for strength in [None, Some(0.35), Some(1.5)] {
+                let label = format!("{id} controlnet {control_type:?} {strength:?}");
+                let values = with_controlnet(ui_values(&manifest), *control_type, strength);
+                let graph = compile_ok(&label, &manifest, &values);
+                assert_controlnet(
+                    &label,
+                    &graph,
+                    &plain,
+                    *control_type,
+                    strength.unwrap_or(CONTROLNET_STRENGTH_DEFAULT),
+                );
+            }
+        }
+    }
+    // SD 1.5, SDXL, Pony, NoobAI, SD 3.5, Flux and Qwen Image each ship at least one.
+    assert!(
+        steered >= 7,
+        "only {steered} shipped Blueprints take a ControlNet"
+    );
+}
+
+#[test]
+fn a_controlnet_works_with_a_vary_loras_and_each_upscaler() {
+    for id in shipped_ids() {
+        let manifest = load(&id);
+        if !takes_controlnet(&manifest) {
+            continue;
+        }
+        let plain = compile_ok(&id, &manifest, &ui_values(&manifest));
+        let plain_sampler = nodes_of_class(&plain, "KSampler")[0];
+        for (name, upscale) in upscale_options() {
+            let label = format!("{id} controlnet + img2img + {name}");
+            let mut values = with_controlnet(ui_values(&manifest), ControlType::Depth, Some(0.9));
+            values = with_img2img(values, 0.5);
+            if manifest.capabilities.loras {
+                values = with_loras(values);
+            }
+            values.insert("upscale".into(), upscale);
+            let graph = compile_ok(&label, &manifest, &values);
+            assert_controlnet(&label, &graph, &plain, ControlType::Depth, 0.9);
+            // The start image is encoded at the size the control image was scaled to.
+            assert_img2img(&label, &graph, &plain, 0.5);
+            if manifest.capabilities.loras {
+                assert_lora_chain(&label, &graph);
+            }
+            // Ultimate SD Upscale refines tiles with the plain conditioning: the control
+            // image matches the whole image, not a tile.
+            for usdu in nodes_of_class(&graph, "UltimateSDUpscale") {
+                for input in ["positive", "negative"] {
+                    assert_eq!(
+                        link_of(&graph, usdu, input),
+                        link_of(&plain, plain_sampler, input),
+                        "{label}: USDU {input}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_controlnet_is_refused_where_it_has_no_code_path_or_is_not_staged() {
+    let mut refused = 0;
+    for id in shipped_ids() {
+        let manifest = load(&id);
+        if takes_controlnet(&manifest) {
+            continue;
+        }
+        refused += 1;
+        let values = with_controlnet(ui_values(&manifest), ControlType::Canny, None);
+        let err = compile(&manifest, &values).unwrap_err();
+        assert!(err.contains("ControlNet doesn't work with"), "{id}: {err}");
+    }
+    assert!(
+        refused > 0,
+        "every shipped arch takes a ControlNet: drop this half"
+    );
+
+    let manifest = load("sdxl-base");
+    let mut values = ui_values(&manifest);
+    // The Studio's request, not yet staged by the run.
+    values.insert(
+        "controlnet".into(),
+        json!({ "path": "C:/gallery/map.png", "controlType": "depth", "model": CONTROL_MODEL }),
+    );
+    let err = compile(&manifest, &values).unwrap_err();
+    assert!(err.contains("not loaded into ComfyUI"), "{err}");
+    values.insert(
+        "controlnet".into(),
+        json!({ "path": "a.png", "controlType": "depth", "model": CONTROL_MODEL, "strength": 9 }),
+    );
+    let err = compile(&manifest, &values).unwrap_err();
+    assert!(err.contains("ControlNet strength must be between"), "{err}");
+    // A cleared control image (null) is none.
+    values.insert("controlnet".into(), Value::Null);
+    compile_ok("cleared controlnet", &manifest, &values);
 }
 
 #[test]

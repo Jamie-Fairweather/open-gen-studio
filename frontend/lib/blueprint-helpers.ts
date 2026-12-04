@@ -46,19 +46,23 @@ export function pickDefaultBlueprintId(
   return installed?.id ?? forTab[0]?.id ?? null
 }
 
-/** Full gallery reuse: every stored control except prompt/loras/upscale (those are separate state). */
+/**
+ * Full gallery reuse: every stored control except the prompt, LoRAs, Refine,
+ * the Vary start image and the ControlNet control image (those are separate state).
+ */
 export function applyReuseAllSettings(
   base: Record<string, unknown>,
   recipe: GalleryRecipe
 ): Record<string, unknown> {
   const next = { ...base }
   for (const [key, value] of Object.entries(recipe.values)) {
-    // LoRAs, Refine and the Vary start image have their own controls.
+    // LoRAs, Refine, the Vary start image and the ControlNet have their own controls.
     if (
       key === "prompt" ||
       key === "loras" ||
       key === "upscale" ||
-      key === "img2img"
+      key === "img2img" ||
+      key === "controlnet"
     ) {
       continue
     }

@@ -23,6 +23,7 @@ import {
   type StartImage,
 } from "@/lib/vary"
 import { isInstalled, resolveUpscaleModelId } from "@/lib/blueprint-helpers"
+import { needsControlNetModel } from "@/lib/controlnet"
 import {
   buildGenerateValues,
   clampBatchCount,
@@ -227,6 +228,10 @@ export const createGenerationSlice: StateCreator<
         usduDenoise: state.usduDenoise,
         startImage: state.startImage,
         varyStrength: state.varyStrength,
+        controlImage: state.controlImage,
+        controlType: state.controlType,
+        controlModel: state.controlModel,
+        controlStrength: state.controlStrength,
       }
       const submit = planGenerateSubmit({
         catalogReady: state.blueprintsLoaded,
@@ -246,6 +251,7 @@ export const createGenerationSlice: StateCreator<
         }),
         needsStartImage:
           activeDetail?.flowType === "img2img" && !varyRequest(payloadInput),
+        needsControlNetModel: needsControlNetModel(payloadInput),
       })
       if (submit.action === "wait-catalog") {
         notifyInfo(
@@ -306,6 +312,16 @@ export const createGenerationSlice: StateCreator<
         notifyInfo(
           "Pick an image first",
           "This blueprint starts from an image. Drop one on the prompt bar, or use Vary on a gallery image.",
+          "generate"
+        )
+        return
+      }
+      if (submit.action === "need-controlnet-model") {
+        // The ControlNet panel, with its model list, is in the Advanced rail.
+        state.setAdvancedOpen(true)
+        notifyInfo(
+          "Pick a ControlNet model",
+          "Pick the model that reads your control image in Advanced > ControlNet, or remove the image.",
           "generate"
         )
         return

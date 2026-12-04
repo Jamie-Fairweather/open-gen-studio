@@ -4,6 +4,10 @@ import type { RecipeArch } from "@/lib/arch"
 import { DicesIcon, HistoryIcon } from "lucide-react"
 import { useId, type Dispatch, type SetStateAction } from "react"
 import { LoraStack } from "@/components/catalog"
+import {
+  ControlNetControls,
+  type ControlNetControlsProps,
+} from "./controlnet-controls"
 import { RefineControls } from "./refine-controls"
 import { Button } from "@/components/ui/button"
 import {
@@ -140,10 +144,13 @@ type AdvancedControlsProps = {
   onEnsureUsdu: () => void
   refineWidth?: number
   refineHeight?: number
+  /** The ControlNet frame's state and handlers; omitted: no ControlNet frame (not the Image tab). */
+  controlNet?: ControlNetControlsProps
 }
 
 /**
- * Advanced rail body: sampling/seed, leftover blueprint controls, Refine, and LoRA stack.
+ * Advanced rail body: sampling/seed, leftover blueprint controls, ControlNet, Refine, and
+ * LoRA stack.
  * Everything stays editable while jobs run, wait or are paused: each job keeps the values
  * it was queued with.
  */
@@ -185,6 +192,7 @@ export function AdvancedControls({
   onEnsureUsdu,
   refineWidth,
   refineHeight,
+  controlNet,
 }: AdvancedControlsProps) {
   const idPrefix = useId()
   const seedControl = controls.find((c) => c.id === "seed")
@@ -414,6 +422,8 @@ export function AdvancedControls({
         </Frame>
       ) : null}
 
+      {controlNet ? <ControlNetControls {...controlNet} /> : null}
+
       {showRefine ? (
         <RefineControls
           enabled={upscaleEnabled}
@@ -455,7 +465,7 @@ export function AdvancedControls({
         />
       ) : null}
 
-      {controls.length === 0 && !supportsLoras && !showRefine ? (
+      {controls.length === 0 && !supportsLoras && !showRefine && !controlNet ? (
         <p className="text-xs text-muted-foreground">
           No advanced controls for this blueprint.
         </p>

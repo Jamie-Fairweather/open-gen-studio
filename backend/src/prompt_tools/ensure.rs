@@ -7,6 +7,7 @@ use super::types::{
 use crate::comfy::{self, ProcessState};
 use crate::db::{Db, RuntimeInstall};
 use crate::download;
+use crate::model_assets::{InstalledModels, KnownFile};
 use crate::upscale;
 use serde_json::Value;
 use std::fs;
@@ -42,24 +43,39 @@ fn portable_root(app: &AppHandle) -> Result<PathBuf, String> {
         .map_err(|_| "ComfyUI portable not found - install the runtime before Prompt Tools".into())
 }
 
+/// The QwenVL weights folder relative to the models folder. Matches ComfyUI-QwenVL
+/// `ensure_model()`: `models/LLM/Qwen-VL/<repo_name>`.
+fn qwenvl_rel_dir() -> PathBuf {
+    ["LLM", "Qwen-VL", QWENVL_MODEL_NAME].iter().collect()
+}
+
 fn qwenvl_model_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    // Matches ComfyUI-QwenVL ensure_model(): models/LLM/Qwen-VL/<repo_name>
-    let dir = comfy::models_dir(app)?
-        .join("LLM")
-        .join("Qwen-VL")
-        .join(QWENVL_MODEL_NAME);
+    let dir = comfy::models_dir(app)?.join(qwenvl_rel_dir());
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(dir)
 }
 
-pub fn qwenvl_weights_ready(app: &AppHandle) -> bool {
-    let Ok(dir) = qwenvl_model_dir(app) else {
-        return false;
-    };
-    // All hub files, and safetensors must be fully present (not just a valid header).
+/// Every QwenVL hub file: where it goes under the models folder and its download URL.
+pub(crate) fn download_files() -> Vec<KnownFile> {
+    let dir = qwenvl_rel_dir();
     QWENVL_HF_FILES
         .iter()
-        .all(|f| download::local_file_complete(&dir.join(f)))
+        .map(|f| KnownFile {
+            rel: dir.join(f),
+            url: hf_resolve_url(f),
+        })
+        .collect()
+}
+
+/// True when every QwenVL hub file is installed ([`InstalledModels::file_ready`]).
+fn weights_ready(installed: &InstalledModels) -> bool {
+    download_files()
+        .iter()
+        .all(|f| installed.file_ready(&f.rel, &f.url))
+}
+
+pub fn qwenvl_weights_ready(app: &AppHandle) -> bool {
+    InstalledModels::load(app).is_ok_and(|installed| weights_ready(&installed))
 }
 
 /// `(filename, url, dest)` for Download Manager expansion.
@@ -67,13 +83,7 @@ pub fn qwenvl_http_files(app: &AppHandle) -> Result<Vec<(String, String, PathBuf
     let dir = qwenvl_model_dir(app)?;
     Ok(QWENVL_HF_FILES
         .iter()
-        .map(|f| {
-            (
-                (*f).to_string(),
-                format!("https://huggingface.co/{QWENVL_HF_REPO}/resolve/main/{f}"),
-                dir.join(f),
-            )
-        })
+        .map(|f| ((*f).to_string(), hf_resolve_url(f), dir.join(f)))
         .collect())
 }
 
@@ -295,15 +305,17 @@ fn hf_resolve_url(filename: &str) -> String {
 
 /// Download HF transformers weights into models/LLM/Qwen-VL/<name>. Returns true if anything new.
 fn ensure_qwenvl_weights(app: &AppHandle) -> Result<bool, String> {
-    if qwenvl_weights_ready(app) {
+    let installed = InstalledModels::load(app)?;
+    if weights_ready(&installed) {
         return Ok(false);
     }
     let dir = qwenvl_model_dir(app)?;
+    let rel_dir = qwenvl_rel_dir();
     let mut changed = false;
     let total = QWENVL_HF_FILES.len();
     for (i, filename) in QWENVL_HF_FILES.iter().enumerate() {
         let dest = dir.join(filename);
-        if download::local_file_complete(&dest) {
+        if installed.file_ready(&rel_dir.join(filename), &hf_resolve_url(filename)) {
             continue;
         }
         let resume = download::part_path(&dest).is_file();
@@ -417,5 +429,38 @@ mod tests {
         assert_eq!(args[c + 1], "constraints.txt");
         let r = args.iter().position(|a| *a == "-r").expect("-r flag");
         assert_eq!(args[r + 1], "reqs.txt");
+    }
+
+    #[test]
+    fn weights_are_ready_only_when_every_file_is_recorded() {
+        let root = crate::user_packs::tests::temp_root("qwenvl-ledger");
+        let files = download_files();
+        assert_eq!(files.len(), QWENVL_HF_FILES.len());
+        let mut rows = Vec::new();
+        for f in &files {
+            let key = crate::db::asset_key(f.rel.to_str().unwrap()).unwrap();
+            assert!(
+                key.starts_with("LLM/Qwen-VL/Qwen3-VL-8B-Instruct/"),
+                "{key}"
+            );
+            let dest = root.join(&f.rel);
+            fs::create_dir_all(dest.parent().unwrap()).unwrap();
+            fs::write(&dest, b"x").unwrap();
+            rows.push(crate::db::ModelAsset {
+                rel_path: key,
+                url: f.url.clone(),
+                size: 1,
+                sha256: None,
+                completed_at: 0,
+            });
+        }
+        assert!(!weights_ready(&InstalledModels::empty(&root)));
+        assert!(weights_ready(&InstalledModels::new(
+            root.clone(),
+            rows.clone()
+        )));
+        rows.pop();
+        assert!(!weights_ready(&InstalledModels::new(root.clone(), rows)));
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -9,6 +9,7 @@ mod sections;
 mod types;
 mod workflows;
 
+pub(crate) use ensure::download_files;
 #[allow(unused_imports)]
 pub use ensure::{
     ensure_provider, install_qwenvl_python_deps, list_weights, provider_ready, qwenvl_http_files,

@@ -15,6 +15,7 @@ mod gpu_jobs;
 pub mod ipc;
 mod json_any;
 mod loras;
+mod model_assets;
 mod pins;
 mod process_cmd;
 mod prompt_tools;
@@ -170,8 +171,11 @@ pub fn run() {
                 log::warn!("GPU job restore: {e}");
             }
 
-            // Restore remote model sizes so installed blueprints look ready immediately.
+            // Saved remote sizes, so the catalog shows download sizes without probing.
             blueprints::load_remote_size_cache(app.handle());
+            // Once per library: record models installed before the install ledger existed.
+            // Before anything lists the catalog or the download worker starts.
+            model_assets::backfill_once(app.handle());
 
             download_manager::start_worker(app.handle().clone());
 

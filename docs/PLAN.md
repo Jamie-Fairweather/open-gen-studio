@@ -331,7 +331,7 @@ Tables are **machine-local**. Catalog Blueprints are not authoritative rows here
 
 - **installed_presets** - Catalog install state for a Blueprint (id, version, source URL, install path, status). Table name is leftover; product word is Installed, not Preset.
 - **runtime_installs** - installed engine instances
-- **model_assets** - downloaded files, hashes, paths
+- **model_assets** - the install ledger: one row per model file (path under the models folder, URL, size, SHA-256 when checked, completed time), written only after a download passed its checks and was renamed into place. Blueprint, LoRA, upscaler and Prompt Tools readiness is a lookup here plus a size check on disk (`model_assets::InstalledModels::file_ready`); remote sizes are only for display
 - **jobs** - queue + status + params + links to outputs
 - **gallery_items** - outputs + thumbnails + generation metadata
 - **settings** - directories, GPU preference, update prefs, Official manifest / later Registry source URL

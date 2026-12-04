@@ -116,9 +116,27 @@ const V6: &str = r#"
     CREATE INDEX jobs_updated_idx ON jobs(updated_at);
 "#;
 
+/// `user_version` 7: the install ledger. A row is written only after a download passed its
+/// checks and was renamed into place, keyed by the file's path under the models folder.
+/// Files installed before this table existed are back-filled once on the next launch
+/// (`model_assets::backfill_once`), which this step schedules with the `pending` marker
+/// (key `model_assets::BACKFILL_SETTING`).
+const V7: &str = r#"
+    CREATE TABLE model_assets (
+      rel_path TEXT PRIMARY KEY NOT NULL,
+      url TEXT NOT NULL,
+      size INTEGER NOT NULL,
+      sha256 TEXT,
+      completed_at INTEGER NOT NULL
+    );
+
+    INSERT INTO settings (key, value) VALUES ('model_assets_backfill', 'pending')
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value;
+"#;
+
 /// Every schema step in order: entry `i` upgrades `user_version` `i` to `i + 1`.
 /// Append new steps; never edit or reorder shipped ones.
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6];
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7];
 
 impl Db {
     pub(super) fn migrate(&self) -> Result<(), String> {
@@ -228,6 +246,30 @@ mod tests {
         run_migrations(&conn, MIGRATIONS).unwrap();
         assert_eq!(user_version(&conn).unwrap(), MIGRATIONS.len() as i64);
         conn.execute_batch("SELECT install_state, last_start_error FROM runtime_installs")
+            .unwrap();
+    }
+
+    fn backfill_marker(conn: &Connection) -> Option<String> {
+        conn.query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            [super::super::model_assets::BACKFILL_SETTING],
+            |row| row.get(0),
+        )
+        .ok()
+    }
+
+    #[test]
+    fn upgrade_to_v7_adds_the_ledger_and_schedules_the_backfill() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn, &MIGRATIONS[..6]).unwrap();
+        assert!(!table_exists(&conn, "model_assets"));
+        assert_eq!(backfill_marker(&conn), None);
+
+        run_migrations(&conn, MIGRATIONS).unwrap();
+        assert_eq!(user_version(&conn).unwrap(), 7);
+        assert!(table_exists(&conn, "model_assets"));
+        assert_eq!(backfill_marker(&conn).as_deref(), Some("pending"));
+        conn.execute_batch("SELECT rel_path, url, size, sha256, completed_at FROM model_assets")
             .unwrap();
     }
 

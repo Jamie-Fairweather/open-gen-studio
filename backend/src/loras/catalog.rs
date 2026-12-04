@@ -1,7 +1,6 @@
 //! LoRA catalog listing and manifest loading.
 
-use crate::comfy;
-use crate::download;
+use crate::model_assets::{InstalledModels, KnownFile};
 use crate::safe_path;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -88,14 +87,10 @@ pub(crate) fn validate_variant(v: &LoraVariant) -> Result<(), String> {
     variant_rel_path(v).map(|_| ())
 }
 
-pub(crate) fn variant_ready(models_root: &Path, v: &LoraVariant) -> bool {
-    // A variant that could point outside the library never counts as installed.
-    let Ok(rel) = variant_rel_path(v) else {
-        return false;
-    };
-    let dest = models_root.join(rel);
-    // Downloads land via `.part`, so only a complete file under the final name counts.
-    download::local_file_complete(&dest)
+/// Whether `v`'s file is installed: [`InstalledModels::file_ready`] for it. A variant that
+/// could point outside the library never counts as installed.
+pub(crate) fn variant_ready(installed: &InstalledModels, v: &LoraVariant) -> bool {
+    variant_rel_path(v).is_ok_and(|rel| installed.file_ready(&rel, &v.url))
 }
 
 /// Read and check the pack in `dir`, whose folder name is `id`. Every list and load goes
@@ -121,8 +116,12 @@ pub(crate) fn read_manifest(dir: &Path, id: &str) -> Result<LoraManifestFile, St
     Ok(m)
 }
 
-fn read_pack(dir: &Path, id: &str, source: &str, models_root: &Path) -> Result<LoraPack, String> {
-    let m = read_manifest(dir, id)?;
+fn read_pack(
+    dir: &Path,
+    m: LoraManifestFile,
+    source: &str,
+    installed: &InstalledModels,
+) -> LoraPack {
     let variants: Vec<LoraVariantInfo> = m
         .variants
         .iter()
@@ -137,7 +136,7 @@ fn read_pack(dir: &Path, id: &str, source: &str, models_root: &Path) -> Result<L
                 filename: v.filename.clone(),
                 path,
                 url: v.url.clone(),
-                ready: variant_ready(models_root, v),
+                ready: variant_ready(installed, v),
                 trigger_words: v.trigger_words.clone(),
             }
         })
@@ -146,7 +145,7 @@ fn read_pack(dir: &Path, id: &str, source: &str, models_root: &Path) -> Result<L
     let mut arches: Vec<String> = variants.iter().map(|v| v.arch.clone()).collect();
     arches.sort();
     arches.dedup();
-    Ok(LoraPack {
+    LoraPack {
         default_strength: m.clamp_strength(m.default_strength),
         id: m.id,
         name: m.name,
@@ -161,12 +160,21 @@ fn read_pack(dir: &Path, id: &str, source: &str, models_root: &Path) -> Result<L
         variants,
         thumbnail_path: crate::thumbnails::find_in_dir(dir)
             .map(crate::blueprints::path_for_asset_protocol),
-    })
+    }
 }
 
-/// Valid packs under `root`. A pack that fails [`read_manifest`] is left out and logged
-/// (never silently dropped); `_template` folders are skipped quietly.
-fn scan_root(root: &Path, source: &str, models_root: &Path) -> Vec<LoraPack> {
+/// Valid packs under `root`, as list rows.
+fn scan_root(root: &Path, source: &str, installed: &InstalledModels) -> Vec<LoraPack> {
+    scan_manifests(root)
+        .into_iter()
+        .map(|(dir, manifest)| read_pack(&dir, manifest, source, installed))
+        .collect()
+}
+
+/// Every valid pack folder under `root` with its manifest. A pack that fails
+/// [`read_manifest`] is left out and logged (never silently dropped); `_template` folders
+/// are skipped quietly.
+fn scan_manifests(root: &Path) -> Vec<(PathBuf, LoraManifestFile)> {
     let Ok(entries) = fs::read_dir(root) else {
         return Vec::new();
     };
@@ -183,8 +191,8 @@ fn scan_root(root: &Path, source: &str, models_root: &Path) -> Vec<LoraPack> {
         if folder.starts_with('_') {
             continue;
         }
-        match read_pack(&path, folder, source, models_root) {
-            Ok(pack) => out.push(pack),
+        match read_manifest(&path, folder) {
+            Ok(manifest) => out.push((path, manifest)),
             Err(e) => log::warn!("skipping LoRA {}: {e}", path.display()),
         }
     }
@@ -192,14 +200,38 @@ fn scan_root(root: &Path, source: &str, models_root: &Path) -> Vec<LoraPack> {
 }
 
 pub fn list_loras(app: &AppHandle) -> Result<Vec<LoraPack>, String> {
-    let models_root = comfy::models_dir(app)?;
+    let installed = InstalledModels::load(app)?;
     let mut out = Vec::new();
     if let Ok(official) = official_dir(app) {
-        out.extend(scan_root(&official, "official", &models_root));
+        out.extend(scan_root(&official, "official", &installed));
     }
-    out.extend(scan_root(&user_dir(app)?, "user", &models_root));
+    out.extend(scan_root(&user_dir(app)?, "user", &installed));
     out.sort_by_key(|p| p.name.to_lowercase());
     Ok(out)
+}
+
+/// Every downloadable variant file of an Official or Mine pack, for the install ledger's
+/// one-time back-fill. Variants with no URL or an unsafe path are left out.
+pub(crate) fn download_files(app: &AppHandle) -> Vec<KnownFile> {
+    let mut roots = Vec::new();
+    if let Ok(dir) = official_dir(app) {
+        roots.push(dir);
+    }
+    if let Ok(dir) = user_dir(app) {
+        roots.push(dir);
+    }
+    roots
+        .iter()
+        .flat_map(|root| scan_manifests(root))
+        .flat_map(|(_, manifest)| manifest.variants)
+        .filter(|v| !v.url.trim().is_empty())
+        .filter_map(|v| {
+            Some(KnownFile {
+                rel: variant_rel_path(&v).ok()?,
+                url: v.url,
+            })
+        })
+        .collect()
 }
 
 pub fn get_lora(app: &AppHandle, id: &str) -> Result<LoraPack, String> {
@@ -287,7 +319,7 @@ mod tests {
             assert!(err.contains(want), "{folder}: {err}");
         }
 
-        let packs = scan_root(&root, "user", &root);
+        let packs = scan_root(&root, "user", &InstalledModels::empty(&root));
         let ids: Vec<&str> = packs.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(ids, vec!["good"]);
         let pack = &packs[0];
@@ -381,9 +413,32 @@ mod tests {
             let v = variant(path, filename);
             assert!(validate_variant(&v).is_err(), "{path:?} + {filename:?}");
             assert!(
-                !variant_ready(Path::new("."), &v),
+                !variant_ready(&InstalledModels::empty(Path::new(".")), &v),
                 "{path:?} + {filename:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_downloadable_variant_is_ready_only_once_its_download_is_recorded() {
+        let root = crate::user_packs::tests::temp_root("lora-ledger");
+        fs::create_dir_all(root.join("loras")).unwrap();
+        fs::write(root.join("loras").join("d.ckpt"), b"weights").unwrap();
+        let mut v = variant("", "d.ckpt");
+        v.url = "https://example.com/d.ckpt".into();
+
+        assert!(!variant_ready(&InstalledModels::empty(&root), &v));
+        let recorded = crate::db::ModelAsset {
+            rel_path: "loras/d.ckpt".into(),
+            url: v.url.clone(),
+            size: 7,
+            sha256: None,
+            completed_at: 0,
+        };
+        assert!(variant_ready(
+            &InstalledModels::new(root.clone(), [recorded]),
+            &v
+        ));
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -27,6 +27,12 @@ vi.mock("@tauri-apps/api/window", () => ({
   }),
 }))
 
+vi.mock("@/components/shell/titlebar", () => ({
+  Titlebar: ({ leading }: { leading?: React.ReactNode }) => (
+    <div data-testid="titlebar">{leading}</div>
+  ),
+}))
+
 import { useMediaQuery } from "@/hooks/use-media-query"
 import { isTauri } from "@/lib/host"
 import {
@@ -161,6 +167,12 @@ describe("StartupOverlay", () => {
 
   afterEach(() => {
     vi.restoreAllMocks()
+  })
+
+  it("keeps a titlebar on top so the window can be moved or closed", () => {
+    render(<StartupOverlay />)
+    const cover = screen.getByLabelText("Open Gen Studio is starting")
+    expect(cover.firstElementChild).toBe(screen.getByTestId("titlebar"))
   })
 
   it("animates in, ignores duplicate dismiss, then exits", async () => {

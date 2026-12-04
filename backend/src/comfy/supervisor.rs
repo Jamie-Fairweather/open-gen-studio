@@ -300,8 +300,9 @@ fn finish_start(
 ) -> Result<u16, StartError> {
     let control = crate::download::current_control();
     let mut retried_port = false;
+    let host = process::AppStart::new(app);
     loop {
-        let token = match process::start_unless_stopped(app, processes, runtime, stops_seen) {
+        let token = match process::start_unless_stopped(&host, processes, runtime, stops_seen) {
             Ok(token) => token,
             // Stopped meanwhile: Stop already recorded "stopped", and nothing failed.
             Err(_) if process::stopped_since(processes, stops_seen) => {

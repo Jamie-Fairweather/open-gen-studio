@@ -1,6 +1,7 @@
 use super::launch::{self, LaunchOptions};
 use super::os_process::{self, ComfyJob};
 use crate::comfy::paths::{ComfyInstance, ProcessState};
+use crate::comfy::RuntimeStage;
 use crate::commands::AppState;
 use crate::db::RuntimeInstall;
 use crate::process_cmd;
@@ -75,6 +76,92 @@ pub fn stopped_since(processes: &Mutex<ProcessState>, stops_seen: u64) -> bool {
         .unwrap_or(true)
 }
 
+/// What a ComfyUI start needs from the app: the slow install checks, the saved settings and
+/// a way to tell the screens how it goes. The app passes [`AppStart`]; tests pass a fake, so
+/// the start runs without a Tauri app.
+pub trait StartHost {
+    /// Make sure the VC++ runtime the portable Python loads is installed (may ask the user).
+    ///
+    /// # Errors
+    /// The runtime is missing and couldn't be installed.
+    fn ensure_vc_runtime(&self, root: &Path) -> Result<(), String>;
+
+    /// Finish the portable Python's setup (pip, the torch constraints) for installs that
+    /// never got that far.
+    ///
+    /// # Errors
+    /// The setup failed; the message says what to do.
+    fn prepare_python(&self, root: &Path) -> Result<(), String>;
+
+    /// The shared models folder ComfyUI is pointed at.
+    ///
+    /// # Errors
+    /// The data folder can't be resolved.
+    fn models_dir(&self) -> Result<PathBuf, String>;
+
+    /// Check that `import torch` works (once per install, again after a failed start).
+    ///
+    /// # Errors
+    /// PyTorch won't import; the message says what to do for this GPU vendor.
+    fn ensure_torch(&self, root: &Path) -> Result<(), String>;
+
+    /// The launch options saved in Settings.
+    ///
+    /// # Errors
+    /// The settings can't be read.
+    fn launch_options(&self) -> Result<LaunchOptions, String>;
+
+    /// The `nvidia-smi` indexes of the NVIDIA cards found, or `None` while detection runs.
+    fn cuda_indexes(&self) -> Option<Vec<u32>>;
+
+    /// Tell the screens where the start is.
+    fn progress(&self, stage: RuntimeStage, message: &str);
+}
+
+/// The real [`StartHost`]: the app's installers, library and events.
+pub struct AppStart<'a> {
+    app: &'a AppHandle,
+}
+
+impl<'a> AppStart<'a> {
+    /// Start ComfyUI for `app`.
+    pub fn new(app: &'a AppHandle) -> Self {
+        Self { app }
+    }
+}
+
+impl StartHost for AppStart<'_> {
+    fn ensure_vc_runtime(&self, root: &Path) -> Result<(), String> {
+        super::vc_redist::ensure_vc_runtime(self.app, root)
+    }
+
+    fn prepare_python(&self, root: &Path) -> Result<(), String> {
+        super::python_setup::prepare_portable_python(self.app, root)
+    }
+
+    fn models_dir(&self) -> Result<PathBuf, String> {
+        super::paths::models_dir(self.app)
+    }
+
+    fn ensure_torch(&self, root: &Path) -> Result<(), String> {
+        super::torch_probe::ensure_torch_imports_once(self.app, root)
+    }
+
+    fn launch_options(&self) -> Result<LaunchOptions, String> {
+        let state = self.app.state::<AppState>();
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        LaunchOptions::load(&db)
+    }
+
+    fn cuda_indexes(&self) -> Option<Vec<u32>> {
+        crate::gpu::detected_cuda_indexes()
+    }
+
+    fn progress(&self, stage: RuntimeStage, message: &str) {
+        super::paths::emit_progress(self.app, stage, message);
+    }
+}
+
 /// [`start`] that gives up with [`START_STOPPED`] when ComfyUI was stopped after the caller
 /// read `stops_seen`, so a Stop pressed while the preflight runs is not undone by the spawn.
 /// Returns the start token for this process: pass it to [`is_current_start`] /
@@ -84,7 +171,7 @@ pub fn stopped_since(processes: &Mutex<ProcessState>, stops_seen: u64) -> bool {
 /// install), so never call this from a command on the main thread. Callers outside this module
 /// go through `comfy::supervisor`, which also keeps the runtime row in step.
 pub fn start_unless_stopped(
-    app: &AppHandle,
+    host: &dyn StartHost,
     processes: &Mutex<ProcessState>,
     runtime: &RuntimeInstall,
     stops_seen: u64,
@@ -92,8 +179,8 @@ pub fn start_unless_stopped(
     start_serialized(
         processes,
         stops_seen,
-        || preflight(app, processes, runtime),
-        |prepared, guard| spawn_locked(app, guard, prepared),
+        || preflight(host, processes, runtime),
+        |prepared, guard| spawn_locked(host, guard, prepared),
     )
 }
 
@@ -194,7 +281,7 @@ fn lock_start() -> Result<MutexGuard<'static, ()>, String> {
 /// Stops between its slow steps when this thread's job control asks (a paused or cancelled
 /// GPU job, or a data-folder move); pip and git inside the steps stop on it too.
 fn preflight(
-    app: &AppHandle,
+    host: &dyn StartHost,
     processes: &Mutex<ProcessState>,
     runtime: &RuntimeInstall,
 ) -> Result<Prepared, String> {
@@ -210,27 +297,23 @@ fn preflight(
     super::paths::portable_python_exe(&root)?;
     super::paths::unblock_embedded_python(&root);
     crate::download::checkpoint()?;
-    super::vc_redist::ensure_vc_runtime(app, &root)?;
+    host.ensure_vc_runtime(&root)?;
 
     // Installs whose runtime job never got this far: pip and the torch constraints.
     crate::download::checkpoint()?;
-    super::python_setup::prepare_portable_python(app, &root)?;
+    host.prepare_python(&root)?;
     // Keep shared model paths current (e.g. LLM for Prompt Tools / QwenVL).
-    super::paths::write_extra_model_paths(&root, &super::paths::models_dir(app)?)?;
+    super::paths::write_extra_model_paths(&root, &host.models_dir()?)?;
 
     // Fail before spawn with an actionable message (WinError 126 / missing CUDA). Seconds
     // long, so it runs again only when torch changed or a start failed.
     crate::download::checkpoint()?;
-    super::torch_probe::ensure_torch_imports_once(app, &root)?;
+    host.ensure_torch(&root)?;
 
-    let launch = {
-        let state = app.state::<AppState>();
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        LaunchOptions::load(&db)?
-    };
+    let launch = host.launch_options()?;
     let nvidia_build = super::paths::installed_portable_kind(&root).is_some_and(|k| k.is_nvidia());
     let cuda_cards = if nvidia_build {
-        crate::gpu::detected_cuda_indexes()
+        host.cuda_indexes()
     } else {
         Some(Vec::new())
     };
@@ -244,14 +327,14 @@ fn preflight(
 /// Spawn ComfyUI from the prepared root on a free port and track it in `guard` (the caller
 /// holds the process lock).
 fn spawn_locked(
-    app: &AppHandle,
+    host: &dyn StartHost,
     guard: &mut ProcessState,
     prepared: Prepared,
 ) -> Result<(), String> {
     let root = prepared.root.as_path();
     let python = super::paths::portable_python_exe(root)?;
 
-    super::paths::emit_progress(app, crate::comfy::RuntimeStage::Start, "Starting runtime…");
+    host.progress(RuntimeStage::Start, "Starting runtime…");
 
     let port = pick_free_port()?;
     // Absolute path to the input folder we already write photos to. Passing it pins ComfyUI to
@@ -1353,5 +1436,167 @@ mod tests {
             &ours
         ));
         assert!(!reports_instance(&serde_json::json!({ "ok": true }), &ours));
+    }
+
+    /// A start host that records each call instead of installing anything.
+    #[derive(Default)]
+    struct FakeStart {
+        calls: std::cell::RefCell<Vec<&'static str>>,
+        models: PathBuf,
+        launch: LaunchOptions,
+        cuda: Option<Vec<u32>>,
+        /// Runs inside the VC++ check (e.g. the user pauses the job meanwhile).
+        during_vc: Option<Box<dyn Fn()>>,
+    }
+
+    impl FakeStart {
+        fn calls(&self) -> Vec<&'static str> {
+            self.calls.borrow().clone()
+        }
+    }
+
+    impl StartHost for FakeStart {
+        fn ensure_vc_runtime(&self, _root: &Path) -> Result<(), String> {
+            self.calls.borrow_mut().push("vc");
+            if let Some(f) = &self.during_vc {
+                f();
+            }
+            Ok(())
+        }
+
+        fn prepare_python(&self, _root: &Path) -> Result<(), String> {
+            self.calls.borrow_mut().push("python");
+            Ok(())
+        }
+
+        fn models_dir(&self) -> Result<PathBuf, String> {
+            self.calls.borrow_mut().push("models");
+            Ok(self.models.clone())
+        }
+
+        fn ensure_torch(&self, _root: &Path) -> Result<(), String> {
+            self.calls.borrow_mut().push("torch");
+            Ok(())
+        }
+
+        fn launch_options(&self) -> Result<LaunchOptions, String> {
+            self.calls.borrow_mut().push("launch");
+            Ok(self.launch.clone())
+        }
+
+        fn cuda_indexes(&self) -> Option<Vec<u32>> {
+            self.calls.borrow_mut().push("cuda");
+            self.cuda.clone()
+        }
+
+        fn progress(&self, _stage: RuntimeStage, _message: &str) {
+            self.calls.borrow_mut().push("progress");
+        }
+    }
+
+    /// A portable install whose Python passes the start checks (it never runs).
+    fn fake_install(name: &str) -> (PathBuf, RuntimeInstall) {
+        let root = tmp_root(name);
+        let embed = root.join("python_embeded");
+        fs::create_dir_all(&embed).unwrap();
+        let mut exe = vec![0u8; 20_000];
+        exe.extend_from_slice(b"python313.dll");
+        fs::write(embed.join("python.exe"), exe).unwrap();
+        fs::write(embed.join("python313.dll"), vec![0u8; 1_500_000]).unwrap();
+        fs::create_dir_all(root.join("ComfyUI")).unwrap();
+        fs::write(root.join("ComfyUI").join("main.py"), b"#").unwrap();
+        let runtime = RuntimeInstall {
+            id: "comfyui".into(),
+            engine: "comfyui".into(),
+            version: String::new(),
+            install_path: root.to_string_lossy().into_owned(),
+            port: None,
+            install_state: crate::db::RuntimeInstallState::Installed,
+            status: crate::db::RuntimeStatus::Stopped,
+            error: None,
+            last_start_error: None,
+            created_at: 0,
+            updated_at: 0,
+        };
+        (root, runtime)
+    }
+
+    #[test]
+    fn an_incomplete_install_is_refused_before_any_slow_step() {
+        let (root, runtime) = fake_install("incomplete");
+        fs::remove_file(root.join("ComfyUI").join("main.py")).unwrap();
+        let host = FakeStart::default();
+        let processes = Mutex::new(ProcessState::default());
+        let err = start_unless_stopped(&host, &processes, &runtime, 0).unwrap_err();
+        assert!(err.contains("incomplete"), "{err}");
+        assert!(
+            host.calls().is_empty(),
+            "nothing installed: {:?}",
+            host.calls()
+        );
+        assert!(processes.lock().unwrap().child.is_none());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_preflight_runs_each_check_and_points_comfyui_at_the_models() {
+        let (root, runtime) = fake_install("preflight");
+        let host = FakeStart {
+            models: root.join("library-models"),
+            launch: LaunchOptions {
+                low_vram: true,
+                ..LaunchOptions::default()
+            },
+            cuda: Some(vec![0, 1]),
+            ..FakeStart::default()
+        };
+        let prepared = preflight(&host, &Mutex::new(ProcessState::default()), &runtime).unwrap();
+
+        // An AMD / Intel / unmarked build never asks which NVIDIA cards there are.
+        assert_eq!(host.calls(), ["vc", "python", "models", "torch", "launch"]);
+        assert_eq!(prepared.launch, host.launch);
+        assert_eq!(prepared.cuda_cards, Some(Vec::new()));
+        let yaml = fs::read_to_string(prepared.root.join("ComfyUI").join("extra_model_paths.yaml"))
+            .unwrap();
+        assert!(yaml.contains("library-models"), "{yaml}");
+        assert!(root.join("library-models").join("loras").is_dir());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_nvidia_build_gets_the_detected_cards() {
+        let (root, runtime) = fake_install("nvidia");
+        crate::comfy::paths::write_pin_marker(&root, "nvidia").unwrap();
+        let host = FakeStart {
+            models: root.join("models"),
+            cuda: Some(vec![1]),
+            ..FakeStart::default()
+        };
+        let prepared = preflight(&host, &Mutex::new(ProcessState::default()), &runtime).unwrap();
+        assert_eq!(prepared.cuda_cards, Some(vec![1]));
+        assert_eq!(host.calls().last(), Some(&"cuda"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_job_paused_during_the_preflight_stops_before_the_next_check() {
+        let (root, runtime) = fake_install("paused");
+        let job = crate::download::JobControl::new();
+        let host = FakeStart {
+            models: root.join("models"),
+            during_vc: Some(Box::new({
+                let job = job.clone();
+                move || job.pause()
+            })),
+            ..FakeStart::default()
+        };
+        let processes = Mutex::new(ProcessState::default());
+        let result = crate::download::with_control(&job, || {
+            start_unless_stopped(&host, &processes, &runtime, 0)
+        });
+        assert_eq!(result, Err("paused".to_string()));
+        assert_eq!(host.calls(), ["vc"], "no pip, no torch probe, no spawn");
+        assert!(processes.lock().unwrap().child.is_none());
+        let _ = fs::remove_dir_all(&root);
     }
 }

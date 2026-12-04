@@ -6,9 +6,6 @@ const host = await vi.hoisted(async () => {
   return {
     gallerySrc: vi.fn((p: string) => `asset://${p}`),
     generateImage: vi.fn(async () => makeJob({ id: "newjob" })),
-    cancelJob: vi.fn(async (id: string) =>
-      makeJob({ id, status: "cancelled" })
-    ),
   }
 })
 
@@ -34,7 +31,25 @@ vi.mock("./session-persist", () => ({
 
 import { notifyHostError } from "@/lib/host-error"
 import { notify, notifyInfo } from "@/lib/notify"
+import { finishGenerateJob } from "@/lib/generate-lane"
+import type { JobQueueItem } from "@/lib/host"
 import { createTestStudioStore } from "@/test/create-test-store"
+import { makeJob } from "@/test/fixtures"
+import { selectGenerateLane, selectGenerating } from "../selectors/select-lane"
+
+function makeQueueItem(
+  partial: Partial<JobQueueItem> & Pick<JobQueueItem, "jobId">
+): JobQueueItem {
+  return {
+    kind: "generate",
+    label: partial.jobId,
+    status: "queued",
+    stopping: null,
+    prompt: null,
+    meta: null,
+    ...partial,
+  }
+}
 
 function readyBp(partial: Record<string, unknown> = {}) {
   return {
@@ -53,7 +68,7 @@ beforeEach(() => {
 })
 
 describe("createGenerationSlice", () => {
-  it("preview helpers, generate gates, cancel, and setters", async () => {
+  it("preview helpers, generate gates, and setters", async () => {
     const store = createTestStudioStore()
     let s = store.getState()
 
@@ -105,7 +120,6 @@ describe("createGenerationSlice", () => {
       prompt: "cat",
       detail: { id: "other", arch: "sdxl", controls: [] } as never,
       detailLoad: { id: "bp1", status: "loading" },
-      generating: false,
       jobQueue: [],
     })
     await store.getState().handleGenerate()
@@ -132,7 +146,7 @@ describe("createGenerationSlice", () => {
 
     await store.getState().handleGenerate()
     expect(host.generateImage).toHaveBeenCalledTimes(2)
-    expect(store.getState().activeJobId).toBe("newjob")
+    expect(store.getState().lastQueuedJobId).toBe("newjob")
 
     store.setState({
       blueprints: [readyBp({ modelCount: 0, modelsReady: 0 }) as never],
@@ -157,58 +171,20 @@ describe("createGenerationSlice", () => {
       blueprints: [readyBp() as never],
       prompt: "cat",
       detail: { id: "bp1", arch: "flux", controls: [] } as never,
-      generating: false,
       jobQueue: [],
-      activeJobId: "prev",
     })
     host.generateImage.mockRejectedValueOnce(new Error("gen"))
     await store.getState().handleGenerate()
-    expect(store.getState().activeJobId).toBeNull()
-
-    store.setState({
-      generating: true,
-      activeJobId: "run1",
-      jobQueue: [{ status: "running", jobId: "run1" } as never],
-      followLive: false,
-    })
-    host.generateImage.mockRejectedValueOnce("plain-gen")
-    await store.getState().handleGenerate()
     expect(notifyHostError).toHaveBeenCalledWith(
-      "plain-gen",
+      expect.any(Error),
       "Generation failed"
     )
-    expect(store.getState().activeJobId).toBe("run1")
-
-    store.setState({
-      jobQueue: [{ status: "running", jobId: "run-cancel" } as never],
-      activeJobId: "other-id",
-    })
-    await store.getState().handleCancel()
-    expect(host.cancelJob).toHaveBeenCalledWith("run-cancel")
-
-    store.setState({
-      jobQueue: [],
-      activeJobId: null,
-    })
-    await store.getState().handleCancel()
-
-    await store.getState().handleCancel()
-    store.setState({
-      jobQueue: [],
-      activeJobId: "x",
-    })
-    host.cancelJob.mockRejectedValueOnce(new Error("cancel"))
-    await store.getState().handleCancel()
-    store.setState({ activeJobId: "y" })
-    host.cancelJob.mockRejectedValueOnce("c")
-    await store.getState().handleCancel()
 
     s = store.getState()
     s.setPrompt("p")
     s.setControlValues({ a: 1 })
-    s.setGenerating(true)
-    s.setActiveJobId("j")
     s.setGenStep({ jobId: "j", step: 1, max: 2 })
+    s.setGenStatus({ jobId: "j", message: "Generating…" })
     s.setAspectId("1:1")
     s.setSideLength(512)
     store.setState({ followLive: false, livePreviewSrc: null })
@@ -272,7 +248,7 @@ describe("createGenerationSlice", () => {
 
     await store.getState().handleGenerate()
     expect(host.generateImage).not.toHaveBeenCalled()
-    expect(store.getState().generating).toBe(false)
+    expect(store.getState().jobQueue).toEqual([])
     const missing = {
       loras: [{ id: "detail", name: "Detail", arch: "flux" }],
       upscaler: { id: "4x-ultrasharp", name: "4x UltraSharp" },
@@ -309,5 +285,91 @@ describe("createGenerationSlice", () => {
         upscale: expect.objectContaining({ modelId: "4x-ultrasharp" }),
       })
     )
+  })
+})
+
+describe("generate lane in the store", () => {
+  function readyStore() {
+    const store = createTestStudioStore()
+    store.setState({
+      blueprintsLoaded: true,
+      blueprints: [readyBp() as never],
+      selectedId: "bp1",
+      detail: { id: "bp1", arch: "flux", controls: [] } as never,
+      prompt: "cat",
+    })
+    return store
+  }
+
+  it("a failed Add to queue leaves the running job's lane and preview alone", async () => {
+    const store = readyStore()
+    const running = makeQueueItem({ jobId: "run1", status: "running" })
+    store.setState({
+      jobQueue: [running],
+      followLive: false,
+      livePreviewSrc: "asset://live.png",
+      genStep: { jobId: "run1", step: 4, max: 20 },
+    })
+    host.generateImage.mockRejectedValueOnce(new Error("nope"))
+    await store.getState().handleGenerate()
+
+    const state = store.getState()
+    expect(state.jobQueue).toEqual([running])
+    expect(selectGenerating(state)).toBe(true)
+    expect(selectGenerateLane(state)).toMatchObject({
+      state: "running",
+      step: 4,
+      max: 20,
+    })
+    expect(state.livePreviewSrc).toBe("asset://live.png")
+    expect(state.followLive).toBe(false)
+  })
+
+  it("a job that fails before Generate returns leaves the lane idle", async () => {
+    const store = readyStore()
+    host.generateImage.mockImplementationOnce(async () => {
+      // jobs://queue shows it, then it fails and is pruned, all before the
+      // command resolves.
+      store
+        .getState()
+        .setJobQueue([makeQueueItem({ jobId: "fast", status: "running" })])
+      finishGenerateJob(() => store.getState(), "fast")
+      return makeJob({ id: "fast" })
+    })
+    await store.getState().handleGenerate()
+
+    const state = store.getState()
+    expect(state.jobQueue).toEqual([])
+    expect(selectGenerateLane(state).state).toBe("idle")
+    expect(selectGenerating(state)).toBe(false)
+  })
+
+  it("queues behind a paused job without blanking its preview", async () => {
+    const store = readyStore()
+    store.setState({
+      jobQueue: [makeQueueItem({ jobId: "p", status: "paused" })],
+      followLive: true,
+      livePreviewSrc: "asset://paused.png",
+    })
+    await store.getState().handleGenerate()
+    expect(host.generateImage).toHaveBeenCalled()
+    expect(store.getState().livePreviewSrc).toBe("asset://paused.png")
+    expect(selectGenerateLane(store.getState()).state).toBe("paused")
+  })
+
+  it("drops step and status only for the given job", () => {
+    const store = createTestStudioStore()
+    store.setState({
+      genStep: { jobId: "a", step: 1, max: 2 },
+      genStatus: { jobId: "b", message: "Generating…" },
+    })
+    store.getState().dropGenProgress("a")
+    expect(store.getState().genStep).toBeNull()
+    expect(store.getState().genStatus).toEqual({
+      jobId: "b",
+      message: "Generating…",
+    })
+    store.getState().dropGenProgress("b")
+    expect(store.getState().genStatus).toBeNull()
   })
 })

@@ -15,6 +15,7 @@ vi.mock("@/lib/host", async () => {
 
 import { createTestStudioStore } from "@/test/create-test-store"
 import { makeUpscaler } from "@/test/fixtures"
+import { selectGenerating } from "@/components/studio/selectors/select-lane"
 import {
   finishGenerateJob,
   refreshUpscaleCatalog,
@@ -27,19 +28,19 @@ describe("host-listeners-shared", () => {
     const store = createTestStudioStore()
     store.setState({
       jobQueue: [
-        { jobId: "a", kind: "generate" } as never,
-        { jobId: "b", kind: "generate" } as never,
+        { jobId: "a", kind: "generate", status: "running" } as never,
+        { jobId: "b", kind: "generate", status: "queued" } as never,
       ],
-      generating: true,
-      activeJobId: "a",
+      genStep: { jobId: "a", step: 3, max: 4 },
       livePreviewSrc: "x",
     })
     finishGenerateJob(() => store.getState(), "a")
-    expect(store.getState().generating).toBe(true)
-    expect(store.getState().activeJobId).toBeNull()
+    expect(selectGenerating(store.getState())).toBe(true)
+    expect(store.getState().genStep).toBeNull()
+    expect(store.getState().livePreviewSrc).toBe("x")
 
     finishGenerateJob(() => store.getState(), "b")
-    expect(store.getState().generating).toBe(false)
+    expect(selectGenerating(store.getState())).toBe(false)
     expect(store.getState().livePreviewSrc).toBeNull()
 
     refreshUpscaleCatalog(() => store.getState())

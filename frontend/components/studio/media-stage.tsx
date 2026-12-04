@@ -2,6 +2,7 @@
 
 import { ImageIcon } from "lucide-react"
 import { StageImage } from "@/components/workspace"
+import { cn } from "@/lib/utils"
 
 /** Center canvas: live generation (with pending crossfade), selected still, or empty hero. */
 export function MediaStage({
@@ -12,6 +13,7 @@ export function MediaStage({
   stageWidth,
   stageHeight,
   studioLabel,
+  dimStill = false,
   onOpenLightbox,
   onPromotePending,
 }: {
@@ -22,6 +24,11 @@ export function MediaStage({
   stageWidth: number
   stageHeight: number
   studioLabel: string
+  /**
+   * Fade the still: a new image is generating but has no preview frame yet, so
+   * the still on stage is the old one.
+   */
+  dimStill?: boolean
   onOpenLightbox: () => void
   onPromotePending: (src: string) => void
 }) {
@@ -52,7 +59,13 @@ export function MediaStage({
 
   if (previewSrc) {
     return (
-      <div className="[container-type:size] relative flex h-full min-h-0 w-full items-center justify-center">
+      <div
+        data-dimmed={dimStill || undefined}
+        className={cn(
+          "[container-type:size] relative flex h-full min-h-0 w-full items-center justify-center transition-opacity duration-300",
+          dimStill && "opacity-40"
+        )}
+      >
         <StageImage
           src={previewSrc}
           width={stageWidth}

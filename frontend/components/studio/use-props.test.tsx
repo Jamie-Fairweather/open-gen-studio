@@ -71,6 +71,7 @@ describe("studio use-*-props", () => {
       promotePendingPreview: vi.fn(),
       enterFollowLive: vi.fn(),
       SIDE_RAIL_WIDTH: 320,
+      jobQueue: [],
       studioTab: "image",
       advancedOpen: true,
       galleryOpen: true,
@@ -83,7 +84,6 @@ describe("studio use-*-props", () => {
       setLoraStack: vi.fn(),
       setLoraPickerOpen: vi.fn(),
       beginLoraInstall: vi.fn(),
-      generating: false,
       isInstalled: vi.fn(),
       upscaleEnabled: false,
       setUpscaleEnabled: vi.fn(),
@@ -155,6 +155,43 @@ describe("studio use-*-props", () => {
       result.current.setLightboxOpen(true)
     })
     expect(result.current.lightboxOpen).toBe(false)
+  })
+
+  it("fades the old still while a followed generate has no frame yet", () => {
+    const { result, rerender } = renderHook(() => useMediaStageProps())
+    expect(result.current.waitingForFirstFrame).toBe(false)
+
+    act(() =>
+      storeApi.setState({
+        followLive: true,
+        jobQueue: [{ jobId: "g", kind: "generate", status: "running" }],
+      })
+    )
+    rerender()
+    expect(result.current.waitingForFirstFrame).toBe(true)
+
+    // The first frame is on stage: nothing old is showing.
+    act(() => storeApi.setState({ livePreviewSrc: "/f1.png" }))
+    rerender()
+    expect(result.current.waitingForFirstFrame).toBe(false)
+
+    // Paused, or browsing the gallery: the still is what the user picked.
+    act(() =>
+      storeApi.setState({
+        livePreviewSrc: null,
+        jobQueue: [{ jobId: "g", kind: "generate", status: "paused" }],
+      })
+    )
+    rerender()
+    expect(result.current.waitingForFirstFrame).toBe(false)
+    act(() =>
+      storeApi.setState({
+        followLive: false,
+        jobQueue: [{ jobId: "g", kind: "generate", status: "running" }],
+      })
+    )
+    rerender()
+    expect(result.current.waitingForFirstFrame).toBe(false)
   })
 
   it("keys the lightbox on what it shows, not on each live frame's URL", () => {

@@ -42,7 +42,6 @@ type AdvancedControlsProps = {
   onLoraStackChange: (stack: LoraStackEntry[]) => void
   loraInstallingKey: string | null
   loraQueuedKeys: string[]
-  generating: boolean
   onOpenLoraLibrary: () => void
   onInstallLoraVariant: (id: string, arch: RecipeArch) => void
   showInstallHint: boolean
@@ -70,7 +69,11 @@ type AdvancedControlsProps = {
   refineHeight?: number
 }
 
-/** Advanced rail body: sampling/seed, leftover blueprint controls, Refine, and LoRA stack. */
+/**
+ * Advanced rail body: sampling/seed, leftover blueprint controls, Refine, and LoRA stack.
+ * Everything stays editable while jobs run, wait or are paused: each job keeps the values
+ * it was queued with.
+ */
 export function AdvancedControls({
   controls,
   controlValues,
@@ -83,7 +86,6 @@ export function AdvancedControls({
   onLoraStackChange,
   loraInstallingKey,
   loraQueuedKeys,
-  generating,
   onOpenLoraLibrary,
   onInstallLoraVariant,
   showInstallHint,
@@ -342,7 +344,6 @@ export function AdvancedControls({
           onEnsureUsdu={onEnsureUsdu}
           width={refineWidth}
           height={refineHeight}
-          disabled={generating}
           arch={activeArch}
         />
       ) : null}
@@ -355,7 +356,6 @@ export function AdvancedControls({
           onChange={onLoraStackChange}
           installingKey={loraInstallingKey}
           queuedKeys={loraQueuedKeys}
-          disabled={generating}
           onOpenLibrary={onOpenLoraLibrary}
           onInstallVariant={onInstallLoraVariant}
         />

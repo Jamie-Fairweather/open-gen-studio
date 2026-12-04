@@ -57,6 +57,10 @@ type CreatorView = "list" | "editor"
 
 const LIST_MAX = "max-w-5xl"
 
+/** Shown above the user's Blueprints and LoRAs: what they add is theirs to answer for. */
+export const CREATOR_RESPONSIBILITY_NOTE =
+  "Models you add yourself are your responsibility: follow their license and the law."
+
 type CreatorPanelProps = {
   onBlueprintsChanged: () => void
   editBlueprintId?: string | null
@@ -384,6 +388,10 @@ export function CreatorPanel({
             <ScrollArea className="h-full" scrollFade>
               <div className={cn("py-4", STUDIO_PANEL_GUTTER)}>
                 <div className={cn("mx-auto w-full", LIST_MAX)}>
+                  {/* Official Blueprints carry the app's safety checks; these never do. */}
+                  <p className="mb-3 text-xs text-muted-foreground">
+                    {CREATOR_RESPONSIBILITY_NOTE}
+                  </p>
                   {listLoading ? (
                     <p className="py-12 text-center text-sm text-muted-foreground">
                       Loading…

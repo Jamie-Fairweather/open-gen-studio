@@ -101,6 +101,9 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 trash = "5"
 # CRC of the `parameters` text chunk added to exported PNGs (`gallery_export/png_text.rs`).
 crc32fast = "1"
+# Matrix products for the image safety check (`safety/vit.rs`), a small ViT run on the CPU.
+# Pure Rust with no native libraries; `threading` spreads each product over a few cores.
+matrixmultiply = { version = "0.3", features = ["threading"] }
 # Native drag-out of gallery images to Explorer and other apps (the engine behind
 # tauri-plugin-drag), started from our own `start_gallery_drag` command so the webview can
 # only drag gallery files.

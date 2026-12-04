@@ -122,6 +122,15 @@ A Blueprint with any `acceptance` needs a Hugging Face token. Before it download
 
 Both fields are Official-manifest config: the Blueprint Creator has no field for them, and a Blueprint the user adds that copies them behaves exactly as if it didn't.
 
+### Safety checks (every Official Blueprint)
+
+Some Official models' licenses make the app filter what they make (Krea 2 Community License, Section 4.2). The host applies two light checks to every Official Blueprint, and never to a Blueprint the user adds (`backend/src/safety/`):
+
+- **Prompt filter.** A prompt that pairs words about children with sexual words is refused when it is queued and again when it runs, after wildcards are expanded. A negative prompt that steers around it counts too: one that pushes adulthood away from a sexual prompt, or clothing away from a prompt about children. The word lists and their tests live in `safety/prompt_filter.rs`.
+- **Image check.** When a job starts from a picture (Vary, inpaint, outpaint, style reference, ControlNet), each finished image is scored by [Falconsai/nsfw_image_detection](https://huggingface.co/Falconsai/nsfw_image_detection) (Apache-2.0, 343 MB, pinned commit and SHA-256) on the CPU before it is saved. An explicit one is never saved, ComfyUI's copy is deleted, and the job says it was blocked. Images made from a prompt alone are not checked. The classifier downloads with the first Official Blueprint install (as an extra step) or on first use.
+
+A manifest needs nothing for these.
+
 ### `sha256` (required for every download)
 
 Each model with a `url` pins the SHA-256 of the file it downloads. The app checks the download against it before the file counts as installed; a file that doesn't match is deleted and the install fails with a clear message. After adding or changing a URL, run `bun scripts/pin-hashes.mjs` to fill the hashes in (it reads them from Hugging Face / Civitai / GitHub metadata, so big files are not downloaded). `bun scripts/pin-hashes.mjs --check` compares every pin with upstream.

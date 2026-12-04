@@ -29,6 +29,7 @@ use crate::loras;
 use crate::model_assets::InstalledModels;
 use crate::prompt_tools::{self, PromptToolsModelId};
 use crate::recipe::RecipeArch;
+use crate::safety::image_check;
 use crate::upscale;
 use serde_json::json;
 use std::path::PathBuf;
@@ -651,6 +652,9 @@ impl CatalogRow for ComfyRuntime {
 /// install is refused, naming the files to put in place: otherwise the job would finish
 /// and the Blueprint would still never be ready. A Blueprint with nothing else to do is
 /// refused rather than queued as a job that does nothing.
+///
+/// An Official Blueprint also downloads the image safety check's classifier when it is
+/// missing (see [`crate::safety::image_check`]), so it arrives with the first one.
 fn blueprint_steps(
     id: &str,
     manifest: &ManifestFile,
@@ -708,6 +712,14 @@ fn blueprint_steps(
     }
     if steps.is_empty() {
         return Err(format!("{} has nothing to install", manifest.name));
+    }
+    if source == CatalogOrigin::Official && !image_check::model_ready(installed) {
+        steps.push(http_step(
+            image_check::MODEL_LABEL.into(),
+            image_check::MODEL_URL,
+            &image_check::model_dest(installed.root()),
+            Some(image_check::MODEL_SHA256),
+        ));
     }
     Ok(steps)
 }
@@ -1009,12 +1021,57 @@ mod tests {
             [
                 DownloadStepKind::Action,
                 DownloadStepKind::Http,
+                DownloadStepKind::Http,
                 DownloadStepKind::Http
             ]
         );
         assert_eq!(steps[0].spec["action"], "blueprint_nodes");
         assert_eq!(steps[1].spec["url"], "https://example.com/a");
         assert_eq!(steps[2].spec["url"], "https://example.com/b");
+        // Then the image check, which every Official Blueprint brings when it is missing.
+        assert_eq!(steps[3].spec["url"], image_check::MODEL_URL);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn official_blueprints_bring_the_image_check_and_mine_never_do() {
+        let m = manifest(
+            json!([]),
+            json!([model("vae", "a.safetensors", "https://example.com/a")]),
+        );
+        let steps = blueprint_steps("pack", &m, OFFICIAL, &empty()).unwrap();
+        let last = steps.last().unwrap();
+        assert_eq!(last.label, image_check::MODEL_LABEL);
+        assert_eq!(last.spec["url"], image_check::MODEL_URL);
+        assert_eq!(last.spec["sha256"], image_check::MODEL_SHA256);
+        assert_eq!(
+            last.spec["dest"],
+            image_check::model_dest(empty().root())
+                .to_string_lossy()
+                .as_ref()
+        );
+
+        let mine = blueprint_steps("pack", &m, CatalogOrigin::Mine, &empty()).unwrap();
+        assert!(mine.iter().all(|s| s.spec["url"] != image_check::MODEL_URL));
+
+        // Already installed (downloaded and still its recorded size): not downloaded again.
+        let root = crate::user_packs::tests::temp_root("plan-image-check");
+        let dest = image_check::model_dest(&root);
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::write(&dest, b"weights").unwrap();
+        let installed = InstalledModels::new(
+            root.clone(),
+            [crate::db::ModelAsset {
+                rel_path: image_check::MODEL_REL_PATH.into(),
+                url: image_check::MODEL_URL.into(),
+                size: 7,
+                sha256: Some(image_check::MODEL_SHA256.into()),
+                completed_at: 1,
+            }],
+        );
+        let steps = blueprint_steps("pack", &m, OFFICIAL, &installed).unwrap();
+        assert_eq!(kinds(&steps), [DownloadStepKind::Http]);
+        assert_eq!(steps[0].spec["url"], "https://example.com/a");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1111,7 +1168,11 @@ mod tests {
         assert_eq!(steps[1].spec["action"], "blueprint_nodes");
         assert_eq!(
             kinds(&steps[2..]),
-            [DownloadStepKind::Http, DownloadStepKind::Http]
+            [
+                DownloadStepKind::Http,
+                DownloadStepKind::Http,
+                DownloadStepKind::Http
+            ]
         );
 
         // A Blueprint the user added never runs it, even if its manifest copies the field.
@@ -1127,7 +1188,10 @@ mod tests {
             json!([model("vae", "a.safetensors", "https://example.com/a")]),
         );
         let steps = blueprint_steps("pack", &none, OFFICIAL, &empty()).unwrap();
-        assert_eq!(kinds(&steps), [DownloadStepKind::Http]);
+        assert!(steps
+            .iter()
+            .all(|s| s.spec["action"] != "blueprint_acceptance"));
+        assert_eq!(steps[0].spec["url"], "https://example.com/a");
     }
 
     #[test]

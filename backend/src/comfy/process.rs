@@ -613,7 +613,7 @@ fn live_instance(processes: &Mutex<ProcessState>) -> Result<Option<ComfyInstance
 /// True when the server on `instance.port` answers `/system_stats` as the ComfyUI we started.
 fn serves_instance(instance: &ComfyInstance) -> bool {
     let url = format!("http://127.0.0.1:{}/system_stats", instance.port);
-    let Ok(client) = reqwest::blocking::Client::builder()
+    let Ok(client) = crate::http_client::blocking_builder()
         .timeout(Duration::from_secs(3))
         .build()
     else {

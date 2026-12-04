@@ -18,46 +18,51 @@ pub struct PinnedFile {
     pub sha256: &'static str,
 }
 
-/// ComfyUI Windows portable pin (release tag). Bump all vendor URLs together.
-pub const COMFY_PINNED_VERSION: &str = "v0.28.0";
+/// The ComfyUI release tag, written once. `concat!` takes literals, not `const`s, so the
+/// version lives in this macro, and both [`COMFY_PINNED_VERSION`] and every portable URL
+/// expand it. A bump changes this line and each portable's `sha256`.
+macro_rules! comfy_version {
+    () => {
+        "v0.28.0"
+    };
+}
+
+/// Download URL of the ComfyUI Windows portable `asset` in the pinned GitHub release.
+macro_rules! comfy_portable_url {
+    ($asset:literal) => {
+        concat!(
+            "https://github.com/comfyanonymous/ComfyUI/releases/download/",
+            comfy_version!(),
+            "/",
+            $asset
+        )
+    };
+}
+
+/// ComfyUI Windows portable pin (release tag).
+pub const COMFY_PINNED_VERSION: &str = comfy_version!();
 
 /// ComfyUI portable for current NVIDIA cards. Hashes are the GitHub release's asset digests.
 pub const COMFY_NVIDIA_PORTABLE: PinnedFile = PinnedFile {
-    url: concat!(
-        "https://github.com/comfyanonymous/ComfyUI/releases/download/",
-        "v0.28.0",
-        "/ComfyUI_windows_portable_nvidia.7z"
-    ),
+    url: comfy_portable_url!("ComfyUI_windows_portable_nvidia.7z"),
     sha256: "797183fe6165b96a1800793cdc2110e4c62c45e8775647a7166fe8c6290e2fd9",
 };
 
 /// ComfyUI portable for older NVIDIA cards and drivers (CUDA 12.6).
 pub const COMFY_NVIDIA_CU126_PORTABLE: PinnedFile = PinnedFile {
-    url: concat!(
-        "https://github.com/comfyanonymous/ComfyUI/releases/download/",
-        "v0.28.0",
-        "/ComfyUI_windows_portable_nvidia_cu126.7z"
-    ),
+    url: comfy_portable_url!("ComfyUI_windows_portable_nvidia_cu126.7z"),
     sha256: "6af1b60b6a1fad780b07871e4ff356ac04a1807755ee13c6050e3ec3a4157cc0",
 };
 
 /// ComfyUI portable for AMD cards.
 pub const COMFY_AMD_PORTABLE: PinnedFile = PinnedFile {
-    url: concat!(
-        "https://github.com/comfyanonymous/ComfyUI/releases/download/",
-        "v0.28.0",
-        "/ComfyUI_windows_portable_amd.7z"
-    ),
+    url: comfy_portable_url!("ComfyUI_windows_portable_amd.7z"),
     sha256: "824f70126a8733ce25cc5713d20dba91ddd9f27efd6ac04a6d4a57dbf09ecd3c",
 };
 
 /// ComfyUI portable for Intel cards.
 pub const COMFY_INTEL_PORTABLE: PinnedFile = PinnedFile {
-    url: concat!(
-        "https://github.com/comfyanonymous/ComfyUI/releases/download/",
-        "v0.28.0",
-        "/ComfyUI_windows_portable_intel.7z"
-    ),
+    url: comfy_portable_url!("ComfyUI_windows_portable_intel.7z"),
     sha256: "cc662b0d71c06419e92511ba40d7bef681c2b3cdb1be9f725f8da197bb68ce94",
 };
 

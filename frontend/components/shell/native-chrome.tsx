@@ -241,35 +241,35 @@ function dispatchPaste(field: TextField, text: string): boolean {
   return field.dispatchEvent(event)
 }
 
-async function pasteClipboard(field: TextField) {
-  let text: string
-  try {
-    text = await navigator.clipboard.readText()
-  } catch {
-    notifyError(
-      "Couldn't read the clipboard. Press Ctrl+V to paste instead.",
-      "Paste failed"
+function pasteClipboard(field: TextField) {
+  // navigator.clipboard is missing outside a secure context; that is a failure too.
+  Promise.resolve()
+    .then(() => navigator.clipboard.readText())
+    .then(
+      (text) => {
+        if (!text) return
+        field.focus()
+        if (dispatchPaste(field, text)) {
+          insertText(field, text)
+        }
+      },
+      () =>
+        notifyError(
+          "Couldn't read the clipboard. Press Ctrl+V to paste instead.",
+          "Paste failed"
+        )
     )
-    return
-  }
-  if (!text) {
-    return
-  }
-  field.focus()
-  if (dispatchPaste(field, text)) {
-    insertText(field, text)
-  }
 }
 
-async function copySelection(text: string) {
-  try {
-    await navigator.clipboard.writeText(text)
-  } catch {
-    notifyError(
-      "Couldn't copy to the clipboard. Press Ctrl+C instead.",
-      "Copy failed"
+function copySelection(text: string) {
+  Promise.resolve()
+    .then(() => navigator.clipboard.writeText(text))
+    .catch(() =>
+      notifyError(
+        "Couldn't copy to the clipboard. Press Ctrl+C instead.",
+        "Copy failed"
+      )
     )
-  }
 }
 
 /**
@@ -421,9 +421,7 @@ function NativeChrome() {
         {menu.kind === "selection" ? (
           <ContextMenuItem
             closeOnClick
-            onClick={() => {
-              void copySelection(menu.text)
-            }}
+            onClick={() => copySelection(menu.text)}
           >
             Copy
             <ContextMenuShortcut>Ctrl+C</ContextMenuShortcut>
@@ -475,12 +473,7 @@ function FieldMenuItems({ menu }: { menu: FieldMenu }) {
         Copy
         <ContextMenuShortcut>Ctrl+C</ContextMenuShortcut>
       </ContextMenuItem>
-      <ContextMenuItem
-        closeOnClick
-        onClick={() => {
-          void pasteClipboard(menu.field)
-        }}
-      >
+      <ContextMenuItem closeOnClick onClick={() => pasteClipboard(menu.field)}>
         Paste
         <ContextMenuShortcut>Ctrl+V</ContextMenuShortcut>
       </ContextMenuItem>

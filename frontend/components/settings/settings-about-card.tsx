@@ -28,25 +28,27 @@ function LegalLink({ label, href }: { label: string; href: string }) {
   )
 }
 
+/** The running app's version from Tauri, or the build's own outside the desktop app. */
+async function readAppVersion(): Promise<string> {
+  if (!isTauri()) return APP_VERSION_FALLBACK
+  const { getVersion } = await import("@tauri-apps/api/app")
+  return getVersion()
+}
+
 /** Owns About: live Tauri version (fallback if IPC fails), legal/external links, and the logs folder and diagnostics for bug reports. */
 export function SettingsAboutCard() {
   const [version, setVersion] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
-    void (async () => {
-      try {
-        if (isTauri()) {
-          const { getVersion } = await import("@tauri-apps/api/app")
-          const next = await getVersion()
-          if (!cancelled) setVersion(next)
-          return
-        }
-      } catch {
-        // fall through
+    readAppVersion().then(
+      (next) => {
+        if (!cancelled) setVersion(next)
+      },
+      () => {
+        if (!cancelled) setVersion(APP_VERSION_FALLBACK)
       }
-      if (!cancelled) setVersion(APP_VERSION_FALLBACK)
-    })()
+    )
     return () => {
       cancelled = true
     }

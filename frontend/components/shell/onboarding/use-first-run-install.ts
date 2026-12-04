@@ -61,6 +61,14 @@ function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
 }
 
+/**
+ * Let a setup step run on its own. Each step shows its expected failures itself; anything
+ * else still reaches `showError` (Install's error with Retry) rather than vanishing.
+ */
+function runStep(step: Promise<unknown>, showError: (message: string) => void) {
+  step.catch((e: unknown) => showError(errorMessage(e)))
+}
+
 const jobIsPending = (snap: DownloadSnapshot, jobId: string) =>
   unfinishedJobs(snap).some((j) => j.id === jobId)
 
@@ -184,7 +192,7 @@ export function useFirstRunInstall({
     if (firstRunComplete === true) return
     if (currentPlan().action !== "done" || !blueprintId) return
     selectBlueprint(blueprintId)
-    void markFirstRunComplete()
+    runStep(markFirstRunComplete(), setRequestError)
   }, [
     step,
     blueprintId,
@@ -234,9 +242,12 @@ export function useFirstRunInstall({
     }
     if (action !== "start-runtime") return
     // Async so its state updates land after the effect, not inside it.
-    void (async () => {
-      await startRuntimeFromEffect()
-    })()
+    runStep(
+      (async () => {
+        await startRuntimeFromEffect()
+      })(),
+      setRequestError
+    )
   }, [
     step,
     blueprintId,
@@ -272,7 +283,7 @@ export function useFirstRunInstall({
     }
     setBlueprintRequest({ id, jobId: result.jobId, attempt })
     // Already on disk: reload so the overlay sees it installed and finishes.
-    if (result.status === "ready") void reloadBlueprints()
+    if (result.status === "ready") runStep(reloadBlueprints(), setRequestError)
   }
 
   const startBlueprintFromEffect = useEffectEvent((id: string) =>
@@ -292,9 +303,12 @@ export function useFirstRunInstall({
     }
     if (action !== "start-blueprint" || !blueprintId) return
     // Async so its state updates land after the effect, not inside it.
-    void (async () => {
-      await startBlueprintFromEffect(blueprintId)
-    })()
+    runStep(
+      (async () => {
+        await startBlueprintFromEffect(blueprintId)
+      })(),
+      setRequestError
+    )
   }, [
     step,
     blueprintId,
@@ -348,15 +362,18 @@ export function useFirstRunInstall({
     // Mid-extract quit leaves runtimeBusy true with a failed history job.
     setRuntimeBusy(false)
     const comfyReadyNow = status.runtimeReady && !runtimeRestart
-    void (async () => {
-      if (!comfyReadyNow) {
-        await startRuntimeInstall()
+    runStep(
+      (async () => {
+        if (!comfyReadyNow) {
+          await startRuntimeInstall()
+          setInstallKick((n) => n + 1)
+          return
+        }
+        if (blueprintId) await startBlueprintInstall(blueprintId)
         setInstallKick((n) => n + 1)
-        return
-      }
-      if (blueprintId) await startBlueprintInstall(blueprintId)
-      setInstallKick((n) => n + 1)
-    })()
+      })(),
+      setRequestError
+    )
   }
 
   /** Pull the queue now, so Install shows a control's effect without waiting for events. */

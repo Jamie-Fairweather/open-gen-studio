@@ -273,7 +273,8 @@ export const createRuntimeSlice: StateCreator<
       // Rust refuses anyway while the library moves; don't toast about it.
       if (getDataDirMoveActive()) return
       if (!canAutoStartComfy(s.runtimes, s.downloadSnapshot)) return
-      void s.handleStartComfy({ auto: true })
+      // handleStartComfy shows its own failure.
+      s.handleStartComfy({ auto: true }).catch(() => {})
     },
   }
 }

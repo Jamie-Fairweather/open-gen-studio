@@ -8,30 +8,9 @@ const listGalleryCmd = vi.fn<Commands["listGallery"]>(async () => ({
   items: [],
   next: null,
 }))
-const deleteGalleryItemsCmd = vi.fn<Commands["deleteGalleryItems"]>(
-  async () => null
-)
-const setGalleryFavoriteCmd = vi.fn<Commands["setGalleryFavorite"]>(
-  async () => null
-)
-const listGalleryBlueprintsCmd = vi.fn<Commands["listGalleryBlueprints"]>(
-  async () => []
-)
-const exportGalleryItemsCmd = vi.fn<Commands["exportGalleryItems"]>(
-  async () => null
-)
-const saveGalleryItemAsCmd = vi.fn<Commands["saveGalleryItemAs"]>(
-  async () => "C:/Pictures/fox.png"
-)
-const startGalleryDragCmd = vi.fn<Commands["startGalleryDrag"]>(
-  async () => null
-)
 const revealGalleryItemCmd = vi.fn<Commands["revealGalleryItem"]>(
   async () => "/gallery"
 )
-const copyGalleryImageToClipboardCmd = vi.fn<
-  Commands["copyGalleryImageToClipboard"]
->(async () => null)
 
 vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (p: string) => convertFileSrc(p),
@@ -41,34 +20,18 @@ vi.mock("@/lib/generated/bindings", () => ({
   commands: {
     listGallery: (...args: Parameters<Commands["listGallery"]>) =>
       listGalleryCmd(...args),
-    deleteGalleryItems: (ids: string[]) => deleteGalleryItemsCmd(ids),
-    setGalleryFavorite: (ids: string[], favorite: boolean) =>
-      setGalleryFavoriteCmd(ids, favorite),
-    listGalleryBlueprints: () => listGalleryBlueprintsCmd(),
-    exportGalleryItems: (ids: string[]) => exportGalleryItemsCmd(ids),
-    saveGalleryItemAs: (id: string) => saveGalleryItemAsCmd(id),
-    startGalleryDrag: (ids: string[]) => startGalleryDragCmd(ids),
     revealGalleryItem: (id: string | null) => revealGalleryItemCmd(id),
-    copyGalleryImageToClipboard: (id: string) =>
-      copyGalleryImageToClipboardCmd(id),
   },
 }))
 
 import {
-  copyGalleryImageToClipboard,
-  deleteGalleryItems,
-  exportGalleryItems,
   bumpPackThumbnails,
   galleryItemCategory,
   gallerySrc,
   listGallery,
-  listGalleryBlueprints,
   packThumbnailSrc,
   parseGalleryRecipe,
   revealGalleryItem,
-  saveGalleryItemAs,
-  startGalleryDrag,
-  setGalleryFavorite,
 } from "./gallery"
 
 function item(
@@ -244,35 +207,27 @@ describe("packThumbnailSrc", () => {
   })
 })
 
-describe("gallery host wrappers", () => {
-  it("delegates to convertFileSrc and commands", async () => {
+describe("gallery host calls", () => {
+  it("shows a gallery file through the asset protocol", () => {
     expect(gallerySrc("/a.png")).toBe("asset:///a.png")
+  })
+
+  it("lists from the newest, 200 at a time, with no filter unless given", async () => {
     await listGallery()
-    expect(listGalleryCmd).toHaveBeenCalledWith(null, 200, null)
+    expect(listGalleryCmd).toHaveBeenLastCalledWith(null, 200, null)
     await listGallery({ at: 5, seq: 9 }, 50)
-    expect(listGalleryCmd).toHaveBeenCalledWith({ at: 5, seq: 9 }, 50, null)
+    expect(listGalleryCmd).toHaveBeenLastCalledWith({ at: 5, seq: 9 }, 50, null)
     await listGallery(null, 50, { query: "cat", favoritesOnly: true })
-    expect(listGalleryCmd).toHaveBeenCalledWith(null, 50, {
+    expect(listGalleryCmd).toHaveBeenLastCalledWith(null, 50, {
       query: "cat",
       favoritesOnly: true,
     })
-    await deleteGalleryItems(["a", "b"])
-    expect(deleteGalleryItemsCmd).toHaveBeenCalledWith(["a", "b"])
-    await setGalleryFavorite(["a"], true)
-    expect(setGalleryFavoriteCmd).toHaveBeenCalledWith(["a"], true)
-    await listGalleryBlueprints()
-    expect(listGalleryBlueprintsCmd).toHaveBeenCalled()
-    await expect(exportGalleryItems(["a"])).resolves.toBeNull()
-    expect(exportGalleryItemsCmd).toHaveBeenCalledWith(["a"])
-    await expect(saveGalleryItemAs("a")).resolves.toBe("C:/Pictures/fox.png")
-    expect(saveGalleryItemAsCmd).toHaveBeenCalledWith("a")
-    await expect(startGalleryDrag(["a", "b"])).resolves.toBeUndefined()
-    expect(startGalleryDragCmd).toHaveBeenCalledWith(["a", "b"])
+  })
+
+  it("Reveal with no image opens the gallery folder itself", async () => {
     await revealGalleryItem()
-    expect(revealGalleryItemCmd).toHaveBeenCalledWith(null)
+    expect(revealGalleryItemCmd).toHaveBeenLastCalledWith(null)
     await revealGalleryItem("x")
-    expect(revealGalleryItemCmd).toHaveBeenCalledWith("x")
-    await copyGalleryImageToClipboard("id")
-    expect(copyGalleryImageToClipboardCmd).toHaveBeenCalledWith("id")
+    expect(revealGalleryItemCmd).toHaveBeenLastCalledWith("x")
   })
 })

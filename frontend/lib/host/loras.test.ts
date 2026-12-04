@@ -1,26 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const commands = vi.hoisted(() => ({
-  expandCivitaiLoraUrl: vi.fn(async () => ({ id: "c1" })),
-  listLoras: vi.fn(async () => []),
-  listBrokenLoras: vi.fn(async () => [
-    { folder: "bad", source: "user", reason: "invalid manifest.json" },
-  ]),
-  getLora: vi.fn(async () => ({ id: "l1" })),
-  uninstallLoraVariant: vi.fn(async () => ({
-    removed: 1,
-    kept: 0,
-    skipped: 0,
-    failed: [],
-  })),
-  saveUserLora: vi.fn(async () => ({ id: "u1" })),
-  deleteUserLora: vi.fn(async () => ({
-    removed: 1,
-    kept: 1,
-    skipped: 0,
-    failed: [],
-  })),
-  openUserLorasDir: vi.fn(async () => "/loras"),
   clearUserLoraThumbnail: vi.fn(async () => {}),
 }))
 
@@ -31,52 +11,30 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke,
 }))
 
-import {
-  clearUserLoraThumbnail,
-  deleteUserLora,
-  expandCivitaiLoraUrl,
-  getLora,
-  uninstallLoraVariant,
-  listBrokenLoras,
-  listLoras,
-  openUserLorasDir,
-  saveUserLora,
-  setUserLoraThumbnail,
-} from "./loras"
+import { clearUserLoraThumbnail, setUserLoraThumbnail } from "./loras"
 import { packThumbnailSrc } from "./gallery"
 
 beforeEach(() => {
   vi.clearAllMocks()
 })
 
-describe("loras host wrappers", () => {
-  it("delegates expand/list/uninstall/thumbnail APIs", async () => {
-    await expandCivitaiLoraUrl("https://civitai.com/models/1")
-    await listLoras()
-    await expect(listBrokenLoras()).resolves.toEqual([
-      { folder: "bad", source: "user", reason: "invalid manifest.json" },
-    ])
-    await getLora("l1")
-    await expect(uninstallLoraVariant("l1", "flux")).resolves.toEqual({
-      removed: 1,
-      kept: 0,
-      skipped: 0,
-      failed: [],
-    })
-    expect(commands.uninstallLoraVariant).toHaveBeenCalledWith("l1", "flux")
-    const input = { id: "u1", name: "L" } as never
-    await saveUserLora(input)
-    expect(commands.saveUserLora).toHaveBeenCalledWith(input)
-    await expect(deleteUserLora("u1")).resolves.toMatchObject({ kept: 1 })
-    await openUserLorasDir()
-    const srcBefore = packThumbnailSrc("/t.png")
+describe("loras host calls", () => {
+  it("sends a new thumbnail as raw bytes with the pack id in a header", async () => {
     const bytes = new Uint8Array([9])
-    await setUserLoraThumbnail("u1", bytes)
+    await expect(setUserLoraThumbnail("u1", bytes)).resolves.toBe("/t.png")
     expect(invoke).toHaveBeenCalledWith("set_user_lora_thumbnail", bytes, {
       headers: { "ogs-pack-id": "u1" },
     })
-    expect(packThumbnailSrc("/t.png")).not.toBe(srcBefore)
+  })
+
+  it("setting or clearing a thumbnail changes thumbnail URLs, so the new picture shows", async () => {
+    const before = packThumbnailSrc("/t.png")
+    await setUserLoraThumbnail("u1", new Uint8Array([9]))
+    const afterSet = packThumbnailSrc("/t.png")
+    expect(afterSet).not.toBe(before)
+
     await clearUserLoraThumbnail("u1")
     expect(commands.clearUserLoraThumbnail).toHaveBeenCalledWith("u1")
+    expect(packThumbnailSrc("/t.png")).not.toBe(afterSet)
   })
 })

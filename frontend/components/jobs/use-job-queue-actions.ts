@@ -43,7 +43,8 @@ export function useJobQueueActions() {
       setClearConfirmOpen(true)
       return
     }
-    void clearQueue(false)
+    // clearQueue shows its own failure.
+    clearQueue(false).catch(() => {})
   }
 
   /**
@@ -62,7 +63,7 @@ export function useJobQueueActions() {
     const head = jobQueue.filter((i) => i.status !== "queued")
     const guess = [...head, ...arrayMove(waiting, oldIndex, newIndex)]
     setJobQueue(guess)
-    void reorderJobQueue(jobId, newIndex).then(
+    reorderJobQueue(jobId, newIndex).then(
       (snap) => useStudioStore.getState().receiveJobQueue(snap),
       (e: unknown) => {
         if (useStudioStore.getState().jobQueue === guess) setJobQueue(before)

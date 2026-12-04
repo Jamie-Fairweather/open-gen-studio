@@ -314,25 +314,35 @@ describe("Titlebar", () => {
 
       // Passing over the button is not resting on it.
       fireEvent.pointerEnter(maximize, { pointerType: "mouse" })
-      act(() => vi.advanceTimersByTime(SNAP_LAYOUTS_HOVER_MS - 1))
+      act(() => {
+        vi.advanceTimersByTime(SNAP_LAYOUTS_HOVER_MS - 1)
+      })
       fireEvent.pointerLeave(maximize, { pointerType: "mouse" })
-      act(() => vi.advanceTimersByTime(SNAP_LAYOUTS_HOVER_MS))
+      act(() => {
+        vi.advanceTimersByTime(SNAP_LAYOUTS_HOVER_MS)
+      })
       expect(showSnapLayouts).not.toHaveBeenCalled()
 
       // Clicking maximizes instead.
       fireEvent.pointerEnter(maximize, { pointerType: "mouse" })
       fireEvent.pointerDown(maximize, { pointerType: "mouse" })
-      act(() => vi.advanceTimersByTime(SNAP_LAYOUTS_HOVER_MS))
+      act(() => {
+        vi.advanceTimersByTime(SNAP_LAYOUTS_HOVER_MS)
+      })
       expect(showSnapLayouts).not.toHaveBeenCalled()
 
       // Touch has no hover.
       fireEvent.pointerEnter(maximize, { pointerType: "touch" })
-      act(() => vi.advanceTimersByTime(SNAP_LAYOUTS_HOVER_MS))
+      act(() => {
+        vi.advanceTimersByTime(SNAP_LAYOUTS_HOVER_MS)
+      })
       expect(showSnapLayouts).not.toHaveBeenCalled()
 
       showSnapLayouts.mockRejectedValueOnce(new Error("no flyout"))
       fireEvent.pointerEnter(maximize, { pointerType: "mouse" })
-      act(() => vi.advanceTimersByTime(SNAP_LAYOUTS_HOVER_MS))
+      act(() => {
+        vi.advanceTimersByTime(SNAP_LAYOUTS_HOVER_MS)
+      })
       expect(showSnapLayouts).toHaveBeenCalledTimes(1)
       // A failure only means no flyout: nothing is shown to the user.
       await act(async () => {})
@@ -387,7 +397,9 @@ describe("Titlebar", () => {
       render(<Titlebar />)
       const maximize = screen.getByRole("button", { name: "Maximize" })
       fireEvent.pointerEnter(maximize, { pointerType: "mouse" })
-      act(() => vi.advanceTimersByTime(SNAP_LAYOUTS_HOVER_MS))
+      act(() => {
+        vi.advanceTimersByTime(SNAP_LAYOUTS_HOVER_MS)
+      })
       expect(showSnapLayouts).not.toHaveBeenCalled()
     } finally {
       vi.useRealTimers()

@@ -117,7 +117,7 @@ export function StudioBootstrap({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (studioTab !== "settings" || !isTauri()) return
     let cancelled = false
-    void useStudioStore
+    useStudioStore
       .getState()
       .refreshProviderTokenStatus()
       .then(() => {
@@ -128,6 +128,8 @@ export function StudioBootstrap({ children }: { children: ReactNode }) {
         store.setCivitaiToken("")
         store.setCivitaiTokenDirty(false)
       })
+      // refreshProviderTokenStatus shows its own failure.
+      .catch(() => {})
     return () => {
       cancelled = true
     }
@@ -145,7 +147,8 @@ export function StudioBootstrap({ children }: { children: ReactNode }) {
     const getStore = () => useStudioStore.getState()
     const handles = registerHostListeners(getStore)
     const unlistenClose = registerCloseFlush()
-    void runStartupLoadSafe(router, getStore)
+    // runStartupLoadSafe shows its own failure and still lets the app start.
+    runStartupLoadSafe(router, getStore).catch(() => {})
 
     return () => {
       cleanupHostListeners(handles)

@@ -210,7 +210,11 @@ export function PromptBar({
   function generate() {
     if (!canGenerate || pending) return
     setPending(true)
-    void Promise.resolve(onGenerate()).finally(() => setPending(false))
+    // Generate reports its own failures; this only re-enables the button.
+    Promise.resolve(onGenerate()).then(
+      () => setPending(false),
+      () => setPending(false)
+    )
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
@@ -227,7 +231,8 @@ export function PromptBar({
       e.target instanceof HTMLTextAreaElement
     ) {
       e.preventDefault()
-      void onCancelGenerate?.()
+      // Cancel reports its own failure.
+      Promise.resolve(onCancelGenerate?.()).catch(() => {})
     }
   }
 

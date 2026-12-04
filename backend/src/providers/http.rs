@@ -62,7 +62,7 @@ impl ClientUse {
 /// When the TLS backend can't be set up.
 pub(crate) fn client(purpose: ClientUse) -> Result<Client, String> {
     let (connect, total) = purpose.timeouts();
-    let mut builder = Client::builder()
+    let mut builder = crate::http_client::blocking_builder()
         .redirect(purpose.redirects())
         .user_agent(USER_AGENT);
     if let Some(connect) = connect {
@@ -143,7 +143,7 @@ mod tests {
     #[test]
     fn civitai_key_rides_on_the_request_not_the_url() {
         set_stored_token(ProviderKind::CivitAi, Some(TEST_CIVITAI_KEY.into()));
-        let client = Client::new();
+        let client = client(ClientUse::Api).unwrap();
         let url = "https://civitai.com/api/download/models/1?type=Model";
 
         let req = apply_auth(client.get(url), url).build().unwrap();

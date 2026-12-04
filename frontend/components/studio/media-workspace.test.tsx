@@ -97,6 +97,8 @@ let lightboxProps: Record<string, unknown> = {}
 vi.mock("./use-media-stage-props", () => ({
   useMediaStageProps: () => stage,
 }))
+const useRailsFitWindow = vi.hoisted(() => vi.fn())
+vi.mock("./use-rails-fit-window", () => ({ useRailsFitWindow }))
 vi.mock("./use-advanced-rail-props", () => ({
   useAdvancedRailProps: () => ({
     studioTab: "image",
@@ -327,16 +329,22 @@ describe("MediaWorkspace", () => {
     expect(screen.getByText("prompt")).toBeInTheDocument()
     await userEvent.click(screen.getByText("stage"))
     expect(stage.setLightboxOpen).toHaveBeenCalledWith(true)
+    // Rails collapse on narrow windows: the workspace keeps the store told.
+    expect(useRailsFitWindow).toHaveBeenCalled()
+    // Each handle sets what it shows the opposite way, not a flip of the saved choice
+    // (a rail collapsed by a narrow window is still "open" in the store).
     await userEvent.click(screen.getByLabelText("Close advanced"))
-    expect(advanced.setOpen).toHaveBeenCalled()
+    expect(advanced.setOpen).toHaveBeenLastCalledWith(false)
     await userEvent.click(screen.getByLabelText("Close gallery"))
-    expect(gallery.setOpen).toHaveBeenCalled()
+    expect(gallery.setOpen).toHaveBeenLastCalledWith(false)
 
     advanced.open = false
     gallery.open = false
     const rClosed = render(<MediaWorkspace />)
     await userEvent.click(rClosed.getByLabelText("Open advanced"))
+    expect(advanced.setOpen).toHaveBeenLastCalledWith(true)
     await userEvent.click(rClosed.getByLabelText("Open gallery"))
+    expect(gallery.setOpen).toHaveBeenLastCalledWith(true)
     rClosed.unmount()
     advanced.open = true
     gallery.open = true

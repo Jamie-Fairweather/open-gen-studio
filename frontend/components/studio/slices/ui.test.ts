@@ -100,4 +100,27 @@ describe("createUiSlice", () => {
     expect(store.getState().firstRunComplete).toBe(true)
     host.setSetting.mockResolvedValue(undefined)
   })
+
+  it("remembers which rail opened last and tracks a narrow window", () => {
+    const store = createTestStudioStore()
+    const s = store.getState()
+    expect(store.getState().lastRailOpened).toBeNull()
+    expect(store.getState().narrowWindow).toBe(false)
+
+    s.setAdvancedOpen(true)
+    expect(store.getState().lastRailOpened).toBe("advanced")
+    s.setGalleryOpen((open) => !open)
+    expect(store.getState().lastRailOpened).toBe("gallery")
+    // Closing a rail doesn't change which one was opened last.
+    s.setGalleryOpen(false)
+    expect(store.getState().lastRailOpened).toBe("gallery")
+    // Opening a rail that is already open (but collapsed) brings it to the front.
+    s.setAdvancedOpen(true)
+    expect(store.getState().lastRailOpened).toBe("advanced")
+
+    s.setNarrowWindow(true)
+    expect(store.getState().narrowWindow).toBe(true)
+    s.setNarrowWindow(false)
+    expect(store.getState().narrowWindow).toBe(false)
+  })
 })

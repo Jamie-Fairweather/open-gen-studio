@@ -5,7 +5,9 @@ use super::types::{
 use crate::blueprints::UninstallSummary;
 use crate::commands::AppState;
 use crate::db::{Db, DownloadJobRow, DownloadStatus, DownloadStepKind, DownloadStepRow};
+use crate::download::FileCheckProgress;
 use crate::providers::{self, ProviderKind};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 use std::thread;
@@ -26,6 +28,29 @@ fn step_provider(step: &DownloadStepRow) -> Option<ProviderKind> {
     }
     let spec: serde_json::Value = serde_json::from_str(&step.spec_json).ok()?;
     providers::detect(spec.get("url")?.as_str()?)
+}
+
+/// The hash checks running now, by step id. Only in memory: a check never outlives the step
+/// that runs it, so nothing about it needs to survive a restart.
+static STEP_CHECKS: Mutex<BTreeMap<String, FileCheckProgress>> = Mutex::new(BTreeMap::new());
+
+fn step_checks() -> std::sync::MutexGuard<'static, BTreeMap<String, FileCheckProgress>> {
+    STEP_CHECKS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Record how the hash check in step `step_id` stands, or that it ended (`None`), for the
+/// next snapshot.
+pub(crate) fn set_step_check(step_id: &str, check: Option<&FileCheckProgress>) {
+    let mut checks = step_checks();
+    match check {
+        Some(check) => checks.insert(step_id.to_string(), check.clone()),
+        None => checks.remove(step_id),
+    };
+}
+
+/// The hash check step `step_id` is running, if any.
+fn step_check(step_id: &str) -> Option<FileCheckProgress> {
+    step_checks().get(step_id).cloned()
 }
 
 /// The screens' view of one job, from its row and its steps (in step order).
@@ -73,6 +98,7 @@ fn job_view(job: &DownloadJobRow, steps: Vec<DownloadStepRow>) -> DownloadJobVie
         steps: steps
             .into_iter()
             .map(|s| DownloadStepView {
+                checking: step_check(&s.id),
                 id: s.id,
                 idx: s.idx,
                 step_kind: s.step_kind,
@@ -625,6 +651,28 @@ mod tests {
         t.db.update_download_job_status("run", Done, None).unwrap();
         assert!(!refresh_running(&t.db, &mut snap, "run").unwrap());
         assert_eq!(snap.active.as_ref().unwrap().downloaded, 500, "left alone");
+    }
+
+    #[test]
+    fn a_step_shows_its_running_check_until_it_ends() {
+        use DownloadStatus::Running;
+        use DownloadStepKind::Http;
+        let t = temp_db();
+        let spec = r#"{"url":"https://example.com/a","dest":"m/a"}"#;
+        // Step ids are unique to this test: the checks live in one map for the whole app.
+        add_job(&t.db, "checking", Running, &[(Http, Running, spec)]);
+        let check = FileCheckProgress {
+            file: "a.safetensors".into(),
+            checked: 300,
+            size: 1000,
+        };
+        set_step_check("checking-0", Some(&check));
+        let snap = build_snapshot(&t.db).unwrap();
+        assert_eq!(snap.active.unwrap().steps[0].checking, Some(check));
+
+        set_step_check("checking-0", None);
+        let snap = build_snapshot(&t.db).unwrap();
+        assert_eq!(snap.active.unwrap().steps[0].checking, None);
     }
 
     #[test]

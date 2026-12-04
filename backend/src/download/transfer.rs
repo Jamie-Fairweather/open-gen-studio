@@ -1,6 +1,6 @@
 use super::job_control::{JobControl, StepError};
 use super::local::{
-    checksum_mismatch, file_complete_as, file_usable_as, local_file_len, sha256_file,
+    checksum_mismatch, file_complete_as, file_usable_as, local_file_len, sha256_file_as,
 };
 use super::probe::{parse_content_range_start, parse_content_range_total};
 use crate::providers;
@@ -10,6 +10,7 @@ use reqwest::header::{
 };
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use specta::Type;
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
@@ -498,6 +499,7 @@ fn fetch_once(
         dest,
         downloaded: existing,
         total: None,
+        streamed_hash: None,
     };
 
     if status == StatusCode::RANGE_NOT_SATISFIABLE {
@@ -564,6 +566,9 @@ fn fetch_once(
         // (If-Range mismatch) or ignores ranges: start from zero.
         transfer.downloaded = 0;
         transfer.total = response.content_length();
+        // Every byte passes through here, so hash it on the way instead of reading the
+        // whole file again once it is done.
+        transfer.streamed_hash = expected_sha256.map(|_| Sha256::new());
         let file = File::create(&part).map_err(|e| failed(write_failed(dest, &e)))?;
         if let Err(e) = write_part_meta(dest, &PartMeta::from_headers(&source, response.headers()))
         {
@@ -603,6 +608,9 @@ fn fetch_once(
             drop(file);
             return Err(transfer.fail(write_failed(dest, &e)));
         }
+        if let Some(hasher) = transfer.streamed_hash.as_mut() {
+            hasher.update(&buf[..n]);
+        }
         transfer.downloaded += n as u64;
 
         if last_emit.elapsed() >= Duration::from_millis(300) {
@@ -629,6 +637,9 @@ struct Transfer<'a> {
     dest: &'a Path,
     downloaded: u64,
     total: Option<u64>,
+    /// SHA-256 of every byte written, while a checked download runs from byte 0. `None` for
+    /// a resumed one: its earlier bytes were never seen, so the finished file is read again.
+    streamed_hash: Option<Sha256>,
 }
 
 impl Transfer<'_> {
@@ -682,7 +693,11 @@ impl Transfer<'_> {
         }
 
         if let Some(expected) = expected_sha256 {
-            let actual = sha256_file(&part).map_err(|e| self.fail(e))?;
+            let actual = match self.streamed_hash.take() {
+                Some(hasher) => format!("{:x}", hasher.finalize()),
+                // Reports to the step as it reads, so it shows "Checking…", not a frozen 100%.
+                None => sha256_file_as(&part, dest).map_err(|e| self.fail(e))?,
+            };
             if !actual.eq_ignore_ascii_case(expected.trim()) {
                 // Never keep (or later trust) a file that failed its hash.
                 discard_part(dest);
@@ -1188,7 +1203,7 @@ mod tests {
         let dest = dir.join("model.bin");
         let src = dir.join("expected.bin");
         fs::write(&src, &full).unwrap();
-        let sha = sha256_file(&src).unwrap();
+        let sha = super::super::local::sha256_file(&src).unwrap();
         fetch(
             &server.url("model.bin"),
             &dest,
@@ -1197,6 +1212,63 @@ mod tests {
         )
         .unwrap();
         assert_eq!(fs::read(&dest).unwrap(), full);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Every hash-check report heard while `f` runs on this thread.
+    fn check_reports(f: impl FnOnce()) -> Vec<Option<crate::download::FileCheckProgress>> {
+        let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let sink = heard.clone();
+        crate::download::with_check_reporter(move |p| sink.borrow_mut().push(p.cloned()), f);
+        let heard = heard.borrow().clone();
+        heard
+    }
+
+    #[test]
+    fn a_fresh_download_is_hashed_as_it_arrives_not_read_again() {
+        let full = body(SIZE, 15);
+        let server = TestServer::start(full.clone(), "v1");
+        let dir = temp_dir("sha-streamed");
+        let dest = dir.join("model.bin");
+        let sha = format!("{:x}", Sha256::digest(&full));
+        let heard = check_reports(|| {
+            fetch(
+                &server.url("model.bin"),
+                &dest,
+                Some(&sha),
+                &mut TestHooks::new(),
+            )
+            .unwrap();
+        });
+        assert_eq!(fs::read(&dest).unwrap(), full);
+        assert!(heard.is_empty(), "no second read: {heard:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_resumed_download_shows_its_check_until_it_ends() {
+        let full = body(SIZE, 16);
+        let server = TestServer::start(full.clone(), "v1");
+        let dir = temp_dir("sha-resumed");
+        let dest = dir.join("model.bin");
+        let url = server.url("model.bin");
+        let sha = format!("{:x}", Sha256::digest(&full));
+        pause_partway(&url, &dest);
+        let heard = check_reports(|| {
+            fetch(&url, &dest, Some(&sha), &mut TestHooks::new()).unwrap();
+        });
+        assert_eq!(fs::read(&dest).unwrap(), full);
+        // The bytes from before the pause were never seen, so the whole file is read again,
+        // counting up to its size, and then the check says it ended.
+        let (last, checks) = heard.split_last().unwrap();
+        assert_eq!(*last, None);
+        let checked: Vec<u64> = checks.iter().map(|p| p.as_ref().unwrap().checked).collect();
+        assert_eq!(checked.first(), Some(&0));
+        assert_eq!(checked.last(), Some(&(SIZE as u64)));
+        assert!(checked.windows(2).all(|w| w[0] < w[1]), "{checked:?}");
+        let p = checks[0].as_ref().unwrap();
+        // Named as the file the user knows, not its `.part`.
+        assert_eq!((p.file.as_str(), p.size), ("model.bin", SIZE as u64));
         let _ = fs::remove_dir_all(&dir);
     }
 

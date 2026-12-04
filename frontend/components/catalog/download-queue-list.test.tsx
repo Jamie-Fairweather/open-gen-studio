@@ -24,6 +24,7 @@ function job(partial: Partial<DownloadJobView>): DownloadJobView {
         bytesDone: 0,
         bytesTotal: 100,
         error: null,
+        checking: null,
       },
     ],
     activeLabel: null,
@@ -65,6 +66,7 @@ describe("DownloadQueueList", () => {
                   bytesDone: 0,
                   bytesTotal: null,
                   error: null,
+                  checking: null,
                 },
                 {
                   id: "s2",
@@ -75,6 +77,7 @@ describe("DownloadQueueList", () => {
                   bytesDone: 0,
                   bytesTotal: null,
                   error: null,
+                  checking: null,
                 },
               ],
             }),

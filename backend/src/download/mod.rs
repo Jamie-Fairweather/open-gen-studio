@@ -2,12 +2,14 @@
 //! and the pause / cancel control every download step answers to. HTTP clients and
 //! credentials come from [`crate::providers::http`].
 
+mod check_progress;
 mod controls;
 mod job_control;
 mod local;
 mod probe;
 mod transfer;
 
+pub use check_progress::{with_check_reporter, FileCheckProgress};
 pub use controls::{migrate_and_load_provider_tokens, sync_provider_tokens};
 pub use job_control::{
     checkpoint, classify, current_control, pause_unmanaged, resume_unmanaged, run_output,

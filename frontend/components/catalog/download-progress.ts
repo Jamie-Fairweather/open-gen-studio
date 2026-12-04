@@ -124,10 +124,36 @@ export function withoutTrailingPct(detail: string | null | undefined): string {
 }
 
 /**
+ * How far a step's running hash check is, 0–100 (bytes read / file size), or null when
+ * the step isn't checking a file.
+ */
+export function checkPct(
+  step: Pick<DownloadStepView, "checking"> | null | undefined
+): number | null {
+  const check = step?.checking
+  if (!check) return null
+  return check.size > 0 ? Math.min(100, (check.checked / check.size) * 100) : 0
+}
+
+/**
+ * "Checking model.safetensors… 37%" while a step reads a file back to check it against
+ * its pinned hash (a finished download, or the ComfyUI archive before Extract), so a big
+ * file's check doesn't look like a download frozen at 100%. Null when no check runs.
+ */
+export function checkingLine(
+  step: Pick<DownloadStepView, "checking"> | null | undefined
+): string | null {
+  const pct = checkPct(step)
+  if (pct == null || !step?.checking) return null
+  return `Checking ${step.checking.file}… ${formatPct(pct)}`
+}
+
+/**
  * The bytes line under a job's progress bar: "1.2 GB / 4 GB · 12 MB/s · ETA 3m", or
- * "Preparing…" before the first byte. Null while the active step is not a download
- * (extract, configure, Python), so the caller shows its own work label. Speed and ETA
- * show only while bytes are moving; a stalled transfer says so instead.
+ * "Preparing…" before the first byte, or the check line once the file is being checked.
+ * Null while the active step is not a download (extract, configure, Python), so the caller
+ * shows its own work label. Speed and ETA show only while bytes are moving; a stalled
+ * transfer says so instead.
  */
 export function transferLine(
   job: DownloadJobView | null | undefined,
@@ -136,6 +162,9 @@ export function transferLine(
 ): string | null {
   const step = activeStepOf(job)
   if (!job || step?.stepKind !== "http") return null
+  // No bytes arrive while the file is read back, so no speed, ETA or "stalled" either.
+  const checking = checkingLine(step)
+  if (checking) return checking
   const bytesDone = job.total != null ? job.downloaded : step.bytesDone
   const bytesTotal = job.total ?? step.bytesTotal ?? null
   const remain =

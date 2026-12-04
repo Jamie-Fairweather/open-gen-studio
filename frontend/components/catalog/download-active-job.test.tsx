@@ -14,6 +14,7 @@ function step(partial: Partial<DownloadStepView>): DownloadStepView {
     bytesDone: 50,
     bytesTotal: 100,
     error: null,
+    checking: null,
     ...partial,
   }
 }
@@ -221,5 +222,64 @@ describe("DownloadActiveJob", () => {
     )
     expect(screen.getByText(/50 B/)).toBeTruthy()
     expect(screen.getAllByText(/Wait/).length).toBeGreaterThan(0)
+  })
+
+  const noop = () => {}
+
+  it("shows a downloaded file being checked as Checking…, not a frozen 100%", () => {
+    render(
+      <DownloadActiveJob
+        active={job({
+          downloaded: 100,
+          steps: [
+            step({
+              id: "model",
+              label: "model.safetensors",
+              bytesDone: 100,
+              checking: { file: "model.safetensors", checked: 37, size: 100 },
+            }),
+            step({ id: "vae", label: "vae.safetensors", status: "queued" }),
+          ],
+        })}
+        speedBps={100_000}
+        stalled
+        onPause={noop}
+        onResume={noop}
+        onCancel={noop}
+      />
+    )
+    expect(screen.getByText("Checking model.safetensors… 37%")).toBeTruthy()
+    expect(screen.getByText(/Checking… 37%/)).toBeTruthy()
+    // No bytes arrive while the file is read back: no ETA, and not "stalled".
+    expect(screen.queryByText(/ETA/)).toBeNull()
+    expect(screen.queryByText(/stalled/)).toBeNull()
+  })
+
+  it("shows the archive check before Extract on the Extract step", () => {
+    render(
+      <DownloadActiveJob
+        active={job({
+          total: null,
+          steps: [
+            step({ id: "dl", status: "done", bytesDone: 100 }),
+            step({
+              id: "extract",
+              stepKind: "action",
+              label: "Extract",
+              bytesDone: 0,
+              bytesTotal: null,
+              checking: { file: "ComfyUI.7z", checked: 50, size: 200 },
+            }),
+          ],
+        })}
+        speedBps={0}
+        activeDetail="Checking the ComfyUI download…"
+        onPause={noop}
+        onResume={noop}
+        onCancel={noop}
+      />
+    )
+    expect(screen.getByText("Checking ComfyUI.7z… 25%")).toBeTruthy()
+    expect(screen.getByText("Checking… 25%")).toBeTruthy()
   })
 })

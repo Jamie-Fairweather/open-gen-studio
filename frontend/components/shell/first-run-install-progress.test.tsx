@@ -26,6 +26,7 @@ function step(
     bytesDone: 0,
     bytesTotal: null,
     error: null,
+    checking: null,
     ...partial,
   }
 }
@@ -205,6 +206,85 @@ describe("FirstRunInstallProgress", () => {
         expect.stringMatching(/^●\s*5\.\s*Download model/),
       ])
     )
+  })
+
+  it("shows a big model being checked after its download as Checking…", () => {
+    const runtime = job({
+      id: "r1",
+      status: "done",
+      steps: [step({ id: "a", label: "Download ComfyUI", status: "done" })],
+    })
+    const blueprint = job({
+      id: "b1",
+      kind: "blueprint",
+      spec: { kind: "blueprint", id: "krea2-turbo" },
+      title: "Krea 2 Turbo",
+      steps: [
+        step({
+          id: "m1",
+          label: "krea.safetensors",
+          status: "running",
+          bytesDone: 1000,
+          bytesTotal: 1000,
+          checking: { file: "krea.safetensors", checked: 420, size: 1000 },
+        }),
+      ],
+      downloaded: 1000,
+      total: 1000,
+    })
+
+    render(
+      <FirstRunInstallProgress
+        snapshot={snap({ active: blueprint, history: [runtime] })}
+        blueprintId="krea2-turbo"
+        comfyReady
+        speedBps={5_000_000}
+        runtimeMessage={null}
+        error={null}
+        onRetry={vi.fn()}
+      />
+    )
+
+    const model = screen
+      .getAllByRole("listitem")
+      .find((el) => el.textContent?.includes("krea.safetensors"))
+    expect(model?.textContent).toMatch(/Checking… 42%$/)
+    expect(model?.textContent).not.toMatch(/100%/)
+    expect(screen.getByText("Checking krea.safetensors… 42%")).toBeTruthy()
+  })
+
+  it("shows the ComfyUI archive check on the Extract step", () => {
+    const runtime = job({
+      id: "r1",
+      steps: [
+        step({ id: "a", label: "Download ComfyUI", status: "done" }),
+        step({
+          id: "b",
+          label: "Extract",
+          status: "running",
+          stepKind: "action",
+          checking: { file: "ComfyUI.7z", checked: 3, size: 4 },
+        }),
+      ],
+    })
+
+    render(
+      <FirstRunInstallProgress
+        snapshot={snap({ active: runtime })}
+        blueprintId={null}
+        comfyReady={false}
+        speedBps={0}
+        runtimeMessage="Checking the ComfyUI download…"
+        error={null}
+        onRetry={vi.fn()}
+      />
+    )
+
+    const extract = screen
+      .getAllByRole("listitem")
+      .find((el) => el.textContent?.includes("Extract"))
+    expect(extract?.textContent).toMatch(/Checking… 75%$/)
+    expect(screen.getByText("Checking ComfyUI.7z… 75%")).toBeTruthy()
   })
 
   it("shows Comfy and blueprint steps while Comfy is still running", async () => {

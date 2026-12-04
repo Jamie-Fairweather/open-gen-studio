@@ -27,6 +27,14 @@ missing_safety_doc = "deny"
 name = "export-ipc"
 path = "src/bin/export_ipc.rs"
 
+# Dev builds (`tauri dev`, tests) still optimise every dependency. At opt-level 0, LZMA
+# decoding and SHA-256 run 20-50x slower: the ComfyUI archive check took about a minute,
+# Extract took hours and checking a 12 GB model about 5 minutes. The app crate itself keeps
+# the dev default, so it still rebuilds quickly; only the first dev build of the
+# dependencies takes longer.
+[profile.dev.package."*"]
+opt-level = 3
+
 [build-dependencies]
 tauri-build = { version = "2.6.3", features = [] }
 

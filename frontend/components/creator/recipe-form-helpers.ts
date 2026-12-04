@@ -1,5 +1,9 @@
 import type { ArchDef } from "@/lib/creator-arches"
-import type { ModelEntry } from "@/lib/generated/bindings"
+import {
+  SAVED_DEFAULT_RANGES,
+  type ModelEntry,
+  type SavedDefaultRange,
+} from "@/lib/generated/bindings"
 import type { BlueprintModelEntry as BlueprintModelInfo } from "@/lib/host"
 
 /** One model-slot draft: role, Comfy folder, filename, and download URL. */
@@ -88,26 +92,20 @@ export type DraftDefaults = {
   [K in keyof EditedDefaults]: number | null
 }
 
-/** Allowed values for one edited default. */
+/**
+ * Allowed values for one edited default: Rust's `SavedDefaultRange`, whose numbers the
+ * bindings type as nullable (every Rust float is) though the table always sets them.
+ */
 export type DefaultRange = {
-  label: string
-  min: number
-  max: number
-  /** Arrow-key step in the field. */
-  step: number
-  /** Whole numbers only. */
-  integer: boolean
+  [K in keyof SavedDefaultRange]: NonNullable<SavedDefaultRange[K]>
 }
 
 /**
- * Allowed values for Steps, CFG and Guidance. Zero, negatives and empty never save:
- * 0 steps samples nothing, and CFG or guidance below 1 is not a usable setting.
+ * Allowed values for Steps, CFG and Guidance, from Rust (`recipe::SAVED_DEFAULT_RANGES`),
+ * which keeps them in line with the Generate sliders. Zero, negatives and empty never save.
  */
-export const DEFAULT_RANGES: Record<keyof EditedDefaults, DefaultRange> = {
-  steps: { label: "Steps", min: 1, max: 150, step: 1, integer: true },
-  cfg: { label: "CFG", min: 1, max: 30, step: 0.5, integer: false },
-  guidance: { label: "Guidance", min: 1, max: 30, step: 0.5, integer: false },
-}
+export const DEFAULT_RANGES: Record<keyof EditedDefaults, DefaultRange> =
+  SAVED_DEFAULT_RANGES
 
 /** What is wrong with one field's value, or `null` when it is in range. */
 export function defaultFieldError(
@@ -240,5 +238,21 @@ export function unknownArchMessage(arch: string): string {
   const what = arch
     ? `uses the model family "${arch}", which this version of Open Gen Studio doesn't know`
     : "has no model family set"
-  return `This blueprint ${what}, so it opens read-only: saving it here would turn it into a different model family. Update the app, or fix "arch" in its manifest.json.`
+  return `This blueprint ${what}, so it opens read-only: saving it here would turn it into a different model family. Update the app, fix "arch" in its manifest.json, or convert it to a family this version knows.`
+}
+
+/** Shown over the form after converting a pack away from the unknown arch `from`. */
+export function convertedNote(from: string): string {
+  const old = from ? `"${from}"` : "no model family"
+  return `This blueprint was saved with ${old}. Check its models and settings, then save to keep the new family. Leave without saving to keep it as it was.`
+}
+
+/**
+ * What converting a pack of the unknown arch `from` to the family `to` does, said
+ * before it happens. The models may not fit the new family, and Save drops whatever the
+ * form doesn't show.
+ */
+export function convertArchWarning(from: string, to: string): string {
+  const old = from ? `"${from}"` : "no model family"
+  return `It opens as ${to} instead of ${old}. Saved models whose role matches a ${to} slot are kept, empty slots get ${to}'s defaults, and saved settings carry over where ${to} can use them. When you save, other models and settings are dropped. If the models weren't made for ${to}, its images will fail or look wrong. Nothing changes on disk until you save.`
 }

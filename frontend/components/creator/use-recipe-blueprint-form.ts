@@ -32,7 +32,12 @@ import {
 } from "@/lib/host"
 import { notifyHostError } from "@/lib/host-error"
 import { notifyError, notifySuccess } from "@/lib/notify"
-import { ARCHES, archDefFor, type ArchKey } from "@/lib/creator-arches"
+import {
+  ARCHES,
+  archDefFor,
+  type ArchDef,
+  type ArchKey,
+} from "@/lib/creator-arches"
 
 /** Edit target and save/clear callbacks for the user blueprint form. */
 export type UseRecipeBlueprintFormArgs = {
@@ -82,6 +87,8 @@ export function useRecipeBlueprintForm({
   // family, or a typo in its manifest). The form has no slots or defaults for it, so
   // the pack opens read-only: a save would rewrite it as another family.
   const [unknownArch, setUnknownArch] = useState<string | null>(null)
+  // The unknown arch the user chose to convert away from, until Save writes the new one.
+  const [convertedFrom, setConvertedFrom] = useState<string | null>(null)
   const [allowNegative, setAllowNegative] = useState(
     ARCHES[0].capabilities.negative
   )
@@ -119,6 +126,8 @@ export function useRecipeBlueprintForm({
     allowNegative,
     thumb: pendingThumb?.previewUrl ?? null,
     removeThumb,
+    // A conversion is a change even when the picked family's form looks the same.
+    convertedFrom,
   })
   const [baseline, setBaseline] = useState<string | null>(null)
   const [captureBaseline, setCaptureBaseline] = useState(!editBlueprintId)
@@ -168,6 +177,67 @@ export function useRecipeBlueprintForm({
     setPendingArch(null)
   }
 
+  /**
+   * Open a read-only pack of an unknown arch as `nextKey`, a family the user picked
+   * after a warning: the saved models fill that family's slots by role and the saved
+   * settings load where they are usable, as if the pack had been saved with it. Nothing
+   * is written until Save, which then drops what doesn't fit the new family (other
+   * models, other saved defaults), as any arch switch does.
+   */
+  function convertUnknownArch(nextKey: ArchKey) {
+    if (unknownArch == null || !saved || loadingEdit || busy) return
+    const next = ARCHES.find((a) => a.key === nextKey)
+    if (!next) return
+    setConvertedFrom(unknownArch)
+    setUnknownArch(null)
+    setArchId(next.key)
+    fillFromSaved(saved, next)
+  }
+
+  /** Sampler, defaults and model slots from a saved pack, read as `archDef`. */
+  function fillFromSaved(detail: BlueprintDetail, archDef: ArchDef) {
+    setSampler(detail.sampler?.trim() || archDef.sampler)
+    setScheduler(detail.scheduler?.trim() || archDef.scheduler)
+    setAllowNegative(
+      detail.capabilities?.negative ?? archDef.capabilities.negative
+    )
+
+    // A missing or unusable saved value (0 from an older save, a negative, …) shows
+    // the arch's default instead.
+    const defaults = detail.defaults ?? {}
+    setSteps(loadedDefault("steps", defaults.steps, archDef.defaults.steps))
+    setCfg(loadedDefault("cfg", defaults.cfg, archDef.defaults.cfg))
+    setGuidance(
+      loadedDefault(
+        "guidance",
+        defaults.guidance,
+        archDef.defaults.guidance ?? 3.5
+      )
+    )
+
+    const { bySlot } = splitSavedModels(archDef, detail.models ?? [])
+    setModels(
+      archDef.slots.map((slot) => {
+        const entry = bySlot.get(slot.role)
+        if (entry) {
+          return {
+            role: slot.role,
+            path: entry.path || slot.path,
+            filename: entry.filename ?? "",
+            url: entry.url ?? "",
+          }
+        }
+        const url = slot.defaultUrl ?? ""
+        return {
+          role: slot.role,
+          path: slot.path,
+          filename: filenameFromUrl(url),
+          url,
+        }
+      })
+    )
+  }
+
   function switchArch(nextKey: ArchKey) {
     const next = ARCHES.find((a) => a.key === nextKey) ?? ARCHES[0]
     setArchId(next.key)
@@ -207,6 +277,7 @@ export function useRecipeBlueprintForm({
         const savedArch = detail.arch?.trim() ?? ""
         const known = archDefFor(savedArch, detail.defaults)
         setUnknownArch(known ? null : savedArch)
+        setConvertedFrom(null)
         const archDef = known ?? ARCHES[0]
         setSaved(detail)
         setName(detail.name)
@@ -214,46 +285,7 @@ export function useRecipeBlueprintForm({
         setIdTouched(true)
         setDescription(detail.description ?? "")
         setArchId(archDef.key)
-        setSampler(detail.sampler?.trim() || archDef.sampler)
-        setScheduler(detail.scheduler?.trim() || archDef.scheduler)
-        setAllowNegative(
-          detail.capabilities?.negative ?? archDef.capabilities.negative
-        )
-
-        // A missing or unusable saved value (0 from an older save, a negative, …)
-        // shows the arch's default instead.
-        const defaults = detail.defaults ?? {}
-        setSteps(loadedDefault("steps", defaults.steps, archDef.defaults.steps))
-        setCfg(loadedDefault("cfg", defaults.cfg, archDef.defaults.cfg))
-        setGuidance(
-          loadedDefault(
-            "guidance",
-            defaults.guidance,
-            archDef.defaults.guidance ?? 3.5
-          )
-        )
-
-        const { bySlot } = splitSavedModels(archDef, detail.models ?? [])
-        setModels(
-          archDef.slots.map((slot) => {
-            const entry = bySlot.get(slot.role)
-            if (entry) {
-              return {
-                role: slot.role,
-                path: entry.path || slot.path,
-                filename: entry.filename ?? "",
-                url: entry.url ?? "",
-              }
-            }
-            const url = slot.defaultUrl ?? ""
-            return {
-              role: slot.role,
-              path: slot.path,
-              filename: filenameFromUrl(url),
-              url,
-            }
-          })
-        )
+        fillFromSaved(detail, archDef)
         setThumbnailPath(detail.thumbnailPath ?? null)
         setPendingThumb((prev) => {
           if (prev) URL.revokeObjectURL(prev.previewUrl)
@@ -495,6 +527,8 @@ export function useRecipeBlueprintForm({
       setThumbnailPath(null)
     }
     setRemoveThumb(false)
+    // The new family is on disk now: the pack is an ordinary one of it.
+    setConvertedFrom(null)
     setCaptureBaseline(true)
     notifySuccess(editing ? "Blueprint updated" : "Blueprint saved", trimmedId)
     onSaved(trimmedId)
@@ -543,6 +577,8 @@ export function useRecipeBlueprintForm({
     archId,
     applyArch,
     unknownArch,
+    convertUnknownArch,
+    convertedFrom,
     pendingArch,
     confirmArchChange,
     cancelArchChange,

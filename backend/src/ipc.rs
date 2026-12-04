@@ -511,8 +511,8 @@ pub struct GalleryExport {
 const GENERATED_CONSTS_MARKER: &str = "/** Closed set of recipe arch ids";
 
 /// Append Rust-owned consts (`RECIPE_ARCHES`, `RECIPE_ARCH_DEFAULTS`, `RECIPE_ARCH_PROFILES`,
-/// `FALLBACK_ARCH_DEFAULTS`, `DEFAULT_UPSCALE_MODEL_ID`, `GENERATE_BATCH_MAX`, the
-/// `IMG2IMG_DENOISE_*` range, the `CONTROLNET_*` strength range and models folder,
+/// `FALLBACK_ARCH_DEFAULTS`, `DEFAULT_UPSCALE_MODEL_ID`, `SAVED_DEFAULT_RANGES`,
+/// `GENERATE_BATCH_MAX`, the `IMG2IMG_DENOISE_*` range, the `CONTROLNET_*` strength range and models folder,
 /// `IMAGE_TO_PROMPT_SECTIONS`) to a Specta-generated TypeScript file.
 ///
 /// # Errors
@@ -552,6 +552,7 @@ pub fn append_generated_consts(ts_path: &std::path::Path) -> Result<(), String> 
          export const RECIPE_ARCHES = [\n{items}\n] as const satisfies readonly RecipeArch[]\n\n\
          {defaults}\n\n\
          {profiles}\n\n\
+         {saved_ranges}\n\n\
          /** Most images one Generate can queue - generated from `generate::BATCH_MAX`. */\n\
          export const GENERATE_BATCH_MAX = {batch_max}\n\n\
          {img2img}\n\n\
@@ -559,6 +560,7 @@ pub fn append_generated_consts(ts_path: &std::path::Path) -> Result<(), String> 
          {sections}",
         defaults = crate::recipe::typescript_defaults_consts().trim_end(),
         profiles = crate::recipe::typescript_profiles_const().trim_end(),
+        saved_ranges = crate::recipe::typescript_saved_default_ranges_const().trim_end(),
         batch_max = crate::generate::BATCH_MAX,
         img2img = crate::recipe::typescript_img2img_consts().trim_end(),
         controlnet = crate::recipe::typescript_controlnet_consts().trim_end(),
@@ -755,6 +757,13 @@ mod export_tests {
         assert_eq!(
             bindings
                 .matches("export const IMAGE_TO_PROMPT_SECTIONS")
+                .count(),
+            1
+        );
+        assert!(bindings.contains("export type SavedDefaultRange"));
+        assert_eq!(
+            bindings
+                .matches("export const SAVED_DEFAULT_RANGES")
                 .count(),
             1
         );

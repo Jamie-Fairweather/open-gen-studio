@@ -56,22 +56,27 @@ vi.mock("@/lib/undo-delete", () => ({
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
-  return createHostMock({
-    listJobHistory: (...a: Parameters<HostFns["listJobHistory"]>) =>
-      historyPage(...a),
-    deleteJobHistoryItem: (...a: Parameters<typeof deleteJobHistoryItem>) =>
-      deleteJobHistoryItem(...a),
-    clearJobHistory: (...a: Parameters<typeof clearJobHistory>) =>
-      clearJobHistory(...a),
-    onJobHistory: (h: () => void) => {
-      historyHandler = h
-      return onJobHistory(h)
-    },
-    clearJobQueue: (...a: Parameters<typeof clearJobQueue>) =>
-      clearJobQueue(...a),
-    gallerySrc: (p: string) => `asset://${p}`,
-    parseGalleryRecipe: () => null,
-  })
+  return {
+    ...createHostMock({
+      listJobHistory: (...a: Parameters<HostFns["listJobHistory"]>) =>
+        historyPage(...a),
+      deleteJobHistoryItem: (...a: Parameters<typeof deleteJobHistoryItem>) =>
+        deleteJobHistoryItem(...a),
+      clearJobHistory: (...a: Parameters<typeof clearJobHistory>) =>
+        clearJobHistory(...a),
+      onJobHistory: (h: () => void) => {
+        historyHandler = h
+        return onJobHistory(h)
+      },
+      clearJobQueue: (...a: Parameters<typeof clearJobQueue>) =>
+        clearJobQueue(...a),
+      gallerySrc: (p: string) => `asset://${p}`,
+      parseGalleryRecipe: () => null,
+    }),
+    // A small page keeps the paging tests to a handful of rows; the logic is
+    // the same at 5 as at the real 100, and rendering 150 rows was slow.
+    HISTORY_PAGE_SIZE: 5,
+  }
 })
 
 vi.mock("@/lib/notify", () => ({
@@ -107,6 +112,7 @@ vi.mock("@dnd-kit/sortable", async (importOriginal) => {
 })
 
 import { useStudioStore } from "@/components/studio/store"
+import { HISTORY_PAGE_SIZE } from "@/lib/host"
 import { JobQueueExpandDialog } from "./job-queue-expand-dialog"
 
 const q = (partial: Partial<JobQueueItem>): JobQueueItem => ({
@@ -628,22 +634,23 @@ describe("JobQueueExpandDialog", () => {
   })
 
   /**
-   * A host holding `count` finished jobs (`Row0` newest; every 10th failed) that
-   * pages like the real one: `limit` rows from the cursor (default 100).
+   * A host holding `count` finished jobs (`Row0` newest; every 4th failed) that
+   * pages like the real one: `limit` rows from the cursor (default
+   * `HISTORY_PAGE_SIZE`, 5 here).
    */
   function pagedHost(count: number) {
     const all = Array.from({ length: count }, (_, i) =>
       hist({
         jobId: `j${i}`,
         label: `Row${i}`,
-        status: i % 10 === 9 ? "failed" : "completed",
+        status: i % 4 === 3 ? "failed" : "completed",
         updatedAt: count - i,
       })
     )
     const purgeable = all.filter((r) => r.status === "failed").length
     historyPage.mockImplementation(async (before, limit) => {
       const from = before?.seq ?? 0
-      const to = Math.min(from + (limit ?? 100), all.length)
+      const to = Math.min(from + (limit ?? HISTORY_PAGE_SIZE), all.length)
       return {
         items: all.slice(from, to),
         next: to < all.length ? { at: all[to - 1]!.updatedAt, seq: to } : null,
@@ -655,46 +662,46 @@ describe("JobQueueExpandDialog", () => {
 
   it("pages History: host-wide counts, Show older, and a refresh keeps every loaded row", async () => {
     const user = userEvent.setup()
-    pagedHost(150)
+    pagedHost(8)
     await openDialog()
-    await waitFor(() => expect(rowLabels()).toHaveLength(100))
+    await waitFor(() => expect(rowLabels()).toHaveLength(5))
     expect(historyPage).toHaveBeenCalledTimes(1)
-    expect(historyPage).toHaveBeenCalledWith(null, 100)
+    expect(historyPage).toHaveBeenCalledWith(null, 5)
     // Counts cover every page, not only the rows loaded so far.
     const historyTab = screen.getByRole("tab", { name: /History/i })
-    expect(historyTab).toHaveTextContent("150")
-    expect(screen.getByText(/Purge cancelled/)).toHaveTextContent("15")
+    expect(historyTab).toHaveTextContent("8")
+    expect(screen.getByText(/Purge cancelled/)).toHaveTextContent("2")
 
     await user.click(screen.getByRole("button", { name: "Show older" }))
-    await waitFor(() => expect(rowLabels()).toHaveLength(150))
-    expect(historyPage).toHaveBeenLastCalledWith({ at: 51, seq: 100 })
-    expect(rowLabels().at(-1)).toBe("Row149")
+    await waitFor(() => expect(rowLabels()).toHaveLength(8))
+    expect(historyPage).toHaveBeenLastCalledWith({ at: 4, seq: 5 })
+    expect(rowLabels().at(-1)).toBe("Row7")
     expect(screen.queryByRole("button", { name: "Show older" })).toBeNull()
 
     // A history event reloads from the top, as far as the user had scrolled.
     historyPage.mockClear()
     act(() => historyHandler?.())
     await waitFor(() => expect(historyPage).toHaveBeenCalledTimes(1))
-    expect(historyPage).toHaveBeenCalledWith(null, 150)
-    await waitFor(() => expect(rowLabels()).toHaveLength(150))
+    expect(historyPage).toHaveBeenCalledWith(null, 8)
+    await waitFor(() => expect(rowLabels()).toHaveLength(8))
 
     // A row waiting out its Undo window leaves the counts too, and comes back once.
-    await user.click(removeButtonFor("Row149"))
-    expect(historyTab).toHaveTextContent("149")
-    expect(screen.getByText(/Purge cancelled/)).toHaveTextContent("14")
+    await user.click(removeButtonFor("Row7"))
+    expect(historyTab).toHaveTextContent("7")
+    expect(screen.getByText(/Purge cancelled/)).toHaveTextContent("1")
     await undoLast()
     await act(async () => {
       scheduled.at(-1)!.restore()
     })
-    expect(historyTab).toHaveTextContent("150")
-    expect(screen.getByText(/Purge cancelled/)).toHaveTextContent("15")
+    expect(historyTab).toHaveTextContent("8")
+    expect(screen.getByText(/Purge cancelled/)).toHaveTextContent("2")
   })
 
   it("a failed Show older keeps the button for a retry", async () => {
     const user = userEvent.setup()
-    pagedHost(101)
+    pagedHost(6)
     await openDialog()
-    await waitFor(() => expect(rowLabels()).toHaveLength(100))
+    await waitFor(() => expect(rowLabels()).toHaveLength(5))
     historyPage.mockRejectedValueOnce(new Error("older fail"))
     await user.click(screen.getByRole("button", { name: "Show older" }))
     await waitFor(() =>
@@ -704,9 +711,9 @@ describe("JobQueueExpandDialog", () => {
       )
     )
     expect(screen.getByRole("button", { name: "Show older" })).toBeEnabled()
-    expect(rowLabels()).toHaveLength(100)
+    expect(rowLabels()).toHaveLength(5)
 
     await user.click(screen.getByRole("button", { name: "Show older" }))
-    await waitFor(() => expect(rowLabels()).toHaveLength(101))
+    await waitFor(() => expect(rowLabels()).toHaveLength(6))
   })
 })

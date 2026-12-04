@@ -1,5 +1,6 @@
-//! OS process plumbing for the ComfyUI we spawn: a Windows Job Object that dies with the app,
-//! finding `python.exe` processes by where their executable lives, and killing a process tree.
+//! OS process plumbing for the ComfyUI we spawn: a Windows Job Object that dies with the app
+//! (a process group elsewhere), and finding `python.exe` processes by where their executable
+//! lives.
 //!
 //! Path checks compare normalised text: Windows reports `C:\…` for a running executable, while
 //! the paths we store can be canonical `\\?\C:\…` or use `/`.
@@ -41,9 +42,17 @@ pub(crate) fn root_spellings(root: &Path) -> Vec<String> {
 /// Kill-on-close Job Object holding the ComfyUI process tree. Closing the last handle (a Stop,
 /// or the app exiting or crashing, since the OS closes our handles then) ends every process in
 /// it, so `python.exe` never outlives the app holding VRAM.
+///
+/// Outside Windows it is the process group ComfyUI leads (spawn it with
+/// [`process_cmd::own_process_group`](crate::process_cmd::own_process_group)): ending or
+/// dropping it kills the whole group. Unlike a job, the group is not killed when the app
+/// crashes.
 pub struct ComfyJob {
     #[cfg(windows)]
     handle: windows::Win32::Foundation::HANDLE,
+    /// ComfyUI's PID, which is also its process group's id.
+    #[cfg(not(windows))]
+    group: u32,
 }
 
 // SAFETY: a job handle is a plain kernel handle; any thread may use or close it.
@@ -62,8 +71,7 @@ impl ComfyJob {
         }
         #[cfg(not(windows))]
         {
-            let _ = child;
-            Ok(Self {})
+            Ok(Self { group: child.id() })
         }
     }
 
@@ -71,17 +79,25 @@ impl ComfyJob {
     pub fn terminate(&self) {
         #[cfg(windows)]
         win::terminate(self.handle);
+        // Only the group, never the PID on its own: a crashed ComfyUI is reaped before its job
+        // is dropped, so its PID may already belong to someone else. The group id can't be
+        // handed out again while anything ComfyUI started still runs in it.
+        #[cfg(not(windows))]
+        crate::process_cmd::kill_group(self.group);
     }
 }
 
-#[cfg(windows)]
 impl Drop for ComfyJob {
     fn drop(&mut self) {
         // Kill-on-close: this also ends anything still in the job.
         // SAFETY: we own the handle and close it once.
+        #[cfg(windows)]
         unsafe {
             let _ = windows::Win32::Foundation::CloseHandle(self.handle);
         }
+        // The same for a process group: whatever ComfyUI left running in it goes too.
+        #[cfg(not(windows))]
+        self.terminate();
     }
 }
 
@@ -112,24 +128,6 @@ pub(crate) fn python_pids_under(roots: &[String]) -> Vec<u32> {
     {
         let _ = roots;
         Vec::new()
-    }
-}
-
-/// Kill process `pid` and everything it started.
-pub(crate) fn kill_tree(pid: u32) {
-    #[cfg(windows)]
-    {
-        let _ = crate::process_cmd::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = crate::process_cmd::new("kill")
-            .args(["-9", &pid.to_string()])
-            .status();
     }
 }
 
@@ -280,7 +278,7 @@ mod tests {
         let mut cmd = crate::process_cmd::new("cmd");
         #[cfg(not(windows))]
         let mut cmd = crate::process_cmd::new("cat");
-        let mut child = cmd
+        let mut child = crate::process_cmd::own_process_group(&mut cmd)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -289,22 +287,14 @@ mod tests {
         let job = ComfyJob::adopt(&child).expect("adopt child");
         assert!(child.try_wait().unwrap().is_none());
         drop(job);
-        #[cfg(windows)]
-        {
-            // Kill-on-close ended it without anyone calling kill (its stdin is still open).
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            while child.try_wait().unwrap().is_none() {
-                assert!(
-                    std::time::Instant::now() < deadline,
-                    "the job's child outlived the job"
-                );
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = child.kill();
-            let _ = child.wait();
+        // Kill-on-close ended it without anyone calling kill (its stdin is still open).
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while child.try_wait().unwrap().is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the job's child outlived the job"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
         }
     }
 }

@@ -10,30 +10,22 @@ mod upscale;
 mod wait;
 mod wildcards;
 
-#[allow(unused_imports)]
 pub use api::{
-    cancel_prompt, check_nodes_loaded, download_view, free_vram, interrupt, missing_node_types,
-    missing_nodes_error, queue_prompt,
+    cancel_prompt, free_vram, interrupt, missing_node_types, missing_nodes_error, queue_prompt,
 };
 pub use batch::{plan_batch, BATCH_MAX};
 pub(crate) use gallery::ensure_under_gallery;
-#[allow(unused_imports)]
 pub use gallery::{
     ensure_gallery_thumbnails, gallery_dir, thumbnails_dir, write_gallery_thumbnail,
 };
 pub use run::{check_before_queue, resolve_random_seeds, run_generate, GenerateOutput};
-#[allow(unused_imports)]
-pub use types::ComfyImageRef;
 pub use upscale::{queue_upscale, run_upscale};
-#[allow(unused_imports)]
-pub use wait::{
-    cleanup_job_previews, clear_live_previews, collect_text, wait_for_outputs, wait_for_text,
-};
+pub use wait::{cleanup_job_previews, clear_live_previews, wait_for_text};
 
 #[cfg(test)]
 mod tests {
     use super::gallery::{comfy_disk_path, next_gallery_dest};
-    use super::ComfyImageRef;
+    use super::types::ComfyImageRef;
     use crate::db::{RuntimeInstall, RuntimeInstallState, RuntimeStatus};
     use std::fs;
     use std::io::Write;
@@ -56,9 +48,8 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn comfy_path_under_output() {
-        let runtime = RuntimeInstall {
+    fn runtime() -> RuntimeInstall {
+        RuntimeInstall {
             id: "r1".into(),
             engine: "comfyui".into(),
             version: "x".into(),
@@ -70,16 +61,54 @@ mod tests {
             last_start_error: None,
             created_at: 0,
             updated_at: 0,
-        };
-        let image = ComfyImageRef {
-            filename: "krea2-turbo_00001_.png".into(),
-            subfolder: String::new(),
+        }
+    }
+
+    fn image(subfolder: &str, filename: &str) -> ComfyImageRef {
+        ComfyImageRef {
+            filename: filename.into(),
+            subfolder: subfolder.into(),
             image_type: "output".into(),
-        };
-        let path = comfy_disk_path(&runtime, &image).unwrap();
+        }
+    }
+
+    #[test]
+    fn comfy_path_under_output() {
+        let path = comfy_disk_path(&runtime(), &image("", "krea2-turbo_00001_.png")).unwrap();
         assert!(
             path.ends_with(r"ComfyUI\output\krea2-turbo_00001_.png")
                 || path.ends_with("ComfyUI/output/krea2-turbo_00001_.png")
         );
+        let nested = comfy_disk_path(&runtime(), &image("a/b", "x.png")).unwrap();
+        assert!(nested.ends_with(
+            ["ComfyUI", "output", "a", "b", "x.png"]
+                .iter()
+                .collect::<std::path::PathBuf>()
+        ));
+    }
+
+    #[test]
+    fn comfy_path_refuses_anything_that_leaves_the_folder() {
+        for (subfolder, filename) in [
+            ("..", "x.png"),
+            ("a/../..", "x.png"),
+            ("a//b", "x.png"),
+            // Root-relative, drive and UNC paths would replace the folder instead of nesting.
+            (r"\Windows", "x.png"),
+            (r"C:\Windows", "x.png"),
+            ("C:x", "x.png"),
+            (r"\\server\share", "x.png"),
+            ("", ".."),
+            ("", "a/x.png"),
+            ("", r"a\x.png"),
+            ("", "C:x.png"),
+            ("", ""),
+        ] {
+            assert_eq!(
+                comfy_disk_path(&runtime(), &image(subfolder, filename)),
+                None,
+                "{subfolder:?} / {filename:?}"
+            );
+        }
     }
 }

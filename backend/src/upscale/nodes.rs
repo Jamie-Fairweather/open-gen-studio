@@ -112,21 +112,6 @@ fn write_node_pin_marker(dest: &Path, commit: &str) -> Result<(), String> {
     fs::write(dest.join(NODE_PIN_MARKER), commit.as_bytes()).map_err(|e| e.to_string())
 }
 
-fn copy_dir_recursive(src: &Path, dest: &Path) -> Result<(), String> {
-    fs::create_dir_all(dest).map_err(|e| e.to_string())?;
-    for entry in fs::read_dir(src).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let from = entry.path();
-        let to = dest.join(entry.file_name());
-        if from.is_dir() {
-            copy_dir_recursive(&from, &to)?;
-        } else {
-            fs::copy(&from, &to).map_err(|e| e.to_string())?;
-        }
-    }
-    Ok(())
-}
-
 /// Clone / checkout kijai ComfyUI-SUPIR at the pinned commit + deps.
 pub fn ensure_supir_custom_node(app: &AppHandle) -> Result<(), String> {
     let pin = pins::node_pin("supir").ok_or("SUPIR pin missing")?;
@@ -349,11 +334,8 @@ fn install_node_from_zip(
     if dest.exists() {
         fs::remove_dir_all(dest).map_err(|e| e.to_string())?;
     }
-    // Prefer rename; fall back to copy (cross-volume).
-    if fs::rename(&nested, dest).is_err() {
-        copy_dir_recursive(&nested, dest)?;
-        let _ = fs::remove_dir_all(&nested);
-    }
+    // A rename, or a copy across drives (whatever is left goes with the extract folder).
+    comfy::move_tree(&nested, dest)?;
     let _ = fs::remove_dir_all(&extract_to);
     write_node_pin_marker(dest, pin.commit)?;
     ensure_node_submodules(app, pin, dest)?;
@@ -377,10 +359,7 @@ fn ensure_node_submodules(app: &AppHandle, pin: &NodePin, dest: &Path) -> Result
         if let Some(parent) = sub_dest.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        if fs::rename(&nested, &sub_dest).is_err() {
-            copy_dir_recursive(&nested, &sub_dest)?;
-            let _ = fs::remove_dir_all(&nested);
-        }
+        comfy::move_tree(&nested, &sub_dest)?;
         let _ = fs::remove_dir_all(&extract_to);
         if !sub_dest.join(sub.ready_file).is_file() {
             return Err(format!(

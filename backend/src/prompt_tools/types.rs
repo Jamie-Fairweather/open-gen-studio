@@ -237,6 +237,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn each_tool_job_reads_back_as_its_own_tool() {
+        // The job runner tells the two tools apart by which args a job's params parse as.
+        let image = serde_json::to_string(&RunImageToPromptArgs {
+            image_path: "C:/uploads/a.png".into(),
+            format: "general".into(),
+            target: "auto".into(),
+            arch: None,
+        })
+        .unwrap();
+        let enhance = serde_json::to_string(&RunPromptEnhanceArgs {
+            prompt: "a fox".into(),
+            target: "auto".into(),
+            arch: Some("flux".into()),
+            mode: None,
+        })
+        .unwrap();
+        assert!(serde_json::from_str::<RunImageToPromptArgs>(&image).is_ok());
+        assert!(serde_json::from_str::<RunPromptEnhanceArgs>(&image).is_err());
+        assert!(serde_json::from_str::<RunPromptEnhanceArgs>(&enhance).is_ok());
+        assert!(serde_json::from_str::<RunImageToPromptArgs>(&enhance).is_err());
+    }
+
+    #[test]
     fn auto_picks_the_target_from_the_arch() {
         let cases = [
             ("flux", PromptTarget::Flux),

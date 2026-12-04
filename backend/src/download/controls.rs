@@ -62,9 +62,7 @@ pub fn sync_provider_tokens(app: &AppHandle) {
     let Ok(db) = state.db.lock() else {
         return;
     };
-    for provider in ProviderKind::ALL {
-        load_provider_token(&db, provider);
-    }
+    migrate_and_load_provider_tokens(&db);
 }
 
 /// Open DB and sync tokens without an AppHandle (app startup before manage).

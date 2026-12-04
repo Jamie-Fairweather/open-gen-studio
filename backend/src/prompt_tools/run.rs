@@ -12,6 +12,7 @@ use crate::db::{Db, RuntimeInstall};
 use crate::generate;
 use crate::gpu_jobs::CancelToken;
 use crate::ipc::JobStage;
+use serde_json::Value;
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::AppHandle;
@@ -104,6 +105,61 @@ fn suggest_negative(target: PromptTarget, _format: PromptFormat) -> Option<Strin
     }
 }
 
+/// The steps before a tool builds its graph: refuse when `provider_pin` is not installed (a
+/// run never installs; the Download Manager does), start ComfyUI and free VRAM for the model.
+/// Returns ComfyUI's port.
+fn prepare_comfy(
+    app: &AppHandle,
+    job_id: &str,
+    db: &Mutex<Db>,
+    processes: &Mutex<ProcessState>,
+    runtime: &RuntimeInstall,
+    provider_pin: &str,
+    preparing: &str,
+) -> Result<u16, String> {
+    report_run(app, job_id, JobStage::Start, preparing);
+    if !crate::prompt_tools::provider_ready(app, provider_pin) {
+        return Err("Model not installed. Install it from this tool page first.".into());
+    }
+    let port = start_comfy(app, job_id, db, processes, runtime)?;
+    report_run(
+        app,
+        job_id,
+        JobStage::Start,
+        "Freeing VRAM before tool run…",
+    );
+    let _ = generate::free_vram(port);
+    Ok(port)
+}
+
+/// Run a tool's text `workflow` on ComfyUI and return the model's prompt: stop here when the
+/// job was cancelled, check ComfyUI has the nodes, queue it, wait up to `timeout`, and free
+/// the model from VRAM again.
+fn run_text_workflow(
+    app: &AppHandle,
+    job_id: &str,
+    port: u16,
+    cancel: &CancelToken,
+    workflow: &Value,
+    running: &str,
+    timeout: Duration,
+) -> Result<String, String> {
+    if cancel.stop_requested() {
+        return Err("cancelled".into());
+    }
+    check_tool_nodes_loaded(app, port, workflow)?;
+
+    let client_id = Uuid::new_v4().to_string();
+    report_run(app, job_id, JobStage::Run, running);
+    let prompt_id = generate::queue_prompt(port, workflow, &client_id)?;
+    let text =
+        reject_model_error_text(&wait_for_text_or_cancel(port, &prompt_id, timeout, cancel)?)?;
+
+    report_run(app, job_id, JobStage::Run, "Freeing tool models from VRAM…");
+    let _ = generate::free_vram(port);
+    Ok(text)
+}
+
 /// Blocking image→prompt pipeline for job `job_id`, reporting its steps on that job. The job
 /// runner sends the "done" event with the result.
 ///
@@ -122,41 +178,27 @@ pub fn run_image_to_prompt(
     let target = PromptTarget::from_str(&args.target)?.resolve(args.arch.as_deref());
     let provider = provider_for_format(format);
 
-    report_run(app, job_id, JobStage::Start, "Preparing Prompt Tools…");
-    // The only install check: a run never installs (the Download Manager does).
-    if !crate::prompt_tools::provider_ready(app, provider.pin_id()) {
-        return Err("Model not installed. Install it from this tool page first.".into());
-    }
-    let port = start_comfy(app, job_id, db, processes, runtime)?;
-    report_run(
+    let port = prepare_comfy(
         app,
         job_id,
-        JobStage::Start,
-        "Freeing VRAM before tool run…",
-    );
-    let _ = generate::free_vram(port);
-
+        db,
+        processes,
+        runtime,
+        provider.pin_id(),
+        "Preparing Prompt Tools…",
+    )?;
     // Deleted from ComfyUI's input folder when this run ends, however it ends.
     let staged = stage_input_image(app, &args.image_path)?;
     let workflow = build_workflow(format, target, &staged.filename(), random_seed())?;
-
-    if cancel.stop_requested() {
-        return Err("cancelled".into());
-    }
-    check_tool_nodes_loaded(app, port, &workflow)?;
-
-    let client_id = Uuid::new_v4().to_string();
-    report_run(app, job_id, JobStage::Run, "Running image→prompt…");
-    let prompt_id = generate::queue_prompt(port, &workflow, &client_id)?;
-    let text = reject_model_error_text(&wait_for_text_or_cancel(
+    let text = run_text_workflow(
+        app,
+        job_id,
         port,
-        &prompt_id,
-        Duration::from_secs(20 * 60),
         cancel,
-    )?)?;
-
-    report_run(app, job_id, JobStage::Run, "Freeing tool models from VRAM…");
-    let _ = generate::free_vram(port);
+        &workflow,
+        "Running image→prompt…",
+        Duration::from_secs(20 * 60),
+    )?;
 
     Ok(PromptToolsResult {
         prompt: text,
@@ -188,44 +230,32 @@ pub fn run_prompt_enhance(
     }
     let target = PromptTarget::from_str(&args.target)?.resolve(args.arch.as_deref());
     let mode = args.mode.as_deref().unwrap_or("expand");
+    let provider = Provider::QwenVl;
 
-    report_run(app, job_id, JobStage::Start, "Preparing Prompt Enhancer…");
-    // The only install check: a run never installs (the Download Manager does).
-    if !crate::prompt_tools::provider_ready(app, "qwenvl") {
-        return Err("Model not installed. Install it from this tool page first.".into());
-    }
-    let port = start_comfy(app, job_id, db, processes, runtime)?;
-    report_run(
+    let port = prepare_comfy(
         app,
         job_id,
-        JobStage::Start,
-        "Freeing VRAM before tool run…",
-    );
-    let _ = generate::free_vram(port);
-
+        db,
+        processes,
+        runtime,
+        provider.pin_id(),
+        "Preparing Prompt Enhancer…",
+    )?;
     let workflow = build_enhance_workflow(prompt, target, mode, random_seed());
-    if cancel.stop_requested() {
-        return Err("cancelled".into());
-    }
-    check_tool_nodes_loaded(app, port, &workflow)?;
-
-    let client_id = Uuid::new_v4().to_string();
-    report_run(app, job_id, JobStage::Run, "Enhancing prompt…");
-    let prompt_id = generate::queue_prompt(port, &workflow, &client_id)?;
-    let text = reject_model_error_text(&wait_for_text_or_cancel(
+    let text = run_text_workflow(
+        app,
+        job_id,
         port,
-        &prompt_id,
-        Duration::from_secs(15 * 60),
         cancel,
-    )?)?;
-
-    report_run(app, job_id, JobStage::Run, "Freeing tool models from VRAM…");
-    let _ = generate::free_vram(port);
+        &workflow,
+        "Enhancing prompt…",
+        Duration::from_secs(15 * 60),
+    )?;
 
     Ok(PromptToolsResult {
         prompt: text,
         negative: suggest_negative(target, PromptFormat::General),
-        provider: Provider::QwenVl.id().into(),
+        provider: provider.id().into(),
         format: "enhance".into(),
         target: target.as_str().into(),
     })

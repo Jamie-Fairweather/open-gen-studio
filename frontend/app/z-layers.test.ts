@@ -28,4 +28,46 @@ describe("z-index layers", () => {
     const z = zLayers()
     expect(z.startup).toBeGreaterThan(z.onboarding!)
   })
+
+  it("shows the crash screen over every overlay but under toasts", () => {
+    const z = zLayers()
+    for (const overlay of ["onboarding", "startup", "data-move"]) {
+      expect(z.crash, overlay).toBeGreaterThan(z[overlay]!)
+    }
+    expect(z.toast).toBeGreaterThan(z.crash!)
+  })
+
+  it("opens the right-click menu above overlays and toasts", () => {
+    const z = zLayers()
+    for (const layer of ["onboarding", "startup", "data-move", "toast"]) {
+      expect(z["context-menu"], layer).toBeGreaterThan(z[layer]!)
+    }
+  })
+})
+
+describe("titlebar clearance", () => {
+  const read = (file: string) => readFileSync(join(process.cwd(), file), "utf8")
+
+  it("defines the titlebar height once and the titlebar uses it", () => {
+    expect(read("frontend/app/globals.css")).toMatch(
+      /--titlebar-height:\s*[\d.]+rem;/
+    )
+    expect(read("frontend/components/shell/titlebar.tsx")).toContain(
+      "h-(--titlebar-height)"
+    )
+  })
+
+  it("starts modal backdrops below the titlebar so the window stays movable and closable", () => {
+    for (const file of [
+      "frontend/components/ui/dialog.tsx",
+      "frontend/components/ui/alert-dialog.tsx",
+      "frontend/components/ui/sheet.tsx",
+      "frontend/components/workspace/image-lightbox.tsx",
+    ]) {
+      const src = read(file)
+      // Every full-window layer (backdrop, viewport) clears the titlebar.
+      expect(src, file).not.toMatch(/"fixed inset-0 z-50/)
+      expect(src, file).toContain("top-(--titlebar-height)")
+    }
+  })
 })

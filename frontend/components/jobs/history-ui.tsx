@@ -92,14 +92,14 @@ function JobErrorBlock({
   const cancelled = item.status === "cancelled"
   const explained = explainError(error, `${kindLabel(item.kind)} failed`)
   if (cancelled) {
-    return <p className="text-xs text-muted-foreground">{error}</p>
+    return <p className="text-xs text-muted-foreground select-text">{error}</p>
   }
   return (
     <div className="space-y-1.5">
       {partial ? (
-        <p className="text-xs text-warning-foreground">{error}</p>
+        <p className="text-xs text-warning-foreground select-text">{error}</p>
       ) : (
-        <div className="text-xs">
+        <div className="text-xs select-text">
           <p className="font-medium text-destructive">{explained.title}</p>
           <p className="mt-0.5 text-foreground/90">{explained.message}</p>
           <p className="mt-0.5 text-muted-foreground">{explained.action}</p>
@@ -270,7 +270,7 @@ export function HistoryDetail({ item }: { item: JobHistoryItem }) {
             {seedLabel ? (
               <>
                 <span className="text-muted-foreground/50"> · </span>
-                <span className="font-mono">seed {seedLabel}</span>
+                <span className="font-mono select-text">seed {seedLabel}</span>
               </>
             ) : null}
           </p>

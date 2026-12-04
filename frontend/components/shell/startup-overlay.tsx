@@ -3,6 +3,7 @@
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import { useEffect, useRef, useState } from "react"
 import { BrandMark } from "@/components/brand/brand-mark"
+import { Titlebar } from "@/components/shell/titlebar"
 import { useStudioStore } from "@/components/studio/store"
 import { useMediaQuery } from "@/hooks/use-media-query"
 import { isTauri } from "@/lib/host"
@@ -54,7 +55,11 @@ export function canForceDismissStartupOverlay(opts: {
   return opts.firstRunComplete !== null && !opts.needsOnboarding
 }
 
-/** Splash cover until session/catalog hydrate — and until onboarding is opaque if first-run is required. */
+/**
+ * Splash cover until session/catalog hydrate — and until onboarding is opaque if first-run
+ * is required. It carries its own titlebar so the window can be moved or closed while it
+ * covers the studio (a slow start can keep it up for a while).
+ */
 export function StartupOverlay() {
   const [phase, setPhase] = useState<Phase>("enter")
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)")
@@ -136,7 +141,7 @@ export function StartupOverlay() {
   return (
     <div
       className={cn(
-        "fixed inset-0 z-(--z-startup) flex flex-col items-center justify-center bg-background",
+        "fixed inset-0 z-(--z-startup) flex flex-col bg-background",
         !reducedMotion && "transition-opacity duration-300 ease-out",
         phase === "exit" && "opacity-0"
       )}
@@ -144,32 +149,42 @@ export function StartupOverlay() {
       aria-live="polite"
       aria-label="Open Gen Studio is starting"
     >
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_60%_45%_at_50%_48%,#141416_0%,transparent_70%)]"
+      <Titlebar
+        leading={
+          <div className="flex items-center gap-2 text-sm font-medium">
+            <BrandMark className="size-4" />
+            <span className="hidden sm:inline">Open Gen Studio</span>
+          </div>
+        }
       />
+      <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center">
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_60%_45%_at_50%_48%,#141416_0%,transparent_70%)]"
+        />
 
-      <div
-        className={cn(
-          "relative flex flex-col items-center",
-          !reducedMotion &&
-            "transition-[opacity,transform] duration-500 ease-out",
-          phase === "enter"
-            ? "translate-y-1.5 opacity-0"
-            : "translate-y-0 opacity-100"
-        )}
-      >
-        <div className="mb-7 flex size-14 items-center justify-center rounded-2xl border border-primary/25 bg-primary/10 shadow-[0_0_40px_-12px] shadow-primary/40">
-          <BrandMark className="size-7" />
+        <div
+          className={cn(
+            "relative flex flex-col items-center",
+            !reducedMotion &&
+              "transition-[opacity,transform] duration-500 ease-out",
+            phase === "enter"
+              ? "translate-y-1.5 opacity-0"
+              : "translate-y-0 opacity-100"
+          )}
+        >
+          <div className="mb-7 flex size-14 items-center justify-center rounded-2xl border border-primary/25 bg-primary/10 shadow-[0_0_40px_-12px] shadow-primary/40">
+            <BrandMark className="size-7" />
+          </div>
+
+          <h1 className="font-heading text-3xl font-semibold tracking-tight text-foreground uppercase sm:text-4xl">
+            Open Gen Studio
+          </h1>
+
+          <p className="mt-3 text-[0.6875rem] font-medium tracking-[0.08em] text-muted-foreground uppercase">
+            Starting
+          </p>
         </div>
-
-        <h1 className="font-heading text-3xl font-semibold tracking-tight text-foreground uppercase sm:text-4xl">
-          Open Gen Studio
-        </h1>
-
-        <p className="mt-3 text-[0.6875rem] font-medium tracking-[0.08em] text-muted-foreground uppercase">
-          Starting
-        </p>
       </div>
     </div>
   )

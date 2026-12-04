@@ -12,7 +12,6 @@ use crate::safe_path;
 use super::crud::load_manifest;
 use super::install::model_is_ready;
 use super::list::list_blueprints;
-use super::paths::validate_blueprint_id;
 use super::types::{ManifestFile, UninstallSummary};
 
 pub(crate) fn file_key(path: &str, filename: &str) -> String {
@@ -89,8 +88,8 @@ fn protect_keys_for_installed(
 }
 
 /// Remove this blueprint's weight files that are unused by other installed blueprints.
+/// `blueprint_id` is a list id (plain, or `official@<id>`); `load_manifest` checks it.
 pub fn uninstall_models(app: &AppHandle, blueprint_id: &str) -> Result<UninstallSummary, String> {
-    validate_blueprint_id(blueprint_id)?;
     let (_dir, target) = load_manifest(app, blueprint_id)?;
     let models_root = comfy::models_dir(app)?;
 

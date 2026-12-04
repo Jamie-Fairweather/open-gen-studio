@@ -20,6 +20,9 @@ const commands = vi.hoisted(() => ({
 }))
 
 vi.mock("@/lib/generated/bindings", () => ({ commands }))
+vi.mock("@tauri-apps/api/core", () => ({
+  convertFileSrc: (p: string) => `asset://${p}`,
+}))
 
 import {
   cancelBlueprintInstall,
@@ -38,6 +41,7 @@ import {
   saveUserBlueprint,
   setUserBlueprintThumbnail,
 } from "./blueprints"
+import { packThumbnailSrc } from "./gallery"
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -73,13 +77,18 @@ describe("blueprints host wrappers", () => {
     expect(commands.saveUserBlueprint).toHaveBeenCalledWith(input)
     await deleteUserBlueprint("u1")
     await openUserBlueprintsDir()
+    const srcBefore = packThumbnailSrc("/thumb.png")
     await setUserBlueprintThumbnail("u1", [1, 2], "png")
     expect(commands.setUserBlueprintThumbnail).toHaveBeenCalledWith(
       "u1",
       [1, 2],
       "png"
     )
+    // Same path, new image: thumbnail URLs must change so it shows.
+    const srcAfterSet = packThumbnailSrc("/thumb.png")
+    expect(srcAfterSet).not.toBe(srcBefore)
     await clearUserBlueprintThumbnail("u1")
     expect(commands.clearUserBlueprintThumbnail).toHaveBeenCalledWith("u1")
+    expect(packThumbnailSrc("/thumb.png")).not.toBe(srcAfterSet)
   })
 })

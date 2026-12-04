@@ -1,12 +1,11 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it, vi, beforeEach } from "vitest"
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { ARCHES } from "@/lib/creator-arches"
 
 const setUserBlueprintThumbnail = vi.fn(async () => "/new.png")
 const clearUserBlueprintThumbnail = vi.fn(async () => {})
-const notifySuccess = vi.fn()
 
 vi.mock("@/lib/host", () => ({
   setUserBlueprintThumbnail: (
@@ -15,11 +14,7 @@ vi.mock("@/lib/host", () => ({
   clearUserBlueprintThumbnail: (
     ...a: Parameters<typeof clearUserBlueprintThumbnail>
   ) => clearUserBlueprintThumbnail(...a),
-  gallerySrc: (p: string) => `asset://${p}`,
-}))
-vi.mock("@/lib/notify", () => ({
-  notifySuccess: (...a: Parameters<typeof notifySuccess>) =>
-    notifySuccess(...a),
+  packThumbnailSrc: (p: string) => `asset://${p}`,
 }))
 vi.mock("@/components/ui/select", () => ({
   Select: ({
@@ -85,9 +80,9 @@ describe("recipe sections", () => {
     vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
   })
 
-  it("identity pick/clear for create and edit", async () => {
-    const setPendingThumb = vi.fn()
-    const setThumbnailPath = vi.fn()
+  it("identity pick/clear only update the form, never disk", async () => {
+    const onPickThumbnail = vi.fn()
+    const onClearThumbnail = vi.fn()
     const setName = vi.fn()
     const setIdTouched = vi.fn()
     const setIdManual = vi.fn()
@@ -100,8 +95,8 @@ describe("recipe sections", () => {
         loadingEdit={false}
         thumbnailPath={null}
         pendingThumb={{ bytes: [1], ext: "png", previewUrl: "blob:old" }}
-        setPendingThumb={setPendingThumb}
-        setThumbnailPath={setThumbnailPath}
+        onPickThumbnail={onPickThumbnail}
+        onClearThumbnail={onClearThumbnail}
         name=""
         setName={setName}
         id="auto"
@@ -114,9 +109,11 @@ describe("recipe sections", () => {
       />
     )
     await userEvent.click(screen.getByText("pick"))
-    expect(setPendingThumb).toHaveBeenCalled()
+    expect(onPickThumbnail).toHaveBeenCalledWith(
+      expect.objectContaining({ previewUrl: "blob:n" })
+    )
     await userEvent.click(screen.getByText("clear"))
-    expect(setThumbnailPath).toHaveBeenCalledWith(null)
+    expect(onClearThumbnail).toHaveBeenCalledTimes(1)
 
     fireEvent.change(screen.getByPlaceholderText("My realism pack"), {
       target: { value: "Hello" },
@@ -135,13 +132,12 @@ describe("recipe sections", () => {
     rerender(
       <RecipeIdentitySection
         editing
-        editBlueprintId="bp1"
         busy={false}
         loadingEdit={false}
         thumbnailPath="/t.png"
         pendingThumb={{ bytes: [1], ext: "png", previewUrl: "blob:old" }}
-        setPendingThumb={setPendingThumb}
-        setThumbnailPath={setThumbnailPath}
+        onPickThumbnail={onPickThumbnail}
+        onClearThumbnail={onClearThumbnail}
         name="N"
         setName={setName}
         id="bp1"
@@ -153,12 +149,13 @@ describe("recipe sections", () => {
         setDescription={setDescription}
       />
     )
+    // Editing too: the change waits for Save.
     await userEvent.click(screen.getByText("pick"))
-    await waitFor(() => expect(setUserBlueprintThumbnail).toHaveBeenCalled())
-    expect(notifySuccess).toHaveBeenCalledWith("Thumbnail updated")
     await userEvent.click(screen.getByText("clear"))
-    await waitFor(() => expect(clearUserBlueprintThumbnail).toHaveBeenCalled())
-    expect(notifySuccess).toHaveBeenCalledWith("Thumbnail removed")
+    expect(onPickThumbnail).toHaveBeenCalledTimes(2)
+    expect(onClearThumbnail).toHaveBeenCalledTimes(2)
+    expect(setUserBlueprintThumbnail).not.toHaveBeenCalled()
+    expect(clearUserBlueprintThumbnail).not.toHaveBeenCalled()
   })
 
   it("models and defaults branches", () => {
@@ -335,8 +332,8 @@ describe("recipe sections", () => {
         loadingEdit={false}
         thumbnailPath={null}
         pendingThumb={null}
-        setPendingThumb={vi.fn()}
-        setThumbnailPath={vi.fn()}
+        onPickThumbnail={vi.fn()}
+        onClearThumbnail={vi.fn()}
         name=""
         setName={vi.fn()}
         id=""

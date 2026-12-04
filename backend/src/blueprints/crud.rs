@@ -7,8 +7,10 @@ use crate::download;
 use crate::providers::{self, ProviderKind};
 use crate::user_packs;
 
-use super::install::{model_is_ready, validate_model_paths};
-use super::paths::{official_dir, path_for_asset_protocol, user_dir, validate_blueprint_id};
+use super::install::{model_is_ready, validate_model_paths, validate_model_paths_allow_empty_url};
+use super::paths::{
+    official_dir, path_for_asset_protocol, split_ref, user_dir, validate_blueprint_id,
+};
 use super::types::{
     BlueprintDetail, BlueprintModelInfo, ManifestFile, ModelEntry, RecipeCapabilities,
 };
@@ -16,27 +18,21 @@ use super::types::{
 /// Blueprint detail from disk. Never touches the network: a model's gated flag comes from the
 /// manifest or from earlier probes (cached), because this runs while queueing a generate, for
 /// GPU queue chip labels and for history labels.
+///
+/// `blueprint_id` is a list id: a plain id (Mine first, then Official) or `official@<id>`.
+/// The detail keeps that id so callers can match it back to the list.
 pub fn get_detail(app: &AppHandle, blueprint_id: &str) -> Result<BlueprintDetail, String> {
     let models_root = comfy::models_dir(app)?;
-    let (dir, manifest) = load_manifest(app, blueprint_id)?;
-    if manifest.arch.trim().is_empty() {
-        return Err(format!(
-            "Blueprint '{blueprint_id}' is missing arch - only recipe blueprints are supported"
-        ));
-    }
+    let Located {
+        dir,
+        manifest,
+        source,
+    } = locate(app, blueprint_id)?;
     let models_ready = manifest
         .models
         .iter()
         .filter(|m| model_is_ready(m, &models_root))
         .count();
-    let source = if user_dir(app)
-        .map(|d| d.join(blueprint_id).join("manifest.json").is_file())
-        .unwrap_or(false)
-    {
-        "user"
-    } else {
-        "official"
-    };
 
     let models: Vec<BlueprintModelInfo> = manifest
         .models
@@ -56,7 +52,7 @@ pub fn get_detail(app: &AppHandle, blueprint_id: &str) -> Result<BlueprintDetail
         .collect();
 
     Ok(BlueprintDetail {
-        id: manifest.id.clone(),
+        id: blueprint_id.to_string(),
         name: manifest.name.clone(),
         category: manifest.category.clone(),
         description: manifest.description.clone(),
@@ -77,75 +73,126 @@ pub fn get_detail(app: &AppHandle, blueprint_id: &str) -> Result<BlueprintDetail
     })
 }
 
-/// Write or replace the user blueprint thumbnail. Official packs are rejected.
+/// Write or replace the user blueprint thumbnail. Only the Mine folder is touched, so this
+/// works even when an Official Blueprint shares the id.
 pub fn set_user_blueprint_thumbnail(
     app: &AppHandle,
     id: &str,
     bytes: Vec<u8>,
     ext: &str,
 ) -> Result<String, String> {
-    validate_blueprint_id(id)?;
-    if official_has_id(app, id) {
-        return Err("cannot change Official blueprint thumbnails".into());
-    }
-    let dir = user_dir(app)?.join(id);
-    if !dir.join("manifest.json").is_file() {
-        return Err(format!("User blueprint not found: {id}"));
-    }
+    let dir = existing_user_pack(app, id)?;
     let path = crate::thumbnails::write_in_dir(&dir, &bytes, ext)?;
     let _ = app.emit("blueprints://updated", id);
     Ok(path_for_asset_protocol(path))
 }
 
+/// Remove the user blueprint thumbnail. Only the Mine folder is touched.
 pub fn clear_user_blueprint_thumbnail(app: &AppHandle, id: &str) -> Result<(), String> {
-    validate_blueprint_id(id)?;
-    if official_has_id(app, id) {
-        return Err("cannot change Official blueprint thumbnails".into());
-    }
-    let dir = user_dir(app)?.join(id);
-    if !dir.join("manifest.json").is_file() {
-        return Err(format!("User blueprint not found: {id}"));
-    }
+    let dir = existing_user_pack(app, id)?;
     crate::thumbnails::clear_in_dir(&dir)?;
     let _ = app.emit("blueprints://updated", id);
     Ok(())
 }
 
+/// The Mine folder for `id`, which must already hold a manifest.
+fn existing_user_pack(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
+    validate_blueprint_id(id)?;
+    let dir = user_dir(app)?.join(id);
+    if !dir.join("manifest.json").is_file() {
+        return Err(format!("User blueprint not found: {id}"));
+    }
+    Ok(dir)
+}
+
+/// Load a Blueprint manifest by list id (see [`get_detail`]).
 pub(crate) fn load_manifest(
     app: &AppHandle,
     blueprint_id: &str,
 ) -> Result<(PathBuf, ManifestFile), String> {
-    validate_blueprint_id(blueprint_id)?;
-    // User first, then Official.
-    let candidates = [
-        user_dir(app).ok().map(|d| d.join(blueprint_id)),
-        official_dir(app).ok().map(|d| d.join(blueprint_id)),
-    ];
-    for dir in candidates.into_iter().flatten() {
-        let manifest_path = dir.join("manifest.json");
-        if !manifest_path.is_file() {
+    let found = locate(app, blueprint_id)?;
+    Ok((found.dir, found.manifest))
+}
+
+/// A Blueprint found on disk, with the side it came from.
+pub(crate) struct Located {
+    pub(crate) dir: PathBuf,
+    pub(crate) manifest: ManifestFile,
+    /// `"user"` | `"official"`
+    pub(crate) source: &'static str,
+}
+
+fn locate(app: &AppHandle, blueprint_id: &str) -> Result<Located, String> {
+    let user = user_dir(app).ok();
+    let official = official_dir(app).ok();
+    locate_in(user.as_deref(), official.as_deref(), blueprint_id)
+}
+
+/// Find a Blueprint by list id: Mine first, then Official; `official@<id>` only looks
+/// at Official. A folder whose manifest fails [`read_manifest`] is skipped exactly like
+/// the list skips it, so a plain id falls through to the Official copy the list shows.
+pub(crate) fn locate_in(
+    user: Option<&Path>,
+    official: Option<&Path>,
+    blueprint_id: &str,
+) -> Result<Located, String> {
+    let (id, official_only) = split_ref(blueprint_id);
+    validate_blueprint_id(id)?;
+    let user = if official_only { None } else { user };
+    let mut first_error = None;
+    for (root, source) in [(user, "user"), (official, "official")] {
+        let Some(root) = root else { continue };
+        let dir = root.join(id);
+        if !dir.join("manifest.json").is_file() {
             continue;
         }
-        let raw = fs::read_to_string(&manifest_path).map_err(|e| e.to_string())?;
-        let manifest: ManifestFile = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-        if manifest.id != blueprint_id {
-            return Err(format!(
-                "manifest id '{}' does not match folder '{}'",
-                manifest.id, blueprint_id
-            ));
+        match read_manifest(&dir, id) {
+            Ok(manifest) => {
+                return Ok(Located {
+                    dir,
+                    manifest,
+                    source,
+                })
+            }
+            Err(e) => {
+                first_error.get_or_insert(e);
+            }
         }
-        return Ok((dir, manifest));
     }
-    Err(format!("Blueprint not found: {blueprint_id}"))
+    Err(first_error.unwrap_or_else(|| format!("Blueprint not found: {blueprint_id}")))
 }
 
-fn official_has_id(app: &AppHandle, blueprint_id: &str) -> bool {
-    official_dir(app)
-        .map(|d| d.join(blueprint_id).join("manifest.json").is_file())
-        .unwrap_or(false)
+/// Read and check `<dir>/manifest.json` for the Blueprint folder `id`. The list and every
+/// load use this one check, so a pack the list shows can always be opened, run and deleted.
+///
+/// # Errors
+/// The id is not a valid folder name or is a `_template`, the manifest can't be read or
+/// parsed, its id doesn't match the folder, or it has no `arch` (not a recipe Blueprint).
+pub(crate) fn read_manifest(dir: &Path, id: &str) -> Result<ManifestFile, String> {
+    validate_blueprint_id(id)?;
+    if id.starts_with('_') {
+        return Err(format!("'{id}' is a template folder, not a Blueprint"));
+    }
+    let raw = fs::read_to_string(dir.join("manifest.json"))
+        .map_err(|e| format!("Blueprint '{id}': could not read manifest.json ({e})"))?;
+    let manifest: ManifestFile = serde_json::from_str(&raw)
+        .map_err(|e| format!("Blueprint '{id}': invalid manifest.json ({e})"))?;
+    if manifest.id != id {
+        return Err(format!(
+            "manifest id '{}' does not match folder '{id}'",
+            manifest.id
+        ));
+    }
+    if manifest.arch.trim().is_empty() {
+        return Err(format!(
+            "Blueprint '{id}' is missing arch - only recipe blueprints are supported"
+        ));
+    }
+    Ok(manifest)
 }
 
-/// Save a user recipe blueprint. Never writes to Official. Rejects Official id collisions.
+/// Save a user recipe blueprint. Never writes to Official, and never starts a Mine copy of
+/// an Official id (an existing Mine pack stays editable; see `save_target`).
 /// With `create_new`, also refuses any id already used by another pack (ignoring case),
 /// so saving a new blueprint never overwrites an existing one.
 /// Does not write `controls` or `workflow.api.json` - UI controls are synthesized from `arch`.
@@ -179,8 +226,17 @@ pub fn save_user_blueprint(
     let dir = save_target(&user, official.as_deref(), id, create_new)?;
     let mut models = models;
     for model in &mut models {
-        // Creator packs always ship downloadable model URLs.
-        validate_model_paths(model)?;
+        if create_new {
+            // New Creator packs always ship downloadable model URLs.
+            validate_model_paths(model)?;
+        } else {
+            // An edit may send back a local-only model (no URL) that was hand-added to
+            // the pack: keep it as it is instead of refusing the whole save.
+            validate_model_paths_allow_empty_url(model)?;
+            if model.url.trim().is_empty() {
+                continue;
+            }
+        }
         // Resolve provider pages (CivitAI, …) so filename matches the real file.
         if let Ok(resolved) = providers::resolve(&model.url) {
             if let Some(name) = resolved.filename.filter(|n| !n.is_empty()) {
@@ -197,7 +253,9 @@ pub fn save_user_blueprint(
         model.gated = download::url_is_gated(&model.url);
     }
 
-    let manifest = serde_json::json!({
+    // Editing replaces only these keys; anything else in the saved manifest (hand-added
+    // fields) is kept by `write_manifest`.
+    let mut manifest = serde_json::json!({
         "id": id,
         "name": name.trim(),
         "category": if category.trim().is_empty() { "image" } else { category.trim() },
@@ -210,8 +268,10 @@ pub fn save_user_blueprint(
         "capabilities": capabilities,
         "defaults": defaults,
         "models": models,
-        "customNodes": [],
     });
+    if create_new {
+        manifest["customNodes"] = serde_json::json!([]);
+    }
     user_packs::write_manifest("Blueprint", &dir, &manifest, create_new)?;
 
     // Remove legacy workflow file if present from an older save.
@@ -224,8 +284,9 @@ pub fn save_user_blueprint(
     Ok(dir)
 }
 
-/// Folder a user blueprint save writes to. Official ids are always refused; a new
-/// blueprint (`create_new`) also refuses any id already in use, ignoring case.
+/// Folder a user blueprint save writes to. A new blueprint (`create_new`) refuses any id
+/// already in use, ignoring case. An edit saves its Mine pack in place, even when a later
+/// Official Blueprint took the same id; it may not start a Mine copy of an Official id.
 fn save_target(
     user: &Path,
     official: Option<&Path>,
@@ -234,7 +295,9 @@ fn save_target(
 ) -> Result<PathBuf, String> {
     if create_new {
         user_packs::ensure_new_id("Blueprint", id, user, official)?;
-    } else if official.is_some_and(|d| d.join(id).join("manifest.json").is_file()) {
+    } else if !user.join(id).join("manifest.json").is_file()
+        && official.is_some_and(|d| d.join(id).join("manifest.json").is_file())
+    {
         return Err(format!(
             "id '{id}' is reserved by an Official blueprint - choose another id"
         ));
@@ -297,6 +360,47 @@ mod tests {
         let dir = save_target(&user, Some(&official), "my-flux", false).unwrap();
         assert_eq!(dir, user.join("my-flux"));
         assert!(save_target(&user, Some(&official), "z-image-turbo", false).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mine_pack_stays_editable_after_an_official_one_takes_its_id() {
+        let root = temp_root("bp-save-shadowed");
+        let (user, official) = (root.join("user"), root.join("official"));
+        add_pack(&user, "flux-dev");
+        // An app update ships an Official Blueprint with the same id.
+        add_pack(&official, "flux-dev");
+
+        let dir = save_target(&user, Some(&official), "flux-dev", false).unwrap();
+        assert_eq!(dir, user.join("flux-dev"));
+        // Still no way to create a new pack with that id.
+        assert!(save_target(&user, Some(&official), "flux-dev", true).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn official_ref_only_loads_the_official_copy() {
+        let root = temp_root("bp-locate-ref");
+        let (user, official) = (root.join("user"), root.join("official"));
+        for (side, name) in [(&user, "Mine"), (&official, "Official")] {
+            let dir = side.join("flux-dev");
+            fs::create_dir_all(&dir).unwrap();
+            let manifest = serde_json::json!({
+                "id": "flux-dev", "name": name, "category": "image",
+                "runtime": "comfyui", "arch": "flux",
+            });
+            fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
+        }
+
+        let mine = locate_in(Some(&user), Some(&official), "flux-dev").unwrap();
+        assert_eq!((mine.source, mine.manifest.name.as_str()), ("user", "Mine"));
+        let theirs = locate_in(Some(&user), Some(&official), "official@flux-dev").unwrap();
+        assert_eq!(
+            (theirs.source, theirs.manifest.name.as_str()),
+            ("official", "Official")
+        );
+        assert!(locate_in(Some(&user), Some(&official), "official@../x").is_err());
+        assert!(locate_in(Some(&user), Some(&official), "missing").is_err());
         let _ = fs::remove_dir_all(&root);
     }
 }

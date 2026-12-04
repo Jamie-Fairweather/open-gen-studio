@@ -1,10 +1,70 @@
 import { describe, expect, it } from "vitest"
-import type { ArchDef } from "@/lib/creator-arches"
+import { ARCHES, type ArchDef } from "@/lib/creator-arches"
 import {
+  defaultsForSave,
   draftsForArch,
   filenameFromUrl,
   needsProviderResolve,
+  splitSavedModels,
 } from "./recipe-form-helpers"
+
+describe("splitSavedModels", () => {
+  it("fills each slot with the first model of its role and keeps the rest", () => {
+    const zImage = ARCHES.find((a) => a.id === "z-image")!
+    const model = (role: string, filename: string) => ({
+      role,
+      filename,
+      path: "p",
+      ready: false,
+    })
+    const { bySlot, extras } = splitSavedModels(zImage, [
+      model("unet", "first.safetensors"),
+      model("unet", "second.safetensors"),
+      model("vae", "vae.safetensors"),
+      model("upscaler", "4x.pth"),
+    ])
+    expect(bySlot.get("unet")?.filename).toBe("first.safetensors")
+    expect(bySlot.get("vae")?.filename).toBe("vae.safetensors")
+    expect(bySlot.has("text_encoder")).toBe(false)
+    expect(extras.map((m) => m.filename)).toEqual([
+      "second.safetensors",
+      "4x.pth",
+    ])
+  })
+})
+
+describe("defaultsForSave", () => {
+  const cfgArch = ARCHES.find((a) => !a.usesGuidance)!
+  const guidanceArch = ARCHES.find((a) => a.usesGuidance)!
+  const edited = { steps: 12, cfg: 4.5, guidance: 2.5 }
+
+  it("uses arch defaults for a new pack", () => {
+    expect(defaultsForSave(cfgArch, null, edited)).toMatchObject({
+      width: cfgArch.defaults.width,
+      height: cfgArch.defaults.height,
+      seed: 0,
+      steps: 12,
+      cfg: 4.5,
+    })
+    expect(defaultsForSave(guidanceArch, null, edited)).toMatchObject({
+      steps: 12,
+      guidance: 2.5,
+      cfg: 1,
+    })
+  })
+
+  it("keeps saved values the form does not edit, but form values win", () => {
+    const saved = { width: 640, height: 960, seed: 7, steps: 50, extra: true }
+    expect(defaultsForSave(cfgArch, saved, edited)).toMatchObject({
+      width: 640,
+      height: 960,
+      seed: 7,
+      extra: true,
+      steps: 12,
+      cfg: 4.5,
+    })
+  })
+})
 
 describe("filenameFromUrl", () => {
   it("takes the last path segment and strips query/hash", () => {

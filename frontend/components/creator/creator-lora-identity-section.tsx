@@ -1,46 +1,48 @@
 "use client"
 
-import type { Dispatch, SetStateAction } from "react"
 import {
   CreatorThumbnailField,
   type PendingThumbnail,
 } from "./creator-thumbnail-field"
 import { Input } from "@/components/ui/input"
-import { clearUserLoraThumbnail, setUserLoraThumbnail } from "@/lib/host"
-import { notifySuccess } from "@/lib/notify"
 
-/** Props for the Creator LoRA identity fields (name, id, thumbnail). */
+/** Props for the Creator LoRA identity fields (name, id, trigger words, thumbnail). */
 export type CreatorLoraIdentitySectionProps = {
   editing: boolean
-  editLoraId?: string | null
   busy: boolean
   loadingEdit: boolean
+  /** Saved thumbnail to show; null once the user removed it (applies on Save). */
   thumbnailPath: string | null
   pendingThumb: PendingThumbnail | null
-  setPendingThumb: Dispatch<SetStateAction<PendingThumbnail | null>>
-  setThumbnailPath: (path: string | null) => void
+  /** Keep the picked image in the form; it is written on Save. */
+  onPickThumbnail: (next: PendingThumbnail) => void
+  /** Drop the image; a saved one is removed on Save. */
+  onClearThumbnail: () => void
   name: string
   setName: (name: string) => void
   id: string
   setIdTouched: (touched: boolean) => void
   setIdManual: (id: string) => void
+  triggerWords: string
+  setTriggerWords: (text: string) => void
 }
 
-/** Pack name, id, and thumbnail — id is locked while editing. */
+/** Pack name, id, trigger words and thumbnail — id is locked while editing. */
 export function CreatorLoraIdentitySection({
   editing,
-  editLoraId = null,
   busy,
   loadingEdit,
   thumbnailPath,
   pendingThumb,
-  setPendingThumb,
-  setThumbnailPath,
+  onPickThumbnail,
+  onClearThumbnail,
   name,
   setName,
   id,
   setIdTouched,
   setIdManual,
+  triggerWords,
+  setTriggerWords,
 }: CreatorLoraIdentitySectionProps) {
   return (
     <section className="space-y-3">
@@ -55,37 +57,8 @@ export function CreatorLoraIdentitySection({
           savedPath={thumbnailPath}
           pending={pendingThumb}
           disabled={busy || loadingEdit}
-          onPick={async (next) => {
-            setPendingThumb((prev) => {
-              if (prev) URL.revokeObjectURL(prev.previewUrl)
-              return null
-            })
-            if (editing && editLoraId) {
-              const path = await setUserLoraThumbnail(
-                editLoraId,
-                next.bytes,
-                next.ext
-              )
-              URL.revokeObjectURL(next.previewUrl)
-              setThumbnailPath(path)
-              notifySuccess("Thumbnail updated")
-              return
-            }
-            setPendingThumb(next)
-          }}
-          onClear={async () => {
-            setPendingThumb((prev) => {
-              if (prev) URL.revokeObjectURL(prev.previewUrl)
-              return null
-            })
-            if (editing && editLoraId && thumbnailPath) {
-              await clearUserLoraThumbnail(editLoraId)
-              setThumbnailPath(null)
-              notifySuccess("Thumbnail removed")
-            } else {
-              setThumbnailPath(null)
-            }
-          }}
+          onPick={onPickThumbnail}
+          onClear={onClearThumbnail}
         />
       </div>
       <Input
@@ -103,6 +76,13 @@ export function CreatorLoraIdentitySection({
           setIdManual(e.target.value)
         }}
         className="font-mono text-sm"
+      />
+      <Input
+        placeholder="Trigger words, separated by commas (optional)"
+        aria-label="Trigger words"
+        value={triggerWords}
+        disabled={loadingEdit}
+        onChange={(e) => setTriggerWords(e.target.value)}
       />
     </section>
   )

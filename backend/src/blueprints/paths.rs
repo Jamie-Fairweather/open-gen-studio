@@ -65,6 +65,29 @@ pub(crate) fn validate_blueprint_id(blueprint_id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Prefix that picks the Official copy of a Blueprint whose id a Mine pack also uses.
+///
+/// A plain id finds the Mine pack first (so history and saved selections made before an
+/// app update added the Official one keep pointing at the user's pack). The list gives the
+/// shadowed Official copy the id `official@<id>` so both can be shown, picked and run.
+/// `@` is never part of a real id, and it is safe in file names (gallery images are
+/// named after the Blueprint).
+const OFFICIAL_REF_PREFIX: &str = "official@";
+
+/// The reference that always means the Official copy of `id`.
+pub(crate) fn official_ref(id: &str) -> String {
+    format!("{OFFICIAL_REF_PREFIX}{id}")
+}
+
+/// Split a Blueprint reference into the folder id and whether only the Official
+/// copy may be used (`official@<id>`).
+pub(crate) fn split_ref(blueprint_ref: &str) -> (&str, bool) {
+    match blueprint_ref.strip_prefix(OFFICIAL_REF_PREFIX) {
+        Some(id) => (id, true),
+        None => (blueprint_ref, false),
+    }
+}
+
 pub fn open_user_blueprints_dir(app: &AppHandle) -> Result<String, String> {
     let dir = user_dir(app)?;
     open_dir_in_os(&dir)?;

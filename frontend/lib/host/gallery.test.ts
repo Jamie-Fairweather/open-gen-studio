@@ -49,9 +49,11 @@ import {
   addGalleryItem,
   copyGalleryImageToClipboard,
   deleteGalleryItem,
+  bumpPackThumbnails,
   galleryItemCategory,
   gallerySrc,
   listGallery,
+  packThumbnailSrc,
   parseGalleryRecipe,
   revealGalleryItem,
 } from "./gallery"
@@ -154,6 +156,19 @@ describe("galleryItemCategory", () => {
     expect(
       galleryItemCategory(item({ path: "p.png", metadataJson: "{}" }))
     ).toBe("image")
+  })
+})
+
+describe("packThumbnailSrc", () => {
+  it("adds a cache-buster that changes after every thumbnail write", () => {
+    const before = packThumbnailSrc("/pack/thumbnail.png")
+    expect(before).toMatch(/^asset:\/\/\/pack\/thumbnail\.png\?v=.+$/)
+    expect(packThumbnailSrc("/pack/thumbnail.png")).toBe(before)
+
+    bumpPackThumbnails()
+    const after = packThumbnailSrc("/pack/thumbnail.png")
+    expect(after).not.toBe(before)
+    expect(after.startsWith("asset:///pack/thumbnail.png?v=")).toBe(true)
   })
 })
 

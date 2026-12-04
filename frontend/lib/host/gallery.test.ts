@@ -20,6 +20,12 @@ const listGalleryBlueprintsCmd = vi.fn<Commands["listGalleryBlueprints"]>(
 const exportGalleryItemsCmd = vi.fn<Commands["exportGalleryItems"]>(
   async () => null
 )
+const saveGalleryItemAsCmd = vi.fn<Commands["saveGalleryItemAs"]>(
+  async () => "C:/Pictures/fox.png"
+)
+const startGalleryDragCmd = vi.fn<Commands["startGalleryDrag"]>(
+  async () => null
+)
 const revealGalleryItemCmd = vi.fn<Commands["revealGalleryItem"]>(
   async () => "/gallery"
 )
@@ -40,6 +46,8 @@ vi.mock("@/lib/generated/bindings", () => ({
       setGalleryFavoriteCmd(ids, favorite),
     listGalleryBlueprints: () => listGalleryBlueprintsCmd(),
     exportGalleryItems: (ids: string[]) => exportGalleryItemsCmd(ids),
+    saveGalleryItemAs: (id: string) => saveGalleryItemAsCmd(id),
+    startGalleryDrag: (ids: string[]) => startGalleryDragCmd(ids),
     revealGalleryItem: (id: string | null) => revealGalleryItemCmd(id),
     copyGalleryImageToClipboard: (id: string) =>
       copyGalleryImageToClipboardCmd(id),
@@ -58,6 +66,8 @@ import {
   packThumbnailSrc,
   parseGalleryRecipe,
   revealGalleryItem,
+  saveGalleryItemAs,
+  startGalleryDrag,
   setGalleryFavorite,
 } from "./gallery"
 
@@ -254,6 +264,10 @@ describe("gallery host wrappers", () => {
     expect(listGalleryBlueprintsCmd).toHaveBeenCalled()
     await expect(exportGalleryItems(["a"])).resolves.toBeNull()
     expect(exportGalleryItemsCmd).toHaveBeenCalledWith(["a"])
+    await expect(saveGalleryItemAs("a")).resolves.toBe("C:/Pictures/fox.png")
+    expect(saveGalleryItemAsCmd).toHaveBeenCalledWith("a")
+    await expect(startGalleryDrag(["a", "b"])).resolves.toBeUndefined()
+    expect(startGalleryDragCmd).toHaveBeenCalledWith(["a", "b"])
     await revealGalleryItem()
     expect(revealGalleryItemCmd).toHaveBeenCalledWith(null)
     await revealGalleryItem("x")

@@ -2,6 +2,7 @@ use super::state::AppState;
 use super::util::run_blocking;
 use crate::blueprints::{open_path_in_os, path_for_asset_protocol};
 use crate::db::{GalleryBlueprint, GalleryFilter, GalleryItem, PageCursor};
+use crate::gallery_export::{self, ExportBody};
 use crate::generate::{self, ensure_under_gallery};
 use crate::ipc::{GalleryDeleted, GalleryExport, GalleryPage, GalleryUpdated};
 use std::collections::HashSet;
@@ -271,7 +272,8 @@ pub async fn list_gallery_blueprints(app: AppHandle) -> Result<Vec<GalleryBluepr
 
 /// Copy the gallery images in `ids` (full resolution, as saved) into a folder the user
 /// picks. `None` when the picker is cancelled. Nothing in that folder is overwritten: a
-/// name already there gets ` (2)`, ` (3)` … added.
+/// name already there gets ` (2)`, ` (3)` … added. PNG copies get the prompt and settings
+/// as A1111-style `parameters` text unless Settings turned that off.
 #[tauri::command]
 #[specta::specta]
 pub async fn export_gallery_items(
@@ -303,25 +305,46 @@ fn pick_export_folder(app: &AppHandle) -> Result<Option<PathBuf>, String> {
     rx.recv().map_err(|e| e.to_string())
 }
 
+/// A gallery file to copy out, with the `parameters` text its copy gets (if any).
+type ExportSource = (PathBuf, Option<String>);
+
+/// Each id's gallery file (checked to be inside the gallery) and the `parameters` text its
+/// copy gets, or why it can't be copied. One DB lock for the lot.
+fn export_sources(
+    app: &AppHandle,
+    state: &AppState,
+    ids: &[String],
+) -> Result<Vec<Result<ExportSource, String>>, String> {
+    let (items, with_parameters) = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let items = ids
+            .iter()
+            .map(|id| Ok((id.clone(), db.get_gallery_item(id)?)))
+            .collect::<Result<Vec<_>, String>>()?;
+        (items, gallery_export::parameters_enabled(&db))
+    };
+    Ok(items
+        .into_iter()
+        .map(|(id, item)| {
+            let item = item.ok_or_else(|| format!("gallery item not found: {id}"))?;
+            let src = ensure_under_gallery(app, Path::new(&item.path))?;
+            Ok((src, gallery_export::parameters_for(&item, with_parameters)))
+        })
+        .collect())
+}
+
 fn export_to(
     app: &AppHandle,
     state: &AppState,
     ids: &[String],
     folder: &Path,
 ) -> Result<GalleryExport, String> {
-    let items: Vec<(String, Option<GalleryItem>)> = {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        ids.iter()
-            .map(|id| Ok((id.clone(), db.get_gallery_item(id)?)))
-            .collect::<Result<_, String>>()?
-    };
     let mut exported = 0;
     let mut failed = Vec::new();
-    for (id, item) in items {
-        let copied = item
-            .ok_or_else(|| format!("gallery item not found: {id}"))
-            .and_then(|item| ensure_under_gallery(app, Path::new(&item.path)))
-            .and_then(|src| copy_without_overwrite(&src, folder).map_err(|e| e.to_string()));
+    for source in export_sources(app, state, ids)? {
+        let copied = source.and_then(|(src, parameters)| {
+            copy_without_overwrite(&src, folder, parameters.as_deref()).map_err(|e| e.to_string())
+        });
         match copied {
             Ok(_) => exported += 1,
             Err(e) => failed.push(e),
@@ -335,9 +358,14 @@ fn export_to(
 }
 
 /// Copy `src` into `folder` under its own name, or `name (2).ext`, `name (3).ext` … when
-/// that is taken. The new file is created exclusively, so an existing file is never
-/// overwritten, even one that appears mid-export. Returns where the copy went.
-fn copy_without_overwrite(src: &Path, folder: &Path) -> std::io::Result<PathBuf> {
+/// that is taken, adding `parameters` to a PNG (see [`ExportBody`]). The new file is
+/// created exclusively, so an existing file is never overwritten, even one that appears
+/// mid-export. Returns where the copy went.
+fn copy_without_overwrite(
+    src: &Path,
+    folder: &Path,
+    parameters: Option<&str>,
+) -> std::io::Result<PathBuf> {
     let name = src
         .file_name()
         .ok_or_else(|| std::io::Error::other(format!("not a file: {}", src.display())))?;
@@ -349,7 +377,7 @@ fn copy_without_overwrite(src: &Path, folder: &Path) -> std::io::Result<PathBuf>
         .extension()
         .map(|e| format!(".{}", e.to_string_lossy()))
         .unwrap_or_default();
-    let mut source = fs::File::open(src)?;
+    let mut source = ExportBody::open(src, parameters)?;
     for n in 1..=COPY_NAME_TRIES {
         let dest = if n == 1 {
             folder.join(name)
@@ -362,7 +390,7 @@ fn copy_without_overwrite(src: &Path, folder: &Path) -> std::io::Result<PathBuf>
             .open(&dest)
         {
             Ok(mut out) => {
-                if let Err(e) = std::io::copy(&mut source, &mut out) {
+                if let Err(e) = source.write_to(&mut out) {
                     drop(out);
                     let _ = fs::remove_file(&dest);
                     return Err(e);
@@ -384,6 +412,141 @@ fn copy_without_overwrite(src: &Path, folder: &Path) -> std::io::Result<PathBuf>
 
 /// How many `name (n)` copies [`copy_without_overwrite`] tries before giving up.
 const COPY_NAME_TRIES: u32 = 10_000;
+
+/// Save a copy of one gallery image wherever the user picks in a Save dialog, under any
+/// name (the dialog asks before replacing a file). Returns where it went, or `None` when
+/// the dialog is cancelled. A PNG gets the prompt and settings as A1111-style
+/// `parameters` text unless Settings turned that off.
+#[tauri::command]
+#[specta::specta]
+pub async fn save_gallery_item_as(app: AppHandle, id: String) -> Result<Option<String>, String> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        let (src, parameters) = export_sources(&app, &state, std::slice::from_ref(&id))?
+            .pop()
+            .ok_or_else(|| format!("gallery item not found: {id}"))??;
+        let Some(dest) = pick_save_path(&app, &src)? else {
+            return Ok(None);
+        };
+        gallery_export::save_copy_as(&src, &dest, parameters.as_deref())
+            .map_err(|e| e.to_string())?;
+        Ok(Some(dest.to_string_lossy().into_owned()))
+    })
+    .await
+}
+
+/// Show the Save dialog on the main thread, starting in Pictures with `src`'s name and
+/// type, and wait for the answer. Call it from a worker thread, never the main one.
+fn pick_save_path(app: &AppHandle, src: &Path) -> Result<Option<PathBuf>, String> {
+    let start = app.path().picture_dir().ok();
+    let name = src
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let ext = src
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase());
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        let mut dialog = rfd::FileDialog::new()
+            .set_title("Save image as")
+            .set_file_name(name);
+        if let Some(ext) = ext {
+            dialog = dialog.add_filter(format!("{} image", ext.to_ascii_uppercase()), &[ext]);
+        }
+        if let Some(dir) = start {
+            dialog = dialog.set_directory(dir);
+        }
+        let _ = tx.send(dialog.save_file());
+    })
+    .map_err(|e| e.to_string())?;
+    rx.recv().map_err(|e| e.to_string())
+}
+
+/// Drag the gallery images in `ids` out of the window to Explorer, the desktop or another
+/// app, as files. Call it from a tile's `dragstart` (with the webview's own drag cancelled)
+/// while the mouse button is still down; it returns once the images are dropped or the
+/// drag is cancelled.
+///
+/// Only gallery files can be dragged, and only as a copy, so a drop never takes an image
+/// out of the gallery. A PNG that gets the prompt and settings (see [`gallery_export`])
+/// is dragged as a copy holding them, written under `tmp/drag-out/` in the data folder.
+#[tauri::command]
+#[specta::specta]
+pub async fn start_gallery_drag(
+    app: AppHandle,
+    window: tauri::Window,
+    ids: Vec<String>,
+) -> Result<(), String> {
+    let worker = app.clone();
+    let (files, icon) = run_blocking(move || {
+        let state = worker.state::<AppState>();
+        let sources = export_sources(&worker, &state, &ids)?
+            .into_iter()
+            .collect::<Result<Vec<_>, String>>()?;
+        let Some((first, _)) = sources.first() else {
+            return Err("no images to drag".into());
+        };
+        let icon =
+            drag_icon_for(&worker, &state, &ids[0]).or_else(|| gallery_export::drag_icon(first));
+        let drag_root = crate::app_paths::app_data_dir(&worker)?
+            .join("tmp")
+            .join("drag-out");
+        let files = gallery_export::drag_files(&sources, &drag_root).map_err(|e| e.to_string())?;
+        Ok((files, icon))
+    })
+    .await?;
+
+    // The OS drag loop runs on the window's own (main) thread until the drop.
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        let _ = tx.send(start_native_drag(&window, files, icon));
+    })
+    .map_err(|e| e.to_string())?;
+    run_blocking(move || rx.recv().map_err(|e| e.to_string())?).await
+}
+
+/// The drag picture made from `id`'s thumbnail, when it has one in `previews/`.
+fn drag_icon_for(app: &AppHandle, state: &AppState, id: &str) -> Option<Vec<u8>> {
+    let thumb = {
+        let db = state.db.lock().ok()?;
+        PathBuf::from(db.get_gallery_item(id).ok()??.thumbnail_path?)
+    };
+    // A row can't point the app at a file outside the thumbnails folder.
+    if !inside_roots(&thumb, &[generate::thumbnails_dir(app).ok()?]) {
+        return None;
+    }
+    gallery_export::drag_icon(&thumb)
+}
+
+/// Start the OS drag of `files` (copy only) with `icon` (PNG bytes) under the cursor, else
+/// the first file. Blocks until the drop or cancel; call it on the main thread.
+fn start_native_drag(
+    window: &tauri::Window,
+    files: Vec<PathBuf>,
+    icon: Option<Vec<u8>>,
+) -> Result<(), String> {
+    let icon = match icon {
+        Some(bytes) => drag::Image::Raw(bytes),
+        None => drag::Image::File(files.first().cloned().unwrap_or_default()),
+    };
+    let options = drag::Options {
+        mode: drag::DragMode::Copy,
+        ..Default::default()
+    };
+    #[cfg(target_os = "linux")]
+    let target = window.gtk_window().map_err(|e| e.to_string())?;
+    #[cfg(not(target_os = "linux"))]
+    let target = window.clone();
+    drag::start_drag(
+        &target,
+        drag::DragItem::Files(files),
+        icon,
+        |_, _| {},
+        options,
+    )
+    .map_err(|e| format!("couldn't start the drag: {e}"))
+}
 
 /// Reveal a gallery file in the OS file manager, or open the gallery folder.
 #[tauri::command]
@@ -626,8 +789,8 @@ mod tests {
         fs::create_dir_all(&out).unwrap();
         fs::write(out.join("img.png"), b"theirs").unwrap();
 
-        let second = copy_without_overwrite(&src, &out).unwrap();
-        let third = copy_without_overwrite(&src, &out).unwrap();
+        let second = copy_without_overwrite(&src, &out, None).unwrap();
+        let third = copy_without_overwrite(&src, &out, None).unwrap();
 
         assert_eq!(second, out.join("img (2).png"));
         assert_eq!(third, out.join("img (3).png"));
@@ -648,22 +811,52 @@ mod tests {
         fs::create_dir_all(&out).unwrap();
 
         assert_eq!(
-            copy_without_overwrite(&png, &out).unwrap(),
+            copy_without_overwrite(&png, &out, None).unwrap(),
             out.join("castle.png")
         );
         assert_eq!(
-            copy_without_overwrite(&bare, &out).unwrap(),
+            copy_without_overwrite(&bare, &out, None).unwrap(),
             out.join("render")
         );
         assert_eq!(
-            copy_without_overwrite(&bare, &out).unwrap(),
+            copy_without_overwrite(&bare, &out, None).unwrap(),
             out.join("render (2)")
         );
-        assert!(copy_without_overwrite(&dir.join("missing.png"), &out).is_err());
+        assert!(copy_without_overwrite(&dir.join("missing.png"), &out, None).is_err());
         assert!(
             !out.join("missing.png").exists(),
             "a failed copy leaves no file"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn exported_pngs_carry_the_parameters_and_the_gallery_copy_does_not() {
+        use crate::gallery_export::{text_chunks, tiny_png};
+        let (dir, roots) = temp_data_dir();
+        let src = roots[0].join("2026-12-04").join("fox.png");
+        fs::write(&src, tiny_png()).unwrap();
+        let out = dir.join("export");
+        fs::create_dir_all(&out).unwrap();
+        fs::write(out.join("fox.png"), b"theirs").unwrap();
+
+        let copy = copy_without_overwrite(&src, &out, Some("a fox\nSeed: 1")).unwrap();
+
+        assert_eq!(copy, out.join("fox (2).png"));
+        assert_eq!(
+            text_chunks(&fs::read(&copy).unwrap()),
+            vec![(
+                "tEXt".to_string(),
+                "parameters".to_string(),
+                "a fox\nSeed: 1".to_string()
+            )]
+        );
+        assert_eq!(
+            fs::read(&src).unwrap(),
+            tiny_png(),
+            "the gallery file is untouched"
+        );
+        assert_eq!(fs::read(out.join("fox.png")).unwrap(), b"theirs");
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -3,6 +3,7 @@
 import {
   CheckIcon,
   ClipboardIcon,
+  DownloadIcon,
   FolderDownIcon,
   FolderOpenIcon,
   ImageIcon,
@@ -90,6 +91,14 @@ type GalleryPanelProps = {
   onDeleteMany?: (ids: string[]) => void
   /** Copy the picked images to a folder the user chooses. */
   onExport?: (ids: string[]) => void | Promise<void>
+  /** Save one image under a name and folder the user chooses. Pass a stable function. */
+  onSaveAs?: (id: string) => void | Promise<void>
+  /**
+   * Drag images out of the app as files. Called from the tile's `dragstart` (the webview's
+   * own drag is cancelled) with the picked images when the dragged tile is one of them,
+   * else just that image. Pass a stable function.
+   */
+  onDragOut?: (ids: string[]) => void | Promise<void>
 }
 
 type GalleryTileProps = {
@@ -118,6 +127,9 @@ type GalleryTileProps = {
   onReuseSettings: (item: GalleryItem) => void
   onImageToPrompt?: (item: GalleryItem) => void
   onUpscale?: (item: GalleryItem) => void
+  onSaveAs?: (id: string) => void | Promise<void>
+  /** Start dragging this tile (and the picks with it) out of the app. */
+  onDragOut?: (id: string) => void
 }
 
 /** Grid columns; arrow Up and Down move by this many cells. */
@@ -180,6 +192,8 @@ const GalleryTile = memo(function GalleryTile({
   onReuseSettings,
   onImageToPrompt,
   onUpscale,
+  onSaveAs,
+  onDragOut,
 }: GalleryTileProps) {
   const src = gallerySrc(item.thumbnailPath || item.path)
   // Only the roving tile's actions take Tab stops; the rest stay one click away.
@@ -204,6 +218,16 @@ const GalleryTile = memo(function GalleryTile({
         aria-label={label}
         aria-current={selected ? "true" : undefined}
         aria-keyshortcuts="Delete"
+        // The OS drag (files, for Explorer and other apps) replaces the webview's own.
+        draggable={onDragOut ? true : undefined}
+        onDragStart={
+          onDragOut
+            ? (e) => {
+                e.preventDefault()
+                onDragOut(item.id)
+              }
+            : undefined
+        }
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
@@ -289,6 +313,21 @@ const GalleryTile = memo(function GalleryTile({
             <ClipboardIcon />
           </Button>
         </WithTooltip>
+        {onSaveAs ? (
+          <WithTooltip label="Save as…">
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="default"
+              className="rounded-md shadow-md"
+              tabIndex={actionTabIndex}
+              onClick={() => void onSaveAs(item.id)}
+              aria-label="Save as"
+            >
+              <DownloadIcon />
+            </Button>
+          </WithTooltip>
+        ) : null}
         {onImageToPrompt ? (
           <WithTooltip label="Image to Prompt">
             <Button
@@ -521,9 +560,10 @@ function PickAction({
 }
 
 /**
- * Right-rail gallery: search and filters, select, reuse, copy, favourite, delete, and an
- * optional Live follow tile. Several images can be picked (the Select button, Ctrl/Cmd or
- * Shift click, Ctrl+A) for a bulk favourite, export or delete.
+ * Right-rail gallery: search and filters, select, reuse, copy, save as, favourite, delete,
+ * and an optional Live follow tile. Tiles drag out to Explorer and other apps as files.
+ * Several images can be picked (the Select button, Ctrl/Cmd or Shift click, Ctrl+A) for a
+ * bulk favourite, export, drag-out or delete.
  * Only the rows near the viewport mount, and older pages load as the end comes into view.
  * The grid is one Tab stop (roving focus): arrows move through it, Delete deletes.
  */
@@ -553,6 +593,8 @@ export function GalleryPanel({
   onFavorite,
   onDeleteMany,
   onExport,
+  onSaveAs,
+  onDragOut,
 }: GalleryPanelProps) {
   const live = showLive && onSelectLive ? 1 : 0
   const cellCount = items.length + live
@@ -617,6 +659,18 @@ export function GalleryPanel({
       })
     },
     [picking, canPick, items, onSelect]
+  )
+
+  // Dragging a picked tile takes every pick along; any other tile goes alone.
+  const onTileDragOut = useCallback(
+    (id: string) => {
+      if (!onDragOut) return
+      const ids = picks.has(id)
+        ? items.filter((item) => picks.has(item.id)).map((item) => item.id)
+        : [id]
+      void onDragOut(ids)
+    },
+    [onDragOut, picks, items]
   )
 
   const filtered = isGalleryFiltered(filter)
@@ -751,6 +805,8 @@ export function GalleryPanel({
         onReuseSettings={onReuseSettings}
         onImageToPrompt={onImageToPrompt}
         onUpscale={onUpscale}
+        onSaveAs={onSaveAs}
+        onDragOut={onDragOut ? onTileDragOut : undefined}
       />
     )
   }

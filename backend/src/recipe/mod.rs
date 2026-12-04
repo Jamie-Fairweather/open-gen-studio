@@ -27,7 +27,7 @@ pub use controls::synthetic_controls;
 pub(crate) use controls::{check_values, SEED_MAX};
 pub use defaults::{typescript_defaults_consts, ArchDefaults};
 pub use profile::{arch_profile, loras_compatible, typescript_profiles_const, ArchProfile};
-pub(crate) use values::value_f64;
+pub(crate) use values::{value_f64, value_i64};
 
 use arch::{
     compile_checkpoint, compile_chroma, compile_flux, compile_flux2, compile_ideogram4,

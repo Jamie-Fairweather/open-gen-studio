@@ -9,7 +9,9 @@ import {
   listGallery,
   parseGalleryRecipe,
   revealGalleryItem,
+  saveGalleryItemAs,
   setGalleryFavorite,
+  startGalleryDrag,
   upscaleGalleryImage,
   type GalleryItem,
   type PageCursor,
@@ -157,6 +159,10 @@ export type GallerySlice = {
   ) => Promise<void>
   /** Ask for a folder and copy the images into it at full resolution. */
   handleExportGalleryItems: (ids: string[]) => Promise<void>
+  /** Ask where to save one image (name and folder) and write a full-resolution copy there. */
+  handleSaveGalleryItemAs: (id: string) => Promise<void>
+  /** Drag images out of the app as files; call from `dragstart` while the button is down. */
+  handleDragOutGalleryItems: (ids: string[]) => Promise<void>
   /** Show the image on stage in the file manager; the gallery folder while Live shows. */
   handleRevealGalleryItem: () => Promise<void>
   /**
@@ -489,6 +495,29 @@ export const createGallerySlice: StateCreator<
       })
     } catch (e) {
       notifyHostError(e, "Export failed")
+    }
+  },
+
+  handleSaveGalleryItemAs: async (id) => {
+    try {
+      const path = await saveGalleryItemAs(id)
+      if (path) notifySuccess("Image saved", path)
+    } catch (e) {
+      notifyHostError(e, "Couldn't save the image")
+    }
+  },
+
+  handleDragOutGalleryItems: async (ids) => {
+    if (ids.length === 0) return
+    try {
+      await startGalleryDrag(ids)
+    } catch (e) {
+      notifyHostError(
+        e,
+        ids.length === 1
+          ? "Couldn't drag the image out"
+          : "Couldn't drag the images out"
+      )
     }
   },
 

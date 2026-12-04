@@ -42,6 +42,10 @@ pub enum SettingKey {
     /// (or no row) leaves it on.
     #[serde(rename = "notify_when_done")]
     NotifyWhenDone,
+    /// `0` stops Export, Save as and drag-out from writing the prompt and settings into
+    /// PNG copies (A1111-style `parameters` text); anything else (or no row) writes them.
+    #[serde(rename = "export_parameters")]
+    ExportParameters,
 }
 
 impl SettingKey {
@@ -58,6 +62,7 @@ impl SettingKey {
         Self::FirstRunComplete,
         Self::HfTermsAccepted,
         Self::NotifyWhenDone,
+        Self::ExportParameters,
     ];
 
     /// The `settings.key` this setting is stored under (the same text the screens send).
@@ -73,6 +78,7 @@ impl SettingKey {
             Self::FirstRunComplete => "first_run_complete",
             Self::HfTermsAccepted => "hf_gated_terms_accepted",
             Self::NotifyWhenDone => "notify_when_done",
+            Self::ExportParameters => "export_parameters",
         }
     }
 }

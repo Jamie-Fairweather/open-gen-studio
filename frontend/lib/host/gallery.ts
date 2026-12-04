@@ -187,6 +187,23 @@ export async function exportGalleryItems(
   return commands.exportGalleryItems(ids)
 }
 
+/**
+ * Ask where to save one image (a Save dialog) and write a copy there via
+ * `save_gallery_item_as`. Resolves to the path it went to, or null when the user cancels.
+ */
+export async function saveGalleryItemAs(id: string): Promise<string | null> {
+  return commands.saveGalleryItemAs(id)
+}
+
+/**
+ * Hand gallery images to the OS as a drag of files (to Explorer or another app) via
+ * `start_gallery_drag`. Call it from `dragstart` after `preventDefault()`, while the mouse
+ * button is still down; it settles once the images are dropped or the drag is cancelled.
+ */
+export async function startGalleryDrag(ids: string[]): Promise<void> {
+  await commands.startGalleryDrag(ids)
+}
+
 /** Reveal a gallery file, or open the gallery folder when `id` is null/undefined. */
 export async function revealGalleryItem(id?: string | null): Promise<string> {
   return commands.revealGalleryItem(id ?? null)

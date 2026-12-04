@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
-import { render, screen } from "@testing-library/react"
+import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import type { LoraPack } from "@/lib/host"
+import { listBrokenLoras, type LoraPack } from "@/lib/host"
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
@@ -408,5 +408,98 @@ describe("LoraPickerDialog", () => {
     )
     expect(screen.queryByText("Downloading")).toBeNull()
     expect(screen.queryByText("Queued")).toBeNull()
+  })
+
+  it("lists Mine and Official packs that share an id as two cards", async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
+    render(
+      <LoraPickerDialog
+        open
+        onOpenChange={() => {}}
+        packs={[
+          pack({ id: "detail", name: "Detail", source: "user" }),
+          pack({ id: "official@detail", name: "Detail", source: "official" }),
+        ]}
+        arch="flux"
+        selectedIds={["official@detail"]}
+        onSelect={onSelect}
+        onInstall={() => {}}
+        onUninstall={() => {}}
+      />
+    )
+    expect(screen.getAllByText("Detail")).toHaveLength(2)
+    expect(screen.getByText("Mine")).toBeTruthy()
+    expect(screen.getByText("Official")).toBeTruthy()
+    // Only the Official copy is on the stack; adding the other picks the Mine id.
+    expect(screen.getByText("In stack")).toBeTruthy()
+    await user.click(screen.getByRole("button", { name: /^Add$/i }))
+    expect(onSelect).toHaveBeenCalledWith("detail")
+  })
+
+  it("shows packs that can't load with the reason", async () => {
+    const user = userEvent.setup()
+    vi.mocked(listBrokenLoras).mockResolvedValue([
+      {
+        folder: "old-style",
+        source: "user",
+        reason: "LoRA 'old-style': invalid manifest.json (expected value)",
+      },
+      {
+        folder: "renamed",
+        source: "official",
+        reason: "LoRA manifest id 'old' does not match folder 'renamed'",
+      },
+    ])
+    render(
+      <LoraPickerDialog
+        open
+        onOpenChange={() => {}}
+        packs={[]}
+        arch="flux"
+        onSelect={() => {}}
+        onInstall={() => {}}
+        onUninstall={() => {}}
+      />
+    )
+    const section = await screen.findByRole("region", {
+      name: "LoRA packs that can't load",
+    })
+    expect(screen.getByText(/No LoRA packs for flux/)).toBeTruthy()
+    expect(within(section).getByText("old-style")).toBeTruthy()
+    expect(within(section).getByText(/invalid manifest.json/)).toBeTruthy()
+    expect(within(section).getByText("Mine")).toBeTruthy()
+    expect(within(section).getByText("renamed")).toBeTruthy()
+    expect(within(section).getByText("Official")).toBeTruthy()
+
+    // Search narrows them like the cards.
+    await user.type(
+      screen.getByRole("textbox", { name: "Search LoRAs" }),
+      "does not match"
+    )
+    expect(within(section).queryByText("old-style")).toBeNull()
+    expect(within(section).getByText("renamed")).toBeTruthy()
+    vi.mocked(listBrokenLoras).mockResolvedValue([])
+  })
+
+  it("asks for broken packs only while open, and again when the list reloads", async () => {
+    vi.mocked(listBrokenLoras).mockClear()
+    const props = {
+      onOpenChange: () => {},
+      onSelect: () => {},
+      onInstall: () => {},
+      onUninstall: () => {},
+    }
+    const view = render(<LoraPickerDialog {...props} open={false} packs={[]} />)
+    expect(listBrokenLoras).not.toHaveBeenCalled()
+    view.rerender(<LoraPickerDialog {...props} open packs={[]} />)
+    await waitFor(() => expect(listBrokenLoras).toHaveBeenCalledTimes(1))
+    view.rerender(
+      <LoraPickerDialog {...props} open packs={[pack({ id: "new" })]} />
+    )
+    await waitFor(() => expect(listBrokenLoras).toHaveBeenCalledTimes(2))
+    expect(
+      screen.queryByRole("region", { name: "LoRA packs that can't load" })
+    ).toBeNull()
   })
 })

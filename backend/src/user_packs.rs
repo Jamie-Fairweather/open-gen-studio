@@ -11,6 +11,30 @@ use std::path::Path;
 /// Longest id the Creator offers; matches the frontend `slugify` cap.
 const MAX_ID_LEN: usize = 64;
 
+/// Prefix that picks the Official copy of a pack (Blueprint or LoRA) whose id a Mine
+/// pack also uses.
+///
+/// A plain id finds the Mine pack first (so history and saved selections made before an
+/// app update added the Official one keep pointing at the user's pack). The list gives the
+/// shadowed Official copy the id `official@<id>` so both can be shown, picked and run.
+/// `@` is never part of a real id, and it is safe in file names (gallery images are
+/// named after the Blueprint).
+const OFFICIAL_REF_PREFIX: &str = "official@";
+
+/// The reference that always means the Official copy of `id`.
+pub(crate) fn official_ref(id: &str) -> String {
+    format!("{OFFICIAL_REF_PREFIX}{id}")
+}
+
+/// Split a pack reference into the folder id and whether only the Official copy may be
+/// used (`official@<id>`).
+pub(crate) fn split_ref(pack_ref: &str) -> (&str, bool) {
+    match pack_ref.strip_prefix(OFFICIAL_REF_PREFIX) {
+        Some(id) => (id, true),
+        None => (pack_ref, false),
+    }
+}
+
 /// Check that `id` is a valid id for a brand-new pack: lowercase letters, numbers,
 /// hyphen and underscore, starting with a letter or number, at most 64 characters.
 ///
@@ -34,7 +58,9 @@ pub(crate) fn validate_new_id(kind: &str, id: &str) -> Result<(), String> {
 
 /// Make sure a new pack can take `id`: it must be valid and not used by any pack in
 /// `user_dir` or `official_dir`, ignoring letter case. The error names a free id
-/// to use instead, such as `my-flux-2`.
+/// to use instead, such as `my-flux-2`. The Creator reads that id back out of the
+/// message (`suggestedIdFromError` in `pack-id.ts`) to offer it as a one-click fix, so
+/// keep the `such as '<id>'` wording.
 pub(crate) fn ensure_new_id(
     kind: &str,
     id: &str,

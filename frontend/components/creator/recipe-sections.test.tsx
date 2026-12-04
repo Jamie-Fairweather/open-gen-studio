@@ -82,6 +82,36 @@ describe("recipe sections", () => {
     vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
   })
 
+  it("identity offers the suggested free id outside the Id label", async () => {
+    const onUseSuggestedId = vi.fn()
+    render(
+      <RecipeIdentitySection
+        editing={false}
+        busy={false}
+        loadingEdit={false}
+        thumbnailPath={null}
+        pendingThumb={null}
+        onPickThumbnail={vi.fn()}
+        onClearThumbnail={vi.fn()}
+        name="My Flux"
+        setName={vi.fn()}
+        id="my-flux"
+        setIdTouched={vi.fn()}
+        setIdManual={vi.fn()}
+        idSuggestion={{ taken: "my-flux", suggestion: "my-flux-2" }}
+        onUseSuggestedId={onUseSuggestedId}
+        archId="z-image"
+        applyArch={vi.fn()}
+        description=""
+        setDescription={vi.fn()}
+      />
+    )
+    const use = screen.getByRole("button", { name: "Use my-flux-2" })
+    expect(use.closest("label")).toBeNull()
+    await userEvent.click(use)
+    expect(onUseSuggestedId).toHaveBeenCalledTimes(1)
+  })
+
   it("identity pick/clear only update the form, never disk", async () => {
     const onPickThumbnail = vi.fn()
     const onClearThumbnail = vi.fn()

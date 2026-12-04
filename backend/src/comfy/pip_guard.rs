@@ -9,6 +9,9 @@
 //! 1. [`super::paths::stage_requirements_for_pip`] comments out portable-owned lines,
 //! 2. pip gets `-c` [`PipConstraints`] pinning those packages to the portable's versions,
 //! 3. [`verify_torch_cuda`] proves `torch.cuda.is_available()` afterwards on NVIDIA.
+//!
+//! And every such run goes through [`run_pip_install`], which stops ComfyUI first and keeps
+//! pip's output for the error.
 
 use crate::gpu::PortableKind;
 use crate::pins::{COMFY_PINNED_VERSION, PIP_CONSTRAINTS_FILE, PORTABLE_OWNED_PACKAGES};
@@ -58,6 +61,59 @@ impl PipConstraints {
     /// Record that a deps step finished under these constraints.
     pub fn write_marker(&self, marker: &Path) -> Result<(), String> {
         fs::write(marker, self.marker_value()).map_err(|e| e.to_string())
+    }
+}
+
+/// Lines of pip's output kept in an error message. The app log gets all of it.
+const PIP_ERROR_LINES: usize = 20;
+
+/// Run `pip install <args>` with the portable's Python to install `what`'s packages (e.g.
+/// "SUPIR"), with ComfyUI stopped for the whole run ([`super::supervisor::stop_for_pip`]).
+/// pip (and what it started) is killed when the job is paused or cancelled.
+///
+/// # Errors
+/// ComfyUI couldn't be stopped, pip couldn't run or was stopped, or pip failed. A failure
+/// ends with the last lines pip printed; the app log has its whole output.
+pub fn run_pip_install(
+    app: &AppHandle,
+    root: &Path,
+    what: &str,
+    args: &[&str],
+) -> Result<(), String> {
+    let _comfy_stopped = super::supervisor::stop_for_pip(app)?;
+    let mut cmd = super::paths::command_portable_python(root)?;
+    cmd.args(["-s", "-m", "pip", "install", "--disable-pip-version-check"])
+        .args(args);
+    let output = crate::download::run_output(&mut cmd);
+    // Even a failed or stopped run may have changed packages. Nothing should have started
+    // ComfyUI meanwhile, but if anything did, the next job restarts it.
+    super::process::mark_nodes_changed();
+    let output = output.map_err(|e| format!("failed to run pip for {what}: {e}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    log::error!(
+        "pip install for {what} failed ({}):\n{stdout}\n{stderr}",
+        output.status
+    );
+    Err(pip_failure_message(what, &stdout, &stderr))
+}
+
+/// The error for a failed pip run: the end of what it printed, where pip says why.
+fn pip_failure_message(what: &str, stdout: &str, stderr: &str) -> String {
+    // pip writes the reason (`ERROR: …`) to stderr; stdout only has the progress before it.
+    let detail = if stderr.trim().is_empty() {
+        stdout
+    } else {
+        stderr
+    };
+    let tail = crate::diagnostics::last_lines(detail.trim(), PIP_ERROR_LINES);
+    if tail.is_empty() {
+        format!("pip could not install the Python packages for {what} (it printed nothing)")
+    } else {
+        format!("pip could not install the Python packages for {what}:\n{tail}")
     }
 }
 
@@ -321,6 +377,25 @@ fn constraints_from_dist_infos<'a>(
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn a_pip_failure_keeps_the_end_of_what_pip_said() {
+        let stderr: String = (1..=30).map(|i| format!("line {i}\n")).collect();
+        let message = pip_failure_message("SUPIR", "Collecting x\n", &stderr);
+        assert!(message.starts_with("pip could not install the Python packages for SUPIR:\n"));
+        assert!(message.ends_with("line 30"), "{message}");
+        assert!(message.contains("line 11\n"));
+        assert!(!message.contains("line 10\n"), "only the last lines");
+
+        // Nothing on stderr: stdout is all there is.
+        let message = pip_failure_message("QwenVL", "ERROR: no matching dist\n", "  ");
+        assert!(message.ends_with(":\nERROR: no matching dist"), "{message}");
+
+        assert_eq!(
+            pip_failure_message("QwenVL", "", ""),
+            "pip could not install the Python packages for QwenVL (it printed nothing)"
+        );
+    }
 
     const CUDA_VERSION_PY: &str = "from typing import Optional\n\n\
 __all__ = ['__version__', 'debug', 'cuda', 'git_version', 'hip', 'xpu']\n\

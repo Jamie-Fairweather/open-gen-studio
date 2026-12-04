@@ -195,10 +195,7 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
         DownloadStepKind::Pip => {
             let action = spec.get("action").and_then(|v| v.as_str()).unwrap_or("");
             match action {
-                "qwenvl_deps" => {
-                    let _ = prompt_tools::install_qwenvl_python_deps(app)?;
-                    Ok(())
-                }
+                "qwenvl_deps" => prompt_tools::install_qwenvl_python_deps(app),
                 "supir_deps" => upscale::prepare_supir(app),
                 other => Err(format!("unknown pip action: {other}")),
             }

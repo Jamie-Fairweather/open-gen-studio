@@ -27,5 +27,6 @@ pub use lane::{
     has_running_job, is_running, running_kind, set_hold, wait_for_running_job, CancelToken,
     LaneHold,
 };
+pub use runner::on_job_thread;
 pub use summary::label_for_job_cached;
 pub use worker::start_worker;

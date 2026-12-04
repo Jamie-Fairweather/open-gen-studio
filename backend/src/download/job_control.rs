@@ -15,7 +15,7 @@ use crate::process_cmd;
 use std::cell::RefCell;
 use std::fmt;
 use std::io;
-use std::process::{Command, ExitStatus, Output};
+use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -197,18 +197,8 @@ pub fn classify(err: StepError) -> StepError {
     current_control().classify(err)
 }
 
-/// Run `cmd` like [`Command::status`], killing it (and what it started) when the current
-/// job is paused or cancelled. For pip, git and other long install commands.
-///
-/// # Errors
-/// A spawn / wait failure, or [`io::ErrorKind::Interrupted`] when the job was stopped.
-pub fn run_status(cmd: &mut Command) -> io::Result<ExitStatus> {
-    let control = current_control();
-    process_cmd::status_until(cmd, &|| control.stop_requested())
-}
-
 /// Run `cmd` like [`Command::output`], killing it (and what it started) when the current
-/// job is paused or cancelled.
+/// job is paused or cancelled. For pip, git and other long install commands.
 ///
 /// # Errors
 /// A spawn / wait failure, or [`io::ErrorKind::Interrupted`] when the job was stopped.

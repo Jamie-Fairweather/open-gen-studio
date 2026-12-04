@@ -86,10 +86,15 @@ pub(crate) fn install_custom_nodes(app: &AppHandle, nodes: &[CustomNodeDep]) -> 
     })?;
     let custom_dir = portable.join("ComfyUI").join("custom_nodes");
     fs::create_dir_all(&custom_dir).map_err(|e| e.to_string())?;
-    install_custom_nodes_in(&custom_dir, nodes)
+    if install_custom_nodes_in(&custom_dir, nodes)? {
+        // A running ComfyUI loads them only after a restart.
+        comfy::mark_nodes_changed();
+    }
+    Ok(())
 }
 
-/// Clone each of `nodes` into `custom_dir/<name>` at its pinned commit.
+/// Clone each of `nodes` into `custom_dir/<name>` at its pinned commit. Returns true when
+/// anything was cloned.
 ///
 /// A folder already at the pin is left alone. One the app installed at another pin is
 /// replaced. One the app did not install (no pin marker), at any other commit, is never
@@ -101,7 +106,8 @@ pub(crate) fn install_custom_nodes(app: &AppHandle, nodes: &[CustomNodeDep]) -> 
 pub(crate) fn install_custom_nodes_in(
     custom_dir: &Path,
     nodes: &[CustomNodeDep],
-) -> Result<(), String> {
+) -> Result<bool, String> {
+    let mut cloned = false;
     for node in nodes {
         download::checkpoint()?;
         check_custom_node(node)?;
@@ -118,10 +124,11 @@ pub(crate) fn install_custom_nodes_in(
                 ));
             }
         }
+        cloned = true;
         upscale::install_at_commit_from_git(&node.repo, &node.commit, &dest)
             .map_err(|e| format!("custom node {}: {e}", node.name))?;
     }
-    Ok(())
+    Ok(cloned)
 }
 
 /// `model`'s file relative to the models folder, refused when its `path` or `filename`
@@ -258,7 +265,8 @@ mod tests {
         fs::write(dest.join(NODE_PIN_MARKER), COMMIT).unwrap();
         fs::write(dest.join("keep.py"), "mine").unwrap();
 
-        install_custom_nodes_in(&root, &[node("node")]).unwrap();
+        let cloned = install_custom_nodes_in(&root, &[node("node")]).unwrap();
+        assert!(!cloned, "nothing new for ComfyUI to load");
         assert_eq!(fs::read_to_string(dest.join("keep.py")).unwrap(), "mine");
         let _ = fs::remove_dir_all(&root);
     }

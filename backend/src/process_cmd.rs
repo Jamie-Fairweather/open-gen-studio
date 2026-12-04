@@ -82,19 +82,6 @@ pub fn output_until_timed(
     supervised_output(cmd, Some(Instant::now() + timeout), stop)
 }
 
-/// Like [`Command::status`], but kills the child (and what it started) as soon as `stop()`
-/// returns true.
-///
-/// # Errors
-/// A spawn / wait failure, or [`io::ErrorKind::Interrupted`] when `stop()` ended the run.
-pub fn status_until(cmd: &mut Command, stop: &dyn Fn() -> bool) -> io::Result<ExitStatus> {
-    if stop() {
-        return Err(stopped());
-    }
-    let mut child = cmd.spawn()?;
-    wait_supervised(&mut child, None, stop)
-}
-
 fn supervised_output(
     cmd: &mut Command,
     deadline: Option<Instant>,
@@ -291,25 +278,17 @@ mod tests {
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::Arc;
 
-        for capture in [false, true] {
-            let stop = Arc::new(AtomicBool::new(false));
-            let flip = stop.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(300));
-                flip.store(true, Ordering::SeqCst);
-            });
-            let started = Instant::now();
-            let should_stop = || stop.load(Ordering::SeqCst);
-            let mut cmd = slow_child();
-            cmd.stdout(Stdio::null());
-            let err = if capture {
-                output_until(&mut cmd, &should_stop).unwrap_err()
-            } else {
-                status_until(&mut cmd, &should_stop).unwrap_err()
-            };
-            assert_eq!(err.kind(), io::ErrorKind::Interrupted);
-            assert!(started.elapsed() < Duration::from_secs(10));
-        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let flip = stop.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            flip.store(true, Ordering::SeqCst);
+        });
+        let started = Instant::now();
+        let should_stop = || stop.load(Ordering::SeqCst);
+        let err = output_until(&mut slow_child(), &should_stop).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     #[test]
@@ -324,7 +303,7 @@ mod tests {
     #[test]
     fn already_stopped_never_spawns() {
         let mut cmd = new("this-program-does-not-exist-ogs");
-        let err = status_until(&mut cmd, &|| true).unwrap_err();
+        let err = output_until(&mut cmd, &|| true).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::Interrupted, "{err}");
     }
 

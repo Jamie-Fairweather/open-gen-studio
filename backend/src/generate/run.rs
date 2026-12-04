@@ -1,7 +1,8 @@
 use crate::blueprints;
+use crate::comfy::supervisor::StartReason;
 use crate::comfy::{self, ProcessState};
 use crate::db::{Db, GalleryItem, Job, RuntimeInstall};
-use crate::generate::api::{cancel_prompt, download_view, queue_prompt};
+use crate::generate::api::{cancel_prompt, check_nodes_loaded, download_view, queue_prompt};
 use crate::generate::gallery::{
     gallery_day_dir, next_gallery_dest, remove_comfy_output, write_gallery_thumbnail,
 };
@@ -92,21 +93,32 @@ pub fn resolve_random_seeds(values: &mut HashMap<String, Value>) -> bool {
     true
 }
 
-/// Install every managed custom-node pack the compiled graph needs into the
-/// same portable tree `start` loads. Returns true when a pack was missing
-/// (Comfy must restart to register the new `class_type`).
-fn ensure_workflow_extensions(app: &AppHandle, workflow: &Value) -> Result<bool, String> {
-    let mut changed = false;
+/// Install every managed custom-node pack the compiled graph needs (Ultimate SD Upscale when
+/// the toggle is on, SUPIR) into the same portable tree ComfyUI loads. This is the only place
+/// a generate installs nodes. Each install marks ComfyUI for a restart, so
+/// [`comfy::supervisor::ensure_running`] restarts it before the graph is submitted.
+fn ensure_workflow_extensions(
+    app: &AppHandle,
+    job_id: &str,
+    workflow: &Value,
+) -> Result<(), String> {
     for id in crate::pins::managed_pin_ids_for_workflow(workflow) {
-        if !crate::upscale::managed_node_at_pin(app, id) {
-            changed = true;
+        let ready = match id {
+            "supir" => crate::upscale::supir_ready(app),
+            _ => crate::upscale::managed_node_at_pin(app, id),
+        };
+        if ready {
+            continue;
         }
+        let label = crate::pins::node_pin(id).map_or(id, |pin| pin.label);
+        let _ =
+            JobProgress::new(job_id, JobStage::Upscale, format!("Installing {label}…")).emit(app);
         match id {
             "supir" => crate::upscale::ensure_supir_custom_node(app)?,
             _ => crate::upscale::ensure_pinned_node(app, id)?,
         }
     }
-    Ok(changed)
+    Ok(())
 }
 
 /// Error when `values` sends LoRAs to a Blueprint that does not take them.
@@ -186,27 +198,7 @@ pub fn run_generate(
         if manifest.capabilities.loras {
             crate::loras::resolve_stack_for_generate(app, &manifest.arch, &mut values)?;
         }
-        if values.get("upscale").is_some() {
-            let usdu = values
-                .get("upscale")
-                .and_then(|v| v.get("usdu"))
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            let model_id = values
-                .get("upscale")
-                .and_then(|v| v.get("modelId"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            let is_supir = model_id.starts_with("supir-");
-            if is_supir {
-                let _ = JobProgress::new(&job.id, JobStage::Upscale, "Ensuring SUPIR…").emit(app);
-                crate::upscale::ensure_supir_custom_node(app)?;
-            } else if usdu {
-                let _ =
-                    JobProgress::new(&job.id, JobStage::Upscale, "Ensuring Ultimate SD Upscale…")
-                        .emit(app);
-                crate::upscale::ensure_usdu_custom_node(app)?;
-            }
+        if values.contains_key("upscale") {
             crate::upscale::resolve_for_generate(app, &mut values)?;
         }
         let mut workflow = crate::recipe::compile(&manifest, &values)?;
@@ -217,34 +209,25 @@ pub fn run_generate(
 
     // Node installs (git, pip, downloads) run under the job's control and stop on Pause or
     // Cancel; this check covers the gap before ComfyUI is started or reloaded.
-    let extensions_changed = ensure_workflow_extensions(app, &workflow)?;
+    ensure_workflow_extensions(app, &job.id, &workflow)?;
     if cancel.stop_requested() {
         return Err("cancelled".into());
     }
 
     // Only the ComfyUI we spawned counts; any other server (e.g. the user's own on 8188) is
-    // never sent jobs or photos.
-    let port = match comfy::healthy_port(processes)? {
-        None => {
-            let _ = JobProgress::new(&job.id, JobStage::Start, "Starting runtime…").emit(app);
-            comfy::supervisor::ensure_running(app, db, processes, runtime)?
-        }
-        Some(_) if extensions_changed => {
-            let _ = JobProgress::new(
-                &job.id,
-                JobStage::Start,
-                "Reloading runtime for extensions…",
-            )
-            .emit(app);
-            // A restart gets a fresh port.
-            comfy::supervisor::restart(app, db, processes, runtime)?
-        }
-        Some(port) => port,
-    };
+    // never sent jobs or photos. It restarts here when nodes were installed since it started.
+    let port = comfy::supervisor::ensure_running(app, db, processes, runtime, |reason| {
+        let message = match reason {
+            StartReason::NotRunning => "Starting runtime…",
+            StartReason::NodesChanged => "Restarting runtime to load new nodes…",
+        };
+        let _ = JobProgress::new(&job.id, JobStage::Start, message).emit(app);
+    })?;
 
     if cancel.stop_requested() {
         return Err("cancelled".into());
     }
+    check_nodes_loaded(port, &workflow)?;
 
     let client_id = Uuid::new_v4().to_string();
     // Subscribe before /prompt so Comfy routes progress + latent previews here.

@@ -14,12 +14,11 @@ pub use compile::{check_installed, parse_upscale_opts, resolve_for_generate};
 pub(crate) use nodes::{dir_at_commit, install_at_commit_from_git};
 #[allow(unused_imports)]
 pub use nodes::{
-    ensure_pinned_custom_node, ensure_pinned_node, ensure_supir_custom_node,
-    ensure_usdu_custom_node, managed_node_at_pin, managed_nodes_pin_status, prepare_supir,
-    supir_installed, supir_ready, usdu_at_pin, usdu_installed,
+    ensure_pinned_custom_node, ensure_pinned_node, ensure_supir_custom_node, managed_node_at_pin,
+    managed_nodes_pin_status, prepare_supir, supir_ready, usdu_at_pin,
 };
 #[allow(unused_imports)]
 pub use types::{
     UpscaleCompileOpts, UpscaleKind, UpscaleModelInfo, UpscaleProgress, UpscaleRequest,
-    DEFAULT_UPSCALE_ID, SUPIR_NODE_NAME, SUPIR_SDXL_FILENAME, USDU_NODE_NAME,
+    DEFAULT_UPSCALE_ID, SUPIR_NODE_NAME, SUPIR_SDXL_FILENAME,
 };

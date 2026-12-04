@@ -61,12 +61,24 @@ fn not_installed_at_begin(before: Option<RuntimeInstallState>) -> Option<bool> {
 /// also deletes the portable downloads it no longer needs.
 pub(crate) fn finish(app: &AppHandle, outcome: Outcome<'_>) {
     let done = matches!(outcome, Outcome::Done);
+    // Released even if settling the row panics (the worker catches it): a hold left behind
+    // would keep every studio job waiting until the app restarts.
+    let hold = ReleaseInstallHold;
     if let Some(row) = settle(app, outcome) {
         let _ = RuntimeUpdated(row).emit(app);
     }
-    gpu_jobs::set_hold(LaneHold::Install, false);
+    drop(hold);
     if done {
         comfy::remove_stale_portable_archives(app);
+    }
+}
+
+/// Releases the GPU lane's [`LaneHold::Install`] when dropped, also during a panic.
+struct ReleaseInstallHold;
+
+impl Drop for ReleaseInstallHold {
+    fn drop(&mut self) {
+        gpu_jobs::set_hold(LaneHold::Install, false);
     }
 }
 

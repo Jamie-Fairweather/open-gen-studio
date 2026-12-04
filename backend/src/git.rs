@@ -100,6 +100,8 @@ fn run(
     }
     cmd.args(args);
     let out = download::run_output_timed(&mut cmd, timeout).map_err(|e| match e.kind() {
+        // Stopped by the job's Pause or Cancel (or a data-folder move): say so, typed.
+        io::ErrorKind::Interrupted if download::stop_reason(&e).is_some() => e.to_string(),
         io::ErrorKind::NotFound => "git is not installed".to_string(),
         io::ErrorKind::TimedOut => format!(
             "git {verb} timed out after {} minutes",

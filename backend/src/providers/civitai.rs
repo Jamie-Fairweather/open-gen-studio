@@ -1,6 +1,6 @@
 use super::http::{self, ClientUse};
-use super::{ProviderKind, ResolvedModelUrl};
-use crate::recipe::RecipeArch;
+use super::{ProviderKind, ResolvedModelUrl, VersionFit};
+use crate::recipe::{loras_compatible, RecipeArch};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::HashMap;
@@ -135,6 +135,8 @@ struct ModelVersionEntry {
     published_at: Option<String>,
     download_url: Option<String>,
     files: Option<Vec<VersionFile>>,
+    /// The version's trigger words, as its author listed them.
+    trained_words: Option<Vec<String>>,
 }
 
 /// One downloadable file suggested for a RecipeArch (latest published version).
@@ -149,6 +151,9 @@ pub struct CivitaiExpandedVariant {
     pub version_name: String,
     pub version_id: u64,
     pub published_at: Option<String>,
+    /// The trigger words CivitAI lists for this version (its `trainedWords`): trimmed, with
+    /// blanks and repeats dropped. Empty when it lists none.
+    pub trigger_words: Vec<String>,
 }
 
 /// Expand a CivitAI model page into latest-per-architecture download rows.
@@ -167,13 +172,13 @@ pub struct CivitaiLoraExpand {
 /// filename.
 ///
 /// A link that names a version (`?modelVersionId=` or `/api/download/models/<id>`) is used
-/// as it is. A bare model page means "the newest version": with `arch`, the newest version
-/// built for that architecture, so a page never resolves to a file for another base model.
+/// as it is. A bare model page means "the newest version that `fit` allows", so a page
+/// never resolves to a file for a base model it can't run on.
 ///
 /// # Errors
 /// The URL is not a model page or version link, CivitAI answers with an error (its HTTP
-/// status and what to do about it are passed through), or no version fits `arch`.
-pub fn resolve(url: &str, arch: Option<RecipeArch>) -> Result<ResolvedModelUrl, String> {
+/// status and what to do about it are passed through), or no version fits.
+pub fn resolve(url: &str, fit: VersionFit) -> Result<ResolvedModelUrl, String> {
     let version_id = match parse_version_id(url)? {
         Some(id) => id,
         None => {
@@ -186,7 +191,7 @@ pub fn resolve(url: &str, arch: Option<RecipeArch>) -> Result<ResolvedModelUrl, 
             pick_version(
                 model_id,
                 model.model_versions.as_deref().unwrap_or(&[]),
-                arch,
+                fit,
             )?
         }
     };
@@ -309,20 +314,32 @@ fn pick_file<'a>(files: &'a [VersionFile], query: &FileQuery) -> Option<&'a Vers
         .or_else(|| files.first())
 }
 
-/// The version a bare model page means: the first listed (CivitAI lists newest first),
-/// limited to versions built for `arch` when one is given.
+/// The version a bare model page means: the first listed (CivitAI lists newest first) that
+/// `fit` allows. For a LoRA, a version built for its own arch wins over a newer one built
+/// for another arch of its family, as a pack's own variant does at generate time.
 fn pick_version(
     model_id: u64,
     versions: &[ModelVersionEntry],
-    arch: Option<RecipeArch>,
+    fit: VersionFit,
 ) -> Result<u64, String> {
     let Some(first) = versions.first() else {
         return Err(format!("CivitAI model {model_id} has no versions"));
     };
-    let Some(arch) = arch else {
-        return Ok(first.id);
+    let (arch, family) = match fit {
+        VersionFit::Newest => return Ok(first.id),
+        VersionFit::Model(arch) => (arch, false),
+        VersionFit::Lora(arch) => (arch, true),
     };
-    if let Some(v) = versions.iter().find(|v| version_arch(v) == Some(arch)) {
+    let own = versions.iter().find(|v| version_arch(v) == Some(arch));
+    let kin = || {
+        if !family {
+            return None;
+        }
+        versions
+            .iter()
+            .find(|v| version_arch(v).is_some_and(|lora| loras_compatible(lora, arch)))
+    };
+    if let Some(v) = own.or_else(kin) {
         return Ok(v.id);
     }
     let mut seen: Vec<&str> = versions
@@ -539,6 +556,34 @@ To fill every architecture, paste the model page link (without ?modelVersionId=â
         return Err(format!("CivitAI model {model_id} has no versions"));
     }
 
+    let (variants, skipped) = latest_per_arch(versions, origin);
+    if variants.is_empty() {
+        return Err(format!(
+            "no supported architectures found on CivitAI model {model_id}{}",
+            if skipped.is_empty() {
+                String::new()
+            } else {
+                format!(" (saw: {})", skipped.join(", "))
+            }
+        ));
+    }
+
+    Ok(CivitaiLoraExpand {
+        model_id: model.id.unwrap_or(model_id),
+        name: model.name.unwrap_or_default(),
+        model_type: model.model_type,
+        variants,
+        skipped_base_models: skipped,
+    })
+}
+
+/// The newest published version for each supported arch, sorted by arch, with its download
+/// link (on `origin`), file name and trigger words; and the base models no arch fits,
+/// sorted.
+fn latest_per_arch(
+    versions: Vec<ModelVersionEntry>,
+    origin: &str,
+) -> (Vec<CivitaiExpandedVariant>, Vec<String>) {
     let mut best: HashMap<RecipeArch, CivitaiExpandedVariant> = HashMap::new();
     let mut skipped: Vec<String> = Vec::new();
 
@@ -583,6 +628,7 @@ To fill every architecture, paste the model page link (without ?modelVersionId=â
                 version_name,
                 version_id: v.id,
                 published_at,
+                trigger_words: clean_words(v.trained_words.unwrap_or_default()),
             },
         );
     }
@@ -590,25 +636,19 @@ To fill every architecture, paste the model page link (without ?modelVersionId=â
     let mut variants: Vec<_> = best.into_values().collect();
     variants.sort_by(|a, b| a.arch.as_str().cmp(b.arch.as_str()));
     skipped.sort();
+    (variants, skipped)
+}
 
-    if variants.is_empty() {
-        return Err(format!(
-            "no supported architectures found on CivitAI model {model_id}{}",
-            if skipped.is_empty() {
-                String::new()
-            } else {
-                format!(" (saw: {})", skipped.join(", "))
-            }
-        ));
+/// Trigger words as CivitAI lists them, trimmed, without blanks or repeats.
+fn clean_words(words: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::with_capacity(words.len());
+    for word in words {
+        let word = word.trim();
+        if !word.is_empty() && !out.iter().any(|w| w == word) {
+            out.push(word.to_string());
+        }
     }
-
-    Ok(CivitaiLoraExpand {
-        model_id: model.id.unwrap_or(model_id),
-        name: model.name.unwrap_or_default(),
-        model_type: model.model_type,
-        variants,
-        skipped_base_models: skipped,
-    })
+    out
 }
 
 #[cfg(test)]
@@ -691,17 +731,98 @@ mod tests {
             version(20, "SDXL 1.0"),
             version(10, "SDXL 1.0"),
         ];
-        assert_eq!(pick_version(1, &versions, Some(RecipeArch::Sdxl)), Ok(20));
-        assert_eq!(pick_version(1, &versions, Some(RecipeArch::Flux)), Ok(30));
+        let model = |arch| VersionFit::Model(arch);
+        assert_eq!(pick_version(1, &versions, model(RecipeArch::Sdxl)), Ok(20));
+        assert_eq!(pick_version(1, &versions, model(RecipeArch::Flux)), Ok(30));
         // Without an arch, the newest version of any base model.
-        assert_eq!(pick_version(1, &versions, None), Ok(30));
+        assert_eq!(pick_version(1, &versions, VersionFit::Newest), Ok(30));
 
-        let err = pick_version(1, &versions, Some(RecipeArch::Sd15)).unwrap_err();
+        let err = pick_version(1, &versions, model(RecipeArch::Sd15)).unwrap_err();
         assert!(err.contains("no version for sd15"), "{err}");
         assert!(err.contains("Flux.1 D, SDXL 1.0"), "{err}");
         assert!(err.contains("modelVersionId"), "{err}");
 
-        assert!(pick_version(1, &[], None).is_err());
+        assert!(pick_version(1, &[], VersionFit::Newest).is_err());
+    }
+
+    #[test]
+    fn a_lora_page_pins_to_its_family_when_its_own_arch_has_no_version() {
+        let sdxl_only = [version(30, "Flux.1 D"), version(20, "SDXL 1.0")];
+        // A Pony or Illustrious LoRA loads SDXL LoRAs (the shared family table).
+        for arch in [RecipeArch::Pony, RecipeArch::Illustrious] {
+            assert_eq!(
+                pick_version(1, &sdxl_only, VersionFit::Lora(arch)),
+                Ok(20),
+                "{arch}"
+            );
+            // A model file (a checkpoint) still needs its own arch.
+            assert!(pick_version(1, &sdxl_only, VersionFit::Model(arch)).is_err());
+        }
+
+        // Its own arch wins over a newer family version.
+        let both = [version(40, "SDXL 1.0"), version(35, "Pony")];
+        assert_eq!(
+            pick_version(1, &both, VersionFit::Lora(RecipeArch::Pony)),
+            Ok(35)
+        );
+        assert_eq!(
+            pick_version(1, &both, VersionFit::Lora(RecipeArch::Illustrious)),
+            Ok(40)
+        );
+
+        // Another family never fits.
+        let err = pick_version(1, &sdxl_only, VersionFit::Lora(RecipeArch::Sd15)).unwrap_err();
+        assert!(err.contains("no version for sd15"), "{err}");
+    }
+
+    #[test]
+    fn fill_brings_each_versions_own_trigger_words() {
+        let entry = |id: u64, base: &str, at: &str, words: &[&str]| ModelVersionEntry {
+            id,
+            base_model: Some(base.into()),
+            published_at: Some(at.into()),
+            trained_words: Some(words.iter().map(|w| w.to_string()).collect()),
+            ..Default::default()
+        };
+        let versions = vec![
+            entry(
+                3,
+                "Flux.1 D",
+                "2025-03-01",
+                &["flx_style", " ", "flx_style"],
+            ),
+            entry(2, "SDXL 1.0", "2025-02-01", &[" xl_style ", "detailed"]),
+            entry(1, "SDXL 1.0", "2025-01-01", &["old_xl_word"]),
+            ModelVersionEntry {
+                id: 4,
+                base_model: Some("SD 1.5".into()),
+                ..Default::default()
+            },
+        ];
+        let (variants, skipped) = latest_per_arch(versions, "https://civitai.com");
+        assert!(skipped.is_empty());
+        let words: Vec<_> = variants
+            .iter()
+            .map(|v| (v.arch, v.version_id, v.trigger_words.clone()))
+            .collect();
+        assert_eq!(
+            words,
+            [
+                (RecipeArch::Flux, 3, vec!["flx_style".to_string()]),
+                (RecipeArch::Sd15, 4, vec![]),
+                (
+                    RecipeArch::Sdxl,
+                    2,
+                    vec!["xl_style".to_string(), "detailed".to_string()]
+                ),
+            ]
+        );
+        assert_eq!(variants[0].url, "https://civitai.com/api/download/models/3");
+
+        // The words come from CivitAI's `trainedWords` field.
+        let wire: ModelVersionEntry =
+            serde_json::from_str(r#"{"id": 5, "trainedWords": ["a_word"]}"#).unwrap();
+        assert_eq!(wire.trained_words, Some(vec!["a_word".to_string()]));
     }
 
     #[test]

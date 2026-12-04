@@ -94,15 +94,7 @@ pub fn file_link(url: &str) -> String {
         Some(s) => s.map(str::to_string).collect(),
         None => return url.to_string(),
     };
-    // `<org>/<repo>/blob/…`, or `datasets|spaces/<org>/<repo>/blob/…`.
-    let at = if matches!(
-        segments.first().map(String::as_str),
-        Some("datasets" | "spaces")
-    ) {
-        3
-    } else {
-        2
-    };
+    let at = repo_len(&segments);
     // A blob link names a revision and a file after `blob`.
     if segments.len() < at + 3 || segments[at] != "blob" {
         return url.to_string();
@@ -127,29 +119,139 @@ pub fn file_link(url: &str) -> String {
 /// commit (`bun scripts/pin-hashes.mjs` pins them).
 #[cfg(test)]
 pub(crate) fn link_names_commit(url: &str) -> bool {
-    let url = url.trim();
-    if !is_url(url) {
-        return false;
-    }
-    let Ok(parsed) = url::Url::parse(url) else {
-        return false;
-    };
-    let Some(segments) = parsed.path_segments() else {
-        return false;
-    };
-    let segments: Vec<&str> = segments.collect();
-    let at = if matches!(segments.first(), Some(&("datasets" | "spaces"))) {
+    file_link_parts(url).is_some_and(|parts| is_commit_id(parts.revision()))
+}
+
+/// How many path segments name the repo: `<org>/<repo>`, or `datasets|spaces/<org>/<repo>`.
+fn repo_len<S: AsRef<str>>(segments: &[S]) -> usize {
+    if matches!(
+        segments.first().map(AsRef::as_ref),
+        Some("datasets" | "spaces")
+    ) {
         3
     } else {
         2
-    };
-    segments.len() >= at + 3
-        && segments[at] == "resolve"
-        && segments[at + 1].len() == 40
-        && segments[at + 1]
+    }
+}
+
+/// A full commit id as Hugging Face writes it: 40 lowercase hex digits.
+fn is_commit_id(revision: &str) -> bool {
+    revision.len() == 40
+        && revision
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        && segments[at + 2..].iter().all(|s| !s.is_empty())
+}
+
+/// A Hugging Face file link (`…/<repo>/resolve/<rev>/<path>`) taken apart.
+struct FileLinkParts {
+    parsed: url::Url,
+    /// The path segments, still percent-encoded as in the link.
+    segments: Vec<String>,
+    /// Index of the revision in `segments`.
+    rev_at: usize,
+}
+
+impl FileLinkParts {
+    fn revision(&self) -> &str {
+        &self.segments[self.rev_at]
+    }
+
+    /// The repo as the Hub API names it: `models/<org>/<repo>`, `datasets/…` or `spaces/…`.
+    fn api_repo(&self) -> String {
+        let repo = self.segments[..self.rev_at - 1].join("/");
+        if self.rev_at - 1 == 2 {
+            format!("models/{repo}")
+        } else {
+            repo
+        }
+    }
+}
+
+/// `url` taken apart when it is a Hugging Face file link with a revision and a file path.
+fn file_link_parts(url: &str) -> Option<FileLinkParts> {
+    let url = url.trim();
+    if !is_url(url) {
+        return None;
+    }
+    let parsed = url::Url::parse(url).ok()?;
+    let segments: Vec<String> = parsed.path_segments()?.map(str::to_string).collect();
+    let at = repo_len(&segments);
+    let is_file_link = segments.len() >= at + 3
+        && segments[at] == "resolve"
+        && segments[at + 1..].iter().all(|s| !s.is_empty());
+    is_file_link.then_some(FileLinkParts {
+        parsed,
+        segments,
+        rev_at: at + 1,
+    })
+}
+
+/// A Hugging Face file link moved from a branch or tag (`resolve/main/…`) to the commit that
+/// revision points at now, so it keeps serving the same file, the way Official links are
+/// pinned (`bun scripts/pin-hashes.mjs`). A `/blob/` page counts as its file link.
+/// `Ok(None)` for a link that already names a commit, and for any other URL, with no
+/// network call.
+///
+/// # Errors
+/// Hugging Face could not be asked (offline, no access, no such repo or revision), or did
+/// not answer with a commit.
+pub fn commit_link(url: &str) -> Result<Option<String>, String> {
+    commit_link_with(url, fetch_commit)
+}
+
+/// [`commit_link`] with the lookup `commit_of(api_repo, revision)` passed in, so tests can
+/// stand in for Hugging Face.
+fn commit_link_with(
+    url: &str,
+    commit_of: impl FnOnce(&str, &str) -> Result<String, String>,
+) -> Result<Option<String>, String> {
+    let Some(mut parts) = file_link_parts(&file_link(url)) else {
+        return Ok(None);
+    };
+    if is_commit_id(parts.revision()) {
+        return Ok(None);
+    }
+    let commit = commit_of(&parts.api_repo(), parts.revision())?;
+    let commit = commit.trim();
+    if !is_commit_id(commit) {
+        return Err(format!(
+            "Hugging Face did not name a commit for {} (got '{commit}')",
+            parts.revision()
+        ));
+    }
+    let rev_at = parts.rev_at;
+    parts.segments[rev_at] = commit.to_string();
+    // `set_path` keeps the segments' percent escapes as they are.
+    let path = format!("/{}", parts.segments.join("/"));
+    parts.parsed.set_path(&path);
+    Ok(Some(parts.parsed.to_string()))
+}
+
+/// The commit `revision` of `api_repo` points at now, from the Hub API (with the token, so
+/// a private or gated repo answers too).
+fn fetch_commit(api_repo: &str, revision: &str) -> Result<String, String> {
+    #[derive(Deserialize)]
+    struct RevisionInfo {
+        sha: Option<String>,
+    }
+    let client = super::http::client(super::http::ClientUse::Api)?;
+    let url = format!("https://huggingface.co/api/{api_repo}/revision/{revision}");
+    let mut req = client.get(&url);
+    if let Some(auth) = auth_header() {
+        req = req.header(reqwest::header::AUTHORIZATION, auth);
+    }
+    let res = req
+        .send()
+        .map_err(|e| format!("could not reach Hugging Face: {e}"))?;
+    if !res.status().is_success() {
+        return Err(format!(
+            "Hugging Face API error HTTP {} for {api_repo} at {revision}",
+            res.status()
+        ));
+    }
+    let info: RevisionInfo = res.json().map_err(|e| e.to_string())?;
+    info.sha
+        .ok_or_else(|| format!("Hugging Face named no commit for {api_repo} at {revision}"))
 }
 
 fn gated_cache() -> &'static Mutex<HashMap<String, bool>> {
@@ -411,7 +513,7 @@ mod tests {
         assert!(!super::super::resolve_cache()
             .lock()
             .unwrap()
-            .contains_key(&(page.to_string(), None)));
+            .contains_key(&(page.to_string(), super::super::VersionFit::Newest)));
 
         // Answered later: the next resolve sees it.
         GATED_BACKOFF.forget_where(|u| u == file);
@@ -580,6 +682,73 @@ mod tests {
         for url in &unpinned {
             assert!(!link_names_commit(url), "{url}");
         }
+    }
+
+    #[test]
+    fn branch_links_move_to_the_commit_their_branch_names_now() {
+        let commit = "45d95c497444bbaebe766e1528792fc9158c0c3a";
+        let asked = std::cell::RefCell::new(Vec::new());
+        let lookup = |repo: &str, rev: &str| {
+            asked.borrow_mut().push((repo.to_string(), rev.to_string()));
+            Ok(commit.to_string())
+        };
+        let cases = [
+            (
+                "https://huggingface.co/org/repo/resolve/main/split_files/vae/ae.safetensors?download=true",
+                format!("https://huggingface.co/org/repo/resolve/{commit}/split_files/vae/ae.safetensors?download=true"),
+                ("models/org/repo", "main"),
+            ),
+            // A file page is pinned as its file link.
+            (
+                " https://huggingface.co/org/repo/blob/v1.0/model.safetensors ",
+                format!("https://huggingface.co/org/repo/resolve/{commit}/model.safetensors"),
+                ("models/org/repo", "v1.0"),
+            ),
+            (
+                "https://hf.co/datasets/org/repo/resolve/refs%2Fpr%2F3/data%20set.safetensors",
+                format!("https://hf.co/datasets/org/repo/resolve/{commit}/data%20set.safetensors"),
+                ("datasets/org/repo", "refs%2Fpr%2F3"),
+            ),
+        ];
+        for (url, want, (repo, rev)) in &cases {
+            asked.borrow_mut().clear();
+            assert_eq!(
+                commit_link_with(url, lookup).as_ref(),
+                Ok(&Some(want.clone())),
+                "{url}"
+            );
+            assert!(link_names_commit(want), "{want}");
+            assert_eq!(
+                asked.borrow().as_slice(),
+                [(repo.to_string(), rev.to_string())]
+            );
+        }
+    }
+
+    #[test]
+    fn links_that_name_a_commit_or_no_file_are_never_looked_up() {
+        let never = |_: &str, _: &str| -> Result<String, String> { panic!("no lookup expected") };
+        for url in [
+            "https://huggingface.co/org/repo/resolve/45d95c497444bbaebe766e1528792fc9158c0c3a/m.safetensors",
+            "https://huggingface.co/org/repo",
+            "https://huggingface.co/org/repo/resolve/main",
+            "https://civitai.com/api/download/models/1",
+            "https://example.com/org/repo/resolve/main/m.safetensors",
+            "",
+        ] {
+            assert_eq!(commit_link_with(url, never), Ok(None), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_failed_or_odd_commit_lookup_is_an_error() {
+        let url = "https://huggingface.co/org/repo/resolve/main/m.safetensors";
+        assert_eq!(
+            commit_link_with(url, |_, _| Err("offline".into())),
+            Err("offline".into())
+        );
+        let err = commit_link_with(url, |_, _| Ok("main".into())).unwrap_err();
+        assert!(err.contains("did not name a commit"), "{err}");
     }
 
     #[test]

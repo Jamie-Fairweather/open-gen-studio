@@ -19,9 +19,10 @@ pub(crate) use huggingface::link_names_commit as hf_link_names_commit;
 #[cfg(test)]
 pub(crate) use huggingface::remember_gated as remember_hf_gated;
 pub use huggingface::{
-    access as hf_access, cached_gated as hf_cached_gated, gated as hf_gated,
-    gated_check_due as hf_gated_check_due, load_gated_cache as load_hf_gated_cache,
-    save_gated_cache as save_hf_gated_cache, HfAccess, SETTING_HF_TOKEN,
+    access as hf_access, cached_gated as hf_cached_gated, commit_link as hf_commit_link,
+    gated as hf_gated, gated_check_due as hf_gated_check_due,
+    load_gated_cache as load_hf_gated_cache, save_gated_cache as save_hf_gated_cache, HfAccess,
+    SETTING_HF_TOKEN,
 };
 
 /// What a provider said about a token when asked who owns it.
@@ -74,8 +75,23 @@ pub fn check_token(provider: ProviderKind, token: &str) -> TokenCheck {
     }
 }
 
-/// Resolved URLs by (pasted URL, arch it was resolved for).
-type ResolveCache = HashMap<(String, Option<RecipeArch>), ResolvedModelUrl>;
+/// Resolved URLs by (pasted URL, which versions of a model page fit).
+type ResolveCache = HashMap<(String, VersionFit), ResolvedModelUrl>;
+
+/// Which versions of a CivitAI model page a link may resolve to. Every other link names
+/// its file, so this does not change what it resolves to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VersionFit {
+    /// The newest version, whatever base model it is built for.
+    Newest,
+    /// A model file used by this arch (a Blueprint's checkpoint, say): only versions built
+    /// for that arch.
+    Model(RecipeArch),
+    /// A LoRA loaded on this arch: a version built for that arch first, else one built for
+    /// another arch of its LoRA family (an SDXL LoRA for Pony, see
+    /// [`crate::recipe::loras_compatible`]).
+    Lora(RecipeArch),
+}
 
 static RESOLVE_CACHE: OnceLock<Mutex<ResolveCache>> = OnceLock::new();
 
@@ -143,11 +159,29 @@ pub fn resolve(url: &str) -> Result<ResolvedModelUrl, String> {
 /// The URL is empty, or the provider could not resolve it (CivitAI API errors are passed
 /// through with their HTTP status).
 pub fn resolve_for_arch(url: &str, arch: Option<RecipeArch>) -> Result<ResolvedModelUrl, String> {
+    resolve_fitting(url, arch.map_or(VersionFit::Newest, VersionFit::Model))
+}
+
+/// [`resolve`] for a LoRA loaded on `arch`: a CivitAI model page resolves to its newest
+/// version built for that arch, else to its newest one for another arch of the same LoRA
+/// family, so a Pony LoRA can pin to a page that only lists SDXL versions.
+///
+/// # Errors
+/// As [`resolve_for_arch`].
+pub fn resolve_lora_for_arch(
+    url: &str,
+    arch: Option<RecipeArch>,
+) -> Result<ResolvedModelUrl, String> {
+    resolve_fitting(url, arch.map_or(VersionFit::Newest, VersionFit::Lora))
+}
+
+/// [`resolve`], with a CivitAI model page resolved to its newest version that `fit` allows.
+fn resolve_fitting(url: &str, fit: VersionFit) -> Result<ResolvedModelUrl, String> {
     let source_url = url.trim().to_string();
     if source_url.is_empty() {
         return Err("empty model url".into());
     }
-    let key = (source_url.clone(), arch);
+    let key = (source_url.clone(), fit);
     if let Some(cached) = resolve_cache()
         .lock()
         .ok()
@@ -159,7 +193,7 @@ pub fn resolve_for_arch(url: &str, arch: Option<RecipeArch>) -> Result<ResolvedM
         // Local apart from the gated check, which has its own cache (and must be retried
         // when it failed, so its answer is not frozen here).
         Some(ProviderKind::HuggingFace) => return huggingface::resolve(&source_url),
-        Some(ProviderKind::CivitAi) => civitai::resolve(&source_url, arch)?,
+        Some(ProviderKind::CivitAi) => civitai::resolve(&source_url, fit)?,
         None => ResolvedModelUrl {
             provider: None,
             download_url: source_url.clone(),
@@ -624,14 +658,14 @@ mod tests {
         resolve_cache()
             .lock()
             .unwrap()
-            .insert((source.into(), None), resolved);
+            .insert((source.into(), VersionFit::Newest), resolved);
     }
 
     fn is_cached(source: &str) -> bool {
         resolve_cache()
             .lock()
             .unwrap()
-            .contains_key(&(source.to_string(), None))
+            .contains_key(&(source.to_string(), VersionFit::Newest))
     }
 
     #[test]

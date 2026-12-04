@@ -6,6 +6,7 @@ export function createNotifyMock() {
     notify: vi.fn(),
     notifyError: vi.fn(),
     notifySuccess: vi.fn(),
+    notifyWarning: vi.fn(),
     notifyInfo: vi.fn(),
     notifyProgress: vi.fn(),
     notifyUpdate: vi.fn(),

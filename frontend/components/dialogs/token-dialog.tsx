@@ -31,7 +31,10 @@ export type TokenDialogProps = {
   footerHint: ReactNode
 }
 
-/** Shared token prompt: open provider settings, paste, save, then continue. */
+/**
+ * Shared token prompt: open provider settings, paste, save, then continue. Saving checks
+ * the token with the provider first; a refusal shows under the field and keeps the dialog.
+ */
 export function TokenDialog({
   open,
   onOpenChange,
@@ -46,19 +49,19 @@ export function TokenDialog({
 }: TokenDialogProps) {
   const [token, setToken] = useState("")
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   async function handleConfirm() {
     const trimmed = token.trim()
     if (!trimmed) return
     setBusy(true)
+    setError(null)
     try {
       await onConfirm(trimmed)
     } catch (e) {
-      // e.g. the OS credential store refused the write: say so, keep the dialog open.
-      notifyError(
-        e instanceof Error ? e.message : String(e),
-        "Could not save token"
-      )
+      // The provider refused the token, or the OS credential store refused the write:
+      // say so next to the field and keep the dialog open.
+      setError(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy(false)
     }
@@ -100,14 +103,23 @@ export function TokenDialog({
               spellCheck={false}
               placeholder={tokenPlaceholder}
               value={token}
-              onChange={(e) => setToken(e.target.value)}
+              onChange={(e) => {
+                setToken(e.target.value)
+                setError(null)
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") void handleConfirm()
               }}
               className="font-mono text-xs"
               disabled={busy}
+              aria-invalid={error != null}
             />
           </label>
+          {error ? (
+            <p role="alert" className="text-xs text-destructive">
+              {error}
+            </p>
+          ) : null}
           <p className="text-[11px] text-muted-foreground">{footerHint}</p>
         </DialogPanel>
         <DialogFooter>
@@ -119,7 +131,7 @@ export function TokenDialog({
             disabled={busy || !token.trim()}
             onClick={() => void handleConfirm()}
           >
-            {busy ? "Saving…" : "Save & download"}
+            {busy ? "Checking…" : "Save & download"}
           </Button>
         </DialogFooter>
       </DialogPopup>

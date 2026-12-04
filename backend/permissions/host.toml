@@ -7,6 +7,7 @@ commands.allow = [
   "set_provider_token",
   "clear_provider_token",
   "provider_token_status",
+  "check_hf_access",
   "get_data_dir_info",
   "pick_data_dir",
   "is_data_dir_moving",

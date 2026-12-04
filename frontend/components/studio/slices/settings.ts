@@ -2,29 +2,56 @@ import type { Dispatch, SetStateAction } from "react"
 import type { StateCreator } from "zustand"
 import {
   catalogGatePatch,
+  CLOSED_INSTALL_GATE,
   collectGatedRepos,
   notifyUninstallSummary,
+  parseAcceptedRepos,
   planCatalogInstall,
+  SETTING_HF_TERMS_ACCEPTED,
   startCatalogInstall,
+  tokenStatusFrom,
+  withAcceptedRepos,
+  withoutAcceptedRepos,
+  type PendingInstall,
 } from "@/lib/catalog-install"
 import {
+  checkHfAccess,
   clearProviderToken,
   ensureDownload,
   getBlueprint,
   installComfyui,
+  listSettings,
   providerTokenStatus,
   setProviderToken,
+  setSetting,
   uninstallBlueprint,
+  type ProviderTokenStatus,
+  type TokenSaveCheck,
 } from "@/lib/host"
-import { isRecipeArch, type RecipeArch } from "@/lib/arch"
 import type { GatedModelRepo } from "@/lib/hf"
-import { notifyError, notifySuccess } from "@/lib/notify"
+import { notifyHostError } from "@/lib/host-error"
+import { notifyError, notifySuccess, notifyWarning } from "@/lib/notify"
 import type { StudioStore } from "../studio-store-types"
 import { applySet } from "./helpers"
 
 const catalogHost = {
   ensureDownload,
   installRuntime: installComfyui,
+}
+
+/**
+ * Toast for a saved token. `unverified` means the provider couldn't be asked, so a wrong
+ * token would still only show up when a download starts.
+ */
+function notifyTokenSaved(title: string, check: TokenSaveCheck, then: string) {
+  if (check === "verified") {
+    notifySuccess(title, then)
+    return
+  }
+  notifyWarning(
+    title,
+    `It couldn't be checked right now (offline?), so it was saved unchecked. ${then}`
+  )
 }
 
 /**
@@ -52,8 +79,11 @@ export type SettingsSlice = {
   hfTokenDialogOpen: boolean
   gatedModelDialogOpen: boolean
   gatedModelRepos: GatedModelRepo[]
-  /** True after the user confirms the gated-terms dialog for this install. */
-  gatedTermsAcked: boolean
+  /**
+   * Gated repo ids the user said they accepted, kept across restarts. Only trusted when
+   * Hugging Face can't be asked. `null` until first read from settings.
+   */
+  acceptedGatedRepos: readonly string[] | null
   /**
    * `HF_TOKEN` / `HUGGING_FACE_HUB_TOKEN` when set. Downloads fall back to it whenever
    * no token is saved, so Clear alone doesn't stop the app using a token.
@@ -69,8 +99,11 @@ export type SettingsSlice = {
   civitaiTokenDirty: boolean
   civitaiTokenSaving: boolean
   civitaiTokenDialogOpen: boolean
-  pendingInstallId: string | null
-  pendingLoraInstall: { id: string; arch: RecipeArch } | null
+  /**
+   * The one install waiting behind the open token / gated-terms dialog. Every gate
+   * replaces it and every cancel clears it, so a confirm only ever resumes this row.
+   */
+  pendingInstall: PendingInstall | null
   setHasHfToken: Dispatch<SetStateAction<boolean>>
   setHfToken: Dispatch<SetStateAction<string>>
   setHfTokenDirty: Dispatch<SetStateAction<boolean>>
@@ -80,10 +113,13 @@ export type SettingsSlice = {
   setCivitaiToken: Dispatch<SetStateAction<string>>
   setCivitaiTokenDirty: Dispatch<SetStateAction<boolean>>
   setCivitaiTokenDialogOpen: Dispatch<SetStateAction<boolean>>
-  setPendingInstallId: Dispatch<SetStateAction<string | null>>
-  setPendingLoraInstall: Dispatch<
-    SetStateAction<{ id: string; arch: RecipeArch } | null>
-  >
+  /** Cancel: close every gate dialog and forget the install that was waiting. */
+  dismissInstallGate: () => void
+  /**
+   * After a token is saved or terms are accepted: run every gate again, in order, for the
+   * waiting install. It starts when nothing else is missing, or the next dialog opens.
+   */
+  continuePendingInstall: () => Promise<void>
   refreshProviderTokenStatus: () => Promise<void>
   handleSaveHfToken: () => Promise<void>
   handleClearHfToken: () => Promise<void>
@@ -111,7 +147,7 @@ export const createSettingsSlice: StateCreator<
   [],
   SettingsSlice
 > = (set, get) => {
-  async function refreshStatus() {
+  async function refreshStatus(): Promise<ProviderTokenStatus> {
     const status = await providerTokenStatus()
     set({
       hasHfToken: status.huggingface,
@@ -121,26 +157,84 @@ export const createSettingsSlice: StateCreator<
       civitaiTokenEnvVar: status.civitaiEnvVar,
       civitaiTokenReadError: status.civitaiError,
     })
+    return status
   }
 
-  /** Blocks blueprint installs behind token / gated-terms dialogs when needed. */
-  async function ensureInstallTokens(id: string): Promise<boolean> {
+  /** The remembered "I've accepted" repos, read from settings the first time. */
+  async function loadAcceptedRepos(): Promise<readonly string[]> {
+    const loaded = get().acceptedGatedRepos
+    if (loaded) return loaded
+    let parsed: string[] = []
     try {
-      await refreshStatus()
-      const { hasHfToken, hasCivitaiToken, gatedTermsAcked, blueprints } = get()
+      const settings = await listSettings()
+      parsed = parseAcceptedRepos(settings[SETTING_HF_TERMS_ACCEPTED])
+    } catch (e) {
+      // Start from none: the terms dialog asks again, which is safe.
+      notifyHostError(e, "Could not read the accepted model terms")
+    }
+    // A save made while the read was in flight wins.
+    const current = get().acceptedGatedRepos
+    if (current) return current
+    set({ acceptedGatedRepos: parsed })
+    return parsed
+  }
+
+  /** Keep `next` as the remembered repos (no-op when unchanged). */
+  async function saveAcceptedRepos(next: readonly string[]) {
+    if (next === get().acceptedGatedRepos) return
+    set({ acceptedGatedRepos: next })
+    try {
+      await setSetting(SETTING_HF_TERMS_ACCEPTED, JSON.stringify(next))
+    } catch (e) {
+      notifyHostError(e, "Could not remember the accepted model terms")
+    }
+  }
+
+  /**
+   * Run the token / gated-terms gates for a Blueprint. True when it may be queued; false
+   * when a dialog opened (the Blueprint then waits as `pendingInstall`) or the check failed.
+   * `stillWanted` is asked once the checks are back: false (the user cancelled meanwhile)
+   * stops here without queueing or opening a dialog.
+   */
+  async function ensureInstallGates(
+    id: string,
+    stillWanted: () => boolean = () => true
+  ): Promise<boolean> {
+    try {
+      const status = await refreshStatus()
+      const accepted = await loadAcceptedRepos()
       const plan = await planCatalogInstall({
         row: { kind: "blueprint", id },
-        tokens: { huggingface: hasHfToken, civitai: hasCivitaiToken },
-        gatedTermsAcked,
-        blueprint: blueprints.find((b) => b.id === id),
+        tokens: tokenStatusFrom(status),
+        acceptedRepos: accepted,
+        blueprint: get().blueprints.find((b) => b.id === id),
         collectGatedRepos: (blueprintId) =>
           collectGatedRepos(blueprintId, getBlueprint),
+        checkGatedAccess: (repos) =>
+          checkHfAccess(repos.map((repo) => repo.fileUrl)),
       })
-      if (plan.action === "gate") {
-        set(catalogGatePatch(plan.need, { kind: "blueprint", id }))
-        return false
+      // The access check can take a while; a Cancel in the meantime wins.
+      if (!stillWanted()) return false
+      if (plan.action === "proceed") return true
+      const need = plan.need
+      if (need.type === "gated-terms") {
+        // Hugging Face says these aren't accepted (or can't say, and nobody vouched for
+        // them), so an older "I've accepted" for them no longer counts.
+        await saveAcceptedRepos(
+          withoutAcceptedRepos(
+            accepted,
+            need.repos.map((repo) => repo.id)
+          )
+        )
       }
-      return true
+      if (need.type === "hf-token" && need.rejected) {
+        notifyError(
+          "Hugging Face refused the token the app has (wrong, expired or revoked). Paste a new one to continue.",
+          "Hugging Face token"
+        )
+      }
+      set(catalogGatePatch(need, { kind: "blueprint", id }))
+      return false
     } catch (e) {
       notifyError(e instanceof Error ? e.message : String(e), "Settings")
       return false
@@ -155,7 +249,7 @@ export const createSettingsSlice: StateCreator<
     hfTokenDialogOpen: false,
     gatedModelDialogOpen: false,
     gatedModelRepos: [],
-    gatedTermsAcked: false,
+    acceptedGatedRepos: null,
     hfTokenEnvVar: null,
     hfTokenReadError: null,
     hasCivitaiToken: false,
@@ -165,8 +259,7 @@ export const createSettingsSlice: StateCreator<
     civitaiTokenDirty: false,
     civitaiTokenSaving: false,
     civitaiTokenDialogOpen: false,
-    pendingInstallId: null,
-    pendingLoraInstall: null,
+    pendingInstall: null,
 
     setHasHfToken: (next) =>
       set((s) => ({ hasHfToken: applySet(s.hasHfToken, next) })),
@@ -189,12 +282,31 @@ export const createSettingsSlice: StateCreator<
       set((s) => ({
         civitaiTokenDialogOpen: applySet(s.civitaiTokenDialogOpen, next),
       })),
-    setPendingInstallId: (next) =>
-      set((s) => ({ pendingInstallId: applySet(s.pendingInstallId, next) })),
-    setPendingLoraInstall: (next) =>
-      set((s) => ({
-        pendingLoraInstall: applySet(s.pendingLoraInstall, next),
-      })),
+
+    dismissInstallGate: () => set(CLOSED_INSTALL_GATE),
+
+    continuePendingInstall: async () => {
+      const pending = get().pendingInstall
+      if (!pending) {
+        set(CLOSED_INSTALL_GATE)
+        return
+      }
+      // Every gate runs again from the top. The row stays put meanwhile, so the open
+      // dialog keeps its key and state; a gate that still blocks swaps in a new row
+      // object, and Cancel clears it.
+      const stillWaiting = () => get().pendingInstall === pending
+      if (pending.kind === "blueprint") {
+        if (await ensureInstallGates(pending.id, stillWaiting)) {
+          set(CLOSED_INSTALL_GATE)
+          await get().requestBlueprintInstall(pending.id)
+          return
+        }
+      } else {
+        await get().beginLoraInstall(pending.id, pending.arch)
+      }
+      // Queued or failed (already reported): no dialog left to show.
+      if (stillWaiting()) set(CLOSED_INSTALL_GATE)
+    },
 
     refreshProviderTokenStatus: async () => {
       try {
@@ -212,15 +324,16 @@ export const createSettingsSlice: StateCreator<
           notifyError("Enter a token to save, or use Clear.", "Settings")
           return
         }
-        await setProviderToken("huggingFace", token)
+        const check = await setProviderToken("huggingFace", token)
         set({
           hfToken: "",
           hfTokenDirty: false,
           hasHfToken: true,
           hfTokenReadError: null,
         })
-        notifySuccess(
+        notifyTokenSaved(
           "Hugging Face token saved",
+          check,
           "Stored securely on this device. Gated model downloads will use it."
         )
       } catch (e) {
@@ -255,15 +368,16 @@ export const createSettingsSlice: StateCreator<
           notifyError("Enter an API key to save, or use Clear.", "Settings")
           return
         }
-        await setProviderToken("civitAi", token)
+        const check = await setProviderToken("civitAi", token)
         set({
           civitaiToken: "",
           civitaiTokenDirty: false,
           hasCivitaiToken: true,
           civitaiTokenReadError: null,
         })
-        notifySuccess(
+        notifyTokenSaved(
           "CivitAI API key saved",
+          check,
           "Stored securely on this device. CivitAI downloads will use it."
         )
       } catch (e) {
@@ -307,9 +421,7 @@ export const createSettingsSlice: StateCreator<
     },
 
     handleInstallBlueprint: async (id) => {
-      set({ gatedTermsAcked: false })
-      if (!(await ensureInstallTokens(id))) return
-      set({ gatedTermsAcked: false, pendingInstallId: null })
+      if (!(await ensureInstallGates(id))) return
       await get().requestBlueprintInstall(id)
     },
 
@@ -327,70 +439,44 @@ export const createSettingsSlice: StateCreator<
     },
 
     handleGatedModelDialogConfirm: async () => {
-      const s = get()
-      const id = s.pendingInstallId
-      set({ gatedModelDialogOpen: false, gatedTermsAcked: true })
-      if (!id) return
-      if (!(await ensureInstallTokens(id))) return
-      set({ gatedTermsAcked: false, pendingInstallId: null })
-      await s.requestBlueprintInstall(id)
+      const ids = get().gatedModelRepos.map((repo) => repo.id)
+      await saveAcceptedRepos(withAcceptedRepos(await loadAcceptedRepos(), ids))
+      await get().continuePendingInstall()
+      const after = get()
+      // Only a "not accepted" answer from Hugging Face itself can bring the dialog back.
+      if (after.gatedModelDialogOpen) {
+        const still = after.gatedModelRepos.map((repo) => repo.id).join(", ")
+        notifyError(
+          `Hugging Face still shows the terms as not accepted for ${still}. Accept them while signed in to the account that owns your token, then try again.`,
+          "Model terms not accepted"
+        )
+      }
     },
 
     handleHfTokenDialogConfirm: async (token) => {
-      const s = get()
-      const id = s.pendingInstallId
-      const lora = s.pendingLoraInstall
-      await setProviderToken("huggingFace", token)
+      // Throws when Hugging Face refuses the token: the dialog stays open and says so.
+      const check = await setProviderToken("huggingFace", token)
       set({
         hfToken: "",
         hfTokenDirty: false,
-        hfTokenDialogOpen: false,
         hasHfToken: true,
         hfTokenReadError: null,
       })
-      notifySuccess("Hugging Face token saved", "Continuing…")
-      if (lora) {
-        s.setPendingLoraInstall(null)
-        if (!isRecipeArch(lora.arch)) {
-          notifyError(`Unknown LoRA arch: ${lora.arch}`)
-          return
-        }
-        await s.beginLoraInstall(lora.id, lora.arch)
-        return
-      }
-      if (id) {
-        if (!(await ensureInstallTokens(id))) return
-        set({ gatedTermsAcked: false, pendingInstallId: null })
-        await s.requestBlueprintInstall(id)
-      } else {
-        set({ gatedTermsAcked: false, pendingInstallId: null })
-      }
+      notifyTokenSaved("Hugging Face token saved", check, "Continuing…")
+      await get().continuePendingInstall()
     },
 
     handleCivitaiTokenDialogConfirm: async (token) => {
-      const s = get()
-      const id = s.pendingInstallId
-      const lora = s.pendingLoraInstall
-      await setProviderToken("civitAi", token)
+      // Throws when CivitAI refuses the key: the dialog stays open and says so.
+      const check = await setProviderToken("civitAi", token)
       set({
         civitaiToken: "",
         civitaiTokenDirty: false,
-        civitaiTokenDialogOpen: false,
         hasCivitaiToken: true,
         civitaiTokenReadError: null,
       })
-      notifySuccess("CivitAI API key saved", "Continuing model download…")
-      if (lora) {
-        s.setPendingLoraInstall(null)
-        if (!isRecipeArch(lora.arch)) {
-          notifyError(`Unknown LoRA arch: ${lora.arch}`)
-          return
-        }
-        await s.beginLoraInstall(lora.id, lora.arch)
-        return
-      }
-      set({ gatedTermsAcked: false, pendingInstallId: null })
-      if (id) await s.requestBlueprintInstall(id)
+      notifyTokenSaved("CivitAI API key saved", check, "Continuing…")
+      await get().continuePendingInstall()
     },
   }
 }

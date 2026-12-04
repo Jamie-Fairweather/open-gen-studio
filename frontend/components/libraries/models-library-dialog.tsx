@@ -17,12 +17,9 @@ import {
   listLoras,
   listModelFiles,
   listUpscalers,
-  onLoraProgress,
   onLorasUpdated,
-  onUpscaleProgress,
   onUpscalersUpdated,
   openModelsDir,
-  type InstallStage,
   type LoraPack,
   type ModelFileEntry,
   type UpscaleModelInfo,
@@ -33,31 +30,39 @@ import { notifyError } from "@/lib/notify"
 import { cn } from "@/lib/utils"
 import { isRecipeArch, type RecipeArch } from "@/lib/arch"
 
-type ModelsLibraryDialogProps = {
-  open: boolean
-  onOpenChange: (open: boolean) => void
+type ModelsLibraryBodyProps = {
   /** When set, Install buttons target this arch first. */
   preferArch?: string | null
   /** Global download queue - LoRA install. */
   onInstallLora?: (id: string, arch: RecipeArch) => void
   /** Global download queue - upscale model install. */
   onInstallUpscaler?: (id: string) => void
+  /**
+   * `id:arch` keys of LoRA variants installing or queued, from the download queue. Busy
+   * comes only from the queue: a click that stops at a token dialog, is cancelled or
+   * fails never queues anything, so the button can't get stuck on "…".
+   */
+  loraBusyKeys?: readonly string[]
+  /** Upscale model ids installing, queued, or just clicked (see `pendingUpscaleIds`). */
+  upscaleBusyIds?: readonly string[]
+}
+
+type ModelsLibraryDialogProps = ModelsLibraryBodyProps & {
+  open: boolean
+  onOpenChange: (open: boolean) => void
 }
 
 function ModelsLibraryBody({
   preferArch,
   onInstallLora,
   onInstallUpscaler,
-}: {
-  preferArch?: string | null
-  onInstallLora?: (id: string, arch: RecipeArch) => void
-  onInstallUpscaler?: (id: string) => void
-}) {
+  loraBusyKeys = [],
+  upscaleBusyIds = [],
+}: ModelsLibraryBodyProps) {
   const [tab, setTab] = useState<"loras" | "upscale" | "files">("loras")
   const [files, setFiles] = useState<ModelFileEntry[] | null>(null)
   const [packs, setPacks] = useState<LoraPack[] | null>(null)
   const [upscalers, setUpscalers] = useState<UpscaleModelInfo[] | null>(null)
-  const [busyKeys, setBusyKeys] = useState<string[]>([])
 
   const refresh = useCallback(() => {
     void listLoras()
@@ -82,22 +87,10 @@ function ModelsLibraryBody({
 
   useEffect(() => {
     refresh()
-    // Progress only moves the busy state; the lists reload once, on `*://updated`, which
-    // follows every successful install.
-    const markBusy = (key: string, stage: InstallStage) =>
-      setBusyKeys((prev) => {
-        if (stage !== "download") return prev.filter((k) => k !== key)
-        return prev.includes(key) ? prev : [...prev, key]
-      })
+    // The lists reload once, on `*://updated`, which follows every successful install.
     const listeners = createListenerScope()
     listeners.add(onLorasUpdated(() => refresh()))
-    listeners.add(
-      onLoraProgress((p) => markBusy(`${p.loraId}:${p.arch}`, p.stage))
-    )
     listeners.add(onUpscalersUpdated(() => refresh()))
-    listeners.add(
-      onUpscaleProgress((p) => markBusy(`upscale:${p.modelId}`, p.stage))
-    )
     return () => listeners.dispose()
   }, [refresh])
 
@@ -105,12 +98,6 @@ function ModelsLibraryBody({
   const totalBytes = list.reduce((sum, f) => sum + f.bytes, 0)
   const loraList = packs ?? []
   const upscaleList = upscalers ?? []
-
-  function handleInstall(pack: LoraPack, arch: RecipeArch) {
-    const key = `${pack.id}:${arch}`
-    setBusyKeys((prev) => (prev.includes(key) ? prev : [...prev, key]))
-    onInstallLora?.(pack.id, arch)
-  }
 
   return (
     <>
@@ -195,7 +182,7 @@ function ModelsLibraryBody({
                         const key = `${pack.id}:${v.arch}`
                         const prefer =
                           preferArch != null && v.arch === preferArch
-                        const busy = busyKeys.includes(key)
+                        const busy = loraBusyKeys.includes(key)
                         return (
                           <Button
                             key={v.arch}
@@ -209,7 +196,7 @@ function ModelsLibraryBody({
                             disabled={v.ready || busy}
                             onClick={() => {
                               if (!isRecipeArch(v.arch)) return
-                              void handleInstall(pack, v.arch)
+                              onInstallLora?.(pack.id, v.arch)
                             }}
                           >
                             {!v.ready ? (
@@ -237,8 +224,7 @@ function ModelsLibraryBody({
             ) : (
               <ul className="space-y-2">
                 {upscaleList.map((model) => {
-                  const key = `upscale:${model.id}`
-                  const busy = busyKeys.includes(key)
+                  const busy = upscaleBusyIds.includes(model.id)
                   return (
                     <li
                       key={model.id}
@@ -264,12 +250,7 @@ function ModelsLibraryBody({
                         variant={model.ready ? "secondary" : "outline"}
                         className="shrink-0 rounded-full before:hidden"
                         disabled={model.ready || busy}
-                        onClick={() => {
-                          setBusyKeys((prev) =>
-                            prev.includes(key) ? prev : [...prev, key]
-                          )
-                          onInstallUpscaler?.(model.id)
-                        }}
+                        onClick={() => onInstallUpscaler?.(model.id)}
                       >
                         {!model.ready ? (
                           <DownloadIcon className="size-3.5" />
@@ -339,20 +320,12 @@ function ModelsLibraryBody({
 export function ModelsLibraryDialog({
   open,
   onOpenChange,
-  preferArch,
-  onInstallLora,
-  onInstallUpscaler,
+  ...body
 }: ModelsLibraryDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogPopup className="max-w-lg">
-        {open ? (
-          <ModelsLibraryBody
-            preferArch={preferArch}
-            onInstallLora={onInstallLora}
-            onInstallUpscaler={onInstallUpscaler}
-          />
-        ) : null}
+        {open ? <ModelsLibraryBody {...body} /> : null}
       </DialogPopup>
     </Dialog>
   )

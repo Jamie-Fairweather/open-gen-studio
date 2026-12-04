@@ -10,11 +10,18 @@ export const commands = {
   setSetting: (key: string, value: string) =>
     __TAURI_INVOKE<null>("set_setting", { key, value }),
   setProviderToken: (provider: TokenProvider, value: string) =>
-    __TAURI_INVOKE<null>("set_provider_token", { provider, value }),
+    __TAURI_INVOKE<TokenSaveCheck>("set_provider_token", { provider, value }),
   clearProviderToken: (provider: TokenProvider) =>
     __TAURI_INVOKE<null>("clear_provider_token", { provider }),
   providerTokenStatus: () =>
     __TAURI_INVOKE<ProviderTokenStatus>("provider_token_status"),
+  /**
+   *  For each Hugging Face file URL, whether the token downloads would use can fetch it (in
+   *  the same order). Run before queueing a gated model, so a missing license acceptance or
+   *  a refused token is caught before the download starts.
+   */
+  checkHfAccess: (urls: string[]) =>
+    __TAURI_INVOKE<HfAccess[]>("check_hf_access", { urls }),
   getDataDirInfo: () => __TAURI_INVOKE<DataDirInfo>("get_data_dir_info"),
   pickDataDir: () => __TAURI_INVOKE<string | null>("pick_data_dir"),
   isDataDirMoving: () => __TAURI_INVOKE<boolean>("is_data_dir_moving"),
@@ -739,6 +746,25 @@ export type GpuInfo = {
 
 export type GpuVendor = "nvidia" | "amd" | "intel"
 
+/**  Whether the token the app would download with can fetch a gated Hugging Face file. */
+export type HfAccess =
+  /**  The file can be downloaded (also for files that are not gated). */
+  | "granted"
+  /**
+   *  The token works, but its account has not accepted the model's terms (or is still
+   *  waiting for the repo owner to approve the request).
+   */
+  | "termsNotAccepted"
+  /**  Hugging Face refused the token: it is wrong, expired or revoked. */
+  | "tokenRejected"
+  /**  No token is saved or set in the environment. */
+  | "noToken"
+  /**
+   *  No answer (offline, timeout, rate limit, server error, missing file, a 403 that
+   *  is not Hugging Face's gated-repo refusal).
+   */
+  | "unknown"
+
 /**
  *  Where a LoRA, upscale or Blueprint install is (`loras://progress`, `upscale://progress`,
  *  `blueprints://progress`).
@@ -1325,6 +1351,19 @@ export type SystemSpecs = {
 }
 
 export type TokenProvider = "huggingFace" | "civitAi"
+
+/**
+ *  Whether the provider confirmed a token as it was saved. A token the provider refuses is
+ *  never saved: `set_provider_token` fails instead.
+ */
+export type TokenSaveCheck =
+  /**  The provider accepted the token. */
+  | "verified"
+  /**
+   *  The provider could not be asked (offline, timeout, rate limit), so it was saved
+   *  unchecked; a wrong token still shows up when a download starts.
+   */
+  | "unverified"
 
 /**  What an Uninstall or Delete did with the pack's model files. */
 export type UninstallSummary = {

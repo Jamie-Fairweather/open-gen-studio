@@ -98,10 +98,10 @@ describe("TokenDialog", () => {
     )
   })
 
-  it("reports a failed save instead of swallowing it", async () => {
+  it("shows a refused or failed save next to the field and keeps the dialog", async () => {
     const user = userEvent.setup()
     const onConfirm = vi.fn(async () => {
-      throw new Error("credential store is locked")
+      throw new Error("Hugging Face did not accept this token.")
     })
     render(
       <TokenDialog
@@ -119,18 +119,23 @@ describe("TokenDialog", () => {
     )
     await user.type(screen.getByPlaceholderText("fail-paste…"), "tok")
     await user.click(screen.getByRole("button", { name: "Save & download" }))
-    await waitFor(() =>
-      expect(notifyError).toHaveBeenCalledWith(
-        "credential store is locked",
-        "Could not save token"
-      )
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Hugging Face did not accept this token."
+    )
+    expect(screen.getByPlaceholderText("fail-paste…")).toHaveAttribute(
+      "aria-invalid",
+      "true"
     )
     expect(
       screen.getByRole("button", { name: "Save & download" })
     ).toBeEnabled()
+    // Editing the token clears the message.
+    await user.type(screen.getByPlaceholderText("fail-paste…"), "2")
+    expect(screen.queryByRole("alert")).toBeNull()
+    expect(notifyError).not.toHaveBeenCalled()
   })
 
-  it("shows Saving… while confirm is in flight", async () => {
+  it("shows Checking… while confirm is in flight", async () => {
     const user = userEvent.setup()
     let resolve!: () => void
     const onConfirm = vi.fn(
@@ -155,7 +160,7 @@ describe("TokenDialog", () => {
     )
     await user.type(screen.getByPlaceholderText("busy-paste…"), "tok")
     await user.click(screen.getByRole("button", { name: "Save & download" }))
-    expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Checking…" })).toBeDisabled()
     resolve()
     await waitFor(() =>
       expect(

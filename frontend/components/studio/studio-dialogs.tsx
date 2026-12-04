@@ -27,6 +27,7 @@ import {
   selectLoraInstallingKey,
   selectLoraQueuedKeys,
   selectTabBlueprints,
+  selectUpscaleBusyIds,
 } from "@/components/studio/selectors"
 import { useStudioSelector, useStudioStore } from "@/components/studio/store"
 import {
@@ -73,24 +74,35 @@ export function StudioDialogs() {
   const setModelsOpen = useStudioStore((s) => s.setModelsOpen)
   const activeDetail = useStudioSelector(selectActiveDetail)
   const beginUpscaleInstall = useStudioStore((s) => s.beginUpscaleInstall)
+  const upscaleBusyIds = useStudioSelector(selectUpscaleBusyIds)
 
   const tokens = useStudioStore(
     useShallow((s) => ({
       gatedOpen: s.gatedModelDialogOpen,
-      setGatedOpen: s.setGatedModelDialogOpen,
       gatedRepos: s.gatedModelRepos,
       handleGatedConfirm: s.handleGatedModelDialogConfirm,
       hfOpen: s.hfTokenDialogOpen,
-      setHfOpen: s.setHfTokenDialogOpen,
       civitaiOpen: s.civitaiTokenDialogOpen,
-      setCivitaiOpen: s.setCivitaiTokenDialogOpen,
-      pendingInstallId: s.pendingInstallId,
-      setPendingInstallId: s.setPendingInstallId,
+      pendingInstall: s.pendingInstall,
+      dismissGate: s.dismissInstallGate,
       blueprints: s.blueprints,
       handleHfConfirm: s.handleHfTokenDialogConfirm,
       handleCivitaiConfirm: s.handleCivitaiTokenDialogConfirm,
     }))
   )
+  const pending = tokens.pendingInstall
+  // Remount each dialog per waiting install, so a new gate never shows an old draft.
+  const pendingKey = pending ? `${pending.kind}:${pending.id}` : null
+  const pendingName = !pending
+    ? null
+    : pending.kind === "blueprint"
+      ? (tokens.blueprints.find((b) => b.id === pending.id)?.name ?? null)
+      : (lora.packs.find((p) => p.id === pending.id)?.name ?? null)
+  // Closing a gate dialog (Cancel, Esc, ×) drops the waiting install; confirms close the
+  // dialogs from the store instead, so they never come through here.
+  const onGateOpenChange = (open: boolean) => {
+    if (!open) tokens.dismissGate()
+  }
 
   const gpu = useStudioStore((s) => s.gpu)
   const firstRunComplete = useStudioStore((s) => s.firstRunComplete)
@@ -151,6 +163,12 @@ export function StudioDialogs() {
         open={modelsOpen}
         onOpenChange={setModelsOpen}
         preferArch={activeDetail?.arch ?? null}
+        loraBusyKeys={
+          loraInstallingKey
+            ? [loraInstallingKey, ...loraQueuedKeys]
+            : loraQueuedKeys
+        }
+        upscaleBusyIds={upscaleBusyIds}
         onInstallLora={(id, arch) => {
           if (!isRecipeArch(arch)) return
           void lora.beginLoraInstall(id, arch)
@@ -163,65 +181,33 @@ export function StudioDialogs() {
       <GatedModelDialog
         key={
           tokens.gatedOpen
-            ? (tokens.pendingInstallId ?? "gated-model")
+            ? (pendingKey ?? "gated-model")
             : "gated-model-closed"
         }
         open={tokens.gatedOpen}
-        onOpenChange={(open) => {
-          tokens.setGatedOpen(open)
-          // Cancel only — confirm keeps pendingInstallId / gatedTermsAcked.
-          if (!open && !tokens.hfOpen && !tokens.civitaiOpen) {
-            const acked = useStudioStore.getState().gatedTermsAcked
-            if (!acked) tokens.setPendingInstallId(null)
-          }
-        }}
-        blueprintName={
-          tokens.pendingInstallId
-            ? (tokens.blueprints.find((b) => b.id === tokens.pendingInstallId)
-                ?.name ?? null)
-            : null
-        }
+        onOpenChange={onGateOpenChange}
+        blueprintName={pendingName}
         repos={tokens.gatedRepos}
         onConfirm={tokens.handleGatedConfirm}
       />
 
       <HfTokenDialog
-        key={
-          tokens.hfOpen
-            ? (tokens.pendingInstallId ?? "hf-token")
-            : "hf-token-closed"
-        }
+        key={tokens.hfOpen ? (pendingKey ?? "hf-token") : "hf-token-closed"}
         open={tokens.hfOpen}
-        onOpenChange={(open) => {
-          tokens.setHfOpen(open)
-          if (!open && !tokens.civitaiOpen) tokens.setPendingInstallId(null)
-        }}
-        blueprintName={
-          tokens.pendingInstallId
-            ? (tokens.blueprints.find((b) => b.id === tokens.pendingInstallId)
-                ?.name ?? null)
-            : null
-        }
+        onOpenChange={onGateOpenChange}
+        blueprintName={pendingName}
         onConfirm={tokens.handleHfConfirm}
       />
 
       <CivitaiTokenDialog
         key={
           tokens.civitaiOpen
-            ? (tokens.pendingInstallId ?? "civitai-token")
+            ? (pendingKey ?? "civitai-token")
             : "civitai-token-closed"
         }
         open={tokens.civitaiOpen}
-        onOpenChange={(open) => {
-          tokens.setCivitaiOpen(open)
-          if (!open) tokens.setPendingInstallId(null)
-        }}
-        blueprintName={
-          tokens.pendingInstallId
-            ? (tokens.blueprints.find((b) => b.id === tokens.pendingInstallId)
-                ?.name ?? null)
-            : null
-        }
+        onOpenChange={onGateOpenChange}
+        blueprintName={pendingName}
         onConfirm={tokens.handleCivitaiConfirm}
       />
 

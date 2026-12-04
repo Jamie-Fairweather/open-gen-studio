@@ -32,7 +32,7 @@ import { useStudioSelector, useStudioStore } from "@/components/studio/store"
 import {
   needsOnboarding,
   soleInstalledOfficialBlueprintId,
-} from "@/lib/onboarding"
+} from "@/lib/first-run"
 import { notifySuccess } from "@/lib/notify"
 
 /** Store-wired dialogs mounted once under studio chrome. */

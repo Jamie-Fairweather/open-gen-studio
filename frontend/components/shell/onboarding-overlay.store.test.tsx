@@ -128,7 +128,6 @@ beforeEach(() => {
     ui_onboarding_v1: JSON.stringify({
       step: "install",
       blueprintId: "krea2-turbo",
-      hfSkipped: true,
     }),
   })
   host.ensureDownload.mockResolvedValue({

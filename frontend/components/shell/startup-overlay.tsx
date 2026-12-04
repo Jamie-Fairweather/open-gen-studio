@@ -6,7 +6,7 @@ import { BrandMark } from "@/components/brand/brand-mark"
 import { useStudioStore } from "@/components/studio/store"
 import { useMediaQuery } from "@/hooks/use-media-query"
 import { isTauri } from "@/lib/host"
-import { needsOnboarding } from "@/lib/onboarding"
+import { needsOnboarding } from "@/lib/first-run"
 import { cn } from "@/lib/utils"
 
 const MIN_MS = 500

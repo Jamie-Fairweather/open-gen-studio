@@ -21,7 +21,7 @@ import {
   resolveOnboardingStep,
   serializeOnboardingState,
   stepAfterStorage,
-} from "./onboarding"
+} from "./helpers"
 
 function bp(partial: Partial<Blueprint> & { id: string }): Blueprint {
   return {
@@ -73,7 +73,6 @@ describe("onboarding helpers", () => {
     const state = {
       step: "install" as const,
       blueprintId: "krea2-turbo",
-      hfSkipped: true,
       specsBypassed: true,
     }
     expect(parseOnboardingState(serializeOnboardingState(state))).toEqual(state)
@@ -86,7 +85,6 @@ describe("onboarding helpers", () => {
     ).toEqual({
       step: "storage",
       blueprintId: null,
-      hfSkipped: false,
       specsBypassed: false,
     })
     expect(
@@ -96,7 +94,6 @@ describe("onboarding helpers", () => {
     ).toEqual({
       step: "specs",
       blueprintId: null,
-      hfSkipped: false,
       specsBypassed: false,
     })
   })
@@ -299,7 +296,6 @@ describe("onboarding helpers", () => {
           persisted: {
             step: "blueprint",
             blueprintId: "krea2-turbo",
-            hfSkipped: false,
             specsBypassed: true,
           },
           gpu: null,
@@ -435,7 +431,6 @@ describe("onboarding helpers", () => {
         persisted: {
           step: "specs",
           blueprintId: null,
-          hfSkipped: false,
           specsBypassed: true,
         },
         gpu,
@@ -458,7 +453,6 @@ describe("onboarding helpers", () => {
         persisted: {
           step: "storage",
           blueprintId: null,
-          hfSkipped: false,
           specsBypassed: false,
         },
         gpu,
@@ -490,7 +484,6 @@ describe("onboarding helpers", () => {
         persisted: {
           step: "blueprint",
           blueprintId: null,
-          hfSkipped: true,
           specsBypassed: false,
         },
         gpu,
@@ -504,7 +497,6 @@ describe("onboarding helpers", () => {
         persisted: {
           step: "hf",
           blueprintId: "krea2-turbo",
-          hfSkipped: false,
           specsBypassed: false,
         },
         gpu,
@@ -518,7 +510,6 @@ describe("onboarding helpers", () => {
         persisted: {
           step: "hf",
           blueprintId: "krea2-turbo",
-          hfSkipped: false,
           specsBypassed: false,
         },
         gpu,
@@ -532,7 +523,6 @@ describe("onboarding helpers", () => {
         persisted: {
           step: "blueprint",
           blueprintId: null,
-          hfSkipped: false,
           specsBypassed: false,
         },
         gpu,
@@ -546,7 +536,6 @@ describe("onboarding helpers", () => {
         persisted: {
           step: "hf",
           blueprintId: null,
-          hfSkipped: false,
           specsBypassed: false,
         },
         gpu,
@@ -560,7 +549,6 @@ describe("onboarding helpers", () => {
         persisted: {
           step: "install",
           blueprintId: "krea2-turbo",
-          hfSkipped: false,
           specsBypassed: false,
         },
         gpu,
@@ -574,7 +562,6 @@ describe("onboarding helpers", () => {
         persisted: {
           step: "gpu",
           blueprintId: null,
-          hfSkipped: false,
           specsBypassed: false,
         },
         gpu: { ...gpu, needsVendorChoice: false },

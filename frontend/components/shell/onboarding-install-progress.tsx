@@ -13,6 +13,7 @@ import {
 } from "@/components/libraries/download-progress"
 import { TransferRail } from "@/components/libraries/transfer-rail"
 import { OnboardingErrorAlert } from "@/components/shell/onboarding-error-alert"
+import { currentOrLatestJob } from "@/lib/first-run"
 import { MIN_ETA_SPEED_BPS } from "@/lib/download-thresholds"
 import { formatBytes, formatEta } from "@/lib/format"
 import { getBlueprint } from "@/lib/host/blueprints"
@@ -31,20 +32,6 @@ const COMFY_FALLBACK_LABELS = [
   "Install Python packages",
   "Install extensions",
 ] as const
-
-function pickJob(
-  snapshot: DownloadSnapshot,
-  match: (job: DownloadJobView) => boolean
-): DownloadJobView | null {
-  if (snapshot.active && match(snapshot.active)) return snapshot.active
-  const queued = snapshot.queued.find(match)
-  if (queued) return queued
-  for (let i = snapshot.history.length - 1; i >= 0; i--) {
-    const job = snapshot.history[i]
-    if (job && match(job)) return job
-  }
-  return null
-}
 
 function fallbackComfySteps(status: "done" | "queued"): DownloadStepView[] {
   return COMFY_FALLBACK_LABELS.map((label, idx) => ({
@@ -136,9 +123,9 @@ export function OnboardingInstallProgress({
   onRetry,
   hideRetry = false,
 }: OnboardingInstallProgressProps) {
-  const runtimeJob = pickJob(snapshot, (j) => j.kind === "runtime")
+  const runtimeJob = currentOrLatestJob(snapshot, (j) => j.kind === "runtime")
   const blueprintJob = blueprintId
-    ? pickJob(
+    ? currentOrLatestJob(
         snapshot,
         (j) =>
           j.kind === "blueprint" &&

@@ -1,9 +1,16 @@
+import type { SettingKey } from "@/lib/host"
+
 /** Refine's default upscale model id - owned by Rust (`upscale::DEFAULT_UPSCALE_ID`). */
 export { DEFAULT_UPSCALE_MODEL_ID } from "@/lib/generated/bindings"
 
-export const SETTING_SELECTED_BLUEPRINT = "selected_blueprint_id"
-export const SETTING_GPU_VENDOR = "gpu_vendor"
-export const SETTING_NVIDIA_PORTABLE_OVERRIDE = "nvidia_portable_override"
-export const SETTING_GALLERY_OPEN = "ui_gallery_open"
-export const SETTING_ADVANCED_OPEN = "ui_advanced_open"
-export const SETTING_STUDIO_SESSION = "ui_studio_session_v1"
+export const SETTING_SELECTED_BLUEPRINT =
+  "selected_blueprint_id" satisfies SettingKey
+export const SETTING_GPU_VENDOR = "gpu_vendor" satisfies SettingKey
+export const SETTING_NVIDIA_PORTABLE_OVERRIDE =
+  "nvidia_portable_override" satisfies SettingKey
+export const SETTING_GALLERY_OPEN = "ui_gallery_open" satisfies SettingKey
+export const SETTING_ADVANCED_OPEN = "ui_advanced_open" satisfies SettingKey
+export const SETTING_STUDIO_SESSION =
+  "ui_studio_session_v1" satisfies SettingKey
+/** `0` turns off the OS notification when work finishes in the background; on by default. */
+export const SETTING_NOTIFY_WHEN_DONE = "notify_when_done" satisfies SettingKey

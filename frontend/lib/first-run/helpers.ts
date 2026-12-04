@@ -4,13 +4,15 @@ import type {
   Blueprint,
   GpuInfo,
   RuntimeInstall,
+  SettingKey,
   SystemSpecs,
 } from "@/lib/host"
 
-export const SETTING_ONBOARDING = "ui_onboarding_v1"
+export const SETTING_ONBOARDING = "ui_onboarding_v1" satisfies SettingKey
 
 /** Saved as "1" once the first-run wizard has finished; the only gate for the wizard. */
-export const SETTING_FIRST_RUN_COMPLETE = "first_run_complete"
+export const SETTING_FIRST_RUN_COMPLETE =
+  "first_run_complete" satisfies SettingKey
 
 /** First-run wizard page; `resolveOnboardingStep` may skip GPU/Specs when they don't apply. */
 export type OnboardingStep =

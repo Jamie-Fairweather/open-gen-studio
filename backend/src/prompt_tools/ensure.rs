@@ -171,6 +171,7 @@ pub(crate) fn start_comfy(
         let message = match reason {
             StartReason::NotRunning => "Starting runtime…",
             StartReason::NodesChanged => "Restarting ComfyUI to load Prompt Tools nodes…",
+            StartReason::LaunchOptionsChanged => "Restarting ComfyUI with your new settings…",
         };
         report_run(app, job_id, JobStage::Start, message);
     })

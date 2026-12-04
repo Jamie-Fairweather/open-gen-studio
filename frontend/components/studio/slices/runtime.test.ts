@@ -464,6 +464,24 @@ describe("user Stop", () => {
     expect(host.startComfyui).not.toHaveBeenCalled()
   })
 
+  it("Restart stops then starts, and leaves no Stop remembered", async () => {
+    const store = createTestStudioStore()
+    store.setState({ runtimes: [comfy({ status: "running" })] })
+    const order: string[] = []
+    host.stopComfyui.mockImplementationOnce(async () => {
+      order.push("stop")
+      return makeRuntimeInstall({ status: "stopped" })
+    })
+    host.startComfyui.mockImplementationOnce(async () => {
+      order.push("start")
+      return makeRuntimeInstall({ status: "starting" })
+    })
+
+    await store.getState().handleRestartComfy()
+    expect(order).toEqual(["stop", "start"])
+    expect(store.getState().comfyStoppedByUser).toBe(false)
+  })
+
   it("never auto-starts while the data folder moves", async () => {
     const store = createTestStudioStore()
     store.setState({

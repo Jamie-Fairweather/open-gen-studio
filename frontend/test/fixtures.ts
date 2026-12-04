@@ -217,6 +217,7 @@ export function makeGpuAdapter(
     computeCap: null,
     cudaVersion: null,
     integrated: false,
+    cudaIndex: null,
     unsupportedReason: null,
     ...partial,
   }

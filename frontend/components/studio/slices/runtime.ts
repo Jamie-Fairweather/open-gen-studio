@@ -105,6 +105,8 @@ export type RuntimeSlice = {
    */
   handleStartComfy: (opts?: { auto?: boolean }) => Promise<void>
   handleStopComfy: () => Promise<void>
+  /** Stop ComfyUI, then start it again (Settings, after a launch option changed). */
+  handleRestartComfy: () => Promise<void>
   /**
    * Warm ComfyUI when installed and idle. Called only at app launch and when a runtime install
    * finishes, never from download snapshots, so a stopped ComfyUI stays stopped.
@@ -258,6 +260,12 @@ export const createRuntimeSlice: StateCreator<
       } finally {
         s.setRuntimeBusy(false)
       }
+    },
+
+    handleRestartComfy: async () => {
+      await get().handleStopComfy()
+      // A user start: it lifts the Stop just recorded.
+      await get().handleStartComfy()
     },
 
     maybeAutoStartComfy: () => {

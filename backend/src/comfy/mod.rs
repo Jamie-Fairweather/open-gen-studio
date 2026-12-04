@@ -1,4 +1,5 @@
 mod install;
+mod launch;
 mod os_process;
 mod paths;
 mod pip_guard;
@@ -16,6 +17,7 @@ pub use install::{
     portable_runs, remove_stale_portable_archives, resolve_portable_download, short_tree_home,
     take_replaced_flag,
 };
+pub use launch::{ComfyLaunchState, LaunchOptions};
 #[allow(unused_imports)]
 pub use paths::{
     command_portable_python, find_portable_root, installed_portable_kind, live_portable_root,

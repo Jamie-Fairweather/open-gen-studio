@@ -26,6 +26,16 @@ const commands = vi.hoisted(() => ({
   installComfyui: vi.fn(async () => ({ id: "comfy" })),
   startComfyui: vi.fn(async () => ({ id: "comfy" })),
   stopComfyui: vi.fn(async () => ({ id: "comfy" })),
+  comfyLaunchOptions: vi.fn(async () => ({
+    saved: { lowVram: false, cudaDevice: null, disableMetadata: false },
+    running: null,
+    restartNeeded: false,
+  })),
+  setComfyLaunchOptions: vi.fn(async (saved: unknown) => ({
+    saved,
+    running: null,
+    restartNeeded: false,
+  })),
   comfyuiStatus: vi.fn(async () => ({
     processAlive: false,
     healthy: false,
@@ -61,6 +71,7 @@ vi.mock("@/lib/generated/bindings", () => ({ commands }))
 import {
   clearProviderToken,
   collectDiagnostics,
+  comfyLaunchOptions,
   comfyuiStatus,
   detectGpu,
   getDataDirInfo,
@@ -77,6 +88,7 @@ import {
   providerTokenStatus,
   relaunchApp,
   runtimePinsStatus,
+  setComfyLaunchOptions,
   setDataDir,
   setProviderToken,
   setSetting,
@@ -112,8 +124,8 @@ describe("isTauri", () => {
 describe("runtime command wrappers", () => {
   it("delegates settings, tokens, gpu, and comfy lifecycle", async () => {
     await expect(listSettings()).resolves.toEqual({ k: "v" })
-    await setSetting("a", "b")
-    expect(commands.setSetting).toHaveBeenCalledWith("a", "b")
+    await setSetting("ui_gallery_open", "1")
+    expect(commands.setSetting).toHaveBeenCalledWith("ui_gallery_open", "1")
     await setProviderToken("huggingFace", "tok")
     expect(commands.setProviderToken).toHaveBeenCalledWith("huggingFace", "tok")
     await clearProviderToken("civitAi")
@@ -134,6 +146,18 @@ describe("runtime command wrappers", () => {
     await comfyuiStatus()
     await runtimePinsStatus()
     expect(commands.runtimePinsStatus).toHaveBeenCalled()
+  })
+
+  it("delegates ComfyUI launch options", async () => {
+    await comfyLaunchOptions()
+    expect(commands.comfyLaunchOptions).toHaveBeenCalled()
+    const options = { lowVram: true, cudaDevice: 1, disableMetadata: true }
+    await expect(setComfyLaunchOptions(options)).resolves.toEqual({
+      saved: options,
+      running: null,
+      restartNeeded: false,
+    })
+    expect(commands.setComfyLaunchOptions).toHaveBeenCalledWith(options)
   })
 
   it("delegates data directory commands", async () => {

@@ -35,7 +35,7 @@ Pre-commit (husky) runs `lint:fix` (ESLint `--fix` on `frontend`), `typecheck` a
 
 ## Where data lives
 
-- **Library** (models, ComfyUI, gallery, database): new installs default to `%LOCALAPPDATA%\Open Gen Studio` (`Open Gen Studio Dev` for dev builds), so tens of GB never sync with a roaming profile. Installs whose library already sits in `%APPDATA%\Open Gen Studio` keep it there. MSIX installs default to `%USERPROFILE%\Open Gen Studio`. Users can pick any folder in Settings.
+- **Library** (models, ComfyUI, gallery, database): new installs default to `%LOCALAPPDATA%\Open Gen Studio` (`Open Gen Studio Dev` for dev builds), so tens of GB never sync with a roaming profile. Installs whose library already sits in `%APPDATA%\Open Gen Studio` keep it there. MSIX installs default to `%USERPROFILE%\Open Gen Studio`. Users can pick another folder in Settings, as long as it is empty or already holds only a library: a whole drive, a folder with other files in it, or one of the user's own folders (home, Documents, Downloads, …) is refused, because the app finds its files there by name (a home-folder library's `downloads` would be the user's Downloads).
 - **Locator** `%APPDATA%\Open Gen Studio`: `data-root.json` (which folder is the library) and `move-leftovers.json` (old copies a move couldn't delete).
 - **Short ComfyUI trees** `%USERPROFILE%\.ogs\cui-*`, only for installs too deep for pip.
 - **Tauri's own folders** `%APPDATA%\studio.opengen` and `%LOCALAPPDATA%\studio.opengen` (logs, WebView data, window state; `studio.opengen.dev` for dev builds).
@@ -44,7 +44,7 @@ Pre-commit (husky) runs `lint:fix` (ESLint `--fix` on `frontend`), `typecheck` a
 
 ## Tokens and settings
 
-HF / CivitAI tokens and paths live in the in-app **Settings** UI and the host credential store — not in `.env` for day-to-day desktop use. If installs fail with gated models, open Settings and set the matching token, then retry the Blueprint or LoRA download.
+HF / CivitAI tokens and paths live in the in-app **Settings** UI and the host credential store — not in `.env` for day-to-day desktop use. Release builds save tokens under the service name `Open Gen Studio`, dev builds under `Open Gen Studio Dev` (`secrets.rs`), so a dev build never sees or clears a release build's tokens. If installs fail with gated models, open Settings and set the matching token, then retry the Blueprint or LoRA download.
 
 ## Preview the Hardware first-run step
 

@@ -204,6 +204,29 @@ describe("SettingsModelsCard", () => {
     expect(getDataDirMoveActive()).toBe(false)
   })
 
+  it("says why a picked folder can't hold the library and moves nothing", async () => {
+    const user = userEvent.setup()
+    // The host refuses the home folder (its `downloads` would be the user's Downloads).
+    const refusal =
+      "C:\\Users\\test holds your own files, like Documents or Downloads. Pick a folder just for the library, for example C:\\Users\\test\\Open Gen Studio."
+    host.pickDataDir.mockRejectedValueOnce(refusal)
+    render(<SettingsModelsCard onBrowseModels={() => {}} />)
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: /Change location/i })
+      ).toBeInTheDocument()
+    })
+    await user.click(screen.getByRole("button", { name: /Change location/i }))
+    await waitFor(() => {
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText(refusal),
+        "Could not change data folder"
+      )
+    })
+    expect(host.setDataDir).not.toHaveBeenCalled()
+    expect(getDataDirMoveActive()).toBe(false)
+  })
+
   it("notifies when opening the data folder fails", async () => {
     const user = userEvent.setup()
     host.openDataDir.mockRejectedValueOnce("nope")

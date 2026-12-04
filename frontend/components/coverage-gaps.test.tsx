@@ -509,9 +509,9 @@ describe("coverage gaps", () => {
       .getAllByRole("button")
       .find((b) => b.textContent === "768")
     if (preset) await userEvent.click(preset)
-    await userEvent.click(screen.getByText("mock-slide-slider"))
+    await userEvent.click(screen.getByText("mock-slide-Size"))
     expect(onApplySize).toHaveBeenCalled()
-    await userEvent.click(screen.getByText("mock-slide-bad-slider"))
+    await userEvent.click(screen.getByText("mock-slide-bad-Size"))
     cleanup()
 
     const { result } = renderHook(() =>

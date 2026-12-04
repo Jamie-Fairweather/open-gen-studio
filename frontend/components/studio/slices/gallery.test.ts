@@ -510,3 +510,107 @@ describe("gallery paging", () => {
     expect(open).toHaveBeenCalledWith({ imagePath: "n1.png" })
   })
 })
+
+describe("the image on stage", () => {
+  /** A row on the Video tab (the host mock files anything with "video" in its path there). */
+  const video = (id: string, createdAt: number) =>
+    ({ ...(item(id, createdAt) as object), path: `${id}-video.mp4` }) as never
+
+  // Newest first, like the host lists them; "v" is a video, so not on the Image tab.
+  const rows = () => [item("a", 4), video("v", 3), item("b", 2), item("c", 1)]
+
+  it("reveals the image a finished generate left on stage, while still following live", async () => {
+    const store = createTestStudioStore()
+    store.setState({ studioTab: "image", gallery: [], followLive: true })
+    store.getState().ingestGalleryItem(item("new"))
+    // Still following live, but the generate has landed: its file is on stage.
+    expect(store.getState().followLive).toBe(true)
+    await store.getState().handleRevealGalleryItem()
+    expect(host.revealGalleryItem).toHaveBeenCalledWith("new")
+  })
+
+  it("opens the folder while the live preview is on stage", async () => {
+    const store = createTestStudioStore()
+    store.setState({
+      studioTab: "image",
+      gallery: rows(),
+      selectedGalleryId: "a",
+      followLive: true,
+      livePreviewSrc: "asset://live.png",
+    })
+    await store.getState().handleRevealGalleryItem()
+    expect(host.revealGalleryItem).toHaveBeenCalledWith(null)
+  })
+
+  it("steps through this tab's images, from Live, and back to Live", async () => {
+    const store = createTestStudioStore()
+    store.setState({
+      studioTab: "image",
+      gallery: rows(),
+      selectedGalleryId: null,
+      followLive: true,
+      livePreviewSrc: "asset://live.png",
+    })
+    const step = (delta: 1 | -1) => store.getState().stepStage(delta)
+
+    await step(-1)
+    expect(store.getState().followLive).toBe(true)
+    await step(1)
+    expect(store.getState()).toMatchObject({
+      followLive: false,
+      selectedGalleryId: "a",
+    })
+    await step(1)
+    // The video is on another tab: skipped.
+    expect(store.getState().selectedGalleryId).toBe("b")
+    await step(1)
+    await step(1)
+    expect(store.getState().selectedGalleryId).toBe("c")
+    await step(-1)
+    await step(-1)
+    expect(store.getState().selectedGalleryId).toBe("a")
+    await step(-1)
+    expect(store.getState().followLive).toBe(true)
+  })
+
+  it("loads older pages to step past the last loaded image", async () => {
+    const store = createTestStudioStore()
+    store.setState({
+      studioTab: "image",
+      gallery: [item("a", 9)],
+      galleryNext: { at: 9, seq: 9 },
+      selectedGalleryId: "a",
+      followLive: false,
+    })
+    host.listGallery
+      .mockResolvedValueOnce({
+        items: [video("v", 8)],
+        next: { at: 8, seq: 8 },
+      })
+      .mockResolvedValueOnce({ items: [item("b", 7)], next: null })
+    await store.getState().stepStage(1)
+    expect(host.listGallery).toHaveBeenCalledTimes(2)
+    expect(store.getState().selectedGalleryId).toBe("b")
+
+    // Nothing more anywhere: stays put without asking the host again.
+    await store.getState().stepStage(1)
+    expect(store.getState().selectedGalleryId).toBe("b")
+    expect(host.listGallery).toHaveBeenCalledTimes(2)
+  })
+
+  it("does not step, or load pages, when the stage shows nothing", async () => {
+    const store = createTestStudioStore()
+    store.setState({
+      studioTab: "image",
+      gallery: [item("a")],
+      galleryNext: { at: 1, seq: 1 },
+      selectedGalleryId: null,
+      followLive: true,
+      livePreviewSrc: null,
+      pendingPreviewSrc: null,
+    })
+    await store.getState().stepStage(1)
+    expect(store.getState().selectedGalleryId).toBeNull()
+    expect(host.listGallery).not.toHaveBeenCalled()
+  })
+})

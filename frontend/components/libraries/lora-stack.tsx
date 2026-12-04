@@ -147,6 +147,7 @@ export function LoraStack({
                   ) : (
                     <Slider
                       className="w-full min-w-0 [&_[data-slot=slider-control]]:min-h-4 [&_[data-slot=slider-control]]:min-w-0! [&_[data-slot=slider-control]]:items-center"
+                      aria-label={`${pack?.name ?? entry.id} strength`}
                       min={min}
                       max={max}
                       step={step}

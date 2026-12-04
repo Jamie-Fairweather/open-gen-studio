@@ -100,6 +100,29 @@ const IDLE: GenerateLaneView = {
   max: null,
 }
 
+/** A ready, idle bar; tests override what they check. */
+function barProps() {
+  return {
+    prompt: "p",
+    onPromptChange: vi.fn(),
+    showNegative: false,
+    negativePrompt: "",
+    onNegativeChange: vi.fn(),
+    canGenerate: true,
+    studioLabel: "Image",
+    lane: IDLE,
+    blueprintName: "BP",
+    onOpenBlueprintPicker: vi.fn(),
+    hasSizeControls: false,
+    aspectId: "1:1",
+    sideLength: 1024,
+    sizeLabel: "1024×1024",
+    onApplySize: vi.fn(),
+    onGenerate: vi.fn(),
+    queuePulseToken: 0,
+  }
+}
+
 describe("PromptBar", () => {
   beforeEach(() => {
     selectorMocks.selected = { name: "BP" }
@@ -135,7 +158,7 @@ describe("PromptBar", () => {
         onOpenPromptEnhancer={onOpenPromptEnhancer}
       />
     )
-    expect(screen.getByText("On the lane")).toBeInTheDocument()
+    expect(screen.getByText("Image added to the queue")).toBeInTheDocument()
     await user.click(screen.getByLabelText("Image to Prompt"))
     expect(onOpenImageToPrompt).toHaveBeenCalled()
     await user.click(screen.getByRole("button", { name: /Add to queue/i }))
@@ -238,7 +261,7 @@ describe("PromptBar", () => {
         queuePulseToken={3}
       />
     )
-    expect(screen.getByText("On the lane")).toBeInTheDocument()
+    expect(screen.getByText("Image added to the queue")).toBeInTheDocument()
     act(() => {
       vi.advanceTimersByTime(450)
     })
@@ -333,7 +356,126 @@ describe("PromptBar", () => {
     expect(
       screen.getByRole("button", { name: /^Generate$/ })
     ).toBeInTheDocument()
-    expect(bar()).not.toHaveAttribute("aria-valuetext")
+    // At rest the line is a divider, not a progressbar stuck at nothing.
+    expect(screen.queryByRole("progressbar")).toBeNull()
+  })
+
+  it("generates on Ctrl+Enter from the prompt, once while one is pending", async () => {
+    let finish = () => {}
+    const onGenerate = vi.fn(
+      () => new Promise<void>((resolve) => (finish = resolve))
+    )
+    render(
+      <PromptBar
+        {...barProps()}
+        prompt="a cat"
+        showNegative
+        onGenerate={onGenerate}
+      />
+    )
+    const promptField = screen.getByRole("textbox", { name: "Prompt" })
+    fireEvent.keyDown(promptField, { key: "Enter" })
+    expect(onGenerate).not.toHaveBeenCalled()
+    fireEvent.keyDown(promptField, { key: "Enter", ctrlKey: true })
+    expect(onGenerate).toHaveBeenCalledTimes(1)
+    fireEvent.keyDown(
+      screen.getByRole("textbox", { name: "Negative prompt" }),
+      {
+        key: "Enter",
+        ctrlKey: true,
+      }
+    )
+    expect(onGenerate).toHaveBeenCalledTimes(1)
+    await act(async () => finish())
+    fireEvent.keyDown(promptField, { key: "Enter", metaKey: true })
+    expect(onGenerate).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole("button", { name: /^Generate$/ })).toHaveAttribute(
+      "aria-keyshortcuts",
+      "Control+Enter"
+    )
+  })
+
+  it("does not generate on Ctrl+Enter when generation is unavailable", () => {
+    const onGenerate = vi.fn()
+    render(
+      <PromptBar {...barProps()} canGenerate={false} onGenerate={onGenerate} />
+    )
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Prompt" }), {
+      key: "Enter",
+      ctrlKey: true,
+    })
+    expect(onGenerate).not.toHaveBeenCalled()
+  })
+
+  it("cancels the image being made on Escape, only while one holds the lane", () => {
+    const onCancelGenerate = vi.fn()
+    const { rerender } = render(
+      <PromptBar
+        {...barProps()}
+        onCancelGenerate={onCancelGenerate}
+        lane={{ state: "running", message: "Generating…", step: 1, max: 8 }}
+      />
+    )
+    const promptField = screen.getByRole("textbox", { name: "Prompt" })
+    expect(promptField).toHaveAccessibleDescription(
+      /Escape cancels the image being made/
+    )
+    fireEvent.keyDown(promptField, { key: "Escape" })
+    expect(onCancelGenerate).toHaveBeenCalledTimes(1)
+
+    rerender(
+      <PromptBar
+        {...barProps()}
+        onCancelGenerate={onCancelGenerate}
+        lane={{ state: "paused", message: "Paused", step: null, max: null }}
+      />
+    )
+    fireEvent.keyDown(promptField, { key: "Escape" })
+    expect(onCancelGenerate).toHaveBeenCalledTimes(2)
+
+    // Waiting generates are the queue rail's to cancel; idle has nothing.
+    for (const lane of [
+      {
+        state: "queued",
+        message: "Waiting in the queue",
+        step: null,
+        max: null,
+      },
+      IDLE,
+    ] as const) {
+      rerender(
+        <PromptBar
+          {...barProps()}
+          onCancelGenerate={onCancelGenerate}
+          lane={lane}
+        />
+      )
+      fireEvent.keyDown(promptField, { key: "Escape" })
+    }
+    expect(onCancelGenerate).toHaveBeenCalledTimes(2)
+    expect(promptField).toHaveAccessibleDescription("Ctrl+Enter generates.")
+  })
+
+  it("names its fields and shows which size is picked", () => {
+    render(<PromptBar {...barProps()} showNegative hasSizeControls />)
+    expect(screen.getByRole("textbox", { name: "Prompt" })).toBeInTheDocument()
+    expect(
+      screen.getByRole("textbox", { name: "Negative prompt" })
+    ).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "1024" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    )
+    expect(screen.getByRole("button", { name: "768" })).toHaveAttribute(
+      "aria-pressed",
+      "false"
+    )
+    const aspects = screen
+      .getAllByRole("button")
+      .filter((b) => b.hasAttribute("aria-pressed") && /:/.test(b.textContent!))
+    expect(
+      aspects.filter((b) => b.getAttribute("aria-pressed") === "true")
+    ).toHaveLength(1)
   })
 
   it("StudioPromptBar wires store and size/negative", async () => {

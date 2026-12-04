@@ -148,3 +148,181 @@ describe("GalleryPanel virtualisation", () => {
     expect(screen.getByText("Gallery • 3")).toBeInTheDocument()
   })
 })
+
+/** The main (select) button of every rendered tile, in grid order. */
+function tileButtons(container: HTMLElement) {
+  return Array.from(
+    container.querySelectorAll<HTMLButtonElement>("button[data-cell-index]")
+  )
+}
+
+describe("GalleryPanel keyboard and focus", () => {
+  it("is one Tab stop: the image on stage, and only its actions join it", () => {
+    const { container } = render(panel(rows(6), { selectedId: "g3" }))
+    const tabbable = tileButtons(container).filter((b) => b.tabIndex === 0)
+    expect(tabbable).toHaveLength(1)
+    expect(tabbable[0]).toHaveAccessibleName("Image: p3")
+    expect(tabbable[0]).toHaveAttribute("aria-current", "true")
+    // Other tiles' action buttons stay out of the Tab order.
+    const deletes = screen.getAllByRole("button", { name: "Delete" })
+    expect(deletes.filter((b) => b.tabIndex !== -1)).toHaveLength(1)
+  })
+
+  it("starts the Tab stop on the first tile when nothing is on stage", () => {
+    const { container } = render(panel(rows(4)))
+    expect(tileButtons(container).map((b) => b.tabIndex)).toEqual([
+      0, -1, -1, -1,
+    ])
+  })
+
+  it("names each tile from its prompt, cut short when long", () => {
+    const long = "word ".repeat(40).trim()
+    const items = rows(2)
+    items[1] = { ...items[1]!, metadataJson: JSON.stringify({ prompt: long }) }
+    const { container } = render(panel(items))
+    const [first, second] = tileButtons(container)
+    expect(first).toHaveAccessibleName("Image: p0")
+    const name = second!.getAttribute("aria-label")!
+    expect(name.startsWith("Image: word word")).toBe(true)
+    expect(name.endsWith("…")).toBe(true)
+    expect(name.length).toBeLessThan(100)
+  })
+
+  it("moves focus and the stage with the arrow keys, two to a row", () => {
+    const onSelect = vi.fn()
+    const { container } = render(panel(rows(6), { selectedId: "g0", onSelect }))
+    const tiles = () => tileButtons(container)
+    act(() => tiles()[0]!.focus())
+
+    fireEvent.keyDown(tiles()[0]!, { key: "ArrowRight" })
+    expect(onSelect).toHaveBeenLastCalledWith("g1")
+    expect(document.activeElement).toBe(tiles()[1])
+
+    fireEvent.keyDown(tiles()[1]!, { key: "ArrowDown" })
+    expect(onSelect).toHaveBeenLastCalledWith("g3")
+    expect(document.activeElement).toBe(tiles()[3])
+
+    fireEvent.keyDown(tiles()[3]!, { key: "ArrowLeft" })
+    fireEvent.keyDown(tiles()[2]!, { key: "ArrowUp" })
+    expect(onSelect).toHaveBeenLastCalledWith("g0")
+    expect(document.activeElement).toBe(tiles()[0])
+    // The focused tile is the Tab stop now.
+    expect(tiles()[0]!.tabIndex).toBe(0)
+
+    // At an edge nothing moves.
+    onSelect.mockClear()
+    fireEvent.keyDown(tiles()[0]!, { key: "ArrowUp" })
+    fireEvent.keyDown(tiles()[0]!, { key: "ArrowLeft" })
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(tiles()[0])
+  })
+
+  it("steps from the Live tile to the images, following live only on arrival", () => {
+    const onSelect = vi.fn()
+    const onSelectLive = vi.fn()
+    const { container } = render(
+      panel(rows(3), {
+        onSelect,
+        onSelectLive,
+        showLive: true,
+        livePreviewSrc: "/live.png",
+        followLive: false,
+        selectedId: "g0",
+      })
+    )
+    const tiles = () => tileButtons(container)
+    act(() => tiles()[1]!.focus())
+    fireEvent.keyDown(tiles()[1]!, { key: "ArrowLeft" })
+    expect(onSelectLive).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).toBe(tiles()[0])
+    fireEvent.keyDown(tiles()[0]!, { key: "ArrowRight" })
+    expect(onSelect).toHaveBeenLastCalledWith("g0")
+    // Delete on Live does nothing: it is not an image yet.
+    fireEvent.keyDown(tiles()[0]!, { key: "Delete" })
+  })
+
+  it("deletes the focused image with Delete and keeps focus in the grid", () => {
+    const onDelete = vi.fn()
+    const items = rows(4)
+    const { container, rerender } = render(
+      panel(items, { selectedId: "g1", onDelete })
+    )
+    act(() => tileButtons(container)[1]!.focus())
+    fireEvent.keyDown(tileButtons(container)[1]!, { key: "Delete" })
+    expect(onDelete).toHaveBeenCalledWith("g1")
+
+    // The store hides it at once (Undo comes from the store's toast).
+    rerender(
+      panel(
+        items.filter((x) => x.id !== "g1"),
+        { selectedId: "g2", onDelete }
+      )
+    )
+    expect(document.activeElement).toHaveAccessibleName("Image: p2")
+
+    // Backspace too, and the last tile hands focus to the one before it.
+    const left = items.filter((x) => x.id !== "g1")
+    act(() => tileButtons(container)[2]!.focus())
+    fireEvent.keyDown(tileButtons(container)[2]!, { key: "Backspace" })
+    expect(onDelete).toHaveBeenLastCalledWith("g3")
+    rerender(
+      panel(
+        left.filter((x) => x.id !== "g3"),
+        { selectedId: "g2", onDelete }
+      )
+    )
+    expect(document.activeElement).toHaveAccessibleName("Image: p2")
+  })
+
+  it("ignores keys from the action buttons and with modifiers", () => {
+    const onSelect = vi.fn()
+    const onDelete = vi.fn()
+    const { container } = render(
+      panel(rows(4), { selectedId: "g0", onSelect, onDelete })
+    )
+    const copy = screen.getAllByRole("button", {
+      name: "Copy to clipboard",
+    })[0]!
+    fireEvent.keyDown(copy, { key: "ArrowRight" })
+    fireEvent.keyDown(copy, { key: "Delete" })
+    fireEvent.keyDown(tileButtons(container)[0]!, {
+      key: "ArrowRight",
+      ctrlKey: true,
+    })
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(onDelete).not.toHaveBeenCalled()
+  })
+})
+
+describe("GalleryPanel highlight", () => {
+  it("highlights the image a finished generate left on stage, though Live is still followed", () => {
+    const { container } = render(
+      panel(rows(3), { selectedId: "g0", followLive: true, showLive: false })
+    )
+    expect(tileButtons(container)[0]).toHaveAttribute("aria-current", "true")
+  })
+
+  it("highlights Live, not the selected image, while the live preview is on stage", () => {
+    const { container } = render(
+      panel(rows(3), {
+        selectedId: "g0",
+        followLive: true,
+        showLive: true,
+        livePreviewSrc: "/live.png",
+        onSelectLive: noop,
+      })
+    )
+    expect(
+      screen.getByLabelText("Stop following live preview")
+    ).toHaveAttribute("aria-pressed", "true")
+    expect(container.querySelector('[aria-current="true"]')).toBeNull()
+  })
+
+  it("keeps the image on stage when its tile is clicked again", () => {
+    const onSelect = vi.fn()
+    const { container } = render(panel(rows(2), { selectedId: "g0", onSelect }))
+    fireEvent.click(tileButtons(container)[0]!)
+    expect(onSelect).toHaveBeenCalledWith("g0")
+    expect(onSelect).not.toHaveBeenCalledWith(null)
+  })
+})

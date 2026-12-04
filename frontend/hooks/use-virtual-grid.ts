@@ -34,6 +34,8 @@ export type VirtualGrid = {
   start: number
   /** Cell just past the last one to render. */
   end: number
+  /** First cell in the viewport (rendering starts a few rows above it). */
+  firstVisible: number
   /** Distance from the grid top to the first rendered row, in px. */
   offsetTop: number
   /** Height of the whole grid, so the scrollbar matches every cell. */
@@ -120,6 +122,7 @@ export function useVirtualGrid({
     attach: setEl,
     start: startRow * columns,
     end: Math.min(endRow * columns, count),
+    firstVisible: Math.min(rows.first * columns, Math.max(count - 1, 0)),
     offsetTop: startRow * stride,
     height: rowCount > 0 ? rowCount * stride - gap : 0,
     nearEnd: endRow >= rowCount,

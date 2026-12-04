@@ -2,9 +2,11 @@
 
 import { useState } from "react"
 import {
+  selectCanStepStage,
   selectPreviewItem,
   selectShowAdvancedRail,
   selectShowGalleryRail,
+  selectShowLiveStage,
   selectStageDims,
   selectStageInsetLeft,
   selectStageInsetRight,
@@ -13,7 +15,7 @@ import {
 import { useStudioSelector, useStudioStore } from "@/components/studio/store"
 import { readGenerateLane } from "@/lib/generate-lane"
 
-/** Stage store bindings: insets, live vs still src, lightbox, and follow-live. */
+/** Stage store bindings: insets, live vs still src, lightbox (with stepping), and follow-live. */
 export function useMediaStageProps() {
   const showAdvancedRail = useStudioSelector(selectShowAdvancedRail)
   const showGalleryRail = useStudioSelector(selectShowGalleryRail)
@@ -32,10 +34,13 @@ export function useMediaStageProps() {
   const laneRunning = useStudioStore(
     (s) => readGenerateLane(s.jobQueue).state === "running"
   )
+  const showLiveStage = useStudioSelector(selectShowLiveStage)
+  const canStepBack = useStudioStore((s) => selectCanStepStage(s, -1))
+  const canStepForward = useStudioStore((s) => selectCanStepStage(s, 1))
+  const stepStage = useStudioStore((s) => s.stepStage)
+  const deleteGalleryItem = useStudioStore((s) => s.handleDeleteGalleryItem)
 
   const [lightboxWanted, setLightboxOpen] = useState(false)
-  const showLiveStage =
-    followLive && Boolean(livePreviewSrc || pendingPreviewSrc)
   // Following a generate that has no frame yet: the still on stage is old.
   const waitingForFirstFrame = followLive && laneRunning && !showLiveStage
   const showLiveGhost = Boolean(livePreviewSrc || pendingPreviewSrc)
@@ -45,7 +50,7 @@ export function useMediaStageProps() {
       ? gallerySrc(previewItem.path)
       : null
   // What the lightbox shows, not its URL: each live frame has a new `?t=` URL, and
-  // keying on that remounted the lightbox (flicker, replayed animation, lost zoom).
+  // resetting on that flickered and lost the zoom on every frame.
   const lightboxKey = showLiveStage ? "live" : (previewItem?.id ?? null)
   // Nothing to show closes it for good, so a failed job's empty stage can't leave it
   // waiting to pop open again on the next run.
@@ -70,6 +75,10 @@ export function useMediaStageProps() {
     lightboxOpen,
     lightboxKey,
     setLightboxOpen,
+    canStepBack,
+    canStepForward,
+    stepStage,
+    deleteGalleryItem,
     showLiveStage,
     waitingForFirstFrame,
     showLiveGhost,

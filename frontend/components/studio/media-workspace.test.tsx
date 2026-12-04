@@ -28,6 +28,10 @@ const stage = {
   stageSrc: "asset:///a.png" as string | null,
   lightboxOpen: false,
   lightboxKey: "g1" as string | null,
+  canStepBack: false,
+  canStepForward: false,
+  stepStage: vi.fn(async () => {}),
+  deleteGalleryItem: vi.fn(),
 }
 
 const advanced = {
@@ -80,6 +84,8 @@ const gallery = {
 let galleryProps: Record<string, unknown> = {}
 /** How many times an ImageLightbox has mounted (a key change remounts it). */
 let lightboxMounts = 0
+/** Props of the last ImageLightbox render. */
+let lightboxProps: Record<string, unknown> = {}
 
 vi.mock("./use-media-stage-props", () => ({
   useMediaStageProps: () => stage,
@@ -202,6 +208,7 @@ vi.mock("@/components/workspace", () => ({
     useEffect(() => {
       lightboxMounts += 1
     }, [])
+    lightboxProps = props
     return (
       <button
         type="button"
@@ -262,6 +269,8 @@ describe("MediaWorkspace", () => {
     stage.previewItem = { id: "g1", path: "/a.png" }
     stage.stageSrc = "asset:///a.png"
     stage.lightboxKey = "g1"
+    stage.canStepBack = false
+    stage.canStepForward = false
     advanced.open = true
     gallery.open = true
     gallery.hasMore = false
@@ -352,23 +361,48 @@ describe("MediaWorkspace", () => {
     expect(rMinimal.queryByText("lightbox")).toBeNull()
   })
 
-  it("keeps one lightbox across live frames and remounts it for another image", () => {
+  it("keeps one lightbox open across frames and images, and tells it what it shows", () => {
     stage.showLiveStage = true
     stage.stageSrc = "asset:///live.png?t=1"
     stage.lightboxKey = "live"
     lightboxMounts = 0
     const { rerender } = render(<MediaWorkspace />)
     expect(lightboxMounts).toBe(1)
+    expect(lightboxProps.viewKey).toBe("live")
 
     stage.stageSrc = "asset:///live.png?t=2"
     rerender(<MediaWorkspace />)
     expect(lightboxMounts).toBe(1)
 
+    // Stepping to an image resets the view inside the same lightbox: a remount
+    // would replay its open animation on every arrow press.
     stage.showLiveStage = false
     stage.stageSrc = "asset:///a.png"
     stage.lightboxKey = "g1"
     rerender(<MediaWorkspace />)
-    expect(lightboxMounts).toBe(2)
+    expect(lightboxMounts).toBe(1)
+    expect(lightboxProps.viewKey).toBe("g1")
+  })
+
+  it("lets the lightbox step and delete only where there is something to do", () => {
+    stage.canStepBack = false
+    stage.canStepForward = true
+    const { rerender } = render(<MediaWorkspace />)
+    expect(lightboxProps.onPrevious).toBeUndefined()
+    ;(lightboxProps.onNext as () => void)()
+    expect(stage.stepStage).toHaveBeenCalledWith(1)
+    ;(lightboxProps.onDelete as () => void)()
+    expect(stage.deleteGalleryItem).toHaveBeenCalledWith("g1")
+
+    stage.canStepBack = true
+    stage.canStepForward = false
+    stage.showLiveStage = true
+    rerender(<MediaWorkspace />)
+    ;(lightboxProps.onPrevious as () => void)()
+    expect(stage.stepStage).toHaveBeenCalledWith(-1)
+    expect(lightboxProps.onNext).toBeUndefined()
+    // A live frame is not a gallery image yet: nothing to delete.
+    expect(lightboxProps.onDelete).toBeUndefined()
   })
 
   it("shows a + on the gallery count while older pages remain", () => {

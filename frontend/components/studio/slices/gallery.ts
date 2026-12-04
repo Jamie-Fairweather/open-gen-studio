@@ -31,6 +31,11 @@ import { isDeletePending, scheduleUndoableDelete } from "@/lib/undo-delete"
 import type { StudioStore } from "../studio-store-types"
 import { studioRefs } from "../studio-refs"
 import {
+  selectCanStepStage,
+  selectStageItem,
+  selectStageStep,
+} from "../selectors/select-catalog"
+import {
   applySet,
   computeActiveDetail,
   computeActiveSelectedId,
@@ -104,7 +109,13 @@ export type GallerySlice = {
   removeGalleryItem: (id: string) => void
   /** Hide an image now and delete it after the Undo toast (image goes to the trash). */
   handleDeleteGalleryItem: (id: string) => void
+  /** Show the image on stage in the file manager; the gallery folder while Live shows. */
   handleRevealGalleryItem: () => Promise<void>
+  /**
+   * Show the next (1) or previous (-1) image on stage, in gallery order with Live
+   * first. Stepping past the last loaded image loads older pages.
+   */
+  stepStage: (delta: 1 | -1) => Promise<void>
   handleCopyGalleryImage: (id: string) => Promise<void>
   handleReuseGalleryPrompt: (item: GalleryItem) => void
   handleReuseGallerySettings: (item: GalleryItem) => void
@@ -270,15 +281,26 @@ export const createGallerySlice: StateCreator<
   },
 
   handleRevealGalleryItem: async () => {
-    const id =
-      !get().followLive && get().selectedGalleryId
-        ? get().selectedGalleryId
-        : null
+    // What the stage shows, so the file just generated (still followed live) is
+    // the one selected in Explorer.
+    const id = selectStageItem(get())?.id ?? null
     try {
       await revealGalleryItem(id)
     } catch (e) {
       notifyError(e instanceof Error ? e.message : String(e))
     }
+  },
+
+  stepStage: async (delta) => {
+    let step = selectStageStep(get(), delta)
+    while (!step && selectCanStepStage(get(), delta)) {
+      // A page may hold only other tabs' images: keep going until one lands here.
+      if (!(await get().loadMoreGallery())) return
+      step = selectStageStep(get(), delta)
+    }
+    if (!step) return
+    if (step.kind === "live") get().enterFollowLive()
+    else get().selectGalleryItem(step.id)
   },
 
   handleCopyGalleryImage: async (id) => {

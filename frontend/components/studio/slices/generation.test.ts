@@ -6,6 +6,9 @@ const host = await vi.hoisted(async () => {
   return {
     gallerySrc: vi.fn((p: string) => `asset://${p}`),
     generateImage: vi.fn(async () => makeJob({ id: "newjob" })),
+    cancelJob: vi.fn(async (id: string) =>
+      makeJob({ id, status: "cancelled" })
+    ),
   }
 })
 
@@ -371,5 +374,54 @@ describe("generate lane in the store", () => {
     })
     store.getState().dropGenProgress("b")
     expect(store.getState().genStatus).toBeNull()
+  })
+})
+
+describe("cancelling the image being made", () => {
+  it("cancels the generate holding the lane, running or paused", async () => {
+    const store = createTestStudioStore()
+    for (const status of ["running", "paused"] as const) {
+      host.cancelJob.mockClear()
+      store.setState({
+        jobQueue: [
+          makeQueueItem({ jobId: "held", status }),
+          makeQueueItem({ jobId: "waiting" }),
+        ],
+      })
+      await store.getState().cancelGenerate()
+      expect(host.cancelJob).toHaveBeenCalledTimes(1)
+      expect(host.cancelJob).toHaveBeenCalledWith("held")
+    }
+  })
+
+  it("leaves waiting generates and other kinds of Job alone", async () => {
+    const store = createTestStudioStore()
+    store.setState({
+      jobQueue: [
+        makeQueueItem({
+          jobId: "tool",
+          kind: "prompt-tool",
+          status: "running",
+        }),
+        makeQueueItem({ jobId: "waiting" }),
+      ],
+    })
+    await store.getState().cancelGenerate()
+    store.setState({ jobQueue: [] })
+    await store.getState().cancelGenerate()
+    expect(host.cancelJob).not.toHaveBeenCalled()
+  })
+
+  it("says so when the cancel fails", async () => {
+    const store = createTestStudioStore()
+    store.setState({
+      jobQueue: [makeQueueItem({ jobId: "held", status: "running" })],
+    })
+    host.cancelJob.mockRejectedValueOnce(new Error("gone"))
+    await store.getState().cancelGenerate()
+    expect(notifyHostError).toHaveBeenCalledWith(
+      expect.any(Error),
+      "Couldn't cancel the image"
+    )
   })
 })

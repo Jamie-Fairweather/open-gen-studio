@@ -2,6 +2,8 @@
 
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
   ImageIcon,
   MinusIcon,
   PlusIcon,
@@ -13,6 +15,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react"
 import { Button } from "@/components/ui/button"
@@ -30,7 +33,18 @@ type ImageLightboxProps = {
   onOpenChange: (open: boolean) => void
   src: string | null
   alt?: string
+  /**
+   * What is shown (an image id, or "live"). A new key resets zoom and pan; a new
+   * `src` with the same key keeps them, so streamed live frames don't.
+   */
+  viewKey?: string | null
   onImageToPrompt?: () => void
+  /** Show the previous image (Left arrow). Omit at the start of the gallery. */
+  onPrevious?: () => void
+  /** Show the next image (Right arrow). Omit at the end of the gallery. */
+  onNext?: () => void
+  /** Delete the image shown (Delete key); the caller owns the Undo toast. */
+  onDelete?: () => void
 }
 
 type Size = { w: number; h: number }
@@ -49,14 +63,19 @@ function clamp(n: number, min: number, max: number) {
 
 /**
  * Inspect overlay with pixel-zoom (fit = 1×, cap 800% native). Wheel/drag operate in image pixels, not CSS scale alone.
- * A new `src` keeps zoom and pan (live preview frames stream in); key it on what it shows to reset them.
+ * Arrow keys step through the gallery and Delete deletes, when the caller passes those actions.
+ * A new `src` keeps zoom and pan (live preview frames stream in); a new `viewKey` resets them.
  */
 export function ImageLightbox({
   open,
   onOpenChange,
   src,
   alt = "Generated image",
+  viewKey = null,
   onImageToPrompt,
+  onPrevious,
+  onNext,
+  onDelete,
 }: ImageLightboxProps) {
   // viewZoom 1 = fitted; pixelZoom = fitScale * viewZoom
   const [viewZoom, setViewZoom] = useState(1)
@@ -64,6 +83,14 @@ export function ImageLightbox({
   const [natural, setNatural] = useState<Size | null>(null)
   const [viewportSize, setViewportSize] = useState<Size>({ w: 0, h: 0 })
   const [dragging, setDragging] = useState(false)
+  // Another image (not another frame of the same one): start again from fit.
+  const [shownKey, setShownKey] = useState(viewKey)
+  if (shownKey !== viewKey) {
+    setShownKey(viewKey)
+    setViewZoom(1)
+    setPan({ x: 0, y: 0 })
+    setNatural(null)
+  }
 
   const viewZoomRef = useRef(viewZoom)
   const panRef = useRef(pan)
@@ -254,6 +281,21 @@ export function ImageLightbox({
     setViewZoomAround(oneToOne, e.clientX, e.clientY)
   }
 
+  function onKeyDown(e: ReactKeyboardEvent<HTMLDivElement>) {
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return
+    const action =
+      e.key === "ArrowLeft"
+        ? onPrevious
+        : e.key === "ArrowRight"
+          ? onNext
+          : e.key === "Delete" || e.key === "Backspace"
+            ? onDelete
+            : undefined
+    if (!action) return
+    e.preventDefault()
+    action()
+  }
+
   if (!src) return null
 
   const canPan = viewZoom > MIN_VIEW_ZOOM
@@ -270,13 +312,15 @@ export function ImageLightbox({
         <DialogPrimitive.Popup
           className="fixed inset-x-0 top-(--titlebar-height) bottom-0 z-50 flex outline-none"
           data-slot="image-lightbox"
+          onKeyDown={onKeyDown}
         >
           <DialogPrimitive.Title className="sr-only">
             Image viewer
           </DialogPrimitive.Title>
           <DialogPrimitive.Description className="sr-only">
-            Scroll to zoom by image pixels, drag to pan when zoomed. Escape or
-            Close to exit.
+            Scroll to zoom by image pixels, drag to pan when zoomed. Left and
+            right arrows show the previous and next image, and Delete deletes
+            it. Escape or Close to exit.
           </DialogPrimitive.Description>
 
           <div
@@ -337,6 +381,41 @@ export function ImageLightbox({
               </DialogPrimitive.Close>
             </WithTooltip>
           </div>
+
+          {onPrevious ? (
+            <div className="pointer-events-none absolute inset-y-0 start-0 flex items-center p-3 sm:p-4">
+              <WithTooltip label="Previous image (Left arrow)" side="right">
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="secondary"
+                  className="pointer-events-auto size-10 rounded-full border border-border/60 bg-card/80 shadow-lg backdrop-blur-md"
+                  aria-label="Previous image"
+                  aria-keyshortcuts="ArrowLeft"
+                  onClick={onPrevious}
+                >
+                  <ChevronLeftIcon className="size-4" />
+                </Button>
+              </WithTooltip>
+            </div>
+          ) : null}
+          {onNext ? (
+            <div className="pointer-events-none absolute inset-y-0 end-0 flex items-center p-3 sm:p-4">
+              <WithTooltip label="Next image (Right arrow)" side="left">
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="secondary"
+                  className="pointer-events-auto size-10 rounded-full border border-border/60 bg-card/80 shadow-lg backdrop-blur-md"
+                  aria-label="Next image"
+                  aria-keyshortcuts="ArrowRight"
+                  onClick={onNext}
+                >
+                  <ChevronRightIcon className="size-4" />
+                </Button>
+              </WithTooltip>
+            </div>
+          ) : null}
 
           <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center p-3 sm:p-5">
             <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-border/60 bg-card/85 p-1 shadow-lg backdrop-blur-md">

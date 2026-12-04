@@ -310,6 +310,50 @@ pub async fn set_data_dir(
     }
 }
 
+/// "Remove all app data" (Settings > Storage): stop jobs, downloads and ComfyUI, close the
+/// library, start the clean-up in a second copy of the app and quit. The clean-up waits for
+/// this process to exit, since the database, ComfyUI and the WebView hold files open until
+/// then (see `storage::wipe`). If it can't start, everything resumes.
+#[tauri::command]
+#[specta::specta]
+pub async fn remove_all_app_data(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    if app_paths::is_move_in_progress() {
+        return Err("Wait for the data folder move to finish first.".into());
+    }
+    relocating::ensure_not_relocating()?;
+    let paused = tauri::async_runtime::spawn_blocking({
+        let app = app.clone();
+        move || {
+            let state = app.state::<AppState>();
+            prepare_for_relocate(&app, &state)
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|inner| inner)?;
+
+    let closed = state
+        .db
+        .lock()
+        .map_err(|e| e.to_string())
+        .and_then(|mut db| db.close_disk());
+    let started = match closed {
+        Ok(()) => crate::storage::wipe::spawn_after_exit().inspect_err(|_| {
+            if let Err(reopen) = reopen_live_db(&app, &state) {
+                log::error!("reopen db after a failed clean-up start: {reopen}");
+            }
+        }),
+        Err(e) => Err(e),
+    };
+    if let Err(e) = started {
+        resume_paused_work(&app, paused);
+        return Err(e);
+    }
+    log::info!("removing all app data: quitting so the clean-up can run");
+    app.exit(0);
+    Ok(())
+}
+
 /// Progress for a stage with no amount to count (`total: 0`); `done` reports full.
 fn emit_stage(app: &AppHandle, stage: DataDirStage, message: &str) {
     let full = u64::from(stage == DataDirStage::Done);

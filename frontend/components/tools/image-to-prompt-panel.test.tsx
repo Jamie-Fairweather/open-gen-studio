@@ -5,6 +5,7 @@ import { emptyStructuredFields } from "@/lib/prompt-tools"
 
 const isTauri = vi.fn(() => true)
 const saveTempToolImage = vi.fn(async () => "/tmp/x.png")
+const discardTempToolImage = vi.fn(async () => {})
 const notifySuccess = vi.fn()
 
 vi.mock("next/navigation", () => ({
@@ -32,6 +33,8 @@ vi.mock("@/lib/host", async () => {
     isTauri: () => isTauri(),
     saveTempToolImage: (...a: Parameters<typeof saveTempToolImage>) =>
       saveTempToolImage(...a),
+    discardTempToolImage: (...a: Parameters<typeof discardTempToolImage>) =>
+      discardTempToolImage(...a),
     gallerySrc: (p: string) => `asset://${p}`,
     galleryItemCategory: (item: { path: string }) =>
       item.path.includes("vid") ? "video" : "image",
@@ -73,6 +76,7 @@ describe("ImageToPromptPanel", () => {
   beforeEach(() => {
     isTauri.mockReturnValue(true)
     saveTempToolImage.mockReset().mockResolvedValue("/tmp/x.png")
+    discardTempToolImage.mockReset().mockResolvedValue(undefined)
     notifySuccess.mockReset()
     const tip = useStudioStore.getState().imageToPrompt
     useStudioStore.setState({
@@ -115,6 +119,56 @@ describe("ImageToPromptPanel", () => {
       blueprints: [],
     })
     useStudioStore.getState().setToolsHandoff({ imagePath: "/handoff.png" })
+  })
+
+  it("lets go of an upload when it is replaced or cleared, and refuses other types", async () => {
+    useStudioStore.getState().setToolsHandoff(null)
+    render(<ImageToPromptPanel />)
+    await waitFor(() => expect(screen.getByText(/Drop, paste/)).toBeTruthy())
+    const input = document.querySelector(
+      'input[type="file"]'
+    ) as HTMLInputElement
+    const png = new File(["x"], "a.png", { type: "image/png" })
+
+    saveTempToolImage.mockResolvedValueOnce("C:/lib/prompt-tools/upload_1.png")
+    await userEvent.upload(input, png)
+    await waitFor(() =>
+      expect(useStudioStore.getState().imageToPrompt.imagePath).toBe(
+        "C:/lib/prompt-tools/upload_1.png"
+      )
+    )
+    expect(discardTempToolImage).not.toHaveBeenCalled()
+
+    // A new upload replaces it: the old copy is deleted.
+    saveTempToolImage.mockResolvedValueOnce("C:/lib/prompt-tools/upload_2.png")
+    await userEvent.upload(input, png)
+    await waitFor(() =>
+      expect(discardTempToolImage).toHaveBeenCalledWith(
+        "C:/lib/prompt-tools/upload_1.png"
+      )
+    )
+
+    await userEvent.click(screen.getByLabelText("Clear image"))
+    await waitFor(() =>
+      expect(discardTempToolImage).toHaveBeenCalledWith(
+        "C:/lib/prompt-tools/upload_2.png"
+      )
+    )
+
+    // A GIF (or anything but PNG, JPEG and WebP) is refused before it is saved.
+    saveTempToolImage.mockClear()
+    const dropZone = screen.getByText(/Drop, paste/).parentElement!
+    fireEvent.drop(dropZone, {
+      dataTransfer: {
+        files: [new File(["x"], "a.gif", { type: "image/gif" })],
+      },
+    })
+    await waitFor(() =>
+      expect(useStudioStore.getState().imageToPrompt.error).toMatch(
+        /PNG, JPEG or WebP/
+      )
+    )
+    expect(saveTempToolImage).not.toHaveBeenCalled()
   })
 
   it("seeds target from active arch when no handoff", async () => {
@@ -369,11 +423,9 @@ describe("ImageToPromptPanel", () => {
       'input[type="file"]'
     ) as HTMLInputElement
     await userEvent.upload(input, fileNoExt)
+    // The host decides the type from the bytes; no extension is sent.
     await waitFor(() =>
-      expect(saveTempToolImage).toHaveBeenCalledWith(
-        expect.any(Uint8Array),
-        "jpeg"
-      )
+      expect(saveTempToolImage).toHaveBeenCalledWith(expect.any(Uint8Array))
     )
 
     saveTempToolImage.mockRejectedValueOnce("upload str")

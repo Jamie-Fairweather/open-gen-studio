@@ -1,44 +1,127 @@
-//! Temp image staging for Prompt Tools.
+//! Image staging for Prompt Tools.
+//!
+//! Two kinds of copies exist, and neither is kept for long (they can be personal photos):
+//! - An *upload* (`{library}/prompt-tools/upload_*`): an image the user dropped, pasted or
+//!   picked from disk, saved so the panel can show it and run on it. It is deleted when the
+//!   panel lets go of it ([`discard_upload`]) and at launch ([`sweep`]), unless a job in
+//!   the queue still reads it.
+//! - A *staged input* (`ComfyUI/input/oga_prompt_*`): the copy ComfyUI loads for one run.
+//!   [`StagedInput`] deletes it when the run ends, whatever the outcome.
+//!
+//! Only PNG, JPEG and WebP are accepted, decided from the bytes rather than the file name.
 
 use crate::comfy;
+use crate::commands::AppState;
+use crate::db::Job;
+use crate::gpu_jobs::{self, JobKind};
 use image::imageops::FilterType;
-use image::GenericImageView;
+use image::{GenericImageView, ImageFormat};
+use std::collections::HashSet;
 use std::fs;
-use std::path::PathBuf;
-use tauri::AppHandle;
+use std::path::{Path, PathBuf};
+use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
 /// Longest edge for Image→Prompt inputs. Larger frames can lock up QwenVL.
 const PROMPT_INPUT_MAX_EDGE: u32 = 1920;
 
+/// Folder under the library holding uploads.
+const UPLOADS_DIR: &str = "prompt-tools";
+/// File name prefix of an upload.
+const UPLOAD_PREFIX: &str = "upload_";
+/// File name prefix of a staged input in ComfyUI's input folder.
+const STAGED_PREFIX: &str = "oga_prompt_";
+/// Said when an upload is not an image type the tools read.
+const UNSUPPORTED_IMAGE: &str = "That file isn't a PNG, JPEG or WebP image. Use one of those.";
+
+/// File extension for an image of `format`, or `None` for a type Prompt Tools doesn't take.
+fn image_extension(format: ImageFormat) -> Option<&'static str> {
+    match format {
+        ImageFormat::Png => Some("png"),
+        ImageFormat::Jpeg => Some("jpg"),
+        ImageFormat::WebP => Some("webp"),
+        _ => None,
+    }
+}
+
+/// True for a file name with an extension Prompt Tools writes.
+fn has_image_extension(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    ["png", "jpg", "jpeg", "webp"]
+        .iter()
+        .any(|ext| lower.ends_with(&format!(".{ext}")))
+}
+
 fn comfy_input_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let portable = comfy::live_portable_root_for_app(app)
         .map_err(|_| "ComfyUI portable not found - install the runtime first".to_string())?;
-    let dir = portable.join("ComfyUI").join("input");
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir)
+    Ok(portable.join("ComfyUI").join("input"))
 }
 
-pub(crate) fn stage_input_image(app: &AppHandle, image_path: &str) -> Result<String, String> {
-    let src = PathBuf::from(image_path);
-    if !src.is_file() {
-        return Err(format!("image not found: {image_path}"));
-    }
+fn uploads_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(crate::app_paths::app_data_dir(app)?.join(UPLOADS_DIR))
+}
 
-    let img = image::open(&src).map_err(|e| format!("open input image: {e}"))?;
-    let (w, h) = img.dimensions();
+/// The copy of an input image ComfyUI loads for one run. Dropping it deletes the file, so a
+/// run that ends any way (done, failed, cancelled) leaves nothing behind.
+#[derive(Debug)]
+pub(crate) struct StagedInput {
+    path: PathBuf,
+}
+
+impl StagedInput {
+    /// The name ComfyUI's `LoadImage` node is given.
+    pub(crate) fn filename(&self) -> String {
+        self.path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+}
+
+impl Drop for StagedInput {
+    fn drop(&mut self) {
+        if let Err(e) = fs::remove_file(&self.path) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                log::warn!("couldn't delete {}: {e}", self.path.display());
+            }
+        }
+    }
+}
+
+/// Copy `image_path` into ComfyUI's input folder for one run, shrunk when too large.
+///
+/// # Errors
+/// When the image is missing, isn't a PNG, JPEG or WebP image, or can't be written.
+pub(crate) fn stage_input_image(app: &AppHandle, image_path: &str) -> Result<StagedInput, String> {
     let input_dir = comfy_input_dir(app)?;
+    stage_into(Path::new(image_path), &input_dir)
+}
+
+fn stage_into(src: &Path, input_dir: &Path) -> Result<StagedInput, String> {
+    if !src.is_file() {
+        return Err(format!("image not found: {}", src.display()));
+    }
+    let reader = image::ImageReader::open(src)
+        .and_then(|r| r.with_guessed_format())
+        .map_err(|e| format!("open input image: {e}"))?;
+    let ext = reader
+        .format()
+        .and_then(image_extension)
+        .ok_or_else(|| UNSUPPORTED_IMAGE.to_string())?;
+    let img = reader
+        .decode()
+        .map_err(|e| format!("open input image: {e}"))?;
+    let (w, h) = img.dimensions();
+    fs::create_dir_all(input_dir).map_err(|e| e.to_string())?;
+    let id = Uuid::new_v4().simple();
 
     if w <= PROMPT_INPUT_MAX_EDGE && h <= PROMPT_INPUT_MAX_EDGE {
-        let ext = src
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("png")
-            .to_ascii_lowercase();
-        let filename = format!("oga_prompt_{}.{}", Uuid::new_v4().simple(), ext);
-        let dest = input_dir.join(&filename);
-        fs::copy(&src, &dest).map_err(|e| format!("failed to stage image: {e}"))?;
-        return Ok(filename);
+        let staged = StagedInput {
+            path: input_dir.join(format!("{STAGED_PREFIX}{id}.{ext}")),
+        };
+        fs::copy(src, &staged.path).map_err(|e| format!("failed to stage image: {e}"))?;
+        return Ok(staged);
     }
 
     let resized = img.resize(
@@ -46,30 +129,273 @@ pub(crate) fn stage_input_image(app: &AppHandle, image_path: &str) -> Result<Str
         PROMPT_INPUT_MAX_EDGE,
         FilterType::Triangle,
     );
-    let filename = format!("oga_prompt_{}.jpg", Uuid::new_v4().simple());
-    let dest = input_dir.join(&filename);
+    let staged = StagedInput {
+        path: input_dir.join(format!("{STAGED_PREFIX}{id}.jpg")),
+    };
     resized
-        .save_with_format(&dest, image::ImageFormat::Jpeg)
+        .to_rgb8()
+        .save_with_format(&staged.path, ImageFormat::Jpeg)
         .map_err(|e| format!("failed to stage downscaled image: {e}"))?;
-    Ok(filename)
+    Ok(staged)
 }
 
-/// Persist bytes from the webview (upload / paste) into app temp for Comfy staging.
-pub fn save_temp_image(app: &AppHandle, bytes: Vec<u8>, ext: &str) -> Result<String, String> {
+/// Save an image from the webview (upload / paste / drop) for Image-to-Prompt and return
+/// its path. Its type comes from its bytes.
+///
+/// # Errors
+/// When `bytes` is empty or not a PNG, JPEG or WebP image, or the file can't be written.
+pub fn save_temp_image(app: &AppHandle, bytes: Vec<u8>) -> Result<String, String> {
+    let path = save_upload(&uploads_dir(app)?, &bytes)?;
+    Ok(path.display().to_string())
+}
+
+fn save_upload(dir: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
     if bytes.is_empty() {
         return Err("empty image data".into());
     }
-    let ext_lower = ext.trim().trim_start_matches('.').to_ascii_lowercase();
-    let safe_ext = match ext_lower.as_str() {
-        "jpg" | "jpeg" => "jpg",
-        "webp" => "webp",
-        "png" | "" => "png",
-        other if other.len() <= 8 && other.chars().all(|c| c.is_ascii_alphanumeric()) => other,
-        _ => "png",
-    };
-    let dir = crate::app_paths::app_data_dir(app)?.join("prompt-tools");
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let path = dir.join(format!("upload_{}.{}", Uuid::new_v4().simple(), safe_ext));
+    let ext = image::guess_format(bytes)
+        .ok()
+        .and_then(image_extension)
+        .ok_or_else(|| UNSUPPORTED_IMAGE.to_string())?;
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let path = dir.join(format!("{UPLOAD_PREFIX}{}.{ext}", Uuid::new_v4().simple()));
     fs::write(&path, bytes).map_err(|e| e.to_string())?;
-    Ok(path.display().to_string())
+    Ok(path)
+}
+
+/// Comparable form of a path (case-folded where the file system ignores case).
+fn path_key(path: &Path) -> String {
+    let s = path.to_string_lossy().replace('\\', "/");
+    if cfg!(any(windows, target_os = "macos")) {
+        s.to_lowercase()
+    } else {
+        s
+    }
+}
+
+/// Image paths that Prompt Tools jobs in the queue (waiting, running or paused) will read.
+fn paths_in_use(jobs: &[Job]) -> HashSet<String> {
+    jobs.iter()
+        .filter(|job| job.kind == JobKind::PromptTool)
+        .filter_map(|job| serde_json::from_str::<serde_json::Value>(&job.params_json).ok())
+        .filter_map(|params| {
+            params
+                .get("imagePath")
+                .and_then(|v| v.as_str())
+                .map(|p| path_key(Path::new(p)))
+        })
+        .collect()
+}
+
+fn active_jobs(app: &AppHandle) -> Result<Vec<Job>, String> {
+    let state = app.state::<AppState>();
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.list_active_jobs()
+}
+
+/// True when `path` is an upload directly inside `dir` (never a gallery image or anything
+/// else the user picked).
+fn is_upload(dir: &Path, path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    name.starts_with(UPLOAD_PREFIX)
+        && has_image_extension(name)
+        && path
+            .parent()
+            .is_some_and(|parent| path_key(parent) == path_key(dir))
+}
+
+/// Uploads in `dir` that no job in the queue reads.
+fn unused_uploads(dir: &Path, in_use: &HashSet<String>) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .map(|e| e.path())
+        .filter(|p| is_upload(dir, p) && !in_use.contains(&path_key(p)))
+        .collect()
+}
+
+/// Staged inputs in ComfyUI's input folder.
+fn staged_inputs(input_dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(input_dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter(|e| {
+            e.file_name()
+                .to_str()
+                .is_some_and(|n| n.starts_with(STAGED_PREFIX) && has_image_extension(n))
+        })
+        .map(|e| e.path())
+        .collect()
+}
+
+/// Delete the upload at `path` once the Image-to-Prompt panel lets go of it (cleared or
+/// replaced). Anything that isn't an upload, or that a queued job still reads, is left alone.
+///
+/// # Errors
+/// When the library or the queue can't be read.
+pub fn discard_upload(app: &AppHandle, path: &str) -> Result<(), String> {
+    let dir = uploads_dir(app)?;
+    let path = Path::new(path);
+    if !is_upload(&dir, path) || paths_in_use(&active_jobs(app)?).contains(&path_key(path)) {
+        return Ok(());
+    }
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            log::warn!("couldn't delete {}: {e}", path.display());
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Image-to-Prompt copies that may be deleted now: uploads no queued job reads, and staged
+/// inputs while no Prompt Tools run is using one.
+///
+/// # Errors
+/// When the library or the queue can't be read.
+pub(crate) fn leftover_files(app: &AppHandle) -> Result<Vec<PathBuf>, String> {
+    let mut out = unused_uploads(&uploads_dir(app)?, &paths_in_use(&active_jobs(app)?));
+    if gpu_jobs::running_kind() != Some(JobKind::PromptTool) {
+        if let Ok(input) = comfy_input_dir(app) {
+            out.extend(staged_inputs(&input));
+        }
+    }
+    Ok(out)
+}
+
+/// Delete [`leftover_files`] (at launch, before any job runs).
+pub fn sweep(app: &AppHandle) {
+    let files = match leftover_files(app) {
+        Ok(files) => files,
+        Err(e) => {
+            log::warn!("Prompt Tools upload cleanup: {e}");
+            return;
+        }
+    };
+    for path in files {
+        if let Err(e) = fs::remove_file(&path) {
+            log::warn!("couldn't delete {}: {e}", path.display());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::JobStatus;
+    use std::io::Cursor;
+
+    fn tmp(name: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!(
+            "oga-prompt-io-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    fn encoded(format: ImageFormat, w: u32, h: u32) -> Vec<u8> {
+        let mut out = Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(w, h)
+            .write_to(&mut out, format)
+            .unwrap();
+        out.into_inner()
+    }
+
+    fn job(kind: JobKind, image: &str) -> Job {
+        Job {
+            id: "j".into(),
+            status: JobStatus::Paused,
+            kind,
+            params_json: serde_json::json!({ "imagePath": image }).to_string(),
+            error: None,
+            created_at: 0,
+            updated_at: 0,
+        }
+    }
+
+    #[test]
+    fn uploads_take_their_type_from_the_bytes() {
+        let dir = tmp("save");
+        let png = save_upload(&dir, &encoded(ImageFormat::Png, 4, 4)).unwrap();
+        assert!(png.to_string_lossy().ends_with(".png"));
+        let jpg = save_upload(&dir, &encoded(ImageFormat::Jpeg, 4, 4)).unwrap();
+        assert!(jpg.to_string_lossy().ends_with(".jpg"));
+        assert!(is_upload(&dir, &png) && is_upload(&dir, &jpg));
+
+        // SEC-18: a script or archive named `.png` is refused, whatever the webview says.
+        for bad in [
+            &b"#!/bin/sh\nrm -rf /"[..],
+            b"PK\x03\x04zip",
+            b"<svg/>",
+            b"",
+        ] {
+            assert!(save_upload(&dir, bad).is_err());
+        }
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_unused_uploads_are_cleaned() {
+        let dir = tmp("unused");
+        let kept = save_upload(&dir, &encoded(ImageFormat::Png, 2, 2)).unwrap();
+        let old = save_upload(&dir, &encoded(ImageFormat::Png, 2, 2)).unwrap();
+        // Not uploads: never touched.
+        fs::write(dir.join("notes.txt"), b"x").unwrap();
+        fs::write(dir.join("gallery.png"), b"x").unwrap();
+
+        let in_use = paths_in_use(&[
+            job(JobKind::PromptTool, &kept.display().to_string()),
+            job(JobKind::Generate, &old.display().to_string()),
+        ]);
+        assert_eq!(unused_uploads(&dir, &in_use), vec![old.clone()]);
+        assert!(!is_upload(&dir, &dir.join("gallery.png")));
+        // An upload-looking name outside the folder is not ours.
+        let elsewhere = dir.join("sub").join(old.file_name().unwrap());
+        assert!(!is_upload(&dir, &elsewhere));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn staged_inputs_are_deleted_when_the_run_ends() {
+        let base = tmp("stage");
+        let input = base.join("input");
+        let src = base.join("photo.webp");
+        fs::write(&src, encoded(ImageFormat::WebP, 8, 8)).unwrap();
+        fs::write(base.join("user.png"), b"x").unwrap();
+
+        let staged = stage_into(&src, &input).unwrap();
+        let name = staged.filename();
+        assert!(name.starts_with(STAGED_PREFIX) && name.ends_with(".webp"));
+        assert_eq!(staged_inputs(&input), vec![input.join(&name)]);
+        drop(staged);
+        assert!(staged_inputs(&input).is_empty());
+
+        // A large image is shrunk to a JPEG; that copy goes too.
+        let big = base.join("big.png");
+        fs::write(&big, encoded(ImageFormat::Png, 2000, 10)).unwrap();
+        let staged = stage_into(&big, &input).unwrap();
+        assert!(staged.filename().ends_with(".jpg"));
+        drop(staged);
+        assert_eq!(fs::read_dir(&input).unwrap().count(), 0);
+
+        // Not an accepted image type.
+        let text = base.join("notes.png");
+        fs::write(&text, b"just text").unwrap();
+        assert!(stage_into(&text, &input).is_err());
+        let _ = fs::remove_dir_all(&base);
+    }
 }

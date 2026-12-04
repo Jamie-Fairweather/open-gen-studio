@@ -17,6 +17,9 @@ commands.allow = [
   "open_logs_dir",
   "collect_diagnostics",
   "relaunch_app",
+  "get_storage_report",
+  "clean_storage",
+  "remove_all_app_data",
   "list_jobs",
   "list_job_history",
   "pause_job",
@@ -75,6 +78,7 @@ commands.allow = [
   "list_prompt_tool_weights",
   "ensure_prompt_tools_provider",
   "save_temp_tool_image",
+  "discard_temp_tool_image",
   "run_image_to_prompt",
   "run_prompt_enhance"
 ]

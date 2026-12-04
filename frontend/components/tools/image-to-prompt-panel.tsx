@@ -26,6 +26,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Textarea } from "@/components/ui/textarea"
 import { archLabel } from "@/lib/creator-arches"
 import {
+  discardTempToolImage,
   galleryItemCategory,
   gallerySrc,
   isTauri,
@@ -41,15 +42,15 @@ import {
 } from "@/lib/prompt-tools"
 import { cn } from "@/lib/utils"
 
-async function bytesFromFile(
-  file: File
-): Promise<{ bytes: Uint8Array; ext: string }> {
-  const buf = await file.arrayBuffer()
-  const ext =
-    file.name.split(".").pop()?.toLowerCase() ||
-    file.type.split("/").pop() ||
-    "png"
-  return { bytes: new Uint8Array(buf), ext }
+/** Image types the host accepts (it checks the bytes too). */
+const ACCEPTED_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"]
+
+/**
+ * Let go of the image the panel showed: the host deletes it when it was an upload that no
+ * queued job reads (a gallery image or any other file is never touched).
+ */
+function discardImage(path: string | null | undefined) {
+  if (path) void discardTempToolImage(path).catch(() => {})
 }
 
 /** Image-to-Prompt tool: ingest a reference, run caption, edit output. Writes to studio only via the bridge. */
@@ -83,11 +84,13 @@ export function ImageToPromptPanel() {
   useEffect(() => {
     const handoff = consumeToolsHandoff()
     if (handoff?.imagePath && !useStudioStore.getState().imageToPrompt.busy) {
+      const previous = useStudioStore.getState().imageToPrompt.imagePath
       patch({
         imagePath: handoff.imagePath,
         previewUrl: gallerySrc(handoff.imagePath),
         error: null,
       })
+      if (previous !== handoff.imagePath) discardImage(previous)
     } else if (
       !useStudioStore.getState().imageToPrompt.busy &&
       activeArch &&
@@ -99,15 +102,19 @@ export function ImageToPromptPanel() {
   }, [])
 
   const applyImagePath = (path: string) => {
+    const previous = useStudioStore.getState().imageToPrompt.imagePath
     patch({
       imagePath: path,
       previewUrl: gallerySrc(path),
       error: null,
     })
+    if (previous !== path) discardImage(previous)
   }
 
   const clearImage = () => {
+    const previous = useStudioStore.getState().imageToPrompt.imagePath
     patch({ imagePath: null, previewUrl: null })
+    discardImage(previous)
   }
 
   const ingestFile = async (file: File) => {
@@ -115,9 +122,13 @@ export function ImageToPromptPanel() {
       patch({ error: "Image upload requires the desktop app." })
       return
     }
+    if (file.type && !ACCEPTED_IMAGE_TYPES.includes(file.type)) {
+      patch({ error: "Use a PNG, JPEG or WebP image." })
+      return
+    }
     try {
-      const { bytes, ext } = await bytesFromFile(file)
-      const path = await saveTempToolImage(bytes, ext)
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      const path = await saveTempToolImage(bytes)
       applyImagePath(path)
     } catch (e) {
       patch({ error: e instanceof Error ? e.message : String(e) })
@@ -176,7 +187,7 @@ export function ImageToPromptPanel() {
         <input
           ref={fileRef}
           type="file"
-          accept="image/png,image/jpeg,image/webp"
+          accept={ACCEPTED_IMAGE_TYPES.join(",")}
           className="sr-only"
           onChange={onFileChange}
         />

@@ -5,6 +5,7 @@ import {
   flattenStructuredFields,
   IMAGE_TO_PROMPT_SECTIONS,
   imageToPromptFields,
+  isToolUpload,
   parseStructuredPrompt,
   PROMPT_TARGETS,
   promptTargetOptions,
@@ -12,6 +13,17 @@ import {
   STRUCTURED_FIELDS,
   targetFromArch,
 } from "./prompt-tools"
+
+describe("isToolUpload", () => {
+  it("matches only the host's upload copies", () => {
+    expect(isToolUpload("C:\\Lib\\prompt-tools\\upload_1a.png")).toBe(true)
+    expect(isToolUpload("/home/me/lib/prompt-tools/upload_1a.webp")).toBe(true)
+    expect(isToolUpload("C:/Lib/gallery/upload_1a.png")).toBe(false)
+    expect(isToolUpload("C:/Lib/prompt-tools/photo.png")).toBe(false)
+    expect(isToolUpload("C:/Lib/prompt-tools/upload_1/x.png")).toBe(false)
+    expect(isToolUpload(null)).toBe(false)
+  })
+})
 
 describe("promptTargetOptions", () => {
   it("names the model Auto writes for, once the Blueprint is known", () => {

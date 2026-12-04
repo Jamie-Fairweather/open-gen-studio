@@ -162,6 +162,16 @@ function defaultImpls() {
     listPromptToolWeights: async () => [],
     ensurePromptToolsProvider: async () => {},
     saveTempToolImage: async () => "/tmp/img.png",
+    discardTempToolImage: async () => {},
+    getStorageReport: async () => ({
+      libraryPath: "C:/data",
+      categories: [],
+      totalBytes: 0,
+      cleanups: [],
+      dataLocations: ["C:/data"],
+    }),
+    cleanStorage: async () => ({ removed: 0, freedBytes: 0, failed: [] }),
+    removeAllAppData: async () => {},
     galleryItemCategory: (item: { path: string }) =>
       item.path.includes("video") ? ("video" as const) : ("image" as const),
     deleteGalleryItem: async () => {},

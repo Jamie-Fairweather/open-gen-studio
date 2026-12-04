@@ -13,6 +13,10 @@
 //! pack's own downloads are cancelled. ComfyUI is asked to unload its models, since on
 //! Windows it holds loaded files open. A file that still can't be deleted doesn't stop the
 //! rest: it is reported in [`UninstallSummary::failed`] and stays installed.
+//!
+//! Settings > Storage uses the same rules for "unused model files" ([`orphaned_models`]):
+//! recorded downloads that no pack of any kind lists any more (a Blueprint edited or deleted,
+//! an Official one an update dropped, or a file a Delete couldn't remove while it was locked).
 
 use std::collections::HashSet;
 use std::fs;
@@ -349,6 +353,88 @@ pub(crate) fn uninstall(
     Ok(summary)
 }
 
+/// A downloaded model file that no pack lists any more (its Blueprint was edited or deleted,
+/// or an update dropped it), so nothing will ever load or remove it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OrphanFile {
+    /// Path under the models folder, `/`-separated.
+    pub(crate) rel: String,
+    /// Size on disk.
+    pub(crate) bytes: u64,
+}
+
+/// Every file any pack of any kind lists, installed or not, and every file an unfinished
+/// download writes to, by [`file_identity`].
+fn listed_files(packs: &[PackFiles], root: &Path, downloading: &[PathBuf]) -> HashSet<String> {
+    let mut listed: HashSet<String> = downloading
+        .iter()
+        .filter_map(|dest| dest.strip_prefix(root).ok())
+        .filter_map(file_identity)
+        .collect();
+    for pack in packs {
+        listed.extend(pack.files.iter().filter_map(|f| file_identity(&f.rel)));
+    }
+    listed
+}
+
+/// Plan deleting the recorded downloads that nothing lists. Files the user placed or
+/// replaced since are never in it ([`plan_removal`]).
+fn plan_orphans(installed: &InstalledModels, packs: &[PackFiles], downloading: &[PathBuf]) -> Plan {
+    let listed = listed_files(packs, installed.root(), downloading);
+    let mut plan = plan_removal(
+        installed.root(),
+        &installed.recorded_files(),
+        &listed,
+        installed,
+    );
+    // Listed files are simply not orphans; they are not "kept" from anything.
+    plan.kept = 0;
+    plan
+}
+
+/// The orphan plan for the open library: its ledger, packs and unfinished downloads.
+fn load_orphan_plan(app: &AppHandle) -> Result<Plan, String> {
+    let installed = InstalledModels::load(app)?;
+    let downloading = {
+        let state = app.state::<AppState>();
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        download_manager::unfinished_download_dests(&db)?
+    };
+    Ok(plan_orphans(&installed, &all_packs(app), &downloading))
+}
+
+/// Downloaded model files no pack lists (BP-17), for Settings > Storage.
+///
+/// # Errors
+/// When the library can't be read.
+pub(crate) fn orphaned_models(app: &AppHandle) -> Result<Vec<OrphanFile>, String> {
+    Ok(load_orphan_plan(app)?
+        .doomed
+        .into_iter()
+        .map(|d| OrphanFile {
+            bytes: fs::metadata(&d.dest).map(|m| m.len()).unwrap_or(0),
+            rel: d.rel,
+        })
+        .collect())
+}
+
+/// Delete the downloaded model files no pack lists, and their ledger rows. A file that
+/// can't be deleted (held open) is reported in [`UninstallSummary::failed`] and stays
+/// listed for next time.
+///
+/// # Errors
+/// While the data folder moves, or when the library can't be read.
+pub(crate) fn remove_orphaned_models(app: &AppHandle) -> Result<UninstallSummary, String> {
+    relocating::ensure_not_relocating()?;
+    let plan = load_orphan_plan(app)?;
+    if !plan.doomed.is_empty() {
+        unload_comfy_models(app);
+    }
+    let (summary, forget) = remove_planned(plan, remove_with_retry);
+    model_assets::forget(app, &forget);
+    Ok(summary)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -670,6 +756,70 @@ mod tests {
         assert!(target.is_file());
         let _ = fs::remove_dir(root.join("vae"));
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn orphans_are_recorded_downloads_no_pack_lists() {
+        // BP-17: a Blueprint edited to another model (or deleted, or dropped from Official)
+        // leaves its old download behind; nothing else would ever remove it.
+        let root = temp_root("uninstall-orphans");
+        let files = [
+            "unet/old.safetensors",
+            "unet/dev.safetensors",
+            "vae/ae.safetensors",
+            "loras/partial.safetensors",
+        ];
+        for f in files {
+            put(&root, f, b"weights");
+        }
+        put(&root, "unet/mine.safetensors", b"user placed");
+        let installed = ledger(&root, &files);
+        // Dev lists its unet and the VAE; a pack still lists files that aren't there.
+        let packs = vec![blueprint(
+            "flux-dev",
+            &[
+                "unet/dev.safetensors",
+                "vae/ae.safetensors",
+                "clip/missing.safetensors",
+            ],
+        )];
+        // A download is still writing to the LoRA's path.
+        let downloading = vec![root.join(rel("loras/partial.safetensors"))];
+
+        let plan = plan_orphans(&installed, &packs, &downloading);
+        let doomed: Vec<&str> = plan.doomed.iter().map(|d| d.rel.as_str()).collect();
+        assert_eq!(doomed, vec!["unet/old.safetensors"]);
+        assert_eq!((plan.kept, plan.skipped), (0, 0));
+
+        let (summary, forget) = remove_planned(plan, |p| fs::remove_file(p));
+        assert_eq!(summary.removed, 1);
+        assert_eq!(forget, vec!["unet/old.safetensors"]);
+        assert!(!root.join(rel("unet/old.safetensors")).exists());
+        for kept in [
+            "unet/dev.safetensors",
+            "vae/ae.safetensors",
+            "loras/partial.safetensors",
+            "unet/mine.safetensors",
+        ] {
+            assert!(root.join(rel(kept)).is_file(), "{kept} kept");
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_replaced_orphan_is_not_the_apps_to_delete() {
+        let root = temp_root("uninstall-orphan-replaced");
+        put(&root, "unet/old.safetensors", b"weights");
+        let installed = ledger(&root, &["unet/old.safetensors"]);
+        put(
+            &root,
+            "unet/old.safetensors",
+            b"the user's own, longer file",
+        );
+        let plan = plan_orphans(&installed, &[], &[]);
+        assert!(plan.doomed.is_empty());
+        assert_eq!(plan.skipped, 1);
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

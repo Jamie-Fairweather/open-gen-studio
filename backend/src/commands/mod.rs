@@ -11,6 +11,7 @@ mod prompt_tools;
 mod runtime;
 mod settings;
 mod state;
+mod storage;
 mod upscale;
 mod util;
 
@@ -41,6 +42,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             data_dir::open_logs_dir,
             data_dir::collect_diagnostics,
             data_dir::relaunch_app,
+            data_dir::remove_all_app_data,
+            storage::get_storage_report,
+            storage::clean_storage,
             jobs::list_jobs,
             jobs::list_job_history,
             jobs::pause_job,
@@ -99,6 +103,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             downloads::cancel_download,
             downloads::clear_download_history,
             prompt_tools::save_temp_tool_image,
+            prompt_tools::discard_temp_tool_image,
             prompt_tools::run_image_to_prompt,
             prompt_tools::run_prompt_enhance,
         ])
@@ -197,6 +202,7 @@ mod tests {
             include_str!("prompt_tools.rs"),
             include_str!("runtime.rs"),
             include_str!("settings.rs"),
+            include_str!("storage.rs"),
             include_str!("upscale.rs"),
             include_str!("util.rs"),
         ];

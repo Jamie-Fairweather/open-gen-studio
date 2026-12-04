@@ -42,12 +42,7 @@ pub(crate) struct PortableLayout {
 impl PortableLayout {
     /// Layout for the real runtimes dir. Short placement is Windows-only.
     pub(crate) fn for_runtimes_dir(runtimes_dir: &Path) -> Self {
-        let short_home = if cfg!(windows) {
-            std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join(".ogs"))
-        } else {
-            None
-        };
-        Self::new(runtimes_dir, short_home)
+        Self::new(runtimes_dir, os_short_home())
     }
 
     /// Layout with an explicit short home (`None` = never use a short path).
@@ -115,6 +110,27 @@ impl PortableLayout {
             };
             if target != home && target.starts_with(&home) && !trees.contains(&target) {
                 trees.push(target);
+            }
+        }
+        trees
+    }
+
+    /// Every short tree outside the library that belongs to this install: the trees
+    /// `{runtimes}/portable` links to, and this install's own short folder with its staging
+    /// and set-aside copies, when they exist. Storage counts them; "Remove all app data"
+    /// deletes them.
+    pub(crate) fn own_short_trees(&self) -> Vec<PathBuf> {
+        let mut trees = self.linked_short_trees();
+        if let Some(dir) = &self.short_dir {
+            for path in [
+                dir.clone(),
+                with_suffix(dir, STAGING_SUFFIX),
+                with_suffix(dir, RETIRED_SUFFIX),
+            ] {
+                let path = canonical(&path);
+                if exists_no_follow(&path) && !trees.contains(&path) {
+                    trees.push(path);
+                }
             }
         }
         trees
@@ -254,6 +270,15 @@ impl PortableLayout {
             }
         }
         Ok(())
+    }
+}
+
+/// `%USERPROFILE%\.ogs`, the only place short trees live. Short placement is Windows-only.
+pub(crate) fn os_short_home() -> Option<PathBuf> {
+    if cfg!(windows) {
+        std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join(".ogs"))
+    } else {
+        None
     }
 }
 

@@ -31,14 +31,20 @@ pub async fn ensure_prompt_tools_provider(
     .await
 }
 
+/// Save an image the user dropped, pasted or picked for Image to Prompt; returns its path.
+/// Only PNG, JPEG and WebP are accepted, judged by the bytes.
 #[tauri::command]
 #[specta::specta]
-pub async fn save_temp_tool_image(
-    app: AppHandle,
-    bytes: Vec<u8>,
-    ext: String,
-) -> Result<String, String> {
-    run_blocking(move || prompt_tools::save_temp_image(&app, bytes, &ext)).await
+pub async fn save_temp_tool_image(app: AppHandle, bytes: Vec<u8>) -> Result<String, String> {
+    run_blocking(move || prompt_tools::save_temp_image(&app, bytes)).await
+}
+
+/// Delete an Image to Prompt upload the panel no longer shows. Paths that aren't uploads,
+/// and uploads a queued job still reads, are left alone.
+#[tauri::command]
+#[specta::specta]
+pub async fn discard_temp_tool_image(app: AppHandle, path: String) -> Result<(), String> {
+    run_blocking(move || prompt_tools::discard_upload(&app, &path)).await
 }
 
 /// Queue image→prompt utility job; returns job immediately; result via jobs://progress.

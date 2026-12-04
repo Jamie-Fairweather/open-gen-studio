@@ -7,7 +7,9 @@ use crate::generate::controlnet::{check_control_image, stage_control_image};
 use crate::generate::gallery::{
     gallery_day_dir, next_gallery_dest, remove_comfy_output, write_gallery_thumbnail,
 };
-use crate::generate::img2img::{check_start_image, stage_start_image, start_image_source_id};
+use crate::generate::img2img::{
+    check_start_image, saved_values, stage_start_image, start_image_source_id,
+};
 use crate::generate::style_reference::{check_style_image, stage_style_image};
 use crate::generate::types::ComfyImageRef;
 use crate::generate::wait::{connect_comfy_ws, wait_for_outputs};
@@ -290,6 +292,8 @@ pub fn run_generate(
         .unwrap_or(false);
     let source_id = start_image_source_id(&values);
     let model_sha256 = crate::recipe::main_model_sha256(&manifest.models);
+    // An inpaint comes back at its start image's size (plus the outpaint): record that.
+    let values = saved_values(&values, &compile_values);
     save_run_images(&run, &comfy, blueprint_id, |image| GalleryMetadata {
         version: GALLERY_METADATA_VERSION,
         blueprint_id: blueprint_id.to_string(),

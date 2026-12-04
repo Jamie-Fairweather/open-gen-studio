@@ -12,8 +12,9 @@ use serde_json::{json, Map, Value};
 use specta::Type;
 use std::collections::HashMap;
 
+use super::controlnet::read_controlnet;
 use super::graph::{link_from_input, next_node_id};
-use super::inpaint::{encode_with_mask, insert_node, repaint_inputs, OutpaintRequest};
+use super::inpaint::{finish_with_repaint, insert_node, InpaintPlan, OutpaintRequest, PixelBox};
 use super::upscale_tail::{denoise_schedule_steps, RecipeWiring};
 use super::values::value_i64;
 
@@ -27,6 +28,16 @@ const STAGED_IMAGE_KEY: &str = "image";
 /// Key under `values.img2img` naming the painted mask's copy in ComfyUI's `input` folder.
 /// Only the run sets it ([`set_img2img_mask`]); the Studio sends `maskPath`.
 const STAGED_MASK_KEY: &str = "maskImage";
+
+/// Key under `values.img2img` holding the start image's size as ComfyUI loads it
+/// (`{ "width", "height" }`). Only the run sets it ([`set_img2img_image`]); an inpaint pastes
+/// its result back onto an image of that size.
+const STAGED_SIZE_KEY: &str = "imageSize";
+
+/// Key under `values.img2img` holding the painted mask's bounding box in the start image's
+/// pixels ([`PixelBox`]), missing when nothing is painted. Only the run sets it
+/// ([`set_img2img_mask`]).
+const STAGED_MASK_BOX_KEY: &str = "maskBox";
 
 /// Lowest denoise a Vary takes: below it the sampler changes next to nothing.
 pub const IMG2IMG_DENOISE_MIN: f64 = 0.05;
@@ -195,34 +206,77 @@ pub fn read_img2img(values: &HashMap<String, Value>) -> Result<Option<Img2ImgReq
 }
 
 /// Name `filename` (the start image's copy in ComfyUI's `input` folder) as the image the
-/// job's `LoadImage` reads. Only a generate's run calls this, after staging the image.
+/// job's `LoadImage` reads, `(width, height)` pixels as ComfyUI loads it. Only a generate's
+/// run calls this, after staging the image.
 ///
 /// # Errors
 /// When `values.img2img` is missing or not an object.
 pub fn set_img2img_image(
     values: &mut HashMap<String, Value>,
     filename: &str,
+    (width, height): (u32, u32),
 ) -> Result<(), String> {
     let request = values
         .get_mut(IMG2IMG_KEY)
         .and_then(Value::as_object_mut)
         .ok_or_else(|| "no image to start from".to_string())?;
     request.insert(STAGED_IMAGE_KEY.into(), json!(filename));
+    request.insert(
+        STAGED_SIZE_KEY.into(),
+        json!({ "width": width, "height": height }),
+    );
     Ok(())
 }
 
 /// Name `filename` (the painted mask's copy in ComfyUI's `input` folder) as the mask the
-/// job's inpaint reads. Only a generate's run calls this, after staging the mask.
+/// job's inpaint reads, `painted` the bounding box of its painted pixels in the start image's
+/// pixels (`None` when nothing is painted). Only a generate's run calls this, after staging
+/// the mask.
 ///
 /// # Errors
 /// When `values.img2img` is missing or not an object.
-pub fn set_img2img_mask(values: &mut HashMap<String, Value>, filename: &str) -> Result<(), String> {
+pub fn set_img2img_mask(
+    values: &mut HashMap<String, Value>,
+    filename: &str,
+    painted: Option<PixelBox>,
+) -> Result<(), String> {
     let request = values
         .get_mut(IMG2IMG_KEY)
         .and_then(Value::as_object_mut)
         .ok_or_else(|| "no image to start from".to_string())?;
     request.insert(STAGED_MASK_KEY.into(), json!(filename));
+    match painted {
+        Some(b) => request.insert(STAGED_MASK_BOX_KEY.into(), json!(b)),
+        None => request.remove(STAGED_MASK_BOX_KEY),
+    };
     Ok(())
+}
+
+/// The finished image's size for an inpaint job the run has staged: the start image's size
+/// plus the outpaint's border. `None` for any other job, or when the start image's size was
+/// not staged.
+pub fn inpaint_output_size(values: &HashMap<String, Value>) -> Option<(u32, u32)> {
+    let request = read_img2img(values).ok().flatten()?;
+    if !request.repaints() {
+        return None;
+    }
+    let (width, height) = staged_size(values)?;
+    let (left, top, right, bottom) = request
+        .growth()
+        .map_or((0, 0, 0, 0), |o| (o.left, o.top, o.right, o.bottom));
+    Some((width + left + right, height + top + bottom))
+}
+
+/// The start image's size the run staged, if any.
+fn staged_size(values: &HashMap<String, Value>) -> Option<(u32, u32)> {
+    let size = values.get(IMG2IMG_KEY)?.get(STAGED_SIZE_KEY)?;
+    let side = |key: &str| {
+        size.get(key)
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| *n > 0)
+    };
+    Some((side("width")?, side("height")?))
 }
 
 /// What an img2img job compiles with once the run has staged its files.
@@ -276,11 +330,40 @@ fn staged_img2img(values: &HashMap<String, Value>) -> Result<Option<StagedImg2Im
     }))
 }
 
+/// What an inpaint job the run has staged samples and where it goes ([`InpaintPlan`]);
+/// `None` for a job that doesn't repaint part of its image. A job steered by a ControlNet
+/// image samples the whole canvas, as the control image shows the whole picture.
+///
+/// # Errors
+/// When the request is not valid, the start image's size was not staged, or nothing is
+/// painted on the mask of a job without an outpaint.
+pub(crate) fn inpaint_plan(values: &HashMap<String, Value>) -> Result<Option<InpaintPlan>, String> {
+    let Some(request) = read_img2img(values)?.filter(Img2ImgRequest::repaints) else {
+        return Ok(None);
+    };
+    let size = staged_size(values)
+        .ok_or_else(|| "The image to start from was not loaded into ComfyUI.".to_string())?;
+    let painted = match request.mask() {
+        Some(_) => values
+            .get(IMG2IMG_KEY)
+            .and_then(|v| v.get(STAGED_MASK_BOX_KEY))
+            .filter(|v| !v.is_null())
+            .map(|v| serde_json::from_value::<PixelBox>(v.clone()))
+            .transpose()
+            .map_err(|e| format!("The inpaint mask's painted area is not valid: {e}"))?,
+        None => None,
+    };
+    let steered = read_controlnet(values)?.is_some();
+    InpaintPlan::new(size, request.growth(), painted, steered).map(Some)
+}
+
 /// Start the graph from the job's img2img image, when it has one: `LoadImage` ->
 /// `ImageScale` (to the empty latent's size, centre-cropped to its shape) -> `VAEEncode`
 /// in the empty latent's place, and the sampler redraws only `denoise` of its schedule.
-/// With a mask or an outpaint, the image is padded first and only the masked part is
-/// repainted ([`super::inpaint`]). A txt2img job's graph is returned unchanged.
+/// With a mask or an outpaint, only the masked part is repainted and pasted back onto the
+/// start image at its own size ([`super::inpaint`]; the empty latent already has the
+/// inpaint's working size, [`super::inpaint::fit_job_to_inpaint`]). A txt2img job's graph
+/// is returned unchanged.
 ///
 /// # Errors
 /// When `values.img2img` is not valid or not staged, or the wiring names a missing node.
@@ -292,6 +375,7 @@ pub(crate) fn finish_with_img2img(
     let Some(staged) = staged_img2img(values)? else {
         return Ok(graph);
     };
+    let plan = inpaint_plan(values)?;
     let denoise = staged.request.denoise_or_default();
     let obj = graph
         .as_object_mut()
@@ -314,38 +398,33 @@ pub(crate) fn finish_with_img2img(
         IMG2IMG_FIRST_NODE,
         json!({ "class_type": "LoadImage", "inputs": { "image": staged.image } }),
     );
-    let (pixels, repaint) = repaint_inputs(
-        obj,
-        IMG2IMG_FIRST_NODE,
-        (load_key, 0),
-        staged.request.growth(),
-        staged.mask.as_deref(),
-    );
-    let scale_key = insert_node(
-        obj,
-        IMG2IMG_FIRST_NODE,
-        json!({
-            "class_type": "ImageScale",
-            "inputs": {
-                "upscale_method": "lanczos",
-                "width": width,
-                "height": height,
-                "crop": "center",
-                "image": [pixels.0, pixels.1]
-            }
-        }),
-    );
-    match repaint {
-        Some(mask) => encode_with_mask(
+    match plan {
+        Some(plan) => finish_with_repaint(
             obj,
             IMG2IMG_FIRST_NODE,
             wiring,
-            (scale_key, 0),
-            mask,
-            (width, height),
+            (load_key, 0),
+            staged.request.growth(),
+            staged.mask.as_deref(),
+            &plan,
+            (&width, &height),
         )?,
-        // Same slot (LATENT at output 0), so the sampler's `latent_image` link stays as it is.
         None => {
+            let scale_key = insert_node(
+                obj,
+                IMG2IMG_FIRST_NODE,
+                json!({
+                    "class_type": "ImageScale",
+                    "inputs": {
+                        "upscale_method": "lanczos",
+                        "width": width,
+                        "height": height,
+                        "crop": "center",
+                        "image": [load_key, 0]
+                    }
+                }),
+            );
+            // Same slot (LATENT at output 0), so the sampler's `latent_image` link stays.
             obj.insert(
                 wiring.latent_id.to_string(),
                 json!({
@@ -550,23 +629,63 @@ mod tests {
         let mut values = with(json!({ "path": "C:/gallery/a.png", "denoise": 0.4 }));
         let err = staged_img2img(&values).unwrap_err();
         assert!(err.contains("not loaded into ComfyUI"), "{err}");
-        set_img2img_image(&mut values, "oga_img2img_1.png").unwrap();
+        set_img2img_image(&mut values, "oga_img2img_1.png", (800, 600)).unwrap();
         let staged = staged_img2img(&values).unwrap().unwrap();
         assert_eq!(staged.image, "oga_img2img_1.png");
         assert_eq!(staged.mask, None);
         assert_eq!(staged.request.denoise_or_default(), 0.4);
+        assert_eq!(staged_size(&values), Some((800, 600)));
+        // A plain Vary is no inpaint: it has no plan and keeps the job's size.
+        assert_eq!(inpaint_plan(&values), Ok(None));
+        assert_eq!(inpaint_output_size(&values), None);
         assert_eq!(staged_img2img(&HashMap::new()), Ok(None));
-        assert!(set_img2img_image(&mut HashMap::new(), "a.png").is_err());
-        assert!(set_img2img_mask(&mut HashMap::new(), "m.png").is_err());
+        assert!(set_img2img_image(&mut HashMap::new(), "a.png", (1, 1)).is_err());
+        assert!(set_img2img_mask(&mut HashMap::new(), "m.png", None).is_err());
 
-        // A mask must be staged too.
+        // A mask must be staged too, with the box of what is painted on it.
         let mut values = with(json!({ "path": "a.png", "maskPath": "C:/uploads/m.png" }));
-        set_img2img_image(&mut values, "oga_img2img_2.png").unwrap();
+        let err = inpaint_plan(&values).unwrap_err();
+        assert!(err.contains("not loaded into ComfyUI"), "{err}");
+        set_img2img_image(&mut values, "oga_img2img_2.png", (800, 600)).unwrap();
         let err = staged_img2img(&values).unwrap_err();
         assert!(err.contains("inpaint mask was not loaded"), "{err}");
-        set_img2img_mask(&mut values, "oga_mask_2.png").unwrap();
+        set_img2img_mask(&mut values, "oga_mask_2.png", None).unwrap();
         let staged = staged_img2img(&values).unwrap().unwrap();
         assert_eq!(staged.mask.as_deref(), Some("oga_mask_2.png"));
+        let err = inpaint_plan(&values).unwrap_err();
+        assert!(err.contains("Nothing is painted"), "{err}");
+
+        let kitten = PixelBox {
+            x: 420,
+            y: 180,
+            width: 260,
+            height: 300,
+        };
+        set_img2img_mask(&mut values, "oga_mask_2.png", Some(kitten)).unwrap();
+        let plan = inpaint_plan(&values).unwrap().unwrap();
+        assert_eq!(plan.canvas, (800, 600));
+        assert!(plan.crops());
+        assert_eq!(inpaint_output_size(&values), Some((800, 600)));
+        // Painting again over nothing drops the old box.
+        set_img2img_mask(&mut values, "oga_mask_3.png", None).unwrap();
+        assert!(inpaint_plan(&values).is_err());
+
+        // A ControlNet image shows the whole picture, so the whole canvas is sampled.
+        set_img2img_mask(&mut values, "oga_mask_2.png", Some(kitten)).unwrap();
+        values.insert(
+            "controlnet".into(),
+            json!({ "path": "c.png", "controlType": "depth", "model": "u.safetensors" }),
+        );
+        let plan = inpaint_plan(&values).unwrap().unwrap();
+        assert!(!plan.crops(), "{plan:?}");
+
+        // An outpaint grows the finished image.
+        let mut values = with(json!({ "path": "a.png", "outpaint": { "right": 96, "top": 8 } }));
+        set_img2img_image(&mut values, "oga_img2img_4.png", (800, 600)).unwrap();
+        assert_eq!(inpaint_output_size(&values), Some((896, 608)));
+        let plan = inpaint_plan(&values).unwrap().unwrap();
+        assert_eq!(plan.canvas, (896, 608));
+        assert!(!plan.crops());
     }
 
     #[test]

@@ -36,10 +36,10 @@ pub(crate) use controls::{check_values, SEED_MAX};
 pub use controls::{synthetic_controls, typescript_saved_default_ranges_const, SavedDefaultRange};
 pub use defaults::{typescript_defaults_consts, ArchDefaults};
 pub use img2img::{
-    read_img2img, set_img2img_image, set_img2img_mask, typescript_img2img_consts, Img2ImgRequest,
-    RecipeFlow, IMG2IMG_DENOISE_DEFAULT, IMG2IMG_KEY,
+    inpaint_output_size, read_img2img, set_img2img_image, set_img2img_mask,
+    typescript_img2img_consts, Img2ImgRequest, RecipeFlow, IMG2IMG_DENOISE_DEFAULT, IMG2IMG_KEY,
 };
-pub use inpaint::typescript_inpaint_consts;
+pub use inpaint::{painted_box, typescript_inpaint_consts, PixelBox};
 pub use profile::{arch_profile, loras_compatible, typescript_profiles_const, ArchProfile};
 pub use style_reference::{
     read_style_reference, set_style_reference_image, typescript_style_reference_consts,
@@ -57,7 +57,8 @@ use arch::{
 /// The job's flow ([`RecipeFlow::of_job`]) picks what the graph starts from: empty noise
 /// (txt2img), or the image `values.img2img` names (img2img, "Vary"), which a run stages into
 /// ComfyUI first ([`set_img2img_image`]), or only part of that image when it has a painted
-/// mask ([`set_img2img_mask`]) or an outpaint (inpaint). A `values.controlnet` control image
+/// mask ([`set_img2img_mask`]) or an outpaint (inpaint, which comes back at the start image's
+/// own size plus the outpaint, [`inpaint_output_size`]). A `values.controlnet` control image
 /// (staged the same way, [`set_controlnet_image`]) steers the sampler on archs that take one,
 /// and a `values.styleReference` picture ([`set_style_reference_image`]) lends it its look.
 /// Number settings are checked against the Blueprint's control ranges first

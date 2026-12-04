@@ -8,6 +8,7 @@ use super::controlnet::{ControlType, CONTROLNET_STRENGTH_DEFAULT};
 use super::controls::SAVED_DEFAULT_RANGES;
 use super::graph_check::{assert_valid_graph, link_of, node_spec, nodes_of_class};
 use super::img2img::{IMG2IMG_DENOISE_DEFAULT, IMG2IMG_DENOISE_MIN};
+use super::inpaint::{InpaintPlan, OutpaintRequest, PixelBox};
 use super::lora::{apply_lora_stack, lora_stack, LoraWiring};
 use super::upscale_tail::denoise_schedule_steps;
 use super::{
@@ -837,24 +838,51 @@ fn a_vary_needs_its_image_staged_and_an_img2img_blueprint_needs_a_vary() {
 /// The painted mask's copy in ComfyUI's input folder, as a run names it.
 const MASK_IMAGE: &str = "oga_mask_start.png";
 
+/// The start image's size as the run stages it: Jamie's 800 x 600 puppy and kitten.
+const START_SIZE: (u32, u32) = (800, 600);
+
+/// What the tests paint: the kitten, at the start image's pixels.
+const KITTEN: PixelBox = PixelBox {
+    x: 420,
+    y: 180,
+    width: 260,
+    height: 300,
+};
+
 /// The outpaint the tests ask for: two sides grown, with its own feathering.
 fn test_outpaint() -> Value {
     json!({ "left": 128, "bottom": 64, "feathering": 24 })
 }
 
-/// `values` with an inpaint the run has staged: start from `START_IMAGE`, repaint under
-/// `MASK_IMAGE` (when `mask`) and in `outpaint`'s new border (when set).
+/// `values` with an inpaint the run has staged: start from `START_IMAGE` (of `START_SIZE`),
+/// repaint under `MASK_IMAGE` (when `mask`, painted over `KITTEN`) and in `outpaint`'s new
+/// border (when set).
 fn with_inpaint(
-    mut values: HashMap<String, Value>,
+    values: HashMap<String, Value>,
     denoise: f64,
     mask: bool,
     outpaint: Option<Value>,
 ) -> HashMap<String, Value> {
-    let mut request =
-        json!({ "path": "C:/gallery/start.png", "denoise": denoise, "image": START_IMAGE });
-    if mask {
+    with_painted_inpaint(values, denoise, mask.then_some(KITTEN), outpaint)
+}
+
+/// [`with_inpaint`] with the mask painted over `painted`.
+fn with_painted_inpaint(
+    mut values: HashMap<String, Value>,
+    denoise: f64,
+    painted: Option<PixelBox>,
+    outpaint: Option<Value>,
+) -> HashMap<String, Value> {
+    let mut request = json!({
+        "path": "C:/gallery/start.png",
+        "denoise": denoise,
+        "image": START_IMAGE,
+        "imageSize": { "width": START_SIZE.0, "height": START_SIZE.1 }
+    });
+    if let Some(painted) = painted {
         request["maskPath"] = json!("C:/uploads/upload_mask.png");
         request["maskImage"] = json!(MASK_IMAGE);
+        request["maskBox"] = json!(painted);
     }
     if let Some(o) = outpaint {
         request["outpaint"] = o;
@@ -879,13 +907,40 @@ fn one_fed_by<'a>(
     found[0]
 }
 
-/// Check `graph` repaints only part of its start image. `txt2img` is the Blueprint compiled
-/// from noise (for the job's size); `plain` is the same job without the inpaint (its
-/// sampler's conditioning is what the inpaint must take). With `mask`, `MASK_IMAGE` is read
-/// from its red channel; with `outpaint`, the start image is padded and the pad's border mask
-/// is repainted too (the painted mask laid over it where the image now sits). Image and mask
-/// are scaled to the job's size with the same crop. A `KSampler` gets them through
-/// `InpaintModelConditioning`; custom sampling through `SetLatentNoiseMask`.
+/// The job's size: the empty latent's `width` x `height` in `txt2img`.
+fn job_size(txt2img: &Value) -> (u32, u32) {
+    let latent = EMPTY_LATENT_CLASSES
+        .iter()
+        .flat_map(|class| nodes_of_class(txt2img, class))
+        .next()
+        .expect("an empty latent");
+    let side = |s: &str| txt2img[latent]["inputs"][s].as_u64().unwrap() as u32;
+    (side("width"), side("height"))
+}
+
+/// The plan an inpaint of the tests' start image should compile to.
+/// `steered`: the job has a ControlNet image, so the whole canvas is sampled.
+fn expected_plan(
+    painted: Option<PixelBox>,
+    outpaint: Option<&Value>,
+    steered: bool,
+) -> InpaintPlan {
+    let outpaint: Option<OutpaintRequest> =
+        outpaint.map(|o| serde_json::from_value(o.clone()).unwrap());
+    InpaintPlan::new(START_SIZE, outpaint.as_ref(), painted, steered).unwrap()
+}
+
+/// Check `graph` repaints only part of its start image and pastes it back onto the start
+/// image at its own size. `txt2img` is the Blueprint compiled from noise (for the job's
+/// size); `plain` is the same job without the inpaint (its sampler's conditioning is what
+/// the inpaint must take). With `mask`, `MASK_IMAGE` is read from its red channel; with
+/// `outpaint`, the start image is padded and the pad's border mask is repainted too (the
+/// painted mask laid over it where the image now sits). The mask is grown and blurred; the
+/// plan's region of the canvas is cropped (with the soft mask) and scaled to the working
+/// size. A `KSampler` gets them through `InpaintModelConditioning` and samples with
+/// `DifferentialDiffusion`; custom sampling through `SetLatentNoiseMask`. The decode is
+/// scaled back to the region and pasted onto the canvas through the soft mask, in the
+/// decode's place, so the saved image is the canvas: the start image plus the outpaint.
 fn assert_inpaint(
     label: &str,
     graph: &Value,
@@ -895,6 +950,31 @@ fn assert_inpaint(
     mask: bool,
     outpaint: Option<&Value>,
 ) {
+    assert_painted_inpaint(
+        label,
+        graph,
+        txt2img,
+        plain,
+        denoise,
+        mask.then_some(KITTEN),
+        outpaint,
+    );
+}
+
+/// [`assert_inpaint`] with the mask painted over `painted`.
+fn assert_painted_inpaint(
+    label: &str,
+    graph: &Value,
+    txt2img: &Value,
+    plain: &Value,
+    denoise: f64,
+    painted: Option<PixelBox>,
+    outpaint: Option<&Value>,
+) {
+    let mask = painted.is_some();
+    let steered = !nodes_of_class(graph, "ControlNetApplyAdvanced").is_empty();
+    let plan = expected_plan(painted, outpaint, steered);
+    let working = plan.working_size(job_size(txt2img));
     let empty: Vec<&str> = EMPTY_LATENT_CLASSES
         .iter()
         .flat_map(|class| nodes_of_class(txt2img, class))
@@ -917,8 +997,9 @@ fn assert_inpaint(
     );
     let load = loads[0];
 
+    // The canvas: the start image, padded for the outpaint.
     let pads = nodes_of_class(graph, "ImagePadForOutpaint");
-    let (pixels, border) = match outpaint {
+    let (canvas, border) = match outpaint {
         Some(o) => {
             assert_eq!(pads.len(), 1, "{label}: want the start image padded once");
             let pad = pads[0];
@@ -939,16 +1020,16 @@ fn assert_inpaint(
         }
     };
 
-    let painted = nodes_of_class(graph, "LoadImageMask");
+    let loaded_masks = nodes_of_class(graph, "LoadImageMask");
     let repaint: (&str, usize) = if mask {
-        assert_eq!(painted.len(), 1, "{label}: want one LoadImageMask");
-        let painted = painted[0];
-        assert_eq!(graph[painted]["inputs"]["image"], MASK_IMAGE, "{label}");
-        assert_eq!(graph[painted]["inputs"]["channel"], "red", "{label}");
+        assert_eq!(loaded_masks.len(), 1, "{label}: want one LoadImageMask");
+        let loaded = loaded_masks[0];
+        assert_eq!(graph[loaded]["inputs"]["image"], MASK_IMAGE, "{label}");
+        assert_eq!(graph[loaded]["inputs"]["channel"], "red", "{label}");
         match border {
-            None => (painted, 0),
+            None => (loaded, 0),
             Some(border) => {
-                let both = one_fed_by(label, graph, "MaskComposite", "source", (painted, 0));
+                let both = one_fed_by(label, graph, "MaskComposite", "source", (loaded, 0));
                 assert_eq!(link_of(graph, both, "destination"), Some(border), "{label}");
                 let o = outpaint.unwrap();
                 assert_eq!(graph[both]["inputs"]["x"], o["left"], "{label}");
@@ -958,29 +1039,106 @@ fn assert_inpaint(
             }
         }
     } else {
-        assert!(painted.is_empty(), "{label}: no painted mask to load");
+        assert!(loaded_masks.is_empty(), "{label}: no painted mask to load");
         assert!(nodes_of_class(graph, "MaskComposite").is_empty(), "{label}");
         border.expect("an inpaint has a mask or an outpaint")
     };
 
+    // A soft edge: grown, then blurred.
+    let grow = one_fed_by(label, graph, "GrowMask", "mask", repaint);
+    assert_eq!(graph[grow]["inputs"]["expand"], 8, "{label}: grown");
+    let grown_image = one_fed_by(label, graph, "MaskToImage", "mask", (grow, 0));
+    let blur = one_fed_by(label, graph, "ImageBlur", "image", (grown_image, 0));
+    assert_eq!(graph[blur]["inputs"]["blur_radius"], 8, "{label}: blurred");
+    let soft = one_fed_by(label, graph, "ImageToMask", "image", (blur, 0));
+
+    // The region: cropped out of the canvas (image and soft mask alike), or all of it.
+    let region = plan.region;
+    let (pixels, blend) = if plan.crops() {
+        let crop = one_fed_by(label, graph, "ImageCrop", "image", (canvas, 0));
+        let crop_mask = one_fed_by(label, graph, "CropMask", "mask", (soft, 0));
+        for node in [crop, crop_mask] {
+            for (input, want) in [
+                ("x", region.x),
+                ("y", region.y),
+                ("width", region.width),
+                ("height", region.height),
+            ] {
+                assert_eq!(graph[node]["inputs"][input], want, "{label}: crop {input}");
+            }
+        }
+        (crop, crop_mask)
+    } else {
+        for class in ["ImageCrop", "CropMask"] {
+            assert!(nodes_of_class(graph, class).is_empty(), "{label}: {class}");
+        }
+        (canvas, soft)
+    };
+
+    // Scaled to the working size, its shape kept, the mask with it.
     let scale = one_fed_by(label, graph, "ImageScale", "image", (pixels, 0));
-    let to_image = one_fed_by(label, graph, "MaskToImage", "mask", repaint);
+    let to_image = one_fed_by(label, graph, "MaskToImage", "mask", (blend, 0));
     let mask_scale = one_fed_by(label, graph, "ImageScale", "image", (to_image, 0));
     for node in [scale, mask_scale] {
-        for side in ["width", "height"] {
-            assert_eq!(
-                graph[node]["inputs"][side], txt2img[latent]["inputs"][side],
-                "{label}: scaled to the job's {side}"
-            );
-        }
-        assert_eq!(graph[node]["inputs"]["crop"], "center", "{label}");
+        assert_eq!(graph[node]["inputs"]["width"], working.0, "{label}");
+        assert_eq!(graph[node]["inputs"]["height"], working.1, "{label}");
+        assert_eq!(graph[node]["inputs"]["crop"], "disabled", "{label}");
     }
     let to_mask = one_fed_by(label, graph, "ImageToMask", "image", (mask_scale, 0));
     assert_eq!(graph[to_mask]["inputs"]["channel"], "red", "{label}");
 
-    let decode = nodes_of_class(graph, "VAEDecode")[0];
-    let decode_vae = link_of(graph, decode, "vae");
+    // Pasted back onto the canvas, in the decode's place.
+    let decode = txt2img_decode(txt2img);
+    let decodes = nodes_of_class(graph, "VAEDecode");
+    assert_eq!(decodes.len(), 1, "{label}: want one VAEDecode");
+    let decoded = decodes[0];
+    assert_ne!(decoded, decode, "{label}: the decode moved");
+    let back = one_fed_by(label, graph, "ImageScale", "image", (decoded, 0));
+    assert_eq!(graph[back]["inputs"]["width"], region.width, "{label}");
+    assert_eq!(graph[back]["inputs"]["height"], region.height, "{label}");
+    assert_eq!(graph[back]["inputs"]["crop"], "disabled", "{label}");
+    assert_eq!(class_of(graph, decode), "ImageCompositeMasked", "{label}");
+    assert_eq!(
+        link_of(graph, decode, "destination"),
+        Some((canvas, 0)),
+        "{label}: pasted onto the start image (plus the outpaint)"
+    );
+    assert_eq!(link_of(graph, decode, "source"), Some((back, 0)), "{label}");
+    assert_eq!(link_of(graph, decode, "mask"), Some((blend, 0)), "{label}");
+    assert_eq!(graph[decode]["inputs"]["x"], region.x, "{label}");
+    assert_eq!(graph[decode]["inputs"]["y"], region.y, "{label}");
+    assert_eq!(graph[decode]["inputs"]["resize_source"], false, "{label}");
+    // The sampled pixels only reach the save through the paste.
+    let readers: Vec<&str> = links(graph)
+        .into_iter()
+        .filter(|(_, _, from, _)| *from == decoded)
+        .map(|(to, _, _, _)| to)
+        .collect();
+    assert_eq!(
+        readers,
+        vec![back],
+        "{label}: only the paste reads the decode"
+    );
+    assert_eq!(
+        plan.canvas,
+        (
+            START_SIZE.0
+                + outpaint.map_or(0, |o| o["left"].as_u64().unwrap_or(0) as u32)
+                + outpaint.map_or(0, |o| o["right"].as_u64().unwrap_or(0) as u32),
+            START_SIZE.1
+                + outpaint.map_or(0, |o| o["top"].as_u64().unwrap_or(0) as u32)
+                + outpaint.map_or(0, |o| o["bottom"].as_u64().unwrap_or(0) as u32)
+        ),
+        "{label}: the finished image is the start image plus the outpaint"
+    );
+
+    let decode_vae = link_of(graph, decoded, "vae");
     let sampler = assert_sampler_denoise(label, graph, txt2img, denoise);
+    assert_eq!(
+        link_of(graph, decoded, "samples"),
+        Some((sampler, 0)),
+        "{label}"
+    );
     if class_of(graph, sampler) == "KSampler" {
         let imcs = nodes_of_class(graph, "InpaintModelConditioning");
         assert_eq!(imcs.len(), 1, "{label}: want one InpaintModelConditioning");
@@ -1010,11 +1168,42 @@ fn assert_inpaint(
             graph.get(latent).is_none(),
             "{label}: the empty latent is gone"
         );
+        // Differential diffusion turns the soft edge into a soft change.
+        let dds = nodes_of_class(graph, "DifferentialDiffusion");
+        assert_eq!(dds.len(), 1, "{label}: want one DifferentialDiffusion");
+        assert_eq!(
+            link_of(graph, sampler, "model"),
+            Some((dds[0], 0)),
+            "{label}"
+        );
+        if nodes_of_class(graph, "LoraLoader").is_empty() {
+            assert_eq!(
+                link_of(graph, dds[0], "model"),
+                link_of(plain, sampler, "model"),
+                "{label}: the sampler's own model"
+            );
+        } else {
+            // It wraps the LoRA'd model: the LoRAs sit somewhere up its model chain.
+            let mut chain = Vec::new();
+            let mut at = dds[0];
+            while let Some((from, _)) = link_of(graph, at, "model") {
+                chain.push(class_of(graph, from));
+                at = from;
+            }
+            assert!(
+                chain.contains(&"LoraLoader"),
+                "{label}: after the LoRAs, not on {chain:?}"
+            );
+        }
         return;
     }
     assert!(
         nodes_of_class(graph, "InpaintModelConditioning").is_empty(),
         "{label}"
+    );
+    assert!(
+        nodes_of_class(graph, "DifferentialDiffusion").is_empty(),
+        "{label}: custom sampling keeps its plain noise mask"
     );
     assert_eq!(class_of(graph, latent), "SetLatentNoiseMask", "{label}");
     assert_eq!(
@@ -1039,6 +1228,13 @@ fn assert_inpaint(
         Some((latent, 0)),
         "{label}: the sampler starts from the masked image"
     );
+    // The scheduler shifts its schedule for the size it samples at.
+    let (split, _) = link_of(graph, sampler, "sigmas").unwrap();
+    let (scheduler, _) = link_of(graph, split, "sigmas").unwrap();
+    if graph[scheduler]["inputs"].get("width").is_some() {
+        assert_eq!(graph[scheduler]["inputs"]["width"], working.0, "{label}");
+        assert_eq!(graph[scheduler]["inputs"]["height"], working.1, "{label}");
+    }
     // The guider keeps its own conditioning.
     for input in ["guider", "noise", "sampler"] {
         assert_eq!(
@@ -1047,6 +1243,158 @@ fn assert_inpaint(
             "{label}: {input}"
         );
     }
+}
+
+/// The decode node of `txt2img`: an inpaint pastes its result back in that node's place.
+fn txt2img_decode(txt2img: &Value) -> &str {
+    let decodes = nodes_of_class(txt2img, "VAEDecode");
+    assert_eq!(decodes.len(), 1, "txt2img has one VAEDecode");
+    decodes[0]
+}
+
+#[test]
+fn every_shipped_blueprint_crops_a_mask_at_the_edges_and_corners() {
+    let (w, h) = START_SIZE;
+    let masks = [
+        (
+            "top left corner",
+            PixelBox {
+                x: 0,
+                y: 0,
+                width: 40,
+                height: 30,
+            },
+        ),
+        (
+            "bottom right corner",
+            PixelBox {
+                x: w - 40,
+                y: h - 30,
+                width: 40,
+                height: 30,
+            },
+        ),
+        (
+            "left edge",
+            PixelBox {
+                x: 0,
+                y: 250,
+                width: 30,
+                height: 100,
+            },
+        ),
+        (
+            "top edge, wide",
+            PixelBox {
+                x: 100,
+                y: 0,
+                width: 600,
+                height: 20,
+            },
+        ),
+        (
+            "a dot",
+            PixelBox {
+                x: 400,
+                y: 300,
+                width: 1,
+                height: 1,
+            },
+        ),
+        (
+            "the whole image",
+            PixelBox {
+                x: 0,
+                y: 0,
+                width: w,
+                height: h,
+            },
+        ),
+    ];
+    for id in shipped_ids() {
+        let manifest = load(&id);
+        let txt2img = compile_ok(&id, &manifest, &ui_values(&manifest));
+        for (name, painted) in masks {
+            let label = format!("{id} inpaint {name}");
+            let values = with_painted_inpaint(ui_values(&manifest), 1.0, Some(painted), None);
+            let graph = compile_ok(&label, &manifest, &values);
+            assert_painted_inpaint(&label, &graph, &txt2img, &txt2img, 1.0, Some(painted), None);
+            let region = expected_plan(Some(painted), None, false).region;
+            assert!(
+                region.x + region.width <= w && region.y + region.height <= h,
+                "{label}: {region:?} is inside the picture"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_inpaint_with_a_control_image_samples_the_whole_picture_at_its_working_size() {
+    let mut steered = 0;
+    for id in shipped_ids() {
+        let manifest = load(&id);
+        if !takes_controlnet(&manifest) {
+            continue;
+        }
+        steered += 1;
+        let label = format!("{id} inpaint + controlnet");
+        let txt2img = compile_ok(&id, &manifest, &ui_values(&manifest));
+        let values = with_inpaint(
+            with_controlnet(ui_values(&manifest), ControlType::Depth, Some(0.8)),
+            1.0,
+            true,
+            None,
+        );
+        let graph = compile_ok(&label, &manifest, &values);
+        for class in ["ImageCrop", "CropMask"] {
+            assert!(nodes_of_class(&graph, class).is_empty(), "{label}: {class}");
+        }
+        let whole = InpaintPlan::new(START_SIZE, None, Some(KITTEN), true).unwrap();
+        let working = whole.working_size(job_size(&txt2img));
+        let control = nodes_of_class(&graph, "LoadImage")
+            .into_iter()
+            .find(|id| graph[*id]["inputs"]["image"] == CONTROL_IMAGE)
+            .expect("the control image is loaded");
+        let scale = one_fed_by(&label, &graph, "ImageScale", "image", (control, 0));
+        assert_eq!(graph[scale]["inputs"]["width"], working.0, "{label}");
+        assert_eq!(graph[scale]["inputs"]["height"], working.1, "{label}");
+        let composite = txt2img_decode(&txt2img);
+        assert_eq!(
+            class_of(&graph, composite),
+            "ImageCompositeMasked",
+            "{label}"
+        );
+        assert_eq!(graph[composite]["inputs"]["x"], 0, "{label}");
+    }
+    assert!(steered > 0, "no shipped Blueprint takes a ControlNet");
+}
+
+#[test]
+fn an_inpaint_needs_its_start_image_size_and_something_painted() {
+    let manifest = load("sdxl-base");
+    let mut values = with_inpaint(ui_values(&manifest), 1.0, true, None);
+    values
+        .get_mut("img2img")
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .remove("imageSize");
+    let err = compile(&manifest, &values).unwrap_err();
+    assert!(err.contains("not loaded into ComfyUI"), "{err}");
+
+    // A mask with nothing painted on it repaints nothing.
+    let values = with_painted_inpaint(ui_values(&manifest), 1.0, None, None);
+    let mut values = values;
+    let request = values.get_mut("img2img").unwrap();
+    request["maskPath"] = json!("C:/uploads/upload_mask.png");
+    request["maskImage"] = json!(MASK_IMAGE);
+    let err = compile(&manifest, &values).unwrap_err();
+    assert!(err.contains("Nothing is painted"), "{err}");
+    // With an outpaint it still grows the canvas.
+    values.get_mut("img2img").unwrap()["outpaint"] = test_outpaint();
+    let graph = compile_ok("blank mask + outpaint", &manifest, &values);
+    assert!(nodes_of_class(&graph, "ImageCrop").is_empty());
+    assert_eq!(nodes_of_class(&graph, "ImageCompositeMasked").len(), 1);
 }
 
 /// The inpaint shapes every family must compile: a mask, an outpaint, and both.

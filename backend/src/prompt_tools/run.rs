@@ -56,7 +56,7 @@ fn reject_model_error_text(text: &str) -> Result<String, String> {
 /// True when a paragraph opens with a meta label such as `Note:`, `**Important:**` or
 /// `(Disclaimer -`. Prose that merely starts with those words ("Notebooks…",
 /// "Important landmarks…") is not a label.
-fn starts_with_meta_label(paragraph: &str) -> bool {
+pub(super) fn starts_with_meta_label(paragraph: &str) -> bool {
     let lower = paragraph.to_ascii_lowercase();
     let body = lower.trim_start_matches(['*', '#', '-', '_', '(', '[', ' ']);
     let word_len = body
@@ -199,6 +199,15 @@ pub fn run_image_to_prompt(
         "Running image→prompt…",
         Duration::from_secs(20 * 60),
     )?;
+    // One-prompt formats: drop anything the model wrote after the prompt.
+    let text = if matches!(format, PromptFormat::General | PromptFormat::GraphicDesign) {
+        super::chatter::keep_first_prompt(&text)
+    } else {
+        text
+    };
+    if text.is_empty() {
+        return Err("No prompt returned".into());
+    }
 
     Ok(PromptToolsResult {
         prompt: text,
@@ -251,6 +260,10 @@ pub fn run_prompt_enhance(
         "Enhancing prompt…",
         Duration::from_secs(15 * 60),
     )?;
+    let text = super::chatter::keep_first_prompt(&text);
+    if text.is_empty() {
+        return Err("No prompt returned".into());
+    }
 
     Ok(PromptToolsResult {
         prompt: text,

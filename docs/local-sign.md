@@ -7,7 +7,7 @@ Import it into **Trusted People** only. That store is what Windows checks for ap
 In an **admin** PowerShell on the test PC:
 
 ```powershell
-$msix = "C:\Users\<you>\Downloads\OpenGenStudio_0.2.2.0_x64.msix"
+$msix = "C:\Users\<you>\Downloads\OpenGenStudio_<version>_x64.msix"
 
 # Check who signed it before you trust it.
 $sig = Get-AuthenticodeSignature $msix

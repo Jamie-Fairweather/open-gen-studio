@@ -208,10 +208,18 @@ export function OnboardingOverlay() {
     const fresh = officialBlueprintsForOnboarding(
       useStudioStore.getState().blueprints
     )
-    await send({
-      type: "select-blueprint",
-      blueprintId: pickFirstRunBlueprintId(fresh, wizard.blueprintId),
-    })
+    // Update from the latest state: Back may have been pressed while the reload ran,
+    // and a pick never changes the step, so there is nothing to save.
+    setWizard((prev) =>
+      firstRunWizardTransition(
+        prev,
+        {
+          type: "select-blueprint",
+          blueprintId: pickFirstRunBlueprintId(fresh, prev.blueprintId),
+        },
+        wizardContext
+      )
+    )
   }
 
   if (!showing) return null

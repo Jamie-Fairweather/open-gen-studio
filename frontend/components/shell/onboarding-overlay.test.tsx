@@ -1681,6 +1681,37 @@ describe("OnboardingOverlay", () => {
       await waitForEnabled("Continue")
     })
 
+    it("stays on the step the user went Back to while Retry was loading", async () => {
+      const user = userEvent.setup()
+      const loaded = store.blueprints
+      store.blueprints = []
+      store.blueprintsError = "catalog unreadable"
+      let finishReload: (ok: boolean) => void = () => {}
+      store.reloadBlueprints.mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve) => {
+            finishReload = (ok) => {
+              store.blueprints = loaded
+              store.blueprintsError = null
+              resolve(ok)
+            }
+          })
+      )
+      render(<OnboardingOverlay />)
+      await waitForEnabled("Retry")
+      await user.click(screen.getByRole("button", { name: "Retry" }))
+      await waitForEnabled("Back")
+      await user.click(screen.getByRole("button", { name: "Back" }))
+      expect(await screen.findByText("Choose data folder")).toBeInTheDocument()
+
+      await act(async () => finishReload(true))
+      // Let any step fade run out.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 300)))
+      // The late reload only updates the pick; it doesn't pull the wizard back.
+      expect(screen.getByText("Choose data folder")).toBeInTheDocument()
+      expect(screen.queryByText("Pick your first Blueprint")).toBeNull()
+    })
+
     it("keeps the error up when Retry fails again", async () => {
       const user = userEvent.setup()
       store.blueprints = []

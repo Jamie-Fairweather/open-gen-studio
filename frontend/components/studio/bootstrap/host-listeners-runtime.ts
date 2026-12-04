@@ -1,11 +1,6 @@
 import { onRuntimeProgress, onRuntimesUpdated } from "@/lib/host"
 import { notifyHostError } from "@/lib/host-error"
-import {
-  notify,
-  notifySuccess,
-  notifyUpdate,
-  RUNTIME_TOAST_ID,
-} from "@/lib/notify"
+import { notify, notifyUpdate, RUNTIME_TOAST_ID } from "@/lib/notify"
 import type {
   GetStore,
   HostListenerHandles,
@@ -61,14 +56,11 @@ export function registerRuntimeListeners(
   )
 
   handles.add(
+    // Install ticks and start / stop status. How an install job ended (and the warm start
+    // after a fresh install) is on `catalog://progress` (`registerCatalogListeners`).
     onRuntimeProgress((p) => {
       getStore().setRuntimeMessage(p.message)
-      if (p.stage === "done") {
-        getStore().setRuntimeBusy(false)
-        notifySuccess("Runtime Installed", p.message)
-        // Fresh install lands as "installed" + stopped — start it so the studio is warm.
-        getStore().maybeAutoStartComfy()
-      } else if (p.stage === "ready") {
+      if (p.stage === "ready") {
         getStore().setRuntimeBusy(false)
         getStore().setComfyHealthy(true)
         // Only resolves a visible "Starting runtime" toast; a quiet auto-start stays quiet.

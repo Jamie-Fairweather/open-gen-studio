@@ -325,12 +325,12 @@ pub fn cancel_job(app: &AppHandle, job_id: &str) -> Result<(), String> {
 
 /// Tell the row of a queued or paused job that was just cancelled that its job ended, as
 /// the worker does for a job it was running. The worker never sees this cancel, so without
-/// it a paused runtime job would leave its row "installing", and a LoRA or upscale card
-/// would never hear its install ended.
+/// it a paused runtime job would leave its row "installing", and no card would hear its
+/// install ended.
 fn settle_cancelled(app: &AppHandle, spec: &DownloadSpec) {
     if let Ok(row) = catalog::row(spec) {
         row.on_end(app, &JobEnd::Cancelled);
-        row.on_done(app, &JobEnd::Cancelled);
+        catalog::report_end(app, row.as_ref(), &JobEnd::Cancelled);
     }
 }
 

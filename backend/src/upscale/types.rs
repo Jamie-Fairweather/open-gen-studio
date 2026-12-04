@@ -51,19 +51,6 @@ pub struct UpscaleModelInfo {
     pub ready: bool,
 }
 
-/// `upscale://progress` payload: how an upscale model or node install ended.
-#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
-#[tauri_specta(event_name = "upscale://progress")]
-#[serde(rename_all = "camelCase")]
-pub struct UpscaleProgress {
-    /// Catalog id (`usdu` / `supir` for the nodes).
-    pub model_id: String,
-    /// How the install ended.
-    pub stage: crate::ipc::InstallStage,
-    /// Status line (the error text when `stage` is `error`).
-    pub message: String,
-}
-
 /// What the Studio sends as `values.upscale` when Refine is on. The host adds the model's
 /// `filename`, `scale` and `kind` before compiling (`resolve_for_generate`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Type)]

@@ -1,11 +1,11 @@
 /** IPC DTOs from Rust (`bun run ipc:types`). Prefer these over importing bindings. */
 export type {
   CatalogOrigin,
+  CatalogProgress,
   Blueprint,
   BlueprintControl,
   BlueprintDetail,
   BlueprintProbe,
-  BlueprintProgress,
   BrokenLoraPack,
   ComfyStatus,
   ComfyUpdateCheck,
@@ -51,7 +51,6 @@ export type {
   JobStage,
   JobStatus,
   LoraPack,
-  LoraProgress,
   LoraVariantInfo,
   MediaCategory,
   ModelFileEntry,
@@ -59,8 +58,6 @@ export type {
   PinStatus,
   ProbeStage,
   PromptToolsResult,
-  PromptToolsProgress,
-  PromptToolsStage,
   PromptEntry,
   PromptList,
   PromptToolsWeightInfo,
@@ -74,7 +71,6 @@ export type {
   SystemSpecs,
   UpscaleKind,
   UpscaleModelInfo,
-  UpscaleProgress,
   UpscaleRequest,
 } from "@/lib/generated/bindings"
 

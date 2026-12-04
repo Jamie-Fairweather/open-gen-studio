@@ -14,7 +14,9 @@ use tauri::{AppHandle, Manager};
 
 pub const ENGINE: &str = "comfyui";
 
-/// What a `runtimes://progress` event reports about installing or running ComfyUI.
+/// What a `runtimes://progress` event reports about installing or running ComfyUI. How an
+/// install job ended (done, failed, cancelled) is not here: the runtime row sends that on
+/// `catalog://progress`, like every other Catalog row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "kebab-case")]
 pub enum RuntimeStage {
@@ -25,22 +27,21 @@ pub enum RuntimeStage {
     /// Getting the portable's Python ready for pip (the Visual C++ runtime, pip, torch
     /// constraints). Installs no packages.
     PythonDeps,
-    /// The install finished.
-    Done,
     /// Starting ComfyUI (or repairing it before a start).
     Start,
     /// ComfyUI answered and is ready for jobs.
     Ready,
     /// ComfyUI stopped by itself after it was running; `message` ends with its log tail.
     Exited,
-    /// An install step or a start failed; `message` says why.
+    /// A start failed, or an install could not be queued; `message` says why.
     Error,
     /// The install goes on, but something needs the user's attention (e.g. custom nodes that
     /// could not be put back, and where they are kept); `message` says what.
     Warning,
 }
 
-/// `runtimes://progress` payload: ComfyUI install and start ticks.
+/// `runtimes://progress` payload: ComfyUI install ticks and start / stop status, for the
+/// ComfyUI card's status line.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
 #[tauri_specta(event_name = "runtimes://progress")]
 #[serde(rename_all = "camelCase")]

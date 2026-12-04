@@ -1,6 +1,7 @@
 import { createListenerScope } from "@/lib/host/listener-scope"
 import { useStudioStore } from "@/components/studio/store"
 import { registerBlueprintListeners } from "@/components/studio/bootstrap/host-listeners-blueprints"
+import { registerCatalogListeners } from "@/components/studio/bootstrap/host-listeners-catalog"
 import { registerDownloadListeners } from "@/components/studio/bootstrap/host-listeners-download"
 import { registerGalleryListeners } from "@/components/studio/bootstrap/host-listeners-gallery"
 import { registerJobListeners } from "@/components/studio/bootstrap/host-listeners-jobs"
@@ -20,6 +21,7 @@ export function registerHostListeners(
   const handles = createListenerScope()
 
   registerBlueprintListeners(handles, getStore)
+  registerCatalogListeners(handles, getStore)
   registerDownloadListeners(handles, getStore)
   registerRuntimeListeners(handles, getStore)
   registerJobListeners(handles, getStore)

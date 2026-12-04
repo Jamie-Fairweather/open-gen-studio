@@ -407,6 +407,7 @@ mod tests {
             job_id: None,
             path: path.into(),
             thumbnail_path: None,
+            thumbnail_rev: 0,
             metadata_json: metadata_json.into(),
             created_at: 0,
             favorite: false,

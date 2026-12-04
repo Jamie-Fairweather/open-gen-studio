@@ -67,7 +67,8 @@ or soft shadows.\n\
 fn output_only_rules() -> &'static str {
     "Avoid meta phrases like \"This image shows\" or \"You are looking at\". Never append Notes, \
 disclaimers, compliance commentary, explanations, or markdown headers after the prompt. \
-Output ONLY the prompt text."
+Give one version only and stop as soon as the prompt ends: no alternatives, no second draft, \
+no separators (---) and no end markers like [End]. Output ONLY the prompt text."
 }
 
 pub(crate) fn general_custom_prompt(target: PromptTarget) -> String {

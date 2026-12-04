@@ -22,6 +22,7 @@ function rows(count: number, from = 0): GalleryItem[] {
     jobId: null,
     path: `g${from + i}.png`,
     thumbnailPath: `thumb-g${from + i}.png`,
+    thumbnailRev: 0,
     metadataJson: JSON.stringify({ prompt: `p${from + i}` }),
     createdAt: 0,
     favorite: false,
@@ -73,6 +74,27 @@ function scrollToRow(container: HTMLElement, row: number) {
     fireEvent.scroll(viewport)
   })
 }
+
+describe("GalleryPanel tile images", () => {
+  it("loads a new image at a deleted one's path from a new URL, not the cached picture", () => {
+    const [deleted] = rows(1)
+    const { container, rerender } = render(panel([deleted]))
+    const before = container.querySelector("img")!.getAttribute("src")
+    rerender(panel([{ ...deleted, id: "g-new" }]))
+    const after = container.querySelector("img")!.getAttribute("src")
+    expect(after).not.toBe(before)
+    expect(after).toBe("asset://thumb-g0.png?v=g-new.0")
+  })
+
+  it("reloads a tile whose thumbnail the host wrote again", () => {
+    const [item] = rows(1)
+    const { container, rerender } = render(panel([item]))
+    rerender(panel([{ ...item, thumbnailRev: 1 }]))
+    expect(container.querySelector("img")!.getAttribute("src")).toBe(
+      "asset://thumb-g0.png?v=g0.1"
+    )
+  })
+})
 
 describe("GalleryPanel virtualisation", () => {
   it("mounts only the rows near the viewport, however many images there are", () => {

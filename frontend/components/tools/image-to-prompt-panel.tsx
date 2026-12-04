@@ -21,7 +21,7 @@ import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Textarea } from "@/components/ui/textarea"
 import {
-  gallerySrc,
+  galleryThumbSrc,
   isTauri,
   pasteToolImage,
   saveTempToolImage,
@@ -305,7 +305,7 @@ export function ImageToPromptPanel() {
                       >
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
-                          src={gallerySrc(item.thumbnailPath || item.path)}
+                          src={galleryThumbSrc(item)}
                           alt=""
                           className="size-full object-cover"
                         />

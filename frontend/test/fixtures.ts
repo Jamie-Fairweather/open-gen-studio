@@ -168,6 +168,7 @@ export function makeGalleryItem(
     jobId: null,
     path: "C:/gallery/g1.png",
     thumbnailPath: null,
+    thumbnailRev: 0,
     metadataJson: "{}",
     createdAt: 0,
     favorite: false,

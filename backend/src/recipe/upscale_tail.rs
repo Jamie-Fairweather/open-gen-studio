@@ -7,6 +7,7 @@ use super::controlnet::finish_with_controlnet;
 use super::defaults::{cfg_val, manifest_arch_defaults};
 use super::graph::{link_from_input, next_node_id, retain_save_inputs};
 use super::img2img::finish_with_img2img;
+use super::inpaint::{finish_with_differential_diffusion, fit_job_to_inpaint};
 use super::lora::{finish_with_loras, LoraWiring};
 use super::style_reference::finish_with_style_reference;
 use super::values::{i64_val, sampler_name, scheduler_name, str_val};
@@ -81,7 +82,7 @@ pub(crate) fn finish_with_upscale(
     mut graph: Value,
     values: &HashMap<String, Value>,
     manifest: &ManifestFile,
-    wiring: RecipeWiring,
+    wiring: &RecipeWiring,
 ) -> Result<Value, String> {
     let Some(opts) = upscale::parse_upscale_opts(values) else {
         return Ok(graph);
@@ -96,7 +97,7 @@ pub(crate) fn finish_with_upscale(
         obj.insert(wiring.decode_id.to_string(), load_image_node(source));
     }
     let image_link = json!([wiring.decode_id, 0]);
-    let output_key = insert_tail(obj, values, &opts, image_link, Some((manifest, &wiring)))?;
+    let output_key = insert_tail(obj, values, &opts, image_link, Some((manifest, wiring)))?;
     wire_save(obj, wiring.save_id, &output_key)?;
     if opts.source_image.is_some() {
         retain_save_inputs(obj);
@@ -388,12 +389,14 @@ fn insert_usdu(
     Ok(key)
 }
 
-/// The steps every arch compiler ends with, in order: steer the sampler with the job's
-/// ControlNet image and start from its img2img image (when it has them; ControlNet first, as
-/// img2img replaces the empty latent it reads the size from), chain the LoRA stack after the
-/// loaders, add the upscale tail, and last carry the job's style reference into the sampler
-/// (after the LoRAs it patches, and after the upscale tail, which keeps the plain model and
-/// conditioning).
+/// The steps every arch compiler ends with, in order: give an inpaint's empty latent the
+/// size its region is sampled at, steer the sampler with the job's ControlNet image and
+/// start from its img2img image (when it has them; ControlNet first, as img2img replaces the
+/// empty latent it reads the size from), chain the LoRA stack after the loaders, add the
+/// upscale tail, put `DifferentialDiffusion` on an inpaint's `KSampler` model (after the
+/// LoRAs it wraps; the upscale tail keeps the plain model), and last carry the job's style
+/// reference into the sampler (after the LoRAs it patches, and after the upscale tail, which
+/// keeps the plain model and conditioning).
 pub(crate) fn finish_recipe(
     graph: Value,
     values: &HashMap<String, Value>,
@@ -401,11 +404,13 @@ pub(crate) fn finish_recipe(
     loras: LoraWiring<'_>,
     wiring: RecipeWiring,
 ) -> Result<Value, String> {
+    let graph = fit_job_to_inpaint(graph, values, &wiring)?;
     let graph = finish_with_controlnet(graph, values, &wiring)?;
     let graph = finish_with_img2img(graph, values, &wiring)?;
     let graph = finish_with_loras(graph, values, &loras)?;
     let sampler_id = wiring.sampler_id;
-    let graph = finish_with_upscale(graph, values, manifest, wiring)?;
+    let graph = finish_with_upscale(graph, values, manifest, &wiring)?;
+    let graph = finish_with_differential_diffusion(graph, values, &wiring)?;
     let arch = RecipeArch::parse(&manifest.arch)
         .ok_or_else(|| format!("unsupported arch '{}'", manifest.arch))?;
     finish_with_style_reference(graph, values, &arch_profile(arch), sampler_id)

@@ -97,9 +97,44 @@ function readRecipe(item: GalleryItem): GalleryRecipe | null {
   }
 }
 
-/** Convert a filesystem path to a webview-loadable asset URL (`convertFileSrc`). */
-export function gallerySrc(path: string): string {
-  return convertFileSrc(path)
+/**
+ * Convert a filesystem path to a webview-loadable asset URL (`convertFileSrc`).
+ *
+ * The webview caches pictures by URL, so a path that later holds another picture would
+ * keep showing the old one. Pass a `version` that changes with the picture (a gallery
+ * row's id, say) and the URL changes with it. The asset protocol ignores the query
+ * string, so the same file is served either way.
+ */
+export function gallerySrc(
+  path: string,
+  version?: string | number | null
+): string {
+  const url = convertFileSrc(path)
+  if (version == null || version === "") return url
+  return `${url}?v=${encodeURIComponent(String(version))}`
+}
+
+/**
+ * Asset URL for a gallery row's full image. Its id is the version: a new row at a path
+ * a deleted row once had (older libraries, a rescan, a hand-edited folder) never shows
+ * the deleted picture from the webview's cache.
+ */
+export function galleryImageSrc(
+  item: Pick<GalleryItem, "id" | "path">
+): string {
+  return gallerySrc(item.path, item.id)
+}
+
+/**
+ * Asset URL for a gallery row's thumbnail, or its full image when it has none. Versioned
+ * by the row's id and `thumbnailRev`, which the host bumps each time it writes the
+ * thumbnail file again, so a remade thumbnail shows straight away.
+ */
+export function galleryThumbSrc(
+  item: Pick<GalleryItem, "id" | "path" | "thumbnailPath" | "thumbnailRev">
+): string {
+  if (!item.thumbnailPath) return galleryImageSrc(item)
+  return gallerySrc(item.thumbnailPath, `${item.id}.${item.thumbnailRev}`)
 }
 
 // A replaced pack thumbnail keeps its path (`thumbnail.png`), so the webview would keep
@@ -112,7 +147,7 @@ let thumbnailVersion = 0
  * image shows straight away. The asset protocol ignores the query string.
  */
 export function packThumbnailSrc(path: string): string {
-  return `${gallerySrc(path)}?v=${thumbnailSession}.${thumbnailVersion}`
+  return gallerySrc(path, `${thumbnailSession}.${thumbnailVersion}`)
 }
 
 /** Call after a pack thumbnail is written so every `packThumbnailSrc` URL changes. */

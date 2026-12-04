@@ -382,11 +382,27 @@ const V15: &str = r#"
     DELETE FROM settings WHERE key = 'ui_onboarding_v1';
 "#;
 
-/// `user_version` 16: Prompt Tools runs Qwen3.5 on ComfyUI's built-in node, so an unfinished
+/// `user_version` 16: gallery file names are never handed out twice. `gallery_name_counters`
+/// keeps the highest `{prefix}_{NNNNN}_` number given out in each day folder, so deleting the
+/// newest image can't free its name for the next one (the webview would show the deleted
+/// picture from its cache). `thumbnail_rev` goes up each time a row's thumbnail file is
+/// written again, so the screens load the new file rather than a cached one.
+const V16: &str = r#"
+    CREATE TABLE gallery_name_counters (
+      folder TEXT NOT NULL,
+      prefix TEXT NOT NULL,
+      last INTEGER NOT NULL,
+      PRIMARY KEY (folder, prefix)
+    ) WITHOUT ROWID;
+
+    ALTER TABLE gallery_items ADD COLUMN thumbnail_rev INTEGER NOT NULL DEFAULT 0;
+"#;
+
+/// `user_version` 17: Prompt Tools runs Qwen3.5 on ComfyUI's built-in node, so an unfinished
 /// install of the old Qwen3-VL model (its custom node, pip step and weights, under the one
 /// key older builds used) can never finish: it would fail on a node pin and a pip step that
 /// are gone. It is cancelled, and stays in Downloads' history like any cancelled job.
-const V16: &str = r#"
+const V17: &str = r#"
     UPDATE download_jobs SET status = 'cancelled'
       WHERE job_key = 'prompt-tools:qwen3-vl-8b'
         AND status IN ('queued', 'running', 'paused');
@@ -441,6 +457,7 @@ const MIGRATIONS: &[Step<'static>] = &[
     Step::Sql(V14),
     Step::Sql(V15),
     Step::Sql(V16),
+    Step::Sql(V17),
 ];
 
 impl Db {
@@ -1068,9 +1085,9 @@ mod tests {
     }
 
     #[test]
-    fn upgrade_to_v16_cancels_an_unfinished_qwen3_vl_install() {
+    fn upgrade_to_v17_cancels_an_unfinished_qwen3_vl_install() {
         let conn = Connection::open_in_memory().unwrap();
-        run_migrations(&conn, &MIGRATIONS[..15], &lib()).unwrap();
+        run_migrations(&conn, &MIGRATIONS[..16], &lib()).unwrap();
         conn.execute_batch(
             r#"
             INSERT INTO download_jobs
@@ -1129,6 +1146,32 @@ mod tests {
             SettingKey::FirstRunState.as_str(),
             "ui_first_run_v1",
             "the key the screens read is the one the step wrote"
+        );
+    }
+
+    #[test]
+    fn upgrade_to_v16_starts_every_thumbnail_at_rev_0_with_no_counters() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn, &MIGRATIONS[..15], &lib()).unwrap();
+        conn.execute(
+            "INSERT INTO gallery_items (id, path, metadata_json, created_at)
+             VALUES ('g1', 'gallery/a.png', '{}', 0)",
+            [],
+        )
+        .unwrap();
+
+        run_migrations(&conn, MIGRATIONS, &lib()).unwrap();
+
+        let q = |sql: &str| one(&conn, sql);
+        assert_eq!(
+            q("SELECT CAST(thumbnail_rev AS TEXT) FROM gallery_items WHERE id = 'g1'"),
+            "0"
+        );
+        // Counting starts from the files on disk, which the first save reads.
+        assert!(table_exists(&conn, "gallery_name_counters"));
+        assert_eq!(
+            q("SELECT CAST(count(*) AS TEXT) FROM gallery_name_counters"),
+            "0"
         );
     }
 

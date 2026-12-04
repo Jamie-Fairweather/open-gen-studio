@@ -6,7 +6,6 @@ use crate::gallery_export::{self, ExportBody};
 use crate::gallery_record;
 use crate::generate::{self, ensure_under_gallery};
 use crate::ipc::{GalleryDeleted, GalleryExport, GalleryPage, GalleryRescan, GalleryUpdated};
-use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -123,23 +122,24 @@ fn list_gallery_items(
     let app_bg = app.clone();
     let items_bg = items.clone();
     std::thread::spawn(move || {
-        let (updated_items, updates) = generate::ensure_gallery_thumbnails(&app_bg, items_bg);
+        let updates = generate::ensure_gallery_thumbnails(&app_bg, &items_bg);
         if updates.is_empty() {
             return;
         }
-        let updated_ids: HashSet<String> = updates.iter().map(|(id, _)| id.clone()).collect();
-        {
+        // Each changed row as the DB now holds it (its thumbnail version bumped), so the
+        // screens load the new thumbnail file rather than a cached one.
+        let updated: Vec<_> = {
             let state = app_bg.state::<AppState>();
-            if let Ok(db) = state.db.lock() {
-                for (id, path) in updates {
-                    let _ = db.set_gallery_thumbnail(&id, &path);
-                }
+            let Ok(db) = state.db.lock() else {
+                return;
             };
-        }
-        for item in updated_items {
-            if updated_ids.contains(&item.id) {
-                let _ = GalleryUpdated(item).emit(&app_bg);
-            }
+            updates
+                .iter()
+                .filter_map(|(id, path)| db.set_gallery_thumbnail(id, path).ok().flatten())
+                .collect()
+        };
+        for item in updated {
+            let _ = GalleryUpdated(item).emit(&app_bg);
         }
     });
     Ok(GalleryPage { items, next, total })
@@ -739,6 +739,7 @@ mod tests {
             job_id: None,
             path: image.to_string_lossy().into_owned(),
             thumbnail_path: Some(thumb.to_string_lossy().into_owned()),
+            thumbnail_rev: 0,
             metadata_json: "{}".into(),
             created_at: 0,
             favorite: false,
@@ -833,6 +834,7 @@ mod tests {
             job_id: Some("job-1".into()),
             path: job.join("gone.png").to_string_lossy().into_owned(),
             thumbnail_path: Some(day.join("gone.thumb.jpg").to_string_lossy().into_owned()),
+            thumbnail_rev: 0,
             metadata_json: "{}".into(),
             created_at: 0,
             favorite: false,
@@ -863,6 +865,7 @@ mod tests {
             job_id: None,
             path: sneaky.to_string_lossy().into_owned(),
             thumbnail_path: None,
+            thumbnail_rev: 0,
             metadata_json: "{}".into(),
             created_at: 0,
             favorite: false,

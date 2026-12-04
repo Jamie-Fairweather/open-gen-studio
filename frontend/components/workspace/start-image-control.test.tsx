@@ -151,6 +151,47 @@ describe("StartImageControl", () => {
     expect(screen.getByText("Outpaint · 60%")).toBeInTheDocument()
   })
 
+  it("picks the inpaint area, only for an inpaint", async () => {
+    const onInpaintAreaChange = vi.fn()
+    const props = {
+      ...controlProps(),
+      src: "asset://C:/gallery/a.png",
+      onEditMask: vi.fn(),
+      onInpaintAreaChange,
+    }
+    const { rerender } = render(<StartImageControl {...props} mode="inpaint" />)
+    const around = screen.getByRole("button", { name: "Around the mask" })
+    const whole = screen.getByRole("button", { name: "Whole image" })
+    // Around the mask is the default.
+    expect(around).toHaveAttribute("aria-pressed", "true")
+    expect(whole).toHaveAttribute("aria-pressed", "false")
+    await userEvent.click(whole)
+    expect(onInpaintAreaChange).toHaveBeenCalledWith("whole")
+
+    rerender(
+      <StartImageControl {...props} mode="inpaint" inpaintArea="whole" />
+    )
+    expect(screen.getByRole("button", { name: "Whole image" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    )
+
+    // An outpaint samples the whole canvas, and a plain Vary has no mask.
+    for (const mode of ["outpaint", "vary"] as const) {
+      rerender(<StartImageControl {...props} mode={mode} />)
+      expect(
+        screen.queryByRole("group", { name: "Inpaint area" })
+      ).not.toBeInTheDocument()
+    }
+    // Nor where the Blueprint can't inpaint.
+    rerender(
+      <StartImageControl {...props} mode="inpaint" onEditMask={undefined} />
+    )
+    expect(
+      screen.queryByRole("group", { name: "Inpaint area" })
+    ).not.toBeInTheDocument()
+  })
+
   it("hides the mask editor where the Blueprint can't inpaint, and says a mask is not used", () => {
     const props = { ...controlProps(), src: "asset://C:/gallery/a.png" }
     const { rerender } = render(<StartImageControl {...props} />)

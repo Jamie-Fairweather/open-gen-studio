@@ -67,7 +67,8 @@ describe("UpscaleImageDialog", () => {
     const { props, ui } = dialog()
     render(ui)
     const preview = (await screen.findByRole("dialog")).querySelector("img")!
-    expect(preview.getAttribute("src")).toBe("asset://C:/gallery/fox.png")
+    // Versioned by the row, so a reused path never shows a cached picture.
+    expect(preview.getAttribute("src")).toBe("asset://C:/gallery/fox.png?v=g7")
     Object.defineProperty(preview, "naturalWidth", { value: 1024 })
     Object.defineProperty(preview, "naturalHeight", { value: 768 })
     fireEvent.load(preview)

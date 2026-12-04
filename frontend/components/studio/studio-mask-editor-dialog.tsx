@@ -24,7 +24,7 @@ export function StudioMaskEditorDialog() {
     <MaskEditorDialog
       open={s.open}
       onOpenChange={s.setOpen}
-      src={image ? gallerySrc(image.path) : null}
+      src={image ? gallerySrc(image.path, image.sourceId) : null}
       maskSrc={image?.maskPath ? gallerySrc(image.maskPath) : null}
       outpaint={image?.outpaint ?? null}
       // The store says itself when the mask can't be saved.

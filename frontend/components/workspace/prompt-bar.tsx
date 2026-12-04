@@ -48,7 +48,9 @@ import { hasStyle, PROMPT_STYLES, toggleStyle } from "@/lib/prompt-styles"
 import { cn } from "@/lib/utils"
 import {
   IMG2IMG_DENOISE_DEFAULT,
+  asInpaintArea,
   varyMode as startImageMode,
+  type InpaintArea,
   type VaryMode,
 } from "@/lib/vary"
 import { inpaintSupported } from "@/lib/inpaint"
@@ -125,6 +127,10 @@ type PromptBarProps = {
   onEditStartImageMask?: () => void
   /** Drop the start image's mask and outpaint. */
   onClearStartImageMask?: () => void
+  /** How much of the picture an inpaint samples. */
+  inpaintArea?: InpaintArea
+  /** Pick the inpaint area. Omitted: no choice is shown. */
+  onInpaintAreaChange?: (area: InpaintArea) => void
   /** The Blueprint's arch name, for saying it can't inpaint. */
   archLabel?: string | null
 }
@@ -179,6 +185,8 @@ export function PromptBar({
   varyMode = "vary",
   onEditStartImageMask,
   onClearStartImageMask,
+  inpaintArea = "mask",
+  onInpaintAreaChange,
   archLabel = null,
 }: PromptBarProps) {
   const promptEmpty = !prompt.trim()
@@ -613,6 +621,8 @@ export function PromptBar({
               mode={varyMode}
               onEditMask={onEditStartImageMask}
               onClearMask={onClearStartImageMask}
+              inpaintArea={inpaintArea}
+              onInpaintAreaChange={onInpaintAreaChange}
               archLabel={archLabel}
             />
           ) : null}
@@ -872,7 +882,9 @@ export function StudioPromptBar() {
             }
           : undefined
       }
-      startImageSrc={startImage ? gallerySrc(startImage.path) : null}
+      startImageSrc={
+        startImage ? gallerySrc(startImage.path, startImage.sourceId) : null
+      }
       varyStrength={prompt.varyStrength}
       onVaryStrengthChange={prompt.setVaryStrength}
       onClearStartImage={() => prompt.setStartImage(null)}
@@ -895,6 +907,10 @@ export function StudioPromptBar() {
             outpaint: null,
           })
         }
+      }}
+      inpaintArea={asInpaintArea(startImage?.inpaintArea)}
+      onInpaintAreaChange={(inpaintArea) => {
+        if (startImage) prompt.setStartImage({ ...startImage, inpaintArea })
       }}
       archLabel={activeArch ? archDisplayName(activeArch) : null}
     />

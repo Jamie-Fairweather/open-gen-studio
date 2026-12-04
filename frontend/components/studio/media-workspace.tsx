@@ -27,6 +27,7 @@ import { StudioGenerationStatus } from "@/components/studio/generation-status"
 import { isRecipeArch } from "@/lib/arch"
 import { isInstalled } from "@/lib/blueprint-helpers"
 import {
+  galleryImageSrc,
   gallerySrc,
   listGalleryBlueprints,
   parseGalleryRecipe,
@@ -108,7 +109,7 @@ export function MediaWorkspace() {
               slots={stage.batchSlots}
               selectedId={stage.selectedGalleryId}
               livePreviewSrc={stage.livePreviewSrc ?? stage.pendingPreviewSrc}
-              srcFor={gallerySrc}
+              srcFor={galleryImageSrc}
               tileWidth={stage.stageDims.width}
               tileHeight={stage.stageDims.height}
               onSelectImage={stage.showVariation}
@@ -120,7 +121,7 @@ export function MediaWorkspace() {
               livePreviewSrc={stage.livePreviewSrc}
               pendingPreviewSrc={stage.pendingPreviewSrc}
               previewSrc={
-                stage.previewItem ? gallerySrc(stage.previewItem.path) : null
+                stage.previewItem ? galleryImageSrc(stage.previewItem) : null
               }
               stageWidth={stage.stageDims.width}
               stageHeight={stage.stageDims.height}
@@ -233,7 +234,10 @@ export function MediaWorkspace() {
                   ? {
                       arch: activeArch,
                       imageSrc: controlNet.controlImage
-                        ? gallerySrc(controlNet.controlImage.path)
+                        ? gallerySrc(
+                            controlNet.controlImage.path,
+                            controlNet.controlImage.sourceId
+                          )
                         : null,
                       controlType: controlNet.controlType,
                       onControlTypeChange: controlNet.setControlType,
@@ -272,7 +276,10 @@ export function MediaWorkspace() {
                   ? {
                       arch: activeArch,
                       imageSrc: styleReference.styleImage
-                        ? gallerySrc(styleReference.styleImage.path)
+                        ? gallerySrc(
+                            styleReference.styleImage.path,
+                            styleReference.styleImage.sourceId
+                          )
                         : null,
                       strength: styleReference.styleStrength,
                       onStrengthChange: styleReference.setStyleStrength,

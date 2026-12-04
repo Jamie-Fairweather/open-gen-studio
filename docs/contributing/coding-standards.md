@@ -56,8 +56,8 @@ When adding an arch, follow [Adding a model architecture](./adding-model-archite
 ### Local checks
 
 ```bash
-bun run check       # typecheck + lint
-bun run check:full  # also all Rust tests (cargo test)
+bun run check       # typecheck + lint + format check
+bun run check:full  # also all Rust tests (cargo test) and the Vitest coverage floor
 bun run ipc:check   # after IPC/DTO changes - fail if generated bindings drift
 ```
 

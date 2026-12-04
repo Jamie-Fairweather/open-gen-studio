@@ -15,14 +15,15 @@ bun run desktop          # Tauri shell + Next on http://localhost:3000
 
 | Command                 | Use when                                                                            |
 | ----------------------- | ----------------------------------------------------------------------------------- |
-| `bun run check`         | Before a PR-sized change: `tsc`, ESLint, Rust clippy and the app version check      |
+| `bun run check`         | Before a PR-sized change: `tsc`, ESLint, Rust clippy, format and version checks     |
 | `bun run test`          | Vitest: frontend helpers, hooks and components, plus `scripts/` tests and doc links |
-| `bun run test:coverage` | Same suite + V8 coverage report (`coverage/index.html`)                             |
-| `bun run check:full`    | `check` + all Rust tests (`cargo test`) + Vitest                                    |
-| `bun run ipc:types`     | After changing Specta/IPC types in Rust — regenerates `frontend/lib/generated/`     |
+| `bun run test:coverage` | Same suite + V8 coverage report (`coverage/index.html`); fails below the floor      |
+| `bun run format:check`  | Prettier `--check` on the repo and `cargo fmt --check`; `bun run format` fixes both |
+| `bun run check:full`    | `check` + all Rust tests (`cargo test`) + Vitest with the coverage floor            |
+| `bun run ipc:types`     | After changing Specta/IPC types in Rust: regenerates and formats the bindings       |
 | `bun run ipc:check`     | Fail if generated bindings drifted without a regen                                  |
 
-**Coverage:** `bun run test:coverage` reports V8 coverage for app frontend (excludes generated bindings, `components/ui`, `.next`, config/d.ts, test helpers, re-export barrels). Open `coverage/index.html`. Nothing enforces a threshold (no gate runs coverage), so the README has no coverage badge. Use it to find untested behaviour, not as a target: each test checks one thing a user or caller relies on and is named for it, drives real components rather than stand-ins that call a prop, and asserts the result. Don't add a test only to reach a line.
+**Coverage:** `bun run test:coverage` reports V8 coverage for app frontend (excludes generated bindings, `components/ui`, `.next`, config/d.ts, test helpers, re-export barrels). Open `coverage/index.html`. `vitest.config.ts` sets a floor (`coverage.thresholds`) just under today's numbers, so `test:coverage` and `check:full` fail when coverage drops (the floor is for the whole suite, so a run filtered to a few files falls below it). It is a floor against losing tests, not a target to climb: raise it only when coverage has grown for real. Use the report to find untested behaviour: each test checks one thing a user or caller relies on and is named for it, drives real components rather than stand-ins that call a prop, and asserts the result. Don't add a test only to reach a line.
 
 Pre-commit (husky) runs `lint:fix` (ESLint `--fix` on `frontend`), `typecheck` and lint-staged (Prettier on staged files, `cargo fmt` on staged Rust). Commit messages go through commitlint.
 

@@ -20,9 +20,9 @@ Practical how-tos for extending Open Gen Studio. Product words: [`CONTEXT.md`](.
 No remote CI. Before a large change (or anytime you want a full local gate):
 
 ```bash
-bun run check          # tsc + ESLint + Rust clippy + app version check
+bun run check          # tsc + ESLint + Rust clippy + format check + app version check
 bun run test           # Vitest: frontend helpers, hooks, components; scripts; doc links
-bun run check:full     # check + all Rust tests + Vitest
+bun run check:full     # check + all Rust tests + Vitest with the coverage floor
 bun run ipc:check      # regenerate bindings; fail if frontend/lib/generated/ drifts
 ```
 

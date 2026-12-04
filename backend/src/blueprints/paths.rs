@@ -102,19 +102,10 @@ pub(crate) fn open_dir_in_os(dir: &Path) -> Result<(), String> {
 pub(crate) fn open_path_in_os(path: &Path) -> Result<(), String> {
     #[cfg(windows)]
     {
-        if path.is_file() {
-            // `/select,` highlights the file; path must not be quoted separately.
-            let arg = format!("/select,{}", path.display());
-            crate::process_cmd::new("explorer")
-                .arg(arg)
-                .spawn()
-                .map_err(|e| e.to_string())?;
-        } else {
-            crate::process_cmd::new("explorer")
-                .arg(path)
-                .spawn()
-                .map_err(|e| e.to_string())?;
-        }
+        crate::process_cmd::new("explorer")
+            .arg(explorer_arg(path, path.is_file()))
+            .spawn()
+            .map_err(|e| e.to_string())?;
     }
     #[cfg(target_os = "macos")]
     {
@@ -145,9 +136,57 @@ pub(crate) fn open_path_in_os(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// The `explorer.exe` argument that opens `path`: `/select,<file>` highlights a
+/// file in its folder, a folder opens as is.
+///
+/// Explorer does not understand `\\?\` paths (what `canonicalize` returns, e.g. for
+/// gallery images) and opens a default folder instead, so the prefix is dropped.
+#[cfg(any(windows, test))]
+fn explorer_arg(path: &Path, is_file: bool) -> std::ffi::OsString {
+    let plain = match path.to_str() {
+        Some(s) => crate::app_paths::strip_verbatim_prefix(s).into(),
+        None => path.as_os_str().to_os_string(),
+    };
+    if is_file {
+        // One argument; the path must not be quoted separately from `/select,`.
+        let mut arg = std::ffi::OsString::from("/select,");
+        arg.push(plain);
+        arg
+    } else {
+        plain
+    }
+}
+
 /// Normalize paths for `convertFileSrc` (strip Windows `\\?\` canonicalize prefix).
 pub(crate) fn path_for_asset_protocol(path: PathBuf) -> String {
     let path = path.canonicalize().unwrap_or(path);
-    let s = path.display().to_string();
-    s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
+    crate::app_paths::strip_verbatim_prefix(&path.display().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn explorer_gets_plain_paths_without_the_verbatim_prefix() {
+        let file = Path::new(r"\\?\C:\Users\me\Open Gen Studio\gallery\2026-12-04\a b.png");
+        assert_eq!(
+            explorer_arg(file, true),
+            r"/select,C:\Users\me\Open Gen Studio\gallery\2026-12-04\a b.png"
+        );
+        assert_eq!(
+            explorer_arg(Path::new(r"\\?\D:\library\gallery"), false),
+            r"D:\library\gallery"
+        );
+        assert_eq!(
+            explorer_arg(Path::new(r"\\?\UNC\nas\share\gallery\x.png"), true),
+            r"/select,\\nas\share\gallery\x.png"
+        );
+        // Paths that never had the prefix pass through.
+        assert_eq!(
+            explorer_arg(Path::new(r"C:\logs\comfyui.log"), true),
+            r"/select,C:\logs\comfyui.log"
+        );
+        assert_eq!(explorer_arg(Path::new(r"C:\logs"), false), r"C:\logs");
+    }
 }

@@ -9,6 +9,7 @@ const formState = {
   loadingEdit: false,
   editing: true,
   footerStatus: "ready",
+  unknownArch: null as string | null,
 }
 
 vi.mock("./use-recipe-blueprint-form", () => ({
@@ -94,5 +95,32 @@ describe("RecipeBlueprintForm", () => {
     expect(
       screen.getByRole("button", { name: "Save recipe" })
     ).toBeInTheDocument()
+  })
+
+  it("shows an unknown arch as a read-only warning, with Save off and Delete on", async () => {
+    Object.assign(formState, {
+      busy: false,
+      loadingEdit: false,
+      editing: true,
+      unknownArch: "hidream",
+    })
+    const onDelete = vi.fn()
+    render(
+      <RecipeBlueprintForm
+        onSaved={vi.fn()}
+        editBlueprintId="bp1"
+        onDelete={onDelete}
+      />
+    )
+    expect(screen.getByText("Unknown model family")).toBeInTheDocument()
+    expect(screen.getByText(/"hidream"/)).toBeInTheDocument()
+    // No Z-Image slots or defaults standing in for the unknown family.
+    expect(screen.queryByText("identity")).not.toBeInTheDocument()
+    expect(screen.queryByText("models")).not.toBeInTheDocument()
+    expect(screen.queryByText("defaults")).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /Save changes/i })).toBeDisabled()
+    await userEvent.click(screen.getByRole("button", { name: "Delete" }))
+    expect(onDelete).toHaveBeenCalled()
+    formState.unknownArch = null
   })
 })

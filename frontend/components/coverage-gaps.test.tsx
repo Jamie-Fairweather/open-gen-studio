@@ -416,8 +416,21 @@ describe("coverage gaps", () => {
             label: "Seed",
             default: 0,
           }),
-          makeControl({ id: "steps", type: "slider" }),
-          makeControl({ id: "cfg_scale", type: "slider" }),
+          makeControl({
+            id: "steps",
+            type: "slider",
+            min: 1,
+            max: 16,
+            step: 1,
+            integer: true,
+          }),
+          makeControl({
+            id: "cfg",
+            type: "slider",
+            min: 1,
+            max: 10,
+            step: 0.1,
+          }),
           makeControl({ id: "bare", type: "number" }),
           makeControl({ id: "text", type: "text", label: "Text", default: "" }),
           makeControl({ id: "bare_text", type: "text" }),
@@ -463,8 +476,8 @@ describe("coverage gaps", () => {
     await userEvent.click(screen.getAllByText("mock-num-null")[0])
     await userEvent.click(screen.getByText("mock-slide-steps"))
     await userEvent.click(screen.getByText("mock-slide-bad-steps"))
-    await userEvent.click(screen.getByText("mock-slide-cfg_scale"))
-    await userEvent.click(screen.getByText("mock-slide-bad-cfg_scale"))
+    await userEvent.click(screen.getByText("mock-slide-cfg"))
+    await userEvent.click(screen.getByText("mock-slide-bad-cfg"))
     await userEvent.click(screen.getAllByText("mock-num-null")[1])
     fireEvent.change(screen.getByDisplayValue("t"), {
       target: { value: "x" },

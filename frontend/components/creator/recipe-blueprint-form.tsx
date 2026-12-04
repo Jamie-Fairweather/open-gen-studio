@@ -1,17 +1,20 @@
 "use client"
 
+import { TriangleAlertIcon } from "lucide-react"
 import { useEffect } from "react"
 import {
   STUDIO_PANEL_GUTTER,
   StudioPanelColumn,
   StudioPanelFooter,
 } from "@/components/shell"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { ARCHES } from "@/lib/creator-arches"
 import { cn } from "@/lib/utils"
 import { ChangeArchDialog } from "./change-arch-dialog"
 import { RecipeDefaultsSection } from "./recipe-defaults-section"
+import { unknownArchMessage } from "./recipe-form-helpers"
 import { RecipeIdentitySection } from "./recipe-identity-section"
 import { RecipeModelsSection } from "./recipe-models-section"
 import { useRecipeBlueprintForm } from "./use-recipe-blueprint-form"
@@ -49,49 +52,59 @@ export function RecipeBlueprintForm({
       <ScrollArea className="min-h-0 flex-1" scrollFade>
         <div className={cn("py-4", STUDIO_PANEL_GUTTER)}>
           <StudioPanelColumn className="gap-4">
-            <RecipeIdentitySection
-              editing={form.editing}
-              busy={form.busy}
-              loadingEdit={form.loadingEdit}
-              thumbnailPath={form.thumbnailPath}
-              pendingThumb={form.pendingThumb}
-              onPickThumbnail={form.pickThumbnail}
-              onClearThumbnail={form.clearThumbnail}
-              name={form.name}
-              setName={form.setName}
-              id={form.id}
-              setIdTouched={form.setIdTouched}
-              setIdManual={form.setIdManual}
-              idSuggestion={form.idSuggestion}
-              onUseSuggestedId={form.applySuggestedId}
-              archId={form.archId}
-              applyArch={form.applyArch}
-              archHint={form.arch.hint}
-              description={form.description}
-              setDescription={form.setDescription}
-            />
-            <RecipeModelsSection
-              arch={form.arch}
-              models={form.models}
-              updateModelUrl={form.updateModelUrl}
-              resolveModelRow={form.resolveModelRow}
-            />
-            <RecipeDefaultsSection
-              archId={form.archId}
-              arch={form.arch}
-              sampler={form.sampler}
-              setSampler={form.setSampler}
-              scheduler={form.scheduler}
-              setScheduler={form.setScheduler}
-              steps={form.steps}
-              setSteps={form.setSteps}
-              cfg={form.cfg}
-              setCfg={form.setCfg}
-              guidance={form.guidance}
-              setGuidance={form.setGuidance}
-              allowNegative={form.allowNegative}
-              setAllowNegative={form.setAllowNegative}
-            />
+            {form.unknownArch != null ? (
+              <UnknownArchNotice
+                arch={form.unknownArch}
+                name={form.name}
+                id={form.id}
+              />
+            ) : (
+              <>
+                <RecipeIdentitySection
+                  editing={form.editing}
+                  busy={form.busy}
+                  loadingEdit={form.loadingEdit}
+                  thumbnailPath={form.thumbnailPath}
+                  pendingThumb={form.pendingThumb}
+                  onPickThumbnail={form.pickThumbnail}
+                  onClearThumbnail={form.clearThumbnail}
+                  name={form.name}
+                  setName={form.setName}
+                  id={form.id}
+                  setIdTouched={form.setIdTouched}
+                  setIdManual={form.setIdManual}
+                  idSuggestion={form.idSuggestion}
+                  onUseSuggestedId={form.applySuggestedId}
+                  archId={form.archId}
+                  applyArch={form.applyArch}
+                  archHint={form.arch.hint}
+                  description={form.description}
+                  setDescription={form.setDescription}
+                />
+                <RecipeModelsSection
+                  arch={form.arch}
+                  models={form.models}
+                  updateModelUrl={form.updateModelUrl}
+                  resolveModelRow={form.resolveModelRow}
+                />
+                <RecipeDefaultsSection
+                  archId={form.archId}
+                  arch={form.arch}
+                  sampler={form.sampler}
+                  setSampler={form.setSampler}
+                  scheduler={form.scheduler}
+                  setScheduler={form.setScheduler}
+                  steps={form.steps}
+                  setSteps={form.setSteps}
+                  cfg={form.cfg}
+                  setCfg={form.setCfg}
+                  guidance={form.guidance}
+                  setGuidance={form.setGuidance}
+                  allowNegative={form.allowNegative}
+                  setAllowNegative={form.setAllowNegative}
+                />
+              </>
+            )}
           </StudioPanelColumn>
         </div>
       </ScrollArea>
@@ -120,7 +133,8 @@ export function RecipeBlueprintForm({
           <Button
             type="button"
             size="sm"
-            disabled={form.busy || form.loadingEdit}
+            // A pack of an unknown arch is read-only; it can still be deleted.
+            disabled={form.busy || form.loadingEdit || form.unknownArch != null}
             onClick={() => void form.handleSave()}
           >
             {form.busy
@@ -143,5 +157,33 @@ export function RecipeBlueprintForm({
         onClose={form.cancelArchChange}
       />
     </div>
+  )
+}
+
+/**
+ * Shown in place of the form for a Blueprint whose arch this build doesn't know: there
+ * are no model slots or defaults to show for it, and saving would change its family.
+ */
+function UnknownArchNotice({
+  arch,
+  name,
+  id,
+}: {
+  arch: string
+  name: string
+  id: string
+}) {
+  return (
+    <Alert variant="warning">
+      <TriangleAlertIcon />
+      <AlertTitle>Unknown model family</AlertTitle>
+      <AlertDescription>
+        <p>
+          <span className="font-medium text-foreground">{name || id}</span>{" "}
+          <span className="font-mono text-xs">({id})</span>
+        </p>
+        <p>{unknownArchMessage(arch)}</p>
+      </AlertDescription>
+    </Alert>
   )
 }

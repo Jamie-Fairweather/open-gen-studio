@@ -37,19 +37,20 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 pub enum TokenCheck {
     /// The provider accepted the token.
     Valid,
-    /// The provider refused the token (401/403): it is wrong, expired or revoked.
+    /// The provider refused the token (401): it is wrong, expired or revoked.
     Rejected,
-    /// No answer (offline, timeout, rate limit, server error), so it is not known.
+    /// No answer (offline, timeout, rate limit, server error, a 403 from something in
+    /// front of the site), so it is not known.
     Unknown,
 }
 
-/// Read a provider's reply to a "who am I" request made with a token.
+/// Read a provider's reply to a "who am I" request made with a token. Only 401 refuses it:
+/// a 403 can also come from a firewall, a regional block or a bot check in front of the
+/// site, and a working token must never be turned away.
 fn token_check_from_status(status: reqwest::StatusCode) -> TokenCheck {
     if status.is_success() {
         TokenCheck::Valid
-    } else if status == reqwest::StatusCode::UNAUTHORIZED
-        || status == reqwest::StatusCode::FORBIDDEN
-    {
+    } else if status == reqwest::StatusCode::UNAUTHORIZED {
         TokenCheck::Rejected
     } else {
         TokenCheck::Unknown
@@ -389,7 +390,7 @@ mod tests {
         let cases = [
             (StatusCode::OK, TokenCheck::Valid),
             (StatusCode::UNAUTHORIZED, TokenCheck::Rejected),
-            (StatusCode::FORBIDDEN, TokenCheck::Rejected),
+            (StatusCode::FORBIDDEN, TokenCheck::Unknown),
             (StatusCode::NOT_FOUND, TokenCheck::Unknown),
             (StatusCode::TOO_MANY_REQUESTS, TokenCheck::Unknown),
             (StatusCode::INTERNAL_SERVER_ERROR, TokenCheck::Unknown),

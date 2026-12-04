@@ -193,8 +193,13 @@ export const createSettingsSlice: StateCreator<
   /**
    * Run the token / gated-terms gates for a Blueprint. True when it may be queued; false
    * when a dialog opened (the Blueprint then waits as `pendingInstall`) or the check failed.
+   * `stillWanted` is asked once the checks are back: false (the user cancelled meanwhile)
+   * stops here without queueing or opening a dialog.
    */
-  async function ensureInstallGates(id: string): Promise<boolean> {
+  async function ensureInstallGates(
+    id: string,
+    stillWanted: () => boolean = () => true
+  ): Promise<boolean> {
     try {
       const status = await refreshStatus()
       const accepted = await loadAcceptedRepos()
@@ -208,6 +213,8 @@ export const createSettingsSlice: StateCreator<
         checkGatedAccess: (repos) =>
           checkHfAccess(repos.map((repo) => repo.fileUrl)),
       })
+      // The access check can take a while; a Cancel in the meantime wins.
+      if (!stillWanted()) return false
       if (plan.action === "proceed") return true
       const need = plan.need
       if (need.type === "gated-terms") {
@@ -280,15 +287,25 @@ export const createSettingsSlice: StateCreator<
 
     continuePendingInstall: async () => {
       const pending = get().pendingInstall
-      // Every gate runs again from the top; one that still blocks stashes the row again.
-      set({ pendingInstall: null })
-      if (pending?.kind === "blueprint") {
-        await get().handleInstallBlueprint(pending.id)
-      } else if (pending?.kind === "lora") {
+      if (!pending) {
+        set(CLOSED_INSTALL_GATE)
+        return
+      }
+      // Every gate runs again from the top. The row stays put meanwhile, so the open
+      // dialog keeps its key and state; a gate that still blocks swaps in a new row
+      // object, and Cancel clears it.
+      const stillWaiting = () => get().pendingInstall === pending
+      if (pending.kind === "blueprint") {
+        if (await ensureInstallGates(pending.id, stillWaiting)) {
+          set(CLOSED_INSTALL_GATE)
+          await get().requestBlueprintInstall(pending.id)
+          return
+        }
+      } else {
         await get().beginLoraInstall(pending.id, pending.arch)
       }
-      // Queued, failed (already reported) or nothing was waiting: no dialog left to show.
-      if (!get().pendingInstall) set(CLOSED_INSTALL_GATE)
+      // Queued or failed (already reported): no dialog left to show.
+      if (stillWaiting()) set(CLOSED_INSTALL_GATE)
     },
 
     refreshProviderTokenStatus: async () => {

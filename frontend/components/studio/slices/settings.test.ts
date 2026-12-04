@@ -239,6 +239,38 @@ describe("token prompts during installs", () => {
     expect(queued()).toEqual([])
   })
 
+  it.each<HfAccess>(["granted", "termsNotAccepted"])(
+    "keeps the waiting install while a confirm re-checks, and a Cancel meanwhile wins (%s)",
+    async (late) => {
+      const store = storeWithCatalog()
+      await store.getState().handleInstallBlueprint("flux")
+      const waiting = store.getState().pendingInstall
+
+      // Hold the access check open, as a slow network would.
+      let answer: (a: HfAccess[]) => void = () => {}
+      host.checkHfAccess.mockImplementationOnce(
+        () => new Promise((resolve) => (answer = resolve))
+      )
+      const confirm = store.getState().handleHfTokenDialogConfirm("hf_new")
+      await vi.waitFor(() => expect(host.checkHfAccess).toHaveBeenCalled())
+
+      // Same row the whole time, so the open dialog isn't remounted mid-check.
+      expect(store.getState().pendingInstall).toBe(waiting)
+      expect(store.getState().hfTokenDialogOpen).toBe(true)
+
+      store.getState().dismissInstallGate()
+      answer([late])
+      await confirm
+
+      expect(queued()).toEqual([])
+      expect(store.getState()).toMatchObject({
+        hfTokenDialogOpen: false,
+        gatedModelDialogOpen: false,
+        pendingInstall: null,
+      })
+    }
+  )
+
   it("a confirm with nothing waiting just closes the dialogs", async () => {
     const store = storeWithCatalog()
     store.setState({ hfTokenDialogOpen: true })

@@ -237,7 +237,8 @@ pub enum HfAccess {
     TokenRejected,
     /// No token is saved or set in the environment.
     NoToken,
-    /// No answer (offline, timeout, rate limit, server error, missing file).
+    /// No answer (offline, timeout, rate limit, server error, missing file, a 403 that
+    /// is not Hugging Face's gated-repo refusal).
     Unknown,
 }
 
@@ -260,19 +261,28 @@ pub fn access(url: &str) -> HfAccess {
         .header(reqwest::header::AUTHORIZATION, auth)
         .send()
     {
-        Ok(res) => access_from_status(res.status()),
+        Ok(res) => {
+            let error_code = res
+                .headers()
+                .get("x-error-code")
+                .and_then(|v| v.to_str().ok());
+            access_from_reply(res.status(), error_code)
+        }
         Err(_) => HfAccess::Unknown,
     }
 }
 
 /// Read a HEAD reply made with a token: a file or a redirect to it means access, 401 means
-/// the token was refused, and 403 means the account has not been let into the gated repo.
-fn access_from_status(status: reqwest::StatusCode) -> HfAccess {
+/// the token was refused, and a 403 with the `GatedRepo` error code means the account has
+/// not been let into the gated repo. A 403 without it (a firewall or proxy in the way) is
+/// no answer, so it can't keep the terms dialog coming back.
+fn access_from_reply(status: reqwest::StatusCode, error_code: Option<&str>) -> HfAccess {
+    let gated_code = error_code.is_some_and(|c| c.eq_ignore_ascii_case("GatedRepo"));
     if status.is_success() || status.is_redirection() {
         HfAccess::Granted
     } else if status == reqwest::StatusCode::UNAUTHORIZED {
         HfAccess::TokenRejected
-    } else if status == reqwest::StatusCode::FORBIDDEN {
+    } else if status == reqwest::StatusCode::FORBIDDEN && gated_code {
         HfAccess::TermsNotAccepted
     } else {
         HfAccess::Unknown
@@ -406,17 +416,28 @@ mod tests {
     fn access_replies_tell_terms_apart_from_a_bad_token() {
         use reqwest::StatusCode;
         let cases = [
-            (StatusCode::OK, HfAccess::Granted),
-            (StatusCode::FOUND, HfAccess::Granted),
-            (StatusCode::TEMPORARY_REDIRECT, HfAccess::Granted),
-            (StatusCode::UNAUTHORIZED, HfAccess::TokenRejected),
-            (StatusCode::FORBIDDEN, HfAccess::TermsNotAccepted),
-            (StatusCode::NOT_FOUND, HfAccess::Unknown),
-            (StatusCode::TOO_MANY_REQUESTS, HfAccess::Unknown),
-            (StatusCode::BAD_GATEWAY, HfAccess::Unknown),
+            (StatusCode::OK, None, HfAccess::Granted),
+            (StatusCode::FOUND, None, HfAccess::Granted),
+            (StatusCode::TEMPORARY_REDIRECT, None, HfAccess::Granted),
+            (StatusCode::UNAUTHORIZED, None, HfAccess::TokenRejected),
+            (
+                StatusCode::FORBIDDEN,
+                Some("GatedRepo"),
+                HfAccess::TermsNotAccepted,
+            ),
+            (
+                StatusCode::FORBIDDEN,
+                Some("gatedrepo"),
+                HfAccess::TermsNotAccepted,
+            ),
+            // A 403 from a proxy or firewall says nothing about the terms.
+            (StatusCode::FORBIDDEN, None, HfAccess::Unknown),
+            (StatusCode::NOT_FOUND, None, HfAccess::Unknown),
+            (StatusCode::TOO_MANY_REQUESTS, None, HfAccess::Unknown),
+            (StatusCode::BAD_GATEWAY, None, HfAccess::Unknown),
         ];
-        for (status, want) in cases {
-            assert_eq!(access_from_status(status), want, "{status}");
+        for (status, code, want) in cases {
+            assert_eq!(access_from_reply(status, code), want, "{status} {code:?}");
         }
     }
 

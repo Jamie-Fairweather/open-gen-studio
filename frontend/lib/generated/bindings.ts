@@ -759,7 +759,10 @@ export type HfAccess =
   | "tokenRejected"
   /**  No token is saved or set in the environment. */
   | "noToken"
-  /**  No answer (offline, timeout, rate limit, server error, missing file). */
+  /**
+   *  No answer (offline, timeout, rate limit, server error, missing file, a 403 that
+   *  is not Hugging Face's gated-repo refusal).
+   */
   | "unknown"
 
 /**

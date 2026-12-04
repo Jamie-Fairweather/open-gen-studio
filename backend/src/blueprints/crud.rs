@@ -5,6 +5,7 @@ use tauri::AppHandle;
 use tauri_specta::Event;
 
 use crate::download;
+use crate::media::MediaCategory;
 use crate::model_assets::InstalledModels;
 use crate::providers::{self, ProviderKind, ResolvedModelUrl};
 use crate::recipe::RecipeArch;
@@ -58,7 +59,7 @@ pub fn get_detail(app: &AppHandle, blueprint_id: &str) -> Result<BlueprintDetail
     Ok(BlueprintDetail {
         id: blueprint_id.to_string(),
         name: manifest.name.clone(),
-        category: manifest.category.clone(),
+        category: manifest.category,
         description: manifest.description.clone(),
         runtime: manifest.runtime.clone(),
         minimum_vram_gb: manifest.minimum_vram_gb,
@@ -227,7 +228,7 @@ pub fn save_user_blueprint(
     app: &AppHandle,
     id: &str,
     name: &str,
-    category: &str,
+    category: MediaCategory,
     description: &str,
     runtime: &str,
     models: Vec<ModelEntry>,
@@ -277,7 +278,7 @@ pub fn save_user_blueprint(
     let manifest = serde_json::json!({
         "id": id,
         "name": name.trim(),
-        "category": if category.trim().is_empty() { "image" } else { category.trim() },
+        "category": category.as_str(),
         "description": description,
         "runtime": if runtime.trim().is_empty() { "comfyui" } else { runtime.trim() },
         "flowType": if flow_type.trim().is_empty() { "txt2img" } else { flow_type.trim() },

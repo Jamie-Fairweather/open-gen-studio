@@ -111,15 +111,18 @@ describe("StudioChrome", () => {
     expect(
       screen.getByRole("link", { name: "Downloads (download in progress)" })
     ).toBeInTheDocument()
-    expect(screen.getByText("Video")).toBeInTheDocument()
     // The open media tab says so to screen readers, not just with its underline.
     expect(screen.getByRole("link", { name: "Image" })).toHaveAttribute(
       "aria-current",
       "page"
     )
-    expect(screen.getByRole("link", { name: "Video" })).not.toHaveAttribute(
-      "aria-current"
-    )
+    // Video and Audio can't generate yet, so they get no tab.
+    expect(
+      screen.queryByRole("link", { name: "Video" })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("link", { name: "Audio" })
+    ).not.toBeInTheDocument()
 
     // A paused download still waits on the user, so the dot stays.
     state.downloadSnapshot = {
@@ -180,8 +183,8 @@ describe("StudioChrome", () => {
         <span>kid</span>
       </StudioChrome>
     )
-    await userEvent.click(screen.getByText("Video"))
-    expect(push).toHaveBeenCalledWith("/video")
+    await userEvent.click(screen.getByText("Image"))
+    expect(push).toHaveBeenCalledWith("/image")
     expect(screen.queryByText("Discard changes?")).not.toBeInTheDocument()
 
     push.mockClear()
@@ -192,7 +195,7 @@ describe("StudioChrome", () => {
         <span>kid</span>
       </StudioChrome>
     )
-    await userEvent.click(screen.getByText("Video"))
+    await userEvent.click(screen.getByText("Image"))
     expect(push).not.toHaveBeenCalled()
     expect(await screen.findByText("Discard changes?")).toBeInTheDocument()
 

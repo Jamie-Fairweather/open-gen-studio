@@ -5,12 +5,15 @@ import {
   WrenchIcon,
   type LucideIcon,
 } from "lucide-react"
-import type { StudioTab } from "@/lib/host"
+import type { MediaCategory, StudioTab } from "@/lib/host"
 
-export const MEDIA_TABS: { id: StudioTab; label: string }[] = [
+/**
+ * Media tabs in the titlebar, one per kind the studio can make. Only images so far: the
+ * host refuses to generate from a video or audio Blueprint (`recipe::check_makes_images`),
+ * so Video and Audio get a tab (and a route under `app/(studio)`) once they can generate.
+ */
+export const MEDIA_TABS: { id: MediaCategory; label: string }[] = [
   { id: "image", label: "Image" },
-  { id: "video", label: "Video" },
-  { id: "audio", label: "Audio" },
 ]
 
 export const UTILITY_TABS: {
@@ -35,18 +38,8 @@ export const STUDIO_TABS: { id: StudioTab; label: string }[] = [
   SETTINGS_TAB,
 ]
 
-/** First path segment to a StudioTab; unknown or empty routes land on Image. */
+/** First path segment to a StudioTab; unknown or empty routes, and kinds with no tab, land on Image. */
 export function tabFromPath(pathname: string): StudioTab {
   const seg = pathname.split("/").filter(Boolean)[0]
-  if (
-    seg === "video" ||
-    seg === "audio" ||
-    seg === "creator" ||
-    seg === "downloads" ||
-    seg === "tools" ||
-    seg === "settings"
-  ) {
-    return seg
-  }
-  return "image"
+  return STUDIO_TABS.find((tab) => tab.id === seg)?.id ?? "image"
 }

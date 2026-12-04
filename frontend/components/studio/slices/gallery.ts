@@ -51,6 +51,7 @@ import { defaultsFromBlueprintDetail } from "@/lib/blueprint-session/defaults"
 import { blueprintSession } from "@/lib/blueprint-session/state"
 import { notify, notifyDismiss, notifyInfo, notifySuccess } from "@/lib/notify"
 import { isDeletePending, scheduleUndoableDelete } from "@/lib/undo-delete"
+import { MEDIA_TABS } from "../studio-tabs"
 import type { StudioStore } from "../studio-store-types"
 import {
   selectCanStepStage,
@@ -654,6 +655,18 @@ export const createGallerySlice: StateCreator<
       return
     }
 
+    // Only kinds with a studio tab can take settings: Video and Audio have no
+    // tab (or route) until they can generate.
+    const tab = MEDIA_TABS.find((t) => t.id === recipe.category)
+    if (!tab) {
+      notifyInfo(
+        "Can't reuse these settings",
+        "Only image settings can be reused for now.",
+        REUSE_TOAST_ID
+      )
+      return
+    }
+
     const state = get()
     if (recipe.blueprintId && !state.blueprintsLoaded) {
       notifyInfo(
@@ -690,7 +703,7 @@ export const createGallerySlice: StateCreator<
       return
     }
 
-    state.navigateTab(recipe.category)
+    state.navigateTab(tab.id)
     set({ selectedGalleryId: item.id, followLive: false })
 
     if (recipe.prompt) {

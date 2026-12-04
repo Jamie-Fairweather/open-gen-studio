@@ -139,7 +139,7 @@ Simple form synthesized from the Blueprint’s **arch + capabilities** (not a fr
 - Generate → GPU job queue → Gallery
 - **Tools** (Image to Prompt, Prompt Enhancer) - Comfy utility jobs (QwenVL) that write back into the Image studio
 
-No graph. No nodes. The Video and Audio tabs exist but say generation is not available yet.
+No graph. No nodes. Only the Image tab shows for now: Video and Audio get a tab once a Blueprint of that kind can generate. A Blueprint's `category` and each gallery row's `category` are the same `MediaCategory` enum (`backend/src/media.rs`).
 
 ### Creator Mode (advanced)
 

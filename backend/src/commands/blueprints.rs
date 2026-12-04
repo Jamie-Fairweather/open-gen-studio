@@ -32,7 +32,7 @@ pub async fn get_blueprint(app: AppHandle, id: String) -> Result<BlueprintDetail
 pub struct SaveUserBlueprintArgs {
     pub id: String,
     pub name: String,
-    pub category: String,
+    pub category: crate::media::MediaCategory,
     #[serde(default)]
     pub description: String,
     #[serde(default)]
@@ -67,7 +67,7 @@ pub async fn save_user_blueprint(
             &app,
             &args.id,
             &args.name,
-            &args.category,
+            args.category,
             &args.description,
             &args.runtime,
             args.models,

@@ -5,9 +5,9 @@ use rusqlite::{params, params_from_iter, OptionalExtension, Row};
 
 use super::data_path::DataRoot;
 use super::{
-    finish_page, now_secs, page_fetch, Db, GalleryBlueprint, GalleryFilter, GalleryItem,
-    MediaCategory, PageCursor,
+    finish_page, now_secs, page_fetch, Db, GalleryBlueprint, GalleryFilter, GalleryItem, PageCursor,
 };
+use crate::media::MediaCategory;
 
 const GALLERY_COLUMNS: &str =
     "id, job_id, path, thumbnail_path, metadata_json, created_at, favorite, category";
@@ -201,8 +201,8 @@ impl Db {
             .map_err(|e| e.to_string())
     }
 
-    /// Every Blueprint the gallery holds images from, with the name and category saved on
-    /// its newest image, sorted by name. Read from the `blueprint_id` index.
+    /// Every Blueprint the gallery holds images from, with the name saved on its newest image
+    /// and that row's category, sorted by name. Read from the `blueprint_id` index.
     pub fn list_gallery_blueprints(&self) -> Result<Vec<GalleryBlueprint>, String> {
         // With `max()`, SQLite reads the other columns from the row holding the max.
         let mut stmt = self
@@ -211,8 +211,7 @@ impl Db {
                 "SELECT blueprint_id,
                    CASE json_type(metadata_json, '$.blueprintName')
                      WHEN 'text' THEN json_extract(metadata_json, '$.blueprintName') END,
-                   CASE json_type(metadata_json, '$.category')
-                     WHEN 'text' THEN json_extract(metadata_json, '$.category') END,
+                   category,
                    max(created_at),
                    count(*)
                  FROM gallery_items
@@ -229,7 +228,7 @@ impl Db {
                         .filter(|n| !n.trim().is_empty())
                         .unwrap_or_else(|| id.clone()),
                     id,
-                    category: row.get(2)?,
+                    category: MediaCategory::parse(&row.get::<_, String>(2)?),
                     count: row.get(4)?,
                 })
             })
@@ -1296,7 +1295,8 @@ mod tests {
         );
         made(
             &t.db,
-            serde_json::json!({ "blueprintId": "wan", "blueprintName": "Animate", "category": "video" }),
+            // Read through the column, so any spelling of a category counts.
+            serde_json::json!({ "blueprintId": "wan", "blueprintName": "Animate", "category": "Video" }),
         );
         made(&t.db, serde_json::json!({ "blueprintId": "nameless" }));
         made(&t.db, serde_json::json!({ "prompt": "no blueprint" }));
@@ -1310,19 +1310,19 @@ mod tests {
                 GalleryBlueprint {
                     id: "wan".into(),
                     name: "Animate".into(),
-                    category: Some("video".into()),
+                    category: MediaCategory::Video,
                     count: 1,
                 },
                 GalleryBlueprint {
                     id: "flux".into(),
                     name: "Flux".into(),
-                    category: Some("image".into()),
+                    category: MediaCategory::Image,
                     count: 2,
                 },
                 GalleryBlueprint {
                     id: "nameless".into(),
                     name: "nameless".into(),
-                    category: None,
+                    category: MediaCategory::Image,
                     count: 1,
                 },
             ]

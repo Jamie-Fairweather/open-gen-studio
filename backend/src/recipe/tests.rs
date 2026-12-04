@@ -45,6 +45,37 @@ fn compiles_krea2_graph() {
 }
 
 #[test]
+fn only_image_blueprints_compile() {
+    let pack = |category: Value| {
+        manifest_from(json!({
+            "id": "krea2-turbo",
+            "name": "Krea 2 Turbo",
+            "category": category,
+            "runtime": "comfyui",
+            "arch": "krea2",
+            "models": [
+                { "filename": "krea2_turbo_fp8_scaled.safetensors", "path": "diffusion_models", "role": "unet" },
+                { "filename": "qwen3vl_4b_fp8_scaled.safetensors", "path": "text_encoders", "role": "text_encoder" },
+                { "filename": "qwen_image_vae.safetensors", "path": "vae", "role": "vae" }
+            ]
+        }))
+    };
+    let values = HashMap::from([("prompt".to_string(), json!("a cat"))]);
+    for (category, label) in [("video", "Video"), ("Audio", "Audio")] {
+        let err = compile(&pack(json!(category)), &values).unwrap_err();
+        assert!(
+            err.starts_with(&format!("{label} Blueprints can't generate yet")),
+            "{err}"
+        );
+    }
+    // A missing or unknown category reads as image, so a hand-edited pack still runs.
+    for category in [json!("image"), json!("photo"), Value::Null] {
+        let graph = compile(&pack(category.clone()), &values);
+        assert!(graph.is_ok(), "{category}: {graph:?}");
+    }
+}
+
+#[test]
 fn compiles_z_image_graph() {
     let m = manifest_from(json!({
         "id": "z-image-turbo",

@@ -1,3 +1,4 @@
+use crate::media::MediaCategory;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -165,39 +166,6 @@ pub struct PageCursor {
     pub seq: i64,
 }
 
-/// Which studio tab a gallery row belongs to. `gallery_items.category` holds
-/// [`MediaCategory::as_str`], worked out by the DB from the row (see migration V13).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub enum MediaCategory {
-    /// Still images.
-    Image,
-    /// Video clips.
-    Video,
-    /// Audio clips.
-    Audio,
-}
-
-impl MediaCategory {
-    /// Value stored in `gallery_items.category`.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Image => "image",
-            Self::Video => "video",
-            Self::Audio => "audio",
-        }
-    }
-
-    /// Parse the stored column; anything else reads as `Image`, the column's own fallback.
-    pub fn parse(s: &str) -> Self {
-        match s {
-            "video" => Self::Video,
-            "audio" => Self::Audio,
-            _ => Self::Image,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct GalleryItem {
@@ -242,8 +210,8 @@ pub struct GalleryBlueprint {
     pub id: String,
     /// Blueprint name saved with its newest image.
     pub name: String,
-    /// Category saved with its newest image (`image`, `video`, `audio`), when known.
-    pub category: Option<String>,
+    /// The category of its newest image (`gallery_items.category`).
+    pub category: MediaCategory,
     /// How many gallery images it made.
     pub count: u32,
 }

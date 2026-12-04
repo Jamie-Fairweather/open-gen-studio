@@ -911,7 +911,7 @@ describe("useRecipeBlueprintForm edits keep what the form does not show", () => 
       id: "hand-edited",
       name: "Hand edited",
       description: "d",
-      category: "photo",
+      category: "video",
       runtime: "comfyui-nightly",
       flowType: "img2img",
       arch: "flux",
@@ -958,7 +958,7 @@ describe("useRecipeBlueprintForm edits keep what the form does not show", () => 
     })
 
     const payload = lastPayload()
-    expect(payload.category).toBe("photo")
+    expect(payload.category).toBe("video")
     expect(payload.runtime).toBe("comfyui-nightly")
     expect(payload.flowType).toBe("img2img")
     expect(payload.defaults).toMatchObject({
@@ -1018,7 +1018,7 @@ describe("useRecipeBlueprintForm edits keep what the form does not show", () => 
     expect(switched.models.some((m) => m.role === "upscaler")).toBe(false)
     expect(switched.defaults.myKnob).toBeUndefined()
     // Still the pack's own category: that is not arch-specific.
-    expect(switched.category).toBe("photo")
+    expect(switched.category).toBe("video")
   })
 
   it("does not bring back extras an earlier save dropped", async () => {

@@ -614,7 +614,8 @@ export type Blueprint = {
    */
   id: string
   name: string
-  category: string
+  /**  The media it makes, so the studio tab of that kind lists it. */
+  category: MediaCategory
   description: string
   /**  Recipe architecture id (e.g. `flux`, `pony`). */
   arch: string
@@ -667,7 +668,8 @@ export type BlueprintDetail = {
   /**  The id this detail was asked for: the same id the list gives the pack. */
   id: string
   name: string
-  category: string
+  /**  The media it makes. */
+  category: MediaCategory
   description: string
   runtime: string
   minimumVramGb: number | null
@@ -1095,8 +1097,8 @@ export type GalleryBlueprint = {
   id: string
   /**  Blueprint name saved with its newest image. */
   name: string
-  /**  Category saved with its newest image (`image`, `video`, `audio`), when known. */
-  category: string | null
+  /**  The category of its newest image (`gallery_items.category`). */
+  category: MediaCategory
   /**  How many gallery images it made. */
   count: number
 }
@@ -1163,8 +1165,11 @@ export type GalleryMetadata = {
   blueprintId: string
   /**  Blueprint name when the image was made. */
   blueprintName: string
-  /**  Blueprint category (`image`, `video`, `audio`). */
-  category: string
+  /**
+   *  The media the Blueprint made. The gallery reads a row's tab from it
+   *  (`gallery_items.category`).
+   */
+  category: MediaCategory
   /**  Runtime that ran it (`comfyui`). */
   runtime: string
   /**  Positive prompt. */
@@ -1652,8 +1657,10 @@ export type LoraVariantInfo = {
 export type LorasUpdated = string
 
 /**
- *  Which studio tab a gallery row belongs to. `gallery_items.category` holds
- *  [`MediaCategory::as_str`], worked out by the DB from the row (see migration V13).
+ *  The kind of media a Blueprint makes, a gallery row holds and a studio tab shows. A
+ *  manifest's `category`, a gallery record's `category` and `gallery_items.category` all
+ *  hold [`MediaCategory::as_str`]. Only `Image` can be generated so far: the recipe
+ *  compiler builds image graphs (`recipe::check_makes_images`).
  */
 export type MediaCategory =
   /**  Still images. */
@@ -1976,7 +1983,7 @@ export type RuntimeUpdated = RuntimeInstall
 export type SaveUserBlueprintArgs = {
   id: string
   name: string
-  category: string
+  category: MediaCategory
   description?: string
   runtime?: string
   models?: ModelEntry[]

@@ -53,6 +53,9 @@ vi.mock("@/components/ui/select", () => ({
     <div>{children}</div>
   ),
   SelectValue: () => null,
+  SelectLabel: ({ children }: { children?: React.ReactNode }) => (
+    <div>{children}</div>
+  ),
   SelectPopup: ({ children }: { children?: React.ReactNode }) => (
     <div>{children}</div>
   ),

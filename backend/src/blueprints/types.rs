@@ -92,6 +92,8 @@ pub struct BlueprintProbe {
 #[tauri_specta(event_name = "blueprints://sizes")]
 pub struct BlueprintSizes(pub Vec<Blueprint>);
 
+/// One Studio control for a Blueprint setting. Number controls carry the range the UI
+/// enforces and `recipe::compile` checks, so the two never disagree.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct BlueprintControl {
@@ -107,6 +109,18 @@ pub struct BlueprintControl {
     #[serde(default)]
     #[specta(type = specta_typescript::Any)]
     pub default: Option<serde_json::Value>,
+    /// Smallest value a number control takes; `None` for text controls.
+    #[serde(default)]
+    pub min: Option<f64>,
+    /// Largest value a number control takes; `None` for text controls.
+    #[serde(default)]
+    pub max: Option<f64>,
+    /// Slider and stepper increment of a number control; `None` for text controls.
+    #[serde(default)]
+    pub step: Option<f64>,
+    /// Whether a number control takes whole numbers only (seed, steps, size).
+    #[serde(default)]
+    pub integer: bool,
 }
 
 fn default_group() -> String {

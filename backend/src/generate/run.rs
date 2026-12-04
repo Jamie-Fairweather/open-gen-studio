@@ -84,8 +84,8 @@ pub fn resolve_random_seeds(values: &mut HashMap<String, Value>) -> bool {
     if !is_zero {
         return false;
     }
-    // Keep within JS-safe integer range for UI reuse.
-    let random = (Uuid::new_v4().as_u128() % 9_007_199_254_740_991) as i64;
+    // Keep within the seed control's range (JS-safe integers) for UI reuse.
+    let random = (Uuid::new_v4().as_u128() % u128::from(crate::recipe::SEED_MAX)) as i64;
     // Avoid landing on 0 again (would look like “random” on reuse).
     let random = if random == 0 { 1 } else { random };
     values.insert("seed".into(), json!(random));
@@ -121,15 +121,20 @@ fn check_lora_support(takes_loras: bool, values: &HashMap<String, Value>) -> Res
     Ok(())
 }
 
-/// Refuse a generate whose LoRA or upscale model files are not installed, so it fails when it
-/// is queued instead of after waiting its turn on the GPU. The run checks again (a file can
-/// go while the job waits) and installs any custom nodes it needs itself.
-pub fn check_models_installed(
+/// Refuse a generate whose number settings are out of range, or whose LoRA or upscale model
+/// files are not installed, so it fails when it is queued instead of after waiting its turn
+/// on the GPU. The run checks again (`recipe::compile` checks the settings; a file can go
+/// while the job waits) and installs any custom nodes it needs itself.
+///
+/// # Errors
+/// The first setting that is out of range, or the first model that is missing.
+pub fn check_before_queue(
     app: &AppHandle,
     blueprint_id: &str,
     values: &HashMap<String, Value>,
 ) -> Result<(), String> {
     let (_dir, manifest) = blueprints::load_manifest(app, blueprint_id)?;
+    crate::recipe::check_values(&manifest, values)?;
     check_lora_support(manifest.capabilities.loras, values)?;
     if manifest.capabilities.loras {
         crate::loras::check_stack_for_generate(app, &manifest.arch, values)?;

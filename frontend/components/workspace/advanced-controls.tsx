@@ -2,7 +2,7 @@
 
 import type { RecipeArch } from "@/lib/arch"
 import { DicesIcon, HistoryIcon } from "lucide-react"
-import type { Dispatch, SetStateAction } from "react"
+import { useId, type Dispatch, type SetStateAction } from "react"
 import { LoraStack } from "@/components/libraries"
 import { RefineControls } from "./refine-controls"
 import { Button } from "@/components/ui/button"
@@ -26,8 +26,27 @@ import type {
   UpscaleModelInfo,
 } from "@/lib/host"
 import { seedLockedNote } from "@/lib/blueprint-helpers"
+import { isNumberControl, normalizeControlNumber } from "@/lib/control-values"
 import { notifySuccess } from "@/lib/notify"
 import { cn } from "@/lib/utils"
+
+/** Slider range for a sampling control whose definition carries none. */
+type SliderRange = { min: number; max: number; step: number }
+
+/** Sampling controls drawn as sliders, with a range used only if Rust sent none. */
+const SAMPLING_SLIDERS: Record<string, SliderRange> = {
+  steps: { min: 1, max: 50, step: 1 },
+  cfg: { min: 1, max: 20, step: 0.1 },
+  cfg_scale: { min: 1, max: 20, step: 0.1 },
+  guidance: { min: 1, max: 10, step: 0.1 },
+}
+
+/** Decimal places a step implies: 1 → 0, 0.1 → 1, 0.05 → 2. */
+function stepDecimals(step: number): number {
+  const text = String(step)
+  const dot = text.indexOf(".")
+  return dot === -1 ? 0 : text.length - dot - 1
+}
 
 type AdvancedControlsProps = {
   controls: BlueprintControl[]
@@ -112,36 +131,42 @@ export function AdvancedControls({
   refineWidth,
   refineHeight,
 }: AdvancedControlsProps) {
+  const idPrefix = useId()
   const seedControl = controls.find((c) => c.id === "seed")
-  const stepsControl = controls.find((c) => c.id === "steps")
-  const cfgControl = controls.find(
-    (c) => c.id === "cfg" || c.id === "cfg_scale"
-  )
+  const sliderControls = Object.keys(SAMPLING_SLIDERS)
+    .map((id) => controls.find((c) => c.id === id))
+    .filter((c): c is BlueprintControl => c != null)
   const otherControls = controls.filter(
-    (c) =>
-      c.id !== "seed" &&
-      c.id !== "steps" &&
-      c.id !== "cfg" &&
-      c.id !== "cfg_scale"
+    (c) => c.id !== "seed" && !Object.hasOwn(SAMPLING_SLIDERS, c.id)
   )
+
+  /** Store a number control's value, clamped to its range; junk or empty restores the default. */
+  function setNumber(control: BlueprintControl, raw: unknown) {
+    setControlValues((prev) => ({
+      ...prev,
+      [control.id]: normalizeControlNumber(control, raw),
+    }))
+  }
 
   function renderNumberControl(
     control: BlueprintControl,
     opts?: { stretch?: boolean; isSeed?: boolean }
   ) {
-    const value = Number(controlValues[control.id] ?? control.default ?? 0)
+    const value = normalizeControlNumber(control, controlValues[control.id])
     const isSeed = opts?.isSeed ?? control.id === "seed"
+    const inputId = `${idPrefix}-${control.id}`
     return (
-      <label
+      <div
         key={control.id}
         className={cn(
           "flex flex-col gap-1",
           opts?.stretch ? "w-full" : "min-w-[calc(50%-0.25rem)] flex-1"
         )}
       >
-        <span className="text-[10px] text-muted-foreground">
+        {/* Labels only the input: wrapping the buttons too made a click on the caption press "Random seed". */}
+        <label htmlFor={inputId} className="text-[10px] text-muted-foreground">
           {isSeed ? "Seed (0 = random)" : control.label || control.id}
-        </span>
+        </label>
         <div className="flex items-center gap-1.5">
           {isSeed ? (
             <WithTooltip label="Set to 0 (random each generate)">
@@ -163,16 +188,19 @@ export function AdvancedControls({
             </WithTooltip>
           ) : null}
           <NumberField
+            id={inputId}
             size="sm"
             className="min-w-0 flex-1 gap-0"
-            value={Number.isFinite(value) ? value : 0}
-            format={isSeed ? { useGrouping: false } : undefined}
-            onValueChange={(v) =>
-              setControlValues((prev) => ({
-                ...prev,
-                [control.id]: v ?? 0,
-              }))
-            }
+            value={value}
+            min={control.min ?? undefined}
+            max={control.max ?? undefined}
+            step={control.step ?? (control.integer ? 1 : "any")}
+            format={{
+              ...(isSeed ? { useGrouping: false } : {}),
+              ...(control.integer ? { maximumFractionDigits: 0 } : {}),
+            }}
+            // A cleared field (null) restores the default; the text shows it on blur.
+            onValueChange={(v) => setNumber(control, v)}
           >
             <NumberFieldGroup className="h-8">
               <NumberFieldInput
@@ -205,23 +233,20 @@ export function AdvancedControls({
             </WithTooltip>
           ) : null}
         </div>
-      </label>
+      </div>
     )
   }
 
-  function renderSliderControl(
-    control: BlueprintControl,
-    opts: { min: number; max: number; step: number }
-  ) {
-    const raw = Number(controlValues[control.id] ?? control.default ?? opts.min)
-    const value = Number.isFinite(raw)
-      ? Math.min(opts.max, Math.max(opts.min, raw))
-      : opts.min
+  function renderSliderControl(control: BlueprintControl) {
+    const fallback = SAMPLING_SLIDERS[control.id]
+    const min = control.min ?? fallback.min
+    const max = control.max ?? fallback.max
+    const step = control.step ?? fallback.step
+    // Stored values are clamped to this same range, so the slider shows what is sent.
+    const ranged: BlueprintControl = { ...control, min, max }
+    const value = normalizeControlNumber(ranged, controlValues[control.id])
     const label = control.label || control.id
-    const display =
-      opts.step < 1
-        ? String(Number(value.toFixed(1)))
-        : String(Math.round(value))
+    const display = String(Number(value.toFixed(stepDecimals(step))))
     return (
       <div key={control.id} className="flex w-full flex-col gap-1.5">
         <div className="flex items-center justify-between gap-2">
@@ -233,17 +258,14 @@ export function AdvancedControls({
         <Slider
           className="w-full min-w-0 [&_[data-slot=slider-control]]:min-h-4 [&_[data-slot=slider-control]]:min-w-0! [&_[data-slot=slider-control]]:items-center"
           aria-label={label}
-          min={opts.min}
-          max={opts.max}
-          step={opts.step}
+          min={min}
+          max={max}
+          step={step}
           value={[value]}
           onValueChange={(nextValue) => {
             const next = Array.isArray(nextValue) ? nextValue[0] : nextValue
             if (typeof next !== "number") return
-            setControlValues((prev) => ({
-              ...prev,
-              [control.id]: next,
-            }))
+            setNumber(ranged, next)
           }}
         />
       </div>
@@ -252,7 +274,7 @@ export function AdvancedControls({
 
   return (
     <>
-      {seedControl || stepsControl || cfgControl ? (
+      {seedControl || sliderControls.length > 0 ? (
         <Frame className="w-full bg-accent/70">
           <FrameHeader className="px-3 py-2.5">
             <FrameTitle>Sampling</FrameTitle>
@@ -265,20 +287,7 @@ export function AdvancedControls({
                     isSeed: true,
                   })
                 : null}
-              {stepsControl
-                ? renderSliderControl(stepsControl, {
-                    min: 1,
-                    max: 50,
-                    step: 1,
-                  })
-                : null}
-              {cfgControl
-                ? renderSliderControl(cfgControl, {
-                    min: 1,
-                    max: 20,
-                    step: 0.5,
-                  })
-                : null}
+              {sliderControls.map((c) => renderSliderControl(c))}
             </div>
           </FramePanel>
         </Frame>
@@ -292,7 +301,7 @@ export function AdvancedControls({
           <FramePanel className="bg-card p-3">
             <div className="flex flex-wrap gap-2">
               {otherControls.map((control) => {
-                if (control.type === "number" || control.type === "slider") {
+                if (isNumberControl(control)) {
                   return renderNumberControl(control)
                 }
                 return (

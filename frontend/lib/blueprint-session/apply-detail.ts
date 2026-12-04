@@ -4,6 +4,7 @@ import {
   lorasFromRecipe,
   upscaleFromRecipe,
 } from "@/lib/blueprint-helpers"
+import { normalizeControlValues } from "@/lib/control-values"
 import {
   SIDE_LENGTH_DEFAULT,
   sizeFromAspectAndSide,
@@ -170,7 +171,9 @@ export function applyLoadedBlueprintDetail(detail: BlueprintDetail): void {
     session,
     restoredControls,
   })
-  store.setControlValues(values)
+  // Reused, restored or stashed values may be out of this Blueprint's range
+  // (a reused CFG 0.8, a negative seed): store what the controls show.
+  store.setControlValues(normalizeControlValues(detail.controls, values))
   if (recipe?.prompt) {
     store.setPrompt(recipe.prompt)
   }

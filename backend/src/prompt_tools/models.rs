@@ -1,5 +1,5 @@
 //! The Prompt Tools models: Qwen3.5 9B and 4B, each one file that ComfyUI's built-in
-//! `CLIPLoader` loads from `models/text_encoders` for its `TextGenerate` node, which model
+//! `CLIPLoader` loads from `models/text_encoders` for its `TextGenerateV2` node, which model
 //! suits this PC's GPU, and which installed one a run uses.
 
 use crate::model_assets::{InstalledModels, KnownFile};

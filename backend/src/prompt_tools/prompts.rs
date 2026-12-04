@@ -71,56 +71,61 @@ Give one version only and stop as soon as the prompt ends: no alternatives, no s
 no separators (---) and no end markers like [End]. Output ONLY the prompt text."
 }
 
-pub(crate) fn general_custom_prompt(target: PromptTarget) -> String {
+/// The opening of every Image to Prompt system prompt: who the model is in this chat.
+const IMAGE_ROLE: &str = "You turn images into text-to-image prompts.";
+
+/// Image to Prompt's rules for the General format: one dense prose prompt.
+pub(crate) fn general_custom_prompt() -> String {
     format!(
-        "Write a single dense text-to-image prompt that could recreate this image almost 1:1, \
-matching subject, spatial layout/perspective, and the photo's look/feel (lighting, grain, contrast).\n\
+        "{IMAGE_ROLE} Write a single dense text-to-image prompt that could recreate this image \
+almost 1:1, matching subject, spatial layout/perspective, and the photo's look/feel (lighting, \
+grain, contrast).\n\
 Put depth order early in the prompt (e.g. \"foreground drums, subject behind them\") so generators \
 do not restage the scene.\n\
 {}\n\
 Weave the checklist into flowing generation-ready language (not a numbered list). Prefer concrete \
-nouns and visual facts over mood words. {}.{}",
+nouns and visual facts over mood words. {}.",
         recreation_detail_instruction(),
         output_only_rules(),
-        target_dialect_hint(target)
     )
 }
 
-pub(crate) fn structured_custom_prompt(target: PromptTarget) -> String {
+/// Image to Prompt's rules for the Structured format: one labelled line per section.
+pub(crate) fn structured_custom_prompt() -> String {
     format!(
-        "Analyze this image for near-1:1 recreation. Output ONLY these labeled sections, one per line, \
-using exactly these labels:\n\
+        "{IMAGE_ROLE} Analyze this image for near-1:1 recreation. Output ONLY these labeled \
+sections, one per line, using exactly these labels:\n\
 {}\
-{}. {}.{}",
+{}. {}.",
         structured_section_lines(),
         recreation_detail_instruction(),
         output_only_rules(),
-        target_dialect_hint(target)
     )
 }
 
-pub(crate) fn json_custom_prompt(target: PromptTarget) -> String {
+/// Image to Prompt's rules for the JSON format: one object with every section key.
+pub(crate) fn json_custom_prompt() -> String {
     format!(
-        "Analyze this image for near-1:1 recreation. Respond with ONLY a valid JSON object (no markdown) \
-using keys: {}, \
+        "{IMAGE_ROLE} Analyze this image for near-1:1 recreation. Respond with ONLY a valid JSON \
+object (no markdown) using keys: {}, \
 negative_suggestions (array of strings for things that would break the recreation). \
 Fill every key with concrete visual facts including depth order/perspective and capture feel \
-(flash, grain, contrast). No Notes or commentary outside the JSON. {}.{}",
+(flash, grain, contrast). No Notes or commentary outside the JSON. {}.",
         json_key_list(),
         recreation_detail_instruction(),
-        target_dialect_hint(target)
     )
 }
 
-pub(crate) fn graphic_custom_prompt(target: PromptTarget) -> String {
+/// Image to Prompt's rules for the Graphic design format: one design brief as a prompt.
+pub(crate) fn graphic_custom_prompt() -> String {
     format!(
-        "Describe this image as a graphic-design brief that could recreate the layout almost 1:1: \
-medium, layout grid, typography (font feel, weight, size hierarchy), brand feel, exact color palette, \
-composition hierarchy, subject placement/facing if figures are present, negative space, and any \
-visible text (quote exactly). {}. Write a single cohesive prompt. {}.{}",
+        "{IMAGE_ROLE} Describe this image as a graphic-design brief that could recreate the \
+layout almost 1:1: medium, layout grid, typography (font feel, weight, size hierarchy), brand \
+feel, exact color palette, composition hierarchy, subject placement/facing if figures are \
+present, negative space, and any visible text (quote exactly). {}. Write a single cohesive \
+prompt. {}.",
         recreation_detail_instruction(),
         output_only_rules(),
-        target_dialect_hint(target)
     )
 }
 
@@ -151,27 +156,44 @@ a movie frame rather than a casual snapshot."
     }
 }
 
-/// What Image to Prompt asks the model about the image, for output `format`.
-pub(crate) fn image_instructions(format: PromptFormat, target: PromptTarget) -> String {
+/// Image to Prompt's system prompt for output `format`: the rules the model follows, sent
+/// as `TextGenerateV2`'s `system_prompt` so they read as standing instructions rather than
+/// as part of the user's message.
+pub(crate) fn image_instructions(format: PromptFormat) -> String {
     match format {
-        PromptFormat::General => general_custom_prompt(target),
-        PromptFormat::Structured => structured_custom_prompt(target),
-        PromptFormat::Json => json_custom_prompt(target),
-        PromptFormat::GraphicDesign => graphic_custom_prompt(target),
+        PromptFormat::General => general_custom_prompt(),
+        PromptFormat::Structured => structured_custom_prompt(),
+        PromptFormat::Json => json_custom_prompt(),
+        PromptFormat::GraphicDesign => graphic_custom_prompt(),
     }
 }
 
-/// The one message Prompt Enhance sends: the rewrite instructions for `mode`, then the
-/// user's `prompt`. `TextGenerate` at our ComfyUI pin takes no separate system prompt, so
-/// both go in the user turn of the model's own chat template.
-pub(crate) fn enhance_request(prompt: &str, target: PromptTarget, mode: &str) -> String {
-    format!(
-        "{}\n\nThe idea to rewrite:\n{prompt}",
-        enhance_system_prompt(target, mode)
-    )
+/// Image to Prompt's user turn, sent beside the image as `TextGenerateV2`'s `prompt`: a
+/// short ask for `format`'s shape, then the hint for `target`. The full rules are in
+/// [`image_instructions`].
+pub(crate) fn image_request(format: PromptFormat, target: PromptTarget) -> String {
+    let ask = match format {
+        PromptFormat::General => "Write the prompt for this image.",
+        PromptFormat::Structured => "Write the labeled sections for this image.",
+        PromptFormat::Json => "Write the JSON object for this image.",
+        PromptFormat::GraphicDesign => "Write the graphic-design brief for this image.",
+    };
+    format!("{ask}{}", target_dialect_hint(target))
 }
 
-pub(crate) fn enhance_system_prompt(target: PromptTarget, mode: &str) -> String {
+/// Prompt Enhance's user turn, sent as `TextGenerateV2`'s `prompt`: the hint for `target`
+/// when there is one, then the user's own `prompt`, last. The rewrite rules for the mode
+/// are the system prompt ([`enhance_system_prompt`]).
+pub(crate) fn enhance_request(prompt: &str, target: PromptTarget) -> String {
+    match target_dialect_hint(target).trim() {
+        "" => format!("The idea to rewrite:\n{prompt}"),
+        hint => format!("{hint}\n\nThe idea to rewrite:\n{prompt}"),
+    }
+}
+
+/// Prompt Enhance's system prompt: how to rewrite an idea in `mode` (`expand`, `short`,
+/// `tags`, `style:<look>`, …). Sent as `TextGenerateV2`'s `system_prompt`.
+pub(crate) fn enhance_system_prompt(mode: &str) -> String {
     let style_look = mode
         .strip_prefix("style:")
         .or_else(|| (mode == "style").then_some("cinematic"));
@@ -221,39 +243,82 @@ If the input says photograph/realistic/cinematic photo, override that to match t
     };
     format!(
         "You rewrite user ideas into text-to-image prompts. Preserve core subject and intent. \
-Output ONLY the final prompt, no preamble. {mode_bit}{style_override}{}",
-        target_dialect_hint(target)
+Output ONLY the final prompt, no preamble. {mode_bit}{style_override}"
     )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{enhance_request, enhance_system_prompt, image_instructions};
+    use super::{
+        enhance_request, enhance_system_prompt, image_instructions, image_request,
+        target_dialect_hint,
+    };
     use crate::prompt_tools::{PromptFormat, PromptTarget};
+
+    const FORMATS: [PromptFormat; 4] = [
+        PromptFormat::General,
+        PromptFormat::Structured,
+        PromptFormat::Json,
+        PromptFormat::GraphicDesign,
+    ];
 
     #[test]
     fn portrait_style_has_no_typos() {
-        let prompt = enhance_system_prompt(PromptTarget::Flux, "style:portrait");
+        let prompt = enhance_system_prompt("style:portrait");
         assert!(prompt.contains("expression and wardrobe detail"));
         assert!(!prompt.contains("andwardrobe"));
     }
 
     #[test]
-    fn enhance_sends_the_instructions_then_the_idea() {
-        let request = enhance_request("a fox in snow", PromptTarget::Flux, "short");
-        let instructions = enhance_system_prompt(PromptTarget::Flux, "short");
-        assert!(request.starts_with(&instructions));
-        assert!(request.ends_with("\na fox in snow"));
-        // Never the chat template's own markers: the node adds the template itself.
+    fn enhance_sends_the_target_hint_then_the_idea_and_keeps_the_rules_out() {
+        let request = enhance_request("a fox in snow", PromptTarget::Flux);
+        assert!(request.starts_with("Optimize for Flux:"), "{request}");
+        assert!(request.ends_with("\nThe idea to rewrite:\na fox in snow"));
+        // The mode's rules are the system prompt now, not part of the user's message.
+        assert!(!request.contains("You rewrite user ideas"));
+        assert!(!request.contains("under ~40 words"));
+        // Never the chat template's own markers: a prompt starting with one makes the node
+        // skip its template, and with it the system prompt.
         assert!(!request.starts_with("<|im_start|>"));
+
+        // No target, no hint: only the idea.
+        assert_eq!(
+            enhance_request("a fox", PromptTarget::Auto),
+            "The idea to rewrite:\na fox"
+        );
+    }
+
+    #[test]
+    fn the_enhance_system_prompt_has_the_mode_but_no_target() {
+        let rules = enhance_system_prompt("short");
+        assert!(rules.starts_with("You rewrite user ideas into text-to-image prompts."));
+        assert!(rules.contains("under ~40 words"));
+        assert!(!rules.contains("Optimize for"));
+        assert!(enhance_system_prompt("style:anime").contains("you MUST change the visual"));
     }
 
     #[test]
     fn each_format_asks_for_its_own_shape() {
-        let t = PromptTarget::Flux;
-        assert!(image_instructions(PromptFormat::Json, t).contains("valid JSON object"));
-        assert!(image_instructions(PromptFormat::Structured, t).contains("labeled sections"));
-        assert!(image_instructions(PromptFormat::General, t).contains("single dense"));
-        assert!(image_instructions(PromptFormat::GraphicDesign, t).contains("graphic-design"));
+        assert!(image_instructions(PromptFormat::Json).contains("valid JSON object"));
+        assert!(image_instructions(PromptFormat::Structured).contains("labeled sections"));
+        assert!(image_instructions(PromptFormat::General).contains("single dense"));
+        assert!(image_instructions(PromptFormat::GraphicDesign).contains("graphic-design"));
+    }
+
+    #[test]
+    fn image_rules_are_the_system_prompt_and_the_request_carries_format_and_target() {
+        for format in FORMATS {
+            let rules = image_instructions(format);
+            assert!(rules.starts_with("You turn images into text-to-image prompts."));
+            assert!(!rules.contains("Optimize for"), "{format:?}");
+
+            let request = image_request(format, PromptTarget::StableDiffusion);
+            assert!(request.starts_with("Write the "), "{format:?}");
+            assert!(request.ends_with(target_dialect_hint(PromptTarget::StableDiffusion)));
+            // Short: the checklist stays in the system prompt.
+            assert!(!request.contains("Spatial layout"), "{format:?}");
+            assert!(image_request(format, PromptTarget::Auto).ends_with("this image."));
+        }
+        assert!(image_request(PromptFormat::Json, PromptTarget::Flux).contains("JSON object"));
     }
 }

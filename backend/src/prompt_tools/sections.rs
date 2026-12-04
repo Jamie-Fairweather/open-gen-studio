@@ -129,7 +129,6 @@ pub fn typescript_sections_const() -> String {
 #[cfg(test)]
 mod tests {
     use super::super::prompts::{json_custom_prompt, structured_custom_prompt};
-    use super::super::types::PromptTarget;
     use super::*;
     use std::collections::HashSet;
 
@@ -147,7 +146,7 @@ mod tests {
     /// The Structured prompt asks for exactly the section labels, in order, and nothing else.
     #[test]
     fn structured_prompt_asks_for_exactly_the_section_labels() {
-        let prompt = structured_custom_prompt(PromptTarget::Flux);
+        let prompt = structured_custom_prompt();
         let asked: Vec<&str> = prompt
             .lines()
             .filter_map(|line| line.split_once(": …").map(|(label, _)| label))
@@ -159,7 +158,7 @@ mod tests {
     /// The JSON prompt names every section key.
     #[test]
     fn json_prompt_names_every_section_key() {
-        let prompt = json_custom_prompt(PromptTarget::Flux);
+        let prompt = json_custom_prompt();
         for s in IMAGE_TO_PROMPT_SECTIONS {
             assert!(
                 prompt.contains(s.json_key),

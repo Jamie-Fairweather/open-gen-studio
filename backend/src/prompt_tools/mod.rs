@@ -1,5 +1,5 @@
 //! Prompt Tools: Image→Prompt + Prompt Enhancer on Qwen3.5 (9B or 4B), run by ComfyUI's
-//! built-in `TextGenerate` node. Bidirectional VRAM free around runs; text-only history
+//! built-in `TextGenerateV2` node. Bidirectional VRAM free around runs; text-only history
 //! collect (no gallery).
 
 mod chatter;

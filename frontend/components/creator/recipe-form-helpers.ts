@@ -228,3 +228,14 @@ export function draftsForArch(arch: ArchDef): ModelDraft[] {
     }
   })
 }
+
+/**
+ * Why a Blueprint whose arch this build doesn't know opens read-only. `arch` is the
+ * value saved in its manifest (empty when it has none).
+ */
+export function unknownArchMessage(arch: string): string {
+  const what = arch
+    ? `uses the model family "${arch}", which this version of Open Gen Studio doesn't know`
+    : "has no model family set"
+  return `This blueprint ${what}, so it opens read-only: saving it here would turn it into a different model family. Update the app, or fix "arch" in its manifest.json.`
+}

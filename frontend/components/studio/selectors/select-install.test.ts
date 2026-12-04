@@ -15,7 +15,7 @@ import {
 function s(partial: Partial<StudioStore>): StudioStore {
   return {
     runtimes: [],
-    downloadSnapshot: { active: null, queued: [], history: [] },
+    downloadSnapshot: { active: null, paused: [], queued: [], history: [] },
     pendingUpscaleIds: [],
     ...partial,
   } as StudioStore
@@ -35,6 +35,7 @@ describe("select-install", () => {
         s({
           downloadSnapshot: {
             active: { jobKey: "blueprint:bp1" } as never,
+            paused: [],
             queued: [],
             history: [],
           },
@@ -46,6 +47,7 @@ describe("select-install", () => {
         s({
           downloadSnapshot: {
             active: { jobKey: "other" } as never,
+            paused: [],
             queued: [],
             history: [],
           },
@@ -57,6 +59,7 @@ describe("select-install", () => {
         s({
           downloadSnapshot: {
             active: null,
+            paused: [],
             queued: [
               { jobKey: "blueprint:a" } as never,
               { jobKey: "raw" } as never,
@@ -71,6 +74,7 @@ describe("select-install", () => {
         s({
           downloadSnapshot: {
             active: { jobKey: "lora:pack1" } as never,
+            paused: [],
             queued: [],
             history: [],
           },
@@ -82,6 +86,7 @@ describe("select-install", () => {
         s({
           downloadSnapshot: {
             active: { jobKey: "blueprint:bp1" } as never,
+            paused: [],
             queued: [],
             history: [],
           },
@@ -93,6 +98,7 @@ describe("select-install", () => {
         s({
           downloadSnapshot: {
             active: { jobKey: "lora:pack1" } as never,
+            paused: [],
             queued: [],
             history: [],
           },
@@ -104,6 +110,7 @@ describe("select-install", () => {
         s({
           downloadSnapshot: {
             active: null,
+            paused: [],
             queued: [
               { jobKey: "lora:x" } as never,
               { jobKey: "blueprint:y" } as never,
@@ -118,6 +125,7 @@ describe("select-install", () => {
         s({
           downloadSnapshot: {
             active: { jobKey: "upscale:m1" } as never,
+            paused: [],
             queued: [],
             history: [],
           },
@@ -129,6 +137,7 @@ describe("select-install", () => {
         s({
           downloadSnapshot: {
             active: null,
+            paused: [],
             queued: [
               { jobKey: "upscale:u1" } as never,
               { jobKey: "lora:z" } as never,

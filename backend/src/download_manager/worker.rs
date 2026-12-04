@@ -384,6 +384,14 @@ pub(crate) trait StepRunner {
 
     /// A step or the job changed in the library (the app re-sends the queue snapshot).
     fn changed(&mut self);
+
+    /// Checks made each time the job starts (or resumes), before its next step runs.
+    ///
+    /// # Errors
+    /// Why the job can't start, in plain words; the job fails with it.
+    fn preflight(&mut self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// The real steps: downloads, unpacking, pip and git, reporting to the app.
@@ -406,6 +414,11 @@ impl StepRunner for AppSteps<'_> {
     fn changed(&mut self) {
         emit_snapshot(self.app);
     }
+
+    fn preflight(&mut self) -> Result<(), String> {
+        // A full drive fails now with a plain message, not an hour in with an OS error.
+        super::steps::check_space(self.app, self.job_id)
+    }
 }
 
 /// Run the unfinished steps of a claimed job in order and record how it ends.
@@ -425,6 +438,12 @@ pub(crate) fn drive_job(
         Ok(rows) => rows,
         Err(e) => return fail_job(db, job_id, None, &e),
     };
+    if let Err(stop) = control.check() {
+        return stop_job(db, job_id, None, &stop);
+    }
+    if let Err(e) = steps.preflight() {
+        return fail_job(db, job_id, None, &e);
+    }
 
     for step in pending {
         if matches!(
@@ -525,7 +544,7 @@ fn panic_text(payload: &(dyn Any + Send)) -> String {
 mod tests {
     use super::*;
     use crate::db::DownloadJobRow;
-    use crate::download::{fetch_to, DownloadProgress, TransferHooks};
+    use crate::download::{fetch_to, DownloadProgress, RetryPolicy, TransferHooks};
     use crate::providers::{ProviderKind, TEST_CIVITAI_KEY};
     use std::collections::HashMap;
     use std::net::TcpListener;
@@ -640,6 +659,8 @@ mod tests {
         control: JobControl,
         script: HashMap<&'static str, Script>,
         ran: Vec<String>,
+        /// What the start-of-job check says (e.g. the disk is full).
+        refuse: Option<&'static str>,
     }
 
     impl Scripted {
@@ -648,6 +669,7 @@ mod tests {
                 control: control.clone(),
                 script: HashMap::new(),
                 ran: Vec::new(),
+                refuse: None,
             }
         }
 
@@ -676,6 +698,10 @@ mod tests {
         }
 
         fn changed(&mut self) {}
+
+        fn preflight(&mut self) -> Result<(), String> {
+            self.refuse.map_or(Ok(()), |why| Err(why.into()))
+        }
     }
 
     /// Claim and drive a job like the worker does.
@@ -809,6 +835,23 @@ mod tests {
         assert_eq!(steps.ran, ["a"]);
         assert_eq!(t.job_status(&job), "error");
         assert_eq!(t.steps(&job)["b"], "queued");
+    }
+
+    #[test]
+    fn a_job_that_wont_fit_fails_before_any_step_runs() {
+        let t = TestDb::new();
+        let job = t.job("queued", &["a", "b"]);
+        let mut steps = Scripted::new(&JobControl::new());
+        steps.refuse = Some("Not enough disk space: this download needs about 9 GB");
+        let end = work(&t, &job, &mut steps).unwrap();
+        assert_eq!(
+            end,
+            JobEnd::Failed("Not enough disk space: this download needs about 9 GB".into())
+        );
+        assert!(steps.ran.is_empty(), "nothing was downloaded");
+        assert_eq!(t.job_status(&job), "error");
+        let error = t.db().get_download_job(&job).unwrap().unwrap().error;
+        assert!(error.unwrap().contains("disk space"));
     }
 
     #[test]
@@ -990,6 +1033,7 @@ mod tests {
             &t.dir.join("lora.safetensors"),
             None,
             &mut events,
+            RetryPolicy::NEVER,
         )
         .unwrap_err()
         .to_string();

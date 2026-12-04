@@ -25,7 +25,7 @@ const krea = (partial: Parameters<typeof makeDownloadJob>[0] = {}) =>
   })
 
 function snap(partial: Partial<DownloadSnapshot> = {}): DownloadSnapshot {
-  return { active: null, queued: [], history: [], ...partial }
+  return { active: null, paused: [], queued: [], history: [], ...partial }
 }
 
 function input(
@@ -228,7 +228,7 @@ describe("download snapshot helpers", () => {
     const history = [newest, older]
     expect(
       currentOrLatestJob(
-        snap({ active: running, queued: [queued], history }),
+        snap({ active: running, paused: [], queued: [queued], history }),
         isRuntime
       )
     ).toBe(running)

@@ -56,3 +56,11 @@ pub fn resume_download(app: AppHandle, job_id: String) -> Result<(), String> {
 pub async fn cancel_download(app: AppHandle, job_id: String) -> Result<(), String> {
     run_blocking(move || download_manager::cancel_job(&app, &job_id)).await
 }
+
+/// Remove every finished download (done, failed or cancelled) from Downloads history.
+/// Unfinished jobs and installed files are untouched.
+#[tauri::command]
+#[specta::specta]
+pub async fn clear_download_history(app: AppHandle) -> Result<(), String> {
+    run_blocking(move || download_manager::clear_history(&app)).await
+}

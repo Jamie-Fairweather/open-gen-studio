@@ -1,4 +1,5 @@
-use crate::blueprints;
+use crate::app_paths::{drive_space, space_shortfall, DriveSpace, SpaceNeed};
+use crate::blueprints::{self, format_bytes};
 use crate::comfy::{self, RuntimeStage};
 use crate::commands::AppState;
 use crate::db::{DownloadStatus, DownloadStepKind, DownloadStepRow, RuntimeInstall};
@@ -15,7 +16,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 
-use super::api::emit_snapshot;
+use super::api::{emit_job_progress, emit_snapshot};
 
 /// Fill missing `bytes_total` on http steps so overall job % can include waiting files.
 pub(crate) fn seed_http_totals(app: &AppHandle, job_id: &str) {
@@ -54,6 +55,85 @@ pub(crate) fn seed_http_totals(app: &AppHandle, job_id: &str) {
     }
     if changed {
         emit_snapshot(app);
+    }
+}
+
+/// Room kept free on top of what a job downloads, so a job that just fits doesn't leave the
+/// drive (and the library database on it) completely full.
+const SPACE_HEADROOM_BYTES: u64 = 512 * 1024 * 1024;
+
+/// What each unfinished http step still has to write, and on which drive: its size less what
+/// its `.part` already holds. A step whose size isn't known yet, or whose file is already
+/// complete on disk, needs nothing here.
+pub(crate) fn space_needs(
+    steps: &[DownloadStepRow],
+    drive_of: impl Fn(&Path) -> DriveSpace,
+) -> Vec<SpaceNeed> {
+    steps
+        .iter()
+        .filter(|s| {
+            s.step_kind == DownloadStepKind::Http
+                && !matches!(s.status, DownloadStatus::Done | DownloadStatus::Cancelled)
+        })
+        .filter_map(|s| {
+            let total = u64::try_from(s.bytes_total?).ok()?;
+            let spec: Value = serde_json::from_str(&s.spec_json).ok()?;
+            let dest = PathBuf::from(spec.get("dest")?.as_str()?);
+            if download::local_file_len(&dest) == Some(total) {
+                return None;
+            }
+            let have = download::local_file_len(&download::part_path(&dest)).unwrap_or(0);
+            let bytes = total.saturating_sub(have);
+            (bytes > 0).then(|| SpaceNeed {
+                drive: drive_of(&dest),
+                bytes,
+            })
+        })
+        .collect()
+}
+
+/// Why `needs` won't fit, in plain words, or `None` when every drive has room (or can't be
+/// measured). Checked before a job starts, so a full drive fails in seconds, not an hour in.
+pub(crate) fn space_problem(needs: &[SpaceNeed]) -> Option<String> {
+    // The headroom once per drive, not once per file.
+    let mut padded = needs.to_vec();
+    for need in needs {
+        let counted = padded[needs.len()..]
+            .iter()
+            .any(|p| p.drive.id.is_some() && p.drive.id == need.drive.id);
+        if !counted {
+            padded.push(SpaceNeed {
+                drive: need.drive,
+                bytes: SPACE_HEADROOM_BYTES,
+            });
+        }
+    }
+    space_shortfall(&padded).map(|(needed, free)| {
+        format!(
+            "Not enough disk space: this download needs about {} and only {} is free. \
+             Free up some space (or move your data folder to a bigger drive in Settings), \
+             then press Retry.",
+            format_bytes(needed),
+            format_bytes(free)
+        )
+    })
+}
+
+/// Refuse to start a job whose downloads can't fit on their drives. Sizes not known yet are
+/// probed first.
+///
+/// # Errors
+/// The plain-words reason the job can't start.
+pub(crate) fn check_space(app: &AppHandle, job_id: &str) -> Result<(), String> {
+    seed_http_totals(app, job_id);
+    let steps = {
+        let state = app.state::<AppState>();
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.list_download_steps(job_id)?
+    };
+    match space_problem(&space_needs(&steps, drive_space)) {
+        Some(problem) => Err(problem),
+        None => Ok(()),
     }
 }
 
@@ -140,6 +220,7 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
             let stop_t = stop.clone();
             let app_tick = app.clone();
             let sid = step.id.clone();
+            let job_tick = job_id.to_string();
             let part_tick = part.clone();
             let tick = thread::spawn(move || {
                 while !stop_t.load(Ordering::SeqCst) {
@@ -155,7 +236,8 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
                             );
                         };
                     }
-                    emit_snapshot(&app_tick);
+                    // Only this job's bytes moved: don't rebuild the whole queue and history.
+                    emit_job_progress(&app_tick, &job_tick);
                     thread::sleep(Duration::from_millis(800));
                 }
             });
@@ -336,4 +418,87 @@ fn record_runtime_path(app: &AppHandle, runtime: &RuntimeInstall) -> Result<(), 
         let _ = RuntimeUpdated(row).emit(app);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn step(id: &str, status: DownloadStatus, total: Option<i64>, dest: &Path) -> DownloadStepRow {
+        DownloadStepRow {
+            id: id.into(),
+            job_id: "job".into(),
+            idx: 0,
+            step_kind: DownloadStepKind::Http,
+            label: id.into(),
+            spec_json: json!({ "url": "https://example.com/f", "dest": dest }).to_string(),
+            status,
+            bytes_done: 0,
+            bytes_total: total,
+            error: None,
+            updated_at: 0,
+        }
+    }
+
+    fn drive(id: u64, free: u64) -> DriveSpace {
+        DriveSpace {
+            id: Some(id),
+            free: Some(free),
+            total: Some(free * 2),
+        }
+    }
+
+    #[test]
+    fn a_job_needs_what_its_unfinished_files_still_have_to_write() {
+        let dir = std::env::temp_dir().join(format!("ogs-space-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let fresh = dir.join("fresh.bin");
+        let resumed = dir.join("resumed.bin");
+        fs::write(download::part_path(&resumed), vec![0u8; 400]).unwrap();
+        let complete = dir.join("complete.bin");
+        fs::write(&complete, vec![0u8; 300]).unwrap();
+
+        let mut action = step("action", DownloadStatus::Queued, Some(9_999), &fresh);
+        action.step_kind = DownloadStepKind::Action;
+        let steps = [
+            step("fresh", DownloadStatus::Queued, Some(1_000), &fresh),
+            step("resumed", DownloadStatus::Paused, Some(1_000), &resumed),
+            step("complete", DownloadStatus::Queued, Some(300), &complete),
+            step("unknown", DownloadStatus::Queued, None, &fresh),
+            step("done", DownloadStatus::Done, Some(5_000), &fresh),
+            action,
+        ];
+        let needs = space_needs(&steps, |_| drive(1, 10_000));
+        let bytes: Vec<u64> = needs.iter().map(|n| n.bytes).collect();
+        assert_eq!(
+            bytes,
+            [1_000, 600],
+            "the .part counts; finished files need nothing"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_job_that_wont_fit_is_refused_in_plain_words() {
+        let gb = 1024 * 1024 * 1024;
+        let need = |drive, bytes| SpaceNeed { drive, bytes };
+        assert_eq!(space_problem(&[]), None);
+        assert_eq!(space_problem(&[need(drive(1, 20 * gb), 10 * gb)]), None);
+
+        let msg = space_problem(&[need(drive(1, 4 * gb), 10 * gb)]).unwrap();
+        assert!(msg.starts_with("Not enough disk space"), "{msg}");
+        assert!(msg.contains("4.00 GB is free"), "{msg}");
+        assert!(!msg.contains("os error"), "{msg}");
+
+        // Files on one drive add up; the headroom is counted once per drive.
+        let c = drive(1, 10 * gb);
+        assert!(space_problem(&[need(c, 4 * gb), need(c, 4 * gb)]).is_none());
+        assert!(space_problem(&[need(c, 5 * gb), need(c, 5 * gb)]).is_some());
+        // Each drive is checked on its own.
+        let d = drive(2, 10 * gb);
+        assert!(space_problem(&[need(c, 9 * gb), need(d, 9 * gb)]).is_none());
+        // A drive the OS can't measure never blocks a download.
+        assert!(space_problem(&[need(DriveSpace::default(), u64::MAX / 2)]).is_none());
+    }
 }

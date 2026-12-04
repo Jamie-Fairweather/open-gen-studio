@@ -1,4 +1,5 @@
 use crate::db::{DownloadKind, DownloadStatus, DownloadStepKind};
+use crate::providers::ProviderKind;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri_specta::Event;
@@ -79,14 +80,22 @@ pub struct DownloadJobView {
     pub active_label: Option<String>,
     pub downloaded: i64,
     pub total: Option<i64>,
+    /// Hosts the job's unfinished files come from that take an API key (Hugging Face,
+    /// CivitAI), each once. Lets Downloads ask for a key only when a download needs it.
+    pub providers: Vec<ProviderKind>,
 }
 
 /// `downloads://manager` event (and `list_downloads` result): the whole download queue.
-#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type, Event)]
 #[serde(rename_all = "camelCase")]
 #[tauri_specta(event_name = "downloads://manager")]
 pub struct DownloadSnapshot {
+    /// The job the worker is running now (one at a time), if any.
     pub active: Option<DownloadJobView>,
+    /// Paused jobs, in queue order. Each waits for Resume (or Install on its card).
+    pub paused: Vec<DownloadJobView>,
+    /// Jobs waiting their turn, in the order they will run.
     pub queued: Vec<DownloadJobView>,
+    /// Finished jobs (done, failed, cancelled), newest first.
     pub history: Vec<DownloadJobView>,
 }

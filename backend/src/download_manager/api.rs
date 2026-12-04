@@ -3,8 +3,12 @@ use super::types::{
     EnsureStatus,
 };
 use crate::commands::AppState;
-use crate::db::{Db, DownloadJobRow, DownloadKind, DownloadStatus, DownloadStepKind};
+use crate::db::{
+    Db, DownloadJobRow, DownloadKind, DownloadStatus, DownloadStepKind, DownloadStepRow,
+};
+use crate::providers::{self, ProviderKind};
 use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
@@ -15,12 +19,25 @@ use super::plan::{enqueue_job, is_ready, spec_job_key};
 use super::worker::notify_worker;
 use super::HISTORY_KEEP;
 
-pub(crate) fn job_view(db: &Db, job: &DownloadJobRow) -> Result<DownloadJobView, String> {
-    let steps = db.list_download_steps(&job.id)?;
+/// Hosts an http step downloads from that take an API key; `None` for any other step.
+fn step_provider(step: &DownloadStepRow) -> Option<ProviderKind> {
+    if step.step_kind != DownloadStepKind::Http {
+        return None;
+    }
+    let spec: serde_json::Value = serde_json::from_str(&step.spec_json).ok()?;
+    match providers::detect(spec.get("url")?.as_str()?) {
+        ProviderKind::Direct => None,
+        keyed => Some(keyed),
+    }
+}
+
+/// The screens' view of one job, from its row and its steps (in step order).
+fn job_view(job: &DownloadJobRow, steps: Vec<DownloadStepRow>) -> DownloadJobView {
     let mut downloaded = 0i64;
     let mut total_sum = 0i64;
     let mut total_known = true;
     let mut active_label = None;
+    let mut job_providers = Vec::new();
     for s in &steps {
         downloaded += s.bytes_done;
         match s.bytes_total {
@@ -35,6 +52,11 @@ pub(crate) fn job_view(db: &Db, job: &DownloadJobRow) -> Result<DownloadJobView,
         {
             active_label = Some(s.label.clone());
         }
+        if s.status != DownloadStatus::Done {
+            if let Some(p) = step_provider(s).filter(|p| !job_providers.contains(p)) {
+                job_providers.push(p);
+            }
+        }
     }
     if active_label.is_none() {
         active_label = steps
@@ -42,7 +64,7 @@ pub(crate) fn job_view(db: &Db, job: &DownloadJobRow) -> Result<DownloadJobView,
             .find(|s| s.status == DownloadStatus::Queued)
             .map(|s| s.label.clone());
     }
-    Ok(DownloadJobView {
+    DownloadJobView {
         id: job.id.clone(),
         job_key: job.job_key.clone(),
         title: job.title.clone(),
@@ -71,38 +93,117 @@ pub(crate) fn job_view(db: &Db, job: &DownloadJobRow) -> Result<DownloadJobView,
         } else {
             None
         },
-    })
+        providers: job_providers,
+    }
 }
 
-pub fn snapshot(app: &AppHandle) -> Result<DownloadSnapshot, String> {
+/// The whole queue from the library: the running job, every paused and queued job in queue
+/// order, and recent history. Reads every job's steps in one query.
+fn build_snapshot(db: &Db) -> Result<DownloadSnapshot, String> {
+    let unfinished = db.list_download_jobs_by_status(&[
+        DownloadStatus::Running,
+        DownloadStatus::Paused,
+        DownloadStatus::Queued,
+    ])?;
+    let history = db.list_download_history(HISTORY_KEEP)?;
+    let ids: Vec<&str> = unfinished
+        .iter()
+        .chain(&history)
+        .map(|job| job.id.as_str())
+        .collect();
+    let mut steps = db.list_download_steps_for_jobs(&ids)?;
+    let mut view = |job: &DownloadJobRow| job_view(job, steps.remove(&job.id).unwrap_or_default());
+
+    let mut snap = DownloadSnapshot::default();
+    for job in &unfinished {
+        let v = view(job);
+        match job.status {
+            // One worker runs one job; a second "running" row can't happen, but if it did it
+            // would still be listed rather than hidden.
+            DownloadStatus::Running if snap.active.is_none() => snap.active = Some(v),
+            DownloadStatus::Paused => snap.paused.push(v),
+            _ => snap.queued.push(v),
+        }
+    }
+    snap.history = history.iter().map(&mut view).collect();
+    Ok(snap)
+}
+
+/// Rebuild only the running job `job_id` inside `snap`, the last snapshot sent. Returns
+/// false (and leaves `snap` alone) when that job is not the one `snap` shows running, or
+/// has stopped running since: the queue itself changed, so the caller rebuilds it all.
+fn refresh_running(db: &Db, snap: &mut DownloadSnapshot, job_id: &str) -> Result<bool, String> {
+    if snap.active.as_ref().is_none_or(|a| a.id != job_id) {
+        return Ok(false);
+    }
+    let Some(job) = db
+        .get_download_job(job_id)?
+        .filter(|job| job.status == DownloadStatus::Running)
+    else {
+        return Ok(false);
+    };
+    snap.active = Some(job_view(&job, db.list_download_steps(job_id)?));
+    Ok(true)
+}
+
+/// The snapshot last built, so a progress tick (every 800 ms while bytes arrive) rebuilds
+/// just the running job instead of the whole queue and history.
+static LAST_SNAPSHOT: Mutex<Option<DownloadSnapshot>> = Mutex::new(None);
+
+fn last_snapshot() -> std::sync::MutexGuard<'static, Option<DownloadSnapshot>> {
+    LAST_SNAPSHOT.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Build the whole snapshot and remember it. Takes the library lock while `last` is held, so
+/// the snapshot lock always comes first.
+fn rebuild(
+    app: &AppHandle,
+    last: &mut Option<DownloadSnapshot>,
+) -> Result<DownloadSnapshot, String> {
     let state = app.state::<AppState>();
     let db = state.db.lock().map_err(|e| e.to_string())?;
-    let active_rows =
-        db.list_download_jobs_by_status(&[DownloadStatus::Running, DownloadStatus::Paused])?;
-    let queued_rows = db.list_download_jobs_by_status(&[DownloadStatus::Queued])?;
-    let history_rows = db.list_download_history(HISTORY_KEEP)?;
-    let active = active_rows
-        .into_iter()
-        .next()
-        .map(|j| job_view(&db, &j))
-        .transpose()?;
-    let queued = queued_rows
-        .into_iter()
-        .map(|j| job_view(&db, &j))
-        .collect::<Result<Vec<_>, _>>()?;
-    let history = history_rows
-        .into_iter()
-        .map(|j| job_view(&db, &j))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(DownloadSnapshot {
-        active,
-        queued,
-        history,
-    })
+    let snap = build_snapshot(&db)?;
+    *last = Some(snap.clone());
+    Ok(snap)
 }
 
+/// The whole download queue (`list_downloads`).
+///
+/// # Errors
+/// The library could not be read.
+pub fn snapshot(app: &AppHandle) -> Result<DownloadSnapshot, String> {
+    rebuild(app, &mut last_snapshot())
+}
+
+/// Send the whole queue to the screens after it changed (a job queued, started, paused or
+/// ended, or a step moved on).
 pub(crate) fn emit_snapshot(app: &AppHandle) {
-    if let Ok(snap) = snapshot(app) {
+    let mut last = last_snapshot();
+    if let Ok(snap) = rebuild(app, &mut last) {
+        let _ = snap.emit(app);
+    }
+}
+
+/// Send the queue after the running job `job_id` made progress. Only that job is read again;
+/// anything else that changed meanwhile has already sent a whole snapshot of its own.
+pub(crate) fn emit_job_progress(app: &AppHandle, job_id: &str) {
+    let mut last = last_snapshot();
+    let patched = match last.as_mut() {
+        Some(snap) => {
+            let state = app.state::<AppState>();
+            let Ok(db) = state.db.lock() else {
+                return;
+            };
+            refresh_running(&db, snap, job_id).unwrap_or(false)
+        }
+        None => false,
+    };
+    let snap = if patched {
+        last.clone()
+    } else {
+        rebuild(app, &mut last).ok()
+    };
+    if let Some(snap) = snap {
         let _ = snap.emit(app);
     }
 }
@@ -120,8 +221,22 @@ pub(crate) fn job_unfinished(app: &AppHandle, spec: &DownloadSpec) -> Result<boo
         .is_some_and(|job| !job.status.is_finished()))
 }
 
-/// Shared ensure: ready → return; else enqueue and return the job at once. Progress and the
-/// outcome arrive as download-manager events.
+/// The unfinished job for `job_key`, if there is one. A paused one goes back in the queue:
+/// Install on a paused item means "carry on".
+fn join_unfinished(db: &Db, job_key: &str) -> Result<Option<String>, String> {
+    let Some(job) = db
+        .get_download_job_by_key(job_key)?
+        .filter(|job| !job.status.is_finished())
+    else {
+        return Ok(None);
+    };
+    control::request_resume(db, &job.id)?;
+    Ok(Some(job.id))
+}
+
+/// Shared ensure: ready → return; else enqueue and return the job at once. A job already
+/// under way for `spec` is joined, and resumed if it was paused. Progress and the outcome
+/// arrive as download-manager events.
 pub fn ensure(
     app: &AppHandle,
     spec: DownloadSpec,
@@ -135,21 +250,14 @@ pub fn ensure(
         });
     }
 
-    let job_id = {
-        let key = spec_job_key(&spec);
+    let joined = {
         let state = app.state::<AppState>();
         let db = state.db.lock().map_err(|e| e.to_string())?;
-        if let Some(existing) = db.get_download_job_by_key(&key)? {
-            if !existing.status.is_finished() {
-                existing.id
-            } else {
-                drop(db);
-                enqueue_job(app, &spec, opts.force)?
-            }
-        } else {
-            drop(db);
-            enqueue_job(app, &spec, opts.force)?
-        }
+        join_unfinished(&db, &spec_job_key(&spec))?
+    };
+    let job_id = match joined {
+        Some(id) => id,
+        None => enqueue_job(app, &spec, opts.force)?,
     };
 
     // Re-open path when enqueue_job was skipped above but we need to ensure worker wakes.
@@ -214,6 +322,20 @@ pub fn cancel_job(app: &AppHandle, job_id: &str) -> Result<(), String> {
         super::runtime_job::finish(app, super::runtime_job::Outcome::Cancelled);
     }
     notify_worker();
+    emit_snapshot(app);
+    Ok(())
+}
+
+/// Drop every finished job from Downloads history. Installed files are untouched.
+///
+/// # Errors
+/// The library could not be written.
+pub fn clear_history(app: &AppHandle) -> Result<(), String> {
+    {
+        let state = app.state::<AppState>();
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.clear_download_history()?;
+    }
     emit_snapshot(app);
     Ok(())
 }
@@ -321,7 +443,8 @@ mod tests {
             kind: DownloadKind::Blueprint,
             status,
             error: None,
-            sort_order: 1,
+            // Queue order is the order the test adds them in.
+            sort_order: db.next_download_sort_order().unwrap(),
             created_at: 0,
             updated_at: 0,
             started_at: None,
@@ -375,5 +498,174 @@ mod tests {
             .map(PathBuf::from)
             .collect();
         assert_eq!(dests, want);
+    }
+
+    fn ids(jobs: &[DownloadJobView]) -> Vec<&str> {
+        jobs.iter().map(|j| j.id.as_str()).collect()
+    }
+
+    #[test]
+    fn snapshot_shows_the_running_job_and_every_paused_one() {
+        use DownloadStatus::{Cancelled, Done, Error, Paused, Queued, Running};
+        use DownloadStepKind::Action;
+        let t = temp_db();
+        // DL-4: A was paused, so B started; C was paused too. Both must stay visible.
+        add_job(
+            &t.db,
+            "a",
+            Paused,
+            &[(Action, Done, "{}"), (Action, Paused, "{}")],
+        );
+        add_job(&t.db, "b", Running, &[(Action, Running, "{}")]);
+        add_job(&t.db, "c", Paused, &[(Action, Paused, "{}")]);
+        add_job(&t.db, "d", Queued, &[(Action, Queued, "{}")]);
+        add_job(&t.db, "e", Queued, &[(Action, Queued, "{}")]);
+        add_job(&t.db, "f", Done, &[(Action, Done, "{}")]);
+        add_job(&t.db, "g", Error, &[(Action, Error, "{}")]);
+        add_job(&t.db, "h", Cancelled, &[]);
+
+        let snap = build_snapshot(&t.db).unwrap();
+        assert_eq!(snap.active.as_ref().map(|j| j.id.as_str()), Some("b"));
+        assert_eq!(ids(&snap.paused), ["a", "c"]);
+        assert_eq!(ids(&snap.queued), ["d", "e"]);
+        let mut history = ids(&snap.history);
+        history.sort();
+        assert_eq!(history, ["f", "g", "h"]);
+        // Each job carries its own steps, in order.
+        let a = &snap.paused[0];
+        assert_eq!(a.steps.len(), 2);
+        assert_eq!(a.steps[1].status, Paused);
+        assert_eq!(a.active_label.as_deref(), Some("step 1"));
+        assert!(snap
+            .history
+            .iter()
+            .find(|j| j.id == "h")
+            .unwrap()
+            .steps
+            .is_empty());
+
+        // Nothing running: no active job, the paused ones still listed.
+        t.db.update_download_job_status("b", Done, None).unwrap();
+        let snap = build_snapshot(&t.db).unwrap();
+        assert!(snap.active.is_none());
+        assert_eq!(ids(&snap.paused), ["a", "c"]);
+    }
+
+    #[test]
+    fn a_progress_tick_rebuilds_only_the_running_job() {
+        use DownloadStatus::{Done, Queued, Running};
+        use DownloadStepKind::Http;
+        let t = temp_db();
+        let spec = r#"{"url":"https://example.com/a","dest":"m/a"}"#;
+        add_job(&t.db, "run", Running, &[(Http, Running, spec)]);
+        add_job(&t.db, "next", Queued, &[(Http, Queued, spec)]);
+        let mut snap = build_snapshot(&t.db).unwrap();
+
+        t.db.update_download_step_status("run-0", Running, None, Some(500), Some(1000))
+            .unwrap();
+        // A change elsewhere is not picked up by a tick: only the running job is read.
+        t.db.update_download_job_status("next", Done, None).unwrap();
+        assert!(refresh_running(&t.db, &mut snap, "run").unwrap());
+        let run = snap.active.as_ref().unwrap();
+        assert_eq!((run.downloaded, run.total), (500, Some(1000)));
+        assert_eq!(ids(&snap.queued), ["next"]);
+
+        // Another job's tick, or a job that stopped running, needs a full rebuild.
+        assert!(!refresh_running(&t.db, &mut snap, "next").unwrap());
+        t.db.update_download_job_status("run", Done, None).unwrap();
+        assert!(!refresh_running(&t.db, &mut snap, "run").unwrap());
+        assert_eq!(snap.active.as_ref().unwrap().downloaded, 500, "left alone");
+    }
+
+    #[test]
+    fn jobs_list_the_key_hosts_their_unfinished_files_come_from() {
+        use DownloadStatus::{Done, Queued};
+        use DownloadStepKind::{Action, Http};
+        use ProviderKind::{CivitAi, HuggingFace};
+        let t = temp_db();
+        let hf = r#"{"url":"https://huggingface.co/o/r/resolve/main/a.safetensors","dest":"m/a"}"#;
+        let hf2 = r#"{"url":"https://huggingface.co/o/r/resolve/main/b.safetensors","dest":"m/b"}"#;
+        let civ = r#"{"url":"https://civitai.com/api/download/models/1","dest":"m/c"}"#;
+        let direct = r#"{"url":"https://example.com/d.bin","dest":"m/d"}"#;
+        add_job(
+            &t.db,
+            "mixed",
+            Queued,
+            &[
+                (Action, Queued, r#"{"url":"https://civitai.com/x"}"#),
+                (Http, Queued, hf),
+                (Http, Queued, hf2),
+                (Http, Queued, civ),
+                (Http, Queued, direct),
+            ],
+        );
+        add_job(
+            &t.db,
+            "fetched",
+            Queued,
+            &[(Http, Done, civ), (Http, Queued, direct)],
+        );
+        let snap = build_snapshot(&t.db).unwrap();
+        assert_eq!(snap.queued[0].providers, [HuggingFace, CivitAi]);
+        assert!(
+            snap.queued[1].providers.is_empty(),
+            "its CivitAI file is done"
+        );
+    }
+
+    #[test]
+    fn install_on_a_paused_job_resumes_it() {
+        use DownloadStatus::{Done, Paused, Queued, Running};
+        use DownloadStepKind::Http;
+        let t = temp_db();
+        let spec = r#"{"url":"u","dest":"m/a"}"#;
+        add_job(
+            &t.db,
+            "p",
+            Paused,
+            &[(Http, Done, spec), (Http, Paused, spec)],
+        );
+        assert_eq!(
+            join_unfinished(&t.db, "blueprint:p").unwrap().as_deref(),
+            Some("p")
+        );
+        let job = t.db.get_download_job("p").unwrap().unwrap();
+        assert_eq!(job.status, Queued);
+        let steps = t.db.list_download_steps("p").unwrap();
+        assert_eq!((steps[0].status, steps[1].status), (Done, Queued));
+
+        // A running job is joined as it is; a finished one is not joined at all.
+        add_job(&t.db, "r", Running, &[]);
+        assert_eq!(
+            join_unfinished(&t.db, "blueprint:r").unwrap().as_deref(),
+            Some("r")
+        );
+        assert_eq!(t.db.get_download_job("r").unwrap().unwrap().status, Running);
+        add_job(&t.db, "f", Done, &[]);
+        assert_eq!(join_unfinished(&t.db, "blueprint:f").unwrap(), None);
+        assert_eq!(join_unfinished(&t.db, "blueprint:none").unwrap(), None);
+    }
+
+    #[test]
+    fn clearing_history_keeps_unfinished_jobs() {
+        use DownloadStatus::{Cancelled, Done, Error, Paused, Queued};
+        use DownloadStepKind::Action;
+        let t = temp_db();
+        add_job(&t.db, "q", Queued, &[(Action, Queued, "{}")]);
+        add_job(&t.db, "p", Paused, &[(Action, Paused, "{}")]);
+        add_job(&t.db, "d", Done, &[(Action, Done, "{}")]);
+        add_job(&t.db, "e", Error, &[(Action, Error, "{}")]);
+        add_job(&t.db, "c", Cancelled, &[(Action, Cancelled, "{}")]);
+        assert_eq!(t.db.clear_download_history().unwrap(), 3);
+        let snap = build_snapshot(&t.db).unwrap();
+        assert!(snap.history.is_empty());
+        assert_eq!(
+            (ids(&snap.queued), ids(&snap.paused)),
+            (vec!["q"], vec!["p"])
+        );
+        assert!(
+            t.db.list_download_steps("d").unwrap().is_empty(),
+            "steps go too"
+        );
     }
 }

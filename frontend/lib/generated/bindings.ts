@@ -23,6 +23,9 @@ export const commands = {
   checkHfAccess: (urls: string[]) =>
     __TAURI_INVOKE<HfAccess[]>("check_hf_access", { urls }),
   getDataDirInfo: () => __TAURI_INVOKE<DataDirInfo>("get_data_dir_info"),
+  /**  Free and total space on the drive holding `path`, for the Storage step. */
+  getDriveSpace: (path: string) =>
+    __TAURI_INVOKE<DriveSpaceInfo>("get_drive_space", { path }),
   pickDataDir: () => __TAURI_INVOKE<string | null>("pick_data_dir"),
   isDataDirMoving: () => __TAURI_INVOKE<boolean>("is_data_dir_moving"),
   setDataDir: (path: string | null) =>
@@ -231,6 +234,11 @@ export const commands = {
     __TAURI_INVOKE<null>("resume_download", { jobId }),
   cancelDownload: (jobId: string) =>
     __TAURI_INVOKE<null>("cancel_download", { jobId }),
+  /**
+   *  Remove every finished download (done, failed or cancelled) from Downloads history.
+   *  Unfinished jobs and installed files are untouched.
+   */
+  clearDownloadHistory: () => __TAURI_INVOKE<null>("clear_download_history"),
   saveTempToolImage: (bytes: number[], ext: string) =>
     __TAURI_INVOKE<string>("save_temp_tool_image", { bytes, ext }),
   /**  Queue image→prompt utility job; returns job immediately; result via jobs://progress. */
@@ -520,6 +528,11 @@ export type DownloadJobView = {
   activeLabel: string | null
   downloaded: number
   total: number | null
+  /**
+   *  Hosts the job's unfinished files come from that take an API key (Hugging Face,
+   *  CivitAI), each once. Lets Downloads ask for a key only when a download needs it.
+   */
+  providers: ProviderKind[]
 }
 
 /**  What a download job installs (`download_jobs.kind`): one per `DownloadSpec` variant. */
@@ -562,8 +575,13 @@ export type DownloadProgressStatus =
 
 /**  `downloads://manager` event (and `list_downloads` result): the whole download queue. */
 export type DownloadSnapshot = {
+  /**  The job the worker is running now (one at a time), if any. */
   active: DownloadJobView | null
+  /**  Paused jobs, in queue order. Each waits for Resume (or Install on its card). */
+  paused: DownloadJobView[]
+  /**  Jobs waiting their turn, in the order they will run. */
   queued: DownloadJobView[]
+  /**  Finished jobs (done, failed, cancelled), newest first. */
   history: DownloadJobView[]
 }
 
@@ -612,6 +630,17 @@ export type DownloadStepView = {
   bytesDone: number
   bytesTotal: number | null
   error: string | null
+}
+
+/**
+ *  Free and total size of the drive a folder is on (`get_drive_space`). Each is `None` when
+ *  the OS can't say.
+ */
+export type DriveSpaceInfo = {
+  /**  Bytes this user may still write there. */
+  freeBytes: number | null
+  /**  Size of the whole drive. */
+  totalBytes: number | null
 }
 
 /**

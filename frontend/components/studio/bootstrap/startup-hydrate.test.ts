@@ -31,6 +31,7 @@ const host = await vi.hoisted(async () => {
     listRuntimes: vi.fn<HostFns["listRuntimes"]>(async () => []),
     listDownloads: vi.fn<HostFns["listDownloads"]>(async () => ({
       active: null,
+      paused: [],
       queued: [],
       history: [],
     })),
@@ -250,6 +251,7 @@ describe("startup-hydrate", () => {
         title: "ComfyUI v1.2.3",
         jobKey: "runtime:comfy",
       }),
+      paused: [],
       queued: [],
       history: [],
     })
@@ -281,6 +283,7 @@ describe("startup-hydrate", () => {
     host.listSettings.mockResolvedValueOnce({})
     host.listDownloads.mockResolvedValueOnce({
       active: null,
+      paused: [],
       queued: [
         makeDownloadJob({
           kind: "runtime",
@@ -405,6 +408,7 @@ describe("startup-hydrate", () => {
     host.listRuntimes.mockResolvedValue([])
     host.listDownloads.mockResolvedValue({
       active: null,
+      paused: [],
       queued: [],
       history: [],
     })
@@ -575,6 +579,7 @@ describe("startup-hydrate", () => {
     ])
     host.listDownloads.mockResolvedValue({
       active: null,
+      paused: [],
       queued: [],
       history: [],
     })
@@ -593,7 +598,7 @@ describe("startup-hydrate", () => {
       blueprintsLoaded: false,
       galleryLoaded: false,
       runtimes: [],
-      downloadSnapshot: { active: null, queued: [], history: [] },
+      downloadSnapshot: { active: null, paused: [], queued: [], history: [] },
     })
     await runStartupLoad(router, () => useStudioStore.getState())
     await vi.waitFor(() => expect(host.startComfyui).toHaveBeenCalled())
@@ -609,6 +614,7 @@ describe("startup-hydrate", () => {
     host.listRuntimes.mockResolvedValue([])
     host.listDownloads.mockResolvedValue({
       active: null,
+      paused: [],
       queued: [],
       history: [],
     })
@@ -667,6 +673,7 @@ describe("startup-hydrate", () => {
         title: "other",
         jobKey: "blueprint:x",
       }),
+      paused: [],
       queued: [
         makeDownloadJob({
           kind: "runtime",
@@ -759,6 +766,7 @@ describe("startup-hydrate", () => {
         title: "Installing",
         jobKey: "runtime:comfy",
       }),
+      paused: [],
       queued: [],
       history: [],
     }
@@ -829,6 +837,7 @@ describe("startup session hand-off", () => {
     host.listRuntimes.mockResolvedValue([])
     host.listDownloads.mockResolvedValue({
       active: null,
+      paused: [],
       queued: [],
       history: [],
     })
@@ -1024,6 +1033,7 @@ describe("startup first-run gate", () => {
     host.usduNodeReady.mockResolvedValue(false)
     host.listDownloads.mockResolvedValue({
       active: null,
+      paused: [],
       queued: [],
       history: [],
     })

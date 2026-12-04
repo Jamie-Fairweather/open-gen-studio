@@ -25,6 +25,16 @@ describe("formatDuration", () => {
     expect(formatDuration(3600)).toBe("1h")
     expect(formatDuration(3660)).toBe("1h 1m")
   })
+
+  it("never shows 60s or 60m", () => {
+    expect(formatDuration(59.5)).toBe("1m")
+    expect(formatDuration(119.5)).toBe("2m")
+    expect(formatDuration(3599.5)).toBe("1h")
+    expect(formatDuration(7199)).toBe("1h 59m")
+    for (let s = 0; s < 4 * 3600; s += 0.25) {
+      expect(formatDuration(s)).not.toMatch(/\b60[sm]\b/)
+    }
+  })
 })
 
 describe("formatEta", () => {
@@ -33,11 +43,24 @@ describe("formatEta", () => {
     expect(formatEta(-5)).toBe("-")
   })
 
-  it("uses coarse buckets under 90s and minutes thereafter", () => {
+  it("uses coarse buckets under a minute and minutes thereafter", () => {
     expect(formatEta(3)).toBe("~5s")
     expect(formatEta(12)).toBe("~15s")
     expect(formatEta(120)).toBe("~2m")
     expect(formatEta(3600)).toBe("~1h")
     expect(formatEta(3660)).toBe("~1h 1m")
+  })
+
+  it("never shows 60s, 60m or a zero hour", () => {
+    expect(formatEta(57)).toBe("~1m")
+    expect(formatEta(89)).toBe("~1m")
+    expect(formatEta(3300)).toBe("~55m")
+    expect(formatEta(3570)).toBe("~1h")
+    expect(formatEta(7170)).toBe("~2h")
+    for (let s = 0; s < 4 * 3600; s += 0.5) {
+      const eta = formatEta(s)
+      expect(eta).not.toMatch(/\b60[sm]\b/)
+      expect(eta).not.toMatch(/~0h/)
+    }
   })
 })

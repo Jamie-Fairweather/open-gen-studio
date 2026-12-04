@@ -17,6 +17,7 @@ import {
 import { DiscardChangesDialog, Titlebar } from "@/components/shell"
 import { Button } from "@/components/ui/button"
 import { WithTooltip } from "@/components/ui/tooltip"
+import { hasUnfinishedDownloads } from "@/lib/download-snapshot"
 import { cn } from "@/lib/utils"
 
 /**
@@ -26,7 +27,10 @@ import { cn } from "@/lib/utils"
 export function StudioChrome({ children }: { children: ReactNode }) {
   const desktop = useStudioStore((s) => s.desktop)
   const studioTab = useStudioStore((s) => s.studioTab)
-  const downloadSnapshot = useStudioStore((s) => s.downloadSnapshot)
+  // Only the yes/no the dot shows: the snapshot itself changes every progress tick.
+  const downloading = useStudioStore((s) =>
+    hasUnfinishedDownloads(s.downloadSnapshot)
+  )
   const unsavedEdits = useStudioStore((s) => s.unsavedEdits)
   const setUnsavedEdits = useStudioStore((s) => s.setUnsavedEdits)
   const router = useRouter()
@@ -55,9 +59,6 @@ export function StudioChrome({ children }: { children: ReactNode }) {
       </div>
     )
   }
-
-  const downloading =
-    downloadSnapshot.active != null || downloadSnapshot.queued.length > 0
 
   return (
     <div className="relative flex h-dvh flex-col overflow-hidden bg-background">

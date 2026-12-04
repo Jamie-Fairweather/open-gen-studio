@@ -18,6 +18,7 @@ export type {
   DownloadStatus,
   DownloadStepKind,
   DownloadStepView,
+  DriveSpaceInfo,
   EnsureOpts,
   EnsureResult,
   EnsureStatus,
@@ -130,6 +131,7 @@ export {
   comfyuiUpdateCheck,
   openExternalUrl,
   getDataDirInfo,
+  getDriveSpace,
   pickDataDir,
   isDataDirMoving,
   setDataDir,
@@ -179,6 +181,7 @@ export {
   pauseDownload,
   resumeDownload,
   cancelDownload,
+  clearDownloadHistory,
 } from "./host/downloads"
 
 export {

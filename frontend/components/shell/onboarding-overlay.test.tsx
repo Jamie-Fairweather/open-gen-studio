@@ -60,13 +60,14 @@ const store = vi.hoisted(() => ({
     store.runtimeBusy = v
   }),
   runtimeMessage: null as string | null,
-  downloadSnapshot: { active: null, queued: [], history: [] } as {
+  downloadSnapshot: { active: null, paused: [], queued: [], history: [] } as {
     active: null | {
       kind: string
       jobKey: string
       status: string
       error: string | null
     }
+    paused: { kind: string; jobKey: string }[]
     queued: { kind: string; jobKey: string }[]
     history: {
       kind: string
@@ -142,6 +143,10 @@ const host = await vi.hoisted(async () => {
       migrated: false,
     })),
     relaunchApp: vi.fn(async () => {}),
+    getDriveSpace: vi.fn<HostFns["getDriveSpace"]>(async () => ({
+      freeBytes: 400 * 1024 ** 3,
+      totalBytes: 1000 * 1024 ** 3,
+    })),
     listDownloads: vi.fn<HostFns["listDownloads"]>(async () => ({
       active: makeDownloadJob({
         kind: "runtime",
@@ -149,6 +154,7 @@ const host = await vi.hoisted(async () => {
         status: "queued",
         error: null,
       }),
+      paused: [],
       queued: [],
       history: [],
     })),
@@ -178,6 +184,8 @@ vi.mock("@/lib/host", () => ({
     host.setDataDir(...a),
   relaunchApp: (...a: Parameters<typeof host.relaunchApp>) =>
     host.relaunchApp(...a),
+  getDriveSpace: (...a: Parameters<typeof host.getDriveSpace>) =>
+    host.getDriveSpace(...a),
   listDownloads: (...a: Parameters<typeof host.listDownloads>) =>
     host.listDownloads(...a),
   gallerySrc: (p: string) => p,
@@ -233,6 +241,10 @@ describe("OnboardingOverlay", () => {
       gpuName: "Test GPU",
     })
     host.detectGpu.mockRejectedValue(new Error("GPU detection unavailable"))
+    host.getDriveSpace.mockResolvedValue({
+      freeBytes: 400 * 1024 ** 3,
+      totalBytes: 1000 * 1024 ** 3,
+    })
     host.listDownloads.mockResolvedValue({
       active: makeDownloadJob({
         kind: "runtime",
@@ -240,6 +252,7 @@ describe("OnboardingOverlay", () => {
         status: "queued",
         error: null,
       }),
+      paused: [],
       queued: [],
       history: [],
     })
@@ -258,7 +271,12 @@ describe("OnboardingOverlay", () => {
     store.gpu = null
     store.runtimeBusy = false
     store.runtimeMessage = null
-    store.downloadSnapshot = { active: null, queued: [], history: [] }
+    store.downloadSnapshot = {
+      active: null,
+      paused: [],
+      queued: [],
+      history: [],
+    }
     store.blueprints = [
       {
         id: "krea2-turbo",
@@ -795,11 +813,17 @@ describe("OnboardingOverlay", () => {
         jobKey: "runtime:comfyui",
         status: "running",
       }),
+      paused: [],
       queued: [],
       history: [],
     }
     store.cancelDownload.mockImplementation(async () => {
-      store.downloadSnapshot = { active: null, queued: [], history: [] }
+      store.downloadSnapshot = {
+        active: null,
+        paused: [],
+        queued: [],
+        history: [],
+      }
     })
     render(<OnboardingOverlay />)
     expect(
@@ -846,6 +870,7 @@ describe("OnboardingOverlay", () => {
         jobKey: "runtime:comfyui",
         status: "running",
       }),
+      paused: [],
       queued: [],
       history: [],
     }
@@ -885,6 +910,7 @@ describe("OnboardingOverlay", () => {
           jobKey: "runtime:comfyui",
           status: "running",
         }),
+        paused: [],
         queued: [],
         history: [],
       }
@@ -921,6 +947,7 @@ describe("OnboardingOverlay", () => {
           jobKey: "blueprint:krea2-turbo",
           status: "running",
         }),
+        paused: [],
         queued: [],
         history: [],
       }
@@ -944,11 +971,13 @@ describe("OnboardingOverlay", () => {
           jobKey: "blueprint:krea2-turbo",
           status: "running",
         }),
+        paused: [],
         queued: [],
         history: [],
       }
       const afterCancel = {
         active: null,
+        paused: [],
         queued: [],
         history: [
           makeDownloadJob({
@@ -1005,11 +1034,13 @@ describe("OnboardingOverlay", () => {
           jobKey: "blueprint:krea2-turbo",
           status: "running",
         }),
+        paused: [],
         queued: [],
         history: [],
       }
       host.listDownloads.mockResolvedValue({
         active: null,
+        paused: [],
         queued: [],
         history: [
           makeDownloadJob({
@@ -1087,6 +1118,7 @@ describe("OnboardingOverlay", () => {
           jobKey: "runtime:comfyui",
           status: "running",
         }),
+        paused: [],
         queued: [],
         history: [],
       }
@@ -1112,6 +1144,7 @@ describe("OnboardingOverlay", () => {
           jobKey: "blueprint:krea2-turbo",
           status: "running",
         }),
+        paused: [],
         queued: [],
         history: [],
       }
@@ -1545,6 +1578,7 @@ describe("OnboardingOverlay", () => {
     store.runtimeBusy = true
     store.downloadSnapshot = {
       active: null,
+      paused: [],
       queued: [],
       history: [
         {
@@ -1583,6 +1617,7 @@ describe("OnboardingOverlay", () => {
         status: "error",
         error: "bp failed",
       },
+      paused: [],
       queued: [],
       history: [],
     }
@@ -1615,6 +1650,7 @@ describe("OnboardingOverlay", () => {
         status: "error",
         error: "bp failed",
       },
+      paused: [],
       queued: [],
       history: [],
     }
@@ -1652,6 +1688,7 @@ describe("OnboardingOverlay", () => {
         status: "queued",
         error: null,
       }),
+      paused: [],
       queued: [
         makeDownloadJob({ kind: "blueprint", jobKey: "blueprint:other" }),
       ],
@@ -1681,6 +1718,7 @@ describe("OnboardingOverlay", () => {
         status: "queued",
         error: null,
       }),
+      paused: [],
       queued: [makeDownloadJob({ kind: "runtime", jobKey: "runtime:comfyui" })],
       history: [],
     })
@@ -1747,6 +1785,7 @@ describe("OnboardingOverlay", () => {
         status: "running",
         error: null,
       },
+      paused: [],
       queued: [],
       history: [],
     }
@@ -1772,6 +1811,7 @@ describe("OnboardingOverlay", () => {
         status: "running",
         error: null,
       },
+      paused: [],
       queued: [],
       history: [],
     }
@@ -1798,6 +1838,7 @@ describe("OnboardingOverlay", () => {
         status: "running",
         error: null,
       },
+      paused: [],
       queued: [],
       history: [],
     }
@@ -1816,6 +1857,7 @@ describe("OnboardingOverlay", () => {
     })
     store.downloadSnapshot = {
       active: null,
+      paused: [],
       queued: [makeDownloadJob({ kind: "runtime", jobKey: "runtime:comfyui" })],
       history: [],
     }
@@ -1998,6 +2040,41 @@ describe("OnboardingOverlay", () => {
       expect(host.setDataDir).not.toHaveBeenCalled()
     })
 
+    it("shows the chosen drive's free and total space, and warns under 50GB", async () => {
+      const user = userEvent.setup()
+      host.getDataDirInfo.mockResolvedValue({
+        ...customInfo,
+        path: "C:/Users/test/Open Gen Studio",
+        isCustom: false,
+      })
+      host.getDriveSpace.mockResolvedValue({
+        freeBytes: 20 * 1024 ** 3,
+        totalBytes: 256 * 1024 ** 3,
+      })
+      render(<OnboardingOverlay />)
+      await waitForEnabled("Back")
+      await user.click(screen.getByRole("button", { name: "Back" }))
+      expect(
+        await screen.findByText(/20\.00 GB free of 256\.00 GB on this drive/)
+      ).toHaveTextContent("under the 50GB minimum")
+      expect(host.getDriveSpace).toHaveBeenCalledWith(
+        "C:/Users/test/Open Gen Studio"
+      )
+
+      // Plenty of room: the numbers, no warning.
+      host.getDriveSpace.mockResolvedValue({
+        freeBytes: 400 * 1024 ** 3,
+        totalBytes: 1000 * 1024 ** 3,
+      })
+      host.pickDataDir.mockResolvedValueOnce("E:/Models")
+      await user.click(screen.getByRole("button", { name: /Custom location/i }))
+      const roomy = await screen.findByText(
+        /400\.00 GB free of 1000\.00 GB on this drive/
+      )
+      expect(roomy).not.toHaveTextContent("minimum")
+      expect(host.getDriveSpace).toHaveBeenLastCalledWith("E:/Models")
+    })
+
     it("shows the move overlay when moving a custom library back to Default", async () => {
       const user = userEvent.setup()
       const { getDataDirMoveActive, endDataDirMove } =
@@ -2135,6 +2212,7 @@ describe("OnboardingOverlay", () => {
       // The backend moves a failed job out of the active slot into history.
       store.downloadSnapshot = {
         active: null,
+        paused: [],
         queued: [],
         history: [
           {
@@ -2158,6 +2236,7 @@ describe("OnboardingOverlay", () => {
       resumeInstall()
       store.downloadSnapshot = {
         active: null,
+        paused: [],
         queued: [],
         history: [
           {
@@ -2190,6 +2269,7 @@ describe("OnboardingOverlay", () => {
         resumeInstall()
         host.listDownloads.mockResolvedValue({
           active: null,
+          paused: [],
           queued: [],
           history: [],
         })
@@ -2224,6 +2304,7 @@ describe("OnboardingOverlay", () => {
             status: "running",
             error: null,
           },
+          paused: [],
           queued: [],
           history: [],
         } as never)

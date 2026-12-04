@@ -143,6 +143,13 @@ export async function getDataDirInfo(): Promise<DataDirInfo> {
   return commands.getDataDirInfo()
 }
 
+/** Free and total bytes on the drive holding `path` (null where the OS can't say). */
+export async function getDriveSpace(
+  path: string
+): Promise<import("@/lib/generated/bindings").DriveSpaceInfo> {
+  return commands.getDriveSpace(path)
+}
+
 /** Native folder picker for a new data directory via `pick_data_dir`. */
 export async function pickDataDir(): Promise<string | null> {
   return commands.pickDataDir()

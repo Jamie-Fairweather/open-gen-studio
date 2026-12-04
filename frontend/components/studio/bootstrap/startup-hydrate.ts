@@ -24,6 +24,7 @@ import {
   SETTING_FIRST_RUN_COMPLETE,
 } from "@/lib/first-run"
 import { pickDefaultBlueprintId } from "@/lib/blueprint-helpers"
+import { unfinishedJobs } from "@/lib/download-snapshot"
 import { notifyHostError } from "@/lib/host-error"
 import { notifyError, notifyInfo } from "@/lib/notify"
 import { EMPTY_DOWNLOAD_SNAPSHOT } from "@/components/studio/slices/downloads"
@@ -357,21 +358,16 @@ export async function runStartupLoad(
     .then(([rts, snap]) => {
       const s = getStore()
       s.setDownloadSnapshot(snap)
-      const runtimeJob =
-        snap.active?.kind === "runtime" ||
-        snap.queued.some((j) => j.kind === "runtime")
+      const runtimeJob = unfinishedJobs(snap).find((j) => j.kind === "runtime")
       const installingDb = rts.some(
         (r) => r.engine === "comfyui" && r.installState === "installing"
       )
-      const installing = installingDb || runtimeJob
+      const installing = installingDb || runtimeJob != null
       s.setRuntimeBusy(installing)
       if (installing) {
         const ver =
           rts.find((r) => r.engine === "comfyui")?.version?.trim() ||
-          snap.active?.title?.match(/ComfyUI\s+(v[\d.]+)/i)?.[1] ||
-          snap.queued
-            .find((j) => j.kind === "runtime")
-            ?.title?.match(/ComfyUI\s+(v[\d.]+)/i)?.[1] ||
+          runtimeJob?.title?.match(/ComfyUI\s+(v[\d.]+)/i)?.[1] ||
           ""
         s.setRuntimeMessage("Installing ComfyUI in the background…")
         notifyInfo(

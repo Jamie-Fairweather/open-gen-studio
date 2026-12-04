@@ -2,6 +2,7 @@ import type { Dispatch, SetStateAction } from "react"
 import type { StateCreator } from "zustand"
 import { startCatalogInstall } from "@/lib/catalog-install"
 import { getDataDirMoveActive } from "@/lib/data-dir-move"
+import { unfinishedJobs, type UnfinishedLists } from "@/lib/download-snapshot"
 import {
   detectGpu,
   ensureDownload,
@@ -45,18 +46,20 @@ async function comfyInstallVersion(
  */
 export function canAutoStartComfy(
   runtimes: RuntimeInstall[],
-  downloadSnapshot?: {
-    active: { kind: string } | null
-    queued: { kind: string }[]
-  }
+  downloadSnapshot?: UnfinishedLists<{ kind: string }>
 ): boolean {
   const comfy = runtimes.find((r) => r.engine === "comfyui")
   if (!comfy?.installPath?.trim()) return false
   if (comfy.installState !== "installed") return false
   if (comfy.status !== "stopped") return false
   if (comfy.lastStartError) return false
-  if (downloadSnapshot?.active?.kind === "runtime") return false
-  if (downloadSnapshot?.queued.some((j) => j.kind === "runtime")) return false
+  // A paused reinstall still owns the ComfyUI folder.
+  if (
+    downloadSnapshot &&
+    unfinishedJobs(downloadSnapshot).some((j) => j.kind === "runtime")
+  ) {
+    return false
+  }
   return true
 }
 

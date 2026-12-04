@@ -1,4 +1,5 @@
 use rusqlite::{params, OptionalExtension};
+use std::collections::HashMap;
 
 use super::{now_secs, Db, DownloadJobRow, DownloadStatus, DownloadStepRow};
 
@@ -190,6 +191,40 @@ impl Db {
             .map_err(|e| e.to_string())
     }
 
+    /// The steps of every job in `job_ids`, by job id and in step order, read in one query
+    /// (the download snapshot lists dozens of jobs). A job with no steps is left out.
+    pub fn list_download_steps_for_jobs(
+        &self,
+        job_ids: &[&str],
+    ) -> Result<HashMap<String, Vec<DownloadStepRow>>, String> {
+        let mut out: HashMap<String, Vec<DownloadStepRow>> = HashMap::new();
+        if job_ids.is_empty() {
+            return Ok(out);
+        }
+        let placeholders = (1..=job_ids.len())
+            .map(|i| format!("?{i}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let sql = format!(
+            "SELECT id, job_id, idx, step_kind, label, spec_json, status,
+                    bytes_done, bytes_total, error, updated_at
+             FROM download_steps WHERE job_id IN ({placeholders})
+             ORDER BY job_id, idx ASC"
+        );
+        let mut stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(
+                rusqlite::params_from_iter(job_ids.iter()),
+                Self::map_download_step,
+            )
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            let step = row.map_err(|e| e.to_string())?;
+            out.entry(step.job_id.clone()).or_default().push(step);
+        }
+        Ok(out)
+    }
+
     pub fn update_download_job_status(
         &self,
         id: &str,
@@ -325,6 +360,17 @@ impl Db {
             )
             .map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    /// Delete every finished job (done, failed or cancelled) and its steps; returns how many
+    /// jobs went. Queued, running and paused jobs stay.
+    pub fn clear_download_history(&self) -> Result<usize, String> {
+        self.conn
+            .execute(
+                "DELETE FROM download_jobs WHERE status IN ('done', 'error', 'cancelled')",
+                [],
+            )
+            .map_err(|e| e.to_string())
     }
 
     pub fn delete_download_job(&self, id: &str) -> Result<(), String> {

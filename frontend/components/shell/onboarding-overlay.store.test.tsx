@@ -23,6 +23,7 @@ const host = vi.hoisted(() => ({
   >(async () => ({ status: "queued", jobId: "bp-job", message: null })),
   listDownloads: vi.fn(async () => ({
     active: null,
+    paused: [],
     queued: [],
     history: [],
   })),
@@ -146,7 +147,7 @@ beforeEach(() => {
     firstRunComplete: false,
     blueprints: [officialBlueprint(0)],
     runtimes: [readyComfy()],
-    downloadSnapshot: { active: null, queued: [], history: [] },
+    downloadSnapshot: { active: null, paused: [], queued: [], history: [] },
     gpu: null,
   })
 })

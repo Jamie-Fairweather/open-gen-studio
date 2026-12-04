@@ -109,7 +109,7 @@ describe("ImageToPromptPanel", () => {
         jobId: null,
         galleryOpen: false,
       },
-      downloadSnapshot: { active: null, queued: [], history: [] },
+      downloadSnapshot: { active: null, paused: [], queued: [], history: [] },
       detail: null,
       selectedId: null,
       blueprints: [],

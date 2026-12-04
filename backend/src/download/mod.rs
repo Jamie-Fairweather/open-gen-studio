@@ -28,4 +28,4 @@ pub use transfer::{
 };
 // Lets download-manager tests run a real transfer without an app handle.
 #[cfg(test)]
-pub(crate) use transfer::{fetch_to, TransferHooks};
+pub(crate) use transfer::{fetch_to, RetryPolicy, TransferHooks};

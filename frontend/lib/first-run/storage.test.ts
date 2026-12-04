@@ -4,7 +4,30 @@ import {
   planStorageConfirm,
   sameDataDirPath,
   storageChoiceFromInfo,
+  storageSpaceSummary,
 } from "./storage"
+
+describe("storageSpaceSummary", () => {
+  const gb = 1024 ** 3
+  it("says free and total space, and flags under 50 GB", () => {
+    expect(
+      storageSpaceSummary({ freeBytes: 120 * gb, totalBytes: 500 * gb })
+    ).toEqual({ text: "120.00 GB free of 500.00 GB", low: false })
+    expect(
+      storageSpaceSummary({ freeBytes: 49 * gb, totalBytes: 256 * gb })
+    ).toEqual({ text: "49.00 GB free of 256.00 GB", low: true })
+    expect(
+      storageSpaceSummary({ freeBytes: 50 * gb, totalBytes: null })
+    ).toEqual({ text: "50.00 GB free", low: false })
+  })
+
+  it("shows nothing when the OS can't say", () => {
+    expect(storageSpaceSummary(null)).toBeNull()
+    expect(
+      storageSpaceSummary({ freeBytes: null, totalBytes: 500 * gb })
+    ).toBeNull()
+  })
+})
 
 function info(partial: Partial<DataDirInfo> = {}): DataDirInfo {
   return {

@@ -192,7 +192,7 @@ describe("app pages", () => {
       setEditBlueprintId: vi.fn(),
       refreshBlueprints: vi.fn(),
       setModelsOpen: vi.fn(),
-      downloadSnapshot: { active: null, queued: [], history: [] },
+      downloadSnapshot: { active: null, paused: [], queued: [], history: [] },
       downloadSpeedBps: 0,
       runtimeMessage: "rt",
       hasHfToken: false,
@@ -290,7 +290,9 @@ describe("app pages", () => {
         active: {
           kind: "runtime",
           steps: [{ status: "running", stepKind: "git" }],
+          providers: ["huggingFace", "civitAi"],
         },
+        paused: [],
         queued: [],
         history: [],
       },
@@ -298,7 +300,9 @@ describe("app pages", () => {
       hasCivitaiToken: false,
     })
     const d1 = render(<DownloadsPage />)
-    expect(d1.getByText(/Add API keys/i)).toBeInTheDocument()
+    expect(
+      d1.getByText(/Add your Hugging Face and CivitAI keys/i)
+    ).toBeInTheDocument()
     await userEvent.click(d1.getByText("Open Settings"))
     expect(state.navigateTab).toHaveBeenCalledWith("settings")
     await userEvent.click(d1.getByText(/Don't tell me again/i))
@@ -310,8 +314,10 @@ describe("app pages", () => {
       downloadSnapshot: {
         active: {
           kind: "runtime",
-          steps: [{ status: "paused", stepKind: "git" }],
+          steps: [{ status: "running", stepKind: "git" }],
+          providers: ["huggingFace"],
         },
+        paused: [{ kind: "lora", steps: [], providers: ["civitAi"] }],
         queued: [],
         history: [],
       },
@@ -321,24 +327,28 @@ describe("app pages", () => {
     } catch {
       /* ignore */
     }
+    // A paused CivitAI download still needs the key it doesn't have.
     const d1b = render(<DownloadsPage />)
-    expect(d1b.getByText(/Add API keys/i)).toBeInTheDocument()
+    expect(d1b.getByText(/Add your CivitAI key/i)).toBeInTheDocument()
     d1b.unmount()
 
+    // Skipped CivitAI, but nothing queued comes from it: no nagging.
     Object.assign(state, {
       hasHfToken: true,
-      hasCivitaiToken: true,
+      hasCivitaiToken: false,
       downloadSnapshot: {
         active: {
           kind: "runtime",
           steps: [{ status: "running", stepKind: "http" }],
+          providers: ["huggingFace"],
         },
+        paused: [],
         queued: [],
-        history: [],
+        history: [{ kind: "lora", steps: [], providers: ["civitAi"] }],
       },
     })
     const d1c = render(<DownloadsPage />)
-    expect(d1c.queryByText(/Add API keys/i)).toBeNull()
+    expect(d1c.queryByText(/Add your/i)).toBeNull()
     d1c.unmount()
 
     Object.assign(state, {

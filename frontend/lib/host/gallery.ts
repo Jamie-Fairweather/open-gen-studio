@@ -91,6 +91,7 @@ function readRecipe(item: GalleryItem): GalleryRecipe | null {
         typeof meta.sourceId === "string" && meta.sourceId.trim()
           ? meta.sourceId
           : null,
+      backgroundRemoved: meta.backgroundRemoved === true,
     })
   } catch {
     return null

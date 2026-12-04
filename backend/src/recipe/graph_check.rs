@@ -1,5 +1,5 @@
-//! Test-only structural check for compiled Comfy API graphs (Generate's recipes and the
-//! Prompt Tools text graphs).
+//! Test-only structural check for compiled Comfy API graphs (Generate's recipes, the
+//! Prompt Tools text graphs, and the Select by name and Remove background graphs).
 //!
 //! ComfyUI rejects a prompt whose links point at a missing node or output, and a link
 //! into the wrong kind of input (a CLIP into `model`) fails at run time. This check
@@ -28,6 +28,8 @@ const STYLE_MODEL: &str = "STYLE_MODEL";
 const IPADAPTER: &str = "IPADAPTER";
 const POSE_KEYPOINT: &str = "POSE_KEYPOINT";
 const STRING: &str = "STRING";
+/// `WeVisOneDetect`'s boxes output (`io.BoundingBox`).
+const BOUNDING_BOX: &str = "BOUNDING_BOX";
 /// A link input that takes any type (`*` in ComfyUI), such as PreviewAny's `source`.
 const ANY: &str = "*";
 
@@ -42,8 +44,8 @@ pub(crate) struct NodeSpec {
     pub(crate) optional_links: &'static [(&'static str, &'static str)],
 }
 
-/// Outputs and link inputs of each node class the recipe compiler and Prompt Tools emit
-/// (ComfyUI core, Ultimate SD Upscale, SUPIR, the ControlNet preprocessors and
+/// Outputs and link inputs of each node class the recipe compiler, Prompt Tools and the
+/// Select by name graphs emit (ComfyUI core, Ultimate SD Upscale, SUPIR, the ControlNet preprocessors and
 /// IP-Adapter). `None` = a class this check doesn't know yet: add it here when a compiler
 /// starts emitting it.
 pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
@@ -185,6 +187,16 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         "MaskComposite" => spec(&[MASK], &[("destination", MASK), ("source", MASK)]),
         "GrowMask" | "CropMask" => spec(&[MASK], &[("mask", MASK)]),
         "MaskToImage" => spec(&[IMAGE], &[("mask", MASK)]),
+        "InvertMask" => spec(&[MASK], &[("mask", MASK)]),
+        // Stores `1 - alpha` as the picture's alpha channel.
+        "JoinImageWithAlpha" => spec(&[IMAGE], &[("image", IMAGE), ("alpha", MASK)]),
+        // Select by name: masks, boxes, points (JSON) and the raw answer. `bboxes` is only for
+        // its `visual_prompt` task; nothing wires it.
+        "WeVisOneDetect" => Some(NodeSpec {
+            outputs: &[MASK, BOUNDING_BOX, STRING, STRING],
+            links: &[("clip", CLIP), ("image", IMAGE)],
+            optional_links: &[("bboxes", BOUNDING_BOX)],
+        }),
         "ImageToMask" => spec(&[MASK], &[("image", IMAGE)]),
         "VAEEncode" => spec(&[LATENT], &[("pixels", IMAGE), ("vae", VAE)]),
         "VAEDecode" => spec(&[IMAGE], &[("samples", LATENT), ("vae", VAE)]),

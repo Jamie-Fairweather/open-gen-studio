@@ -6,6 +6,7 @@ import {
   OUTPAINT_FEATHER_DEFAULT,
   OUTPAINT_FEATHER_MAX,
   OUTPAINT_PAD_MAX,
+  addGreyToPaint,
   clampOutpaint,
   greyToPaint,
   hasPaint,
@@ -92,5 +93,26 @@ describe("mask pixels", () => {
 
     invertPaint(back, color)
     expect(Array.from(back)).toEqual([244, 63, 94, 255, 244, 63, 94, 127])
+  })
+
+  it("adds a selection to the strokes, keeping the more painted of each pixel", () => {
+    const color = [244, 63, 94] as const
+    // Painted: nothing, fully, half.
+    const strokes = new Uint8ClampedArray([
+      0, 0, 0, 0, 244, 63, 94, 255, 244, 63, 94, 128,
+    ])
+    // Selected (grey): fully, not at all, a little.
+    const grey = new Uint8ClampedArray([
+      255, 255, 255, 255, 0, 0, 0, 255, 40, 40, 40, 255,
+    ])
+    expect(addGreyToPaint(strokes, grey, color)).toBe(true)
+    expect(Array.from(strokes)).toEqual([
+      244, 63, 94, 255, 244, 63, 94, 255, 244, 63, 94, 128,
+    ])
+
+    // A selection of nothing paints nothing and wipes nothing.
+    const kept = new Uint8ClampedArray([244, 63, 94, 200])
+    expect(addGreyToPaint(kept, new Uint8ClampedArray(4), color)).toBe(false)
+    expect(Array.from(kept)).toEqual([244, 63, 94, 200])
   })
 })

@@ -270,3 +270,9 @@ export {
 } from "./host/upscale"
 
 export { listControlModels, listCustomNodes } from "./host/control-models"
+
+export {
+  removeBackground,
+  segmentationModel,
+  selectMaskByName,
+} from "./host/segment"

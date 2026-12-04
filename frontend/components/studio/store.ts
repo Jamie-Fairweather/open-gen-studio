@@ -9,6 +9,7 @@ import { createGallerySlice } from "./slices/gallery"
 import { createDownloadsSlice } from "./slices/downloads"
 import { createRuntimeSlice } from "./slices/runtime"
 import { createRefineSlice } from "./slices/refine"
+import { createSegmentSlice } from "./slices/segment"
 import { createSettingsSlice } from "./slices/settings"
 import { createStyleReferenceSlice } from "./slices/style-reference"
 import { createToolsSlice } from "./slices/tools"
@@ -27,6 +28,7 @@ export const useStudioStore = create<StudioStore>()((...a) => ({
   ...createDownloadsSlice(...a),
   ...createRuntimeSlice(...a),
   ...createRefineSlice(...a),
+  ...createSegmentSlice(...a),
   ...createSettingsSlice(...a),
   ...createToolsSlice(...a),
   ...createUiSlice(...a),

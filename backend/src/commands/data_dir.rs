@@ -266,6 +266,12 @@ fn pause_and_drain(
         WorkerProbe::new("image upscaling", || {
             host.running_job_kind() != Some(JobKind::Upscale)
         }),
+        WorkerProbe::new("Select by name", || {
+            host.running_job_kind() != Some(JobKind::SelectMask)
+        }),
+        WorkerProbe::new("background removal", || {
+            host.running_job_kind() != Some(JobKind::RemoveBackground)
+        }),
         WorkerProbe::new("ComfyUI start-up", || !host.comfy_starting()),
     ];
     let drained = relocating::drain(&mut probes, drain_timeout, DRAIN_POLL);

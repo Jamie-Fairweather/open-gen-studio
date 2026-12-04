@@ -70,6 +70,10 @@ vi.mock("@/components/jobs/job-queue-expand-dialog", () => ({
 vi.mock("@/components/studio/studio-upscale-dialog", () => ({
   StudioUpscaleDialog: () => <div>upscale-dialog</div>,
 }))
+// Its own test covers it (studio-mask-editor-dialog.test.tsx).
+vi.mock("@/components/studio/studio-mask-editor-dialog", () => ({
+  StudioMaskEditorDialog: () => null,
+}))
 vi.mock("@/components/catalog", () => ({
   BlueprintPickerDialog: (p: {
     onInstall: (id: string) => void

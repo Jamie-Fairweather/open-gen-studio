@@ -22,25 +22,26 @@ use tauri::{AppHandle, Manager};
 /// File name stem of an upscaled image whose source names no Blueprint.
 const UPSCALED_STEM: &str = "upscaled";
 
-/// The parts of a gallery image's record an Upscale job reads. Rows older builds saved may
-/// miss any field, so each one is read on its own and a missing one reads as empty.
+/// The parts of a gallery image's record an Upscale (or Remove background) job reads. Rows
+/// older builds saved may miss any field, so each one is read on its own and a missing one
+/// reads as empty.
 #[derive(Debug, Default, PartialEq)]
-struct SourceRecord {
-    blueprint_id: String,
-    blueprint_name: String,
+pub(super) struct SourceRecord {
+    pub(super) blueprint_id: String,
+    pub(super) blueprint_name: String,
     /// The row's own media kind (`GalleryItem::category`), which the DB works out from its
     /// record or, failing that, its file type.
-    category: MediaCategory,
-    runtime: String,
-    prompt: String,
-    values: HashMap<String, Value>,
+    pub(super) category: MediaCategory,
+    pub(super) runtime: String,
+    pub(super) prompt: String,
+    pub(super) values: HashMap<String, Value>,
     /// The main model's hash ([`GalleryMetadata::model_sha256`]); the upscaled image keeps it.
-    model_sha256: Option<String>,
+    pub(super) model_sha256: Option<String>,
 }
 
 impl SourceRecord {
     /// The record of gallery row `item`.
-    fn of(item: &GalleryItem) -> Self {
+    pub(super) fn of(item: &GalleryItem) -> Self {
         Self {
             category: item.category,
             ..Self::read(&item.metadata_json)
@@ -151,6 +152,7 @@ impl SourceRecord {
             values: values.clone().into(),
             batch: None,
             source_id: Some(source_id.to_string()),
+            background_removed: false,
             model_sha256: self.model_sha256.clone(),
         }
     }

@@ -1,18 +1,18 @@
-//! Image staging for Prompt Tools, Upscale jobs, and img2img ("Vary"), inpaint and
-//! ControlNet generates.
+//! Image staging for Prompt Tools, Upscale jobs, Select by name and Remove background jobs,
+//! and img2img ("Vary"), inpaint and ControlNet generates.
 //!
 //! Two kinds of copies exist, and neither is kept for long (they can be personal photos):
 //! - An *upload* (`{library}/prompt-tools/upload_*`): an image the user dropped, pasted or
-//!   picked from disk (or an inpaint mask they painted), saved so the panel (Image to Prompt,
-//!   or the Studio's start or control image) can show it and run on it. It is deleted when
-//!   the panel lets go of it ([`discard_upload`]) and at launch ([`sweep`]), unless a job in
-//!   the queue still reads it or the saved Studio session still shows it (the Vary start
-//!   image and its mask, which are kept across a restart).
+//!   picked from disk (or an inpaint mask they painted, or one Select by name made), saved so
+//!   the panel (Image to Prompt, or the Studio's start or control image) can show it and run
+//!   on it. It is deleted when the panel lets go of it ([`discard_upload`]) and at launch
+//!   ([`sweep`]), unless a job in the queue still reads it or the saved Studio session still
+//!   shows it (the Vary start image and its mask, which are kept across a restart).
 //! - A *staged input* (`ComfyUI/input/oga_prompt_*`, `oga_upscale_*` for an Upscale job,
 //!   `oga_img2img_*` for a Vary, `oga_mask_*` for an inpaint mask, `oga_control_*` for a
-//!   ControlNet image, or `oga_style_*` for a style reference picture): the copy ComfyUI
-//!   loads for one run. [`StagedInput`] deletes it when
-//!   the run ends, whatever the outcome.
+//!   ControlNet image, `oga_style_*` for a style reference picture, or `oga_segment_*` for
+//!   Select by name and Remove background): the copy ComfyUI loads for one run.
+//!   [`StagedInput`] deletes it when the run ends, whatever the outcome.
 //!
 //! Only PNG, JPEG and WebP are accepted, decided from the bytes rather than the file name
 //! ([`crate::image_bytes`]).
@@ -49,14 +49,18 @@ const CONTROLNET_STAGED_PREFIX: &str = "oga_control_";
 const MASK_STAGED_PREFIX: &str = "oga_mask_";
 /// File name prefix of a style reference picture staged in ComfyUI's input folder.
 const STYLE_STAGED_PREFIX: &str = "oga_style_";
+/// File name prefix of a Select by name or Remove background picture staged in ComfyUI's
+/// input folder.
+const SEGMENT_STAGED_PREFIX: &str = "oga_segment_";
 /// Every staged-input prefix, for the leftover sweep.
-const STAGED_PREFIXES: [&str; 6] = [
+const STAGED_PREFIXES: [&str; 7] = [
     STAGED_PREFIX,
     UPSCALE_STAGED_PREFIX,
     IMG2IMG_STAGED_PREFIX,
     CONTROLNET_STAGED_PREFIX,
     MASK_STAGED_PREFIX,
     STYLE_STAGED_PREFIX,
+    SEGMENT_STAGED_PREFIX,
 ];
 
 /// Image paths in a generate's values that a queued job reads (JSON pointers under
@@ -176,6 +180,20 @@ pub(crate) fn stage_controlnet_input(
 pub(crate) fn stage_style_input(app: &AppHandle, image_path: &Path) -> Result<StagedInput, String> {
     let input_dir = comfy_input_dir(app)?;
     stage_into(image_path, &input_dir, STYLE_STAGED_PREFIX, None)
+}
+
+/// Copy `image_path` into ComfyUI's input folder for one Select by name or Remove
+/// background run, at full size: the mask must line up with the picture pixel for pixel,
+/// and the cut-out keeps the picture's size.
+///
+/// # Errors
+/// When the image is missing, isn't a PNG, JPEG or WebP image, or can't be written.
+pub(crate) fn stage_segment_input(
+    app: &AppHandle,
+    image_path: &Path,
+) -> Result<StagedInput, String> {
+    let input_dir = comfy_input_dir(app)?;
+    stage_into(image_path, &input_dir, SEGMENT_STAGED_PREFIX, None)
 }
 
 /// Copy the inpaint mask at `mask_path` into ComfyUI's input folder for one run, as a grey
@@ -426,19 +444,22 @@ fn path_key(path: &Path) -> String {
 }
 
 /// Image paths that jobs in the queue (waiting, running or paused) will read: a Prompt Tools
-/// job's `imagePath`, and a generate's Vary start image (`values.img2img.path`), inpaint mask
-/// (`values.img2img.maskPath`) and ControlNet control image (`values.controlnet.path`).
+/// or Select by name job's `imagePath`, and a generate's Vary start image
+/// (`values.img2img.path`), inpaint mask (`values.img2img.maskPath`) and ControlNet control
+/// image (`values.controlnet.path`). Upscale and Remove background read gallery images only.
 fn paths_in_use(jobs: &[Job]) -> HashSet<String> {
     jobs.iter()
         .filter_map(|job| {
             let params = serde_json::from_str::<serde_json::Value>(&job.params_json).ok()?;
             Some(match job.kind {
-                JobKind::PromptTools => vec![params.get("imagePath").cloned()],
+                JobKind::PromptTools | JobKind::SelectMask => {
+                    vec![params.get("imagePath").cloned()]
+                }
                 JobKind::Generate => GENERATE_IMAGE_FIELDS
                     .iter()
                     .map(|field| params.get("values")?.pointer(field).cloned())
                     .collect(),
-                JobKind::Upscale => Vec::new(),
+                JobKind::Upscale | JobKind::RemoveBackground => Vec::new(),
             })
         })
         .flatten()
@@ -762,6 +783,13 @@ mod tests {
             styled,
         ]);
         assert!(unused_uploads(&dir, &in_use).is_empty());
+        // A queued Select by name keeps the picture it masks; a Remove background reads a
+        // gallery image, never an upload.
+        let in_use = paths_in_use(&[
+            job(JobKind::SelectMask, &kept.display().to_string()),
+            job(JobKind::RemoveBackground, &old.display().to_string()),
+        ]);
+        assert_eq!(unused_uploads(&dir, &in_use), vec![old.clone()]);
         // An upload-looking name outside the folder is not ours.
         let elsewhere = dir.join("sub").join(old.file_name().unwrap());
         assert!(!is_upload(&dir, &elsewhere));

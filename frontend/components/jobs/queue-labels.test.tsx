@@ -30,6 +30,8 @@ describe("queue-labels", () => {
     expect(kindLabel("generate")).toBe("Generate")
     expect(kindLabel("prompt-tools")).toBe("Prompt Tools")
     expect(kindLabel("upscale")).toBe("Upscale")
+    expect(kindLabel("select-mask")).toBe("Select by name")
+    expect(kindLabel("remove-background")).toBe("Remove background")
     expect(kindLabel("other")).toBe("other")
   })
 

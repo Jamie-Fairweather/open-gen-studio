@@ -214,6 +214,34 @@ pub(super) struct ComfyRun {
     images: Vec<ComfyImageRef>,
 }
 
+impl ComfyRun {
+    /// The bytes of the first image ComfyUI made, read through `/view` into the job's own
+    /// file under `tmp/` (wiped at launch) and deleted from there again. ComfyUI's copy stays
+    /// until [`Self::discard_outputs`] or [`save_run_images`]: for a result that is checked
+    /// before it is saved, or that is not a gallery image at all (Select by name's mask).
+    pub(super) fn first_image_bytes(&self, run: &JobRun) -> Result<Vec<u8>, String> {
+        let image = self
+            .images
+            .first()
+            .ok_or("Comfy finished but returned no images")?;
+        let dest = crate::app_paths::app_data_dir(run.app)?
+            .join("tmp")
+            .join(format!("{}_result.png", run.job.id));
+        download_view(self.port, image, &dest)?;
+        let bytes = fs::read(&dest).map_err(|e| e.to_string());
+        let _ = fs::remove_file(&dest);
+        bytes
+    }
+
+    /// Delete ComfyUI's copies of every image this run made, for a result that is not saved
+    /// to the gallery.
+    pub(super) fn discard_outputs(&self, runtime: &RuntimeInstall) {
+        for image in &self.images {
+            remove_comfy_output(runtime, image);
+        }
+    }
+}
+
 /// Full generate pipeline (blocking) - the GPU worker calls it through the job runner.
 /// Returns `Err("cancelled")` soon after `cancel` is set, and saves no image after that.
 /// `batch` is where the job sits in its batch; each saved image records it.
@@ -308,6 +336,7 @@ pub fn run_generate(
         values: values.clone().into(),
         batch: batch.cloned(),
         source_id: source_id.clone(),
+        background_removed: false,
         model_sha256: model_sha256.clone(),
     })
 }
@@ -360,10 +389,11 @@ pub(super) fn run_workflow(run: &JobRun, workflow: &Value) -> Result<ComfyRun, S
     .emit(app);
 
     let prompt_id = queue_prompt(port, workflow, &client_id)?;
-    let running = if job.kind == JobKind::Upscale {
-        "Upscaling…"
-    } else {
-        "Generating…"
+    let running = match job.kind {
+        JobKind::Upscale => "Upscaling…",
+        JobKind::SelectMask => "Selecting…",
+        JobKind::RemoveBackground => "Removing the background…",
+        JobKind::Generate | JobKind::PromptTools => "Generating…",
     };
     let _ = JobProgress::new(&job.id, job.kind, JobStage::Run, running).emit(app);
 

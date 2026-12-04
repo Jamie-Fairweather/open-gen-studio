@@ -54,9 +54,16 @@ function PromptText({ label, text }: { label: string; text: string }) {
   )
 }
 
+/** How the "Made from" row names each way an image is made from another. */
+const MADE_BY_LABEL: Record<ImageSource["madeBy"], string> = {
+  upscale: "Upscale",
+  vary: "Vary",
+  "remove-background": "Remove background",
+}
+
 /**
  * The "Made from" row: a link that shows the source image, and whether this image is an
- * Upscale or a Vary of it.
+ * Upscale, a Vary or a Remove background of it.
  */
 function SourceRow({
   source,
@@ -65,7 +72,7 @@ function SourceRow({
   source: ImageSource
   onShow: (id: string) => void
 }) {
-  const how = source.madeBy === "vary" ? "Vary" : "Upscale"
+  const how = MADE_BY_LABEL[source.madeBy]
   return (
     <div className="contents">
       <dt className="text-muted-foreground">Made from</dt>

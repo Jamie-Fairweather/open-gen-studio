@@ -116,6 +116,14 @@ describe("ImageInfoPanel", () => {
     )
     expect(screen.getByText("by Vary")).toBeInTheDocument()
 
+    rerender(
+      <ImageInfoPanel
+        info={{ ...info, source: { id: "g3", madeBy: "remove-background" } }}
+        onShowSource={onShowSource}
+      />
+    )
+    expect(screen.getByText("by Remove background")).toBeInTheDocument()
+
     // Made from scratch, or nowhere to jump to: no link.
     rerender(<ImageInfoPanel info={info} onShowSource={onShowSource} />)
     expect(screen.queryByText("Made from")).toBeNull()

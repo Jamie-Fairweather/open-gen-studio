@@ -11,6 +11,7 @@ mod img2img;
 mod inpaint;
 mod lora;
 mod profile;
+pub mod segment;
 mod style_reference;
 mod upscale_tail;
 mod values;

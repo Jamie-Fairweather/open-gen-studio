@@ -1,14 +1,31 @@
 import type { Announcements, ScreenReaderInstructions } from "@dnd-kit/core"
-import { ScalingIcon, SparklesIcon, WandSparklesIcon } from "lucide-react"
+import {
+  ScissorsIcon,
+  ScalingIcon,
+  SparklesIcon,
+  SquareDashedMousePointerIcon,
+  WandSparklesIcon,
+} from "lucide-react"
 import type { JobQueueItem } from "@/lib/host"
 
-/** Tiny icon telling generate, upscale and Prompt Tools jobs apart. */
+/**
+ * Tiny icon telling generate, upscale, Prompt Tools, Select by name and Remove
+ * background jobs apart.
+ */
 export function KindGlyph({ kind }: { kind: string }) {
   if (kind === "generate") {
     return <SparklesIcon className="size-3 text-muted-foreground" />
   }
   if (kind === "upscale") {
     return <ScalingIcon className="size-3 text-muted-foreground" />
+  }
+  if (kind === "select-mask") {
+    return (
+      <SquareDashedMousePointerIcon className="size-3 text-muted-foreground" />
+    )
+  }
+  if (kind === "remove-background") {
+    return <ScissorsIcon className="size-3 text-muted-foreground" />
   }
   return <WandSparklesIcon className="size-3 text-muted-foreground" />
 }
@@ -18,6 +35,8 @@ export function kindLabel(kind: string): string {
   if (kind === "generate") return "Generate"
   if (kind === "upscale") return "Upscale"
   if (kind === "prompt-tools") return "Prompt Tools"
+  if (kind === "select-mask") return "Select by name"
+  if (kind === "remove-background") return "Remove background"
   return kind
 }
 

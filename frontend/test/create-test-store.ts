@@ -6,6 +6,7 @@ import { createGallerySlice } from "@/components/studio/slices/gallery"
 import { createGenerationSlice } from "@/components/studio/slices/generation"
 import { createRefineSlice } from "@/components/studio/slices/refine"
 import { createRuntimeSlice } from "@/components/studio/slices/runtime"
+import { createSegmentSlice } from "@/components/studio/slices/segment"
 import { createSettingsSlice } from "@/components/studio/slices/settings"
 import { createStyleReferenceSlice } from "@/components/studio/slices/style-reference"
 import { createToolsSlice } from "@/components/studio/slices/tools"
@@ -23,6 +24,7 @@ export function createTestStudioStore() {
     ...createDownloadsSlice(...a),
     ...createRuntimeSlice(...a),
     ...createRefineSlice(...a),
+    ...createSegmentSlice(...a),
     ...createSettingsSlice(...a),
     ...createToolsSlice(...a),
     ...createUiSlice(...a),

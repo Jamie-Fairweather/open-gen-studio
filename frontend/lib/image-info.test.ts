@@ -90,6 +90,17 @@ describe("imageInfo", () => {
     expect(
       sourceOf("v1", { img2img: { path: "a.png", sourceId: "g1" } })
     ).toEqual({ id: "v1", madeBy: "upscale" })
+    // A Remove background says so in its record, whatever its copied values hold.
+    expect(
+      imageInfo(
+        makeGalleryRecipe({
+          sourceId: "g1",
+          backgroundRemoved: true,
+          values: { img2img: { path: "a.png", sourceId: "g1" } },
+        }),
+        []
+      ).source
+    ).toEqual({ id: "g1", madeBy: "remove-background" })
     // It is a link, not a setting: not in the rows or Copy all.
     const info = imageInfo(makeGalleryRecipe({ sourceId: "g1" }), [])
     expect(imageInfoRows(info)).toEqual([])

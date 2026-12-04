@@ -1,5 +1,5 @@
-//! The job runner: runs one GPU job for the worker (generate, upscale or Prompt Tools) and records how
-//! it ended. A panic is caught here and always ends the running job as failed, so it can't
+//! The job runner: runs one GPU job for the worker (generate, upscale, Prompt Tools, Select
+//! by name or Remove background) and records how it ended. A panic is caught here and always ends the running job as failed, so it can't
 //! kill the worker or leave the job "running".
 
 use super::control::{emit_history_changed, installed_runtime, CANCELLED_BY_USER};
@@ -8,9 +8,10 @@ use crate::commands::AppState;
 use crate::db::JobKind;
 use crate::db::{Db, Job, JobStatus, Transition};
 use crate::download;
-use crate::generate::{self, GenerateOutput};
+use crate::generate::{self, GenerateOutput, SelectMaskOutcome};
 use crate::ipc::{
-    GenerateParams, JobProgress, JobStage, JobStopRequest, JobUpdated, UpscaleImageParams,
+    GenerateParams, JobProgress, JobStage, JobStopRequest, JobUpdated, RemoveBackgroundParams,
+    SelectMaskParams, UpscaleImageParams,
 };
 use crate::prompt_tools::{self, PromptToolsResult, RunImageToPromptArgs, RunPromptEnhanceArgs};
 use serde_json::Value;
@@ -22,11 +23,13 @@ use tauri_specta::Event;
 
 /// What a finished run produced.
 pub(super) enum JobOutput {
-    /// Generate or upscale: the gallery rows it saved (and a note when part of a batch is
-    /// missing).
+    /// Generate, upscale or Remove background: the gallery rows it saved (and a note when
+    /// part of a batch is missing).
     Images(GenerateOutput),
     /// Prompt Tools: the prompt it wrote.
     Prompt(PromptToolsResult),
+    /// Select by name: the mask it made, or that nothing matched.
+    Mask(SelectMaskOutcome),
 }
 
 /// How a run ended, which decides the job's final status. The worker records it; Pause and
@@ -155,7 +158,11 @@ pub(super) fn run(app: &AppHandle, job: &Job, cancel: &CancelToken) {
     };
     let ending = ending(result, cancel.request());
     finish(app, job, ending);
-    if matches!(job.kind, JobKind::Generate | JobKind::Upscale) {
+    // Live previews, and the result a Select by name or Remove background run checks first.
+    if matches!(
+        job.kind,
+        JobKind::Generate | JobKind::Upscale | JobKind::SelectMask | JobKind::RemoveBackground
+    ) {
         generate::cleanup_job_previews(app, &job.id);
     }
 }
@@ -219,11 +226,37 @@ fn dispatch(app: &AppHandle, job: &Job, cancel: &CancelToken) -> Result<JobOutpu
             }
             Err("Prompt Tools job has unrecognized params".into())
         }
+        JobKind::SelectMask => {
+            let params = SelectMaskParams::parse(&job.params_json)?;
+            generate::run_select_mask(
+                app,
+                &state.db,
+                &state.processes,
+                cancel,
+                job,
+                &params,
+                &runtime,
+            )
+            .map(JobOutput::Mask)
+        }
+        JobKind::RemoveBackground => {
+            let params = RemoveBackgroundParams::parse(&job.params_json)?;
+            generate::run_remove_background(
+                app,
+                &state.db,
+                &state.processes,
+                cancel,
+                job,
+                &params,
+                &runtime,
+            )
+            .map(JobOutput::Images)
+        }
     }
 }
 
 /// Record the ending and send the one final event for it: "done" (with the Prompt Tools
-/// result), "error", "paused" or "cancelled". Pause and Cancel only sent "pausing" /
+/// result, or Select by name's mask), "error", "paused" or "cancelled". Pause and Cancel only sent "pausing" /
 /// "cancelling"; this is where the job really stopped.
 fn finish(app: &AppHandle, job: &Job, ending: Ending<JobOutput>) {
     let state = app.state::<AppState>();
@@ -263,6 +296,10 @@ fn finish(app: &AppHandle, job: &Job, ending: Ending<JobOutput>) {
                 ..JobProgress::new(&job.id, job.kind, JobStage::Done, message)
             }
         }
+        Ending::Completed(JobOutput::Mask(outcome)) => JobProgress {
+            mask_path: outcome.mask_path,
+            ..JobProgress::new(&job.id, job.kind, JobStage::Done, outcome.message)
+        },
         Ending::Failed(err) => {
             log::error!("{} job {} failed: {err}", job.kind.as_str(), job.id);
             JobProgress::new(&job.id, job.kind, JobStage::Error, err)

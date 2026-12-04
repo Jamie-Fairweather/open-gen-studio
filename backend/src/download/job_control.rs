@@ -18,6 +18,7 @@ use std::io;
 use std::process::{Command, ExitStatus, Output};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, LazyLock};
+use std::time::Duration;
 
 /// What a job has been asked to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -214,6 +215,16 @@ pub fn run_status(cmd: &mut Command) -> io::Result<ExitStatus> {
 pub fn run_output(cmd: &mut Command) -> io::Result<Output> {
     let control = current_control();
     process_cmd::output_until(cmd, &|| control.stop_requested())
+}
+
+/// [`run_output`] that also kills `cmd` once `timeout` has passed.
+///
+/// # Errors
+/// A spawn / wait failure, [`io::ErrorKind::TimedOut`] once `timeout` has passed, or
+/// [`io::ErrorKind::Interrupted`] when the job was stopped.
+pub fn run_output_timed(cmd: &mut Command, timeout: Duration) -> io::Result<Output> {
+    let control = current_control();
+    process_cmd::output_until_timed(cmd, timeout, &|| control.stop_requested())
 }
 
 /// Pause transfers and installs running outside the download manager (data-folder move).

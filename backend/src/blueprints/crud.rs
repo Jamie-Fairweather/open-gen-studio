@@ -126,7 +126,11 @@ pub(crate) struct Located {
     pub(crate) source: &'static str,
 }
 
-fn locate(app: &AppHandle, blueprint_id: &str) -> Result<Located, String> {
+/// Find a Blueprint by list id (see [`locate_in`]) in the app's Mine and Official folders.
+///
+/// # Errors
+/// The id is invalid, or no folder holds a valid manifest for it.
+pub(crate) fn locate(app: &AppHandle, blueprint_id: &str) -> Result<Located, String> {
     let user = user_dir(app).ok();
     let official = official_dir(app).ok();
     locate_in(user.as_deref(), official.as_deref(), blueprint_id)
@@ -268,7 +272,7 @@ pub fn save_user_blueprint(
 
     // Editing replaces only these keys; anything else in the saved manifest (hand-added
     // fields) is kept by `write_manifest`.
-    let mut manifest = serde_json::json!({
+    let manifest = serde_json::json!({
         "id": id,
         "name": name.trim(),
         "category": if category.trim().is_empty() { "image" } else { category.trim() },
@@ -282,9 +286,6 @@ pub fn save_user_blueprint(
         "defaults": defaults,
         "models": models,
     });
-    if create_new {
-        manifest["customNodes"] = serde_json::json!([]);
-    }
     user_packs::write_manifest("Blueprint", &dir, &manifest, create_new)?;
 
     // Remove legacy workflow file if present from an older save.

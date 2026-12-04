@@ -12,7 +12,6 @@ pub(crate) use cache::{
 };
 #[allow(unused_imports)]
 pub use cache::{forget_failed_size_probes, load_probe_caches};
-pub(crate) use crud::load_manifest;
 #[cfg(test)]
 pub(crate) use crud::read_manifest;
 #[allow(unused_imports)]
@@ -20,8 +19,9 @@ pub use crud::{
     clear_user_blueprint_thumbnail, delete_user_blueprint, get_detail, save_user_blueprint,
     set_user_blueprint_thumbnail,
 };
+pub(crate) use crud::{load_manifest, locate};
 pub(crate) use install::format_bytes;
-pub(crate) use install::install_custom_nodes;
+pub(crate) use install::{checked_custom_nodes, install_custom_nodes};
 pub(crate) use install::{model_dest, model_is_ready};
 pub(crate) use list::{download_files, pack_files};
 #[allow(unused_imports)]

@@ -158,7 +158,7 @@ Blueprint
 ├── Sampler / scheduler + defaults
 ├── Capabilities      (negative, loras, controlnet, …)
 ├── Runtime           (engine + constraints)
-├── customNodes[]     (optional)
+├── customNodes[]     (optional, Official only: name + https repo + pinned commit)
 ├── Documentation / thumbnail / examples
 └── Tests             (compile smoke tests in Rust)
 ```

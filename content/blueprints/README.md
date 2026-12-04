@@ -82,9 +82,9 @@ No `workflow.api.json`. No `controls[]`. At generate time the app compiles a Com
 
 | `arch`          | Loaders                                                                                                              | Negative                                    |
 | --------------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| `z-image`       | UNET + text encoder + VAE (+ AuraFlow)                                                                               | no                                          |
+| `z-image`       | UNET + text encoder + VAE (+ AuraFlow)                                                                               | when `capabilities.negative` and CFG &gt; 1 |
 | `krea2`         | UNET + text encoder (`CLIPLoader` type `krea2`) + VAE + EmptyLatentImage                                             | no                                          |
-| `flux`          | UNET + DualCLIP (`t5` + `clip_l`) + VAE (+ FluxGuidance / ModelSamplingFlux)                                         | no (use Guidance)                           |
+| `flux`          | UNET + DualCLIP (`t5` + `clip_l`) + VAE (+ FluxGuidance / ModelSamplingFlux; neither with `fluxVariant: "schnell"`)  | no (use Guidance)                           |
 | `flux2`         | UNET + CLIP (`clip`) + VAE (+ FluxGuidance / EmptyFlux2LatentImage / Flux2Scheduler)                                 | no (use Guidance)                           |
 | `ideogram4`     | Dual UNET (`unet` + `unet_uncond`) + CLIP (`ideogram4`) + VAE (+ CFGOverride / DualModelGuider / Ideogram4Scheduler) | no                                          |
 | `sdxl` / `sd15` | Checkpoint (+ optional VAE)                                                                                          | when `capabilities.negative` and CFG &gt; 1 |
@@ -115,6 +115,12 @@ Git-cloned into portable `ComfyUI/custom_nodes/<name>` on install. Prefer arches
 ### Seed
 
 Default `0` = random each generate.
+
+### Defaults the manifest leaves out
+
+`sampler`, `scheduler`, `steps`, `cfg`, `guidance`, `width` and `height` fall back to the arch's stock settings in [`backend/src/recipe/defaults.rs`](../../backend/src/recipe/defaults.rs), which follow the official ComfyUI templates. The frontend reads the same table from the generated bindings (`RECIPE_ARCH_DEFAULTS`).
+
+Flux.1 Schnell sets `"fluxVariant": "schnell"` in `defaults`: it has no guidance input and samples at its own shift, so the graph has no `FluxGuidance` or `ModelSamplingFlux` and the Studio shows no Guidance control.
 
 ## Tips
 

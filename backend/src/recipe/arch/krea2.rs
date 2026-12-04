@@ -2,9 +2,10 @@ use crate::blueprints::ManifestFile;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
+use crate::recipe::defaults::{cfg_val, size_val, steps_val};
 use crate::recipe::upscale_tail::{finish_recipe, UpscaleWiring, UsduSampling};
 use crate::recipe::values::{
-    f64_val, i64_val, model_by_role, model_by_roles, sampler_name, scheduler_name, str_val,
+    i64_val, model_by_role, model_by_roles, sampler_name, scheduler_name, str_val,
 };
 
 /// Krea 2: UNET + CLIP(krea2) + VAE + EmptyLatentImage + KSampler (no sampling wrapper).
@@ -18,11 +19,10 @@ pub(crate) fn compile_krea2(
     let vae = model_by_role(&manifest.models, "vae")?;
 
     let prompt = str_val(values, "prompt", "");
-    let width = i64_val(values, "width", 1024);
-    let height = i64_val(values, "height", 1024);
+    let (width, height) = size_val(manifest, values);
     let seed = i64_val(values, "seed", 0);
-    let steps = i64_val(values, "steps", 8);
-    let cfg = f64_val(values, "cfg", 1.0);
+    let steps = steps_val(manifest, values);
+    let cfg = cfg_val(manifest, values);
     let batch = i64_val(values, "batch", 1).max(1);
 
     let clip_type = manifest

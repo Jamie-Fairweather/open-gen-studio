@@ -4,6 +4,7 @@
 mod arch;
 mod arch_id;
 mod controls;
+mod defaults;
 mod graph;
 mod lora;
 mod upscale_tail;
@@ -22,6 +23,7 @@ use std::collections::HashMap;
 
 pub use arch_id::RecipeArch;
 pub use controls::synthetic_controls;
+pub use defaults::{typescript_defaults_consts, ArchDefaults};
 
 use arch::{
     compile_checkpoint, compile_chroma, compile_flux, compile_flux2, compile_ideogram4,

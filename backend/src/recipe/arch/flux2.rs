@@ -2,10 +2,9 @@ use crate::blueprints::ManifestFile;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
+use crate::recipe::defaults::{guidance_val, size_val, steps_val};
 use crate::recipe::upscale_tail::{finish_recipe, GuiderWiring, UpscaleWiring, UsduSampling};
-use crate::recipe::values::{
-    f64_val, i64_val, model_by_role, model_by_roles, sampler_name, str_val,
-};
+use crate::recipe::values::{i64_val, model_by_role, model_by_roles, sampler_name, str_val};
 
 /// Flux.2 txt2img: UNET + single CLIP (Mistral/Qwen, type=flux2) + VAE.
 /// Uses EmptyFlux2LatentImage + Flux2Scheduler + SamplerCustomAdvanced (official Comfy path).
@@ -18,17 +17,11 @@ pub(crate) fn compile_flux2(
     let vae = model_by_role(&manifest.models, "vae")?;
 
     let prompt = str_val(values, "prompt", "");
-    let width = i64_val(values, "width", 1024);
-    let height = i64_val(values, "height", 1024);
+    let (width, height) = size_val(manifest, values);
     let seed = i64_val(values, "seed", 0);
-    let steps = i64_val(values, "steps", 20);
+    let steps = steps_val(manifest, values);
     let batch = i64_val(values, "batch", 1).max(1);
-    let guidance_fallback = manifest
-        .defaults
-        .get("guidance")
-        .and_then(|v| v.as_f64())
-        .unwrap_or(3.5);
-    let guidance = f64_val(values, "guidance", guidance_fallback);
+    let guidance = guidance_val(manifest, values);
     let weight_dtype = manifest
         .defaults
         .get("weightDtype")

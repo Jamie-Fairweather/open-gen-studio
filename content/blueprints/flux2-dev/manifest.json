@@ -21,7 +21,7 @@
     "steps": 20,
     "cfg": 1,
     "seed": 0,
-    "guidance": 3.5,
+    "guidance": 4,
     "weightDtype": "default"
   },
   "models": [

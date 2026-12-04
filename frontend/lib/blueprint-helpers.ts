@@ -5,9 +5,8 @@ import type {
   LoraStackEntry,
   StudioTab,
 } from "@/lib/host"
+import { DEFAULT_UPSCALE_MODEL_ID } from "@/lib/generated/bindings"
 import { defaultUsduDenoise, defaultUsduSteps } from "@/lib/host"
-
-const DEFAULT_UPSCALE_MODEL_ID = "4x-nomos2-hq-dat2"
 
 /** True when every required model file is already on disk (or the pack has none). */
 export function isInstalled(bp: Blueprint): boolean {

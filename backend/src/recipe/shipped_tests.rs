@@ -196,15 +196,50 @@ fn assert_lora_chain(id: &str, graph: &Value) -> String {
         if kind != "MODEL" && kind != "CLIP" {
             continue;
         }
-        // Ideogram 4's unconditional model is a separate network: LoRAs patch the
-        // conditional model only.
-        let uncond_model = *input == "model_negative";
+        // A second diffusion model (Ideogram 4's unconditional one) gets its own
+        // model-only chain, checked below.
+        let model_only_chain = class_of(graph, to) == "LoraLoaderModelOnly";
         assert!(
-            *to == first || uncond_model,
+            *to == first || model_only_chain,
             "{id}: {to}.{input} reads {kind} from {from} ({source}), bypassing the LoRA stack"
         );
     }
+    assert_model_only_chains(id, graph);
     tip.to_string()
+}
+
+/// Every guider's second model (`model_negative`) goes through the same LoRAs, as a
+/// `LoraLoaderModelOnly` chain fed by its own loader: with one model, a LoRA shifts
+/// both CFG passes, so patching only the conditional model would multiply it by CFG.
+fn assert_model_only_chains(id: &str, graph: &Value) {
+    let guiders = nodes_of_class(graph, "DualModelGuider");
+    let chain = nodes_of_class(graph, "LoraLoaderModelOnly");
+    if guiders.is_empty() {
+        assert!(
+            chain.is_empty(),
+            "{id}: model-only LoRAs without a second model"
+        );
+        return;
+    }
+    assert_eq!(chain.len(), 2, "{id}: want 2 LoraLoaderModelOnly nodes");
+    let (first, tip) = (chain[0], chain[1]);
+    for (node, file, strength) in [
+        (first, "style.safetensors", 0.5),
+        (tip, "detail.safetensors", -1.25),
+    ] {
+        assert_eq!(graph[node]["inputs"]["lora_name"], file, "{id}");
+        assert_eq!(graph[node]["inputs"]["strength_model"], strength, "{id}");
+    }
+    assert_eq!(link_of(graph, tip, "model"), Some((first, 0)), "{id}");
+    let (loader, _) = link_of(graph, first, "model").unwrap();
+    assert_eq!(class_of(graph, loader), "UNETLoader", "{id}");
+    for guider in guiders {
+        assert_eq!(
+            link_of(graph, guider, "model_negative"),
+            Some((tip, 0)),
+            "{id}: the unconditional model skips the LoRA stack"
+        );
+    }
 }
 
 fn with_loras(mut values: HashMap<String, Value>) -> HashMap<String, Value> {
@@ -440,4 +475,129 @@ fn lora_rewire_reports_a_missing_consumer() {
     )
     .unwrap_err();
     assert!(err.contains("node 4 missing inputs"), "{err}");
+}
+
+/// The defaults each shipped Blueprint opens with, against the official ComfyUI
+/// workflow template (or, for SD 3.5 Turbo and Krea 2 RAW, the ComfyUI docs).
+#[test]
+fn shipped_defaults_follow_the_official_templates() {
+    // (id, sampler, scheduler, steps, cfg or guidance)
+    let cases = [
+        // image_z_image.json: KSampler 25 steps, CFG 4; its note asks for 30-50 steps.
+        ("z-image-base", "res_multistep", "simple", 30, ("cfg", 4.0)),
+        ("z-image-turbo", "res_multistep", "simple", 8, ("cfg", 1.0)),
+        // flux_schnell.json: 4 steps, CFG 1, no guidance input.
+        ("flux-schnell", "euler", "simple", 4, ("cfg", 1.0)),
+        // image_flux2_text_to_image.json: Flux2Scheduler 20 steps, FluxGuidance 4.
+        ("flux2-dev", "euler", "simple", 20, ("guidance", 4.0)),
+        // image_chroma_text_to_image.json: BasicScheduler beta 26 steps, CFGGuider 3.5.
+        ("chroma", "euler", "beta", 26, ("cfg", 3.5)),
+        // sd3.5_simple_example.json: 20 steps, CFG 4.01, sgm_uniform.
+        ("sd35-large", "euler", "sgm_uniform", 20, ("cfg", 4.0)),
+        // ComfyUI SD3 examples: "set steps to 4 and cfg to 1.2" for Large Turbo.
+        ("sd35-large-turbo", "euler", "sgm_uniform", 4, ("cfg", 1.2)),
+        // ComfyUI Krea 2 docs: RAW "needs 52 steps and cfg 3.5".
+        ("krea2-raw", "euler", "simple", 52, ("cfg", 3.5)),
+        ("krea2-turbo", "euler", "simple", 8, ("cfg", 1.0)),
+        // image_ideogram4_t2i.json: Ideogram4Scheduler 20 steps, DualModelGuider 7.
+        ("ideogram4", "euler", "simple", 20, ("cfg", 7.0)),
+    ];
+    for (id, sampler, scheduler, steps, (strength_key, strength)) in cases {
+        let manifest = load(id);
+        let values = ui_values(&manifest);
+        let graph = compile_ok(id, &manifest, &values);
+        assert_eq!(values["steps"], json!(steps), "{id}: steps");
+        // The strength the graph samples with: KSampler or guider CFG, or FluxGuidance.
+        let (class, input) = match strength_key {
+            "guidance" => ("FluxGuidance", "guidance"),
+            _ if !nodes_of_class(&graph, "KSampler").is_empty() => ("KSampler", "cfg"),
+            _ => ("DualModelGuider", "cfg"),
+        };
+        let node = nodes_of_class(&graph, class)[0];
+        assert_eq!(
+            graph[node]["inputs"][input].as_f64(),
+            Some(strength),
+            "{id}: {strength_key}"
+        );
+        let names = string_inputs(&graph);
+        assert!(names.contains(sampler), "{id}: sampler {sampler}");
+        if let Some(ks) = nodes_of_class(&graph, "KSampler").first() {
+            assert_eq!(graph[ks]["inputs"]["scheduler"], scheduler, "{id}");
+        }
+    }
+    // Ideogram 4's scheduler shape, as in the template.
+    let graph = compile_ok(
+        "ideogram4",
+        &load("ideogram4"),
+        &ui_values(&load("ideogram4")),
+    );
+    let sched = nodes_of_class(&graph, "Ideogram4Scheduler")[0];
+    assert_eq!(graph[sched]["inputs"]["mu"], 0.5);
+    assert_eq!(graph[sched]["inputs"]["std"], 1.75);
+}
+
+#[test]
+fn z_image_base_encodes_the_negative_and_turbo_zeroes_it() {
+    let base = load("z-image-base");
+    assert!(
+        synthetic_controls(&base).iter().any(|c| c.id == "negative"),
+        "Z-Image Base shows the negative box"
+    );
+    let graph = compile_ok("z-image-base", &base, &ui_values(&base));
+    let ks = nodes_of_class(&graph, "KSampler")[0];
+    let (neg, _) = link_of(&graph, ks, "negative").unwrap();
+    assert_eq!(class_of(&graph, neg), "CLIPTextEncode");
+    assert_eq!(graph[neg]["inputs"]["text"], NEGATIVE);
+
+    // An empty negative is still encoded (the template's empty prompt), never zeroed:
+    // CFG 4 against a zeroed negative is not what the model was trained for.
+    let mut values = ui_values(&base);
+    values.insert("negative".into(), json!(""));
+    let graph = compile_ok("z-image-base", &base, &values);
+    assert_eq!(class_of(&graph, "5"), "CLIPTextEncode");
+    assert_eq!(graph["5"]["inputs"]["text"], "");
+
+    // With LoRAs the negative encoder reads the patched CLIP too.
+    let graph = compile_ok("z-image-base", &base, &with_loras(ui_values(&base)));
+    let tip = assert_lora_chain("z-image-base", &graph);
+    assert_eq!(link_of(&graph, "5", "clip"), Some((tip.as_str(), 1)));
+
+    let turbo = load("z-image-turbo");
+    let graph = compile_ok("z-image-turbo", &turbo, &ui_values(&turbo));
+    assert_eq!(class_of(&graph, "5"), "ConditioningZeroOut");
+}
+
+#[test]
+fn flux_schnell_samples_at_its_own_shift_without_guidance() {
+    let schnell = load("flux-schnell");
+    let controls: Vec<String> = synthetic_controls(&schnell)
+        .into_iter()
+        .map(|c| c.id)
+        .collect();
+    assert!(!controls.contains(&"guidance".to_string()), "{controls:?}");
+    assert!(!controls.contains(&"cfg".to_string()), "{controls:?}");
+
+    for loras in [false, true] {
+        let mut values = ui_values(&schnell);
+        if loras {
+            values = with_loras(values);
+        }
+        let graph = compile_ok("flux-schnell", &schnell, &values);
+        assert!(nodes_of_class(&graph, "FluxGuidance").is_empty());
+        assert!(nodes_of_class(&graph, "ModelSamplingFlux").is_empty());
+        let ks = nodes_of_class(&graph, "KSampler")[0];
+        let (model, _) = link_of(&graph, ks, "model").unwrap();
+        let want = if loras { "LoraLoader" } else { "UNETLoader" };
+        assert_eq!(class_of(&graph, model), want);
+        let (positive, _) = link_of(&graph, ks, "positive").unwrap();
+        assert_eq!(class_of(&graph, positive), "CLIPTextEncode");
+        assert_eq!(graph[ks]["inputs"]["cfg"], 1.0);
+    }
+
+    // Flux Dev keeps both, with its Guidance control.
+    let dev = load("flux-dev");
+    assert!(synthetic_controls(&dev).iter().any(|c| c.id == "guidance"));
+    let graph = compile_ok("flux-dev", &dev, &ui_values(&dev));
+    assert_eq!(nodes_of_class(&graph, "FluxGuidance").len(), 1);
+    assert_eq!(nodes_of_class(&graph, "ModelSamplingFlux").len(), 1);
 }

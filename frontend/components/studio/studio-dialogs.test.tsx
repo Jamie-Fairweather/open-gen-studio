@@ -3,19 +3,33 @@ import { describe, expect, it, vi, beforeEach } from "vitest"
 import { cleanup, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 
-const { state, setSetting, notifySuccess, selectActiveDetail, loraQueue } =
-  vi.hoisted(() => {
-    const state: Record<string, unknown> = {}
-    return {
-      state,
-      setSetting: vi.fn(async () => {}),
-      notifySuccess: vi.fn(),
-      selectActiveDetail: {
-        current: { arch: "z-image" } as { arch: string } | null,
+const {
+  state,
+  setSetting,
+  notifySuccess,
+  selectActiveDetail,
+  loraQueue,
+  gpuDialog,
+} = vi.hoisted(() => {
+  const state: Record<string, unknown> = {}
+  return {
+    state,
+    /** The props the GPU vendor dialog got on its last render. */
+    gpuDialog: {
+      props: null as null | {
+        onConfirm: (v: string) => Promise<void>
+        onOpenChange: (o: boolean) => void
+        open: boolean
       },
-      loraQueue: { installing: null as string | null, queued: [] as string[] },
-    }
-  })
+    },
+    setSetting: vi.fn(async () => {}),
+    notifySuccess: vi.fn(),
+    selectActiveDetail: {
+      current: { arch: "z-image" } as { arch: string } | null,
+    },
+    loraQueue: { installing: null as string | null, queued: [] as string[] },
+  }
+})
 
 vi.mock("@/lib/host", () => ({
   setSetting: (...a: Parameters<typeof setSetting>) => setSetting(...a),
@@ -157,11 +171,14 @@ vi.mock("@/components/dialogs", () => ({
       </button>
     </div>
   ),
-  GpuVendorDialog: (p: { onConfirm: (v: string) => void | Promise<void> }) => (
-    <button type="button" onClick={() => void p.onConfirm("nvidia")}>
-      gpu-ok
-    </button>
-  ),
+  GpuVendorDialog: (p: NonNullable<typeof gpuDialog.props>) => {
+    gpuDialog.props = p
+    return (
+      <button type="button" onClick={() => void p.onConfirm("nvidia")}>
+        gpu-ok
+      </button>
+    )
+  },
   vendorOptionsFromAdapters: () => [{ value: "nvidia", label: "NVIDIA" }],
 }))
 
@@ -270,6 +287,44 @@ describe("StudioDialogs", () => {
     await userEvent.click(screen.getByText("gpu-ok"))
     expect(setSetting).toHaveBeenCalled()
     expect(notifySuccess).toHaveBeenCalled()
+  })
+
+  it("the GPU dialog can be closed, and a failed save stays in it", async () => {
+    render(<StudioDialogs />)
+    const p = gpuDialog.props!
+    expect("dismissible" in p).toBe(false)
+    p.onOpenChange(false)
+    expect(state.setGpuVendorDialogOpen).toHaveBeenCalledWith(false)
+
+    vi.mocked(state.setGpuVendorDialogOpen as () => void).mockClear()
+    setSetting.mockRejectedValueOnce(new Error("database is locked"))
+    // The rejection goes back to the dialog, which shows it and stays open.
+    await expect(p.onConfirm("amd")).rejects.toThrow("database is locked")
+    expect(state.setGpuVendorDialogOpen).not.toHaveBeenCalled()
+    expect(state.handleInstallComfy).not.toHaveBeenCalled()
+    expect(notifySuccess).not.toHaveBeenCalled()
+  })
+
+  it("a failed install after the GPU pick is left to its own toast", async () => {
+    const unhandled = vi.fn()
+    process.on("unhandledRejection", unhandled)
+    try {
+      // A plain function: a vi.fn() watches its own promise, so it never goes unhandled.
+      let installs = 0
+      resetState({
+        handleInstallComfy: async () => {
+          installs += 1
+          throw new Error("Not enough space")
+        },
+      })
+      render(<StudioDialogs />)
+      await gpuDialog.props!.onConfirm("nvidia")
+      expect(installs).toBe(1)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(unhandled).not.toHaveBeenCalled()
+    } finally {
+      process.off("unhandledRejection", unhandled)
+    }
   })
 
   it("every gate dialog's cancel drops the waiting install", async () => {

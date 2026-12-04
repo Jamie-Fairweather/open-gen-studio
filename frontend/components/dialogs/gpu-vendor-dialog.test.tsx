@@ -138,10 +138,9 @@ describe("GPU vendor options", () => {
 })
 
 describe("GpuVendorDialog", () => {
-  it("selects vendor, confirms, and respects dismissible", async () => {
+  it("selects a vendor and confirms it", async () => {
     const user = userEvent.setup()
     const onConfirm = vi.fn(async () => {})
-    const onOpenChange = vi.fn()
     const options = [
       { vendor: "nvidia" as const, adapter: adapter("nvidia", "24 GB") },
       { vendor: "amd" as const, adapter: adapter("amd", "16 GB") },
@@ -150,19 +149,12 @@ describe("GpuVendorDialog", () => {
     const { rerender } = render(
       <GpuVendorDialog
         open
-        onOpenChange={onOpenChange}
+        onOpenChange={() => {}}
         options={options}
         onConfirm={onConfirm}
       />
     )
     expect(screen.getByText("Recommended")).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull()
-
-    // non-dismissible: Escape must not propagate close
-    onOpenChange.mockClear()
-    await user.keyboard("{Escape}")
-    expect(onOpenChange).not.toHaveBeenCalled()
-    expect(screen.getByRole("dialog")).toBeInTheDocument()
 
     await user.click(screen.getByRole("button", { name: /AMD/i }))
     let resolve!: () => void
@@ -176,38 +168,15 @@ describe("GpuVendorDialog", () => {
     expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled()
     resolve()
     await waitFor(() => expect(onConfirm).toHaveBeenCalledWith("amd"))
-
-    rerender(
-      <GpuVendorDialog
-        open
-        dismissible
-        onOpenChange={onOpenChange}
-        options={options}
-        initialVendor="amd"
-        onConfirm={onConfirm}
-      />
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled()
     )
-    await user.click(screen.getByRole("button", { name: "Cancel" }))
-    expect(onOpenChange).toHaveBeenCalledWith(false)
-
-    // dismissible close via Dialog (X / Escape) hits the guarded onOpenChange path
-    onOpenChange.mockClear()
-    rerender(
-      <GpuVendorDialog
-        open
-        dismissible
-        onOpenChange={onOpenChange}
-        options={options}
-        onConfirm={onConfirm}
-      />
-    )
-    await user.keyboard("{Escape}")
-    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
+    expect(screen.queryByRole("alert")).toBeNull()
 
     rerender(
       <GpuVendorDialog
         open
-        onOpenChange={onOpenChange}
+        onOpenChange={() => {}}
         options={[{ vendor: "intel", adapter: adapter("intel", null) }]}
         initialVendor="nvidia"
         onConfirm={onConfirm}
@@ -215,6 +184,81 @@ describe("GpuVendorDialog", () => {
     )
     expect(screen.getByText("Intel")).toBeInTheDocument()
     expect(screen.queryByText(/ · /)).toBeNull()
+  })
+
+  it("can always be dismissed with Cancel or the close button", async () => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    const options = [
+      { vendor: "nvidia" as const, adapter: adapter("nvidia", "24 GB") },
+      { vendor: "amd" as const, adapter: adapter("amd", "16 GB") },
+    ]
+    render(
+      <GpuVendorDialog
+        open
+        onOpenChange={onOpenChange}
+        options={options}
+        onConfirm={async () => {}}
+      />
+    )
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }))
+    expect(onOpenChange).toHaveBeenLastCalledWith(false)
+
+    onOpenChange.mockClear()
+    await user.click(screen.getByRole("button", { name: "Close" }))
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalled())
+    expect(onOpenChange.mock.calls[0]?.[0]).toBe(false)
+  })
+
+  it("shows a failed save in the dialog and stays open for a retry", async () => {
+    const user = userEvent.setup()
+    const onConfirm = vi
+      .fn<(vendor: string) => Promise<void>>()
+      .mockRejectedValueOnce(new Error("database is locked"))
+      .mockResolvedValueOnce(undefined)
+    const onOpenChange = vi.fn()
+    const options = [
+      { vendor: "nvidia" as const, adapter: adapter("nvidia", "24 GB") },
+      { vendor: "amd" as const, adapter: adapter("amd", "16 GB") },
+    ]
+    const { rerender } = render(
+      <GpuVendorDialog
+        open
+        onOpenChange={onOpenChange}
+        options={options}
+        onConfirm={onConfirm}
+      />
+    )
+
+    await user.click(screen.getByRole("button", { name: "Continue" }))
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not save your GPU choice: database is locked"
+    )
+    expect(screen.getByRole("dialog")).toBeInTheDocument()
+    expect(onOpenChange).not.toHaveBeenCalled()
+    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled()
+
+    // Retrying clears the old message.
+    await user.click(screen.getByRole("button", { name: "Continue" }))
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull())
+
+    // A fresh opening never shows the last opening's error.
+    onConfirm.mockRejectedValueOnce(new Error("again"))
+    await user.click(screen.getByRole("button", { name: "Continue" }))
+    expect(await screen.findByRole("alert")).toHaveTextContent("again")
+    const dialog = (open: boolean) => (
+      <GpuVendorDialog
+        open={open}
+        onOpenChange={onOpenChange}
+        options={options}
+        onConfirm={onConfirm}
+      />
+    )
+    rerender(dialog(false))
+    rerender(dialog(true))
+    expect(screen.queryByRole("alert")).toBeNull()
   })
 
   it("starts each opening from the current initial vendor", async () => {
@@ -226,7 +270,6 @@ describe("GpuVendorDialog", () => {
     const dialog = (open: boolean, initialVendor: "nvidia" | "amd" | null) => (
       <GpuVendorDialog
         open={open}
-        dismissible
         onOpenChange={() => {}}
         options={options}
         initialVendor={initialVendor}

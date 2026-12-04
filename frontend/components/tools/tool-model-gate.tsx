@@ -30,6 +30,10 @@ import { cn } from "@/lib/utils"
 export type ToolModelPhase =
   "checking" | "missing" | "installing" | "queued" | "ready" | "failed"
 
+function errorMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e)
+}
+
 function jobPct(job: DownloadJobView): number | null {
   if (job.total != null && job.total > 0) {
     return Math.min(100, (job.downloaded / job.total) * 100)
@@ -42,6 +46,17 @@ function jobPct(job: DownloadJobView): number | null {
   }
   if (active && active.stepKind !== "http") return null
   return null
+}
+
+/**
+ * The newest finished Prompt Tools download when it failed, or null when it didn't (done,
+ * cancelled, or none yet). History is newest first.
+ */
+function lastFailedPromptToolsJob(
+  history: DownloadJobView[]
+): DownloadJobView | null {
+  const last = history.find((j) => isPromptToolsJobKey(j.jobKey))
+  return last?.status === "error" ? last : null
 }
 
 function findPromptToolsJob(
@@ -66,6 +81,9 @@ export function useToolModelGate(providerId: string) {
   const [weight, setWeight] = useState<PromptToolWeightInfo | null>(null)
   const [checking, setChecking] = useState(true)
   const [installError, setInstallError] = useState<string | null>(null)
+  // The failed download the user already answered with Install, so its error goes away
+  // while the new job is being queued.
+  const [retriedJobId, setRetriedJobId] = useState<string | null>(null)
 
   const refresh = async () => {
     if (!isTauri()) {
@@ -86,8 +104,9 @@ export function useToolModelGate(providerId: string) {
   }
 
   useEffect(() => {
-    // Defer so setState in refresh() is not synchronous in the effect body.
-    void Promise.resolve().then(() => refresh())
+    // Defer so setState in refresh() is not synchronous in the effect body. refresh()
+    // shows its own failure (installError), so it never rejects.
+    queueMicrotask(() => void refresh())
     // eslint-disable-next-line react-hooks/exhaustive-deps -- provider-scoped mount refresh
   }, [providerId])
 
@@ -98,11 +117,22 @@ export function useToolModelGate(providerId: string) {
 
   useEffect(() => {
     if (!matched && !checking) {
-      void Promise.resolve().then(() => refresh())
+      queueMicrotask(() => void refresh())
     }
     // Re-check readiness when the shared prompt-tools job leaves the queue.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [matched?.job.id, matched?.job.status, downloadSnapshot.history.length])
+
+  // A download that failed after it was queued: say why instead of quietly going back
+  // to "Install".
+  const failedJob = matched
+    ? null
+    : lastFailedPromptToolsJob(downloadSnapshot.history)
+  const jobError =
+    failedJob && failedJob.id !== retriedJobId
+      ? failedJob.error?.trim() || "The download failed."
+      : null
+  const error = installError ?? jobError
 
   const ready = Boolean(weight?.ready)
   const phase: ToolModelPhase = ready
@@ -113,18 +143,18 @@ export function useToolModelGate(providerId: string) {
         ? "queued"
         : checking
           ? "checking"
-          : installError
+          : error
             ? "failed"
             : "missing"
 
   const install = async () => {
     setInstallError(null)
+    setRetriedJobId(failedJob?.id ?? null)
     try {
       await beginPromptToolsInstall(providerId)
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e)
-      setInstallError(msg)
-      notifyError(msg, "Install failed")
+      // The store already showed a toast; keep the reason next to the button too.
+      setInstallError(errorMessage(e))
     }
   }
 
@@ -135,7 +165,8 @@ export function useToolModelGate(providerId: string) {
     job: matched?.job ?? null,
     place: matched?.place ?? null,
     speedBps: downloadSpeedBps,
-    installError,
+    /** Why the last check, queue or download failed; null when nothing failed. */
+    installError: error,
     install,
     refresh,
   }
@@ -319,7 +350,11 @@ function PromptToolsDownloadCard({
                 size="sm"
                 variant="outline"
                 className="rounded-full before:hidden"
-                onClick={() => void resumeDownload(job.id)}
+                onClick={() =>
+                  void resumeDownload(job.id).catch((e: unknown) =>
+                    notifyError(errorMessage(e), "Could not resume")
+                  )
+                }
               >
                 <PlayIcon />
                 Resume
@@ -330,7 +365,11 @@ function PromptToolsDownloadCard({
                 size="sm"
                 variant="outline"
                 className="rounded-full before:hidden"
-                onClick={() => void pauseDownload(job.id)}
+                onClick={() =>
+                  void pauseDownload(job.id).catch((e: unknown) =>
+                    notifyError(errorMessage(e), "Could not pause")
+                  )
+                }
               >
                 <PauseIcon />
                 Pause
@@ -341,7 +380,11 @@ function PromptToolsDownloadCard({
               size="sm"
               variant="outline"
               className="rounded-full before:hidden"
-              onClick={() => void cancelDownload(job.id)}
+              onClick={() =>
+                void cancelDownload(job.id).catch((e: unknown) =>
+                  notifyError(errorMessage(e), "Could not cancel")
+                )
+              }
             >
               <XIcon />
               Cancel

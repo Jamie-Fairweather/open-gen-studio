@@ -117,7 +117,6 @@ function props(overrides: Record<string, unknown> = {}) {
     onSaveCivitaiToken: vi.fn(),
     onClearCivitaiToken: vi.fn(),
     gpu: gpuInfo,
-    onGpuVendorChanged: vi.fn(),
     ...overrides,
   }
 }
@@ -205,7 +204,6 @@ describe("SettingsPanel", () => {
     await waitFor(() =>
       expect(host.setSetting).toHaveBeenCalledWith(SETTING_GPU_VENDOR, "amd")
     )
-    expect(p.onGpuVendorChanged).toHaveBeenCalled()
     expect(p.onInstallComfy).toHaveBeenCalled()
 
     host.runtimePinsStatus.mockRejectedValueOnce(new Error("pins"))
@@ -221,8 +219,31 @@ describe("SettingsPanel", () => {
       [SETTING_NVIDIA_PORTABLE_OVERRIDE]: "nope",
     })
     unmount()
-    render(<SettingsPanel {...props({ onGpuVendorChanged: undefined })} />)
+    render(<SettingsPanel {...props()} />)
     await waitFor(() => expect(host.listSettings).toHaveBeenCalled())
+  })
+
+  it("shows a failed GPU save in the dialog and does not reinstall", async () => {
+    const user = userEvent.setup()
+    host.isTauri.mockReturnValue(true)
+    host.listSettings.mockResolvedValue({ [SETTING_GPU_VENDOR]: "nvidia" })
+    host.setSetting.mockRejectedValueOnce(new Error("database is locked"))
+    const p = props()
+    render(<SettingsPanel {...p} />)
+
+    await user.click(await screen.findByRole("button", { name: /Change GPU/i }))
+    await user.click(screen.getByRole("button", { name: /AMD/i }))
+    await user.click(screen.getByRole("button", { name: "Continue" }))
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "database is locked"
+    )
+    expect(screen.getByText("Choose your GPU")).toBeInTheDocument()
+    expect(p.onInstallComfy).not.toHaveBeenCalled()
+    expect(notify.notifySuccess).not.toHaveBeenCalledWith(
+      "GPU updated",
+      expect.anything()
+    )
   })
 
   it("handles null gpu, effect cancel, and pins failure", async () => {
@@ -294,7 +315,6 @@ describe("SettingsPanel", () => {
     )
     expect(host.setSetting).not.toHaveBeenCalled()
     expect(p.onInstallComfy).not.toHaveBeenCalled()
-    expect(p.onGpuVendorChanged).not.toHaveBeenCalled()
 
     // A pick left over from a cancelled opening doesn't survive the next one.
     await user.click(screen.getByRole("button", { name: /Change GPU/i }))

@@ -506,7 +506,62 @@ describe("JobQueueExpandDialog", () => {
 
     listJobHistory.mockRejectedValueOnce(new Error("list fail"))
     await reopen()
-    await waitFor(() => expect(listJobHistory).toHaveBeenCalled())
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "list fail"
+    )
+    expect(screen.queryByText("No finished jobs yet.")).toBeNull()
+  })
+
+  it("shows Loading on the first open instead of No finished jobs yet", async () => {
+    let resolve!: (rows: JobHistoryItem[]) => void
+    listJobHistory.mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          resolve = r
+        })
+    )
+    await openDialog()
+    expect(screen.getByText("Loading history…")).toBeTruthy()
+    expect(screen.queryByText("No finished jobs yet.")).toBeNull()
+
+    await act(async () => {
+      resolve([])
+    })
+    expect(screen.getByText("No finished jobs yet.")).toBeTruthy()
+    expect(screen.queryByText("Loading history…")).toBeNull()
+  })
+
+  it("shows why History failed to load, and Retry loads it", async () => {
+    const user = userEvent.setup()
+    listJobHistory.mockRejectedValueOnce(new Error("database is locked"))
+    await openDialog()
+
+    const alert = await screen.findByRole("alert")
+    expect(alert.textContent).toContain("Couldn't load job history.")
+    expect(alert.textContent).toContain("database is locked")
+    expect(screen.queryByText("No finished jobs yet.")).toBeNull()
+
+    listJobHistory.mockResolvedValueOnce([hist({ jobId: "r1", label: "Back" })])
+    await user.click(within(alert).getByRole("button", { name: "Retry" }))
+    await waitFor(() =>
+      expect(screen.getAllByText("Back").length).toBeGreaterThan(0)
+    )
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("a failed refresh keeps the rows already shown and says it failed", async () => {
+    listJobHistory.mockResolvedValue([hist({ jobId: "k1", label: "Kept" })])
+    await openDialog()
+    await waitFor(() =>
+      expect(screen.getAllByText("Kept").length).toBeGreaterThan(0)
+    )
+
+    listJobHistory.mockRejectedValueOnce(new Error("refresh fail"))
+    await reopen()
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "refresh fail"
+    )
+    expect(screen.getAllByText("Kept").length).toBeGreaterThan(0)
   })
 
   it("purging the only row clears the selection", async () => {

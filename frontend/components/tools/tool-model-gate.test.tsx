@@ -133,9 +133,11 @@ describe("ToolModelGate", () => {
     await user.click(screen.getByRole("button", { name: /^Install$/i }))
     expect(beginPromptToolsInstall).toHaveBeenCalledWith("qwenvl")
 
-    beginPromptToolsInstall.mockRejectedValueOnce(new Error("no"))
+    // The store already toasted; the gate keeps the reason by the button.
+    beginPromptToolsInstall.mockRejectedValueOnce(new Error("no space left"))
     await user.click(screen.getByRole("button", { name: /^Install$/i }))
-    await waitFor(() => expect(notifyError).toHaveBeenCalled())
+    expect((await screen.findByRole("alert")).textContent).toBe("no space left")
+    expect(notifyError).not.toHaveBeenCalled()
 
     isTauri.mockReturnValue(false)
     listPromptToolWeights.mockResolvedValue([])
@@ -307,6 +309,141 @@ describe("ToolModelGate", () => {
     })
     await waitFor(() =>
       expect(listPromptToolWeights.mock.calls.length).toBeGreaterThan(0)
+    )
+  })
+
+  it("a download that fails after it was queued says why instead of going back to Install", async () => {
+    const user = userEvent.setup()
+    listPromptToolWeights.mockResolvedValue([
+      {
+        provider: "qwenvl",
+        name: "QwenVL",
+        description: "d",
+        ready: false,
+      } as PromptToolWeightInfo,
+    ])
+    useStudioStore.setState({
+      downloadSnapshot: { active: dl(), queued: [], history: [] },
+    })
+    render(
+      <ToolModelGate providerId="qwenvl" toolLabel="Tip">
+        <p>Ready UI</p>
+      </ToolModelGate>
+    )
+    await waitFor(() => expect(screen.getByText("Qwen")).toBeTruthy())
+
+    act(() => {
+      useStudioStore.setState({
+        downloadSnapshot: {
+          active: null,
+          queued: [],
+          history: [
+            dl({ id: "d1", status: "error", error: "Checksum mismatch" }),
+            // Older runs never decide the outcome.
+            dl({ id: "d0", status: "done" }),
+          ],
+        },
+      })
+    })
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Checksum mismatch"
+    )
+    expect(screen.getByRole("button", { name: /^Install$/i })).toBeTruthy()
+
+    // Install again: the old failure goes away while the new job is queued.
+    await user.click(screen.getByRole("button", { name: /^Install$/i }))
+    expect(beginPromptToolsInstall).toHaveBeenCalledWith("qwenvl")
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull())
+  })
+
+  it("a failed download with no reason still says it failed; a cancel does not", async () => {
+    listPromptToolWeights.mockResolvedValue([
+      {
+        provider: "qwenvl",
+        name: "QwenVL",
+        description: "d",
+        ready: false,
+      } as PromptToolWeightInfo,
+    ])
+    useStudioStore.setState({
+      downloadSnapshot: {
+        active: null,
+        queued: [],
+        history: [dl({ status: "error", error: null })],
+      },
+    })
+    const { unmount } = render(
+      <ToolModelGate providerId="qwenvl" toolLabel="Tip">
+        <p>Ready UI</p>
+      </ToolModelGate>
+    )
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "The download failed."
+    )
+    unmount()
+
+    useStudioStore.setState({
+      downloadSnapshot: {
+        active: null,
+        queued: [],
+        history: [
+          dl({ id: "c", status: "cancelled" }),
+          dl({ id: "e", status: "error", error: "old" }),
+        ],
+      },
+    })
+    render(
+      <ToolModelGate providerId="qwenvl" toolLabel="Tip">
+        <p>Ready UI</p>
+      </ToolModelGate>
+    )
+    await waitFor(() => expect(screen.getByText(/Install QwenVL/)).toBeTruthy())
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("says when Pause, Resume or Cancel fails", async () => {
+    const user = userEvent.setup()
+    listPromptToolWeights.mockResolvedValue([
+      {
+        provider: "qwenvl",
+        name: "QwenVL",
+        description: "d",
+        ready: false,
+      } as PromptToolWeightInfo,
+    ])
+    pauseDownload.mockRejectedValueOnce(new Error("pause no"))
+    cancelDownload.mockRejectedValueOnce(new Error("cancel no"))
+    useStudioStore.setState({
+      downloadSnapshot: { active: dl(), queued: [], history: [] },
+    })
+    render(
+      <ToolModelGate providerId="qwenvl" toolLabel="Tip">
+        <p>Ready UI</p>
+      </ToolModelGate>
+    )
+    await waitFor(() => expect(screen.getByText("Qwen")).toBeTruthy())
+    await user.click(screen.getByRole("button", { name: /Pause/i }))
+    await waitFor(() =>
+      expect(notifyError).toHaveBeenCalledWith("pause no", "Could not pause")
+    )
+    await user.click(screen.getByRole("button", { name: /Cancel/i }))
+    await waitFor(() =>
+      expect(notifyError).toHaveBeenCalledWith("cancel no", "Could not cancel")
+    )
+
+    resumeDownload.mockRejectedValueOnce(new Error("resume no"))
+    act(() => {
+      useStudioStore.setState({
+        downloadSnapshot: {
+          active: dl({ status: "paused" }),
+          queued: [],
+          history: [],
+        },
+      })
+    })
+    await user.click(await screen.findByRole("button", { name: /Resume/i }))
+    await waitFor(() =>
+      expect(notifyError).toHaveBeenCalledWith("resume no", "Could not resume")
     )
   })
 

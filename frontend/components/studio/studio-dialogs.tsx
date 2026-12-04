@@ -213,15 +213,16 @@ export function StudioDialogs() {
 
       <GpuVendorDialog
         open={gpuVendorDialogOpen && !onboardingOwnsGpu}
-        dismissible={false}
         onOpenChange={setGpuVendorDialogOpen}
         options={gpuVendorOptions}
         onConfirm={async (vendor) => {
+          // A failed save rejects into the dialog, which shows it and stays open.
           await setSetting(SETTING_GPU_VENDOR, vendor)
           setGpuVendorDialogOpen(false)
           notifySuccess("GPU selected", "Installing the matching runtime…")
-          // Kick install now that a vendor is chosen (auto-install was skipped).
-          void handleInstallComfy()
+          // Kick install now that a vendor is chosen (auto-install was skipped). It
+          // explains its own failures with a toast; the rethrow only tells callers.
+          handleInstallComfy().catch(() => {})
         }}
       />
     </>

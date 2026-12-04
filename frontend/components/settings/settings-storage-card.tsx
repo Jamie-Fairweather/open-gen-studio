@@ -218,7 +218,8 @@ export function SettingsStorageCard({
             <AlertDialogClose
               render={<Button variant="destructive" />}
               onClick={() => {
-                if (confirming) void clean(confirming.kind)
+                // clean shows its own failure.
+                if (confirming) clean(confirming.kind).catch(() => {})
               }}
             >
               {confirming ? CLEANUP_COPY[confirming.kind].action : "Delete"}

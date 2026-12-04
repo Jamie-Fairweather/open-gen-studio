@@ -152,11 +152,11 @@ export function StudioDialogs() {
         }}
         onInstall={(id, arch) => {
           if (!isRecipeArch(arch)) return
-          void lora.beginLoraInstall(id, arch)
+          lora.beginLoraInstall(id, arch).catch(() => {})
         }}
         onUninstall={(id, arch) => {
           if (!isRecipeArch(arch)) return
-          void lora.beginLoraUninstall(id, arch)
+          lora.beginLoraUninstall(id, arch).catch(() => {})
         }}
       />
 
@@ -172,10 +172,10 @@ export function StudioDialogs() {
         upscaleBusyIds={upscaleBusyIds}
         onInstallLora={(id, arch) => {
           if (!isRecipeArch(arch)) return
-          void lora.beginLoraInstall(id, arch)
+          lora.beginLoraInstall(id, arch).catch(() => {})
         }}
         onInstallUpscaler={(id) => {
-          void beginUpscaleInstall(id)
+          beginUpscaleInstall(id).catch(() => {})
         }}
       />
 

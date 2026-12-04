@@ -317,7 +317,9 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
       applyToolEvent(key, p)
     }
     const cur = get()[key]
-    if (cur.jobId === id && cur.cancelling) void cancelToolJob(key, id)
+    // cancelToolJob shows its own failure.
+    if (cur.jobId === id && cur.cancelling)
+      cancelToolJob(key, id).catch(() => {})
   }
 
   const cancelTool = async (key: ToolKey) => {

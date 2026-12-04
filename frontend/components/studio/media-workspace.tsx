@@ -149,7 +149,8 @@ export function MediaWorkspace() {
               onOpenLoraLibrary={() => advanced.setLoraPickerOpen(true)}
               onInstallLoraVariant={(id, arch) => {
                 if (!isRecipeArch(arch)) return
-                void advanced.beginLoraInstall(id, arch)
+                // The begin…Install actions show their own failures.
+                advanced.beginLoraInstall(id, arch).catch(() => {})
               }}
               showInstallHint={Boolean(
                 selected && !advanced.isInstalled(selected)
@@ -177,10 +178,10 @@ export function MediaWorkspace() {
               upscaleQueuedIds={upscaleQueuedIds}
               upscalePendingIds={upscalePendingIds}
               onInstallUpscaler={(id) => {
-                void advanced.beginUpscaleInstall(id)
+                advanced.beginUpscaleInstall(id).catch(() => {})
               }}
               onEnsureUsdu={() => {
-                void advanced.beginUsduInstall()
+                advanced.beginUsduInstall().catch(() => {})
               }}
               refineWidth={
                 Number(advanced.controlValues.width) || stage.stageDims.width

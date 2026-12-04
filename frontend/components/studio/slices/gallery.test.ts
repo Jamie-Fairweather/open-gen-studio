@@ -763,9 +763,15 @@ describe("gallery search and filters", () => {
     const store = createTestStudioStore()
     store.setState({ gallery: [item("a", 2)], galleryNext: cursor(2) })
     host.listGallery.mockReturnValueOnce(new Promise(() => {}))
-    void store.getState().setGalleryFilter({ favoritesOnly: true })
+    const filtering = store.getState().setGalleryFilter({ favoritesOnly: true })
     await expect(store.getState().loadMoreGallery()).resolves.toBe(false)
     expect(host.listGallery).toHaveBeenCalledTimes(1)
+    // The new filter's first page is still on its way; paging didn't wait for it.
+    const settled = await Promise.race([
+      filtering.then(() => true),
+      Promise.resolve(false),
+    ])
+    expect(settled).toBe(false)
   })
 
   it("drops an older page that lands after the filter changed", async () => {

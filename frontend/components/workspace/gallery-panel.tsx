@@ -146,6 +146,13 @@ const LABEL_MAX = 80
 const TILE_FOCUS_RING =
   "has-[[data-cell-index]:focus-visible]:ring-2 has-[[data-cell-index]:focus-visible]:ring-ring has-[[data-cell-index]:focus-visible]:ring-offset-2 has-[[data-cell-index]:focus-visible]:ring-offset-popover"
 
+/**
+ * Look of the small buttons over a tile: an opaque popover chip, not lime. DESIGN.md keeps
+ * lime for primary actions and selection, and a hovered tile shows up to eight of these.
+ */
+const TILE_ACTION =
+  "rounded-md bg-popover shadow-md before:hidden dark:bg-popover dark:hover:bg-muted"
+
 /** Actions show on hover, and while keyboard focus is on the tile or in them. */
 const TILE_ACTIONS_VISIBLE =
   "opacity-0 transition-opacity group-hover:opacity-100 group-has-focus-visible:opacity-100"
@@ -242,13 +249,13 @@ const GalleryTile = memo(function GalleryTile({
       {selected ? (
         <span
           aria-hidden
-          className="pointer-events-none absolute inset-0 z-10 rounded-lg border-2 border-primary shadow-[inset_0_0_0_1px_rgba(0,0,0,0.35)]"
+          className="pointer-events-none absolute inset-0 z-10 rounded-lg border-2 border-primary shadow-[inset_0_0_0_1px] shadow-background/35"
         />
       ) : null}
       {picked ? (
         <span
           aria-hidden
-          className="pointer-events-none absolute inset-0 z-10 rounded-lg bg-primary/25 ring-2 ring-primary ring-inset"
+          className="pointer-events-none absolute inset-0 z-10 rounded-lg bg-background/25 ring-2 ring-primary ring-inset"
         />
       ) : null}
       {pickable ? (
@@ -263,7 +270,7 @@ const GalleryTile = memo(function GalleryTile({
             "absolute start-1.5 top-1.5 z-20 flex size-5 items-center justify-center rounded-md border-2 shadow-md outline-none focus-visible:ring-2 focus-visible:ring-ring",
             picked
               ? "border-primary bg-primary text-primary-foreground"
-              : "border-white/90 bg-black/35 text-transparent",
+              : "border-foreground/90 bg-background/35 text-transparent",
             !picking && !picked && TILE_ACTIONS_VISIBLE
           )}
         >
@@ -277,9 +284,10 @@ const GalleryTile = memo(function GalleryTile({
           <Button
             type="button"
             size="icon-xs"
-            variant="default"
+            variant="outline"
             className={cn(
-              "absolute end-1.5 top-1.5 z-20 rounded-md shadow-md",
+              TILE_ACTION,
+              "absolute end-1.5 top-1.5 z-20",
               !item.favorite && TILE_ACTIONS_VISIBLE
             )}
             tabIndex={actionTabIndex}
@@ -304,8 +312,8 @@ const GalleryTile = memo(function GalleryTile({
           <Button
             type="button"
             size="icon-xs"
-            variant="default"
-            className="rounded-md shadow-md"
+            variant="outline"
+            className={TILE_ACTION}
             tabIndex={actionTabIndex}
             onClick={() => void onCopy(item.id)}
             aria-label="Copy to clipboard"
@@ -318,8 +326,8 @@ const GalleryTile = memo(function GalleryTile({
             <Button
               type="button"
               size="icon-xs"
-              variant="default"
-              className="rounded-md shadow-md"
+              variant="outline"
+              className={TILE_ACTION}
               tabIndex={actionTabIndex}
               onClick={() => void onSaveAs(item.id)}
               aria-label="Save as"
@@ -333,8 +341,8 @@ const GalleryTile = memo(function GalleryTile({
             <Button
               type="button"
               size="icon-xs"
-              variant="default"
-              className="rounded-md shadow-md"
+              variant="outline"
+              className={TILE_ACTION}
               tabIndex={actionTabIndex}
               onClick={() => onImageToPrompt(item)}
               aria-label="Image to Prompt"
@@ -348,8 +356,8 @@ const GalleryTile = memo(function GalleryTile({
             <Button
               type="button"
               size="icon-xs"
-              variant="default"
-              className="rounded-md shadow-md"
+              variant="outline"
+              className={TILE_ACTION}
               tabIndex={actionTabIndex}
               onClick={() => onUpscale(item)}
               aria-label="Upscale or refine"
@@ -363,8 +371,8 @@ const GalleryTile = memo(function GalleryTile({
             <Button
               type="button"
               size="icon-xs"
-              variant="default"
-              className="rounded-md shadow-md"
+              variant="outline"
+              className={TILE_ACTION}
               tabIndex={actionTabIndex}
               onClick={() => onReusePrompt(item)}
               aria-label="Reuse prompt"
@@ -378,8 +386,8 @@ const GalleryTile = memo(function GalleryTile({
             <Button
               type="button"
               size="icon-xs"
-              variant="default"
-              className="rounded-md shadow-md"
+              variant="outline"
+              className={TILE_ACTION}
               tabIndex={actionTabIndex}
               onClick={() => onReuseSettings(item)}
               aria-label="Reuse all settings"
@@ -480,21 +488,21 @@ const LiveGalleryTile = memo(function LiveGalleryTile({
             className="size-full object-cover"
           />
         ) : (
-          <span className="flex size-full items-center justify-center bg-primary/10">
-            <ImageIcon className="size-6 text-primary/80" />
+          <span className="flex size-full items-center justify-center bg-muted">
+            <ImageIcon className="size-6 text-muted-foreground" />
           </span>
         )}
       </button>
       <span
         aria-hidden
-        className="pointer-events-none absolute start-1.5 top-1.5 z-20 rounded bg-primary px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-primary-foreground uppercase"
+        className="pointer-events-none absolute start-1.5 top-1.5 z-20 rounded bg-primary px-1.5 py-0.5 font-mono text-3xs font-semibold tracking-label text-primary-foreground uppercase"
       >
         Live
       </span>
       {selected ? (
         <span
           aria-hidden
-          className="pointer-events-none absolute inset-0 z-10 rounded-lg border-2 border-primary shadow-[inset_0_0_0_1px_rgba(0,0,0,0.35)]"
+          className="pointer-events-none absolute inset-0 z-10 rounded-lg border-2 border-primary shadow-[inset_0_0_0_1px] shadow-background/35"
         />
       ) : null}
     </div>

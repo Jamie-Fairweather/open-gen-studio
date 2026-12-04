@@ -92,8 +92,6 @@ export function StudioDialogs() {
     }))
   )
   const pending = tokens.pendingInstall
-  // Remount each dialog per waiting install, so a new gate never shows an old draft.
-  const pendingKey = pending ? `${pending.kind}:${pending.id}` : null
   const pendingName = !pending
     ? null
     : pending.kind === "blueprint"
@@ -181,12 +179,9 @@ export function StudioDialogs() {
         }}
       />
 
+      {/* Each gate dialog starts a fresh draft per opening (its content mounts per opening),
+          so a new gate never shows an old one, and closing keeps its animation. */}
       <GatedModelDialog
-        key={
-          tokens.gatedOpen
-            ? (pendingKey ?? "gated-model")
-            : "gated-model-closed"
-        }
         open={tokens.gatedOpen}
         onOpenChange={onGateOpenChange}
         blueprintName={pendingName}
@@ -195,7 +190,6 @@ export function StudioDialogs() {
       />
 
       <HfTokenDialog
-        key={tokens.hfOpen ? (pendingKey ?? "hf-token") : "hf-token-closed"}
         open={tokens.hfOpen}
         onOpenChange={onGateOpenChange}
         blueprintName={pendingName}
@@ -203,11 +197,6 @@ export function StudioDialogs() {
       />
 
       <CivitaiTokenDialog
-        key={
-          tokens.civitaiOpen
-            ? (pendingKey ?? "civitai-token")
-            : "civitai-token-closed"
-        }
         open={tokens.civitaiOpen}
         onOpenChange={onGateOpenChange}
         blueprintName={pendingName}

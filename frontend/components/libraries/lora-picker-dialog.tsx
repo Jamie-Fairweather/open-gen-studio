@@ -6,14 +6,7 @@ import {
   loraVariantFor,
   type RecipeArch,
 } from "@/lib/arch"
-import {
-  CheckIcon,
-  DownloadIcon,
-  LayersIcon,
-  SearchIcon,
-  Trash2Icon,
-  TriangleAlertIcon,
-} from "lucide-react"
+import { LayersIcon, SearchIcon, TriangleAlertIcon } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import {
   AlertDialog,
@@ -35,8 +28,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import { Spinner } from "@/components/ui/spinner"
-import { WithTooltip } from "@/components/ui/tooltip"
 import {
   catalogInstallLabel,
   catalogOriginLabel,
@@ -49,8 +40,13 @@ import {
   type LoraPack,
   type LoraVariantInfo,
 } from "@/lib/host"
-import { cn } from "@/lib/utils"
-import { CatalogCardThumbnail } from "./catalog-card-thumbnail"
+import {
+  CatalogBadge,
+  CatalogCardActions,
+  CatalogCardFacts,
+  CatalogCardPicture,
+  catalogCardClassName,
+} from "./catalog-card"
 
 type LoraPickerDialogProps = {
   open: boolean
@@ -332,7 +328,7 @@ function BrokenLoraSection({ broken }: { broken: BrokenLoraPack[] }) {
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 items-center gap-2">
                 <span className="truncate font-mono text-sm">{b.folder}</span>
-                <Badge variant="outline" className="shrink-0 text-[10px]">
+                <Badge variant="outline" className="shrink-0 text-3xs">
                   {catalogOriginLabel(b.source)}
                 </Badge>
               </div>
@@ -379,32 +375,15 @@ function LoraCard({
       : `${pack.arches.length} model families`
 
   return (
-    <article
-      className={cn(
-        "flex flex-col overflow-hidden rounded-xl border bg-card text-left transition-colors",
-        selected
-          ? "border-primary ring-1 ring-primary/40"
-          : "border-border hover:border-white/20"
-      )}
-    >
-      <CatalogCardThumbnail
+    <article className={catalogCardClassName(selected)}>
+      <CatalogCardPicture
         src={pack.thumbnailPath ? packThumbnailSrc(pack.thumbnailPath) : null}
         fallbackIcon={LayersIcon}
         onSelect={onSelect}
         badges={
           <>
-            <Badge
-              variant="secondary"
-              className="rounded-md bg-black/55 text-[10px] text-white backdrop-blur-sm"
-            >
-              {familyText}
-            </Badge>
-            <Badge
-              variant="secondary"
-              className="rounded-md bg-black/55 text-[10px] text-white backdrop-blur-sm"
-            >
-              {catalogOriginLabel(pack.source)}
-            </Badge>
+            <CatalogBadge>{familyText}</CatalogBadge>
+            <CatalogBadge>{catalogOriginLabel(pack.source)}</CatalogBadge>
           </>
         }
       />
@@ -417,65 +396,25 @@ function LoraCard({
               (trigger ? `Trigger: ${trigger}` : "LoRA pack")}
           </p>
         </div>
-        <p className="font-mono text-[11px] text-muted-foreground">
+        <CatalogCardFacts>
           {pack.variantsReady}/{pack.variantCount} files
           {variant?.filename ? ` · ${variant.filename}` : ""}
-        </p>
+        </CatalogCardFacts>
 
-        <div className="mt-auto flex gap-2 pt-1">
-          <Button
-            type="button"
-            size="sm"
-            variant={selected ? "default" : "outline"}
-            className="min-w-0 flex-1"
-            onClick={onSelect}
-          >
-            {selected ? (
-              <>
-                <CheckIcon />
-                In stack
-              </>
-            ) : (
-              "Add"
-            )}
-          </Button>
-          {installing ? (
-            <Button type="button" size="sm" variant="outline" disabled>
-              <Spinner className="size-3.5" />
-              Downloading
-            </Button>
-          ) : queued ? (
-            <WithTooltip label="Queued in Downloads">
-              <Button type="button" size="sm" variant="outline" disabled>
-                Queued
-              </Button>
-            </WithTooltip>
-          ) : ready ? (
-            <WithTooltip label="Remove weight file if unused">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={onRequestUninstall}
-              >
-                <Trash2Icon />
-                Uninstall
-              </Button>
-            </WithTooltip>
-          ) : (
-            <WithTooltip label="Download file">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={onInstall}
-              >
-                <DownloadIcon />
-                Install
-              </Button>
-            </WithTooltip>
-          )}
-        </div>
+        <CatalogCardActions
+          selected={selected}
+          selectLabel="Add"
+          selectedLabel="In stack"
+          installing={installing}
+          queued={queued}
+          installed={ready}
+          installingTooltip="Downloading — see Downloads"
+          installTooltip="Download file"
+          uninstallTooltip="Remove weight file if unused"
+          onSelect={onSelect}
+          onInstall={onInstall}
+          onRequestUninstall={onRequestUninstall}
+        />
       </div>
     </article>
   )

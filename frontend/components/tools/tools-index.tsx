@@ -47,7 +47,7 @@ export function ToolsIndex() {
                     "hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
                   )}
                 >
-                  <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border bg-background text-primary">
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border bg-background text-foreground">
                     <Icon className="size-4.5" aria-hidden />
                   </span>
                   <span className="min-w-0 flex-1">
@@ -59,7 +59,7 @@ export function ToolsIndex() {
                     </span>
                   </span>
                   <ArrowRightIcon
-                    className="size-4 shrink-0 text-muted-foreground transition-[color,transform] group-hover:text-primary motion-safe:group-hover:translate-x-0.5"
+                    className="size-4 shrink-0 text-muted-foreground transition-[color,transform] group-hover:text-foreground motion-safe:group-hover:translate-x-0.5"
                     aria-hidden
                   />
                 </Link>

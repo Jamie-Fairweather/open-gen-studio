@@ -11,7 +11,7 @@ import { SelectLabel } from "@/components/ui/select"
  */
 export function RefineSelectLabel({ children }: { children: ReactNode }) {
   return (
-    <SelectLabel className="text-[10px] font-normal text-muted-foreground not-in-data-[slot=field]:mb-0 sm:text-[10px]">
+    <SelectLabel className="text-3xs font-normal text-muted-foreground not-in-data-[slot=field]:mb-0 sm:text-3xs">
       {children}
     </SelectLabel>
   )

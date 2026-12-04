@@ -87,7 +87,7 @@ function CaptionButton({
       aria-label={label}
       title={label}
       className={cn(
-        "inline-flex h-full w-11 items-center justify-center text-muted-foreground transition-colors hover:bg-white/10 hover:text-foreground",
+        "inline-flex h-full w-11 items-center justify-center text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground",
         className
       )}
       onClick={onClick}

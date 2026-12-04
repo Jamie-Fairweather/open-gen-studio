@@ -199,7 +199,7 @@ export function PromptLibrary({
                       {entry.prompt}
                     </span>
                     {entry.negative ? (
-                      <span className="mt-0.5 line-clamp-1 text-[11px] text-muted-foreground">
+                      <span className="mt-0.5 line-clamp-1 text-2xs text-muted-foreground">
                         Avoid: {entry.negative}
                       </span>
                     ) : null}

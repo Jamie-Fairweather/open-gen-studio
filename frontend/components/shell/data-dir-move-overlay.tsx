@@ -106,7 +106,10 @@ export function DataDirMoveOverlay() {
       <Titlebar
         leading={
           <div className="flex items-center gap-2 text-sm font-medium">
-            <HardDriveIcon className="size-4 text-primary" aria-hidden />
+            <HardDriveIcon
+              className="size-4 text-muted-foreground"
+              aria-hidden
+            />
             <span className="hidden sm:inline">Moving data folder</span>
           </div>
         }

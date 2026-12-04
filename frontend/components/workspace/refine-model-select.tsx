@@ -126,14 +126,14 @@ export function RefineModelSelect({
           </div>
         </Select>
         {selected?.description ? (
-          <span className="text-[10px] text-muted-foreground">
+          <span className="text-3xs text-muted-foreground">
             {selected.description}
           </span>
         ) : null}
       </div>
 
       {outW && outH && width && height ? (
-        <p className="font-mono text-[10px] text-muted-foreground tabular-nums">
+        <p className="font-mono text-3xs text-muted-foreground tabular-nums">
           {width}×{height} → {outW}×{outH}
           {isSupir
             ? ` · SUPIR ${effectiveScale}×`

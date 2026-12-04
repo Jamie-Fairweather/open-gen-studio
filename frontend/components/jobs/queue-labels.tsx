@@ -58,7 +58,7 @@ export function statusLabel(
 
 /** Tailwind color class for completed vs failed/cancelled vs other. */
 export function statusTone(status: string): string {
-  if (status === "completed") return "text-emerald-400"
+  if (status === "completed") return "text-success-foreground"
   if (status === "failed" || status === "cancelled") return "text-destructive"
   return "text-muted-foreground"
 }

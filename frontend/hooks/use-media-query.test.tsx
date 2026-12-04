@@ -1,8 +1,11 @@
 /** @vitest-environment jsdom */
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 import { act, renderHook } from "@testing-library/react"
 import { renderToString } from "react-dom/server"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
+  BREAKPOINTS,
   getMediaQuerySnapshot,
   subscribeMediaQuery,
   useIsMobile,
@@ -49,10 +52,10 @@ describe("useMediaQuery", () => {
   it("parses breakpoint strings, objects, and raw queries", () => {
     const { mql } = stubMatchMedia(true)
     const cases: Array<[Parameters<typeof useMediaQuery>[0], string]> = [
-      ["md", "(min-width: 800px)"],
-      ["max-md", "(max-width: 799px)"],
-      ["md:max-xl", "(min-width: 800px) and (max-width: 1279px)"],
-      ["md:unknown", "(min-width: 800px)"],
+      ["md", "(min-width: 768px)"],
+      ["max-md", "(max-width: 767px)"],
+      ["md:max-xl", "(min-width: 768px) and (max-width: 1279px)"],
+      ["md:unknown", "(min-width: 768px)"],
       ["max-unknown", "max-unknown"],
       ["(orientation: portrait)", "(orientation: portrait)"],
       ["not-a-bp", "not-a-bp"],
@@ -82,6 +85,23 @@ describe("useMediaQuery", () => {
     expect(result.current).toBe(true)
   })
 
+  it("flips at the same widths as Tailwind's breakpoint classes", () => {
+    const root = process.cwd()
+    const theme = readFileSync(
+      join(root, "node_modules/tailwindcss/theme.css"),
+      "utf8"
+    )
+    const tailwind = Object.fromEntries(
+      [...theme.matchAll(/--breakpoint-([\w-]+):\s*([\d.]+)rem;/g)].map(
+        ([, name, rem]) => [name, Number(rem) * 16]
+      )
+    )
+    expect(BREAKPOINTS).toEqual(tailwind)
+    // The app doesn't move them in its own theme, or the table would be stale.
+    const globals = readFileSync(join(root, "frontend/app/globals.css"), "utf8")
+    expect(globals).not.toMatch(/--breakpoint-/)
+  })
+
   it("uses getServerSnapshot during SSR", () => {
     stubMatchMedia(true)
     function Probe() {
@@ -95,9 +115,9 @@ describe("useMediaQuery", () => {
     // @ts-expect-error — exercise SSR branch
     delete globalThis.window
     try {
-      const unsub = subscribeMediaQuery("(min-width: 800px)", () => {})
+      const unsub = subscribeMediaQuery("(min-width: 768px)", () => {})
       unsub()
-      expect(getMediaQuerySnapshot("(min-width: 800px)")).toBe(false)
+      expect(getMediaQuerySnapshot("(min-width: 768px)")).toBe(false)
     } finally {
       globalThis.window = prev
     }

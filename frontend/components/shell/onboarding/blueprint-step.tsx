@@ -2,11 +2,17 @@
 
 import { useState } from "react"
 import { ImageIcon } from "lucide-react"
+import {
+  CatalogCardFacts,
+  CatalogCardPicture,
+  catalogCardClassName,
+} from "@/components/libraries/catalog-card"
 import { VramFitBadge } from "@/components/libraries/vram-fit-badge"
 import {
   OnboardingErrorAlert,
   OnboardingHostErrorAlert,
 } from "@/components/shell/onboarding-error-alert"
+import { SectionLabel } from "@/components/shell/section-label"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { partitionRecommended, recommendedBlurb } from "@/lib/first-run"
@@ -17,7 +23,6 @@ import {
   type VramFit,
 } from "@/lib/hardware-fit"
 import { gallerySrc, type Blueprint } from "@/lib/host"
-import { cn } from "@/lib/utils"
 import { SelectionMark } from "./option-card"
 import { OnboardingStepFrame, useStageBusy } from "./step-frame"
 
@@ -160,9 +165,7 @@ function BlueprintGridSection({
 }) {
   return (
     <section className="flex flex-col gap-3">
-      <p className="text-[0.6875rem] font-medium tracking-[0.08em] text-muted-foreground uppercase">
-        {title}
-      </p>
+      <SectionLabel>{title}</SectionLabel>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         {items.map((bp) => (
           <BlueprintChoice
@@ -208,40 +211,20 @@ function BlueprintChoice({
       type="button"
       aria-pressed={selected}
       onClick={onSelect}
-      className={cn(
-        "group flex flex-col overflow-hidden rounded-xl border bg-card text-left transition-colors",
-        selected
-          ? "border-primary ring-1 ring-primary/40"
-          : "border-border hover:border-white/20"
-      )}
+      className={catalogCardClassName(selected, "group")}
     >
-      <span className="relative aspect-[4/3] w-full overflow-hidden bg-muted">
-        {bp.thumbnailPath ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={gallerySrc(bp.thumbnailPath)}
-            alt=""
-            className="absolute inset-0 size-full object-cover motion-safe:transition-transform motion-safe:duration-300 motion-safe:group-hover:scale-[1.02]"
-          />
-        ) : (
-          <span className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-zinc-800 to-zinc-950">
-            <ImageIcon
-              className="size-8 text-muted-foreground opacity-40"
-              aria-hidden
-            />
-          </span>
-        )}
+      <CatalogCardPicture
+        src={bp.thumbnailPath ? gallerySrc(bp.thumbnailPath) : null}
+        fallbackIcon={ImageIcon}
+        badges={<VramFitBadge fit={fit} className="backdrop-blur-sm" />}
+      >
         {selected ? (
           <SelectionMark
             selected
             className="absolute top-2 right-2 size-5 shadow-sm"
           />
         ) : null}
-        <VramFitBadge
-          fit={fit}
-          className="absolute bottom-2 left-2 backdrop-blur-sm"
-        />
-      </span>
+      </CatalogCardPicture>
       <span className="flex flex-col gap-0.5 p-2.5">
         <span className="line-clamp-1 text-sm font-medium">{bp.name}</span>
         {description ? (
@@ -250,9 +233,7 @@ function BlueprintChoice({
           </span>
         ) : null}
         {facts.length > 0 ? (
-          <span className="font-mono text-[11px] text-muted-foreground">
-            {facts.join(" · ")}
-          </span>
+          <CatalogCardFacts>{facts.join(" · ")}</CatalogCardFacts>
         ) : null}
       </span>
     </button>

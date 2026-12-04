@@ -2,14 +2,17 @@
 
 import { useCallback, useSyncExternalStore } from "react"
 
-const BREAKPOINTS = {
-  "2xl": 1536,
-  "3xl": 1600,
-  "4xl": 2000,
-  lg: 1024,
-  md: 800,
+/**
+ * Tailwind's breakpoints in px (`--breakpoint-*` in tailwindcss/theme.css, 1rem = 16px),
+ * so `useMediaQuery("md")` flips at the same width as an `md:` class. The app doesn't
+ * override them in globals.css; `use-media-query.test.tsx` checks the two agree.
+ */
+export const BREAKPOINTS = {
   sm: 640,
+  md: 768,
+  lg: 1024,
   xl: 1280,
+  "2xl": 1536,
 } as const
 
 type Breakpoint = keyof typeof BREAKPOINTS

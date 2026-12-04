@@ -233,7 +233,7 @@ export function PromptBar({
               disabled={!canGenerate}
               rows={2}
               className={cn(
-                "mt-2 min-h-10 w-full resize-none overflow-y-auto border-t border-white/8 bg-transparent pt-2 text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/80 disabled:opacity-60",
+                "mt-2 min-h-10 w-full resize-none overflow-y-auto border-t border-border bg-transparent pt-2 text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/80 disabled:opacity-60",
                 "[scrollbar-width:thin] [scrollbar-color:color-mix(in_oklab,var(--foreground)_20%,transparent)_transparent]",
                 "[&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar]:bg-transparent",
                 "[&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-foreground/20",
@@ -247,7 +247,7 @@ export function PromptBar({
             a progressbar while a generate is on the lane; at rest it is decor. */}
         <div
           className={cn(
-            "relative w-full bg-white/8 transition-[height] duration-300 ease-out",
+            "relative w-full bg-foreground/8 transition-[height] duration-300 ease-out",
             running ? "h-1" : "h-px"
           )}
           {...(generating
@@ -315,7 +315,7 @@ export function PromptBar({
                       <p className="font-mono text-xl leading-none font-medium tracking-tight tabular-nums">
                         {sizeLabel}
                       </p>
-                      <p className="mt-1.5 text-[11px] text-muted-foreground">
+                      <p className="mt-1.5 text-2xs text-muted-foreground">
                         {aspectMeta.name}
                       </p>
                     </div>
@@ -357,7 +357,7 @@ export function PromptBar({
                                 style={aspectFrameStyle(aspect)}
                               />
                             </span>
-                            <span className="text-[10px] font-medium tracking-tight">
+                            <span className="text-3xs font-medium tracking-tight">
                               {aspect.label}
                             </span>
                           </button>
@@ -368,7 +368,7 @@ export function PromptBar({
 
                   <div className="flex flex-col gap-2.5 border-t border-border/60 pt-3">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-medium text-muted-foreground">
+                      <span className="text-2xs font-medium text-muted-foreground">
                         Size
                       </span>
                       <span className="font-mono text-xs text-foreground tabular-nums">
@@ -385,7 +385,7 @@ export function PromptBar({
                             aria-pressed={selected}
                             onClick={() => onApplySize(aspectId, preset)}
                             className={cn(
-                              "rounded-md px-2 py-1 font-mono text-[11px] tabular-nums transition-colors",
+                              "rounded-md px-2 py-1 font-mono text-2xs tabular-nums transition-colors",
                               selected
                                 ? "bg-primary text-primary-foreground"
                                 : "bg-muted/45 text-muted-foreground hover:bg-muted/70 hover:text-foreground"
@@ -442,7 +442,7 @@ export function PromptBar({
                 <div className="flex flex-col gap-3">
                   <div>
                     <p className="text-sm font-medium">Images per Generate</p>
-                    <p className="mt-1 text-[11px] text-muted-foreground">
+                    <p className="mt-1 text-2xs text-muted-foreground">
                       Each image uses the next seed, so any of them can be made
                       again.
                     </p>
@@ -540,7 +540,7 @@ export function PromptBar({
                 <div className="flex flex-col gap-3">
                   <div>
                     <p className="text-sm font-medium">Styles</p>
-                    <p className="mt-1 text-[11px] text-muted-foreground">
+                    <p className="mt-1 text-2xs text-muted-foreground">
                       A style adds its words to the end of the prompt. Click it
                       again to take them out.
                     </p>
@@ -573,7 +573,7 @@ export function PromptBar({
                       )
                     })}
                   </div>
-                  <p className="border-t border-border/60 pt-3 text-[11px] text-muted-foreground">
+                  <p className="border-t border-border/60 pt-3 text-2xs text-muted-foreground">
                     Tip: write{" "}
                     <code className="font-mono text-foreground">
                       {"{red|blue|green}"}

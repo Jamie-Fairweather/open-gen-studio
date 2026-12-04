@@ -308,6 +308,11 @@ pub struct GalleryMetadata {
     /// image).
     #[serde(default)]
     pub source_id: Option<String>,
+    /// SHA-256 of the Blueprint's main model file (its checkpoint, else its diffusion model)
+    /// as the manifest pins it, when it pins one. Exports write it as A1111's `Model hash`,
+    /// which Civitai links to the model. Each LoRA's hash is in its `values.loras` entry.
+    #[serde(default)]
+    pub model_sha256: Option<String>,
 }
 
 /// Version written into [`GalleryMetadata::version`].

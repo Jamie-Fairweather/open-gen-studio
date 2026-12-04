@@ -359,8 +359,8 @@ pub async fn list_gallery_blueprints(app: AppHandle) -> Result<Vec<GalleryBluepr
 
 /// Copy the gallery images in `ids` (full resolution, as saved) into a folder the user
 /// picks. `None` when the picker is cancelled. Nothing in that folder is overwritten: a
-/// name already there gets ` (2)`, ` (3)` … added. PNG copies get the prompt and settings
-/// as A1111-style `parameters` text unless Settings turned that off.
+/// name already there gets ` (2)`, ` (3)` … added. PNG, JPEG and WebP copies get the prompt
+/// and settings as A1111-style `parameters` text unless Settings turned that off.
 #[tauri::command]
 #[specta::specta]
 pub async fn export_gallery_items(
@@ -445,7 +445,7 @@ fn export_to(
 }
 
 /// Copy `src` into `folder` under its own name, or `name (2).ext`, `name (3).ext` … when
-/// that is taken, adding `parameters` to a PNG (see [`ExportBody`]). The new file is
+/// that is taken, adding `parameters` to an image (see [`ExportBody`]). The new file is
 /// created exclusively, so an existing file is never overwritten, even one that appears
 /// mid-export. Returns where the copy went.
 fn copy_without_overwrite(
@@ -502,7 +502,7 @@ const COPY_NAME_TRIES: u32 = 10_000;
 
 /// Save a copy of one gallery image wherever the user picks in a Save dialog, under any
 /// name (the dialog asks before replacing a file). Returns where it went, or `None` when
-/// the dialog is cancelled. A PNG gets the prompt and settings as A1111-style
+/// the dialog is cancelled. A PNG, JPEG or WebP gets the prompt and settings as A1111-style
 /// `parameters` text unless Settings turned that off.
 #[tauri::command]
 #[specta::specta]
@@ -556,7 +556,7 @@ fn pick_save_path(app: &AppHandle, src: &Path) -> Result<Option<PathBuf>, String
 /// drag is cancelled.
 ///
 /// Only gallery files can be dragged, and only as a copy, so a drop never takes an image
-/// out of the gallery. A PNG that gets the prompt and settings (see [`gallery_export`])
+/// out of the gallery. An image that gets the prompt and settings (see [`gallery_export`])
 /// is dragged as a copy holding them, written under `tmp/drag-out/` in the data folder.
 #[tauri::command]
 #[specta::specta]

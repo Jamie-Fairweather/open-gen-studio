@@ -274,6 +274,7 @@ pub fn run_generate(
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
     let source_id = start_image_source_id(&values);
+    let model_sha256 = crate::recipe::main_model_sha256(&manifest.models);
     save_run_images(&run, &comfy, blueprint_id, |image| GalleryMetadata {
         version: GALLERY_METADATA_VERSION,
         blueprint_id: blueprint_id.to_string(),
@@ -288,6 +289,7 @@ pub fn run_generate(
         values: values.clone().into(),
         batch: batch.cloned(),
         source_id: source_id.clone(),
+        model_sha256: model_sha256.clone(),
     })
 }
 

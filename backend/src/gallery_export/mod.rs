@@ -1,7 +1,8 @@
 //! Copies of gallery images that leave the app (Export, Save as, drag-out), with the
-//! prompt and settings written into PNGs as A1111-style `parameters` text when Settings
-//! allows it.
+//! prompt and settings written in as A1111-style `parameters` text when Settings allows it:
+//! a PNG text chunk, or a JPEG's or WebP's EXIF `UserComment`, where A1111 puts it.
 
+mod exif;
 mod parameters;
 pub(crate) mod png_text;
 
@@ -33,8 +34,42 @@ pub(crate) fn parameters_for(item: &GalleryItem, enabled: bool) -> Option<String
         .flatten()
 }
 
-/// What a copy of a gallery file holds: the file as saved, or (a PNG given parameters) the
-/// same image with its `parameters` text added.
+/// The image formats a copy can carry `parameters` in, judged by the file's first bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TaggedFormat {
+    Png,
+    Jpeg,
+    Webp,
+}
+
+impl TaggedFormat {
+    /// The format a file starting with `head` (its first 12 bytes or fewer) is in, if it is
+    /// one that takes `parameters`.
+    fn of(head: &[u8]) -> Option<Self> {
+        if png_text::is_png(head) {
+            Some(Self::Png)
+        } else if exif::is_jpeg(head) {
+            Some(Self::Jpeg)
+        } else if exif::is_webp(head) {
+            Some(Self::Webp)
+        } else {
+            None
+        }
+    }
+
+    /// `bytes` (a whole file in this format) with `text` added; `None` when the file does not
+    /// parse.
+    fn with_parameters(self, bytes: &[u8], text: &str) -> Option<Vec<u8>> {
+        match self {
+            Self::Png => png_text::with_text(bytes, PARAMETERS_KEYWORD, text),
+            Self::Jpeg => exif::jpeg_with_comment(bytes, text),
+            Self::Webp => exif::webp_with_comment(bytes, text),
+        }
+    }
+}
+
+/// What a copy of a gallery file holds: the file as saved, or (a PNG, JPEG or WebP given
+/// parameters) the same image with its `parameters` text added.
 pub(crate) enum ExportBody {
     /// Copy the open file as it is.
     File(fs::File),
@@ -43,9 +78,9 @@ pub(crate) enum ExportBody {
 }
 
 impl ExportBody {
-    /// Open `src` for copying, adding `parameters` when it is a PNG. Anything else (JPEG,
-    /// video, a PNG that does not parse) is copied unchanged, and only a PNG is read into
-    /// memory.
+    /// Open `src` for copying, adding `parameters` when it is a PNG, JPEG or WebP. Anything
+    /// else (video, audio, an image that does not parse) is copied unchanged, and only an
+    /// image that takes parameters is read into memory.
     ///
     /// # Errors
     /// When `src` cannot be read.
@@ -54,13 +89,16 @@ impl ExportBody {
         let Some(text) = parameters else {
             return Ok(Self::File(file));
         };
-        let mut head = [0u8; 8];
-        let is_png = file.read_exact(&mut head).is_ok() && png_text::is_png(&head);
+        let mut head = [0u8; 12];
+        let format = file
+            .read_exact(&mut head)
+            .ok()
+            .and_then(|()| TaggedFormat::of(&head));
         file.rewind()?;
-        if is_png {
+        if let Some(format) = format {
             let mut bytes = Vec::new();
             file.read_to_end(&mut bytes)?;
-            if let Some(tagged) = png_text::with_text(&bytes, PARAMETERS_KEYWORD, text) {
+            if let Some(tagged) = format.with_parameters(&bytes, text) {
                 return Ok(Self::Bytes(tagged));
             }
             file.rewind()?;
@@ -292,6 +330,43 @@ mod tests {
 
         let body = ExportBody::open(&png, None).unwrap();
         assert!(!body.is_changed(), "no parameters: the file as saved");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn jpeg_and_webp_bodies_get_parameters_in_exif() {
+        use image::ImageDecoder;
+        let dir = temp_dir();
+        let pixels = image::RgbImage::from_pixel(2, 2, image::Rgb([10, 200, 10]));
+        let jpg = dir.join("img.jpg");
+        pixels.save(&jpg).unwrap();
+        let webp = dir.join("img.webp");
+        pixels.save(&webp).unwrap();
+
+        let copy = |path: &Path| {
+            let mut out = Vec::new();
+            let mut body = ExportBody::open(path, Some("fox\nSeed: 3")).unwrap();
+            assert!(body.is_changed(), "{}", path.display());
+            body.write_to(&mut out).unwrap();
+            out
+        };
+        let jpeg_exif = image::codecs::jpeg::JpegDecoder::new(io::Cursor::new(copy(&jpg)))
+            .unwrap()
+            .exif_metadata()
+            .unwrap()
+            .unwrap();
+        let webp_exif = image::codecs::webp::WebPDecoder::new(io::Cursor::new(copy(&webp)))
+            .unwrap()
+            .exif_metadata()
+            .unwrap()
+            .unwrap();
+        // The UTF-16BE text after the `UNICODE` character code.
+        let comment: Vec<u8> = "UNICODE\0"
+            .bytes()
+            .chain("fox\nSeed: 3".encode_utf16().flat_map(u16::to_be_bytes))
+            .collect();
+        assert!(jpeg_exif.ends_with(&comment));
+        assert!(webp_exif.ends_with(&comment));
         let _ = fs::remove_dir_all(&dir);
     }
 

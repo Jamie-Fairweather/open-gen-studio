@@ -11,8 +11,12 @@ use serde_json::{Map, Value};
 /// ```text
 /// a red fox <lora:fur:0.8>
 /// Negative prompt: blurry
-/// Steps: 28, Sampler: Euler a, Schedule type: Karras, CFG scale: 5, Seed: 42, Size: 1024x1024, Model: SDXL
+/// Steps: 28, Sampler: Euler a, Schedule type: Karras, CFG scale: 5, Seed: 42, Size: 1024x1024, Model hash: 31e35c80fc, Model: SDXL, Lora hashes: "fur: 7c6bad76eb"
 /// ```
+///
+/// `Model hash` and `Lora hashes` give the first ten hex digits of each file's SHA-256 (what
+/// Civitai calls its AutoV2 hash), from the hashes the Blueprint and LoRA manifests pin.
+/// Civitai finds the models by them. A file with no pinned hash is left out.
 pub(crate) fn a1111_parameters(metadata_json: &str) -> Option<String> {
     let meta: Value = serde_json::from_str(metadata_json).ok()?;
     let no_values = Map::new();
@@ -25,11 +29,12 @@ pub(crate) fn a1111_parameters(metadata_json: &str) -> Option<String> {
         .or_else(|| text(values.get("prompt")))
         .unwrap_or("")
         .to_string();
-    for tag in lora_tags(values) {
+    let loras = loras(values);
+    for lora in &loras {
         if !prompt.is_empty() {
             prompt.push(' ');
         }
-        prompt.push_str(&tag);
+        prompt.push_str(&format!("<lora:{}:{}>", lora.name, lora.strength));
     }
 
     let mut settings: Vec<(&str, String)> = Vec::new();
@@ -66,7 +71,16 @@ pub(crate) fn a1111_parameters(metadata_json: &str) -> Option<String> {
     let width = values.get("width").and_then(value_i64);
     let height = values.get("height").and_then(value_i64);
     add("Size", width.zip(height).map(|(w, h)| format!("{w}x{h}")));
+    add("Model hash", short_hash(meta.get("modelSha256")));
     add("Model", text(meta.get("blueprintName")).map(str::to_string));
+    let lora_hashes: Vec<String> = loras
+        .iter()
+        .filter_map(|lora| Some(format!("{}: {}", lora.name, lora.hash.as_ref()?)))
+        .collect();
+    add(
+        "Lora hashes",
+        (!lora_hashes.is_empty()).then(|| lora_hashes.join(", ")),
+    );
 
     if prompt.is_empty() && settings.is_empty() {
         return None;
@@ -95,9 +109,18 @@ fn text(v: Option<&Value>) -> Option<&str> {
         .filter(|s| !s.is_empty())
 }
 
-/// `<lora:name:strength>` for each LoRA in the stack, the form A1111 prompts use (name
-/// without its extension).
-fn lora_tags(values: &Map<String, Value>) -> Vec<String> {
+/// One LoRA of the stack, as A1111 names it.
+struct Lora {
+    /// The file name without its folder or extension, as `<lora:name:…>` and
+    /// `Lora hashes` give it.
+    name: String,
+    strength: f64,
+    /// The file's short hash ([`short_hash`]), when its pack pins one.
+    hash: Option<String>,
+}
+
+/// Each LoRA in the stack that names its file.
+fn loras(values: &Map<String, Value>) -> Vec<Lora> {
     let Some(stack) = values.get("loras").and_then(Value::as_array) else {
         return Vec::new();
     };
@@ -110,10 +133,22 @@ fn lora_tags(values: &Map<String, Value>) -> Vec<String> {
             if name.is_empty() {
                 return None;
             }
-            let strength = lora.get("strength").and_then(value_f64).unwrap_or(1.0);
-            Some(format!("<lora:{name}:{strength}>"))
+            Some(Lora {
+                name: name.to_string(),
+                strength: lora.get("strength").and_then(value_f64).unwrap_or(1.0),
+                hash: short_hash(lora.get("sha256")),
+            })
         })
         .collect()
+}
+
+/// The first ten hex digits of a stored SHA-256, lowercase: the short hash A1111 writes for
+/// a model and Civitai looks up (its AutoV2). `None` unless the value is a whole SHA-256.
+fn short_hash(v: Option<&Value>) -> Option<String> {
+    crate::download::pinned_sha256(v.and_then(Value::as_str)).map(|mut hash| {
+        hash.truncate(10);
+        hash
+    })
 }
 
 /// A number as A1111 prints it: `7`, `3.5`.
@@ -210,6 +245,50 @@ mod tests {
              Steps: 28, Sampler: Euler a, Schedule type: Karras, CFG scale: 5.5, \
              Seed: 9007199254740991, Size: 1024x768, Model: SDXL Base 1.0"
         );
+    }
+
+    #[test]
+    fn names_the_model_and_lora_files_by_their_short_hash() {
+        let model = format!("31E35C80FC{}", "0".repeat(54));
+        let fur = format!("7c6bad76eb54{}", "1".repeat(52));
+        let text = params(json!({
+            "prompt": "fox",
+            "blueprintName": "SDXL",
+            "modelSha256": model,
+            "values": {
+                "seed": 1,
+                "loras": [
+                    { "filename": "fur.safetensors", "strength": 0.8, "sha256": fur },
+                    { "filename": "style.safetensors", "strength": 1 },
+                    { "filename": "bad.safetensors", "strength": 1, "sha256": "abc" }
+                ]
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            text,
+            "fox <lora:fur:0.8> <lora:style:1> <lora:bad:1>\n\
+             Seed: 1, Model hash: 31e35c80fc, Model: SDXL, Lora hashes: \"fur: 7c6bad76eb\""
+        );
+
+        // Two hashed LoRAs share the one quoted value.
+        let text = params(json!({
+            "values": {
+                "loras": [
+                    { "filename": "a.safetensors", "sha256": "a".repeat(64) },
+                    { "filename": "b.safetensors", "sha256": "b".repeat(64) }
+                ]
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            text,
+            "<lora:a:1> <lora:b:1>\nLora hashes: \"a: aaaaaaaaaa, b: bbbbbbbbbb\""
+        );
+
+        // Rows saved before hashes were recorded: nothing is guessed.
+        let text = params(json!({ "prompt": "p", "modelSha256": null })).unwrap();
+        assert_eq!(text, "p");
     }
 
     #[test]

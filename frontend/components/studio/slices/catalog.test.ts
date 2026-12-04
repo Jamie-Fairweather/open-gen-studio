@@ -8,7 +8,12 @@ const host = await vi.hoisted(async () => {
     setSetting: vi.fn(async () => {}),
     listBlueprints: vi.fn(async () => [makeBlueprint({ id: "bp1" })]),
     listLoras: vi.fn(async () => []),
-    deleteUserLora: vi.fn(async () => {}),
+    deleteUserLora: vi.fn(async () => ({
+      removed: 0,
+      kept: 0,
+      skipped: 0,
+      failed: [],
+    })),
   }
 })
 

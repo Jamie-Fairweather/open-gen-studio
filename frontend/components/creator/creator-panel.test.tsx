@@ -10,12 +10,23 @@ const { host, notify, store } = vi.hoisted(() => {
     packThumbnailSrc: vi.fn((p: string) => `asset://${p}?v=1`),
     openUserBlueprintsDir: vi.fn(async () => "/bp"),
     openUserLorasDir: vi.fn(async () => "/lora"),
-    deleteUserBlueprint: vi.fn(async () => {}),
-    deleteUserLora: vi.fn(async () => {}),
+    deleteUserBlueprint: vi.fn(async () => ({
+      removed: 1,
+      kept: 0,
+      skipped: 0,
+      failed: [] as string[],
+    })),
+    deleteUserLora: vi.fn(async () => ({
+      removed: 0,
+      kept: 1,
+      skipped: 0,
+      failed: [] as string[],
+    })),
   }
   const notify = {
     notifyError: vi.fn(),
     notifySuccess: vi.fn(),
+    notifyWarning: vi.fn(),
   }
   const store = { setUnsavedEdits: vi.fn() }
   return { host, notify, store }
@@ -224,6 +235,12 @@ describe("CreatorPanel", () => {
     await userEvent.click(screen.getByText("del-bp"))
     await userEvent.click(screen.getByRole("button", { name: "Delete" }))
     await waitFor(() => expect(host.deleteUserBlueprint).toHaveBeenCalled())
+    await waitFor(() =>
+      expect(notify.notifySuccess).toHaveBeenCalledWith(
+        "Alpha deleted",
+        "Removed 1 file(s)"
+      )
+    )
 
     await userEvent.click(screen.getByRole("tab", { name: "LoRA" }))
     await waitFor(() => expect(screen.getByText("L1")).toBeInTheDocument())
@@ -241,6 +258,12 @@ describe("CreatorPanel", () => {
     await userEvent.click(screen.getByText("del-lora"))
     await userEvent.click(screen.getByRole("button", { name: "Delete" }))
     await waitFor(() => expect(host.deleteUserLora).toHaveBeenCalled())
+    await waitFor(() =>
+      expect(notify.notifySuccess).toHaveBeenCalledWith(
+        "L1 deleted",
+        "Removed 0 file(s); kept 1 shared"
+      )
+    )
 
     host.deleteUserLora.mockRejectedValueOnce(new Error("del fail"))
     await userEvent.click(screen.getByText("L2"))
@@ -355,10 +378,20 @@ describe("CreatorPanel", () => {
       expect(notify.notifyError).toHaveBeenCalledWith("bp del", "Delete")
     )
 
-    host.deleteUserBlueprint.mockResolvedValueOnce(undefined)
+    // A file ComfyUI still holds open is reported, and the delete still completes.
+    host.deleteUserBlueprint.mockResolvedValueOnce({
+      removed: 1,
+      kept: 0,
+      skipped: 0,
+      failed: ["unet/noarch.safetensors"],
+    })
     await userEvent.click(screen.getAllByText("del-bp")[0]!)
     await userEvent.click(screen.getByRole("button", { name: "Delete" }))
     await waitFor(() => expect(onBlueprintsChanged).toHaveBeenCalled())
+    expect(notify.notifyWarning).toHaveBeenCalledWith(
+      "NoArch deleted",
+      expect.stringContaining("Couldn't delete 1 file still in use")
+    )
 
     await userEvent.click(screen.getByRole("tab", { name: "LoRA" }))
     await userEvent.click(screen.getByText("Create new"))

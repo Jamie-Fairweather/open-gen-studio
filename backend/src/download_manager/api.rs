@@ -3,6 +3,9 @@ use super::types::{
 };
 use crate::commands::AppState;
 use crate::db::{Db, DownloadJobRow};
+use std::path::PathBuf;
+use std::thread;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 
@@ -196,4 +199,153 @@ pub fn cancel_job(app: &AppHandle, job_id: &str) -> Result<(), String> {
     notify_worker();
     emit_snapshot(app);
     Ok(())
+}
+
+/// Job statuses of a download that has not finished.
+const UNFINISHED: [&str; 3] = ["queued", "running", "paused"];
+
+/// Cancel every unfinished download whose job key `matches` (before its pack is removed),
+/// then wait up to `wait` for any running one to stop.
+///
+/// # Errors
+/// When the library can't be read or written, or a running download has not stopped
+/// within `wait` (the cancel stays requested, so trying again shortly works).
+pub(crate) fn cancel_matching(
+    app: &AppHandle,
+    matches: impl Fn(&str) -> bool,
+    wait: Duration,
+) -> Result<(), String> {
+    let mut stopping = Vec::new();
+    let mut changed = false;
+    {
+        let state = app.state::<AppState>();
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        for job in db.list_download_jobs_by_status(&UNFINISHED)? {
+            if !matches(&job.job_key) {
+                continue;
+            }
+            match control::request_cancel(&db, &job.id)? {
+                Requested::Signalled => stopping.push(job.id),
+                Requested::Settled { .. } => changed = true,
+                Requested::Unchanged => {}
+            }
+        }
+    }
+    if stopping.is_empty() && !changed {
+        return Ok(());
+    }
+    notify_worker();
+    emit_snapshot(app);
+
+    let deadline = Instant::now() + wait;
+    loop {
+        let still_running = {
+            let state = app.state::<AppState>();
+            let db = state.db.lock().map_err(|e| e.to_string())?;
+            let mut running = false;
+            for id in &stopping {
+                running |= db
+                    .get_download_job(id)?
+                    .is_some_and(|job| job.status == "running");
+            }
+            running
+        };
+        if !still_running {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err("Its download is still stopping. Try again in a moment.".into());
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Where every unfinished download writes its files (each http step's `dest`, finished
+/// steps included): a pack that is still installing needs all of them.
+///
+/// # Errors
+/// When the library can't be read.
+pub(crate) fn unfinished_download_dests(db: &Db) -> Result<Vec<PathBuf>, String> {
+    let mut out = Vec::new();
+    for job in db.list_download_jobs_by_status(&UNFINISHED)? {
+        for step in db.list_download_steps(&job.id)? {
+            if step.step_kind != "http" {
+                continue;
+            }
+            let dest = serde_json::from_str::<serde_json::Value>(&step.spec_json)
+                .ok()
+                .and_then(|spec| spec.get("dest")?.as_str().map(PathBuf::from));
+            out.extend(dest);
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::job_tests::temp_db;
+    use crate::db::DownloadStepRow;
+
+    fn add_job(db: &Db, id: &str, status: &str, steps: &[(&str, &str, &str)]) {
+        db.insert_download_job(&DownloadJobRow {
+            id: id.into(),
+            job_key: format!("blueprint:{id}"),
+            title: id.into(),
+            kind: "blueprint".into(),
+            status: status.into(),
+            error: None,
+            sort_order: 1,
+            created_at: 0,
+            updated_at: 0,
+            started_at: None,
+            finished_at: None,
+        })
+        .unwrap();
+        for (idx, (kind, step_status, spec)) in steps.iter().enumerate() {
+            db.insert_download_step(&DownloadStepRow {
+                id: format!("{id}-{idx}"),
+                job_id: id.into(),
+                idx: idx as i64,
+                step_kind: (*kind).into(),
+                label: format!("step {idx}"),
+                spec_json: (*spec).into(),
+                status: (*step_status).into(),
+                bytes_done: 0,
+                bytes_total: None,
+                error: None,
+                updated_at: 0,
+            })
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn unfinished_downloads_list_every_file_they_write() {
+        let t = temp_db();
+        let spec = |dest: &str| format!(r#"{{"url":"u","dest":"{dest}"}}"#);
+        let (a, b, c, d) = (spec("m/vae/a"), spec("m/unet/b"), spec("m/c"), spec("m/d"));
+        add_job(
+            &t.db,
+            "installing",
+            "running",
+            &[
+                ("action", "done", r#"{"action":"blueprint_nodes"}"#),
+                // Already finished, but the pack is not installed until the job is.
+                ("http", "done", &a),
+                ("http", "queued", &b),
+            ],
+        );
+        add_job(&t.db, "paused", "paused", &[("http", "paused", &c)]);
+        add_job(&t.db, "finished", "done", &[("http", "done", &d)]);
+        add_job(&t.db, "broken", "queued", &[("http", "queued", "not json")]);
+
+        let mut dests = unfinished_download_dests(&t.db).unwrap();
+        dests.sort();
+        let want: Vec<PathBuf> = ["m/c", "m/unet/b", "m/vae/a"]
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+        assert_eq!(dests, want);
+    }
 }

@@ -1,5 +1,6 @@
 use crate::comfy;
 use crate::model_assets::{InstalledModels, KnownFile};
+use crate::model_uninstall::{PackFiles, PackRef};
 use crate::upscale::types::{
     UpscaleKind, UpscaleModelInfo, SUPIR_SDXL_FILENAME, SUPIR_SDXL_SHA256, SUPIR_SDXL_URL,
 };
@@ -151,6 +152,31 @@ pub(crate) fn file_ready(installed: &InstalledModels, entry: &CatalogEntry) -> b
 /// Whether the SUPIR companion SDXL checkpoint is installed.
 pub(crate) fn sdxl_ready(installed: &InstalledModels) -> bool {
     installed.file_ready(&sdxl_rel_path(), SUPIR_SDXL_URL)
+}
+
+/// Each catalog entry as a pack, for the uninstall protect set. A SUPIR entry also needs
+/// the SDXL checkpoint, so while SUPIR is installed, uninstalling an SDXL Blueprint that
+/// lists the same checkpoint keeps it.
+pub(crate) fn pack_files() -> Vec<PackFiles> {
+    CATALOG
+        .iter()
+        .map(|e| {
+            let mut files = vec![KnownFile {
+                rel: rel_path(e),
+                url: e.url.into(),
+            }];
+            if e.kind == UpscaleKind::Supir {
+                files.push(KnownFile {
+                    rel: sdxl_rel_path(),
+                    url: SUPIR_SDXL_URL.into(),
+                });
+            }
+            PackFiles {
+                pack: PackRef::Upscale(e.id),
+                files,
+            }
+        })
+        .collect()
 }
 
 /// Every catalog file plus the SUPIR companion SDXL, for the install ledger's back-fill.

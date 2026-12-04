@@ -4,9 +4,9 @@ import {
   addPendingUpscaleId,
   catalogGatePatch,
   dropPendingUpscaleId,
+  notifyUninstallSummary,
   planCatalogInstall,
   startCatalogInstall,
-  uninstallToastDescription,
 } from "@/lib/catalog-install"
 import {
   ensureDownload,
@@ -18,7 +18,6 @@ import {
 import { isRecipeArch, type RecipeArch } from "@/lib/arch"
 import type { MissingModels } from "@/lib/generate-lane"
 import { notifyHostError } from "@/lib/host-error"
-import { notifySuccess } from "@/lib/notify"
 import type { StudioStore } from "../studio-store-types"
 import { applySet, DEFAULT_UPSCALE_MODEL_ID } from "./helpers"
 import {
@@ -149,7 +148,7 @@ export const createRefineSlice: StateCreator<
         get().setLoraStack((prev) => prev.filter((entry) => entry.id !== id))
       }
       const name = get().loraPacks.find((p) => p.id === id)?.name ?? id
-      notifySuccess(name, uninstallToastDescription(summary))
+      notifyUninstallSummary(name, summary)
     } catch (e) {
       notifyHostError(e, "LoRA uninstall failed")
     }

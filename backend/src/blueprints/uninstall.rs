@@ -1,118 +1,40 @@
-//! Shared-safe blueprint weight uninstall.
-//! Deletes model files only when no other *installed* blueprint still lists them.
+//! Blueprint Uninstall: remove the pack's model files that nothing else needs
+//! ([`crate::model_uninstall`] holds the rules).
 
-use std::collections::HashSet;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use tauri::{AppHandle, Emitter};
 
-use crate::model_assets::{self, InstalledModels};
-use crate::safe_path;
+use crate::model_uninstall::{self, Target};
 
 use super::crud::load_manifest;
-use super::install::model_is_ready;
-use super::list::list_blueprints;
+use super::install::model_rel_path;
 use super::types::{ManifestFile, UninstallSummary};
 
-pub(crate) fn file_key(path: &str, filename: &str) -> String {
-    let path = path.trim().trim_matches(|c| c == '/' || c == '\\');
-    format!("{path}/{filename}")
-}
-
-/// Delete candidate weight files that are not in `protected`. Also returns the deleted
-/// files' paths under `models_root`, so the caller can drop them from the install ledger
-/// ([`model_assets::forget`]).
-pub(crate) fn gc_model_files(
-    models_root: &Path,
-    candidates: impl IntoIterator<Item = (String, String)>,
-    protected: &HashSet<String>,
-) -> Result<(UninstallSummary, Vec<PathBuf>), String> {
-    let mut removed = 0u32;
-    let mut kept = 0u32;
-    let mut removed_paths = Vec::new();
-    let mut seen = HashSet::new();
-    for (path, filename) in candidates {
-        let key = file_key(&path, &filename);
-        if !seen.insert(key.clone()) {
-            continue;
-        }
-        // Never delete outside the library: skip entries that could leave it, directly
-        // or through a link inside it.
-        let Ok((rel, dest)) = safe_path::model_file(&path, &filename).and_then(|rel| {
-            let dest = safe_path::contained_join(models_root, &rel)?;
-            Ok((rel, dest))
-        }) else {
-            continue;
-        };
-        if !dest.is_file() {
-            continue;
-        }
-        if protected.contains(&key) {
-            kept += 1;
-            continue;
-        }
-        fs::remove_file(&dest).map_err(|e| format!("failed to remove {}: {e}", dest.display()))?;
-        removed += 1;
-        removed_paths.push(rel);
-    }
-    Ok((UninstallSummary { removed, kept }, removed_paths))
-}
-
-fn model_candidates(manifest: &ManifestFile) -> Vec<(String, String)> {
+/// The files `manifest` names, as paths under the models folder. Entries that could point
+/// outside it (`..`, absolute, drive or UNC paths, alternate data streams) are left out:
+/// they are never deleted.
+pub(crate) fn uninstall_candidates(manifest: &ManifestFile) -> Vec<PathBuf> {
     manifest
         .models
         .iter()
-        .map(|m| (m.path.clone(), m.filename.clone()))
+        .filter_map(|m| model_rel_path(m).ok())
         .collect()
 }
 
-fn protect_keys_for_installed(
-    installed: &InstalledModels,
-    exclude_id: &str,
-    packs: &[(String, ManifestFile)],
-) -> HashSet<String> {
-    let mut protected = HashSet::new();
-    for (id, manifest) in packs {
-        if id == exclude_id {
-            continue;
-        }
-        let model_count = manifest.models.len() as u32;
-        let models_ready = manifest
-            .models
-            .iter()
-            .filter(|m| model_is_ready(m, installed))
-            .count() as u32;
-        // Match frontend `isInstalled`: empty model list counts as installed.
-        if model_count == 0 || models_ready >= model_count {
-            for m in &manifest.models {
-                protected.insert(file_key(&m.path, &m.filename));
-            }
-        }
-    }
-    protected
-}
-
-/// Remove this blueprint's weight files that are unused by other installed blueprints.
+/// Remove this blueprint's downloaded model files that no other pack needs.
 /// `blueprint_id` is a list id (plain, or `official@<id>`); `load_manifest` checks it.
+///
+/// # Errors
+/// When the pack can't be loaded, or removal is refused (see
+/// [`model_uninstall::uninstall`]).
 pub fn uninstall_models(app: &AppHandle, blueprint_id: &str) -> Result<UninstallSummary, String> {
-    let (_dir, target) = load_manifest(app, blueprint_id)?;
-    let installed = InstalledModels::load(app)?;
-
-    let listed = list_blueprints(app, false)?;
-    let mut packs: Vec<(String, ManifestFile)> = Vec::new();
-    for bp in listed {
-        if bp.id == blueprint_id {
-            continue;
-        }
-        if let Ok((_, m)) = load_manifest(app, &bp.id) {
-            packs.push((bp.id, m));
-        }
-    }
-
-    let protected = protect_keys_for_installed(&installed, blueprint_id, &packs);
-    let (summary, removed) =
-        gc_model_files(installed.root(), model_candidates(&target), &protected)?;
-    model_assets::forget(app, &removed);
+    let (_dir, manifest) = load_manifest(app, blueprint_id)?;
+    let summary = model_uninstall::uninstall(
+        app,
+        Target::Blueprint(blueprint_id),
+        &manifest.name,
+        &uninstall_candidates(&manifest),
+    )?;
     let _ = app.emit("blueprints://updated", blueprint_id);
     Ok(summary)
 }
@@ -121,15 +43,9 @@ pub fn uninstall_models(app: &AppHandle, blueprint_id: &str) -> Result<Uninstall
 mod tests {
     use super::*;
     use crate::blueprints::types::ModelEntry;
-    use std::io::Write;
-
-    fn touch(path: &Path) {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).unwrap();
-        }
-        let mut f = fs::File::create(path).unwrap();
-        f.write_all(b"x").unwrap();
-    }
+    use crate::user_packs::tests::temp_root;
+    use std::fs;
+    use std::path::Path;
 
     fn entry(path: &str, filename: &str) -> ModelEntry {
         ModelEntry {
@@ -142,10 +58,10 @@ mod tests {
         }
     }
 
-    fn manifest(id: &str, models: Vec<ModelEntry>) -> ManifestFile {
+    fn manifest(models: Vec<ModelEntry>) -> ManifestFile {
         ManifestFile {
-            id: id.into(),
-            name: id.into(),
+            id: "evil".into(),
+            name: "evil".into(),
             category: "test".into(),
             description: String::new(),
             runtime: "comfy".into(),
@@ -162,142 +78,37 @@ mod tests {
     }
 
     #[test]
-    fn gc_keeps_shared_file_when_protected() {
-        let root = std::env::temp_dir().join(format!("oga-bp-gc-keep-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-
-        let shared = root.join("vae").join("ae.safetensors");
-        let unique = root.join("unet").join("a.safetensors");
-        touch(&shared);
-        touch(&unique);
-
-        let mut protected = HashSet::new();
-        protected.insert(file_key("vae", "ae.safetensors"));
-
-        let (summary, removed) = gc_model_files(
-            &root,
+    fn candidates_are_the_manifest_files_under_the_models_folder() {
+        let m = manifest(vec![
+            entry("vae", "ae.safetensors"),
+            entry("loras/flux/", "x.safetensors"),
+        ]);
+        assert_eq!(
+            uninstall_candidates(&m),
             vec![
-                ("vae".into(), "ae.safetensors".into()),
-                ("unet".into(), "a.safetensors".into()),
-            ],
-            &protected,
-        )
-        .unwrap();
-
-        assert_eq!(summary.removed, 1);
-        assert_eq!(summary.kept, 1);
-        // Only the deleted file is handed back, to be dropped from the install ledger.
-        assert_eq!(removed, vec![Path::new("unet").join("a.safetensors")]);
-        assert!(shared.is_file());
-        assert!(!unique.is_file());
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn protect_only_installed_packs() {
-        let root = std::env::temp_dir().join(format!("oga-bp-protect-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(root.join("vae")).unwrap();
-        touch(&root.join("vae").join("ae.safetensors"));
-        touch(&root.join("unet").join("b.safetensors")); // B fully present
-                                                         // A is missing its unet → not installed
-
-        let a = manifest(
-            "a",
-            vec![
-                entry("vae", "ae.safetensors"),
-                entry("unet", "a.safetensors"),
-            ],
+                Path::new("vae").join("ae.safetensors"),
+                Path::new("loras").join("flux").join("x.safetensors"),
+            ]
         );
-        let b = manifest(
-            "b",
-            vec![
-                entry("vae", "ae.safetensors"),
-                entry("unet", "b.safetensors"),
-            ],
-        );
-
-        // Uninstalling a fictional pack C; only B is installed → ae protected.
-        let packs = vec![("a".into(), a), ("b".into(), b)];
-        let protected = protect_keys_for_installed(&InstalledModels::empty(&root), "c", &packs);
-        assert!(protected.contains(&file_key("vae", "ae.safetensors")));
-        assert!(protected.contains(&file_key("unet", "b.safetensors")));
-        assert!(!protected.contains(&file_key("unet", "a.safetensors")));
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
-    fn gc_removes_all_when_nothing_protects() {
-        let root = std::env::temp_dir().join(format!("oga-bp-gc-all-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let f = root.join("unet").join("solo.safetensors");
-        touch(&f);
-        let (summary, _) = gc_model_files(
-            &root,
-            vec![("unet".into(), "solo.safetensors".into())],
-            &HashSet::new(),
-        )
-        .unwrap();
-        assert_eq!(summary.removed, 1);
-        assert_eq!(summary.kept, 0);
-        assert!(!f.is_file());
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn gc_never_deletes_outside_the_models_folder() {
-        let base = crate::user_packs::tests::temp_root("bp-gc-escape");
-        let root = base.join("models");
-        let outside = base.join("outside.safetensors");
-        touch(&outside);
-        fs::create_dir_all(&root).unwrap();
-        let (summary, _) = gc_model_files(
-            &root,
-            vec![
-                ("..".into(), "outside.safetensors".into()),
-                (
-                    base.to_string_lossy().into_owned(),
-                    "outside.safetensors".into(),
-                ),
-                ("C:x".into(), "outside.safetensors".into()),
-                ("unet".into(), "a:b".into()),
-            ],
-            &HashSet::new(),
-        )
-        .unwrap();
-        assert_eq!(summary.removed, 0);
+    fn a_malicious_manifest_path_is_never_a_candidate() {
+        // SEC-4: a manifest naming a file outside the library gives nothing to delete.
+        let base = temp_root("bp-uninstall-escape");
+        let outside = base.join("thesis.docx");
+        fs::write(&outside, b"irreplaceable").unwrap();
+        let m = manifest(vec![
+            entry("..", "thesis.docx"),
+            entry(base.to_str().unwrap(), "thesis.docx"),
+            entry("C:\\Users\\me\\Documents", "thesis.docx"),
+            entry("C:x", "thesis.docx"),
+            entry("\\\\server\\share", "thesis.docx"),
+            entry("vae", "..\\..\\thesis.docx"),
+            entry("vae", "ae.safetensors:stream"),
+        ]);
+        assert!(uninstall_candidates(&m).is_empty());
         assert!(outside.is_file());
-        let _ = fs::remove_dir_all(&base);
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn gc_does_not_delete_through_a_junction() {
-        let base = crate::user_packs::tests::temp_root("bp-gc-junction");
-        let (root, elsewhere) = (base.join("models"), base.join("elsewhere"));
-        let target = elsewhere.join("ae.safetensors");
-        touch(&target);
-        fs::create_dir_all(&root).unwrap();
-        let status = std::process::Command::new("cmd")
-            .args(["/C", "mklink", "/J"])
-            .arg(root.join("vae"))
-            .arg(&elsewhere)
-            .output()
-            .unwrap()
-            .status;
-        assert!(status.success(), "mklink /J failed");
-
-        let (summary, _) = gc_model_files(
-            &root,
-            vec![("vae".into(), "ae.safetensors".into())],
-            &HashSet::new(),
-        )
-        .unwrap();
-        assert_eq!(summary.removed, 0);
-        assert!(target.is_file());
-        let _ = fs::remove_dir(root.join("vae"));
         let _ = fs::remove_dir_all(&base);
     }
 }

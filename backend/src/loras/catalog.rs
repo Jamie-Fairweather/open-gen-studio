@@ -1,6 +1,7 @@
 //! LoRA catalog listing and manifest loading.
 
 use crate::model_assets::{InstalledModels, KnownFile};
+use crate::model_uninstall::{PackFiles, PackRef};
 use crate::safe_path;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -243,6 +244,37 @@ pub(crate) fn download_files(app: &AppHandle) -> Vec<KnownFile> {
             })
         })
         .collect()
+}
+
+/// Every variant of every Official and Mine pack as its own pack of one file, for the
+/// uninstall protect set. Variants with an unsafe path are left out (never installed).
+pub(crate) fn pack_files(app: &AppHandle) -> Vec<PackFiles> {
+    let mut roots = Vec::new();
+    if let Ok(dir) = official_dir(app) {
+        roots.push(dir);
+    }
+    if let Ok(dir) = user_dir(app) {
+        roots.push(dir);
+    }
+    let mut out = Vec::new();
+    for (_, manifest) in roots.iter().flat_map(|root| scan_manifests(root)) {
+        for v in &manifest.variants {
+            let Ok(rel) = variant_rel_path(v) else {
+                continue;
+            };
+            out.push(PackFiles {
+                pack: PackRef::Lora {
+                    id: manifest.id.clone(),
+                    arch: v.arch.clone(),
+                },
+                files: vec![KnownFile {
+                    rel,
+                    url: v.url.clone(),
+                }],
+            });
+        }
+    }
+    out
 }
 
 pub fn get_lora(app: &AppHandle, id: &str) -> Result<LoraPack, String> {

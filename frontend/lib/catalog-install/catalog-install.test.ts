@@ -312,12 +312,12 @@ describe("snapshot + uninstall helpers", () => {
     expect(addPendingUpscaleId([], "u2")).toEqual(["u2"])
     expect(dropPendingUpscaleId(["u2", "u3"], "u2")).toEqual(["u3"])
 
-    expect(uninstallToastDescription({ removed: 2, kept: 1 })).toBe(
-      "Removed 2 file(s); kept 1 shared"
-    )
-    expect(uninstallToastDescription({ removed: 3, kept: 0 })).toBe(
-      "Removed 3 file(s)"
-    )
+    expect(
+      uninstallToastDescription({ removed: 2, kept: 1, skipped: 0, failed: [] })
+    ).toBe("Removed 2 file(s); kept 1 shared")
+    expect(
+      uninstallToastDescription({ removed: 3, kept: 0, skipped: 0, failed: [] })
+    ).toBe("Removed 3 file(s)")
     expect(isCivitaiUrl("https://Civitai.com/x")).toBe(true)
     expect(blueprintIdFromJobKey("blueprint:z")).toBe("z")
     expect(isPromptToolsJobKey("prompt-tools:x")).toBe(true)

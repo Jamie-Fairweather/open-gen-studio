@@ -1,13 +1,21 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+/// What an Uninstall or Delete did with the pack's model files.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct UninstallSummary {
     /// Weight files deleted from the shared models library.
     pub removed: u32,
-    /// Weight files left on disk because another installed pack still needs them.
+    /// Weight files left on disk because another pack (installed, or still downloading)
+    /// needs them.
     pub kept: u32,
+    /// Weight files left on disk because the app did not download them: placed by hand,
+    /// changed since, or reachable only through a link that leads outside the library.
+    pub skipped: u32,
+    /// Files (path under the models folder) that should have been deleted but could not
+    /// be, usually because another program has them open. They are still installed.
+    pub failed: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]

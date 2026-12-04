@@ -60,9 +60,14 @@ export async function saveUserBlueprint(
   return commands.saveUserBlueprint(input)
 }
 
-/** Delete a user-authored blueprint via `delete_user_blueprint`. */
-export async function deleteUserBlueprint(id: string): Promise<void> {
-  await commands.deleteUserBlueprint(id)
+/**
+ * Delete a user-authored blueprint via `delete_user_blueprint`. Its model files go first
+ * (only those nothing else needs); the summary says what was removed and what was left.
+ */
+export async function deleteUserBlueprint(
+  id: string
+): Promise<UninstallSummary> {
+  return commands.deleteUserBlueprint(id)
 }
 
 /** Open the user-blueprints folder in the OS file manager via `open_user_blueprints_dir`. */

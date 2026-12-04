@@ -15,7 +15,12 @@ const host = vi.hoisted(() => ({
     jobId: "d1",
     message: null,
   })),
-  uninstallLoraVariant: vi.fn(async () => ({ removed: 1, kept: 0 })),
+  uninstallLoraVariant: vi.fn(async () => ({
+    removed: 1,
+    kept: 0,
+    skipped: 0,
+    failed: [],
+  })),
 }))
 
 vi.mock("@/lib/host", async () => {
@@ -129,7 +134,12 @@ describe("createRefineSlice", () => {
     await store.getState().beginLoraUninstall("lora1", "flux")
     expect(host.uninstallLoraVariant).toHaveBeenCalledWith("lora1", "flux")
     expect(notifySuccess).toHaveBeenCalledWith("Lora One", "Removed 1 file(s)")
-    host.uninstallLoraVariant.mockResolvedValueOnce({ removed: 0, kept: 2 })
+    host.uninstallLoraVariant.mockResolvedValueOnce({
+      removed: 0,
+      kept: 2,
+      skipped: 0,
+      failed: [],
+    })
     await store.getState().beginLoraUninstall("missing", "flux")
     expect(notifySuccess).toHaveBeenCalledWith(
       "missing",

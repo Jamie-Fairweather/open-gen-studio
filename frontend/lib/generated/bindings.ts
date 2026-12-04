@@ -115,18 +115,18 @@ export const commands = {
   runtimePinsStatus: () =>
     __TAURI_INVOKE<RuntimePinsStatus>("runtime_pins_status"),
   listBlueprints: () => __TAURI_INVOKE<Blueprint[]>("list_blueprints"),
-  /**  Remove weight files for a blueprint that are unused by other installed packs. */
+  /**  Remove a blueprint's downloaded weight files that no other pack needs. */
   uninstallBlueprint: (id: string) =>
     __TAURI_INVOKE<UninstallSummary>("uninstall_blueprint", { id }),
   listLoras: () => __TAURI_INVOKE<LoraPack[]>("list_loras"),
   getLora: (id: string) => __TAURI_INVOKE<LoraPack>("get_lora", { id }),
-  /**  Remove a LoRA variant weight file if unused by other ready variants. */
+  /**  Remove a LoRA variant's downloaded weight file if no other pack needs it. */
   uninstallLoraVariant: (id: string, arch: RecipeArch) =>
     __TAURI_INVOKE<UninstallSummary>("uninstall_lora_variant", { id, arch }),
   saveUserLora: (args: SaveUserLoraArgs) =>
     __TAURI_INVOKE<LoraPack>("save_user_lora", { args }),
   deleteUserLora: (id: string) =>
-    __TAURI_INVOKE<null>("delete_user_lora", { id }),
+    __TAURI_INVOKE<UninstallSummary>("delete_user_lora", { id }),
   openUserLorasDir: () => __TAURI_INVOKE<string>("open_user_loras_dir"),
   setUserLoraThumbnail: (id: string, bytes: number[], ext: string) =>
     __TAURI_INVOKE<string>("set_user_lora_thumbnail", { id, bytes, ext }),
@@ -141,7 +141,7 @@ export const commands = {
   saveUserBlueprint: (args: SaveUserBlueprintArgs) =>
     __TAURI_INVOKE<string>("save_user_blueprint", { args }),
   deleteUserBlueprint: (id: string) =>
-    __TAURI_INVOKE<null>("delete_user_blueprint", { id }),
+    __TAURI_INVOKE<UninstallSummary>("delete_user_blueprint", { id }),
   openUserBlueprintsDir: () =>
     __TAURI_INVOKE<string>("open_user_blueprints_dir"),
   setUserBlueprintThumbnail: (id: string, bytes: number[], ext: string) =>
@@ -1005,11 +1005,25 @@ export type SystemSpecs = {
 
 export type TokenProvider = "huggingFace" | "civitAi"
 
+/**  What an Uninstall or Delete did with the pack's model files. */
 export type UninstallSummary = {
   /**  Weight files deleted from the shared models library. */
   removed: number
-  /**  Weight files left on disk because another installed pack still needs them. */
+  /**
+   *  Weight files left on disk because another pack (installed, or still downloading)
+   *  needs them.
+   */
   kept: number
+  /**
+   *  Weight files left on disk because the app did not download them: placed by hand,
+   *  changed since, or reachable only through a link that leads outside the library.
+   */
+  skipped: number
+  /**
+   *  Files (path under the models folder) that should have been deleted but could not
+   *  be, usually because another program has them open. They are still installed.
+   */
+  failed: string[]
 }
 
 export type UpscaleKind = "sr" | "supir"

@@ -30,6 +30,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsList, TabsTab } from "@/components/ui/tabs"
+import { notifyUninstallSummary } from "@/lib/catalog-install"
 import { ARCHES } from "@/lib/creator-arches"
 import {
   deleteUserBlueprint,
@@ -223,14 +224,14 @@ export function CreatorPanel({
     const { kind, id, name } = pendingDelete!
     try {
       if (kind === "blueprint") {
-        await deleteUserBlueprint(id)
-        notifySuccess("Blueprint removed", name)
+        const summary = await deleteUserBlueprint(id)
+        notifyUninstallSummary(`${name} deleted`, summary)
         goToList()
         refreshBlueprints()
         onBlueprintsChanged()
       } else {
-        await deleteUserLora(id)
-        notifySuccess("LoRA removed", name)
+        const summary = await deleteUserLora(id)
+        notifyUninstallSummary(`${name} deleted`, summary)
         useStudioStore
           .getState()
           .setLoraStack((prev) => prev.filter((entry) => entry.id !== id))
@@ -460,8 +461,9 @@ export function CreatorPanel({
               <span className="font-medium text-foreground">
                 {pendingDelete?.name}
               </span>{" "}
-              from Creator. Unused weight files are removed; files still used by
-              other installed packs are kept.
+              from Creator. Weight files it downloaded are removed; files other
+              models still use, or are still downloading, are kept. Its own
+              download is cancelled.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

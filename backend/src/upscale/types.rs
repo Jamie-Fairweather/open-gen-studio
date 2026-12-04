@@ -5,7 +5,9 @@ pub const USDU_NODE_NAME: &str = "ComfyUI_UltimateSDUpscale";
 pub const SUPIR_NODE_NAME: &str = "ComfyUI-SUPIR";
 pub const DEFAULT_UPSCALE_ID: &str = "4x-nomos2-hq-dat2";
 
-/// SDXL checkpoint SUPIR merges with (shared companion, not blueprint-owned).
+/// SDXL checkpoint SUPIR merges with (shared companion, not blueprint-owned). SDXL
+/// Blueprints may list the same file; while SUPIR is installed, uninstalling them keeps it
+/// (see `upscale::pack_files`).
 pub const SUPIR_SDXL_FILENAME: &str = "sd_xl_base_1.0.safetensors";
 /// Same URL as the `sdxl-base` Blueprint's checkpoint, so the shared file has one source.
 pub(crate) const SUPIR_SDXL_URL: &str =

@@ -37,6 +37,7 @@ function defaultImpls() {
   return {
     isTauri: () => false,
     gallerySrc: (p: string) => `asset://${p}`,
+    packThumbnailSrc: (p: string) => `asset://${p}`,
     parseGalleryRecipe: () => null,
     listBlueprints: async () => [],
     listGallery: async () => [],

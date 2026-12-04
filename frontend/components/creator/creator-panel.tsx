@@ -12,6 +12,7 @@ import { CreatorLoraForm } from "./creator-lora-form"
 import { RecipeBlueprintForm } from "./recipe-blueprint-form"
 import { useStudioStore } from "@/components/studio/store"
 import {
+  DiscardChangesDialog,
   STUDIO_PANEL_GUTTER,
   StudioPanel,
   StudioPanelHeader,
@@ -33,11 +34,11 @@ import { ARCHES } from "@/lib/creator-arches"
 import {
   deleteUserBlueprint,
   deleteUserLora,
-  gallerySrc,
   listBlueprints,
   listLoras,
   openUserBlueprintsDir,
   openUserLorasDir,
+  packThumbnailSrc,
   type Blueprint,
   type LoraPack,
 } from "@/lib/host"
@@ -59,7 +60,10 @@ type CreatorPanelProps = {
   onEditCleared?: () => void
 }
 
-/** Creator home: user blueprints and LoRA packs, list or editor. */
+/**
+ * Creator home: user blueprints and LoRA packs, list or editor. Leaving an editor with
+ * unsaved changes (Back, a new edit target, or the studio nav) asks "Discard changes?".
+ */
 export function CreatorPanel({
   onBlueprintsChanged,
   editBlueprintId = null,
@@ -81,6 +85,25 @@ export function CreatorPanel({
     id: string
     name: string
   } | null>(null)
+  const [editorDirty, setEditorDirty] = useState(false)
+  // What to do once the user agrees to discard unsaved changes.
+  const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null)
+  const setUnsavedEdits = useStudioStore((s) => s.setUnsavedEdits)
+
+  // Let the studio nav ask before leaving the page with unsaved changes.
+  useEffect(() => {
+    setUnsavedEdits(editorDirty)
+  }, [editorDirty, setUnsavedEdits])
+  useEffect(() => () => setUnsavedEdits(false), [setUnsavedEdits])
+
+  /** Run `leave` now, or after "Discard changes?" when the editor has unsaved changes. */
+  function guardLeave(leave: () => void) {
+    if (editorDirty) {
+      setPendingLeave(() => leave)
+    } else {
+      leave()
+    }
+  }
 
   const refreshBlueprints = useCallback(() => {
     void listBlueprints()
@@ -123,14 +146,21 @@ export function CreatorPanel({
   if (editBlueprintId !== prevEditBlueprintId) {
     setPrevEditBlueprintId(editBlueprintId)
     if (editBlueprintId) {
-      setMode("blueprint")
-      setSelectedBlueprintId(editBlueprintId)
-      setCreating(false)
-      setView("editor")
+      const target = editBlueprintId
+      guardLeave(() => openBlueprintEditor(target))
     }
   }
 
+  function openBlueprintEditor(id: string) {
+    setEditorDirty(false)
+    setMode("blueprint")
+    setSelectedBlueprintId(id)
+    setCreating(false)
+    setView("editor")
+  }
+
   function goToList() {
+    setEditorDirty(false)
     setView("list")
     setCreating(false)
     setSelectedBlueprintId(null)
@@ -163,12 +193,15 @@ export function CreatorPanel({
 
   function handleModeChange(next: string | number | null) {
     if (next !== "blueprint" && next !== "lora") return
-    setMode(next)
-    setView("list")
-    setCreating(false)
-    setSelectedBlueprintId(null)
-    setSelectedLoraId(null)
-    onEditCleared?.()
+    guardLeave(() => {
+      setEditorDirty(false)
+      setMode(next)
+      setView("list")
+      setCreating(false)
+      setSelectedBlueprintId(null)
+      setSelectedLoraId(null)
+      onEditCleared?.()
+    })
   }
 
   async function handleReveal() {
@@ -239,7 +272,7 @@ export function CreatorPanel({
                 variant="outline"
                 size="sm"
                 className="before:hidden"
-                onClick={goToList}
+                onClick={() => guardLeave(goToList)}
               >
                 <ArrowLeftIcon />
                 Back
@@ -266,6 +299,7 @@ export function CreatorPanel({
               key={selectedBlueprintId ?? "new"}
               editBlueprintId={selectedBlueprintId}
               onEditCleared={goToList}
+              onDirtyChange={setEditorDirty}
               onSaved={(id) => {
                 setCreating(false)
                 setSelectedBlueprintId(id)
@@ -292,6 +326,7 @@ export function CreatorPanel({
               key={selectedLoraId ?? "new"}
               editLoraId={selectedLoraId}
               onEditCleared={goToList}
+              onDirtyChange={setEditorDirty}
               onSaved={(pack) => {
                 setCreating(false)
                 setSelectedLoraId(pack.id)
@@ -403,6 +438,12 @@ export function CreatorPanel({
         </>
       )}
 
+      <DiscardChangesDialog
+        open={pendingLeave != null}
+        onDiscard={() => pendingLeave?.()}
+        onClose={() => setPendingLeave(null)}
+      />
+
       <AlertDialog
         open={pendingDelete != null}
         onOpenChange={(open) => {
@@ -457,7 +498,7 @@ function CreatorBlueprintCard({
         {bp.thumbnailPath ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            src={gallerySrc(bp.thumbnailPath)}
+            src={packThumbnailSrc(bp.thumbnailPath)}
             alt=""
             className="absolute inset-0 size-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
           />
@@ -518,7 +559,7 @@ function CreatorLoraCard({
         {pack.thumbnailPath ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            src={gallerySrc(pack.thumbnailPath)}
+            src={packThumbnailSrc(pack.thumbnailPath)}
             alt=""
             className="absolute inset-0 size-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
           />

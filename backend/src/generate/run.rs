@@ -1,19 +1,66 @@
 use crate::blueprints;
 use crate::comfy::{self, ProcessState};
 use crate::db::{Db, GalleryItem, Job, RuntimeInstall, RuntimeStatus};
-use crate::generate::api::{download_view, queue_prompt};
+use crate::generate::api::{cancel_prompt, download_view, queue_prompt};
 use crate::generate::gallery::{
     gallery_day_dir, next_gallery_dest, remove_comfy_output, write_gallery_thumbnail,
 };
-use crate::generate::wait::{connect_comfy_ws, job_cancelled, wait_for_outputs};
+use crate::generate::types::ComfyImageRef;
+use crate::generate::wait::{connect_comfy_ws, wait_for_outputs};
+use crate::gpu_jobs::CancelToken;
+use crate::ipc::JobProgress;
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
+use tauri_specta::Event;
 use uuid::Uuid;
+
+/// A generate job fails only after ComfyUI shows no sign of working on it for this long.
+/// There is no overall limit: a big model load or a slow sampler can take as long as it needs
+/// while ComfyUI keeps reporting progress.
+const GENERATE_IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
+/// What a finished generate job saved.
+pub struct GenerateOutput {
+    /// Gallery rows for the images that were saved.
+    pub items: Vec<GalleryItem>,
+    /// Set when only part of a batch was saved: which images are missing and why. The job
+    /// still counts as completed, with this note as its message.
+    pub warning: Option<String>,
+    /// The "done" line for the job, e.g. `Saved 2 of 3 image(s)`.
+    pub message: String,
+}
+
+/// Turn per-image save results into the job result. All saved is a plain success, some saved
+/// is a success with a warning, and nothing saved is a failure.
+fn batch_outcome<T>(
+    saved: Vec<T>,
+    mut failures: Vec<String>,
+) -> Result<(Vec<T>, Option<String>), String> {
+    if failures.is_empty() {
+        return Ok((saved, None));
+    }
+    let total = saved.len() + failures.len();
+    if saved.is_empty() {
+        if total == 1 {
+            return Err(failures.remove(0));
+        }
+        return Err(format!(
+            "None of the {total} images could be saved: {}",
+            failures.join("; ")
+        ));
+    }
+    let warning = format!(
+        "Saved {} of {total} images. Not saved: {}",
+        saved.len(),
+        failures.join("; ")
+    );
+    Ok((saved, Some(warning)))
+}
 
 /// `seed: 0` means “pick a random seed” (common Comfy / UI convention).
 /// Returns true when a concrete seed was written (caller should persist params).
@@ -103,18 +150,19 @@ fn start_and_wait(
     Ok(port)
 }
 
-/// Full generate pipeline (blocking) - call from a background thread.
+/// Full generate pipeline (blocking) - the GPU worker calls it through the job runner.
+/// Returns `Err("cancelled")` soon after `cancel` is set, and saves no image after that.
 pub fn run_generate(
     app: &AppHandle,
     db: &Mutex<Db>,
     processes: &Mutex<ProcessState>,
-    cancelled_jobs: &Mutex<HashSet<String>>,
+    cancel: &CancelToken,
     job: &Job,
     blueprint_id: &str,
     mut values: HashMap<String, Value>,
     runtime: &RuntimeInstall,
-) -> Result<Vec<GalleryItem>, String> {
-    if job_cancelled(cancelled_jobs, &job.id) {
+) -> Result<GenerateOutput, String> {
+    if cancel.is_cancelled() {
         return Err("cancelled".into());
     }
 
@@ -127,7 +175,7 @@ pub fn run_generate(
     }
 
     if resolve_random_seeds(&mut values) {
-        // Persist before GPU work so pause/resume / rehydrate keep the same seed.
+        // Persist before GPU work so pause/resume and a restart keep the same seed.
         persist_generate_values(db, job, &values);
     }
     let (manifest, workflow) = {
@@ -154,25 +202,18 @@ pub fn run_generate(
                 .unwrap_or("");
             let is_supir = model_id.starts_with("supir-");
             if is_supir {
-                let _ = app.emit(
-                    "jobs://progress",
-                    crate::ipc::JobProgress::new(&job.id, "upscale", "Ensuring SUPIR…"),
-                );
+                let _ = JobProgress::new(&job.id, "upscale", "Ensuring SUPIR…").emit(app);
                 crate::upscale::ensure_supir_custom_node(app)?;
             } else if usdu {
-                let _ = app.emit(
-                    "jobs://progress",
-                    crate::ipc::JobProgress::new(
-                        &job.id,
-                        "upscale",
-                        "Ensuring Ultimate SD Upscale…",
-                    ),
-                );
+                let _ =
+                    JobProgress::new(&job.id, "upscale", "Ensuring Ultimate SD Upscale…").emit(app);
                 crate::upscale::ensure_usdu_custom_node(app)?;
             }
             crate::upscale::resolve_for_generate(app, &mut values)?;
         }
-        let workflow = crate::recipe::compile(&manifest, &values)?;
+        let mut workflow = crate::recipe::compile(&manifest, &values)?;
+        // Per-job save prefix: an identical graph must never be answered from ComfyUI's cache.
+        crate::recipe::stamp_output_prefix(&mut workflow, &manifest.id, &job.id);
         (manifest, workflow)
     };
 
@@ -185,17 +226,12 @@ pub fn run_generate(
             if runtime.install_path.is_empty() {
                 return Err("ComfyUI is not installed".into());
             }
-            let _ = app.emit(
-                "jobs://progress",
-                crate::ipc::JobProgress::new(&job.id, "start", "Starting runtime…"),
-            );
+            let _ = JobProgress::new(&job.id, "start", "Starting runtime…").emit(app);
             start_and_wait(app, db, processes, runtime)?
         }
         Some(_) if extensions_changed => {
-            let _ = app.emit(
-                "jobs://progress",
-                crate::ipc::JobProgress::new(&job.id, "start", "Reloading runtime for extensions…"),
-            );
+            let _ =
+                JobProgress::new(&job.id, "start", "Reloading runtime for extensions…").emit(app);
             comfy::stop(processes)?;
             // A restart gets a fresh port.
             start_and_wait(app, db, processes, runtime)?
@@ -203,33 +239,37 @@ pub fn run_generate(
         Some(port) => port,
     };
 
-    if job_cancelled(cancelled_jobs, &job.id) {
+    if cancel.is_cancelled() {
         return Err("cancelled".into());
     }
 
     let client_id = Uuid::new_v4().to_string();
     // Subscribe before /prompt so Comfy routes progress + latent previews here.
     let socket = connect_comfy_ws(port, &client_id).ok();
-    let _ = app.emit(
-        "jobs://progress",
-        crate::ipc::JobProgress::new(&job.id, "queue", "Submitting prompt to ComfyUI…"),
-    );
+    let _ = JobProgress::new(&job.id, "queue", "Submitting prompt to ComfyUI…").emit(app);
 
     let prompt_id = queue_prompt(port, &workflow, &client_id)?;
-    let _ = app.emit(
-        "jobs://progress",
-        crate::ipc::JobProgress::new(&job.id, "run", "Generating…"),
-    );
+    let _ = JobProgress::new(&job.id, "run", "Generating…").emit(app);
 
-    let images = wait_for_outputs(
+    let images = match wait_for_outputs(
         app,
         socket,
         port,
         &prompt_id,
-        Duration::from_secs(15 * 60),
-        cancelled_jobs,
+        GENERATE_IDLE_TIMEOUT,
+        cancel,
         &job.id,
-    )?;
+    ) {
+        Ok(images) => images,
+        Err(err) => {
+            // Whatever went wrong (no progress, error, cancel), take the prompt off ComfyUI so
+            // it does not keep the GPU and leave the next job stuck at 0%.
+            if let Err(cleanup) = cancel_prompt(port, &prompt_id) {
+                log::warn!("could not take prompt {prompt_id} off ComfyUI: {cleanup}");
+            }
+            return Err(err);
+        }
+    };
     if images.is_empty() {
         return Err("Comfy finished but returned no images".into());
     }
@@ -237,8 +277,13 @@ pub fn run_generate(
     let dir = gallery_day_dir(app)?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
 
-    let mut items = Vec::new();
-    for image in images.iter() {
+    let prompt = values
+        .get("prompt")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let upscale_meta = values.get("upscale").cloned().unwrap_or(json!(null));
+    let save_one = |image: &ComfyImageRef| -> Result<GalleryItem, String> {
         let ext = Path::new(&image.filename)
             .extension()
             .and_then(|s| s.to_str())
@@ -249,12 +294,6 @@ pub fn run_generate(
         if fs::metadata(&dest).map(|m| m.len() > 0).unwrap_or(false) {
             remove_comfy_output(runtime, image);
         }
-        let prompt = values
-            .get("prompt")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        let upscale_meta = values.get("upscale").cloned().unwrap_or(json!(null));
         let meta = json!({
             "version": 1,
             "blueprintId": blueprint_id,
@@ -273,23 +312,79 @@ pub fn run_generate(
         let thumb_path = write_gallery_thumbnail(app, &dest)
             .ok()
             .map(|p| p.display().to_string());
-        let item = {
-            let db = db.lock().map_err(|e| e.to_string())?;
-            db.add_gallery_item(
-                Some(&job.id),
-                &dest.display().to_string(),
-                thumb_path.as_deref(),
-                &meta,
-            )?
-        };
-        let _ = app.emit("gallery://updated", &item);
-        items.push(item);
+        let db = db.lock().map_err(|e| e.to_string())?;
+        db.add_gallery_item(
+            Some(&job.id),
+            &dest.display().to_string(),
+            thumb_path.as_deref(),
+            &meta,
+        )
+    };
+
+    // One bad image must not throw away the rest of the batch.
+    let mut saved = Vec::new();
+    let mut failures = Vec::new();
+    for image in images.iter() {
+        // Cancel or Pause may land while ComfyUI finishes: the user already saw the job stop,
+        // so nothing more goes into the gallery.
+        if cancel.is_cancelled() {
+            return Err("cancelled".into());
+        }
+        match save_one(image) {
+            Ok(item) => {
+                let _ = app.emit("gallery://updated", &item);
+                saved.push(item);
+            }
+            Err(err) => {
+                log::warn!("job {}: could not save {}: {err}", job.id, image.filename);
+                failures.push(format!("{}: {err}", image.filename));
+            }
+        }
+    }
+    let (items, warning) = batch_outcome(saved, failures)?;
+
+    let message = if warning.is_some() {
+        format!("Saved {} of {} image(s)", items.len(), images.len())
+    } else {
+        format!("Saved {} image(s)", items.len())
+    };
+    // The job runner sends "done" with this message once the job is recorded as completed.
+    Ok(GenerateOutput {
+        items,
+        warning,
+        message,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::batch_outcome;
+
+    #[test]
+    fn a_fully_saved_batch_has_no_warning() {
+        assert_eq!(batch_outcome(vec![1, 2], vec![]), Ok((vec![1, 2], None)));
     }
 
-    let _ = app.emit(
-        "jobs://progress",
-        crate::ipc::JobProgress::new(&job.id, "done", format!("Saved {} image(s)", items.len())),
-    );
+    #[test]
+    fn a_partly_saved_batch_succeeds_with_a_warning() {
+        let (saved, warning) =
+            batch_outcome(vec![1, 3], vec!["b.png: Comfy /view failed".into()]).unwrap();
+        assert_eq!(saved, vec![1, 3]);
+        assert_eq!(
+            warning.as_deref(),
+            Some("Saved 2 of 3 images. Not saved: b.png: Comfy /view failed")
+        );
+    }
 
-    Ok(items)
+    #[test]
+    fn a_batch_with_nothing_saved_fails() {
+        assert_eq!(
+            batch_outcome::<u8>(vec![], vec!["a.png: HTTP 404".into()]),
+            Err("a.png: HTTP 404".into())
+        );
+        assert_eq!(
+            batch_outcome::<u8>(vec![], vec!["a.png: x".into(), "b.png: y".into()]),
+            Err("None of the 2 images could be saved: a.png: x; b.png: y".into())
+        );
+    }
 }

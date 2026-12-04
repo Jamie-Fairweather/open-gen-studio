@@ -2,12 +2,10 @@ use super::state::AppState;
 use super::util::run_blocking;
 use crate::app_paths::{self, DataDirInfo, DataDirProgress, SetDataDirResult};
 use crate::comfy;
-use crate::comfy_queue;
 use crate::db::RuntimeStatus;
 use crate::download;
 use crate::download_manager;
-use crate::generate;
-use crate::job_workers::JobWorkerKind;
+use crate::gpu_jobs::{self, JobKind};
 use crate::relocating::{self, WorkerProbe};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -48,7 +46,8 @@ fn prepare_for_relocate(app: &AppHandle, state: &AppState) -> Result<Paused, Str
 }
 
 fn pause_and_drain(app: &AppHandle, state: &AppState, paused: &mut Paused) -> Result<(), String> {
-    paused.job = pause_running_job(state)?;
+    // The lane is already held, so no other job can start meanwhile.
+    paused.job = gpu_jobs::pause_running(app);
     pause_running_downloads(app, state, &mut paused.downloads)?;
     // Transfers, pip and git outside the download manager (a Generate job fetching a node,
     // ComfyUI start-up bootstrapping pip) stop too.
@@ -57,7 +56,6 @@ fn pause_and_drain(app: &AppHandle, state: &AppState, paused: &mut Paused) -> Re
 
     emit_stage(app, "preparing", "Waiting for jobs and downloads to stop…");
     let downloads = RefCell::new(std::mem::take(&mut paused.downloads));
-    let workers = &state.job_workers;
     let mut probes = [
         WorkerProbe::new("a download", || {
             if !download_manager::worker_busy() {
@@ -68,10 +66,10 @@ fn pause_and_drain(app: &AppHandle, state: &AppState, paused: &mut Paused) -> Re
             false
         }),
         WorkerProbe::new("image generation", || {
-            workers.all_idle(JobWorkerKind::Generate, comfy_queue::is_waiting)
+            gpu_jobs::running_kind() != Some(JobKind::Generate)
         }),
         WorkerProbe::new("Prompt Tools", || {
-            workers.all_idle(JobWorkerKind::PromptTool, comfy_queue::is_waiting)
+            gpu_jobs::running_kind() != Some(JobKind::PromptTool)
         }),
         WorkerProbe::new("ComfyUI start-up", || !comfy::start_in_progress()),
     ];
@@ -81,29 +79,6 @@ fn pause_and_drain(app: &AppHandle, state: &AppState, paused: &mut Paused) -> Re
     drained?;
     // A start that was mid-preflight when the gate shut never spawns, but make sure.
     stop_runtime(app, state)
-}
-
-/// Pause the studio job holding the GPU slot (call with the lane already held, so no other
-/// job can take it meanwhile). Its worker returns "paused" and records it.
-fn pause_running_job(state: &AppState) -> Result<Option<String>, String> {
-    let Some(item) = comfy_queue::running_job() else {
-        return Ok(None);
-    };
-    state
-        .paused_jobs
-        .lock()
-        .map_err(|e| e.to_string())?
-        .insert(item.job_id.clone());
-    state
-        .cancelled_jobs
-        .lock()
-        .map_err(|e| e.to_string())?
-        .insert(item.job_id.clone());
-    // Only the ComfyUI we spawned; never interrupt another one.
-    if let Ok(Some(port)) = comfy::live_port(&state.processes) {
-        let _ = generate::interrupt(port);
-    }
-    Ok(Some(item.job_id))
 }
 
 /// Ask the running download to pause and remember it in `paused`.
@@ -145,7 +120,7 @@ fn stop_runtime(app: &AppHandle, state: &AppState) -> Result<(), String> {
 
 /// Reopen the gate and resume what the move paused (the move failed or needed no restart).
 /// The library must be open again. Runs in the background: a worker that had not stopped yet
-/// is waited for first, so its own late "paused" can't land after the resume.
+/// is waited for first, so it never runs the resumed job's old run alongside the new one.
 fn resume_paused_work(app: &AppHandle, paused: Paused) {
     relocating::release();
     download::resume_unmanaged();
@@ -167,9 +142,9 @@ fn resume_paused_work(app: &AppHandle, paused: Paused) {
             }
         }
         if let Some(id) = paused.job {
-            wait_for(|| !state.job_workers.is_live(&id));
+            wait_for(|| !gpu_jobs::is_running(&id));
             // Not paused any more means it finished first; nothing to resume.
-            if let Err(e) = super::jobs::resume_paused_job(&app, &state, id.clone()) {
+            if let Err(e) = gpu_jobs::resume(&app, &id) {
                 log::info!("resume job {id} after data folder move: {e}");
             }
         }

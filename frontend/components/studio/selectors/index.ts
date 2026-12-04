@@ -12,7 +12,7 @@ export {
   selectActiveLoraStack,
   selectHasNegativePrompt,
   selectAdvancedControls,
-  selectLatestGallerySeed,
+  selectGallerySeed,
 } from "./select-catalog"
 export {
   selectResolvedSize,

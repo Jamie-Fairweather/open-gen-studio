@@ -40,8 +40,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             data_dir::open_logs_dir,
             data_dir::relaunch_app,
             jobs::list_jobs,
-            jobs::create_job,
-            jobs::update_job_status,
             jobs::list_job_history,
             jobs::pause_job,
             jobs::resume_job,
@@ -116,8 +114,12 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             prompt_tools::run_image_to_prompt,
             prompt_tools::run_prompt_enhance,
         ])
-        // Typed events: Rust emits them with `Event::emit`; the bindings export `events.*`.
+        // Typed events: emitted with `tauri_specta::Event::emit`, exported as `events`.
         .events(tauri_specta::collect_events![
+            crate::ipc::JobProgress,
+            crate::ipc::JobQueueSnapshot,
+            crate::ipc::JobUpdated,
+            crate::ipc::JobHistoryChanged,
             crate::download::DownloadProgress,
             crate::download_manager::DownloadSnapshot,
         ])
@@ -149,12 +151,10 @@ mod tests {
     const MAIN_THREAD_COMMANDS: &[&str] = &[
         "add_gallery_item",
         "clear_job_history",
-        "create_job",
         "delete_gallery_item",
         "delete_job_history_item",
         "is_data_dir_moving",
         "list_downloads",
-        "list_job_queue",
         "list_jobs",
         "list_runtimes",
         "list_settings",
@@ -166,7 +166,6 @@ mod tests {
         "run_image_to_prompt",
         "run_prompt_enhance",
         "set_setting",
-        "update_job_status",
     ];
 
     /// Names of `#[tauri::command]` functions declared without `async` in `src`.

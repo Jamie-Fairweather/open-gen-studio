@@ -1,6 +1,6 @@
 use crate::blueprints::ManifestFile;
-use crate::recipe::compile;
 use crate::recipe::upscale_tail::usdu_schedule_steps;
+use crate::recipe::{compile, stamp_output_prefix};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -863,4 +863,55 @@ fn supir_prompt_suffix_without_prompt() {
         g["200"]["inputs"]["a_prompt"],
         "a cat, high quality, detailed"
     );
+}
+
+#[test]
+fn every_job_gets_its_own_save_prefix() {
+    let m = manifest_from(json!({
+        "id": "krea2-turbo",
+        "name": "Krea 2",
+        "category": "image",
+        "runtime": "comfyui",
+        "flowType": "txt2img",
+        "arch": "krea2",
+        "models": [
+            { "filename": "unet.safetensors", "path": "diffusion_models", "role": "unet" },
+            { "filename": "te.safetensors", "path": "text_encoders", "role": "text_encoder" },
+            { "filename": "vae.safetensors", "path": "vae", "role": "vae" }
+        ]
+    }));
+    let mut values = HashMap::new();
+    values.insert("prompt".into(), json!("a cat"));
+    values.insert("seed".into(), json!(42));
+
+    // Same settings and a fixed seed: the compiled graphs are identical...
+    let mut first = compile(&m, &values).unwrap();
+    let mut second = compile(&m, &values).unwrap();
+    assert_eq!(first, second);
+
+    // ...until each is stamped with its job, so ComfyUI cannot answer the second from cache.
+    stamp_output_prefix(&mut first, &m.id, "job-a");
+    stamp_output_prefix(&mut second, &m.id, "job-b");
+    assert_eq!(first["9"]["class_type"], "SaveImage");
+    assert_eq!(first["9"]["inputs"]["filename_prefix"], "krea2-turbo_job-a");
+    assert_eq!(
+        second["9"]["inputs"]["filename_prefix"],
+        "krea2-turbo_job-b"
+    );
+    assert_ne!(first, second);
+    // Only the save node changes; the sampler can still come from the cache.
+    assert_eq!(first["7"], second["7"]);
+}
+
+#[test]
+fn stamping_leaves_wired_prefixes_and_other_nodes_alone() {
+    let mut g = json!({
+        "1": { "class_type": "KSampler", "inputs": { "seed": 1 } },
+        "2": { "class_type": "SaveImage", "inputs": { "filename_prefix": "x" } },
+        "3": { "class_type": "SaveImage", "inputs": { "filename_prefix": ["9", 0] } }
+    });
+    stamp_output_prefix(&mut g, "bp", "job");
+    assert_eq!(g["2"]["inputs"]["filename_prefix"], "bp_job");
+    assert_eq!(g["3"]["inputs"]["filename_prefix"], json!(["9", 0]));
+    assert_eq!(g["1"]["inputs"], json!({ "seed": 1 }));
 }

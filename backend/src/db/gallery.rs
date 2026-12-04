@@ -184,6 +184,7 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::JobStatus;
     use std::fs;
     use std::path::PathBuf;
 
@@ -206,9 +207,14 @@ mod tests {
         TempDb { db, dir }
     }
 
-    fn job(db: &Db, status: &str) -> String {
+    /// A job the worker has taken, then moved on to `status`.
+    fn job(db: &Db, status: JobStatus) -> String {
         let job = db.create_job("generate", "{}").unwrap();
-        db.update_job_status(&job.id, status, None).unwrap();
+        let mut path = vec![JobStatus::Running];
+        if status != JobStatus::Running {
+            path.push(status);
+        }
+        crate::db::job_tests::walk(db, &job.id, &path);
         job.id
     }
 
@@ -221,7 +227,7 @@ mod tests {
     #[test]
     fn delete_gallery_item_keeps_batch_job_until_last_image() {
         let t = temp_db();
-        let job_id = job(&t.db, "completed");
+        let job_id = job(&t.db, JobStatus::Completed);
         let first = image(&t.db, Some(&job_id), "a");
         let second = image(&t.db, Some(&job_id), "b");
 
@@ -244,11 +250,14 @@ mod tests {
     #[test]
     fn delete_gallery_item_never_removes_an_active_job() {
         let t = temp_db();
-        let job_id = job(&t.db, "running");
+        let job_id = job(&t.db, JobStatus::Running);
         let only = image(&t.db, Some(&job_id), "a");
 
         t.db.delete_gallery_item(&only).unwrap().unwrap();
-        assert_eq!(t.db.get_job(&job_id).unwrap().unwrap().status, "running");
+        assert_eq!(
+            t.db.get_job(&job_id).unwrap().unwrap().status,
+            JobStatus::Running
+        );
     }
 
     #[test]
@@ -265,7 +274,7 @@ mod tests {
     #[test]
     fn delete_history_job_refuses_active_job_without_touching_gallery() {
         let t = temp_db();
-        let job_id = job(&t.db, "running");
+        let job_id = job(&t.db, JobStatus::Running);
         let img = image(&t.db, Some(&job_id), "a");
 
         assert!(t.db.delete_history_job(&job_id, true).unwrap().is_none());
@@ -279,7 +288,7 @@ mod tests {
     #[test]
     fn delete_history_job_can_keep_images() {
         let t = temp_db();
-        let job_id = job(&t.db, "completed");
+        let job_id = job(&t.db, JobStatus::Completed);
         let img = image(&t.db, Some(&job_id), "a");
 
         let removed = t.db.delete_history_job(&job_id, false).unwrap().unwrap();
@@ -292,7 +301,7 @@ mod tests {
     #[test]
     fn delete_history_job_with_images() {
         let t = temp_db();
-        let job_id = job(&t.db, "cancelled");
+        let job_id = job(&t.db, JobStatus::Cancelled);
         let a = image(&t.db, Some(&job_id), "a");
         let b = image(&t.db, Some(&job_id), "b");
         let other = image(&t.db, None, "other");

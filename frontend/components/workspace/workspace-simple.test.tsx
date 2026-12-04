@@ -177,7 +177,7 @@ describe("workspace simple", () => {
         ]}
         controlValues={{ seed: 1, steps: 8, cfg: 2, other: 1, text: "t" }}
         setControlValues={setControlValues}
-        latestGallerySeed={42}
+        gallerySeed={42}
         supportsLoras
         activeArch="z-image"
         loraPacks={[]}
@@ -216,10 +216,11 @@ describe("workspace simple", () => {
     expect(screen.getByText(/Models not installed yet/i)).toBeInTheDocument()
     await userEvent.click(screen.getByLabelText("Random seed"))
     expect(setControlValues).toHaveBeenCalled()
-    await userEvent.click(
-      screen.getByLabelText("Use seed from last gallery image")
+    await userEvent.click(screen.getByLabelText("Use seed from selected image"))
+    expect(notifySuccess).toHaveBeenCalledWith(
+      "Seed locked",
+      expect.stringContaining("Seed 42 is now locked")
     )
-    expect(notifySuccess).toHaveBeenCalled()
 
     render(
       <AdvancedControls
@@ -240,7 +241,7 @@ describe("workspace simple", () => {
         ]}
         controlValues={{ cfg_scale: Number.NaN, other: 3, note: "x" }}
         setControlValues={setControlValues}
-        latestGallerySeed={null}
+        gallerySeed={null}
         supportsLoras={false}
         activeArch={null}
         loraPacks={[]}
@@ -284,7 +285,7 @@ describe("workspace simple", () => {
         controls={[]}
         controlValues={{}}
         setControlValues={setControlValues}
-        latestGallerySeed={null}
+        gallerySeed={null}
         supportsLoras={false}
         activeArch={null}
         loraPacks={[]}
@@ -332,7 +333,7 @@ describe("workspace simple", () => {
         ]}
         controlValues={{ seed: 1 }}
         setControlValues={setControlValues}
-        latestGallerySeed={null}
+        gallerySeed={null}
         supportsLoras={false}
         activeArch={null}
         loraPacks={[]}
@@ -367,7 +368,7 @@ describe("workspace simple", () => {
       />
     )
     expect(
-      screen.getAllByLabelText("Use seed from last gallery image").at(-1)
+      screen.getAllByLabelText("Use seed from selected image").at(-1)
     ).toBeDisabled()
   })
 

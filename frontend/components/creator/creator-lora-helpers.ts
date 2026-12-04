@@ -13,6 +13,15 @@ export function looksLikeCivitai(url: string): boolean {
   return u.includes("civitai.com") || u.includes("civitai.red")
 }
 
+/** Trigger words typed as a comma-separated list: trimmed, blanks and repeats dropped. */
+export function parseTriggerWords(text: string): string[] {
+  const words = text
+    .split(",")
+    .map((w) => w.trim())
+    .filter(Boolean)
+  return [...new Set(words)]
+}
+
 /** Fresh variant row with a unique key; defaults to the first recipe arch. */
 export function newRow(partial?: Partial<VariantRow>): VariantRow {
   return {

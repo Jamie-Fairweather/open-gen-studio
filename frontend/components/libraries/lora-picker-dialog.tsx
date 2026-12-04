@@ -35,7 +35,7 @@ import {
   catalogInstallLabel,
   catalogOriginLabel,
 } from "@/lib/blueprint-helpers"
-import { gallerySrc, type LoraPack } from "@/lib/host"
+import { packThumbnailSrc, type LoraPack } from "@/lib/host"
 import { cn } from "@/lib/utils"
 
 type LoraPickerDialogProps = {
@@ -281,7 +281,7 @@ function LoraCard({
         {pack.thumbnailPath ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            src={gallerySrc(pack.thumbnailPath)}
+            src={packThumbnailSrc(pack.thumbnailPath)}
             alt=""
             className="absolute inset-0 size-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
           />

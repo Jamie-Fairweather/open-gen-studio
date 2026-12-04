@@ -4,7 +4,6 @@ mod app_paths;
 mod archive_zip;
 mod blueprints;
 mod comfy;
-mod comfy_queue;
 mod commands;
 mod creator;
 mod db;
@@ -12,9 +11,8 @@ mod download;
 mod download_manager;
 mod generate;
 mod gpu;
+mod gpu_jobs;
 pub mod ipc;
-mod job_spawn;
-mod job_workers;
 mod json_any;
 mod loras;
 mod pins;
@@ -157,14 +155,11 @@ pub fn run() {
             app.manage(AppState {
                 db: Mutex::new(db),
                 processes: Mutex::new(ProcessState::default()),
-                cancelled_jobs: Mutex::new(Default::default()),
-                paused_jobs: Mutex::new(Default::default()),
-                job_workers: Default::default(),
             });
 
-            // Background job threads do not survive process exit — rehydrate instead.
-            if let Err(e) = job_spawn::rehydrate_jobs_on_startup(app.handle()) {
-                log::warn!("job rehydrate: {e}");
+            // A job a quit or crash interrupted comes back paused, not running again by itself.
+            if let Err(e) = gpu_jobs::restore_on_startup(app.handle()) {
+                log::warn!("GPU job restore: {e}");
             }
 
             // Restore remote model sizes so installed blueprints look ready immediately.
@@ -180,6 +175,8 @@ pub fn run() {
 
             // Stale live-preview frames from crashed/interrupted jobs.
             generate::clear_preview_dir(app.handle());
+            // After the stale previews are gone: a job it starts writes fresh ones.
+            gpu_jobs::start_worker(app.handle().clone());
 
             // Blueprint thumbnails (Official + user app-data).
             if let Ok(dir) = blueprints::official_dir(app.handle()) {

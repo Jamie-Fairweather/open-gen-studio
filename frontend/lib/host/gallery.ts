@@ -73,6 +73,24 @@ export function gallerySrc(path: string): string {
   return convertFileSrc(path)
 }
 
+// A replaced pack thumbnail keeps its path (`thumbnail.png`), so the webview would keep
+// showing its cached copy. The version starts fresh each launch and goes up on every write.
+const thumbnailSession = Date.now().toString(36)
+let thumbnailVersion = 0
+
+/**
+ * Asset URL for a Blueprint or LoRA pack thumbnail, with a cache-buster so a replaced
+ * image shows straight away. The asset protocol ignores the query string.
+ */
+export function packThumbnailSrc(path: string): string {
+  return `${gallerySrc(path)}?v=${thumbnailSession}.${thumbnailVersion}`
+}
+
+/** Call after a pack thumbnail is written so every `packThumbnailSrc` URL changes. */
+export function bumpPackThumbnails(): void {
+  thumbnailVersion += 1
+}
+
 /** Catalog of saved generations via `list_gallery`. */
 export async function listGallery(): Promise<GalleryItem[]> {
   return commands.listGallery()

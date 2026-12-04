@@ -1,9 +1,9 @@
 use crate::blueprints;
 use crate::comfy;
-use crate::comfy_queue;
 use crate::commands::AppState;
 use crate::db::{DownloadStepRow, RuntimeInstall, RuntimeStatus};
 use crate::download::{self, JobControl, StepError};
+use crate::gpu_jobs;
 use crate::loras;
 use crate::prompt_tools;
 use crate::upscale;
@@ -267,14 +267,14 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
                     };
                     // The GPU lane is held for this job; let a job already running finish
                     // before ComfyUI is stopped under it.
-                    if comfy_queue::has_running_job() {
+                    if gpu_jobs::has_running_job() {
                         comfy::emit_runtime_progress(
                             app,
                             "extract",
                             "Waiting for the current job to finish…",
                         );
                     }
-                    comfy_queue::wait_for_running_job(|| {
+                    gpu_jobs::wait_for_running_job(|| {
                         download::checkpoint().err().map(String::from)
                     })?;
                     // Stop any running Comfy before wipe/extract (Windows file locks).

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { UpscaleModelInfo } from "@/lib/host"
+import { resolveUpscaleModelId } from "@/lib/blueprint-helpers"
 import { deriveRefineState } from "./refine-derived"
 
 const models: UpscaleModelInfo[] = [
@@ -114,5 +115,32 @@ describe("deriveRefineState", () => {
     })
     expect(missing.selected).toBeUndefined()
     expect(missing.effectiveScale).toBe(4)
+  })
+
+  it("shows the same model for a stale id that Generate sends", () => {
+    const withDefault: UpscaleModelInfo[] = [
+      ...models,
+      { ...models[0], id: "4x-nomos2-hq-dat2", name: "Nomos2" },
+    ]
+    for (const list of [models, withDefault]) {
+      const derived = deriveRefineState({
+        models: list,
+        modelId: "removed",
+        usduEnabled: false,
+        usduScale: 2,
+        installingId: null,
+        queuedIds: [],
+        pendingIds: [],
+      })
+      expect(derived.selected?.id).toBe(resolveUpscaleModelId(list, "removed"))
+    }
+    expect(resolveUpscaleModelId(withDefault, "removed")).toBe(
+      "4x-nomos2-hq-dat2"
+    )
+    expect(resolveUpscaleModelId(models, "removed")).toBe("sr4")
+    expect(resolveUpscaleModelId(models, "supir1")).toBe("supir1")
+    // No list yet: keep the stored id.
+    expect(resolveUpscaleModelId([], "kept")).toBe("kept")
+    expect(resolveUpscaleModelId([], "")).toBe("4x-nomos2-hq-dat2")
   })
 })

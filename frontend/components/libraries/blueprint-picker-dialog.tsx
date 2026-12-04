@@ -40,7 +40,7 @@ import {
 } from "@/lib/blueprint-helpers"
 import { ARCHES } from "@/lib/creator-arches"
 import { formatBytes } from "@/lib/format"
-import { gallerySrc, type Blueprint } from "@/lib/host"
+import { packThumbnailSrc, type Blueprint } from "@/lib/host"
 import { cn } from "@/lib/utils"
 
 function archLabel(arch: string): string {
@@ -297,7 +297,7 @@ function BlueprintCard({
         {bp.thumbnailPath ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            src={gallerySrc(bp.thumbnailPath)}
+            src={packThumbnailSrc(bp.thumbnailPath)}
             alt=""
             className="absolute inset-0 size-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
           />

@@ -1,5 +1,6 @@
 "use client"
 
+import { useEffect } from "react"
 import { CreatorLoraIdentitySection } from "./creator-lora-identity-section"
 import { CreatorLoraVariantsSection } from "./creator-lora-variants-section"
 import { useCreatorLoraForm } from "./use-creator-lora-form"
@@ -18,6 +19,8 @@ type CreatorLoraFormProps = {
   onSaved: (pack: LoraPack) => void
   onDelete?: () => void
   onEditCleared?: () => void
+  /** Told whether the form has unsaved changes, each time that changes. */
+  onDirtyChange?: (dirty: boolean) => void
 }
 
 /** Creator LoRA pack editor: identity + per-arch variants. */
@@ -26,12 +29,17 @@ export function CreatorLoraForm({
   onSaved,
   onDelete,
   onEditCleared,
+  onDirtyChange,
 }: CreatorLoraFormProps) {
   const form = useCreatorLoraForm({
     editLoraId,
     onSaved,
     onEditCleared,
   })
+
+  useEffect(() => {
+    onDirtyChange?.(form.dirty)
+  }, [form.dirty, onDirtyChange])
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -40,18 +48,19 @@ export function CreatorLoraForm({
           <StudioPanelColumn className="gap-4">
             <CreatorLoraIdentitySection
               editing={form.editing}
-              editLoraId={editLoraId}
               busy={form.busy}
               loadingEdit={form.loadingEdit}
               thumbnailPath={form.thumbnailPath}
               pendingThumb={form.pendingThumb}
-              setPendingThumb={form.setPendingThumb}
-              setThumbnailPath={form.setThumbnailPath}
+              onPickThumbnail={form.pickThumbnail}
+              onClearThumbnail={form.clearThumbnail}
               name={form.name}
               setName={form.setName}
               id={form.id}
               setIdTouched={form.setIdTouched}
               setIdManual={form.setIdManual}
+              triggerWords={form.triggerWords}
+              setTriggerWords={form.setTriggerWords}
             />
             <CreatorLoraVariantsSection
               variants={form.variants}

@@ -25,15 +25,15 @@ export const commands = {
   openLogsDir: () => __TAURI_INVOKE<string>("open_logs_dir"),
   relaunchApp: () => __TAURI_INVOKE<null>("relaunch_app"),
   listJobs: () => __TAURI_INVOKE<Job[]>("list_jobs"),
-  createJob: (kind: string, paramsJson: string | null) =>
-    __TAURI_INVOKE<Job>("create_job", { kind, paramsJson }),
-  updateJobStatus: (id: string, status: string, error: string | null) =>
-    __TAURI_INVOKE<Job>("update_job_status", { id, status, error }),
   listJobHistory: () => __TAURI_INVOKE<JobHistoryItem[]>("list_job_history"),
+  /**  Pause the running GPU job. It holds the lane until resumed or cancelled. */
   pauseJob: (id: string) => __TAURI_INVOKE<Job>("pause_job", { id }),
+  /**  Put a paused GPU job back at the front of the queue. */
   resumeJob: (id: string) => __TAURI_INVOKE<Job>("resume_job", { id }),
+  /**  Reorder the waiting GPU jobs; the order is stored for the whole queue. */
   reorderJobQueue: (orderedIds: string[]) =>
     __TAURI_INVOKE<JobQueueSnapshot>("reorder_job_queue", { orderedIds }),
+  /**  Cancel every queued, running and paused GPU job. */
   clearJobQueue: () => __TAURI_INVOKE<null>("clear_job_queue"),
   deleteJobHistoryItem: (id: string, deleteGallery: boolean) =>
     __TAURI_INVOKE<null>("delete_job_history_item", { id, deleteGallery }),
@@ -181,10 +181,12 @@ export const commands = {
   /**  Expand a CivitAI model URL into latest download URLs per supported architecture. */
   expandCivitaiLoraUrl: (url: string) =>
     __TAURI_INVOKE<CivitaiLoraExpand>("expand_civitai_lora_url", { url }),
-  /**  Queue a generate job: returns immediately, runs Comfy /prompt when the slot is free. */
+  /**  Queue a generate job: returns immediately; the GPU worker runs it when its turn comes. */
   generateImage: (blueprintId: string, values: any) =>
     __TAURI_INVOKE<Job>("generate_image", { blueprintId, values }),
+  /**  Cancel a queued, running or paused GPU job. A finished job is returned unchanged. */
   cancelJob: (id: string) => __TAURI_INVOKE<Job>("cancel_job", { id }),
+  /**  The GPU queue: the running or paused job first, then the waiting jobs in order. */
   listJobQueue: () => __TAURI_INVOKE<JobQueueSnapshot>("list_job_queue"),
   /**  `POST /free` to ComfyUI (up to 60 s). */
   freeComfyVram: () => __TAURI_INVOKE<null>("free_comfy_vram"),
@@ -215,6 +217,7 @@ export const commands = {
   /**  Queue image→prompt utility job; returns job immediately; result via jobs://progress. */
   runImageToPrompt: (args: RunImageToPromptArgs) =>
     __TAURI_INVOKE<Job>("run_image_to_prompt", { args }),
+  /**  Queue a Prompt Enhancer job; returns job immediately; result via jobs://progress. */
   runPromptEnhance: (args: RunPromptEnhanceArgs) =>
     __TAURI_INVOKE<Job>("run_prompt_enhance", { args }),
 }
@@ -223,6 +226,10 @@ export const commands = {
 export const events = {
   downloadsManager: makeEvent<DownloadSnapshot>("downloads://manager"),
   downloadsProgress: makeEvent<DownloadProgress>("downloads://progress"),
+  jobsHistory: makeEvent<JobHistoryChanged>("jobs://history"),
+  jobsProgress: makeEvent<JobProgress>("jobs://progress"),
+  jobsQueue: makeEvent<JobQueueSnapshot>("jobs://queue"),
+  jobsUpdated: makeEvent<JobUpdated>("jobs://updated"),
 }
 
 /* Types */
@@ -238,6 +245,10 @@ export type BindableInput = {
 }
 
 export type Blueprint = {
+  /**
+   *  Id the app uses for this pack: the folder id, or `official@<id>` for an Official
+   *  pack whose id a Mine pack also uses (both are listed).
+   */
   id: string
   name: string
   category: string
@@ -274,6 +285,7 @@ export type BlueprintControl = {
 }
 
 export type BlueprintDetail = {
+  /**  The id this detail was asked for: the same id the list gives the pack. */
   id: string
   name: string
   category: string
@@ -511,13 +523,16 @@ export type GpuVendor = "nvidia" | "amd" | "intel"
 
 export type Job = {
   id: string
-  status: string
+  status: JobStatus
   kind: string
   paramsJson: string
   error: string | null
   createdAt: number
   updatedAt: number
 }
+
+/**  `jobs://history` (no payload): finished jobs changed, so History should reload. */
+export type JobHistoryChanged = null
 
 /**  Finished job row for the expand History view (with linked gallery items). */
 export type JobHistoryItem = {
@@ -528,7 +543,7 @@ export type JobHistoryItem = {
   /**  Short history-row label. */
   label: string
   /**  Terminal status (`completed`, `failed`, `cancelled`). */
-  status: string
+  status: JobStatus
   /**  Failure text when `status` is `failed`. */
   error: string | null
   /**  Original submit params (JSON object as a string). */
@@ -569,19 +584,43 @@ export type JobQueueItem = {
   kind: string
   /**  Short chip label. */
   label: string
-  /**  Queue status (`waiting`, `running`, `paused`, …). */
-  status: string
+  /**  `running` or `paused` for the job holding the GPU lane, `queued` for the rest. */
+  status: JobStatus
   /**  Truncated positive prompt (generate / enhance), when known. */
   prompt: string | null
   /**  Compact settings line, e.g. `1024×1024 · seed 0`. */
   meta: string | null
 }
 
-/**  Snapshot of generate + Prompt Tools jobs waiting for / holding the GPU slot. */
+/**  `jobs://queue` payload: generate + Prompt Tools jobs waiting for / holding the GPU lane. */
 export type JobQueueSnapshot = {
-  /**  Queue in display order (running first, then waiting). */
+  /**  Queue in display order (running or paused first, then waiting in queue order). */
   items: JobQueueItem[]
 }
+
+/**
+ *  Where a GPU job (generate or Prompt Tools) is in its life. `jobs.status` holds
+ *  [`JobStatus::as_str`], and every change is checked by [`JobStatus::can_transition`].
+ */
+export type JobStatus =
+  /**  Waiting for the GPU worker. */
+  | "queued"
+  /**  The GPU worker is running it. */
+  | "running"
+  /**
+   *  Stopped part-way (by the user, a data-folder move, or a quit or crash). Holds the GPU
+   *  lane until it is resumed or cancelled.
+   */
+  | "paused"
+  /**  Finished and saved its output. */
+  | "completed"
+  /**  Stopped with an error (a crash included). */
+  | "failed"
+  /**  Cancelled by the user. */
+  | "cancelled"
+
+/**  `jobs://updated` payload: a GPU job row after its status or fields changed. */
+export type JobUpdated = Job
 
 export type LoraPack = {
   id: string

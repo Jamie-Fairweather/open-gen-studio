@@ -9,18 +9,25 @@ const host = vi.hoisted(() => ({
     filename: "f.safetensors",
     downloadUrl: url,
   })),
-  saveUserLora: vi.fn(async (p: { id: string; name: string }) => ({
-    id: p.id,
-    name: p.name,
-    source: "user",
-    arches: ["z-image"],
-    variants: [],
-    variantCount: 0,
-    variantsReady: 0,
-    thumbnailPath: null,
-    defaultStrength: 1,
-  })),
+  saveUserLora: vi.fn(
+    async (p: {
+      id: string
+      name: string
+    }): Promise<Record<string, unknown>> => ({
+      id: p.id,
+      name: p.name,
+      triggerWords: [],
+      source: "user",
+      arches: ["z-image"],
+      variants: [],
+      variantCount: 0,
+      variantsReady: 0,
+      thumbnailPath: null,
+      defaultStrength: 1,
+    })
+  ),
   setUserLoraThumbnail: vi.fn(async () => "/lt.png"),
+  clearUserLoraThumbnail: vi.fn(async () => {}),
 }))
 const notify = vi.hoisted(() => ({
   notifyError: vi.fn(),
@@ -38,11 +45,13 @@ describe("useCreatorLoraForm", () => {
     host.getLora.mockResolvedValue({
       id: "lora1",
       name: "Pack",
+      triggerWords: [],
       variants: [{ arch: "z-image", url: "https://x/a.safetensors" }],
       thumbnailPath: "/t.png",
     })
     host.expandCivitaiLoraUrl.mockResolvedValue({
       name: "Expanded",
+      triggerWords: [],
       variants: [{ arch: "z-image", url: "https://civitai.com/dl/1" }],
       skippedBaseModels: ["SD1.5"],
     })
@@ -107,7 +116,7 @@ describe("useCreatorLoraForm", () => {
           url: "https://x/a.safetensors",
         },
       ])
-      result.current.setPendingThumb({
+      result.current.pickThumbnail({
         bytes: [1],
         ext: "png",
         previewUrl: "blob:p",
@@ -183,6 +192,7 @@ describe("useCreatorLoraForm", () => {
     host.getLora.mockResolvedValueOnce({
       id: "empty",
       name: "E",
+      triggerWords: [],
       variants: [],
       thumbnailPath: null,
     })
@@ -197,6 +207,7 @@ describe("useCreatorLoraForm", () => {
     const onSaved = vi.fn()
     host.expandCivitaiLoraUrl.mockResolvedValueOnce({
       name: "One",
+      triggerWords: [],
       variants: [{ arch: "z-image", url: "https://civitai.com/dl/1" }],
       skippedBaseModels: [],
     })
@@ -235,6 +246,7 @@ describe("useCreatorLoraForm", () => {
               resolve({
                 id: "slow",
                 name: "Slow",
+                triggerWords: [],
                 variants: [],
                 thumbnailPath: null,
               }),
@@ -252,6 +264,7 @@ describe("useCreatorLoraForm", () => {
 
     host.expandCivitaiLoraUrl.mockResolvedValueOnce({
       name: "Skip",
+      triggerWords: [],
       variants: [{ arch: "z-image", url: "https://civitai.com/dl/1" }],
       skippedBaseModels: ["SD1.5"],
     })
@@ -271,6 +284,7 @@ describe("useCreatorLoraForm", () => {
     host.getLora.mockResolvedValueOnce({
       id: "thumb",
       name: "T",
+      triggerWords: [],
       variants: [{ arch: "z-image", url: "https://x/a.safetensors" }],
       thumbnailPath: null,
     })
@@ -279,7 +293,7 @@ describe("useCreatorLoraForm", () => {
       useCreatorLoraForm({ editLoraId: "thumb", onSaved })
     )
     act(() => {
-      r3.current.setPendingThumb({
+      r3.current.pickThumbnail({
         bytes: [1],
         ext: "png",
         previewUrl: "blob:pending",
@@ -336,6 +350,7 @@ describe("useCreatorLoraForm", () => {
 
     host.expandCivitaiLoraUrl.mockResolvedValueOnce({
       name: "Multi",
+      triggerWords: [],
       variants: [
         { arch: "z-image", url: "https://civitai.com/dl/1" },
         { arch: "flux", url: "https://civitai.com/dl/2" },
@@ -379,6 +394,7 @@ describe("useCreatorLoraForm", () => {
     host.getLora.mockResolvedValueOnce({
       id: "nullurl",
       name: "NullUrl",
+      triggerWords: [],
       variants: [{ arch: "z-image", url: null as unknown as string }],
       thumbnailPath: null,
     })
@@ -507,6 +523,7 @@ describe("useCreatorLoraForm ids and single-shot save", () => {
     host.getLora.mockResolvedValue({
       id: "lora1",
       name: "Pack",
+      triggerWords: [],
       variants: [{ arch: "z-image", url: "https://x/a.safetensors" }],
       thumbnailPath: null,
     })
@@ -524,5 +541,189 @@ describe("useCreatorLoraForm ids and single-shot save", () => {
     expect(host.saveUserLora).toHaveBeenCalledWith(
       expect.objectContaining({ id: "lora1", createNew: false })
     )
+  })
+})
+
+describe("useCreatorLoraForm edits keep what the form does not show", () => {
+  const savedPack = {
+    id: "detail",
+    name: "Detail",
+    description: "Hand-written notes",
+    source: "user",
+    triggerWords: ["dtl, sharp", "crisp"],
+    defaultStrength: 0.7,
+    strengthMin: -1,
+    strengthMax: 1.5,
+    arches: ["flux", "z-image"],
+    variants: [
+      {
+        arch: "flux",
+        filename: "detail_flux_v2.safetensors",
+        path: "loras/flux",
+        url: "https://cdn.example/detail-flux",
+        ready: true,
+      },
+      {
+        arch: "z-image",
+        filename: "detail_z.safetensors",
+        path: "loras",
+        url: "https://cdn.example/detail-z",
+        ready: false,
+      },
+    ],
+    variantCount: 2,
+    variantsReady: 1,
+    thumbnailPath: "/saved/thumbnail.png",
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    host.getLora.mockResolvedValue(savedPack)
+    host.saveUserLora.mockImplementation(async (p) => ({
+      ...savedPack,
+      ...p,
+    }))
+    host.resolveModelUrl.mockImplementation(async (url: string) => ({
+      filename: "resolved.safetensors",
+      downloadUrl: `${url}?resolved`,
+    }))
+  })
+
+  async function loadEdit() {
+    const onSaved = vi.fn()
+    const view = renderHook(() =>
+      useCreatorLoraForm({ editLoraId: "detail", onSaved })
+    )
+    await waitFor(() => expect(view.result.current.loadingEdit).toBe(false))
+    return { ...view, onSaved }
+  }
+
+  function lastPayload() {
+    return host.saveUserLora.mock.calls.at(-1)?.[0] as unknown as Record<
+      string,
+      unknown
+    > & { variants: Array<Record<string, unknown>> }
+  }
+
+  it("keeps trigger words, strengths, description and unchanged variant files", async () => {
+    const { result } = await loadEdit()
+    expect(result.current.triggerWords).toBe("dtl, sharp, crisp")
+    act(() => result.current.setName("Detail v2"))
+    await act(async () => {
+      await result.current.handleSave()
+    })
+
+    const payload = lastPayload()
+    expect(payload).toMatchObject({
+      id: "detail",
+      name: "Detail v2",
+      description: "Hand-written notes",
+      // Unchanged text keeps the saved list exactly, comma inside a word and all.
+      triggerWords: ["dtl, sharp", "crisp"],
+      defaultStrength: 0.7,
+      strengthMin: -1,
+      strengthMax: 1.5,
+      createNew: false,
+    })
+    expect(payload.variants).toEqual([
+      {
+        arch: "flux",
+        filename: "detail_flux_v2.safetensors",
+        path: "loras/flux",
+        url: "https://cdn.example/detail-flux",
+      },
+      {
+        arch: "z-image",
+        filename: "detail_z.safetensors",
+        path: "loras",
+        url: "https://cdn.example/detail-z",
+      },
+    ])
+    expect(host.resolveModelUrl).not.toHaveBeenCalled()
+  })
+
+  it("resolves only a changed variant and saves edited trigger words", async () => {
+    const { result } = await loadEdit()
+    act(() => {
+      result.current.updateVariant(result.current.variants[1].key, {
+        url: "https://cdn.example/detail-z-v3",
+      })
+      result.current.setTriggerWords(" dtl , crisp, ,dtl, glow ")
+    })
+    await act(async () => {
+      await result.current.handleSave()
+    })
+    const payload = lastPayload()
+    expect(payload.triggerWords).toEqual(["dtl", "crisp", "glow"])
+    expect(payload.variants[0]).toMatchObject({ path: "loras/flux" })
+    expect(payload.variants[1]).toEqual({
+      arch: "z-image",
+      filename: "resolved.safetensors",
+      path: "loras",
+      url: "https://cdn.example/detail-z-v3?resolved",
+    })
+    expect(host.resolveModelUrl).toHaveBeenCalledTimes(1)
+  })
+
+  it("writes thumbnail changes only on Save", async () => {
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
+    const { result, onSaved } = await loadEdit()
+
+    act(() =>
+      result.current.pickThumbnail({
+        bytes: [9],
+        ext: "webp",
+        previewUrl: "blob:new",
+      })
+    )
+    expect(host.setUserLoraThumbnail).not.toHaveBeenCalled()
+    await act(async () => {
+      await result.current.handleSave()
+    })
+    expect(host.setUserLoraThumbnail).toHaveBeenCalledWith(
+      "detail",
+      [9],
+      "webp"
+    )
+    expect(onSaved).toHaveBeenLastCalledWith(
+      expect.objectContaining({ thumbnailPath: "/lt.png" })
+    )
+    expect(result.current.pendingThumb).toBeNull()
+
+    act(() => result.current.clearThumbnail())
+    expect(result.current.thumbnailPath).toBeNull()
+    expect(host.clearUserLoraThumbnail).not.toHaveBeenCalled()
+    await act(async () => {
+      await result.current.handleSave()
+    })
+    expect(host.clearUserLoraThumbnail).toHaveBeenCalledWith("detail")
+    expect(onSaved).toHaveBeenLastCalledWith(
+      expect.objectContaining({ thumbnailPath: null })
+    )
+    revoke.mockRestore()
+  })
+
+  it("tracks unsaved changes from load to save", async () => {
+    const { result, unmount } = await loadEdit()
+    expect(result.current.dirty).toBe(false)
+    act(() => result.current.setTriggerWords("other"))
+    expect(result.current.dirty).toBe(true)
+    act(() => result.current.setTriggerWords("dtl, sharp, crisp"))
+    expect(result.current.dirty).toBe(false)
+
+    act(() =>
+      result.current.pickThumbnail({
+        bytes: [1],
+        ext: "png",
+        previewUrl: "blob:x",
+      })
+    )
+    expect(result.current.dirty).toBe(true)
+    await act(async () => {
+      await result.current.handleSave()
+    })
+    expect(result.current.dirty).toBe(false)
+    unmount()
+    expect(host.clearUserLoraThumbnail).not.toHaveBeenCalled()
   })
 })

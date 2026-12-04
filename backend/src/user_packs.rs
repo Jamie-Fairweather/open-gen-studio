@@ -63,18 +63,23 @@ pub(crate) fn ensure_new_id(
 /// With `create_new`, an existing manifest is never replaced (the write fails
 /// instead), and any thumbnail left behind in the folder is dropped so the new
 /// pack does not inherit it.
+///
+/// Without it (an edit), only the top-level keys in `manifest` replace the saved
+/// ones: keys the Creator doesn't know about, such as hand-added fields, are kept.
 pub(crate) fn write_manifest(
     kind: &str,
     dir: &Path,
     manifest: &serde_json::Value,
     create_new: bool,
 ) -> Result<(), String> {
-    let body = serde_json::to_string_pretty(manifest).map_err(|e| e.to_string())? + "\n";
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let path = dir.join("manifest.json");
     if !create_new {
+        let merged = merge_over_saved(&path, manifest);
+        let body = serde_json::to_string_pretty(&merged).map_err(|e| e.to_string())? + "\n";
         return fs::write(&path, body).map_err(|e| e.to_string());
     }
+    let body = serde_json::to_string_pretty(manifest).map_err(|e| e.to_string())? + "\n";
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -97,6 +102,23 @@ pub(crate) fn write_manifest(
         return Err(e.to_string());
     }
     crate::thumbnails::clear_in_dir(dir)
+}
+
+/// `update`'s top-level keys laid over the manifest saved at `path`. When there is no
+/// readable JSON object there, `update` is used as is.
+fn merge_over_saved(path: &Path, update: &serde_json::Value) -> serde_json::Value {
+    let saved = fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
+    match (saved, update) {
+        (Some(serde_json::Value::Object(mut saved)), serde_json::Value::Object(update)) => {
+            for (key, value) in update {
+                saved.insert(key.clone(), value.clone());
+            }
+            serde_json::Value::Object(saved)
+        }
+        _ => update.clone(),
+    }
 }
 
 struct ExistingPack<'a> {
@@ -247,6 +269,43 @@ pub(crate) mod tests {
         write_manifest("LoRA", &dir, &second, false).unwrap();
         let raw = fs::read_to_string(dir.join("manifest.json")).unwrap();
         assert!(raw.contains("Second"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn edit_keeps_saved_keys_the_save_does_not_send() {
+        let root = temp_root("user-packs-merge");
+        let dir = root.join("pack");
+        fs::create_dir_all(&dir).unwrap();
+        let saved = serde_json::json!({
+            "id": "pack",
+            "name": "Old",
+            "minimumVramGb": 12,
+            "customNodes": [{ "name": "x", "url": "https://example.com/x.git" }],
+            "defaults": { "width": 832, "steps": 20 },
+        });
+        fs::write(dir.join("manifest.json"), saved.to_string()).unwrap();
+
+        let edit = serde_json::json!({
+            "id": "pack",
+            "name": "New",
+            "defaults": { "steps": 30 },
+        });
+        write_manifest("Blueprint", &dir, &edit, false).unwrap();
+        let raw = fs::read_to_string(dir.join("manifest.json")).unwrap();
+        let written: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(written["name"], "New");
+        assert_eq!(written["minimumVramGb"], 12);
+        assert_eq!(written["customNodes"][0]["name"], "x");
+        // Keys the save sends are replaced whole: the form owns them.
+        assert_eq!(written["defaults"], serde_json::json!({ "steps": 30 }));
+
+        // A broken saved file is simply replaced.
+        fs::write(dir.join("manifest.json"), "not json").unwrap();
+        write_manifest("Blueprint", &dir, &edit, false).unwrap();
+        let raw = fs::read_to_string(dir.join("manifest.json")).unwrap();
+        let written: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(written, edit);
         let _ = fs::remove_dir_all(&root);
     }
 }

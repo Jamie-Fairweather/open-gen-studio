@@ -1,5 +1,6 @@
 import { commands } from "@/lib/generated/bindings"
 import type { RecipeArch } from "@/lib/arch"
+import { bumpPackThumbnails } from "./gallery"
 import type {
   CivitaiLoraExpand,
   SaveUserLoraArgs,
@@ -65,10 +66,13 @@ export async function setUserLoraThumbnail(
   bytes: number[],
   ext: string
 ): Promise<string> {
-  return commands.setUserLoraThumbnail(id, bytes, ext)
+  const path = await commands.setUserLoraThumbnail(id, bytes, ext)
+  bumpPackThumbnails()
+  return path
 }
 
 /** Drop a user LoRA's custom thumbnail via `clear_user_lora_thumbnail`. */
 export async function clearUserLoraThumbnail(id: string): Promise<void> {
   await commands.clearUserLoraThumbnail(id)
+  bumpPackThumbnails()
 }

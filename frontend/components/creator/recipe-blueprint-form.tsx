@@ -1,5 +1,6 @@
 "use client"
 
+import { useEffect } from "react"
 import {
   STUDIO_PANEL_GUTTER,
   StudioPanelColumn,
@@ -19,6 +20,8 @@ type RecipeBlueprintFormProps = {
   editBlueprintId?: string | null
   onEditCleared?: () => void
   onDelete?: () => void
+  /** Told whether the form has unsaved changes, each time that changes. */
+  onDirtyChange?: (dirty: boolean) => void
 }
 
 /** User blueprint editor: identity, model slots, and generate defaults. */
@@ -27,12 +30,17 @@ export function RecipeBlueprintForm({
   editBlueprintId = null,
   onEditCleared,
   onDelete,
+  onDirtyChange,
 }: RecipeBlueprintFormProps) {
   const form = useRecipeBlueprintForm({
     onSaved,
     editBlueprintId,
     onEditCleared,
   })
+
+  useEffect(() => {
+    onDirtyChange?.(form.dirty)
+  }, [form.dirty, onDirtyChange])
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -41,13 +49,12 @@ export function RecipeBlueprintForm({
           <StudioPanelColumn className="gap-4">
             <RecipeIdentitySection
               editing={form.editing}
-              editBlueprintId={editBlueprintId}
               busy={form.busy}
               loadingEdit={form.loadingEdit}
               thumbnailPath={form.thumbnailPath}
               pendingThumb={form.pendingThumb}
-              setPendingThumb={form.setPendingThumb}
-              setThumbnailPath={form.setThumbnailPath}
+              onPickThumbnail={form.pickThumbnail}
+              onClearThumbnail={form.clearThumbnail}
               name={form.name}
               setName={form.setName}
               id={form.id}

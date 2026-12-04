@@ -1,16 +1,11 @@
-use super::state::AppState;
 use super::util::run_blocking;
 use crate::blueprints;
-use crate::comfy;
-use crate::comfy_queue;
 use crate::db::Job;
 use crate::generate;
-use crate::job_spawn;
-use crate::job_workers::JobWorkerKind;
-use crate::relocating;
-use tauri::{AppHandle, Emitter, Manager};
+use crate::gpu_jobs::{self, JobKind};
+use tauri::AppHandle;
 
-/// Queue a generate job: returns immediately, runs Comfy /prompt when the slot is free.
+/// Queue a generate job: returns immediately; the GPU worker runs it when its turn comes.
 #[tauri::command]
 #[specta::specta]
 pub async fn generate_image(
@@ -18,26 +13,18 @@ pub async fn generate_image(
     blueprint_id: String,
     values: crate::JsonMap,
 ) -> Result<Job, String> {
-    run_blocking(move || queue_generate(&app, &app.state::<AppState>(), blueprint_id, values)).await
+    run_blocking(move || queue_generate(&app, blueprint_id, values)).await
 }
 
 fn queue_generate(
     app: &AppHandle,
-    state: &AppState,
     blueprint_id: String,
     values: crate::JsonMap,
 ) -> Result<Job, String> {
-    relocating::ensure_not_relocating()?;
     let mut values = values.0;
     // Resolve seed:0 → concrete seed before the job is stored, so queue chips and
     // pause/resume use the same seed the run will.
     let _ = generate::resolve_random_seeds(&mut values);
-    let runtime = {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        db.get_runtime_by_engine(comfy::ENGINE)?
-            .ok_or_else(|| "ComfyUI is not installed - open Settings to install".to_string())?
-    };
-    runtime.ensure_installed()?;
 
     let detail = blueprints::get_detail(app, &blueprint_id)?;
     if detail.model_count > 0 && detail.models_ready < detail.model_count {
@@ -56,102 +43,21 @@ fn queue_generate(
     let label = if detail.name.is_empty() {
         "Generate image".into()
     } else {
-        detail.name.clone()
+        detail.name
     };
-
-    let job = {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        db.create_job("generate", &params)?
-    };
-    let _ = app.emit("jobs://updated", &job);
-
-    {
-        let mut cancelled = state.cancelled_jobs.lock().map_err(|e| e.to_string())?;
-        cancelled.remove(&job.id);
-    }
-    let worker = state.job_workers.enter(&job.id, JobWorkerKind::Generate);
-
-    let app_bg = app.clone();
-    let job_bg = job.clone();
-    let runtime_bg = runtime.clone();
-    let blueprint_id_bg = blueprint_id.clone();
-    std::thread::spawn(move || {
-        let _worker = worker;
-        let state = app_bg.state::<AppState>();
-        let result = comfy_queue::run_with_slot(&app_bg, &job_bg.id, "generate", &label, || {
-            generate::run_generate(
-                &app_bg,
-                &state.db,
-                &state.processes,
-                &state.cancelled_jobs,
-                &job_bg,
-                &blueprint_id_bg,
-                values,
-                &runtime_bg,
-            )
-        });
-        job_spawn::finish_generate_job(&app_bg, &state, &job_bg, result);
-    });
-
-    Ok(job)
+    gpu_jobs::enqueue(app, JobKind::Generate, &params, label)
 }
 
-pub fn cancel_job_inner(app: &AppHandle, state: &AppState, id: &str) -> Result<Job, String> {
-    {
-        let mut paused = state.paused_jobs.lock().map_err(|e| e.to_string())?;
-        paused.remove(id);
-    }
-    {
-        let mut cancelled = state.cancelled_jobs.lock().map_err(|e| e.to_string())?;
-        cancelled.insert(id.to_string());
-    }
-
-    // Comfy /interrupt is global — only hit it when cancelling the job that holds the GPU.
-    // Cancelling a waiting item must not kill the active sampler.
-    let was_running = comfy_queue::snapshot()
-        .items
-        .first()
-        .map(|i| i.job_id == id && i.status == "running")
-        .unwrap_or(false);
-
-    comfy_queue::release(app, id);
-
-    if was_running {
-        // Only the ComfyUI we spawned; never interrupt another one.
-        if let Ok(Some(port)) = comfy::live_port(&state.processes) {
-            let _ = generate::interrupt(port);
-        }
-    }
-
-    let job = {
-        let db = state.db.lock().map_err(|e| e.to_string())?;
-        db.update_job_status(id, "cancelled", Some("Cancelled by user"))?
-    };
-    let _ = app.emit("jobs://updated", &job);
-    let _ = app.emit("jobs://history", true);
-    let _ = app.emit(
-        "jobs://progress",
-        serde_json::json!({
-            "jobId": id,
-            "stage": "cancelled",
-            "message": "Cancelled",
-        }),
-    );
-    Ok(job)
-}
-
+/// Cancel a queued, running or paused GPU job. A finished job is returned unchanged.
 #[tauri::command]
 #[specta::specta]
 pub async fn cancel_job(app: AppHandle, id: String) -> Result<Job, String> {
-    run_blocking(move || {
-        let state = app.state::<AppState>();
-        cancel_job_inner(&app, &state, &id)
-    })
-    .await
+    run_blocking(move || gpu_jobs::cancel(&app, &id)).await
 }
 
+/// The GPU queue: the running or paused job first, then the waiting jobs in order.
 #[tauri::command]
 #[specta::specta]
-pub fn list_job_queue() -> Result<crate::ipc::JobQueueSnapshot, String> {
-    Ok(comfy_queue::snapshot())
+pub async fn list_job_queue(app: AppHandle) -> Result<crate::ipc::JobQueueSnapshot, String> {
+    run_blocking(move || gpu_jobs::snapshot(&app)).await
 }

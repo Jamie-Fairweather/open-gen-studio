@@ -6,6 +6,7 @@ import {
   type GalleryItem,
   type LoraStackEntry,
 } from "@/lib/host"
+import { lockedSeed } from "@/lib/blueprint-helpers"
 import type { StudioStore } from "../studio-store-types"
 import {
   computeActiveDetail,
@@ -117,10 +118,12 @@ export function selectAdvancedControls(
   })
 }
 
-/** Seed from the newest tab gallery item's recipe; null when missing or unparseable. */
-export function selectLatestGallerySeed(s: StudioStore): number | null {
-  const tabGallery = selectTabGallery(s)
-  const recipe = tabGallery[0] ? parseGalleryRecipe(tabGallery[0]) : null
-  const seed = Number(recipe?.values.seed)
-  return Number.isFinite(seed) ? seed : null
+/**
+ * Seed from the selected tab gallery image's recipe (the newest image when
+ * none is selected); null when missing, unparseable, or 0 (random).
+ */
+export function selectGallerySeed(s: StudioStore): number | null {
+  const item = selectPreviewItem(s) ?? selectTabGallery(s)[0] ?? null
+  const recipe = item ? parseGalleryRecipe(item) : null
+  return lockedSeed(recipe?.values.seed)
 }

@@ -10,6 +10,7 @@ const host = vi.hoisted(() => ({
   })),
   saveUserBlueprint: vi.fn(async (_payload: Record<string, unknown>) => {}),
   setUserBlueprintThumbnail: vi.fn(async () => "/t.png"),
+  clearUserBlueprintThumbnail: vi.fn(async () => {}),
 }))
 const notify = vi.hoisted(() => ({
   notifyError: vi.fn(),
@@ -98,7 +99,7 @@ describe("useRecipeBlueprintForm", () => {
       previewUrl: "blob:x",
     }
     const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
-    act(() => result.current.setPendingThumb(thumb))
+    act(() => result.current.pickThumbnail(thumb))
 
     await act(async () => {
       await result.current.handleSave()
@@ -403,7 +404,7 @@ describe("useRecipeBlueprintForm", () => {
       useRecipeBlueprintForm({ onSaved, editBlueprintId: "with-thumb" })
     )
     act(() => {
-      r2.current.setPendingThumb({
+      r2.current.pickThumbnail({
         bytes: [1],
         ext: "png",
         previewUrl: "blob:x",
@@ -790,5 +791,262 @@ describe("useRecipeBlueprintForm ids and single-shot save", () => {
     )
     expect(onSaved).not.toHaveBeenCalled()
     expect(result.current.busy).toBe(false)
+  })
+})
+
+describe("useRecipeBlueprintForm edits keep what the form does not show", () => {
+  const flux = ARCHES.find((a) => a.id === "flux")!
+  const savedModels = [
+    ...flux.slots.map((slot) => ({
+      role: slot.role,
+      path: slot.path,
+      filename: `${slot.role}.safetensors`,
+      url: `https://cdn.example/${slot.role}.safetensors`,
+      sha256: `sha-${slot.role}`,
+      gated: false,
+      ready: true,
+    })),
+    // Hand-added model the arch has no slot for.
+    {
+      role: "upscaler",
+      path: "upscale_models",
+      filename: "4x.pth",
+      url: "https://cdn.example/4x.pth",
+      sha256: "sha-up",
+      gated: true,
+      ready: false,
+    },
+  ]
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    host.saveUserBlueprint.mockResolvedValue(undefined)
+    host.getBlueprint.mockResolvedValue({
+      id: "hand-edited",
+      name: "Hand edited",
+      description: "d",
+      category: "photo",
+      runtime: "comfyui-nightly",
+      flowType: "img2img",
+      arch: "flux",
+      sampler: "euler",
+      scheduler: "simple",
+      capabilities: { negative: false },
+      defaults: {
+        width: 832,
+        height: 1216,
+        steps: 25,
+        guidance: 3,
+        seed: 42,
+        myKnob: "x",
+      },
+      models: savedModels,
+      thumbnailPath: "/saved/thumbnail.png",
+    })
+  })
+
+  async function loadEdit() {
+    const onSaved = vi.fn()
+    const view = renderHook(() =>
+      useRecipeBlueprintForm({ onSaved, editBlueprintId: "hand-edited" })
+    )
+    await waitFor(() => expect(view.result.current.loadingEdit).toBe(false))
+    return { ...view, onSaved }
+  }
+
+  function lastPayload() {
+    return host.saveUserBlueprint.mock.calls.at(-1)?.[0] as {
+      category: string
+      runtime: string
+      flowType: string
+      defaults: Record<string, unknown>
+      models: Array<Record<string, unknown>>
+    }
+  }
+
+  it("keeps extra models, checksums, custom size and other saved defaults", async () => {
+    const { result } = await loadEdit()
+    act(() => result.current.setSteps(30))
+    await act(async () => {
+      await result.current.handleSave()
+    })
+
+    const payload = lastPayload()
+    expect(payload.category).toBe("photo")
+    expect(payload.runtime).toBe("comfyui-nightly")
+    expect(payload.flowType).toBe("img2img")
+    expect(payload.defaults).toMatchObject({
+      width: 832,
+      height: 1216,
+      seed: 42,
+      myKnob: "x",
+      steps: 30,
+      guidance: 3,
+      cfg: 1,
+    })
+    expect(payload.models).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          role: "upscaler",
+          filename: "4x.pth",
+          sha256: "sha-up",
+          gated: true,
+        }),
+        expect.objectContaining({
+          role: flux.slots[0].role,
+          sha256: `sha-${flux.slots[0].role}`,
+        }),
+      ])
+    )
+    expect(payload.models).toHaveLength(savedModels.length)
+  })
+
+  it("drops a checksum when its URL changes, and arch-specific extras on an arch switch", async () => {
+    const { result } = await loadEdit()
+    act(() =>
+      result.current.updateModelUrl(0, "https://cdn.example/new.safetensors")
+    )
+    await act(async () => {
+      await result.current.handleSave()
+    })
+    const changed = lastPayload().models.find(
+      (m) => m.role === flux.slots[0].role
+    )
+    expect(changed?.sha256).toBeNull()
+
+    act(() => {
+      result.current.applyArch("z-image")
+      for (let i = 0; i < result.current.arch.slots.length; i++) {
+        const slot = result.current.arch.slots[i]
+        result.current.updateModelUrl(
+          i,
+          slot.defaultUrl ?? `https://cdn.example/z-${slot.role}.safetensors`
+        )
+      }
+    })
+    await act(async () => {
+      await result.current.handleSave()
+    })
+    const switched = lastPayload()
+    expect(switched.models.some((m) => m.role === "upscaler")).toBe(false)
+    expect(switched.defaults.myKnob).toBeUndefined()
+    // Still the pack's own category: that is not arch-specific.
+    expect(switched.category).toBe("photo")
+  })
+
+  it("does not bring back extras an earlier save dropped", async () => {
+    const { result } = await loadEdit()
+    const fillSlots = () => {
+      for (let i = 0; i < result.current.arch.slots.length; i++) {
+        const slot = result.current.arch.slots[i]
+        act(() =>
+          result.current.updateModelUrl(
+            i,
+            `https://cdn.example/${result.current.arch.id}-${slot.role}.safetensors`
+          )
+        )
+      }
+    }
+
+    // Save once on another arch: the flux-only extras are dropped from disk.
+    act(() => result.current.applyArch("z-image"))
+    fillSlots()
+    await act(async () => {
+      await result.current.handleSave()
+    })
+    expect(lastPayload().models.some((m) => m.role === "upscaler")).toBe(false)
+
+    // Back to flux and save again: the pack as first loaded must not leak back in.
+    act(() => result.current.applyArch("flux"))
+    fillSlots()
+    await act(async () => {
+      await result.current.handleSave()
+    })
+    const again = lastPayload()
+    expect(again.models.some((m) => m.role === "upscaler")).toBe(false)
+    expect(again.defaults.myKnob).toBeUndefined()
+    expect(again.defaults.width).toBe(flux.defaults.width)
+  })
+
+  it("writes thumbnail changes only on Save", async () => {
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
+    const { result } = await loadEdit()
+
+    act(() =>
+      result.current.pickThumbnail({
+        bytes: [1, 2],
+        ext: "png",
+        previewUrl: "blob:new",
+      })
+    )
+    expect(result.current.pendingThumb?.previewUrl).toBe("blob:new")
+    expect(host.setUserBlueprintThumbnail).not.toHaveBeenCalled()
+
+    await act(async () => {
+      await result.current.handleSave()
+    })
+    expect(host.setUserBlueprintThumbnail).toHaveBeenCalledWith(
+      "hand-edited",
+      [1, 2],
+      "png"
+    )
+    // The manifest is saved first, then the image.
+    expect(host.saveUserBlueprint.mock.invocationCallOrder[0]).toBeLessThan(
+      host.setUserBlueprintThumbnail.mock.invocationCallOrder[0]
+    )
+    expect(result.current.pendingThumb).toBeNull()
+    expect(result.current.thumbnailPath).toBe("/t.png")
+
+    act(() => result.current.clearThumbnail())
+    expect(result.current.thumbnailPath).toBeNull()
+    expect(host.clearUserBlueprintThumbnail).not.toHaveBeenCalled()
+    await act(async () => {
+      await result.current.handleSave()
+    })
+    expect(host.clearUserBlueprintThumbnail).toHaveBeenCalledWith("hand-edited")
+    revoke.mockRestore()
+  })
+
+  it("leaving without Save writes nothing", async () => {
+    const { result, unmount } = await loadEdit()
+    act(() => {
+      result.current.pickThumbnail({
+        bytes: [1],
+        ext: "png",
+        previewUrl: "blob:x",
+      })
+    })
+    act(() => result.current.clearThumbnail())
+    unmount()
+    expect(host.saveUserBlueprint).not.toHaveBeenCalled()
+    expect(host.setUserBlueprintThumbnail).not.toHaveBeenCalled()
+    expect(host.clearUserBlueprintThumbnail).not.toHaveBeenCalled()
+  })
+
+  it("tracks unsaved changes from load to save", async () => {
+    const { result } = await loadEdit()
+    expect(result.current.dirty).toBe(false)
+
+    act(() => result.current.setName("Renamed"))
+    expect(result.current.dirty).toBe(true)
+    act(() => result.current.setName("Hand edited"))
+    expect(result.current.dirty).toBe(false)
+
+    act(() => result.current.clearThumbnail())
+    expect(result.current.dirty).toBe(true)
+    act(() => result.current.setSteps(31))
+    await act(async () => {
+      await result.current.handleSave()
+    })
+    expect(result.current.dirty).toBe(false)
+  })
+
+  it("an untouched new form is not dirty", () => {
+    const { result } = renderHook(() =>
+      useRecipeBlueprintForm({ onSaved: vi.fn() })
+    )
+    expect(result.current.dirty).toBe(false)
+    act(() => result.current.setName("Something"))
+    expect(result.current.dirty).toBe(true)
   })
 })

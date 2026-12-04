@@ -273,8 +273,8 @@ describe("coverage gaps", () => {
         loadingEdit={false}
         thumbnailPath={null}
         pendingThumb={null}
-        setPendingThumb={vi.fn()}
-        setThumbnailPath={vi.fn()}
+        onPickThumbnail={vi.fn()}
+        onClearThumbnail={vi.fn()}
         name=""
         setName={vi.fn()}
         id=""
@@ -422,7 +422,7 @@ describe("coverage gaps", () => {
           text: "t",
         }}
         setControlValues={setControlValues}
-        latestGallerySeed={1}
+        gallerySeed={1}
         supportsLoras={false}
         activeArch={null}
         loraPacks={[]}

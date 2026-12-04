@@ -29,7 +29,7 @@ import { makeBlueprint } from "@/test/fixtures"
 beforeEach(() => {
   vi.clearAllMocks()
   blueprintSession.preferredBlueprintId = null
-  blueprintSession.forceBlueprintDefaults = false
+  blueprintSession.forceDefaultsId = null
   blueprintSession.controlValuesByBlueprintId = {}
   blueprintSession.pendingSession = null
   studioRefs.pushPath = vi.fn()
@@ -46,7 +46,7 @@ describe("createCatalogSlice", () => {
     expect(store.getState().selectedId).toBe("bp1")
     expect(store.getState().detailReloadToken).toBe(1)
     expect(blueprintSession.preferredBlueprintId).toBe("bp1")
-    expect(blueprintSession.forceBlueprintDefaults).toBe(true)
+    expect(blueprintSession.forceDefaultsId).toBe("bp1")
     expect(blueprintSession.pendingSession).toBeNull()
     expect(blueprintSession.controlValuesByBlueprintId.bp1).toBeUndefined()
     expect(host.setSetting).toHaveBeenCalled()

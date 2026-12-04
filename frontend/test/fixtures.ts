@@ -231,6 +231,7 @@ export function makeDownloadJob(
     activeLabel: null,
     downloaded: 0,
     total: null,
+    providers: [],
     ...partial,
   }
 }

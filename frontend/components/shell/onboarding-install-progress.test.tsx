@@ -45,12 +45,13 @@ function job(
     activeLabel: null,
     downloaded: 0,
     total: null,
+    providers: [],
     ...partial,
   }
 }
 
 function snap(partial: Partial<DownloadSnapshot> = {}): DownloadSnapshot {
-  return { active: null, queued: [], history: [], ...partial }
+  return { active: null, paused: [], queued: [], history: [], ...partial }
 }
 
 describe("previewBlueprintSteps", () => {
@@ -255,7 +256,7 @@ describe("OnboardingInstallProgress", () => {
 
     render(
       <OnboardingInstallProgress
-        snapshot={snap({ active: runtime, queued: [blueprint] })}
+        snapshot={snap({ active: runtime, paused: [], queued: [blueprint] })}
         blueprintId="krea2-turbo"
         comfyReady={false}
         speedBps={0}

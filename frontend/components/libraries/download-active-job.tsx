@@ -21,6 +21,8 @@ export type DownloadActiveJobProps = {
   active: DownloadJobView
   pendingCount: number
   speedBps: number
+  /** No bytes have arrived for a while: say so instead of a frozen speed and ETA. */
+  stalled?: boolean
   activeDetail: string | null
   onPause: (jobId: string) => void
   onResume: (jobId: string) => void
@@ -32,6 +34,7 @@ export function DownloadActiveJob({
   active,
   pendingCount,
   speedBps,
+  stalled = false,
   activeDetail,
   onPause,
   onResume,
@@ -52,14 +55,15 @@ export function DownloadActiveJob({
     : null
   const remain =
     bytesTotal != null && bytesTotal > bytesDone ? bytesTotal - bytesDone : 0
+  const transferring = active.status === "running" && isTransfer
   const showEta =
-    active.status === "running" &&
-    isTransfer &&
-    speedBps > MIN_ETA_SPEED_BPS &&
-    remain > 0
-  const etaLabel = showEta
-    ? ` · ${formatBytes(speedBps)}/s · ETA ${formatEta(remain / speedBps)}`
-    : ""
+    transferring && !stalled && speedBps > MIN_ETA_SPEED_BPS && remain > 0
+  const etaLabel =
+    transferring && stalled
+      ? " · stalled, waiting for data…"
+      : showEta
+        ? ` · ${formatBytes(speedBps)}/s · ETA ${formatEta(remain / speedBps)}`
+        : ""
   const workLabel =
     activeDetail?.trim() ||
     (activeStep ? `${activeStep.label}…` : null) ||

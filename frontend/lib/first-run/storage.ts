@@ -1,4 +1,5 @@
-import type { DataDirInfo } from "@/lib/host"
+import { formatBytes } from "@/lib/format"
+import type { DataDirInfo, DriveSpaceInfo } from "@/lib/host"
 
 /** The Storage step's selection: the default folder, or a custom folder (null until picked). */
 export type StorageChoice =
@@ -48,4 +49,33 @@ export function planStorageConfirm(
   // A first pick must still be saved, so `storageChosen` turns true.
   if (!info.storageChosen) return { action: "set" }
   return unchanged ? { action: "skip" } : { action: "move" }
+}
+
+/** Below this much free space the Storage step warns: one large Blueprint can fill it. */
+export const MIN_FREE_STORAGE_BYTES = 50 * 1024 ** 3
+
+/** The Storage step's line about the chosen drive, and whether it is short of space. */
+export type StorageSpaceSummary = {
+  /** e.g. "120.50 GB free of 931.51 GB". */
+  text: string
+  /** Under the 50 GB minimum. */
+  low: boolean
+}
+
+/**
+ * Free and total space of the chosen drive in words, or null when the OS couldn't say how
+ * much is free (nothing useful to show).
+ */
+export function storageSpaceSummary(
+  space: DriveSpaceInfo | null | undefined
+): StorageSpaceSummary | null {
+  if (space?.freeBytes == null) return null
+  const free = formatBytes(space.freeBytes)
+  return {
+    text:
+      space.totalBytes != null
+        ? `${free} free of ${formatBytes(space.totalBytes)}`
+        : `${free} free`,
+    low: space.freeBytes < MIN_FREE_STORAGE_BYTES,
+  }
 }

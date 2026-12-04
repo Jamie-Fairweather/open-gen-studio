@@ -9,7 +9,7 @@
 
 mod relocate;
 
-pub(crate) use relocate::{drive_space, DriveSpace};
+pub(crate) use relocate::{drive_space, space_shortfall, DriveSpace, SpaceNeed};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -76,6 +76,33 @@ pub struct DataDirInfo {
     /// Recommended default library root (short profile path under MSIX).
     pub default_path: String,
     pub storage_chosen: bool,
+}
+
+/// Free and total size of the drive a folder is on (`get_drive_space`). Each is `None` when
+/// the OS can't say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DriveSpaceInfo {
+    /// Bytes this user may still write there.
+    pub free_bytes: Option<u64>,
+    /// Size of the whole drive.
+    pub total_bytes: Option<u64>,
+}
+
+/// [`DriveSpaceInfo`] for the drive holding `path` (or its nearest folder that exists, so a
+/// folder about to be made works too).
+///
+/// # Errors
+/// When `path` is not absolute: a relative path would measure wherever the app happens to run.
+pub fn drive_space_info(path: &Path) -> Result<DriveSpaceInfo, String> {
+    if !path.is_absolute() {
+        return Err(format!("not a full folder path: {}", path.display()));
+    }
+    let space = drive_space(path);
+    Ok(DriveSpaceInfo {
+        free_bytes: space.free,
+        total_bytes: space.total,
+    })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]

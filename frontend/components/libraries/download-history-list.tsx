@@ -1,21 +1,50 @@
 "use client"
 
+import { RotateCcwIcon } from "lucide-react"
 import type { DownloadJobView } from "@/lib/host"
+import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { statusLabel } from "./download-progress"
 
-/** Recent finished download jobs (empty list renders nothing). */
+/** A finished job that can be started again from history: it failed or was cancelled. */
+export function canRetryDownload(job: DownloadJobView): boolean {
+  return job.status === "error" || job.status === "cancelled"
+}
+
+/**
+ * Recent finished download jobs (empty list renders nothing). A failed or cancelled job has
+ * Retry, so it can be started again without finding the picker it came from.
+ */
 export function DownloadHistoryList({
   history,
+  onRetry,
+  onClear,
 }: {
   history: DownloadJobView[]
+  /** Start the job again; without it, no Retry buttons show. */
+  onRetry?: (job: DownloadJobView) => void
+  /** Drop every finished job from the list; without it, no Clear button shows. */
+  onClear?: () => void
 }) {
   if (history.length === 0) return null
   return (
     <li className="pt-2">
-      <p className="mb-2 font-mono text-[11px] tracking-wide text-muted-foreground uppercase">
-        Recent
-      </p>
+      <div className="mb-2 flex items-center justify-between gap-3">
+        <p className="font-mono text-[11px] tracking-wide text-muted-foreground uppercase">
+          Recent
+        </p>
+        {onClear ? (
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            className="text-muted-foreground"
+            onClick={onClear}
+          >
+            Clear finished
+          </Button>
+        ) : null}
+      </div>
       <ul className="divide-y divide-border/50 rounded-2xl border border-border/60 bg-card/40">
         {history.map((job) => (
           <li
@@ -35,17 +64,32 @@ export function DownloadHistoryList({
                 </p>
               )}
             </div>
-            <span
-              className={cn(
-                "shrink-0 text-xs font-medium",
-                job.status === "done" && "text-primary",
-                job.status === "error" && "text-destructive",
-                (job.status === "cancelled" || job.status === "paused") &&
-                  "text-muted-foreground"
-              )}
-            >
-              {statusLabel(job.status)}
-            </span>
+            <div className="flex shrink-0 items-center gap-3">
+              <span
+                className={cn(
+                  "text-xs font-medium",
+                  job.status === "done" && "text-primary",
+                  job.status === "error" && "text-destructive",
+                  (job.status === "cancelled" || job.status === "paused") &&
+                    "text-muted-foreground"
+                )}
+              >
+                {statusLabel(job.status)}
+              </span>
+              {onRetry && canRetryDownload(job) ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="rounded-full before:hidden"
+                  aria-label={`Retry ${job.title}`}
+                  onClick={() => onRetry(job)}
+                >
+                  <RotateCcwIcon />
+                  Retry
+                </Button>
+              ) : null}
+            </div>
           </li>
         ))}
       </ul>

@@ -19,6 +19,7 @@ export type {
   DownloadStatus,
   DownloadStepKind,
   DownloadStepView,
+  DriveSpaceInfo,
   EnsureOpts,
   EnsureResult,
   EnsureStatus,

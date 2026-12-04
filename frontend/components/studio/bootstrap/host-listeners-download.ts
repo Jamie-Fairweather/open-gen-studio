@@ -3,6 +3,7 @@ import {
   onDownloadProgress,
   type DownloadProgress,
 } from "@/lib/host"
+import { unfinishedJobs } from "@/lib/download-snapshot"
 import { MIN_ETA_SPEED_BPS } from "@/lib/download-thresholds"
 import { formatBytes, formatEta } from "@/lib/format"
 import { createDownloadSpeedTracker } from "@/components/studio/bootstrap/download-speed"
@@ -53,20 +54,25 @@ export function registerDownloadListeners(
   handles: HostListenerHandles,
   getStore: GetStore
 ) {
-  const speedTracker = createDownloadSpeedTracker((bps) => {
-    getStore().setDownloadSpeedBps(bps)
-  })
+  const speedTracker = createDownloadSpeedTracker(
+    (bps) => getStore().setDownloadSpeedBps(bps),
+    (stalled) => getStore().setDownloadStalled(stalled)
+  )
+  // Progress events stop when bytes do; the clock is what notices a stall.
+  const ticker = setInterval(() => speedTracker.tick(), 1_000)
+  handles.add(Promise.resolve(() => clearInterval(ticker)))
 
   handles.add(
     onDownloadManager((snap) => {
       getStore().setDownloadSnapshot(snap)
-      const runtimePending =
-        snap.active?.kind === "runtime" ||
-        snap.queued.some((j) => j.kind === "runtime")
+      const runtimePending = unfinishedJobs(snap).some(
+        (j) => j.kind === "runtime"
+      )
       if (!runtimePending) {
-        const failedRuntime = [...snap.history]
-          .reverse()
-          .find((j) => j.kind === "runtime" && j.status === "error")
+        // History is newest first: only the latest ComfyUI install says how it stands.
+        const lastRuntime = snap.history.find((j) => j.kind === "runtime")
+        const failedRuntime =
+          lastRuntime?.status === "error" ? lastRuntime : null
         if (failedRuntime) {
           // Closing mid-extract can miss runtimes://progress; clear busy from the job.
           getStore().setRuntimeBusy(false)

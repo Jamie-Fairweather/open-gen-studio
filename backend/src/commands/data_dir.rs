@@ -1,6 +1,8 @@
 use super::state::AppState;
 use super::util::run_blocking;
-use crate::app_paths::{self, DataDirInfo, DataDirProgress, DataDirStage, SetDataDirResult};
+use crate::app_paths::{
+    self, DataDirInfo, DataDirProgress, DataDirStage, DriveSpaceInfo, SetDataDirResult,
+};
 use crate::comfy;
 use crate::db::DownloadStatus;
 use crate::download;
@@ -159,6 +161,13 @@ fn wait_for(mut done: impl FnMut() -> bool) {
 #[specta::specta]
 pub async fn get_data_dir_info(app: AppHandle) -> Result<DataDirInfo, String> {
     run_blocking(move || app_paths::data_dir_info(&app)).await
+}
+
+/// Free and total space on the drive holding `path`, for the Storage step.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_drive_space(path: String) -> Result<DriveSpaceInfo, String> {
+    run_blocking(move || app_paths::drive_space_info(std::path::Path::new(&path))).await
 }
 
 #[tauri::command]

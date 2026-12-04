@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { createDownloadSpeedTracker, SPEED_MIN_MS } from "./download-speed"
+import {
+  createDownloadSpeedTracker,
+  SPEED_IDLE_MS,
+  SPEED_MIN_MS,
+  STALL_MS,
+} from "./download-speed"
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -107,5 +112,67 @@ describe("createDownloadSpeedTracker", () => {
       url: "c",
     })
     expect(onSpeed).toHaveBeenCalled()
+  })
+
+  it("lets the speed fall, then reads stalled, while no bytes arrive (INSTALL-22)", () => {
+    const onSpeed = vi.fn()
+    const onStalled = vi.fn()
+    const t = createDownloadSpeedTracker(onSpeed, onStalled)
+    let now = 0
+    vi.spyOn(performance, "now").mockImplementation(() => now)
+    const at = (ms: number, bytes: number) => {
+      now = ms
+      t.update({
+        status: "downloading",
+        downloaded: bytes,
+        total: 1e9,
+        url: "a",
+      })
+    }
+
+    // 1 MB/s for 10 s.
+    for (let s = 0; s <= 10; s++) at(s * 1000, s * 1_000_000)
+    const steady = t.getEmaSpeed()
+    expect(steady).toBeCloseTo(1_000_000, -4)
+
+    // Bytes stop. Just after the last event nothing changes.
+    now = 10_000 + SPEED_IDLE_MS - 1
+    t.tick()
+    expect(t.getEmaSpeed()).toBe(steady)
+
+    // A few seconds on, the speed has dropped without any new event.
+    now = 15_000
+    t.tick()
+    expect(t.getEmaSpeed()).toBeLessThan(steady)
+    expect(t.getEmaSpeed()).toBeGreaterThan(0)
+    expect(t.isStalled()).toBe(false)
+
+    // Long enough and it is stalled: no speed, so no ETA.
+    now = 10_000 + STALL_MS
+    t.tick()
+    expect(t.isStalled()).toBe(true)
+    expect(t.getEmaSpeed()).toBe(0)
+    expect(onSpeed).toHaveBeenLastCalledWith(0)
+    expect(onStalled).toHaveBeenLastCalledWith(true)
+
+    // Bytes again: no longer stalled.
+    at(now + 500, 11_000_000)
+    expect(t.isStalled()).toBe(false)
+    expect(onStalled).toHaveBeenLastCalledWith(false)
+  })
+
+  it("never reads stalled when no transfer is running", () => {
+    const onStalled = vi.fn()
+    const t = createDownloadSpeedTracker(() => {}, onStalled)
+    let now = 0
+    vi.spyOn(performance, "now").mockImplementation(() => now)
+    now = STALL_MS * 3
+    t.tick()
+    t.update({ status: "downloading", downloaded: 5, total: 100, url: "a" })
+    t.update({ status: "paused", downloaded: 5, total: 100, url: "a" })
+    now = STALL_MS * 10
+    t.tick()
+    expect(t.isStalled()).toBe(false)
+    expect(onStalled).not.toHaveBeenCalled()
   })
 })

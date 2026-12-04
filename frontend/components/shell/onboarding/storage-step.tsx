@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { OnboardingErrorAlert } from "@/components/shell/onboarding-error-alert"
 import { Button } from "@/components/ui/button"
 import {
@@ -8,18 +8,49 @@ import {
   endDataDirMove,
   relaunchAfterDataDirMove,
 } from "@/lib/data-dir-move"
-import { planStorageConfirm, storageChoiceFromInfo } from "@/lib/first-run"
+import {
+  planStorageConfirm,
+  storageChoiceFromInfo,
+  storageSpaceSummary,
+} from "@/lib/first-run"
 import {
   getDataDirInfo,
+  getDriveSpace,
   pickDataDir,
   relaunchApp,
   setDataDir,
   type DataDirInfo,
+  type DriveSpaceInfo,
 } from "@/lib/host"
+import { cn } from "@/lib/utils"
 import { OptionCard } from "./option-card"
 import { OnboardingStepFrame, useStageBusy } from "./step-frame"
 
 type StorageError = { title: string; description: string }
+
+/**
+ * Free and total space of the drive holding `path`, once known. Null while it loads or when
+ * the OS can't say; the step works the same either way.
+ */
+function useDriveSpace(path: string | null): DriveSpaceInfo | null {
+  const [space, setSpace] = useState<{
+    path: string
+    info: DriveSpaceInfo
+  } | null>(null)
+  useEffect(() => {
+    if (!path) return
+    let cancelled = false
+    getDriveSpace(path)
+      .then((info) => {
+        if (!cancelled) setSpace({ path, info })
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [path])
+  return space?.path === path ? space.info : null
+}
 
 function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
@@ -51,6 +82,14 @@ export function StorageStep({
   const [customPath, setCustomPath] = useState(initial.customPath)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<StorageError | null>(null)
+  const defaultPath =
+    storageInfo?.defaultPath ??
+    storageInfo?.locatorPath ??
+    storageInfo?.path ??
+    null
+  const space = storageSpaceSummary(
+    useDriveSpace(mode === "custom" ? customPath : defaultPath)
+  )
 
   async function pickCustom() {
     setMode("custom")
@@ -145,10 +184,7 @@ export function StorageStep({
           >
             <span className="font-medium">Default location</span>
             <span className="font-mono text-xs break-all text-muted-foreground">
-              {storageInfo?.defaultPath ??
-                storageInfo?.locatorPath ??
-                storageInfo?.path ??
-                "…"}
+              {defaultPath ?? "…"}
             </span>
           </OptionCard>
           <OptionCard
@@ -166,6 +202,20 @@ export function StorageStep({
             </span>
           </OptionCard>
         </div>
+        {space ? (
+          <p
+            role={space.low ? "alert" : undefined}
+            className={cn(
+              "text-center text-xs",
+              space.low ? "text-destructive" : "text-muted-foreground"
+            )}
+          >
+            {space.text} on this drive.
+            {space.low
+              ? " That's under the 50GB minimum: free up space or pick another drive."
+              : null}
+          </p>
+        ) : null}
         {error ? (
           <OnboardingErrorAlert
             title={error.title}

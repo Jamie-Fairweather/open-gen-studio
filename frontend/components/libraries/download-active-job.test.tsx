@@ -32,6 +32,7 @@ function job(partial: Partial<DownloadJobView> = {}): DownloadJobView {
     activeLabel: null,
     downloaded: 50,
     total: 100,
+    providers: [],
     ...partial,
   }
 }

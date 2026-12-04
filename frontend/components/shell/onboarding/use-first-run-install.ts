@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react"
 import type { BlueprintInstallRequest } from "@/components/studio/slices/settings"
 import { useStudioStore } from "@/components/studio/store"
 import { isInstalled } from "@/lib/blueprint-helpers"
+import { unfinishedJobs } from "@/lib/download-snapshot"
 import {
   deriveFirstRunInstall,
   planFirstRunInstall,
@@ -61,7 +62,7 @@ function errorMessage(e: unknown): string {
 }
 
 const jobIsPending = (snap: DownloadSnapshot, jobId: string) =>
-  snap.active?.id === jobId || snap.queued.some((j) => j.id === jobId)
+  unfinishedJobs(snap).some((j) => j.id === jobId)
 
 /**
  * Drives the first-run install: starts ComfyUI as soon as the wizard reaches the
@@ -206,9 +207,7 @@ export function useFirstRunInstall({
       await handleInstallComfy()
       const snap = await listDownloads()
       setDownloadSnapshot(snap)
-      const hasRuntime =
-        snap.active?.kind === "runtime" ||
-        snap.queued.some((j) => j.kind === "runtime")
+      const hasRuntime = unfinishedJobs(snap).some((j) => j.kind === "runtime")
       if (!hasRuntime) {
         throw new Error(
           "ComfyUI install did not queue a download job. Tap Retry."

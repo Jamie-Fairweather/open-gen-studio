@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { notifyHostError } from "@/lib/host-error"
+import { withErrorText } from "@/test/mocks/host-error"
 import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { LoraPack, UpscaleModelInfo } from "@/lib/host"
@@ -13,6 +15,11 @@ const unlistenLoras = vi.fn()
 const unlistenUpscalers = vi.fn()
 let lorasUpdated: ((id: string) => void) | null = null
 let upscalersUpdated: ((id: string) => void) | null = null
+
+vi.mock("@/lib/host-error", async () => {
+  const { createHostErrorMock } = await import("@/test/mocks/host-error")
+  return createHostErrorMock()
+})
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
@@ -171,11 +178,14 @@ describe("ModelsLibraryDialog", () => {
     expect(openModelsDir).toHaveBeenCalled()
     openModelsDir.mockRejectedValueOnce(new Error("nope"))
     await user.click(screen.getByRole("button", { name: /Open folder/i }))
-    expect(notifyError).toHaveBeenCalled()
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("nope"),
+      "Could not open folder"
+    )
     openModelsDir.mockRejectedValueOnce("folder fail")
     await user.click(screen.getByRole("button", { name: /Open folder/i }))
-    expect(notifyError).toHaveBeenCalledWith(
-      "folder fail",
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("folder fail"),
       "Could not open folder"
     )
   })
@@ -272,7 +282,10 @@ describe("ModelsLibraryDialog", () => {
     listModelFiles.mockRejectedValueOnce("files str")
     lorasUpdated?.("")
     await waitFor(() =>
-      expect(notifyError).toHaveBeenCalledWith("loras str", "LoRAs")
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("loras str"),
+        "Couldn't load LoRAs"
+      )
     )
   })
 
@@ -283,7 +296,16 @@ describe("ModelsLibraryDialog", () => {
     const { rerender } = render(
       <ModelsLibraryDialog open onOpenChange={() => {}} />
     )
-    await waitFor(() => expect(notifyError).toHaveBeenCalled())
+    await waitFor(() =>
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("F fail"),
+        "Couldn't load model files"
+      )
+    )
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("U fail"),
+      "Couldn't load upscalers"
+    )
     await waitFor(() =>
       expect(screen.getByText(/No LoRA packs yet/)).toBeTruthy()
     )

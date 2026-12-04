@@ -11,7 +11,7 @@ import {
   statusLabel,
 } from "@/components/jobs/queue-labels"
 import { cancelJob, pauseJob, resumeJob, type JobQueueItem } from "@/lib/host"
-import { notifyError } from "@/lib/notify"
+import { notifyHostError } from "@/lib/host-error"
 import { cn } from "@/lib/utils"
 
 /**
@@ -105,7 +105,7 @@ export function SortableActiveRow({
             aria-label={jobActionLabel("Pause job", item)}
             onClick={() =>
               void pauseJob(item.jobId).catch((e) =>
-                notifyError(e instanceof Error ? e.message : String(e))
+                notifyHostError(e, "Couldn't pause the job")
               )
             }
           >
@@ -120,7 +120,7 @@ export function SortableActiveRow({
             aria-label={jobActionLabel("Resume job", item)}
             onClick={() =>
               void resumeJob(item.jobId).catch((e) =>
-                notifyError(e instanceof Error ? e.message : String(e))
+                notifyHostError(e, "Couldn't resume the job")
               )
             }
           >
@@ -139,7 +139,7 @@ export function SortableActiveRow({
           disabled={stopping === "cancel"}
           onClick={() =>
             void cancelJob(item.jobId).catch((e) =>
-              notifyError(e instanceof Error ? e.message : String(e))
+              notifyHostError(e, "Couldn't cancel the job")
             )
           }
         >

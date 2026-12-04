@@ -31,7 +31,8 @@ import {
   type RuntimeInstall,
   type RuntimePinsStatus,
 } from "@/lib/host"
-import { notifyError, notifySuccess } from "@/lib/notify"
+import { notifyHostError } from "@/lib/host-error"
+import { notifySuccess } from "@/lib/notify"
 import {
   SETTING_GPU_VENDOR,
   SETTING_NVIDIA_PORTABLE_OVERRIDE,
@@ -174,7 +175,7 @@ export function SettingsPanel({
           : undefined
       )
     } catch (e) {
-      notifyError(e instanceof Error ? e.message : String(e))
+      notifyHostError(e, "Couldn't save the NVIDIA build")
     } finally {
       setOverrideBusy(false)
     }

@@ -6,7 +6,7 @@ import {
   isRecommendedOption,
   vendorOptionsFromAdapters,
 } from "@/components/dialogs/gpu-vendor-dialog"
-import { OnboardingErrorAlert } from "@/components/shell/onboarding-error-alert"
+import { OnboardingHostErrorAlert } from "@/components/shell/onboarding-error-alert"
 import { SETTING_GPU_VENDOR } from "@/components/studio/slices/setting-keys"
 import { Button } from "@/components/ui/button"
 import { setSetting, type GpuInfo, type GpuVendor } from "@/lib/host"
@@ -95,9 +95,9 @@ export function GpuStep({
           ))}
         </div>
         {error ? (
-          <OnboardingErrorAlert
-            title="Could not save GPU"
-            description={error}
+          <OnboardingHostErrorAlert
+            fallbackTitle="Could not save GPU"
+            error={error}
           />
         ) : null}
       </div>

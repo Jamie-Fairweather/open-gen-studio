@@ -4,6 +4,7 @@ import {
   type DownloadProgress,
 } from "@/lib/host"
 import { unfinishedJobs } from "@/lib/download-snapshot"
+import { explainError } from "@/lib/explain-error"
 import { MIN_ETA_SPEED_BPS } from "@/lib/download-thresholds"
 import { formatBytes, formatEta } from "@/lib/format"
 import { createDownloadSpeedTracker } from "@/components/studio/bootstrap/download-speed"
@@ -28,7 +29,10 @@ export function runtimeDownloadMessage(
     case "cancelled":
       return "Download cancelled"
     case "failed":
-      return p.error ? `Download failed: ${p.error}` : "Download failed"
+      // The host's text in plain words; the raw text stays in the app log.
+      return p.error
+        ? `Download failed: ${explainError(p.error).message}`
+        : "Download failed"
     case "downloading":
       break
   }
@@ -77,7 +81,10 @@ export function registerDownloadListeners(
           // Closing mid-extract can miss runtimes://progress; clear busy from the job.
           getStore().setRuntimeBusy(false)
           if (failedRuntime.error) {
-            getStore().setRuntimeMessage(failedRuntime.error)
+            getStore().setRuntimeMessage(
+              explainError(failedRuntime.error, "ComfyUI install failed")
+                .message
+            )
           }
         }
       }

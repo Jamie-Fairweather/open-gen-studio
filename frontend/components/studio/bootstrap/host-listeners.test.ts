@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { withErrorText } from "@/test/mocks/host-error"
 
 const cbs = await vi.hoisted(async () => {
   const { makeBlueprint, makeLoraPack, makeRuntimeInstall, makeUpscaler } =
@@ -114,7 +115,6 @@ vi.mock("@/components/studio/store", async () => {
 import { notifyHostError } from "@/lib/host-error"
 import {
   notify,
-  notifyError,
   notifyInfo,
   notifyProgress,
   notifySuccess,
@@ -154,10 +154,20 @@ describe("registerHostListeners", () => {
     await vi.waitFor(() => expect(cbs.listBlueprints).toHaveBeenCalled())
     cbs.listBlueprints.mockRejectedValueOnce(new Error("bp"))
     cbs.bpUpdated.emit()
-    await vi.waitFor(() => expect(notifyError).toHaveBeenCalled())
+    await vi.waitFor(() =>
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("bp"),
+        "Couldn't reload Blueprints"
+      )
+    )
     cbs.listBlueprints.mockRejectedValueOnce("bp-str")
     cbs.bpUpdated.emit()
-    await vi.waitFor(() => expect(notifyError).toHaveBeenCalledWith("bp-str"))
+    await vi.waitFor(() =>
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("bp-str"),
+        "Couldn't reload Blueprints"
+      )
+    )
 
     cbs.dlManager.emit({
       active: { kind: "runtime", spec: { kind: "runtime", engine: "comfyui" } },
@@ -245,11 +255,9 @@ describe("registerHostListeners", () => {
       type: "success",
     })
     cbs.rtProgress.emit({ stage: "error", message: "e" })
-    expect(notifyHostError).toHaveBeenLastCalledWith(
-      "e",
-      "Runtime error",
-      "runtime"
-    )
+    expect(notifyHostError).toHaveBeenLastCalledWith("e", "Runtime error", {
+      id: "runtime",
+    })
     // Custom nodes that couldn't go back: a warning that stays until closed.
     const kept =
       "Your custom nodes are safe in C:/r/.oga_custom_nodes_backup_1."
@@ -274,7 +282,7 @@ describe("registerHostListeners", () => {
     expect(notifyHostError).toHaveBeenLastCalledWith(
       crash,
       "ComfyUI stopped unexpectedly",
-      "runtime"
+      { id: "runtime" }
     )
     // Any start (Start again, or the next job) ends the crash state.
     cbs.runtimes.emit({ ...rt, installState: "installed", status: "starting" })
@@ -287,11 +295,9 @@ describe("registerHostListeners", () => {
       error: "x",
     })
     // Explained, with Open logs / Copy diagnostics, under one toast id per job.
-    expect(notifyHostError).toHaveBeenLastCalledWith(
-      "x",
-      "Generation failed",
-      "job-error:j1"
-    )
+    expect(notifyHostError).toHaveBeenLastCalledWith("x", "Generation failed", {
+      id: "job-error:j1",
+    })
     cbs.jobs.emit({ id: "j2", kind: "generate", status: "cancelled" })
     cbs.jobs.emit({ id: "j3", kind: "other", status: "completed" })
     expect(store.getState().jobQueue).toEqual([])
@@ -324,11 +330,9 @@ describe("registerHostListeners", () => {
     cbs.jobProgress.emit({ stage: "done", jobId: "g" })
     cbs.jobProgress.emit({ stage: "cancelled", jobId: "g", message: "c" })
     cbs.jobProgress.emit({ stage: "error", jobId: "g", message: "e" })
-    expect(notifyHostError).toHaveBeenLastCalledWith(
-      "e",
-      "Generation failed",
-      "job-error:g"
-    )
+    expect(notifyHostError).toHaveBeenLastCalledWith("e", "Generation failed", {
+      id: "job-error:g",
+    })
     cbs.jobProgress.emit({ stage: "start", message: "s" })
     cbs.jobProgress.emit({ stage: "run", message: "m" })
 
@@ -369,11 +373,19 @@ describe("registerHostListeners", () => {
     await vi.waitFor(() => expect(cbs.listLoras).toHaveBeenCalled())
     cbs.listLoras.mockRejectedValueOnce(new Error("l"))
     cbs.loras.emit()
-    await vi.waitFor(() => expect(notifyError).toHaveBeenCalled())
+    await vi.waitFor(() =>
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("l"),
+        "Couldn't load LoRAs"
+      )
+    )
     cbs.listLoras.mockRejectedValueOnce("l-str")
     cbs.loras.emit()
     await vi.waitFor(() =>
-      expect(notifyError).toHaveBeenCalledWith("l-str", "LoRAs")
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("l-str"),
+        "Couldn't load LoRAs"
+      )
     )
 
     cbs.upscalers.emit()
@@ -1031,8 +1043,9 @@ describe("registerHostListeners", () => {
 
     expect(ended("paused")).toBe("Download paused")
     expect(ended("cancelled")).toBe("Download cancelled")
+    // The host's error in plain words, not its raw text.
     expect(ended("failed", "connection reset")).toBe(
-      "Download failed: connection reset"
+      "Download failed: The app could not reach the site it needed."
     )
     expect(ended("failed")).toBe("Download failed")
     expect(ended("done")).toBe("Download complete")

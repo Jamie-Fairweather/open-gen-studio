@@ -30,6 +30,7 @@ import {
   setUserBlueprintThumbnail,
   type BlueprintDetail,
 } from "@/lib/host"
+import { notifyHostError } from "@/lib/host-error"
 import { notifyError, notifySuccess } from "@/lib/notify"
 import { ARCHES, archDefFor, type ArchKey } from "@/lib/creator-arches"
 
@@ -263,10 +264,7 @@ export function useRecipeBlueprintForm({
       })
       .catch((e) => {
         if (!cancelled) {
-          notifyError(
-            e instanceof Error ? e.message : String(e),
-            "Could not load blueprint"
-          )
+          notifyHostError(e, "Could not load blueprint")
           onEditCleared?.()
         }
       })
@@ -310,10 +308,7 @@ export function useRecipeBlueprintForm({
         return next
       })
     } catch (e) {
-      notifyError(
-        e instanceof Error ? e.message : String(e),
-        "Could not resolve model URL"
-      )
+      notifyHostError(e, "Could not resolve model URL")
     }
   }
 
@@ -340,7 +335,7 @@ export function useRecipeBlueprintForm({
     try {
       await saveBlueprint(trimmedId)
     } catch (e) {
-      notifyError(e instanceof Error ? e.message : String(e), "Save failed")
+      notifyHostError(e, "Couldn't save the Blueprint")
       if (!editing) setRefusedId(idSuggestionFromError(trimmedId, e))
     } finally {
       savingRef.current = false
@@ -372,10 +367,7 @@ export function useRecipeBlueprintForm({
           pinnedUrls.set(url, resolved.downloadUrl.trim())
         }
       } catch (e) {
-        notifyError(
-          e instanceof Error ? e.message : String(e),
-          "Could not resolve model URL"
-        )
+        notifyHostError(e, "Could not resolve model URL")
         return
       }
     }

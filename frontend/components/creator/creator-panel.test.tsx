@@ -1,5 +1,7 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it, vi, beforeEach } from "vitest"
+import { notifyHostError } from "@/lib/host-error"
+import { withErrorText } from "@/test/mocks/host-error"
 import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { expectNoAxeViolations } from "@/test/axe"
@@ -31,6 +33,11 @@ const { host, notify, store } = vi.hoisted(() => {
   }
   const store = { setUnsavedEdits: vi.fn() }
   return { host, notify, store }
+})
+
+vi.mock("@/lib/host-error", async () => {
+  const { createHostErrorMock } = await import("@/test/mocks/host-error")
+  return createHostErrorMock()
 })
 
 vi.mock("@/components/ui/tabs", async () => {
@@ -216,14 +223,22 @@ describe("CreatorPanel", () => {
     await userEvent.click(
       screen.getByRole("button", { name: /Reveal folder/i })
     )
-    await waitFor(() => expect(notify.notifyError).toHaveBeenCalled())
+    await waitFor(() =>
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("reveal"),
+        "Couldn't open the folder"
+      )
+    )
 
     host.openUserBlueprintsDir.mockRejectedValueOnce("reveal str")
     await userEvent.click(
       screen.getByRole("button", { name: /Reveal folder/i })
     )
     await waitFor(() =>
-      expect(notify.notifyError).toHaveBeenCalledWith("reveal str")
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("reveal str"),
+        "Couldn't open the folder"
+      )
     )
 
     await userEvent.click(screen.getByText("Create new"))
@@ -271,7 +286,10 @@ describe("CreatorPanel", () => {
     await userEvent.click(screen.getByText("del-lora"))
     await userEvent.click(screen.getByRole("button", { name: "Delete" }))
     await waitFor(() =>
-      expect(notify.notifyError).toHaveBeenCalledWith("del fail", "Delete")
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("del fail"),
+        "Couldn't delete it"
+      )
     )
 
     host.listBlueprints.mockRejectedValueOnce(new Error("bp fail"))
@@ -376,7 +394,10 @@ describe("CreatorPanel", () => {
     await userEvent.click(screen.getAllByText("del-bp")[0]!)
     await userEvent.click(screen.getByRole("button", { name: "Delete" }))
     await waitFor(() =>
-      expect(notify.notifyError).toHaveBeenCalledWith("bp del", "Delete")
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("bp del"),
+        "Couldn't delete it"
+      )
     )
 
     // A file ComfyUI still holds open is reported, and the delete still completes.

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { withErrorText } from "@/test/mocks/host-error"
 import type { HostFns } from "@/test/mocks/host"
 import { blueprintSession } from "@/lib/blueprint-session/state"
 import { studioRefs } from "../studio-refs"
@@ -39,7 +40,7 @@ vi.mock("./session-persist", () => ({
 const toastManager = vi.hoisted(() => ({ add: vi.fn(), close: vi.fn() }))
 vi.mock("@/components/ui/toast", () => ({ toastManager }))
 
-import { notify, notifyError, notifyInfo, notifySuccess } from "@/lib/notify"
+import { notify, notifyInfo, notifySuccess } from "@/lib/notify"
 import { UNDO_DELETE_MS, isDeletePending } from "@/lib/undo-delete"
 import { notifyHostError } from "@/lib/host-error"
 import { createTestStudioStore } from "@/test/create-test-store"
@@ -161,7 +162,10 @@ describe("gallery delete with undo", () => {
 
     expect(ids(store)).toEqual(["a", "b", "c"])
     expect(store.getState().selectedGalleryId).toBe("a")
-    expect(notifyError).toHaveBeenCalledWith("locked", "Delete failed")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("locked"),
+      "Delete failed"
+    )
   })
 
   it("ignores unknown ids", () => {
@@ -214,7 +218,10 @@ describe("createGallerySlice", () => {
     await s.handleRevealGalleryItem()
     host.revealGalleryItem.mockRejectedValueOnce("r")
     await s.handleRevealGalleryItem()
-    expect(notifyError).toHaveBeenCalled()
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("r"),
+      "Couldn't show the file"
+    )
 
     await s.handleCopyGalleryImage("g5")
     host.copyGalleryImageToClipboard.mockRejectedValueOnce(new Error("c"))
@@ -477,10 +484,10 @@ describe("gallery paging", () => {
 
     await expect(store.getState().loadMoreGallery()).resolves.toBe(false)
     expect(store.getState().galleryNext).toEqual(cursor(1))
-    expect(notifyError).toHaveBeenCalledWith(
-      "disk",
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("disk"),
       "Couldn't load older images",
-      "gallery-load-more"
+      { id: "gallery-load-more" }
     )
   })
 
@@ -747,7 +754,7 @@ describe("gallery search and filters", () => {
     expect(notifyHostError).toHaveBeenCalledWith(
       expect.any(Error),
       "Couldn't search the gallery",
-      "gallery-filter"
+      { id: "gallery-filter" }
     )
   })
 
@@ -883,7 +890,10 @@ describe("bulk delete with undo", () => {
     store.getState().handleDeleteGalleryItems(["a", "b"])
     await vi.advanceTimersByTimeAsync(UNDO_DELETE_MS)
     expect(ids(store)).toEqual(["a", "b", "c", "d", "e"])
-    expect(notifyError).toHaveBeenCalledWith("locked", "Delete failed")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("locked"),
+      "Delete failed"
+    )
   })
 
   it("one image uses the single delete and its toast", () => {

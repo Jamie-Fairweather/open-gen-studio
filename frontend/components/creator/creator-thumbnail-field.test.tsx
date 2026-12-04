@@ -1,11 +1,18 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it, vi, beforeEach } from "vitest"
+import { notifyHostError } from "@/lib/host-error"
+import { withErrorText } from "@/test/mocks/host-error"
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 
 const isTauri = vi.fn(() => true)
 const notifyError = vi.fn()
 const packThumbnailSrc = vi.fn((p: string) => `asset://${p}?v=1`)
+
+vi.mock("@/lib/host-error", async () => {
+  const { createHostErrorMock } = await import("@/test/mocks/host-error")
+  return createHostErrorMock()
+})
 
 vi.mock("@/lib/host/runtime", () => ({ isTauri: () => isTauri() }))
 vi.mock("@/lib/host", () => ({
@@ -88,7 +95,10 @@ describe("CreatorThumbnailField", () => {
     onPick.mockRejectedValueOnce(new Error("pick fail"))
     fireEvent.change(input, { target: { files: [file("b.png")] } })
     await waitFor(() =>
-      expect(notifyError).toHaveBeenCalledWith("pick fail", "Thumbnail")
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("pick fail"),
+        "Couldn't change the thumbnail"
+      )
     )
 
     rerender(
@@ -100,7 +110,10 @@ describe("CreatorThumbnailField", () => {
     )
     await userEvent.click(screen.getByRole("button", { name: /Remove/i }))
     await waitFor(() =>
-      expect(notifyError).toHaveBeenCalledWith("clear fail", "Thumbnail")
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("clear fail"),
+        "Couldn't change the thumbnail"
+      )
     )
 
     fireEvent.change(input, {
@@ -125,7 +138,10 @@ describe("CreatorThumbnailField", () => {
     onClear.mockRejectedValueOnce("plain")
     await userEvent.click(screen.getByRole("button", { name: /Remove/i }))
     await waitFor(() =>
-      expect(notifyError).toHaveBeenCalledWith("plain", "Thumbnail")
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("plain"),
+        "Couldn't change the thumbnail"
+      )
     )
 
     rerender(

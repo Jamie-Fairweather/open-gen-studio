@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { notifyHostError } from "@/lib/host-error"
+import { withErrorText } from "@/test/mocks/host-error"
 import { Profiler } from "react"
 import { act, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
@@ -15,6 +17,11 @@ const cancelJob = vi.fn<HostFns["cancelJob"]>(async (id) =>
 )
 const clearJobQueue = vi.fn<HostFns["clearJobQueue"]>()
 const notifyError = vi.fn()
+
+vi.mock("@/lib/host-error", async () => {
+  const { createHostErrorMock } = await import("@/test/mocks/host-error")
+  return createHostErrorMock()
+})
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
@@ -174,26 +181,44 @@ describe("JobQueueRail", () => {
     expect(pauseJob).toHaveBeenCalled()
     pauseJob.mockRejectedValueOnce(new Error("pe"))
     await user.click(screen.getByLabelText(/^Pause job, /))
-    expect(notifyError).toHaveBeenCalledWith("pe")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("pe"),
+      "Couldn't pause the job"
+    )
     pauseJob.mockRejectedValueOnce("px")
     await user.click(screen.getByLabelText(/^Pause job, /))
-    expect(notifyError).toHaveBeenCalledWith("px")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("px"),
+      "Couldn't pause the job"
+    )
 
     await user.click(screen.getByLabelText(/^Resume job, /))
     resumeJob.mockRejectedValueOnce(new Error("re"))
     await user.click(screen.getByLabelText(/^Resume job, /))
-    expect(notifyError).toHaveBeenCalledWith("re")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("re"),
+      "Couldn't resume the job"
+    )
     resumeJob.mockRejectedValueOnce("rx")
     await user.click(screen.getByLabelText(/^Resume job, /))
-    expect(notifyError).toHaveBeenCalledWith("rx")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("rx"),
+      "Couldn't resume the job"
+    )
 
     cancelJob.mockRejectedValueOnce(new Error("ce"))
     const cancels = screen.getAllByLabelText(/Cancel job|Remove from queue/)
     await user.click(cancels[0]!)
-    expect(notifyError).toHaveBeenCalledWith("ce")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("ce"),
+      "Couldn't cancel the job"
+    )
     cancelJob.mockRejectedValueOnce("cx")
     await user.click(cancels[0]!)
-    expect(notifyError).toHaveBeenCalledWith("cx")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("cx"),
+      "Couldn't cancel the job"
+    )
 
     // A job is running, so Clear asks first instead of cancelling everything.
     await user.click(screen.getByLabelText("Clear queue"))

@@ -41,11 +41,9 @@ export function registerJobListeners(
       }
       finishGenerateJob(getStore, job.id)
       if (plan.notify === "failed") {
-        notifyHostError(
-          plan.message,
-          "Generation failed",
-          jobErrorToastId(job.id)
-        )
+        notifyHostError(plan.message, "Generation failed", {
+          id: jobErrorToastId(job.id),
+        })
       }
       if (plan.notify === "partial") {
         notify({
@@ -111,11 +109,9 @@ export function registerJobListeners(
         notifyInfo("Cancelled", plan.message, "job")
       }
       if (plan.notify === "error") {
-        notifyHostError(
-          plan.message,
-          "Generation failed",
-          jobErrorToastId(p.jobId)
-        )
+        notifyHostError(plan.message, "Generation failed", {
+          id: jobErrorToastId(p.jobId),
+        })
       }
     })
   )

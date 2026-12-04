@@ -8,7 +8,7 @@ import type {
   NvidiaVariant,
   PortableKind,
 } from "@/lib/host"
-import { SettingsGpuCard } from "./settings-gpu-card"
+import { gpuCardUnsupportedReason, SettingsGpuCard } from "./settings-gpu-card"
 
 vi.mock("@/components/ui/select", () => ({
   Select: ({
@@ -353,5 +353,67 @@ describe("SettingsGpuCard", () => {
     // Pins not loaded (or no GPU chosen yet): say nothing rather than guess.
     rerender(card(null, null))
     expect(screen.queryByText(/ComfyUI build:/)).toBeNull()
+  })
+
+  it("says why ComfyUI can't run on the card in use", () => {
+    const reason =
+      "Radeon RX 580 is too old for ComfyUI's AMD build, which needs a Radeon RX 7000-series card or newer (RDNA 3)."
+    const oldAmd: GpuAdapter = {
+      ...amdAdapter,
+      name: "Radeon RX 580",
+      unsupportedReason: reason,
+    }
+    const { rerender } = render(
+      <SettingsGpuCard
+        gpu={gpu({
+          adapters: [oldAmd],
+          vendor: "amd",
+          unsupportedReason: reason,
+        })}
+        activeVendor="amd"
+        activeAdapter={oldAmd}
+        installedBuild="amd"
+        expectedBuild="amd"
+        nvidiaOverride=""
+        canChangeVendor={false}
+        overrideBusy={false}
+        onChangeGpu={() => {}}
+        onSaveNvidiaOverride={() => {}}
+      />
+    )
+    expect(screen.getByText(/Not supported:/)).toHaveTextContent(
+      `Not supported: ${reason}`
+    )
+
+    // A card that can run a build says nothing.
+    rerender(
+      <SettingsGpuCard
+        gpu={gpu({ adapters: [nvidiaAdapter] })}
+        activeVendor="nvidia"
+        activeAdapter={nvidiaAdapter}
+        installedBuild="nvidiaModern"
+        expectedBuild="nvidiaModern"
+        nvidiaOverride=""
+        canChangeVendor={false}
+        overrideBusy={false}
+        onChangeGpu={() => {}}
+        onSaveNvidiaOverride={() => {}}
+      />
+    )
+    expect(screen.queryByText(/Not supported:/)).toBeNull()
+  })
+
+  it("falls back to the detected vendor's reason only for that vendor", () => {
+    const info = gpu({
+      adapters: [amdAdapter, nvidiaAdapter],
+      vendor: "amd",
+      unsupportedReason: "No AMD card here can run ComfyUI.",
+    })
+    expect(gpuCardUnsupportedReason(info, "amd", amdAdapter)).toBe(
+      "No AMD card here can run ComfyUI."
+    )
+    // The user picked the NVIDIA card instead: the AMD reason is not about it.
+    expect(gpuCardUnsupportedReason(info, "nvidia", nvidiaAdapter)).toBeNull()
+    expect(gpuCardUnsupportedReason(null, null, null)).toBeNull()
   })
 })

@@ -85,25 +85,35 @@ export function errorActions(error: ExplainedError): ToastAction[] {
   return actions
 }
 
+/** Extra choices for {@link notifyHostError}. */
+export type HostErrorToastOptions = {
+  /** Turn an existing toast (a spinner, or an earlier toast for the same job) into this one. */
+  id?: string
+  /** What the app did about it, said between the message and the next step ("Still using Flux."). */
+  note?: string
+}
+
 /**
  * Error toast for anything the host or ComfyUI reported: the error sorted into a known kind
  * (out of memory, missing model, ...), said in plain words with a next step, plus Open logs
  * and Copy diagnostics. The raw text only goes into the diagnostics. Use `notifyError` for
  * the app's own messages (form checks and the like) that need no logs.
  *
- * `title` is used when the error is not a known kind. Pass `id` to turn an existing toast
- * (a spinner, or an earlier toast for the same job) into this one.
+ * `title` is used when the error is not a known kind.
  */
 export function notifyHostError(
   error: unknown,
   title = "Something went wrong",
-  id?: string
+  options: HostErrorToastOptions = {}
 ): ExplainedError {
   const explained = explainError(error, title)
+  const note = options.note?.trim()
   notify({
-    id,
+    id: options.id,
     title: explained.title,
-    description: `${explained.message} ${explained.action}`,
+    description: [explained.message, note, explained.action]
+      .filter(Boolean)
+      .join(" "),
     type: "error",
     actions: errorActions(explained),
     timeout: HOST_ERROR_TIMEOUT_MS,

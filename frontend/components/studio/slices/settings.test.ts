@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { withErrorText } from "@/test/mocks/host-error"
 import type { BlueprintModelEntry, HfAccess } from "@/lib/host"
 import type { HostFns } from "@/test/mocks/host"
 
@@ -415,8 +416,14 @@ describe("gated model access (INSTALL-12)", () => {
     await store.getState().handleInstallBlueprint("flux")
     host.providerTokenStatus.mockRejectedValueOnce("plain-tok")
     await store.getState().handleInstallBlueprint("flux")
-    expect(notifyError).toHaveBeenCalledWith("tok", "Settings")
-    expect(notifyError).toHaveBeenCalledWith("plain-tok", "Settings")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("tok"),
+      "Couldn't check what this Blueprint needs"
+    )
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("plain-tok"),
+      "Couldn't check what this Blueprint needs"
+    )
     expect(queued()).toEqual([])
   })
 })
@@ -447,7 +454,10 @@ describe("Settings token fields", () => {
 
     host.providerTokenStatus.mockRejectedValueOnce(new Error("st"))
     await store.getState().refreshProviderTokenStatus()
-    expect(notifyError).toHaveBeenCalledWith("st", "Settings")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("st"),
+      "Couldn't read your saved keys"
+    )
   })
 
   it("says whether a saved token was checked, and never saves a refused one", async () => {
@@ -457,7 +467,7 @@ describe("Settings token fields", () => {
     await store.getState().handleSaveHfToken()
     expect(notifyError).toHaveBeenCalledWith(
       "Enter a token to save, or use Clear.",
-      "Settings"
+      "Nothing to save"
     )
     expect(host.setProviderToken).not.toHaveBeenCalled()
 
@@ -488,9 +498,9 @@ describe("Settings token fields", () => {
     )
     store.setState({ hfToken: "typo", hasHfToken: false })
     await store.getState().handleSaveHfToken()
-    expect(notifyError).toHaveBeenCalledWith(
-      "Hugging Face did not accept this token.",
-      "Settings"
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("Hugging Face did not accept this token."),
+      "Couldn't save the Hugging Face token"
     )
     expect(store.getState()).toMatchObject({
       hfToken: "typo",
@@ -501,13 +511,16 @@ describe("Settings token fields", () => {
     host.setProviderToken.mockRejectedValueOnce("plain-csave")
     store.setState({ civitaiToken: "civ3" })
     await store.getState().handleSaveCivitaiToken()
-    expect(notifyError).toHaveBeenCalledWith("plain-csave", "Settings")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("plain-csave"),
+      "Couldn't save the CivitAI API key"
+    )
 
     store.setState({ civitaiToken: "" })
     await store.getState().handleSaveCivitaiToken()
     expect(notifyError).toHaveBeenCalledWith(
       "Enter an API key to save, or use Clear.",
-      "Settings"
+      "Nothing to save"
     )
   })
 
@@ -525,8 +538,14 @@ describe("Settings token fields", () => {
     await store.getState().handleClearHfToken()
     host.clearProviderToken.mockRejectedValueOnce("plain-cclr")
     await store.getState().handleClearCivitaiToken()
-    expect(notifyError).toHaveBeenCalledWith("clr", "Settings")
-    expect(notifyError).toHaveBeenCalledWith("plain-cclr", "Settings")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("clr"),
+      "Couldn't clear the Hugging Face token"
+    )
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("plain-cclr"),
+      "Couldn't clear the CivitAI API key"
+    )
   })
 
   it("setters write their fields", () => {
@@ -576,8 +595,8 @@ describe("Blueprint install and uninstall", () => {
       ok: false,
       error: "disk full",
     })
-    expect(notifyError).toHaveBeenCalledWith(
-      "disk full",
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("disk full"),
       "Blueprint install failed"
     )
 
@@ -616,8 +635,8 @@ describe("Blueprint install and uninstall", () => {
     expect(notifySuccess).toHaveBeenCalledWith("missing", "Removed 3 file(s)")
     host.uninstallBlueprint.mockRejectedValueOnce(new Error("gone"))
     await store.getState().handleUninstallBlueprint("bp1")
-    expect(notifyError).toHaveBeenCalledWith(
-      "gone",
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("gone"),
       "Blueprint uninstall failed"
     )
   })

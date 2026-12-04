@@ -15,7 +15,6 @@ import { Button } from "@/components/ui/button"
 import { providersMissingKeys } from "@/lib/download-snapshot"
 import type { ModelProvider } from "@/lib/host"
 import { notifyHostError } from "@/lib/host-error"
-import { notifyError } from "@/lib/notify"
 
 const KEYS_WARNING_DISMISS = "downloads_provider_keys_warning_dismissed"
 
@@ -120,26 +119,17 @@ export default function DownloadsStudioPage() {
         }
         onPause={(jobId) => {
           void pauseDownload(jobId).catch((e) =>
-            notifyError(
-              e instanceof Error ? e.message : String(e),
-              "Could not pause"
-            )
+            notifyHostError(e, "Could not pause")
           )
         }}
         onResume={(jobId) => {
           void resumeDownload(jobId).catch((e) =>
-            notifyError(
-              e instanceof Error ? e.message : String(e),
-              "Could not resume"
-            )
+            notifyHostError(e, "Could not resume")
           )
         }}
         onCancel={(jobId) => {
           void cancelDownload(jobId).catch((e) =>
-            notifyError(
-              e instanceof Error ? e.message : String(e),
-              "Could not cancel"
-            )
+            notifyHostError(e, "Could not cancel")
           )
         }}
         onRetry={(job) => {

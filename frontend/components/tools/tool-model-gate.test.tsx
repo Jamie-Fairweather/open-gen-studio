@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { notifyHostError } from "@/lib/host-error"
+import { withErrorText } from "@/test/mocks/host-error"
 import { act, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { DownloadJobView, PromptToolWeightInfo } from "@/lib/host"
@@ -12,6 +14,11 @@ const resumeDownload = vi.fn(async () => {})
 const cancelDownload = vi.fn(async () => {})
 const notifyError = vi.fn()
 const beginPromptToolsInstall = vi.fn(async () => {})
+
+vi.mock("@/lib/host-error", async () => {
+  const { createHostErrorMock } = await import("@/test/mocks/host-error")
+  return createHostErrorMock()
+})
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
@@ -137,7 +144,10 @@ describe("ToolModelGate", () => {
     // The store already toasted; the gate keeps the reason by the button.
     beginPromptToolsInstall.mockRejectedValueOnce(new Error("no space left"))
     await user.click(screen.getByRole("button", { name: /^Install$/i }))
-    expect((await screen.findByRole("alert")).textContent).toBe("no space left")
+    // Plain words with a next step, the way the toast says it.
+    expect((await screen.findByRole("alert")).textContent).toMatch(
+      /^no space left If it keeps happening, use Copy diagnostics/
+    )
     expect(notifyError).not.toHaveBeenCalled()
 
     isTauri.mockReturnValue(false)
@@ -351,8 +361,9 @@ describe("ToolModelGate", () => {
         },
       })
     })
-    expect((await screen.findByRole("alert")).textContent).toBe(
-      "Checksum mismatch"
+    // The download's error in plain words, not the host's raw text.
+    expect((await screen.findByRole("alert")).textContent).toMatch(
+      /^A downloaded file is not the file this app expects, so it was deleted\./
     )
     expect(screen.getByRole("button", { name: /^Install$/i })).toBeTruthy()
 
@@ -384,8 +395,8 @@ describe("ToolModelGate", () => {
         <p>Ready UI</p>
       </ToolModelGate>
     )
-    expect((await screen.findByRole("alert")).textContent).toBe(
-      "The download failed."
+    expect((await screen.findByRole("alert")).textContent).toMatch(
+      /^The download failed\. /
     )
     unmount()
 
@@ -432,11 +443,17 @@ describe("ToolModelGate", () => {
     await waitFor(() => expect(screen.getByText("Qwen")).toBeTruthy())
     await user.click(screen.getByRole("button", { name: /Pause/i }))
     await waitFor(() =>
-      expect(notifyError).toHaveBeenCalledWith("pause no", "Could not pause")
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("pause no"),
+        "Could not pause"
+      )
     )
     await user.click(screen.getByRole("button", { name: /Cancel/i }))
     await waitFor(() =>
-      expect(notifyError).toHaveBeenCalledWith("cancel no", "Could not cancel")
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("cancel no"),
+        "Could not cancel"
+      )
     )
 
     resumeDownload.mockRejectedValueOnce(new Error("resume no"))
@@ -452,7 +469,10 @@ describe("ToolModelGate", () => {
     })
     await user.click(await screen.findByRole("button", { name: /Resume/i }))
     await waitFor(() =>
-      expect(notifyError).toHaveBeenCalledWith("resume no", "Could not resume")
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("resume no"),
+        "Could not resume"
+      )
     )
   })
 

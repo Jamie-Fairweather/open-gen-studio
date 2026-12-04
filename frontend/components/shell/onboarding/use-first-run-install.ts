@@ -13,7 +13,7 @@ import {
   type OnboardingStep,
 } from "@/lib/first-run"
 import { listDownloads, type DownloadSnapshot } from "@/lib/host"
-import { notifyError } from "@/lib/notify"
+import { notifyHostError } from "@/lib/host-error"
 
 /**
  * After a Blueprint install request succeeds, its download job must show up in the
@@ -377,7 +377,7 @@ export function useFirstRunInstall({
       await run(job.id)
       await refreshSnapshot()
     } catch (e) {
-      notifyError(errorMessage(e), failTitle)
+      notifyHostError(e, failTitle)
     } finally {
       setControlBusy(false)
     }

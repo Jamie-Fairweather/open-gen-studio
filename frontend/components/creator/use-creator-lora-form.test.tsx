@@ -1,5 +1,7 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it, vi, beforeEach } from "vitest"
+import { notifyHostError } from "@/lib/host-error"
+import { withErrorText } from "@/test/mocks/host-error"
 import { act, renderHook, waitFor } from "@testing-library/react"
 
 const host = vi.hoisted(() => ({
@@ -33,6 +35,11 @@ const notify = vi.hoisted(() => ({
   notifyError: vi.fn(),
   notifySuccess: vi.fn(),
 }))
+
+vi.mock("@/lib/host-error", async () => {
+  const { createHostErrorMock } = await import("@/test/mocks/host-error")
+  return createHostErrorMock()
+})
 
 vi.mock("@/lib/host", () => host)
 vi.mock("@/lib/notify", () => notify)
@@ -108,18 +115,18 @@ describe("useCreatorLoraForm", () => {
     await act(async () => {
       await result.current.fillFromCivitai(key)
     })
-    expect(notify.notifyError).toHaveBeenCalledWith(
-      "expand fail",
-      "CivitAI expand"
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("expand fail"),
+      "Couldn't fill from CivitAI"
     )
 
     host.expandCivitaiLoraUrl.mockRejectedValueOnce("expand str")
     await act(async () => {
       await result.current.fillFromCivitai(key)
     })
-    expect(notify.notifyError).toHaveBeenCalledWith(
-      "expand str",
-      "CivitAI expand"
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("expand str"),
+      "Couldn't fill from CivitAI"
     )
     expect(result.current.variants[0].url).toBe("https://civitai.com/models/99")
 
@@ -222,7 +229,10 @@ describe("useCreatorLoraForm", () => {
     await act(async () => {
       await result.current.handleSave()
     })
-    expect(notify.notifyError).toHaveBeenCalledWith("save", "Save LoRA")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("save"),
+      "Couldn't save the LoRA"
+    )
 
     host.getLora.mockResolvedValueOnce({
       id: "empty",
@@ -355,9 +365,9 @@ describe("useCreatorLoraForm", () => {
       })
     )
     await waitFor(() =>
-      expect(notify.notifyError).toHaveBeenCalledWith(
-        "load string",
-        "Load LoRA"
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("load string"),
+        "Couldn't load the LoRA"
       )
     )
 
@@ -540,7 +550,10 @@ describe("useCreatorLoraForm", () => {
     await act(async () => {
       await result.current.handleSave()
     })
-    expect(notify.notifyError).toHaveBeenCalledWith("save str", "Save LoRA")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("save str"),
+      "Couldn't save the LoRA"
+    )
   })
 
   it("covers null variant url, cancelled load error, and resolve url fallback", async () => {

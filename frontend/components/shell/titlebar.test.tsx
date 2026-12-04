@@ -1,5 +1,7 @@
 /** @vitest-environment jsdom */
 import { act, render, screen, waitFor } from "@testing-library/react"
+import { notifyHostError } from "@/lib/host-error"
+import { withErrorText } from "@/test/mocks/host-error"
 import { renderToString } from "react-dom/server"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -26,6 +28,11 @@ const win = vi.hoisted(() => {
 
 const isTauri = vi.hoisted(() => vi.fn(() => false))
 const notifyError = vi.hoisted(() => vi.fn())
+
+vi.mock("@/lib/host-error", async () => {
+  const { createHostErrorMock } = await import("@/test/mocks/host-error")
+  return createHostErrorMock()
+})
 
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => win,
@@ -173,7 +180,12 @@ describe("Titlebar", () => {
 
     win.setFullscreen.mockRejectedValueOnce(new Error("fs"))
     await user.click(screen.getByRole("button", { name: "Fullscreen" }))
-    await waitFor(() => expect(notifyError).toHaveBeenCalledWith("fs"))
+    await waitFor(() =>
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("fs"),
+        "Couldn't change full screen"
+      )
+    )
 
     await waitFor(() =>
       expect(
@@ -194,7 +206,12 @@ describe("Titlebar", () => {
     }
     win.setFullscreen.mockRejectedValueOnce("x")
     await user.click(screen.getByRole("button", { name: "Fullscreen" }))
-    await waitFor(() => expect(notifyError).toHaveBeenCalledWith("x"))
+    await waitFor(() =>
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("x"),
+        "Couldn't change full screen"
+      )
+    )
 
     win.setFullscreen.mockClear()
     await act(async () => {

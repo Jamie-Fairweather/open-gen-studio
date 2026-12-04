@@ -53,6 +53,22 @@ export function nvidiaOverrideLabel(value: "" | NvidiaVariant): string {
   return nvidiaOverrideItem(value).label
 }
 
+/**
+ * Why ComfyUI can't run on the card in use, or null (the same reason setup warns with). The
+ * card's own reason comes first; for the detected vendor, `gpu.unsupportedReason` (no card of
+ * that vendor can run its build) covers a card shown here that detection did not pick.
+ */
+export function gpuCardUnsupportedReason(
+  gpu: GpuInfo | null,
+  activeVendor: GpuVendor | null,
+  activeAdapter: GpuInfo["adapters"][number] | null
+): string | null {
+  const own = activeAdapter?.unsupportedReason?.trim()
+  if (own) return own
+  if (!gpu || !activeVendor || activeVendor !== gpu.vendor) return null
+  return gpu.unsupportedReason?.trim() || null
+}
+
 /** Settings card props: GPU readout and the NVIDIA build choice. */
 export type SettingsGpuCardProps = {
   gpu: GpuInfo | null
@@ -94,6 +110,7 @@ export function SettingsGpuCard({
       : ""
   const pendingBuild =
     expectedBuild && expectedBuild !== installedBuild ? expectedBuild : null
+  const unsupported = gpuCardUnsupportedReason(gpu, activeVendor, activeAdapter)
   return (
     <div className="rounded-xl border p-4">
       <p className="font-medium">GPU</p>
@@ -111,6 +128,9 @@ export function SettingsGpuCard({
           ) : null}
           {activeAdapter.driverVersion ? (
             <p>Driver: {activeAdapter.driverVersion}</p>
+          ) : null}
+          {unsupported ? (
+            <p className="text-destructive">Not supported: {unsupported}</p>
           ) : null}
           {installedBuild ? (
             <p>

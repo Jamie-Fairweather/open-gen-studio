@@ -27,7 +27,7 @@ import {
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs"
 import { formatBytes } from "@/lib/format"
 import { createListenerScope } from "@/lib/host/listener-scope"
-import { notifyError } from "@/lib/notify"
+import { notifyHostError } from "@/lib/host-error"
 import { cn } from "@/lib/utils"
 import { archLabel, isRecipeArch, type RecipeArch } from "@/lib/arch"
 
@@ -72,19 +72,19 @@ function ModelsLibraryBody({
     void listLoras()
       .then(setPacks)
       .catch((e) => {
-        notifyError(e instanceof Error ? e.message : String(e), "LoRAs")
+        notifyHostError(e, "Couldn't load LoRAs")
         setPacks([])
       })
     void listUpscalers()
       .then(setUpscalers)
       .catch((e) => {
-        notifyError(e instanceof Error ? e.message : String(e), "Upscale")
+        notifyHostError(e, "Couldn't load upscalers")
         setUpscalers([])
       })
     void listModelFiles()
       .then(setFiles)
       .catch((e) => {
-        notifyError(e instanceof Error ? e.message : String(e), "Models")
+        notifyHostError(e, "Couldn't load model files")
         setFiles([])
       })
   }, [])
@@ -283,10 +283,7 @@ function ModelsLibraryBody({
           variant="secondary"
           onClick={() => {
             void openModelsDir().catch((e) =>
-              notifyError(
-                e instanceof Error ? e.message : String(e),
-                "Could not open folder"
-              )
+              notifyHostError(e, "Could not open folder")
             )
           }}
         >

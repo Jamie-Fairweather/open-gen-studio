@@ -11,7 +11,7 @@ import {
   stepStatusIcon,
 } from "@/components/libraries/download-progress"
 import { TransferRail } from "@/components/libraries/transfer-rail"
-import { OnboardingErrorAlert } from "@/components/shell/onboarding-error-alert"
+import { OnboardingHostErrorAlert } from "@/components/shell/onboarding-error-alert"
 import { currentOrLatestJob, firstRunInstallProgress } from "@/lib/first-run"
 import { MIN_ETA_SPEED_BPS } from "@/lib/download-thresholds"
 import { formatBytes, formatEta } from "@/lib/format"
@@ -266,7 +266,10 @@ export function OnboardingInstallProgress({
       </div>
 
       {error ? (
-        <OnboardingErrorAlert title="Install failed" description={error} />
+        <OnboardingHostErrorAlert
+          error={error}
+          fallbackTitle="Install failed"
+        />
       ) : null}
 
       {combined.length > 0 ? (

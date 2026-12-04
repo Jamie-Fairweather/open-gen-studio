@@ -1,6 +1,9 @@
 //! "Copy diagnostics": a plain-text report a user can paste into a bug report. It says which
-//! app build, OS, GPU and ComfyUI they run, and ends with the last lines of the app log and the
-//! ComfyUI log, which hold the full error (traceback, raw ComfyUI reply) the UI leaves out.
+//! app build, OS, GPU (and why it can't run ComfyUI, when that is known) and ComfyUI they run,
+//! and ends with the last lines of the app log and of the current and previous ComfyUI logs,
+//! which hold the full error (traceback, raw ComfyUI reply) the UI leaves out. The previous
+//! log matters because each start moves the last one aside: after a crash and a restart, the
+//! crash is only in the previous log.
 
 use crate::comfy::{self, ProcessState};
 use crate::db::{Db, RuntimeInstall};
@@ -13,7 +16,8 @@ use tauri::AppHandle;
 
 /// Lines kept from the end of the app log.
 const APP_LOG_LINES: usize = 80;
-/// Lines kept from the end of ComfyUI's own log (stdout / stderr of the process).
+/// Lines kept from the end of ComfyUI's own log (stdout / stderr of the process), and from the
+/// log of the start before it.
 const COMFY_LOG_LINES: usize = 60;
 /// Only this much of the end of a log file is read; the logs rotate at 5 MB.
 const TAIL_BYTES: u64 = 64 * 1024;
@@ -70,6 +74,26 @@ fn gpu_line(gpu: &GpuInfo) -> String {
     parts.join(" · ")
 }
 
+/// Why no ComfyUI build can run on the GPU, one line per distinct reason: the chosen vendor's
+/// reason first, then any other card's. Empty when every card can run one (or is unknown).
+fn gpu_support_lines(gpu: &GpuInfo) -> Vec<String> {
+    let mut reasons: Vec<&str> = Vec::new();
+    let all = gpu.unsupported_reason.iter().chain(
+        gpu.adapters
+            .iter()
+            .filter_map(|a| a.unsupported_reason.as_ref()),
+    );
+    for reason in all.map(|r| r.trim()).filter(|r| !r.is_empty()) {
+        if !reasons.contains(&reason) {
+            reasons.push(reason);
+        }
+    }
+    reasons
+        .into_iter()
+        .map(|reason| format!("GPU not supported: {reason}"))
+        .collect()
+}
+
 fn comfy_lines(runtime: Option<&RuntimeInstall>, live_port: Option<u16>) -> Vec<String> {
     let Some(rt) = runtime else {
         return vec!["ComfyUI: not installed".into()];
@@ -111,6 +135,8 @@ struct Facts {
     logs_dir: Option<PathBuf>,
     app_log: Option<String>,
     comfy_log: Option<String>,
+    /// The ComfyUI log of the start before the current one ([`comfy::PREVIOUS_LOG_FILE_NAME`]).
+    comfy_previous_log: Option<String>,
 }
 
 fn render(facts: &Facts) -> String {
@@ -130,6 +156,7 @@ fn render(facts: &Facts) -> String {
         ),
         format!("GPU: {}", gpu_line(&facts.gpu)),
     ];
+    lines.extend(gpu_support_lines(&facts.gpu));
     lines.extend(comfy_lines(facts.runtime.as_ref(), facts.live_port));
     if let Some(dir) = &facts.logs_dir {
         lines.push(format!("Log folder: {}", dir.display()));
@@ -143,6 +170,18 @@ fn render(facts: &Facts) -> String {
         "\n\n--- ComfyUI log (last {COMFY_LOG_LINES} lines) ---\n"
     ));
     out.push_str(facts.comfy_log.as_deref().unwrap_or("(no ComfyUI log yet)"));
+    out.push_str(&format!(
+        "
+
+--- Previous ComfyUI log (last {COMFY_LOG_LINES} lines) ---
+"
+    ));
+    out.push_str(
+        facts
+            .comfy_previous_log
+            .as_deref()
+            .unwrap_or("(no previous ComfyUI log)"),
+    );
     out
 }
 
@@ -159,13 +198,19 @@ pub fn report(app: &AppHandle, db: &Mutex<Db>, processes: &Mutex<ProcessState>) 
             APP_LOG_LINES,
         )
     });
-    let comfy_log = comfy::last_log_path(processes)
-        .or_else(|| {
-            runtime
-                .as_ref()
-                .filter(|r| !r.install_path.is_empty())
-                .map(|r| Path::new(&r.install_path).join(comfy::LOG_FILE_NAME))
-        })
+    let comfy_log_path = comfy::last_log_path(processes).or_else(|| {
+        runtime
+            .as_ref()
+            .filter(|r| !r.install_path.is_empty())
+            .map(|r| Path::new(&r.install_path).join(comfy::LOG_FILE_NAME))
+    });
+    let comfy_log = comfy_log_path
+        .as_deref()
+        .and_then(|path| tail_file(path, COMFY_LOG_LINES));
+    // Kept next to the current log, so a crash before the last restart is still in the report.
+    let comfy_previous_log = comfy_log_path
+        .as_deref()
+        .map(|path| path.with_file_name(comfy::PREVIOUS_LOG_FILE_NAME))
         .and_then(|path| tail_file(&path, COMFY_LOG_LINES));
     render(&Facts {
         version: app.package_info().version.to_string(),
@@ -176,6 +221,7 @@ pub fn report(app: &AppHandle, db: &Mutex<Db>, processes: &Mutex<ProcessState>) 
         logs_dir,
         app_log,
         comfy_log,
+        comfy_previous_log,
     })
 }
 
@@ -183,6 +229,7 @@ pub fn report(app: &AppHandle, db: &Mutex<Db>, processes: &Mutex<ProcessState>) 
 mod tests {
     use super::*;
     use crate::db::{RuntimeInstallState, RuntimeStatus};
+    use crate::gpu::{GpuAdapter, GpuVendor};
     use std::io::Write;
     use uuid::Uuid;
 
@@ -261,6 +308,7 @@ mod tests {
             logs_dir: Some(PathBuf::from("C:/logs")),
             app_log: Some("[ERROR] generate job j1 failed: out of memory".into()),
             comfy_log: None,
+            comfy_previous_log: Some("torch.OutOfMemoryError: Allocation on device".into()),
         });
         assert!(report.starts_with("Open Gen Studio diagnostics\nApp: v0.4.0 ("));
         assert!(report.contains("GPU: NVIDIA GeForce RTX 3060 · 12288 MiB · driver 555.85"));
@@ -270,6 +318,81 @@ mod tests {
         assert!(report.contains("Log folder: C:/logs"));
         assert!(report.contains("generate job j1 failed: out of memory"));
         assert!(report.contains("(no ComfyUI log yet)"));
+        // The log of the start before this one, where a crash before a restart is kept.
+        let previous = report
+            .split_once(
+                "--- Previous ComfyUI log (last 60 lines) ---
+",
+            )
+            .map(|(_, rest)| rest);
+        assert_eq!(
+            previous,
+            Some("torch.OutOfMemoryError: Allocation on device")
+        );
+        // A supported card adds no support line.
+        assert!(!report.contains("GPU not supported"), "{report}");
+    }
+
+    fn adapter(vendor: GpuVendor, name: &str, reason: Option<&str>) -> GpuAdapter {
+        GpuAdapter {
+            vendor,
+            name: name.into(),
+            memory_total: None,
+            driver_version: None,
+            compute_cap: None,
+            cuda_version: None,
+            integrated: false,
+            unsupported_reason: reason.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn the_report_says_why_the_gpu_cannot_run_comfyui() {
+        let old_amd = "Radeon RX 580 is too old for ComfyUI's AMD build, which needs a Radeon RX 7000-series card or newer (RDNA 3).";
+        let uhd = "Intel UHD Graphics 630 can't run ComfyUI's Intel build, which needs Intel Arc graphics.";
+        let gpu = GpuInfo {
+            available: true,
+            name: Some("Radeon RX 580".into()),
+            memory_total: None,
+            driver_version: None,
+            vendor: Some(GpuVendor::Amd),
+            nvidia_variant: None,
+            adapters: vec![
+                adapter(GpuVendor::Amd, "Radeon RX 580", Some(old_amd)),
+                adapter(GpuVendor::Intel, "Intel UHD Graphics 630", Some(uhd)),
+                adapter(GpuVendor::Nvidia, "RTX 4090", None),
+            ],
+            needs_vendor_choice: false,
+            unsupported_reason: Some(old_amd.into()),
+            error: None,
+        };
+        // The chosen vendor's reason first, each reason once.
+        assert_eq!(
+            gpu_support_lines(&gpu),
+            vec![
+                format!("GPU not supported: {old_amd}"),
+                format!("GPU not supported: {uhd}"),
+            ]
+        );
+        let report = render(&Facts {
+            version: "0.4.0".into(),
+            gpu,
+            runtime: None,
+            live_port: None,
+            logs_dir: None,
+            app_log: None,
+            comfy_log: None,
+            comfy_previous_log: None,
+        });
+        assert!(
+            report.contains(&format!(
+                "GPU: Radeon RX 580 · 3 adapters
+GPU not supported: {old_amd}
+"
+            )),
+            "{report}"
+        );
+        assert!(report.contains("(no previous ComfyUI log)"), "{report}");
     }
 
     #[test]

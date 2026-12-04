@@ -54,7 +54,9 @@ import {
   type JobHistoryPage,
   type PageCursor,
 } from "@/lib/host"
-import { notifyError, notifySuccess } from "@/lib/notify"
+import { explainError } from "@/lib/explain-error"
+import { notifyHostError } from "@/lib/host-error"
+import { notifySuccess } from "@/lib/notify"
 import { isDeletePending, scheduleUndoableDelete } from "@/lib/undo-delete"
 import { cn } from "@/lib/utils"
 
@@ -206,7 +208,7 @@ export function JobQueueExpandDialog() {
         // Keep any rows already shown: they are still true, just not refreshed.
         setHistoryLoad({
           state: "error",
-          message: e instanceof Error ? e.message : String(e),
+          message: explainError(e, "Couldn't load job history").message,
         })
       })
   }
@@ -233,12 +235,7 @@ export function JobQueueExpandDialog() {
         })
         setHistoryNext(page.next)
       })
-      .catch((e: unknown) =>
-        notifyError(
-          e instanceof Error ? e.message : String(e),
-          "Couldn't load older jobs"
-        )
-      )
+      .catch((e: unknown) => notifyHostError(e, "Couldn't load older jobs"))
       .finally(() => setLoadingOlder(false))
   }
 
@@ -340,7 +337,7 @@ export function JobQueueExpandDialog() {
         notifySuccess("Purged cancelled & failed")
       })
       .catch((e: unknown) =>
-        notifyError(e instanceof Error ? e.message : String(e))
+        notifyHostError(e, "Couldn't clear cancelled and failed jobs")
       )
   }
 

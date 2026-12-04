@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { OptionCard } from "@/components/shell/onboarding/option-card"
+import { explainError } from "@/lib/explain-error"
 import type { GpuAdapter, GpuVendor } from "@/lib/host"
 
 /** Display name for each GPU vendor id. */
@@ -145,7 +146,7 @@ export function GpuVendorDialog({
     onConfirm(selected)
       .catch((e: unknown) => {
         // The save failed: say why here and keep the dialog open for another try.
-        setError(e instanceof Error ? e.message : String(e))
+        setError(explainError(e, "Couldn't save your GPU choice").message)
       })
       .finally(() => setBusy(false))
   }

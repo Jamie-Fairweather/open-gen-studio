@@ -142,7 +142,7 @@ export const createRuntimeSlice: StateCreator<
       s.setRuntimeBusy(false)
       s.setComfyHealthy(false)
       // Same id as the spinner: replaces it (or the last failure) instead of stacking toasts.
-      notifyHostError(e, "Failed to start runtime", RUNTIME_TOAST_ID)
+      notifyHostError(e, "Failed to start runtime", { id: RUNTIME_TOAST_ID })
     }
   }
 
@@ -186,11 +186,10 @@ export const createRuntimeSlice: StateCreator<
         )
         if (!settings[SETTING_GPU_VENDOR]?.trim()) {
           s.setGpuVendorDialogOpen(true)
-          const err = new Error(
+          const message =
             "Choose which GPU to use before installing the runtime"
-          )
-          notifyError(err.message, "GPU required")
-          throw err
+          notifyError(message, "GPU required")
+          throw new Error(message)
         }
       }
       s.setRuntimeBusy(true)

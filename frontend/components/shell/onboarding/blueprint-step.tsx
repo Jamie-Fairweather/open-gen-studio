@@ -3,7 +3,10 @@
 import { useState } from "react"
 import { ImageIcon } from "lucide-react"
 import { VramFitBadge } from "@/components/libraries/vram-fit-badge"
-import { OnboardingErrorAlert } from "@/components/shell/onboarding-error-alert"
+import {
+  OnboardingErrorAlert,
+  OnboardingHostErrorAlert,
+} from "@/components/shell/onboarding-error-alert"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { partitionRecommended, recommendedBlurb } from "@/lib/first-run"
@@ -91,17 +94,17 @@ export function BlueprintStep({
         </p>
         {catalog.length === 0 ? (
           <div className="mx-auto flex w-full max-w-lg flex-col items-center gap-3">
-            <OnboardingErrorAlert
-              title={
-                catalogError
-                  ? "Could not load Blueprints"
-                  : "No Blueprints found"
-              }
-              description={
-                catalogError ??
-                "No Official Blueprints are available right now. Try again, or restart the app."
-              }
-            />
+            {catalogError ? (
+              <OnboardingHostErrorAlert
+                error={catalogError}
+                fallbackTitle="Could not load Blueprints"
+              />
+            ) : (
+              <OnboardingErrorAlert
+                title="No Blueprints found"
+                description="No Official Blueprints are available right now. Try again, or restart the app."
+              />
+            )}
             <Button
               type="button"
               variant="outline"

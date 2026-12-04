@@ -26,7 +26,7 @@ import {
 import { pickDefaultBlueprintId } from "@/lib/blueprint-helpers"
 import { unfinishedJobs } from "@/lib/download-snapshot"
 import { notifyHostError } from "@/lib/host-error"
-import { notifyError, notifyInfo } from "@/lib/notify"
+import { notifyInfo } from "@/lib/notify"
 import { EMPTY_DOWNLOAD_SNAPSHOT } from "@/components/studio/slices/downloads"
 import { offerComfyUpdate } from "@/components/studio/bootstrap/comfy-update-offer"
 import {
@@ -404,7 +404,7 @@ export async function runStartupLoad(
   const settledP = settlePendingSession(bps, selected)
   // Catalog (LoRAs/upscalers) is part of restored session — hold overlay.
   await Promise.all([lorasP, upscalersP, usduP]).catch((e) => {
-    notifyError(e instanceof Error ? e.message : String(e))
+    notifyHostError(e, "Couldn't load LoRAs and upscalers")
   })
   await settledP
   studioRefs.startupCatalogReady = true
@@ -441,6 +441,6 @@ export async function runStartupLoadSafe(
       ensureDetailPrefetch(nextId)
     }
     tryMarkStartupHydrated()
-    notifyError(e instanceof Error ? e.message : String(e))
+    notifyHostError(e, "Couldn't finish loading the app")
   }
 }

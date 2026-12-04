@@ -30,13 +30,7 @@ import { normalizeControlValues } from "@/lib/control-values"
 import { syncSizeControls } from "@/lib/image-size"
 import { defaultsFromBlueprintDetail } from "@/lib/blueprint-session/defaults"
 import { blueprintSession } from "@/lib/blueprint-session/state"
-import {
-  notify,
-  notifyDismiss,
-  notifyError,
-  notifyInfo,
-  notifySuccess,
-} from "@/lib/notify"
+import { notify, notifyDismiss, notifyInfo, notifySuccess } from "@/lib/notify"
 import { isDeletePending, scheduleUndoableDelete } from "@/lib/undo-delete"
 import type { StudioStore } from "../studio-store-types"
 import { studioRefs } from "../studio-refs"
@@ -212,11 +206,9 @@ function createGalleryPaging(
       return true
     } catch (e) {
       // Keep the cursor so scrolling again retries; one toast, not one per try.
-      notifyError(
-        e instanceof Error ? e.message : String(e),
-        "Couldn't load older images",
-        LOAD_MORE_TOAST_ID
-      )
+      notifyHostError(e, "Couldn't load older images", {
+        id: LOAD_MORE_TOAST_ID,
+      })
       return false
     }
   }
@@ -270,7 +262,9 @@ function createGalleryPaging(
         if (top) flushPersistImageSession()
       } catch (e) {
         if (seq !== filterSeq) return
-        notifyHostError(e, "Couldn't search the gallery", FILTER_TOAST_ID)
+        notifyHostError(e, "Couldn't search the gallery", {
+          id: FILTER_TOAST_ID,
+        })
       }
     },
   }
@@ -483,7 +477,7 @@ export const createGallerySlice: StateCreator<
     try {
       await revealGalleryItem(id)
     } catch (e) {
-      notifyError(e instanceof Error ? e.message : String(e))
+      notifyHostError(e, "Couldn't show the file")
     }
   },
 
@@ -504,7 +498,7 @@ export const createGallerySlice: StateCreator<
       await copyGalleryImageToClipboard(id)
       notifySuccess("Copied to clipboard")
     } catch (e) {
-      notifyError(e instanceof Error ? e.message : String(e), "Copy failed")
+      notifyHostError(e, "Couldn't copy the image")
     }
   },
 

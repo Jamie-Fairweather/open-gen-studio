@@ -2,16 +2,18 @@
 
 import { useState } from "react"
 import {
-  ClipboardCopyIcon,
   CopyIcon,
   RotateCcwIcon,
-  ScrollTextIcon,
   SlidersHorizontalIcon,
   Trash2Icon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { WithTooltip } from "@/components/ui/tooltip"
+import {
+  HostErrorActions,
+  HostErrorDetails,
+} from "@/components/shell/host-error-details"
 import { useStudioStore } from "@/components/studio/store"
 import {
   KindGlyph,
@@ -21,12 +23,11 @@ import {
 import { explainError } from "@/lib/explain-error"
 import {
   gallerySrc,
-  isTauri,
   parseGalleryRecipe,
   retryJob,
   type JobHistoryItem,
 } from "@/lib/host"
-import { copyDiagnostics, notifyHostError, openLogs } from "@/lib/host-error"
+import { notifyHostError } from "@/lib/host-error"
 import { notifyError, notifySuccess } from "@/lib/notify"
 import { cn } from "@/lib/utils"
 
@@ -96,39 +97,11 @@ function JobErrorBlock({
   if (cancelled) {
     return <p className="text-xs text-muted-foreground select-text">{error}</p>
   }
+  if (!partial) return <HostErrorDetails error={explained} />
   return (
     <div className="space-y-1.5">
-      {partial ? (
-        <p className="text-xs text-warning-foreground select-text">{error}</p>
-      ) : (
-        <div className="text-xs select-text">
-          <p className="font-medium text-destructive">{explained.title}</p>
-          <p className="mt-0.5 text-foreground/90">{explained.message}</p>
-          <p className="mt-0.5 text-muted-foreground">{explained.action}</p>
-        </div>
-      )}
-      <div className="flex flex-wrap gap-1.5">
-        {isTauri() ? (
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            onClick={() => void openLogs()}
-          >
-            <ScrollTextIcon className="size-3.5" />
-            Open logs
-          </Button>
-        ) : null}
-        <Button
-          type="button"
-          size="xs"
-          variant="outline"
-          onClick={() => void copyDiagnostics(explained)}
-        >
-          <ClipboardCopyIcon className="size-3.5" />
-          Copy diagnostics
-        </Button>
-      </div>
+      <p className="text-xs text-warning-foreground select-text">{error}</p>
+      <HostErrorActions error={explained} />
     </div>
   )
 }

@@ -90,6 +90,41 @@ const eslintConfig = defineConfig([
     },
   },
   {
+    // An error the host or ComfyUI reported goes through `notifyHostError`: plain words, a
+    // next step, Open logs and Copy diagnostics. `notifyError` is for the app's own
+    // messages, so it never takes an error's raw text (issue #159).
+    files: ["frontend/**/*.{ts,tsx}"],
+    ignores: [
+      "frontend/**/*.test.{ts,tsx}",
+      "frontend/test/**",
+      // Its own failures (opening logs, copying diagnostics) can't offer those buttons.
+      "frontend/lib/host-error.ts",
+    ],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector:
+            "CallExpression[callee.name='notifyError'][arguments.0.type='ConditionalExpression']",
+          message:
+            "Show a caught error with notifyHostError(e, title), not notifyError(e.message).",
+        },
+        {
+          selector:
+            "CallExpression[callee.name='notifyError'][arguments.0.property.name='message']",
+          message:
+            "Show a caught error with notifyHostError(e, title), not notifyError(e.message).",
+        },
+        {
+          selector:
+            "CallExpression[callee.name='notifyError'][arguments.0.type='CallExpression'][arguments.0.callee.name=/^(errorMessage|errorText|String)$/]",
+          message:
+            "Show a caught error with notifyHostError(e, title), not notifyError(errorMessage(e)).",
+        },
+      ],
+    },
+  },
+  {
     // Tests often name a mock's parameters only to type it (`vi.fn((_id:
     // string) => ...)`); a leading underscore marks them as unused on purpose.
     files: ["frontend/**/*.test.{ts,tsx}", "frontend/test/**/*.{ts,tsx}"],

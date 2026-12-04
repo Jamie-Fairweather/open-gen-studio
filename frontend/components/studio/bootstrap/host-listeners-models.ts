@@ -10,7 +10,7 @@ import {
 } from "@/lib/host"
 import { archLabel } from "@/lib/creator-arches"
 import { notifyHostError } from "@/lib/host-error"
-import { notifyError, notifySuccess } from "@/lib/notify"
+import { notifySuccess } from "@/lib/notify"
 import {
   refreshUpscaleCatalog,
   type GetStore,
@@ -35,9 +35,7 @@ export function registerModelListeners(
     onLorasUpdated(() => {
       void listLoras()
         .then((packs) => getStore().setLoraPacks(packs))
-        .catch((e) =>
-          notifyError(e instanceof Error ? e.message : String(e), "LoRAs")
-        )
+        .catch((e) => notifyHostError(e, "Couldn't load LoRAs"))
     })
   )
 

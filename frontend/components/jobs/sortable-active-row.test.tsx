@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
+import { notifyHostError } from "@/lib/host-error"
+import { withErrorText } from "@/test/mocks/host-error"
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { JobQueueItem } from "@/lib/host"
@@ -13,6 +15,11 @@ const cancelJob = vi.fn<HostFns["cancelJob"]>(async (id) =>
   makeJob({ id, status: "cancelled" })
 )
 const notifyError = vi.fn()
+
+vi.mock("@/lib/host-error", async () => {
+  const { createHostErrorMock } = await import("@/test/mocks/host-error")
+  return createHostErrorMock()
+})
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
@@ -83,10 +90,16 @@ describe("SortableActiveRow", () => {
     expect(pauseJob).toHaveBeenCalledWith("j1")
     pauseJob.mockRejectedValueOnce(new Error("p"))
     await user.click(screen.getByLabelText(/^Pause job, /))
-    expect(notifyError).toHaveBeenCalledWith("p")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("p"),
+      "Couldn't pause the job"
+    )
     pauseJob.mockRejectedValueOnce("x")
     await user.click(screen.getByLabelText(/^Pause job, /))
-    expect(notifyError).toHaveBeenCalledWith("x")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("x"),
+      "Couldn't pause the job"
+    )
 
     rerender(
       <ul>
@@ -102,19 +115,31 @@ describe("SortableActiveRow", () => {
     expect(resumeJob).toHaveBeenCalledWith("j1")
     resumeJob.mockRejectedValueOnce(new Error("r"))
     await user.click(screen.getByLabelText(/^Resume job, /))
-    expect(notifyError).toHaveBeenCalledWith("r")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("r"),
+      "Couldn't resume the job"
+    )
     resumeJob.mockRejectedValueOnce("rx")
     await user.click(screen.getByLabelText(/^Resume job, /))
-    expect(notifyError).toHaveBeenCalledWith("rx")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("rx"),
+      "Couldn't resume the job"
+    )
 
     await user.click(screen.getByLabelText(/^Cancel job, /))
     expect(cancelJob).toHaveBeenCalledWith("j1")
     cancelJob.mockRejectedValueOnce(new Error("c"))
     await user.click(screen.getByLabelText(/^Cancel job, /))
-    expect(notifyError).toHaveBeenCalledWith("c")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("c"),
+      "Couldn't cancel the job"
+    )
     cancelJob.mockRejectedValueOnce("cx")
     await user.click(screen.getByLabelText(/^Cancel job, /))
-    expect(notifyError).toHaveBeenCalledWith("cx")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("cx"),
+      "Couldn't cancel the job"
+    )
   })
 
   it("shows a stopping job without a Pause button", () => {

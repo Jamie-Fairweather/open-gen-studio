@@ -1,10 +1,17 @@
 /** @vitest-environment jsdom */
 import { render, screen, waitFor } from "@testing-library/react"
+import { notifyHostError } from "@/lib/host-error"
+import { withErrorText } from "@/test/mocks/host-error"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const openExternalUrl = vi.hoisted(() => vi.fn(async () => {}))
 const notifyError = vi.hoisted(() => vi.fn())
+
+vi.mock("@/lib/host-error", async () => {
+  const { createHostErrorMock } = await import("@/test/mocks/host-error")
+  return createHostErrorMock()
+})
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
@@ -85,8 +92,8 @@ describe("TokenDialog", () => {
     openExternalUrl.mockRejectedValueOnce(new Error("blocked"))
     await user.click(screen.getByRole("button", { name: /Open site/i }))
     await waitFor(() =>
-      expect(notifyError).toHaveBeenCalledWith(
-        "blocked",
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("blocked"),
         "Could not open browser"
       )
     )
@@ -94,7 +101,10 @@ describe("TokenDialog", () => {
     openExternalUrl.mockRejectedValueOnce("nope")
     await user.click(screen.getByRole("button", { name: /Open site/i }))
     await waitFor(() =>
-      expect(notifyError).toHaveBeenCalledWith("nope", "Could not open browser")
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("nope"),
+        "Could not open browser"
+      )
     )
   })
 

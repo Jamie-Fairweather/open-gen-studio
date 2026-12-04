@@ -5,6 +5,7 @@ import { useRef, useState, type ChangeEvent } from "react"
 import { Button } from "@/components/ui/button"
 import { packThumbnailSrc } from "@/lib/host"
 import { isTauri } from "@/lib/host/runtime"
+import { notifyHostError } from "@/lib/host-error"
 import { notifyError } from "@/lib/notify"
 import { cn } from "@/lib/utils"
 
@@ -67,7 +68,7 @@ export function CreatorThumbnailField({
       const previewUrl = URL.createObjectURL(file)
       await onPick({ bytes, ext, previewUrl })
     } catch (e) {
-      notifyError(e instanceof Error ? e.message : String(e), "Thumbnail")
+      notifyHostError(e, "Couldn't change the thumbnail")
     } finally {
       setBusy(false)
     }
@@ -134,10 +135,7 @@ export function CreatorThumbnailField({
                 try {
                   await onClear()
                 } catch (e) {
-                  notifyError(
-                    e instanceof Error ? e.message : String(e),
-                    "Thumbnail"
-                  )
+                  notifyHostError(e, "Couldn't change the thumbnail")
                 } finally {
                   setBusy(false)
                 }

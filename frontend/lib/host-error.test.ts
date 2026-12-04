@@ -40,7 +40,9 @@ const OOM =
 
 describe("notifyHostError", () => {
   it("shows the plain-words error with Open logs and Copy diagnostics", () => {
-    const explained = notifyHostError(OOM, "Generation failed", "job-error:j1")
+    const explained = notifyHostError(OOM, "Generation failed", {
+      id: "job-error:j1",
+    })
     expect(explained.kind).toBe("out-of-memory")
     expect(notify).toHaveBeenCalledWith({
       id: "job-error:j1",
@@ -66,6 +68,17 @@ describe("notifyHostError", () => {
         description: expect.stringContaining("Folder not found: D:/x"),
       })
     )
+  })
+
+  it("puts a note between the message and the next step", () => {
+    notifyHostError(new Error("Blueprint file is corrupt"), "Couldn't load", {
+      note: "Still using Flux.",
+    })
+    const [toast] = vi.mocked(notify).mock.calls[0]!
+    expect(toast.description).toMatch(
+      /^Blueprint file is corrupt Still using Flux\. If it keeps happening/
+    )
+    expect(toast.id).toBeUndefined()
   })
 
   it("offers only Copy diagnostics outside the desktop app", () => {

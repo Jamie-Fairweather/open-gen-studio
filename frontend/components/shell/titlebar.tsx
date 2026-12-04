@@ -12,6 +12,7 @@ import {
 import { createPortal, flushSync } from "react-dom"
 import { getDataDirMoveActive, subscribeDataDirMove } from "@/lib/data-dir-move"
 import { isTauri } from "@/lib/host"
+import { notifyHostError } from "@/lib/host-error"
 import { notifyError } from "@/lib/notify"
 import { cn } from "@/lib/utils"
 
@@ -158,7 +159,7 @@ export function Titlebar({ leading, children, trailing }: TitlebarProps) {
 
       setSharedFullscreen(next)
     } catch (e) {
-      notifyError(e instanceof Error ? e.message : String(e))
+      notifyHostError(e, "Couldn't change full screen")
     } finally {
       // Let the OS settle, then fade the cover out.
       window.setTimeout(() => {

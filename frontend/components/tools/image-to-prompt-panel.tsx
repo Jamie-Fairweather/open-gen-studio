@@ -33,6 +33,7 @@ import {
   saveTempToolImage,
   type GalleryItem,
 } from "@/lib/host"
+import { explainError } from "@/lib/explain-error"
 import { notifySuccess } from "@/lib/notify"
 import {
   PROMPT_FORMATS,
@@ -126,7 +127,7 @@ export function ImageToPromptPanel() {
       const path = await saveTempToolImage(bytes)
       applyImagePath(path)
     } catch (e) {
-      patch({ error: e instanceof Error ? e.message : String(e) })
+      patch({ error: explainError(e, "Couldn't use this image").message })
     }
   }
 

@@ -288,19 +288,67 @@ mod tests {
     }
 
     #[test]
-    fn supir_sdxl_matches_the_sdxl_blueprint() {
-        // One file on disk, so one source and one hash for both catalogs.
+    fn an_official_blueprint_sharing_the_supir_sdxl_uses_its_source() {
+        // One file on disk, so one source and one hash for both catalogs. `sdxl-base`
+        // ships RealVisXL V5.0, so today no Official Blueprint lists SUPIR's checkpoint;
+        // one that does later must download the same bytes to the same place.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content/blueprints");
+        let mut manifests = 0;
+        for dir in fs::read_dir(&root).unwrap() {
+            let path = dir.unwrap().path().join("manifest.json");
+            let Ok(raw) = fs::read_to_string(&path) else {
+                continue;
+            };
+            manifests += 1;
+            let manifest: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            for m in manifest["models"].as_array().into_iter().flatten() {
+                let same_file = m["path"] == "checkpoints" && m["filename"] == SUPIR_SDXL_FILENAME;
+                let same_url = m["url"] == SUPIR_SDXL_URL;
+                if same_file || same_url {
+                    let at = path.display();
+                    assert!(
+                        same_file && same_url,
+                        "{at}: SUPIR's SDXL file and URL go together"
+                    );
+                    assert_eq!(m["sha256"], SUPIR_SDXL_SHA256, "{at}");
+                }
+            }
+        }
+        assert!(
+            manifests > 10,
+            "read the Official Blueprints from {}",
+            root.display()
+        );
+    }
+
+    #[test]
+    fn supir_still_downloads_plain_sdxl_base_not_the_sdxl_blueprint() {
+        // `sdxl-base` moved to RealVisXL V5.0; SUPIR keeps its own pinned SDXL 1.0 Base.
         let raw = include_str!("../../../content/blueprints/sdxl-base/manifest.json");
         let manifest: serde_json::Value = serde_json::from_str(raw).unwrap();
-        let checkpoint = manifest["models"]
-            .as_array()
-            .unwrap()
+        let models = manifest["models"].as_array().unwrap();
+        assert!(models.iter().all(|m| m["filename"] != SUPIR_SDXL_FILENAME));
+        assert!(SUPIR_SDXL_URL.starts_with(
+            "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/"
+        ));
+        assert!(SUPIR_SDXL_URL.ends_with(&format!("/{SUPIR_SDXL_FILENAME}")));
+        // Each SUPIR entry still installs (and protects) that file.
+        let supir_ids: Vec<&str> = CATALOG
             .iter()
-            .find(|m| m["filename"] == SUPIR_SDXL_FILENAME)
-            .expect("sdxl-base ships the SDXL checkpoint");
-        assert_eq!(checkpoint["url"], SUPIR_SDXL_URL);
-        assert_eq!(checkpoint["sha256"], SUPIR_SDXL_SHA256);
-        assert_eq!(checkpoint["path"], "checkpoints");
+            .filter(|e| e.kind == UpscaleKind::Supir)
+            .map(|e| e.id)
+            .collect();
+        assert!(!supir_ids.is_empty(), "the catalog has a SUPIR entry");
+        for pack in pack_files() {
+            let PackRef::Upscale(id) = pack.pack else {
+                continue;
+            };
+            let has_sdxl = pack
+                .files
+                .iter()
+                .any(|f| f.rel == sdxl_rel_path() && f.url == SUPIR_SDXL_URL);
+            assert_eq!(has_sdxl, supir_ids.contains(&id), "{id}");
+        }
     }
 
     #[test]

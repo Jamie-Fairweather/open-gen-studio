@@ -1,11 +1,11 @@
 {
   "id": "sdxl-base",
-  "name": "SDXL 1.0 Base",
+  "name": "RealVisXL V5.0",
   "category": "image",
-  "description": "The standard SDXL starter model. Reliable for photos and illustration, and works with many community styles.",
+  "description": "Photoreal SDXL model for people, places and products. Works with SDXL LoRAs, ControlNets and style references.",
   "license": {
     "name": "CreativeML Open RAIL++-M",
-    "url": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/blob/main/LICENSE.md",
+    "url": "https://huggingface.co/SG161222/RealVisXL_V5.0",
     "commercialUse": "yes",
     "terms": "Commercial use allowed, within the license's use restrictions."
   },
@@ -13,8 +13,8 @@
   "minimumVramGb": 8,
   "flowType": "txt2img",
   "arch": "sdxl",
-  "sampler": "euler",
-  "scheduler": "normal",
+  "sampler": "dpmpp_sde",
+  "scheduler": "karras",
   "capabilities": {
     "negative": true,
     "loras": true
@@ -22,24 +22,17 @@
   "defaults": {
     "width": 1024,
     "height": 1024,
-    "steps": 28,
+    "steps": 30,
     "cfg": 7,
     "seed": 0
   },
   "models": [
     {
       "role": "checkpoint",
-      "filename": "sd_xl_base_1.0.safetensors",
+      "filename": "RealVisXL_V5.0_fp16.safetensors",
       "path": "checkpoints",
-      "url": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/462165984030d82259a11f4367a4eed129e94a7b/sd_xl_base_1.0.safetensors",
-      "sha256": "31e35c80fc4829d14f90153f4c74cd59c90b779f6afe05a74cd6120b893f7e5b"
-    },
-    {
-      "role": "vae",
-      "filename": "sdxl_vae.safetensors",
-      "path": "vae",
-      "url": "https://huggingface.co/stabilityai/sdxl-vae/resolve/6f5909a7e596173e25d4e97b07fd19cdf9611c76/sdxl_vae.safetensors",
-      "sha256": "63aeecb90ff7bc1c115395962d3e803571385b61938377bc7089b36e81e92e2e"
+      "url": "https://huggingface.co/SG161222/RealVisXL_V5.0/resolve/ac93e0dda1f6d448cae19bbfab8c5e720a5e48bc/RealVisXL_V5.0_fp16.safetensors",
+      "sha256": "6a35a7855770ae9820a3c931d4964c3817b6d9e3c6f9c4dabb5b3a94e5643b80"
     }
   ]
 }

@@ -18,7 +18,7 @@ Shipped vs candidate arches: [`docs/contributing/architecture-catalog.md`](../..
 | `flux-schnell`       | `flux`        | Apache, 4-step                               |
 | `flux2-dev`          | `flux2`       | FP8 mixed                                    |
 | `ideogram4`          | `ideogram4`   | Dual UNET                                    |
-| `sdxl-base`          | `sdxl`        | SDXL 1.0 + optional VAE                      |
+| `sdxl-base`          | `sdxl`        | RealVisXL V5.0 (photoreal, VAE built in)     |
 | `sd15`               | `sd15`        | Classic 512²                                 |
 | `pony-v6`            | `pony`        | Clip skip 2                                  |
 | `qwen-image`         | `qwen-image`  | Text-in-image                                |

@@ -211,6 +211,33 @@ fn every_shipped_blueprint_states_its_license() {
     }
 }
 
+#[test]
+fn sdxl_base_is_realvisxl_with_its_built_in_vae_and_card_settings() {
+    // T07: the id stays `sdxl-base` so saved settings and images keep working.
+    let manifest = load("sdxl-base");
+    assert_eq!(manifest.name, "RealVisXL V5.0");
+    assert_eq!(manifest.arch, "sdxl");
+    let [checkpoint] = manifest.models.as_slice() else {
+        panic!("one checkpoint and no separate VAE: {:?}", manifest.models);
+    };
+    assert_eq!(checkpoint.role, "checkpoint");
+    assert_eq!(checkpoint.filename, "RealVisXL_V5.0_fp16.safetensors");
+    assert!(checkpoint
+        .url
+        .starts_with("https://huggingface.co/SG161222/RealVisXL_V5.0/resolve/"));
+
+    // The card: DPM++ SDE Karras, 30+ steps.
+    let graph = compile_ok("sdxl-base", &manifest, &ui_values(&manifest));
+    let ks = nodes_of_class(&graph, "KSampler")[0];
+    assert_eq!(graph[ks]["inputs"]["sampler_name"], "dpmpp_sde");
+    assert_eq!(graph[ks]["inputs"]["scheduler"], "karras");
+    assert_eq!(graph[ks]["inputs"]["steps"], 30);
+    // The checkpoint's own VAE decodes.
+    assert!(nodes_of_class(&graph, "VAELoader").is_empty());
+    let decode = nodes_of_class(&graph, "VAEDecode")[0];
+    assert_eq!(link_of(&graph, decode, "vae"), Some(("1", 2)));
+}
+
 /// True for one `org/repo` Hugging Face repo id.
 fn is_hf_repo_id(repo: &str) -> bool {
     let parts: Vec<&str> = repo.split('/').collect();

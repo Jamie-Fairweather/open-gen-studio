@@ -22,6 +22,7 @@ export function useGalleryRailProps() {
       onReuseSettings: s.handleReuseGallerySettings,
       onImageToPrompt: s.handleGalleryImageToPrompt,
       openImageToPrompt: s.openImageToPrompt,
+      onUpscale: s.openUpscaleDialog,
       hasMore: s.galleryNext !== null,
       onLoadMore: s.loadMoreGallery,
       filter: s.galleryFilter,

@@ -84,6 +84,13 @@ describe("runningStepLabel", () => {
         { jobId: "r1", step: 2, max: 10 }
       )
     ).toBe("2/10")
+    // An upscale's refine reports steps too.
+    expect(
+      runningStepLabel(
+        [q({ status: "running", kind: "upscale", jobId: "u1" })],
+        { jobId: "u1", step: 3, max: 8 }
+      )
+    ).toBe("3/8")
     expect(
       runningStepLabel(
         [q({ status: "running", kind: "prompt-tool", jobId: "r1" })],

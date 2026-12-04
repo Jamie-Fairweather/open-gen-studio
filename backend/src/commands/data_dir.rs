@@ -92,6 +92,9 @@ fn pause_and_drain(app: &AppHandle, state: &AppState, paused: &mut Paused) -> Re
         WorkerProbe::new("Prompt Tools", || {
             gpu_jobs::running_kind() != Some(JobKind::PromptTool)
         }),
+        WorkerProbe::new("image upscaling", || {
+            gpu_jobs::running_kind() != Some(JobKind::Upscale)
+        }),
         WorkerProbe::new("ComfyUI start-up", || !comfy::start_in_progress()),
     ];
     let drained = relocating::drain(&mut probes, DRAIN_TIMEOUT, DRAIN_POLL);

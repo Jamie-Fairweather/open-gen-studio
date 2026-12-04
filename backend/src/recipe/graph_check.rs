@@ -19,6 +19,7 @@ const NOISE: &str = "NOISE";
 const GUIDER: &str = "GUIDER";
 const SAMPLER: &str = "SAMPLER";
 const SIGMAS: &str = "SIGMAS";
+const MASK: &str = "MASK";
 
 /// A node class: its outputs in slot order, and every link input it takes (name, type).
 /// All listed link inputs are required.
@@ -95,6 +96,7 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
             ],
         ),
         // Images.
+        "LoadImage" => spec(&[IMAGE, MASK], &[]),
         "VAEDecode" => spec(&[IMAGE], &[("samples", LATENT), ("vae", VAE)]),
         "ImageUpscaleWithModel" => spec(
             &[IMAGE],

@@ -38,5 +38,10 @@ export {
 } from "./missing-models"
 export { finishGenerateJob, finishGenerateLane } from "./finish"
 export type { GenerateLaneHost } from "./finish"
-export { gpuLaneHolder, readGenerateLane, viewGenerateLane } from "./lane-state"
+export {
+  gpuLaneHolder,
+  onGenerateLane,
+  readGenerateLane,
+  viewGenerateLane,
+} from "./lane-state"
 export { planGenerateJobUpdate, planGenerateProgress } from "./apply-progress"

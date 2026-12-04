@@ -3,12 +3,14 @@
 
 use crate::blueprints;
 use crate::db::{GalleryItem, Job, JobKind, JobStatus};
-use crate::ipc::{GenerateBatch, GenerateParams, JobHistorySummary};
+use crate::ipc::{GenerateBatch, GenerateParams, JobHistorySummary, UpscaleImageParams};
+use crate::upscale::UpscaleRequest;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use tauri::AppHandle;
 
-/// Short label for a job: the Blueprint name for generate, the tool name for Prompt Tools.
+/// Short label for a job: the Blueprint name for generate, what an Upscale job does, the tool
+/// name for Prompt Tools.
 /// Blueprint names are looked up once per id in `cache`.
 pub fn label_for_job_cached(
     app: &AppHandle,
@@ -31,8 +33,43 @@ pub fn label_for_job_cached(
             }
             "Generate image".into()
         }
+        JobKind::Upscale => UpscaleImageParams::parse(&job.params_json)
+            .map_or("Upscale image", |p| upscale_label(&p.upscale))
+            .into(),
         JobKind::PromptTool => prompt_tool_label(&job.params_json).into(),
     }
+}
+
+/// True when an Upscale job refines with Ultimate SD Upscale after enlarging (SUPIR does its
+/// own refining, so the toggle does nothing for it).
+fn refines(request: &UpscaleRequest) -> bool {
+    request.usdu && !crate::upscale::model_needs_supir(&request.model_id)
+}
+
+/// Label of an Upscale job: whether it only enlarges, or refines too.
+pub fn upscale_label(request: &UpscaleRequest) -> &'static str {
+    if refines(request) {
+        "Upscale + refine"
+    } else {
+        "Upscale image"
+    }
+}
+
+/// Settings line of an Upscale job: the model, and the refine's enlarge when it is on
+/// (`4x UltraSharp · refine 2×`).
+fn upscale_meta(request: &UpscaleRequest) -> Option<String> {
+    let mut parts = Vec::new();
+    parts.extend(crate::upscale::model_name(&request.model_id).map(str::to_string));
+    if refines(request) {
+        // Only 2× or 4× reach the graph (`parse_upscale_opts`).
+        let scale = if request.usdu_scale.unwrap_or(2) >= 4 {
+            4
+        } else {
+            2
+        };
+        parts.push(format!("refine {scale}×"));
+    }
+    meta_line(parts)
 }
 
 /// "Image to Prompt" / "Prompt Enhancer" from a Prompt Tools job's params.
@@ -109,6 +146,15 @@ pub(super) fn summarize_params(
         }
         return (prompt, meta_line(parts));
     }
+    if kind == JobKind::Upscale {
+        let Ok(params) = UpscaleImageParams::parse(params_json) else {
+            return (None, None);
+        };
+        let prompt = Some(params.prompt.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| truncate_prompt(s, 160));
+        return (prompt, upscale_meta(&params.upscale));
+    }
 
     // Prompt tools
     let Ok(v) = serde_json::from_str::<Value>(params_json) else {
@@ -159,7 +205,34 @@ pub fn history_summary(
 ) -> JobHistorySummary {
     match kind {
         JobKind::Generate => generate_history(status, params_json, first_image),
+        JobKind::Upscale => upscale_history(status, params_json, first_image),
         JobKind::PromptTool => prompt_tool_history(params_json),
+    }
+}
+
+/// An Upscale job's prompt and settings. Its source image stands in for a result it never
+/// saved. No size or seed: the stored values are the source's, not the enlarged image's.
+fn upscale_history(
+    status: JobStatus,
+    params_json: &str,
+    first_image: Option<&GalleryItem>,
+) -> JobHistorySummary {
+    let params = UpscaleImageParams::parse(params_json).ok();
+    let image_prompt = first_image
+        .and_then(|item| serde_json::from_str::<Value>(&item.metadata_json).ok())
+        .and_then(|record| record.get("prompt")?.as_str().map(str::to_string));
+    let prompt = image_prompt
+        .or_else(|| params.as_ref().map(|p| p.prompt.clone()))
+        .filter(|s| !s.trim().is_empty());
+    JobHistorySummary {
+        prompt,
+        input_image_path: params
+            .as_ref()
+            .map(|p| p.source_path.clone())
+            .filter(|p| !p.is_empty()),
+        meta_line: params.as_ref().and_then(|p| upscale_meta(&p.upscale)),
+        can_retry: params.is_some() && matches!(status, JobStatus::Failed | JobStatus::Cancelled),
+        ..JobHistorySummary::default()
     }
 }
 
@@ -302,6 +375,63 @@ mod tests {
     }
 
     const GENERATE: &str = r#"{"blueprintId":"b","values":{"prompt":"a red fox","width":832,"height":1216,"seed":42}}"#;
+
+    const UPSCALE: &str = r#"{"sourceId":"g0","sourcePath":"C:/gallery/fox.png","prompt":"a red fox","upscale":{"modelId":"4x-ultrasharp","usdu":true,"usduScale":4}}"#;
+
+    #[test]
+    fn an_upscale_job_says_what_it_runs() {
+        let (prompt, meta) = summarize_params(JobKind::Upscale, UPSCALE);
+        assert_eq!(prompt.as_deref(), Some("a red fox"));
+        assert_eq!(meta.as_deref(), Some("4x UltraSharp · refine 4×"));
+        assert_eq!(generate_batch(JobKind::Upscale, UPSCALE), None);
+
+        let plain = UpscaleRequest {
+            model_id: "4x-ultrasharp".into(),
+            ..UpscaleRequest::default()
+        };
+        assert_eq!(upscale_label(&plain), "Upscale image");
+        assert_eq!(upscale_meta(&plain).as_deref(), Some("4x UltraSharp"));
+        let refine = UpscaleRequest {
+            usdu: true,
+            ..plain.clone()
+        };
+        assert_eq!(upscale_label(&refine), "Upscale + refine");
+        assert_eq!(
+            upscale_meta(&refine).as_deref(),
+            Some("4x UltraSharp · refine 2×")
+        );
+        // SUPIR refines by itself: the toggle changes nothing.
+        let supir = UpscaleRequest {
+            model_id: "supir-v0q".into(),
+            usdu: true,
+            ..UpscaleRequest::default()
+        };
+        assert_eq!(upscale_label(&supir), "Upscale image");
+    }
+
+    #[test]
+    fn an_upscale_shows_its_source_until_it_saves_an_image() {
+        let failed = history_summary(JobKind::Upscale, JobStatus::Failed, UPSCALE, None);
+        assert_eq!(
+            failed,
+            JobHistorySummary {
+                prompt: Some("a red fox".into()),
+                input_image_path: Some("C:/gallery/fox.png".into()),
+                meta_line: Some("4x UltraSharp · refine 4×".into()),
+                can_retry: true,
+                ..JobHistorySummary::default()
+            }
+        );
+        let done = history_summary(
+            JobKind::Upscale,
+            JobStatus::Completed,
+            UPSCALE,
+            Some(&image(r#"{"prompt":"a fox, upscaled"}"#)),
+        );
+        assert_eq!(done.prompt.as_deref(), Some("a fox, upscaled"));
+        assert!(!done.can_retry);
+        assert!(!history_summary(JobKind::Upscale, JobStatus::Failed, "{}", None).can_retry);
+    }
 
     #[test]
     fn a_failed_or_cancelled_generate_shows_its_stored_prompt_and_can_be_retried() {

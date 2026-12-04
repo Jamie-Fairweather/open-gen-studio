@@ -1,10 +1,11 @@
 //! Every shipped Blueprint in `content/blueprints` compiles to a valid graph: as the UI
-//! first opens it, with a LoRA stack, and with each upscaler. Plus the compiler's error
-//! paths (missing model roles, bad manifests, broken LoRA wiring).
+//! first opens it, with a LoRA stack, with each upscaler, and as an upscale-only graph for an
+//! existing image. Plus the compiler's error paths (missing model roles, bad manifests,
+//! broken LoRA wiring).
 
 use super::graph_check::{assert_valid_graph, link_of, node_spec, nodes_of_class};
 use super::lora::{apply_lora_stack, lora_stack};
-use super::{compile, synthetic_controls, RecipeArch};
+use super::{compile, compile_upscale, synthetic_controls, RecipeArch};
 use crate::blueprints::{read_manifest, ManifestFile};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -491,6 +492,109 @@ fn every_shipped_blueprint_compiles_with_each_upscaler_and_loras() {
             }
         }
     }
+}
+
+/// Nodes that make a new image. An upscale-only graph loads one instead.
+const SAMPLING_CLASSES: &[&str] = &[
+    "EmptyLatentImage",
+    "EmptySD3LatentImage",
+    "EmptyFlux2LatentImage",
+    "KSampler",
+    "RandomNoise",
+    "SamplerCustomAdvanced",
+    "VAEDecode",
+];
+
+/// Nodes that start the upscale tail (one per graph).
+const TAIL_CLASSES: &[&str] = &[
+    "ImageUpscaleWithModel",
+    "UltimateSDUpscale",
+    "UltimateSDUpscaleGuider",
+    "SUPIR_Upscale",
+];
+
+#[test]
+fn every_shipped_blueprint_compiles_an_upscale_only_graph() {
+    const SOURCE: &str = "oga_upscale_source.png";
+    for id in shipped_ids() {
+        let manifest = load(&id);
+        for (name, upscale) in upscale_options() {
+            for loras in [false, true] {
+                let label = format!(
+                    "{id} upscale-only + {name}{}",
+                    if loras { " + LoRAs" } else { "" }
+                );
+                if loras && !manifest.capabilities.loras {
+                    continue;
+                }
+                let mut values = ui_values(&manifest);
+                if loras {
+                    values = with_loras(values);
+                }
+                let mut upscale = upscale.clone();
+                upscale["sourceImage"] = json!(SOURCE);
+                values.insert("upscale".into(), upscale);
+                let graph = compile_upscale(Some(&manifest), &values)
+                    .unwrap_or_else(|e| panic!("{label}: {e}"));
+                assert_valid_graph(&label, &graph);
+
+                for class in SAMPLING_CLASSES {
+                    assert!(
+                        nodes_of_class(&graph, class).is_empty(),
+                        "{label}: an upscale-only graph has a {class}"
+                    );
+                }
+                let loaded = nodes_of_class(&graph, "LoadImage");
+                assert_eq!(loaded.len(), 1, "{label}: want one LoadImage");
+                assert_eq!(graph[loaded[0]]["inputs"]["image"], SOURCE, "{label}");
+                let tail: Vec<&str> = TAIL_CLASSES
+                    .iter()
+                    .flat_map(|class| nodes_of_class(&graph, class))
+                    .collect();
+                assert_eq!(tail.len(), 1, "{label}: want one upscale node");
+                assert_eq!(
+                    link_of(&graph, tail[0], "image"),
+                    Some((loaded[0], 0)),
+                    "{label}: the upscale reads the loaded image"
+                );
+
+                if name == "usdu" {
+                    // The refine keeps the Blueprint's (post-LoRA) model and conditioning.
+                    if loras {
+                        assert_lora_chain(&label, &graph);
+                    }
+                } else {
+                    // A plain upscale or SUPIR loads none of the Blueprint's models.
+                    for class in LORA_LOADER_INPUTS {
+                        assert!(nodes_of_class(&graph, class).is_empty(), "{label}: {class}");
+                    }
+                    assert!(nodes_of_class(&graph, "LoraLoader").is_empty(), "{label}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_refine_without_its_blueprint_is_refused_but_a_plain_upscale_runs() {
+    let (_, usdu) = &upscale_options()[1];
+    let mut upscale = usdu.clone();
+    upscale["sourceImage"] = json!("in.png");
+    let values = HashMap::from([("upscale".to_string(), upscale.clone())]);
+    let err = compile_upscale(None, &values).unwrap_err();
+    assert!(err.contains("needs the Blueprint"), "{err}");
+
+    upscale["usdu"] = json!(false);
+    let values = HashMap::from([("upscale".to_string(), upscale)]);
+    let graph = compile_upscale(None, &values).unwrap();
+    assert_valid_graph("plain upscale", &graph);
+    assert_eq!(nodes_of_class(&graph, "ImageUpscaleWithModel").len(), 1);
+
+    // Nothing to load, or no model: nothing to run.
+    let (_, sr) = &upscale_options()[0];
+    let values = HashMap::from([("upscale".to_string(), sr.clone())]);
+    assert!(compile_upscale(None, &values).is_err());
+    assert!(compile_upscale(None, &HashMap::new()).is_err());
 }
 
 #[test]

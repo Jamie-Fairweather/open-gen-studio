@@ -464,6 +464,21 @@ describe("GalleryPanel multi-select", () => {
     fireEvent.click(stars[1]!)
     expect(actions.onFavorite).toHaveBeenLastCalledWith(["g1"], false)
   })
+
+  it("offers Upscale on each tile when the rail can upscale", () => {
+    const items = rows(2)
+    const { rerender } = render(panel(items))
+    expect(screen.queryByRole("button", { name: "Upscale or refine" })).toBe(
+      null
+    )
+
+    const onUpscale = vi.fn()
+    rerender(panel(items, { onUpscale }))
+    const buttons = screen.getAllByRole("button", { name: "Upscale or refine" })
+    expect(buttons).toHaveLength(2)
+    fireEvent.click(buttons[1]!)
+    expect(onUpscale).toHaveBeenCalledWith(items[1])
+  })
 })
 
 describe("GalleryPanel search and filters", () => {

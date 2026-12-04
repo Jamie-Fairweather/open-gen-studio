@@ -4,7 +4,7 @@ use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
 use super::defaults::{cfg_val, manifest_arch_defaults};
-use super::graph::{link_from_input, next_node_id};
+use super::graph::{link_from_input, next_node_id, retain_save_inputs};
 use super::lora::finish_with_loras;
 use super::values::{i64_val, sampler_name, scheduler_name, str_val};
 
@@ -59,6 +59,10 @@ pub(crate) fn usdu_schedule_steps(steps: i64, denoise: f64) -> i64 {
 }
 
 /// Append shared SR / SUPIR / Ultimate SD Upscale after decode; rewire SaveImage.
+///
+/// When the resolved upscale names a source image (an Upscale job), that image is loaded in
+/// the decode's place and every node that no longer feeds the save (the sampler, the empty
+/// latent) is dropped, so the graph only refines the existing image.
 pub(crate) fn finish_with_upscale(
     mut graph: Value,
     values: &HashMap<String, Value>,
@@ -73,58 +77,116 @@ pub(crate) fn finish_with_upscale(
         .as_object_mut()
         .ok_or_else(|| "compile graph is not an object".to_string())?;
 
+    if let Some(source) = &opts.source_image {
+        // Same slot (IMAGE at output 0), so the tail wires up exactly as after a decode.
+        obj.insert(wiring.decode_id.to_string(), load_image_node(source));
+    }
     let image_link = json!([wiring.decode_id, 0]);
-    let first_id = next_node_id(obj, 200);
+    let output_key = insert_tail(obj, values, &opts, image_link, Some((manifest, &wiring)))?;
+    wire_save(obj, wiring.save_id, &output_key)?;
+    if opts.source_image.is_some() {
+        retain_save_inputs(obj);
+    }
 
-    let output_key = if opts.kind == upscale::UpscaleKind::Supir {
-        insert_supir(obj, first_id, values, &opts, image_link)
-    } else {
-        let loader_key = first_id.to_string();
-        obj.insert(
-            loader_key.clone(),
-            json!({
-                "class_type": "UpscaleModelLoader",
-                "inputs": { "model_name": opts.filename }
-            }),
-        );
-        let process_id = next_node_id(obj, first_id + 1);
-        if opts.usdu {
-            insert_usdu(
-                obj,
-                process_id,
-                values,
-                manifest,
-                &opts,
-                &wiring,
-                image_link,
-                &loader_key,
-            )?
-        } else {
-            let process_key = process_id.to_string();
-            obj.insert(
-                process_key.clone(),
-                json!({
-                    "class_type": "ImageUpscaleWithModel",
-                    "inputs": {
-                        "upscale_model": [loader_key, 0],
-                        "image": image_link
-                    }
-                }),
-            );
-            process_key
+    Ok(graph)
+}
+
+/// An Upscale job's graph without a Blueprint: `LoadImage` -> upscale model or SUPIR ->
+/// `SaveImage`. Ultimate SD Upscale samples with a Blueprint's models, so it can't run here.
+pub(crate) fn compile_image_upscale(
+    values: &HashMap<String, Value>,
+    opts: &UpscaleCompileOpts,
+) -> Result<Value, String> {
+    let source = opts
+        .source_image
+        .as_deref()
+        .ok_or_else(|| "no image to upscale".to_string())?;
+    let mut graph = json!({
+        "1": load_image_node(source),
+        "2": {
+            "class_type": "SaveImage",
+            "inputs": { "filename_prefix": "upscale", "images": ["1", 0] }
         }
-    };
+    });
+    let obj = graph
+        .as_object_mut()
+        .ok_or_else(|| "upscale graph is not an object".to_string())?;
+    let output_key = insert_tail(obj, values, opts, json!(["1", 0]), None)?;
+    wire_save(obj, "2", &output_key)?;
+    Ok(graph)
+}
 
+/// ComfyUI's `LoadImage` for `filename` in its `input` folder.
+fn load_image_node(filename: &str) -> Value {
+    json!({
+        "class_type": "LoadImage",
+        "inputs": { "image": filename }
+    })
+}
+
+/// Insert the upscale nodes that read `image_link` and return the key of the node whose
+/// output 0 is the finished image. `recipe` is the Blueprint and its wiring, which only
+/// Ultimate SD Upscale needs.
+fn insert_tail(
+    obj: &mut Map<String, Value>,
+    values: &HashMap<String, Value>,
+    opts: &UpscaleCompileOpts,
+    image_link: Value,
+    recipe: Option<(&ManifestFile, &UpscaleWiring)>,
+) -> Result<String, String> {
+    let first_id = next_node_id(obj, 200);
+    if opts.kind == upscale::UpscaleKind::Supir {
+        return Ok(insert_supir(obj, first_id, values, opts, image_link));
+    }
+    let loader_key = first_id.to_string();
+    obj.insert(
+        loader_key.clone(),
+        json!({
+            "class_type": "UpscaleModelLoader",
+            "inputs": { "model_name": opts.filename }
+        }),
+    );
+    let process_id = next_node_id(obj, first_id + 1);
+    if opts.usdu {
+        let (manifest, wiring) = recipe.ok_or_else(|| {
+            "Ultimate SD Upscale needs the Blueprint that made the image".to_string()
+        })?;
+        return insert_usdu(
+            obj,
+            process_id,
+            values,
+            manifest,
+            opts,
+            wiring,
+            image_link,
+            &loader_key,
+        );
+    }
+    let process_key = process_id.to_string();
+    obj.insert(
+        process_key.clone(),
+        json!({
+            "class_type": "ImageUpscaleWithModel",
+            "inputs": {
+                "upscale_model": [loader_key, 0],
+                "image": image_link
+            }
+        }),
+    );
+    Ok(process_key)
+}
+
+/// Point the `SaveImage` at `save_id` at `output_key`'s image.
+fn wire_save(obj: &mut Map<String, Value>, save_id: &str, output_key: &str) -> Result<(), String> {
     let save = obj
-        .get_mut(wiring.save_id)
-        .ok_or_else(|| format!("missing SaveImage node {}", wiring.save_id))?;
+        .get_mut(save_id)
+        .ok_or_else(|| format!("missing SaveImage node {save_id}"))?;
     let inputs = save
         .get_mut("inputs")
         .and_then(|v| v.as_object_mut())
-        .ok_or_else(|| format!("SaveImage {} missing inputs", wiring.save_id))?;
+        .ok_or_else(|| format!("SaveImage {save_id} missing inputs"))?;
     inputs.insert("images".into(), json!([output_key, 0]));
-
-    Ok(graph)
+    Ok(())
 }
 
 /// Insert `SUPIR_Upscale` at `id`; returns its key.

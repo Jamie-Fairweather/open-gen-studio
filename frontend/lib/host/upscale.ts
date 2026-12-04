@@ -1,6 +1,6 @@
 import { archDefaults } from "@/lib/arch"
 import { commands } from "@/lib/generated/bindings"
-import type { UpscaleModelInfo } from "./types"
+import type { Job, UpscaleModelInfo, UpscaleRequest } from "./types"
 
 /** Default USDU steps for an arch, from the Rust stock table (turbo archs refine in fewer). */
 export function defaultUsduSteps(arch?: string | null): number {
@@ -20,4 +20,17 @@ export async function listUpscalers(): Promise<UpscaleModelInfo[]> {
 /** Whether the USDU custom node is installed and pinned via `usdu_node_ready`. */
 export async function usduNodeReady(): Promise<boolean> {
   return commands.usduNodeReady()
+}
+
+/**
+ * Queue an Upscale job for gallery image `id` via `upscale_gallery_image`: enlarge it
+ * (and refine it with Ultimate SD Upscale when `upscale.usdu` is on) without generating
+ * it again. The result lands as a new gallery image. Rejects, with the reason, when the
+ * model or the Blueprint a refine needs is missing.
+ */
+export async function upscaleGalleryImage(
+  id: string,
+  upscale: UpscaleRequest
+): Promise<Job> {
+  return commands.upscaleGalleryImage(id, upscale)
 }

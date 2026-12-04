@@ -1,4 +1,4 @@
-//! The job runner: runs one GPU job for the worker (generate or Prompt Tools) and records how
+//! The job runner: runs one GPU job for the worker (generate, upscale or Prompt Tools) and records how
 //! it ended. A panic is caught here and always ends the running job as failed, so it can't
 //! kill the worker or leave the job "running".
 
@@ -9,7 +9,9 @@ use crate::db::JobKind;
 use crate::db::{Db, Job, JobStatus, Transition};
 use crate::download;
 use crate::generate::{self, GenerateOutput};
-use crate::ipc::{GenerateParams, JobProgress, JobStage, JobStopRequest, JobUpdated};
+use crate::ipc::{
+    GenerateParams, JobProgress, JobStage, JobStopRequest, JobUpdated, UpscaleImageParams,
+};
 use crate::prompt_tools::{self, PromptToolResult, RunImageToPromptArgs, RunPromptEnhanceArgs};
 use serde_json::Value;
 use std::any::Any;
@@ -20,7 +22,8 @@ use tauri_specta::Event;
 
 /// What a finished run produced.
 pub(super) enum JobOutput {
-    /// Generate: the gallery rows it saved (and a note when part of the batch is missing).
+    /// Generate or upscale: the gallery rows it saved (and a note when part of a batch is
+    /// missing).
     Images(GenerateOutput),
     /// Prompt Tools: the prompt it wrote.
     Prompt(PromptToolResult),
@@ -152,7 +155,7 @@ pub(super) fn run(app: &AppHandle, job: &Job, cancel: &CancelToken) {
     };
     let ending = ending(result, cancel.request());
     finish(app, job, ending);
-    if job.kind == JobKind::Generate {
+    if matches!(job.kind, JobKind::Generate | JobKind::Upscale) {
         generate::cleanup_job_previews(app, &job.id);
     }
 }
@@ -172,6 +175,19 @@ fn dispatch(app: &AppHandle, job: &Job, cancel: &CancelToken) -> Result<JobOutpu
                 &params.blueprint_id,
                 params.values.0,
                 params.batch.as_ref(),
+                &runtime,
+            )
+            .map(JobOutput::Images)
+        }
+        JobKind::Upscale => {
+            let params = UpscaleImageParams::parse(&job.params_json)?;
+            generate::run_upscale(
+                app,
+                &state.db,
+                &state.processes,
+                cancel,
+                job,
+                &params,
                 &runtime,
             )
             .map(JobOutput::Images)

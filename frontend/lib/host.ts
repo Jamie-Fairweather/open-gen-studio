@@ -243,5 +243,6 @@ export {
   defaultUsduSteps,
   defaultUsduDenoise,
   listUpscalers,
+  upscaleGalleryImage,
   usduNodeReady,
 } from "./host/upscale"

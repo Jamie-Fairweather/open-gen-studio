@@ -99,4 +99,7 @@ pub struct UpscaleCompileOpts {
     pub usdu_scale: Option<u32>,
     pub usdu_steps: Option<i64>,
     pub usdu_denoise: Option<f64>,
+    /// An Upscale job's input: the image (a file in ComfyUI's `input` folder) the tail
+    /// enlarges instead of a freshly sampled one. `None` on a generate.
+    pub source_image: Option<String>,
 }

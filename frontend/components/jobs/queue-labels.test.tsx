@@ -29,6 +29,7 @@ describe("queue-labels", () => {
   it("kindLabel covers known and unknown kinds", () => {
     expect(kindLabel("generate")).toBe("Generate")
     expect(kindLabel("prompt-tool")).toBe("Prompt Tools")
+    expect(kindLabel("upscale")).toBe("Upscale")
     expect(kindLabel("other")).toBe("other")
   })
 
@@ -83,6 +84,8 @@ describe("queue-labels", () => {
     expect(container.querySelector("svg")).toBeTruthy()
     rerender(<KindGlyph kind="prompt-tool" />)
     expect(container.querySelector("svg")).toBeTruthy()
+    rerender(<KindGlyph kind="upscale" />)
+    expect(container.querySelector("svg.lucide-scaling")).toBeTruthy()
     expect(screen.queryByRole("img")).toBeNull()
   })
 })

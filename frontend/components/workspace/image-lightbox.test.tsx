@@ -509,10 +509,34 @@ describe("ImageLightbox info panel and actions", () => {
     expect(onOpenChange).not.toHaveBeenCalled()
   })
 
-  it("offers no Reuse or Delete without the actions", async () => {
+  it("hands the image to Upscale and closes", async () => {
+    const onOpenChange = vi.fn()
+    const onUpscale = vi.fn()
+    render(
+      <ImageLightbox
+        open
+        onOpenChange={onOpenChange}
+        src="/a.png"
+        info={info}
+        onUpscale={onUpscale}
+      />
+    )
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Upscale or refine" })
+    )
+    expect(onUpscale).toHaveBeenCalledTimes(1)
+    expect(onOpenChange).toHaveBeenLastCalledWith(false)
+  })
+
+  it("offers no Reuse, Upscale or Delete without the actions", async () => {
     render(<ImageLightbox open onOpenChange={vi.fn()} src="/a.png" />)
     await screen.findByAltText("Generated image")
-    for (const name of ["Reuse prompt", "Reuse all settings", "Delete image"]) {
+    for (const name of [
+      "Reuse prompt",
+      "Reuse all settings",
+      "Upscale or refine",
+      "Delete image",
+    ]) {
       expect(screen.queryByRole("button", { name })).toBeNull()
     }
   })

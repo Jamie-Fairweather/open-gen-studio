@@ -224,6 +224,7 @@ export function MediaWorkspace() {
             onReusePrompt={gallery.onReusePrompt}
             onReuseSettings={gallery.onReuseSettings}
             onImageToPrompt={gallery.onImageToPrompt}
+            onUpscale={studioTab === "image" ? gallery.onUpscale : undefined}
             hasMore={gallery.hasMore}
             onLoadMore={gallery.onLoadMore}
             filter={gallery.filter}
@@ -265,6 +266,11 @@ export function MediaWorkspace() {
           onImageToPrompt={
             stageItem
               ? () => gallery.openImageToPrompt({ imagePath: stageItem.path })
+              : undefined
+          }
+          onUpscale={
+            stageItem && studioTab === "image"
+              ? () => gallery.onUpscale(stageItem)
               : undefined
           }
           info={stageRecipe ? imageInfo(stageRecipe, advanced.loraPacks) : null}

@@ -95,6 +95,25 @@ pub fn resolve_for_generate(
     Ok(())
 }
 
+/// Key of the resolved `values.upscale` that names an Upscale job's input image.
+const SOURCE_IMAGE_KEY: &str = "sourceImage";
+
+/// Make the resolved `values.upscale` enlarge `filename` (an image in ComfyUI's `input`
+/// folder) instead of a sampled image. Only an Upscale job calls this, after
+/// [`resolve_for_generate`]; a generate's request can't carry it, because resolving rebuilds
+/// `values.upscale` from [`UpscaleRequest`].
+///
+/// # Errors
+/// When `values.upscale` is missing or not an object (not resolved yet).
+pub fn set_source_image(values: &mut HashMap<String, Value>, filename: &str) -> Result<(), String> {
+    let upscale = values
+        .get_mut("upscale")
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| "no upscale settings to run".to_string())?;
+    upscale.insert(SOURCE_IMAGE_KEY.into(), json!(filename));
+    Ok(())
+}
+
 /// Read resolved upscale options from compile values (after resolve_for_generate).
 pub fn parse_upscale_opts(values: &HashMap<String, Value>) -> Option<UpscaleCompileOpts> {
     let obj = values.get("upscale")?.as_object()?;
@@ -131,6 +150,11 @@ pub fn parse_upscale_opts(values: &HashMap<String, Value>) -> Option<UpscaleComp
         .get("usduDenoise")
         .and_then(|v| v.as_f64())
         .map(|n| n.clamp(0.05, 0.75));
+    let source_image = obj
+        .get(SOURCE_IMAGE_KEY)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     Some(UpscaleCompileOpts {
         filename,
         scale,
@@ -140,6 +164,7 @@ pub fn parse_upscale_opts(values: &HashMap<String, Value>) -> Option<UpscaleComp
         usdu_scale,
         usdu_steps,
         usdu_denoise,
+        source_image,
     })
 }
 
@@ -177,6 +202,21 @@ mod tests {
         let err = requested_model(&json!({ "modelId": "gone" })).unwrap_err();
         assert!(err.contains("Unknown upscale model"), "{err}");
         assert!(requested_model(&json!("4x-ultrasharp")).is_err());
+    }
+
+    #[test]
+    fn an_upscale_jobs_source_image_reaches_the_compile_options() {
+        let mut values = HashMap::from([(
+            "upscale".to_string(),
+            json!({ "filename": "4x.pth", "scale": 4, "kind": "sr" }),
+        )]);
+        assert_eq!(parse_upscale_opts(&values).unwrap().source_image, None);
+        set_source_image(&mut values, "oga_upscale_1.png").unwrap();
+        let opts = parse_upscale_opts(&values).unwrap();
+        assert_eq!(opts.source_image.as_deref(), Some("oga_upscale_1.png"));
+        assert_eq!(opts.filename, "4x.pth");
+        // Nothing resolved to point at.
+        assert!(set_source_image(&mut HashMap::new(), "a.png").is_err());
     }
 
     #[test]

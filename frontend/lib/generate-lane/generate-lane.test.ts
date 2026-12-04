@@ -2,7 +2,12 @@ import { describe, expect, it, vi } from "vitest"
 import type { JobQueueItem } from "@/lib/host"
 import { planGenerateJobUpdate, planGenerateProgress } from "./apply-progress"
 import { finishGenerateJob, finishGenerateLane } from "./finish"
-import { gpuLaneHolder, readGenerateLane, viewGenerateLane } from "./lane-state"
+import {
+  gpuLaneHolder,
+  onGenerateLane,
+  readGenerateLane,
+  viewGenerateLane,
+} from "./lane-state"
 import { planGenerateLane } from "./plan-lane"
 import { planGenerateSubmit } from "./plan-submit"
 
@@ -213,6 +218,63 @@ describe("readGenerateLane", () => {
       ])
     ).toEqual({ state: "idle", jobId: null })
     expect(readGenerateLane([])).toEqual({ state: "idle", jobId: null })
+  })
+})
+
+describe("an upscale of a gallery image", () => {
+  it("runs on the generate lane, like a generate", () => {
+    expect(onGenerateLane("generate")).toBe(true)
+    expect(onGenerateLane("upscale")).toBe(true)
+    expect(onGenerateLane("prompt-tool")).toBe(false)
+
+    const upscale = item({ jobId: "u", kind: "upscale", status: "running" })
+    expect(readGenerateLane([upscale])).toEqual({
+      state: "running",
+      jobId: "u",
+    })
+    expect(
+      readGenerateLane([
+        item({ jobId: "u", kind: "upscale", status: "paused" }),
+      ])
+    ).toEqual({ state: "paused", jobId: "u" })
+    expect(readGenerateLane([item({ jobId: "u", kind: "upscale" })])).toEqual({
+      state: "queued",
+      jobId: null,
+    })
+    expect(
+      viewGenerateLane({
+        queue: [upscale],
+        genStep: { jobId: "u", step: 3, max: 8 },
+        genStatus: { jobId: "u", message: "Upscaling…" },
+      })
+    ).toEqual({ state: "running", message: "Upscaling…", step: 3, max: 8 })
+  })
+
+  it("keeps the live preview while an upscale still waits, and finishes like a generate", () => {
+    expect(
+      finishGenerateLane({
+        jobId: "g",
+        queue: [
+          item({ jobId: "g", kind: "generate" }),
+          item({ jobId: "u", kind: "upscale" }),
+        ],
+      }).clearPreview
+    ).toBe(false)
+    expect(
+      planGenerateJobUpdate({
+        id: "u",
+        kind: "upscale",
+        status: "failed",
+        error: "Download 4x UltraSharp first",
+      })
+    ).toEqual({
+      action: "finish",
+      notify: "failed",
+      message: "Download 4x UltraSharp first",
+    })
+    expect(
+      planGenerateJobUpdate({ id: "u", kind: "upscale", status: "completed" })
+    ).toEqual({ action: "finish", notify: null })
   })
 })
 

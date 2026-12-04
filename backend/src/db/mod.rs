@@ -7,6 +7,10 @@ mod runtimes;
 mod settings;
 mod types;
 
+/// Throwaway job DBs for other modules' tests.
+#[cfg(test)]
+pub(crate) use jobs::tests as job_tests;
+pub use jobs::Transition;
 pub use path_rewrite::{remap_gallery_file, rewrite_data_root_paths_at};
 
 use rusqlite::Connection;
@@ -15,8 +19,8 @@ use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub use types::{
-    DownloadJobRow, DownloadStepRow, GalleryItem, Job, RuntimeInstall, RuntimeInstallState,
-    RuntimeStatus,
+    DownloadJobRow, DownloadStepRow, GalleryItem, Job, JobStatus, RuntimeInstall,
+    RuntimeInstallState, RuntimeStatus,
 };
 
 pub struct Db {

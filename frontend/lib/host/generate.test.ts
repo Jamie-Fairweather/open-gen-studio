@@ -2,8 +2,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const commands = vi.hoisted(() => ({
   listJobs: vi.fn(async () => []),
-  createJob: vi.fn(async () => ({ id: "j1" })),
-  updateJobStatus: vi.fn(async () => ({ id: "j1" })),
   generateImage: vi.fn(async () => ({ id: "j1" })),
   cancelJob: vi.fn(async () => ({ id: "j1" })),
   listJobQueue: vi.fn(async () => ({ items: [] })),
@@ -23,7 +21,6 @@ import {
   cancelJob,
   clearJobHistory,
   clearJobQueue,
-  createJob,
   deleteJobHistoryItem,
   freeComfyVram,
   generateImage,
@@ -33,7 +30,6 @@ import {
   pauseJob,
   reorderJobQueue,
   resumeJob,
-  updateJobStatus,
 } from "./generate"
 
 beforeEach(() => {
@@ -41,22 +37,8 @@ beforeEach(() => {
 })
 
 describe("generate host wrappers", () => {
-  it("delegates job queue APIs with nullish defaults", async () => {
+  it("delegates job queue APIs", async () => {
     await listJobs()
-    await createJob("gen")
-    expect(commands.createJob).toHaveBeenCalledWith("gen", null)
-    await createJob("gen", "{}")
-    expect(commands.createJob).toHaveBeenCalledWith("gen", "{}")
-
-    await updateJobStatus("j1", "failed")
-    expect(commands.updateJobStatus).toHaveBeenCalledWith("j1", "failed", null)
-    await updateJobStatus("j1", "failed", "boom")
-    expect(commands.updateJobStatus).toHaveBeenCalledWith(
-      "j1",
-      "failed",
-      "boom"
-    )
-
     await generateImage("bp1", { seed: 1 })
     await cancelJob("j1")
     await listJobQueue()

@@ -179,8 +179,6 @@ export {
 
 export {
   listJobs,
-  createJob,
-  updateJobStatus,
   generateImage,
   cancelJob,
   listJobQueue,

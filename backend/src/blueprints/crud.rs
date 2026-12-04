@@ -14,8 +14,8 @@ use super::types::{
 };
 
 /// Blueprint detail from disk. Never touches the network: a model's gated flag comes from the
-/// manifest or from earlier probes (cached), because this runs while queueing a generate, at
-/// launch (job rehydrate) and for history labels.
+/// manifest or from earlier probes (cached), because this runs while queueing a generate, for
+/// GPU queue chip labels and for history labels.
 pub fn get_detail(app: &AppHandle, blueprint_id: &str) -> Result<BlueprintDetail, String> {
     let models_root = comfy::models_dir(app)?;
     let (dir, manifest) = load_manifest(app, blueprint_id)?;

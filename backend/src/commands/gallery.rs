@@ -191,7 +191,7 @@ pub fn delete_gallery_item(
     if let Some(item) = item {
         if item.job_id.is_some() {
             // The job's history entry lists its images, so it changed either way.
-            let _ = app.emit("jobs://history", true);
+            crate::gpu_jobs::emit_history_changed(&app);
         }
         // Notify UI before disk I/O so deletes feel instant.
         let _ = app.emit("gallery://deleted", &id);

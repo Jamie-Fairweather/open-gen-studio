@@ -209,7 +209,17 @@ export function HistoryDetail({ item }: { item: JobHistoryItem }) {
         </div>
 
         {item.error ? (
-          <p className="text-xs text-destructive">{item.error}</p>
+          // A completed Job with an error is a batch where only some images were saved.
+          <p
+            className={cn(
+              "text-xs",
+              item.status === "completed"
+                ? "text-warning-foreground"
+                : "text-destructive"
+            )}
+          >
+            {item.error}
+          </p>
         ) : null}
 
         {thumb && (canCopyPrompt || canReuseSettings) ? (

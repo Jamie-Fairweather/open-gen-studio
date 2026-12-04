@@ -1,22 +1,32 @@
 use crate::generate::types::ComfyImageRef;
+use reqwest::blocking::Client;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
+/// One HTTP client for every call to our local ComfyUI. A blocking reqwest client owns a
+/// runtime thread and a connection pool, so building one per request (every `/history` poll)
+/// wasted both. Each request sets its own timeout.
+pub(crate) fn comfy_client() -> Result<&'static Client, String> {
+    static CLIENT: OnceLock<Result<Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| Client::builder().build().map_err(|e| e.to_string()))
+        .as_ref()
+        .map_err(|e| format!("could not create the ComfyUI HTTP client: {e}"))
+}
+
 pub fn queue_prompt(port: u16, workflow: &Value, client_id: &str) -> Result<String, String> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(120))
-        .build()
-        .map_err(|e| e.to_string())?;
     let body = json!({
         "prompt": workflow,
         "client_id": client_id,
     });
     let url = format!("http://127.0.0.1:{port}/prompt");
-    let res = client
+    let res = comfy_client()?
         .post(&url)
+        .timeout(Duration::from_secs(120))
         .json(&body)
         .send()
         .map_err(|e| e.to_string())?;
@@ -36,28 +46,63 @@ pub fn queue_prompt(port: u16, workflow: &Value, client_id: &str) -> Result<Stri
         .ok_or_else(|| format!("Comfy /prompt response missing prompt_id: {text}"))
 }
 
+/// Stop whatever ComfyUI is running right now (`POST /interrupt` with no prompt id).
 pub fn interrupt(port: u16) -> Result<(), String> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .map_err(|e| e.to_string())?;
     let url = format!("http://127.0.0.1:{port}/interrupt");
-    let res = client.post(&url).send().map_err(|e| e.to_string())?;
+    let res = comfy_client()?
+        .post(&url)
+        .timeout(Duration::from_secs(10))
+        .send()
+        .map_err(|e| e.to_string())?;
     if !res.status().is_success() {
         return Err(format!("Comfy /interrupt failed: HTTP {}", res.status()));
     }
     Ok(())
 }
 
+/// Take one prompt off ComfyUI after we gave up on it: drop it from the waiting queue, then
+/// stop it if it is the one running. Without this a timed-out or failed job keeps the GPU, the
+/// next job sits at 0%, and its images pile up in `ComfyUI/output`.
+///
+/// Delete comes first: interrupting first could let a still-waiting prompt start in between.
+/// `/interrupt` with a `prompt_id` only stops that prompt, so another job is never hit.
+pub fn cancel_prompt(port: u16, prompt_id: &str) -> Result<(), String> {
+    let client = comfy_client()?;
+    let deleted = client
+        .post(format!("http://127.0.0.1:{port}/queue"))
+        .timeout(Duration::from_secs(10))
+        .json(&json!({ "delete": [prompt_id] }))
+        .send()
+        .map_err(|e| format!("Comfy /queue delete failed: {e}"))
+        .and_then(|res| {
+            if res.status().is_success() {
+                Ok(())
+            } else {
+                Err(format!("Comfy /queue delete failed: HTTP {}", res.status()))
+            }
+        });
+    let interrupted = client
+        .post(format!("http://127.0.0.1:{port}/interrupt"))
+        .timeout(Duration::from_secs(10))
+        .json(&json!({ "prompt_id": prompt_id }))
+        .send()
+        .map_err(|e| format!("Comfy /interrupt failed: {e}"))
+        .and_then(|res| {
+            if res.status().is_success() {
+                Ok(())
+            } else {
+                Err(format!("Comfy /interrupt failed: HTTP {}", res.status()))
+            }
+        });
+    deleted.and(interrupted)
+}
+
 /// Ask ComfyUI to unload models and free VRAM (`POST /free`).
 pub fn free_vram(port: u16) -> Result<(), String> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(60))
-        .build()
-        .map_err(|e| e.to_string())?;
     let url = format!("http://127.0.0.1:{port}/free");
-    let res = client
+    let res = comfy_client()?
         .post(&url)
+        .timeout(Duration::from_secs(60))
         .json(&json!({
             "unload_models": true,
             "free_memory": true,
@@ -70,21 +115,24 @@ pub fn free_vram(port: u16) -> Result<(), String> {
     Ok(())
 }
 
+/// Download one output through `/view` into `dest`. The bytes go to a `.part` file first and
+/// are renamed into place only when complete, so a dropped connection never leaves a truncated
+/// image under the final name.
 pub fn download_view(port: u16, image: &ComfyImageRef, dest: &PathBuf) -> Result<(), String> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(120))
-        .build()
-        .map_err(|e| e.to_string())?;
     let url = format!(
         "http://127.0.0.1:{port}/view?filename={}&subfolder={}&type={}",
         urlencoding_filename(&image.filename),
         urlencoding_filename(&image.subfolder),
         urlencoding_filename(&image.image_type),
     );
-    let mut res = client.get(&url).send().map_err(|e| e.to_string())?;
+    let mut res = comfy_client()?
+        .get(&url)
+        .timeout(Duration::from_secs(120))
+        .send()
+        .map_err(|e| e.to_string())?;
     if !res.status().is_success() {
         return Err(format!(
             "Comfy /view failed for {}: HTTP {}",
@@ -92,10 +140,54 @@ pub fn download_view(port: u16, image: &ComfyImageRef, dest: &PathBuf) -> Result
             res.status()
         ));
     }
-    let mut file = fs::File::create(dest).map_err(|e| e.to_string())?;
-    std::io::copy(&mut res, &mut file).map_err(|e| e.to_string())?;
-    file.flush().map_err(|e| e.to_string())?;
-    Ok(())
+    let expected = res.content_length();
+    write_then_rename(dest, |file| {
+        let written = std::io::copy(&mut res, file).map_err(|e| e.to_string())?;
+        if let Some(expected) = expected {
+            if written != expected {
+                return Err(format!(
+                    "Comfy /view for {} stopped early ({written} of {expected} bytes)",
+                    image.filename
+                ));
+            }
+        }
+        if written == 0 {
+            return Err(format!(
+                "Comfy /view returned an empty file for {}",
+                image.filename
+            ));
+        }
+        // This is the gallery copy we keep after deleting Comfy's: make it durable.
+        file.sync_all().map_err(|e| e.to_string())
+    })
+}
+
+/// `name.png` → `name.png.part` beside it.
+fn part_path(dest: &Path) -> PathBuf {
+    let mut name = dest.file_name().unwrap_or_default().to_os_string();
+    name.push(".part");
+    dest.with_file_name(name)
+}
+
+/// Write `dest` through a `.part` file: `fill` writes the bytes, and only when it succeeds and
+/// the data is flushed is the file renamed to `dest`. On any failure the `.part` file is removed
+/// and `dest` is left untouched.
+pub(crate) fn write_then_rename(
+    dest: &Path,
+    fill: impl FnOnce(&mut fs::File) -> Result<(), String>,
+) -> Result<(), String> {
+    let part = part_path(dest);
+    let result = (|| {
+        let mut file = fs::File::create(&part).map_err(|e| e.to_string())?;
+        fill(&mut file)?;
+        file.flush().map_err(|e| e.to_string())?;
+        drop(file);
+        fs::rename(&part, dest).map_err(|e| e.to_string())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&part);
+    }
+    result
 }
 
 fn urlencoding_filename(s: &str) -> String {
@@ -104,4 +196,52 @@ fn urlencoding_filename(s: &str) -> String {
         .replace('&', "%26")
         .replace('?', "%3F")
         .replace('#', "%23")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use uuid::Uuid;
+
+    fn temp_dir() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ogs-api-{}", Uuid::new_v4().simple()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_finished_download_lands_under_the_final_name_only() {
+        let dir = temp_dir();
+        let dest = dir.join("krea2_00001_.png");
+        write_then_rename(&dest, |f| f.write_all(b"png").map_err(|e| e.to_string())).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"png");
+        assert!(!part_path(&dest).exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_download_leaves_no_file_behind() {
+        let dir = temp_dir();
+        let dest = dir.join("krea2_00001_.png");
+        let err = write_then_rename(&dest, |f| {
+            f.write_all(b"half").map_err(|e| e.to_string())?;
+            Err("connection dropped".into())
+        })
+        .unwrap_err();
+        assert_eq!(err, "connection dropped");
+        assert!(!dest.exists());
+        assert!(!part_path(&dest).exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_part_file_sits_beside_the_image() {
+        let dest = Path::new("gallery").join("2026-12-04").join("x_00001_.png");
+        assert_eq!(
+            part_path(&dest),
+            Path::new("gallery")
+                .join("2026-12-04")
+                .join("x_00001_.png.part")
+        );
+    }
 }

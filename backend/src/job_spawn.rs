@@ -4,7 +4,7 @@ use crate::blueprints;
 use crate::comfy;
 use crate::comfy_queue;
 use crate::commands::AppState;
-use crate::db::{GalleryItem, Job, RuntimeInstall};
+use crate::db::{Job, RuntimeInstall};
 use crate::generate;
 use crate::job_workers::JobWorkerKind;
 use crate::prompt_tools::{self, RunImageToPromptArgs, RunPromptEnhanceArgs};
@@ -322,13 +322,16 @@ pub fn finish_generate_job(
     app: &AppHandle,
     state: &AppState,
     job: &Job,
-    result: Result<Vec<GalleryItem>, String>,
+    result: Result<generate::GenerateOutput, String>,
 ) {
     let was_paused = matches!(&result, Err(e) if e == "paused");
     let updated = match result {
-        Ok(_) => {
+        Ok(output) => {
+            log::info!("job {} saved {} image(s)", job.id, output.items.len());
             if let Ok(db) = state.db.lock() {
-                db.update_job_status(&job.id, "completed", None).ok()
+                // A partly saved batch is still a completed job; its note says what is missing.
+                db.update_job_status(&job.id, "completed", output.warning.as_deref())
+                    .ok()
             } else {
                 None
             }

@@ -11,6 +11,7 @@ import {
   planGenerateProgress,
 } from "@/lib/generate-lane"
 import {
+  notify,
   notifyError,
   notifyInfo,
   notifyProgress,
@@ -37,6 +38,13 @@ export function registerJobListeners(
     finishGenerateJob(getStore, job.id)
     if (plan.notify === "failed") {
       notifyError(plan.message, "Generation failed")
+    }
+    if (plan.notify === "partial") {
+      notify({
+        title: "Some images were not saved",
+        description: plan.message,
+        type: "warning",
+      })
     }
     if (plan.notify === "cancelled") {
       notifyInfo("Cancelled", "Generation was cancelled", "job")

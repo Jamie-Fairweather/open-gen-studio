@@ -1,31 +1,102 @@
 use crate::blueprints::{BlueprintControl, ManifestFile};
 use crate::recipe::defaults::{guidance_default, manifest_arch_defaults};
+use crate::recipe::values::value_f64;
 use serde_json::{json, Map, Value};
+use std::collections::HashMap;
+
+/// Largest seed: JavaScript's `Number.MAX_SAFE_INTEGER`, so a seed survives the trip
+/// through the UI and gallery metadata exactly (a bigger one would round, or wrap
+/// negative as an `i64`).
+pub(crate) const SEED_MAX: u64 = 9_007_199_254_740_991;
+
+/// A Blueprint whose default steps are at most this samples in a few steps (turbo,
+/// Schnell, distilled); its Steps slider stops at [`FEW_STEP_MAX`].
+const FEW_STEP_DEFAULT: f64 = 10.0;
+/// Most steps a few-step Blueprint offers: more only burns the image.
+const FEW_STEP_MAX: f64 = 16.0;
+/// A Blueprint whose default CFG is at most this is distilled to sample near CFG 1;
+/// its CFG slider stops at [`LOW_CFG_MAX`].
+const LOW_CFG_DEFAULT: f64 = 2.0;
+/// Highest CFG a low-CFG Blueprint offers.
+const LOW_CFG_MAX: f64 = 10.0;
+
+/// The range of one number control.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct NumberRange {
+    pub min: f64,
+    pub max: f64,
+    pub step: f64,
+    pub integer: bool,
+}
+
+impl NumberRange {
+    const fn whole(min: f64, max: f64, step: f64) -> Self {
+        Self {
+            min,
+            max,
+            step,
+            integer: true,
+        }
+    }
+
+    const fn decimal(min: f64, max: f64) -> Self {
+        Self {
+            min,
+            max,
+            step: 0.1,
+            integer: false,
+        }
+    }
+
+    /// Widen the range so the Blueprint's own default always fits.
+    fn including(self, default: f64) -> Self {
+        Self {
+            min: self.min.min(default),
+            max: self.max.max(default),
+            ..self
+        }
+    }
+}
+
+/// The range of the synthetic number control `id` for a Blueprint whose default is
+/// `default`; `None` for an id that is not a number control. Steps and CFG follow the
+/// model: a few-step or low-CFG Blueprint gets a short slider, a slow one a long one.
+pub(crate) fn number_range(id: &str, default: f64) -> Option<NumberRange> {
+    let range = match id {
+        "seed" => NumberRange::whole(0.0, SEED_MAX as f64, 1.0),
+        // ComfyUI latents are multiples of 8, up to its `MAX_RESOLUTION`.
+        "width" | "height" => NumberRange::whole(64.0, 16_384.0, 8.0),
+        "steps" => {
+            let max = if default <= FEW_STEP_DEFAULT {
+                FEW_STEP_MAX
+            } else {
+                (default * 2.0).max(50.0)
+            };
+            NumberRange::whole(1.0, max, 1.0)
+        }
+        // CFG 1 already skips the negative; below it only weakens the prompt.
+        "cfg" => NumberRange::decimal(
+            1.0,
+            if default <= LOW_CFG_DEFAULT {
+                LOW_CFG_MAX
+            } else {
+                20.0
+            },
+        ),
+        "guidance" => NumberRange::decimal(1.0, 10.0),
+        _ => return None,
+    };
+    Some(range.including(default))
+}
 
 /// UI controls for a recipe when the manifest omits `controls[]`.
 pub fn synthetic_controls(manifest: &ManifestFile) -> Vec<BlueprintControl> {
     let caps = &manifest.capabilities;
     let defaults = &manifest.defaults;
     let stock = manifest_arch_defaults(manifest);
-    let mut out = vec![BlueprintControl {
-        id: "prompt".into(),
-        control_type: "textarea".into(),
-        node_id: String::new(),
-        input: String::new(),
-        label: "Prompt".into(),
-        group: "prompt".into(),
-        default: None,
-    }];
+    let mut out = vec![text_control("prompt", "Prompt", None)];
     if caps.negative {
-        out.push(BlueprintControl {
-            id: "negative".into(),
-            control_type: "textarea".into(),
-            node_id: String::new(),
-            input: String::new(),
-            label: "Negative prompt".into(),
-            group: "prompt".into(),
-            default: Some(json!("")),
-        });
+        out.push(text_control("negative", "Negative prompt", Some(json!(""))));
     }
     out.extend([
         num_control("width", "Width", "basic", defaults, json!(stock.size)),
@@ -57,7 +128,25 @@ pub fn synthetic_controls(manifest: &ManifestFile) -> Vec<BlueprintControl> {
     out
 }
 
-/// A number control whose default is the Blueprint's own, else `fallback`.
+/// A prompt text area.
+fn text_control(id: &str, label: &str, default: Option<Value>) -> BlueprintControl {
+    BlueprintControl {
+        id: id.into(),
+        control_type: "textarea".into(),
+        node_id: String::new(),
+        input: String::new(),
+        label: label.into(),
+        group: "prompt".into(),
+        default,
+        min: None,
+        max: None,
+        step: None,
+        integer: false,
+    }
+}
+
+/// A number control whose default is the Blueprint's own (when it is a number), else
+/// `fallback`, with the range [`number_range`] gives it.
 fn num_control(
     id: &str,
     label: &str,
@@ -65,7 +154,12 @@ fn num_control(
     defaults: &Map<String, Value>,
     fallback: Value,
 ) -> BlueprintControl {
-    let default = defaults.get(id).cloned().unwrap_or(fallback);
+    let default = defaults
+        .get(id)
+        .filter(|v| value_f64(v).is_some())
+        .cloned()
+        .unwrap_or(fallback);
+    let range = value_f64(&default).and_then(|d| number_range(id, d));
     BlueprintControl {
         id: id.into(),
         control_type: "number".into(),
@@ -74,7 +168,44 @@ fn num_control(
         label: label.into(),
         group: group.into(),
         default: Some(default),
+        min: range.map(|r| r.min),
+        max: range.map(|r| r.max),
+        step: range.map(|r| r.step),
+        integer: range.is_some_and(|r| r.integer),
     }
+}
+
+/// Check every number setting in `values` against the Blueprint's control ranges, so a
+/// bad value fails with a plain message before it reaches ComfyUI. A missing or `null`
+/// setting is fine: the compiler falls back to the Blueprint default.
+///
+/// # Errors
+/// Names the first setting that is not a number, not whole when it must be, or out of
+/// range.
+pub(crate) fn check_values(
+    manifest: &ManifestFile,
+    values: &HashMap<String, Value>,
+) -> Result<(), String> {
+    for control in synthetic_controls(manifest) {
+        let (Some(min), Some(max)) = (control.min, control.max) else {
+            continue;
+        };
+        let Some(raw) = values.get(&control.id).filter(|v| !v.is_null()) else {
+            continue;
+        };
+        // "Seed (0 = random)" reads as "Seed" in a message.
+        let name = control.label.split(" (").next().unwrap_or(&control.id);
+        let Some(n) = value_f64(raw).filter(|n| n.is_finite()) else {
+            return Err(format!("{name} must be a number, not {raw}"));
+        };
+        if control.integer && n.fract() != 0.0 {
+            return Err(format!("{name} must be a whole number, not {n}"));
+        }
+        if n < min || n > max {
+            return Err(format!("{name} must be between {min} and {max}, not {n}"));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -137,5 +268,129 @@ mod tests {
         assert_eq!(control(&controls, "guidance"), None);
         assert_eq!(control(&controls, "cfg"), None);
         assert_eq!(control(&controls, "steps"), Some(json!(4)));
+    }
+
+    fn range(controls: &[BlueprintControl], id: &str) -> (f64, f64, f64, bool) {
+        let c = controls.iter().find(|c| c.id == id).expect("control");
+        (
+            c.min.expect("min"),
+            c.max.expect("max"),
+            c.step.expect("step"),
+            c.integer,
+        )
+    }
+
+    #[test]
+    fn steps_range_follows_the_model() {
+        // Turbo / Schnell: a short slider.
+        let turbo = synthetic_controls(&manifest("z-image", json!({ "steps": 8 })));
+        assert_eq!(range(&turbo, "steps"), (1.0, 16.0, 1.0, true));
+        let schnell = synthetic_controls(&manifest(
+            "flux",
+            json!({ "fluxVariant": "schnell", "steps": 4 }),
+        ));
+        assert_eq!(range(&schnell, "steps").1, 16.0);
+        // A slow model is never capped below its own default (Krea 2 RAW is 52).
+        let raw = synthetic_controls(&manifest("krea2", json!({ "steps": 52 })));
+        assert_eq!(range(&raw, "steps").1, 104.0);
+        let sdxl = synthetic_controls(&manifest("sdxl", json!({})));
+        assert_eq!(range(&sdxl, "steps"), (1.0, 56.0, 1.0, true));
+    }
+
+    #[test]
+    fn cfg_and_guidance_are_decimal_and_follow_the_model() {
+        let sdxl = synthetic_controls(&manifest("sdxl", json!({})));
+        assert_eq!(range(&sdxl, "cfg"), (1.0, 20.0, 0.1, false));
+        let turbo = synthetic_controls(&manifest("sd3.5", json!({ "cfg": 1.2 })));
+        assert_eq!(range(&turbo, "cfg"), (1.0, 10.0, 0.1, false));
+        let flux = synthetic_controls(&manifest("flux", json!({})));
+        assert_eq!(range(&flux, "guidance"), (1.0, 10.0, 0.1, false));
+    }
+
+    #[test]
+    fn seed_and_size_are_whole_numbers() {
+        let controls = synthetic_controls(&manifest("sdxl", json!({})));
+        assert_eq!(range(&controls, "seed"), (0.0, SEED_MAX as f64, 1.0, true));
+        assert_eq!(range(&controls, "width"), (64.0, 16_384.0, 8.0, true));
+        let prompt = controls.iter().find(|c| c.id == "prompt").unwrap();
+        assert_eq!(
+            (prompt.min, prompt.max, prompt.integer),
+            (None, None, false)
+        );
+    }
+
+    #[test]
+    fn a_default_outside_the_stock_range_widens_it() {
+        let controls = synthetic_controls(&manifest("flux", json!({ "guidance": 12.5 })));
+        assert_eq!(range(&controls, "guidance").1, 12.5);
+        let controls = synthetic_controls(&manifest("sdxl", json!({ "cfg": 0.5 })));
+        assert_eq!(range(&controls, "cfg").0, 0.5);
+    }
+
+    #[test]
+    fn a_junk_blueprint_default_falls_back_to_the_arch() {
+        let controls = synthetic_controls(&manifest("sdxl", json!({ "steps": "lots" })));
+        assert_eq!(control(&controls, "steps"), Some(json!(28)));
+        assert_eq!(range(&controls, "steps").1, 56.0);
+    }
+
+    fn values(pairs: &[(&str, Value)]) -> HashMap<String, Value> {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), v.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn check_values_accepts_in_range_and_missing_settings() {
+        let bp = manifest("z-image", json!({ "steps": 8, "cfg": 1 }));
+        assert_eq!(check_values(&bp, &HashMap::new()), Ok(()));
+        let ok = values(&[
+            ("seed", json!(SEED_MAX)),
+            ("steps", json!("12")),
+            ("cfg", json!(2.5)),
+            ("width", Value::Null),
+            ("prompt", json!("a cat")),
+        ]);
+        assert_eq!(check_values(&bp, &ok), Ok(()));
+    }
+
+    #[test]
+    fn check_values_rejects_bad_seeds() {
+        let bp = manifest("sdxl", json!({}));
+        let out_of_range = "Seed must be between 0 and 9007199254740991";
+        for (seed, message) in [
+            (json!(-1), out_of_range),
+            (json!(SEED_MAX + 1), out_of_range),
+            (json!(u64::MAX), out_of_range),
+            (json!(1.5), "Seed must be a whole number, not 1.5"),
+            (json!(""), "Seed must be a number, not \"\""),
+            (json!("abc"), "Seed must be a number"),
+            (json!(true), "Seed must be a number"),
+        ] {
+            let err = check_values(&bp, &values(&[("seed", seed.clone())]))
+                .expect_err(&format!("{seed} should be refused"));
+            assert!(err.starts_with(message), "{seed}: {err}");
+        }
+    }
+
+    #[test]
+    fn check_values_rejects_out_of_range_steps_cfg_guidance_and_size() {
+        let turbo = manifest("z-image", json!({ "steps": 8, "cfg": 1 }));
+        let err = check_values(&turbo, &values(&[("steps", json!(30))])).unwrap_err();
+        assert_eq!(err, "Steps must be between 1 and 16, not 30");
+        let err = check_values(&turbo, &values(&[("steps", json!(4.5))])).unwrap_err();
+        assert_eq!(err, "Steps must be a whole number, not 4.5");
+        let err = check_values(&turbo, &values(&[("cfg", json!(0.8))])).unwrap_err();
+        assert_eq!(err, "CFG must be between 1 and 10, not 0.8");
+        let err = check_values(&turbo, &values(&[("width", json!(0))])).unwrap_err();
+        assert_eq!(err, "Width must be between 64 and 16384, not 0");
+        let flux = manifest("flux", json!({}));
+        let err = check_values(&flux, &values(&[("guidance", json!(-2))])).unwrap_err();
+        assert_eq!(err, "Guidance must be between 1 and 10, not -2");
+        assert_eq!(
+            check_values(&flux, &values(&[("guidance", json!(3.5))])),
+            Ok(())
+        );
     }
 }

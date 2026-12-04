@@ -5,6 +5,7 @@ import {
   catalogInstallLabel,
   catalogOriginLabel,
   isInstalled,
+  lockedSeed,
   lorasFromRecipe,
   loraTriggerWords,
   pickDefaultBlueprintId,
@@ -76,6 +77,16 @@ describe("applyReuseAllSettings", () => {
         recipe({ seed: 9, prompt: "p", loras: [], upscale: {}, cfg: 2 })
       )
     ).toEqual({ seed: 9, prompt: "old", cfg: 2 })
+  })
+})
+
+describe("lockedSeed", () => {
+  it("locks only seeds the Seed control takes", () => {
+    expect(lockedSeed(42)).toBe(42)
+    expect(lockedSeed("7")).toBe(7)
+    for (const notASeed of [0, -5, 1.5, 2 ** 60, "", " ", "x", null, true]) {
+      expect(lockedSeed(notASeed)).toBeNull()
+    }
   })
 })
 

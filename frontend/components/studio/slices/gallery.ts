@@ -17,6 +17,7 @@ import {
   seedLockedNote,
   upscaleFromRecipe,
 } from "@/lib/blueprint-helpers"
+import { normalizeControlValues } from "@/lib/control-values"
 import { syncSizeControls } from "@/lib/image-size"
 import { defaultsFromBlueprintDetail } from "@/lib/blueprint-session/defaults"
 import { blueprintSession } from "@/lib/blueprint-session/state"
@@ -418,9 +419,12 @@ export const createGallerySlice: StateCreator<
         activeDetail?.id === recipe.blueprintId
       ) {
         state.setControlValues(
-          applyReuseAllSettings(
-            defaultsFromBlueprintDetail(activeDetail),
-            recipe
+          normalizeControlValues(
+            activeDetail.controls,
+            applyReuseAllSettings(
+              defaultsFromBlueprintDetail(activeDetail),
+              recipe
+            )
           )
         )
         state.setLoraStack(lorasFromRecipe(recipe, state.loraPacks))
@@ -431,7 +435,12 @@ export const createGallerySlice: StateCreator<
         blueprintSession.pendingRecipe = recipe
       }
     } else {
-      state.setControlValues((prev) => applyReuseAllSettings(prev, recipe))
+      state.setControlValues((prev) =>
+        normalizeControlValues(
+          activeDetail?.controls ?? [],
+          applyReuseAllSettings(prev, recipe)
+        )
+      )
       state.setLoraStack(lorasFromRecipe(recipe, state.loraPacks))
       applyUpscale(activeArch)
     }

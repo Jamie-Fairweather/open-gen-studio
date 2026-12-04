@@ -162,6 +162,59 @@ describe("applySyncedSizeFromValues", () => {
 })
 
 describe("applyLoadedBlueprintDetail", () => {
+  it("clamps reused values to the Blueprint's ranges before storing them", () => {
+    blueprintSession.pendingRecipe = {
+      blueprintId: "bp1",
+      blueprintName: "BP",
+      category: "image",
+      runtime: "comfy",
+      prompt: "",
+      values: { seed: -4, cfg: 0.8, steps: "", width: 1024, height: 1024 },
+    }
+    applyLoadedBlueprintDetail(
+      detail({
+        controls: [
+          ...detail().controls.slice(0, 2),
+          {
+            id: "seed",
+            type: "number",
+            nodeId: "",
+            input: "",
+            default: 0,
+            min: 0,
+            max: Number.MAX_SAFE_INTEGER,
+            step: 1,
+            integer: true,
+          },
+          {
+            id: "cfg",
+            type: "number",
+            nodeId: "",
+            input: "",
+            default: 7,
+            min: 1,
+            max: 20,
+            step: 0.1,
+          },
+          {
+            id: "steps",
+            type: "number",
+            nodeId: "",
+            input: "",
+            default: 28,
+            min: 1,
+            max: 56,
+            step: 1,
+            integer: true,
+          },
+        ],
+      })
+    )
+    expect(setControlValues).toHaveBeenLastCalledWith(
+      expect.objectContaining({ seed: 0, cfg: 1, steps: 28 })
+    )
+  })
+
   it("applies defaults, recipe reuse, session, stash, and same-id reload", () => {
     applyLoadedBlueprintDetail(detail())
     expect(setDetail).toHaveBeenCalled()

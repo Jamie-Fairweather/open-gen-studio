@@ -394,4 +394,60 @@ describe("refine ui", () => {
       />
     )
   })
+
+  it("select captions name their trigger and never press a button", async () => {
+    const onInstallModel = vi.fn()
+    render(
+      <RefineModelSelect
+        models={models}
+        selected={models[1]}
+        installingId={null}
+        queuedIds={[]}
+        pendingIds={[]}
+        modelInstalling={false}
+        modelQueued={false}
+        modelBusy={false}
+        onModelIdChange={vi.fn()}
+        onInstallModel={onInstallModel}
+        outW={null}
+        outH={null}
+        isSupir={false}
+        usduEnabled={false}
+        effectiveScale={2}
+      />
+    )
+    const modelTrigger = screen.getByRole("combobox", { name: "Upscale model" })
+    await userEvent.click(screen.getByText("Upscale model"))
+    // A wrapping <label> used to forward this click as a press on the first
+    // button inside the row.
+    expect(onInstallModel).not.toHaveBeenCalled()
+    expect(modelTrigger).toHaveFocus()
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument()
+  })
+
+  it("the USDU Scale caption names its select", async () => {
+    const onUsduScaleChange = vi.fn()
+    render(
+      <RefineUsduControls
+        usduEnabled
+        onUsduEnabledChange={vi.fn()}
+        usduScale={2}
+        onUsduScaleChange={onUsduScaleChange}
+        usduSteps={8}
+        onUsduStepsChange={vi.fn()}
+        usduDenoise={0.15}
+        onUsduDenoiseChange={vi.fn()}
+        usduReady
+        usduInstalling={false}
+        usduQueued={false}
+        usduBusy={false}
+        turboArch={false}
+        onEnsureUsdu={vi.fn()}
+      />
+    )
+    const trigger = screen.getByRole("combobox", { name: "Scale" })
+    await userEvent.click(screen.getByText("Scale"))
+    expect(trigger).toHaveFocus()
+    expect(onUsduScaleChange).not.toHaveBeenCalled()
+  })
 })

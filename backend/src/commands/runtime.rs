@@ -5,6 +5,7 @@ use crate::comfy;
 use crate::db::{RuntimeInstall, RuntimeInstallState, RuntimeStatus};
 use crate::download_manager::{self, DownloadSpec, EnsureOpts};
 use crate::gpu_jobs;
+use crate::ipc::ComfyUpdateCheck;
 use crate::upscale;
 use std::path::Path;
 use tauri::{AppHandle, Manager, State};
@@ -24,38 +25,100 @@ pub async fn install_comfyui(app: AppHandle) -> Result<RuntimeInstall, String> {
     run_blocking(move || enqueue_comfy_install(&app, &app.state::<AppState>(), true)).await
 }
 
-/// Whether launch should queue a (non-forced) install. Only the install state and the files on
+/// What launch should do about the ComfyUI install.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaunchInstall {
+    /// Installed and current, or the GPU isn't chosen yet: nothing to do.
+    Nothing,
+    /// Nothing that runs to protect (first install, a failed or interrupted one, files gone):
+    /// install now, in the background.
+    Install,
+    /// A working ComfyUI this release wants replaced (a new pin, another GPU build, CPU-only
+    /// torch). That is a 2 GB download and a swap, so the user is asked first; the old one
+    /// keeps working, and jobs restored at startup run on it, until they say yes.
+    Update,
+}
+
+/// What launch should do about the ComfyUI install. Only the install state and the files on
 /// disk count: a failed *start* never queues a reinstall.
-pub fn comfy_needs_install(app: &AppHandle, state: &AppState) -> Result<bool, String> {
+pub fn launch_install_action(app: &AppHandle, state: &AppState) -> Result<LaunchInstall, String> {
     let kind = match comfy::portable_kind_for_app(app) {
         Ok(k) => k,
         // Mixed vendors unset — wait for first-run picker; do not auto-install.
-        Err(_) => return Ok(false),
+        Err(_) => return Ok(LaunchInstall::Nothing),
     };
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    match db.get_runtime_by_engine(comfy::ENGINE)? {
-        // "installing" after a crash means a stalled job - retry. Pin mismatch → migrate to
-        // the version this app release requires.
-        Some(r) => Ok(r.install_state != RuntimeInstallState::Installed
-            || !comfy::portable_install_usable(&r.install_path, kind)),
-        None => Ok(true),
+    let row = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.get_runtime_by_engine(comfy::ENGINE)?
+    };
+    Ok(launch_install_for(
+        row.as_ref(),
+        comfy::portable_runs,
+        |path| comfy::portable_install_usable(path, kind),
+    ))
+}
+
+/// [`launch_install_action`] for a runtime `row`, given whether its files start at all
+/// (`runs`) and whether they are the build this release pins (`usable`).
+fn launch_install_for(
+    row: Option<&RuntimeInstall>,
+    runs: impl Fn(&str) -> bool,
+    usable: impl Fn(&str) -> bool,
+) -> LaunchInstall {
+    match row {
+        None => LaunchInstall::Install,
+        // "installing" after a crash means a stalled job - retry.
+        Some(r) if r.install_state != RuntimeInstallState::Installed => LaunchInstall::Install,
+        Some(r) if usable(&r.install_path) => LaunchInstall::Nothing,
+        Some(r) if runs(&r.install_path) => LaunchInstall::Update,
+        Some(_) => LaunchInstall::Install,
     }
+}
+
+/// Whether a ComfyUI update is waiting for the user, and whether the drives can take it.
+/// The screens ask with this at launch instead of the app downloading 2 GB by itself.
+#[tauri::command]
+#[specta::specta]
+pub async fn comfyui_update_check(app: AppHandle) -> Result<ComfyUpdateCheck, String> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        let update_ready = launch_install_action(&app, &state)? == LaunchInstall::Update;
+        let runtime = {
+            let db = state.db.lock().map_err(|e| e.to_string())?;
+            db.get_runtime_by_engine(comfy::ENGINE)?
+        };
+        let pins = comfy::comfy_pin_status(&app, runtime.as_ref());
+        Ok(ComfyUpdateCheck {
+            update_ready,
+            installed: pins.installed,
+            expected: pins.expected,
+            space_problem: update_ready
+                .then(|| comfy::install_space_problem(&app))
+                .flatten(),
+        })
+    })
+    .await
 }
 
 /// `force` = re-run Download Manager steps even when pin already matches (user Reinstall).
 /// Jobs always appear in Downloads; HTTP steps mark complete when the archive is cached.
+///
+/// Refuses up front when the drives can't hold the download and the fresh tree, unless a
+/// runtime job is already under way (this call then only joins it).
 pub fn enqueue_comfy_install(
     app: &AppHandle,
     state: &AppState,
     force: bool,
 ) -> Result<RuntimeInstall, String> {
-    let _ = download_manager::ensure(
-        app,
-        DownloadSpec::Runtime {
-            engine: comfy::ENGINE.into(),
-        },
-        EnsureOpts { force },
-    )?;
+    let spec = DownloadSpec::Runtime {
+        engine: comfy::ENGINE.into(),
+    };
+    if !download_manager::job_unfinished(app, &spec)? {
+        if let Some(problem) = comfy::install_space_problem(app) {
+            return Err(problem);
+        }
+    }
+    let _ = download_manager::ensure(app, spec, EnsureOpts { force })?;
     let db = state.db.lock().map_err(|e| e.to_string())?;
     if let Some(r) = db.get_runtime_by_engine(comfy::ENGINE)? {
         return Ok(r);
@@ -173,4 +236,54 @@ pub async fn runtime_pins_status(app: AppHandle) -> Result<crate::pins::RuntimeP
         })
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(state: RuntimeInstallState) -> RuntimeInstall {
+        RuntimeInstall {
+            id: comfy::ENGINE.into(),
+            engine: comfy::ENGINE.into(),
+            version: "v0.27.0".into(),
+            install_path: "C:/ogs/portable/ComfyUI_windows_portable".into(),
+            port: None,
+            install_state: state,
+            status: RuntimeStatus::Stopped,
+            error: None,
+            last_start_error: None,
+            created_at: 1,
+            updated_at: 1,
+        }
+    }
+
+    #[test]
+    fn launch_asks_before_replacing_a_working_comfyui() {
+        let installed = row(RuntimeInstallState::Installed);
+        let yes = |_: &str| true;
+        let no = |_: &str| false;
+
+        // Runs, but this release pins another build: ask, don't download by itself.
+        assert_eq!(
+            launch_install_for(Some(&installed), yes, no),
+            LaunchInstall::Update
+        );
+        assert_eq!(
+            launch_install_for(Some(&installed), yes, yes),
+            LaunchInstall::Nothing
+        );
+        // Nothing that runs to protect: install in the background as before.
+        assert_eq!(
+            launch_install_for(Some(&installed), no, no),
+            LaunchInstall::Install
+        );
+        assert_eq!(launch_install_for(None, no, no), LaunchInstall::Install);
+        for state in [RuntimeInstallState::Installing, RuntimeInstallState::Failed] {
+            assert_eq!(
+                launch_install_for(Some(&row(state)), yes, no),
+                LaunchInstall::Install
+            );
+        }
+    }
 }

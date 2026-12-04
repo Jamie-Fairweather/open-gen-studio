@@ -211,8 +211,9 @@ pub struct GalleryPage {
 /// First line of the consts appended after the Specta output; everything from here is ours.
 const GENERATED_CONSTS_MARKER: &str = "/** Closed set of recipe arch ids";
 
-/// Append Rust-owned consts (`RECIPE_ARCHES`, `IMAGE_TO_PROMPT_SECTIONS`) to a
-/// Specta-generated TypeScript file.
+/// Append Rust-owned consts (`RECIPE_ARCHES`, `RECIPE_ARCH_DEFAULTS`,
+/// `FALLBACK_ARCH_DEFAULTS`, `DEFAULT_UPSCALE_MODEL_ID`, `IMAGE_TO_PROMPT_SECTIONS`)
+/// to a Specta-generated TypeScript file.
 ///
 /// # Errors
 ///
@@ -249,7 +250,9 @@ pub fn append_generated_consts(ts_path: &std::path::Path) -> Result<(), String> 
         "{body}\n\
          /** Closed set of recipe arch ids - generated from `RecipeArch::ALL`. */\n\
          export const RECIPE_ARCHES = [\n{items}\n] as const satisfies readonly RecipeArch[]\n\n\
+         {defaults}\n\n\
          {sections}",
+        defaults = crate::recipe::typescript_defaults_consts().trim_end(),
         sections = crate::prompt_tools::typescript_sections_const().trim_end()
     )
     .map_err(|e| e.to_string())?;
@@ -316,6 +319,19 @@ mod export_tests {
         assert!(bindings.contains("export const commands"));
         assert!(bindings.contains("export type RecipeArch"));
         assert_eq!(bindings.matches("export const RECIPE_ARCHES").count(), 1);
+        assert!(bindings.contains("export type ArchDefaults"));
+        assert_eq!(
+            bindings
+                .matches("export const RECIPE_ARCH_DEFAULTS")
+                .count(),
+            1
+        );
+        assert_eq!(
+            bindings
+                .matches("export const DEFAULT_UPSCALE_MODEL_ID")
+                .count(),
+            1
+        );
         assert_eq!(
             bindings
                 .matches("export const IMAGE_TO_PROMPT_SECTIONS")

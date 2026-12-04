@@ -8,7 +8,7 @@
   "flowType": "txt2img",
   "arch": "sd3.5",
   "sampler": "euler",
-  "scheduler": "simple",
+  "scheduler": "sgm_uniform",
   "capabilities": {
     "negative": true,
     "loras": true,
@@ -18,8 +18,8 @@
   "defaults": {
     "width": 1024,
     "height": 1024,
-    "steps": 40,
-    "cfg": 4.5,
+    "steps": 20,
+    "cfg": 4,
     "seed": 0,
     "sd3Shift": 3
   },

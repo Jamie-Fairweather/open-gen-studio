@@ -1,7 +1,7 @@
 /** Creator UI arch registry - product metadata (slots/defaults), not an IPC DTO. */
 
 import type { RecipeCapabilities } from "@/lib/generated/bindings"
-import { isRecipeArch, type RecipeArch } from "@/lib/arch"
+import { isRecipeArch, RECIPE_ARCH_DEFAULTS, type RecipeArch } from "@/lib/arch"
 
 /** Creator/recipe architecture id — same closed set as IPC `RecipeArch`. */
 type ArchId = RecipeArch
@@ -48,6 +48,36 @@ type ArchDef = {
   }
 }
 
+/** Sampler, scheduler and CFG-vs-guidance for `id`, from the Rust stock table. */
+function stockSettings(
+  id: ArchId
+): Pick<ArchDef, "sampler" | "scheduler" | "usesGuidance"> {
+  const stock = RECIPE_ARCH_DEFAULTS[id]
+  return {
+    sampler: stock.sampler,
+    scheduler: stock.scheduler,
+    usesGuidance: stock.guidance != null,
+  }
+}
+
+/** Size, steps, CFG and guidance defaults for `id`, from the Rust stock table. */
+function stockDefaults(
+  id: ArchId
+): Pick<
+  ArchDef["defaults"],
+  "width" | "height" | "steps" | "cfg" | "seed" | "guidance"
+> {
+  const stock = RECIPE_ARCH_DEFAULTS[id]
+  return {
+    width: stock.size,
+    height: stock.size,
+    steps: stock.steps,
+    cfg: stock.cfg,
+    seed: 0,
+    ...(stock.guidance != null ? { guidance: stock.guidance } : {}),
+  }
+}
+
 const ARCHES: ArchDef[] = [
   {
     id: "z-image",
@@ -76,8 +106,7 @@ const ARCHES: ArchDef[] = [
           "https://huggingface.co/Comfy-Org/z_image_turbo/resolve/main/split_files/vae/ae.safetensors",
       },
     ],
-    sampler: "res_multistep",
-    scheduler: "simple",
+    ...stockSettings("z-image"),
     capabilities: {
       negative: false,
       loras: true,
@@ -85,11 +114,7 @@ const ARCHES: ArchDef[] = [
       upscale: false,
     },
     defaults: {
-      width: 1024,
-      height: 1024,
-      steps: 8,
-      cfg: 1,
-      seed: 0,
+      ...stockDefaults("z-image"),
       clipType: "lumina2",
       auraShift: 3,
     },
@@ -121,8 +146,7 @@ const ARCHES: ArchDef[] = [
           "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors",
       },
     ],
-    sampler: "euler",
-    scheduler: "simple",
+    ...stockSettings("krea2"),
     capabilities: {
       negative: false,
       loras: true,
@@ -130,11 +154,7 @@ const ARCHES: ArchDef[] = [
       upscale: false,
     },
     defaults: {
-      width: 1024,
-      height: 1024,
-      steps: 8,
-      cfg: 1,
-      seed: 0,
+      ...stockDefaults("krea2"),
       clipType: "krea2",
       weightDtype: "default",
     },
@@ -174,9 +194,7 @@ const ARCHES: ArchDef[] = [
           "https://huggingface.co/Comfy-Org/Lumina_Image_2.0_Repackaged/resolve/main/split_files/vae/ae.safetensors",
       },
     ],
-    sampler: "euler",
-    scheduler: "simple",
-    usesGuidance: true,
+    ...stockSettings("flux"),
     capabilities: {
       negative: false,
       loras: true,
@@ -184,12 +202,7 @@ const ARCHES: ArchDef[] = [
       upscale: false,
     },
     defaults: {
-      width: 1024,
-      height: 1024,
-      steps: 20,
-      cfg: 1,
-      seed: 0,
-      guidance: 3.5,
+      ...stockDefaults("flux"),
       weightDtype: "default",
     },
   },
@@ -220,9 +233,7 @@ const ARCHES: ArchDef[] = [
           "https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/vae/flux2-vae.safetensors",
       },
     ],
-    sampler: "euler",
-    scheduler: "simple",
-    usesGuidance: true,
+    ...stockSettings("flux2"),
     capabilities: {
       negative: false,
       loras: true,
@@ -230,12 +241,7 @@ const ARCHES: ArchDef[] = [
       upscale: false,
     },
     defaults: {
-      width: 1024,
-      height: 1024,
-      steps: 20,
-      cfg: 1,
-      seed: 0,
-      guidance: 3.5,
+      ...stockDefaults("flux2"),
       weightDtype: "default",
     },
   },
@@ -278,8 +284,7 @@ const ARCHES: ArchDef[] = [
           "https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/vae/flux2-vae.safetensors",
       },
     ],
-    sampler: "euler",
-    scheduler: "simple",
+    ...stockSettings("ideogram4"),
     capabilities: {
       negative: false,
       loras: true,
@@ -287,13 +292,9 @@ const ARCHES: ArchDef[] = [
       upscale: false,
     },
     defaults: {
-      width: 1024,
-      height: 1024,
-      steps: 20,
-      cfg: 7,
-      seed: 0,
+      ...stockDefaults("ideogram4"),
       weightDtype: "default",
-      mu: 0,
+      mu: 0.5,
       std: 1.75,
       cfgOverride: 3,
       cfgOverrideStart: 0.7,
@@ -312,8 +313,7 @@ const ARCHES: ArchDef[] = [
       },
       { role: "vae", path: "vae", label: "VAE (optional)", required: false },
     ],
-    sampler: "euler",
-    scheduler: "normal",
+    ...stockSettings("sdxl"),
     capabilities: {
       negative: true,
       loras: true,
@@ -321,11 +321,7 @@ const ARCHES: ArchDef[] = [
       upscale: false,
     },
     defaults: {
-      width: 1024,
-      height: 1024,
-      steps: 28,
-      cfg: 7,
-      seed: 0,
+      ...stockDefaults("sdxl"),
     },
   },
   {
@@ -340,8 +336,7 @@ const ARCHES: ArchDef[] = [
       },
       { role: "vae", path: "vae", label: "VAE (optional)", required: false },
     ],
-    sampler: "euler",
-    scheduler: "normal",
+    ...stockSettings("sd15"),
     capabilities: {
       negative: true,
       loras: true,
@@ -349,11 +344,7 @@ const ARCHES: ArchDef[] = [
       upscale: false,
     },
     defaults: {
-      width: 512,
-      height: 512,
-      steps: 20,
-      cfg: 7,
-      seed: 0,
+      ...stockDefaults("sd15"),
     },
   },
   {
@@ -377,8 +368,7 @@ const ARCHES: ArchDef[] = [
           "https://huggingface.co/stabilityai/sdxl-vae/resolve/main/sdxl_vae.safetensors",
       },
     ],
-    sampler: "euler_ancestral",
-    scheduler: "karras",
+    ...stockSettings("pony"),
     capabilities: {
       negative: true,
       loras: true,
@@ -386,11 +376,7 @@ const ARCHES: ArchDef[] = [
       upscale: false,
     },
     defaults: {
-      width: 1024,
-      height: 1024,
-      steps: 25,
-      cfg: 7,
-      seed: 0,
+      ...stockDefaults("pony"),
     },
   },
   {
@@ -422,8 +408,7 @@ const ARCHES: ArchDef[] = [
           "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/vae/qwen_image_vae.safetensors",
       },
     ],
-    sampler: "euler",
-    scheduler: "simple",
+    ...stockSettings("qwen-image"),
     capabilities: {
       negative: true,
       loras: true,
@@ -431,11 +416,7 @@ const ARCHES: ArchDef[] = [
       upscale: false,
     },
     defaults: {
-      width: 1024,
-      height: 1024,
-      steps: 30,
-      cfg: 2.5,
-      seed: 0,
+      ...stockDefaults("qwen-image"),
       clipType: "qwen_image",
       weightDtype: "default",
       auraShift: 3.1,
@@ -453,8 +434,7 @@ const ARCHES: ArchDef[] = [
       },
       { role: "vae", path: "vae", label: "VAE (optional)", required: false },
     ],
-    sampler: "euler",
-    scheduler: "normal",
+    ...stockSettings("illustrious"),
     capabilities: {
       negative: true,
       loras: true,
@@ -462,11 +442,7 @@ const ARCHES: ArchDef[] = [
       upscale: false,
     },
     defaults: {
-      width: 1024,
-      height: 1024,
-      steps: 28,
-      cfg: 5,
-      seed: 0,
+      ...stockDefaults("illustrious"),
     },
   },
   {
@@ -506,8 +482,7 @@ const ARCHES: ArchDef[] = [
           "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/main/t5xxl_fp8_e4m3fn_scaled.safetensors",
       },
     ],
-    sampler: "euler",
-    scheduler: "simple",
+    ...stockSettings("sd3.5"),
     capabilities: {
       negative: true,
       loras: true,
@@ -515,11 +490,7 @@ const ARCHES: ArchDef[] = [
       upscale: false,
     },
     defaults: {
-      width: 1024,
-      height: 1024,
-      steps: 40,
-      cfg: 4.5,
-      seed: 0,
+      ...stockDefaults("sd3.5"),
       sd3Shift: 3,
     },
   },
@@ -550,8 +521,7 @@ const ARCHES: ArchDef[] = [
           "https://huggingface.co/Comfy-Org/Lumina_Image_2.0_Repackaged/resolve/main/split_files/vae/ae.safetensors",
       },
     ],
-    sampler: "euler",
-    scheduler: "simple",
+    ...stockSettings("chroma"),
     capabilities: {
       negative: true,
       loras: true,
@@ -559,11 +529,7 @@ const ARCHES: ArchDef[] = [
       upscale: false,
     },
     defaults: {
-      width: 1024,
-      height: 1024,
-      steps: 26,
-      cfg: 4,
-      seed: 0,
+      ...stockDefaults("chroma"),
       clipType: "chroma",
       weightDtype: "default",
       auraShift: 1,

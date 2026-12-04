@@ -21,10 +21,8 @@
     "steps": 4,
     "cfg": 1,
     "seed": 0,
-    "guidance": 3.5,
     "weightDtype": "default",
-    "maxShift": 1.15,
-    "baseShift": 0.5
+    "fluxVariant": "schnell"
   },
   "models": [
     {

@@ -19,7 +19,7 @@
     "width": 1024,
     "height": 1024,
     "steps": 52,
-    "cfg": 1,
+    "cfg": 3.5,
     "seed": 0,
     "clipType": "krea2",
     "weightDtype": "default"

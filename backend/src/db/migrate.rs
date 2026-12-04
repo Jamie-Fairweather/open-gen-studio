@@ -372,6 +372,16 @@ const V14: &str = r#"
       WHERE json_valid(spec_json) AND json_extract(spec_json, '$.kind') = 'promptTools';
 "#;
 
+/// `user_version` 15: the first-run wizard's saved place moves from `ui_onboarding_v1` to
+/// `ui_first_run_v1` (`SettingKey::FirstRunState`), so the app says first-run, never
+/// onboarding. The value is unchanged.
+const V15: &str = r#"
+    UPDATE settings SET key = 'ui_first_run_v1'
+      WHERE key = 'ui_onboarding_v1'
+        AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'ui_first_run_v1');
+    DELETE FROM settings WHERE key = 'ui_onboarding_v1';
+"#;
+
 /// Pass every non-null `table.column` text through `store`, writing back the ones it
 /// changes.
 fn store_column(
@@ -419,6 +429,7 @@ const MIGRATIONS: &[Step<'static>] = &[
     Step::Code(v12),
     Step::Sql(V13),
     Step::Sql(V14),
+    Step::Sql(V15),
 ];
 
 impl Db {
@@ -470,7 +481,7 @@ fn newer_db_message(found: i64, latest: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::{DownloadKind, JobKind};
+    use crate::db::{DownloadKind, JobKind, SettingKey};
     use crate::download_manager::DownloadSpec;
 
     /// The library folder the test DBs pretend to live in.
@@ -1043,6 +1054,41 @@ mod tests {
         let spec: DownloadSpec =
             serde_json::from_str(&q("SELECT spec_json FROM download_jobs WHERE id = 'd'")).unwrap();
         assert_eq!(spec.kind(), DownloadKind::PromptTools);
+    }
+
+    #[test]
+    fn upgrade_to_v15_keeps_the_first_run_place_under_its_new_key() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn, &MIGRATIONS[..14], &lib()).unwrap();
+        conn.execute_batch(
+            r#"
+            INSERT INTO settings (key, value) VALUES
+              ('ui_onboarding_v1', '{"v":1,"step":"gpu"}'),
+              ('first_run_complete', '0');
+            "#,
+        )
+        .unwrap();
+
+        run_migrations(&conn, MIGRATIONS, &lib()).unwrap();
+
+        let q = |sql: &str| one(&conn, sql);
+        assert_eq!(
+            q("SELECT value FROM settings WHERE key = 'ui_first_run_v1'"),
+            r#"{"v":1,"step":"gpu"}"#
+        );
+        assert_eq!(
+            q("SELECT CAST(count(*) AS TEXT) FROM settings WHERE key = 'ui_onboarding_v1'"),
+            "0"
+        );
+        assert_eq!(
+            q("SELECT value FROM settings WHERE key = 'first_run_complete'"),
+            "0"
+        );
+        assert_eq!(
+            SettingKey::FirstRunState.as_str(),
+            "ui_first_run_v1",
+            "the key the screens read is the one the step wrote"
+        );
     }
 
     #[test]

@@ -62,12 +62,12 @@ Also verify on a **clean** machine / VM (or Surface-class iGPU) via local
 sideload — not only on a developer PC that already has app data / WebView2 warm.
 
 Declare Partner Center system requirements honestly (min ~16GB RAM / 8GB VRAM);
-first-run onboarding warns and can be bypassed when hardware is under-spec.
+first-run warns and can be bypassed when hardware is under-spec.
 
 ### First-run “Prepare Python” and optional packs
 
 Certification PCs may lack **git** or have flaky PyPI. The install pipeline
-hard-fails (Retry) instead of soft-skipping; onboarding already requires
+hard-fails (Retry) instead of soft-skipping; first-run already requires
 internet:
 
 1. **Prepare Python** — copies bundled **VC++ runtime DLLs**

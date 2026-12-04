@@ -10,7 +10,7 @@ import {
   planFirstRunInstall,
   snapshotHasJob,
   type FirstRunInstallStatus,
-  type OnboardingStep,
+  type FirstRunStep,
 } from "@/lib/first-run"
 import { listDownloads, type DownloadSnapshot } from "@/lib/host"
 import { notifyHostError } from "@/lib/host-error"
@@ -83,7 +83,7 @@ export function useFirstRunInstall({
   blueprintId,
   hidden,
 }: {
-  step: OnboardingStep
+  step: FirstRunStep
   blueprintId: string | null
   /** The overlay isn't showing: never start anything. */
   hidden: boolean
@@ -140,7 +140,7 @@ export function useFirstRunInstall({
   const error = requestError ?? (step === "install" ? status.error : null)
   // While Change Blueprint cancels, plan as if already back on the Blueprint step:
   // ComfyUI carries on, the Blueprint doesn't start again.
-  const planStep: OnboardingStep =
+  const planStep: FirstRunStep =
     changingBlueprint && step === "install" ? "blueprint" : step
 
   // Armed after a request succeeded until its job shows up (or the pack is on disk).

@@ -5,11 +5,11 @@ import {
   GpuVendorOptionList,
   vendorOptionsFromAdapters,
 } from "@/components/dialogs/gpu-vendor-dialog"
-import { OnboardingHostErrorAlert } from "@/components/shell/onboarding-error-alert"
+import { FirstRunHostErrorAlert } from "@/components/shell/first-run-error-alert"
 import { SETTING_GPU_VENDOR } from "@/lib/setting-keys"
 import { Button } from "@/components/ui/button"
 import { setSetting, type GpuInfo, type GpuVendor } from "@/lib/host"
-import { OnboardingStepFrame, useStageBusy } from "./step-frame"
+import { FirstRunStepFrame, useStageBusy } from "./step-frame"
 
 /**
  * GPU step: shown only when two vendors each have a usable discrete card (an iGPU next to
@@ -54,7 +54,7 @@ export function GpuStep({
   }
 
   return (
-    <OnboardingStepFrame
+    <FirstRunStepFrame
       step="gpu"
       title="Choose your GPU"
       onBack={onBack}
@@ -84,12 +84,12 @@ export function GpuStep({
           onSelect={setSelected}
         />
         {error ? (
-          <OnboardingHostErrorAlert
+          <FirstRunHostErrorAlert
             fallbackTitle="Could not save GPU"
             error={error}
           />
         ) : null}
       </div>
-    </OnboardingStepFrame>
+    </FirstRunStepFrame>
   )
 }

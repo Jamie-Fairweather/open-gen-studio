@@ -9,9 +9,9 @@ import {
 } from "@/components/catalog/catalog-card"
 import { VramFitBadge } from "@/components/catalog/vram-fit-badge"
 import {
-  OnboardingErrorAlert,
-  OnboardingHostErrorAlert,
-} from "@/components/shell/onboarding-error-alert"
+  FirstRunErrorAlert,
+  FirstRunHostErrorAlert,
+} from "@/components/shell/first-run-error-alert"
 import { SectionLabel } from "@/components/shell/section-label"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -24,7 +24,7 @@ import {
 } from "@/lib/hardware-fit"
 import { gallerySrc, type Blueprint } from "@/lib/host"
 import { SelectionMark } from "./option-card"
-import { OnboardingStepFrame, useStageBusy } from "./step-frame"
+import { FirstRunStepFrame, useStageBusy } from "./step-frame"
 
 /**
  * Blueprint step: pick the first Official Blueprint to install. Each card shows its
@@ -70,7 +70,7 @@ export function BlueprintStep({
   }
 
   return (
-    <OnboardingStepFrame
+    <FirstRunStepFrame
       step="blueprint"
       title="Pick your first Blueprint"
       wide
@@ -100,12 +100,12 @@ export function BlueprintStep({
         {catalog.length === 0 ? (
           <div className="mx-auto flex w-full max-w-lg flex-col items-center gap-3">
             {catalogError ? (
-              <OnboardingHostErrorAlert
+              <FirstRunHostErrorAlert
                 error={catalogError}
                 fallbackTitle="Could not load Blueprints"
               />
             ) : (
-              <OnboardingErrorAlert
+              <FirstRunErrorAlert
                 title="No Blueprints found"
                 description="No Official Blueprints are available right now. Try again, or restart the app."
               />
@@ -142,7 +142,7 @@ export function BlueprintStep({
           </ScrollArea>
         </div>
       </div>
-    </OnboardingStepFrame>
+    </FirstRunStepFrame>
   )
 }
 

@@ -30,8 +30,8 @@ pub enum SettingKey {
     #[serde(rename = "ui_studio_session_v1")]
     StudioSession,
     /// Where the first-run wizard was left (JSON), or empty once it is done.
-    #[serde(rename = "ui_onboarding_v1")]
-    Onboarding,
+    #[serde(rename = "ui_first_run_v1")]
+    FirstRunState,
     /// `1` once the first-run wizard has finished.
     #[serde(rename = "first_run_complete")]
     FirstRunComplete,
@@ -58,7 +58,7 @@ impl SettingKey {
         Self::GalleryOpen,
         Self::AdvancedOpen,
         Self::StudioSession,
-        Self::Onboarding,
+        Self::FirstRunState,
         Self::FirstRunComplete,
         Self::HfTermsAccepted,
         Self::NotifyWhenDone,
@@ -74,7 +74,7 @@ impl SettingKey {
             Self::GalleryOpen => "ui_gallery_open",
             Self::AdvancedOpen => "ui_advanced_open",
             Self::StudioSession => "ui_studio_session_v1",
-            Self::Onboarding => "ui_onboarding_v1",
+            Self::FirstRunState => "ui_first_run_v1",
             Self::FirstRunComplete => "first_run_complete",
             Self::HfTermsAccepted => "hf_gated_terms_accepted",
             Self::NotifyWhenDone => "notify_when_done",

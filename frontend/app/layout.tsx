@@ -2,7 +2,7 @@ import "./globals.css"
 import { fontVariables } from "./fonts"
 import { NativeChrome } from "@/components/shell"
 import { DataDirMoveOverlay } from "@/components/shell/data-dir-move-overlay"
-import { OnboardingOverlay } from "@/components/shell/onboarding-overlay"
+import { FirstRunOverlay } from "@/components/shell/first-run-overlay"
 import { StartupOverlay } from "@/components/shell/startup-overlay"
 import { AnchoredToastProvider, ToastProvider } from "@/components/ui/toast"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -23,7 +23,7 @@ export default function RootLayout({
           </ToastProvider>
         </TooltipProvider>
         <StartupOverlay />
-        <OnboardingOverlay />
+        <FirstRunOverlay />
         <DataDirMoveOverlay />
       </body>
     </html>

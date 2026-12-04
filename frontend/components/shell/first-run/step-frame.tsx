@@ -1,12 +1,12 @@
 "use client"
 
 import { createContext, useContext, useEffect, useRef } from "react"
-import type { OnboardingStep } from "@/lib/first-run"
+import type { FirstRunStep } from "@/lib/first-run"
 import { SectionLabel } from "@/components/shell/section-label"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
-const STEP_LABEL: Record<OnboardingStep, string> = {
+const STEP_LABEL: Record<FirstRunStep, string> = {
   specs: "Hardware",
   storage: "Storage",
   gpu: "GPU",
@@ -18,22 +18,22 @@ const STEP_LABEL: Record<OnboardingStep, string> = {
 export type StageAnim = "shown" | "exit" | "enter"
 
 /** The step handoff the overlay is running; steps disable their buttons mid-fade. */
-export type OnboardingStage = {
+export type FirstRunStage = {
   anim: StageAnim
   reducedMotion: boolean
 }
 
-const OnboardingStageContext = createContext<OnboardingStage>({
+const FirstRunStageContext = createContext<FirstRunStage>({
   anim: "shown",
   reducedMotion: false,
 })
 
 /** Provides the overlay's step handoff to the step components. */
-export const OnboardingStageProvider = OnboardingStageContext.Provider
+export const FirstRunStageProvider = FirstRunStageContext.Provider
 
 /** True while steps are fading, so a click can't act on a step that is leaving. */
 export function useStageBusy(): boolean {
-  const { anim } = useContext(OnboardingStageContext)
+  const { anim } = useContext(FirstRunStageContext)
   return anim === "exit" || anim === "enter"
 }
 
@@ -41,7 +41,7 @@ export function useStageBusy(): boolean {
  * One wizard step's layout: the fading stage (title + body) above a footer that stays
  * put (Back, the step name, the main action). Every step renders through this.
  */
-export function OnboardingStepFrame({
+export function FirstRunStepFrame({
   step,
   title,
   wide = false,
@@ -51,7 +51,7 @@ export function OnboardingStepFrame({
   primary,
   children,
 }: {
-  step: OnboardingStep
+  step: FirstRunStep
   title: string
   /** Full-width stage that fills the height (the Blueprint grid); others stay centered. */
   wide?: boolean
@@ -63,7 +63,7 @@ export function OnboardingStepFrame({
   primary: React.ReactNode
   children: React.ReactNode
 }) {
-  const { anim, reducedMotion } = useContext(OnboardingStageContext)
+  const { anim, reducedMotion } = useContext(FirstRunStageContext)
   const busy = anim === "exit" || anim === "enter"
   const headingRef = useRef<HTMLHeadingElement>(null)
 

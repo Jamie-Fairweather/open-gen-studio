@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { GpuInfo, SystemSpecs } from "@/lib/host"
-import { parseOnboardingState } from "./helpers"
+import { parseFirstRunState } from "./helpers"
 import { comfyInstallCanStart, planFirstRunInstall } from "./plan-install"
 import { pickFirstRunBlueprintId, resumeFirstRun } from "./resume"
 import type { PlanFirstRunInstallInput } from "./types"
@@ -252,7 +252,7 @@ describe("resumeFirstRun", () => {
   })
 
   it("carries a save from the old Hugging Face step on to Install", () => {
-    const persisted = parseOnboardingState(
+    const persisted = parseFirstRunState(
       JSON.stringify({ step: "hf", blueprintId: "krea2-turbo" })
     )
     expect(

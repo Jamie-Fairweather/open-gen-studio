@@ -98,7 +98,7 @@ describe("createUiSlice", () => {
       "first_run_complete",
       "1"
     )
-    expect(host.setSetting).toHaveBeenNthCalledWith(2, "ui_onboarding_v1", "")
+    expect(host.setSetting).toHaveBeenNthCalledWith(2, "ui_first_run_v1", "")
 
     // A failed save still finishes this session.
     host.setSetting.mockRejectedValue(new Error("db locked"))

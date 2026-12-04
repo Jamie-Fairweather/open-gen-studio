@@ -1,4 +1,4 @@
-import type { OnboardingStep } from "./helpers"
+import type { FirstRunStep } from "./helpers"
 import type {
   PlanFirstRunInstallInput,
   PlanFirstRunInstallResult,
@@ -8,7 +8,7 @@ import type {
  * The ComfyUI download may start on this step: storage and the GPU are chosen by then,
  * which is all its install needs, so it runs while the user picks a Blueprint.
  */
-export function comfyInstallCanStart(step: OnboardingStep): boolean {
+export function comfyInstallCanStart(step: FirstRunStep): boolean {
   return step === "blueprint" || step === "install"
 }
 

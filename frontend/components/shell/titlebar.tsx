@@ -18,7 +18,7 @@ import { notifyHostError } from "@/lib/host-error"
 import { notifyError } from "@/lib/notify"
 import { cn } from "@/lib/utils"
 
-/** Shared across every Titlebar mount (studio + onboarding overlay). */
+/** Shared across every Titlebar mount (studio + first-run overlay). */
 let sharedFullscreen = false
 /**
  * True while a fullscreen toggle is talking to the window. A second press (a fast double

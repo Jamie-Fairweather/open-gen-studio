@@ -8,7 +8,10 @@ import {
   type StudioTab,
   type ToolsHandoff,
 } from "@/lib/host"
-import { SETTING_FIRST_RUN_COMPLETE, SETTING_ONBOARDING } from "@/lib/first-run"
+import {
+  SETTING_FIRST_RUN_COMPLETE,
+  SETTING_FIRST_RUN_STATE,
+} from "@/lib/first-run"
 import type { StudioStore } from "../studio-store-types"
 import { pushStudioPath } from "../studio-router"
 import {
@@ -72,10 +75,10 @@ export type UiSlice = {
    */
   sessionLoaded: boolean
   /**
-   * True while OnboardingOverlay is covering the studio. Startup waits for
-   * this when first-run onboarding is required so the core UI never flashes.
+   * True while FirstRunOverlay is covering the studio. Startup waits for
+   * this when first-run is required so the core UI never flashes.
    */
-  onboardingCoverReady: boolean
+  firstRunCoverReady: boolean
   /**
    * The saved first-run flag: the only gate for the first-run wizard. `null` until
    * startup has read settings, so nothing decides on a guess.
@@ -107,7 +110,7 @@ export type UiSlice = {
   setStageView: Dispatch<SetStateAction<StageView>>
   setStartupHydrated: Dispatch<SetStateAction<boolean>>
   setSessionLoaded: Dispatch<SetStateAction<boolean>>
-  setOnboardingCoverReady: Dispatch<SetStateAction<boolean>>
+  setFirstRunCoverReady: Dispatch<SetStateAction<boolean>>
   setFirstRunComplete: Dispatch<SetStateAction<boolean | null>>
   /** Finish first-run for good: save the flag and drop the wizard's saved progress. */
   markFirstRunComplete: () => Promise<void>
@@ -148,7 +151,7 @@ export const createUiSlice: StateCreator<StudioStore, [], [], UiSlice> = (
   stageView: "single",
   startupHydrated: false,
   sessionLoaded: false,
-  onboardingCoverReady: false,
+  firstRunCoverReady: false,
   firstRunComplete: null,
   queuePulseToken: 0,
   lastQueuedJobId: null,
@@ -215,9 +218,9 @@ export const createUiSlice: StateCreator<StudioStore, [], [], UiSlice> = (
     set((s) => ({ startupHydrated: applySet(s.startupHydrated, next) })),
   setSessionLoaded: (next) =>
     set((s) => ({ sessionLoaded: applySet(s.sessionLoaded, next) })),
-  setOnboardingCoverReady: (next) =>
+  setFirstRunCoverReady: (next) =>
     set((s) => ({
-      onboardingCoverReady: applySet(s.onboardingCoverReady, next),
+      firstRunCoverReady: applySet(s.firstRunCoverReady, next),
     })),
 
   setFirstRunComplete: (next) =>
@@ -226,7 +229,7 @@ export const createUiSlice: StateCreator<StudioStore, [], [], UiSlice> = (
     set({ firstRunComplete: true })
     // Flag first: if only it saves, the next launch still skips the wizard.
     await setSetting(SETTING_FIRST_RUN_COMPLETE, "1").catch(() => {})
-    await setSetting(SETTING_ONBOARDING, "").catch(() => {})
+    await setSetting(SETTING_FIRST_RUN_STATE, "").catch(() => {})
   },
 
   setToolsHandoff: (next) =>

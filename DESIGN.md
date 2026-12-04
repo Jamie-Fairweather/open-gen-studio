@@ -209,14 +209,14 @@ Everything else takes a token class, never Tailwind's palette (`white`, `black`,
 - **Headline** (600, ~1.125rem): Dialog titles and the larger card heads.
 - **Title** (500–600, 0.875rem, sentence case): Rail titles (Advanced, Gallery • 24), section titles inside rails (Sampling, Refine, More), the active nav tab, button text.
 - **Body** (400, 0.875rem): Prompt text, descriptions, list primary lines, inactive nav tabs.
-- **Label** (500, 11px / `text-2xs`, `tracking-label` 0.06em, uppercase, Zinc Mute): Eyebrows on Creator form sections, onboarding steps and tables, and (in Geist Mono) the Downloads and History list groups and the image viewer's info panel (Prompt, Negative). Always `SectionLabel` (`frontend/components/shell/section-label.tsx`), never hand-written classes.
+- **Label** (500, 11px / `text-2xs`, `tracking-label` 0.06em, uppercase, Zinc Mute): Eyebrows on Creator form sections, first-run steps and tables, and (in Geist Mono) the Downloads and History list groups and the image viewer's info panel (Prompt, Negative). Always `SectionLabel` (`frontend/components/shell/section-label.tsx`), never hand-written classes.
 - **Mono** (400, 0.75rem): Seeds, filenames, URLs, recipe IDs.
 
 Below `text-xs` there are two named steps (`frontend/app/globals.css`): `text-2xs` (11px) for labels, meta lines and mono facts, and `text-3xs` (10px) for badges over a picture, tiny counters and the Advanced rail's field labels. No one-off sizes (`text-[11px]`) or letter-spacing (`tracking-[0.08em]`).
 
 ### Named Rules
 
-**The Label Stamp Rule.** Form and list sections on full-page surfaces (Creator, onboarding, Downloads, History), and the image viewer's info panel, take small uppercase tracked labels in Zinc Mute — not oversized title case banners. Rail and panel titles in the studio stay sentence case at Title size.
+**The Label Stamp Rule.** Form and list sections on full-page surfaces (Creator, first-run, Downloads, History), and the image viewer's info panel, take small uppercase tracked labels in Zinc Mute — not oversized title case banners. Rail and panel titles in the studio stay sentence case at Title size.
 
 **The Mono Lane Rule.** Geist Mono is for machine-readable values only; never for marketing headlines.
 

@@ -15,7 +15,7 @@ import {
   DownloadStepList,
   TransferSummary,
 } from "@/components/catalog/download-progress-view"
-import { OnboardingHostErrorAlert } from "@/components/shell/onboarding-error-alert"
+import { FirstRunHostErrorAlert } from "@/components/shell/first-run-error-alert"
 import { currentOrLatestJob, firstRunInstallProgress } from "@/lib/first-run"
 import { getBlueprint } from "@/lib/host/blueprints"
 import type {
@@ -100,7 +100,7 @@ export function previewBlueprintSteps(
 }
 
 /** First-run install rail props: download snapshot, blueprint, and retry ownership. */
-export type OnboardingInstallProgressProps = {
+export type FirstRunInstallProgressProps = {
   snapshot: DownloadSnapshot
   blueprintId: string | null
   comfyReady: boolean
@@ -116,7 +116,7 @@ export type OnboardingInstallProgressProps = {
  * First-run install rail: merges runtime + blueprint jobs, using preview steps until the
  * blueprint job exists. One bar covers both (`firstRunInstallProgress`), in whole percents.
  */
-export function OnboardingInstallProgress({
+export function FirstRunInstallProgress({
   snapshot,
   blueprintId,
   comfyReady,
@@ -125,7 +125,7 @@ export function OnboardingInstallProgress({
   error,
   onRetry,
   hideRetry = false,
-}: OnboardingInstallProgressProps) {
+}: FirstRunInstallProgressProps) {
   const runtimeJob = currentOrLatestJob(snapshot, (j) => j.kind === "runtime")
   const blueprintJob = blueprintId
     ? currentOrLatestJob(
@@ -232,10 +232,7 @@ export function OnboardingInstallProgress({
       />
 
       {error ? (
-        <OnboardingHostErrorAlert
-          error={error}
-          fallbackTitle="Install failed"
-        />
+        <FirstRunHostErrorAlert error={error} fallbackTitle="Install failed" />
       ) : null}
 
       {combined.length > 0 ? (

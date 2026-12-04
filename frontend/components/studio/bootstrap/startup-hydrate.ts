@@ -355,7 +355,7 @@ export async function runStartupLoad(
       if (!settings) return
       const savedVendor = settings[SETTING_GPU_VENDOR]?.trim() || ""
       // No pick needed (one vendor, or an iGPU next to a discrete card): save the vendor
-      // detection chose. Two discrete vendors: OnboardingOverlay owns the first-run pick.
+      // detection chose. Two discrete vendors: FirstRunOverlay owns the first-run pick.
       if (
         gpuInfo.available &&
         gpuInfo.vendor &&

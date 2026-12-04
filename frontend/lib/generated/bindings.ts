@@ -1980,7 +1980,7 @@ export type SettingKey =
   /**  The Studio's last session (JSON). */
   | "ui_studio_session_v1"
   /**  Where the first-run wizard was left (JSON), or empty once it is done. */
-  | "ui_onboarding_v1"
+  | "ui_first_run_v1"
   /**  `1` once the first-run wizard has finished. */
   | "first_run_complete"
   /**  Gated Hugging Face repos whose terms the user said they accepted (JSON list). */

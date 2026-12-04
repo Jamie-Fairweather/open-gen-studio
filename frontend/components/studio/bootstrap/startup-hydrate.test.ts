@@ -315,7 +315,7 @@ describe("startup-hydrate", () => {
         needsVendorChoice: true,
       })
     )
-    // First-run GPU pick is owned by OnboardingOverlay, not GpuVendorDialog.
+    // First-run GPU pick is owned by FirstRunOverlay, not GpuVendorDialog.
     expect(useStudioStore.getState().gpuVendorDialogOpen).toBe(false)
 
     host.listSettings.mockResolvedValueOnce({})

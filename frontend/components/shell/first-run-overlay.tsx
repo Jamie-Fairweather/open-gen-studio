@@ -2,17 +2,17 @@
 
 import { useEffect, useEffectEvent, useRef, useState } from "react"
 import { BrandMark } from "@/components/brand/brand-mark"
-import { BlueprintStep } from "@/components/shell/onboarding/blueprint-step"
-import { GpuStep } from "@/components/shell/onboarding/gpu-step"
-import { InstallStep } from "@/components/shell/onboarding/install-step"
-import { SpecsStep } from "@/components/shell/onboarding/specs-step"
-import { OnboardingStageProvider } from "@/components/shell/onboarding/step-frame"
-import { StorageStep } from "@/components/shell/onboarding/storage-step"
-import { useFirstRunInstall } from "@/components/shell/onboarding/use-first-run-install"
+import { BlueprintStep } from "@/components/shell/first-run/blueprint-step"
+import { GpuStep } from "@/components/shell/first-run/gpu-step"
+import { InstallStep } from "@/components/shell/first-run/install-step"
+import { SpecsStep } from "@/components/shell/first-run/specs-step"
+import { FirstRunStageProvider } from "@/components/shell/first-run/step-frame"
+import { StorageStep } from "@/components/shell/first-run/storage-step"
+import { useFirstRunInstall } from "@/components/shell/first-run/use-first-run-install"
 import {
   useCoverPhase,
   useStageHandoff,
-} from "@/components/shell/onboarding/use-overlay-transitions"
+} from "@/components/shell/first-run/use-overlay-transitions"
 import { Titlebar } from "@/components/shell/titlebar"
 import { SETTING_GPU_VENDOR } from "@/lib/setting-keys"
 import { useStudioStore } from "@/components/studio/store"
@@ -25,16 +25,16 @@ import {
   gpuUnsupportedReason,
   isComfyInstalling,
   mergeSystemSpecs,
-  needsOnboarding,
-  officialBlueprintsForOnboarding,
-  parseOnboardingState,
+  needsFirstRun,
+  officialBlueprintsForFirstRun,
+  parseFirstRunState,
   pickFirstRunBlueprintId,
   resumeFirstRun,
-  serializeOnboardingState,
-  SETTING_ONBOARDING,
+  serializeFirstRunState,
+  SETTING_FIRST_RUN_STATE,
   type FirstRunWizardContext,
   type FirstRunWizardEvent,
-  type OnboardingState,
+  type FirstRunState,
 } from "@/lib/first-run"
 import {
   detectGpu,
@@ -49,7 +49,7 @@ import {
 import { notifyHostError } from "@/lib/host-error"
 import { cn } from "@/lib/utils"
 
-const INITIAL_WIZARD: OnboardingState = {
+const INITIAL_WIZARD: FirstRunState = {
   step: "blueprint",
   blueprintId: null,
   specsBypassed: false,
@@ -59,9 +59,9 @@ const INITIAL_WIZARD: OnboardingState = {
  * First-run wizard: a modal cover over the studio until ComfyUI and the first Blueprint
  * are installed, then it saves `first_run_complete` and never shows again. It loads and
  * saves progress, runs `firstRunWizardTransition` for every step move, and renders one
- * step component at a time (`./onboarding/*`).
+ * step component at a time (`./first-run/*`).
  */
-export function OnboardingOverlay() {
+export function FirstRunOverlay() {
   const startupHydrated = useStudioStore((s) => s.startupHydrated)
   const firstRunComplete = useStudioStore((s) => s.firstRunComplete)
   const blueprintsLoaded = useStudioStore((s) => s.blueprintsLoaded)
@@ -73,19 +73,17 @@ export function OnboardingOverlay() {
   const gpu = useStudioStore((s) => s.gpu)
   const setGpu = useStudioStore((s) => s.setGpu)
   const setGpuVendorDialogOpen = useStudioStore((s) => s.setGpuVendorDialogOpen)
-  const setOnboardingCoverReady = useStudioStore(
-    (s) => s.setOnboardingCoverReady
-  )
+  const setFirstRunCoverReady = useStudioStore((s) => s.setFirstRunCoverReady)
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)")
   const coverRef = useRef<HTMLDivElement>(null)
 
-  const [wizard, setWizard] = useState<OnboardingState>(INITIAL_WIZARD)
+  const [wizard, setWizard] = useState<FirstRunState>(INITIAL_WIZARD)
   const [bootstrapped, setBootstrapped] = useState(false)
   const [systemSpecs, setSystemSpecs] = useState<SystemSpecs | null>(null)
   const [storageInfo, setStorageInfo] = useState<DataDirInfo | null>(null)
   const [savedVendor, setSavedVendor] = useState<string | null>(null)
 
-  const gateOpen = isTauri() && needsOnboarding(firstRunComplete)
+  const gateOpen = isTauri() && needsFirstRun(firstRunComplete)
   const cover = useCoverPhase({
     // The saved first-run flag is the only gate: uninstalling Blueprints later never
     // brings the wizard back.
@@ -113,7 +111,7 @@ export function OnboardingOverlay() {
   const stage = useStageHandoff({ step: wizard.step, reducedMotion })
 
   // Show the resumed step at once (no fade) and mark the wizard loaded.
-  const applyResume = useEffectEvent((resume: OnboardingState) => {
+  const applyResume = useEffectEvent((resume: FirstRunState) => {
     setWizard(resume)
     stage.jumpTo(resume.step)
     setBootstrapped(true)
@@ -144,12 +142,12 @@ export function OnboardingOverlay() {
       const vendor = settings[SETTING_GPU_VENDOR]?.trim() || ""
       setSavedVendor(vendor || null)
       const resume = resumeFirstRun({
-        persisted: parseOnboardingState(settings[SETTING_ONBOARDING]),
+        persisted: parseFirstRunState(settings[SETTING_FIRST_RUN_STATE]),
         gpu,
         savedVendor: vendor,
         storageChosen: dataDir?.storageChosen ?? true,
         specs,
-        catalog: officialBlueprintsForOnboarding(
+        catalog: officialBlueprintsForFirstRun(
           useStudioStore.getState().blueprints
         ),
       })
@@ -173,16 +171,16 @@ export function OnboardingOverlay() {
 
   // Signal StartupOverlay only once we're fully covering (opaque shell + content).
   useEffect(() => {
-    setOnboardingCoverReady(phase === "run")
-    return () => setOnboardingCoverReady(false)
-  }, [phase, setOnboardingCoverReady])
+    setFirstRunCoverReady(phase === "run")
+    return () => setFirstRunCoverReady(false)
+  }, [phase, setFirstRunCoverReady])
 
   const wizardContext: FirstRunWizardContext = {
     gpu,
     specs: systemSpecs,
     storageChosen: storageInfo?.storageChosen ?? true,
   }
-  const catalog = officialBlueprintsForOnboarding(blueprints)
+  const catalog = officialBlueprintsForFirstRun(blueprints)
   const vramGb = bytesToGb(systemSpecs?.vramBytes)
 
   /** Move the wizard and save the new step (a Blueprint pick alone isn't saved). */
@@ -191,9 +189,10 @@ export function OnboardingOverlay() {
     if (next === wizard) return
     setWizard(next)
     if (next.step === wizard.step) return
-    await setSetting(SETTING_ONBOARDING, serializeOnboardingState(next)).catch(
-      () => {}
-    )
+    await setSetting(
+      SETTING_FIRST_RUN_STATE,
+      serializeFirstRunState(next)
+    ).catch(() => {})
   }
 
   const goBack = () => void send({ type: "back" })
@@ -201,7 +200,7 @@ export function OnboardingOverlay() {
 
   async function retryCatalog() {
     if (!(await reloadBlueprints())) return
-    const fresh = officialBlueprintsForOnboarding(
+    const fresh = officialBlueprintsForFirstRun(
       useStudioStore.getState().blueprints
     )
     // Update from the latest state: Back may have been pressed while the reload ran,
@@ -297,7 +296,7 @@ export function OnboardingOverlay() {
       className={cn(
         // Below toasts, so setup errors and "Can't close yet" stay visible.
         // StartupOverlay stays higher so it can hand off without flashing studio.
-        "fixed inset-0 z-(--z-onboarding) flex flex-col bg-background outline-none",
+        "fixed inset-0 z-(--z-first-run) flex flex-col bg-background outline-none",
         phase === "exit" && "opacity-0 transition-opacity duration-300 ease-out"
       )}
       role="dialog"
@@ -327,12 +326,12 @@ export function OnboardingOverlay() {
               "opacity-100 transition-opacity duration-300 ease-out"
           )}
         >
-          <OnboardingStageProvider
+          <FirstRunStageProvider
             value={{ anim: stage.anim, reducedMotion }}
             key={stage.stageStep}
           >
             {renderStep()}
-          </OnboardingStageProvider>
+          </FirstRunStageProvider>
         </div>
       </div>
     </div>

@@ -1,6 +1,6 @@
 ﻿# Contributing guides
 
-Practical how-tos for extending Open Gen Studio. Product words: [`CONTEXT.md`](../../CONTEXT.md). Design history: [`docs/PLAN.md`](../PLAN.md) (prefer these guides + `RecipeArch::ALL` / Creator `ARCHES` for code). Language cleanup list: [`language-pass.md`](./language-pass.md).
+Practical how-tos for extending Open Gen Studio. Product words: [`CONTEXT.md`](../../CONTEXT.md). Product plan: [`docs/PLAN.md`](../PLAN.md) (what ships today, then what comes later; prefer these guides + `RecipeArch::ALL` / Creator `ARCHES` for code). Language cleanup list: [`language-pass.md`](./language-pass.md).
 
 | Guide                                                            | When to use it                                                                                     |
 | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
@@ -20,13 +20,13 @@ Practical how-tos for extending Open Gen Studio. Product words: [`CONTEXT.md`](.
 No remote CI. Before a large change (or anytime you want a full local gate):
 
 ```bash
-bun run check          # typecheck + lint + app version check
-bun run test           # frontend Vitest (pure helpers)
+bun run check          # tsc + ESLint + Rust clippy + app version check
+bun run test           # Vitest: frontend helpers, hooks, components; scripts; doc links
 bun run check:full     # check + all Rust tests + Vitest
 bun run ipc:check      # regenerate bindings; fail if frontend/lib/generated/ drifts
 ```
 
-Pre-commit (husky) already runs `lint:fix` + `typecheck` + lint-staged.
+Pre-commit (husky) runs `lint:fix` (ESLint on `frontend`) + `typecheck` + lint-staged (Prettier, `cargo fmt`).
 
 `bun run test:rust` runs every backend Rust test (`cargo test`) on every OS, including Windows. `backend/build.rs` embeds the Windows app manifest into test binaries too, so they no longer crash with `STATUS_ENTRYPOINT_NOT_FOUND`. Pass a filter after `--` to run a subset, e.g. `bun run test:rust -- recipe::`.
 

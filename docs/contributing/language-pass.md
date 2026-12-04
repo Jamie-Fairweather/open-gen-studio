@@ -24,7 +24,7 @@ Docs in this pass match [`CONTEXT.md`](../../CONTEXT.md) and [ADR 0001](../adr/0
 
 ## Later — leftover PLAN / DB words
 
-- SQLite `installed_presets` is an old name. Do not revive Preset in UI. Rename the table only if you are already in a migration.
+- Do not revive Preset in UI or code. There is no `installed_presets` table: install state is the `model_assets` ledger.
 - PLAN still says “recipe” for the compile payload in `backend/src/recipe/`. That is code, not product copy.
 - `frontend/components/libraries/` and the Downloads tab keep those names.
 

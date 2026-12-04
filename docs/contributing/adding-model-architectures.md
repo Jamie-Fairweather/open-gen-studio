@@ -4,7 +4,7 @@ An **architecture** (`arch`) is a graph family the recipe compiler knows how to 
 
 **Closed id set:** `RecipeArch` in Rust (`backend/src/recipe/arch_id.rs`), exported to TypeScript via Specta (`frontend/lib/generated/bindings.ts`). Manifests still store a string; parse with `RecipeArch::parse` / `isRecipeArch`.
 
-**Everything else about an arch** is one row in `recipe::arch_profile` (`backend/src/recipe/profile.rs`: label, model slots and default URLs, capabilities, LoRA family, prompt target, scheduler / clip-skip / v-pred flags, arch settings such as `clipType`, variants such as Flux.1 Schnell) plus one row in `recipe::arch_defaults` (`defaults.rs`: stock settings). The compiler reads both; `bun run ipc:types` writes them to the bindings as `RECIPE_ARCH_PROFILES` / `RECIPE_ARCH_DEFAULTS`, and the Creator's `ARCHES` (`lib/creator-arches.ts`) is built from them. See [Coding standards](./coding-standards.md).
+**Everything else about an arch** is one row in `recipe::arch_profile` (`backend/src/recipe/profile.rs`: label, model slots and default URLs, capabilities, LoRA family, prompt target, scheduler / clip-skip / v-pred flags, arch settings such as `clipType`, variants such as Flux.1 Schnell) plus one row in `recipe::arch_defaults` (`defaults.rs`: stock settings). The compiler reads both; `bun run ipc:types` writes them to the bindings as `RECIPE_ARCH_PROFILES` / `RECIPE_ARCH_DEFAULTS`, and the Creator's `ARCHES` (`frontend/lib/creator-arches.ts`) is built from them. See [Coding standards](./coding-standards.md).
 
 **Best copy target:** `z-image` - compiler `backend/src/recipe/arch/z_image.rs`, profile row in `profile.rs`, official recipe `content/blueprints/z-image-turbo/`.
 
@@ -22,7 +22,7 @@ Related: [`architecture-catalog.md`](./architecture-catalog.md) (shipped vs cand
 | **`arch_defaults`**        | One row per arch: stock steps / CFG / guidance / sampler / size / USDU                 |
 | **Rust compiler**          | `recipe::compile` matches on `RecipeArch` to pick a graph and passes it the profile    |
 | **Creator `ARCHES`**       | Built from the two generated tables, one row per arch and per variant                  |
-| **`lib/arch.ts`**          | Re-exports the generated tables; `loraVariantFor`, `archLabel`                         |
+| **`frontend/lib/arch.ts`** | Re-exports the generated tables; `loraVariantFor`, `archLabel`                         |
 | **Official blueprint**     | Optional package under `content/blueprints/<id>/`                                      |
 | **LoRA variants**          | Packs declare per-arch files; a model loads its own or its LoRA family's (SDXL / Pony) |
 | **Prompt tools**           | `promptTarget` in the profile (read by `PromptTarget::resolve`)                        |
@@ -41,7 +41,7 @@ Flow type is `txt2img` only for v1.
 4. Register the module in `arch/mod.rs` and the match arm in `recipe/mod.rs`.
 5. Add the arch's row to `arch_defaults` in `defaults.rs` (size, steps, CFG or guidance, sampler/scheduler, USDU steps/denoise), taken from its official ComfyUI template.
 6. Add the arch's row to `arch_profile` in `profile.rs`: label, slots (roles the compiler looks up, default URLs), capabilities, `lora_family` (itself, unless its LoRAs are another arch's), `prompt_target`, flags, and the `tuning` values its compiler reads (`tuned_text` / `tuned_number`, never a hard-coded fallback). `profile::tests` compiles a Blueprint built from the row.
-7. Upscale / refine: `upscale_tail.rs` reads the defaults row; update `refine-controls.tsx` if needed.
+7. Upscale / refine: `upscale_tail.rs` reads the defaults row; update `frontend/components/workspace/refine-controls.tsx` if needed.
 8. Run **`bun run ipc:types`**: the new `RecipeArch` variant, `RECIPE_ARCHES`, `RECIPE_ARCH_DEFAULTS` and `RECIPE_ARCH_PROFILES` regenerate, and the Creator picks the arch up with no TypeScript edit.
 9. Prompt tools: a new dialect only if no existing `PromptTarget` fits.
 10. Optional: official recipe + LoRA variants; update READMEs.
@@ -126,9 +126,9 @@ If the arch uses a **guider** path for Ultimate SD Upscale, use `UsduSampling::G
 - `sampler_name` / `scheduler_name` (`values.rs`) take the Studio's Sampler / Scheduler pick (`values.sampler` / `values.scheduler`), else the manifest's, else the row. Always call them with `values`, never read `manifest.sampler` in a compiler.
 - `synthetic_controls` offers a **Scheduler** pick only when the profile's `named_scheduler` is true. An arch with its own scheduler node (Flux.2, Ideogram 4) sets it to `false`.
 - The upscale tail reads `usdu_steps`, `usdu_denoise` and `size` (tile edge) from the row.
-- `bun run ipc:types` writes the table to `bindings.ts` as `RECIPE_ARCH_DEFAULTS`; the Creator (`lib/creator-arches.ts`) and `lib/host/upscale.ts` read it from there.
+- `bun run ipc:types` writes the table to `bindings.ts` as `RECIPE_ARCH_DEFAULTS`; the Creator (`frontend/lib/creator-arches.ts`) and `frontend/lib/host/upscale.ts` read it from there.
 
-Only touch `lib/comfy-samplers.ts` if Comfy exposes a **new** sampler/scheduler name the UI must list.
+Only touch `frontend/lib/comfy-samplers.ts` if Comfy exposes a **new** sampler/scheduler name the UI must list.
 
 ### Profile (one table)
 
@@ -157,7 +157,7 @@ This regenerates `bindings.ts` (and `RECIPE_ARCHES` from `RecipeArch::ALL`, `REC
 
 ## 3. Creator page (recipe form)
 
-Creator Mode authors recipes without embedding Comfy. **`lib/creator-arches.ts`** builds `ARCHES` from `RECIPE_ARCH_PROFILES` and `RECIPE_ARCH_DEFAULTS`: one row per arch, plus one per variant (key `<arch>:<variant>`, e.g. `flux:schnell`). A new arch shows up after `bun run ipc:types` with no TypeScript edit; `creator-arches.test.ts` fails if a row is missing or differs from the Rust tables.
+Creator Mode authors recipes without embedding Comfy. **`frontend/lib/creator-arches.ts`** builds `ARCHES` from `RECIPE_ARCH_PROFILES` and `RECIPE_ARCH_DEFAULTS`: one row per arch, plus one per variant (key `<arch>:<variant>`, e.g. `flux:schnell`). A new arch shows up after `bun run ipc:types` with no TypeScript edit; `creator-arches.test.ts` fails if a row is missing or differs from the Rust tables.
 
 `creator-panel.tsx` only hosts the form - usually no change.
 
@@ -197,7 +197,7 @@ Enable `capabilities.loras: true` on recipes that should show the LoRA stack.
 
 ## 6. Prompt tools (Image to Prompt & Enhance)
 
-The arch's dialect is `prompt_target` in its profile row; `PromptTarget::resolve` (`backend/src/prompt_tools/types.rs`) reads it, so there is no map to keep in sync. The panels keep the target on `auto` and send the active Image Blueprint's arch with each run, so the host picks the target; the "Auto" chip names the arch (`promptTargetOptions` in `lib/prompt-tools.ts`).
+The arch's dialect is `prompt_target` in its profile row; `PromptTarget::resolve` (`backend/src/prompt_tools/types.rs`) reads it, so there is no map to keep in sync. The panels keep the target on `auto` and send the active Image Blueprint's arch with each run, so the host picks the target; the "Auto" chip names the arch (`promptTargetOptions` in `frontend/lib/prompt-tools.ts`).
 
 If the arch needs a **new dialect**, add a `PromptTarget` variant + `#[derive(Type)]`, dialect text in `prompts.rs`, UI labels in `PROMPT_TARGETS`, then `bun run ipc:types`. If it fits an existing dialect, only set `prompt_target` in its profile row.
 
@@ -205,12 +205,12 @@ If the arch needs a **new dialect**, add a `PromptTarget` variant + `#[derive(Ty
 
 ## 7. Upscale / Refine
 
-| File                                 | What                                                               |
-| ------------------------------------ | ------------------------------------------------------------------ |
-| `backend/src/recipe/defaults.rs`     | `usdu_steps` / `usdu_denoise` / `size` (tile edge) in the arch row |
-| `backend/src/recipe/upscale_tail.rs` | USDU wiring; guider sigmas                                         |
-| `lib/host/upscale.ts`                | `defaultUsduSteps` / `defaultUsduDenoise` read the generated row   |
-| `components/refine-controls.tsx`     | `turboArch` caution                                                |
+| File                                              | What                                                               |
+| ------------------------------------------------- | ------------------------------------------------------------------ |
+| `backend/src/recipe/defaults.rs`                  | `usdu_steps` / `usdu_denoise` / `size` (tile edge) in the arch row |
+| `backend/src/recipe/upscale_tail.rs`              | USDU wiring; guider sigmas                                         |
+| `frontend/lib/host/upscale.ts`                    | `defaultUsduSteps` / `defaultUsduDenoise` read the generated row   |
+| `frontend/components/workspace/refine-derived.ts` | `turboArch` caution                                                |
 
 ---
 
@@ -226,19 +226,19 @@ Keep README / PLAN tables in sync. No database migration - recipes and LoRA pack
 
 ## Touchpoint index
 
-| Area                    | Paths                                                                                                        |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Allowlist enum          | `backend/src/recipe/arch_id.rs` → `bun run ipc:types` → `frontend/lib/generated/bindings.ts` + `lib/arch.ts` |
-| Arch profile            | `backend/src/recipe/profile.rs` → `RECIPE_ARCH_PROFILES` → `lib/creator-arches.ts` (`ARCHES`)                |
-| Compiler                | `backend/src/recipe/arch/*`, `recipe/mod.rs`                                                                 |
-| Finish / LoRA / upscale | `recipe/upscale_tail.rs`, `recipe/lora.rs`                                                                   |
-| Controls / values       | `recipe/controls.rs`, `recipe/values.rs`                                                                     |
-| Official recipes        | `content/blueprints/<id>/manifest.json`                                                                      |
-| LoRA packs              | `content/loras/<pack>/manifest.json`                                                                         |
-| Prompt tools            | `lib/prompt-tools.ts`, `prompt_tools/types.rs`, `prompts.rs`                                                 |
-| USDU defaults UI        | `lib/host/upscale.ts`, `components/refine-controls.tsx`                                                      |
-| IPC standards           | [`coding-standards.md`](./coding-standards.md)                                                               |
-| Tests                   | `backend/src/recipe/tests.rs`                                                                                |
+| Area                    | Paths                                                                                                                 |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Allowlist enum          | `backend/src/recipe/arch_id.rs` → `bun run ipc:types` → `frontend/lib/generated/bindings.ts` + `frontend/lib/arch.ts` |
+| Arch profile            | `backend/src/recipe/profile.rs` → `RECIPE_ARCH_PROFILES` → `frontend/lib/creator-arches.ts` (`ARCHES`)                |
+| Compiler                | `backend/src/recipe/arch/*`, `recipe/mod.rs`                                                                          |
+| Finish / LoRA / upscale | `recipe/upscale_tail.rs`, `recipe/lora.rs`                                                                            |
+| Controls / values       | `recipe/controls.rs`, `recipe/values.rs`                                                                              |
+| Official recipes        | `content/blueprints/<id>/manifest.json`                                                                               |
+| LoRA packs              | `content/loras/<pack>/manifest.json`                                                                                  |
+| Prompt tools            | `frontend/lib/prompt-tools.ts`, `prompt_tools/types.rs`, `prompts.rs`                                                 |
+| USDU defaults UI        | `frontend/lib/host/upscale.ts`, `frontend/components/workspace/refine-controls.tsx`                                   |
+| IPC standards           | [`coding-standards.md`](./coding-standards.md)                                                                        |
+| Tests                   | `backend/src/recipe/tests.rs`                                                                                         |
 
 ---
 

@@ -18,7 +18,7 @@ Related: [Contributing guides](./README.md), [Adding a model architecture](./add
    bun run ipc:types
    ```
 
-4. Import from `@/lib/generated/bindings` (usually via `lib/host.ts` / `lib/arch.ts`). **Do not** hand-copy IPC shapes into TypeScript.
+4. Import from `@/lib/generated/bindings` (usually via `frontend/lib/host.ts` / `frontend/lib/arch.ts`). **Do not** hand-copy IPC shapes into TypeScript.
 
 | Lives in Rust + generated TS                                                             | Stays TypeScript-only                                       |
 | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
@@ -30,8 +30,8 @@ Related: [Contributing guides](./README.md), [Adding a model architecture](./add
 
 - New commands: add the name to `commands.allow` in `backend/permissions/host.toml` as well as `collect_commands!`. Tauri refuses any command that list doesn't grant, and `commands::tests` fail until both lists match.
 - Prefer a named Rust struct over `serde_json::json!({…})` for anything the frontend listens to.
-- Typed events: every host event derives `tauri_specta::Event` with `#[tauri_specta(event_name = "…")]`, is listed in `.events(collect_events![…])`, is emitted with `Event::emit`, and is listened to through the generated `events` in TypeScript (`lib/host/events.ts`), so each event name and payload lives in one place. Never emit with `tauri::Emitter` and a string name: `ipc::export_tests` fails on it, and on an event missing from `collect_events!`. Stage, status and kind fields are Rust enums (string unions in TypeScript), not free strings.
-- Listening from React: add each `on…` promise to a `createListenerScope()` (`lib/host/listener-scope.ts`) and `dispose()` it in the effect cleanup. `listen` is async and cleanup is sync, so a plain `unlisten?.()` misses listeners that are still registering under StrictMode or hot reload.
+- Typed events: every host event derives `tauri_specta::Event` with `#[tauri_specta(event_name = "…")]`, is listed in `.events(collect_events![…])`, is emitted with `Event::emit`, and is listened to through the generated `events` in TypeScript (`frontend/lib/host/events.ts`), so each event name and payload lives in one place. Never emit with `tauri::Emitter` and a string name: `ipc::export_tests` fails on it, and on an event missing from `collect_events!`. Stage, status and kind fields are Rust enums (string unions in TypeScript), not free strings.
+- Listening from React: add each `on…` promise to a `createListenerScope()` (`frontend/lib/host/listener-scope.ts`) and `dispose()` it in the effect cleanup. `listen` is async and cleanup is sync, so a plain `unlisten?.()` misses listeners that are still registering under StrictMode or hot reload.
 - Prefer a Rust enum over duplicated string unions when the set is closed (`RecipeArch`, `PromptFormat`, `UpscaleKind`, …).
 - Manifests on disk may still store free-form strings (e.g. `"arch": "flux"`); parse into the enum at the boundary (`RecipeArch::parse`).
 - Do not commit hand-edits to `frontend/lib/generated/bindings.ts` or `ipc.ts`.
@@ -48,7 +48,7 @@ Related: [Contributing guides](./README.md), [Adding a model architecture](./add
 
 ## Recipe architectures
 
-`RecipeArch` is the closed allowlist (Rust enum → generated TS union). Everything else about an arch lives in two Rust tables: `recipe::arch_profile` (`recipe/profile.rs`: label, model slots and default URLs, capabilities, LoRA family, prompt target, scheduler / clip-skip / v-pred flags, arch settings such as `clipType`, variants such as Flux.1 Schnell) and `recipe::arch_defaults` (`recipe/defaults.rs`: stock steps, CFG, sampler, …). The compiler reads them, and `bun run ipc:types` writes them to the bindings as `RECIPE_ARCH_PROFILES` and `RECIPE_ARCH_DEFAULTS`. The Creator's `ARCHES` ([`lib/creator-arches.ts`](../../frontend/lib/creator-arches.ts)) is built from those, never written by hand. Don't `match` on `RecipeArch` (or compare arch strings) for a per-arch fact: add a field to the profile.
+`RecipeArch` is the closed allowlist (Rust enum → generated TS union). Everything else about an arch lives in two Rust tables: `recipe::arch_profile` (`recipe/profile.rs`: label, model slots and default URLs, capabilities, LoRA family, prompt target, scheduler / clip-skip / v-pred flags, arch settings such as `clipType`, variants such as Flux.1 Schnell) and `recipe::arch_defaults` (`recipe/defaults.rs`: stock steps, CFG, sampler, …). The compiler reads them, and `bun run ipc:types` writes them to the bindings as `RECIPE_ARCH_PROFILES` and `RECIPE_ARCH_DEFAULTS`. The Creator's `ARCHES` ([`frontend/lib/creator-arches.ts`](../../frontend/lib/creator-arches.ts)) is built from those, never written by hand. Don't `match` on `RecipeArch` (or compare arch strings) for a per-arch fact: add a field to the profile.
 
 When adding an arch, follow [Adding a model architecture](./adding-model-architectures.md): compiler + `RecipeArch` variant + profile and defaults rows + regenerate IPC types.
 
@@ -64,11 +64,11 @@ bun run ipc:check   # after IPC/DTO changes - fail if generated bindings drift
 
 ## Frontend
 
-- Prefer existing `lib/host.ts` wrappers over raw `invoke` in components.
-- Errors from the host or ComfyUI go through `notifyHostError` (`lib/host-error.ts`): it sorts them into a known kind (`lib/explain-error.ts`), says them in plain words with a next step, and adds Open logs / Copy diagnostics. Keep `notifyError` for the app's own messages (form checks and the like). On the Rust side, log raw ComfyUI payloads and return a short line (`generate/comfy_error.rs`).
+- Prefer existing `frontend/lib/host.ts` wrappers over raw `invoke` in components.
+- Errors from the host or ComfyUI go through `notifyHostError` (`frontend/lib/host-error.ts`): it sorts them into a known kind (`frontend/lib/explain-error.ts`), says them in plain words with a next step, and adds Open logs / Copy diagnostics. Keep `notifyError` for the app's own messages (form checks and the like). On the Rust side, log raw ComfyUI payloads and return a short line (`generate/comfy_error.rs`).
 - Match neighboring file style (imports, naming, coss UI primitives).
 - Do not add `useMemo` / `useCallback` by default; follow React Compiler guidance in the project skills.
-- Exported functions and types (`type` / `interface` / `enum`) under `frontend/lib/**` and `frontend/components/**` need a JSDoc description (`jsdoc/require-jsdoc` + `require-description`). Say intent, an invariant, or a trap — not the name. Skip `components/ui` (coss wrappers) and `lib/generated`. Field-level comments only when a field is a trap.
+- Exported functions and types (`type` / `interface` / `enum`) under `frontend/lib/**` and `frontend/components/**` need a JSDoc description (`jsdoc/require-jsdoc` + `require-description`). Say intent, an invariant, or a trap — not the name. Skip `components/ui` (coss wrappers) and `frontend/lib/generated`. Field-level comments only when a field is a trap.
 
 ---
 

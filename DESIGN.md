@@ -17,8 +17,6 @@ colors:
   success: "#10b981"
   warning: "#f59e0b"
   info: "#3b82f6"
-  light-canvas: "#ffffff"
-  light-ink: "#262626"
 typography:
   display:
     fontFamily: "Outfit, ui-sans-serif, system-ui, sans-serif"
@@ -62,6 +60,7 @@ rounded:
   lg: "10px"
   xl: "14px"
   "2xl": "18px"
+  "3xl": "22px"
   full: "9999px"
 spacing:
   xs: "4px"
@@ -103,11 +102,27 @@ components:
     backgroundColor: "{colors.stage-ink}"
     textColor: "{colors.paper-white}"
     rounded: "{rounded.xl}"
-  nav-pill:
-    backgroundColor: "color-mix(in srgb, #141416 90%, transparent)"
+  titlebar:
+    backgroundColor: "{colors.popover-ink}"
+    textColor: "{colors.zinc-mute}"
+    height: "40px"
+  nav-tab:
+    backgroundColor: "transparent"
+    textColor: "{colors.zinc-mute}"
+    padding: "4px 10px"
+    typography: "{typography.body}"
+  side-rail:
+    backgroundColor: "{colors.popover-ink}"
+    textColor: "{colors.paper-white}"
+  prompt-card:
+    backgroundColor: "{colors.stage-ink}"
+    textColor: "{colors.paper-white}"
+    rounded: "{rounded.3xl}"
+  floating-chip:
+    backgroundColor: "rgba(255, 255, 255, 0.06)"
     textColor: "{colors.paper-white}"
     rounded: "{rounded.full}"
-    padding: "4px 12px"
+    height: "28px"
   chip-selected:
     backgroundColor: "transparent"
     textColor: "{colors.paper-white}"
@@ -120,9 +135,11 @@ components:
 
 **Creative North Star: "The Darkroom Console"**
 
-Open Gen Studio is a calm near-black creative console. The generated image is the subject; chrome recedes into soft tonal panels and a floating pill nav. Acid lime is the expose/ready signal — Generate, Save, selection borders, status dots — never wallpaper.
+Open Gen Studio is a calm near-black creative console. The generated image is the subject; chrome recedes into a slim full-width titlebar and soft tonal rails. Acid lime is the expose/ready signal — Generate, Save, selection borders, status dots — never wallpaper.
 
-Personality is calm, precise, and image-first. Controls feel refined and restrained (coss / new-york density), with rare high-voltage CTAs. Depth comes mostly from tonal steps (void → stage → popover), not heavy shadows. A light theme exists in tokens for completeness, but the product defaults to dark and that is the visual authority.
+Personality is calm, precise, and image-first. Controls feel refined and restrained (coss / new-york density), with rare high-voltage CTAs. Depth comes mostly from tonal steps (void → stage → popover), not heavy shadows. The app is dark only: there is no light theme and no theme toggle.
+
+This file describes the shipped UI. When it and the code disagree, the code in `frontend/` is right and this file gets fixed.
 
 Confirmed visual rejections: neon cyberpunk overload; purple AI-SaaS gradients; dense Comfy/node-graph chrome; terminal green-on-black hacker UI.
 
@@ -130,10 +147,10 @@ Confirmed visual rejections: neon cyberpunk overload; purple AI-SaaS gradients; 
 
 - Dark-first void stage with soft card tonal lifts
 - Acid lime used sparingly as the ready/expose signal
-- Floating blurred pill navigation
-- Image-centered three-rail studio (Advanced · Stage · Gallery)
+- Full-width frameless titlebar that doubles as the app nav
+- Image-centered studio: Advanced rail · Stage · Gallery rail, with a floating prompt card
 - Outfit geometric sans + Geist Mono for code/IDs
-- Uppercase tracked section labels for panel headers
+- Uppercase page titles; small uppercase tracked labels for form and list sections
 
 ## Colors
 
@@ -147,11 +164,11 @@ A near-black neutral field with one electric accent and quiet semantic status co
 ### Neutral
 
 - **Void Black** (`#0b0b0d`): App background / stage floor.
-- **Stage Ink** (`#141416`): Cards, rails, list rows, floating header fill.
-- **Popover Ink** (`#121214`): Dialogs, menus, popovers — one step off the stage.
+- **Stage Ink** (`#141416`): Cards, list rows, the prompt card.
+- **Popover Ink** (`#121214`): Titlebar, side rails, the job queue strip, dialogs, menus, popovers — one step off the stage.
 - **Rail Ink** (`#18181b`): Muted wells, inset panels, secondary surfaces.
 - **Paper White** (`#f4f4f5`): Primary text on dark.
-- **Zinc Mute** (`#a1a1aa`): Secondary labels, helper copy, inactive tabs. Fade it no lower than 80% (`text-muted-foreground/80`) for text, placeholders included; below that it drops under WCAG AA 4.5:1 on our surfaces (`app/contrast.test.ts` checks).
+- **Zinc Mute** (`#a1a1aa`): Secondary labels, helper copy, inactive tabs. Fade it no lower than 80% (`text-muted-foreground/80`) for text, placeholders included; below that it drops under WCAG AA 4.5:1 on our surfaces (`frontend/app/contrast.test.ts` checks).
 - **Hairline** (`rgba(255,255,255,0.08)`): Default borders and dividers.
 - **Input Wash** (`rgba(255,255,255,0.10)`): Field and outline-control fills in dark.
 - **Accent Wash** (`rgba(255,255,255,0.05)`): Ghost/hover washes.
@@ -164,9 +181,11 @@ A near-black neutral field with one electric accent and quiet semantic status co
 - **Warning** (amber): Caution states.
 - **Info** (blue): Informational accents.
 
-### Light (secondary; not product default)
+### Dark only
 
-- **Light Canvas** (`#ffffff`) / **Light Ink** (`#262626`): Available via theme toggle; primary in light becomes neutral-800. Prefer dark when designing new studio surfaces unless the task is explicitly light-mode.
+`frontend/app/layout.tsx` puts `dark` on `<html>` for good; the tokens above are the `.dark` block of `frontend/app/globals.css`. Its `:root` (light) values are the coss defaults, kept so the primitives build, and are never shown. There is no theme toggle and none is planned: design every surface for dark.
+
+The one color outside the tokens is the Windows red (`#e81123`) behind the titlebar's Close button on hover, matching the OS caption buttons.
 
 ### Named Rules
 
@@ -184,27 +203,29 @@ A near-black neutral field with one electric accent and quiet semantic status co
 
 ### Hierarchy
 
-- **Display** (600, ~1.25rem, tight tracking, often uppercase): Page titles like DOWNLOADS / CREATOR.
-- **Headline** (600, ~1.125rem): Panel titles (Image Gallery, section heads).
-- **Title** (500, 0.875rem): Nav items, control labels, button text (sm: slightly smaller).
-- **Body** (400, 0.875rem): Prompt text, descriptions, list primary lines.
-- **Label** (500, ~11px / 0.6875rem, wide tracking, often uppercase): Section eyebrows (SAMPLING, REFINE, LORAS, RECENT).
+- **Display** (600, 1.125rem → 1.25rem at `md`, tight tracking, uppercase): Utility page titles in the `StudioPanelHeader` (DOWNLOADS, CREATOR, TOOLS, SETTINGS). The empty Image stage uses a larger uppercase heading.
+- **Headline** (600, ~1.125rem): Dialog titles and the larger card heads.
+- **Title** (500–600, 0.875rem, sentence case): Rail titles (Advanced, Gallery • 24), section titles inside rails (Sampling, Refine, More), the active nav tab, button text.
+- **Body** (400, 0.875rem): Prompt text, descriptions, list primary lines, inactive nav tabs.
+- **Label** (500–600, 11px / 0.6875rem, 0.06–0.08em tracking, uppercase, Zinc Mute): Eyebrows on Creator form sections, onboarding steps and tables, and (in Geist Mono) the Downloads and History list groups and the image viewer's info panel (Prompt, Negative).
 - **Mono** (400, 0.75rem): Seeds, filenames, URLs, recipe IDs.
 
 ### Named Rules
 
-**The Label Stamp Rule.** Structural section headers use small uppercase tracked labels in Zinc Mute — not oversized title case banners.
+**The Label Stamp Rule.** Form and list sections on full-page surfaces (Creator, onboarding, Downloads, History), and the image viewer's info panel, take small uppercase tracked labels in Zinc Mute — not oversized title case banners. Rail and panel titles in the studio stay sentence case at Title size.
 
 **The Mono Lane Rule.** Geist Mono is for machine-readable values only; never for marketing headlines.
 
 ## Layout
 
-Desktop studio, full-bleed void. Image workspace is a three-rail composition: collapsible Advanced rail (left) · centered stage + prompt bar · Gallery rail (right). Utility pages (Downloads, Creator, Tools) are single-column content under the floating header with generous top padding for the pill.
+Desktop studio, full-bleed void, framed by the titlebar on top and the job queue strip at the bottom.
 
+- **Titlebar** (`frontend/components/shell/titlebar.tsx`): full width, 40px (`--titlebar-height`), Popover Ink with a hairline bottom border. Three columns: brand mark + name (left, drag region), nav (center), drag region + window buttons (right: Fullscreen, Minimize, Maximize, Close). The app draws its own frame, so these replace the OS ones.
+- **Image workspace:** Advanced rail (left) · centered stage · Gallery rail (right). Rails slide in over the edges with handles, and the stage insets so the image is never covered. The prompt card floats at the bottom of the stage; Generate sits inside it.
+- **Utility pages** (Tools, Creator, Downloads, Settings): a `StudioPanelHeader` with the uppercase page title, then a centered single column.
+- **Job queue strip:** a 40px Popover Ink strip at the bottom with job chips, pause/cancel and expand.
 - Density: compact coss controls (sm heights ~28–32px); comfortable gaps between sections (~16–24px).
-- Header: centered floating pill (`rounded-full`, blurred card fill) — not a full-width top bar.
-- Prompt bar docks under the stage as a wide rounded card; primary Generate sits inside it.
-- Responsive: rails collapse behind handles on narrow widths; nav tabs scroll horizontally inside the pill.
+- Responsive: rails stay behind their handles until opened; nav tabs scroll horizontally inside the titlebar's center column.
 
 ### Named Rules
 
@@ -212,28 +233,28 @@ Desktop studio, full-bleed void. Image workspace is a three-rail composition: co
 
 ## Elevation & Depth
 
-Hybrid: **tonal layering first**, soft shadows second. Surfaces are mostly flat at rest. The floating header uses a deeper shadow (`shadow-lg` + black/30) plus backdrop blur so it reads as chrome above the stage. Controls use hairline borders and tiny inset highlights (coss before-shadows), not stacked material cards.
+Hybrid: **tonal layering first**, soft shadows second. Surfaces are mostly flat at rest. The titlebar and job queue strip are flat: a tonal step and a hairline. Things that float over the image (side rails, the prompt card, the lightbox toolbar) take a deep shadow so they read as above the stage. Controls use hairline borders and tiny inset highlights (coss before-shadows), not stacked material cards.
 
 ### Shadow Vocabulary
 
-- **Floating chrome** (`0 10px 15px -3px rgba(0,0,0,0.3)` family): Pill header only.
+- **Floating over the stage** (`shadow-2xl`): Side rails and the prompt card; the lightbox controls use `shadow-lg` + backdrop blur.
 - **Control inset** (1px light/dark edge via before-pseudo): Buttons, inputs, selects at rest.
 - **Overlay lift** (`shadow-lg/5`): Dialogs, menus, popovers.
 - **Selection** (1–2px Acid Lime border): Gallery active thumb — not a drop shadow.
 
 ### Named Rules
 
-**The Flat-By-Default Rule.** Prefer a tonal step or hairline over a new shadow. Shadows mark floating chrome or overlays, not every panel.
+**The Flat-By-Default Rule.** Prefer a tonal step or hairline over a new shadow. Shadows mark things floating over the stage or overlays, not every panel.
 
 ## Shapes
 
-Base radius token `--radius: 0.625rem` (10px) → lg controls; sm/md for compact icon buttons; xl/2xl for dialogs and large cards; full for the nav pill, status dots, and some icon buttons.
+Base radius token `--radius: 0.625rem` (10px) → lg controls; sm/md for compact icon buttons; xl/2xl for dialogs and large cards; 3xl for the prompt card; full for controls floating over the image, badges, status dots, progress tracks and the active-tab underline.
 
-Borders are soft hairlines on dark (`white/8`). Forms and lists favor gently rounded rectangles — no sharp editorial zero-radius, no playful mega-pills except the header and dots.
+Borders are soft hairlines on dark (`white/8`). Forms and lists favor gently rounded rectangles — no sharp editorial zero-radius.
 
 ### Named Rules
 
-**The Pill Is Special.** Full rounding is reserved for the floating nav (and small status dots). Do not pill every button.
+**The Pill Floats.** Full rounding marks controls that float over the image: the prompt card's chips (Blueprint, size, batch count, Image to Prompt, Enhance) and its Generate button, the variations toggle, and the lightbox toolbar. Add badges, status dots and progress tracks. Buttons in rails, panels, dialogs and forms stay `rounded-lg`.
 
 ## Components
 
@@ -241,7 +262,7 @@ Borders are soft hairlines on dark (`white/8`). Forms and lists favor gently rou
 
 Refined, restrained; primary is the bright exception.
 
-- **Shape:** Gently curved (`rounded-lg` / 10px); icon-xs/sm may use `rounded-md`.
+- **Shape:** Gently curved (`rounded-lg` / 10px); icon-xs/sm may use `rounded-md`. Controls floating over the image are pills (The Pill Floats).
 - **Primary:** Acid Lime fill, near-black text, light primary-tinted shadow; hover to ~90% opacity.
 - **Outline / Secondary:** Input-wash fill, hairline border, Paper White text.
 - **Ghost:** Transparent; Accent Wash on hover.
@@ -260,13 +281,14 @@ Refined, restrained; primary is the bright exception.
 - **Corner Style:** xl for large panels; lg for nested wells.
 - **Background:** Stage Ink on Void Black; Popover Ink for overlays.
 - **Border:** Hairline; avoid double-boxing.
-- **Internal Padding:** sm–lg rhythm (8–16px); section stacks with muted uppercase labels.
+- **Internal Padding:** sm–lg rhythm (8–16px). In rails, sections are coss `Frame`s with sentence-case titles; on full pages, sections take label stamps.
 
 ### Navigation
 
-- Floating centered pill: brand mark (lime-tinted icon) + text tabs + settings.
-- Inactive: Zinc Mute; hover → Paper White; active: Paper White + Acid Lime underline bar.
-- Live activity: Acid Lime status dot on Downloads (or similar).
+- Lives in the titlebar's center column (`frontend/components/studio/studio-chrome.tsx`); the brand mark (lime-tinted icon) + name sits at the titlebar's left end.
+- Media tabs (Image, Video, Audio) are text links. Inactive: Zinc Mute; hover → Paper White; active: Paper White + a 2px Acid Lime underline bar.
+- After a hairline divider, Tools, Creator, Downloads and Settings are ghost icon buttons with tooltips; the active one gets the Accent Wash fill.
+- Live activity: Acid Lime status dot on the Downloads icon while a download runs.
 
 ### Chips / Status
 
@@ -276,11 +298,11 @@ Refined, restrained; primary is the bright exception.
 
 ### Signature: Studio Stage
 
-Three-rail media workspace with centered artwork, docked prompt card (blueprint chip, size, Enhance, Generate), Advanced sampling/refine/LoRA rail, and Image Gallery. Preserve image primacy and lime-only CTA emphasis when extending.
+Media workspace with centered artwork, a floating prompt card (Blueprint chip, size, batch count, Image to Prompt, Enhance, Generate), the Advanced rail (Sampling, Refine, LoRAs, More) and the Gallery rail. Preserve image primacy and lime-only CTA emphasis when extending.
 
-### Signature: Floating Pill Header
+### Signature: Titlebar
 
-Blurred Stage Ink pill over content; never replace with a full-bleed opaque app bar without an explicit redesign.
+The app's frame and nav in one 40px Popover Ink bar: brand left, tabs centered, window buttons right, the rest a drag region. Keep it flat and full width; put new top-level destinations in its nav rather than adding a second bar.
 
 ## Do's and Don'ts
 
@@ -290,7 +312,7 @@ Blurred Stage Ink pill over content; never replace with a full-bleed opaque app 
 - **Do** build on Void → Stage → Popover tonal steps before adding shadows.
 - **Do** center media on Image/Video/Audio surfaces; let chrome orbit the stage.
 - **Do** use Outfit for UI and Geist Mono for machine values.
-- **Do** stamp sections with small uppercase tracked labels.
+- **Do** stamp form and list sections on full pages with small uppercase tracked labels; keep rail and panel titles sentence case.
 - **Do** reuse coss control density (compact heights, soft inset edges, lime focus rings).
 
 ### Don't:
@@ -298,6 +320,6 @@ Blurred Stage Ink pill over content; never replace with a full-bleed opaque app 
 - **Don't** wash large regions in lime or add neon glow stacks.
 - **Don't** introduce purple/indigo “AI product” gradients or glassmorphism for its own sake.
 - **Don't** recreate Comfy node-graph visual language inside the studio.
-- **Don't** make every control a pill; reserve full rounding for the header and dots.
-- **Don't** treat the light theme as the default authority when inventing new studio UI.
+- **Don't** make every control a pill; reserve full rounding for controls floating over the image, badges, dots and progress tracks.
+- **Don't** add a light theme or theme toggle without an explicit redesign; the app is dark only.
 - **Don't** fabricate brand illustrations or marketing chrome that fight the darkroom calm.

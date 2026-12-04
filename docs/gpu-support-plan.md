@@ -1,6 +1,6 @@
 # GPU support plan
 
-Plan for expanding Open Gen Studio beyond the current **Windows + modern NVIDIA** ComfyUI portable.
+How Open Gen Studio picks a ComfyUI Windows portable for the user's GPU. [Current state](#current-state-as-of-comfy-pin-v0280) and [Where it lives](#where-it-lives) describe the shipped code; the rest is the plan it came from, with each phase marked done or still open.
 
 Related: [`PLAN.md`](./PLAN.md) (runtime / portable decision), ComfyUI [Windows portable docs](https://docs.comfy.org/installation/comfyui_portable_windows) and [releases](https://github.com/comfyanonymous/ComfyUI/releases).
 
@@ -8,15 +8,15 @@ Related: [`PLAN.md`](./PLAN.md) (runtime / portable decision), ComfyUI [Windows 
 
 ## Current state (as of Comfy pin `v0.28.0`)
 
-| Area            | Behavior                                                                      |
-| --------------- | ----------------------------------------------------------------------------- |
-| GPU detect      | WMI adapters + `nvidia-smi` (`backend/src/gpu.rs`)                            |
-| Runtime install | Chosen vendor from settings / single-vendor auto                              |
-| Portable asset  | Vendor + NVIDIA modern/cu126 via pinned URLs                                  |
-| CUDA branching  | `compute_cap` &lt; 7.5 or driver CUDA &lt; 13.0 → cu126                       |
-| AMD / Intel     | Wired (official portables); hardware QA pending                               |
-| Mixed vendors   | Discrete card auto-picked; picker only for two discrete vendors; Settings     |
-| Launch          | Vendor-agnostic: `python_embeded\python.exe -s ComfyUI\main.py …` (no `.bat`) |
+| Area            | Behavior                                                                                 |
+| --------------- | ---------------------------------------------------------------------------------------- |
+| GPU detect      | WMI + DXGI adapters + `nvidia-smi` (`backend/src/gpu/detect.rs`), Windows only           |
+| Runtime install | Chosen vendor from settings (`gpu_vendor`) / single-vendor auto                          |
+| Portable asset  | Vendor + NVIDIA modern/cu126 via pinned URLs                                             |
+| CUDA branching  | `compute_cap` &lt; 7.5 or driver CUDA &lt; 13.0 → cu126; Settings can force either build |
+| AMD / Intel     | Wired (official portables); hardware QA pending                                          |
+| Mixed vendors   | Discrete card auto-picked; picker only for two discrete vendors; Settings → Change GPU…  |
+| Launch          | Vendor-agnostic: `python_embeded\python.exe -s ComfyUI\main.py …` (no `.bat`)            |
 
 Pinned URLs and their SHA-256 values live in [`backend/src/pins.rs`](../backend/src/pins.rs). Selection gate is [`resolve_portable_download`](../backend/src/comfy/install.rs) + `effective_gpu_choice`.
 
@@ -86,7 +86,7 @@ Keep `nvidia-smi` as primary.
 - Selection rule (draft — tune with smoke tests on the pinned Comfy tag):
   - Prefer **modern** `…_nvidia.7z` when CUDA / driver is new enough for that portable’s PyTorch wheel.
   - Fall back to **`…_nvidia_cu126.7z`** when the modern portable is known to fail (older driver / CUDA below threshold).
-  - If `nvidia-smi` works but we cannot read CUDA version, default to **modern** and document the override (Settings → force cu126) once that UI exists.
+  - If `nvidia-smi` works but we cannot read CUDA version, default to **modern**; Settings → GPU can force cu126 (`nvidia_portable_override`).
 
 Do **not** require a system CUDA toolkit install; the portable embeds what it needs. We only use CUDA _driver_ capability to pick which archive to download.
 
@@ -126,29 +126,29 @@ This is an **app** concern (which Comfy portable to install), not Comfy multi-GP
 
 ---
 
-## Install / pin changes
+## Where it lives
 
-Touch points (expected):
+| File                                                                                                     | What it does                                                                                                         |
+| -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `backend/src/gpu/detect.rs`                                                                              | Enumerates adapters (WMI, DXGI, `nvidia-smi`) and merges them into one entry per card                                |
+| `backend/src/gpu/support.rs`                                                                             | Integrated vs discrete; flags cards no build can run; which vendor setup should use                                  |
+| `backend/src/gpu/portable.rs`                                                                            | NVIDIA modern vs cu126 choice and the saved GPU choice                                                               |
+| `backend/src/pins.rs`                                                                                    | `COMFY_NVIDIA_PORTABLE`, `COMFY_NVIDIA_CU126_PORTABLE`, `COMFY_AMD_PORTABLE`, `COMFY_INTEL_PORTABLE` (URL + SHA-256) |
+| `backend/src/comfy/install.rs`                                                                           | `effective_gpu_choice` + `resolve_portable_download`; archive names include the variant                              |
+| `backend/src/download_manager/catalog.rs`                                                                | Builds the runtime download from that resolve                                                                        |
+| `frontend/components/dialogs/gpu-vendor-dialog.tsx`, `frontend/components/shell/onboarding/gpu-step.tsx` | Mixed-vendor picker (first run and Settings)                                                                         |
+| `frontend/components/settings/settings-gpu-card.tsx`                                                     | Shows the chosen vendor and build; Change GPU…; force modern / cu126                                                 |
+| Settings keys                                                                                            | `gpu_vendor`, `nvidia_portable_override`, `gpu_nvidia_variant`, `gpu_nvidia_variant_card`                            |
 
-| File                                   | Change                                                                                                      |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `backend/src/gpu.rs`                   | Enumerate adapters; multi-vendor detect; CUDA signal for NVIDIA                                             |
-| `backend/src/pins.rs`                  | `COMFY_NVIDIA_CU126_PORTABLE`, AMD, Intel pins (URL + SHA-256)                                              |
-| `backend/src/comfy/install.rs`         | `resolve_portable_download` branches on _chosen_ vendor + NVIDIA variant; archive filename includes variant |
-| `backend/src/download_manager/plan.rs` | Uses updated resolve (already calls it)                                                                     |
-| First-run / Settings UI                | Mixed-vendor picker dialog; show chosen vendor + portable; clearer errors                                   |
-| Persist preference                     | Setting / DB key for `chosen_vendor`                                                                        |
-| `docs/PLAN.md`                         | Point here for GPU matrix detail                                                                            |
+The launch path (`comfy/process.rs`) is vendor-agnostic. Add a vendor flag (e.g. AMD cross-attention) only after hardware QA shows it is needed.
 
-Launch path (`comfy/process.rs`) should stay vendor-agnostic unless a portable needs a specific flag (e.g. AMD cross-attention). Prefer documenting optional flags after hardware QA, not guessing up front.
-
-Archive on disk today is named like `ComfyUI_windows_portable_nvidia_{version}.7z`. Variant-aware names avoid mixing modern vs cu126 extracts under one path.
+Archives on disk are named `ComfyUI_windows_portable_{kind}_{version}.7z` (e.g. `nvidia_cu126`), so modern and cu126 never share a path.
 
 ---
 
 ## Phased rollout
 
-### Phase 1 — NVIDIA modern + cu126
+### Phase 1 — NVIDIA modern + cu126 (done)
 
 1. Detect CUDA/driver capability.
 2. Pin both NVIDIA URLs for the same Comfy tag.
@@ -158,7 +158,7 @@ Archive on disk today is named like `ComfyUI_windows_portable_nvidia_{version}.7
 
 **Exit:** users with older NVIDIA drivers get a working install without manual Comfy downloads.
 
-### Phase 2 — AMD + mixed-vendor picker
+### Phase 2 — AMD + mixed-vendor picker (done; hardware QA open)
 
 1. Vendor detect (DXGI/WMI); enumerate all adapters.
 2. First-run dialog when vendors differ; persist `chosen_vendor`.
@@ -169,18 +169,18 @@ Archive on disk today is named like `ComfyUI_windows_portable_nvidia_{version}.7
 
 **Exit:** supported AMD GPUs can install runtime and generate; dual-vendor machines (e.g. Radeon + Intel iGPU) pick explicitly before download.
 
-### Phase 3 — Intel
+### Phase 3 — Intel (done; hardware QA open)
 
 1. Same pattern with `…_intel.7z`.
 2. Picker already covers NVIDIA/AMD/Intel mixes from Phase 2.
 3. Narrow “supported” claim until Official blueprints are validated on Intel hardware.
 
-### Phase 4 — Polish
+### Phase 4 — Polish (partly done)
 
-- Settings: change chosen vendor (warn if runtime reinstall needed).
-- NVIDIA cu126 force override for mis-detect / edge drivers.
-- VRAM guidance that mentions vendor quirks where we know them.
-- README badge / system requirements updated from “NVIDIA” to the real matrix.
+- Done: Settings → Change GPU… re-picks the vendor.
+- Done: force modern / cu126 for a mis-detected NVIDIA driver.
+- Open: VRAM guidance that mentions vendor quirks where we know them.
+- Open: README system requirements updated from “Windows + NVIDIA” to the real matrix once AMD / Intel pass QA.
 
 ---
 

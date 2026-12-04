@@ -6,4 +6,4 @@
 bun run ipc:types
 ```
 
-Do not edit by hand. See [`docs/contributing/coding-standards.md`](../../docs/contributing/coding-standards.md).
+Do not edit by hand. See [`docs/contributing/coding-standards.md`](../../../docs/contributing/coding-standards.md).

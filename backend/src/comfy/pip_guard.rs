@@ -110,6 +110,25 @@ pub fn ensure_pip_constraints(app: &AppHandle, root: &Path) -> Result<PipConstra
     })
 }
 
+/// True when the pip step that writes `marker` (under the portable at `root`) last ran
+/// under the current constraints, so its packages are still installed.
+///
+/// Read-only, unlike [`ensure_pip_constraints`]: there are no constraints until a pip step
+/// has run after the extract, and then no deps step can have finished either.
+pub fn pip_deps_current(root: &Path, marker: &Path) -> bool {
+    let path = super::paths::process_portable_root(root)
+        .join("python_embeded")
+        .join(PIP_CONSTRAINTS_FILE);
+    let Ok(bytes) = fs::read(&path) else {
+        return false;
+    };
+    PipConstraints {
+        path,
+        hash: format!("{:x}", Sha256::digest(&bytes)),
+    }
+    .marker_current(marker)
+}
+
 /// True when an NVIDIA portable's torch is a CPU-only build (pip replaced it).
 ///
 /// Reads `torch/version.py` only — no Python spawn — so install planning can call it.
@@ -472,5 +491,29 @@ torch @ https://example.com/torch.whl\ntransformers\naccelerate>=0.20\nPillow\n\
         .unwrap();
         assert!(p.available);
         assert_eq!(p.cuda.as_deref(), Some("13.0"));
+    }
+
+    #[test]
+    fn deps_count_only_under_the_current_constraints() {
+        let root = temp_root("deps-current");
+        let marker = root.join(".oga_pack_deps");
+        // No constraints yet: no deps step can have finished since the extract.
+        fs::write(&marker, b"ok").unwrap();
+        assert!(!pip_deps_current(&root, &marker));
+
+        let path = root.join("python_embeded").join(PIP_CONSTRAINTS_FILE);
+        fs::write(&path, "torch==2.9.0+cu130\n").unwrap();
+        let constraints = PipConstraints {
+            hash: format!("{:x}", Sha256::digest(fs::read(&path).unwrap())),
+            path: path.clone(),
+        };
+        assert!(!pip_deps_current(&root, &marker), "legacy ok marker");
+        constraints.write_marker(&marker).unwrap();
+        assert!(pip_deps_current(&root, &marker));
+
+        // A new ComfyUI pin re-extracts and writes new constraints: the packages are gone.
+        fs::write(&path, "torch==2.10.0+cu130\n").unwrap();
+        assert!(!pip_deps_current(&root, &marker));
+        let _ = fs::remove_dir_all(&root);
     }
 }

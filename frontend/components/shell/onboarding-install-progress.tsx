@@ -24,12 +24,12 @@ import type {
 } from "@/lib/host"
 import { cn } from "@/lib/utils"
 
+/** The runtime job's steps (`download_manager::plan::runtime_steps`): ComfyUI only. */
 const COMFY_FALLBACK_LABELS = [
   "Download ComfyUI",
   "Extract",
   "Configure",
-  "Install Python packages",
-  "Install extensions",
+  "Prepare Python",
 ] as const
 
 function fallbackComfySteps(status: "done" | "queued"): DownloadStepView[] {

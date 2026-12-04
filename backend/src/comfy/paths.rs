@@ -20,9 +20,10 @@ pub const ENGINE: &str = "comfyui";
 pub enum RuntimeStage {
     /// Unpacking (or re-unpacking) the portable.
     Extract,
-    /// Writing model paths, restoring custom nodes, installing extensions.
+    /// Writing model paths and restoring custom nodes.
     Configure,
-    /// Installing Python packages (pip, the Visual C++ runtime).
+    /// Getting the portable's Python ready for pip (the Visual C++ runtime, pip, torch
+    /// constraints). Installs no packages.
     PythonDeps,
     /// The install finished.
     Done,

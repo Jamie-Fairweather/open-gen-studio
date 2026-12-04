@@ -140,6 +140,10 @@ export const commands = {
   clearUserLoraThumbnail: (id: string) =>
     __TAURI_INVOKE<null>("clear_user_lora_thumbnail", { id }),
   listUpscalers: () => __TAURI_INVOKE<UpscaleModelInfo[]>("list_upscalers"),
+  /**
+   *  Whether Ultimate SD Upscale is installed at its pin (with its submodule), not just
+   *  whether its folder exists.
+   */
   usduNodeReady: () => __TAURI_INVOKE<boolean>("usdu_node_ready"),
   listModelFiles: () => __TAURI_INVOKE<ModelFileEntry[]>("list_model_files"),
   openModelsDir: () => __TAURI_INVOKE<string>("open_models_dir"),
@@ -1196,9 +1200,12 @@ export type RuntimeProgress = {
 export type RuntimeStage =
   /**  Unpacking (or re-unpacking) the portable. */
   | "extract"
-  /**  Writing model paths, restoring custom nodes, installing extensions. */
+  /**  Writing model paths and restoring custom nodes. */
   | "configure"
-  /**  Installing Python packages (pip, the Visual C++ runtime). */
+  /**
+   *  Getting the portable's Python ready for pip (the Visual C++ runtime, pip, torch
+   *  constraints). Installs no packages.
+   */
   | "python-deps"
   /**  The install finished. */
   | "done"

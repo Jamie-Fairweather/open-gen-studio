@@ -155,16 +155,9 @@ describe("OnboardingInstallProgress", () => {
         }),
         step({
           id: "d",
-          label: "Install Python packages",
+          label: "Prepare Python",
           status: "done",
           idx: 3,
-          stepKind: "action",
-        }),
-        step({
-          id: "e",
-          label: "Install extensions",
-          status: "done",
-          idx: 4,
           stepKind: "action",
         }),
       ],
@@ -206,8 +199,8 @@ describe("OnboardingInstallProgress", () => {
     expect(items.map((el) => el.textContent)).toEqual(
       expect.arrayContaining([
         expect.stringMatching(/^✓\s*1\.\s*Download ComfyUI/),
-        expect.stringMatching(/^✓\s*5\.\s*Install extensions/),
-        expect.stringMatching(/^●\s*6\.\s*Download model/),
+        expect.stringMatching(/^✓\s*4\.\s*Prepare Python/),
+        expect.stringMatching(/^●\s*5\.\s*Download model/),
       ])
     )
   })
@@ -241,16 +234,9 @@ describe("OnboardingInstallProgress", () => {
         }),
         step({
           id: "d",
-          label: "Install Python packages",
+          label: "Prepare Python",
           status: "queued",
           idx: 3,
-          stepKind: "action",
-        }),
-        step({
-          id: "e",
-          label: "Install extensions",
-          status: "queued",
-          idx: 4,
           stepKind: "action",
         }),
       ],
@@ -280,10 +266,10 @@ describe("OnboardingInstallProgress", () => {
     )
 
     const items = screen.getAllByRole("listitem")
-    expect(items).toHaveLength(7)
+    expect(items).toHaveLength(6)
     expect(items[0]?.textContent).toMatch(/1\.\s*Download ComfyUI/)
-    expect(items[5]?.textContent).toMatch(/6\.\s*Install custom nodes/)
-    expect(items[6]?.textContent).toMatch(/7\.\s*flux\.safetensors/)
+    expect(items[4]?.textContent).toMatch(/5\.\s*Install custom nodes/)
+    expect(items[5]?.textContent).toMatch(/6\.\s*flux\.safetensors/)
   })
 
   it("previews blueprint steps before the job is enqueued", async () => {
@@ -301,8 +287,8 @@ describe("OnboardingInstallProgress", () => {
 
     await waitFor(() => {
       const items = screen.getAllByRole("listitem")
-      expect(items).toHaveLength(6)
-      expect(items[5]?.textContent).toMatch(/6\.\s*krea\.safetensors/)
+      expect(items).toHaveLength(5)
+      expect(items[4]?.textContent).toMatch(/5\.\s*krea\.safetensors/)
     })
   })
 
@@ -322,8 +308,8 @@ describe("OnboardingInstallProgress", () => {
 
     await waitFor(() => {
       const items = screen.getAllByRole("listitem")
-      expect(items).toHaveLength(6)
-      expect(items[5]?.textContent).toMatch(/6\.\s*Install krea2-turbo/)
+      expect(items).toHaveLength(5)
+      expect(items[4]?.textContent).toMatch(/5\.\s*Install krea2-turbo/)
     })
   })
 
@@ -368,12 +354,11 @@ describe("OnboardingInstallProgress", () => {
     )
     await waitFor(() => {
       const items = screen.getAllByRole("listitem")
-      expect(items.length).toBeGreaterThanOrEqual(6)
+      expect(items.length).toBeGreaterThanOrEqual(5)
       expect(items[0]?.textContent).toMatch(/^✓\s*1\.\s*Download ComfyUI/)
-      expect(items[3]?.textContent).toMatch(
-        /^✓\s*4\.\s*Install Python packages/
-      )
-      expect(items[4]?.textContent).toMatch(/^✓\s*5\.\s*Install extensions/)
+      // The runtime installs only ComfyUI: no extensions step after Python.
+      expect(items[3]?.textContent).toMatch(/^✓\s*4\.\s*Prepare Python/)
+      expect(items[4]?.textContent).not.toMatch(/Install extensions/)
     })
   })
 
@@ -404,16 +389,9 @@ describe("OnboardingInstallProgress", () => {
         }),
         step({
           id: "d",
-          label: "Install Python packages",
-          status: "done",
-          idx: 3,
-          stepKind: "action",
-        }),
-        step({
-          id: "e",
-          label: "Install extensions",
+          label: "Prepare Python",
           status: "running",
-          idx: 4,
+          idx: 3,
           stepKind: "action",
         }),
       ],
@@ -425,14 +403,14 @@ describe("OnboardingInstallProgress", () => {
         blueprintId="krea2-turbo"
         comfyReady={false}
         speedBps={0}
-        runtimeMessage="Installing Ultimate SD Upscale…"
+        runtimeMessage="Bootstrapping pip…"
         error={null}
         onRetry={vi.fn()}
       />
     )
 
-    expect(screen.getByText("Install extensions…")).toBeTruthy()
-    expect(screen.queryByText("Installing Ultimate SD Upscale…")).toBeNull()
+    expect(screen.getByText("Prepare Python…")).toBeTruthy()
+    expect(screen.queryByText("Bootstrapping pip…")).toBeNull()
   })
 
   it("still shows extract percent progress from the runtime message", () => {
@@ -528,7 +506,7 @@ describe("OnboardingInstallProgress", () => {
         step({ id: "a", label: "Download ComfyUI", status: "done" }),
         step({
           id: "d",
-          label: "Install Python packages",
+          label: "Prepare Python",
           status: "running",
           stepKind: "action",
         }),
@@ -541,7 +519,7 @@ describe("OnboardingInstallProgress", () => {
         blueprintId="krea2-turbo"
         comfyReady={false}
         speedBps={0}
-        runtimeMessage="Installing Python packages…"
+        runtimeMessage="Preparing pip…"
         error={null}
         onRetry={vi.fn()}
       />
@@ -561,7 +539,7 @@ describe("OnboardingInstallProgress", () => {
         step({ id: "a", label: "Download ComfyUI", status: "done" }),
         step({
           id: "d",
-          label: "Install Python packages",
+          label: "Prepare Python",
           status: "paused",
           stepKind: "action",
         }),

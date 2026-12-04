@@ -369,33 +369,7 @@ describe("registerHostListeners", () => {
     cbs.upscaleProgress.emit({ stage: "done", modelId: "other" })
     cbs.upscaleProgress.emit({ stage: "error", message: "e" })
     cbs.upscaleProgress.emit({ stage: "progress", message: "p" })
-    store.setState({
-      downloadSnapshot: { active: null, queued: [], history: [] },
-      runtimes: [{ engine: "comfyui", installState: "installing" } as never],
-    })
-    cbs.upscaleProgress.emit({
-      stage: "done",
-      modelId: "x",
-      message: "runtime msg",
-    })
-    expect(notifySuccess).not.toHaveBeenCalledWith(
-      "Upscale model ready",
-      expect.anything()
-    )
-    expect(store.getState().runtimeMessage).toBe("runtime msg")
-    store.setState({
-      downloadSnapshot: {
-        active: { kind: "runtime" } as never,
-        queued: [],
-        history: [],
-      },
-      runtimes: [],
-    })
-    cbs.upscaleProgress.emit({
-      stage: "done",
-      modelId: "y",
-      message: "via-active",
-    })
+    expect(notifySuccess).toHaveBeenCalledWith("Upscale model ready")
 
     cbs.promptTools.emit({ message: "pt", stage: "run" })
     cbs.promptTools.emit({ stage: "error" })
@@ -425,6 +399,58 @@ describe("registerHostListeners", () => {
       true
     )
     cleanupHostListeners(handles2)
+  })
+
+  it("reports an optional pack on its own row, never as part of the ComfyUI install", async () => {
+    const store = createTestStudioStore()
+    store.setState({
+      runtimeMessage: "Preparing Python…",
+      runtimes: [{ engine: "comfyui", installState: "installing" } as never],
+    })
+    const handles = registerHostListeners(() => store.getState())
+    await vi.waitFor(() => expect(cbs.upscaleProgress.get()).toBeTruthy())
+
+    cbs.upscaleProgress.emit({
+      stage: "done",
+      modelId: "supir",
+      message: "SUPIR ready",
+    })
+    cbs.upscaleProgress.emit({
+      stage: "error",
+      modelId: "supir",
+      message: "SUPIR pip install failed",
+    })
+
+    expect(notifySuccess).toHaveBeenCalledWith(
+      "SUPIR node ready - restart Comfy if it was running"
+    )
+    expect(notifyHostError).toHaveBeenCalledWith(
+      "SUPIR pip install failed",
+      "Upscale install failed"
+    )
+    expect(store.getState().runtimeMessage).toBe("Preparing Python…")
+    cleanupHostListeners(handles)
+  })
+
+  it("shows a failed Prompt Tools install (BP-15)", async () => {
+    const handles = registerHostListeners(() =>
+      createTestStudioStore().getState()
+    )
+    await vi.waitFor(() => expect(cbs.promptTools.get()).toBeTruthy())
+
+    cbs.promptTools.emit({
+      stage: "error",
+      message: "QwenVL requirements.txt pip install failed",
+      modelId: "qwen3-vl-8b",
+      providerId: "qwenvl",
+      filename: null,
+    })
+
+    expect(notifyHostError).toHaveBeenCalledWith(
+      "QwenVL requirements.txt pip install failed",
+      "Prompt Tools install failed"
+    )
+    cleanupHostListeners(handles)
   })
 
   it("reloads the LoRA and upscale catalogs once per install, on *://updated only", async () => {
@@ -514,7 +540,7 @@ describe("registerHostListeners", () => {
     const store = createTestStudioStore()
     store.setState({
       runtimeBusy: true,
-      runtimeMessage: "Installing extensions…",
+      runtimeMessage: "Preparing Python…",
     })
     const handles = registerHostListeners(() => store.getState())
     await vi.waitFor(() => expect(cbs.dlManager.get()).toBeTruthy())
@@ -537,7 +563,7 @@ describe("registerHostListeners", () => {
     })
 
     expect(store.getState().runtimeBusy).toBe(true)
-    expect(store.getState().runtimeMessage).toBe("Installing extensions…")
+    expect(store.getState().runtimeMessage).toBe("Preparing Python…")
     cleanupHostListeners(handles)
   })
 

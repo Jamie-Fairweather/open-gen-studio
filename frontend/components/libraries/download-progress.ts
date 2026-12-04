@@ -24,22 +24,17 @@ export function friendlyInstallStatus(
   if (/Visual C\+\+|VCRUNTIME/i.test(m)) {
     return "Installing system runtime…"
   }
-  if (
-    /Python packages/i.test(m) ||
-    /Bootstrapping pip/i.test(m) ||
-    /Preparing pip/i.test(m)
-  ) {
+  // The runtime only gets pip ready; it installs no packages of its own.
+  if (/Bootstrapping pip/i.test(m) || /Preparing pip/i.test(m)) {
+    return "Preparing Python…"
+  }
+  if (/Python packages/i.test(m)) {
     return /ready/i.test(m)
       ? "Python packages ready"
       : "Installing Python packages…"
   }
   if (/Python dependencies/i.test(m)) {
     return "Installing Python dependencies…"
-  }
-  if (/ComfyUI-Manager/i.test(m)) {
-    return /ready/i.test(m)
-      ? "Python packages ready"
-      : "Installing Python packages…"
   }
   if (/Ensuring\s+ComfyUI-/i.test(m) || /custom node/i.test(m)) {
     return /ready/i.test(m) ? "Extensions ready" : "Installing extensions…"
@@ -73,7 +68,7 @@ export function jobPct(job: DownloadJobView): number | null {
   const active = job.steps.find(
     (s) => s.status === "running" || s.status === "paused"
   )
-  // Non-transfer steps (extract/configure/extensions) stay indeterminate —
+  // Non-transfer steps (extract/configure/Python) stay indeterminate —
   // don't keep showing the finished download %.
   if (active && active.stepKind !== "http") return null
   if (job.total != null && job.total > 0) {

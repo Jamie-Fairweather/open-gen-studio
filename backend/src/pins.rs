@@ -93,10 +93,6 @@ pub const GET_PIP: PinnedFile = PinnedFile {
     sha256: "356e0d0de21cdc348c3394084d90939b85e4246c4d14c76aee6ca4f46646ea98",
 };
 
-/// PyPI pin matching ComfyUI `v0.28.0` `manager_requirements.txt`.
-/// Used when the portable archive omits that file.
-pub const COMFY_MANAGER_PIP_SPEC: &str = "comfyui_manager==4.2.2";
-
 /// Marker file written into the portable root after a successful pin install.
 pub const COMFY_PIN_MARKER: &str = ".oga_comfy_pin";
 

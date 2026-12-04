@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-pub const USDU_NODE_NAME: &str = "ComfyUI_UltimateSDUpscale";
 pub const SUPIR_NODE_NAME: &str = "ComfyUI-SUPIR";
 pub const DEFAULT_UPSCALE_ID: &str = "4x-nomos2-hq-dat2";
 

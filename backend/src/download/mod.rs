@@ -18,7 +18,7 @@ pub use http::{
 #[allow(unused_imports)]
 pub use job_control::{
     checkpoint, classify, current_control, pause_unmanaged, resume_unmanaged, run_output,
-    run_output_timed, run_status, with_control, JobControl, Signal, StepError,
+    run_output_timed, with_control, JobControl, Signal, StepError,
 };
 #[allow(unused_imports)]
 pub use local::{check_sha256, is_sha256_hex, local_file_complete, local_file_len};

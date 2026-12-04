@@ -89,6 +89,10 @@ pub struct ProcessState {
     /// Bumped only by a stop. A start still in its preflight compares it with the value its
     /// caller saw, so a Stop pressed mid-preflight keeps ComfyUI from being spawned.
     pub stops: u64,
+    /// The custom-node change count (`comfy::process::mark_nodes_changed`) when `child` was
+    /// spawned. ComfyUI loads custom nodes only when it starts, so a higher count since then
+    /// means it has to restart before it can run them.
+    pub nodes_seen: u64,
 }
 
 pub(crate) fn now_secs() -> i64 {

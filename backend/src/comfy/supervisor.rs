@@ -3,11 +3,16 @@
 //! so the runtime row, its start error and the crash watcher always follow the process.
 //!
 //! The port always comes from the process state (`comfy::process`), never from the row.
+//!
+//! ComfyUI loads custom nodes only when it starts. Every node install marks it for a restart
+//! (`comfy::process::mark_nodes_changed`), and [`ensure_running`] restarts it before the next
+//! job uses it. pip never runs while it is up: see [`stop_for_pip`].
 
 use super::paths::{emit_progress, ProcessState, RuntimeStage, ENGINE};
 use super::process::{self, Watch, START_STOPPED};
 use crate::commands::AppState;
 use crate::db::{Db, RuntimeInstall, RuntimeStatus};
+use crate::gpu_jobs::{self, LaneHold};
 use crate::ipc::RuntimeUpdated;
 use std::path::Path;
 use std::sync::Mutex;
@@ -45,12 +50,28 @@ impl StartError {
     }
 }
 
-/// Port of the ComfyUI this app spawned, starting it first when it isn't up. Never a server
-/// that merely answers on some port (e.g. the user's own ComfyUI).
+/// Why [`ensure_running`] has to (re)start ComfyUI before it can return a port.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartReason {
+    /// ComfyUI is not running (or not answering yet).
+    NotRunning,
+    /// ComfyUI runs, but custom nodes were installed or changed since it started, and it
+    /// loads them only at start.
+    NodesChanged,
+}
+
+/// Port of the ComfyUI this app spawned, starting it first when it isn't up, and restarting
+/// it first when custom nodes changed since it started. Never a server that merely answers on
+/// some port (e.g. the user's own ComfyUI).
+///
+/// `on_start` is called once, before a slow (re)start, so the caller can say what is going
+/// on; it is not called when ComfyUI is already up to date.
 ///
 /// A start marks the row "starting", then "running" on the port it got, or "stopped" with
 /// `last_start_error` (the Start-failed banner) when it fails; a running ComfyUI gets a
 /// watcher that reports a crash. Blocking and slow on a cold start.
+///
+/// Only GPU jobs call this, one at a time, so a restart never cuts off another job.
 ///
 /// # Errors
 /// ComfyUI isn't installed, failed to start (the error ends with its log tail), or was stopped
@@ -60,27 +81,63 @@ pub fn ensure_running(
     db: &Mutex<Db>,
     processes: &Mutex<ProcessState>,
     runtime: &RuntimeInstall,
+    on_start: impl FnOnce(StartReason),
 ) -> Result<u16, String> {
-    if let Some(port) = process::healthy_port(processes)? {
+    if process::needs_reload(processes)? {
+        log::info!("custom nodes changed since ComfyUI started; restarting it to load them");
+        on_start(StartReason::NodesChanged);
+        // A restart gets a fresh port.
+        process::stop(processes)?;
+    } else if let Some(port) = process::healthy_port(processes)? {
         return Ok(port);
+    } else {
+        on_start(StartReason::NotRunning);
     }
     runtime.ensure_installed()?;
     let (_, stops_seen) = mark_starting(app, db, processes, &runtime.id)?;
     finish_start(app, db, processes, runtime, stops_seen).map_err(StartError::into_message)
 }
 
-/// Stop ComfyUI and start a fresh one (new port), e.g. so it loads newly installed nodes.
+/// Keeps ComfyUI stopped for a pip run; see [`stop_for_pip`]. Dropping it lets GPU jobs
+/// start ComfyUI again.
+#[must_use = "ComfyUI may start again as soon as this is dropped"]
+pub struct PipWindow {
+    holds_lane: bool,
+}
+
+impl Drop for PipWindow {
+    fn drop(&mut self) {
+        if self.holds_lane {
+            gpu_jobs::set_hold(LaneHold::Packages, false);
+        }
+    }
+}
+
+/// Stop ComfyUI before pip changes the packages its nodes import: on Windows pip can't
+/// replace a `.pyd` a running ComfyUI has loaded, and the node would keep the old code anyway.
+///
+/// From a download job, GPU jobs are held back first and the running one (if any) may finish
+/// before ComfyUI stops. Inside a GPU job, which owns ComfyUI, it stops at once. Either way
+/// ComfyUI starts again for the next job.
 ///
 /// # Errors
-/// Same as [`ensure_running`].
-pub fn restart(
-    app: &AppHandle,
-    db: &Mutex<Db>,
-    processes: &Mutex<ProcessState>,
-    runtime: &RuntimeInstall,
-) -> Result<u16, String> {
-    process::stop(processes)?;
-    ensure_running(app, db, processes, runtime)
+/// The download job was paused or cancelled while it waited, or ComfyUI could not be stopped.
+pub fn stop_for_pip(app: &AppHandle) -> Result<PipWindow, String> {
+    let holds_lane = !gpu_jobs::on_job_thread();
+    if holds_lane {
+        gpu_jobs::set_hold(LaneHold::Packages, true);
+    }
+    // From here on, dropping it (on any error too) releases the hold.
+    let window = PipWindow { holds_lane };
+    if holds_lane {
+        if gpu_jobs::has_running_job() {
+            log::info!("waiting for the running GPU job before pip stops ComfyUI");
+        }
+        gpu_jobs::wait_for_running_job(|| crate::download::checkpoint().err().map(String::from))?;
+    }
+    let state = app.state::<AppState>();
+    stop(app, &state.db, &state.processes)?;
+    Ok(window)
 }
 
 /// The Start button: marks ComfyUI "starting" and returns at once. The preflight (VC++ check,

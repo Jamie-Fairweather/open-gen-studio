@@ -22,6 +22,7 @@ mod json_any;
 mod loras;
 mod model_assets;
 mod model_uninstall;
+mod notify;
 mod pins;
 mod process_cmd;
 mod prompt_tools;
@@ -144,6 +145,8 @@ pub fn run() {
     // Before `setup`, so startup failures are logged.
     log_panics();
     tauri_builder = tauri_builder.plugin(log_plugin());
+    // Posted from Rust only (`notify`), so no JS permission is granted for it.
+    tauri_builder = tauri_builder.plugin(tauri_plugin_notification::init());
 
     #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
     {

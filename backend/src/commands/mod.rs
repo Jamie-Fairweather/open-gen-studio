@@ -68,6 +68,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             runtime::install_comfyui,
             runtime::start_comfyui,
             runtime::stop_comfyui,
+            runtime::comfy_launch_options,
+            runtime::set_comfy_launch_options,
             runtime::reveal_comfyui_log,
             runtime::comfyui_status,
             runtime::runtime_pins_status,

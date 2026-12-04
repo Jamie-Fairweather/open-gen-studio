@@ -30,6 +30,7 @@ function adapter(
     computeCap: null,
     cudaVersion: null,
     integrated: false,
+    cudaIndex: null,
     unsupportedReason: null,
   }
 }
@@ -76,6 +77,7 @@ describe("vendorOptionsFromAdapters", () => {
       {
         ...adapter("amd", "512 MiB", "AMD Radeon(TM) Graphics"),
         integrated: true,
+        cudaIndex: null,
       },
       adapter("intel", "12 GB", "Arc B580"),
       {

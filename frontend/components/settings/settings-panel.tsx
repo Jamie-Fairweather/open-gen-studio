@@ -16,26 +16,34 @@ import {
   nvidiaOverrideLabel,
   SettingsGpuCard,
 } from "@/components/settings/settings-gpu-card"
+import { SettingsLaunchCard } from "@/components/settings/settings-launch-card"
 import { SettingsModelsCard } from "@/components/settings/settings-models-card"
+import { SettingsNotificationsCard } from "@/components/settings/settings-notifications-card"
 import { SettingsStorageCard } from "@/components/settings/settings-storage-card"
 import { SettingsTokenCard } from "@/components/settings/settings-token-card"
 import {
+  comfyLaunchOptions,
   isTauri,
   listSettings,
   runtimePinsStatus,
+  setComfyLaunchOptions,
   setSetting,
+  type ComfyLaunchState,
   type GpuInfo,
   type GpuVendor,
+  type LaunchOptions,
   type NvidiaVariant,
   type PortableKind,
   type RuntimeInstall,
   type RuntimePinsStatus,
 } from "@/lib/host"
+import { notifyHostError } from "@/lib/host-error"
 import { notifyError, notifySuccess } from "@/lib/notify"
 import {
   SETTING_GPU_VENDOR,
   SETTING_NVIDIA_PORTABLE_OVERRIDE,
 } from "@/components/studio/slices/helpers"
+import { SETTING_NOTIFY_WHEN_DONE } from "@/components/studio/slices/setting-keys"
 
 type SettingsPanelProps = {
   onBrowseModels: () => void
@@ -48,6 +56,8 @@ type SettingsPanelProps = {
   onInstallComfy: () => void
   onStartComfy: () => void
   onStopComfy: () => void
+  /** Stop and start ComfyUI so changed launch options apply now. */
+  onRestartComfy: () => void
   hasHfToken: boolean
   hfToken: string
   onHfTokenChange: (value: string) => void
@@ -90,6 +100,7 @@ export function SettingsPanel({
   onInstallComfy,
   onStartComfy,
   onStopComfy,
+  onRestartComfy,
   hasHfToken,
   hfToken,
   onHfTokenChange,
@@ -120,6 +131,25 @@ export function SettingsPanel({
   const [overrideBusy, setOverrideBusy] = useState(false)
   // Bumped when a GPU setting changes, so the expected build is re-read.
   const [pinsReload, setPinsReload] = useState(0)
+  const [launch, setLaunch] = useState<ComfyLaunchState | null>(null)
+  const [launchSaving, setLaunchSaving] = useState(false)
+  // On until the user turns it off (no row reads as on).
+  const [notifyWhenDone, setNotifyWhenDone] = useState(true)
+  const [notifySaving, setNotifySaving] = useState(false)
+
+  // Re-read when ComfyUI starts or stops: "still running the old options" depends on it.
+  useEffect(() => {
+    if (!isTauri()) return
+    let cancelled = false
+    void comfyLaunchOptions()
+      .then((state) => {
+        if (!cancelled) setLaunch(state)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [comfy?.status, runtimeBusy])
 
   useEffect(() => {
     if (!isTauri()) return
@@ -140,6 +170,7 @@ export function SettingsPanel({
         )
         const ov = settings[SETTING_NVIDIA_PORTABLE_OVERRIDE]?.trim()
         setNvidiaOverride(ov === "modern" || ov === "cu126" ? ov : "")
+        setNotifyWhenDone(settings[SETTING_NOTIFY_WHEN_DONE] !== "0")
         setSettingsLoaded(true)
       })
       .catch(() => {
@@ -180,6 +211,29 @@ export function SettingsPanel({
     }
   }
 
+  async function saveLaunch(next: LaunchOptions) {
+    setLaunchSaving(true)
+    try {
+      setLaunch(await setComfyLaunchOptions(next))
+    } catch (e) {
+      notifyHostError(e, "Couldn't save the ComfyUI launch options")
+    } finally {
+      setLaunchSaving(false)
+    }
+  }
+
+  async function saveNotifyWhenDone(next: boolean) {
+    setNotifySaving(true)
+    try {
+      await setSetting(SETTING_NOTIFY_WHEN_DONE, next ? "1" : "0")
+      setNotifyWhenDone(next)
+    } catch (e) {
+      notifyHostError(e, "Couldn't save the notification setting")
+    } finally {
+      setNotifySaving(false)
+    }
+  }
+
   return (
     <>
       <StudioPanel>
@@ -212,6 +266,22 @@ export function SettingsPanel({
             onInstallComfy={onInstallComfy}
             onStartComfy={onStartComfy}
             onStopComfy={onStopComfy}
+          />
+          {launch ? (
+            <SettingsLaunchCard
+              launch={launch}
+              adapters={gpu?.adapters ?? []}
+              saving={launchSaving}
+              runtimeBusy={runtimeBusy}
+              activeJobCount={activeJobCount ?? 0}
+              onChange={(next) => void saveLaunch(next)}
+              onRestart={onRestartComfy}
+            />
+          ) : null}
+          <SettingsNotificationsCard
+            enabled={notifyWhenDone}
+            saving={notifySaving || (isTauri() && !settingsLoaded)}
+            onChange={(next) => void saveNotifyWhenDone(next)}
           />
           <SettingsTokenCard
             title="Hugging Face"

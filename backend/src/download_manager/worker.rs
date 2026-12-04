@@ -179,8 +179,27 @@ pub(crate) fn run_next_job(app: &AppHandle) {
                 },
             )
         },
-        |end| finish_job(app, row.as_deref(), end),
+        |end| {
+            finish_job(app, row.as_deref(), end);
+            notify_install_end(app, &state.db, &job.title, end);
+        },
     );
+}
+
+/// Count a done or failed install toward the next "Install finished" notification, which is
+/// posted once nothing is left queued. Paused and cancelled jobs don't count, but can still be
+/// the last of a run.
+fn notify_install_end(app: &AppHandle, db: &Mutex<Db>, title: &str, end: &JobEnd) {
+    let ended = match end {
+        JobEnd::Done => Some((title, true)),
+        JobEnd::Failed(_) => Some((title, false)),
+        JobEnd::Paused | JobEnd::Cancelled => None,
+    };
+    let queue_empty = lock_db(db)
+        .list_download_jobs_by_status(&[DownloadStatus::Queued])
+        .map(|queued| queued.is_empty())
+        .unwrap_or(true);
+    crate::notify::install_ended(app, ended, queue_empty);
 }
 
 /// Run a claimed job: `work` (the row's start hook, then the steps), then `finish` with how it

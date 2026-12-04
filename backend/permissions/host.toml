@@ -53,6 +53,8 @@ commands.allow = [
   "install_comfyui",
   "start_comfyui",
   "stop_comfyui",
+  "comfy_launch_options",
+  "set_comfy_launch_options",
   "reveal_comfyui_log",
   "comfyui_status",
   "runtime_pins_status",

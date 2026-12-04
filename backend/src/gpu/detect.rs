@@ -24,6 +24,17 @@ pub fn detect_gpus() -> GpuInfo {
     DETECTED.get_or_init(probe_gpus).clone()
 }
 
+/// The `nvidia-smi` indexes ([`GpuAdapter::cuda_index`]) of the NVIDIA cards this launch's
+/// detection found, or `None` when detection hasn't finished yet. Never probes: a ComfyUI
+/// start must not wait on a cold detection.
+pub fn detected_cuda_indexes() -> Option<Vec<u32>> {
+    DETECTED.get().map(|info| cuda_indexes(&info.adapters))
+}
+
+fn cuda_indexes(adapters: &[GpuAdapter]) -> Vec<u32> {
+    adapters.iter().filter_map(|a| a.cuda_index).collect()
+}
+
 fn probe_gpus() -> GpuInfo {
     #[cfg(windows)]
     {
@@ -103,6 +114,7 @@ fn merge_adapters(
                     nvidia.memory_total.or_else(|| existing.memory_total.take());
                 existing.compute_cap = nvidia.compute_cap;
                 existing.cuda_version = nvidia.cuda_version;
+                existing.cuda_index = nvidia.cuda_index;
             }
             None => {
                 adapters.push(nvidia);
@@ -178,7 +190,7 @@ fn summarize_adapters(mut adapters: Vec<GpuAdapter>) -> GpuInfo {
 fn detect_nvidia_adapters() -> Vec<GpuAdapter> {
     let mut cmd = process_cmd::new("nvidia-smi");
     cmd.args([
-        "--query-gpu=name,memory.total,driver_version,compute_cap",
+        "--query-gpu=index,name,memory.total,driver_version,compute_cap",
         "--format=csv,noheader,nounits",
     ]);
     let Ok(out) = process_cmd::output_timed(cmd, PROBE_TIMEOUT) else {
@@ -187,7 +199,11 @@ fn detect_nvidia_adapters() -> Vec<GpuAdapter> {
     if !out.status.success() {
         return vec![];
     }
-    let text = String::from_utf8_lossy(&out.stdout);
+    parse_nvidia_smi_rows(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// One adapter per `index, name, memory.total, driver_version, compute_cap` CSV row.
+fn parse_nvidia_smi_rows(text: &str) -> Vec<GpuAdapter> {
     text.lines()
         .filter_map(|line| {
             let line = line.trim();
@@ -195,18 +211,19 @@ fn detect_nvidia_adapters() -> Vec<GpuAdapter> {
                 return None;
             }
             let parts: Vec<_> = line.split(',').map(|s| s.trim().to_string()).collect();
-            let name = parts.first()?.clone();
+            let name = parts.get(1)?.clone();
             if name.is_empty() {
                 return None;
             }
             Some(GpuAdapter {
                 vendor: GpuVendor::Nvidia,
                 name,
-                memory_total: parts.get(1).map(|m| format!("{m} MiB")),
-                driver_version: parts.get(2).cloned().filter(|s| !s.is_empty()),
-                compute_cap: parts.get(3).cloned().filter(|s| !s.is_empty()),
+                memory_total: parts.get(2).map(|m| format!("{m} MiB")),
+                driver_version: parts.get(3).cloned().filter(|s| !s.is_empty()),
+                compute_cap: parts.get(4).cloned().filter(|s| !s.is_empty()),
                 cuda_version: None,
                 integrated: false,
+                cuda_index: parts.first().and_then(|i| i.parse().ok()),
                 unsupported_reason: None,
             })
         })
@@ -379,6 +396,7 @@ fn parse_wmi_json(text: &str) -> Vec<GpuAdapter> {
             compute_cap: None,
             cuda_version: None,
             integrated: false,
+            cuda_index: None,
             unsupported_reason: None,
         });
     }
@@ -485,6 +503,7 @@ fn detect_dxgi_adapters() -> Vec<GpuAdapter> {
             compute_cap: None,
             cuda_version: None,
             integrated: false,
+            cuda_index: None,
             unsupported_reason: None,
         });
     }
@@ -660,6 +679,7 @@ mod tests {
             compute_cap: None,
             cuda_version: None,
             integrated: false,
+            cuda_index: None,
             unsupported_reason: None,
         }
     }
@@ -717,6 +737,38 @@ mod tests {
         assert_eq!(adapters[0].compute_cap, None);
         assert_eq!(adapters[1].memory_total.as_deref(), Some("16376 MiB"));
         assert_eq!(adapters[1].compute_cap.as_deref(), Some("8.9"));
+    }
+
+    #[test]
+    fn each_nvidia_card_keeps_its_smi_index_through_the_merge() {
+        // nvidia-smi lists by PCI bus; WMI may list the same cards in another order.
+        let rows = parse_nvidia_smi_rows(
+            "0, NVIDIA GeForce RTX 4090, 24564, 560.94, 8.9\n\
+             \n\
+             1, NVIDIA GeForce RTX 3060, 12288, 560.94, 8.6\n",
+        );
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].name, "NVIDIA GeForce RTX 4090");
+        assert_eq!(rows[0].cuda_index, Some(0));
+        assert_eq!(rows[0].memory_total.as_deref(), Some("24564 MiB"));
+        assert_eq!(rows[0].compute_cap.as_deref(), Some("8.9"));
+        assert_eq!(rows[1].cuda_index, Some(1));
+
+        let adapters = merge_adapters(
+            vec![
+                adapter(GpuVendor::Intel, "Intel(R) UHD Graphics 770", None),
+                adapter(GpuVendor::Nvidia, "NVIDIA GeForce RTX 3060", None),
+                adapter(GpuVendor::Nvidia, "NVIDIA GeForce RTX 4090", None),
+            ],
+            vec![],
+            rows,
+            None,
+        );
+        let index_of = |name: &str| adapters.iter().find(|a| a.name == name).unwrap().cuda_index;
+        assert_eq!(index_of("NVIDIA GeForce RTX 3060"), Some(1));
+        assert_eq!(index_of("NVIDIA GeForce RTX 4090"), Some(0));
+        assert_eq!(index_of("Intel(R) UHD Graphics 770"), None);
+        assert_eq!(cuda_indexes(&adapters), vec![1, 0]);
     }
 
     #[test]

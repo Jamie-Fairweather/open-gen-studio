@@ -228,11 +228,13 @@ pub fn run_generate(
     }
 
     // Only the ComfyUI we spawned counts; any other server (e.g. the user's own on 8188) is
-    // never sent jobs or photos. It restarts here when nodes were installed since it started.
+    // never sent jobs or photos. It restarts here when nodes were installed or the Settings
+    // launch options changed since it started.
     let port = comfy::supervisor::ensure_running(app, db, processes, runtime, |reason| {
         let message = match reason {
             StartReason::NotRunning => "Starting runtime…",
             StartReason::NodesChanged => "Restarting runtime to load new nodes…",
+            StartReason::LaunchOptionsChanged => "Restarting runtime with your new settings…",
         };
         let _ = JobProgress::new(&job.id, JobKind::Generate, JobStage::Start, message).emit(app);
     })?;

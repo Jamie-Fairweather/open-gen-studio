@@ -7,7 +7,11 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event"
 export const commands = {
   listSettings: () =>
     __TAURI_INVOKE<{ [key in string]: string }>("list_settings"),
-  setSetting: (key: string, value: string) =>
+  /**
+   *  Save one screen-owned setting. `key` is a [`SettingKey`], so a key the screens don't own
+   *  (a provider token, the backend's own rows) is refused before this runs.
+   */
+  setSetting: (key: SettingKey, value: string) =>
     __TAURI_INVOKE<null>("set_setting", { key, value }),
   setProviderToken: (provider: ProviderKind, value: string) =>
     __TAURI_INVOKE<TokenSaveCheck>("set_provider_token", { provider, value }),
@@ -185,6 +189,18 @@ export const commands = {
    *  ComfyUI again; resuming or cancelling that job lets the queue go on.
    */
   stopComfyui: () => __TAURI_INVOKE<RuntimeInstall>("stop_comfyui"),
+  /**
+   *  The ComfyUI launch options saved in Settings, and the ones the running ComfyUI started
+   *  with.
+   */
+  comfyLaunchOptions: () =>
+    __TAURI_INVOKE<ComfyLaunchState>("comfy_launch_options"),
+  /**
+   *  Save the ComfyUI launch options. They apply on the next start: a running ComfyUI restarts
+   *  with them before the next GPU job (the returned state says whether it still has to).
+   */
+  setComfyLaunchOptions: (options: LaunchOptions) =>
+    __TAURI_INVOKE<ComfyLaunchState>("set_comfy_launch_options", { options }),
   /**  Reveal ComfyUI's stdout/stderr log in the OS file manager (Start-failed banner → View log). */
   revealComfyuiLog: () => __TAURI_INVOKE<string>("reveal_comfyui_log"),
   /**  Process + `/system_stats` health of the ComfyUI this app spawned (an HTTP probe of up to 3 s). */
@@ -698,6 +714,22 @@ export type CleanupResult = {
   failed: string[]
 }
 
+/**
+ *  The launch options Settings shows: the saved ones, and the ones the running ComfyUI started
+ *  with.
+ */
+export type ComfyLaunchState = {
+  /**  What the next start uses. */
+  saved: LaunchOptions
+  /**  What the running ComfyUI started with; `None` while it isn't running. */
+  running: LaunchOptions | null
+  /**
+   *  ComfyUI runs with other options than the saved ones. It restarts with the saved ones
+   *  before the next GPU job, or now if the user asks.
+   */
+  restartNeeded: boolean
+}
+
 /**  Return type of `comfyui_status`. */
 export type ComfyStatus = {
   /**  The ComfyUI process this app spawned is running (may still be booting). */
@@ -1080,6 +1112,12 @@ export type GpuAdapter = {
   cudaVersion: string | null
   /**  Built into the CPU (shares system memory). Setup prefers a discrete card over it. */
   integrated: boolean
+  /**
+   *  The card's `nvidia-smi` index, which is its PCI bus order: what ComfyUI's
+   *  `--cuda-device` means when ComfyUI is started with `CUDA_DEVICE_ORDER=PCI_BUS_ID`.
+   *  Unset for cards `nvidia-smi` didn't list (every AMD and Intel card).
+   */
+  cudaIndex: number | null
   /**  Why no ComfyUI build can run on this card; unset when one can or the name is unknown. */
   unsupportedReason: string | null
 }
@@ -1351,6 +1389,25 @@ export type JobStopRequest =
 
 /**  `jobs://updated` payload: a GPU job row after its status or fields changed. */
 export type JobUpdated = Job
+
+/**  ComfyUI start-up options from Settings. The default is ComfyUI's own behaviour. */
+export type LaunchOptions = {
+  /**
+   *  `--lowvram`: keep less of each model on the GPU at once. Slower, but lets 6-8 GB
+   *  cards run models that otherwise run out of memory.
+   */
+  lowVram: boolean
+  /**
+   *  `--cuda-device`: the only NVIDIA card ComfyUI may use, by its `nvidia-smi` index
+   *  (`GpuAdapter.cudaIndex`). `None` lets ComfyUI pick.
+   */
+  cudaDevice: number | null
+  /**
+   *  `--disable-metadata`: saved PNGs don't carry the prompt and node graph. The gallery
+   *  keeps its own copy in the library, so Reuse and the info panel still work.
+   */
+  disableMetadata: boolean
+}
 
 export type LoraPack = {
   /**
@@ -1752,6 +1809,37 @@ export type SetDataDirResult = {
   needsRestart: boolean
   migrated: boolean
 }
+
+/**
+ *  Every setting the screens may write with `set_setting`. Anything else is refused at the
+ *  IPC boundary: the backend's own rows (the saved NVIDIA build, the install-ledger marker,
+ *  ComfyUI launch options) have their own commands, and provider tokens live in the OS
+ *  credential store.
+ */
+export type SettingKey =
+  /**  GPU vendor ComfyUI is installed for (`nvidia`, `amd`, `intel`). */
+  | "gpu_vendor"
+  /**  Forced NVIDIA portable build (`modern`, `cu126`), or empty for automatic. */
+  | "nvidia_portable_override"
+  /**  Blueprint the Studio last had open. */
+  | "selected_blueprint_id"
+  /**  Gallery rail open (`1`) or closed (`0`). */
+  | "ui_gallery_open"
+  /**  Advanced settings section open (`1`) or closed (`0`). */
+  | "ui_advanced_open"
+  /**  The Studio's last session (JSON). */
+  | "ui_studio_session_v1"
+  /**  Where the first-run wizard was left (JSON), or empty once it is done. */
+  | "ui_onboarding_v1"
+  /**  `1` once the first-run wizard has finished. */
+  | "first_run_complete"
+  /**  Gated Hugging Face repos whose terms the user said they accepted (JSON list). */
+  | "hf_gated_terms_accepted"
+  /**
+   *  `0` turns off the OS notification when work finishes in the background; anything else
+   *  (or no row) leaves it on.
+   */
+  | "notify_when_done"
 
 /**  Space one part of the library takes. */
 export type StorageCategory = {

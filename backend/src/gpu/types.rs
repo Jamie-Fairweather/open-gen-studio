@@ -139,6 +139,10 @@ pub struct GpuAdapter {
     pub cuda_version: Option<String>,
     /// Built into the CPU (shares system memory). Setup prefers a discrete card over it.
     pub integrated: bool,
+    /// The card's `nvidia-smi` index, which is its PCI bus order: what ComfyUI's
+    /// `--cuda-device` means when ComfyUI is started with `CUDA_DEVICE_ORDER=PCI_BUS_ID`.
+    /// Unset for cards `nvidia-smi` didn't list (every AMD and Intel card).
+    pub cuda_index: Option<u32>,
     /// Why no ComfyUI build can run on this card; unset when one can or the name is unknown.
     pub unsupported_reason: Option<String>,
 }

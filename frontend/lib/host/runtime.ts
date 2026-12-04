@@ -22,9 +22,39 @@ export async function listSettings(): Promise<Record<string, string>> {
   return commands.listSettings()
 }
 
-/** Write one settings key via `set_setting`. */
-export async function setSetting(key: string, value: string): Promise<void> {
+/**
+ * A setting the screens may write. Rust owns the list: other keys (tokens, the backend's own
+ * rows) are refused, and the value is stored trimmed.
+ */
+export type SettingKey = import("@/lib/generated/bindings").SettingKey
+
+/** Write one settings key via `set_setting` (the value is stored trimmed). */
+export async function setSetting(
+  key: SettingKey,
+  value: string
+): Promise<void> {
   await commands.setSetting(key, value)
+}
+
+/** ComfyUI start-up options from Settings: Low-VRAM mode, which GPU, no embedded prompt. */
+export type LaunchOptions = import("@/lib/generated/bindings").LaunchOptions
+/** Saved launch options, the running ComfyUI's, and whether it needs a restart for them. */
+export type ComfyLaunchState =
+  import("@/lib/generated/bindings").ComfyLaunchState
+
+/** Saved and running ComfyUI launch options via `comfy_launch_options`. */
+export async function comfyLaunchOptions(): Promise<ComfyLaunchState> {
+  return commands.comfyLaunchOptions()
+}
+
+/**
+ * Save the ComfyUI launch options via `set_comfy_launch_options`. A running ComfyUI restarts
+ * with them before the next GPU job; the returned state says whether it still runs the old ones.
+ */
+export async function setComfyLaunchOptions(
+  options: LaunchOptions
+): Promise<ComfyLaunchState> {
+  return commands.setComfyLaunchOptions(options)
 }
 
 /** Which provider tokens are present; never includes the secrets. */

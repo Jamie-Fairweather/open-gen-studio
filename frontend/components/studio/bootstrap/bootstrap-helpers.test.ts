@@ -285,6 +285,7 @@ describe("applyLoadedBlueprintDetail", () => {
         negative: null,
         fields: null,
         galleryOpen: false,
+        thinking: false,
         jobId: null,
       },
       promptEnhance: {
@@ -294,6 +295,7 @@ describe("applyLoadedBlueprintDetail", () => {
         target: "auto",
         mode: "expand",
         styleLook: "cinematic",
+        thinking: false,
         jobId: null,
       },
     }
@@ -513,6 +515,7 @@ describe("applyLoadedBlueprintDetail", () => {
         negative: null,
         fields: null,
         galleryOpen: false,
+        thinking: false,
         jobId: null,
       },
       promptEnhance: {
@@ -522,6 +525,7 @@ describe("applyLoadedBlueprintDetail", () => {
         target: "auto",
         mode: "expand",
         styleLook: "cinematic",
+        thinking: false,
         jobId: null,
       },
     }

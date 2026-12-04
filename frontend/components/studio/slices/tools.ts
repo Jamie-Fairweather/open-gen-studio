@@ -53,6 +53,8 @@ export type ImageToPromptToolState = {
   error: string | null
   jobId: string | null
   galleryOpen: boolean
+  /** "Think first": the model reasons before it answers (slower). Off by default. */
+  thinking: boolean
 }
 
 /** Draft + job state for Prompt Enhance. */
@@ -69,6 +71,8 @@ export type PromptEnhanceToolState = {
   status: string | null
   error: string | null
   jobId: string | null
+  /** "Think first": the model reasons before it answers (slower). Off by default. */
+  thinking: boolean
 }
 
 /** Image-to-Prompt and Prompt Enhance job state for the studio store. */
@@ -140,6 +144,8 @@ const TOOL_COPY: Record<ToolKey, { failed: string; ready: string }> = {
 }
 
 const WAITING = "Waiting in queue…"
+/** What the host says while a run with "Think first" on is running (`prompt_tools::run`). */
+const THINKING = "Thinking before answering…"
 const CANCELLING = "Cancelling…"
 
 /** What a finished job leaves on its tool: idle, no job. */
@@ -164,6 +170,7 @@ const initialImageToPrompt = (): ImageToPromptToolState => ({
   error: null,
   jobId: null,
   galleryOpen: false,
+  thinking: false,
 })
 
 const initialPromptEnhance = (): PromptEnhanceToolState => ({
@@ -178,6 +185,7 @@ const initialPromptEnhance = (): PromptEnhanceToolState => ({
   status: null,
   error: null,
   jobId: null,
+  thinking: false,
 })
 
 export { emptyStructuredFields }
@@ -442,8 +450,13 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
       }
       // Target stays "auto": each run sends the active Image Blueprint's arch and the host
       // picks the target from it, so a fresh session follows whichever Blueprint is active.
+      // Think first is a choice about how to run, not part of the draft: it stays.
       set({
-        promptEnhance: { ...initialPromptEnhance(), input },
+        promptEnhance: {
+          ...initialPromptEnhance(),
+          input,
+          thinking: cur.thinking,
+        },
       })
       flushPersistToolsSession()
       const lostDraft =
@@ -492,9 +505,10 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
           continue
         }
         if (job.status === "queued" || job.status === "running") {
+          const running = get()[key].thinking ? THINKING : "Running…"
           patchTool(key, {
             busy: true,
-            status: job.status === "queued" ? WAITING : "Running…",
+            status: job.status === "queued" ? WAITING : running,
           })
           continue
         }
@@ -533,6 +547,7 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
             target: cur.target,
             arch: selectPromptToolsArch(get()),
             model: get().promptToolsModels?.active ?? null,
+            thinking: cur.thinking,
           })
       )
     },
@@ -550,6 +565,7 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
             arch: selectPromptToolsArch(get()),
             mode: enhanceModePayload(cur.mode, cur.styleLook),
             model: get().promptToolsModels?.active ?? null,
+            thinking: cur.thinking,
           })
       )
     },

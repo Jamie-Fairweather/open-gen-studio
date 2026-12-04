@@ -73,6 +73,7 @@ describe("PromptEnhancerPanel", () => {
         status: null,
         error: null,
         jobId: null,
+        thinking: false,
       },
       downloadSnapshot: { active: null, paused: [], queued: [], history: [] },
       detail: null,
@@ -234,5 +235,21 @@ describe("PromptEnhancerPanel", () => {
     )
     expect(useStudioStore.getState().promptEnhance.input).toBe("running idea")
     expect(useStudioStore.getState().promptEnhance.busy).toBe(true)
+  })
+
+  it("has a Think first switch, off by default, kept on the tool", async () => {
+    const user = userEvent.setup()
+    render(<PromptEnhancerPanel />)
+    const think = await screen.findByRole("switch", { name: "Think first" })
+    expect(think).toHaveAttribute("aria-checked", "false")
+    expect(think).toHaveAccessibleDescription(
+      /Slower; reasons before answering/
+    )
+    await user.click(think)
+    expect(useStudioStore.getState().promptEnhance.thinking).toBe(true)
+    // Image to Prompt keeps its own choice.
+    expect(useStudioStore.getState().imageToPrompt.thinking).toBe(false)
+    await user.click(think)
+    expect(useStudioStore.getState().promptEnhance.thinking).toBe(false)
   })
 })

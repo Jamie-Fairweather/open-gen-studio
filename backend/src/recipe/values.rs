@@ -101,6 +101,14 @@ pub(crate) fn model_by_roles<'a>(
         })
 }
 
+/// The SHA-256 the Blueprint pins for its main model: the checkpoint, else the diffusion
+/// model (`unet`). That is the file Civitai lists as "the model" (A1111's `Model hash`).
+/// `None` when it has neither or pins no valid hash for it.
+pub(crate) fn main_model_sha256(models: &[ModelEntry]) -> Option<String> {
+    let model = model_by_roles(models, &["checkpoint", "unet"]).ok()?;
+    crate::download::pinned_sha256(model.sha256.as_deref())
+}
+
 /// The Blueprint's own sampler, else its arch's stock sampler: the Studio's default.
 pub(crate) fn default_sampler_name(manifest: &ManifestFile) -> &str {
     if manifest.sampler.is_empty() {
@@ -141,4 +149,37 @@ pub(crate) fn scheduler_name<'a>(
     values: &'a HashMap<String, Value>,
 ) -> &'a str {
     text_setting(values, "scheduler").unwrap_or_else(|| default_scheduler_name(manifest))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn model(role: &str, sha256: Option<&str>) -> ModelEntry {
+        ModelEntry {
+            filename: format!("{role}.safetensors"),
+            path: "models".into(),
+            url: String::new(),
+            sha256: sha256.map(str::to_string),
+            gated: false,
+            role: role.into(),
+        }
+    }
+
+    #[test]
+    fn the_main_model_is_the_checkpoint_else_the_diffusion_model() {
+        let (a, b) = ("A".repeat(64), "b".repeat(64));
+        let split = [
+            model("vae", Some(&b)),
+            model("unet", Some(&a)),
+            model("t5", Some(&b)),
+        ];
+        assert_eq!(main_model_sha256(&split), Some("a".repeat(64)));
+        let checkpoint = [model("unet", Some(&b)), model("checkpoint", Some(&a))];
+        assert_eq!(main_model_sha256(&checkpoint), Some("a".repeat(64)));
+        // Nothing pinned, a bad pin, or no main model: no hash.
+        assert_eq!(main_model_sha256(&[model("unet", None)]), None);
+        assert_eq!(main_model_sha256(&[model("unet", Some("abc"))]), None);
+        assert_eq!(main_model_sha256(&[model("vae", Some(&a))]), None);
+    }
 }

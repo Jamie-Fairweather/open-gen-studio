@@ -175,6 +175,7 @@ describe("applyLoadedBlueprintDetail", () => {
   it("clamps reused values to the Blueprint's ranges before storing them", () => {
     blueprintSession.pendingRecipe = {
       batch: null,
+      sourceId: null,
       blueprintId: "bp1",
       blueprintName: "BP",
       category: "image",
@@ -235,6 +236,7 @@ describe("applyLoadedBlueprintDetail", () => {
 
     blueprintSession.pendingRecipe = {
       batch: null,
+      sourceId: null,
       blueprintId: "bp1",
       blueprintName: "BP",
       category: "image",
@@ -584,6 +586,7 @@ describe("applyLoadedBlueprintDetail", () => {
   it("applies a pending recipe only to its own Blueprint", () => {
     blueprintSession.pendingRecipe = {
       batch: null,
+      sourceId: null,
       blueprintId: "bp2",
       blueprintName: "BP2",
       category: "image",
@@ -625,6 +628,7 @@ describe("failBlueprintDetailLoad", () => {
     blueprintSession.forceDefaultsId = "broken"
     blueprintSession.pendingRecipe = {
       batch: null,
+      sourceId: null,
       blueprintId: "broken",
       blueprintName: "Broken",
       category: "image",

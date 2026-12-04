@@ -707,6 +707,62 @@ describe("gallery paging", () => {
     expect(ids(store)).toEqual(["n1", "n2", "n3", "v1"])
   })
 
+  it("shows the image another was made from, loading older pages to find it", async () => {
+    const store = createTestStudioStore()
+    store.setState({
+      studioTab: "image",
+      gallery: [item("up", 3)],
+      selectedGalleryId: "up",
+      galleryPaging: imagePaging(cursor(3)),
+    })
+    imageAnswers(page([item("src", 2)]))
+
+    await store.getState().handleShowGallerySource("src")
+    expect(store.getState().selectedGalleryId).toBe("src")
+    expect(store.getState().followLive).toBe(false)
+    expect(notifyInfo).not.toHaveBeenCalled()
+  })
+
+  it("says when the image it was made from is gone, or the search may hide it", async () => {
+    const store = createTestStudioStore()
+    store.setState({
+      studioTab: "image",
+      gallery: [item("up", 3)],
+      selectedGalleryId: "up",
+    })
+    await store.getState().handleShowGallerySource("deleted")
+    expect(store.getState().selectedGalleryId).toBe("up")
+    expect(notifyInfo).toHaveBeenLastCalledWith(
+      "Source image not found",
+      "It isn't in the gallery any more.",
+      "gallery-source"
+    )
+
+    store.setState({ galleryFilter: { query: "fox" } })
+    await store.getState().handleShowGallerySource("deleted")
+    expect(vi.mocked(notifyInfo).mock.lastCall?.[1]).toMatch(/search hides it/)
+  })
+
+  it("leaves a failed page load to its own toast when looking for a source", async () => {
+    const store = createTestStudioStore()
+    store.setState({
+      studioTab: "image",
+      gallery: [item("up", 3)],
+      selectedGalleryId: "up",
+      galleryPaging: imagePaging(cursor(3), 4),
+    })
+    imageAnswers(new Error("disk"))
+
+    await store.getState().handleShowGallerySource("src")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("disk"),
+      "Couldn't load older images",
+      { id: "gallery-load-more" }
+    )
+    expect(notifyInfo).not.toHaveBeenCalled()
+    expect(store.getState().selectedGalleryId).toBe("up")
+  })
+
   it("sends a tile's image to Image to Prompt", () => {
     const store = createTestStudioStore()
     const open = vi.fn()

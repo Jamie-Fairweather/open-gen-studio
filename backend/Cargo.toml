@@ -93,6 +93,9 @@ tauri-plugin-window-state = "2"
 tauri-plugin-single-instance = "2"
 
 [target.'cfg(windows)'.dependencies]
+# Job-done toasts are posted with this directly (the crate tauri-plugin-notification uses
+# underneath, same version) so a click on one can bring the window to the front.
+tauri-winrt-notification = "0.8"
 windows = { version = "0.61", features = [
   # `RtlGetVersion`: the real Windows build, so Snap Layouts are only asked for on Windows 11.
   "Wdk_System_SystemServices",

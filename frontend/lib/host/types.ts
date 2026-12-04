@@ -110,6 +110,11 @@ export type GalleryRecipe = {
   values: Record<string, unknown>
   /** The batch the image belongs to; null for a single image or an older row. */
   batch: GenerateBatch | null
+  /**
+   * The gallery image this one was made from (an Upscale of it, or a Vary started from
+   * it); null when it was made from scratch, or by an older build.
+   */
+  sourceId: string | null
 }
 
 /** Selected LoRA for generate - host resolves id → filename for the blueprint arch. */

@@ -20,6 +20,7 @@ import {
 } from "@/lib/host"
 import {
   NO_GALLERY_FILTER,
+  isGalleryFiltered,
   toHostFilter,
   type GalleryView,
 } from "@/lib/gallery-filter"
@@ -74,6 +75,8 @@ const LOAD_MORE_TOAST_ID = "gallery-load-more"
 const FILTER_TOAST_ID = "gallery-filter"
 /** One toast for a rescan's result, so pressing it twice shows only the latest. */
 const RESCAN_TOAST_ID = "gallery-rescan"
+/** One toast for a "Made from" image that isn't there, so clicking again doesn't stack. */
+const SOURCE_TOAST_ID = "gallery-source"
 
 function galleryDeleteKey(id: string) {
   return `gallery:${id}`
@@ -208,6 +211,12 @@ export type GallerySlice = {
    * first. Stepping past the last loaded image loads older pages.
    */
   stepStage: (delta: 1 | -1) => Promise<void>
+  /**
+   * Show gallery image `id` on stage (and in the viewer, when it is open): the image
+   * another was upscaled or varied from. Older pages load until it is found; when it
+   * was deleted, or the gallery search hides it, a toast says so.
+   */
+  handleShowGallerySource: (id: string) => Promise<void>
   handleCopyGalleryImage: (id: string) => Promise<void>
   handleReuseGalleryPrompt: (item: GalleryItem) => void
   handleReuseGallerySettings: (item: GalleryItem) => void
@@ -596,6 +605,23 @@ export const createGallerySlice: StateCreator<
     if (!step) return
     if (step.kind === "live") get().enterFollowLive()
     else get().selectGalleryItem(step.id)
+  },
+
+  handleShowGallerySource: async (id) => {
+    if (await get().loadGalleryUntil(id)) {
+      get().selectGalleryItem(id)
+      return
+    }
+    // A page that failed to load has said so already, and keeps its cursor.
+    const s = get()
+    if (Object.values(s.galleryPaging).some((tab) => tab.next)) return
+    notifyInfo(
+      "Source image not found",
+      isGalleryFiltered(s.galleryFilter)
+        ? "It isn't in the gallery, or the gallery search hides it. Clear the search and try again."
+        : "It isn't in the gallery any more.",
+      SOURCE_TOAST_ID
+    )
   },
 
   handleRescanGalleryFolder: async () => {

@@ -34,6 +34,7 @@ function bp(partial: Partial<Blueprint> & Pick<Blueprint, "id">): Blueprint {
 
 const recipe = (values: Record<string, unknown>): GalleryRecipe => ({
   batch: null,
+  sourceId: null,
   blueprintId: "a",
   blueprintName: "A",
   category: "image",

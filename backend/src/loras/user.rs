@@ -342,12 +342,17 @@ fn resolve_stack(
                     variant.arch
                 ));
             }
-            // Keep pack id alongside filename so gallery metadata can restore the stack.
-            Ok(json!({
+            // Keep pack id alongside filename so gallery metadata can restore the stack, and
+            // the file's pinned hash so exports can name it for Civitai (`Lora hashes`).
+            let mut entry = json!({
                 "id": id,
                 "filename": variant.filename,
                 "strength": strength,
-            }))
+            });
+            if let Some(sha256) = crate::download::pinned_sha256(variant.sha256.as_deref()) {
+                entry["sha256"] = json!(sha256);
+            }
+            Ok(entry)
         })
         .collect()
 }
@@ -756,6 +761,34 @@ mod tests {
             vec![json!({ "id": "official@detail", "filename": "detail.ckpt", "strength": 1.0 })]
         );
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stack_entries_carry_the_pinned_hash_of_their_file() {
+        let root = temp_root("lora-hash");
+        fs::create_dir_all(root.join("loras")).unwrap();
+        fs::write(root.join("loras").join("detail.ckpt"), b"weights").unwrap();
+        let pinned = |sha256: &str| -> LoraManifestFile {
+            serde_json::from_value(json!({
+                "id": "detail",
+                "name": "Detail",
+                "variants": [{ "arch": "flux", "filename": "detail.ckpt", "sha256": sha256 }],
+            }))
+            .unwrap()
+        };
+        let resolve = |sha256: &str| {
+            resolve_stack(
+                &[json!({ "id": "detail", "strength": 1 })],
+                "flux",
+                &InstalledModels::empty(&root),
+                |_| Ok(pinned(sha256)),
+            )
+            .unwrap()
+        };
+        assert_eq!(resolve(&"AB".repeat(32))[0]["sha256"], "ab".repeat(32));
+        // A pin that is not a SHA-256 is left out, not passed on.
+        assert!(resolve("not a hash")[0].get("sha256").is_none());
         let _ = fs::remove_dir_all(&root);
     }
 

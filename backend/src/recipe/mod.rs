@@ -38,7 +38,7 @@ pub use img2img::{
     IMG2IMG_DENOISE_DEFAULT, IMG2IMG_KEY,
 };
 pub use profile::{arch_profile, loras_compatible, typescript_profiles_const, ArchProfile};
-pub(crate) use values::{value_f64, value_i64};
+pub(crate) use values::{main_model_sha256, value_f64, value_i64};
 
 use arch::{
     compile_checkpoint, compile_chroma, compile_flux, compile_flux2, compile_ideogram4,

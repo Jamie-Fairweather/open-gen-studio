@@ -13,12 +13,23 @@ export async function ensurePromptToolsProvider(
   await commands.ensurePromptToolsProvider(providerId)
 }
 
-/** Write a temp image for tools via `save_temp_tool_image`. */
+/**
+ * Save a dropped, pasted or picked image for Image to Prompt via `save_temp_tool_image`;
+ * returns its path. The host decides the type from the bytes and refuses anything but PNG,
+ * JPEG and WebP.
+ */
 export async function saveTempToolImage(
-  bytes: number[] | Uint8Array,
-  ext: string
+  bytes: number[] | Uint8Array
 ): Promise<string> {
-  return commands.saveTempToolImage(Array.from(bytes), ext)
+  return commands.saveTempToolImage(Array.from(bytes))
+}
+
+/**
+ * Delete an upload the Image to Prompt panel no longer shows via `discard_temp_tool_image`.
+ * Safe with any path: the host only deletes its own uploads that no queued job reads.
+ */
+export async function discardTempToolImage(path: string): Promise<void> {
+  await commands.discardTempToolImage(path)
 }
 
 /** Queue image→prompt via `run_image_to_prompt`; returns immediately, result on `jobs://progress`. */

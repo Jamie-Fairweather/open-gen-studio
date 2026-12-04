@@ -148,6 +148,20 @@ export type {
 } from "./host/runtime"
 
 export {
+  getStorageReport,
+  cleanStorage,
+  removeAllAppData,
+} from "./host/storage"
+export type {
+  CleanupKind,
+  CleanupResult,
+  StorageCategory,
+  StorageCategoryKind,
+  StorageCleanup,
+  StorageReport,
+} from "./host/storage"
+
+export {
   listBlueprints,
   resolveModelUrl,
   uninstallBlueprint,
@@ -189,6 +203,7 @@ export {
   listPromptToolWeights,
   ensurePromptToolsProvider,
   saveTempToolImage,
+  discardTempToolImage,
   runImageToPrompt,
   runPromptEnhance,
 } from "./host/prompt-tools"

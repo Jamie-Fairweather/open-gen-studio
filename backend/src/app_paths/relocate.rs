@@ -434,7 +434,7 @@ fn failure_message(err: &str, from: &Path, to: &Path, problems: &[String]) -> St
 }
 
 /// Delete a file or folder. A link is removed as a link; its target is left alone.
-fn remove_path(path: &Path) -> io::Result<()> {
+pub(crate) fn remove_path(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e),
@@ -489,7 +489,7 @@ fn normalized(path: &Path) -> PathBuf {
 }
 
 /// True when `child` is `parent` or somewhere below it.
-fn is_inside(child: &Path, parent: &Path) -> bool {
+pub(crate) fn is_inside(child: &Path, parent: &Path) -> bool {
     normalized(child).starts_with(normalized(parent))
 }
 

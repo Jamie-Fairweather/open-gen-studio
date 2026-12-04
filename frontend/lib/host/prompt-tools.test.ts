@@ -4,6 +4,7 @@ const commands = vi.hoisted(() => ({
   listPromptToolWeights: vi.fn(async () => []),
   ensurePromptToolsProvider: vi.fn(async () => {}),
   saveTempToolImage: vi.fn(async () => "/tmp/x.png"),
+  discardTempToolImage: vi.fn(async () => null),
   runImageToPrompt: vi.fn(async () => ({ id: "j1" })),
   runPromptEnhance: vi.fn(async () => ({ id: "j2" })),
 }))
@@ -11,6 +12,7 @@ const commands = vi.hoisted(() => ({
 vi.mock("@/lib/generated/bindings", () => ({ commands }))
 
 import {
+  discardTempToolImage,
   ensurePromptToolsProvider,
   listPromptToolWeights,
   runImageToPrompt,
@@ -27,10 +29,14 @@ describe("prompt-tools host wrappers", () => {
     await listPromptToolWeights()
     await ensurePromptToolsProvider("local")
 
-    await saveTempToolImage(new Uint8Array([1, 2, 3]), "png")
-    expect(commands.saveTempToolImage).toHaveBeenCalledWith([1, 2, 3], "png")
-    await saveTempToolImage([4, 5], "jpg")
-    expect(commands.saveTempToolImage).toHaveBeenCalledWith([4, 5], "jpg")
+    await saveTempToolImage(new Uint8Array([1, 2, 3]))
+    expect(commands.saveTempToolImage).toHaveBeenCalledWith([1, 2, 3])
+    await saveTempToolImage([4, 5])
+    expect(commands.saveTempToolImage).toHaveBeenCalledWith([4, 5])
+    await discardTempToolImage("/data/prompt-tools/upload_1.png")
+    expect(commands.discardTempToolImage).toHaveBeenCalledWith(
+      "/data/prompt-tools/upload_1.png"
+    )
 
     await runImageToPrompt({
       imagePath: "/a.png",

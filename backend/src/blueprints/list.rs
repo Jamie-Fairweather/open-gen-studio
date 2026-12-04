@@ -142,10 +142,16 @@ fn list_entries(
 /// A folder that fails the check is left out and logged, so no row appears that can't be
 /// opened or deleted. `_template` folders are skipped quietly.
 fn scan_root(root: &Path) -> Vec<(PathBuf, ManifestFile)> {
+    scan_root_with_failures(root).0
+}
+
+/// [`scan_root`], plus the pack folders it left out because they couldn't be read.
+fn scan_root_with_failures(root: &Path) -> (Vec<(PathBuf, ManifestFile)>, Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(root) else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     let mut out = Vec::new();
+    let mut failed = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
         if !path.join("manifest.json").is_file() {
@@ -156,6 +162,7 @@ fn scan_root(root: &Path) -> Vec<(PathBuf, ManifestFile)> {
                 "skipping blueprint {}: folder name is not UTF-8",
                 path.display()
             );
+            failed.push(path);
             continue;
         };
         if folder.starts_with('_') {
@@ -163,10 +170,33 @@ fn scan_root(root: &Path) -> Vec<(PathBuf, ManifestFile)> {
         }
         match read_manifest(&path, folder) {
             Ok(manifest) => out.push((path.clone(), manifest)),
-            Err(e) => log::warn!("skipping blueprint {}: {e}", path.display()),
+            Err(e) => {
+                log::warn!("skipping blueprint {}: {e}", path.display());
+                failed.push(path);
+            }
         }
     }
-    out
+    (out, failed)
+}
+
+/// Blueprint folders that couldn't be read, or the Official folder when it can't be found.
+/// Their models are missing from [`pack_files`], so a clean-up that deletes the files no
+/// pack lists must not run while this is non-empty.
+pub(crate) fn unreadable_packs(app: &AppHandle) -> Vec<String> {
+    let official = match official_dir(app) {
+        Ok(dir) => dir,
+        Err(e) => return vec![e],
+    };
+    let user = match user_dir(app) {
+        Ok(dir) => dir,
+        Err(e) => return vec![e],
+    };
+    scan_root_with_failures(&official)
+        .1
+        .into_iter()
+        .chain(scan_root_with_failures(&user).1)
+        .map(|p| p.display().to_string())
+        .collect()
 }
 
 /// Kick a background size probe; emits `blueprints://probe` + `blueprints://sizes`.
@@ -457,6 +487,16 @@ mod tests {
         let entries = list_entries(scan_root(&official), scan_root(&user));
         let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
         assert_eq!(ids, vec!["shared"]);
+        // The broken ones are reported (not the template), so Storage won't treat their
+        // models as unused.
+        let mut failed: Vec<String> = scan_root_with_failures(&user)
+            .1
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        failed.sort();
+        assert_eq!(failed, ["broken", "no-arch", "renamed", "shared"]);
+        assert!(scan_root_with_failures(&official).1.is_empty());
 
         for id in ["renamed", "old-name", "no-arch", "broken", "_example"] {
             assert!(

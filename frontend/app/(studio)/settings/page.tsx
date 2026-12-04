@@ -4,6 +4,16 @@ import { useShallow } from "zustand/react/shallow"
 import { SettingsPanel } from "@/components/settings"
 import { selectComfy } from "@/components/studio/selectors"
 import { useStudioSelector, useStudioStore } from "@/components/studio/store"
+import { isToolUpload } from "@/lib/prompt-tools"
+
+/** Storage deleted Image to Prompt uploads: stop showing one that is gone. */
+function dropDeletedToolUpload() {
+  const { imageToPrompt, patchImageToPrompt } = useStudioStore.getState()
+  // A queued job still reads its upload, so the host kept that one.
+  if (!imageToPrompt.busy && isToolUpload(imageToPrompt.imagePath)) {
+    patchImageToPrompt({ imagePath: null, previewUrl: null })
+  }
+}
 
 export default function SettingsStudioPage() {
   const setModelsOpen = useStudioStore((s) => s.setModelsOpen)
@@ -80,6 +90,7 @@ export default function SettingsStudioPage() {
         civitaiTokenEnvVar={settings.civitaiTokenEnvVar}
         civitaiTokenReadError={settings.civitaiTokenReadError}
         gpu={settings.gpu}
+        onToolUploadsCleaned={dropDeletedToolUpload}
       />
     </div>
   )

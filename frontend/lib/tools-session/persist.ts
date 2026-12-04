@@ -1,5 +1,6 @@
 import {
   imageToPromptFields,
+  isToolUpload,
   type PromptFormatId,
   type PromptTargetId,
 } from "@/lib/prompt-tools"
@@ -70,9 +71,15 @@ function parseImageToPrompt(raw: unknown): PersistedImageToPrompt {
   const o = isRecord(raw) ? raw : {}
   const format = parseFormat(o.format)
   const result = asString(o.result)
+  // Uploads are deleted at launch (older builds saved them): don't point at a gone file.
+  const imagePath =
+    typeof o.imagePath === "string" && !isToolUpload(o.imagePath)
+      ? o.imagePath
+      : null
   return {
-    imagePath: typeof o.imagePath === "string" ? o.imagePath : null,
-    previewUrl: typeof o.previewUrl === "string" ? o.previewUrl : null,
+    imagePath,
+    previewUrl:
+      imagePath && typeof o.previewUrl === "string" ? o.previewUrl : null,
     format,
     target: parseTarget(o.target),
     result,
@@ -106,8 +113,13 @@ export function serializeToolsSession(
   return {
     toolsPath: currentToolsPath(),
     imageToPrompt: {
-      imagePath: state.imageToPrompt.imagePath,
-      previewUrl: state.imageToPrompt.previewUrl,
+      // An upload is a temporary copy (possibly a personal photo): never saved.
+      ...(isToolUpload(state.imageToPrompt.imagePath)
+        ? { imagePath: null, previewUrl: null }
+        : {
+            imagePath: state.imageToPrompt.imagePath,
+            previewUrl: state.imageToPrompt.previewUrl,
+          }),
       format: state.imageToPrompt.format,
       target: state.imageToPrompt.target,
       result: state.imageToPrompt.result,

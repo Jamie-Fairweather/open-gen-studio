@@ -10,10 +10,11 @@ mod vc_redist;
 
 #[allow(unused_imports)]
 pub use install::{
-    comfy_pin_status, configure_portable_core, effective_gpu_choice, extract_portable_core,
-    install_space_problem, old_install_survived, pinned_version, portable_archive_path,
-    portable_install_usable, portable_kind_for_app, portable_runs, remove_stale_portable_archives,
-    resolve_portable_download, take_replaced_flag,
+    comfy_pin_status, configure_portable_core, effective_gpu_choice, external_portable_trees,
+    extract_portable_core, install_space_problem, kept_portable_archive, old_install_survived,
+    pinned_version, portable_archive_path, portable_install_usable, portable_kind_for_app,
+    portable_runs, remove_stale_portable_archives, resolve_portable_download, short_tree_home,
+    take_replaced_flag,
 };
 #[allow(unused_imports)]
 pub use paths::{

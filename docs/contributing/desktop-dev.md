@@ -31,6 +31,15 @@ Pre-commit (husky) already runs lint-fix + typecheck + lint-staged.
 - Every build writes an Info-level rotating log (five 5 MB files at most) to the OS app log folder: on Windows `%LOCALAPPDATA%\studio.opengen\logs`. Dev builds write `open-gen-studio-dev.log` (and to the terminal), release builds `open-gen-studio.log`. **Settings → About → Open logs folder** opens it.
 - Only one copy of the app runs at a time; a second launch focuses the running window and exits. The lock follows the bundle identifier, so a dev build and an installed release build can't run side by side either. Close one first.
 
+## Where data lives
+
+- **Library** (models, ComfyUI, gallery, database): new installs default to `%LOCALAPPDATA%\Open Gen Studio` (`Open Gen Studio Dev` for dev builds), so tens of GB never sync with a roaming profile. Installs whose library already sits in `%APPDATA%\Open Gen Studio` keep it there. MSIX installs default to `%USERPROFILE%\Open Gen Studio`. Users can pick any folder in Settings.
+- **Locator** `%APPDATA%\Open Gen Studio`: `data-root.json` (which folder is the library) and `move-leftovers.json` (old copies a move couldn't delete).
+- **Short ComfyUI trees** `%USERPROFILE%\.ogs\cui-*`, only for installs too deep for pip.
+- **Tauri's own folders** `%APPDATA%\studio.opengen` and `%LOCALAPPDATA%\studio.opengen` (logs, WebView data, window state).
+
+**Settings → Storage** shows space by category, frees unused model files, unfinished downloads, old library copies, the kept ComfyUI installer and Image to Prompt uploads, and has **Remove all app data**. That quits the app and runs `open-gen-studio.exe --remove-app-data --wait-pid <pid>` to delete all of the above (only the app's own entries inside a folder the user picked) and the saved tokens. The NSIS uninstaller runs the same clean-up when "Delete the application data" is ticked (`packaging/nsis/hooks.nsh`). Never run it against your real data while testing.
+
 ## Tokens and settings
 
 HF / CivitAI tokens and paths live in the in-app **Settings** UI and the host credential store — not in `.env` for day-to-day desktop use. If installs fail with gated models, open Settings and set the matching token, then retry the Blueprint or LoRA download.

@@ -53,6 +53,11 @@
     "active": true,
     "targets": ["nsis"],
     "publisher": "Jamie Fairweather",
+    "windows": {
+      "nsis": {
+        "installerHooks": "../packaging/nsis/hooks.nsh"
+      }
+    },
     "resources": {
       "../content/blueprints/": "blueprints/",
       "../content/loras/": "loras/"

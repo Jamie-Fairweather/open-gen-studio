@@ -6,10 +6,18 @@
 //! that always lives under the fixed locator dir:
 //! `{locator}/data-root.json` → `{ "path": "D:\\…" }` (custom or MSIX default) or
 //! `{ "path": null }` (unpackaged default, where preferred == locator).
+//!
+//! New installs default the library to the local (non-roaming) app data folder
+//! (`%LOCALAPPDATA%\Open Gen Studio`): tens of GB of models must never sync with a roaming
+//! profile. Installs whose library already lives under the locator keep it there.
 
+mod leftovers;
 mod relocate;
 
-pub(crate) use relocate::{drive_space, space_shortfall, DriveSpace, SpaceNeed};
+pub(crate) use leftovers::{forget_move_leftovers, move_leftovers};
+pub(crate) use relocate::{
+    drive_space, is_inside, remove_path, space_shortfall, DriveSpace, SpaceNeed,
+};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -17,11 +25,25 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 
 static MOVE_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+
+/// The OS's local (non-roaming) app data folder, recorded once at launch
+/// ([`init_local_data_dir`]). Unset (tests, or a platform without one), the default
+/// library stays under the locator as before.
+static LOCAL_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Record the OS's local app data folder (`%LOCALAPPDATA%` on Windows), where a new
+/// install's library goes by default. Call once at launch, before the library is opened.
+pub fn init_local_data_dir(dir: PathBuf) {
+    if dir.is_absolute() {
+        let _ = LOCAL_DATA_DIR.set(dir);
+    }
+}
 
 pub fn is_move_in_progress() -> bool {
     MOVE_IN_PROGRESS.load(Ordering::SeqCst)
@@ -41,8 +63,10 @@ pub const APP_DATA_FOLDER: &str = if cfg!(debug_assertions) {
 
 const POINTER_FILE: &str = "data-root.json";
 
-/// Top-level names moved when relocating the data root.
-const MIGRATE_NAMES: &[&str] = &[
+/// Top-level names moved when relocating the data root. Everything the app writes into a
+/// library folder is one of these, so they are also exactly what "Remove all app data"
+/// deletes from a folder the user picked.
+pub(crate) const MIGRATE_NAMES: &[&str] = &[
     "open-gen-studio.db",
     "open-gen-studio.db-wal",
     "open-gen-studio.db-shm",
@@ -196,13 +220,25 @@ pub fn is_msix_virtualized_path(path: &Path) -> bool {
 
 /// Recommended default library root. Under MSIX, prefer `%USERPROFILE%\Open Gen Studio`
 /// so Comfy/pip paths stay under MAX_PATH without requiring admin long-path policy.
+/// Otherwise the local app data folder (see [`default_root_for`]).
 pub fn preferred_default_root(locator: &Path) -> PathBuf {
     if !is_msix_packaged() && !is_msix_virtualized_path(locator) {
-        return locator.to_path_buf();
+        return default_root_for(locator, LOCAL_DATA_DIR.get().map(PathBuf::as_path));
     }
     match std::env::var_os("USERPROFILE") {
         Some(home) => PathBuf::from(home).join(APP_DATA_FOLDER),
         None => locator.to_path_buf(),
+    }
+}
+
+/// Default library root outside MSIX: `{local}/Open Gen Studio`, so a new install never puts
+/// models, runtimes and the gallery in the roaming profile. An install whose library already
+/// lives under the locator (the old default) keeps the locator, so existing users see no
+/// change. With no local folder known, the locator.
+fn default_root_for(locator: &Path, local: Option<&Path>) -> PathBuf {
+    match local {
+        Some(local) if !dir_has_migrate_payload(locator) => local.join(APP_DATA_FOLDER),
+        _ => locator.to_path_buf(),
     }
 }
 
@@ -246,23 +282,33 @@ fn pointer_path(locator: &Path) -> PathBuf {
 }
 
 fn read_pointer(locator: &Path) -> Option<DataRootPointer> {
-    let raw = fs::read_to_string(pointer_path(locator)).ok()?;
+    read_json(&pointer_path(locator))
+}
+
+/// `path` parsed as JSON, or `None` when it is missing or unreadable.
+fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+    let raw = fs::read_to_string(path).ok()?;
     serde_json::from_str(&raw).ok()
 }
 
-/// Write the pointer to a temp file, flush it, then rename it over the old one, so a
-/// crash mid-write leaves the old pointer (never an empty or half-written one).
+/// Write the pointer atomically ([`write_file_atomic`]), so a crash mid-write leaves the
+/// old pointer (never an empty or half-written one).
 fn write_pointer(locator: &Path, path: Option<&Path>) -> Result<(), String> {
-    fs::create_dir_all(locator).map_err(|e| e.to_string())?;
     let pointer = DataRootPointer {
         path: path.map(|p| p.to_string_lossy().into_owned()),
     };
     let json = serde_json::to_string_pretty(&pointer).map_err(|e| e.to_string())?;
-    let dest = pointer_path(locator);
-    let tmp = locator.join(format!("{POINTER_FILE}.tmp"));
+    write_file_atomic(locator, POINTER_FILE, json.as_bytes())
+}
+
+/// Write `bytes` to `dir/name` through a flushed temp file renamed over the old one.
+fn write_file_atomic(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let dest = dir.join(name);
+    let tmp = dir.join(format!("{name}.tmp"));
     let written = (|| {
         let mut file = fs::File::create(&tmp)?;
-        file.write_all(json.as_bytes())?;
+        file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
         fs::rename(&tmp, &dest)
@@ -286,6 +332,34 @@ pub fn storage_chosen(locator: &Path) -> bool {
     locator.join("models").is_dir() || locator.join("runtimes").is_dir()
 }
 
+/// The user's own folders: home, Desktop, Documents, Downloads, Pictures, Videos, Music.
+fn user_folders() -> Vec<PathBuf> {
+    [
+        dirs::home_dir(),
+        dirs::desktop_dir(),
+        dirs::document_dir(),
+        dirs::download_dir(),
+        dirs::picture_dir(),
+        dirs::video_dir(),
+        dirs::audio_dir(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// True when deleting `path` would delete one of `folders` (it is one, or holds one).
+fn holds_any(path: &Path, folders: &[PathBuf]) -> bool {
+    folders.iter().any(|folder| is_inside(folder, path))
+}
+
+/// True when deleting `path` would take one of the user's own folders with it. A library
+/// entry is never deleted then: a library picked as, say, the home folder has a
+/// `downloads` entry that is the user's Downloads folder.
+pub(crate) fn holds_user_folder(path: &Path) -> bool {
+    holds_any(path, &user_folders())
+}
+
 pub(crate) fn paths_equal(a: &Path, b: &Path) -> bool {
     if a == b {
         return true;
@@ -298,7 +372,12 @@ pub(crate) fn paths_equal(a: &Path, b: &Path) -> bool {
 
 /// Resolve the active data root from a locator + optional pointer.
 pub fn resolve_data_dir(locator: &Path) -> PathBuf {
-    let preferred = preferred_default_root(locator);
+    resolve_with(locator, &preferred_default_root(locator))
+}
+
+/// [`resolve_data_dir`] with the default root given.
+fn resolve_with(locator: &Path, preferred: &Path) -> PathBuf {
+    let preferred = preferred.to_path_buf();
     match read_pointer(locator) {
         Some(DataRootPointer { path: Some(custom) }) => {
             let custom = PathBuf::from(custom.trim());
@@ -352,8 +431,12 @@ pub fn startup_data_dir(locator: &Path) -> Result<PathBuf, String> {
 
 /// Point `data-root.json` at `target` without moving anything.
 fn point_data_root(locator: &Path, target: &Path) -> Result<(), String> {
-    let preferred = preferred_default_root(locator);
-    if paths_equal(target, &preferred) && paths_equal(&preferred, locator) {
+    point_with(locator, target, &preferred_default_root(locator))
+}
+
+/// [`point_data_root`] with the default root given.
+fn point_with(locator: &Path, target: &Path, preferred: &Path) -> Result<(), String> {
+    if paths_equal(target, preferred) && paths_equal(preferred, locator) {
         // Classic non-MSIX default: pointer null means locator.
         write_pointer(locator, None)
     } else {
@@ -493,6 +576,10 @@ pub fn set_data_dir(app: &AppHandle, requested: Option<&Path>) -> Result<SetData
             current.display(),
             report.leftovers.join(", ")
         );
+        // Settings > Storage lists them with a Delete action.
+        if let Err(e) = leftovers::record_move_leftovers(&locator, &report.leftovers) {
+            log::warn!("data move: couldn't record the old copies: {e}");
+        }
     }
 
     Ok(SetDataDirResult {
@@ -793,6 +880,84 @@ mod tests {
             assert!(!is_drive_root(Path::new(r"Z:\Open Gen Studio")));
             assert!(!is_drive_root(Path::new(r"\\nas\share\library")));
         }
+    }
+
+    /// A `{base}/Roaming/Open Gen Studio` locator and a `{base}/Local` folder.
+    fn roaming_and_local(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let base = tmp(name);
+        let loc = base.join("Roaming").join(APP_DATA_FOLDER);
+        let local = base.join("Local");
+        fs::create_dir_all(&loc).unwrap();
+        fs::create_dir_all(&local).unwrap();
+        (base, loc, local)
+    }
+
+    #[test]
+    fn new_installs_default_the_library_to_local_app_data() {
+        // GAPCLASS-6: models and runtimes must not live in the roaming profile.
+        let (base, loc, local) = roaming_and_local("local-default");
+        let preferred = default_root_for(&loc, Some(&local));
+        assert_eq!(preferred, local.join(APP_DATA_FOLDER));
+        assert_eq!(resolve_with(&loc, &preferred), preferred);
+        assert!(!storage_chosen(&loc));
+
+        // Confirming the default names it in the pointer: `null` means the locator.
+        point_with(&loc, &preferred, &preferred).unwrap();
+        let saved = read_pointer(&loc).unwrap().path.unwrap();
+        assert_eq!(PathBuf::from(saved), preferred);
+        assert!(storage_chosen(&loc));
+        // The pointer stays in Roaming; nothing else is written there.
+        assert!(!dir_has_migrate_payload(&loc));
+        assert_eq!(
+            resolve_with(&loc, &default_root_for(&loc, Some(&local))),
+            preferred
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn existing_roaming_libraries_keep_their_folder() {
+        let (base, loc, local) = roaming_and_local("roaming-kept");
+        fs::create_dir_all(loc.join("models")).unwrap();
+        touch_file(&loc.join("open-gen-studio.db"));
+        // Their default is still the old folder, so it is not "custom" and nothing moves.
+        let preferred = default_root_for(&loc, Some(&local));
+        assert_eq!(preferred, loc);
+        assert_eq!(resolve_with(&loc, &preferred), loc);
+        write_pointer(&loc, None).unwrap();
+        assert_eq!(resolve_with(&loc, &preferred), loc);
+        point_with(&loc, &loc, &preferred).unwrap();
+        assert_eq!(read_pointer(&loc).unwrap().path, None);
+        assert!(!local.join(APP_DATA_FOLDER).exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_users_own_folders_are_never_library_entries_to_delete() {
+        let base = tmp("user-folders");
+        let home = base.join("me");
+        let downloads = home.join("Downloads");
+        fs::create_dir_all(&downloads).unwrap();
+        let folders = vec![home.clone(), downloads.clone()];
+        // A library picked as the home folder: its `downloads` entry is the user's.
+        assert!(holds_any(&home.join("downloads"), &folders));
+        assert!(holds_any(&home, &folders));
+        assert!(holds_any(&base, &folders));
+        assert!(!holds_any(&home.join("models"), &folders));
+        assert!(!holds_any(
+            &home.join("AppData").join(APP_DATA_FOLDER),
+            &folders
+        ));
+        // The temp folder (inside the real home) holds none of the user's folders.
+        assert!(!holds_user_folder(&base.join("models")));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn default_root_is_the_locator_without_a_local_folder() {
+        let (base, loc, _) = roaming_and_local("no-local");
+        assert_eq!(default_root_for(&loc, None), loc);
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

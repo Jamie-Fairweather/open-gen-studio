@@ -41,7 +41,7 @@ Flow type is `txt2img` only for v1.
 6. Upscale / refine: `upscale_tail.rs` reads the same row; update `refine-controls.tsx` if needed.
 7. Run **`bun run ipc:types`** so `frontend/lib/generated/bindings.ts` picks up the new `RecipeArch` variant.
 8. Creator UI: add an `ARCHES` entry in `lib/creator-arches.ts` (id typed as `RecipeArch`). Run `bun run ipc:types` so `RECIPE_ARCHES` regenerates from Rust.
-9. Prompt tools: extend `PromptTarget::resolve` / `targetFromArch` if needed (new dialect only if needed).
+9. Prompt tools: extend `PromptTarget::resolve` if needed (new dialect only if needed).
 10. Optional: official recipe + LoRA variants; update READMEs.
 11. Add compile tests in `recipe/tests.rs`; an official Blueprint is also checked by `recipe/shipped_tests.rs`.
 
@@ -192,15 +192,9 @@ Enable `capabilities.loras: true` on recipes that should show the LoRA stack.
 
 ## 6. Prompt tools (Image to Prompt & Enhance)
 
-Keep TS and Rust mappings in sync.
+The arch→target map lives in one place: **`backend/src/prompt_tools/types.rs`** - `PromptTarget::resolve` (prefer matching on `RecipeArch::parse`). The panels keep the target on `auto` and send the active Image Blueprint's arch with each run, so the host picks the target; the "Auto" chip names the arch (`promptTargetOptions` in `lib/prompt-tools.ts`).
 
-**`lib/prompt-tools.ts`** - `targetFromArch` (ids are generated `PromptTarget`).
-
-**`backend/src/prompt_tools/types.rs`** - `PromptTarget::resolve` (prefer matching on `RecipeArch::parse`).
-
-If the arch needs a **new dialect**, add a `PromptTarget` variant + `#[derive(Type)]`, dialect text in `prompts.rs`, UI labels in `PROMPT_TARGETS`, then `bun run ipc:types`. If it fits an existing dialect, only extend the arch→target maps.
-
-Panels already call `targetFromArch(studio.activeArch)`.
+If the arch needs a **new dialect**, add a `PromptTarget` variant + `#[derive(Type)]`, dialect text in `prompts.rs`, UI labels in `PROMPT_TARGETS`, then `bun run ipc:types`. If it fits an existing dialect, only extend `PromptTarget::resolve` (and its test).
 
 ---
 

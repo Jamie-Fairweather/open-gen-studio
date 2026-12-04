@@ -38,7 +38,6 @@ import {
   PROMPT_FORMATS,
   promptTargetOptions,
   STRUCTURED_FIELDS,
-  targetFromArch,
 } from "@/lib/prompt-tools"
 import { cn } from "@/lib/utils"
 
@@ -91,13 +90,9 @@ export function ImageToPromptPanel() {
         error: null,
       })
       if (previous !== handoff.imagePath) discardImage(previous)
-    } else if (
-      !useStudioStore.getState().imageToPrompt.busy &&
-      activeArch &&
-      useStudioStore.getState().imageToPrompt.target === "auto"
-    ) {
-      patch({ target: targetFromArch(activeArch) })
     }
+    // An "auto" target is left as is: the run sends the active Blueprint's arch and the host
+    // picks the target from it.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- seed once on mount
   }, [])
 

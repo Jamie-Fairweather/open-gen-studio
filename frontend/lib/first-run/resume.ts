@@ -43,7 +43,6 @@ export function resumeFirstRun(
           ? "install"
           : step,
     blueprintId,
-    hfSkipped: Boolean(input.persisted?.hfSkipped),
     specsBypassed: Boolean(input.persisted?.specsBypassed),
   }
 }

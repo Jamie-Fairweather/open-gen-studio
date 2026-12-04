@@ -1,11 +1,11 @@
 use crate::archive_zip;
 use crate::comfy;
+use crate::download::{self, StepError};
 use crate::pins::{self, NodePin, MANAGED_NODES, NODE_PIN_MARKER};
 use crate::process_cmd;
 use crate::upscale::types::{UpscaleProgress, SUPIR_NODE_NAME, USDU_NODE_NAME};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use tauri::{AppHandle, Emitter};
 
 pub(crate) fn custom_nodes_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -287,9 +287,12 @@ pub fn ensure_pinned_custom_node(app: &AppHandle, pin: &NodePin) -> Result<(), S
     );
 
     let mut errors: Vec<String> = Vec::new();
-    match install_node_from_zip(app, pin, &custom_dir, &dest) {
+    // Only a failed zip falls back to git. A pause or cancel during the zip stops here: git
+    // would carry on past it, losing the pause or failing with "zip: paused | git: …".
+    match install_node_from_zip(app, pin, &custom_dir, &dest).map_err(download::classify) {
         Ok(()) => {}
-        Err(e) => {
+        Err(stop @ (StepError::Paused | StepError::Cancelled)) => return Err(stop.into()),
+        Err(StepError::Failed(e)) => {
             log::warn!(
                 "zip install failed for {} ({short}), trying git: {e}",
                 pin.folder
@@ -332,7 +335,7 @@ fn install_node_from_zip(
     pin: &NodePin,
     custom_dir: &Path,
     dest: &Path,
-) -> Result<(), String> {
+) -> Result<(), StepError> {
     let url = archive_zip::github_commit_zip_url(pin.repo, pin.commit)?;
     let zip_path = custom_dir.join(format!(".oga_{}_pin.zip", pin.id));
     let extract_to = custom_dir.join(format!(".oga_{}_extract", pin.id));
@@ -352,7 +355,7 @@ fn install_node_from_zip(
     Ok(())
 }
 
-fn ensure_node_submodules(app: &AppHandle, pin: &NodePin, dest: &Path) -> Result<(), String> {
+fn ensure_node_submodules(app: &AppHandle, pin: &NodePin, dest: &Path) -> Result<(), StepError> {
     for sub in pin.submodules {
         if dest.join(sub.path).join(sub.ready_file).is_file() {
             continue;
@@ -378,7 +381,8 @@ fn ensure_node_submodules(app: &AppHandle, pin: &NodePin, dest: &Path) -> Result
             return Err(format!(
                 "{} submodule {} is missing {}",
                 pin.folder, sub.path, sub.ready_file
-            ));
+            )
+            .into());
         }
     }
     Ok(())
@@ -390,16 +394,17 @@ fn install_node_from_git(pin: &NodePin, dest: &Path) -> Result<(), String> {
         fs::remove_dir_all(dest).map_err(|e| e.to_string())?;
     }
 
-    let status = process_cmd::new("git")
-        .args(["clone", "--no-checkout", pin.repo])
-        .arg(dest)
-        .status()
-        .map_err(|e| {
-            format!(
-                "git clone failed for {} (is git installed?): {e}",
-                pin.folder
-            )
-        })?;
+    let status = download::run_status(
+        process_cmd::new("git")
+            .args(["clone", "--no-checkout", pin.repo])
+            .arg(dest),
+    )
+    .map_err(|e| {
+        format!(
+            "git clone failed for {} (is git installed?): {e}",
+            pin.folder
+        )
+    })?;
     if !status.success() {
         let _ = fs::remove_dir_all(dest);
         return Err(format!(
@@ -408,17 +413,19 @@ fn install_node_from_git(pin: &NodePin, dest: &Path) -> Result<(), String> {
         ));
     }
 
-    let fetch = process_cmd::new("git")
-        .current_dir(dest)
-        .args(["fetch", "--depth", "1", "origin", pin.commit])
-        .status()
-        .map_err(|e| format!("git fetch failed for {}: {e}", pin.folder))?;
-    if !fetch.success() {
-        let fetch2 = process_cmd::new("git")
+    let fetch = download::run_status(
+        process_cmd::new("git")
             .current_dir(dest)
-            .args(["fetch", "origin", pin.commit])
-            .status()
-            .map_err(|e| format!("git fetch failed for {}: {e}", pin.folder))?;
+            .args(["fetch", "--depth", "1", "origin", pin.commit]),
+    )
+    .map_err(|e| format!("git fetch failed for {}: {e}", pin.folder))?;
+    if !fetch.success() {
+        let fetch2 = download::run_status(
+            process_cmd::new("git")
+                .current_dir(dest)
+                .args(["fetch", "origin", pin.commit]),
+        )
+        .map_err(|e| format!("git fetch failed for {}: {e}", pin.folder))?;
         if !fetch2.success() {
             return Err(format!(
                 "git fetch {}@{short} failed - check network / git",
@@ -427,17 +434,19 @@ fn install_node_from_git(pin: &NodePin, dest: &Path) -> Result<(), String> {
         }
     }
 
-    let checkout = process_cmd::new("git")
-        .current_dir(dest)
-        .args(["checkout", "--force", pin.commit])
-        .status()
-        .map_err(|e| format!("git checkout failed for {}: {e}", pin.folder))?;
-    if !checkout.success() {
-        let reset = process_cmd::new("git")
+    let checkout = download::run_status(
+        process_cmd::new("git")
             .current_dir(dest)
-            .args(["reset", "--hard", pin.commit])
-            .status()
-            .map_err(|e| format!("git reset failed for {}: {e}", pin.folder))?;
+            .args(["checkout", "--force", pin.commit]),
+    )
+    .map_err(|e| format!("git checkout failed for {}: {e}", pin.folder))?;
+    if !checkout.success() {
+        let reset = download::run_status(
+            process_cmd::new("git")
+                .current_dir(dest)
+                .args(["reset", "--hard", pin.commit]),
+        )
+        .map_err(|e| format!("git reset failed for {}: {e}", pin.folder))?;
         if !reset.success() {
             return Err(format!(
                 "could not check out pinned commit {short} for {}",
@@ -487,24 +496,20 @@ pub(crate) fn install_supir_python_deps(app: &AppHandle) -> Result<(), String> {
         },
     );
 
-    let output = crate::comfy::command_portable_python(&root)?
-        .args([
-            "-s",
-            "-m",
-            "pip",
-            "install",
-            "--disable-pip-version-check",
-            "-c",
-            constraints.arg()?,
-            "-r",
-            staged_s,
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| format!("failed to run pip for SUPIR: {e}"))?;
-
+    // Killed (with what it started) when the job is paused or cancelled.
+    let output = download::run_output(crate::comfy::command_portable_python(&root)?.args([
+        "-s",
+        "-m",
+        "pip",
+        "install",
+        "--disable-pip-version-check",
+        "-c",
+        constraints.arg()?,
+        "-r",
+        staged_s,
+    ]));
     let _ = fs::remove_file(&staged);
+    let output = output.map_err(|e| format!("failed to run pip for SUPIR: {e}"))?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);

@@ -16,7 +16,6 @@ export {
   isComfyReady,
   meetsMinimumSpecs,
   mergeSystemSpecs,
-  needsFirstRun,
   needsGpuStep,
   needsOnboarding,
   needsSpecsStep,
@@ -45,3 +44,15 @@ export {
   sameDataDirPath,
   storageChoiceFromInfo,
 } from "./storage"
+export type { FirstRunWizardContext, FirstRunWizardEvent } from "./wizard"
+export { firstRunBackStep, firstRunWizardTransition } from "./wizard"
+export type {
+  FirstRunInstallInput,
+  FirstRunInstallStatus,
+} from "./install-status"
+export { deriveFirstRunInstall } from "./install-status"
+export {
+  currentOrLatestJob,
+  latestFinishedJob,
+  snapshotHasJob,
+} from "./downloads"

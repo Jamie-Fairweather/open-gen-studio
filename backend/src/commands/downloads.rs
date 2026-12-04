@@ -42,7 +42,7 @@ fn download_to_app_data(
     let dest = safe_path::contained_join(&downloads, &rel)?;
 
     download::download_file(app, &url, &dest, expected_sha256.as_deref())
-        .map_err(|e| providers::redact(&e))?;
+        .map_err(|e| providers::redact(&e.to_string()))?;
     Ok(dest.display().to_string())
 }
 

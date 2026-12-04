@@ -229,6 +229,8 @@ export const commands = {
 
 /** Events */
 export const events = {
+  downloadsManager: makeEvent<DownloadSnapshot>("downloads://manager"),
+  downloadsProgress: makeEvent<DownloadProgress>("downloads://progress"),
   jobsHistory: makeEvent<JobHistoryChanged>("jobs://history"),
   jobsProgress: makeEvent<JobProgress>("jobs://progress"),
   jobsQueue: makeEvent<JobQueueSnapshot>("jobs://queue"),
@@ -413,7 +415,7 @@ export type DownloadJobView = {
   total: number | null
 }
 
-/**  `downloads://progress` payload for one file transfer. */
+/**  `downloads://progress` event: progress of one file transfer. */
 export type DownloadProgress = {
   url: string
   dest: string
@@ -438,6 +440,7 @@ export type DownloadProgressStatus =
   /**  Ended with an error (network, HTTP or a failed check). */
   | "failed"
 
+/**  `downloads://manager` event (and `list_downloads` result): the whole download queue. */
 export type DownloadSnapshot = {
   active: DownloadJobView | null
   queued: DownloadJobView[]

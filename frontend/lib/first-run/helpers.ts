@@ -15,11 +15,13 @@ export const SETTING_FIRST_RUN_COMPLETE = "first_run_complete"
 export type OnboardingStep =
   "specs" | "storage" | "gpu" | "hf" | "blueprint" | "install"
 
-/** Persisted first-run snapshot (`ui_onboarding_v1`); invalid/unknown `step` parses as null. */
+/**
+ * Persisted first-run snapshot (`ui_onboarding_v1`); invalid/unknown `step` parses as null.
+ * Older saves also carry `hfSkipped`; nothing reads it, so parsing drops it.
+ */
 export type OnboardingState = {
   step: OnboardingStep
   blueprintId: string | null
-  hfSkipped: boolean
   /** User bypassed the under-spec hardware warning. */
   specsBypassed: boolean
 }
@@ -83,7 +85,6 @@ export function parseOnboardingState(
         typeof parsed.blueprintId === "string" && parsed.blueprintId.trim()
           ? parsed.blueprintId
           : null,
-      hfSkipped: Boolean(parsed.hfSkipped),
       specsBypassed: Boolean(parsed.specsBypassed),
     }
   } catch {
@@ -178,9 +179,6 @@ export function needsOnboarding(firstRunComplete: boolean | null): boolean {
   if (forceOnboardingSpecs()) return true
   return firstRunComplete === false
 }
-
-/** Product name for the studio gate. Same check as `needsOnboarding`. */
-export const needsFirstRun = needsOnboarding
 
 /** GPU vendor picker is required and nothing is saved yet. */
 export function needsGpuStep(
@@ -290,26 +288,19 @@ export function resolveOnboardingStep(opts: {
     : Boolean(persisted?.specsBypassed)
   if (needsSpecsStep({ specs, specsBypassed })) return "specs"
   if (!storageChosen) return "storage"
-  if (persisted?.step === "specs" || persisted?.step === "storage") {
-    return stepAfterStorage(gpu, savedVendor)
-  }
-  if (persisted?.step === "install" && persisted.blueprintId) {
-    return "install"
-  }
-  if (persisted?.step === "hf") {
-    if (needsGpuStep(gpu, savedVendor)) return "gpu"
-    // Old flows could land on HF before a pick — send them to Blueprint first.
-    if (!persisted.blueprintId) return "blueprint"
+  if (persisted?.step === "install" && persisted.blueprintId) return "install"
+  const afterStorage = stepAfterStorage(gpu, savedVendor)
+  // HF needs a pick (old flows could land there without one) and a saved GPU.
+  if (
+    persisted?.step === "hf" &&
+    persisted.blueprintId &&
+    afterStorage === "blueprint"
+  ) {
     return "hf"
   }
-  if (persisted?.step === "blueprint") {
-    if (needsGpuStep(gpu, savedVendor)) return "gpu"
-    return "blueprint"
-  }
-  if (persisted?.step === "gpu") {
-    return needsGpuStep(gpu, savedVendor) ? "gpu" : "blueprint"
-  }
-  return stepAfterStorage(gpu, savedVendor)
+  // Everything else (Specs, Storage, GPU, Blueprint, nothing saved) resumes at the first
+  // step after Storage that still applies.
+  return afterStorage
 }
 
 /** Official image blueprints for first-run — gated (HF) packs are always hidden. */

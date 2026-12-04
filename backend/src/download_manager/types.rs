@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use tauri_specta::Event;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -68,8 +69,10 @@ pub struct DownloadJobView {
     pub total: Option<i64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+/// `downloads://manager` event (and `list_downloads` result): the whole download queue.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 #[serde(rename_all = "camelCase")]
+#[tauri_specta(event_name = "downloads://manager")]
 pub struct DownloadSnapshot {
     pub active: Option<DownloadJobView>,
     pub queued: Vec<DownloadJobView>,

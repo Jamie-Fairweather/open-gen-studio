@@ -2,8 +2,9 @@
 //!
 //! Command bindings + most types come from tauri-specta (`npm run ipc:types` /
 //! debug export). Types that only appear on events are registered via
-//! `commands::specta_builder().typ::<…>()`. The GPU job events (`jobs://…`) are typed
-//! tauri-specta events, registered with `.events(…)`, and emitted with `Event::emit`.
+//! `commands::specta_builder().typ::<…>()`. The GPU job events (`jobs://…`) and the
+//! download events (`downloads://…`) are typed tauri-specta events, registered with
+//! `.events(…)`, and emitted with `Event::emit`.
 
 use crate::db::{Job, JobStatus};
 use crate::prompt_tools::PromptToolResult;

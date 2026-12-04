@@ -121,6 +121,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             crate::ipc::JobQueueSnapshot,
             crate::ipc::JobUpdated,
             crate::ipc::JobHistoryChanged,
+            crate::download::DownloadProgress,
+            crate::download_manager::DownloadSnapshot,
         ])
         // Not all of these appear in command signatures (events / allowlists).
         .typ::<crate::recipe::RecipeArch>()
@@ -135,7 +137,6 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<crate::ipc::ComfyStatus>()
         .typ::<crate::blueprints::BlueprintProgress>()
         .typ::<crate::upscale::UpscaleProgress>()
-        .typ::<crate::download::DownloadProgress>()
         .typ::<crate::comfy::RuntimeProgress>()
         .typ::<crate::app_paths::DataDirProgress>()
 }

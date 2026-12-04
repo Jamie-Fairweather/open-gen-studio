@@ -52,7 +52,6 @@ pub fn install_variant(app: &AppHandle, id: &str, arch: &str) -> Result<(), Stri
         },
     );
 
-    download::clear_cancel();
     download::download_file(app, &plan.url, &plan.dest, None)?;
 
     if !download::local_file_usable(&plan.dest) {

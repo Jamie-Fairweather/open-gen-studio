@@ -42,9 +42,4 @@ export type ResumeFirstRunInput = {
 }
 
 /** Step / Blueprint / skip flags after a cold start or settings reopen. */
-export type ResumeFirstRunResult = {
-  step: OnboardingStep
-  blueprintId: string | null
-  hfSkipped: boolean
-  specsBypassed: boolean
-}
+export type ResumeFirstRunResult = OnboardingState

@@ -757,7 +757,7 @@ fn upscale_model_steps(needs_supir: bool, files: Vec<HttpFile>) -> Vec<PlannedSt
     steps
 }
 
-/// Steps for a Prompt Tools model: its weight `files`. `TextGenerate` is built into
+/// Steps for a Prompt Tools model: its weight `files`. `TextGenerateV2` is built into
 /// ComfyUI, so there is no custom node or Python package to install.
 fn prompt_tools_steps(files: Vec<HttpFile>) -> Vec<PlannedStep> {
     files
@@ -1255,7 +1255,7 @@ mod tests {
 
     #[test]
     fn a_prompt_tools_model_installs_its_file_and_nothing_else() {
-        // No custom node and no pip step: TextGenerate is built into ComfyUI.
+        // No custom node and no pip step: TextGenerateV2 is built into ComfyUI.
         let steps = prompt_tools_steps(vec![file("qwen3.5_4b_bf16.safetensors", "ef")]);
         assert_eq!(kinds(&steps), [DownloadStepKind::Http]);
     }

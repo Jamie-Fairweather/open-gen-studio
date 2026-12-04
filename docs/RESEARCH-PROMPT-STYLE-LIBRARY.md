@@ -1,7 +1,7 @@
 ﻿# Research: Prompt / Style Library (deferred)
 
 > Status: **deferred** (2026-07-26)  
-> Follow-up later. Image→prompt + prompt enhance already ship under Tools (Qwen3.5 on ComfyUI's TextGenerate / `prompt_tools`).  
+> Follow-up later. Image→prompt + prompt enhance already ship under Tools (Qwen3.5 on ComfyUI's TextGenerateV2 / `prompt_tools`).  
 > Relates to: [`PLAN.md`](./PLAN.md) shared-library pattern (LoRAs / upscale).
 
 ---

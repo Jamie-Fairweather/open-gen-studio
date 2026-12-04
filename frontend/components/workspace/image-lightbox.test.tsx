@@ -2,7 +2,11 @@
 import { describe, expect, it, vi, beforeEach } from "vitest"
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import type { ImageInfo } from "@/lib/image-info"
 import { ImageLightbox } from "./image-lightbox"
+
+// The info panel's ScrollArea waits on animations jsdom does not have.
+Element.prototype.getAnimations ??= () => []
 
 function prepImg(img: HTMLElement, w = 200, h = 200) {
   Object.defineProperty(img, "naturalWidth", {
@@ -389,5 +393,127 @@ describe("ImageLightbox keys and stepping", () => {
       <ImageLightbox open onOpenChange={vi.fn()} src="/g1.png" viewKey="g1" />
     )
     expect(screen.getByLabelText("Fit to screen")).toBeDisabled()
+  })
+})
+
+describe("ImageLightbox info panel and actions", () => {
+  const info: ImageInfo = {
+    prompt: "a red fox in snow",
+    negative: "blurry",
+    seed: 777,
+    blueprint: "SDXL Base",
+    width: 1024,
+    height: 1024,
+    steps: 28,
+    cfg: 6.5,
+    guidance: null,
+    sampler: "dpmpp_2m",
+    scheduler: "karras",
+    loras: [{ name: "Film Grain", strength: 0.8 }],
+  }
+
+  beforeEach(() => {
+    global.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver
+  })
+
+  it("shows what made the image, and I or the Info button hides and shows it", async () => {
+    render(
+      <ImageLightbox open onOpenChange={vi.fn()} src="/a.png" info={info} />
+    )
+    const panel = await screen.findByRole("complementary", {
+      name: "Image info",
+    })
+    expect(panel).toHaveTextContent("a red fox in snow")
+    expect(panel).toHaveTextContent("blurry")
+    expect(panel).toHaveTextContent("SDXL Base")
+    expect(panel).toHaveTextContent("1024 × 1024")
+    expect(panel).toHaveTextContent("777")
+    expect(panel).toHaveTextContent("DPM++ 2M")
+    expect(panel).toHaveTextContent("Film Grain (0.8)")
+    const toggle = screen.getByRole("button", { name: "Image info" })
+    expect(toggle).toHaveAttribute("aria-pressed", "true")
+
+    const root = document.querySelector<HTMLElement>(
+      '[data-slot="image-lightbox"]'
+    )!
+    fireEvent.keyDown(root, { key: "i" })
+    expect(screen.queryByRole("complementary")).toBeNull()
+    expect(toggle).toHaveAttribute("aria-pressed", "false")
+    await userEvent.click(toggle)
+    expect(
+      screen.getByRole("complementary", { name: "Image info" })
+    ).toBeInTheDocument()
+  })
+
+  it("has no info for a live frame, and I does nothing then", async () => {
+    render(<ImageLightbox open onOpenChange={vi.fn()} src="/live.png" />)
+    await screen.findByAltText("Generated image")
+    expect(screen.queryByRole("button", { name: "Image info" })).toBeNull()
+    const root = document.querySelector<HTMLElement>(
+      '[data-slot="image-lightbox"]'
+    )!
+    fireEvent.keyDown(root, { key: "i" })
+    expect(screen.queryByRole("complementary")).toBeNull()
+  })
+
+  it("scrolling the info panel does not zoom the image", async () => {
+    render(
+      <ImageLightbox open onOpenChange={vi.fn()} src="/a.png" info={info} />
+    )
+    const panel = await screen.findByRole("complementary", {
+      name: "Image info",
+    })
+    const before = screen.getByText(/^\d+%$/).textContent
+    fireEvent.wheel(panel, { deltaY: -100 })
+    expect(screen.getByText(/^\d+%$/).textContent).toBe(before)
+    expect(screen.getByLabelText("Fit to screen")).toBeDisabled()
+  })
+
+  it("reuses the prompt or all settings and closes; Delete is a button too", async () => {
+    const onOpenChange = vi.fn()
+    const onReusePrompt = vi.fn()
+    const onReuseSettings = vi.fn()
+    const onDelete = vi.fn()
+    render(
+      <ImageLightbox
+        open
+        onOpenChange={onOpenChange}
+        src="/a.png"
+        info={info}
+        onReusePrompt={onReusePrompt}
+        onReuseSettings={onReuseSettings}
+        onDelete={onDelete}
+      />
+    )
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Reuse prompt" })
+    )
+    expect(onReusePrompt).toHaveBeenCalledTimes(1)
+    expect(onOpenChange).toHaveBeenLastCalledWith(false)
+
+    onOpenChange.mockClear()
+    await userEvent.click(
+      screen.getByRole("button", { name: "Reuse all settings" })
+    )
+    expect(onReuseSettings).toHaveBeenCalledTimes(1)
+    expect(onOpenChange).toHaveBeenLastCalledWith(false)
+
+    // Deleting steps on to the next image; the viewer stays open.
+    onOpenChange.mockClear()
+    await userEvent.click(screen.getByRole("button", { name: "Delete image" }))
+    expect(onDelete).toHaveBeenCalledTimes(1)
+    expect(onOpenChange).not.toHaveBeenCalled()
+  })
+
+  it("offers no Reuse or Delete without the actions", async () => {
+    render(<ImageLightbox open onOpenChange={vi.fn()} src="/a.png" />)
+    await screen.findByAltText("Generated image")
+    for (const name of ["Reuse prompt", "Reuse all settings", "Delete image"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull()
+    }
   })
 })

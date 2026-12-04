@@ -11,6 +11,7 @@ const stage = {
   previewItem: { id: "g1", path: "/a.png" } as {
     id: string
     path: string
+    metadataJson?: string
   } | null,
   gallerySrc: (p: string) => `asset://${p}`,
   stageDims: { width: 512, height: 512 },
@@ -403,6 +404,49 @@ describe("MediaWorkspace", () => {
     expect(lightboxProps.onNext).toBeUndefined()
     // A live frame is not a gallery image yet: nothing to delete.
     expect(lightboxProps.onDelete).toBeUndefined()
+  })
+
+  it("gives the lightbox the image's info and Reuse actions, never a live frame's", () => {
+    const item = {
+      id: "g2",
+      path: "/b.png",
+      metadataJson: JSON.stringify({
+        blueprintId: "sdxl",
+        blueprintName: "SDXL Base",
+        category: "image",
+        prompt: "a fox",
+        values: { seed: 5, steps: 20 },
+      }),
+    }
+    stage.previewItem = item
+    stage.lightboxKey = "g2"
+    const { rerender } = render(<MediaWorkspace />)
+    expect(lightboxProps.info).toMatchObject({
+      prompt: "a fox",
+      blueprint: "SDXL Base",
+      seed: 5,
+      steps: 20,
+    })
+    ;(lightboxProps.onReusePrompt as () => void)()
+    expect(gallery.onReusePrompt).toHaveBeenCalledWith(item)
+    ;(lightboxProps.onReuseSettings as () => void)()
+    expect(gallery.onReuseSettings).toHaveBeenCalledWith(item)
+
+    // No prompt recorded: nothing to reuse as a prompt, but its settings still are.
+    stage.previewItem = {
+      ...item,
+      id: "g3",
+      metadataJson: JSON.stringify({ blueprintId: "sdxl", values: {} }),
+    }
+    rerender(<MediaWorkspace />)
+    expect(lightboxProps.onReusePrompt).toBeUndefined()
+    expect(lightboxProps.onReuseSettings).toBeDefined()
+
+    stage.showLiveStage = true
+    rerender(<MediaWorkspace />)
+    expect(lightboxProps.info).toBeNull()
+    expect(lightboxProps.onReusePrompt).toBeUndefined()
+    expect(lightboxProps.onReuseSettings).toBeUndefined()
   })
 
   it("shows a + on the gallery count while older pages remain", () => {

@@ -255,8 +255,8 @@ fn insert_usdu(
             fields.insert("negative".into(), json!([negative.0, negative.1]));
             fields.insert("steps".into(), json!(steps));
             fields.insert("cfg".into(), json!(cfg));
-            fields.insert("sampler_name".into(), json!(sampler_name(manifest)));
-            fields.insert("scheduler".into(), json!(scheduler_name(manifest)));
+            fields.insert("sampler_name".into(), json!(sampler_name(manifest, values)));
+            fields.insert("scheduler".into(), json!(scheduler_name(manifest, values)));
             fields.insert("denoise".into(), json!(denoise));
             "UltimateSDUpscale"
         }

@@ -136,7 +136,7 @@ pub(crate) fn compile_ideogram4(
         },
         "11": {
             "class_type": "KSamplerSelect",
-            "inputs": { "sampler_name": sampler_name(manifest) }
+            "inputs": { "sampler_name": sampler_name(manifest, values) }
         },
         "12": {
             "class_type": "Ideogram4Scheduler",

@@ -1,0 +1,156 @@
+import { comfyChoiceLabel } from "@/lib/comfy-samplers"
+import type { GalleryRecipe, LoraPack } from "@/lib/host"
+
+/** A LoRA an image was made with, named for people (its pack name when installed). */
+export type ImageInfoLora = { name: string; strength: number }
+
+/**
+ * What made a gallery image, read from the recipe stored with it. A field is null when
+ * the image did not record it (older builds stored fewer settings), so the panel shows
+ * only what is known rather than guessing from today's Blueprint.
+ */
+export type ImageInfo = {
+  prompt: string | null
+  negative: string | null
+  seed: number | null
+  /** Blueprint name when the image was made, else its id. */
+  blueprint: string | null
+  width: number | null
+  height: number | null
+  steps: number | null
+  cfg: number | null
+  guidance: number | null
+  /** ComfyUI sampler id (`dpmpp_2m`); show it with `comfyChoiceLabel`. */
+  sampler: string | null
+  /** ComfyUI scheduler id (`karras`). */
+  scheduler: string | null
+  loras: ImageInfoLora[]
+}
+
+/** One labelled setting line of the info panel and of "Copy all". */
+export type ImageInfoRow = {
+  label: string
+  value: string
+  /** The panel offers a copy button for it (the seed). */
+  copy?: boolean
+}
+
+function text(raw: unknown): string | null {
+  return typeof raw === "string" && raw.trim() !== "" ? raw.trim() : null
+}
+
+/** A finite number from a stored number or numeric string; null otherwise. */
+function num(raw: unknown): number | null {
+  const n =
+    typeof raw === "number"
+      ? raw
+      : typeof raw === "string" && raw.trim() !== ""
+        ? Number(raw)
+        : Number.NaN
+  return Number.isFinite(n) ? n : null
+}
+
+/** At most two decimals, no trailing zeros: 3.5, 1, 0.85. */
+function formatNumber(n: number): string {
+  return String(Math.round(n * 100) / 100)
+}
+
+/**
+ * The stored LoRA stack, named from the installed packs. Newer rows store pack ids;
+ * older ones only the resolved filename. A pack no longer installed keeps its raw id
+ * or filename, so the panel still says what was used.
+ */
+function lorasOf(raw: unknown, packs: readonly LoraPack[]): ImageInfoLora[] {
+  if (!Array.isArray(raw)) return []
+  const out: ImageInfoLora[] = []
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") continue
+    const row = entry as {
+      id?: unknown
+      filename?: unknown
+      strength?: unknown
+    }
+    const strength = num(row.strength)
+    if (strength === null) continue
+    const id = text(row.id)
+    const filename = text(row.filename)
+    const pack = id
+      ? packs.find((p) => p.id === id)
+      : filename
+        ? packs.find((p) => p.variants.some((v) => v.filename === filename))
+        : undefined
+    const name = pack?.name ?? id ?? filename
+    if (name) out.push({ name, strength })
+  }
+  return out
+}
+
+/** Read an image's settings from its gallery recipe, LoRAs named from `loraPacks`. */
+export function imageInfo(
+  recipe: GalleryRecipe,
+  loraPacks: readonly LoraPack[]
+): ImageInfo {
+  const v = recipe.values
+  return {
+    prompt: text(recipe.prompt),
+    negative: text(v.negative),
+    seed: num(v.seed),
+    blueprint: text(recipe.blueprintName) ?? text(recipe.blueprintId),
+    width: num(v.width),
+    height: num(v.height),
+    steps: num(v.steps),
+    cfg: num(v.cfg),
+    guidance: num(v.guidance),
+    sampler: text(v.sampler),
+    scheduler: text(v.scheduler),
+    loras: lorasOf(v.loras, loraPacks),
+  }
+}
+
+/** The settings lines (Blueprint to LoRAs), in panel order, skipping unknown ones. */
+export function imageInfoRows(info: ImageInfo): ImageInfoRow[] {
+  const rows: ImageInfoRow[] = []
+  const add = (label: string, value: string | null, copy?: boolean) => {
+    if (value !== null)
+      rows.push(copy ? { label, value, copy } : { label, value })
+  }
+  add("Blueprint", info.blueprint)
+  add(
+    "Size",
+    info.width !== null && info.height !== null
+      ? `${info.width} × ${info.height}`
+      : null
+  )
+  add("Seed", info.seed === null ? null : String(info.seed), true)
+  add("Steps", info.steps === null ? null : formatNumber(info.steps))
+  add("CFG", info.cfg === null ? null : formatNumber(info.cfg))
+  add("Guidance", info.guidance === null ? null : formatNumber(info.guidance))
+  add("Sampler", info.sampler === null ? null : comfyChoiceLabel(info.sampler))
+  add(
+    "Scheduler",
+    info.scheduler === null ? null : comfyChoiceLabel(info.scheduler)
+  )
+  add(
+    "LoRAs",
+    info.loras.length > 0
+      ? info.loras
+          .map((l) => `${l.name} (${formatNumber(l.strength)})`)
+          .join(", ")
+      : null
+  )
+  return rows
+}
+
+/**
+ * Everything the panel shows as plain text, for "Copy all": the prompt first, then
+ * one `Label: value` line per setting, so it pastes cleanly into notes or a chat.
+ */
+export function imageInfoText(info: ImageInfo): string {
+  const lines: string[] = []
+  if (info.prompt) lines.push(info.prompt)
+  if (info.negative) lines.push(`Negative prompt: ${info.negative}`)
+  for (const row of imageInfoRows(info)) {
+    lines.push(`${row.label}: ${row.value}`)
+  }
+  return lines.join("\n")
+}

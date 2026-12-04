@@ -50,7 +50,13 @@ pub fn new(program: impl AsRef<OsStr>) -> Command {
 /// holds blocks until someone reads, so waiting first and reading after would time out.
 pub fn output_timed(mut cmd: Command, timeout: Duration) -> io::Result<Output> {
     let deadline = Instant::now() + timeout;
-    supervised_output(&mut cmd, Some(deadline), &|| false)
+    supervised_output(&mut cmd, Some(deadline), &|| false).map_err(|e| {
+        if e.kind() == io::ErrorKind::TimedOut {
+            io::Error::new(e.kind(), format!("process timed out after {timeout:?}"))
+        } else {
+            e
+        }
+    })
 }
 
 /// Like [`Command::output`], but kills the child (and what it started) as soon as `stop()`

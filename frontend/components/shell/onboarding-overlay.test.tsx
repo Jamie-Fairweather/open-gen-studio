@@ -480,7 +480,6 @@ describe("OnboardingOverlay", () => {
       ui_onboarding_v1: JSON.stringify({
         step: "gpu",
         blueprintId: null,
-        hfSkipped: false,
       }),
     })
     render(<OnboardingOverlay />)
@@ -506,7 +505,6 @@ describe("OnboardingOverlay", () => {
       ui_onboarding_v1: JSON.stringify({
         step: "gpu",
         blueprintId: null,
-        hfSkipped: false,
       }),
     })
     host.pickDataDir.mockResolvedValueOnce("D:/Open Gen Studio")
@@ -603,7 +601,6 @@ describe("OnboardingOverlay", () => {
       ui_onboarding_v1: JSON.stringify({
         step: "gpu",
         blueprintId: null,
-        hfSkipped: false,
       }),
     })
     host.pickDataDir.mockResolvedValueOnce("D:/New")
@@ -646,7 +643,6 @@ describe("OnboardingOverlay", () => {
       ui_onboarding_v1: JSON.stringify({
         step: "gpu",
         blueprintId: null,
-        hfSkipped: false,
       }),
     })
     host.pickDataDir.mockResolvedValueOnce("D:/New")
@@ -766,7 +762,6 @@ describe("OnboardingOverlay", () => {
       ui_onboarding_v1: JSON.stringify({
         step: "gpu",
         blueprintId: null,
-        hfSkipped: false,
       }),
     })
     render(<OnboardingOverlay />)
@@ -783,6 +778,111 @@ describe("OnboardingOverlay", () => {
     await waitForEnabled("Back")
     await user.click(screen.getByRole("button", { name: "Back" }))
     expect(await screen.findByText("Choose your GPU")).toBeInTheDocument()
+    // The saved pick is still chosen after coming back.
+    expect(screen.getByRole("button", { name: /AMD/i })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    )
+    expect(screen.getByRole("button", { name: /NVIDIA/i })).toHaveAttribute(
+      "aria-pressed",
+      "false"
+    )
+  })
+
+  it("starts the GPU step on the vendor saved before", async () => {
+    const user = userEvent.setup()
+    store.gpu = {
+      needsVendorChoice: true,
+      adapters: [
+        { vendor: "nvidia", name: "RTX", memoryTotal: "12 GB" },
+        { vendor: "amd", name: "RX", memoryTotal: null },
+      ],
+    }
+    // A saved vendor resumes past GPU; Back still reaches it.
+    host.listSettings.mockResolvedValue({
+      gpu_vendor: "amd",
+      ui_onboarding_v1: JSON.stringify({ step: "gpu", blueprintId: null }),
+    })
+    render(<OnboardingOverlay />)
+    expect(
+      await screen.findByText("Pick your first Blueprint")
+    ).toBeInTheDocument()
+    await waitForEnabled("Back")
+    await user.click(screen.getByRole("button", { name: "Back" }))
+    expect(await screen.findByText("Choose your GPU")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /AMD/i })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    )
+  })
+
+  it("is a real modal: the studio behind is inert and focus starts on the step", async () => {
+    render(
+      <>
+        <button type="button">Generate</button>
+        <OnboardingOverlay />
+      </>
+    )
+    const heading = await screen.findByRole("heading", {
+      name: "Pick your first Blueprint",
+    })
+    const generate = screen.getByText("Generate")
+    await waitFor(() => expect(generate).toHaveAttribute("inert"))
+    expect(heading).toHaveFocus()
+    expect(
+      screen.getByRole("dialog", { name: "Set up Open Gen Studio" })
+    ).not.toHaveAttribute("inert")
+  })
+
+  it("moves focus to the new step's heading after a step change", async () => {
+    const user = userEvent.setup()
+    render(<OnboardingOverlay />)
+    await screen.findByText("Pick your first Blueprint")
+    await waitForEnabled("Continue")
+    await user.click(screen.getByRole("button", { name: "Continue" }))
+    expect(
+      await screen.findByRole("heading", { name: "Hugging Face token" })
+    ).toHaveFocus()
+  })
+
+  it("shows which option is chosen with aria-pressed, not just colour", async () => {
+    const user = userEvent.setup()
+    host.getDataDirInfo.mockResolvedValueOnce({
+      path: "C:/Users/test/AppData/Roaming/Open Gen Studio",
+      isCustom: false,
+      locatorPath: "C:/Users/test/AppData/Roaming/Open Gen Studio",
+      defaultPath: "C:/Users/test/Open Gen Studio",
+      storageChosen: false,
+    })
+    host.pickDataDir.mockResolvedValueOnce("D:/Open Gen Studio")
+    render(<OnboardingOverlay />)
+    expect(await screen.findByText("Choose data folder")).toBeInTheDocument()
+    const defaultCard = screen.getByRole("button", {
+      name: /Default location/i,
+    })
+    const customCard = screen.getByRole("button", { name: /Custom location/i })
+    expect(defaultCard).toHaveAttribute("aria-pressed", "true")
+    expect(customCard).toHaveAttribute("aria-pressed", "false")
+    await user.click(customCard)
+    expect(await screen.findByText("D:/Open Gen Studio")).toBeInTheDocument()
+    expect(customCard).toHaveAttribute("aria-pressed", "true")
+    expect(defaultCard).toHaveAttribute("aria-pressed", "false")
+    // Switching back keeps the picked folder on its card.
+    await user.click(defaultCard)
+    expect(defaultCard).toHaveAttribute("aria-pressed", "true")
+    expect(screen.getByText("D:/Open Gen Studio")).toBeInTheDocument()
+  })
+
+  it("marks the picked Blueprint card as pressed", async () => {
+    const user = userEvent.setup()
+    render(<OnboardingOverlay />)
+    const krea = await screen.findByRole("button", { name: /Krea 2 Turbo/i })
+    const other = screen.getByRole("button", { name: /Other Pack/i })
+    expect(krea).toHaveAttribute("aria-pressed", "true")
+    expect(other).toHaveAttribute("aria-pressed", "false")
+    await user.click(other)
+    expect(other).toHaveAttribute("aria-pressed", "true")
+    expect(krea).toHaveAttribute("aria-pressed", "false")
   })
 
   it("stays on GPU and surfaces a save error", async () => {
@@ -798,7 +898,6 @@ describe("OnboardingOverlay", () => {
       ui_onboarding_v1: JSON.stringify({
         step: "gpu",
         blueprintId: null,
-        hfSkipped: false,
       }),
     })
     host.setSetting.mockImplementation(async (key) => {
@@ -837,7 +936,6 @@ describe("OnboardingOverlay", () => {
       ui_onboarding_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
-        hfSkipped: true,
       }),
     })
     render(<OnboardingOverlay />)
@@ -854,7 +952,6 @@ describe("OnboardingOverlay", () => {
       ui_onboarding_v1: JSON.stringify({
         step: "hf",
         blueprintId: "other-official",
-        hfSkipped: false,
       }),
     })
     render(<OnboardingOverlay />)
@@ -868,7 +965,6 @@ describe("OnboardingOverlay", () => {
       ui_onboarding_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
-        hfSkipped: true,
       }),
     })
     store.runtimes = [readyComfy()] as never[]
@@ -887,7 +983,6 @@ describe("OnboardingOverlay", () => {
       ui_onboarding_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
-        hfSkipped: true,
       }),
     })
     store.runtimes = [readyComfy()] as never[]
@@ -915,7 +1010,6 @@ describe("OnboardingOverlay", () => {
         ui_onboarding_v1: JSON.stringify({
           step: "install",
           blueprintId: "krea2-turbo",
-          hfSkipped: true,
         }),
       })
       const { rerender } = render(<OnboardingOverlay />)
@@ -954,7 +1048,6 @@ describe("OnboardingOverlay", () => {
         ui_onboarding_v1: JSON.stringify({
           step: "install",
           blueprintId: "krea2-turbo",
-          hfSkipped: true,
         }),
       })
       store.blueprints = [{ ...store.blueprints[0], modelsReady: 1 }] as never[]
@@ -1019,7 +1112,6 @@ describe("OnboardingOverlay", () => {
       ui_onboarding_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
-        hfSkipped: true,
       }),
     })
     store.runtimes = [
@@ -1043,7 +1135,6 @@ describe("OnboardingOverlay", () => {
       ui_onboarding_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
-        hfSkipped: true,
       }),
     })
     store.runtimes = [
@@ -1071,7 +1162,6 @@ describe("OnboardingOverlay", () => {
       ui_onboarding_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
-        hfSkipped: true,
       }),
     })
     store.runtimeBusy = true
@@ -1105,7 +1195,6 @@ describe("OnboardingOverlay", () => {
       ui_onboarding_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
-        hfSkipped: true,
       }),
     })
     store.runtimes = [readyComfy()] as never[]
@@ -1138,7 +1227,6 @@ describe("OnboardingOverlay", () => {
       ui_onboarding_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
-        hfSkipped: true,
       }),
     })
     store.runtimes = [readyComfy()] as never[]
@@ -1177,7 +1265,6 @@ describe("OnboardingOverlay", () => {
       ui_onboarding_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
-        hfSkipped: true,
       }),
     })
     host.listDownloads.mockResolvedValue({
@@ -1207,7 +1294,6 @@ describe("OnboardingOverlay", () => {
       ui_onboarding_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
-        hfSkipped: true,
       }),
     })
     host.listDownloads.mockResolvedValue({
@@ -1235,7 +1321,6 @@ describe("OnboardingOverlay", () => {
       ui_onboarding_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
-        hfSkipped: true,
       }),
     })
     store.handleInstallComfy.mockRejectedValue(new Error("install-fail"))
@@ -1254,7 +1339,6 @@ describe("OnboardingOverlay", () => {
       ui_onboarding_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
-        hfSkipped: true,
       }),
     })
     store.runtimes = [readyComfy()] as never[]
@@ -1275,7 +1359,6 @@ describe("OnboardingOverlay", () => {
       ui_onboarding_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
-        hfSkipped: true,
       }),
     })
     store.runtimes = [readyComfy()] as never[]
@@ -1301,7 +1384,6 @@ describe("OnboardingOverlay", () => {
       ui_onboarding_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
-        hfSkipped: true,
       }),
     })
     store.runtimeBusy = true
@@ -1325,7 +1407,6 @@ describe("OnboardingOverlay", () => {
       ui_onboarding_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
-        hfSkipped: true,
       }),
     })
     // Configure wrote the install path; the row stays "installing" until the job ends.
@@ -1353,7 +1434,6 @@ describe("OnboardingOverlay", () => {
       ui_onboarding_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
-        hfSkipped: true,
       }),
     })
     store.downloadSnapshot = {
@@ -1373,7 +1453,6 @@ describe("OnboardingOverlay", () => {
       ui_onboarding_v1: JSON.stringify({
         step: "install",
         blueprintId: "krea2-turbo",
-        hfSkipped: true,
       }),
     })
     store.runtimeBusy = true
@@ -1445,7 +1524,6 @@ describe("OnboardingOverlay", () => {
           ui_onboarding_v1: JSON.stringify({
             step: "install",
             blueprintId: "krea2-turbo",
-            hfSkipped: true,
           }),
         })
         store.runtimes = [readyComfy()] as never[]
@@ -1620,7 +1698,6 @@ describe("OnboardingOverlay", () => {
         ui_onboarding_v1: JSON.stringify({
           step: "install",
           blueprintId: "krea2-turbo",
-          hfSkipped: true,
         }),
       })
       store.blueprints = []
@@ -1639,7 +1716,6 @@ describe("OnboardingOverlay", () => {
         ui_onboarding_v1: JSON.stringify({
           step: "install",
           blueprintId: "krea2-turbo",
-          hfSkipped: true,
         }),
       })
       store.runtimes = [readyComfy()] as never[]

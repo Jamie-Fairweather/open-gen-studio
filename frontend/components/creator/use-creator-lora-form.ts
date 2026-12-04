@@ -26,6 +26,7 @@ import {
   setUserLoraThumbnail,
   type LoraPack,
 } from "@/lib/host"
+import { notifyHostError } from "@/lib/host-error"
 import { notifyError, notifySuccess } from "@/lib/notify"
 
 /** Edit target and save/clear callbacks for the user LoRA pack form. */
@@ -154,7 +155,7 @@ export function useCreatorLoraForm({
       })
       .catch((e) => {
         if (cancelled) return
-        notifyError(e instanceof Error ? e.message : String(e), "Load LoRA")
+        notifyHostError(e, "Couldn't load the LoRA")
         setLoadingEdit(false)
         onEditCleared?.()
       })
@@ -205,7 +206,7 @@ export function useCreatorLoraForm({
         details
       )
     } catch (e) {
-      notifyError(e instanceof Error ? e.message : String(e), "CivitAI expand")
+      notifyHostError(e, "Couldn't fill from CivitAI")
     } finally {
       setExpanding(false)
     }
@@ -312,7 +313,7 @@ export function useCreatorLoraForm({
       notifySuccess("LoRA pack saved", trimmedName)
       onSaved(pack)
     } catch (e) {
-      notifyError(e instanceof Error ? e.message : String(e), "Save LoRA")
+      notifyHostError(e, "Couldn't save the LoRA")
       if (!editing) setRefusedId(idSuggestionFromError(trimmedId, e))
     } finally {
       savingRef.current = false

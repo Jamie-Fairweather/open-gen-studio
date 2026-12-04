@@ -47,11 +47,9 @@ export function registerJobListeners(
       }
       finishGenerateJob(getStore, job.id)
       if (plan.notify === "failed") {
-        notifyHostError(
-          plan.message,
-          laneFailureTitle(job.kind),
-          jobErrorToastId(job.id)
-        )
+        notifyHostError(plan.message, laneFailureTitle(job.kind), {
+          id: jobErrorToastId(job.id),
+        })
       }
       if (plan.notify === "partial") {
         notify({
@@ -123,11 +121,9 @@ export function registerJobListeners(
         notifyInfo("Cancelled", plan.message, "job")
       }
       if (plan.notify === "error") {
-        notifyHostError(
-          plan.message,
-          laneFailureTitle(p.kind),
-          jobErrorToastId(p.jobId)
-        )
+        notifyHostError(plan.message, laneFailureTitle(p.kind), {
+          id: jobErrorToastId(p.jobId),
+        })
       }
     })
   )

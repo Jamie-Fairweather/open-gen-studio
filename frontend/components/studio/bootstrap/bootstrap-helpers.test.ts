@@ -31,6 +31,10 @@ vi.mock("@/lib/notify", async () => {
   const { createNotifyMock } = await import("@/test/mocks/notify")
   return createNotifyMock()
 })
+vi.mock("@/lib/host-error", async () => {
+  const { createHostErrorMock } = await import("@/test/mocks/host-error")
+  return createHostErrorMock()
+})
 
 const state = {
   detail: null as BlueprintDetail | null,
@@ -79,7 +83,7 @@ vi.mock(
   }
 )
 
-import { notifyError } from "@/lib/notify"
+import { notifyHostError } from "@/lib/host-error"
 import {
   applyLoadedBlueprintDetail,
   applySyncedSizeFromValues,
@@ -637,9 +641,11 @@ describe("failBlueprintDetailLoad", () => {
       "selected_blueprint_id",
       "kept"
     )
-    expect(notifyError).toHaveBeenCalledWith(
-      "bad manifest Still using Kept.",
-      "Couldn't load Broken"
+    // Explained like any host error, with what the app did about it as a note.
+    expect(notifyHostError).toHaveBeenCalledWith(
+      new Error("bad manifest"),
+      "Couldn't load Broken",
+      { note: "Still using Kept." }
     )
     expect(setStartupHydrated).toHaveBeenCalledWith(true)
   })
@@ -657,9 +663,10 @@ describe("failBlueprintDetailLoad", () => {
     })
     // A retry still applies the picked pack's defaults.
     expect(blueprintSession.forceDefaultsId).toBe("broken")
-    expect(notifyError).toHaveBeenCalledWith(
-      "offline Press Generate to try again.",
-      "Couldn't load Broken"
+    expect(notifyHostError).toHaveBeenCalledWith(
+      "offline",
+      "Couldn't load Broken",
+      { note: "Press Generate to try again." }
     )
   })
 })

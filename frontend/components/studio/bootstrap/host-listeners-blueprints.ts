@@ -6,7 +6,7 @@ import {
   onBlueprintsUpdated,
 } from "@/lib/host"
 import { notifyHostError } from "@/lib/host-error"
-import { notifyError, notifySuccess } from "@/lib/notify"
+import { notifySuccess } from "@/lib/notify"
 import { pickDefaultBlueprintId } from "@/lib/blueprint-helpers"
 import { blueprintSession } from "@/lib/blueprint-session/state"
 import type {
@@ -54,7 +54,7 @@ export function registerBlueprintListeners(
     onBlueprintsUpdated(() => {
       void listBlueprints()
         .then((bps) => getStore().setBlueprints(bps))
-        .catch((e) => notifyError(e instanceof Error ? e.message : String(e)))
+        .catch((e) => notifyHostError(e, "Couldn't reload Blueprints"))
     })
   )
 }

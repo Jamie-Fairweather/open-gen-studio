@@ -14,7 +14,7 @@ import {
   persistPreferredBlueprint,
   pickBlueprint,
 } from "@/lib/blueprint-session/pick"
-import { notifyError } from "@/lib/notify"
+import { notifyHostError } from "@/lib/host-error"
 import type { StudioStore } from "../studio-store-types"
 import { studioRefs } from "../studio-refs"
 import { applySet } from "./helpers"
@@ -104,7 +104,7 @@ export const createCatalogSlice: StateCreator<
   refreshBlueprints: async () => {
     if (await get().reloadBlueprints()) return
     const error = get().blueprintsError
-    if (error) notifyError(error)
+    if (error) notifyHostError(error, "Couldn't load Blueprints")
   },
 
   reloadBlueprints: async () => {

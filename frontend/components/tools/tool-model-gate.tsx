@@ -23,15 +23,18 @@ import {
 } from "@/lib/host"
 import { MIN_ETA_SPEED_BPS } from "@/lib/download-thresholds"
 import { formatBytes, formatEta } from "@/lib/format"
-import { notifyError } from "@/lib/notify"
+import { explainError } from "@/lib/explain-error"
+import { notifyHostError } from "@/lib/host-error"
 import { cn } from "@/lib/utils"
 
 /** Prompt-tool weight readiness: checking, missing, installing, queued, ready, or failed. */
 export type ToolModelPhase =
   "checking" | "missing" | "installing" | "queued" | "ready" | "failed"
 
-function errorMessage(e: unknown): string {
-  return e instanceof Error ? e.message : String(e)
+/** A host or download error as the panel says it: plain words and a next step, like its toast. */
+function plainError(e: unknown, title: string): string {
+  const { message, action } = explainError(e, title)
+  return `${message} ${action}`
 }
 
 function jobPct(job: DownloadJobView): number | null {
@@ -105,7 +108,7 @@ export function useToolModelGate(providerId: string) {
       setWeights(await listPromptToolWeights())
     } catch (e) {
       setCheckFailed(true)
-      setInstallError(e instanceof Error ? e.message : String(e))
+      setInstallError(plainError(e, "Couldn't check the model"))
     }
   }
 
@@ -142,7 +145,10 @@ export function useToolModelGate(providerId: string) {
     : lastFailedPromptToolsJob(downloadSnapshot.history)
   const jobError =
     failedJob && failedJob.id !== retriedJobId
-      ? failedJob.error?.trim() || "The download failed."
+      ? plainError(
+          failedJob.error?.trim() || "The download failed.",
+          "Install failed"
+        )
       : null
   const error = installError ?? jobError
 
@@ -166,7 +172,7 @@ export function useToolModelGate(providerId: string) {
       await beginPromptToolsInstall(providerId)
     } catch (e) {
       // The store already showed a toast; keep the reason next to the button too.
-      setInstallError(errorMessage(e))
+      setInstallError(plainError(e, "Install failed"))
     }
   }
 
@@ -364,7 +370,7 @@ function PromptToolsDownloadCard({
                 className="rounded-full before:hidden"
                 onClick={() =>
                   void resumeDownload(job.id).catch((e: unknown) =>
-                    notifyError(errorMessage(e), "Could not resume")
+                    notifyHostError(e, "Could not resume")
                   )
                 }
               >
@@ -379,7 +385,7 @@ function PromptToolsDownloadCard({
                 className="rounded-full before:hidden"
                 onClick={() =>
                   void pauseDownload(job.id).catch((e: unknown) =>
-                    notifyError(errorMessage(e), "Could not pause")
+                    notifyHostError(e, "Could not pause")
                   )
                 }
               >
@@ -394,7 +400,7 @@ function PromptToolsDownloadCard({
               className="rounded-full before:hidden"
               onClick={() =>
                 void cancelDownload(job.id).catch((e: unknown) =>
-                  notifyError(errorMessage(e), "Could not cancel")
+                  notifyHostError(e, "Could not cancel")
                 )
               }
             >

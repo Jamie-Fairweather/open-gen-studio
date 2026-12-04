@@ -1,5 +1,7 @@
 /** @vitest-environment jsdom */
 import { render, screen, waitFor } from "@testing-library/react"
+import { notifyHostError } from "@/lib/host-error"
+import { withErrorText } from "@/test/mocks/host-error"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { HostFns } from "@/test/mocks/host"
@@ -27,6 +29,11 @@ const notify = vi.hoisted(() => ({
   notifyError: vi.fn(),
   notifySuccess: vi.fn(),
 }))
+
+vi.mock("@/lib/host-error", async () => {
+  const { createHostErrorMock } = await import("@/test/mocks/host-error")
+  return createHostErrorMock()
+})
 
 vi.mock("@/lib/host", () => ({
   isTauri: () => host.isTauri(),
@@ -189,8 +196,8 @@ describe("SettingsModelsCard", () => {
     })
     await user.click(screen.getByRole("button", { name: /Change location/i }))
     await waitFor(() => {
-      expect(notify.notifyError).toHaveBeenCalledWith(
-        "disk full",
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("disk full"),
         "Could not change data folder"
       )
     })
@@ -208,8 +215,8 @@ describe("SettingsModelsCard", () => {
     })
     await user.click(screen.getByRole("button", { name: /Open folder/i }))
     await waitFor(() => {
-      expect(notify.notifyError).toHaveBeenCalledWith(
-        "nope",
+      expect(notifyHostError).toHaveBeenCalledWith(
+        withErrorText("nope"),
         "Could not open data folder"
       )
     })

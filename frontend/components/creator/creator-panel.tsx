@@ -43,7 +43,8 @@ import {
   type Blueprint,
   type LoraPack,
 } from "@/lib/host"
-import { notifyError, notifySuccess } from "@/lib/notify"
+import { notifyHostError } from "@/lib/host-error"
+import { notifySuccess } from "@/lib/notify"
 import { cn } from "@/lib/utils"
 
 type CreatorMode = "blueprint" | "lora"
@@ -112,7 +113,7 @@ export function CreatorPanel({
         )
       })
       .catch((e) => {
-        notifyError(e instanceof Error ? e.message : String(e), "Blueprints")
+        notifyHostError(e, "Couldn't load your Blueprints")
         setUserBlueprints([])
       })
   }, [])
@@ -127,7 +128,7 @@ export function CreatorPanel({
         )
       })
       .catch((e) => {
-        notifyError(e instanceof Error ? e.message : String(e), "LoRAs")
+        notifyHostError(e, "Couldn't load your LoRAs")
         setUserLoras([])
       })
   }, [])
@@ -212,7 +213,7 @@ export function CreatorPanel({
         path
       )
     } catch (e) {
-      notifyError(e instanceof Error ? e.message : String(e))
+      notifyHostError(e, "Couldn't open the folder")
     }
   }
 
@@ -236,7 +237,7 @@ export function CreatorPanel({
       }
       setPendingDelete(null)
     } catch (e) {
-      notifyError(e instanceof Error ? e.message : String(e), "Delete")
+      notifyHostError(e, "Couldn't delete it")
     }
   }
 

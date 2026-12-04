@@ -1,7 +1,13 @@
-import { describe, expect, it } from "vitest"
-import { render, screen } from "@testing-library/react"
+import { describe, expect, it, vi } from "vitest"
+import { fireEvent, render, screen } from "@testing-library/react"
 import type { DownloadJobView } from "@/lib/host"
+import { copyDiagnostics } from "@/lib/host-error"
 import { DownloadHistoryList } from "./download-history-list"
+
+vi.mock("@/lib/host-error", async () => {
+  const { createHostErrorMock } = await import("@/test/mocks/host-error")
+  return createHostErrorMock()
+})
 
 function job(partial: Partial<DownloadJobView>): DownloadJobView {
   return {
@@ -43,11 +49,44 @@ describe("DownloadHistoryList", () => {
     )
     expect(screen.getByText("fail")).toBeTruthy()
     // The full error shows without hovering and can be selected to copy.
-    expect(screen.getByText("fail")).toHaveClass("select-text")
+    expect(screen.getByText("fail").closest(".select-text")).not.toBeNull()
     expect(screen.getByText("fail")).not.toHaveClass("truncate")
     expect(screen.getAllByText("Ready").length).toBeGreaterThan(0)
     expect(screen.getAllByText("Failed").length).toBeGreaterThan(0)
     expect(screen.getAllByText("Cancelled").length).toBeGreaterThan(0)
     expect(screen.getAllByText("Paused").length).toBeGreaterThan(0)
+  })
+
+  it("says a failed download in plain words, with Copy diagnostics", () => {
+    const raw =
+      "HTTP 401 Unauthorized from https://huggingface.co/black-forest-labs/FLUX.1-dev/resolve/main/flux1-dev.safetensors"
+    render(
+      <ul>
+        <DownloadHistoryList
+          history={[
+            job({ id: "2", title: "Flux", status: "error", error: raw }),
+            job({
+              id: "3",
+              title: "Stop",
+              status: "cancelled",
+              error: "cancelled",
+            }),
+          ]}
+        />
+      </ul>
+    )
+    expect(screen.getByText("Download needs permission")).toBeTruthy()
+    expect(screen.getByText(/accept its license/)).toBeTruthy()
+    // The raw host text only goes to Copy diagnostics.
+    expect(screen.queryByText(raw)).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Copy diagnostics" }))
+    expect(copyDiagnostics).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "network", detail: raw })
+    )
+    // A cancelled row is not an error: its note shows as it is, with no buttons.
+    expect(screen.getByText("cancelled")).toBeTruthy()
+    expect(
+      screen.getAllByRole("button", { name: "Copy diagnostics" })
+    ).toHaveLength(1)
   })
 })

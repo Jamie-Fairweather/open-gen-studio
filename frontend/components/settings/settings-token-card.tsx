@@ -3,8 +3,9 @@
 import type { ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { explainError } from "@/lib/explain-error"
 import { openExternalUrl } from "@/lib/host"
-import { notifyError } from "@/lib/notify"
+import { notifyHostError } from "@/lib/host-error"
 
 /** Settings card props: one provider token, plus persist/clear callbacks. */
 export type SettingsTokenCardProps = {
@@ -75,7 +76,7 @@ export function SettingsTokenCard({
       {readError ? (
         <p role="alert" className="mt-2 text-xs text-destructive">
           Couldn&apos;t read the saved token from the OS credential store:{" "}
-          {readError}
+          {explainError(readError).message}
         </p>
       ) : null}
       {envName ? (
@@ -129,10 +130,7 @@ export function SettingsTokenCard({
           className="text-xs text-primary underline-offset-2 hover:underline"
           onClick={() => {
             void openExternalUrl(externalUrl).catch((e) =>
-              notifyError(
-                e instanceof Error ? e.message : String(e),
-                "Could not open browser"
-              )
+              notifyHostError(e, "Could not open browser")
             )
           }}
         >

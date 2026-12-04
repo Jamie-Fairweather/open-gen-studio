@@ -17,7 +17,8 @@ import {
   setDataDir,
   type DataDirInfo,
 } from "@/lib/host"
-import { notifyError, notifySuccess } from "@/lib/notify"
+import { notifyHostError } from "@/lib/host-error"
+import { notifySuccess } from "@/lib/notify"
 
 /** Models & data card: browse weights, open the library folder, and relocate the data dir. Move overlay stays until relaunch. */
 export function SettingsModelsCard({
@@ -62,10 +63,7 @@ export function SettingsModelsCard({
       notifySuccess("Data folder updated", result.path)
     } catch (e) {
       if (moving) endDataDirMove()
-      notifyError(
-        e instanceof Error ? e.message : String(e),
-        "Could not change data folder"
-      )
+      notifyHostError(e, "Could not change data folder")
     } finally {
       setBusy(false)
     }
@@ -75,10 +73,7 @@ export function SettingsModelsCard({
     try {
       await openDataDir()
     } catch (e) {
-      notifyError(
-        e instanceof Error ? e.message : String(e),
-        "Could not open data folder"
-      )
+      notifyHostError(e, "Could not open data folder")
     }
   }
 

@@ -10,8 +10,7 @@ import {
   APP_VERSION_FALLBACK,
 } from "@/lib/legal"
 import { isTauri, openExternalUrl } from "@/lib/host"
-import { copyDiagnostics, openLogs } from "@/lib/host-error"
-import { notifyError } from "@/lib/notify"
+import { copyDiagnostics, openLogs, notifyHostError } from "@/lib/host-error"
 
 function LegalLink({ label, href }: { label: string; href: string }) {
   return (
@@ -20,10 +19,7 @@ function LegalLink({ label, href }: { label: string; href: string }) {
       className="text-xs text-primary underline-offset-2 hover:underline"
       onClick={() => {
         void openExternalUrl(href).catch((e) =>
-          notifyError(
-            e instanceof Error ? e.message : String(e),
-            "Could not open browser"
-          )
+          notifyHostError(e, "Could not open browser")
         )
       }}
     >

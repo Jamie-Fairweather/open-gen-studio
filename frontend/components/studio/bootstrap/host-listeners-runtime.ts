@@ -81,7 +81,7 @@ export function registerRuntimeListeners(
         getStore().setRuntimeBusy(false)
         getStore().setComfyHealthy(false)
         // Same id as the spinner, so "Starting runtime" becomes this error instead of sticking.
-        notifyHostError(p.message, "Runtime error", RUNTIME_TOAST_ID)
+        notifyHostError(p.message, "Runtime error", { id: RUNTIME_TOAST_ID })
       } else if (p.stage === "warning") {
         // The install goes on, but the user has something to do (e.g. copy back custom
         // nodes from where they were kept): stays until closed.
@@ -97,11 +97,9 @@ export function registerRuntimeListeners(
         getStore().setComfyHealthy(false)
         getStore().setComfyCrashed(true)
         getStore().setRuntimeMessage("ComfyUI stopped unexpectedly")
-        notifyHostError(
-          p.message,
-          "ComfyUI stopped unexpectedly",
-          RUNTIME_TOAST_ID
-        )
+        notifyHostError(p.message, "ComfyUI stopped unexpectedly", {
+          id: RUNTIME_TOAST_ID,
+        })
       }
       // start / extract / configure / download: message only — the starter owns the
       // spinner (quiet auto-start has none), detail lives on Downloads.

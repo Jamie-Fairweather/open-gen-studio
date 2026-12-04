@@ -1,5 +1,7 @@
 /** @vitest-environment jsdom */
 import { render, screen, waitFor } from "@testing-library/react"
+import { notifyHostError } from "@/lib/host-error"
+import { withErrorText } from "@/test/mocks/host-error"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import {
@@ -18,6 +20,15 @@ const collectDiagnostics = vi.hoisted(() =>
   vi.fn(async () => "Open Gen Studio diagnostics")
 )
 const notifySuccess = vi.hoisted(() => vi.fn())
+
+// Only the toast is mocked: Open logs and Copy diagnostics run for real here.
+vi.mock("@/lib/host-error", async (importOriginal) => {
+  const { createHostErrorMock } = await import("@/test/mocks/host-error")
+  return {
+    ...(await importOriginal<typeof import("@/lib/host-error")>()),
+    notifyHostError: createHostErrorMock().notifyHostError,
+  }
+})
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
@@ -128,8 +139,8 @@ describe("SettingsAboutCard", () => {
     render(<SettingsAboutCard />)
 
     await user.click(screen.getByRole("button", { name: "Privacy Policy" }))
-    expect(notifyError).toHaveBeenCalledWith(
-      "blocked",
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("blocked"),
       "Could not open browser"
     )
   })
@@ -140,7 +151,10 @@ describe("SettingsAboutCard", () => {
     render(<SettingsAboutCard />)
 
     await user.click(screen.getByRole("button", { name: "License" }))
-    expect(notifyError).toHaveBeenCalledWith("nope", "Could not open browser")
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("nope"),
+      "Could not open browser"
+    )
   })
 
   it("hides Open logs folder outside the desktop app", () => {

@@ -15,7 +15,7 @@ import {
 } from "@/components/ui/dialog"
 import { openExternalUrl } from "@/lib/host"
 import type { GatedModelRepo } from "@/lib/hf"
-import { notifyError } from "@/lib/notify"
+import { notifyHostError } from "@/lib/host-error"
 
 type GatedModelDialogProps = {
   open: boolean
@@ -47,10 +47,7 @@ export function GatedModelDialog({
 
   function openUrl(url: string) {
     void openExternalUrl(url).catch((e) =>
-      notifyError(
-        e instanceof Error ? e.message : String(e),
-        "Could not open browser"
-      )
+      notifyHostError(e, "Could not open browser")
     )
   }
 

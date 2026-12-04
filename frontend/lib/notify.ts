@@ -8,22 +8,28 @@ type ToastType = "success" | "error" | "info" | "warning" | "loading"
 export const RUNTIME_TOAST_ID = "runtime"
 
 /**
- * App toast via the shared toast manager. `actions` adds buttons under the text; `timeout`
- * (ms, `0` = stays until closed) overrides the default auto-dismiss.
+ * App toast via the shared toast manager. `action` adds one primary button that runs
+ * `onClick`; `actions` adds a row of buttons under the text (e.g. Open logs / Copy
+ * diagnostics); `timeout` (ms, `0` = stays until closed) overrides the default auto-dismiss.
  */
 export function notify(input: {
   id?: string
   title: string
   description?: string
   type?: ToastType
+  action?: { label: string; onClick: () => void }
   actions?: ToastAction[]
   timeout?: number
 }) {
+  const action = input.action
   toastManager.add({
     id: input.id,
     title: input.title,
     description: input.description,
     type: input.type,
+    ...(action
+      ? { actionProps: { children: action.label, onClick: action.onClick } }
+      : {}),
     // Always set, so reusing an id (spinner → error → "ready") drops the old buttons.
     data: input.actions?.length ? { actions: input.actions } : undefined,
     ...(input.timeout != null ? { timeout: input.timeout } : {}),

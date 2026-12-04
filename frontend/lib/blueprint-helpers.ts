@@ -56,6 +56,37 @@ export function applyReuseAllSettings(
   return next
 }
 
+/**
+ * A seed taken from a gallery image, as a number that pins every Generate to
+ * it. Null when missing or 0 (0 means a new random seed each time).
+ */
+export function lockedSeed(value: unknown): number | null {
+  const seed = Number(value)
+  return Number.isFinite(seed) && seed !== 0 ? seed : null
+}
+
+/** Toast line telling the user a reused seed now stays fixed. */
+export function seedLockedNote(seed: number): string {
+  return `Seed ${seed} is now locked; set it to 0 for a new seed each time.`
+}
+
+/**
+ * The upscale model Refine uses: the stored id when the list knows it, else
+ * the official default, else the first model listed. The Refine menu and the
+ * Generate payload both resolve through this, so they never disagree. With no
+ * list yet, the stored id is kept.
+ */
+export function resolveUpscaleModelId(
+  models: readonly { id: string }[],
+  modelId: string
+): string {
+  if (models.some((m) => m.id === modelId)) return modelId
+  if (models.some((m) => m.id === DEFAULT_UPSCALE_MODEL_ID)) {
+    return DEFAULT_UPSCALE_MODEL_ID
+  }
+  return models[0]?.id ?? (modelId || DEFAULT_UPSCALE_MODEL_ID)
+}
+
 /** Refine / USDU settings stored on gallery items as `values.upscale`. */
 export type ReusedUpscaleSettings = {
   enabled: boolean

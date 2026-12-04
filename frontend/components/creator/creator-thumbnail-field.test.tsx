@@ -5,10 +5,12 @@ import userEvent from "@testing-library/user-event"
 
 const isTauri = vi.fn(() => true)
 const notifyError = vi.fn()
-const gallerySrc = vi.fn((p: string) => `asset://${p}`)
+const packThumbnailSrc = vi.fn((p: string) => `asset://${p}?v=1`)
 
 vi.mock("@/lib/host/runtime", () => ({ isTauri: () => isTauri() }))
-vi.mock("@/lib/host", () => ({ gallerySrc: (p: string) => gallerySrc(p) }))
+vi.mock("@/lib/host", () => ({
+  packThumbnailSrc: (p: string) => packThumbnailSrc(p),
+}))
 vi.mock("@/lib/notify", () => ({
   notifyError: (...a: Parameters<typeof notifyError>) => notifyError(...a),
 }))
@@ -55,12 +57,16 @@ describe("CreatorThumbnailField", () => {
     })
     const { container, rerender } = render(
       <CreatorThumbnailField
-        savedPath="/saved.png?x=1"
+        savedPath="/saved.png"
         onPick={onPick}
         onClear={onClear}
       />
     )
-    expect(gallerySrc).toHaveBeenCalledWith("/saved.png")
+    expect(packThumbnailSrc).toHaveBeenCalledWith("/saved.png")
+    // Cache-busted so a replaced image at the same path shows up.
+    expect(container.querySelector("img")?.getAttribute("src")).toBe(
+      "asset:///saved.png?v=1"
+    )
     await userEvent.click(screen.getByRole("button", { name: /Replace/i }))
     const input = container.querySelector(
       'input[type="file"]'
@@ -129,6 +135,6 @@ describe("CreatorThumbnailField", () => {
         onClear={vi.fn()}
       />
     )
-    expect(gallerySrc).toHaveBeenCalledWith("thumb.png")
+    expect(packThumbnailSrc).toHaveBeenCalledWith("thumb.png")
   })
 })

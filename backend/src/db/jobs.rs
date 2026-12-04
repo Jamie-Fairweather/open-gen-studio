@@ -1,118 +1,89 @@
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension, Row};
 
-use super::{now_secs, Db, GalleryItem, Job};
+use super::{now_secs, Db, GalleryItem, Job, JobStatus};
+
+const JOB_COLUMNS: &str = "id, status, kind, params_json, error, created_at, updated_at";
+
+fn job_from_row(row: &Row<'_>) -> rusqlite::Result<Job> {
+    let status: String = row.get(1)?;
+    Ok(Job {
+        id: row.get(0)?,
+        status: JobStatus::parse(&status),
+        kind: row.get(2)?,
+        params_json: row.get(3)?,
+        error: row.get(4)?,
+        created_at: row.get(5)?,
+        updated_at: row.get(6)?,
+    })
+}
+
+/// What [`Db::transition_job`] did.
+#[derive(Debug)]
+pub enum Transition {
+    /// The status changed from `from`; `job` is the row after the change.
+    Moved {
+        /// Status before the change.
+        from: JobStatus,
+        /// The updated row.
+        job: Job,
+    },
+    /// [`JobStatus::can_transition`] does not allow the change; `0` is the unchanged row.
+    Refused(Job),
+}
 
 impl Db {
-    pub fn list_jobs(&self) -> Result<Vec<Job>, String> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT id, status, kind, params_json, error, created_at, updated_at
-                 FROM jobs ORDER BY created_at DESC",
-            )
-            .map_err(|e| e.to_string())?;
+    fn query_jobs(&self, sql: &str) -> Result<Vec<Job>, String> {
+        let mut stmt = self.conn.prepare(sql).map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map([], |row| {
-                Ok(Job {
-                    id: row.get(0)?,
-                    status: row.get(1)?,
-                    kind: row.get(2)?,
-                    params_json: row.get(3)?,
-                    error: row.get(4)?,
-                    created_at: row.get(5)?,
-                    updated_at: row.get(6)?,
-                })
-            })
+            .query_map([], job_from_row)
             .map_err(|e| e.to_string())?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())
     }
 
-    /// Active lane jobs for startup rehydrate (queued / running / paused).
+    pub fn list_jobs(&self) -> Result<Vec<Job>, String> {
+        self.query_jobs(&format!(
+            "SELECT {JOB_COLUMNS} FROM jobs ORDER BY created_at DESC"
+        ))
+    }
+
+    /// Jobs still in the GPU queue (queued / running / paused), in `queue_order`.
     pub fn list_active_jobs(&self) -> Result<Vec<Job>, String> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT id, status, kind, params_json, error, created_at, updated_at
-                 FROM jobs
-                 WHERE status IN ('queued', 'running', 'paused')
-                 ORDER BY queue_order ASC, created_at ASC",
-            )
-            .map_err(|e| e.to_string())?;
-        let rows = stmt
-            .query_map([], |row| {
-                Ok(Job {
-                    id: row.get(0)?,
-                    status: row.get(1)?,
-                    kind: row.get(2)?,
-                    params_json: row.get(3)?,
-                    error: row.get(4)?,
-                    created_at: row.get(5)?,
-                    updated_at: row.get(6)?,
-                })
-            })
-            .map_err(|e| e.to_string())?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())
+        self.query_jobs(&format!(
+            "SELECT {JOB_COLUMNS} FROM jobs
+             WHERE status IN ('queued', 'running', 'paused')
+             ORDER BY queue_order ASC, created_at ASC"
+        ))
     }
 
     pub fn list_history_jobs(&self) -> Result<Vec<Job>, String> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT id, status, kind, params_json, error, created_at, updated_at
-                 FROM jobs
-                 WHERE status IN ('completed', 'failed', 'cancelled')
-                 ORDER BY updated_at DESC, created_at DESC",
-            )
-            .map_err(|e| e.to_string())?;
-        let rows = stmt
-            .query_map([], |row| {
-                Ok(Job {
-                    id: row.get(0)?,
-                    status: row.get(1)?,
-                    kind: row.get(2)?,
-                    params_json: row.get(3)?,
-                    error: row.get(4)?,
-                    created_at: row.get(5)?,
-                    updated_at: row.get(6)?,
-                })
-            })
-            .map_err(|e| e.to_string())?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())
+        self.query_jobs(&format!(
+            "SELECT {JOB_COLUMNS} FROM jobs
+             WHERE status IN ('completed', 'failed', 'cancelled')
+             ORDER BY updated_at DESC, created_at DESC"
+        ))
     }
 
     pub fn get_job(&self, id: &str) -> Result<Option<Job>, String> {
-        use rusqlite::OptionalExtension;
         self.conn
             .query_row(
-                "SELECT id, status, kind, params_json, error, created_at, updated_at
-                 FROM jobs WHERE id = ?1",
+                &format!("SELECT {JOB_COLUMNS} FROM jobs WHERE id = ?1"),
                 params![id],
-                |row| {
-                    Ok(Job {
-                        id: row.get(0)?,
-                        status: row.get(1)?,
-                        kind: row.get(2)?,
-                        params_json: row.get(3)?,
-                        error: row.get(4)?,
-                        created_at: row.get(5)?,
-                        updated_at: row.get(6)?,
-                    })
-                },
+                job_from_row,
             )
             .optional()
             .map_err(|e| e.to_string())
     }
 
+    /// Insert a `queued` job at the back of the GPU queue.
     pub fn create_job(&self, kind: &str, params_json: &str) -> Result<Job, String> {
         let id = uuid::Uuid::new_v4().to_string();
         let ts = now_secs();
         let queue_order: i64 = self
             .conn
             .query_row(
-                "SELECT COALESCE(MAX(queue_order), 0) + 1 FROM jobs WHERE status IN ('queued', 'running', 'paused')",
+                "SELECT COALESCE(MAX(queue_order), 0) + 1 FROM jobs
+                 WHERE status IN ('queued', 'running', 'paused')",
                 [],
                 |row| row.get(0),
             )
@@ -126,7 +97,7 @@ impl Db {
             .map_err(|e| e.to_string())?;
         Ok(Job {
             id,
-            status: "queued".into(),
+            status: JobStatus::Queued,
             kind: kind.into(),
             params_json: params_json.into(),
             error: None,
@@ -135,21 +106,74 @@ impl Db {
         })
     }
 
-    pub fn update_job_status(
+    /// Change a job's status, only when [`JobStatus::can_transition`] allows it. The update is
+    /// conditional on the status it read (`WHERE status = from`), so it can never overwrite a
+    /// change made in between. `error` is stored as given (cleared when `None`).
+    ///
+    /// Every job status change goes through here.
+    pub fn transition_job(
         &self,
         id: &str,
-        status: &str,
+        to: JobStatus,
         error: Option<&str>,
-    ) -> Result<Job, String> {
-        let ts = now_secs();
-        self.conn
+    ) -> Result<Transition, String> {
+        let job = self
+            .get_job(id)?
+            .ok_or_else(|| format!("job not found: {id}"))?;
+        if !job.status.can_transition(to) {
+            return Ok(Transition::Refused(job));
+        }
+        let changed = self
+            .conn
             .execute(
-                "UPDATE jobs SET status = ?1, error = ?2, updated_at = ?3 WHERE id = ?4",
-                params![status, error, ts, id],
+                "UPDATE jobs SET status = ?1, error = ?2, updated_at = ?3
+                 WHERE id = ?4 AND status = ?5",
+                params![to.as_str(), error, now_secs(), id, job.status.as_str()],
             )
             .map_err(|e| e.to_string())?;
-        self.get_job(id)?
-            .ok_or_else(|| format!("job not found: {id}"))
+        let after = self
+            .get_job(id)?
+            .ok_or_else(|| format!("job not found: {id}"))?;
+        if changed == 0 {
+            return Ok(Transition::Refused(after));
+        }
+        Ok(Transition::Moved {
+            from: job.status,
+            job: after,
+        })
+    }
+
+    /// Mark the next queued job `running` and return it: the lowest `queue_order` first.
+    /// Returns `None` when nothing is queued, or while a paused job holds the lane.
+    pub fn start_next_job(&self) -> Result<Option<Job>, String> {
+        let paused: bool = self
+            .conn
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM jobs WHERE status = 'paused')",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if paused {
+            return Ok(None);
+        }
+        let next: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT id FROM jobs WHERE status = 'queued'
+                 ORDER BY queue_order ASC, created_at ASC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let Some(id) = next else {
+            return Ok(None);
+        };
+        match self.transition_job(&id, JobStatus::Running, None)? {
+            Transition::Moved { job, .. } => Ok(Some(job)),
+            Transition::Refused(_) => Ok(None),
+        }
     }
 
     pub fn update_job_params(&self, id: &str, params_json: &str) -> Result<Job, String> {
@@ -164,16 +188,33 @@ impl Db {
             .ok_or_else(|| format!("job not found: {id}"))
     }
 
+    /// Store `ordered_ids` as the whole queue order (`0, 1, 2, …`), in one transaction.
     pub fn set_queue_orders(&self, ordered_ids: &[String]) -> Result<(), String> {
-        let ts = now_secs();
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .map_err(|e| e.to_string())?;
         for (i, id) in ordered_ids.iter().enumerate() {
-            self.conn
-                .execute(
-                    "UPDATE jobs SET queue_order = ?1, updated_at = ?2 WHERE id = ?3",
-                    params![i as i64, ts, id],
-                )
-                .map_err(|e| e.to_string())?;
+            tx.execute(
+                "UPDATE jobs SET queue_order = ?1 WHERE id = ?2",
+                params![i as i64, id],
+            )
+            .map_err(|e| e.to_string())?;
         }
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    /// Put `id` ahead of every other job in the queue (a resumed job goes first).
+    pub fn move_job_to_front(&self, id: &str) -> Result<(), String> {
+        self.conn
+            .execute(
+                "UPDATE jobs SET queue_order = (
+                   SELECT COALESCE(MIN(queue_order), 0) - 1 FROM jobs
+                   WHERE status IN ('queued', 'running', 'paused') AND id != ?1
+                 ) WHERE id = ?1",
+                params![id],
+            )
+            .map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -222,5 +263,212 @@ impl Db {
             .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
         Ok(Some(removed))
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+
+    /// A throwaway on-disk DB, removed on drop.
+    pub(crate) struct TempDb {
+        pub db: Db,
+        dir: PathBuf,
+    }
+
+    impl Drop for TempDb {
+        fn drop(&mut self) {
+            let _ = self.db.close_disk();
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    pub(crate) fn temp_db() -> TempDb {
+        let dir = std::env::temp_dir().join(format!("ogs-jobs-db-{}", uuid::Uuid::new_v4()));
+        let db = Db::open(&dir).unwrap();
+        TempDb { db, dir }
+    }
+
+    /// A throwaway DB behind a `Mutex`, the way `AppState` holds it. Removed on drop.
+    pub(crate) struct SharedTempDb {
+        pub db: std::sync::Mutex<Db>,
+        dir: PathBuf,
+    }
+
+    impl Drop for SharedTempDb {
+        fn drop(&mut self) {
+            if let Ok(db) = self.db.get_mut() {
+                let _ = db.close_disk();
+            }
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// A [`SharedTempDb`] with one queued job per `kinds` entry; returns their ids in order.
+    pub(crate) fn shared_db_with(kinds: &[&str]) -> (SharedTempDb, Vec<String>) {
+        let dir = std::env::temp_dir().join(format!("ogs-jobs-db-{}", uuid::Uuid::new_v4()));
+        let db = Db::open(&dir).unwrap();
+        let ids = kinds
+            .iter()
+            .map(|k| db.create_job(k, "{}").unwrap().id)
+            .collect();
+        (
+            SharedTempDb {
+                db: std::sync::Mutex::new(db),
+                dir,
+            },
+            ids,
+        )
+    }
+
+    /// Move a job along `path`, panicking if any step is refused.
+    pub(crate) fn walk(db: &Db, id: &str, path: &[JobStatus]) {
+        for to in path {
+            match db.transition_job(id, *to, None).unwrap() {
+                Transition::Moved { .. } => {}
+                Transition::Refused(job) => panic!("{:?} -> {to:?} refused", job.status),
+            }
+        }
+    }
+
+    fn status(db: &Db, id: &str) -> JobStatus {
+        db.get_job(id).unwrap().unwrap().status
+    }
+
+    const ALL: [JobStatus; 6] = [
+        JobStatus::Queued,
+        JobStatus::Running,
+        JobStatus::Paused,
+        JobStatus::Completed,
+        JobStatus::Failed,
+        JobStatus::Cancelled,
+    ];
+
+    #[test]
+    fn finished_jobs_never_change_again() {
+        for from in [
+            JobStatus::Completed,
+            JobStatus::Failed,
+            JobStatus::Cancelled,
+        ] {
+            for to in ALL {
+                assert!(!from.can_transition(to), "{from:?} -> {to:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn status_text_round_trips() {
+        for s in ALL {
+            assert_eq!(JobStatus::parse(s.as_str()), s);
+        }
+        assert_eq!(JobStatus::parse("bogus"), JobStatus::Failed);
+    }
+
+    #[test]
+    fn cancel_after_complete_and_complete_after_cancel_are_refused() {
+        let t = temp_db();
+        let done = t.db.create_job("generate", "{}").unwrap().id;
+        walk(&t.db, &done, &[JobStatus::Running, JobStatus::Completed]);
+        let refused =
+            t.db.transition_job(&done, JobStatus::Cancelled, Some("Cancelled by user"))
+                .unwrap();
+        assert!(matches!(refused, Transition::Refused(ref j) if j.status == JobStatus::Completed));
+        assert_eq!(status(&t.db, &done), JobStatus::Completed);
+        assert_eq!(t.db.get_job(&done).unwrap().unwrap().error, None);
+
+        // The worker finishes after the user cancelled.
+        let cancelled = t.db.create_job("generate", "{}").unwrap().id;
+        walk(
+            &t.db,
+            &cancelled,
+            &[JobStatus::Running, JobStatus::Cancelled],
+        );
+        let late =
+            t.db.transition_job(&cancelled, JobStatus::Completed, None)
+                .unwrap();
+        assert!(matches!(late, Transition::Refused(_)));
+        assert_eq!(status(&t.db, &cancelled), JobStatus::Cancelled);
+    }
+
+    #[test]
+    fn transition_reports_the_old_status() {
+        let t = temp_db();
+        let id = t.db.create_job("generate", "{}").unwrap().id;
+        walk(&t.db, &id, &[JobStatus::Running]);
+        match t
+            .db
+            .transition_job(&id, JobStatus::Failed, Some("boom"))
+            .unwrap()
+        {
+            Transition::Moved { from, job } => {
+                assert_eq!(from, JobStatus::Running);
+                assert_eq!(job.status, JobStatus::Failed);
+                assert_eq!(job.error.as_deref(), Some("boom"));
+            }
+            Transition::Refused(_) => panic!("running -> failed refused"),
+        }
+        assert!(t
+            .db
+            .transition_job("missing", JobStatus::Queued, None)
+            .is_err());
+    }
+
+    #[test]
+    fn the_queue_runs_in_queue_order_one_at_a_time_from_the_db() {
+        let t = temp_db();
+        let a = t.db.create_job("generate", "{}").unwrap().id;
+        let b = t.db.create_job("prompt-tool", "{}").unwrap().id;
+        let c = t.db.create_job("generate", "{}").unwrap().id;
+        // Waiting jobs reordered behind the head.
+        t.db.set_queue_orders(&[c.clone(), a.clone(), b.clone()])
+            .unwrap();
+
+        let first = t.db.start_next_job().unwrap().unwrap();
+        assert_eq!(first.id, c);
+        assert_eq!(first.status, JobStatus::Running);
+        walk(&t.db, &c, &[JobStatus::Completed]);
+        assert_eq!(t.db.start_next_job().unwrap().unwrap().id, a);
+        walk(&t.db, &a, &[JobStatus::Failed]);
+        assert_eq!(t.db.start_next_job().unwrap().unwrap().id, b);
+        walk(&t.db, &b, &[JobStatus::Completed]);
+        assert!(t.db.start_next_job().unwrap().is_none());
+    }
+
+    #[test]
+    fn a_paused_job_holds_the_lane_until_resumed_or_cancelled() {
+        let t = temp_db();
+        let paused = t.db.create_job("generate", "{}").unwrap().id;
+        let waiting = t.db.create_job("generate", "{}").unwrap().id;
+        assert_eq!(t.db.start_next_job().unwrap().unwrap().id, paused);
+        walk(&t.db, &paused, &[JobStatus::Paused]);
+        assert!(t.db.start_next_job().unwrap().is_none());
+
+        // Resume goes to the front, ahead of the job that waited.
+        walk(&t.db, &paused, &[JobStatus::Queued]);
+        t.db.move_job_to_front(&paused).unwrap();
+        assert_eq!(t.db.start_next_job().unwrap().unwrap().id, paused);
+        walk(&t.db, &paused, &[JobStatus::Paused, JobStatus::Cancelled]);
+        assert_eq!(t.db.start_next_job().unwrap().unwrap().id, waiting);
+    }
+
+    #[test]
+    fn the_stored_order_includes_the_running_job() {
+        let t = temp_db();
+        let a = t.db.create_job("generate", "{}").unwrap().id;
+        let b = t.db.create_job("generate", "{}").unwrap().id;
+        let c = t.db.create_job("generate", "{}").unwrap().id;
+        assert_eq!(t.db.start_next_job().unwrap().unwrap().id, a);
+        t.db.set_queue_orders(&[a.clone(), c.clone(), b.clone()])
+            .unwrap();
+        let order: Vec<String> =
+            t.db.list_active_jobs()
+                .unwrap()
+                .into_iter()
+                .map(|j| j.id)
+                .collect();
+        assert_eq!(order, vec![a, c, b]);
     }
 }

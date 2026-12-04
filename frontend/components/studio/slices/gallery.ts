@@ -10,12 +10,21 @@ import {
 } from "@/lib/host"
 import {
   applyReuseAllSettings,
+  lockedSeed,
   lorasFromRecipe,
+  seedLockedNote,
   upscaleFromRecipe,
 } from "@/lib/blueprint-helpers"
 import { syncSizeControls } from "@/lib/image-size"
+import { defaultsFromBlueprintDetail } from "@/lib/blueprint-session/defaults"
 import { blueprintSession } from "@/lib/blueprint-session/state"
-import { notifyError, notifyInfo, notifySuccess } from "@/lib/notify"
+import {
+  notify,
+  notifyDismiss,
+  notifyError,
+  notifyInfo,
+  notifySuccess,
+} from "@/lib/notify"
 import { isDeletePending, scheduleUndoableDelete } from "@/lib/undo-delete"
 import type { StudioStore } from "../studio-store-types"
 import { studioRefs } from "../studio-refs"
@@ -26,6 +35,9 @@ import {
   computeTabBlueprints,
 } from "./helpers"
 import { flushPersistImageSession } from "./session-persist"
+
+/** One toast for reuse-from-image results, so a new one replaces the last. */
+const REUSE_TOAST_ID = "reuse"
 
 function galleryDeleteKey(id: string) {
   return `gallery:${id}`
@@ -199,7 +211,11 @@ export const createGallerySlice: StateCreator<
   handleReuseGalleryPrompt: (item) => {
     const recipe = parseGalleryRecipe(item)
     if (!recipe?.prompt) {
-      notifyInfo("No prompt", "This image has no reusable prompt.", "reuse")
+      notifyInfo(
+        "No prompt",
+        "This image has no reusable prompt.",
+        REUSE_TOAST_ID
+      )
       return
     }
     set({ selectedGalleryId: item.id, followLive: false })
@@ -210,11 +226,50 @@ export const createGallerySlice: StateCreator<
   handleReuseGallerySettings: (item) => {
     const recipe = parseGalleryRecipe(item)
     if (!recipe) {
-      notifyInfo("No settings", "This image has no reusable settings.", "reuse")
+      notifyInfo(
+        "No settings",
+        "This image has no reusable settings.",
+        REUSE_TOAST_ID
+      )
       return
     }
 
     const state = get()
+    if (recipe.blueprintId && !state.blueprintsLoaded) {
+      notifyInfo(
+        "Loading blueprints",
+        "Almost ready - try again in a moment.",
+        REUSE_TOAST_ID
+      )
+      return
+    }
+    // Its Blueprint is gone: its steps/CFG/LoRAs/size would land on whatever
+    // Blueprint is active instead. Ask before reusing just the prompt.
+    if (
+      recipe.blueprintId &&
+      !state.blueprints.some((bp) => bp.id === recipe.blueprintId)
+    ) {
+      const name = recipe.blueprintName || "Its Blueprint"
+      notify({
+        id: REUSE_TOAST_ID,
+        type: "warning",
+        title: "Blueprint not found",
+        description: `${name} isn't installed, so its settings can't be reused.`,
+        ...(recipe.prompt
+          ? {
+              action: {
+                label: "Reuse prompt only",
+                onClick: () => {
+                  notifyDismiss(REUSE_TOAST_ID)
+                  get().handleReuseGalleryPrompt(item)
+                },
+              },
+            }
+          : {}),
+      })
+      return
+    }
+
     state.navigateTab(recipe.category)
     set({ selectedGalleryId: item.id, followLive: false })
 
@@ -230,9 +285,11 @@ export const createGallerySlice: StateCreator<
       state.setSideLength(synced.sideLength)
     }
 
+    // The route change above lands later, so `studioTab` may still be the old
+    // tab: resolve the active Blueprint on the recipe's own tab.
     const tabBlueprints = computeTabBlueprints(
       state.blueprints,
-      state.studioTab
+      recipe.category
     )
     const activeSelectedId = computeActiveSelectedId(
       tabBlueprints,
@@ -256,16 +313,18 @@ export const createGallerySlice: StateCreator<
         recipe.blueprintId === activeSelectedId &&
         activeDetail?.id === recipe.blueprintId
       ) {
-        const defaults: Record<string, unknown> = {}
-        for (const c of activeDetail.controls) {
-          if (c.default !== undefined) defaults[c.id] = c.default
-        }
-        state.setControlValues(applyReuseAllSettings(defaults, recipe))
+        state.setControlValues(
+          applyReuseAllSettings(
+            defaultsFromBlueprintDetail(activeDetail),
+            recipe
+          )
+        )
         state.setLoraStack(lorasFromRecipe(recipe, state.loraPacks))
         applyUpscale(activeDetail.arch)
       } else {
-        blueprintSession.pendingRecipe = recipe
+        // Pick first: a pick drops any recipe still waiting from before.
         state.selectBlueprint(recipe.blueprintId)
+        blueprintSession.pendingRecipe = recipe
       }
     } else {
       state.setControlValues((prev) => applyReuseAllSettings(prev, recipe))
@@ -273,11 +332,14 @@ export const createGallerySlice: StateCreator<
       applyUpscale(activeArch)
     }
 
+    const from = recipe.blueprintName
+      ? `From ${recipe.blueprintName}.`
+      : "From gallery image."
+    const seed = lockedSeed(recipe.values.seed)
     notifySuccess(
       "Settings loaded",
-      recipe.blueprintName
-        ? `From ${recipe.blueprintName}`
-        : "From gallery image"
+      seed === null ? from : `${from} ${seedLockedNote(seed)}`,
+      REUSE_TOAST_ID
     )
   },
 })

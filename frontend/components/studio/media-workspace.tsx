@@ -36,7 +36,7 @@ export function MediaWorkspace({ category }: MediaWorkspaceProps) {
     selected,
     advanced,
     advancedControls,
-    latestGallerySeed,
+    gallerySeed,
     supportsLoras,
     activeArch,
     activeLoraStack,
@@ -102,7 +102,7 @@ export function MediaWorkspace({ category }: MediaWorkspaceProps) {
               controls={advancedControls}
               controlValues={advanced.controlValues}
               setControlValues={advanced.setControlValues}
-              latestGallerySeed={latestGallerySeed}
+              gallerySeed={gallerySeed}
               supportsLoras={supportsLoras}
               activeArch={activeArch}
               loraPacks={advanced.loraPacks}

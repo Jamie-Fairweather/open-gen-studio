@@ -14,6 +14,9 @@ const commands = vi.hoisted(() => ({
 }))
 
 vi.mock("@/lib/generated/bindings", () => ({ commands }))
+vi.mock("@tauri-apps/api/core", () => ({
+  convertFileSrc: (p: string) => `asset://${p}`,
+}))
 
 import {
   clearUserLoraThumbnail,
@@ -27,6 +30,7 @@ import {
   saveUserLora,
   setUserLoraThumbnail,
 } from "./loras"
+import { packThumbnailSrc } from "./gallery"
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -49,8 +53,10 @@ describe("loras host wrappers", () => {
     expect(commands.saveUserLora).toHaveBeenCalledWith(input)
     await deleteUserLora("u1")
     await openUserLorasDir()
+    const srcBefore = packThumbnailSrc("/t.png")
     await setUserLoraThumbnail("u1", [9], "jpg")
     expect(commands.setUserLoraThumbnail).toHaveBeenCalledWith("u1", [9], "jpg")
+    expect(packThumbnailSrc("/t.png")).not.toBe(srcBefore)
     await clearUserLoraThumbnail("u1")
     expect(commands.clearUserLoraThumbnail).toHaveBeenCalledWith("u1")
   })

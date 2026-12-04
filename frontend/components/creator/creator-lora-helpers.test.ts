@@ -1,9 +1,24 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { RECIPE_ARCHES } from "@/lib/arch"
-import { looksLikeCivitai, newRow } from "./creator-lora-helpers"
+import {
+  looksLikeCivitai,
+  newRow,
+  parseTriggerWords,
+} from "./creator-lora-helpers"
 
 afterEach(() => {
   vi.restoreAllMocks()
+})
+
+describe("parseTriggerWords", () => {
+  it("splits on commas, trims, and drops blanks and repeats", () => {
+    expect(parseTriggerWords(" dtl , crisp,, dtl ,glow ")).toEqual([
+      "dtl",
+      "crisp",
+      "glow",
+    ])
+    expect(parseTriggerWords("   ")).toEqual([])
+  })
 })
 
 describe("looksLikeCivitai", () => {

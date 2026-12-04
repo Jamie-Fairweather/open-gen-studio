@@ -4,7 +4,7 @@ import { cancelJob, gallerySrc, generateImage } from "@/lib/host"
 import { SIDE_LENGTH_DEFAULT, sizeFromAspectAndSide } from "@/lib/image-size"
 import { notifyHostError } from "@/lib/host-error"
 import { notifyError, notifyInfo } from "@/lib/notify"
-import { isInstalled } from "@/lib/blueprint-helpers"
+import { isInstalled, resolveUpscaleModelId } from "@/lib/blueprint-helpers"
 import {
   buildGenerateValues,
   planGenerateLane,
@@ -16,6 +16,7 @@ import {
   applySet,
   computeActiveSelectedId,
   computeActiveDetail,
+  computeDetailState,
   computeTabBlueprints,
 } from "./helpers"
 import {
@@ -144,6 +145,11 @@ export const createGenerationSlice: StateCreator<
         installed: selected ? isInstalled(selected) : false,
         modelsReady: selected?.modelsReady,
         modelCount: selected?.modelCount,
+        detailState: computeDetailState(
+          state.detail,
+          state.detailLoad,
+          activeSelectedId
+        ),
         prompt: state.prompt,
       })
       if (submit.action === "wait-catalog") {
@@ -163,6 +169,25 @@ export const createGenerationSlice: StateCreator<
         notifyInfo(
           "Install models first",
           "Install this blueprint’s models before generating.",
+          "generate"
+        )
+        return
+      }
+      // The controls still hold another Blueprint's steps/CFG/size/LoRAs
+      // until this one's detail lands: never send that mix.
+      if (submit.action === "wait-detail") {
+        notifyInfo(
+          "Loading blueprint",
+          "Its settings are still loading - try Generate again in a moment.",
+          "generate"
+        )
+        return
+      }
+      if (submit.action === "retry-detail") {
+        state.retryDetailLoad()
+        notifyInfo(
+          "Loading blueprint again",
+          "Its settings didn't load last time - try Generate again in a moment.",
           "generate"
         )
         return
@@ -199,7 +224,11 @@ export const createGenerationSlice: StateCreator<
           loraPacks: state.loraPacks,
           studioTab: state.studioTab,
           upscaleEnabled: state.upscaleEnabled,
-          upscaleModelId: state.upscaleModelId,
+          // Same model the Refine menu shows, even when the stored id is stale.
+          upscaleModelId: resolveUpscaleModelId(
+            state.upscaleModels,
+            state.upscaleModelId
+          ),
           usduEnabled: state.usduEnabled,
           usduScale: state.usduScale,
           usduSteps: state.usduSteps,

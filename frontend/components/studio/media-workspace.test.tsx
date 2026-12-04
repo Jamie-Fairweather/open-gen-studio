@@ -82,7 +82,7 @@ vi.mock("./use-advanced-rail-props", () => ({
     selected: { id: "bp1" },
     advanced,
     advancedControls: [],
-    latestGallerySeed: null,
+    gallerySeed: null,
     supportsLoras: true,
     activeArch: "z-image",
     activeLoraStack: [{ id: "l1", strength: 1 }],

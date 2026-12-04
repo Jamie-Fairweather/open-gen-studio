@@ -19,6 +19,12 @@ import type { StudioStore } from "../studio-store-types"
 import { studioRefs } from "../studio-refs"
 import { applySet } from "./helpers"
 
+/**
+ * A Blueprint detail that has not landed yet: still loading, or failed. Until
+ * it lands, the store's controls belong to another Blueprint (or none).
+ */
+export type DetailLoad = { id: string; status: "loading" | "failed" }
+
 /** Catalog + selection state for the studio store. */
 export type CatalogSlice = {
   blueprints: Blueprint[]
@@ -28,15 +34,19 @@ export type CatalogSlice = {
   selectedId: string | null
   detail: BlueprintDetail | null
   /**
-   * Bumped by `selectBlueprint` so the bootstrap detail-load effect re-runs
-   * even when the selected id is unchanged (force defaults re-apply).
+   * Bumped by `selectBlueprint` and `retryDetailLoad` so the bootstrap
+   * detail-load effect re-runs even when the selected id is unchanged.
    */
   detailReloadToken: number
+  /** Detail load in flight or failed; null once the loaded detail is current. */
+  detailLoad: DetailLoad | null
   loraPacks: LoraPack[]
   upscaleModels: UpscaleModelInfo[]
   usduReady: boolean
   sizesProbing: boolean
   selectBlueprint: (id: string) => void
+  /** Load the active Blueprint's detail again (after a failed load), keeping its controls. */
+  retryDetailLoad: () => void
   /** Reload the Catalog; a failure shows a toast (and is kept in `blueprintsError`). */
   refreshBlueprints: () => Promise<void>
   /** Reload the Catalog and report success; a failure is kept in `blueprintsError`, no toast. */
@@ -45,6 +55,7 @@ export type CatalogSlice = {
   setSelectedId: Dispatch<SetStateAction<string | null>>
   setLoraPacks: Dispatch<SetStateAction<LoraPack[]>>
   setDetail: Dispatch<SetStateAction<BlueprintDetail | null>>
+  setDetailLoad: Dispatch<SetStateAction<DetailLoad | null>>
   setBlueprintsLoaded: Dispatch<SetStateAction<boolean>>
   setBlueprintsError: Dispatch<SetStateAction<string | null>>
   setUpscaleModels: Dispatch<SetStateAction<UpscaleModelInfo[]>>
@@ -71,6 +82,7 @@ export const createCatalogSlice: StateCreator<
   selectedId: null,
   detail: null,
   detailReloadToken: 0,
+  detailLoad: null,
   loraPacks: [],
   upscaleModels: [],
   usduReady: false,
@@ -85,6 +97,9 @@ export const createCatalogSlice: StateCreator<
       detailReloadToken: s.detailReloadToken + 1,
     }))
   },
+
+  retryDetailLoad: () =>
+    set((s) => ({ detailReloadToken: s.detailReloadToken + 1 })),
 
   refreshBlueprints: async () => {
     if (await get().reloadBlueprints()) return
@@ -117,6 +132,9 @@ export const createCatalogSlice: StateCreator<
     }),
 
   setDetail: (next) => set((s) => ({ detail: applySet(s.detail, next) })),
+
+  setDetailLoad: (next) =>
+    set((s) => ({ detailLoad: applySet(s.detailLoad, next) })),
 
   setBlueprintsLoaded: (next) =>
     set((s) => ({ blueprintsLoaded: applySet(s.blueprintsLoaded, next) })),

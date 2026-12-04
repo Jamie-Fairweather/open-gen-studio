@@ -14,11 +14,6 @@ import {
   CreatorThumbnailField,
   type PendingThumbnail,
 } from "./creator-thumbnail-field"
-import {
-  clearUserBlueprintThumbnail,
-  setUserBlueprintThumbnail,
-} from "@/lib/host"
-import { notifySuccess } from "@/lib/notify"
 import { ARCH_ITEMS, type ArchId } from "@/lib/creator-arches"
 
 const fieldLabel = "text-[11px] font-medium text-muted-foreground"
@@ -28,13 +23,15 @@ const sectionTitle =
 /** Blueprint name, id, architecture, description, and thumbnail — id is locked while editing. */
 export type RecipeIdentitySectionProps = {
   editing: boolean
-  editBlueprintId?: string | null
   busy: boolean
   loadingEdit: boolean
+  /** Saved thumbnail to show; null once the user removed it (applies on Save). */
   thumbnailPath: string | null
   pendingThumb: PendingThumbnail | null
-  setPendingThumb: (next: PendingThumbnail | null) => void
-  setThumbnailPath: (path: string | null) => void
+  /** Keep the picked image in the form; it is written on Save. */
+  onPickThumbnail: (next: PendingThumbnail) => void
+  /** Drop the image; a saved one is removed on Save. */
+  onClearThumbnail: () => void
   name: string
   setName: (name: string) => void
   id: string
@@ -49,13 +46,12 @@ export type RecipeIdentitySectionProps = {
 /** Blueprint name, id, architecture, and thumbnail — id is locked while editing. */
 export function RecipeIdentitySection({
   editing,
-  editBlueprintId = null,
   busy,
   loadingEdit,
   thumbnailPath,
   pendingThumb,
-  setPendingThumb,
-  setThumbnailPath,
+  onPickThumbnail,
+  onClearThumbnail,
   name,
   setName,
   id,
@@ -77,37 +73,8 @@ export function RecipeIdentitySection({
           savedPath={thumbnailPath}
           pending={pendingThumb}
           disabled={busy || loadingEdit}
-          onPick={async (next) => {
-            if (pendingThumb) {
-              URL.revokeObjectURL(pendingThumb.previewUrl)
-            }
-            if (editing && editBlueprintId) {
-              const path = await setUserBlueprintThumbnail(
-                editBlueprintId,
-                next.bytes,
-                next.ext
-              )
-              URL.revokeObjectURL(next.previewUrl)
-              setPendingThumb(null)
-              setThumbnailPath(path)
-              notifySuccess("Thumbnail updated")
-              return
-            }
-            setPendingThumb(next)
-          }}
-          onClear={async () => {
-            if (pendingThumb) {
-              URL.revokeObjectURL(pendingThumb.previewUrl)
-              setPendingThumb(null)
-            }
-            if (editing && editBlueprintId && thumbnailPath) {
-              await clearUserBlueprintThumbnail(editBlueprintId)
-              setThumbnailPath(null)
-              notifySuccess("Thumbnail removed")
-            } else {
-              setThumbnailPath(null)
-            }
-          }}
+          onPick={onPickThumbnail}
+          onClear={onClearThumbnail}
         />
       </div>
       <div className="grid gap-2.5 sm:grid-cols-2">

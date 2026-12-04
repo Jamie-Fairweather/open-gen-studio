@@ -3,11 +3,11 @@ import { describe, expect, it, vi, beforeEach } from "vitest"
 import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 
-const { host, notify } = vi.hoisted(() => {
+const { host, notify, store } = vi.hoisted(() => {
   const host = {
     listBlueprints: vi.fn(),
     listLoras: vi.fn(),
-    gallerySrc: vi.fn((p: string) => `asset://${p}`),
+    packThumbnailSrc: vi.fn((p: string) => `asset://${p}?v=1`),
     openUserBlueprintsDir: vi.fn(async () => "/bp"),
     openUserLorasDir: vi.fn(async () => "/lora"),
     deleteUserBlueprint: vi.fn(async () => {}),
@@ -17,7 +17,8 @@ const { host, notify } = vi.hoisted(() => {
     notifyError: vi.fn(),
     notifySuccess: vi.fn(),
   }
-  return { host, notify }
+  const store = { setUnsavedEdits: vi.fn() }
+  return { host, notify, store }
 })
 
 vi.mock("@/components/ui/tabs", async () => {
@@ -73,24 +74,35 @@ vi.mock("@/components/ui/tabs", async () => {
 vi.mock("@/lib/host", () => host)
 vi.mock("@/lib/notify", () => notify)
 vi.mock("@/components/studio/store", () => ({
-  useStudioStore: Object.assign(() => ({}), {
-    getState: () => ({
-      setLoraStack: (fn: (p: { id: string }[]) => { id: string }[]) =>
-        fn([{ id: "lora1" }, { id: "other" }]),
-    }),
-  }),
+  useStudioStore: Object.assign(
+    (sel: (s: typeof store) => unknown) => sel(store),
+    {
+      getState: () => ({
+        setLoraStack: (fn: (p: { id: string }[]) => { id: string }[]) =>
+          fn([{ id: "lora1" }, { id: "other" }]),
+      }),
+    }
+  ),
 }))
 vi.mock("./recipe-blueprint-form", () => ({
   RecipeBlueprintForm: ({
+    editBlueprintId,
     onSaved,
     onDelete,
     onEditCleared,
+    onDirtyChange,
   }: {
+    editBlueprintId?: string | null
     onSaved: (id: string) => void
     onDelete?: () => void
     onEditCleared?: () => void
+    onDirtyChange?: (dirty: boolean) => void
   }) => (
     <div>
+      <span>editing-{editBlueprintId ?? "new"}</span>
+      <button type="button" onClick={() => onDirtyChange?.(true)}>
+        dirty-bp
+      </button>
       <button type="button" onClick={() => onSaved("bp1")}>
         save-bp
       </button>
@@ -107,11 +119,16 @@ vi.mock("./creator-lora-form", () => ({
   CreatorLoraForm: ({
     onSaved,
     onDelete,
+    onDirtyChange,
   }: {
     onSaved: (p: { id: string }) => void
     onDelete?: () => void
+    onDirtyChange?: (dirty: boolean) => void
   }) => (
     <div>
+      <button type="button" onClick={() => onDirtyChange?.(true)}>
+        dirty-lora
+      </button>
       <button type="button" onClick={() => onSaved({ id: "lora1" })}>
         save-lora
       </button>
@@ -346,6 +363,71 @@ describe("CreatorPanel", () => {
     await userEvent.click(screen.getByRole("tab", { name: "LoRA" }))
     await userEvent.click(screen.getByText("Create new"))
     expect(screen.getByText("save-lora")).toBeInTheDocument()
+  })
+
+  it("asks before Back throws away unsaved changes", async () => {
+    render(
+      <CreatorPanel onBlueprintsChanged={vi.fn()} onEditCleared={vi.fn()} />
+    )
+    await waitFor(() => expect(screen.getByText("Alpha")).toBeInTheDocument())
+
+    // Clean form: Back leaves straight away.
+    await userEvent.click(screen.getByText("Alpha"))
+    await userEvent.click(screen.getByRole("button", { name: /Back/i }))
+    expect(screen.queryByText("Discard changes?")).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByText("Beta")).toBeInTheDocument())
+
+    await userEvent.click(screen.getByText("Alpha"))
+    await userEvent.click(screen.getByText("dirty-bp"))
+    await waitFor(() =>
+      expect(store.setUnsavedEdits).toHaveBeenLastCalledWith(true)
+    )
+    await userEvent.click(screen.getByRole("button", { name: /Back/i }))
+    expect(await screen.findByText("Discard changes?")).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole("button", { name: "Keep editing" }))
+    await waitFor(() =>
+      expect(screen.queryByText("Discard changes?")).not.toBeInTheDocument()
+    )
+    expect(screen.getByText("editing-bp1")).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole("button", { name: /Back/i }))
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard" })
+    )
+    await waitFor(() => expect(screen.getByText("Beta")).toBeInTheDocument())
+    expect(screen.queryByText("editing-bp1")).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(store.setUnsavedEdits).toHaveBeenLastCalledWith(false)
+    )
+
+    // LoRA editor too.
+    await userEvent.click(screen.getByRole("tab", { name: "LoRA" }))
+    await waitFor(() => expect(screen.getByText("L1")).toBeInTheDocument())
+    await userEvent.click(screen.getByText("L1"))
+    await userEvent.click(screen.getByText("dirty-lora"))
+    await userEvent.click(screen.getByRole("button", { name: /Back/i }))
+    expect(await screen.findByText("Discard changes?")).toBeInTheDocument()
+  })
+
+  it("asks before a new edit target replaces unsaved changes", async () => {
+    const props = { onBlueprintsChanged: vi.fn(), onEditCleared: vi.fn() }
+    const { rerender } = render(
+      <CreatorPanel {...props} editBlueprintId="bp1" />
+    )
+    await waitFor(() =>
+      expect(screen.getByText("editing-bp1")).toBeInTheDocument()
+    )
+    await userEvent.click(screen.getByText("dirty-bp"))
+
+    rerender(<CreatorPanel {...props} editBlueprintId="bp2" />)
+    expect(await screen.findByText("Discard changes?")).toBeInTheDocument()
+    expect(screen.getByText("editing-bp1")).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole("button", { name: "Discard" }))
+    await waitFor(() =>
+      expect(screen.getByText("editing-bp2")).toBeInTheDocument()
+    )
   })
 
   it("ignores invalid tab values", async () => {

@@ -1,4 +1,5 @@
 import { listen, type UnlistenFn } from "@tauri-apps/api/event"
+import { events } from "@/lib/generated/bindings"
 import type {
   BlueprintProgress,
   DownloadProgress,
@@ -22,11 +23,11 @@ export function onGalleryDeleted(
   return listen<string>("gallery://deleted", (e) => handler(e.payload))
 }
 
-/** Fired on `jobs://updated` when a single job's status or fields change. */
+/** Fired on `jobs://updated` when a single job's status or fields change (typed Rust event). */
 export function onJobsUpdated(
   handler: (job: Job) => void
 ): Promise<UnlistenFn> {
-  return listen<Job>("jobs://updated", (e) => handler(e.payload))
+  return events.jobsUpdated.listen((e) => handler(e.payload))
 }
 
 /** Fired on `gallery://updated` when a gallery item is added or rewritten. */
@@ -93,23 +94,23 @@ export function onPromptToolsProgress(
   )
 }
 
-/** Step / preview ticks for a running job via `jobs://progress`. */
+/** Step / preview ticks and the one final done / error per job via `jobs://progress` (typed Rust event). */
 export function onJobProgress(
   handler: (progress: JobProgress) => void
 ): Promise<UnlistenFn> {
-  return listen<JobProgress>("jobs://progress", (e) => handler(e.payload))
+  return events.jobsProgress.listen((e) => handler(e.payload))
 }
 
-/** GPU-queue snapshot via `jobs://queue`. */
+/** GPU-queue snapshot via `jobs://queue` (typed Rust event). */
 export function onJobQueue(
   handler: (snapshot: JobQueueSnapshot) => void
 ): Promise<UnlistenFn> {
-  return listen<JobQueueSnapshot>("jobs://queue", (e) => handler(e.payload))
+  return events.jobsQueue.listen((e) => handler(e.payload))
 }
 
-/** Fired on `jobs://history` when history changes (no payload). */
+/** Fired on `jobs://history` when history changes (typed Rust event, no payload). */
 export function onJobHistory(handler: () => void): Promise<UnlistenFn> {
-  return listen("jobs://history", () => handler())
+  return events.jobsHistory.listen(() => handler())
 }
 
 /** Official-blueprint install ticks via `blueprints://progress`. */

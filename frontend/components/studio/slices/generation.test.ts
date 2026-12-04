@@ -99,19 +99,37 @@ describe("createGenerationSlice", () => {
     await store.getState().handleGenerate()
     expect(notifyInfo).toHaveBeenCalled()
 
+    // Detail still loading (or another Blueprint's): wait, never send the mix.
     store.setState({
       blueprints: [readyBp() as never],
       prompt: "cat",
-      detail: null,
+      detail: { id: "other", arch: "sdxl", controls: [] } as never,
+      detailLoad: { id: "bp1", status: "loading" },
       generating: false,
       jobQueue: [],
     })
     await store.getState().handleGenerate()
-    expect(host.generateImage).toHaveBeenCalled()
+    expect(host.generateImage).not.toHaveBeenCalled()
+    expect(notifyInfo).toHaveBeenLastCalledWith(
+      "Loading blueprint",
+      expect.any(String),
+      "generate"
+    )
+
+    // A failed load with nothing applied: Generate retries the load.
+    store.setState({ detailLoad: { id: "bp1", status: "failed" } })
+    const token = store.getState().detailReloadToken
+    await store.getState().handleGenerate()
+    expect(host.generateImage).not.toHaveBeenCalled()
+    expect(store.getState().detailReloadToken).toBe(token + 1)
 
     store.setState({
       detail: { id: "bp1", arch: "flux", controls: [] } as never,
+      detailLoad: null,
     })
+    await store.getState().handleGenerate()
+    expect(host.generateImage).toHaveBeenCalled()
+
     await store.getState().handleGenerate()
     expect(host.generateImage).toHaveBeenCalledTimes(2)
     expect(store.getState().activeJobId).toBe("newjob")
@@ -196,5 +214,29 @@ describe("createGenerationSlice", () => {
     store.setState({ followLive: false, livePreviewSrc: null })
     studioRefs.livePreviewSrc = null
     store.getState().queueLivePreview("/c.png")
+  })
+
+  it("sends the upscale model the Refine menu shows when the stored id is stale", async () => {
+    const store = createTestStudioStore()
+    store.setState({
+      blueprintsLoaded: true,
+      blueprints: [readyBp() as never],
+      selectedId: "bp1",
+      detail: { id: "bp1", arch: "flux", controls: [] } as never,
+      prompt: "cat",
+      upscaleEnabled: true,
+      upscaleModelId: "removed-model",
+      upscaleModels: [
+        { id: "4x-UltraSharp" },
+        { id: "4x-nomos2-hq-dat2" },
+      ] as never,
+    })
+    await store.getState().handleGenerate()
+    expect(host.generateImage).toHaveBeenCalledWith(
+      "bp1",
+      expect.objectContaining({
+        upscale: expect.objectContaining({ modelId: "4x-nomos2-hq-dat2" }),
+      })
+    )
   })
 })

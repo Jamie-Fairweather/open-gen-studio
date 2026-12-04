@@ -6,7 +6,7 @@ import type { Blueprint } from "@/lib/host"
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
   return createHostMock({
-    gallerySrc: (p: string) => `asset://${p}`,
+    packThumbnailSrc: (p: string) => `asset://${p}`,
   })
 })
 

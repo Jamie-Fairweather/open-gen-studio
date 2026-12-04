@@ -7,7 +7,7 @@ function item(partial: Partial<JobHistoryItem>): JobHistoryItem {
     jobId: "j1",
     kind: "generate",
     label: "Gen",
-    status: "done",
+    status: "completed",
     error: null,
     paramsJson: "{}",
     createdAt: 0,

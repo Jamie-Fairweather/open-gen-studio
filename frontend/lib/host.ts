@@ -64,6 +64,7 @@ export {
   galleryItemCategory,
   parseGalleryRecipe,
   gallerySrc,
+  packThumbnailSrc,
   listGallery,
   addGalleryItem,
   deleteGalleryItem,
@@ -180,8 +181,6 @@ export {
 
 export {
   listJobs,
-  createJob,
-  updateJobStatus,
   generateImage,
   cancelJob,
   listJobQueue,

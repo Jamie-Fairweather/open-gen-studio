@@ -10,13 +10,12 @@ use super::types::{
 };
 use super::workflows::{build_enhance_workflow, build_workflow};
 use crate::comfy::ProcessState;
-use crate::db::{Db, Job, RuntimeInstall};
+use crate::db::{Db, RuntimeInstall};
 use crate::generate;
-use serde_json::json;
-use std::collections::HashSet;
+use crate::gpu_jobs::CancelToken;
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 use uuid::Uuid;
 
 /// Wait for a text prompt. On any failure (timeout, error, cancel) take it off ComfyUI, so it
@@ -25,10 +24,9 @@ fn wait_for_text_or_cancel(
     port: u16,
     prompt_id: &str,
     timeout: Duration,
-    cancelled: &Mutex<HashSet<String>>,
-    job_id: &str,
+    cancel: &CancelToken,
 ) -> Result<String, String> {
-    generate::wait_for_text(port, prompt_id, timeout, cancelled, job_id).inspect_err(|_| {
+    generate::wait_for_text(port, prompt_id, timeout, cancel).inspect_err(|_| {
         if let Err(e) = generate::cancel_prompt(port, prompt_id) {
             log::warn!("could not take prompt {prompt_id} off ComfyUI: {e}");
         }
@@ -107,20 +105,12 @@ fn suggest_negative(target: PromptTarget, _format: PromptFormat) -> Option<Strin
     }
 }
 
-pub(crate) fn job_cancelled(cancelled: &Mutex<HashSet<String>>, job_id: &str) -> bool {
-    cancelled
-        .lock()
-        .map(|set| set.contains(job_id))
-        .unwrap_or(false)
-}
-
-/// Blocking image→prompt pipeline.
+/// Blocking image→prompt pipeline. The job runner sends the "done" event with the result.
 pub fn run_image_to_prompt(
     app: &AppHandle,
     db: &Mutex<Db>,
     processes: &Mutex<ProcessState>,
-    cancelled: &Mutex<HashSet<String>>,
-    job: &Job,
+    cancel: &CancelToken,
     args: &RunImageToPromptArgs,
     runtime: &RuntimeInstall,
 ) -> Result<PromptToolResult, String> {
@@ -153,7 +143,7 @@ pub fn run_image_to_prompt(
     let filename = stage_input_image(app, &args.image_path)?;
     let workflow = build_workflow(format, target, &filename)?;
 
-    if job_cancelled(cancelled, &job.id) {
+    if cancel.is_cancelled() {
         return Err("cancelled".into());
     }
 
@@ -164,22 +154,11 @@ pub fn run_image_to_prompt(
         port,
         &prompt_id,
         Duration::from_secs(20 * 60),
-        cancelled,
-        &job.id,
+        cancel,
     )?)?;
 
     emit_progress(app, "free", "Freeing tool models from VRAM…", None, None);
     let _ = generate::free_vram(port);
-
-    let _ = app.emit(
-        "jobs://progress",
-        json!({
-            "jobId": job.id,
-            "stage": "done",
-            "message": "Prompt ready",
-            "text": text,
-        }),
-    );
 
     Ok(PromptToolResult {
         prompt: text,
@@ -190,13 +169,12 @@ pub fn run_image_to_prompt(
     })
 }
 
-/// Blocking prompt enhance pipeline.
+/// Blocking prompt enhance pipeline. The job runner sends the "done" event with the result.
 pub fn run_prompt_enhance(
     app: &AppHandle,
     db: &Mutex<Db>,
     processes: &Mutex<ProcessState>,
-    cancelled: &Mutex<HashSet<String>>,
-    job: &Job,
+    cancel: &CancelToken,
     args: &RunPromptEnhanceArgs,
     runtime: &RuntimeInstall,
 ) -> Result<PromptToolResult, String> {
@@ -224,7 +202,7 @@ pub fn run_prompt_enhance(
     let _ = generate::free_vram(port);
 
     let workflow = build_enhance_workflow(prompt, target, mode);
-    if job_cancelled(cancelled, &job.id) {
+    if cancel.is_cancelled() {
         return Err("cancelled".into());
     }
 
@@ -235,22 +213,11 @@ pub fn run_prompt_enhance(
         port,
         &prompt_id,
         Duration::from_secs(15 * 60),
-        cancelled,
-        &job.id,
+        cancel,
     )?)?;
 
     emit_progress(app, "free", "Freeing tool models from VRAM…", None, None);
     let _ = generate::free_vram(port);
-
-    let _ = app.emit(
-        "jobs://progress",
-        json!({
-            "jobId": job.id,
-            "stage": "done",
-            "message": "Enhanced prompt ready",
-            "text": text,
-        }),
-    );
 
     Ok(PromptToolResult {
         prompt: text,

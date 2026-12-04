@@ -58,16 +58,13 @@ describe("creator lora sections", () => {
     vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
   })
 
-  it("identity pick/clear and inputs", async () => {
-    const setPendingThumb = vi.fn((fn) =>
-      typeof fn === "function"
-        ? fn({ bytes: [1], ext: "png", previewUrl: "blob:prev" })
-        : fn
-    )
-    const setThumbnailPath = vi.fn()
+  it("identity pick/clear only update the form, and edits inputs", async () => {
+    const onPickThumbnail = vi.fn()
+    const onClearThumbnail = vi.fn()
     const setName = vi.fn()
     const setIdTouched = vi.fn()
     const setIdManual = vi.fn()
+    const setTriggerWords = vi.fn()
 
     const { rerender } = render(
       <CreatorLoraIdentitySection
@@ -76,123 +73,64 @@ describe("creator lora sections", () => {
         loadingEdit={false}
         thumbnailPath={null}
         pendingThumb={null}
-        setPendingThumb={setPendingThumb}
-        setThumbnailPath={setThumbnailPath}
+        onPickThumbnail={onPickThumbnail}
+        onClearThumbnail={onClearThumbnail}
         name=""
         setName={setName}
         id=""
         setIdTouched={setIdTouched}
         setIdManual={setIdManual}
+        triggerWords=""
+        setTriggerWords={setTriggerWords}
       />
     )
     await userEvent.click(screen.getByText("pick"))
-    expect(setPendingThumb).toHaveBeenCalled()
+    expect(onPickThumbnail).toHaveBeenCalledWith(
+      expect.objectContaining({ previewUrl: "blob:n" })
+    )
     await userEvent.click(screen.getByText("clear"))
-    expect(setThumbnailPath).toHaveBeenCalledWith(null)
+    expect(onClearThumbnail).toHaveBeenCalledTimes(1)
     fireEvent.change(screen.getByPlaceholderText("Name"), {
       target: { value: "N" },
     })
     fireEvent.change(screen.getByPlaceholderText("Id"), {
       target: { value: "i" },
     })
+    fireEvent.change(screen.getByLabelText("Trigger words"), {
+      target: { value: "dtl, crisp" },
+    })
     expect(setName).toHaveBeenCalledWith("N")
+    expect(setIdTouched).toHaveBeenCalledWith(true)
     expect(setIdManual).toHaveBeenCalledWith("i")
+    expect(setTriggerWords).toHaveBeenCalledWith("dtl, crisp")
 
     rerender(
       <CreatorLoraIdentitySection
         editing
-        editLoraId="l1"
         busy={false}
         loadingEdit={false}
         thumbnailPath="/t.png"
         pendingThumb={{ bytes: [1], ext: "png", previewUrl: "blob:o" }}
-        setPendingThumb={setPendingThumb}
-        setThumbnailPath={setThumbnailPath}
+        onPickThumbnail={onPickThumbnail}
+        onClearThumbnail={onClearThumbnail}
         name="N"
         setName={setName}
         id="l1"
         setIdTouched={setIdTouched}
         setIdManual={setIdManual}
+        triggerWords="dtl"
+        setTriggerWords={setTriggerWords}
       />
     )
-    await userEvent.click(screen.getByText("pick"))
-    await waitFor(() => expect(setUserLoraThumbnail).toHaveBeenCalled())
-    await userEvent.click(screen.getByText("clear"))
-    await waitFor(() => expect(clearUserLoraThumbnail).toHaveBeenCalled())
-
-    rerender(
-      <CreatorLoraIdentitySection
-        editing={false}
-        busy={false}
-        loadingEdit={false}
-        thumbnailPath={null}
-        pendingThumb={{ bytes: [1], ext: "png", previewUrl: "blob:old" }}
-        setPendingThumb={setPendingThumb}
-        setThumbnailPath={setThumbnailPath}
-        name=""
-        setName={setName}
-        id=""
-        setIdTouched={setIdTouched}
-        setIdManual={setIdManual}
-      />
-    )
-    await userEvent.click(screen.getByText("pick"))
-    expect(setPendingThumb).toHaveBeenCalled()
-    await userEvent.click(screen.getByText("clear"))
-    expect(setThumbnailPath).toHaveBeenCalledWith(null)
-  })
-
-  it("pick/clear with null pending skips revokeObjectURL", async () => {
-    const setPendingThumb = vi.fn((fn) => {
-      if (typeof fn === "function") fn(null)
-    })
-    const setThumbnailPath = vi.fn()
-    render(
-      <CreatorLoraIdentitySection
-        editing={false}
-        busy={false}
-        loadingEdit={false}
-        thumbnailPath={null}
-        pendingThumb={null}
-        setPendingThumb={setPendingThumb}
-        setThumbnailPath={setThumbnailPath}
-        name=""
-        setName={vi.fn()}
-        id=""
-        setIdTouched={vi.fn()}
-        setIdManual={vi.fn()}
-      />
-    )
+    expect(screen.getByPlaceholderText("Id")).toBeDisabled()
+    // Editing too: the change waits for Save.
     await userEvent.click(screen.getByText("pick"))
     await userEvent.click(screen.getByText("clear"))
-    expect(URL.revokeObjectURL).not.toHaveBeenCalled()
-  })
-
-  it("editing clear without saved thumbnail only clears path", async () => {
-    const setPendingThumb = vi.fn((fn) => {
-      if (typeof fn === "function") fn(null)
-    })
-    const setThumbnailPath = vi.fn()
-    render(
-      <CreatorLoraIdentitySection
-        editing
-        editLoraId="l1"
-        busy={false}
-        loadingEdit={false}
-        thumbnailPath={null}
-        pendingThumb={null}
-        setPendingThumb={setPendingThumb}
-        setThumbnailPath={setThumbnailPath}
-        name="N"
-        setName={vi.fn()}
-        id="l1"
-        setIdTouched={vi.fn()}
-        setIdManual={vi.fn()}
-      />
-    )
-    await userEvent.click(screen.getByText("clear"))
+    expect(onPickThumbnail).toHaveBeenCalledTimes(2)
+    expect(onClearThumbnail).toHaveBeenCalledTimes(2)
+    expect(setUserLoraThumbnail).not.toHaveBeenCalled()
     expect(clearUserLoraThumbnail).not.toHaveBeenCalled()
-    expect(setThumbnailPath).toHaveBeenCalledWith(null)
+    expect(notifySuccess).not.toHaveBeenCalled()
   })
 
   it("variants add/remove/paste/blur", async () => {

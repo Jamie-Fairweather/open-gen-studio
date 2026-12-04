@@ -6,6 +6,7 @@ import type { ToolKey } from "@/components/studio/slices/tools"
 import { useStudioSelector, useStudioStore } from "@/components/studio/store"
 import { ToolModelGate } from "@/components/tools/tool-model-gate"
 import { ToolPanelChrome } from "@/components/tools/tool-panel-chrome"
+import { ToolReasoning } from "@/components/tools/tool-reasoning"
 import { ToolResultActions } from "@/components/tools/tool-result-actions"
 import { ToolRunBar } from "@/components/tools/tool-run-bar"
 import {
@@ -35,7 +36,8 @@ const TOOL_ACTIONS = {
 
 /**
  * The frame every Prompt Tool shares: model gate, the tool's own `controls`, the Target
- * chips, the run bar, and the result surface with Copy and Use in Studio. A tool brings only
+ * chips, the run bar (with how much the model has written), and the result surface with
+ * Copy and Use in Studio, plus the model's reasoning when it thought first. A tool brings only
  * its inputs and its result editor (`children`); its job state comes from the `tool` slice.
  */
 export function PromptToolsPanel({
@@ -83,6 +85,8 @@ export function PromptToolsPanel({
     negative,
     target,
     thinking,
+    progress,
+    reasoning,
   } = state
   const showResult = (hasResult ?? Boolean(result.trim())) || busy
 
@@ -111,6 +115,7 @@ export function PromptToolsPanel({
               cancelling={cancelling}
               status={status}
               error={error}
+              progress={progress}
               onRun={() => void run()}
               onCancel={() => void cancel()}
             />
@@ -131,7 +136,10 @@ export function PromptToolsPanel({
           />
           <div className="p-4">
             {showResult ? (
-              children
+              <>
+                {children}
+                <ToolReasoning reasoning={reasoning} />
+              </>
             ) : (
               <p className="text-sm leading-relaxed text-muted-foreground">
                 {emptyText}

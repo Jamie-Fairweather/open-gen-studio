@@ -15,6 +15,11 @@ vi.mock("@/lib/host", async () => {
 
 import { createTestStudioStore } from "@/test/create-test-store"
 import { makeDownloadJob } from "@/test/fixtures"
+import {
+  selectLoraInstallingKey,
+  selectLoraQueuedKeys,
+  selectUpscaleBusyIds,
+} from "@/components/studio/selectors/select-install"
 
 beforeEach(() => vi.clearAllMocks())
 
@@ -49,6 +54,46 @@ describe("createDownloadsSlice", () => {
     expect(store.getState().downloadStalled).toBe(true)
     await store.getState().clearDownloadHistory()
     expect(host.clearDownloadHistory).toHaveBeenCalled()
+  })
+
+  it("stops a cancelled LoRA or upscale download reading busy as soon as the queue drops it", () => {
+    const store = createTestStudioStore()
+    const upscale = makeDownloadJob({
+      id: "u",
+      spec: { kind: "upscale", id: "u1" },
+      status: "running",
+    })
+    const lora = makeDownloadJob({
+      id: "l",
+      spec: { kind: "lora", id: "p1", arch: "flux" },
+    })
+    // Clicked Install: busy before the queue has the job.
+    store.setState({ pendingUpscaleIds: ["u1"] })
+    expect(selectUpscaleBusyIds(store.getState())).toEqual(["u1"])
+
+    store.getState().setDownloadSnapshot({
+      active: upscale,
+      paused: [],
+      queued: [lora],
+      history: [],
+    })
+    expect(selectUpscaleBusyIds(store.getState())).toEqual(["u1"])
+    expect(selectLoraQueuedKeys(store.getState())).toEqual(["p1:flux"])
+
+    // Both cancelled in Downloads: the Models library's buttons are ready again, with
+    // no dialog reopened.
+    store.getState().setDownloadSnapshot({
+      active: null,
+      paused: [],
+      queued: [],
+      history: [
+        { ...upscale, status: "cancelled" },
+        { ...lora, status: "cancelled" },
+      ],
+    })
+    expect(selectUpscaleBusyIds(store.getState())).toEqual([])
+    expect(selectLoraQueuedKeys(store.getState())).toEqual([])
+    expect(selectLoraInstallingKey(store.getState())).toBeNull()
   })
 
   it("retries a job through the same action its card's Install uses", async () => {

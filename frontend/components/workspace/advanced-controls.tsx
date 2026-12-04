@@ -25,6 +25,7 @@ import type {
   LoraStackEntry,
   UpscaleModelInfo,
 } from "@/lib/host"
+import { seedLockedNote } from "@/lib/blueprint-helpers"
 import { notifySuccess } from "@/lib/notify"
 import { cn } from "@/lib/utils"
 
@@ -32,7 +33,8 @@ type AdvancedControlsProps = {
   controls: BlueprintControl[]
   controlValues: Record<string, unknown>
   setControlValues: Dispatch<SetStateAction<Record<string, unknown>>>
-  latestGallerySeed: number | null
+  /** Seed of the selected gallery image (newest when none is selected); null disables "Use seed". */
+  gallerySeed: number | null
   supportsLoras: boolean
   activeArch: string | null
   loraPacks: LoraPack[]
@@ -73,7 +75,7 @@ export function AdvancedControls({
   controls,
   controlValues,
   setControlValues,
-  latestGallerySeed,
+  gallerySeed,
   supportsLoras,
   activeArch,
   loraPacks,
@@ -180,20 +182,20 @@ export function AdvancedControls({
             </NumberFieldGroup>
           </NumberField>
           {isSeed ? (
-            <WithTooltip label="Use seed from last gallery image">
+            <WithTooltip label="Use seed from selected image">
               <Button
                 type="button"
                 size="icon-sm"
                 variant="outline"
                 className="size-8 shrink-0"
-                aria-label="Use seed from last gallery image"
-                disabled={latestGallerySeed == null}
+                aria-label="Use seed from selected image"
+                disabled={gallerySeed == null}
                 onClick={() => {
                   setControlValues((prev) => ({
                     ...prev,
-                    seed: latestGallerySeed!,
+                    seed: gallerySeed!,
                   }))
-                  notifySuccess("Seed loaded", String(latestGallerySeed))
+                  notifySuccess("Seed locked", seedLockedNote(gallerySeed!))
                 }}
               >
                 <HistoryIcon className="size-3.5" />

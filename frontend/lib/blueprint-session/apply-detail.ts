@@ -9,12 +9,15 @@ import {
   sizeFromAspectAndSide,
   syncSizeControls,
 } from "@/lib/image-size"
+import { notifyError } from "@/lib/notify"
 import { flushPersistImageSession } from "@/components/studio/slices/session-persist"
+import { computeTabBlueprints } from "@/components/studio/slices/tab-compute"
 import { useStudioStore } from "@/components/studio/store"
 import { studioRefs } from "@/components/studio/studio-refs"
 import { defaultsFromBlueprintDetail } from "./defaults"
 import { sessionFitsBlueprint } from "./image-persist"
 import { overlayControlValues, overlaySessionControls } from "./overlay"
+import { persistPreferredBlueprint } from "./pick"
 import { blueprintSession } from "./state"
 
 type Store = ReturnType<typeof useStudioStore.getState>
@@ -77,6 +80,13 @@ function resolveSizeControls(
     )
     return { ...values, width: w, height: h }
   }
+  // Fresh pick: the pack's own size (SD 1.5 is 512x512), shown on the size
+  // picker. Only a pack with no size defaults falls back to the global size.
+  if (
+    applySyncedSizeFromValues(store, values, { persistToRefs: true }) !== null
+  ) {
+    return values
+  }
   const { width, height } = sizeFromAspectAndSide(
     studioRefs.aspectId,
     studioRefs.sideLength || SIDE_LENGTH_DEFAULT
@@ -92,8 +102,9 @@ export function applyLoadedBlueprintDetail(detail: BlueprintDetail): void {
   const store = useStudioStore.getState()
   const prevDetailId = store.detail?.id ?? null
   const prevControlValues = store.controlValues
-  const forceDefaults = blueprintSession.forceBlueprintDefaults
-  blueprintSession.forceBlueprintDefaults = false
+  // A pick forces pack defaults only onto the Blueprint that was picked.
+  const forceDefaults = blueprintSession.forceDefaultsId === detail.id
+  if (forceDefaults) blueprintSession.forceDefaultsId = null
   // Snapshot leaving blueprint so image↔video/audio round-trips keep seed/etc.
   if (prevDetailId && prevDetailId !== detail.id) {
     blueprintSession.controlValuesByBlueprintId[prevDetailId] = {
@@ -101,8 +112,12 @@ export function applyLoadedBlueprintDetail(detail: BlueprintDetail): void {
     }
   }
   store.setDetail(detail)
-  const recipe = blueprintSession.pendingRecipe
-  blueprintSession.pendingRecipe = null
+  if (store.detailLoad?.id === detail.id) store.setDetailLoad(null)
+  // A recipe only lands on the Blueprint it was made with. Another load in
+  // between (e.g. the old tab's Blueprint) leaves it waiting.
+  const waitingRecipe = blueprintSession.pendingRecipe
+  const recipe = waitingRecipe?.blueprintId === detail.id ? waitingRecipe : null
+  if (recipe) blueprintSession.pendingRecipe = null
   // Recipe (user reuse) wins over restored session for this detail load.
   // Explicit picker/first-run select skips session so pack steps/CFG apply.
   const pending =
@@ -162,4 +177,38 @@ export function applyLoadedBlueprintDetail(detail: BlueprintDetail): void {
   const hadSession = Boolean(session)
   blueprintSession.suppressImagePersist = false
   if (hadSession) flushPersistImageSession()
+}
+
+/**
+ * A Blueprint detail failed to load. Drops anything waiting on it, then goes
+ * back to the Blueprint that is still loaded on this tab, so its settings
+ * stay whole. With nothing to go back to, the load is marked failed and
+ * Generate retries it.
+ */
+export function failBlueprintDetailLoad(id: string, error: unknown): void {
+  const store = useStudioStore.getState()
+  blueprintSession.pendingSession = null
+  blueprintSession.pendingRecipe = null
+  blueprintSession.suppressImagePersist = false
+  const loaded = store.detail
+  const tabBlueprints = computeTabBlueprints(store.blueprints, store.studioTab)
+  const name = tabBlueprints.find((bp) => bp.id === id)?.name ?? id
+  const title = `Couldn't load ${name}`
+  const message = error instanceof Error ? error.message : String(error)
+  if (
+    loaded &&
+    loaded.id !== id &&
+    tabBlueprints.some((bp) => bp.id === loaded.id)
+  ) {
+    // Reloads the kept Blueprint with its live values, not pack defaults.
+    blueprintSession.forceDefaultsId = null
+    blueprintSession.preferredBlueprintId = loaded.id
+    persistPreferredBlueprint(loaded.id)
+    store.setDetailLoad(null)
+    store.setSelectedId(loaded.id)
+    notifyError(`${message} Still using ${loaded.name}.`, title)
+    return
+  }
+  store.setDetailLoad({ id, status: "failed" })
+  notifyError(`${message} Press Generate to try again.`, title)
 }

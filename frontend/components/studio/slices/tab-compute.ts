@@ -1,5 +1,6 @@
 import type { Blueprint, BlueprintDetail, StudioTab } from "@/lib/host"
 import { isInstalled } from "@/lib/blueprint-helpers"
+import type { DetailLoad } from "./catalog"
 
 /** Mirrors StudioProvider's `tabBlueprints` memo - blueprints scoped to the active tab. */
 export function computeTabBlueprints(
@@ -32,4 +33,21 @@ export function computeActiveDetail(
   activeSelectedId: string | null
 ): BlueprintDetail | null {
   return activeSelectedId && detail?.id === activeSelectedId ? detail : null
+}
+
+/**
+ * Whether the active selection's detail is in the controls: "ready" once it
+ * is applied and no reload of it is in flight, "failed" when its load failed
+ * with nothing applied, else "loading".
+ */
+export function computeDetailState(
+  detail: BlueprintDetail | null,
+  detailLoad: DetailLoad | null,
+  activeSelectedId: string | null
+): "ready" | "loading" | "failed" {
+  const load = detailLoad?.id === activeSelectedId ? detailLoad : null
+  if (computeActiveDetail(detail, activeSelectedId)) {
+    return load?.status === "loading" ? "loading" : "ready"
+  }
+  return load?.status === "failed" ? "failed" : "loading"
 }

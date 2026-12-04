@@ -160,7 +160,12 @@ impl MoveHost for AppMove {
     }
 
     fn move_library(&self, requested: Option<&Path>) -> Result<SetDataDirResult, String> {
-        app_paths::set_data_dir(&self.app, requested)
+        // A panic mid-move counts as a failed move, as it did when the move ran on a thread of
+        // its own: the old library reopens and what was paused resumes.
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            app_paths::set_data_dir(&self.app, requested)
+        }))
+        .unwrap_or_else(|_| Err("The data folder move stopped unexpectedly.".into()))
     }
 
     fn reopen_library(&self) -> Result<(), String> {

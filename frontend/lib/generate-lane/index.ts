@@ -26,5 +26,6 @@ export {
 } from "./missing-models"
 export { finishGenerateJob, finishGenerateLane } from "./finish"
 export type { GenerateLaneHost } from "./finish"
-export { applyGenerateQueue } from "./apply-queue"
+export { applyGenerateQueue, applyJobQueueSnapshot } from "./apply-queue"
+export type { JobQueueSnapshotHost } from "./apply-queue"
 export { planGenerateJobUpdate, planGenerateProgress } from "./apply-progress"

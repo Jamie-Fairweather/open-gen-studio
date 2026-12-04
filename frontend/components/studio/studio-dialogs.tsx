@@ -14,7 +14,7 @@ import {
   HfTokenDialog,
   vendorOptionsFromAdapters,
 } from "@/components/dialogs"
-import { JobQueueExpandDialog } from "@/components/job-queue-chrome"
+import { JobQueueExpandDialog } from "@/components/jobs/job-queue-expand-dialog"
 import { SETTING_GPU_VENDOR } from "@/components/studio/slices/helpers"
 import { setSetting } from "@/lib/host"
 import {

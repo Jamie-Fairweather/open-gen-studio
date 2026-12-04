@@ -43,7 +43,7 @@ const cbs = await vi.hoisted(async () => {
     listLoras: vi.fn(async () => [makeLoraPack({ id: "l1" })]),
     listUpscalers: vi.fn(async () => [makeUpscaler({ id: "u1" })]),
     usduNodeReady: vi.fn(async () => true),
-    listJobQueue: vi.fn(async () => ({ items: [] })),
+    listJobQueue: vi.fn(async () => ({ seq: 0, items: [] })),
     startComfyui: vi.fn(async () =>
       makeRuntimeInstall({
         id: "r1",
@@ -316,13 +316,15 @@ describe("registerHostListeners", () => {
     cbs.jobProgress.emit({ stage: "run", message: "m" })
 
     cbs.jobQueue.emit({
+      seq: 1,
       items: [{ kind: "generate", status: "running", jobId: "run" }],
     })
     expect(store.getState().activeJobId).toBe("run")
     cbs.jobQueue.emit({
+      seq: 2,
       items: [{ kind: "generate", status: "queued", jobId: "q" }],
     })
-    cbs.jobQueue.emit({ items: [] })
+    cbs.jobQueue.emit({ seq: 3, items: [] })
     cbs.listJobQueue.mockRejectedValueOnce(new Error("q"))
 
     const gItem = {

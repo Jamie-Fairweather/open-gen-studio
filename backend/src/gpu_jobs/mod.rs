@@ -20,7 +20,7 @@ mod worker;
 
 pub use crate::db::JobKind;
 pub use control::{
-    cancel, cancel_all, emit_history_changed, enqueue, pause, pause_running, reorder,
+    cancel, clear, emit_history_changed, enqueue, pause, pause_running, reorder,
     restore_on_startup, resume, snapshot,
 };
 pub use lane::{

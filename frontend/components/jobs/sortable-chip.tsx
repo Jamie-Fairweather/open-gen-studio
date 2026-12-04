@@ -32,6 +32,14 @@ export function statusSlotCh(maxSteps: number): number {
   return Math.max(...FIXED_STATUSES.map((s) => s.length), stepSample.length)
 }
 
+/**
+ * A chip's main line: the job's prompt snippet, so queued runs of one Blueprint tell apart,
+ * else its label. The label then shows on a smaller second line.
+ */
+export function chipText(item: JobQueueItem): string {
+  return item.prompt ?? item.label
+}
+
 /** Shared label column width in ch, capped so one long name doesn't dominate. */
 export function labelSlotCh(labels: string[]): number {
   let longest = 10
@@ -128,13 +136,20 @@ export function SortableChip({
         )}
       </div>
 
-      <p className="flex min-w-0 flex-1 items-baseline gap-1 text-xs tracking-tight">
+      <p className="flex min-w-0 flex-1 items-center gap-1 text-xs tracking-tight">
         <span
-          className="truncate font-medium"
+          className="flex min-w-0 flex-col"
           style={{ width: `${labelCh}ch` }}
-          title={item.label}
+          title={item.prompt ? `${item.label}\n${item.prompt}` : item.label}
         >
-          {item.label}
+          <span className="truncate leading-[14px] font-medium">
+            {chipText(item)}
+          </span>
+          {item.prompt ? (
+            <span className="truncate text-[10px] leading-[12px] text-muted-foreground">
+              {item.label}
+            </span>
+          ) : null}
         </span>
         {isBlocked ? (
           <WithTooltip label={BLOCKED_BY_PAUSED_HINT}>

@@ -20,7 +20,7 @@ vi.mock("./store", () => ({
 vi.mock("./studio-dialogs", () => ({
   StudioDialogs: () => <div>dialogs</div>,
 }))
-vi.mock("@/components/job-queue-chrome", () => ({
+vi.mock("@/components/jobs/job-queue-rail", () => ({
   JobQueueRail: () => <div>queue</div>,
 }))
 vi.mock("@/components/studio/runtime-start-banner", () => ({

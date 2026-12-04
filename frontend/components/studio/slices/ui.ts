@@ -4,6 +4,7 @@ import {
   gallerySrc,
   setSetting,
   type JobQueueItem,
+  type JobQueueSnapshot,
   type StudioTab,
   type ToolsHandoff,
 } from "@/lib/host"
@@ -68,6 +69,8 @@ export type UiSlice = {
   lastQueuedJobId: string | null
   toolsHandoff: ToolsHandoff | null
   jobQueue: JobQueueItem[]
+  /** `seq` of the newest host queue snapshot shown; `receiveJobQueue` drops older ones. */
+  jobQueueSeq: number
   navigateTab: (tab: StudioTab) => void
   /** Pulse chrome after a successful enqueue. */
   acknowledgeQueuedJob: (jobId: string) => void
@@ -90,6 +93,12 @@ export type UiSlice = {
   markFirstRunComplete: () => Promise<void>
   setToolsHandoff: Dispatch<SetStateAction<ToolsHandoff | null>>
   setJobQueue: Dispatch<SetStateAction<JobQueueItem[]>>
+  /**
+   * Show a host queue snapshot unless a newer one is already shown (the `jobs://queue`
+   * event and a command's returned snapshot can arrive in either order). Returns whether
+   * it was applied.
+   */
+  receiveJobQueue: (snap: JobQueueSnapshot) => boolean
   /** Read and clear handoff (call once on tool page mount). */
   consumeToolsHandoff: () => ToolsHandoff | null
   openImageToPrompt: (handoff?: ToolsHandoff) => void
@@ -124,6 +133,7 @@ export const createUiSlice: StateCreator<StudioStore, [], [], UiSlice> = (
   lastQueuedJobId: null,
   toolsHandoff: null,
   jobQueue: [],
+  jobQueueSeq: 0,
 
   acknowledgeQueuedJob: (jobId) => {
     if (freshChipTimer) clearTimeout(freshChipTimer)
@@ -199,6 +209,12 @@ export const createUiSlice: StateCreator<StudioStore, [], [], UiSlice> = (
     }),
 
   setJobQueue: (next) => set((s) => ({ jobQueue: applySet(s.jobQueue, next) })),
+
+  receiveJobQueue: (snap) => {
+    if (snap.seq < get().jobQueueSeq) return false
+    set({ jobQueue: snap.items, jobQueueSeq: snap.seq })
+    return true
+  },
 
   consumeToolsHandoff: () => {
     const current = studioRefs.toolsHandoff

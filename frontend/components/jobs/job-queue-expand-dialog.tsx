@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/dialog"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsList, TabsTab } from "@/components/ui/tabs"
+import { ClearQueueDialog } from "@/components/jobs/clear-queue-dialog"
 import { HistoryDetail, HistoryRow } from "@/components/jobs/history-ui"
 import { queueBlockedByPause } from "@/components/jobs/queue-labels"
 import { SortableActiveRow } from "@/components/jobs/sortable-active-row"
@@ -103,8 +104,15 @@ function insertByUpdatedAt(
 export function JobQueueExpandDialog() {
   const open = useStudioStore((s) => s.queueExpandOpen)
   const setOpen = useStudioStore((s) => s.setQueueExpandOpen)
-  const { jobQueue, waitingIds, clearQueue, reorderWaiting } =
-    useJobQueueActions()
+  const {
+    jobQueue,
+    waitingIds,
+    clearQueue,
+    requestClear,
+    clearConfirmOpen,
+    setClearConfirmOpen,
+    reorderWaiting,
+  } = useJobQueueActions()
   const genStep = useStudioStore((s) => s.genStep)
   const [history, setHistory] = useState<JobHistoryItem[]>([])
   const [historyNext, setHistoryNext] = useState<PageCursor | null>(null)
@@ -347,7 +355,7 @@ export function JobQueueExpandDialog() {
                     variant="ghost"
                     className="h-8 text-muted-foreground"
                     disabled={jobQueue.length === 0}
-                    onClick={clearQueue}
+                    onClick={requestClear}
                   >
                     Clear
                   </Button>
@@ -450,6 +458,13 @@ export function JobQueueExpandDialog() {
           </div>
         </DialogPopup>
       </Dialog>
+
+      <ClearQueueDialog
+        open={clearConfirmOpen}
+        onOpenChange={setClearConfirmOpen}
+        queue={jobQueue}
+        onClear={(waitingOnly) => void clearQueue(waitingOnly)}
+      />
 
       <AlertDialog
         open={confirmDelete != null}

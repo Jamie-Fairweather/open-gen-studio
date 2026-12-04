@@ -2,12 +2,15 @@
 //! generations, or a run of installs. One notification per run (when its queue empties), so a
 //! batch of eight images or "Install all" doesn't post one each. Nothing is shown while an app
 //! window has focus (the screens already say it), or when Settings turned it off
-//! (`SettingKey::NotifyWhenDone`).
+//! (`SettingKey::NotifyWhenDone`). Clicking one brings the app window to the front.
 
 use crate::commands::AppState;
 use crate::db::{Db, SettingKey};
+#[cfg(windows)]
+use std::path::Path;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
+#[cfg(not(windows))]
 use tauri_plugin_notification::NotificationExt;
 
 /// How a run of generations ended. Cancelled and paused jobs don't count: the user stopped
@@ -148,8 +151,64 @@ fn show(app: &AppHandle, title: &str, body: &str) {
     if !should_show(enabled, any_window_focused(app)) {
         return;
     }
-    if let Err(e) = app.notification().builder().title(title).body(body).show() {
+    if let Err(e) = post(app, title, body) {
         log::warn!("could not show the \"{title}\" notification: {e}");
+    }
+}
+
+/// Post a Windows toast that brings the app window to the front when clicked.
+///
+/// `tauri-plugin-notification` can't do that on desktop: it drops the toast's click. So the
+/// toast is posted here the way the plugin posts it (same app id, silent), with a click
+/// handler added. Windows calls the handler while the app runs, from the popup or from the
+/// notification centre.
+#[cfg(windows)]
+fn post(app: &AppHandle, title: &str, body: &str) -> Result<(), String> {
+    use tauri_winrt_notification::Toast;
+    let exe = tauri::utils::platform::current_exe().map_err(|e| e.to_string())?;
+    let app_id = toast_app_id(&app.config().identifier, exe.parent());
+    let app = app.clone();
+    Toast::new(app_id)
+        .title(title)
+        .text1(body)
+        .sound(None)
+        .on_activated(move |_action| {
+            crate::startup::focus_existing_window(&app);
+            Ok(())
+        })
+        .show()
+        .map_err(|e| e.to_string())
+}
+
+/// Post the notification through the plugin (no click handling off Windows).
+#[cfg(not(windows))]
+fn post(app: &AppHandle, title: &str, body: &str) -> Result<(), String> {
+    app.notification()
+        .builder()
+        .title(title)
+        .body(body)
+        .show()
+        .map_err(|e| e.to_string())
+}
+
+/// The AppUserModelID a toast goes out under, by `tauri-plugin-notification`'s rule: the
+/// app's `identifier` for an installed app (its Start menu shortcut registers that id, so
+/// the toast shows the app's name and icon), else PowerShell's for a build run from Cargo's
+/// `target/debug` or `target/release`, where no shortcut registers the id and Windows would
+/// drop the toast.
+#[cfg(windows)]
+fn toast_app_id<'a>(identifier: &'a str, exe_dir: Option<&Path>) -> &'a str {
+    let from_cargo = exe_dir.is_some_and(|dir| {
+        let mut parts = dir.components().rev().map(|c| c.as_os_str());
+        let profile = parts.next();
+        let target = parts.next();
+        target.is_some_and(|t| t == "target")
+            && profile.is_some_and(|p| p == "debug" || p == "release")
+    });
+    if from_cargo {
+        tauri_winrt_notification::Toast::POWERSHELL_APP_ID
+    } else {
+        identifier
     }
 }
 
@@ -235,6 +294,26 @@ mod tests {
         let run = record_install(&mut installs, Some(("SDXL", false)), true).unwrap();
         assert_eq!(run.failed, vec!["SDXL".to_string()]);
         assert!(run.done.is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_installed_app_posts_under_its_own_id_and_a_cargo_build_under_powershells() {
+        use tauri_winrt_notification::Toast;
+        let id = "com.example.app";
+        let installed = Path::new(r"C:\Program Files\Example");
+        assert_eq!(toast_app_id(id, Some(installed)), id);
+        for dev in [r"C:\src\app\target\debug", r"C:\src\app\target\release"] {
+            assert_eq!(
+                toast_app_id(id, Some(Path::new(dev))),
+                Toast::POWERSHELL_APP_ID,
+                "{dev}"
+            );
+        }
+        // Only Cargo's own folder layout counts, not a folder that happens to be named so.
+        let lookalike = Path::new(r"C:\Apps\debug");
+        assert_eq!(toast_app_id(id, Some(lookalike)), id);
+        assert_eq!(toast_app_id(id, None), id);
     }
 
     #[test]

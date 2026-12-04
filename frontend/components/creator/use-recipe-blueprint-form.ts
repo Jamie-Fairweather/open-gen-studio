@@ -31,7 +31,7 @@ import {
   type BlueprintDetail,
 } from "@/lib/host"
 import { notifyError, notifySuccess } from "@/lib/notify"
-import { ARCHES, isArchId, type ArchId } from "@/lib/creator-arches"
+import { ARCHES, archDefFor, type ArchKey } from "@/lib/creator-arches"
 
 /** Edit target and save/clear callbacks for the user blueprint form. */
 export type UseRecipeBlueprintFormArgs = {
@@ -62,7 +62,8 @@ export function useRecipeBlueprintForm({
   const [idManual, setIdManual] = useState("")
   const [idTouched, setIdTouched] = useState(false)
   const [description, setDescription] = useState("")
-  const [archId, setArchId] = useState<ArchId>("z-image")
+  // Architecture picker key: the arch id, or `flux:schnell` for a variant.
+  const [archId, setArchId] = useState<ArchKey>("z-image")
   const [sampler, setSampler] = useState(ARCHES[0].sampler)
   const [scheduler, setScheduler] = useState(ARCHES[0].scheduler)
   const [models, setModels] = useState<ModelDraft[]>(() =>
@@ -75,7 +76,7 @@ export function useRecipeBlueprintForm({
     ARCHES[0].defaults.guidance ?? 3.5
   )
   // An arch switch waiting for the user to confirm it may replace entered model URLs.
-  const [pendingArch, setPendingArch] = useState<ArchId | null>(null)
+  const [pendingArch, setPendingArch] = useState<ArchKey | null>(null)
   // The loaded pack's arch when this build doesn't know it (a newer version's model
   // family, or a typo in its manifest). The form has no slots or defaults for it, so
   // the pack opens read-only: a save would rewrite it as another family.
@@ -94,7 +95,7 @@ export function useRecipeBlueprintForm({
   const editing = Boolean(editBlueprintId)
 
   const arch = useMemo(
-    () => ARCHES.find((a) => a.id === archId) ?? ARCHES[0],
+    () => ARCHES.find((a) => a.key === archId) ?? ARCHES[0],
     [archId]
   )
   const id = editing || idTouched ? idManual : slugify(name, "blueprint")
@@ -139,18 +140,20 @@ export function useRecipeBlueprintForm({
   }
 
   /**
-   * Pick another arch. Its slots and defaults replace the form's, so when that would
-   * throw away model URLs the user entered, it waits in `pendingArch` for
-   * {@link confirmArchChange}. Ignored while a blueprint loads or saves, and for a
+   * Pick another arch (or variant). Its slots and defaults replace the form's, so when
+   * that would throw away model URLs the user entered, it waits in `pendingArch` for
+   * {@link confirmArchChange}. A variant of the same arch (Flux.1 → Schnell) has the
+   * same slots and keeps them. Ignored while a blueprint loads or saves, and for a
    * read-only pack of an unknown arch.
    */
-  function applyArch(nextId: ArchId) {
-    if (loadingEdit || busy || unknownArch != null || nextId === archId) return
-    if (hasEnteredModelUrls(arch, models)) {
-      setPendingArch(nextId)
+  function applyArch(nextKey: ArchKey) {
+    if (loadingEdit || busy || unknownArch != null || nextKey === archId) return
+    const next = ARCHES.find((a) => a.key === nextKey)
+    if (next?.id !== arch.id && hasEnteredModelUrls(arch, models)) {
+      setPendingArch(nextKey)
       return
     }
-    switchArch(nextId)
+    switchArch(nextKey)
   }
 
   /** Go ahead with the pending arch switch. */
@@ -164,12 +167,13 @@ export function useRecipeBlueprintForm({
     setPendingArch(null)
   }
 
-  function switchArch(nextId: ArchId) {
-    const next = ARCHES.find((a) => a.id === nextId) ?? ARCHES[0]
-    setArchId(next.id)
+  function switchArch(nextKey: ArchKey) {
+    const next = ARCHES.find((a) => a.key === nextKey) ?? ARCHES[0]
+    setArchId(next.key)
     setSampler(next.sampler)
     setScheduler(next.scheduler)
-    setModels(draftsForArch(next))
+    // A variant of the same arch has the same slots: keep the models.
+    if (next.id !== arch.id) setModels(draftsForArch(next))
     setSteps(next.defaults.steps)
     setCfg(next.defaults.cfg)
     setGuidance(next.defaults.guidance ?? 3.5)
@@ -197,18 +201,18 @@ export function useRecipeBlueprintForm({
       .then((detail) => {
         if (cancelled) return
         // An alias (`sd3`) arrives as its id already. Anything else unknown opens
-        // read-only instead of loading as the first arch.
+        // read-only instead of loading as the first arch. A variant's marker in the
+        // saved defaults (`fluxVariant: "schnell"`) opens that variant.
         const savedArch = detail.arch?.trim() ?? ""
-        const known = isArchId(savedArch)
+        const known = archDefFor(savedArch, detail.defaults)
         setUnknownArch(known ? null : savedArch)
-        const nextArch: ArchId = known ? savedArch : ARCHES[0].id
-        const archDef = ARCHES.find((a) => a.id === nextArch) ?? ARCHES[0]
+        const archDef = known ?? ARCHES[0]
         setSaved(detail)
         setName(detail.name)
         setIdManual(detail.id)
         setIdTouched(true)
         setDescription(detail.description ?? "")
-        setArchId(nextArch)
+        setArchId(archDef.key)
         setSampler(detail.sampler?.trim() || archDef.sampler)
         setScheduler(detail.scheduler?.trim() || archDef.scheduler)
         setAllowNegative(

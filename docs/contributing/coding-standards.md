@@ -20,10 +20,11 @@ Related: [Contributing guides](./README.md), [Adding a model architecture](./add
 
 4. Import from `@/lib/generated/bindings` (usually via `lib/host.ts` / `lib/arch.ts`). **Do not** hand-copy IPC shapes into TypeScript.
 
-| Lives in Rust + generated TS                                              | Stays TypeScript-only                                                         |
-| ------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| Commands + DTOs / enums (`RecipeArch`, `PromptFormat`, `DownloadSpec`, …) | UI registries (`ARCHES` slot tables, prompt format **labels**, enhance modes) |
-| Named progress payloads (`JobProgress`, `LoraProgress`, …)                | Studio tab state, gallery helpers, Comfy sampler name lists                   |
+| Lives in Rust + generated TS                                                             | Stays TypeScript-only                                       |
+| ---------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| Commands + DTOs / enums (`RecipeArch`, `PromptFormat`, `DownloadSpec`, …)                | Prompt format **labels**, enhance modes                     |
+| Named progress payloads (`JobProgress`, `LoraProgress`, …)                               | Studio tab state, gallery helpers, Comfy sampler name lists |
+| Per-arch tables (`RECIPE_ARCH_PROFILES`, `RECIPE_ARCH_DEFAULTS`; the Creator's `ARCHES`) |                                                             |
 
 ### Rules
 
@@ -47,9 +48,9 @@ Related: [Contributing guides](./README.md), [Adding a model architecture](./add
 
 ## Recipe architectures
 
-`RecipeArch` is the closed allowlist (Rust enum → generated TS union). Creator **metadata** (model slots, default URLs, capabilities) lives in [`lib/creator-arches.ts`](../../lib/creator-arches.ts) as `ARCHES` - that is product data, not an IPC DTO.
+`RecipeArch` is the closed allowlist (Rust enum → generated TS union). Everything else about an arch lives in two Rust tables: `recipe::arch_profile` (`recipe/profile.rs`: label, model slots and default URLs, capabilities, LoRA family, prompt target, scheduler / clip-skip / v-pred flags, arch settings such as `clipType`, variants such as Flux.1 Schnell) and `recipe::arch_defaults` (`recipe/defaults.rs`: stock steps, CFG, sampler, …). The compiler reads them, and `bun run ipc:types` writes them to the bindings as `RECIPE_ARCH_PROFILES` and `RECIPE_ARCH_DEFAULTS`. The Creator's `ARCHES` ([`lib/creator-arches.ts`](../../frontend/lib/creator-arches.ts)) is built from those, never written by hand. Don't `match` on `RecipeArch` (or compare arch strings) for a per-arch fact: add a field to the profile.
 
-When adding an arch, follow [Adding a model architecture](./adding-model-architectures.md): compiler + `RecipeArch` variant + Creator `ARCHES` entry + regenerate IPC types.
+When adding an arch, follow [Adding a model architecture](./adding-model-architectures.md): compiler + `RecipeArch` variant + profile and defaults rows + regenerate IPC types.
 
 ### Local checks
 

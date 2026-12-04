@@ -1,7 +1,7 @@
 use crate::blueprints::{BlueprintControl, ManifestFile};
 use crate::recipe::defaults::{guidance_default, manifest_arch_defaults};
 use crate::recipe::values::{default_sampler_name, default_scheduler_name, value_f64};
-use crate::recipe::RecipeArch;
+use crate::recipe::{arch_profile, RecipeArch};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
@@ -140,7 +140,7 @@ pub fn synthetic_controls(manifest: &ManifestFile) -> Vec<BlueprintControl> {
         default_sampler_name(manifest),
     ));
     // Flux.2 and Ideogram 4 schedule with their own node: a scheduler pick would do nothing.
-    if RecipeArch::parse(&manifest.arch).is_none_or(RecipeArch::uses_named_scheduler) {
+    if RecipeArch::parse(&manifest.arch).is_none_or(|arch| arch_profile(arch).named_scheduler) {
         out.push(choice_control(
             SCHEDULER_CONTROL,
             "Scheduler",

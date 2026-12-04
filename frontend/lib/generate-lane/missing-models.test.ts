@@ -10,6 +10,7 @@ import {
   findMissingModels,
   hasMissingModels,
 } from "./missing-models"
+import { sentLoraStack, skippedLoraStack } from "./payload"
 import { planGenerateSubmit } from "./plan-submit"
 import type { FindMissingModelsInput } from "./types"
 
@@ -131,6 +132,41 @@ describe("findMissingModels", () => {
       findMissingModels(input({ upscaleEnabled: true, upscaleModels: [] }))
         .upscaler
     ).toBeNull()
+  })
+})
+
+describe("LoRA families", () => {
+  const pony = {
+    ...detail,
+    arch: "pony",
+    capabilities: { negative: true, loras: true },
+  } as BlueprintDetail
+  const ponyInput = input({ activeDetail: pony, activeArch: "pony" })
+
+  it("sends an SDXL LoRA to a Pony Blueprint and installs the SDXL file", () => {
+    expect(sentLoraStack(ponyInput).map((e) => e.id)).toEqual([
+      "missing",
+      "sdxl-only",
+    ])
+    // "missing" has an installed SDXL file; "sdxl-only" needs its SDXL file.
+    expect(findMissingModels(ponyInput).loras).toEqual([
+      { id: "sdxl-only", name: "SDXL-ONLY", arch: "sdxl" },
+    ])
+  })
+
+  it("names what it leaves out instead of dropping it silently", () => {
+    expect(skippedLoraStack(ponyInput).map((e) => e.id)).toEqual(["ready"])
+    expect(skippedLoraStack(input()).map((e) => e.id)).toEqual(["sdxl-only"])
+    // A pack that is gone is left out too.
+    expect(
+      skippedLoraStack(input({ loraStack: [{ id: "deleted", strength: 1 }] }))
+    ).toEqual([{ id: "deleted", strength: 1 }])
+    // No LoRAs on this Blueprint at all: nothing is "skipped".
+    const noLoras = {
+      ...detail,
+      capabilities: { negative: false, loras: false },
+    } as BlueprintDetail
+    expect(skippedLoraStack(input({ activeDetail: noLoras }))).toEqual([])
   })
 })
 

@@ -6,6 +6,8 @@ Files download into the shared `models/loras/` library on install/use - manifest
 
 Supported `arch` values match recipe compilers: `krea2`, `z-image`, `flux`, `flux2`, `ideogram4`, `sdxl`, `sd15`, `pony`, `qwen-image`, `illustrious`, `sd3.5`, `chroma`.
 
+**LoRA families:** Pony and Illustrious are SDXL finetunes, so an `sdxl` variant also runs on Pony and Illustrious Blueprints (and a `pony` or `illustrious` variant on the other two) when the pack has no variant of their own. The family of each arch is `loraFamily` in `recipe::arch_profile` (`backend/src/recipe/profile.rs`). A stacked LoRA with no variant for the Blueprint's family is left out, and the LoRA panel says so.
+
 ## Manifest rules
 
 - The manifest `id` must match its folder name, and a pack needs at least one variant. Folders starting with `_` are ignored.

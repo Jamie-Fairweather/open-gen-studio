@@ -38,16 +38,12 @@ import {
   catalogOriginLabel,
   isInstalled,
 } from "@/lib/blueprint-helpers"
-import { ARCHES } from "@/lib/creator-arches"
+import { archLabel } from "@/lib/arch"
 import { formatBytes } from "@/lib/format"
 import { blueprintVramFit, vramRequirementLabel } from "@/lib/hardware-fit"
 import { packThumbnailSrc, type Blueprint } from "@/lib/host"
 import { cn } from "@/lib/utils"
 import { VramFitBadge } from "./vram-fit-badge"
-
-function archLabel(arch: string): string {
-  return ARCHES.find((a) => a.id === arch)?.label ?? arch
-}
 
 /** Live install progress for one blueprint: stage, current file, and byte counts. */
 export type BlueprintInstallProgress = {

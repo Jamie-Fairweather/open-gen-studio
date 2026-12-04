@@ -1,4 +1,6 @@
 use crate::blueprints::ManifestFile;
+use crate::recipe::profile::tuned_text;
+use crate::recipe::ArchProfile;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -13,6 +15,7 @@ use crate::recipe::values::{
 pub(crate) fn compile_krea2(
     manifest: &ManifestFile,
     values: &HashMap<String, Value>,
+    profile: &ArchProfile,
 ) -> Result<Value, String> {
     let unet = model_by_role(&manifest.models, "unet")?;
     let te = model_by_roles(&manifest.models, &["text_encoder", "clip"])?;
@@ -24,16 +27,8 @@ pub(crate) fn compile_krea2(
     let steps = steps_val(manifest, values);
     let cfg = cfg_val(manifest, values);
 
-    let clip_type = manifest
-        .defaults
-        .get("clipType")
-        .and_then(|v| v.as_str())
-        .unwrap_or("krea2");
-    let weight_dtype = manifest
-        .defaults
-        .get("weightDtype")
-        .and_then(|v| v.as_str())
-        .unwrap_or("default");
+    let clip_type = tuned_text(manifest, "clipType", profile.tuning.clip_type)?;
+    let weight_dtype = tuned_text(manifest, "weightDtype", profile.tuning.weight_dtype)?;
 
     finish_recipe(
         json!({

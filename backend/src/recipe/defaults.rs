@@ -3,6 +3,7 @@
 //! frontend all read. Values follow the official ComfyUI workflow templates.
 
 use crate::blueprints::ManifestFile;
+use crate::recipe::profile::manifest_variant;
 use crate::recipe::values::{value_f64, value_i64};
 use crate::recipe::RecipeArch;
 use serde::Serialize;
@@ -128,29 +129,34 @@ pub const fn arch_defaults(arch: RecipeArch) -> ArchDefaults {
     }
 }
 
-/// Stock settings for a possibly unknown arch.
-pub(crate) fn defaults_for(arch: Option<RecipeArch>) -> ArchDefaults {
-    arch.map_or(FALLBACK_ARCH_DEFAULTS, arch_defaults)
-}
-
-/// Stock settings for the Blueprint's arch.
+/// Stock settings for the Blueprint's arch, with its variant's steps (Flux.1 Schnell).
 pub(crate) fn manifest_arch_defaults(manifest: &ManifestFile) -> ArchDefaults {
-    defaults_for(RecipeArch::parse(&manifest.arch))
+    let Some(arch) = RecipeArch::parse(&manifest.arch) else {
+        return FALLBACK_ARCH_DEFAULTS;
+    };
+    let stock = arch_defaults(arch);
+    match manifest_variant(manifest, arch) {
+        Some(variant) => ArchDefaults {
+            steps: variant.steps,
+            ..stock
+        },
+        None => stock,
+    }
 }
 
-/// Flux.1 Schnell (`defaults.fluxVariant: "schnell"`): timestep-distilled without a
-/// guidance input, sampled at the model's own shift. The official template has no
-/// `FluxGuidance` and no `ModelSamplingFlux`.
-pub(crate) fn is_flux_schnell(manifest: &ManifestFile) -> bool {
-    RecipeArch::parse(&manifest.arch) == Some(RecipeArch::Flux)
-        && manifest.defaults.get("fluxVariant").and_then(Value::as_str) == Some("schnell")
+/// Whether the Blueprint's graph keeps its arch's distilled-guidance input: always,
+/// unless its variant drops it (Flux.1 Schnell).
+fn has_guidance_input(manifest: &ManifestFile) -> bool {
+    RecipeArch::parse(&manifest.arch)
+        .and_then(|arch| manifest_variant(manifest, arch))
+        .is_none_or(|variant| variant.guidance)
 }
 
 /// The distilled guidance this Blueprint samples with, or `None` when it has no
 /// guidance input (CFG archs and Flux Schnell). The Blueprint's own default wins.
 pub(crate) fn guidance_default(manifest: &ManifestFile) -> Option<f64> {
     let stock = manifest_arch_defaults(manifest).guidance?;
-    if is_flux_schnell(manifest) {
+    if !has_guidance_input(manifest) {
         return None;
     }
     Some(
@@ -308,14 +314,25 @@ mod tests {
             Some(2.0)
         );
         let schnell = manifest("flux", json!({ "fluxVariant": "schnell", "guidance": 3.5 }));
-        assert!(is_flux_schnell(&schnell));
         assert_eq!(guidance_default(&schnell), None);
         assert_eq!(guidance_default(&manifest("chroma", json!({}))), None);
         // The variant key means nothing outside Flux.1.
-        assert!(!is_flux_schnell(&manifest(
-            "flux2",
-            json!({ "fluxVariant": "schnell" })
-        )));
+        assert_eq!(
+            guidance_default(&manifest("flux2", json!({ "fluxVariant": "schnell" }))),
+            Some(4.0)
+        );
+    }
+
+    #[test]
+    fn a_variant_brings_its_own_stock_steps() {
+        use serde_json::json;
+        let none = HashMap::new();
+        let schnell = manifest("flux", json!({ "fluxVariant": "schnell" }));
+        assert_eq!(manifest_arch_defaults(&schnell).steps, 4);
+        assert_eq!(steps_val(&schnell, &none), 4);
+        // Everything else is still the arch's.
+        assert_eq!(manifest_arch_defaults(&schnell).scheduler, "simple");
+        assert_eq!(steps_val(&manifest("flux", json!({})), &none), 20);
     }
 
     #[test]

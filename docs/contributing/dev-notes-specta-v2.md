@@ -13,7 +13,7 @@ Upstream: [specta releases](https://github.com/specta-rs/specta/releases) · [cr
 - **`bun run ipc:types`** → `cargo run --bin export-ipc`. This is the only thing that writes `frontend/lib/generated/`; the Rust unit test exports into a temp dir so `cargo test` never rewrites committed bindings.
 - **`ErrorHandlingMode::Throw`** so generated invokes match prior `host.ts` / raw `invoke` (errors throw).
 - Opaque JSON (`serde_json::Value`) must not be inlined by Specta - use `#[specta(type = specta_typescript::Any)]` on fields, or `JsonValue` / `JsonMap` at command boundaries (`backend/src/json_any.rs`).
-- `RECIPE_ARCHES` is appended from `RecipeArch::ALL` after export.
+- `RECIPE_ARCHES` (from `RecipeArch::ALL`), `RECIPE_ARCH_DEFAULTS` and `RECIPE_ARCH_PROFILES` (the per-arch tables the Creator builds `ARCHES` from) are appended after export.
 - Prefer `@/lib/generated/bindings` (or `lib/host.ts` / `lib/arch.ts` re-exports). `frontend/lib/generated/ipc.ts` is a thin re-export for old imports.
 
 ---
@@ -29,5 +29,4 @@ Upstream: [specta releases](https://github.com/specta-rs/specta/releases) · [cr
 
 ## Out of scope here
 
-- Creator `ARCHES` UI metadata - product data, not Specta.
 - Switching away from Specta unless stable v2 is abandoned.

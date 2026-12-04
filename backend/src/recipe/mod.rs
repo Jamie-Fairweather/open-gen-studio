@@ -7,6 +7,7 @@ mod controls;
 mod defaults;
 mod graph;
 mod lora;
+mod profile;
 mod upscale_tail;
 mod values;
 
@@ -25,6 +26,7 @@ pub use arch_id::RecipeArch;
 pub use controls::synthetic_controls;
 pub(crate) use controls::{check_values, SEED_MAX};
 pub use defaults::{typescript_defaults_consts, ArchDefaults};
+pub use profile::{arch_profile, loras_compatible, typescript_profiles_const, ArchProfile};
 pub(crate) use values::value_f64;
 
 use arch::{
@@ -60,17 +62,18 @@ pub fn compile(manifest: &ManifestFile, values: &HashMap<String, Value>) -> Resu
 
     check_values(manifest, values)?;
 
+    let profile = arch_profile(arch);
     match arch {
-        RecipeArch::ZImage => compile_z_image(manifest, values),
-        RecipeArch::Krea2 => compile_krea2(manifest, values),
-        RecipeArch::Flux => compile_flux(manifest, values),
-        RecipeArch::Flux2 => compile_flux2(manifest, values),
-        RecipeArch::Ideogram4 => compile_ideogram4(manifest, values),
-        RecipeArch::QwenImage => compile_qwen_image(manifest, values),
-        RecipeArch::Sd35 => compile_sd35(manifest, values),
-        RecipeArch::Chroma => compile_chroma(manifest, values),
+        RecipeArch::ZImage => compile_z_image(manifest, values, &profile),
+        RecipeArch::Krea2 => compile_krea2(manifest, values, &profile),
+        RecipeArch::Flux => compile_flux(manifest, values, &profile),
+        RecipeArch::Flux2 => compile_flux2(manifest, values, &profile),
+        RecipeArch::Ideogram4 => compile_ideogram4(manifest, values, &profile),
+        RecipeArch::QwenImage => compile_qwen_image(manifest, values, &profile),
+        RecipeArch::Sd35 => compile_sd35(manifest, values, &profile),
+        RecipeArch::Chroma => compile_chroma(manifest, values, &profile),
         RecipeArch::Sdxl | RecipeArch::Sd15 | RecipeArch::Pony | RecipeArch::Illustrious => {
-            compile_checkpoint(manifest, values)
+            compile_checkpoint(manifest, values, &profile)
         }
     }
 }

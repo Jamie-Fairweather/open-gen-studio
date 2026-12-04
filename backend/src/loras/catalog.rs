@@ -6,6 +6,7 @@
 
 use crate::model_assets::{InstalledModels, KnownFile};
 use crate::model_uninstall::{PackFiles, PackRef};
+use crate::recipe::RecipeArch;
 use crate::safe_path;
 use crate::user_packs::{official_ref, split_ref};
 use std::collections::HashSet;
@@ -460,6 +461,7 @@ fn locate_in(
     Err(first_error.unwrap_or_else(|| format!("LoRA not found: {lora_ref}")))
 }
 
+/// The pack's variant built for exactly `arch` (install and uninstall target one file).
 pub(crate) fn variant_for_arch<'a>(
     manifest: &'a LoraManifestFile,
     arch: &str,
@@ -469,6 +471,39 @@ pub(crate) fn variant_for_arch<'a>(
         .iter()
         .find(|v| v.arch == arch)
         .ok_or_else(|| format!("LoRA '{}' has no variant for arch '{arch}'", manifest.id))
+}
+
+/// The variant a model of `arch` loads: its own when the pack has one, else the first
+/// variant of the same LoRA family (an `sdxl` LoRA on a Pony or Illustrious model, see
+/// [`crate::recipe::loras_compatible`]).
+pub(crate) fn variant_for_model<'a>(
+    manifest: &'a LoraManifestFile,
+    arch: &str,
+) -> Result<&'a LoraVariant, String> {
+    if let Ok(own) = variant_for_arch(manifest, arch) {
+        return Ok(own);
+    }
+    let model = RecipeArch::parse(arch);
+    manifest
+        .variants
+        .iter()
+        .find(|v| {
+            model
+                .zip(RecipeArch::parse(&v.arch))
+                .is_some_and(|(model, lora)| crate::recipe::loras_compatible(lora, model))
+        })
+        .ok_or_else(|| {
+            let has = manifest
+                .variants
+                .iter()
+                .map(|v| v.arch.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "LoRA '{}' has no variant that runs on arch '{arch}' (it has: {has})",
+                manifest.id
+            )
+        })
 }
 
 #[cfg(test)]

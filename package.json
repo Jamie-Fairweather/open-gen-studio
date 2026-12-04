@@ -13,7 +13,7 @@
     "desktop:pack:msix:local:skip-build": "powershell -NoProfile -ExecutionPolicy Bypass -File packaging/msix/pack-local.ps1 -SkipBuild",
     "lint": "eslint frontend && bun run lint:rust",
     "lint:fix": "eslint --fix frontend",
-    "lint:rust": "cargo clippy --manifest-path backend/Cargo.toml -- -D missing_docs -D clippy::missing_errors_doc -D clippy::missing_safety_doc",
+    "lint:rust": "cargo clippy --manifest-path backend/Cargo.toml --all-targets -- -D warnings -D missing_docs -D clippy::missing_errors_doc -D clippy::missing_safety_doc",
     "format": "prettier --write . && cargo fmt --manifest-path backend/Cargo.toml",
     "format:check": "prettier --check . && cargo fmt --manifest-path backend/Cargo.toml --check",
     "typecheck": "tsc --noEmit -p frontend/tsconfig.json",

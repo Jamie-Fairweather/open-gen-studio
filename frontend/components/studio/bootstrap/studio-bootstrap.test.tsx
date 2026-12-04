@@ -238,82 +238,92 @@ describe("StudioBootstrap", () => {
     await waitFor(() => expect(applyLoadedBlueprintDetail).toHaveBeenCalled())
   })
 
-  it("skips persist, gallery guard, cancel paths, and string errors", async () => {
-    blueprintSession.suppressImagePersist = true
+  it("saves the Tools route when it mounts", () => {
+    render(
+      <StudioBootstrap>
+        <span>tools</span>
+      </StudioBootstrap>
+    )
+    expect(flushPersistToolsSession).toHaveBeenCalledTimes(1)
+  })
+
+  it("drops a selected image only once the gallery has loaded without it", () => {
     Object.assign(state, {
-      selectedGalleryId: null,
+      selectedGalleryId: "gone",
       galleryLoaded: false,
       gallery: [],
     })
-    render(
+    const { rerender } = render(
       <StudioBootstrap>
-        <span>skip</span>
+        <span>loading</span>
       </StudioBootstrap>
     )
-    expect(flushPersistToolsSession).toHaveBeenCalled()
-    expect(flushPersistImageSession).not.toHaveBeenCalled()
+    expect(state.setSelectedGalleryId).not.toHaveBeenCalled()
 
+    // Loaded, and the selected image is still there: kept.
     Object.assign(state, {
       selectedGalleryId: "keep",
       galleryLoaded: true,
       gallery: [{ id: "keep", path: "/k.png" }],
     })
-    const { unmount: u1 } = render(
+    rerender(
       <StudioBootstrap>
-        <span>keep</span>
+        <span>kept</span>
       </StudioBootstrap>
     )
-    expect(state.setSelectedGalleryId).not.toHaveBeenCalledWith(null)
+    expect(state.setSelectedGalleryId).not.toHaveBeenCalled()
+    expect(flushPersistImageSession).not.toHaveBeenCalled()
 
+    // Deleted: the selection goes, and the session saves at once.
+    Object.assign(state, { gallery: [{ id: "other", path: "/o.png" }] })
+    rerender(
+      <StudioBootstrap>
+        <span>gone</span>
+      </StudioBootstrap>
+    )
+    expect(state.setSelectedGalleryId).toHaveBeenCalledWith(null)
+    expect(flushPersistImageSession).toHaveBeenCalledTimes(1)
+  })
+
+  it("ignores a Blueprint detail that arrives after it unmounts", async () => {
     let resolveDetail: (v: BlueprintDetail) => void = () => {}
     getBlueprint.mockReturnValueOnce(
       new Promise((r) => {
         resolveDetail = r
       })
     )
-    blueprintSession.detailPrefetch = null
-    const { unmount: u2 } = render(
+    const { unmount } = render(
       <StudioBootstrap>
         <span>cancel-detail</span>
       </StudioBootstrap>
     )
-    u2()
+    expect(getBlueprint).toHaveBeenCalledWith("bp1")
+    unmount()
     resolveDetail(makeBlueprintDetail({ id: "bp1" }))
-    await Promise.resolve()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(applyLoadedBlueprintDetail).not.toHaveBeenCalled()
+  })
 
-    getBlueprint.mockRejectedValueOnce("plain-fail")
-    blueprintSession.detailPrefetch = null
-    const { unmount: uErr } = render(
+  it("ignores a Blueprint detail failure that arrives after it unmounts", async () => {
+    let rejectDetail: (e: unknown) => void = () => {}
+    getBlueprint.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        rejectDetail = reject
+      })
+    )
+    const { unmount } = render(
       <StudioBootstrap>
-        <span>err-str</span>
+        <span>cancel-error</span>
       </StudioBootstrap>
     )
-    uErr()
-    await waitFor(() =>
-      expect(failBlueprintDetailLoad).not.toHaveBeenCalledWith(
-        "bp1",
-        "plain-fail"
-      )
-    )
+    unmount()
+    rejectDetail(new Error("late"))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(failBlueprintDetailLoad).not.toHaveBeenCalled()
+  })
 
-    tabFromPath.mockReturnValue("settings")
-    state.refreshProviderTokenStatus = vi.fn(
-      () =>
-        new Promise<void>((resolve) => {
-          setTimeout(resolve, 50)
-        })
-    )
-    const { unmount: u3 } = render(
-      <StudioBootstrap>
-        <span>cancel-settings</span>
-      </StudioBootstrap>
-    )
-    u3()
-    await new Promise((r) => setTimeout(r, 60))
-    expect(state.setHfToken).not.toHaveBeenCalled()
-
+  it("hands a detail failure that isn't an Error on as it is", async () => {
     getBlueprint.mockRejectedValueOnce("plain-fail")
-    blueprintSession.detailPrefetch = null
     render(
       <StudioBootstrap>
         <span>err-str</span>
@@ -322,7 +332,41 @@ describe("StudioBootstrap", () => {
     await waitFor(() =>
       expect(failBlueprintDetailLoad).toHaveBeenCalledWith("bp1", "plain-fail")
     )
-    u1()
+  })
+
+  it("opening Settings checks the tokens again and clears what was typed", async () => {
+    tabFromPath.mockReturnValue("settings")
+    render(
+      <StudioBootstrap>
+        <span>settings</span>
+      </StudioBootstrap>
+    )
+    await waitFor(() => expect(state.setHfToken).toHaveBeenCalledWith(""))
+    expect(state.refreshProviderTokenStatus).toHaveBeenCalledTimes(1)
+    expect(state.setHfTokenDirty).toHaveBeenCalledWith(false)
+    expect(state.setCivitaiToken).toHaveBeenCalledWith("")
+    expect(state.setCivitaiTokenDirty).toHaveBeenCalledWith(false)
+  })
+
+  it("leaves the token fields alone when Settings closes before the check answers", async () => {
+    tabFromPath.mockReturnValue("settings")
+    let answer: () => void = () => {}
+    state.refreshProviderTokenStatus = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          answer = resolve
+        })
+    )
+    const { unmount } = render(
+      <StudioBootstrap>
+        <span>cancel-settings</span>
+      </StudioBootstrap>
+    )
+    unmount()
+    answer()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(state.setHfToken).not.toHaveBeenCalled()
+    expect(state.setCivitaiToken).not.toHaveBeenCalled()
   })
 
   it("renders server snapshot for desktop gate", () => {

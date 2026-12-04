@@ -131,74 +131,119 @@ describe("Titlebar", () => {
     endDataDirMove()
   })
 
-  it("tracks maximize via Tauri and toggles fullscreen paths", async () => {
-    const user = userEvent.setup()
+  it("shows Restore or Maximize as the window is resized in and out of maximize", async () => {
     isTauri.mockReturnValue(true)
     win.isMaximized.mockResolvedValue(true)
 
     render(<Titlebar />)
     await waitFor(() => expect(win.onResized).toHaveBeenCalled())
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "Restore" })
-      ).toBeInTheDocument()
-    )
+    expect(
+      await screen.findByRole("button", { name: "Restore" })
+    ).toBeInTheDocument()
 
     win.isMaximized.mockResolvedValue(false)
     act(() => win.emitResized())
+    expect(
+      await screen.findByRole("button", { name: "Maximize" })
+    ).toBeInTheDocument()
+  })
+
+  it("fullscreen from a maximized window unmaximizes first, and leaving it maximizes again", async () => {
+    const user = userEvent.setup()
+    isTauri.mockReturnValue(true)
+    win.isMaximized.mockResolvedValue(true)
+    render(<Titlebar />)
+    await screen.findByRole("button", { name: "Restore" })
+
+    await user.click(screen.getByRole("button", { name: "Fullscreen" }))
+    await waitFor(() => expect(win.setFullscreen).toHaveBeenCalledWith(true))
+    // Maximized + fullscreen leaves a taskbar gap, so it unmaximizes first.
+    expect(win.unmaximize.mock.invocationCallOrder[0]).toBeLessThan(
+      win.setFullscreen.mock.invocationCallOrder[0]!
+    )
+    // Both the Fullscreen button and the maximize caption now leave fullscreen.
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: "Maximize" })
-      ).toBeInTheDocument()
+        screen.getAllByRole("button", { name: "Exit fullscreen" })
+      ).toHaveLength(2)
     )
 
-    // Enter fullscreen from maximized → unmaximize first
-    win.isMaximized.mockResolvedValue(true)
+    await user.click(
+      screen.getAllByRole("button", { name: "Exit fullscreen" })[1]!
+    )
+    await waitFor(() => expect(win.setFullscreen).toHaveBeenCalledWith(false))
+    await waitFor(() => expect(win.maximize).toHaveBeenCalledTimes(1))
+    expect(
+      await screen.findByRole("button", { name: "Fullscreen" })
+    ).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Restore" })).toBeInTheDocument()
+  })
+
+  it("can't drag the window by its titlebar while fullscreen", async () => {
+    const user = userEvent.setup()
+    isTauri.mockReturnValue(true)
+    render(<Titlebar />)
+    expect(
+      document.querySelectorAll('[data-tauri-drag-region="true"]').length
+    ).toBeGreaterThan(0)
+
     await user.click(screen.getByRole("button", { name: "Fullscreen" }))
-    await waitFor(() => expect(win.unmaximize).toHaveBeenCalled())
-    await waitFor(() => expect(win.setFullscreen).toHaveBeenCalledWith(true))
     await waitFor(() =>
       expect(
-        screen.getAllByRole("button", { name: "Exit fullscreen" }).length
-      ).toBe(2)
+        screen.getAllByRole("button", { name: "Exit fullscreen" })
+      ).toHaveLength(2)
     )
-    // Drag must be explicitly disabled (Tauri + app-region CSS).
+    // Explicitly false: Tauri and the app-region CSS both need it.
     expect(
       document.querySelectorAll('[data-tauri-drag-region="false"]').length
     ).toBeGreaterThan(0)
     expect(
-      document.querySelectorAll('[data-tauri-drag-region="true"]').length
-    ).toBe(0)
+      document.querySelectorAll('[data-tauri-drag-region="true"]')
+    ).toHaveLength(0)
+  })
 
-    // Exit via the caption maximize/restore control (also labeled Exit fullscreen)
-    const exitButtons = screen.getAllByRole("button", {
-      name: "Exit fullscreen",
+  it("F11 enters and leaves fullscreen, and a window that wasn't maximized isn't maximized after", async () => {
+    isTauri.mockReturnValue(true)
+    render(<Titlebar />)
+    await waitFor(() => expect(win.onResized).toHaveBeenCalled())
+
+    await act(async () => {
+      pressF11()
     })
-    await user.click(exitButtons[1]!)
-    await waitFor(() => expect(win.setFullscreen).toHaveBeenCalledWith(false))
-    await waitFor(() => expect(win.maximize).toHaveBeenCalled())
+    await waitFor(() => expect(win.setFullscreen).toHaveBeenCalledWith(true))
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: "Fullscreen" })
-      ).toBeInTheDocument()
+        screen.getAllByRole("button", { name: "Exit fullscreen" })
+      ).toHaveLength(2)
     )
 
-    // Enter without maximize, exit via F11
-    win.isMaximized.mockResolvedValue(false)
-    win.setFullscreen.mockClear()
-    await user.click(screen.getByRole("button", { name: "Fullscreen" }))
-    await waitFor(() => expect(win.setFullscreen).toHaveBeenCalledWith(true))
+    await act(async () => {
+      pressF11()
+    })
+    await waitFor(() => expect(win.setFullscreen).toHaveBeenCalledWith(false))
+    expect(
+      await screen.findByRole("button", { name: "Fullscreen" })
+    ).toBeInTheDocument()
+    expect(win.unmaximize).not.toHaveBeenCalled()
+    expect(win.maximize).not.toHaveBeenCalled()
+  })
+
+  it("Escape doesn't toggle fullscreen; only F11 does", async () => {
+    isTauri.mockReturnValue(true)
+    render(<Titlebar />)
+    await waitFor(() => expect(win.onResized).toHaveBeenCalled())
     await act(async () => {
       window.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "F11", bubbles: true })
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
       )
     })
-    await waitFor(() => expect(win.setFullscreen).toHaveBeenCalledWith(false))
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "Fullscreen" })
-      ).toBeInTheDocument()
-    )
+    expect(win.setFullscreen).not.toHaveBeenCalled()
+  })
+
+  it("a fullscreen change that fails says why and leaves the window as it was", async () => {
+    const user = userEvent.setup()
+    isTauri.mockReturnValue(true)
+    render(<Titlebar />)
 
     win.setFullscreen.mockRejectedValueOnce(new Error("fs"))
     await user.click(screen.getByRole("button", { name: "Fullscreen" }))
@@ -208,24 +253,10 @@ describe("Titlebar", () => {
         "Couldn't change full screen"
       )
     )
+    expect(screen.getByRole("button", { name: "Fullscreen" })).toBeEnabled()
+    expect(screen.queryByRole("button", { name: "Exit fullscreen" })).toBeNull()
 
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: /Fullscreen|Exit fullscreen/ })
-      ).toBeInTheDocument()
-    )
-    // ensure we can trigger non-Error reject from a non-fullscreen state
-    const fsBtn = screen.queryByRole("button", { name: "Fullscreen" })
-    if (!fsBtn) {
-      await user.click(
-        screen.getAllByRole("button", { name: "Exit fullscreen" })[0]!
-      )
-      await waitFor(() =>
-        expect(
-          screen.getByRole("button", { name: "Fullscreen" })
-        ).toBeInTheDocument()
-      )
-    }
+    // A rejection that isn't an Error is explained the same way.
     win.setFullscreen.mockRejectedValueOnce("x")
     await user.click(screen.getByRole("button", { name: "Fullscreen" }))
     await waitFor(() =>
@@ -234,15 +265,9 @@ describe("Titlebar", () => {
         "Couldn't change full screen"
       )
     )
-
-    win.setFullscreen.mockClear()
-    await act(async () => {
-      window.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
-      )
-    })
-    expect(win.setFullscreen).not.toHaveBeenCalled()
+    expect(screen.queryByRole("button", { name: "Exit fullscreen" })).toBeNull()
   })
+
   it("ignores a second F11 while the first toggle is still under way", async () => {
     isTauri.mockReturnValue(true)
     win.isMaximized.mockResolvedValue(true)

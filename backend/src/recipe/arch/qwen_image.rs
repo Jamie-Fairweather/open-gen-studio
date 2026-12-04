@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 
 use crate::recipe::defaults::{cfg_val, size_val, steps_val};
+use crate::recipe::lora::LoraWiring;
 use crate::recipe::upscale_tail::{finish_recipe, RecipeWiring, UsduSampling};
 use crate::recipe::values::{
     i64_val, model_by_role, model_by_roles, negative_conditioning, sampler_name, scheduler_name,
@@ -116,10 +117,12 @@ pub(crate) fn compile_qwen_image(
         }),
         values,
         manifest,
-        ("1", 0),
-        ("2", 0),
-        &[("7", "model")],
-        clip_consumers,
+        LoraWiring {
+            model_src: ("1", 0),
+            clip_src: ("2", 0),
+            model_consumers: &[("7", "model")],
+            clip_consumers,
+        },
         RecipeWiring {
             vae: ("3", 0),
             latent_id: "6",

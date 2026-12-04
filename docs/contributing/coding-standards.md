@@ -84,6 +84,7 @@ bun run ipc:check   # after IPC/DTO changes - fail if generated bindings drift
 - Tauri commands: a plain `fn` command runs on the window's main thread, so anything that touches disk, network, child processes or the GPU is `pub async fn` and does its work inside `run_blocking(move || ...)` (`commands/util.rs`). Only instant commands (memory or one quick SQLite call) stay sync; `commands::tests` lists them and fails when a new sync command appears.
 - `cargo fmt` via project format scripts / husky.
 - Crate-public items (`pub` from `lib.rs` / `ipc`) need rustdoc. Result-returning public fns need `# Errors`. `unsafe` needs `# Safety`. `bun run lint:rust` / `missing_docs` enforces this.
+- Clippy warnings fail the build: `bun run lint:rust` runs `cargo clippy --all-targets` with `-D warnings`. Fix the warning; when a lint really is wrong for one item, `#[allow(...)]` it there with a comment saying why.
 
 ---
 

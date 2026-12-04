@@ -8,7 +8,7 @@ use super::controlnet::{ControlType, CONTROLNET_STRENGTH_DEFAULT};
 use super::controls::SAVED_DEFAULT_RANGES;
 use super::graph_check::{assert_valid_graph, link_of, node_spec, nodes_of_class};
 use super::img2img::{IMG2IMG_DENOISE_DEFAULT, IMG2IMG_DENOISE_MIN};
-use super::lora::{apply_lora_stack, lora_stack};
+use super::lora::{apply_lora_stack, lora_stack, LoraWiring};
 use super::upscale_tail::denoise_schedule_steps;
 use super::{
     arch_profile, compile, compile_upscale, synthetic_controls, RecipeArch, StyleReference,
@@ -1956,11 +1956,13 @@ fn lora_rewire_reports_a_missing_consumer() {
     let mut graph = base.as_object().unwrap().clone();
     let err = apply_lora_stack(
         &mut graph,
-        ("1", 0),
-        ("2", 0),
         &stack,
-        &[("9", "model")],
-        &[],
+        &LoraWiring {
+            model_src: ("1", 0),
+            clip_src: ("2", 0),
+            model_consumers: &[("9", "model")],
+            clip_consumers: &[],
+        },
     )
     .unwrap_err();
     assert!(err.contains("missing node 9"), "{err}");
@@ -1968,11 +1970,13 @@ fn lora_rewire_reports_a_missing_consumer() {
     let mut graph = base.as_object().unwrap().clone();
     let err = apply_lora_stack(
         &mut graph,
-        ("1", 0),
-        ("2", 0),
         &stack,
-        &[],
-        &[("4", "clip")],
+        &LoraWiring {
+            model_src: ("1", 0),
+            clip_src: ("2", 0),
+            model_consumers: &[],
+            clip_consumers: &[("4", "clip")],
+        },
     )
     .unwrap_err();
     assert!(err.contains("node 4 missing inputs"), "{err}");

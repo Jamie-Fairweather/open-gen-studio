@@ -54,72 +54,110 @@ describe("useRecipeBlueprintForm", () => {
     })
   })
 
-  it("loads edit blueprint, applyArch, resolve, save paths", async () => {
+  /** The hook editing the `edit-bp` Blueprint from `beforeEach`, once it has loaded. */
+  async function openEdit() {
     const onSaved = vi.fn()
-    const onEditCleared = vi.fn()
-    const { result } = renderHook(() =>
+    const hook = renderHook(() =>
       useRecipeBlueprintForm({
         onSaved,
         editBlueprintId: "edit-bp",
-        onEditCleared,
+        onEditCleared: vi.fn(),
       })
     )
-    await waitFor(() => expect(result.current.loadingEdit).toBe(false))
-    expect(result.current.name).toBe("Edited")
-    expect(result.current.archId).toBe("flux")
+    await waitFor(() => expect(hook.result.current.loadingEdit).toBe(false))
+    return { ...hook, onSaved }
+  }
 
-    // The loaded pack has its own model URL: switching asks first.
+  it("opens a saved Blueprint with what it saved", async () => {
+    const { result } = await openEdit()
+    expect(host.getBlueprint).toHaveBeenCalledWith("edit-bp")
+    expect(result.current).toMatchObject({
+      editing: true,
+      name: "Edited",
+      description: "desc",
+      archId: "flux",
+      thumbnailPath: "/old.png",
+    })
+    expect(result.current.models[0]).toMatchObject({
+      role: "unet",
+      url: "https://x/u.safetensors",
+    })
+  })
+
+  it("asks before switching the arch of a Blueprint that has its own model URLs", async () => {
+    const { result } = await openEdit()
+
     act(() => result.current.applyArch("z-image"))
     expect(result.current.archId).toBe("flux")
     expect(result.current.pendingArch).toBe("z-image")
+
     act(() => result.current.confirmArchChange())
     expect(result.current.archId).toBe("z-image")
     expect(result.current.pendingArch).toBeNull()
+  })
 
-    act(() => {
-      result.current.setName("My Pack")
-      result.current.setIdTouched(true)
-      result.current.setIdManual("my-pack")
-      result.current.setDescription("notes")
-      result.current.updateModelUrl(0, "https://civitai.com/models/1")
-    })
+  it("a model page URL takes the file name its provider gives", async () => {
+    const { result } = await openEdit()
+    const page = "https://civitai.com/models/1"
+    act(() => result.current.updateModelUrl(0, page))
     await act(async () => {
-      await result.current.resolveModelRow(0, "https://civitai.com/models/1")
+      await result.current.resolveModelRow(0, page)
     })
-    expect(result.current.models[0].filename).toBe("from-provider.safetensors")
+    expect(host.resolveModelUrl).toHaveBeenCalledWith(page, "flux")
+    expect(result.current.models[0]).toMatchObject({
+      url: page,
+      filename: "from-provider.safetensors",
+    })
+  })
+
+  it("a provider lookup that fails says so and keeps the row as typed", async () => {
+    const { result } = await openEdit()
+    const page = "https://civitai.com/models/1"
+    act(() => result.current.updateModelUrl(0, page))
+    const before = result.current.models[0]
 
     host.resolveModelUrl.mockRejectedValueOnce(new Error("resolve fail"))
     await act(async () => {
-      await result.current.resolveModelRow(0, "https://civitai.com/models/1")
+      await result.current.resolveModelRow(0, page)
     })
     expect(notifyHostError).toHaveBeenCalledWith(
       withErrorText("resolve fail"),
       "Could not resolve model URL"
     )
+    expect(result.current.models[0]).toEqual(before)
+  })
 
+  it("an edit saved under a new id is saved as an edit of that id, with its new thumbnail", async () => {
+    const { result, onSaved } = await openEdit()
     act(() => {
-      for (let i = 0; i < result.current.models.length; i++) {
-        const slot = result.current.arch.slots[i]
-        if (!slot) continue
-        result.current.updateModelUrl(
-          i,
-          slot.defaultUrl ?? `https://files.example/${slot.role}.safetensors`
-        )
-      }
+      result.current.setName("My Pack")
+      result.current.setIdTouched(true)
+      result.current.setIdManual("my-pack")
+      result.current.setDescription("notes")
     })
-
-    const thumb = {
-      bytes: new Uint8Array([1]),
-      previewUrl: "blob:x",
-    }
     const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
-    act(() => result.current.pickThumbnail(thumb))
+    act(() =>
+      result.current.pickThumbnail({
+        bytes: new Uint8Array([1]),
+        previewUrl: "blob:x",
+      })
+    )
 
     await act(async () => {
       await result.current.handleSave()
     })
     expect(host.saveUserBlueprint).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "my-pack", createNew: false })
+      expect.objectContaining({
+        id: "my-pack",
+        name: "My Pack",
+        description: "notes",
+        arch: "flux",
+        createNew: false,
+      })
+    )
+    expect(host.setUserBlueprintThumbnail).toHaveBeenCalledWith(
+      "my-pack",
+      new Uint8Array([1])
     )
     expect(onSaved).toHaveBeenCalledWith("my-pack")
     revoke.mockRestore()

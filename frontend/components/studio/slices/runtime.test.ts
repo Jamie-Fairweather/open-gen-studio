@@ -60,9 +60,11 @@ import {
   notifyError,
   notifyInfo,
   notifyProgress,
+  notifySuccess,
 } from "@/lib/notify"
 import { createTestStudioStore } from "@/test/create-test-store"
 import {
+  makeDownloadJob,
   makeGpuAdapter,
   makeGpuInfo,
   makeRuntimeInstall,
@@ -131,116 +133,205 @@ describe("canAutoStartComfy", () => {
 })
 
 describe("createRuntimeSlice", () => {
-  it("install/start/stop and setters cover success and error paths", async () => {
+  it("the runtime setters keep what they're given", () => {
     const store = createTestStudioStore()
     const s = store.getState()
+    const gpu = makeGpuInfo({ needsVendorChoice: true })
 
-    s.setRuntimes([{ engine: "comfyui", version: "v1" } as never])
-    s.setGpu({ needsVendorChoice: true } as never)
+    s.setRuntimes([comfy()])
+    s.setGpu(gpu)
     s.setRuntimeBusy(true)
     s.setRuntimeMessage("m")
     s.setComfyHealthy(true)
+    s.setComfyCrashed((crashed) => !crashed)
 
-    await expect(s.handleInstallComfy()).rejects.toThrow(/GPU/)
-    expect(notifyError).toHaveBeenCalled()
-    expect(host.installComfyui).not.toHaveBeenCalled()
-
-    host.listSettings.mockRejectedValueOnce(new Error("settings"))
-    store.setState({ gpu: { needsVendorChoice: true } as never })
-    await expect(store.getState().handleInstallComfy()).rejects.toThrow(/GPU/)
-    expect(host.installComfyui).not.toHaveBeenCalled()
-
-    host.listSettings.mockResolvedValueOnce({ gpu_vendor: "nvidia" })
-    store.setState({
-      gpu: { needsVendorChoice: true } as never,
-      runtimes: [{ engine: "comfyui", version: "v1" } as never],
+    expect(store.getState()).toMatchObject({
+      runtimes: [comfy()],
+      gpu,
+      runtimeBusy: true,
+      runtimeMessage: "m",
+      comfyHealthy: true,
+      comfyCrashed: true,
     })
+  })
+
+  it("won't install until a GPU is chosen, even when the settings can't be read", async () => {
+    const store = createTestStudioStore()
+    store.setState({ gpu: makeGpuInfo({ needsVendorChoice: true }) })
+
+    host.listSettings.mockResolvedValueOnce({ gpu_vendor: "  " })
+    await expect(store.getState().handleInstallComfy()).rejects.toThrow(/GPU/)
+    expect(store.getState().gpuVendorDialogOpen).toBe(true)
+    expect(notifyError).toHaveBeenCalledWith(
+      "Choose which GPU to use before installing the runtime",
+      "GPU required"
+    )
+
+    store.setState({ gpuVendorDialogOpen: false })
+    host.listSettings.mockRejectedValueOnce(new Error("settings"))
+    await expect(store.getState().handleInstallComfy()).rejects.toThrow(/GPU/)
+    expect(store.getState().gpuVendorDialogOpen).toBe(true)
+    expect(host.installComfyui).not.toHaveBeenCalled()
+    expect(store.getState().runtimeBusy).toBe(false)
+  })
+
+  it("with a GPU chosen, queues the install, names the version and loads the download list", async () => {
+    const store = createTestStudioStore()
+    const snapshot = {
+      active: null,
+      paused: [],
+      queued: [makeDownloadJob()],
+      history: [],
+    }
+    host.listSettings.mockResolvedValueOnce({ gpu_vendor: "nvidia" })
+    host.listDownloads.mockResolvedValueOnce(snapshot)
+    store.setState({
+      gpu: makeGpuInfo({ needsVendorChoice: true }),
+      runtimes: [comfy({ version: "v1" })],
+    })
+
     await store.getState().handleInstallComfy()
+    expect(host.installComfyui).toHaveBeenCalled()
     expect(notifyInfo).toHaveBeenCalledWith(
       "Installing Runtime",
       "Installing ComfyUI v1",
       "runtime-install"
     )
-
-    host.listSettings.mockResolvedValueOnce({ gpu_vendor: "nvidia" })
-    store.setState({
-      gpu: { needsVendorChoice: true } as never,
-      runtimes: [],
+    expect(store.getState()).toMatchObject({
+      runtimeBusy: true,
+      runtimeMessage: "Queued ComfyUI install…",
+      downloadSnapshot: snapshot,
     })
+  })
+
+  it("names the pinned ComfyUI version when the runtime row has none, or no version when the pins can't be read", async () => {
+    const store = createTestStudioStore()
+    store.setState({ runtimes: [comfy({ version: "  " })] })
+    await store.getState().handleInstallComfy()
+    expect(notifyInfo).toHaveBeenLastCalledWith(
+      "Installing Runtime",
+      "Installing ComfyUI v9",
+      "runtime-install"
+    )
+
+    store.setState({ runtimes: [] })
     host.runtimePinsStatus.mockRejectedValueOnce(new Error("no pin"))
     await store.getState().handleInstallComfy()
-    expect(notifyInfo).toHaveBeenCalled()
-    expect(host.installComfyui).toHaveBeenCalled()
+    expect(notifyInfo).toHaveBeenLastCalledWith(
+      "Installing Runtime",
+      "Installing ComfyUI…",
+      "runtime-install"
+    )
+    expect(host.installComfyui).toHaveBeenCalledTimes(2)
+  })
+
+  it("an install that fails is no longer busy, says why and rejects", async () => {
+    const store = createTestStudioStore()
 
     host.installComfyui.mockRejectedValueOnce(new Error("fail"))
-    store.setState({ gpu: null, runtimeBusy: false })
     await expect(store.getState().handleInstallComfy()).rejects.toThrow("fail")
     expect(store.getState().runtimeBusy).toBe(false)
-    expect(notifyHostError).toHaveBeenCalled()
-    host.installComfyui.mockRejectedValueOnce("plain-install")
-    await expect(store.getState().handleInstallComfy()).rejects.toThrow(
-      "plain-install"
-    )
-    expect(notifyHostError).toHaveBeenCalledWith(
-      "plain-install",
+    expect(store.getState().runtimeMessage).toBeNull()
+    expect(notifyHostError).toHaveBeenLastCalledWith(
+      "fail",
       "ComfyUI install failed"
     )
 
-    store.setState({
-      runtimes: [{ engine: "comfyui", version: "  " } as never],
-    })
-    host.runtimePinsStatus.mockResolvedValueOnce({
-      comfy: {
-        id: "comfy",
-        label: "ComfyUI",
-        expected: "v2",
-        installed: null,
-        matches: false,
-      },
-      nodes: [],
-      comfyBuildExpected: null,
-      comfyBuildInstalled: null,
-    })
-    await store.getState().handleInstallComfy()
+    // A rejection that isn't an Error still rejects with one.
+    host.installComfyui.mockRejectedValueOnce("plain-install")
+    await expect(store.getState().handleInstallComfy()).rejects.toThrow(
+      new Error("plain-install")
+    )
+    expect(notifyHostError).toHaveBeenLastCalledWith(
+      "plain-install",
+      "ComfyUI install failed"
+    )
+  })
+
+  it("the user's Start shows a progress toast; an automatic start is quiet", async () => {
+    const store = createTestStudioStore()
 
     await store.getState().handleStartComfy()
-    expect(notifyProgress).toHaveBeenCalled()
+    expect(notifyProgress).toHaveBeenCalledWith("runtime", "Starting runtime")
+    expect(store.getState().runtimeMessage).toBe("Starting runtime…")
+    expect(host.startComfyui).toHaveBeenCalledTimes(1)
+
     vi.mocked(notifyProgress).mockClear()
     await store.getState().handleStartComfy({ auto: true })
     expect(notifyProgress).not.toHaveBeenCalled()
+    expect(host.startComfyui).toHaveBeenCalledTimes(2)
+  })
+
+  it("a start that fails marks ComfyUI down and turns the spinner into the error", async () => {
+    const store = createTestStudioStore()
+    store.setState({ comfyHealthy: true })
+
     host.startComfyui.mockRejectedValueOnce(new Error("bad"))
     await store.getState().handleStartComfy()
     expect(store.getState().comfyHealthy).toBe(false)
-    // The "Starting runtime" spinner becomes the error (same toast id), not a second toast.
+    expect(store.getState().runtimeBusy).toBe(false)
+    // Same toast id as the "Starting runtime" spinner, so it replaces it.
     expect(notifyHostError).toHaveBeenLastCalledWith(
       new Error("bad"),
       "Failed to start runtime",
       { id: "runtime" }
     )
+
     host.startComfyui.mockRejectedValueOnce("plain-start")
     await store.getState().handleStartComfy()
+    expect(notifyHostError).toHaveBeenLastCalledWith(
+      "plain-start",
+      "Failed to start runtime",
+      { id: "runtime" }
+    )
+  })
 
-    const fresh = createTestStudioStore()
-    fresh.setState({
+  it("an installed, stopped ComfyUI starts on its own", async () => {
+    const store = createTestStudioStore()
+    store.setState({
       runtimes: [comfy()],
       downloadSnapshot: { active: null, paused: [], queued: [], history: [] },
     })
-    host.startComfyui.mockClear()
-    fresh.getState().maybeAutoStartComfy()
+    store.getState().maybeAutoStartComfy()
     await vi.waitFor(() => expect(host.startComfyui).toHaveBeenCalled())
+    expect(notifyProgress).not.toHaveBeenCalled()
+  })
+
+  it("Stop marks ComfyUI down, drops the start spinner and says it stopped", async () => {
+    const store = createTestStudioStore()
+    store.setState({ comfyHealthy: true })
 
     await store.getState().handleStopComfy()
-    expect(store.getState().comfyHealthy).toBe(false)
+    expect(host.stopComfyui).toHaveBeenCalled()
+    expect(store.getState()).toMatchObject({
+      comfyHealthy: false,
+      runtimeBusy: false,
+      runtimeMessage: "ComfyUI stopped",
+    })
     expect(notifyDismiss).toHaveBeenCalledWith("runtime")
+    expect(notifySuccess).toHaveBeenCalledWith("ComfyUI stopped")
+  })
+
+  it("a Stop that fails says why and is no longer busy", async () => {
+    const store = createTestStudioStore()
+    store.setState({ comfyHealthy: true })
+
     host.stopComfyui.mockRejectedValueOnce(new Error("stop"))
     await store.getState().handleStopComfy()
     expect(store.getState().runtimeBusy).toBe(false)
+    expect(store.getState().comfyHealthy).toBe(true)
+    expect(notifyHostError).toHaveBeenLastCalledWith(
+      new Error("stop"),
+      "Failed to stop ComfyUI"
+    )
+
     host.stopComfyui.mockRejectedValueOnce("plain-stop")
     await store.getState().handleStopComfy()
-    expect(notifyHostError).toHaveBeenCalledWith(
+    expect(notifyHostError).toHaveBeenLastCalledWith(
       "plain-stop",
       "Failed to stop ComfyUI"
     )
+    expect(notifySuccess).not.toHaveBeenCalled()
   })
 })
 

@@ -20,20 +20,30 @@ pub(crate) fn lora_stack(values: &HashMap<String, Value>) -> Vec<(String, f64)> 
         .collect()
 }
 
+/// Where a LoRA stack plugs into a graph: the loader outputs it chains after, and the
+/// `(node, input)` pairs that read the model or CLIP and should read the last LoRA instead.
+pub(crate) struct LoraWiring<'a> {
+    /// Node + output that gives the MODEL the first LoRA loads onto.
+    pub(crate) model_src: (&'a str, u64),
+    /// Node + output that gives the CLIP the first LoRA loads onto.
+    pub(crate) clip_src: (&'a str, u64),
+    /// Inputs that take the MODEL; they are rewired to the last LoRA's model output.
+    pub(crate) model_consumers: &'a [(&'a str, &'a str)],
+    /// Inputs that take the CLIP; they are rewired to the last LoRA's clip output.
+    pub(crate) clip_consumers: &'a [(&'a str, &'a str)],
+}
+
 /// Chain `LoraLoader` after model/clip sources; rewire consumer inputs to the stack tip.
 pub(crate) fn apply_lora_stack(
     graph: &mut Map<String, Value>,
-    model_src: (&str, u64),
-    clip_src: (&str, u64),
     stack: &[(String, f64)],
-    model_consumers: &[(&str, &str)],
-    clip_consumers: &[(&str, &str)],
+    wiring: &LoraWiring<'_>,
 ) -> Result<(), String> {
     if stack.is_empty() {
         return Ok(());
     }
-    let mut model = (model_src.0.to_string(), model_src.1);
-    let mut clip = (clip_src.0.to_string(), clip_src.1);
+    let mut model = (wiring.model_src.0.to_string(), wiring.model_src.1);
+    let mut clip = (wiring.clip_src.0.to_string(), wiring.clip_src.1);
     let mut next_id = next_node_id(graph, 100);
     for (filename, strength) in stack {
         let sid = next_id.to_string();
@@ -54,8 +64,8 @@ pub(crate) fn apply_lora_stack(
         clip = (sid, 1);
         next_id = next_node_id(graph, next_id + 1);
     }
-    rewire(graph, model_consumers, &model)?;
-    rewire(graph, clip_consumers, &clip)
+    rewire(graph, wiring.model_consumers, &model)?;
+    rewire(graph, wiring.clip_consumers, &clip)
 }
 
 /// Chain `LoraLoaderModelOnly` after a second diffusion model that samples alongside
@@ -116,13 +126,12 @@ fn rewire(
     Ok(())
 }
 
+/// Chain the job's LoRA stack (`values.loras`) into `graph` as `wiring` says. A job with no
+/// LoRAs gets its graph back unchanged.
 pub(crate) fn finish_with_loras(
     mut graph: Value,
     values: &HashMap<String, Value>,
-    model_src: (&str, u64),
-    clip_src: (&str, u64),
-    model_consumers: &[(&str, &str)],
-    clip_consumers: &[(&str, &str)],
+    wiring: &LoraWiring<'_>,
 ) -> Result<Value, String> {
     let stack = lora_stack(values);
     if stack.is_empty() {
@@ -131,13 +140,6 @@ pub(crate) fn finish_with_loras(
     let obj = graph
         .as_object_mut()
         .ok_or_else(|| "compile graph is not an object".to_string())?;
-    apply_lora_stack(
-        obj,
-        model_src,
-        clip_src,
-        &stack,
-        model_consumers,
-        clip_consumers,
-    )?;
+    apply_lora_stack(obj, &stack, wiring)?;
     Ok(graph)
 }

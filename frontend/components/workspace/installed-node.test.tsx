@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it, vi } from "vitest"
-import { render, screen } from "@testing-library/react"
+import { act, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { expectNoAxeViolations } from "@/test/axe"
 import { InstalledNode } from "./installed-node"
@@ -36,6 +36,37 @@ describe("InstalledNode", () => {
       await screen.findByRole("button", { name: "Uninstall" })
     )
     expect(onUninstall).toHaveBeenCalledTimes(1)
+  })
+
+  it("says Uninstalling… while it runs, and is ready again after one that fails", async () => {
+    let fail: (e: Error) => void = () => {}
+    const onUninstall = vi.fn(
+      () =>
+        new Promise<void>((_, reject) => {
+          fail = reject
+        })
+    )
+    render(
+      <InstalledNode
+        name="IP-Adapter node"
+        description="x"
+        onUninstall={onUninstall}
+      />
+    )
+    const button = screen.getByRole("button", {
+      name: "Uninstall IP-Adapter node",
+    })
+    await userEvent.click(button)
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Uninstall" })
+    )
+    expect(button).toHaveTextContent("Uninstalling…")
+    expect(button).toBeDisabled()
+
+    // The caller has already said why; the row just comes back.
+    await act(async () => fail(new Error("used by a queued job")))
+    expect(button).toHaveTextContent(/^Uninstall$/)
+    expect(button).toBeEnabled()
   })
 
   it("can't be pressed while the panel is disabled", () => {

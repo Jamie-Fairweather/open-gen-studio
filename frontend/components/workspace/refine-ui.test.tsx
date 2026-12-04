@@ -255,7 +255,9 @@ describe("refine ui", () => {
     expect(screen.getByText("Steps")).toBeInTheDocument()
     expect(screen.getByText("Denoise")).toBeInTheDocument()
     await user.click(screen.getByRole("combobox", { name: /Scale/i }))
-    await user.click(screen.getByRole("option", { name: /2×/i }))
+    // Base UI opens a Select on the animation frame after mousedown, so the
+    // list may not be there yet when the click resolves: wait for it.
+    await user.click(await screen.findByRole("option", { name: /2×/i }))
     expect(onUsduScaleChange).toHaveBeenCalledWith(2)
   })
 
@@ -552,7 +554,7 @@ describe("refine ui", () => {
     )
     const { rerender } = render(select(models[0]!))
     await user.click(screen.getByRole("combobox", { name: "Upscale model" }))
-    await user.click(screen.getByRole("option", { name: /Need/ }))
+    await user.click(await screen.findByRole("option", { name: /Need/ }))
     expect(onModelIdChange).toHaveBeenCalledWith("need")
 
     rerender(select(models[1]!))

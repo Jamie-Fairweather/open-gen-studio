@@ -1,12 +1,12 @@
 use crate::blueprints::{BlueprintControl, ManifestFile};
-use crate::recipe::RecipeArch;
+use crate::recipe::defaults::{guidance_default, manifest_arch_defaults};
 use serde_json::{json, Map, Value};
 
 /// UI controls for a recipe when the manifest omits `controls[]`.
 pub fn synthetic_controls(manifest: &ManifestFile) -> Vec<BlueprintControl> {
     let caps = &manifest.capabilities;
     let defaults = &manifest.defaults;
-    let arch = RecipeArch::parse(&manifest.arch);
+    let stock = manifest_arch_defaults(manifest);
     let mut out = vec![BlueprintControl {
         id: "prompt".into(),
         control_type: "textarea".into(),
@@ -28,33 +28,44 @@ pub fn synthetic_controls(manifest: &ManifestFile) -> Vec<BlueprintControl> {
         });
     }
     out.extend([
-        num_control("width", "Width", "basic", defaults, 1024),
-        num_control("height", "Height", "basic", defaults, 1024),
-        num_control("seed", "Seed (0 = random)", "core", defaults, 0),
-        num_control("steps", "Steps", "core", defaults, default_steps(arch)),
+        num_control("width", "Width", "basic", defaults, json!(stock.size)),
+        num_control("height", "Height", "basic", defaults, json!(stock.size)),
+        num_control("seed", "Seed (0 = random)", "core", defaults, json!(0)),
+        num_control("steps", "Steps", "core", defaults, json!(stock.steps)),
     ]);
-    if matches!(arch, Some(RecipeArch::Flux | RecipeArch::Flux2)) {
-        out.push(float_control("guidance", "Guidance", "core", defaults, 3.5));
+    if stock.guidance.is_some() {
+        // Guidance-distilled archs sample at CFG 1, so CFG is never a control. Flux
+        // Schnell has no guidance input either: it gets neither.
+        if let Some(guidance) = guidance_default(manifest) {
+            out.push(num_control(
+                "guidance",
+                "Guidance",
+                "core",
+                defaults,
+                json!(guidance),
+            ));
+        }
     } else {
         out.push(num_control(
             "cfg",
             "CFG",
             "core",
             defaults,
-            default_cfg(arch),
+            json!(stock.cfg),
         ));
     }
     out
 }
 
-pub(crate) fn num_control(
+/// A number control whose default is the Blueprint's own, else `fallback`.
+fn num_control(
     id: &str,
     label: &str,
     group: &str,
     defaults: &Map<String, Value>,
-    fallback: i64,
+    fallback: Value,
 ) -> BlueprintControl {
-    let default = defaults.get(id).cloned().unwrap_or_else(|| json!(fallback));
+    let default = defaults.get(id).cloned().unwrap_or(fallback);
     BlueprintControl {
         id: id.into(),
         control_type: "number".into(),
@@ -66,44 +77,65 @@ pub(crate) fn num_control(
     }
 }
 
-pub(crate) fn float_control(
-    id: &str,
-    label: &str,
-    group: &str,
-    defaults: &Map<String, Value>,
-    fallback: f64,
-) -> BlueprintControl {
-    let default = defaults.get(id).cloned().unwrap_or_else(|| json!(fallback));
-    BlueprintControl {
-        id: id.into(),
-        control_type: "number".into(),
-        node_id: String::new(),
-        input: String::new(),
-        label: label.into(),
-        group: group.into(),
-        default: Some(default),
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
 
-pub(crate) fn default_steps(arch: Option<RecipeArch>) -> i64 {
-    match arch {
-        Some(RecipeArch::ZImage | RecipeArch::Krea2) => 8,
-        Some(RecipeArch::Flux | RecipeArch::Flux2 | RecipeArch::Ideogram4) => 20,
-        Some(RecipeArch::Pony | RecipeArch::Chroma) => 25,
-        Some(RecipeArch::QwenImage) => 30,
-        Some(RecipeArch::Sd35) => 40,
-        Some(RecipeArch::Illustrious) => 28,
-        _ => 28,
+    fn manifest(arch: &str, defaults: Value) -> ManifestFile {
+        serde_json::from_value(json!({
+            "id": "t",
+            "name": "T",
+            "category": "image",
+            "runtime": "comfyui",
+            "arch": arch,
+            "defaults": defaults
+        }))
+        .expect("manifest")
     }
-}
 
-pub(crate) fn default_cfg(arch: Option<RecipeArch>) -> i64 {
-    match arch {
-        Some(RecipeArch::ZImage | RecipeArch::Krea2 | RecipeArch::Flux | RecipeArch::Flux2) => 1,
-        Some(RecipeArch::QwenImage) => 3,
-        Some(RecipeArch::Chroma | RecipeArch::Sd35) => 4,
-        Some(RecipeArch::Illustrious) => 5,
-        Some(RecipeArch::Ideogram4) => 7,
-        _ => 7,
+    fn control(controls: &[BlueprintControl], id: &str) -> Option<Value> {
+        controls
+            .iter()
+            .find(|c| c.id == id)
+            .map(|c| c.default.clone().unwrap())
+    }
+
+    #[test]
+    fn cfg_defaults_are_floats_from_the_arch_table() {
+        let controls = synthetic_controls(&manifest("qwen-image", json!({})));
+        assert_eq!(control(&controls, "cfg"), Some(json!(2.5)));
+        let controls = synthetic_controls(&manifest("chroma", json!({})));
+        assert_eq!(control(&controls, "cfg"), Some(json!(3.5)));
+        assert_eq!(control(&controls, "steps"), Some(json!(26)));
+        let controls = synthetic_controls(&manifest("sd15", json!({})));
+        assert_eq!(control(&controls, "width"), Some(json!(512)));
+    }
+
+    #[test]
+    fn the_blueprint_default_wins_over_the_arch() {
+        let controls = synthetic_controls(&manifest("sd3.5", json!({ "cfg": 1.2, "steps": 4 })));
+        assert_eq!(control(&controls, "cfg"), Some(json!(1.2)));
+        assert_eq!(control(&controls, "steps"), Some(json!(4)));
+    }
+
+    #[test]
+    fn guidance_archs_show_guidance_not_cfg() {
+        let controls = synthetic_controls(&manifest("flux2", json!({})));
+        assert_eq!(control(&controls, "guidance"), Some(json!(4.0)));
+        assert_eq!(control(&controls, "cfg"), None);
+        let controls = synthetic_controls(&manifest("flux", json!({ "guidance": 3.0 })));
+        assert_eq!(control(&controls, "guidance"), Some(json!(3.0)));
+    }
+
+    #[test]
+    fn flux_schnell_has_neither_guidance_nor_cfg() {
+        let controls = synthetic_controls(&manifest(
+            "flux",
+            json!({ "fluxVariant": "schnell", "steps": 4 }),
+        ));
+        assert_eq!(control(&controls, "guidance"), None);
+        assert_eq!(control(&controls, "cfg"), None);
+        assert_eq!(control(&controls, "steps"), Some(json!(4)));
     }
 }

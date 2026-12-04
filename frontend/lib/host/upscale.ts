@@ -1,23 +1,15 @@
-import { isRecipeArch, type RecipeArch } from "@/lib/arch"
+import { archDefaults } from "@/lib/arch"
 import { commands } from "@/lib/generated/bindings"
 import type { UpscaleModelInfo } from "./types"
 
-function asArch(arch?: string | null): RecipeArch | null {
-  return arch && isRecipeArch(arch) ? arch : null
-}
-
-/** Default USDU steps for an arch (8 for krea2 / z-image, else 12). */
+/** Default USDU steps for an arch, from the Rust stock table (turbo archs refine in fewer). */
 export function defaultUsduSteps(arch?: string | null): number {
-  const a = asArch(arch)
-  return a === "krea2" || a === "z-image" ? 8 : 12
+  return archDefaults(arch).usduSteps
 }
 
-/** Default USDU denoise for an arch (krea2/z-image 0.15, flux family 0.2, else 0.25). */
+/** Default USDU denoise for an arch, from the Rust stock table (distilled archs stay low). */
 export function defaultUsduDenoise(arch?: string | null): number {
-  const a = asArch(arch)
-  if (a === "krea2" || a === "z-image") return 0.15
-  if (a === "flux" || a === "flux2" || a === "ideogram4") return 0.2
-  return 0.25
+  return archDefaults(arch).usduDenoise
 }
 
 /** Installed + catalog upscale models via `list_upscalers`. */

@@ -3,10 +3,9 @@ use crate::recipe::RecipeArch;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
+use crate::recipe::defaults::{cfg_val, size_val, steps_val};
 use crate::recipe::upscale_tail::{finish_recipe, UpscaleWiring, UsduSampling};
-use crate::recipe::values::{
-    f64_val, i64_val, model_by_role, sampler_name, scheduler_name, str_val,
-};
+use crate::recipe::values::{i64_val, model_by_role, sampler_name, scheduler_name, str_val};
 
 /// SD1.5 / SDXL / Pony / Illustrious checkpoint txt2img.
 /// Pony & Illustrious: CLIPSetLastLayer (−2).
@@ -18,11 +17,10 @@ pub(crate) fn compile_checkpoint(
     let ckpt = model_by_role(&manifest.models, "checkpoint")?;
     let prompt = str_val(values, "prompt", "");
     let negative = str_val(values, "negative", "");
-    let width = i64_val(values, "width", 1024);
-    let height = i64_val(values, "height", 1024);
+    let (width, height) = size_val(manifest, values);
     let seed = i64_val(values, "seed", 0);
-    let steps = i64_val(values, "steps", 28);
-    let cfg = f64_val(values, "cfg", 7.0);
+    let steps = steps_val(manifest, values);
+    let cfg = cfg_val(manifest, values);
     let batch = i64_val(values, "batch", 1).max(1);
 
     let use_negative = manifest.capabilities.negative && cfg > 1.0;

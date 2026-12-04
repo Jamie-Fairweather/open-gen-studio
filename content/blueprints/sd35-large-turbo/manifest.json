@@ -8,7 +8,7 @@
   "flowType": "txt2img",
   "arch": "sd3.5",
   "sampler": "euler",
-  "scheduler": "simple",
+  "scheduler": "sgm_uniform",
   "capabilities": {
     "negative": true,
     "loras": true,

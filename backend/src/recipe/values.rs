@@ -1,6 +1,36 @@
 use crate::blueprints::{ManifestFile, ModelEntry};
-use serde_json::Value;
+use crate::recipe::defaults::manifest_arch_defaults;
+use serde_json::{json, Value};
 use std::collections::HashMap;
+
+/// The negative conditioning for a recipe that can take a text negative: the encoded
+/// negative (an empty one is fine) when the Blueprint allows one and CFG > 1, else the
+/// positive zeroed out, which CFG 1 never samples. Returns the node and whether it reads
+/// CLIP (so a LoRA stack must rewire it).
+pub(crate) fn negative_conditioning(
+    manifest: &ManifestFile,
+    values: &HashMap<String, Value>,
+    cfg: f64,
+    clip: (&str, u64),
+    positive_id: &str,
+) -> (Value, bool) {
+    if manifest.capabilities.negative && cfg > 1.0 {
+        let node = json!({
+            "class_type": "CLIPTextEncode",
+            "inputs": {
+                "text": str_val(values, "negative", ""),
+                "clip": [clip.0, clip.1]
+            }
+        });
+        (node, true)
+    } else {
+        let node = json!({
+            "class_type": "ConditioningZeroOut",
+            "inputs": { "conditioning": [positive_id, 0] }
+        });
+        (node, false)
+    }
+}
 
 pub(crate) fn str_val(values: &HashMap<String, Value>, key: &str, fallback: &str) -> String {
     values
@@ -19,27 +49,23 @@ pub(crate) fn str_val(values: &HashMap<String, Value>, key: &str, fallback: &str
 }
 
 pub(crate) fn i64_val(values: &HashMap<String, Value>, key: &str, fallback: i64) -> i64 {
-    values
-        .get(key)
-        .and_then(|v| {
-            v.as_i64()
-                .or_else(|| v.as_u64().map(|n| n as i64))
-                .or_else(|| v.as_f64().map(|n| n as i64))
-                .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
-        })
-        .unwrap_or(fallback)
+    values.get(key).and_then(value_i64).unwrap_or(fallback)
 }
 
-pub(crate) fn f64_val(values: &HashMap<String, Value>, key: &str, fallback: f64) -> f64 {
-    values
-        .get(key)
-        .and_then(|v| {
-            v.as_f64()
-                .or_else(|| v.as_i64().map(|n| n as f64))
-                .or_else(|| v.as_u64().map(|n| n as f64))
-                .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
-        })
-        .unwrap_or(fallback)
+/// A whole number from a JSON number or numeric string (floats truncate).
+pub(crate) fn value_i64(v: &Value) -> Option<i64> {
+    v.as_i64()
+        .or_else(|| v.as_u64().map(|n| n as i64))
+        .or_else(|| v.as_f64().map(|n| n as i64))
+        .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+}
+
+/// A float from a JSON number or numeric string.
+pub(crate) fn value_f64(v: &Value) -> Option<f64> {
+    v.as_f64()
+        .or_else(|| v.as_i64().map(|n| n as f64))
+        .or_else(|| v.as_u64().map(|n| n as f64))
+        .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
 }
 
 /// The Blueprint model whose `role` is exactly `role`.
@@ -72,26 +98,19 @@ pub(crate) fn model_by_roles<'a>(
         })
 }
 
+/// The Blueprint's sampler, else its arch's stock sampler.
 pub(crate) fn sampler_name(manifest: &ManifestFile) -> &str {
     if manifest.sampler.is_empty() {
-        match manifest.arch.as_str() {
-            "z-image" => "res_multistep",
-            "pony" => "euler_ancestral",
-            "krea2" | "flux" | "flux2" | "ideogram4" | "qwen-image" | "sd3.5" | "chroma"
-            | "illustrious" => "euler",
-            _ => "euler",
-        }
+        manifest_arch_defaults(manifest).sampler
     } else {
         manifest.sampler.as_str()
     }
 }
 
+/// The Blueprint's scheduler, else its arch's stock scheduler.
 pub(crate) fn scheduler_name(manifest: &ManifestFile) -> &str {
     if manifest.scheduler.is_empty() {
-        match manifest.arch.as_str() {
-            "pony" => "karras",
-            _ => "simple",
-        }
+        manifest_arch_defaults(manifest).scheduler
     } else {
         manifest.scheduler.as_str()
     }

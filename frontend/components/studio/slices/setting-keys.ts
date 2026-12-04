@@ -1,4 +1,5 @@
-export const DEFAULT_UPSCALE_MODEL_ID = "4x-nomos2-hq-dat2"
+/** Refine's default upscale model id - owned by Rust (`upscale::DEFAULT_UPSCALE_ID`). */
+export { DEFAULT_UPSCALE_MODEL_ID } from "@/lib/generated/bindings"
 
 export const SETTING_SELECTED_BLUEPRINT = "selected_blueprint_id"
 export const SETTING_GPU_VENDOR = "gpu_vendor"

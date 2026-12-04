@@ -207,6 +207,35 @@ export const events = {
 }
 
 /* Types */
+/**
+ *  Stock generate settings for one recipe arch, used whenever a Blueprint does not
+ *  set its own. Exported to TypeScript as `RECIPE_ARCH_DEFAULTS`.
+ */
+export type ArchDefaults = {
+  /**
+   *  Native square edge in pixels: the default width and height, and the
+   *  Ultimate SD Upscale tile size.
+   */
+  size: number
+  /**  Sampling steps. */
+  steps: number
+  /**  KSampler CFG. Always a float (Qwen-Image 2.5, Chroma 3.5, …). */
+  cfg: number | null
+  /**
+   *  Distilled guidance (`FluxGuidance`) for archs that use it instead of CFG;
+   *  `None` when the arch is steered by CFG.
+   */
+  guidance: number | null
+  /**  ComfyUI sampler name. */
+  sampler: string
+  /**  ComfyUI scheduler name. */
+  scheduler: string
+  /**  Most Ultimate SD Upscale steps used by default (the recipe's steps, capped here). */
+  usduSteps: number
+  /**  Ultimate SD Upscale denoise. Turbo / distilled models redraw hard above ~0.2. */
+  usduDenoise: number | null
+}
+
 export type Blueprint = {
   /**
    *  Id the app uses for this pack: the folder id, or `official@<id>` for an Official
@@ -1035,6 +1064,145 @@ export const RECIPE_ARCHES = [
   "sd3.5",
   "chroma",
 ] as const satisfies readonly RecipeArch[]
+
+/** Stock generate settings per recipe arch - generated from `recipe::arch_defaults`. */
+export const RECIPE_ARCH_DEFAULTS = {
+  "z-image": {
+    size: 1024,
+    steps: 8,
+    cfg: 1.0,
+    guidance: null,
+    sampler: "res_multistep",
+    scheduler: "simple",
+    usduSteps: 8,
+    usduDenoise: 0.15,
+  },
+  krea2: {
+    size: 1024,
+    steps: 8,
+    cfg: 1.0,
+    guidance: null,
+    sampler: "euler",
+    scheduler: "simple",
+    usduSteps: 8,
+    usduDenoise: 0.15,
+  },
+  flux: {
+    size: 1024,
+    steps: 20,
+    cfg: 1.0,
+    guidance: 3.5,
+    sampler: "euler",
+    scheduler: "simple",
+    usduSteps: 12,
+    usduDenoise: 0.2,
+  },
+  flux2: {
+    size: 1024,
+    steps: 20,
+    cfg: 1.0,
+    guidance: 4.0,
+    sampler: "euler",
+    scheduler: "simple",
+    usduSteps: 12,
+    usduDenoise: 0.2,
+  },
+  ideogram4: {
+    size: 1024,
+    steps: 20,
+    cfg: 7.0,
+    guidance: null,
+    sampler: "euler",
+    scheduler: "simple",
+    usduSteps: 12,
+    usduDenoise: 0.2,
+  },
+  sdxl: {
+    size: 1024,
+    steps: 28,
+    cfg: 7.0,
+    guidance: null,
+    sampler: "euler",
+    scheduler: "normal",
+    usduSteps: 12,
+    usduDenoise: 0.25,
+  },
+  sd15: {
+    size: 512,
+    steps: 20,
+    cfg: 7.0,
+    guidance: null,
+    sampler: "euler",
+    scheduler: "normal",
+    usduSteps: 12,
+    usduDenoise: 0.25,
+  },
+  pony: {
+    size: 1024,
+    steps: 25,
+    cfg: 7.0,
+    guidance: null,
+    sampler: "euler_ancestral",
+    scheduler: "karras",
+    usduSteps: 12,
+    usduDenoise: 0.25,
+  },
+  "qwen-image": {
+    size: 1024,
+    steps: 30,
+    cfg: 2.5,
+    guidance: null,
+    sampler: "euler",
+    scheduler: "simple",
+    usduSteps: 12,
+    usduDenoise: 0.25,
+  },
+  illustrious: {
+    size: 1024,
+    steps: 28,
+    cfg: 5.0,
+    guidance: null,
+    sampler: "euler",
+    scheduler: "normal",
+    usduSteps: 12,
+    usduDenoise: 0.25,
+  },
+  "sd3.5": {
+    size: 1024,
+    steps: 20,
+    cfg: 4.0,
+    guidance: null,
+    sampler: "euler",
+    scheduler: "sgm_uniform",
+    usduSteps: 12,
+    usduDenoise: 0.25,
+  },
+  chroma: {
+    size: 1024,
+    steps: 26,
+    cfg: 3.5,
+    guidance: null,
+    sampler: "euler",
+    scheduler: "beta",
+    usduSteps: 12,
+    usduDenoise: 0.25,
+  },
+} as const satisfies Record<RecipeArch, ArchDefaults>
+
+/** Settings for an unknown arch - generated from `FALLBACK_ARCH_DEFAULTS`. */
+export const FALLBACK_ARCH_DEFAULTS = {
+  size: 1024,
+  steps: 28,
+  cfg: 7.0,
+  guidance: null,
+  sampler: "euler",
+  scheduler: "normal",
+  usduSteps: 12,
+  usduDenoise: 0.25,
+} as const satisfies ArchDefaults
+
+/** Upscale model Refine picks first - generated from `upscale::DEFAULT_UPSCALE_ID`. */
+export const DEFAULT_UPSCALE_MODEL_ID = "4x-nomos2-hq-dat2"
 
 /** Structured / JSON Image-to-Prompt sections - generated from `IMAGE_TO_PROMPT_SECTIONS`. */
 export const IMAGE_TO_PROMPT_SECTIONS = [

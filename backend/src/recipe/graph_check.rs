@@ -45,7 +45,8 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         | "ModelSamplingDiscrete"
         | "ModelSamplingFlux"
         | "ModelSamplingSD3"
-        | "CFGOverride" => spec(&[MODEL], &[("model", MODEL)]),
+        | "CFGOverride"
+        | "LoraLoaderModelOnly" => spec(&[MODEL], &[("model", MODEL)]),
         "CLIPSetLastLayer" => spec(&[CLIP], &[("clip", CLIP)]),
         // Conditioning.
         "CLIPTextEncode" => spec(&[CONDITIONING], &[("clip", CLIP)]),

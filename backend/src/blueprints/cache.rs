@@ -78,7 +78,7 @@ pub(crate) fn save_probe_caches(app: &AppHandle) {
 /// Let `provider`'s failed size probes run again now (its token just changed, so files
 /// that refused before may answer). Sizes already known stay: a token never changes them.
 pub fn forget_failed_size_probes(provider: ProviderKind) {
-    SIZE_BACKOFF.forget_where(|url| providers::detect(url) == provider);
+    SIZE_BACKOFF.forget_where(|url| providers::detect(url) == Some(provider));
 }
 
 pub(crate) fn cached_remote_size(url: &str) -> Option<u64> {

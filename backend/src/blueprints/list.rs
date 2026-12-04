@@ -272,7 +272,7 @@ fn read_blueprint(entry: ListEntry, installed: &InstalledModels, probe_remote: b
         }
 
         if !model.url.trim().is_empty()
-            && matches!(providers::detect(&model.url), ProviderKind::CivitAi)
+            && providers::detect(&model.url) == Some(ProviderKind::CivitAi)
         {
             requires_civitai_token = true;
         }

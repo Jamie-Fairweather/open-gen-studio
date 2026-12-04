@@ -158,7 +158,7 @@ describe("registerHostListeners", () => {
     await vi.waitFor(() => expect(notifyError).toHaveBeenCalledWith("bp-str"))
 
     cbs.dlManager.emit({
-      active: { kind: "runtime", jobKey: "runtime:comfyui" },
+      active: { kind: "runtime", spec: { kind: "runtime", engine: "comfyui" } },
       paused: [],
       queued: [],
       history: [],
@@ -702,7 +702,10 @@ describe("registerHostListeners", () => {
       runtimeBusy: true,
       runtimeMessage: "Extracting…",
       downloadSnapshot: {
-        active: { kind: "runtime", jobKey: "runtime:comfyui" } as never,
+        active: {
+          kind: "runtime",
+          spec: { kind: "runtime", engine: "comfyui" },
+        } as never,
         paused: [],
         queued: [],
         history: [],
@@ -718,7 +721,7 @@ describe("registerHostListeners", () => {
       history: [
         {
           kind: "runtime",
-          jobKey: "runtime:comfyui",
+          spec: { kind: "runtime", engine: "comfyui" },
           status: "error",
           error: "extract interrupted",
         },
@@ -740,7 +743,7 @@ describe("registerHostListeners", () => {
       ({
         id,
         kind: "runtime",
-        jobKey: "runtime:comfyui",
+        spec: { kind: "runtime", engine: "comfyui" },
         status: "error",
         error,
       }) as never
@@ -759,7 +762,11 @@ describe("registerHostListeners", () => {
       paused: [],
       queued: [],
       history: [
-        { kind: "runtime", jobKey: "runtime:comfyui", status: "done" } as never,
+        {
+          kind: "runtime",
+          spec: { kind: "runtime", engine: "comfyui" },
+          status: "done",
+        } as never,
         failed("old", "HTTP 404"),
       ],
     })
@@ -774,12 +781,17 @@ describe("registerHostListeners", () => {
     await vi.waitFor(() => expect(cbs.dlManager.get()).toBeTruthy())
     cbs.dlManager.emit({
       active: null,
-      paused: [{ kind: "runtime", jobKey: "runtime:comfyui" } as never],
+      paused: [
+        {
+          kind: "runtime",
+          spec: { kind: "runtime", engine: "comfyui" },
+        } as never,
+      ],
       queued: [],
       history: [
         {
           kind: "runtime",
-          jobKey: "runtime:comfyui",
+          spec: { kind: "runtime", engine: "comfyui" },
           status: "error",
           error: "old failure",
         } as never,
@@ -803,14 +815,16 @@ describe("registerHostListeners", () => {
     cbs.dlManager.emit({
       active: {
         kind: "blueprint",
-        jobKey: "blueprint:krea2-turbo",
+        spec: { kind: "blueprint", id: "krea2-turbo" },
       },
       paused: [],
-      queued: [{ kind: "runtime", jobKey: "runtime:comfyui" }],
+      queued: [
+        { kind: "runtime", spec: { kind: "runtime", engine: "comfyui" } },
+      ],
       history: [
         {
           kind: "runtime",
-          jobKey: "runtime:old",
+          spec: { kind: "runtime", engine: "old" },
           status: "error",
           error: "stale",
         },
@@ -841,7 +855,10 @@ describe("registerHostListeners", () => {
     store.setState({
       runtimes: [comfyRow("stopped")],
       downloadSnapshot: {
-        active: { kind: "runtime", jobKey: "runtime:comfyui" } as never,
+        active: {
+          kind: "runtime",
+          spec: { kind: "runtime", engine: "comfyui" },
+        } as never,
         paused: [],
         queued: [],
         history: [],
@@ -853,7 +870,10 @@ describe("registerHostListeners", () => {
 
     // The backend clears the runtime job from the snapshot before it sends "done".
     cbs.dlManager.emit({
-      active: { kind: "blueprint", jobKey: "blueprint:krea2-turbo" },
+      active: {
+        kind: "blueprint",
+        spec: { kind: "blueprint", id: "krea2-turbo" },
+      },
       paused: [],
       queued: [],
       history: [],
@@ -868,7 +888,10 @@ describe("registerHostListeners", () => {
 
   it("keeps ComfyUI stopped after a user Stop during an active download", async () => {
     const store = createTestStudioStore()
-    const loraJob = { kind: "lora", jobKey: "lora:x:flux" } as never
+    const loraJob = {
+      kind: "lora",
+      spec: { kind: "lora", id: "x", arch: "flux" },
+    } as never
     store.setState({
       runtimes: [comfyRow("running")],
       downloadSnapshot: {
@@ -927,7 +950,10 @@ describe("registerHostListeners", () => {
     const store = createTestStudioStore()
     store.setState({
       downloadSnapshot: {
-        active: { kind: "runtime", jobKey: "runtime:comfyui" } as never,
+        active: {
+          kind: "runtime",
+          spec: { kind: "runtime", engine: "comfyui" },
+        } as never,
         paused: [],
         queued: [],
         history: [],

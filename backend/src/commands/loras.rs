@@ -1,5 +1,6 @@
 use super::util::run_blocking;
 use crate::blueprints::UninstallSummary;
+use crate::download_manager::{self, DownloadSpec};
 use crate::loras::{self, BrokenLoraPack, LoraPack, SaveUserLoraArgs};
 use tauri::AppHandle;
 
@@ -31,7 +32,7 @@ pub async fn uninstall_lora_variant(
     id: String,
     arch: crate::recipe::RecipeArch,
 ) -> Result<UninstallSummary, String> {
-    run_blocking(move || loras::uninstall_variant(&app, &id, arch.as_str())).await
+    run_blocking(move || download_manager::uninstall(&app, &DownloadSpec::Lora { id, arch })).await
 }
 
 #[tauri::command]

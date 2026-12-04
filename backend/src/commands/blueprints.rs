@@ -3,6 +3,7 @@ use crate::blueprints::{
     self, Blueprint, BlueprintDetail, ModelEntry, ModelFileEntry, RecipeCapabilities,
     UninstallSummary,
 };
+use crate::download_manager;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::AppHandle;
@@ -115,7 +116,10 @@ pub async fn clear_user_blueprint_thumbnail(app: AppHandle, id: String) -> Resul
 #[tauri::command]
 #[specta::specta]
 pub async fn uninstall_blueprint(app: AppHandle, id: String) -> Result<UninstallSummary, String> {
-    run_blocking(move || blueprints::uninstall_models(&app, &id)).await
+    run_blocking(move || {
+        download_manager::uninstall(&app, &download_manager::DownloadSpec::Blueprint { id })
+    })
+    .await
 }
 
 #[tauri::command]

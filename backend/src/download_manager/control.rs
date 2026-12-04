@@ -7,7 +7,8 @@
 //! conditional update under the same lock: a request either lands on the queued row (and the
 //! claim then fails) or finds the job running and signals its control. It is never lost.
 
-use crate::db::{Db, DownloadKind, DownloadStatus};
+use super::types::DownloadSpec;
+use crate::db::{Db, DownloadStatus};
 use crate::download::JobControl;
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, PoisonError};
@@ -49,7 +50,7 @@ pub(crate) enum Requested {
     /// The stored row was updated now (a queued or paused job).
     Settled {
         /// What the job installs.
-        kind: DownloadKind,
+        spec: DownloadSpec,
     },
     /// Nothing to do in the job's current state.
     Unchanged,
@@ -76,7 +77,7 @@ pub(crate) fn request_pause(db: &Db, job_id: &str) -> Result<Requested, String> 
         }
         DownloadStatus::Queued => {
             db.update_download_job_status(job_id, DownloadStatus::Paused, None)?;
-            Ok(Requested::Settled { kind: job.kind })
+            Ok(Requested::Settled { spec: job.spec })
         }
         _ => Ok(Requested::Unchanged),
     }
@@ -97,7 +98,7 @@ pub(crate) fn request_resume(db: &Db, job_id: &str) -> Result<Requested, String>
             db.update_download_step_status(&step.id, DownloadStatus::Queued, None, None, None)?;
         }
     }
-    Ok(Requested::Settled { kind: job.kind })
+    Ok(Requested::Settled { spec: job.spec })
 }
 
 /// Cancel `job_id`: a running job stops at its next check; a queued or paused job is marked
@@ -116,7 +117,7 @@ pub(crate) fn request_cancel(db: &Db, job_id: &str) -> Result<Requested, String>
         }
         DownloadStatus::Queued | DownloadStatus::Paused => {
             mark_cancelled(db, job_id)?;
-            Ok(Requested::Settled { kind: job.kind })
+            Ok(Requested::Settled { spec: job.spec })
         }
         _ => Ok(Requested::Unchanged),
     }

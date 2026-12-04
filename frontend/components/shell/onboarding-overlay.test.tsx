@@ -3,7 +3,7 @@ import type React from "react"
 import { act, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { Blueprint } from "@/lib/host"
+import type { Blueprint, DownloadSpec } from "@/lib/host"
 import { makeDownloadJob, makeGpuAdapter, makeGpuInfo } from "@/test/fixtures"
 import type { HostFns } from "@/test/mocks/host"
 
@@ -63,15 +63,15 @@ const store = vi.hoisted(() => ({
   downloadSnapshot: { active: null, paused: [], queued: [], history: [] } as {
     active: null | {
       kind: string
-      jobKey: string
+      spec: DownloadSpec
       status: string
       error: string | null
     }
-    paused: { kind: string; jobKey: string }[]
-    queued: { kind: string; jobKey: string }[]
+    paused: { kind: string; spec: DownloadSpec }[]
+    queued: { kind: string; spec: DownloadSpec }[]
     history: {
       kind: string
-      jobKey: string
+      spec: DownloadSpec
       status: string
       error: string | null
     }[]
@@ -150,7 +150,7 @@ const host = await vi.hoisted(async () => {
     listDownloads: vi.fn<HostFns["listDownloads"]>(async () => ({
       active: makeDownloadJob({
         kind: "runtime",
-        jobKey: "runtime:comfyui",
+        spec: { kind: "runtime", engine: "comfyui" },
         status: "queued",
         error: null,
       }),
@@ -248,7 +248,7 @@ describe("OnboardingOverlay", () => {
     host.listDownloads.mockResolvedValue({
       active: makeDownloadJob({
         kind: "runtime",
-        jobKey: "runtime:comfyui",
+        spec: { kind: "runtime", engine: "comfyui" },
         status: "queued",
         error: null,
       }),
@@ -810,7 +810,7 @@ describe("OnboardingOverlay", () => {
       active: makeDownloadJob({
         id: "rt-1",
         kind: "runtime",
-        jobKey: "runtime:comfyui",
+        spec: { kind: "runtime", engine: "comfyui" },
         status: "running",
       }),
       paused: [],
@@ -867,7 +867,7 @@ describe("OnboardingOverlay", () => {
       active: makeDownloadJob({
         id: "rt-1",
         kind: "runtime",
-        jobKey: "runtime:comfyui",
+        spec: { kind: "runtime", engine: "comfyui" },
         status: "running",
       }),
       paused: [],
@@ -907,7 +907,7 @@ describe("OnboardingOverlay", () => {
         active: makeDownloadJob({
           id: "rt-1",
           kind: "runtime",
-          jobKey: "runtime:comfyui",
+          spec: { kind: "runtime", engine: "comfyui" },
           status: "running",
         }),
         paused: [],
@@ -944,7 +944,7 @@ describe("OnboardingOverlay", () => {
         active: makeDownloadJob({
           id: "bp-job",
           kind: "blueprint",
-          jobKey: "blueprint:krea2-turbo",
+          spec: { kind: "blueprint", id: "krea2-turbo" },
           status: "running",
         }),
         paused: [],
@@ -968,7 +968,7 @@ describe("OnboardingOverlay", () => {
         active: makeDownloadJob({
           id: "bp-job",
           kind: "blueprint",
-          jobKey: "blueprint:krea2-turbo",
+          spec: { kind: "blueprint", id: "krea2-turbo" },
           status: "running",
         }),
         paused: [],
@@ -983,7 +983,7 @@ describe("OnboardingOverlay", () => {
           makeDownloadJob({
             id: "bp-job",
             kind: "blueprint",
-            jobKey: "blueprint:krea2-turbo",
+            spec: { kind: "blueprint", id: "krea2-turbo" },
             status: "cancelled",
           }),
         ],
@@ -1031,7 +1031,7 @@ describe("OnboardingOverlay", () => {
         active: makeDownloadJob({
           id: "bp-job",
           kind: "blueprint",
-          jobKey: "blueprint:krea2-turbo",
+          spec: { kind: "blueprint", id: "krea2-turbo" },
           status: "running",
         }),
         paused: [],
@@ -1046,7 +1046,7 @@ describe("OnboardingOverlay", () => {
           makeDownloadJob({
             id: "bp-job",
             kind: "blueprint",
-            jobKey: "blueprint:krea2-turbo",
+            spec: { kind: "blueprint", id: "krea2-turbo" },
             status: "cancelled",
           }),
         ],
@@ -1115,7 +1115,7 @@ describe("OnboardingOverlay", () => {
         active: makeDownloadJob({
           id: "rt-1",
           kind: "runtime",
-          jobKey: "runtime:comfyui",
+          spec: { kind: "runtime", engine: "comfyui" },
           status: "running",
         }),
         paused: [],
@@ -1141,7 +1141,7 @@ describe("OnboardingOverlay", () => {
         active: makeDownloadJob({
           id: "bp-job",
           kind: "blueprint",
-          jobKey: "blueprint:krea2-turbo",
+          spec: { kind: "blueprint", id: "krea2-turbo" },
           status: "running",
         }),
         paused: [],
@@ -1583,7 +1583,7 @@ describe("OnboardingOverlay", () => {
       history: [
         {
           kind: "runtime",
-          jobKey: "runtime:comfyui",
+          spec: { kind: "runtime", engine: "comfyui" },
           status: "error",
           error: "extract interrupted",
         },
@@ -1613,7 +1613,7 @@ describe("OnboardingOverlay", () => {
     store.downloadSnapshot = {
       active: {
         kind: "blueprint",
-        jobKey: "blueprint:krea2-turbo",
+        spec: { kind: "blueprint", id: "krea2-turbo" },
         status: "error",
         error: "bp failed",
       },
@@ -1646,7 +1646,7 @@ describe("OnboardingOverlay", () => {
     store.downloadSnapshot = {
       active: {
         kind: "blueprint",
-        jobKey: "blueprint:krea2-turbo",
+        spec: { kind: "blueprint", id: "krea2-turbo" },
         status: "error",
         error: "bp failed",
       },
@@ -1684,13 +1684,16 @@ describe("OnboardingOverlay", () => {
     host.listDownloads.mockResolvedValue({
       active: makeDownloadJob({
         kind: "blueprint",
-        jobKey: "blueprint:krea2-turbo",
+        spec: { kind: "blueprint", id: "krea2-turbo" },
         status: "queued",
         error: null,
       }),
       paused: [],
       queued: [
-        makeDownloadJob({ kind: "blueprint", jobKey: "blueprint:other" }),
+        makeDownloadJob({
+          kind: "blueprint",
+          spec: { kind: "blueprint", id: "other" },
+        }),
       ],
       history: [],
     })
@@ -1714,12 +1717,17 @@ describe("OnboardingOverlay", () => {
     host.listDownloads.mockResolvedValue({
       active: makeDownloadJob({
         kind: "blueprint",
-        jobKey: "blueprint:krea2-turbo",
+        spec: { kind: "blueprint", id: "krea2-turbo" },
         status: "queued",
         error: null,
       }),
       paused: [],
-      queued: [makeDownloadJob({ kind: "runtime", jobKey: "runtime:comfyui" })],
+      queued: [
+        makeDownloadJob({
+          kind: "runtime",
+          spec: { kind: "runtime", engine: "comfyui" },
+        }),
+      ],
       history: [],
     })
     render(<OnboardingOverlay />)
@@ -1781,7 +1789,7 @@ describe("OnboardingOverlay", () => {
     store.downloadSnapshot = {
       active: {
         kind: "blueprint",
-        jobKey: "blueprint:krea2-turbo",
+        spec: { kind: "blueprint", id: "krea2-turbo" },
         status: "running",
         error: null,
       },
@@ -1807,7 +1815,7 @@ describe("OnboardingOverlay", () => {
     store.downloadSnapshot = {
       active: {
         kind: "runtime",
-        jobKey: "runtime:comfyui",
+        spec: { kind: "runtime", engine: "comfyui" },
         status: "running",
         error: null,
       },
@@ -1834,7 +1842,7 @@ describe("OnboardingOverlay", () => {
     store.downloadSnapshot = {
       active: {
         kind: "runtime",
-        jobKey: "runtime:comfyui",
+        spec: { kind: "runtime", engine: "comfyui" },
         status: "running",
         error: null,
       },
@@ -1858,7 +1866,12 @@ describe("OnboardingOverlay", () => {
     store.downloadSnapshot = {
       active: null,
       paused: [],
-      queued: [makeDownloadJob({ kind: "runtime", jobKey: "runtime:comfyui" })],
+      queued: [
+        makeDownloadJob({
+          kind: "runtime",
+          spec: { kind: "runtime", engine: "comfyui" },
+        }),
+      ],
       history: [],
     }
     render(<OnboardingOverlay />)
@@ -2217,7 +2230,7 @@ describe("OnboardingOverlay", () => {
         history: [
           {
             kind: "blueprint",
-            jobKey: "blueprint:krea2-turbo",
+            spec: { kind: "blueprint", id: "krea2-turbo" },
             status: "error",
             error: "checksum mismatch",
           },
@@ -2241,13 +2254,13 @@ describe("OnboardingOverlay", () => {
         history: [
           {
             kind: "runtime",
-            jobKey: "runtime:comfyui",
+            spec: { kind: "runtime", engine: "comfyui" },
             status: "done",
             error: null,
           },
           {
             kind: "runtime",
-            jobKey: "runtime:comfyui",
+            spec: { kind: "runtime", engine: "comfyui" },
             status: "error",
             error: "old extract failure",
           },
@@ -2300,7 +2313,7 @@ describe("OnboardingOverlay", () => {
           active: {
             id: "bp-job",
             kind: "blueprint",
-            jobKey: "blueprint:krea2-turbo",
+            spec: { kind: "blueprint", id: "krea2-turbo" },
             status: "running",
             error: null,
           },

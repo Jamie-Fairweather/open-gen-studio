@@ -351,6 +351,16 @@ mod tests {
                    version TEXT NOT NULL, install_path TEXT NOT NULL, port INTEGER,
                    status TEXT NOT NULL, error TEXT, created_at INTEGER NOT NULL,
                    updated_at INTEGER NOT NULL);
+                 CREATE TABLE download_jobs (id TEXT PRIMARY KEY NOT NULL,
+                   job_key TEXT NOT NULL UNIQUE, title TEXT NOT NULL, kind TEXT NOT NULL,
+                   status TEXT NOT NULL, error TEXT, sort_order INTEGER NOT NULL DEFAULT 0,
+                   created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+                   started_at INTEGER, finished_at INTEGER);
+                 CREATE TABLE download_steps (id TEXT PRIMARY KEY NOT NULL,
+                   job_id TEXT NOT NULL, idx INTEGER NOT NULL, step_kind TEXT NOT NULL,
+                   label TEXT NOT NULL, spec_json TEXT NOT NULL DEFAULT '{}',
+                   status TEXT NOT NULL, bytes_done INTEGER NOT NULL DEFAULT 0,
+                   bytes_total INTEGER, error TEXT, updated_at INTEGER NOT NULL);
                  INSERT INTO runtime_installs VALUES
                    ('rt1', 'comfyui', 'v1', 'C:/ogs/portable', 8188, 'error',
                     'did not become healthy', 1, 1);

@@ -2,7 +2,7 @@
 
 import { DownloadIcon, PauseIcon, PlayIcon, XIcon } from "lucide-react"
 import { useEffect, useState, type ReactNode } from "react"
-import { isPromptToolsJobKey } from "@/components/studio/slices/helpers"
+import { isPromptToolsJob } from "@/lib/catalog-install"
 import { useStudioStore } from "@/components/studio/store"
 import { ToolSurface } from "@/components/tools/tool-shell"
 import { Button } from "@/components/ui/button"
@@ -55,7 +55,7 @@ function jobPct(job: DownloadJobView): number | null {
 function lastFailedPromptToolsJob(
   history: DownloadJobView[]
 ): DownloadJobView | null {
-  const last = history.find((j) => isPromptToolsJobKey(j.jobKey))
+  const last = history.find(isPromptToolsJob)
   return last?.status === "error" ? last : null
 }
 
@@ -63,10 +63,10 @@ function findPromptToolsJob(
   active: DownloadJobView | null,
   queued: DownloadJobView[]
 ): { job: DownloadJobView; place: "active" | "queued" } | null {
-  if (active && isPromptToolsJobKey(active.jobKey)) {
+  if (active && isPromptToolsJob(active)) {
     return { job: active, place: "active" }
   }
-  const q = queued.find((j) => isPromptToolsJobKey(j.jobKey))
+  const q = queued.find(isPromptToolsJob)
   if (q) return { job: q, place: "queued" }
   return null
 }

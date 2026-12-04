@@ -1,25 +1,62 @@
 use crate::db::{DownloadKind, DownloadStatus, DownloadStepKind};
 use crate::providers::ProviderKind;
+use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri_specta::Event;
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+/// One Catalog row to install: what the screens ask `ensure_download` for, and what every
+/// download job records (`download_jobs.spec_json`) and reports back as
+/// `DownloadJobView.spec`. The `kind` tag has the same values as `DownloadKind`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum DownloadSpec {
+    /// An Official or user Blueprint's models and custom nodes, by its list id.
     #[serde(rename = "blueprint")]
     Blueprint { id: String },
+    /// One arch variant of a LoRA pack.
     #[serde(rename = "lora")]
     Lora {
         id: String,
         arch: crate::recipe::RecipeArch,
     },
+    /// An upscale model by catalog id, or an upscale custom node (`usdu`, `supir`).
     #[serde(rename = "upscale")]
     Upscale { id: String },
+    /// The Prompt Tools model, asked for by any of its tool provider ids.
     #[serde(rename = "promptTools")]
     PromptTools { provider: String },
+    /// The ComfyUI runtime.
     #[serde(rename = "runtime")]
     Runtime { engine: String },
+}
+
+impl DownloadSpec {
+    /// What a job for this spec installs.
+    pub fn kind(&self) -> DownloadKind {
+        match self {
+            Self::Blueprint { .. } => DownloadKind::Blueprint,
+            Self::Lora { .. } => DownloadKind::Lora,
+            Self::Upscale { .. } => DownloadKind::Upscale,
+            Self::PromptTools { .. } => DownloadKind::PromptTools,
+            Self::Runtime { .. } => DownloadKind::Runtime,
+        }
+    }
+}
+
+/// Stored as its JSON. A spec that doesn't parse is a read error, never a guess.
+impl ToSql for DownloadSpec {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        serde_json::to_string(self)
+            .map(ToSqlOutput::from)
+            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
+    }
+}
+
+impl FromSql for DownloadSpec {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        serde_json::from_str(value.as_str()?).map_err(|e| FromSqlError::Other(Box::new(e)))
+    }
 }
 
 /// How to queue a managed download. There is deliberately no "wait until done" option: a
@@ -69,8 +106,10 @@ pub struct DownloadStepView {
 #[serde(rename_all = "camelCase")]
 pub struct DownloadJobView {
     pub id: String,
-    pub job_key: String,
+    /// The Catalog row this job installs, as it was asked for (aliases already resolved).
+    pub spec: DownloadSpec,
     pub title: String,
+    /// `spec.kind`, kept for the screens that only sort jobs by kind.
     pub kind: DownloadKind,
     pub status: DownloadStatus,
     pub error: Option<String>,

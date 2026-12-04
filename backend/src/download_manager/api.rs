@@ -2,10 +2,9 @@ use super::types::{
     DownloadJobView, DownloadSnapshot, DownloadSpec, DownloadStepView, EnsureOpts, EnsureResult,
     EnsureStatus,
 };
+use crate::blueprints::UninstallSummary;
 use crate::commands::AppState;
-use crate::db::{
-    Db, DownloadJobRow, DownloadKind, DownloadStatus, DownloadStepKind, DownloadStepRow,
-};
+use crate::db::{Db, DownloadJobRow, DownloadStatus, DownloadStepKind, DownloadStepRow};
 use crate::providers::{self, ProviderKind};
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
@@ -14,9 +13,10 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 use tauri_specta::Event;
 
+use super::catalog;
 use super::control::{self, Requested};
-use super::plan::{enqueue_job, is_ready, spec_job_key};
-use super::worker::notify_worker;
+use super::plan::enqueue_job;
+use super::worker::{notify_worker, JobEnd};
 use super::HISTORY_KEEP;
 
 /// Hosts an http step downloads from that take an API key; `None` for any other step.
@@ -25,10 +25,7 @@ fn step_provider(step: &DownloadStepRow) -> Option<ProviderKind> {
         return None;
     }
     let spec: serde_json::Value = serde_json::from_str(&step.spec_json).ok()?;
-    match providers::detect(spec.get("url")?.as_str()?) {
-        ProviderKind::Direct => None,
-        keyed => Some(keyed),
-    }
+    providers::detect(spec.get("url")?.as_str()?)
 }
 
 /// The screens' view of one job, from its row and its steps (in step order).
@@ -66,9 +63,9 @@ fn job_view(job: &DownloadJobRow, steps: Vec<DownloadStepRow>) -> DownloadJobVie
     }
     DownloadJobView {
         id: job.id.clone(),
-        job_key: job.job_key.clone(),
+        spec: job.spec.clone(),
         title: job.title.clone(),
-        kind: job.kind,
+        kind: job.spec.kind(),
         status: job.status,
         error: job.error.clone(),
         created_at: job.created_at,
@@ -212,12 +209,13 @@ pub(crate) fn emit_job_progress(app: &AppHandle, job_id: &str) {
 /// than start a new one.
 ///
 /// # Errors
-/// The library could not be read.
+/// `spec` names no Catalog row, or the library could not be read.
 pub(crate) fn job_unfinished(app: &AppHandle, spec: &DownloadSpec) -> Result<bool, String> {
+    let key = catalog::row(spec)?.key();
     let state = app.state::<AppState>();
     let db = state.db.lock().map_err(|e| e.to_string())?;
     Ok(db
-        .get_download_job_by_key(&spec_job_key(spec))?
+        .get_download_job_by_key(&key)?
         .is_some_and(|job| !job.status.is_finished()))
 }
 
@@ -237,12 +235,17 @@ fn join_unfinished(db: &Db, job_key: &str) -> Result<Option<String>, String> {
 /// Shared ensure: ready → return; else enqueue and return the job at once. A job already
 /// under way for `spec` is joined, and resumed if it was paused. Progress and the outcome
 /// arrive as download-manager events.
+///
+/// # Errors
+/// `spec` names no Catalog row, the row can't be read or planned, or the library could not
+/// be read or written.
 pub fn ensure(
     app: &AppHandle,
     spec: DownloadSpec,
     opts: EnsureOpts,
 ) -> Result<EnsureResult, String> {
-    if !opts.force && is_ready(app, &spec)? {
+    let row = catalog::row(&spec)?;
+    if !opts.force && row.is_ready(app)? {
         return Ok(EnsureResult {
             status: EnsureStatus::Ready,
             job_id: None,
@@ -253,11 +256,11 @@ pub fn ensure(
     let joined = {
         let state = app.state::<AppState>();
         let db = state.db.lock().map_err(|e| e.to_string())?;
-        join_unfinished(&db, &spec_job_key(&spec))?
+        join_unfinished(&db, &row.key())?
     };
     let job_id = match joined {
         Some(id) => id,
-        None => enqueue_job(app, &spec, opts.force)?,
+        None => enqueue_job(app, row.as_ref(), opts.force)?,
     };
 
     // Re-open path when enqueue_job was skipped above but we need to ensure worker wakes.
@@ -312,14 +315,12 @@ pub fn cancel_job(app: &AppHandle, job_id: &str) -> Result<(), String> {
         let db = state.db.lock().map_err(|e| e.to_string())?;
         control::request_cancel(&db, job_id)?
     };
-    // A paused runtime job left the row "installing"; the worker won't see this cancel.
-    if matches!(
-        requested,
-        Requested::Settled {
-            kind: DownloadKind::Runtime
+    // The worker won't see this cancel (e.g. a paused runtime job left its row
+    // "installing"), so the row hears its job ended here.
+    if let Requested::Settled { spec } = requested {
+        if let Ok(row) = catalog::row(&spec) {
+            row.on_end(app, &JobEnd::Cancelled);
         }
-    ) {
-        super::runtime_job::finish(app, super::runtime_job::Outcome::Cancelled);
     }
     notify_worker();
     emit_snapshot(app);
@@ -347,7 +348,15 @@ const UNFINISHED: [DownloadStatus; 3] = [
     DownloadStatus::Paused,
 ];
 
-/// Cancel every unfinished download whose job key `matches` (before its pack is removed),
+/// Remove what the Catalog row `spec` installed that nothing else needs.
+///
+/// # Errors
+/// `spec` names no Catalog row, the row can't be uninstalled, or removal is refused.
+pub fn uninstall(app: &AppHandle, spec: &DownloadSpec) -> Result<UninstallSummary, String> {
+    catalog::row(spec)?.uninstall(app)
+}
+
+/// Cancel every unfinished download whose spec `matches` (before its pack is removed),
 /// then wait up to `wait` for any running one to stop.
 ///
 /// # Errors
@@ -355,7 +364,7 @@ const UNFINISHED: [DownloadStatus; 3] = [
 /// within `wait` (the cancel stays requested, so trying again shortly works).
 pub(crate) fn cancel_matching(
     app: &AppHandle,
-    matches: impl Fn(&str) -> bool,
+    matches: impl Fn(&DownloadSpec) -> bool,
     wait: Duration,
 ) -> Result<(), String> {
     let mut stopping = Vec::new();
@@ -364,7 +373,7 @@ pub(crate) fn cancel_matching(
         let state = app.state::<AppState>();
         let db = state.db.lock().map_err(|e| e.to_string())?;
         for job in db.list_download_jobs_by_status(&UNFINISHED)? {
-            if !matches(&job.job_key) {
+            if !matches(&job.spec) {
                 continue;
             }
             match control::request_cancel(&db, &job.id)? {
@@ -440,7 +449,7 @@ mod tests {
             id: id.into(),
             job_key: format!("blueprint:{id}"),
             title: id.into(),
-            kind: DownloadKind::Blueprint,
+            spec: DownloadSpec::Blueprint { id: id.into() },
             status,
             error: None,
             // Queue order is the order the test adds them in.
@@ -526,6 +535,10 @@ mod tests {
 
         let snap = build_snapshot(&t.db).unwrap();
         assert_eq!(snap.active.as_ref().map(|j| j.id.as_str()), Some("b"));
+        // Each job tells the screens which row it installs, typed.
+        let b = snap.active.as_ref().unwrap();
+        assert_eq!(b.spec, DownloadSpec::Blueprint { id: "b".into() });
+        assert_eq!(b.kind, crate::db::DownloadKind::Blueprint);
         assert_eq!(ids(&snap.paused), ["a", "c"]);
         assert_eq!(ids(&snap.queued), ["d", "e"]);
         let mut history = ids(&snap.history);

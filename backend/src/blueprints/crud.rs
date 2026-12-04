@@ -327,7 +327,7 @@ fn pin_model_url(model: &mut ModelEntry, arch: Option<RecipeArch>) -> Result<(),
 /// Take the resolved filename (always for CivitAI, else only when the entry has no usable
 /// one) and, for CivitAI, the version-pinned download URL.
 fn apply_resolved(model: &mut ModelEntry, resolved: ResolvedModelUrl) {
-    let civitai = matches!(resolved.provider, ProviderKind::CivitAi);
+    let civitai = resolved.provider == Some(ProviderKind::CivitAi);
     if let Some(name) = resolved.filename.filter(|n| !n.is_empty()) {
         if model.filename.trim().is_empty() || !model.filename.contains('.') || civitai {
             model.filename = name;
@@ -396,7 +396,7 @@ mod tests {
 
     fn resolved(provider: ProviderKind, download_url: &str, filename: &str) -> ResolvedModelUrl {
         ResolvedModelUrl {
-            provider,
+            provider: Some(provider),
             source_url: String::new(),
             download_url: download_url.into(),
             filename: Some(filename.into()),

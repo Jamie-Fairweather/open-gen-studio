@@ -1,36 +1,15 @@
 //! OS credential store for provider API tokens (Windows Credential Manager, etc.).
 
+use crate::providers::ProviderKind;
 use keyring::Entry;
-use serde::{Deserialize, Serialize};
-use specta::Type;
 
 const SERVICE: &str = "Open Gen Studio";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub enum TokenProvider {
-    HuggingFace,
-    CivitAi,
+fn entry(provider: ProviderKind) -> Result<Entry, String> {
+    Entry::new(SERVICE, provider.token_setting()).map_err(|e| e.to_string())
 }
 
-impl TokenProvider {
-    pub fn entry_name(self) -> &'static str {
-        match self {
-            Self::HuggingFace => "huggingface_token",
-            Self::CivitAi => "civitai_api_key",
-        }
-    }
-
-    pub fn setting_key(self) -> &'static str {
-        self.entry_name()
-    }
-}
-
-fn entry(provider: TokenProvider) -> Result<Entry, String> {
-    Entry::new(SERVICE, provider.entry_name()).map_err(|e| e.to_string())
-}
-
-pub fn get(provider: TokenProvider) -> Result<Option<String>, String> {
+pub fn get(provider: ProviderKind) -> Result<Option<String>, String> {
     match entry(provider)?.get_password() {
         Ok(password) => {
             let trimmed = password.trim().to_string();
@@ -46,7 +25,7 @@ pub fn get(provider: TokenProvider) -> Result<Option<String>, String> {
 }
 
 /// Store a token; empty/whitespace clears the entry.
-pub fn set(provider: TokenProvider, value: &str) -> Result<(), String> {
+pub fn set(provider: ProviderKind, value: &str) -> Result<(), String> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
         return delete(provider);
@@ -56,7 +35,7 @@ pub fn set(provider: TokenProvider, value: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-pub fn delete(provider: TokenProvider) -> Result<(), String> {
+pub fn delete(provider: ProviderKind) -> Result<(), String> {
     match entry(provider)?.delete_credential() {
         Ok(()) => Ok(()),
         Err(keyring::Error::NoEntry) => Ok(()),

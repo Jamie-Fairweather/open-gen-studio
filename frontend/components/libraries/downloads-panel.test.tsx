@@ -7,7 +7,7 @@ import { DownloadsPanel } from "./downloads-panel"
 function job(partial: Partial<DownloadJobView> = {}): DownloadJobView {
   return {
     id: "j1",
-    jobKey: "blueprint:x",
+    spec: { kind: "blueprint", id: "x" },
     title: "BP",
     kind: "blueprint",
     status: "running",

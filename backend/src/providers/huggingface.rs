@@ -6,7 +6,6 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
 
 pub const SETTING_HF_TOKEN: &str = "huggingface_token";
 
@@ -72,7 +71,7 @@ pub fn auth_header() -> Option<String> {
 pub fn resolve(url: &str) -> Result<ResolvedModelUrl, String> {
     let download_url = file_link(url);
     Ok(ResolvedModelUrl {
-        provider: ProviderKind::HuggingFace,
+        provider: Some(ProviderKind::HuggingFace),
         source_url: url.to_string(),
         filename: super::filename_from_url_path(&download_url),
         requires_auth: gated(&download_url).unwrap_or(false),
@@ -253,7 +252,7 @@ pub fn access(url: &str) -> HfAccess {
     let Some(auth) = auth_header() else {
         return HfAccess::NoToken;
     };
-    let Ok(client) = super::check_client(reqwest::redirect::Policy::none()) else {
+    let Ok(client) = super::http::client(super::http::ClientUse::CheckNoRedirect) else {
         return HfAccess::Unknown;
     };
     match client
@@ -292,12 +291,7 @@ fn access_from_reply(status: reqwest::StatusCode, error_code: Option<&str>) -> H
 /// The anonymous HEAD check. `None` when it gave no answer: no connection, a timeout, a
 /// server error or a rate limit.
 fn probe_gated_uncached(url: &str) -> Option<bool> {
-    let client = reqwest::blocking::Client::builder()
-        .redirect(reqwest::redirect::Policy::limited(10))
-        .user_agent(super::USER_AGENT)
-        .timeout(Duration::from_secs(30))
-        .build()
-        .ok()?;
+    let client = super::http::client(super::http::ClientUse::Probe).ok()?;
     let res = client.head(url).send().ok()?;
     let error_code = res
         .headers()

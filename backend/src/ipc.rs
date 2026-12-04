@@ -177,7 +177,14 @@ pub struct PromptToolsProgress {
     pub filename: Option<String>,
 }
 
-/// `gallery://updated` payload: a gallery row that was added or rewritten.
+/// `gallery://added` payload: a gallery row a generate just saved. It belongs at the top of
+/// the gallery whatever the gallery is filtered to, so the stage can show it.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+#[tauri_specta(event_name = "gallery://added")]
+pub struct GalleryAdded(pub GalleryItem);
+
+/// `gallery://updated` payload: a gallery row that was rewritten (e.g. its thumbnail was
+/// made). Only patches a row the screen already lists, never adds one.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 #[tauri_specta(event_name = "gallery://updated")]
 pub struct GalleryUpdated(pub GalleryItem);
@@ -409,6 +416,18 @@ pub struct GalleryPage {
     pub items: Vec<crate::db::GalleryItem>,
     /// Pass back as `before` for the next page; `None` on the last page.
     pub next: Option<PageCursor>,
+}
+
+/// What `export_gallery_items` copied into the folder the user picked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GalleryExport {
+    /// The folder the images were copied into.
+    pub folder: String,
+    /// Images copied.
+    pub exported: u32,
+    /// Images that could not be copied (missing, or outside the gallery folder), with why.
+    pub failed: Vec<String>,
 }
 
 /// First line of the consts appended after the Specta output; everything from here is ours.

@@ -1,10 +1,9 @@
 use super::state::AppState;
 use super::util::run_blocking;
 use crate::blueprints::{open_path_in_os, path_for_asset_protocol};
-use crate::db::{GalleryItem, PageCursor};
+use crate::db::{GalleryBlueprint, GalleryFilter, GalleryItem, PageCursor};
 use crate::generate;
-use crate::ipc::GalleryPage;
-use crate::ipc::{GalleryDeleted, GalleryUpdated};
+use crate::ipc::{GalleryDeleted, GalleryExport, GalleryPage, GalleryUpdated};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -68,14 +67,16 @@ fn repair_stale_gallery_paths(app: &AppHandle, items: &mut [GalleryItem]) -> Res
 /// Rows a gallery page holds when the caller does not ask for a size.
 const GALLERY_PAGE: u32 = 200;
 
-/// One page of the gallery, newest first. `before` is the previous page's `next`;
-/// `None` starts at the newest image. Thumbnails are backfilled for this page only.
+/// One page of the gallery images `filter` keeps (all of them when `None`), newest
+/// first. `before` is the previous page's `next`, from the same filter; `None` starts
+/// at the newest image. Thumbnails are backfilled for this page only.
 #[tauri::command]
 #[specta::specta]
 pub async fn list_gallery(
     app: AppHandle,
     before: Option<PageCursor>,
     limit: Option<u32>,
+    filter: Option<GalleryFilter>,
 ) -> Result<GalleryPage, String> {
     run_blocking(move || {
         list_gallery_items(
@@ -83,6 +84,7 @@ pub async fn list_gallery(
             &app.state::<AppState>(),
             before,
             limit.unwrap_or(GALLERY_PAGE),
+            &filter.unwrap_or_default(),
         )
     })
     .await
@@ -93,10 +95,11 @@ fn list_gallery_items(
     state: &AppState,
     before: Option<PageCursor>,
     limit: u32,
+    filter: &GalleryFilter,
 ) -> Result<GalleryPage, String> {
     let (mut items, next) = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
-        db.list_gallery_page(before, limit)?
+        db.list_gallery_page(before, limit, filter)?
     };
     let _ = repair_stale_gallery_paths(app, &mut items);
     // Return DB rows immediately; decode/migrate thumbs off the critical path.
@@ -218,31 +221,183 @@ fn remove_gallery_files_with(
     remove_empty_gallery_folder(&path, item.job_id.as_deref(), roots);
 }
 
+/// Delete the gallery images in `ids` (one, or a whole selection). Each image goes to
+/// the OS Recycle Bin / Trash; ids that are already gone are skipped.
 #[tauri::command]
 #[specta::specta]
-pub fn delete_gallery_item(
+pub fn delete_gallery_items(
     app: AppHandle,
     state: State<'_, AppState>,
-    id: String,
+    ids: Vec<String>,
 ) -> Result<(), String> {
     let roots = gallery_file_roots(&app)?;
-    // One transaction: the image row, plus its job's history row once the job
-    // has no images left (see `Db::delete_gallery_item`).
-    let item = {
+    // One transaction: the image rows, plus each job's history row once the job
+    // has no images left (see `Db::delete_gallery_items`).
+    let items = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
-        db.delete_gallery_item(&id)?
+        db.delete_gallery_items(&ids)?
     };
-    if let Some(item) = item {
-        if item.job_id.is_some() {
-            // The job's history entry lists its images, so it changed either way.
-            crate::gpu_jobs::emit_history_changed(&app);
-        }
-        // Notify UI before disk I/O so deletes feel instant.
-        let _ = GalleryDeleted(id).emit(&app);
-        std::thread::spawn(move || remove_gallery_files(&item, &roots));
+    if items.is_empty() {
+        return Ok(());
     }
+    if items.iter().any(|item| item.job_id.is_some()) {
+        // A job's history entry lists its images, so it changed either way.
+        crate::gpu_jobs::emit_history_changed(&app);
+    }
+    // Notify UI before disk I/O so deletes feel instant.
+    for item in &items {
+        let _ = GalleryDeleted(item.id.clone()).emit(&app);
+    }
+    std::thread::spawn(move || {
+        for item in &items {
+            remove_gallery_files(item, &roots);
+        }
+    });
     Ok(())
 }
+
+/// Star (or unstar) the gallery images in `ids`. Runs on the main thread, in call
+/// order, so quick toggles of one image land in the order they were made.
+#[tauri::command]
+#[specta::specta]
+pub fn set_gallery_favorite(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+    favorite: bool,
+) -> Result<(), String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.set_gallery_favorite(&ids, favorite)?;
+    Ok(())
+}
+
+/// The Blueprints the gallery holds images from, for its Blueprint filter. Includes
+/// Blueprints that are no longer installed.
+#[tauri::command]
+#[specta::specta]
+pub async fn list_gallery_blueprints(app: AppHandle) -> Result<Vec<GalleryBlueprint>, String> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.list_gallery_blueprints()
+    })
+    .await
+}
+
+/// Copy the gallery images in `ids` (full resolution, as saved) into a folder the user
+/// picks. `None` when the picker is cancelled. Nothing in that folder is overwritten: a
+/// name already there gets ` (2)`, ` (3)` … added.
+#[tauri::command]
+#[specta::specta]
+pub async fn export_gallery_items(
+    app: AppHandle,
+    ids: Vec<String>,
+) -> Result<Option<GalleryExport>, String> {
+    run_blocking(move || {
+        let Some(folder) = pick_export_folder(&app)? else {
+            return Ok(None);
+        };
+        export_to(&app, &app.state::<AppState>(), &ids, &folder).map(Some)
+    })
+    .await
+}
+
+/// Show the folder picker on the main thread (where native dialogs belong) and wait for
+/// the answer. Call it from a worker thread, never the main one.
+fn pick_export_folder(app: &AppHandle) -> Result<Option<PathBuf>, String> {
+    let start = app.path().picture_dir().ok();
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        let mut dialog = rfd::FileDialog::new().set_title("Export images to");
+        if let Some(dir) = start {
+            dialog = dialog.set_directory(dir);
+        }
+        let _ = tx.send(dialog.pick_folder());
+    })
+    .map_err(|e| e.to_string())?;
+    rx.recv().map_err(|e| e.to_string())
+}
+
+fn export_to(
+    app: &AppHandle,
+    state: &AppState,
+    ids: &[String],
+    folder: &Path,
+) -> Result<GalleryExport, String> {
+    let items: Vec<(String, Option<GalleryItem>)> = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        ids.iter()
+            .map(|id| Ok((id.clone(), db.get_gallery_item(id)?)))
+            .collect::<Result<_, String>>()?
+    };
+    let mut exported = 0;
+    let mut failed = Vec::new();
+    for (id, item) in items {
+        let copied = item
+            .ok_or_else(|| format!("gallery item not found: {id}"))
+            .and_then(|item| ensure_under_gallery(app, Path::new(&item.path)))
+            .and_then(|src| copy_without_overwrite(&src, folder).map_err(|e| e.to_string()));
+        match copied {
+            Ok(_) => exported += 1,
+            Err(e) => failed.push(e),
+        }
+    }
+    Ok(GalleryExport {
+        folder: folder.to_string_lossy().into_owned(),
+        exported,
+        failed,
+    })
+}
+
+/// Copy `src` into `folder` under its own name, or `name (2).ext`, `name (3).ext` … when
+/// that is taken. The new file is created exclusively, so an existing file is never
+/// overwritten, even one that appears mid-export. Returns where the copy went.
+fn copy_without_overwrite(src: &Path, folder: &Path) -> std::io::Result<PathBuf> {
+    let name = src
+        .file_name()
+        .ok_or_else(|| std::io::Error::other(format!("not a file: {}", src.display())))?;
+    let stem = Path::new(name)
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let ext = Path::new(name)
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    let mut source = fs::File::open(src)?;
+    for n in 1..=COPY_NAME_TRIES {
+        let dest = if n == 1 {
+            folder.join(name)
+        } else {
+            folder.join(format!("{stem} ({n}){ext}"))
+        };
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&dest)
+        {
+            Ok(mut out) => {
+                if let Err(e) = std::io::copy(&mut source, &mut out) {
+                    drop(out);
+                    let _ = fs::remove_file(&dest);
+                    return Err(e);
+                }
+                return Ok(dest);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        format!(
+            "too many copies of {} in the folder",
+            name.to_string_lossy()
+        ),
+    ))
+}
+
+/// How many `name (n)` copies [`copy_without_overwrite`] tries before giving up.
+const COPY_NAME_TRIES: u32 = 10_000;
 
 /// Reveal a gallery file in the OS file manager, or open the gallery folder.
 #[tauri::command]
@@ -334,6 +489,7 @@ mod tests {
             thumbnail_path: Some(thumb.to_string_lossy().into_owned()),
             metadata_json: "{}".into(),
             created_at: 0,
+            favorite: false,
         }
     }
 
@@ -426,6 +582,7 @@ mod tests {
             thumbnail_path: Some(day.join("gone.thumb.jpg").to_string_lossy().into_owned()),
             metadata_json: "{}".into(),
             created_at: 0,
+            favorite: false,
         };
 
         remove_gallery_files_with(&item, &roots, |_| Ok(()));
@@ -454,6 +611,7 @@ mod tests {
             thumbnail_path: None,
             metadata_json: "{}".into(),
             created_at: 0,
+            favorite: false,
         };
         let trashed = RefCell::new(Vec::new());
 
@@ -470,6 +628,56 @@ mod tests {
         assert!(!inside_roots(&roots[0], &roots));
         assert!(inside_roots(&roots[0].join("2026-12-04"), &roots));
         assert!(!inside_roots(&roots[0].join("missing.png"), &roots));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn export_copies_never_overwrite_what_is_in_the_folder() {
+        let (dir, roots) = temp_data_dir();
+        let src = roots[0].join("2026-12-04").join("img.png");
+        fs::write(&src, b"new").unwrap();
+        let out = dir.join("export");
+        fs::create_dir_all(&out).unwrap();
+        fs::write(out.join("img.png"), b"theirs").unwrap();
+
+        let second = copy_without_overwrite(&src, &out).unwrap();
+        let third = copy_without_overwrite(&src, &out).unwrap();
+
+        assert_eq!(second, out.join("img (2).png"));
+        assert_eq!(third, out.join("img (3).png"));
+        assert_eq!(fs::read(out.join("img.png")).unwrap(), b"theirs");
+        assert_eq!(fs::read(&second).unwrap(), b"new");
+        assert_eq!(fs::read(&src).unwrap(), b"new", "the gallery copy stays");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn export_keeps_the_saved_name_and_handles_no_extension() {
+        let (dir, roots) = temp_data_dir();
+        let png = roots[0].join("2026-12-04").join("castle.png");
+        let bare = roots[0].join("2026-12-04").join("render");
+        fs::write(&png, b"png").unwrap();
+        fs::write(&bare, b"raw").unwrap();
+        let out = dir.join("export");
+        fs::create_dir_all(&out).unwrap();
+
+        assert_eq!(
+            copy_without_overwrite(&png, &out).unwrap(),
+            out.join("castle.png")
+        );
+        assert_eq!(
+            copy_without_overwrite(&bare, &out).unwrap(),
+            out.join("render")
+        );
+        assert_eq!(
+            copy_without_overwrite(&bare, &out).unwrap(),
+            out.join("render (2)")
+        );
+        assert!(copy_without_overwrite(&dir.join("missing.png"), &out).is_err());
+        assert!(
+            !out.join("missing.png").exists(),
+            "a failed copy leaves no file"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

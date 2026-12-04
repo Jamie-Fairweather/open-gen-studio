@@ -983,7 +983,7 @@ describe("startup session hand-off", () => {
     expect(s.followLive).toBe(false)
     expect(s.gallery.map((g) => g.id)).toEqual(["new", "old"])
     expect(s.galleryNext).toBeNull()
-    expect(host.listGallery).toHaveBeenLastCalledWith(older)
+    expect(host.listGallery).toHaveBeenLastCalledWith(older, 200, null)
   })
 
   it("leaves a pick the user made while an older saved image was loading", async () => {

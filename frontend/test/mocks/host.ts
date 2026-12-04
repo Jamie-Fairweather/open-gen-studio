@@ -176,7 +176,10 @@ function defaultImpls() {
     removeAllAppData: async () => {},
     galleryItemCategory: (item: { path: string }) =>
       item.path.includes("video") ? ("video" as const) : ("image" as const),
-    deleteGalleryItem: async () => {},
+    deleteGalleryItems: async () => {},
+    setGalleryFavorite: async () => {},
+    listGalleryBlueprints: async () => [],
+    exportGalleryItems: async () => null,
     revealGalleryItem: async () => "",
     copyGalleryImageToClipboard: async () => {},
     deleteUserLora: async () => ({
@@ -190,6 +193,7 @@ function defaultImpls() {
     onDownloadManager: unlisten,
     onDownloadProgress: unlisten,
     onJobsUpdated: unlisten,
+    onGalleryAdded: unlisten,
     onGalleryUpdated: unlisten,
     onGalleryDeleted: unlisten,
     onJobProgress: unlisten,

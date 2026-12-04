@@ -136,6 +136,7 @@ function img(id: string, jobId: string) {
     thumbnailPath: null,
     metadataJson: "{}",
     createdAt: 0,
+    favorite: false,
   }
 }
 

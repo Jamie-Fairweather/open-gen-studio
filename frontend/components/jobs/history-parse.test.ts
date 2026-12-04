@@ -29,6 +29,7 @@ describe("parseHistoryItem", () => {
         values: { width: 512, height: 512, seed: 9 },
       }),
       createdAt: 0,
+      favorite: false,
     }
     const first = parseHistoryItem(item({ galleryItems: [thumb] }))
     expect(first).toMatchObject({
@@ -125,6 +126,7 @@ describe("parseHistoryItem", () => {
               values: { width: 0, height: 512, seed: "" },
             }),
             createdAt: 0,
+            favorite: false,
           },
         ],
       })
@@ -144,6 +146,7 @@ describe("parseHistoryItem", () => {
             thumbnailPath: null,
             metadataJson: JSON.stringify({ values: { width: 64, height: 64 } }),
             createdAt: 0,
+            favorite: false,
           },
         ],
       })
@@ -212,6 +215,7 @@ describe("parseHistoryItem", () => {
               thumbnailPath: null,
               metadataJson: "{",
               createdAt: 0,
+              favorite: false,
             },
           ],
         })

@@ -91,6 +91,7 @@ describe("HistoryRow", () => {
         values: { width: 1, height: 1, seed: 2 },
       }),
       createdAt: 0,
+      favorite: false,
     }
     render(
       <HistoryRow
@@ -210,6 +211,7 @@ describe("HistoryDetail", () => {
         values: { width: 512, height: 512, seed: 9 },
       }),
       createdAt: 0,
+      favorite: false,
     }
     parseGalleryRecipe.mockReturnValue(
       makeGalleryRecipe({ values: { seed: 9 } })
@@ -323,6 +325,7 @@ describe("HistoryDetail", () => {
               thumbnailPath: null,
               metadataJson: JSON.stringify({ values: { width: 1, height: 1 } }),
               createdAt: 0,
+              favorite: false,
             },
           ],
         })}
@@ -377,6 +380,7 @@ describe("HistoryDetail", () => {
               thumbnailPath: null,
               metadataJson: "{}",
               createdAt: 0,
+              favorite: false,
             },
           ],
         })}
@@ -400,6 +404,7 @@ describe("HistoryDetail", () => {
               thumbnailPath: null,
               metadataJson: JSON.stringify({ prompt: "only copy" }),
               createdAt: 0,
+              favorite: false,
             },
           ],
         })}

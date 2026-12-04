@@ -173,9 +173,64 @@ const V8: &str = r#"
     DELETE FROM download_jobs WHERE spec_json = '';
 "#;
 
+/// `user_version` 9: gallery search, favourites and filters, each answered from an index.
+///
+/// - `favorite`: starred by the user; a partial index keeps "favourites only" ordered.
+/// - `blueprint_id` / `prompt`: read out of `metadata_json` by generated columns, so they
+///   can never drift from the JSON (`prompt` falls back to `values.prompt`, as the screens
+///   read it). Rows whose JSON is broken get no Blueprint and an empty prompt.
+/// - `gallery_search`: an FTS5 index over `prompt`, keyed by the gallery row's `rowid`
+///   (nothing renumbers rowids: the app never runs `VACUUM`). The triggers keep it in step
+///   with every insert, delete and metadata rewrite; `rebuild` indexes the rows already there.
+const V9: &str = r#"
+    ALTER TABLE gallery_items ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE gallery_items ADD COLUMN blueprint_id TEXT GENERATED ALWAYS AS (
+      CASE WHEN json_valid(metadata_json) THEN
+        CASE json_type(metadata_json, '$.blueprintId')
+          WHEN 'text' THEN nullif(json_extract(metadata_json, '$.blueprintId'), '')
+        END
+      END
+    ) VIRTUAL;
+    ALTER TABLE gallery_items ADD COLUMN prompt TEXT GENERATED ALWAYS AS (
+      CASE WHEN json_valid(metadata_json) THEN coalesce(
+        CASE json_type(metadata_json, '$.prompt')
+          WHEN 'text' THEN json_extract(metadata_json, '$.prompt')
+        END,
+        CASE json_type(metadata_json, '$.values.prompt')
+          WHEN 'text' THEN json_extract(metadata_json, '$.values.prompt')
+        END,
+        '')
+      ELSE '' END
+    ) VIRTUAL;
+
+    CREATE INDEX gallery_items_blueprint_idx ON gallery_items(blueprint_id, created_at);
+    CREATE INDEX gallery_items_favorite_idx ON gallery_items(created_at) WHERE favorite = 1;
+
+    CREATE VIRTUAL TABLE gallery_search USING fts5(
+      prompt,
+      content = 'gallery_items',
+      content_rowid = 'rowid',
+      tokenize = 'unicode61 remove_diacritics 2'
+    );
+    INSERT INTO gallery_search (gallery_search) VALUES ('rebuild');
+
+    CREATE TRIGGER gallery_search_insert AFTER INSERT ON gallery_items BEGIN
+      INSERT INTO gallery_search (rowid, prompt) VALUES (new.rowid, new.prompt);
+    END;
+    CREATE TRIGGER gallery_search_delete AFTER DELETE ON gallery_items BEGIN
+      INSERT INTO gallery_search (gallery_search, rowid, prompt)
+        VALUES ('delete', old.rowid, old.prompt);
+    END;
+    CREATE TRIGGER gallery_search_update AFTER UPDATE OF metadata_json ON gallery_items BEGIN
+      INSERT INTO gallery_search (gallery_search, rowid, prompt)
+        VALUES ('delete', old.rowid, old.prompt);
+      INSERT INTO gallery_search (rowid, prompt) VALUES (new.rowid, new.prompt);
+    END;
+"#;
+
 /// Every schema step in order: entry `i` upgrades `user_version` `i` to `i + 1`.
 /// Append new steps; never edit or reorder shipped ones.
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8];
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9];
 
 impl Db {
     pub(super) fn migrate(&self) -> Result<(), String> {
@@ -420,6 +475,53 @@ mod tests {
             .query_row("SELECT count(*) FROM download_steps", [], |row| row.get(0))
             .unwrap();
         assert_eq!(steps, 6);
+    }
+
+    #[test]
+    fn upgrade_to_v9_indexes_the_images_already_saved() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_migrations(&conn, &MIGRATIONS[..8]).unwrap();
+        let rows = [
+            ("a", r#"{"prompt":"Golden retriever","blueprintId":"flux"}"#),
+            ("b", r#"{"values":{"prompt":"golden hour"}}"#),
+            ("c", "not json"),
+        ];
+        for (id, meta) in rows {
+            conn.execute(
+                "INSERT INTO gallery_items (id, path, metadata_json, created_at)
+                 VALUES (?1, 'x.png', ?2, 0)",
+                [id, meta],
+            )
+            .unwrap();
+        }
+
+        run_migrations(&conn, MIGRATIONS).unwrap();
+
+        let found = |sql: &str| -> Vec<String> {
+            let mut stmt = conn.prepare(sql).unwrap();
+            let mut ids: Vec<String> = stmt
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            ids.sort();
+            ids
+        };
+        assert_eq!(
+            found(
+                "SELECT id FROM gallery_items WHERE rowid IN
+                   (SELECT rowid FROM gallery_search WHERE gallery_search MATCH 'gold*')"
+            ),
+            vec!["a", "b"]
+        );
+        assert_eq!(
+            found("SELECT id FROM gallery_items WHERE blueprint_id = 'flux'"),
+            vec!["a"]
+        );
+        assert_eq!(
+            found("SELECT id FROM gallery_items WHERE favorite = 0"),
+            vec!["a", "b", "c"]
+        );
     }
 
     #[test]

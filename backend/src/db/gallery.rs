@@ -1,8 +1,15 @@
+use rusqlite::types::Value;
 use rusqlite::{params, params_from_iter, OptionalExtension, Row};
 
-use super::{finish_page, now_secs, page_fetch, Db, GalleryItem, PageCursor};
+use super::{
+    finish_page, now_secs, page_fetch, Db, GalleryBlueprint, GalleryFilter, GalleryItem, PageCursor,
+};
 
-const GALLERY_COLUMNS: &str = "id, job_id, path, thumbnail_path, metadata_json, created_at";
+const GALLERY_COLUMNS: &str =
+    "id, job_id, path, thumbnail_path, metadata_json, created_at, favorite";
+
+/// Ids bound per `IN (...)` list: well under SQLite's bound-parameter limit.
+const ID_CHUNK: usize = 500;
 
 fn gallery_from_row(row: &Row<'_>) -> rusqlite::Result<GalleryItem> {
     Ok(GalleryItem {
@@ -12,17 +19,76 @@ fn gallery_from_row(row: &Row<'_>) -> rusqlite::Result<GalleryItem> {
         thumbnail_path: row.get(3)?,
         metadata_json: row.get(4)?,
         created_at: row.get(5)?,
+        favorite: row.get(6)?,
     })
 }
 
-/// A gallery row plus its page cursor; the query selects `rowid` as column 6.
+/// A gallery row plus its page cursor; the query selects `rowid` as column 7.
 fn gallery_page_row(row: &Row<'_>) -> rusqlite::Result<(GalleryItem, PageCursor)> {
     let item = gallery_from_row(row)?;
     let cursor = PageCursor {
         at: item.created_at,
-        seq: row.get(6)?,
+        seq: row.get(7)?,
     };
     Ok((item, cursor))
+}
+
+/// The FTS5 query for a gallery search box: every word must start a word of the prompt,
+/// in any order. Each word is quoted, so FTS syntax (`AND`, `NOT`, `-`, `:` …) is matched
+/// as text, never run. `None` when nothing searchable was typed (blank, or only symbols).
+fn prompt_match(query: &str) -> Option<String> {
+    let terms: Vec<String> = query
+        .split_whitespace()
+        .filter(|word| word.chars().any(char::is_alphanumeric))
+        .map(|word| format!("\"{}\"*", word.replace('"', "\"\"")))
+        .collect();
+    (!terms.is_empty()).then(|| terms.join(" "))
+}
+
+/// The SQL for one gallery page and its bound values (the last is the row limit). Every
+/// clause is answered from an index (see migration V9); `favorite = 1` is a literal so
+/// the partial favourites index applies.
+fn gallery_page_query(
+    before: Option<PageCursor>,
+    limit: u32,
+    filter: &GalleryFilter,
+) -> (String, Vec<Value>) {
+    let mut clauses: Vec<&str> = Vec::new();
+    let mut args: Vec<Value> = Vec::new();
+    if let Some(c) = before {
+        clauses.push("(created_at, rowid) < (?, ?)");
+        args.extend([Value::Integer(c.at), Value::Integer(c.seq)]);
+    }
+    if filter.favorites_only {
+        clauses.push("favorite = 1");
+    }
+    if let Some(id) = filter.blueprint_id.as_deref().filter(|id| !id.is_empty()) {
+        clauses.push("blueprint_id = ?");
+        args.push(Value::Text(id.to_string()));
+    }
+    if let Some(since) = filter.since {
+        clauses.push("created_at >= ?");
+        args.push(Value::Integer(since));
+    }
+    if let Some(until) = filter.until {
+        clauses.push("created_at < ?");
+        args.push(Value::Integer(until));
+    }
+    if let Some(m) = filter.query.as_deref().and_then(prompt_match) {
+        clauses.push("rowid IN (SELECT rowid FROM gallery_search WHERE gallery_search MATCH ?)");
+        args.push(Value::Text(m));
+    }
+    let filter_sql = if clauses.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {}", clauses.join(" AND "))
+    };
+    args.push(Value::Integer(page_fetch(limit)));
+    let sql = format!(
+        "SELECT {GALLERY_COLUMNS}, rowid FROM gallery_items {filter_sql}
+         ORDER BY created_at DESC, rowid DESC LIMIT ?"
+    );
+    (sql, args)
 }
 
 impl Db {
@@ -39,40 +105,90 @@ impl Db {
             .map_err(|e| e.to_string())
     }
 
-    /// One page of the gallery, newest first (rows from the same second: last written
-    /// first). `before` is the previous page's `next` cursor; `None` starts at the newest
-    /// row. Returns the rows and where the following page starts (`None` on the last page).
+    /// One page of the gallery rows `filter` keeps, newest first (rows from the same
+    /// second: last written first). `before` is the previous page's `next` cursor, from
+    /// the same filter; `None` starts at the newest row. Returns the rows and where the
+    /// following page starts (`None` on the last page).
     pub fn list_gallery_page(
         &self,
         before: Option<PageCursor>,
         limit: u32,
+        filter: &GalleryFilter,
     ) -> Result<(Vec<GalleryItem>, Option<PageCursor>), String> {
-        let order = "ORDER BY created_at DESC, rowid DESC";
-        let fetch = page_fetch(limit);
-        let rows = match before {
-            Some(c) => {
-                let sql = format!(
-                    "SELECT {GALLERY_COLUMNS}, rowid FROM gallery_items
-                     WHERE (created_at, rowid) < (?1, ?2) {order} LIMIT ?3"
-                );
-                let mut stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
-                let rows = stmt
-                    .query_map(params![c.at, c.seq, fetch], gallery_page_row)
-                    .map_err(|e| e.to_string())?;
-                rows.collect::<Result<Vec<_>, _>>()
-            }
-            None => {
-                let sql =
-                    format!("SELECT {GALLERY_COLUMNS}, rowid FROM gallery_items {order} LIMIT ?1");
-                let mut stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
-                let rows = stmt
-                    .query_map(params![fetch], gallery_page_row)
-                    .map_err(|e| e.to_string())?;
-                rows.collect::<Result<Vec<_>, _>>()
-            }
-        }
-        .map_err(|e| e.to_string())?;
+        let (sql, args) = gallery_page_query(before, limit, filter);
+        let mut stmt = self.conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params_from_iter(args), gallery_page_row)
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
         Ok(finish_page(rows, limit))
+    }
+
+    /// Every Blueprint the gallery holds images from, with the name and category saved on
+    /// its newest image, sorted by name. Read from the `blueprint_id` index.
+    pub fn list_gallery_blueprints(&self) -> Result<Vec<GalleryBlueprint>, String> {
+        // With `max()`, SQLite reads the other columns from the row holding the max.
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT blueprint_id,
+                   CASE json_type(metadata_json, '$.blueprintName')
+                     WHEN 'text' THEN json_extract(metadata_json, '$.blueprintName') END,
+                   CASE json_type(metadata_json, '$.category')
+                     WHEN 'text' THEN json_extract(metadata_json, '$.category') END,
+                   max(created_at),
+                   count(*)
+                 FROM gallery_items
+                 WHERE blueprint_id IS NOT NULL
+                 GROUP BY blueprint_id",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                let id: String = row.get(0)?;
+                let name: Option<String> = row.get(1)?;
+                Ok(GalleryBlueprint {
+                    name: name
+                        .filter(|n| !n.trim().is_empty())
+                        .unwrap_or_else(|| id.clone()),
+                    id,
+                    category: row.get(2)?,
+                    count: row.get(4)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = rows
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        out.sort_by_cached_key(|bp| (bp.name.to_lowercase(), bp.id.clone()));
+        Ok(out)
+    }
+
+    /// Star (or unstar) the rows in `ids`, in one transaction. Ids that no longer exist
+    /// are skipped. Returns how many rows changed.
+    pub fn set_gallery_favorite(&self, ids: &[String], favorite: bool) -> Result<usize, String> {
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .map_err(|e| e.to_string())?;
+        let mut changed = 0;
+        for chunk in ids.chunks(ID_CHUNK) {
+            let marks = vec!["?"; chunk.len()].join(", ");
+            let args = std::iter::once(Value::Integer(i64::from(favorite)))
+                .chain(chunk.iter().map(|id| Value::Text(id.clone())));
+            changed += tx
+                .execute(
+                    &format!(
+                        "UPDATE gallery_items SET favorite = ?
+                         WHERE id IN ({marks}) AND favorite != ?1"
+                    ),
+                    params_from_iter(args),
+                )
+                .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(changed)
     }
 
     pub fn add_gallery_item(
@@ -98,6 +214,7 @@ impl Db {
             thumbnail_path: thumbnail_path.map(str::to_string),
             metadata_json: metadata_json.into(),
             created_at: ts,
+            favorite: false,
         })
     }
 
@@ -112,23 +229,33 @@ impl Db {
             .map_err(|e| e.to_string())
     }
 
-    /// Delete one gallery row in a single transaction.
+    /// Delete the gallery rows in `ids`, all in one transaction.
     ///
-    /// The linked job's history row goes too, but only when the job is finished
-    /// and no other gallery row still points at it: deleting one image of a batch
-    /// keeps the job until its last image is gone. Returns `None` when the row
-    /// did not exist.
-    pub fn delete_gallery_item(&self, id: &str) -> Result<Option<GalleryItem>, String> {
+    /// A linked job's history row goes too, but only when the job is finished and
+    /// no other gallery row still points at it: deleting some images of a batch
+    /// keeps the job until its last image is gone. Returns the rows that were
+    /// deleted; ids that did not exist are skipped.
+    pub fn delete_gallery_items(&self, ids: &[String]) -> Result<Vec<GalleryItem>, String> {
         let tx = self
             .conn
             .unchecked_transaction()
             .map_err(|e| e.to_string())?;
-        let Some(item) = self.get_gallery_item(id)? else {
-            return Ok(None);
-        };
-        tx.execute("DELETE FROM gallery_items WHERE id = ?1", params![id])
-            .map_err(|e| e.to_string())?;
-        if let Some(job_id) = item.job_id.as_deref() {
+        let mut deleted = Vec::new();
+        for id in ids {
+            let Some(item) = self.get_gallery_item(id)? else {
+                continue;
+            };
+            tx.execute("DELETE FROM gallery_items WHERE id = ?1", params![id])
+                .map_err(|e| e.to_string())?;
+            deleted.push(item);
+        }
+        let mut job_ids: Vec<&str> = deleted
+            .iter()
+            .filter_map(|item| item.job_id.as_deref())
+            .collect();
+        job_ids.sort_unstable();
+        job_ids.dedup();
+        for job_id in job_ids {
             tx.execute(
                 "DELETE FROM jobs
                  WHERE id = ?1
@@ -139,7 +266,7 @@ impl Db {
             .map_err(|e| e.to_string())?;
         }
         tx.commit().map_err(|e| e.to_string())?;
-        Ok(Some(item))
+        Ok(deleted)
     }
 
     pub fn list_gallery_by_job(&self, job_id: &str) -> Result<Vec<GalleryItem>, String> {
@@ -253,7 +380,9 @@ mod tests {
         let mut pages = Vec::new();
         let mut before = None;
         loop {
-            let (items, next) = db.list_gallery_page(before, limit).unwrap();
+            let (items, next) = db
+                .list_gallery_page(before, limit, &GalleryFilter::default())
+                .unwrap();
             pages.push(items.into_iter().map(|i| i.id).collect());
             match next {
                 Some(c) => before = Some(c),
@@ -297,11 +426,15 @@ mod tests {
         set_created(&t.db, &old, 20);
         set_created(&t.db, &older, 10);
 
-        let (first, next) = t.db.list_gallery_page(None, 1).unwrap();
+        let (first, next) =
+            t.db.list_gallery_page(None, 1, &GalleryFilter::default())
+                .unwrap();
         assert_eq!(first[0].id, old);
         // A new image lands while the user scrolls: the next page neither repeats nor skips.
         image(&t.db, None, "new");
-        let (second, next) = t.db.list_gallery_page(next, 1).unwrap();
+        let (second, next) =
+            t.db.list_gallery_page(next, 1, &GalleryFilter::default())
+                .unwrap();
         assert_eq!(second[0].id, older);
         assert!(next.is_none());
     }
@@ -311,10 +444,14 @@ mod tests {
         let t = temp_db();
         image(&t.db, None, "a");
         image(&t.db, None, "b");
-        let (items, next) = t.db.list_gallery_page(None, 0).unwrap();
+        let (items, next) =
+            t.db.list_gallery_page(None, 0, &GalleryFilter::default())
+                .unwrap();
         assert_eq!(items.len(), 1, "a zero limit still returns one row");
         assert!(next.is_some());
-        let (items, _) = t.db.list_gallery_page(None, u32::MAX).unwrap();
+        let (items, _) =
+            t.db.list_gallery_page(None, u32::MAX, &GalleryFilter::default())
+                .unwrap();
         assert_eq!(items.len(), 2);
     }
 
@@ -342,15 +479,21 @@ mod tests {
         assert!(t.db.list_gallery_for_jobs(&[]).unwrap().is_empty());
     }
 
+    fn ids_of(items: Vec<GalleryItem>) -> Vec<String> {
+        items.into_iter().map(|i| i.id).collect()
+    }
+
     #[test]
-    fn delete_gallery_item_keeps_batch_job_until_last_image() {
+    fn delete_gallery_items_keeps_batch_job_until_last_image() {
         let t = temp_db();
         let job_id = job(&t.db, JobStatus::Completed);
         let first = image(&t.db, Some(&job_id), "a");
         let second = image(&t.db, Some(&job_id), "b");
 
-        let deleted = t.db.delete_gallery_item(&first).unwrap().unwrap();
-        assert_eq!(deleted.id, first);
+        let deleted =
+            t.db.delete_gallery_items(std::slice::from_ref(&first))
+                .unwrap();
+        assert_eq!(ids_of(deleted), vec![first.clone()]);
         assert!(
             t.db.get_job(&job_id).unwrap().is_some(),
             "job still has another image"
@@ -358,7 +501,7 @@ mod tests {
         assert!(t.db.get_gallery_item(&first).unwrap().is_none());
         assert!(t.db.get_gallery_item(&second).unwrap().is_some());
 
-        t.db.delete_gallery_item(&second).unwrap().unwrap();
+        t.db.delete_gallery_items(&[second]).unwrap();
         assert!(
             t.db.get_job(&job_id).unwrap().is_none(),
             "last image takes the job row with it"
@@ -366,12 +509,49 @@ mod tests {
     }
 
     #[test]
-    fn delete_gallery_item_never_removes_an_active_job() {
+    fn delete_gallery_items_removes_a_whole_selection_at_once() {
+        let t = temp_db();
+        let done = job(&t.db, JobStatus::Completed);
+        let other = job(&t.db, JobStatus::Completed);
+        let a = image(&t.db, Some(&done), "a");
+        let b = image(&t.db, Some(&done), "b");
+        let c = image(&t.db, Some(&other), "c");
+        let kept = image(&t.db, Some(&other), "kept");
+        let loose = image(&t.db, None, "loose");
+
+        let deleted =
+            t.db.delete_gallery_items(&[
+                a.clone(),
+                "missing".into(),
+                b.clone(),
+                c.clone(),
+                loose.clone(),
+            ])
+            .unwrap();
+
+        assert_eq!(
+            ids_of(deleted),
+            vec![a, b, c, loose],
+            "missing ids are skipped"
+        );
+        assert!(
+            t.db.get_job(&done).unwrap().is_none(),
+            "a job whose every image went in one call goes too"
+        );
+        assert!(
+            t.db.get_job(&other).unwrap().is_some(),
+            "a job with an image left stays"
+        );
+        assert!(t.db.get_gallery_item(&kept).unwrap().is_some());
+    }
+
+    #[test]
+    fn delete_gallery_items_never_removes_an_active_job() {
         let t = temp_db();
         let job_id = job(&t.db, JobStatus::Running);
         let only = image(&t.db, Some(&job_id), "a");
 
-        t.db.delete_gallery_item(&only).unwrap().unwrap();
+        assert_eq!(t.db.delete_gallery_items(&[only]).unwrap().len(), 1);
         assert_eq!(
             t.db.get_job(&job_id).unwrap().unwrap().status,
             JobStatus::Running
@@ -379,14 +559,426 @@ mod tests {
     }
 
     #[test]
-    fn delete_gallery_item_missing_or_unlinked() {
+    fn delete_gallery_items_missing_or_unlinked() {
         let t = temp_db();
-        assert!(t.db.delete_gallery_item("nope").unwrap().is_none());
+        assert!(t
+            .db
+            .delete_gallery_items(&["nope".into()])
+            .unwrap()
+            .is_empty());
+        assert!(t.db.delete_gallery_items(&[]).unwrap().is_empty());
 
         let loose = image(&t.db, None, "loose");
-        let deleted = t.db.delete_gallery_item(&loose).unwrap().unwrap();
-        assert_eq!(deleted.job_id, None);
+        let deleted =
+            t.db.delete_gallery_items(std::slice::from_ref(&loose))
+                .unwrap();
+        assert_eq!(deleted[0].job_id, None);
         assert!(t.db.get_gallery_item(&loose).unwrap().is_none());
+    }
+
+    /// A saved image with this metadata (as the generate worker writes it).
+    fn made(db: &Db, meta: serde_json::Value) -> String {
+        db.add_gallery_item(None, "x.png", None, &meta.to_string())
+            .unwrap()
+            .id
+    }
+
+    fn by_prompt(db: &Db, prompt: &str) -> String {
+        made(db, serde_json::json!({ "prompt": prompt }))
+    }
+
+    /// Every id `filter` keeps, newest first (one big page).
+    fn matching(db: &Db, filter: GalleryFilter) -> Vec<String> {
+        ids_of(db.list_gallery_page(None, 500, &filter).unwrap().0)
+    }
+
+    fn search(db: &Db, query: &str) -> Vec<String> {
+        matching(
+            db,
+            GalleryFilter {
+                query: Some(query.into()),
+                ..GalleryFilter::default()
+            },
+        )
+    }
+
+    #[test]
+    fn search_matches_word_starts_in_any_order_and_any_case() {
+        let t = temp_db();
+        let car = by_prompt(&t.db, "A red sports CAR at dusk");
+        let cat = by_prompt(&t.db, "a sleepy cat, red collar");
+        let cafe = by_prompt(&t.db, "Café terrace");
+        set_created(&t.db, &car, 30);
+        set_created(&t.db, &cat, 20);
+        set_created(&t.db, &cafe, 10);
+
+        assert_eq!(search(&t.db, "red"), vec![car.clone(), cat.clone()]);
+        assert_eq!(
+            search(&t.db, "ca"),
+            vec![car.clone(), cat.clone(), cafe.clone()]
+        );
+        assert_eq!(
+            search(&t.db, "car red"),
+            vec![car.clone()],
+            "every word, any order"
+        );
+        assert_eq!(search(&t.db, "CAT"), vec![cat.clone()]);
+        assert_eq!(
+            search(&t.db, "cafe"),
+            vec![cafe.clone()],
+            "accents don't matter"
+        );
+        assert!(
+            search(&t.db, "ed").is_empty(),
+            "words match from their start"
+        );
+        assert!(search(&t.db, "dog").is_empty());
+        // Blank or symbol-only text searches nothing, so it filters nothing.
+        assert_eq!(search(&t.db, "  ").len(), 3);
+        assert_eq!(search(&t.db, "!! ?").len(), 3);
+    }
+
+    #[test]
+    fn search_text_is_never_run_as_fts_syntax() {
+        let t = temp_db();
+        let quoted = by_prompt(&t.db, r#"sign that says "NOT open""#);
+        by_prompt(&t.db, "open field");
+        for query in [
+            r#""not"#,
+            "NOT",
+            "open: NOT",
+            "(not",
+            "not)",
+            "not*",
+            "-not",
+            "^not",
+        ] {
+            assert_eq!(search(&t.db, query), vec![quoted.clone()], "{query}");
+        }
+    }
+
+    #[test]
+    fn search_reads_the_prompt_where_older_rows_kept_it() {
+        let t = temp_db();
+        let in_values = made(
+            &t.db,
+            serde_json::json!({ "values": { "prompt": "misty forest" } }),
+        );
+        // The top-level prompt wins, as the screens read it.
+        let both = made(
+            &t.db,
+            serde_json::json!({ "prompt": "harbour", "values": { "prompt": "forest" } }),
+        );
+        let broken =
+            t.db.add_gallery_item(None, "b.png", None, "{not json")
+                .unwrap()
+                .id;
+        let odd = made(&t.db, serde_json::json!({ "prompt": 42, "blueprintId": 7 }));
+
+        assert_eq!(search(&t.db, "forest"), vec![in_values]);
+        assert_eq!(search(&t.db, "harbour"), vec![both]);
+        // Rows the search can't read still list.
+        let all = matching(&t.db, GalleryFilter::default());
+        assert!(all.contains(&broken) && all.contains(&odd));
+    }
+
+    #[test]
+    fn search_index_follows_deletes_and_metadata_rewrites() {
+        let t = temp_db();
+        let a = by_prompt(&t.db, "lighthouse at night");
+        let b = by_prompt(&t.db, "lighthouse in fog");
+        t.db.delete_gallery_items(&[a]).unwrap();
+        assert_eq!(search(&t.db, "lighthouse"), vec![b.clone()]);
+
+        // Path moves rewrite metadata in place (`path_rewrite`).
+        t.db.conn
+            .execute(
+                "UPDATE gallery_items SET metadata_json = ?1 WHERE id = ?2",
+                params![serde_json::json!({ "prompt": "windmill" }).to_string(), b],
+            )
+            .unwrap();
+        assert!(search(&t.db, "lighthouse").is_empty());
+        assert_eq!(search(&t.db, "windmill"), vec![b.clone()]);
+
+        // A History delete with images removes rows by job, not by id.
+        let job_id = job(&t.db, JobStatus::Completed);
+        let c =
+            t.db.add_gallery_item(Some(&job_id), "c.png", None, r#"{"prompt":"windmill"}"#)
+                .unwrap()
+                .id;
+        assert_eq!(search(&t.db, "windmill").len(), 2);
+        t.db.delete_history_job(&job_id, true).unwrap();
+        assert_eq!(search(&t.db, "windmill"), vec![b]);
+        assert!(!search(&t.db, "windmill").contains(&c));
+        t.db.conn
+            .execute(
+                "INSERT INTO gallery_search (gallery_search, rank) VALUES ('integrity-check', 1)",
+                [],
+            )
+            .expect("the search index matches the gallery");
+    }
+
+    #[test]
+    fn favourites_star_unstar_and_filter() {
+        let t = temp_db();
+        let a = by_prompt(&t.db, "a");
+        let b = by_prompt(&t.db, "b");
+        let c = by_prompt(&t.db, "c");
+        set_created(&t.db, &a, 30);
+        set_created(&t.db, &b, 20);
+        set_created(&t.db, &c, 10);
+        let favourites = || {
+            matching(
+                &t.db,
+                GalleryFilter {
+                    favorites_only: true,
+                    ..GalleryFilter::default()
+                },
+            )
+        };
+        assert!(favourites().is_empty());
+        assert!(!t.db.get_gallery_item(&a).unwrap().unwrap().favorite);
+
+        let changed =
+            t.db.set_gallery_favorite(&[c.clone(), a.clone(), "gone".into()], true)
+                .unwrap();
+        assert_eq!(changed, 2);
+        assert_eq!(favourites(), vec![a.clone(), c.clone()]);
+        assert!(t.db.get_gallery_item(&a).unwrap().unwrap().favorite);
+        // Starring again changes nothing.
+        assert_eq!(
+            t.db.set_gallery_favorite(std::slice::from_ref(&a), true)
+                .unwrap(),
+            0
+        );
+
+        t.db.set_gallery_favorite(&[a], false).unwrap();
+        assert_eq!(favourites(), vec![c]);
+    }
+
+    #[test]
+    fn filters_by_blueprint_and_date_and_combine() {
+        let t = temp_db();
+        let bp = |id: &str, prompt: &str| {
+            made(
+                &t.db,
+                serde_json::json!({ "blueprintId": id, "prompt": prompt }),
+            )
+        };
+        let old_flux = bp("flux", "castle");
+        let new_flux = bp("flux", "castle at dawn");
+        let sdxl = bp("sdxl", "castle");
+        let none = by_prompt(&t.db, "castle");
+        set_created(&t.db, &old_flux, 100);
+        set_created(&t.db, &new_flux, 300);
+        set_created(&t.db, &sdxl, 200);
+        set_created(&t.db, &none, 250);
+
+        let flux = GalleryFilter {
+            blueprint_id: Some("flux".into()),
+            ..GalleryFilter::default()
+        };
+        assert_eq!(
+            matching(&t.db, flux.clone()),
+            vec![new_flux.clone(), old_flux.clone()]
+        );
+        // `since` is inclusive, `until` exclusive.
+        let window = GalleryFilter {
+            since: Some(200),
+            until: Some(300),
+            ..GalleryFilter::default()
+        };
+        assert_eq!(matching(&t.db, window), vec![none, sdxl]);
+        let combined = GalleryFilter {
+            query: Some("dawn".into()),
+            since: Some(150),
+            ..flux.clone()
+        };
+        assert_eq!(matching(&t.db, combined), vec![new_flux]);
+        // An empty Blueprint id filters nothing.
+        let blank = GalleryFilter {
+            blueprint_id: Some(String::new()),
+            ..GalleryFilter::default()
+        };
+        assert_eq!(matching(&t.db, blank).len(), 4);
+    }
+
+    #[test]
+    fn filtered_pages_chain_their_cursor() {
+        let t = temp_db();
+        let mut want = Vec::new();
+        for i in 0..7 {
+            let id = by_prompt(&t.db, &format!("tree {i}"));
+            set_created(&t.db, &id, 100 - i);
+            want.push(id);
+            by_prompt(&t.db, "rock");
+        }
+        let filter = GalleryFilter {
+            query: Some("tree".into()),
+            ..GalleryFilter::default()
+        };
+        let mut got = Vec::new();
+        let mut before = None;
+        loop {
+            let (items, next) = t.db.list_gallery_page(before, 3, &filter).unwrap();
+            assert!(items.len() <= 3);
+            got.extend(ids_of(items));
+            match next {
+                Some(c) => before = Some(c),
+                None => break,
+            }
+        }
+        assert_eq!(got, want);
+    }
+
+    /// `EXPLAIN QUERY PLAN` detail lines for one gallery page query.
+    fn plan(db: &Db, before: Option<PageCursor>, filter: &GalleryFilter) -> Vec<String> {
+        let (sql, args) = gallery_page_query(before, 200, filter);
+        let mut stmt = db
+            .conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap();
+        stmt.query_map(params_from_iter(args), |row| row.get::<_, String>(3))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn every_filter_is_answered_from_an_index() {
+        let t = temp_db();
+        let cursor = Some(PageCursor { at: 10, seq: 3 });
+        let cases = [
+            GalleryFilter::default(),
+            GalleryFilter {
+                query: Some("red car".into()),
+                ..GalleryFilter::default()
+            },
+            GalleryFilter {
+                blueprint_id: Some("flux".into()),
+                ..GalleryFilter::default()
+            },
+            GalleryFilter {
+                favorites_only: true,
+                ..GalleryFilter::default()
+            },
+            GalleryFilter {
+                since: Some(1),
+                until: Some(2),
+                ..GalleryFilter::default()
+            },
+        ];
+        for filter in &cases {
+            for before in [None, cursor] {
+                let lines = plan(&t.db, before, filter);
+                let scans: Vec<_> = lines
+                    .iter()
+                    .filter(|l| l.starts_with("SCAN gallery_items") && !l.contains("INDEX"))
+                    .collect();
+                assert!(scans.is_empty(), "{filter:?}: full table scan in {lines:?}");
+                // A text search looks its matches up by rowid and sorts just those,
+                // which is the cheap way round; every other filter reads in order.
+                if filter.query.is_none() {
+                    assert!(
+                        !lines.iter().any(|l| l.contains("TEMP B-TREE")),
+                        "{filter:?}: sorts outside an index in {lines:?}"
+                    );
+                }
+            }
+        }
+        let fav = plan(
+            &t.db,
+            None,
+            &GalleryFilter {
+                favorites_only: true,
+                ..GalleryFilter::default()
+            },
+        );
+        assert!(
+            fav.iter().any(|l| l.contains("gallery_items_favorite_idx")),
+            "{fav:?}"
+        );
+        let bp = plan(
+            &t.db,
+            None,
+            &GalleryFilter {
+                blueprint_id: Some("flux".into()),
+                ..GalleryFilter::default()
+            },
+        );
+        assert!(
+            bp.iter().any(|l| l.contains("gallery_items_blueprint_idx")),
+            "{bp:?}"
+        );
+        let text = plan(
+            &t.db,
+            None,
+            &GalleryFilter {
+                query: Some("red".into()),
+                ..GalleryFilter::default()
+            },
+        );
+        assert!(
+            text.iter().any(|l| l.contains("gallery_search")),
+            "{text:?}"
+        );
+    }
+
+    #[test]
+    fn prompt_match_quotes_every_word() {
+        assert_eq!(prompt_match("red car").as_deref(), Some(r#""red"* "car"*"#));
+        assert_eq!(
+            prompt_match(r#"say "hi""#).as_deref(),
+            Some(r#""say"* """hi"""*"#)
+        );
+        assert_eq!(prompt_match(" \t"), None);
+        assert_eq!(prompt_match("!! --"), None);
+    }
+
+    #[test]
+    fn gallery_blueprints_lists_each_once_with_its_newest_name() {
+        let t = temp_db();
+        let old = made(
+            &t.db,
+            serde_json::json!({ "blueprintId": "flux", "blueprintName": "Flux (old)", "category": "image" }),
+        );
+        let new = made(
+            &t.db,
+            serde_json::json!({ "blueprintId": "flux", "blueprintName": "Flux", "category": "image" }),
+        );
+        made(
+            &t.db,
+            serde_json::json!({ "blueprintId": "wan", "blueprintName": "Animate", "category": "video" }),
+        );
+        made(&t.db, serde_json::json!({ "blueprintId": "nameless" }));
+        made(&t.db, serde_json::json!({ "prompt": "no blueprint" }));
+        set_created(&t.db, &old, 10);
+        set_created(&t.db, &new, 20);
+
+        let got = t.db.list_gallery_blueprints().unwrap();
+        assert_eq!(
+            got,
+            vec![
+                GalleryBlueprint {
+                    id: "wan".into(),
+                    name: "Animate".into(),
+                    category: Some("video".into()),
+                    count: 1,
+                },
+                GalleryBlueprint {
+                    id: "flux".into(),
+                    name: "Flux".into(),
+                    category: Some("image".into()),
+                    count: 2,
+                },
+                GalleryBlueprint {
+                    id: "nameless".into(),
+                    name: "nameless".into(),
+                    category: None,
+                    count: 1,
+                },
+            ]
+        );
     }
 
     #[test]

@@ -1,6 +1,9 @@
 import { convertFileSrc } from "@tauri-apps/api/core"
 import { commands } from "@/lib/generated/bindings"
 import type {
+  GalleryBlueprint,
+  GalleryExport,
+  GalleryFilter,
   GalleryItem,
   GalleryMetadata,
   GalleryPage,
@@ -143,19 +146,45 @@ export function bumpPackThumbnails(): void {
 export const GALLERY_PAGE_SIZE = 200
 
 /**
- * One page of saved generations via `list_gallery`, newest first. Pass the previous
- * page's `next` as `before` for the page after it; `next` is null on the last page.
+ * One page of saved generations via `list_gallery`, newest first, narrowed by `filter`
+ * (search, Blueprint, dates, favourites; null lists everything). Pass the previous
+ * page's `next` as `before` for the page after it, with the same filter; `next` is null
+ * on the last page.
  */
 export async function listGallery(
   before: PageCursor | null = null,
-  limit: number = GALLERY_PAGE_SIZE
+  limit: number = GALLERY_PAGE_SIZE,
+  filter: GalleryFilter | null = null
 ): Promise<GalleryPage> {
-  return commands.listGallery(before, limit)
+  return commands.listGallery(before, limit, filter)
 }
 
-/** Remove a gallery item and its files via `delete_gallery_item`. */
-export async function deleteGalleryItem(id: string): Promise<void> {
-  await commands.deleteGalleryItem(id)
+/** Remove gallery items and their files (to the OS trash) via `delete_gallery_items`. */
+export async function deleteGalleryItems(ids: string[]): Promise<void> {
+  await commands.deleteGalleryItems(ids)
+}
+
+/** Star or unstar gallery items via `set_gallery_favorite`. */
+export async function setGalleryFavorite(
+  ids: string[],
+  favorite: boolean
+): Promise<void> {
+  await commands.setGalleryFavorite(ids, favorite)
+}
+
+/** Blueprints the gallery holds images from (installed or not), for its filter. */
+export async function listGalleryBlueprints(): Promise<GalleryBlueprint[]> {
+  return commands.listGalleryBlueprints()
+}
+
+/**
+ * Ask for a folder and copy the images into it via `export_gallery_items`. Null when
+ * the user cancels the folder picker.
+ */
+export async function exportGalleryItems(
+  ids: string[]
+): Promise<GalleryExport | null> {
+  return commands.exportGalleryItems(ids)
 }
 
 /** Reveal a gallery file, or open the gallery folder when `id` is null/undefined. */

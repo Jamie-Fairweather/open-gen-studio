@@ -118,4 +118,48 @@ describe("scheduleUndoableDelete", () => {
     expect(first).not.toHaveBeenCalled()
     expect(second).toHaveBeenCalledTimes(1)
   })
+
+  it("keeps every member of a bulk delete pending until it commits", async () => {
+    const commit = vi.fn(async () => {})
+    scheduleUndoableDelete({
+      key: "batch",
+      members: ["gallery:a", "gallery:b"],
+      title: "2 images deleted",
+      commit,
+      restore: vi.fn(),
+    })
+    expect(isDeletePending("batch")).toBe(true)
+    expect(isDeletePending("gallery:a")).toBe(true)
+    expect(isDeletePending("gallery:b")).toBe(true)
+    expect(isDeletePending("gallery:c")).toBe(false)
+
+    await vi.advanceTimersByTimeAsync(UNDO_DELETE_MS)
+    expect(commit).toHaveBeenCalledTimes(1)
+    expect(isDeletePending("gallery:a")).toBe(false)
+    expect(isDeletePending("gallery:b")).toBe(false)
+  })
+
+  it("undoing a bulk delete restores once and frees its members", () => {
+    const restore = vi.fn()
+    scheduleUndoableDelete({
+      key: "batch2",
+      members: ["gallery:x"],
+      title: "x",
+      commit: vi.fn(async () => {}),
+      restore,
+    })
+    // A member that is also its own pending delete stays held by that one.
+    scheduleUndoableDelete({
+      key: "gallery:x",
+      title: "x",
+      commit: vi.fn(async () => {}),
+      restore: vi.fn(),
+    })
+    expect(undoDelete("batch2")).toBe(true)
+    expect(restore).toHaveBeenCalledTimes(1)
+    expect(isDeletePending("batch2")).toBe(false)
+    expect(isDeletePending("gallery:x")).toBe(true)
+    undoDelete("gallery:x")
+    expect(isDeletePending("gallery:x")).toBe(false)
+  })
 })

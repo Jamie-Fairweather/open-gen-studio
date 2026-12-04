@@ -333,7 +333,7 @@ Tables are **machine-local**. Catalog Blueprints are not authoritative rows here
 - **runtime_installs** - installed engine instances
 - **model_assets** - the install ledger: one row per model file (path under the models folder, URL, size, SHA-256 when checked, completed time), written only after a download passed its checks and was renamed into place. Blueprint, LoRA, upscaler and Prompt Tools readiness is a lookup here plus a size check on disk (`model_assets::InstalledModels::file_ready`); remote sizes are only for display
 - **jobs** - queue + status + params + links to outputs
-- **gallery_items** - outputs + thumbnails + generation metadata
+- **gallery_items** - outputs + thumbnails + generation metadata, a favourite flag, and Blueprint id and prompt read out of the metadata (generated columns) so the gallery filters from indexes; **gallery_search** is the FTS5 prompt index kept in step by triggers
 - **settings** - directories, GPU preference, update prefs, Official manifest / later Registry source URL
 - **catalog_cache** (optional) - last-fetched Registry index for offline browse
 

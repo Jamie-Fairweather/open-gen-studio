@@ -8,7 +8,16 @@ const listGalleryCmd = vi.fn<Commands["listGallery"]>(async () => ({
   items: [],
   next: null,
 }))
-const deleteGalleryItemCmd = vi.fn<Commands["deleteGalleryItem"]>(
+const deleteGalleryItemsCmd = vi.fn<Commands["deleteGalleryItems"]>(
+  async () => null
+)
+const setGalleryFavoriteCmd = vi.fn<Commands["setGalleryFavorite"]>(
+  async () => null
+)
+const listGalleryBlueprintsCmd = vi.fn<Commands["listGalleryBlueprints"]>(
+  async () => []
+)
+const exportGalleryItemsCmd = vi.fn<Commands["exportGalleryItems"]>(
   async () => null
 )
 const revealGalleryItemCmd = vi.fn<Commands["revealGalleryItem"]>(
@@ -24,11 +33,13 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 vi.mock("@/lib/generated/bindings", () => ({
   commands: {
-    listGallery: (
-      before: { at: number; seq: number } | null,
-      limit: number | null
-    ) => listGalleryCmd(before, limit),
-    deleteGalleryItem: (id: string) => deleteGalleryItemCmd(id),
+    listGallery: (...args: Parameters<Commands["listGallery"]>) =>
+      listGalleryCmd(...args),
+    deleteGalleryItems: (ids: string[]) => deleteGalleryItemsCmd(ids),
+    setGalleryFavorite: (ids: string[], favorite: boolean) =>
+      setGalleryFavoriteCmd(ids, favorite),
+    listGalleryBlueprints: () => listGalleryBlueprintsCmd(),
+    exportGalleryItems: (ids: string[]) => exportGalleryItemsCmd(ids),
     revealGalleryItem: (id: string | null) => revealGalleryItemCmd(id),
     copyGalleryImageToClipboard: (id: string) =>
       copyGalleryImageToClipboardCmd(id),
@@ -37,14 +48,17 @@ vi.mock("@/lib/generated/bindings", () => ({
 
 import {
   copyGalleryImageToClipboard,
-  deleteGalleryItem,
+  deleteGalleryItems,
+  exportGalleryItems,
   bumpPackThumbnails,
   galleryItemCategory,
   gallerySrc,
   listGallery,
+  listGalleryBlueprints,
   packThumbnailSrc,
   parseGalleryRecipe,
   revealGalleryItem,
+  setGalleryFavorite,
 } from "./gallery"
 
 function item(
@@ -56,6 +70,7 @@ function item(
     thumbnailPath: null,
     metadataJson: "{}",
     createdAt: 0,
+    favorite: false,
     ...partial,
   }
 }
@@ -223,11 +238,22 @@ describe("gallery host wrappers", () => {
   it("delegates to convertFileSrc and commands", async () => {
     expect(gallerySrc("/a.png")).toBe("asset:///a.png")
     await listGallery()
-    expect(listGalleryCmd).toHaveBeenCalledWith(null, 200)
+    expect(listGalleryCmd).toHaveBeenCalledWith(null, 200, null)
     await listGallery({ at: 5, seq: 9 }, 50)
-    expect(listGalleryCmd).toHaveBeenCalledWith({ at: 5, seq: 9 }, 50)
-    await deleteGalleryItem("id")
-    expect(deleteGalleryItemCmd).toHaveBeenCalledWith("id")
+    expect(listGalleryCmd).toHaveBeenCalledWith({ at: 5, seq: 9 }, 50, null)
+    await listGallery(null, 50, { query: "cat", favoritesOnly: true })
+    expect(listGalleryCmd).toHaveBeenCalledWith(null, 50, {
+      query: "cat",
+      favoritesOnly: true,
+    })
+    await deleteGalleryItems(["a", "b"])
+    expect(deleteGalleryItemsCmd).toHaveBeenCalledWith(["a", "b"])
+    await setGalleryFavorite(["a"], true)
+    expect(setGalleryFavoriteCmd).toHaveBeenCalledWith(["a"], true)
+    await listGalleryBlueprints()
+    expect(listGalleryBlueprintsCmd).toHaveBeenCalled()
+    await expect(exportGalleryItems(["a"])).resolves.toBeNull()
+    expect(exportGalleryItemsCmd).toHaveBeenCalledWith(["a"])
     await revealGalleryItem()
     expect(revealGalleryItemCmd).toHaveBeenCalledWith(null)
     await revealGalleryItem("x")

@@ -1,15 +1,24 @@
 import type { Dispatch, SetStateAction } from "react"
 import type { StateCreator } from "zustand"
 import {
+  GALLERY_PAGE_SIZE,
   copyGalleryImageToClipboard,
-  deleteGalleryItem,
+  deleteGalleryItems,
+  exportGalleryItems,
   galleryItemCategory,
   listGallery,
   parseGalleryRecipe,
   revealGalleryItem,
+  setGalleryFavorite,
   type GalleryItem,
   type PageCursor,
 } from "@/lib/host"
+import {
+  NO_GALLERY_FILTER,
+  toHostFilter,
+  type GalleryView,
+} from "@/lib/gallery-filter"
+import { notifyHostError } from "@/lib/host-error"
 import {
   applyReuseAllSettings,
   lockedSeed,
@@ -48,25 +57,39 @@ import { flushPersistImageSession } from "./session-persist"
 const REUSE_TOAST_ID = "reuse"
 /** One toast for failed older-page loads, so retries on scroll don't stack them. */
 const LOAD_MORE_TOAST_ID = "gallery-load-more"
+/** One toast for failed searches, so typing through an error doesn't stack them. */
+const FILTER_TOAST_ID = "gallery-filter"
 
 function galleryDeleteKey(id: string) {
   return `gallery:${id}`
 }
 
+/** Each bulk delete gets its own Undo toast. */
+let bulkDeleteSeq = 0
+
+function plural(n: number, one: string) {
+  return n === 1 ? `1 ${one}` : `${n} ${one}s`
+}
+
 /**
- * The image that takes a removed one's place in its tab's grid (the rail only
- * shows one category), else the one before it.
+ * The image that takes `from`'s place in its tab's grid (the rail only shows one
+ * category) once every id in `removed` is gone: the first one after it that stays,
+ * else the nearest one before it.
  */
 function neighborId(
   gallery: GalleryItem[],
-  removed: GalleryItem
+  from: GalleryItem,
+  removed: ReadonlySet<string> = new Set([from.id])
 ): string | null {
-  const category = galleryItemCategory(removed)
+  const category = galleryItemCategory(from)
   const grid = gallery.filter(
-    (x) => x.id === removed.id || galleryItemCategory(x) === category
+    (x) => x.id === from.id || galleryItemCategory(x) === category
   )
-  const at = grid.findIndex((x) => x.id === removed.id)
-  return (grid[at + 1] ?? grid[at - 1])?.id ?? null
+  const at = grid.findIndex((x) => x.id === from.id)
+  const stays = (x: GalleryItem) => !removed.has(x.id)
+  const after = grid.slice(at + 1).find(stays)
+  const before = grid.slice(0, at).findLast(stays)
+  return (after ?? before)?.id ?? null
 }
 
 /** Put a row back in the newest-first order the host lists the gallery in. */
@@ -82,8 +105,19 @@ function insertByCreatedAt(
 
 /** Gallery list, selection, and reuse-from-result actions for the studio store. */
 export type GallerySlice = {
-  /** The pages loaded so far, newest first; older rows come in with `loadMoreGallery`. */
+  /**
+   * The pages loaded so far of the rows `galleryFilter` keeps, newest first; older rows
+   * come in with `loadMoreGallery`. A freshly generated image is listed even when the
+   * filter would hide it, so the stage can show it.
+   */
   gallery: GalleryItem[]
+  /** What the gallery is narrowed to: prompt search, Blueprint, dates, favourites. */
+  galleryFilter: GalleryView
+  /**
+   * Narrow the gallery: loads the first page the host finds for `filter` and swaps it in.
+   * A call made while another is loading wins; the older answer is dropped.
+   */
+  setGalleryFilter: (filter: GalleryView) => Promise<void>
   /** True after the initial host gallery list has been applied (may be empty). */
   galleryLoaded: boolean
   /** Where the next host page starts; null once every row is loaded. */
@@ -110,6 +144,18 @@ export type GallerySlice = {
   removeGalleryItem: (id: string) => void
   /** Hide an image now and delete it after the Undo toast (image goes to the trash). */
   handleDeleteGalleryItem: (id: string) => void
+  /** Hide several images now and delete them together after one Undo toast. */
+  handleDeleteGalleryItems: (ids: string[]) => void
+  /**
+   * Star or unstar images. Shows at once; puts the old state back if the host fails.
+   * Under a favourites-only filter, unstarred rows stay listed until the filter reloads.
+   */
+  handleFavoriteGalleryItems: (
+    ids: string[],
+    favorite: boolean
+  ) => Promise<void>
+  /** Ask for a folder and copy the images into it at full resolution. */
+  handleExportGalleryItems: (ids: string[]) => Promise<void>
   /** Show the image on stage in the file manager; the gallery folder while Live shows. */
   handleRevealGalleryItem: () => Promise<void>
   /**
@@ -126,19 +172,32 @@ export type GallerySlice = {
 
 type SliceArgs = Parameters<StateCreator<StudioStore, [], [], GallerySlice>>
 
-/** Gallery paging actions. Each store keeps its own in-flight page. */
+/** Gallery paging and filter actions. Each store keeps its own in-flight requests. */
 function createGalleryPaging(
   set: SliceArgs[0],
   get: SliceArgs[1]
-): Pick<GallerySlice, "loadMoreGallery" | "loadGalleryUntil"> {
+): Pick<
+  GallerySlice,
+  "loadMoreGallery" | "loadGalleryUntil" | "setGalleryFilter"
+> {
   // The page being fetched, so overlapping callers wait on one request.
   let loadingMore: Promise<boolean> | null = null
+  // Bumped by every filter change; an answer for an older one is dropped.
+  let filterSeq = 0
 
   const fetchNextPage = async (cursor: PageCursor): Promise<boolean> => {
+    const filter = get().galleryFilter
     try {
-      const page = await listGallery(cursor)
-      // A fresh first page landed meanwhile: this one belongs to the old list.
-      if (get().galleryNext !== cursor) return false
+      const page = await listGallery(
+        cursor,
+        GALLERY_PAGE_SIZE,
+        toHostFilter(filter)
+      )
+      // A fresh first page (or another filter) landed meanwhile: this one belongs
+      // to the old list.
+      if (get().galleryNext !== cursor || get().galleryFilter !== filter) {
+        return false
+      }
       set((s) => {
         const known = new Set(s.gallery.map((x) => x.id))
         // Rows waiting out their Undo window stay hidden, as on every other path.
@@ -180,6 +239,40 @@ function createGalleryPaging(
       }
       return true
     },
+
+    setGalleryFilter: async (filter) => {
+      const seq = ++filterSeq
+      // Stop paging the old list: its cursor means nothing under the new filter.
+      set({ galleryFilter: filter, galleryNext: null })
+      try {
+        const page = await listGallery(
+          null,
+          GALLERY_PAGE_SIZE,
+          toHostFilter(filter)
+        )
+        if (seq !== filterSeq) return
+        const items = page.items.filter(
+          (x) => !isDeletePending(galleryDeleteKey(x.id))
+        )
+        const s = get()
+        // The image on stage is filtered out: show the top match on this tab
+        // instead (a live preview, if any, keeps showing over it). With no match
+        // it stays selected, so clearing the filter brings it back.
+        const kept = items.some((x) => x.id === s.selectedGalleryId)
+        const top = kept
+          ? null
+          : items.find((x) => galleryItemCategory(x) === s.studioTab)
+        set({
+          gallery: items,
+          galleryNext: page.next,
+          ...(top ? { selectedGalleryId: top.id } : {}),
+        })
+        if (top) flushPersistImageSession()
+      } catch (e) {
+        if (seq !== filterSeq) return
+        notifyHostError(e, "Couldn't search the gallery", FILTER_TOAST_ID)
+      }
+    },
   }
 }
 
@@ -191,6 +284,7 @@ export const createGallerySlice: StateCreator<
   GallerySlice
 > = (set, get) => ({
   gallery: [],
+  galleryFilter: NO_GALLERY_FILTER,
   galleryLoaded: false,
   galleryNext: null,
   selectedGalleryId: null,
@@ -236,10 +330,10 @@ export const createGallerySlice: StateCreator<
 
   patchGalleryItem: (item) => {
     if (isDeletePending(galleryDeleteKey(item.id))) return
+    // Only a listed row: one the current filter hides must not come back this way.
+    if (!get().gallery.some((x) => x.id === item.id)) return
     set((s) => ({
-      gallery: s.gallery.some((x) => x.id === item.id)
-        ? s.gallery.map((x) => (x.id === item.id ? item : x))
-        : [item, ...s.gallery],
+      gallery: s.gallery.map((x) => (x.id === item.id ? item : x)),
     }))
   },
 
@@ -266,7 +360,7 @@ export const createGallerySlice: StateCreator<
     scheduleUndoableDelete({
       key: galleryDeleteKey(id),
       title: "Image deleted",
-      commit: () => deleteGalleryItem(id),
+      commit: () => deleteGalleryItems([id]),
       restore: () => {
         const s = get()
         if (s.gallery.some((x) => x.id === id)) return
@@ -279,6 +373,103 @@ export const createGallerySlice: StateCreator<
         if (reselect) flushPersistImageSession()
       },
     })
+  },
+
+  handleDeleteGalleryItems: (ids) => {
+    const removed = new Set(ids)
+    const { gallery, selectedGalleryId } = get()
+    const items = gallery.filter((x) => removed.has(x.id))
+    if (items.length === 0) return
+    if (items.length === 1) {
+      get().handleDeleteGalleryItem(items[0]!.id)
+      return
+    }
+    const selected = items.find((x) => x.id === selectedGalleryId)
+    // Hide them all now; selection moves to the nearest image that stays.
+    set({
+      gallery: gallery.filter((x) => !removed.has(x.id)),
+      ...(selected
+        ? { selectedGalleryId: neighborId(gallery, selected, removed) }
+        : {}),
+    })
+    if (selected) flushPersistImageSession()
+    const movedTo = get().selectedGalleryId
+    scheduleUndoableDelete({
+      key: `gallery-batch:${++bulkDeleteSeq}`,
+      members: items.map((x) => galleryDeleteKey(x.id)),
+      title: `${plural(items.length, "image")} deleted`,
+      commit: () => deleteGalleryItems(items.map((x) => x.id)),
+      restore: () => {
+        const s = get()
+        let restored = s.gallery
+        for (const item of items) {
+          if (!restored.some((x) => x.id === item.id)) {
+            restored = insertByCreatedAt(restored, item)
+          }
+        }
+        // Take selection back only if the user has not moved on since.
+        const reselect = selected && s.selectedGalleryId === movedTo
+        set({
+          gallery: restored,
+          ...(reselect ? { selectedGalleryId: selected.id } : {}),
+        })
+        if (reselect) flushPersistImageSession()
+      },
+    })
+  },
+
+  handleFavoriteGalleryItems: async (ids, favorite) => {
+    const wanted = new Set(ids)
+    const was = new Map(
+      get()
+        .gallery.filter((x) => wanted.has(x.id))
+        .map((x) => [x.id, x.favorite])
+    )
+    const mark = (to: (x: GalleryItem) => boolean) =>
+      set((s) => ({
+        gallery: s.gallery.map((x) =>
+          wanted.has(x.id) && x.favorite !== to(x)
+            ? { ...x, favorite: to(x) }
+            : x
+        ),
+      }))
+    mark(() => favorite)
+    try {
+      await setGalleryFavorite(ids, favorite)
+    } catch (e) {
+      // Put back what this call changed, unless a later toggle changed it again.
+      mark((x) =>
+        x.favorite === favorite ? (was.get(x.id) ?? x.favorite) : x.favorite
+      )
+      notifyHostError(
+        e,
+        favorite
+          ? "Couldn't add to favourites"
+          : "Couldn't remove from favourites"
+      )
+    }
+  },
+
+  handleExportGalleryItems: async (ids) => {
+    if (ids.length === 0) return
+    try {
+      const result = await exportGalleryItems(ids)
+      if (!result) return
+      if (result.failed.length === 0) {
+        notifySuccess(
+          `Exported ${plural(result.exported, "image")}`,
+          result.folder
+        )
+        return
+      }
+      notify({
+        type: "warning",
+        title: `Exported ${result.exported} of ${plural(ids.length, "image")}`,
+        description: `${plural(result.failed.length, "image")} could not be copied: ${result.failed[0]}`,
+      })
+    } catch (e) {
+      notifyHostError(e, "Export failed")
+    }
   },
 
   handleRevealGalleryItem: async () => {

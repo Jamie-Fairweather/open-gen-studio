@@ -20,9 +20,16 @@ pub const RELOCATING_MESSAGE: &str =
     "The data folder is being moved - wait for it to finish (or restart if it already did)";
 
 /// Shut the gate: hold the GPU lane and refuse new starts, jobs and downloads.
-pub fn hold() {
-    RELOCATING.store(true, Ordering::SeqCst);
+///
+/// `pause_running` runs once the lane is held (no waiting job can start any more) but before
+/// anything is refused. So the work it pauses (the running studio job, a ComfyUI start outside
+/// a job) has its Pause set before it can meet the gate's refusal ([`RELOCATING_MESSAGE`]):
+/// however it then stops, it stops paused, never failed. Returns what `pause_running` did.
+pub fn hold<T>(pause_running: impl FnOnce() -> T) -> T {
     gpu_jobs::set_hold(LaneHold::Relocate, true);
+    let paused = pause_running();
+    RELOCATING.store(true, Ordering::SeqCst);
+    paused
 }
 
 /// Open the gate again (the move failed, or never needed a restart).

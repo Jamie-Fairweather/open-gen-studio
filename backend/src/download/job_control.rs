@@ -201,20 +201,55 @@ pub fn classify(err: StepError) -> StepError {
 /// job is paused or cancelled. For pip, git and other long install commands.
 ///
 /// # Errors
-/// A spawn / wait failure, or [`io::ErrorKind::Interrupted`] when the job was stopped.
+/// A spawn / wait failure, or [`io::ErrorKind::Interrupted`] carrying the job's
+/// [`StepError::Paused`] / [`StepError::Cancelled`] when the job was stopped (see
+/// [`stop_reason`]).
 pub fn run_output(cmd: &mut Command) -> io::Result<Output> {
-    let control = current_control();
-    process_cmd::output_until(cmd, &|| control.stop_requested())
+    supervised(|stop| process_cmd::output_until(cmd, stop))
 }
 
 /// [`run_output`] that also kills `cmd` once `timeout` has passed.
 ///
 /// # Errors
 /// A spawn / wait failure, [`io::ErrorKind::TimedOut`] once `timeout` has passed, or
-/// [`io::ErrorKind::Interrupted`] when the job was stopped.
+/// [`io::ErrorKind::Interrupted`] carrying the job's stop when the job was stopped.
 pub fn run_output_timed(cmd: &mut Command, timeout: Duration) -> io::Result<Output> {
+    supervised(|stop| process_cmd::output_until_timed(cmd, timeout, stop))
+}
+
+/// Run `run` with a stop check on the current job's control. When that check ended the run,
+/// the error carries the stop it saw (paused or cancelled), read at that moment: a resume
+/// that lands while the child is being killed can't turn it back into a plain failure.
+fn supervised(run: impl FnOnce(&dyn Fn() -> bool) -> io::Result<Output>) -> io::Result<Output> {
     let control = current_control();
-    process_cmd::output_until_timed(cmd, timeout, &|| control.stop_requested())
+    let seen = RefCell::new(None);
+    let stop = || match control.check() {
+        Ok(()) => false,
+        Err(stop) => {
+            seen.borrow_mut().get_or_insert(stop);
+            true
+        }
+    };
+    run(&stop).map_err(|err| match seen.take() {
+        Some(stop) if err.kind() == io::ErrorKind::Interrupted => {
+            io::Error::new(io::ErrorKind::Interrupted, stop)
+        }
+        _ => err,
+    })
+}
+
+/// Why a [`run_output`] / [`run_output_timed`] run ended early: `Some(Paused)` or
+/// `Some(Cancelled)` when the job's Pause or Cancel killed it, `None` for any other error.
+/// Callers report the stop as it is (exactly "paused" / "cancelled", like a stopped transfer)
+/// instead of wrapping it in "failed to run …".
+pub fn stop_reason(err: &io::Error) -> Option<StepError> {
+    if err.kind() != io::ErrorKind::Interrupted {
+        return None;
+    }
+    err.get_ref()?
+        .downcast_ref::<StepError>()
+        .filter(|stop| stop.is_stop())
+        .cloned()
 }
 
 /// Pause transfers and installs running outside the download manager (data-folder move).
@@ -276,6 +311,68 @@ mod tests {
         control.cancel();
         assert_eq!(control.classify(failed()), StepError::Cancelled);
         assert_eq!(control.classify(StepError::Paused), StepError::Paused);
+    }
+
+    /// A child that runs for ~30 s unless killed.
+    fn slow_child() -> Command {
+        #[cfg(windows)]
+        {
+            let mut cmd = process_cmd::new("ping");
+            cmd.args(["-n", "30", "127.0.0.1"]);
+            cmd
+        }
+        #[cfg(not(windows))]
+        {
+            let mut cmd = process_cmd::new("sleep");
+            cmd.arg("30");
+            cmd
+        }
+    }
+
+    #[test]
+    fn a_run_killed_by_a_stop_reports_that_stop() {
+        // The data-folder move pauses the running job (or the shared control) while pip or
+        // git runs: the error says "paused", typed, not "failed to run …".
+        for (stop, want) in [
+            (JobControl::pause as fn(&JobControl), StepError::Paused),
+            (JobControl::cancel, StepError::Cancelled),
+        ] {
+            let job = JobControl::new();
+            let asker = {
+                let job = job.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(300));
+                    stop(&job);
+                })
+            };
+            let err = with_control(&job, || run_output(&mut slow_child())).unwrap_err();
+            asker.join().unwrap();
+            assert_eq!(stop_reason(&err), Some(want.clone()));
+            assert_eq!(err.to_string(), want.to_string());
+        }
+    }
+
+    #[test]
+    fn a_run_asked_to_stop_before_it_starts_reports_the_stop() {
+        let job = JobControl::new();
+        job.pause();
+        let mut cmd = process_cmd::new("this-program-does-not-exist-ogs");
+        let err =
+            with_control(&job, || run_output_timed(&mut cmd, Duration::from_secs(30))).unwrap_err();
+        assert_eq!(stop_reason(&err), Some(StepError::Paused));
+    }
+
+    #[test]
+    fn other_run_errors_carry_no_stop() {
+        let err = run_output_timed(&mut slow_child(), Duration::from_millis(300)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(stop_reason(&err), None);
+        let missing =
+            run_output(&mut process_cmd::new("this-program-does-not-exist-ogs")).unwrap_err();
+        assert_eq!(stop_reason(&missing), None);
+        // A plain interruption that no job asked for is not a stop either.
+        let plain = io::Error::new(io::ErrorKind::Interrupted, "stopped before it finished");
+        assert_eq!(stop_reason(&plain), None);
     }
 
     #[test]

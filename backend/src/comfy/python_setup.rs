@@ -60,12 +60,12 @@ fn python_ready(root: &Path) -> bool {
 }
 
 fn ensure_pip(app: &AppHandle, root: &Path) -> Result<(), String> {
-    if pip_works(root) {
+    if pip_works(root)? {
         return Ok(());
     }
     super::paths::emit_progress(app, RuntimeStage::PythonDeps, "Bootstrapping pip…");
     let ensure = run_python(root, &["-s", "-m", "ensurepip", "--upgrade"])?;
-    if ensure.status.success() && pip_works(root) {
+    if ensure.status.success() && pip_works(root)? {
         return Ok(());
     }
     // Last resort: pip's pinned bootstrap script. Its hash is checked before the rename into
@@ -78,17 +78,22 @@ fn ensure_pip(app: &AppHandle, root: &Path) -> Result<(), String> {
         &["-s", get_pip.to_str().ok_or("invalid get-pip.py path")?],
     )?;
     let _ = fs::remove_file(&get_pip);
-    if !boot.status.success() || !pip_works(root) {
+    if !boot.status.success() || !pip_works(root)? {
         let detail = output_detail(&boot);
         return Err(format!("failed to bootstrap pip: {detail}"));
     }
     Ok(())
 }
 
-fn pip_works(root: &Path) -> bool {
-    run_python(root, &["-s", "-m", "pip", "--version"])
-        .map(|o| o.status.success())
-        .unwrap_or(false)
+/// Whether the portable's pip runs. A check the job's Pause or Cancel (or a data-folder move)
+/// killed is that stop, not "pip is missing", which would go on to bootstrap it.
+fn pip_works(root: &Path) -> Result<bool, String> {
+    match run_python(root, &["-s", "-m", "pip", "--version"]) {
+        Ok(output) => Ok(output.status.success()),
+        Err(_) => crate::download::checkpoint()
+            .map(|()| false)
+            .map_err(String::from),
+    }
 }
 
 /// Run the portable Python with `args`, killed (with what it started) when the current job is
@@ -98,8 +103,11 @@ fn run_python(root: &Path, args: &[&str]) -> Result<Output, String> {
     cmd.args(args);
     crate::download::run_output(&mut cmd).map_err(|e| {
         let embed = root.join("python_embeded");
-        // ERROR_MOD_NOT_FOUND — usually python3*.dll missing next to python.exe.
-        if e.raw_os_error() == Some(126) {
+        if let Some(stop) = crate::download::stop_reason(&e) {
+            // Killed by the job's Pause or Cancel (or a data-folder move): report that stop.
+            stop.to_string()
+        } else if e.raw_os_error() == Some(126) {
+            // ERROR_MOD_NOT_FOUND — usually python3*.dll missing next to python.exe.
             format!(
                 "failed to start portable Python (DLL not found). \
 Confirm python3*.dll exists in {}. {e}",

@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils"
 import { Spinner } from "@/components/ui/spinner"
 
 export const buttonVariants = cva(
-  "relative inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg border text-base font-medium whitespace-nowrap transition-shadow outline-none before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64 data-loading:text-transparent data-loading:select-none sm:text-sm pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 [&_svg]:pointer-events-none [&_svg]:-mx-0.5 [&_svg]:shrink-0 [&_svg:not([class*='opacity-'])]:opacity-80 [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4",
+  "relative inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg border text-base font-medium whitespace-nowrap transition-shadow outline-none before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64 data-disabled:cursor-default data-disabled:opacity-64 data-loading:text-transparent data-loading:select-none sm:text-sm pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 [&_svg]:pointer-events-none [&_svg]:-mx-0.5 [&_svg]:shrink-0 [&_svg:not([class*='opacity-'])]:opacity-80 [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4",
   {
     defaultVariants: {
       size: "default",
@@ -52,6 +52,30 @@ export interface ButtonProps extends useRender.ComponentProps<"button"> {
   variant?: VariantProps<typeof buttonVariants>["variant"]
   size?: VariantProps<typeof buttonVariants>["size"]
   loading?: boolean
+  /**
+   * Keep a disabled button hoverable and focusable (`aria-disabled`, no native
+   * `disabled`), so the tooltip that says why it is disabled still shows. Clicks and key
+   * presses do nothing. `WithTooltip` turns this on for the Button it wraps.
+   */
+  focusableWhenDisabled?: boolean
+}
+
+/** Handlers a soft-disabled button drops, so neither it nor a wrapping trigger acts. */
+const ACTIVATION_HANDLERS = [
+  "onClick",
+  "onDoubleClick",
+  "onMouseDown",
+  "onMouseUp",
+  "onPointerDown",
+  "onPointerUp",
+  "onKeyDown",
+  "onKeyUp",
+] as const
+
+function withoutActivation<T extends object>(props: T): T {
+  const rest = { ...props }
+  for (const key of ACTIVATION_HANDLERS) delete rest[key as keyof T]
+  return rest
 }
 
 export function Button({
@@ -62,9 +86,12 @@ export function Button({
   children,
   loading = false,
   disabled: disabledProp,
+  focusableWhenDisabled = false,
   ...props
 }: ButtonProps): React.ReactElement {
   const isDisabled: boolean = Boolean(loading || disabledProp)
+  // Loading keeps the native `disabled`: it is a moment, not a state that needs explaining.
+  const softDisabled = focusableWhenDisabled && isDisabled && !loading
   const typeValue: React.ButtonHTMLAttributes<HTMLButtonElement>["type"] =
     render ? undefined : "button"
 
@@ -81,16 +108,24 @@ export function Button({
       </>
     ),
     className: cn(buttonVariants({ className, size, variant })),
-    "aria-disabled": loading || undefined,
+    "aria-disabled": loading || softDisabled || undefined,
+    "data-disabled": softDisabled ? "" : undefined,
     "data-loading": loading ? "" : undefined,
     "data-slot": "button",
-    disabled: isDisabled,
+    disabled: isDisabled && !softDisabled,
+    // Stops a submit button from submitting its form while soft-disabled.
+    onClick: softDisabled
+      ? (event: React.MouseEvent) => event.preventDefault()
+      : undefined,
     type: typeValue,
   }
 
   return useRender({
     defaultTagName: "button",
-    props: mergeProps<"button">(defaultProps, props),
+    props: mergeProps<"button">(
+      defaultProps,
+      softDisabled ? withoutActivation(props) : props
+    ),
     render,
   })
 }

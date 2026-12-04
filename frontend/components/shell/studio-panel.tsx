@@ -59,7 +59,7 @@ export function StudioPanelHeader({
             {title}
           </h1>
           {description != null && description !== "" ? (
-            <p className="text-[11px] text-muted-foreground sm:text-xs">
+            <p className="text-2xs text-muted-foreground sm:text-xs">
               {description}
             </p>
           ) : null}

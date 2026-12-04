@@ -1,7 +1,9 @@
 "use client"
 
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip"
+import { cloneElement, isValidElement } from "react"
 import type React from "react"
+import { Button, type ButtonProps } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
 export const TooltipCreateHandle: typeof TooltipPrimitive.createHandle =
@@ -64,7 +66,11 @@ export function TooltipPopup({
   )
 }
 
-/** Wrap a single control (usually a Button) with a coss tooltip. */
+/**
+ * Wrap a single control (usually a Button) with a coss tooltip. A disabled Button keeps
+ * its tooltip: it is made `focusableWhenDisabled`, since a native disabled button gets no
+ * hover or focus and the tooltip is often the only place that says why it is disabled.
+ */
 export function WithTooltip({
   label,
   side = "top",
@@ -77,9 +83,13 @@ export function WithTooltip({
   if (label == null || label === false || label === "") {
     return children
   }
+  const trigger =
+    isValidElement<ButtonProps>(children) && children.type === Button
+      ? cloneElement(children, { focusableWhenDisabled: true })
+      : children
   return (
     <Tooltip>
-      <TooltipTrigger render={children} />
+      <TooltipTrigger render={trigger} />
       <TooltipPopup side={side}>{label}</TooltipPopup>
     </Tooltip>
   )

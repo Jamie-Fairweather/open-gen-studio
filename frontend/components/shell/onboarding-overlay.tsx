@@ -312,7 +312,7 @@ export function OnboardingOverlay() {
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div
           aria-hidden
-          className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_60%_45%_at_50%_48%,#141416_0%,transparent_70%)]"
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_60%_45%_at_50%_48%,var(--card)_0%,transparent_70%)]"
         />
 
         <div

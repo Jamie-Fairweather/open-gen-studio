@@ -121,7 +121,7 @@ describe("workspace simple", () => {
         onInstall={onInstall}
       />
     )
-    expect(screen.getByLabelText("i")).toBeDisabled()
+    expect(screen.getByLabelText("i")).toHaveAttribute("aria-disabled", "true")
     ri(
       <RefineInstallButton
         installing={false}
@@ -134,7 +134,7 @@ describe("workspace simple", () => {
         onInstall={onInstall}
       />
     )
-    expect(screen.getByLabelText("q")).toBeDisabled()
+    expect(screen.getByLabelText("q")).toHaveAttribute("aria-disabled", "true")
     ri(
       <RefineInstallButton
         installing={false}
@@ -374,7 +374,7 @@ describe("workspace simple", () => {
     )
     expect(
       screen.getAllByLabelText("Use seed from selected image").at(-1)
-    ).toBeDisabled()
+    ).toHaveAttribute("aria-disabled", "true")
   })
 
   it("gallery panel tiles and live", async () => {

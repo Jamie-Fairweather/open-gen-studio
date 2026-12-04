@@ -2,6 +2,7 @@
 
 import { PlayIcon, XIcon } from "lucide-react"
 import type { DownloadJobView } from "@/lib/host"
+import { SectionLabel } from "@/components/shell/section-label"
 import { Button } from "@/components/ui/button"
 import { WithTooltip } from "@/components/ui/tooltip"
 
@@ -18,9 +19,9 @@ export function DownloadQueueList({
   if (queued.length === 0) return null
   return (
     <li className="pt-2">
-      <p className="mb-2 font-mono text-[11px] tracking-wide text-muted-foreground uppercase">
+      <SectionLabel mono className="mb-2">
         Queue
-      </p>
+      </SectionLabel>
       <ul className="divide-y divide-border/50 rounded-2xl border border-border/60 bg-card/40">
         {queued.map((job) => (
           <li

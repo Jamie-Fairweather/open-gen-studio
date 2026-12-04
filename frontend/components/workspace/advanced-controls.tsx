@@ -220,7 +220,7 @@ export function AdvancedControls({
         )}
       >
         {/* Labels only the input: wrapping the buttons too made a click on the caption press "Random seed". */}
-        <label htmlFor={inputId} className="text-[10px] text-muted-foreground">
+        <label htmlFor={inputId} className="text-3xs text-muted-foreground">
           {isSeed ? "Seed (0 = random)" : control.label || control.id}
         </label>
         <div className="flex items-center gap-1.5">
@@ -302,7 +302,7 @@ export function AdvancedControls({
     return (
       <div key={control.id} className="flex w-full flex-col gap-1.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[10px] text-muted-foreground">{label}</span>
+          <span className="text-3xs text-muted-foreground">{label}</span>
           <span className="font-mono text-xs text-foreground tabular-nums">
             {display}
           </span>
@@ -331,7 +331,7 @@ export function AdvancedControls({
     const label = control.label || control.id
     return (
       <div key={control.id} className="flex w-full flex-col gap-1">
-        <span className="text-[10px] text-muted-foreground">{label}</span>
+        <span className="text-3xs text-muted-foreground">{label}</span>
         <Select
           items={items}
           value={items.find((item) => item.value === value) ?? null}
@@ -393,7 +393,7 @@ export function AdvancedControls({
                     key={control.id}
                     className="flex w-full flex-col gap-1"
                   >
-                    <span className="text-[10px] text-muted-foreground">
+                    <span className="text-3xs text-muted-foreground">
                       {control.label || control.id}
                     </span>
                     <input

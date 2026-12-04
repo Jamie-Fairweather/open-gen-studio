@@ -98,7 +98,7 @@ export function VariationsGrid({
                   className="absolute inset-0 size-full object-cover"
                 />
                 {seed ? (
-                  <span className="absolute bottom-2 left-2 rounded-md bg-background/75 px-1.5 py-0.5 font-mono text-[10px] text-foreground tabular-nums backdrop-blur-sm">
+                  <span className="absolute bottom-2 left-2 rounded-md bg-background/75 px-1.5 py-0.5 font-mono text-3xs text-foreground tabular-nums backdrop-blur-sm">
                     {seed}
                   </span>
                 ) : null}
@@ -116,7 +116,7 @@ export function VariationsGrid({
                   className="absolute inset-0 size-full object-cover"
                 />
               ) : null}
-              <span className="relative flex items-center gap-1.5 rounded-md bg-background/75 px-2 py-1 text-[11px] text-muted-foreground backdrop-blur-sm">
+              <span className="relative flex items-center gap-1.5 rounded-md bg-background/75 px-2 py-1 text-2xs text-muted-foreground backdrop-blur-sm">
                 {slot === "live" ? <Spinner className="size-3" /> : null}
                 {label}
               </span>

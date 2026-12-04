@@ -370,7 +370,8 @@ describe("ToolModelGate", () => {
       },
       downloadSpeedBps: 0,
     })
-    await waitFor(() => expect(screen.getByText(/50\.00%/)).toBeTruthy())
+    // The same card as Downloads: whole percents.
+    await waitFor(() => expect(screen.getByText("50%")).toBeTruthy())
 
     // matched leaves queue → refresh path (line 99)
     listPromptToolWeights.mockClear()

@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
-import { render, screen, waitFor } from "@testing-library/react"
+import { act, render, screen, waitFor } from "@testing-library/react"
+import { holdExitAnimations } from "@/test/exit-animations"
 import { notifyHostError } from "@/lib/host-error"
 import { withErrorText } from "@/test/mocks/host-error"
 import userEvent from "@testing-library/user-event"
@@ -177,5 +178,44 @@ describe("TokenDialog", () => {
         screen.getByRole("button", { name: "Save & download" })
       ).toBeEnabled()
     )
+  })
+
+  it("keeps its content through the close animation and starts empty when reopened", async () => {
+    const user = userEvent.setup()
+    const animations = holdExitAnimations()
+    try {
+      const dialog = (open: boolean) => (
+        <TokenDialog
+          open={open}
+          onOpenChange={() => {}}
+          onConfirm={async () => {}}
+          title="Fresh token"
+          description="Desc"
+          externalUrl="https://example.com"
+          externalLabel="Open site"
+          tokenLabel="Access token"
+          tokenPlaceholder="fresh-paste…"
+          footerHint="hint"
+        />
+      )
+      const { rerender } = render(dialog(true))
+      await user.type(screen.getByPlaceholderText("fresh-paste…"), "draft")
+
+      // Closing: the popup fades out with its title and field still in it, not empty.
+      rerender(dialog(false))
+      expect(screen.getByText("Fresh token")).toBeInTheDocument()
+      expect(screen.getByPlaceholderText("fresh-paste…")).toHaveValue("draft")
+
+      await act(() => animations.finish())
+      await waitFor(() =>
+        expect(screen.queryByText("Fresh token")).not.toBeInTheDocument()
+      )
+
+      // A new opening never shows the old draft.
+      rerender(dialog(true))
+      expect(await screen.findByPlaceholderText("fresh-paste…")).toHaveValue("")
+    } finally {
+      animations.restore()
+    }
   })
 })

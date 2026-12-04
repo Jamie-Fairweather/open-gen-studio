@@ -465,6 +465,22 @@ describe("GalleryPanel multi-select", () => {
     expect(actions.onFavorite).toHaveBeenLastCalledWith(["g1"], false)
   })
 
+  it("keeps the tile buttons neutral, not lime", () => {
+    // DESIGN.md: lime is for primary actions and selection. A hovered tile shows up to
+    // eight buttons; in lime they lit up every tile under the pointer.
+    render(panel(rows(1), { ...bulk(), onUpscale: vi.fn() }))
+    for (const name of [
+      "Copy to clipboard",
+      "Upscale or refine",
+      "Reuse prompt",
+      "Favourite",
+    ]) {
+      const button = screen.getAllByRole("button", { name })[0]!
+      expect(button).not.toHaveClass("bg-primary")
+      expect(button).toHaveClass("bg-popover")
+    }
+  })
+
   it("offers Upscale on each tile when the rail can upscale", () => {
     const items = rows(2)
     const { rerender } = render(panel(items))

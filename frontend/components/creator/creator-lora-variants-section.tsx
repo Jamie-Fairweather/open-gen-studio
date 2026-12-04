@@ -4,6 +4,7 @@ import type { Dispatch, SetStateAction } from "react"
 import { isCivitaiModelPage } from "./civitai-links"
 import { newRow, type VariantRow } from "./creator-lora-helpers"
 import { Button } from "@/components/ui/button"
+import { SectionLabel } from "@/components/shell/section-label"
 import { Input } from "@/components/ui/input"
 import { RECIPE_ARCHES, archLabel, isRecipeArch } from "@/lib/arch"
 import { PlusIcon, Trash2Icon, WandSparklesIcon } from "lucide-react"
@@ -40,10 +41,8 @@ export function CreatorLoraVariantsSection({
   return (
     <section className="space-y-3">
       <div className="flex items-baseline justify-between gap-3">
-        <p className="text-[11px] font-medium tracking-[0.06em] text-muted-foreground uppercase">
-          Model families
-        </p>
-        <p className="text-[11px] text-muted-foreground">
+        <SectionLabel>Model families</SectionLabel>
+        <p className="text-2xs text-muted-foreground">
           Paste a CivitAI model page, then Fill to add every model family
         </p>
       </div>

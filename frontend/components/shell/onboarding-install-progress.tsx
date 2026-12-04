@@ -4,17 +4,19 @@ import { useEffect, useState } from "react"
 import { blueprintIdOf } from "@/lib/catalog-install"
 import { Button } from "@/components/ui/button"
 import {
+  activeStepOf,
   detailPct,
   formatPct,
   friendlyInstallStatus,
-  statusLabel,
-  stepStatusIcon,
+  transferLine,
+  withoutTrailingPct,
 } from "@/components/libraries/download-progress"
-import { TransferRail } from "@/components/libraries/transfer-rail"
+import {
+  DownloadStepList,
+  TransferSummary,
+} from "@/components/libraries/download-progress-view"
 import { OnboardingHostErrorAlert } from "@/components/shell/onboarding-error-alert"
 import { currentOrLatestJob, firstRunInstallProgress } from "@/lib/first-run"
-import { MIN_ETA_SPEED_BPS } from "@/lib/download-thresholds"
-import { formatBytes, formatEta } from "@/lib/format"
 import { getBlueprint } from "@/lib/host/blueprints"
 import type {
   BlueprintDetail,
@@ -22,7 +24,6 @@ import type {
   DownloadSnapshot,
   DownloadStepView,
 } from "@/lib/host"
-import { cn } from "@/lib/utils"
 
 /** The runtime job's steps (`download_manager::plan::runtime_steps`): ComfyUI only. */
 const COMFY_FALLBACK_LABELS = [
@@ -190,9 +191,7 @@ export function OnboardingInstallProgress({
         ? runtimeJob
         : blueprintJob
 
-  const activeStep = activeJob?.steps.find(
-    (s) => s.status === "running" || s.status === "paused"
-  )
+  const activeStep = activeStepOf(activeJob)
   // Live backend line — used for % sub-progress (extract), not as the title.
   // Sub-tasks (e.g. node install chatter) can race ahead of the active step.
   const activeDetail =
@@ -202,68 +201,35 @@ export function OnboardingInstallProgress({
       ? friendlyInstallStatus(runtimeMessage)
       : null
   const detailProgress = detailPct(activeDetail)
-  const isTransfer = activeStep?.stepKind === "http"
   const paused = activeJob?.status === "paused"
   const progress = firstRunInstallProgress({
     runtimeSteps,
     blueprintSteps,
     runtimeDetailPct: detailProgress,
   })
-  const bytesDone = isTransfer
-    ? activeJob?.total != null
-      ? activeJob.downloaded
-      : (activeStep?.bytesDone ?? 0)
-    : 0
-  const bytesTotal = isTransfer
-    ? (activeJob?.total ?? activeStep?.bytesTotal ?? null)
-    : null
-  const remain =
-    bytesTotal != null && bytesTotal > bytesDone ? bytesTotal - bytesDone : 0
-  const showEta =
-    activeJob?.status === "running" &&
-    isTransfer &&
-    speedBps > MIN_ETA_SPEED_BPS &&
-    remain > 0
-  const etaLabel = showEta
-    ? ` · ${formatBytes(speedBps)}/s · ETA ${formatEta(remain / speedBps)}`
-    : ""
   // Keep the title on the active step label so it matches the list. Only show
   // the live message when it carries % progress for that same step.
   const stepLabel = activeStep ? `${activeStep.label}…` : null
   const workLabel =
-    (detailProgress != null
-      ? activeDetail?.replace(/\s*\d+(?:\.\d+)?\s*%\s*$/, "").trim()
-      : null) ||
+    (detailProgress != null ? withoutTrailingPct(activeDetail) : null) ||
     stepLabel ||
     (comfyReady ? "Starting blueprint install…" : "Starting ComfyUI install…")
 
   return (
     <div className="w-full max-w-md space-y-4 text-left">
-      <div className="space-y-2">
-        <TransferRail
-          value={progress.pct}
-          label="Install progress"
-          working={progress.working && !paused && !error}
-        />
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 font-mono text-[11px] text-muted-foreground tabular-nums">
-          <span>
-            {isTransfer && bytesTotal != null
-              ? `${formatBytes(bytesDone)} / ${formatBytes(bytesTotal)}${etaLabel}`
-              : isTransfer && bytesDone > 0
-                ? `${formatBytes(bytesDone)}${etaLabel}`
-                : isTransfer
-                  ? "Preparing…"
-                  : workLabel}
-          </span>
-          <span className="text-foreground/85">
-            {error
-              ? "Failed"
-              : paused
-                ? `Paused · ${formatPct(progress.pct)}`
-                : formatPct(progress.pct)}
-          </span>
-        </div>
-      </div>
+      <TransferSummary
+        value={progress.pct}
+        label="Install progress"
+        working={progress.working && !paused && !error}
+        detail={transferLine(activeJob, speedBps) ?? workLabel}
+        status={
+          error
+            ? "Failed"
+            : paused
+              ? `Paused · ${formatPct(progress.pct)}`
+              : formatPct(progress.pct)
+        }
+      />
 
       {error ? (
         <OnboardingHostErrorAlert
@@ -273,59 +239,12 @@ export function OnboardingInstallProgress({
       ) : null}
 
       {combined.length > 0 ? (
-        <ul className="space-y-1.5 border-t border-border/50 pt-3">
-          {combined.map(({ step, key }, index) => {
-            const isActive =
-              step.status === "running" || step.status === "paused"
-            const stepPct =
-              step.bytesTotal &&
-              step.bytesTotal > 0 &&
-              (isActive || step.status === "done" || step.bytesDone > 0)
-                ? Math.min(100, (step.bytesDone / step.bytesTotal) * 100)
-                : null
-            const livePct =
-              isActive &&
-              step.stepKind !== "http" &&
-              activeJob?.steps.some((s) => s.id === step.id)
-                ? detailPct(activeDetail)
-                : null
-            const rightPct = stepPct ?? livePct
-            return (
-              <li
-                key={key}
-                className={cn(
-                  "flex items-center justify-between gap-3 font-mono text-[11px]",
-                  isActive
-                    ? "text-foreground"
-                    : step.status === "done"
-                      ? "text-muted-foreground"
-                      : "text-muted-foreground/80"
-                )}
-              >
-                <span className="min-w-0 truncate">
-                  <span className="mr-2 inline-block w-3 text-center">
-                    {stepStatusIcon(step.status)}
-                  </span>
-                  <span className="text-muted-foreground/80">{index + 1}.</span>{" "}
-                  {step.label}
-                </span>
-                <span className="shrink-0 tabular-nums">
-                  {step.bytesTotal != null && step.bytesTotal > 0
-                    ? isActive || step.bytesDone > 0
-                      ? `${formatBytes(step.bytesDone)} / ${formatBytes(step.bytesTotal)}`
-                      : formatBytes(step.bytesTotal)
-                    : null}
-                  {step.bytesTotal != null && step.bytesTotal > 0
-                    ? " · "
-                    : null}
-                  {rightPct != null
-                    ? formatPct(rightPct)
-                    : statusLabel(step.status)}
-                </span>
-              </li>
-            )
-          })}
-        </ul>
+        <DownloadStepList
+          items={combined}
+          activeJob={activeJob}
+          activeDetail={activeDetail}
+          numbered
+        />
       ) : null}
 
       {error && !hideRetry ? (

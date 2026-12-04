@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useRef } from "react"
 import type { OnboardingStep } from "@/lib/first-run"
+import { SectionLabel } from "@/components/shell/section-label"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
@@ -119,9 +120,7 @@ export function OnboardingStepFrame({
               </Button>
             ) : null}
           </div>
-          <p className="text-[0.6875rem] font-medium tracking-[0.08em] text-muted-foreground uppercase">
-            Setup · {STEP_LABEL[step]}
-          </p>
+          <SectionLabel>Setup · {STEP_LABEL[step]}</SectionLabel>
           <div className="flex min-w-0 items-center justify-end">{primary}</div>
         </div>
       </footer>

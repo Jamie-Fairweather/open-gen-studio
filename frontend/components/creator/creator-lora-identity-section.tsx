@@ -6,6 +6,7 @@ import {
   type PendingThumbnail,
 } from "./creator-thumbnail-field"
 import type { IdSuggestion } from "./pack-id"
+import { SectionLabel } from "@/components/shell/section-label"
 import { Input } from "@/components/ui/input"
 
 /** Props for the Creator LoRA identity fields (name, id, trigger words, thumbnail). */
@@ -55,11 +56,9 @@ export function CreatorLoraIdentitySection({
 }: CreatorLoraIdentitySectionProps) {
   return (
     <section className="space-y-3">
-      <p className="text-[11px] font-medium tracking-[0.06em] text-muted-foreground uppercase">
-        Pack
-      </p>
+      <SectionLabel>Pack</SectionLabel>
       <div className="space-y-1.5">
-        <span className="text-[11px] font-medium text-muted-foreground">
+        <span className="text-2xs font-medium text-muted-foreground">
           Thumbnail
         </span>
         <CreatorThumbnailField

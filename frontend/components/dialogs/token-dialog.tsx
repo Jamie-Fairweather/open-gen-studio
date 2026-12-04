@@ -35,10 +35,24 @@ export type TokenDialogProps = {
 /**
  * Shared token prompt: open provider settings, paste, save, then continue. Saving checks
  * the token with the provider first; a refusal shows under the field and keeps the dialog.
+ * The draft lives in the popup's content, which mounts only while the dialog is open or
+ * closing: each opening starts empty, and closing keeps the content through its animation.
  */
 export function TokenDialog({
   open,
   onOpenChange,
+  ...content
+}: TokenDialogProps) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogPopup className="max-w-md" showCloseButton>
+        <TokenDialogContent {...content} />
+      </DialogPopup>
+    </Dialog>
+  )
+}
+
+function TokenDialogContent({
   onConfirm,
   title,
   description,
@@ -47,7 +61,7 @@ export function TokenDialog({
   tokenLabel,
   tokenPlaceholder,
   footerHint,
-}: TokenDialogProps) {
+}: Omit<TokenDialogProps, "open" | "onOpenChange">) {
   const [token, setToken] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -67,70 +81,68 @@ export function TokenDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogPopup className="max-w-md" showCloseButton>
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <KeyRoundIcon className="size-5 text-amber-500" />
-            {title}
-          </DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
-        </DialogHeader>
-        <DialogPanel className="flex flex-col gap-3">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="w-full justify-between"
-            onClick={() => {
-              void openExternalUrl(externalUrl).catch((e) =>
-                notifyHostError(e, "Could not open browser")
-              )
+    <>
+      <DialogHeader>
+        <DialogTitle className="flex items-center gap-2">
+          <KeyRoundIcon className="size-5 text-warning" />
+          {title}
+        </DialogTitle>
+        <DialogDescription>{description}</DialogDescription>
+      </DialogHeader>
+      <DialogPanel className="flex flex-col gap-3">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="w-full justify-between"
+          onClick={() => {
+            void openExternalUrl(externalUrl).catch((e) =>
+              notifyHostError(e, "Could not open browser")
+            )
+          }}
+        >
+          {externalLabel}
+          <ExternalLinkIcon className="size-3.5 opacity-70" />
+        </Button>
+        <label className="flex flex-col gap-1.5 text-xs">
+          <span className="text-muted-foreground">{tokenLabel}</span>
+          <Input
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder={tokenPlaceholder}
+            value={token}
+            onChange={(e) => {
+              setToken(e.target.value)
+              setError(null)
             }}
-          >
-            {externalLabel}
-            <ExternalLinkIcon className="size-3.5 opacity-70" />
-          </Button>
-          <label className="flex flex-col gap-1.5 text-xs">
-            <span className="text-muted-foreground">{tokenLabel}</span>
-            <Input
-              type="password"
-              autoComplete="off"
-              spellCheck={false}
-              placeholder={tokenPlaceholder}
-              value={token}
-              onChange={(e) => {
-                setToken(e.target.value)
-                setError(null)
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") handleConfirm()
-              }}
-              className="font-mono text-xs"
-              disabled={busy}
-              aria-invalid={error != null}
-            />
-          </label>
-          {error ? (
-            <p role="alert" className="text-xs text-destructive">
-              {error}
-            </p>
-          ) : null}
-          <p className="text-[11px] text-muted-foreground">{footerHint}</p>
-        </DialogPanel>
-        <DialogFooter>
-          <DialogClose render={<Button type="button" variant="outline" />}>
-            Cancel
-          </DialogClose>
-          <Button
-            type="button"
-            disabled={busy || !token.trim()}
-            onClick={handleConfirm}
-          >
-            {busy ? "Checking…" : "Save & download"}
-          </Button>
-        </DialogFooter>
-      </DialogPopup>
-    </Dialog>
+            onKeyDown={(e) => {
+              if (e.key === "Enter") handleConfirm()
+            }}
+            className="font-mono text-xs"
+            disabled={busy}
+            aria-invalid={error != null}
+          />
+        </label>
+        {error ? (
+          <p role="alert" className="text-xs text-destructive">
+            {error}
+          </p>
+        ) : null}
+        <p className="text-2xs text-muted-foreground">{footerHint}</p>
+      </DialogPanel>
+      <DialogFooter>
+        <DialogClose render={<Button type="button" variant="outline" />}>
+          Cancel
+        </DialogClose>
+        <Button
+          type="button"
+          disabled={busy || !token.trim()}
+          onClick={handleConfirm}
+        >
+          {busy ? "Checking…" : "Save & download"}
+        </Button>
+      </DialogFooter>
+    </>
   )
 }

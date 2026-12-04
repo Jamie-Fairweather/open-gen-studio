@@ -1,12 +1,9 @@
 "use client"
 
 import {
-  CheckIcon,
-  DownloadIcon,
   ImageIcon,
   KeyRoundIcon,
   SearchIcon,
-  Trash2Icon,
   TriangleAlertIcon,
 } from "lucide-react"
 import { useMemo, useState } from "react"
@@ -31,7 +28,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import { Spinner } from "@/components/ui/spinner"
 import { WithTooltip } from "@/components/ui/tooltip"
 import {
   catalogInstallLabel,
@@ -42,8 +38,13 @@ import { archLabel } from "@/lib/arch"
 import { formatBytes } from "@/lib/format"
 import { blueprintVramFit, vramRequirementLabel } from "@/lib/hardware-fit"
 import { packThumbnailSrc, type Blueprint } from "@/lib/host"
-import { cn } from "@/lib/utils"
-import { CatalogCardThumbnail } from "./catalog-card-thumbnail"
+import {
+  CatalogBadge,
+  CatalogCardActions,
+  CatalogCardFacts,
+  CatalogCardPicture,
+  catalogCardClassName,
+} from "./catalog-card"
 import { VramFitBadge } from "./vram-fit-badge"
 
 /** Live install progress for one blueprint: stage, current file, and byte counts. */
@@ -291,34 +292,15 @@ function BlueprintCard({
           : null
 
   return (
-    <article
-      className={cn(
-        "flex flex-col overflow-hidden rounded-xl border bg-card text-left transition-colors",
-        selected
-          ? "border-primary ring-1 ring-primary/40"
-          : "border-border hover:border-white/20"
-      )}
-    >
-      <CatalogCardThumbnail
+    <article className={catalogCardClassName(selected)}>
+      <CatalogCardPicture
         src={bp.thumbnailPath ? packThumbnailSrc(bp.thumbnailPath) : null}
         fallbackIcon={ImageIcon}
         onSelect={onSelect}
         badges={
           <>
-            {bp.arch ? (
-              <Badge
-                variant="secondary"
-                className="rounded-md bg-black/55 text-[10px] text-white backdrop-blur-sm"
-              >
-                {archLabel(bp.arch)}
-              </Badge>
-            ) : null}
-            <Badge
-              variant="secondary"
-              className="rounded-md bg-black/55 text-[10px] text-white backdrop-blur-sm"
-            >
-              {catalogOriginLabel(bp.source)}
-            </Badge>
+            {bp.arch ? <CatalogBadge>{archLabel(bp.arch)}</CatalogBadge> : null}
+            <CatalogBadge>{catalogOriginLabel(bp.source)}</CatalogBadge>
             <VramFitBadge
               fit={blueprintVramFit(bp.minimumVramGb, vramGb)}
               className="backdrop-blur-sm"
@@ -327,7 +309,7 @@ function BlueprintCard({
               <WithTooltip label="Requires a Hugging Face token in Settings">
                 <Badge
                   variant="warning"
-                  className="pointer-events-auto rounded-md text-[10px] backdrop-blur-sm"
+                  className="pointer-events-auto rounded-md text-3xs backdrop-blur-sm"
                 >
                   <KeyRoundIcon className="size-3" />
                   HF token
@@ -338,7 +320,7 @@ function BlueprintCard({
               <WithTooltip label="Requires a CivitAI API key in Settings">
                 <Badge
                   variant="warning"
-                  className="pointer-events-auto rounded-md text-[10px] backdrop-blur-sm"
+                  className="pointer-events-auto rounded-md text-3xs backdrop-blur-sm"
                 >
                   <KeyRoundIcon className="size-3" />
                   CivitAI
@@ -354,7 +336,7 @@ function BlueprintCard({
           <h4 className="flex items-center gap-1.5 truncate leading-tight font-medium">
             {bp.requiresHfToken || bp.requiresCivitaiToken ? (
               <KeyRoundIcon
-                className="size-3.5 shrink-0 text-amber-500"
+                className="size-3.5 shrink-0 text-warning"
                 aria-label={
                   bp.requiresHfToken && bp.requiresCivitaiToken
                     ? "Requires Hugging Face and CivitAI tokens"
@@ -370,74 +352,30 @@ function BlueprintCard({
             {bp.description || "No description."}
           </p>
         </div>
-        <p className="font-mono text-[11px] text-muted-foreground">
+        <CatalogCardFacts>
           {bp.modelsReady}/{bp.modelCount} models
           {sizeLabel ? ` · ${sizeLabel}` : ""}
           {vramLabel ? ` · ${vramLabel}` : ""}
-        </p>
+        </CatalogCardFacts>
 
-        <div className="mt-auto flex gap-2 pt-1">
-          <Button
-            type="button"
-            size="sm"
-            variant={selected ? "default" : "outline"}
-            className="min-w-0 flex-1"
-            onClick={onSelect}
-          >
-            {selected ? (
-              <>
-                <CheckIcon />
-                Selected
-              </>
-            ) : (
-              "Select"
-            )}
-          </Button>
-          {installing ? (
-            <WithTooltip label="Downloading models">
-              <Button type="button" size="sm" variant="outline" disabled>
-                <Spinner className="size-3.5" />
-                Downloading
-              </Button>
-            </WithTooltip>
-          ) : queued ? (
-            <WithTooltip label="Queued in Downloads">
-              <Button type="button" size="sm" variant="outline" disabled>
-                Queued
-              </Button>
-            </WithTooltip>
-          ) : installed ? (
-            <WithTooltip label="Remove unused weight files">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={onRequestUninstall}
-              >
-                <Trash2Icon />
-                Uninstall
-              </Button>
-            </WithTooltip>
-          ) : (
-            <WithTooltip
-              label={
-                bp.modelsReady > 0
-                  ? "Download the models it is still missing"
-                  : "Download models"
-              }
-            >
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={onInstall}
-              >
-                <DownloadIcon />
-                Install
-              </Button>
-            </WithTooltip>
-          )}
-        </div>
+        <CatalogCardActions
+          selected={selected}
+          selectLabel="Select"
+          selectedLabel="Selected"
+          installing={installing}
+          queued={queued}
+          installed={installed}
+          installingTooltip="Downloading models"
+          installTooltip={
+            bp.modelsReady > 0
+              ? "Download the models it is still missing"
+              : "Download models"
+          }
+          uninstallTooltip="Remove unused weight files"
+          onSelect={onSelect}
+          onInstall={onInstall}
+          onRequestUninstall={onRequestUninstall}
+        />
       </div>
     </article>
   )

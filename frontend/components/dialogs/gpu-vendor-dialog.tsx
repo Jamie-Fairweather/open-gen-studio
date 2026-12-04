@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { OptionCard } from "@/components/shell/onboarding/option-card"
+import { SectionLabel } from "@/components/shell/section-label"
 import { explainError } from "@/lib/explain-error"
 import type { GpuAdapter, GpuVendor } from "@/lib/host"
 
@@ -54,14 +55,12 @@ export function GpuVendorOptionDetails({
         <span className="font-medium">{GPU_VENDOR_LABEL[vendor]}</span>
         <span className="flex items-center gap-2">
           {isExperimentalVendor(vendor) ? (
-            <span className="text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
-              Experimental
-            </span>
+            <SectionLabel as="span">Experimental</SectionLabel>
           ) : null}
           {recommended ? (
-            <span className="text-[10px] font-medium tracking-wide text-primary uppercase">
+            <SectionLabel as="span" className="text-foreground">
               Recommended
-            </span>
+            </SectionLabel>
           ) : null}
         </span>
       </span>
@@ -84,6 +83,40 @@ export function isRecommendedOption(
   index: number
 ): boolean {
   return index === 0 && !options[0]?.adapter.unsupportedReason
+}
+
+/**
+ * The pick-one list of GPU vendors, shared by the dialog and the first-run GPU step so the
+ * two can't drift: one option card per vendor, best first, the first marked Recommended.
+ */
+export function GpuVendorOptionList({
+  options,
+  selected,
+  disabled,
+  onSelect,
+}: {
+  options: GpuVendorOption[]
+  selected: GpuVendor | null
+  disabled?: boolean
+  onSelect: (vendor: GpuVendor) => void
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      {options.map((option, index) => (
+        <OptionCard
+          key={option.vendor}
+          selected={selected === option.vendor}
+          disabled={disabled}
+          onSelect={() => onSelect(option.vendor)}
+        >
+          <GpuVendorOptionDetails
+            option={option}
+            recommended={isRecommendedOption(options, index)}
+          />
+        </OptionCard>
+      ))}
+    </div>
+  )
 }
 
 type GpuVendorDialogProps = {
@@ -156,7 +189,7 @@ export function GpuVendorDialog({
       <DialogPopup className="max-w-md" showCloseButton>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <CpuIcon className="size-5 text-primary" />
+            <CpuIcon className="size-5 text-muted-foreground" />
             Choose your GPU
           </DialogTitle>
           <DialogDescription>
@@ -166,22 +199,15 @@ export function GpuVendorDialog({
           </DialogDescription>
         </DialogHeader>
         <DialogPanel className="flex flex-col gap-2">
-          {options.map((option, index) => (
-            <OptionCard
-              key={option.vendor}
-              selected={selected === option.vendor}
-              disabled={busy}
-              onSelect={() => {
-                setSelected(option.vendor)
-                setError(null)
-              }}
-            >
-              <GpuVendorOptionDetails
-                option={option}
-                recommended={isRecommendedOption(options, index)}
-              />
-            </OptionCard>
-          ))}
+          <GpuVendorOptionList
+            options={options}
+            selected={selected}
+            disabled={busy}
+            onSelect={(vendor) => {
+              setSelected(vendor)
+              setError(null)
+            }}
+          />
           {error ? (
             <p role="alert" className="text-xs text-destructive">
               Could not save your GPU choice: {error}

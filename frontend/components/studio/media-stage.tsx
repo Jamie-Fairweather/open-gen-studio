@@ -92,8 +92,8 @@ export function MediaStage({
 
   return (
     <div className="flex max-w-xl flex-col items-center text-center">
-      <div className="relative mb-5 flex size-16 items-center justify-center rounded-2xl border border-primary/30 bg-primary/10 shadow-[0_0_48px_-8px] shadow-primary/40">
-        <ImageIcon className="size-7 text-primary" />
+      <div className="relative mb-5 flex size-16 items-center justify-center rounded-2xl border border-border bg-card">
+        <ImageIcon className="size-7 text-muted-foreground" />
       </div>
       <h1 className="font-heading text-2xl font-semibold tracking-tight md:text-3xl">
         {studioLabel} Studio

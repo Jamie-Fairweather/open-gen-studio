@@ -187,6 +187,8 @@ A near-black neutral field with one electric accent and quiet semantic status co
 
 The one color outside the tokens is the Windows red (`#e81123`) behind the titlebar's Close button on hover, matching the OS caption buttons.
 
+Everything else takes a token class, never Tailwind's palette (`white`, `black`, `zinc`, `amber`, …) or a hex value. Use the semantic token when one fits (`bg-accent`, `bg-secondary`, `border-border`, `text-warning`, `text-success-foreground`); a light wash or line over the stage is `foreground/N`, a dark scrim over a picture is `background/N`. The native window (`backend/tauri.conf.json`, `backgroundColor`) is Void Black, the same as `--background`, so nothing flashes while the page loads. `frontend/app/visual-consistency.test.ts` checks all three.
+
 ### Named Rules
 
 **The Exposure Rule.** Acid lime occupies a small fraction of any screen — CTAs, selection, and live status only. If the UI starts to glow, pull it back.
@@ -207,8 +209,10 @@ The one color outside the tokens is the Windows red (`#e81123`) behind the title
 - **Headline** (600, ~1.125rem): Dialog titles and the larger card heads.
 - **Title** (500–600, 0.875rem, sentence case): Rail titles (Advanced, Gallery • 24), section titles inside rails (Sampling, Refine, More), the active nav tab, button text.
 - **Body** (400, 0.875rem): Prompt text, descriptions, list primary lines, inactive nav tabs.
-- **Label** (500–600, 11px / 0.6875rem, 0.06–0.08em tracking, uppercase, Zinc Mute): Eyebrows on Creator form sections, onboarding steps and tables, and (in Geist Mono) the Downloads and History list groups and the image viewer's info panel (Prompt, Negative).
+- **Label** (500, 11px / `text-2xs`, `tracking-label` 0.06em, uppercase, Zinc Mute): Eyebrows on Creator form sections, onboarding steps and tables, and (in Geist Mono) the Downloads and History list groups and the image viewer's info panel (Prompt, Negative). Always `SectionLabel` (`frontend/components/shell/section-label.tsx`), never hand-written classes.
 - **Mono** (400, 0.75rem): Seeds, filenames, URLs, recipe IDs.
+
+Below `text-xs` there are two named steps (`frontend/app/globals.css`): `text-2xs` (11px) for labels, meta lines and mono facts, and `text-3xs` (10px) for badges over a picture, tiny counters and the Advanced rail's field labels. No one-off sizes (`text-[11px]`) or letter-spacing (`tracking-[0.08em]`).
 
 ### Named Rules
 
@@ -268,6 +272,8 @@ Refined, restrained; primary is the bright exception.
 - **Ghost:** Transparent; Accent Wash on hover.
 - **Focus:** Ring in Acid Lime (`ring` = primary), offset against background.
 - **Destructive:** Red fill (Destructive Solid, white text) or destructive-outline for dangerous secondary actions.
+- **Disabled with a reason:** wrap the button in `WithTooltip` with the reason ("Downloading — see Downloads"). It stays hoverable and focusable (`aria-disabled`) so the tooltip still shows; clicks do nothing.
+- **Over a gallery tile:** opaque Popover Ink chips, not lime; Delete stays destructive.
 
 ### Inputs / Fields
 

@@ -28,8 +28,8 @@ export function TransferRail({
       <ProgressTrack
         data-working={working || undefined}
         className={cn(
-          "h-3 rounded-full bg-white/[0.06]",
-          idle && "border border-white/[0.06]",
+          "h-3 rounded-full bg-secondary",
+          idle && "border border-secondary",
           working && "animate-pulse motion-reduce:animate-none"
         )}
       >

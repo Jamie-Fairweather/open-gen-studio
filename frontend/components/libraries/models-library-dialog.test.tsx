@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { notifyHostError } from "@/lib/host-error"
 import { withErrorText } from "@/test/mocks/host-error"
-import { render, screen, waitFor } from "@testing-library/react"
+import { act, render, screen, waitFor } from "@testing-library/react"
+import { holdExitAnimations } from "@/test/exit-animations"
 import userEvent from "@testing-library/user-event"
 import type { LoraPack, UpscaleModelInfo } from "@/lib/host"
 import type { HostFns } from "@/test/mocks/host"
@@ -402,5 +403,28 @@ describe("ModelsLibraryDialog", () => {
     expect(screen.getByRole("button", { name: "…" })).toBeDisabled()
     rerender(library({ upscale: [] }))
     expect(screen.getByRole("button", { name: /^Install$/i })).toBeEnabled()
+  })
+
+  it("keeps its lists on screen through the close animation", async () => {
+    const animations = holdExitAnimations()
+    try {
+      const { rerender } = render(
+        <ModelsLibraryDialog open onOpenChange={() => {}} />
+      )
+      await waitFor(() =>
+        expect(screen.getByText(/No LoRA packs yet/)).toBeTruthy()
+      )
+      rerender(<ModelsLibraryDialog open={false} onOpenChange={() => {}} />)
+      // Mid-fade the popup still shows what it showed, instead of an empty box.
+      expect(screen.getByText("Models library")).toBeInTheDocument()
+      expect(screen.getByText(/No LoRA packs yet/)).toBeInTheDocument()
+
+      await act(() => animations.finish())
+      await waitFor(() =>
+        expect(screen.queryByText("Models library")).not.toBeInTheDocument()
+      )
+    } finally {
+      animations.restore()
+    }
   })
 })

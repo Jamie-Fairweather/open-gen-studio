@@ -140,9 +140,11 @@ describe("SortableChip", () => {
     rerender(chip(base({ status: "running", stopping: "cancel" })))
     expect(screen.getByText("Cancelling…")).toBeTruthy()
     expect(screen.queryByLabelText(/^Pause job, /)).toBeNull()
-    expect(
-      (screen.getByLabelText(/^Cancel job, /) as HTMLButtonElement).disabled
-    ).toBe(true)
+    // Disabled, but still hoverable so its tooltip can say why.
+    expect(screen.getByLabelText(/^Cancel job, /)).toHaveAttribute(
+      "aria-disabled",
+      "true"
+    )
   })
 
   it("says a waiting job is blocked by a paused job", () => {

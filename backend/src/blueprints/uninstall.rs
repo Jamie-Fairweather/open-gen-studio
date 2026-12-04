@@ -64,7 +64,7 @@ mod tests {
         ManifestFile {
             id: "evil".into(),
             name: "evil".into(),
-            category: "test".into(),
+            category: Default::default(),
             description: String::new(),
             runtime: "comfy".into(),
             minimum_vram_gb: None,

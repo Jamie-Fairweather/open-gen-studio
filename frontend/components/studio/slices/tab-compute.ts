@@ -14,7 +14,7 @@ export function computeTabBlueprints(
   if (studioTab === "downloads") return blueprints
   if (studioTab === "creator" || studioTab === "settings") return []
   const category = studioTab === "tools" ? "image" : studioTab
-  return blueprints.filter((bp) => bp.category.toLowerCase() === category)
+  return blueprints.filter((bp) => bp.category === category)
 }
 
 /** Mirrors StudioProvider's `activeSelectedId` - falls back to the first installed blueprint. */

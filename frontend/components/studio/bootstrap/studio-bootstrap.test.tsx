@@ -160,8 +160,8 @@ describe("StudioBootstrap", () => {
     expect(applyLoadedBlueprintDetail).toHaveBeenCalled()
     expect(state.setSelectedGalleryId).toHaveBeenCalledWith(null)
 
-    studioRefs.navigateTab?.("video")
-    expect(router.push).toHaveBeenCalledWith("/video")
+    studioRefs.navigateTab?.("creator")
+    expect(router.push).toHaveBeenCalledWith("/creator")
     studioRefs.pushPath?.("/tools")
     expect(router.push).toHaveBeenCalledWith("/tools")
 

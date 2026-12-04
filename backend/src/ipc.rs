@@ -291,8 +291,9 @@ pub struct GalleryMetadata {
     pub blueprint_id: String,
     /// Blueprint name when the image was made.
     pub blueprint_name: String,
-    /// Blueprint category (`image`, `video`, `audio`).
-    pub category: String,
+    /// The media the Blueprint made. The gallery reads a row's tab from it
+    /// (`gallery_items.category`).
+    pub category: crate::media::MediaCategory,
     /// Runtime that ran it (`comfyui`).
     pub runtime: String,
     /// Positive prompt.

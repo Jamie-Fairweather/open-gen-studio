@@ -232,7 +232,7 @@ mod tests {
             metadata_json: metadata.into(),
             created_at: 0,
             favorite: false,
-            category: crate::db::MediaCategory::Image,
+            category: crate::media::MediaCategory::Image,
         }
     }
 

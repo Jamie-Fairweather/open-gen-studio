@@ -46,6 +46,7 @@ import {
   parseGalleryRecipe,
   type GalleryBlueprint,
   type GalleryItem,
+  type MediaCategory,
 } from "@/lib/host"
 import { useVirtualGrid } from "@/hooks/use-virtual-grid"
 import { cn } from "@/lib/utils"
@@ -91,8 +92,8 @@ type GalleryPanelProps = {
   onFilterChange?: (filter: GalleryView) => void
   /** Blueprints the gallery holds images from, for the Blueprint filter. */
   loadBlueprints?: () => Promise<GalleryBlueprint[]>
-  /** The tab's category (`image`, `video`, `audio`): the Blueprint filter offers only its own. */
-  category?: string
+  /** The tab's category: the Blueprint filter offers only its own. */
+  category?: MediaCategory
   /** Star or unstar images. Pass a stable function (a store action). */
   onFavorite?: (ids: string[], favorite: boolean) => void | Promise<void>
   /** Delete the picked images together; the store owns the Undo toast. */

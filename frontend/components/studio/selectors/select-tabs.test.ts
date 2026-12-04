@@ -18,11 +18,12 @@ function s(studioTab: StudioStore["studioTab"]): StudioStore {
 
 describe("select-tabs", () => {
   it("derives tab flags and labels", () => {
-    expect(selectStudioLabel(s("video"))).toBe("Video")
-    // An unknown tab id (e.g. from an old session) falls back to Image.
+    expect(selectStudioLabel(s("creator"))).toBe("Creator")
+    // An unknown tab id (e.g. from an old session), or a kind with no tab yet, falls back to Image.
     expect(selectStudioLabel(s("nope" as StudioStore["studioTab"]))).toBe(
       "Image"
     )
+    expect(selectStudioLabel(s("video"))).toBe("Image")
     expect(selectCanGenerate(s("image"))).toBe(true)
     expect(selectShowCreator(s("creator"))).toBe(true)
     expect(selectShowDownloads(s("downloads"))).toBe(true)

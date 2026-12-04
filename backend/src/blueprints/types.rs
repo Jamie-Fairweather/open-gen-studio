@@ -1,3 +1,4 @@
+use crate::media::MediaCategory;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -25,7 +26,8 @@ pub struct Blueprint {
     /// pack whose id a Mine pack also uses (both are listed).
     pub id: String,
     pub name: String,
-    pub category: String,
+    /// The media it makes, so the studio tab of that kind lists it.
+    pub category: MediaCategory,
     pub description: String,
     /// Recipe architecture id (e.g. `flux`, `pony`).
     pub arch: String,
@@ -152,7 +154,8 @@ pub struct BlueprintDetail {
     /// The id this detail was asked for: the same id the list gives the pack.
     pub id: String,
     pub name: String,
-    pub category: String,
+    /// The media it makes.
+    pub category: MediaCategory,
     pub description: String,
     pub runtime: String,
     pub minimum_vram_gb: Option<u32>,
@@ -202,7 +205,10 @@ pub struct RecipeCapabilities {
 pub(crate) struct ManifestFile {
     pub(crate) id: String,
     pub(crate) name: String,
-    pub(crate) category: String,
+    /// Free text on disk (hand edits may say `"Image"` or `"photo"`, or leave it out), read
+    /// into the enum here: see [`MediaCategory::parse`].
+    #[serde(default, deserialize_with = "MediaCategory::deserialize_lenient")]
+    pub(crate) category: MediaCategory,
     #[serde(default)]
     pub(crate) description: String,
     pub(crate) runtime: String,

@@ -23,6 +23,7 @@ mod image_bytes;
 pub mod ipc;
 mod json_any;
 mod loras;
+mod media;
 mod model_assets;
 mod model_uninstall;
 mod notify;

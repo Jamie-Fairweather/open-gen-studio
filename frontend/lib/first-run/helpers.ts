@@ -345,7 +345,7 @@ export function officialBlueprintsForOnboarding(
 ): Blueprint[] {
   return blueprints.filter((bp) => {
     if (bp.source !== "official") return false
-    if (bp.category.toLowerCase() !== "image") return false
+    if (bp.category !== "image") return false
     if (bp.requiresHfToken) return false
     return true
   })

@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState } from "react"
+import { isCivitaiModelPage } from "./civitai-links"
 import type { PendingThumbnail } from "./creator-thumbnail-field"
 import { cleanIdInput, slugify } from "./pack-id"
 import {
@@ -234,7 +235,7 @@ export function useRecipeBlueprintForm({
     const trimmed = url.trim()
     if (!trimmed || !needsProviderResolve(trimmed)) return
     try {
-      const resolved = await resolveModelUrl(trimmed)
+      const resolved = await resolveModelUrl(trimmed, arch.id)
       setModels((prev) => {
         const next = [...prev]
         if (next[index]?.url.trim() !== trimmed) return prev
@@ -274,20 +275,27 @@ export function useRecipeBlueprintForm({
   }
 
   async function saveBlueprint(trimmedId: string) {
-    // Resolve provider page URLs (CivitAI, …) so filenames are real file names.
+    // Resolve provider page URLs (CivitAI, …) so filenames are real file names, and pin a
+    // CivitAI model page to one version: saved as a page, every install would fetch
+    // whatever is newest then, maybe for another base model, under the old filename.
     const resolvedFilenames = new Map<string, string>()
+    const pinnedUrls = new Map<string, string>()
     for (const m of models) {
       const url = m.url.trim()
       if (!url || !needsProviderResolve(url)) continue
+      const mustPin = isCivitaiModelPage(url)
       const existing = m.filename.trim()
-      if (existing.includes(".")) {
+      if (existing.includes(".") && !mustPin) {
         resolvedFilenames.set(url, existing)
         continue
       }
       try {
-        const resolved = await resolveModelUrl(url)
+        const resolved = await resolveModelUrl(url, arch.id)
         if (resolved.filename?.trim()) {
           resolvedFilenames.set(url, resolved.filename.trim())
+        }
+        if (mustPin && resolved.downloadUrl.trim()) {
+          pinnedUrls.set(url, resolved.downloadUrl.trim())
         }
       } catch (e) {
         notifyError(
@@ -332,12 +340,13 @@ export function useRecipeBlueprintForm({
     const modelEntries = [
       ...models
         .map((m) => {
-          const url = m.url.trim()
+          const typed = m.url.trim()
+          const url = pinnedUrls.get(typed) ?? typed
           const before = savedModels.bySlot.get(m.role)
           return {
             role: m.role,
             filename:
-              resolvedFilenames.get(url) ||
+              resolvedFilenames.get(typed) ||
               m.filename.trim() ||
               filenameFromUrl(m.url),
             path: m.path,
@@ -390,6 +399,18 @@ export function useRecipeBlueprintForm({
           models: modelEntries.map((m) => ({ ...m, ready: false })),
         }
     )
+    // Show the pinned links that were saved, so the next save keeps the same versions.
+    if (pinnedUrls.size > 0) {
+      setModels((prev) =>
+        prev.map((m) => {
+          const pinned = pinnedUrls.get(m.url.trim())
+          const filename = resolvedFilenames.get(m.url.trim())
+          return pinned
+            ? { ...m, url: pinned, filename: filename ?? m.filename }
+            : m
+        })
+      )
+    }
     if (pendingThumb) {
       const path = await setUserBlueprintThumbnail(
         trimmedId,

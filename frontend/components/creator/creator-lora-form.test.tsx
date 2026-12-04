@@ -27,7 +27,7 @@ vi.mock("./use-creator-lora-form", () => ({
     setVariants: vi.fn(),
     usedArches: new Set(),
     updateVariant: vi.fn(),
-    tryExpandFromUrl: vi.fn(),
+    fillFromCivitai: vi.fn(),
     handleSave,
   }),
 }))

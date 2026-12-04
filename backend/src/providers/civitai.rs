@@ -92,18 +92,27 @@ pub fn strip_token(url: &str) -> String {
 #[serde(rename_all = "camelCase")]
 struct VersionResponse {
     id: u64,
-    model_id: Option<u64>,
     download_url: Option<String>,
     files: Option<Vec<VersionFile>>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct VersionFile {
     name: Option<String>,
     primary: Option<bool>,
     #[serde(rename = "type")]
     file_type: Option<String>,
+    metadata: Option<FileMetadata>,
+}
+
+/// The file choices a CivitAI download link can ask for (`?format=SafeTensor&fp=fp16`).
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FileMetadata {
+    format: Option<String>,
+    size: Option<String>,
+    fp: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -116,7 +125,7 @@ struct ModelResponse {
     model_versions: Option<Vec<ModelVersionEntry>>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ModelVersionEntry {
     id: u64,
@@ -153,30 +162,38 @@ pub struct CivitaiLoraExpand {
     pub skipped_base_models: Vec<String>,
 }
 
-/// Resolve a CivitAI model page or download URL to an API download URL + filename.
-pub fn resolve(url: &str) -> Result<ResolvedModelUrl, String> {
-    let version_id = parse_version_id(url)?
-        .or_else(|| fetch_latest_version_id(url).ok())
-        .ok_or_else(|| {
-            "could not find a CivitAI model version - open a model page with ?modelVersionId=… \
-or pick a specific version on the site"
-                .to_string()
-        })?;
+/// Resolve a CivitAI model page or download URL to a version-pinned download URL +
+/// filename.
+///
+/// A link that names a version (`?modelVersionId=` or `/api/download/models/<id>`) is used
+/// as it is. A bare model page means "the newest version": with `arch`, the newest version
+/// built for that architecture, so a page never resolves to a file for another base model.
+///
+/// # Errors
+/// The URL is not a model page or version link, CivitAI answers with an error (its HTTP
+/// status and what to do about it are passed through), or no version fits `arch`.
+pub fn resolve(url: &str, arch: Option<RecipeArch>) -> Result<ResolvedModelUrl, String> {
+    let version_id = match parse_version_id(url)? {
+        Some(id) => id,
+        None => {
+            let model_id = parse_model_id(url).ok_or_else(|| {
+                "CivitAI link must be a model page (/models/…) or a version link \
+(?modelVersionId=… or /api/download/models/…)"
+                    .to_string()
+            })?;
+            let model = fetch_model(model_id)?;
+            pick_version(
+                model_id,
+                model.model_versions.as_deref().unwrap_or(&[]),
+                arch,
+            )?
+        }
+    };
 
     let meta = fetch_version(version_id)?;
-    let origin = download_origin(url);
-    let download_url = meta
-        .download_url
-        .filter(|u| !u.is_empty())
-        .unwrap_or_else(|| format!("{origin}/api/download/models/{version_id}"));
-    let download_url = strip_token(&download_url);
-
-    let filename = primary_filename(&meta.files).or_else(|| {
-        meta.files
-            .as_ref()
-            .and_then(|files| files.first())
-            .and_then(|f| f.name.clone())
-    });
+    let download_url = download_url_for(url, version_id, meta.download_url.as_deref());
+    let files = meta.files.as_deref().unwrap_or(&[]);
+    let filename = pick_file(files, &FileQuery::from_url(url)).and_then(|f| f.name.clone());
 
     Ok(ResolvedModelUrl {
         provider: ProviderKind::CivitAi,
@@ -187,11 +204,100 @@ or pick a specific version on the site"
     })
 }
 
-fn primary_filename(files: &Option<Vec<VersionFile>>) -> Option<String> {
-    let files = files.as_ref()?;
-    files
-        .iter()
-        .find(|f| f.primary.unwrap_or(false))
+/// True for a CivitAI link that does not name one version (a bare model page), so
+/// resolving it depends on what is newest on the site at the time.
+pub fn needs_version_pin(url: &str) -> bool {
+    is_url(url) && matches!(parse_version_id(url.trim()), Ok(None))
+}
+
+/// The download URL to store for `version_id`, without any token. A direct download link
+/// keeps its own query (`type`, `format`, `size`, `fp`), since that picks which file of the
+/// version downloads; anything else becomes the version's own download URL.
+fn download_url_for(source_url: &str, version_id: u64, api_download_url: Option<&str>) -> String {
+    if is_direct_download(source_url) {
+        return strip_token(source_url);
+    }
+    let origin = download_origin(source_url);
+    let url = api_download_url
+        .filter(|u| !u.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("{origin}/api/download/models/{version_id}"));
+    strip_token(&url)
+}
+
+/// `https://civitai.com/api/download/models/<id>…`
+fn is_direct_download(url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(url.trim()) else {
+        return false;
+    };
+    let segments: Vec<_> = parsed
+        .path_segments()
+        .map(|s| s.collect())
+        .unwrap_or_default();
+    segments.len() >= 4
+        && segments[0].eq_ignore_ascii_case("api")
+        && segments[1].eq_ignore_ascii_case("download")
+        && segments[2].eq_ignore_ascii_case("models")
+}
+
+/// The file a CivitAI download link asks for through its query. `None` means "any".
+#[derive(Debug, Default, PartialEq)]
+struct FileQuery {
+    file_type: Option<String>,
+    format: Option<String>,
+    size: Option<String>,
+    fp: Option<String>,
+}
+
+impl FileQuery {
+    fn from_url(url: &str) -> Self {
+        let mut query = Self::default();
+        if !is_direct_download(url) {
+            return query;
+        }
+        let Ok(parsed) = url::Url::parse(url.trim()) else {
+            return query;
+        };
+        for (key, value) in parsed.query_pairs() {
+            let value = Some(value.into_owned()).filter(|v| !v.is_empty());
+            match key.as_ref() {
+                "type" => query.file_type = value,
+                "format" => query.format = value,
+                "size" => query.size = value,
+                "fp" => query.fp = value,
+                _ => {}
+            }
+        }
+        query
+    }
+
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    fn matches(&self, file: &VersionFile) -> bool {
+        let meta = file.metadata.as_ref();
+        let same = |wanted: &Option<String>, have: Option<&str>| match wanted {
+            None => true,
+            Some(w) => have.is_some_and(|h| h.eq_ignore_ascii_case(w)),
+        };
+        same(&self.file_type, file.file_type.as_deref())
+            && same(&self.format, meta.and_then(|m| m.format.as_deref()))
+            && same(&self.size, meta.and_then(|m| m.size.as_deref()))
+            && same(&self.fp, meta.and_then(|m| m.fp.as_deref()))
+    }
+}
+
+/// The file a download link gets: the one its query asks for, else the primary file, else
+/// the first `Model` file, else the first file.
+fn pick_file<'a>(files: &'a [VersionFile], query: &FileQuery) -> Option<&'a VersionFile> {
+    let asked = if query.is_empty() {
+        None
+    } else {
+        files.iter().find(|f| query.matches(f))
+    };
+    asked
+        .or_else(|| files.iter().find(|f| f.primary.unwrap_or(false)))
         .or_else(|| {
             files.iter().find(|f| {
                 f.file_type
@@ -199,7 +305,48 @@ fn primary_filename(files: &Option<Vec<VersionFile>>) -> Option<String> {
                     .is_some_and(|t| t.eq_ignore_ascii_case("Model"))
             })
         })
-        .and_then(|f| f.name.clone())
+        .or_else(|| files.first())
+}
+
+/// The version a bare model page means: the first listed (CivitAI lists newest first),
+/// limited to versions built for `arch` when one is given.
+fn pick_version(
+    model_id: u64,
+    versions: &[ModelVersionEntry],
+    arch: Option<RecipeArch>,
+) -> Result<u64, String> {
+    let Some(first) = versions.first() else {
+        return Err(format!("CivitAI model {model_id} has no versions"));
+    };
+    let Some(arch) = arch else {
+        return Ok(first.id);
+    };
+    if let Some(v) = versions.iter().find(|v| version_arch(v) == Some(arch)) {
+        return Ok(v.id);
+    }
+    let mut seen: Vec<&str> = versions
+        .iter()
+        .filter_map(|v| v.base_model.as_deref().map(str::trim))
+        .filter(|b| !b.is_empty())
+        .collect();
+    seen.sort_unstable();
+    seen.dedup();
+    let seen = if seen.is_empty() {
+        String::new()
+    } else {
+        format!(" (it has: {})", seen.join(", "))
+    };
+    Err(format!(
+        "CivitAI model {model_id} has no version for {arch}{seen}. Pick the version you want \
+on the site and paste that link (it has ?modelVersionId=…)."
+    ))
+}
+
+fn version_arch(v: &ModelVersionEntry) -> Option<RecipeArch> {
+    map_base_model_to_arch(
+        v.base_model.as_deref().unwrap_or(""),
+        v.name.as_deref().unwrap_or(""),
+    )
 }
 
 fn parse_version_id(url: &str) -> Result<Option<u64>, String> {
@@ -254,6 +401,21 @@ fn apply_auth(mut req: reqwest::blocking::RequestBuilder) -> reqwest::blocking::
     req
 }
 
+/// A CivitAI API failure in words: the HTTP status, what was asked for, and what to do.
+fn api_error(status: reqwest::StatusCode, what: &str) -> String {
+    let hint = match status.as_u16() {
+        401 | 403 => {
+            " - CivitAI needs an API key for this. Create one at civitai.com/user/account \
+(API Keys section) and add it in Settings."
+        }
+        404 => " - CivitAI has no such model or version. Check the link.",
+        429 => " - CivitAI is limiting requests right now. Wait a minute and try again.",
+        500..=599 => " - CivitAI is having trouble. Try again later.",
+        _ => "",
+    };
+    format!("CivitAI API error HTTP {status} for {what}{hint}")
+}
+
 fn fetch_version(version_id: u64) -> Result<VersionResponse, String> {
     let client = client()?;
     let url = format!("https://civitai.com/api/v1/model-versions/{version_id}");
@@ -261,9 +423,9 @@ fn fetch_version(version_id: u64) -> Result<VersionResponse, String> {
         .send()
         .map_err(|e| e.to_string())?;
     if !res.status().is_success() {
-        return Err(format!(
-            "CivitAI API error HTTP {} for model version {version_id}",
-            res.status()
+        return Err(api_error(
+            res.status(),
+            &format!("model version {version_id}"),
         ));
     }
     let mut meta: VersionResponse = res.json().map_err(|e| e.to_string())?;
@@ -273,27 +435,6 @@ fn fetch_version(version_id: u64) -> Result<VersionResponse, String> {
     Ok(meta)
 }
 
-fn fetch_latest_version_id(page_url: &str) -> Result<u64, String> {
-    let model = fetch_model(resolve_model_id(page_url)?)?;
-    model
-        .model_versions
-        .and_then(|v| v.into_iter().next())
-        .map(|v| v.id)
-        .ok_or_else(|| "CivitAI model has no versions".to_string())
-}
-
-fn resolve_model_id(url: &str) -> Result<u64, String> {
-    if let Some(id) = parse_model_id(url) {
-        return Ok(id);
-    }
-    let version_id = parse_version_id(url)?.ok_or_else(|| {
-        "CivitAI url must be a model page (/models/…) or include modelVersionId".to_string()
-    })?;
-    let meta = fetch_version(version_id)?;
-    meta.model_id
-        .ok_or_else(|| format!("CivitAI model version {version_id} did not include a model id"))
-}
-
 fn fetch_model(model_id: u64) -> Result<ModelResponse, String> {
     let client = client()?;
     let url = format!("https://civitai.com/api/v1/models/{model_id}");
@@ -301,10 +442,7 @@ fn fetch_model(model_id: u64) -> Result<ModelResponse, String> {
         .send()
         .map_err(|e| e.to_string())?;
     if !res.status().is_success() {
-        return Err(format!(
-            "CivitAI API error HTTP {} for model {model_id}",
-            res.status()
-        ));
+        return Err(api_error(res.status(), &format!("model {model_id}")));
     }
     let mut model: ModelResponse = res.json().map_err(|e| e.to_string())?;
     if model.id.is_none() {
@@ -322,6 +460,13 @@ fn map_base_model_to_arch(base_model: &str, version_name: &str) -> Option<Recipe
     }
 
     // Exact / prefix matches first (CivitAI strings vary by spacing/punctuation).
+    // Flux first: "Flux.1 Krea" is a FLUX.1 finetune, not the separate Krea 2 model.
+    if bm.contains("flux.2") || bm.contains("flux2") || bm.starts_with("flux 2") {
+        return Some(RecipeArch::Flux2);
+    }
+    if bm.contains("flux") {
+        return Some(RecipeArch::Flux);
+    }
     if bm.contains("krea") {
         return Some(RecipeArch::Krea2);
     }
@@ -329,9 +474,11 @@ fn map_base_model_to_arch(base_model: &str, version_name: &str) -> Option<Recipe
         return Some(RecipeArch::ZImage);
     }
     if bm.contains("pony") {
-        return Some(RecipeArch::Pony);
+        // Pony V7 is built on AuraFlow, so its LoRAs don't fit the SDXL-based Pony arch.
+        return (!bm.contains("v7")).then_some(RecipeArch::Pony);
     }
-    if bm.contains("illustrious") {
+    // NoobAI is an Illustrious finetune: its LoRAs run on Illustrious checkpoints.
+    if bm.contains("illustrious") || bm.contains("noobai") {
         return Some(RecipeArch::Illustrious);
     }
     if bm.contains("chroma") {
@@ -342,12 +489,6 @@ fn map_base_model_to_arch(base_model: &str, version_name: &str) -> Option<Recipe
     }
     if bm.contains("qwen") {
         return Some(RecipeArch::QwenImage);
-    }
-    if bm.contains("flux.2") || bm.contains("flux2") || bm.starts_with("flux 2") {
-        return Some(RecipeArch::Flux2);
-    }
-    if bm.contains("flux") {
-        return Some(RecipeArch::Flux);
     }
     if bm.contains("sd 3.5") || bm.contains("sd3.5") || bm == "sd3" || bm.starts_with("sd 3") {
         return Some(RecipeArch::Sd35);
@@ -365,7 +506,7 @@ fn map_base_model_to_arch(base_model: &str, version_name: &str) -> Option<Recipe
     }
 
     // Fallback: version title sometimes encodes the family when baseModel is vague.
-    if vn.contains("krea") {
+    if vn.contains("krea") && !vn.contains("flux") {
         return Some(RecipeArch::Krea2);
     }
     if vn.contains("pony") {
@@ -376,6 +517,14 @@ fn map_base_model_to_arch(base_model: &str, version_name: &str) -> Option<Recipe
 }
 
 /// Fetch a CivitAI model and return the newest published file per supported arch.
+///
+/// Only a bare model page is expanded: a link to one version (`?modelVersionId=` or a
+/// download link) already says which file to use, so it is refused rather than swapped
+/// for "latest".
+///
+/// # Errors
+/// The URL is not a CivitAI model page, CivitAI answers with an error, or no version maps
+/// to a supported architecture.
 pub fn expand_lora_url(url: &str) -> Result<CivitaiLoraExpand, String> {
     let source = url.trim();
     if source.is_empty() {
@@ -384,8 +533,15 @@ pub fn expand_lora_url(url: &str) -> Result<CivitaiLoraExpand, String> {
     if !is_url(source) {
         return Err("not a CivitAI url".into());
     }
-
-    let model_id = resolve_model_id(source)?;
+    if parse_version_id(source)?.is_some() {
+        return Err(
+            "this link points at one version of the model, so it was kept as it is. \
+To fill every architecture, paste the model page link (without ?modelVersionId=…)."
+                .into(),
+        );
+    }
+    let model_id = parse_model_id(source)
+        .ok_or_else(|| "CivitAI link must be a model page (/models/…)".to_string())?;
     let model = fetch_model(model_id)?;
     let origin = download_origin(source);
     let versions = model.model_versions.unwrap_or_default();
@@ -424,12 +580,8 @@ pub fn expand_lora_url(url: &str) -> Result<CivitaiLoraExpand, String> {
             .filter(|u| !u.is_empty())
             .unwrap_or_else(|| format!("{origin}/api/download/models/{}", v.id));
         let download_url = strip_token(&download_url);
-        let filename = primary_filename(&v.files).or_else(|| {
-            v.files
-                .as_ref()
-                .and_then(|files| files.first())
-                .and_then(|f| f.name.clone())
-        });
+        let filename = pick_file(v.files.as_deref().unwrap_or(&[]), &FileQuery::default())
+            .and_then(|f| f.name.clone());
 
         best.insert(
             arch,
@@ -467,4 +619,211 @@ pub fn expand_lora_url(url: &str) -> Result<CivitaiLoraExpand, String> {
         variants,
         skipped_base_models: skipped,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn real_civitai_base_models_map_to_the_right_arch() {
+        use RecipeArch::*;
+        // `baseModel` strings as CivitAI's API returns them.
+        let cases: &[(&str, Option<RecipeArch>)] = &[
+            ("Flux.1 D", Some(Flux)),
+            ("Flux.1 S", Some(Flux)),
+            ("Flux.1 Krea", Some(Flux)),
+            ("Flux.1 Kontext", Some(Flux)),
+            ("Flux.2 D", Some(Flux2)),
+            ("Flux.2 Klein", Some(Flux2)),
+            ("Krea 2", Some(Krea2)),
+            ("SDXL 1.0", Some(Sdxl)),
+            ("SDXL Lightning", Some(Sdxl)),
+            ("SDXL Turbo", Some(Sdxl)),
+            ("SDXL Hyper", Some(Sdxl)),
+            ("SD 1.5", Some(Sd15)),
+            ("SD 1.5 LCM", Some(Sd15)),
+            ("SD 1.4", Some(Sd15)),
+            ("SD 3.5", Some(Sd35)),
+            ("SD 3.5 Large", Some(Sd35)),
+            ("SD 3.5 Medium", Some(Sd35)),
+            ("Pony", Some(Pony)),
+            ("Pony V7", None),
+            ("Illustrious", Some(Illustrious)),
+            ("NoobAI", Some(Illustrious)),
+            ("Chroma", Some(Chroma)),
+            ("Qwen", Some(QwenImage)),
+            ("ZImageTurbo", Some(ZImage)),
+            ("Z-Image", Some(ZImage)),
+            ("SD 2.1", None),
+            ("Hunyuan 1", None),
+            ("HiDream", None),
+            ("AuraFlow", None),
+            ("Wan Video", None),
+            ("Other", None),
+            ("", None),
+        ];
+        for (base_model, want) in cases {
+            assert_eq!(
+                map_base_model_to_arch(base_model, ""),
+                *want,
+                "map_base_model_to_arch({base_model:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn version_name_fallback_does_not_file_flux_krea_as_krea2() {
+        assert_eq!(map_base_model_to_arch("Other", "Flux Krea v1"), None);
+        assert_eq!(
+            map_base_model_to_arch("Other", "Krea 2 v1"),
+            Some(RecipeArch::Krea2)
+        );
+        assert_eq!(
+            map_base_model_to_arch("Other", "pony v2"),
+            Some(RecipeArch::Pony)
+        );
+    }
+
+    fn version(id: u64, base_model: &str) -> ModelVersionEntry {
+        ModelVersionEntry {
+            id,
+            base_model: Some(base_model.into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_model_page_resolves_to_the_newest_version_for_the_arch() {
+        // CivitAI lists newest first.
+        let versions = [
+            version(30, "Flux.1 D"),
+            version(20, "SDXL 1.0"),
+            version(10, "SDXL 1.0"),
+        ];
+        assert_eq!(pick_version(1, &versions, Some(RecipeArch::Sdxl)), Ok(20));
+        assert_eq!(pick_version(1, &versions, Some(RecipeArch::Flux)), Ok(30));
+        // Without an arch, the newest version of any base model.
+        assert_eq!(pick_version(1, &versions, None), Ok(30));
+
+        let err = pick_version(1, &versions, Some(RecipeArch::Sd15)).unwrap_err();
+        assert!(err.contains("no version for sd15"), "{err}");
+        assert!(err.contains("Flux.1 D, SDXL 1.0"), "{err}");
+        assert!(err.contains("modelVersionId"), "{err}");
+
+        assert!(pick_version(1, &[], None).is_err());
+    }
+
+    #[test]
+    fn only_bare_model_pages_need_pinning() {
+        assert!(needs_version_pin(
+            "https://civitai.com/models/123/some-lora"
+        ));
+        assert!(needs_version_pin(" https://civitai.red/models/123 "));
+        assert!(!needs_version_pin(
+            "https://civitai.com/models/123/some-lora?modelVersionId=456"
+        ));
+        assert!(!needs_version_pin(
+            "https://civitai.com/api/download/models/456?type=Model"
+        ));
+        assert!(!needs_version_pin(
+            "https://huggingface.co/org/repo/resolve/main/x.safetensors"
+        ));
+    }
+
+    #[test]
+    fn direct_download_links_keep_their_file_choice() {
+        let direct = "https://civitai.com/api/download/models/456\
+?type=Model&format=SafeTensor&size=pruned&fp=fp16&token=s3cret";
+        assert_eq!(
+            download_url_for(
+                direct,
+                456,
+                Some("https://civitai.com/api/download/models/456")
+            ),
+            "https://civitai.com/api/download/models/456\
+?type=Model&format=SafeTensor&size=pruned&fp=fp16"
+        );
+        // A page link becomes the version's own download link.
+        assert_eq!(
+            download_url_for(
+                "https://civitai.com/models/1?modelVersionId=456",
+                456,
+                Some("https://civitai.com/api/download/models/456")
+            ),
+            "https://civitai.com/api/download/models/456"
+        );
+        assert_eq!(
+            download_url_for("https://civitai.red/models/1?modelVersionId=456", 456, None),
+            "https://civitai.red/api/download/models/456"
+        );
+    }
+
+    fn file(name: &str, primary: bool, format: &str, fp: &str) -> VersionFile {
+        VersionFile {
+            name: Some(name.into()),
+            primary: Some(primary),
+            file_type: Some("Model".into()),
+            metadata: Some(FileMetadata {
+                format: Some(format.into()),
+                size: Some("full".into()),
+                fp: Some(fp.into()),
+            }),
+        }
+    }
+
+    #[test]
+    fn filename_follows_the_file_the_link_asks_for() {
+        let files = [
+            file("model-fp32.safetensors", true, "SafeTensor", "fp32"),
+            file("model-fp16.safetensors", false, "SafeTensor", "fp16"),
+            file("model.ckpt", false, "PickleTensor", "fp16"),
+        ];
+        let name =
+            |url: &str| pick_file(&files, &FileQuery::from_url(url)).and_then(|f| f.name.clone());
+        assert_eq!(
+            name("https://civitai.com/api/download/models/1?type=Model&format=SafeTensor&fp=fp16")
+                .as_deref(),
+            Some("model-fp16.safetensors")
+        );
+        assert_eq!(
+            name("https://civitai.com/api/download/models/1?format=PickleTensor").as_deref(),
+            Some("model.ckpt")
+        );
+        // No choice, or one no file matches: the primary file.
+        assert_eq!(
+            name("https://civitai.com/api/download/models/1").as_deref(),
+            Some("model-fp32.safetensors")
+        );
+        assert_eq!(
+            name("https://civitai.com/api/download/models/1?fp=bf16").as_deref(),
+            Some("model-fp32.safetensors")
+        );
+        // A page link's query never picks a file.
+        assert_eq!(
+            name("https://civitai.com/models/1?modelVersionId=1&fp=fp16").as_deref(),
+            Some("model-fp32.safetensors")
+        );
+    }
+
+    #[test]
+    fn api_errors_say_what_happened() {
+        let err = api_error(reqwest::StatusCode::TOO_MANY_REQUESTS, "model 1");
+        assert!(err.contains("HTTP 429"), "{err}");
+        assert!(err.contains("Wait a minute"), "{err}");
+        let err = api_error(reqwest::StatusCode::UNAUTHORIZED, "model version 2");
+        assert!(err.contains("HTTP 401"), "{err}");
+        assert!(err.contains("API key"), "{err}");
+    }
+
+    #[test]
+    fn version_links_are_never_expanded() {
+        for url in [
+            "https://civitai.com/models/1/x?modelVersionId=2",
+            "https://civitai.com/api/download/models/2",
+        ] {
+            let err = expand_lora_url(url).unwrap_err();
+            assert!(err.contains("kept as it is"), "{url}: {err}");
+        }
+    }
 }

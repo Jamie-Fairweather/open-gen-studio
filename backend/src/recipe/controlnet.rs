@@ -434,8 +434,8 @@ fn apply_advanced(
             }),
         );
     }
-    // The VAE is optional for SD 1.5 / SDXL ControlNets and needed by Flux, SD 3.5 and
-    // Qwen Image ones; passing it always is what ComfyUI's templates do.
+    // The VAE is optional for SD 1.5 / SDXL ControlNets and needed by Flux and Qwen Image
+    // ones; passing it always is what ComfyUI's templates do.
     let apply_key = insert_node(
         obj,
         json!({

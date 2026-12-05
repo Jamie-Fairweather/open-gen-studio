@@ -40,6 +40,9 @@ describe("controlnet", () => {
     expect(controlNetFamily("flux2")).toBeNull()
     expect(controlNetFamily("krea2")).toBeNull()
     expect(controlNetFamily("z-image")).toBe("z-image")
+    // No Official SD 3.5 Blueprint is left, and its ControlNets left with them.
+    expect(controlNetFamily("sd3.5")).toBeNull()
+    expect(controlNetModelsDir("sd3.5")).toBeNull()
     expect(controlNetFamily("not-an-arch")).toBeNull()
     expect(controlNetFamily(null)).toBeNull()
     for (const arch of RECIPE_ARCHES) {
@@ -54,6 +57,7 @@ describe("controlnet", () => {
     expect(list).toContain("Z-Image")
     expect(list).toMatch(/, [^,]+ or [^,]+$/)
     expect(list).not.toContain("Pony")
+    expect(list).not.toContain("SD 3.5")
   })
 
   it("reads each arch's ControlNet files from the folder its method loads", () => {

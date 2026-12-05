@@ -31,6 +31,7 @@
     "prepare": "husky"
   },
   "lint-staged": {
+    "frontend/**/*.{js,jsx,ts,tsx,mjs,cjs}": "eslint --fix --no-warn-ignored",
     "*": "prettier --write --ignore-unknown",
     "*.rs": "cargo fmt --manifest-path backend/Cargo.toml --"
   },

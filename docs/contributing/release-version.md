@@ -44,4 +44,4 @@ Don't bump dependency versions or runtime/engine pins as part of an app version 
 
 ## Release-day note
 
-GitHub Actions CI and issue/PR templates are intentionally deferred until release day. Until then, use the [local quality gates](./README.md#local-quality-gates) (`bun run check`, `bun run test`, `bun run check:full`, `bun run ipc:check`).
+GitHub Actions CI runs the [quality gates](./README.md#quality-gates) on every push and PR to `dev` and `main`, so before cutting a release check that the latest run on the release commit is green. CI does not build, pack or publish anything: steps 1 to 4 above stay manual. Issue/PR templates are still deferred.

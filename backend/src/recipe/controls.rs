@@ -179,7 +179,16 @@ pub fn synthetic_controls(manifest: &ManifestFile) -> Vec<BlueprintControl> {
     let stock = manifest_arch_defaults(manifest);
     let mut out = vec![text_control("prompt", "Prompt", None)];
     if caps.negative {
-        out.push(text_control("negative", "Negative prompt", Some(json!(""))));
+        // The Blueprint's own negative (Qwen Image 2512's model-card one), else empty.
+        let negative = defaults
+            .get("negative")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        out.push(text_control(
+            "negative",
+            "Negative prompt",
+            Some(json!(negative)),
+        ));
     }
     out.extend([
         num_control("width", "Width", "basic", defaults, json!(stock.size)),
@@ -513,6 +522,29 @@ mod tests {
         ] {
             assert!(ts.contains(want), "{ts}");
         }
+    }
+
+    #[test]
+    fn the_negative_box_starts_with_the_blueprint_negative() {
+        let mut bp = manifest("qwen-image", json!({ "negative": "blurry, low quality" }));
+        bp.capabilities.negative = true;
+        let controls = synthetic_controls(&bp);
+        assert_eq!(
+            control(&controls, "negative"),
+            Some(json!("blurry, low quality"))
+        );
+        // No negative (or not a string): an empty box.
+        for defaults in [json!({}), json!({ "negative": 3 })] {
+            let mut bp = manifest("qwen-image", defaults);
+            bp.capabilities.negative = true;
+            assert_eq!(
+                control(&synthetic_controls(&bp), "negative"),
+                Some(json!(""))
+            );
+        }
+        // A Blueprint without a negative input gets no box, whatever its defaults say.
+        let none = manifest("qwen-image", json!({ "negative": "blurry" }));
+        assert_eq!(control(&synthetic_controls(&none), "negative"), None);
     }
 
     #[test]

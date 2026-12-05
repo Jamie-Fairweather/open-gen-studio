@@ -1,8 +1,8 @@
 {
   "id": "qwen-image",
-  "name": "Qwen Image",
+  "name": "Qwen Image 2512",
   "category": "image",
-  "description": "Excellent at readable text in images and many languages. Larger model for detailed layouts and compositions.",
+  "description": "Excellent at readable text in images and many languages. This update adds more lifelike people and finer natural detail. Larger model for detailed layouts and compositions.",
   "license": {
     "name": "Apache-2.0",
     "url": "https://www.apache.org/licenses/LICENSE-2.0",
@@ -20,11 +20,12 @@
     "loras": true
   },
   "defaults": {
-    "width": 1024,
-    "height": 1024,
-    "steps": 30,
-    "cfg": 2.5,
+    "width": 1328,
+    "height": 1328,
+    "steps": 50,
+    "cfg": 4,
     "seed": 0,
+    "negative": "低分辨率，低画质，肢体畸形，手指畸形，画面过饱和，蜡像感，人脸无细节，过度光滑，画面具有AI感。构图混乱。文字模糊，扭曲。",
     "clipType": "qwen_image",
     "weightDtype": "default",
     "auraShift": 3.1
@@ -32,10 +33,10 @@
   "models": [
     {
       "role": "unet",
-      "filename": "qwen_image_fp8_e4m3fn.safetensors",
+      "filename": "qwen_image_2512_fp8_e4m3fn.safetensors",
       "path": "diffusion_models",
-      "url": "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/diffusion_models/qwen_image_fp8_e4m3fn.safetensors",
-      "sha256": "98763a127701eb6fb59096f7742cb3aa7d64ed510b9f4e882d8351f8176e3ce3"
+      "url": "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/diffusion_models/qwen_image_2512_fp8_e4m3fn.safetensors",
+      "sha256": "5dc80554d5d83390046a2f4a94ece06afb7700bf7b0aaf8bde9769793875876b"
     },
     {
       "role": "text_encoder",

@@ -44,6 +44,7 @@ commands.allow = [
   "start_gallery_drag",
   "reveal_gallery_item",
   "copy_gallery_image_to_clipboard",
+  "find_reuse_images",
   "detect_gpu",
   "get_system_specs",
   "spellcheck_suggestions",

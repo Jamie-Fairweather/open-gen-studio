@@ -98,6 +98,13 @@ describe("applyReuseAllSettings", () => {
         })
       )
     ).toEqual({ seed: 9 })
+    // The style reference to its own control.
+    expect(
+      applyReuseAllSettings(
+        { seed: 1 },
+        recipe({ seed: 9, styleReference: { path: "s.png", strength: 0.5 } })
+      )
+    ).toEqual({ seed: 9 })
     // And the layout boxes to the Layout control.
     expect(
       applyReuseAllSettings(

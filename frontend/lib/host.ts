@@ -71,6 +71,8 @@ export type {
   PromptToolsModels,
   RecipeCapabilities,
   ResolvedModelUrl,
+  ReuseImage,
+  ReuseImages,
   RuntimeInstall,
   RuntimePinsStatus,
   RuntimeProgress,
@@ -110,6 +112,7 @@ export {
   startGalleryDrag,
   revealGalleryItem,
   copyGalleryImageToClipboard,
+  findReuseImages,
 } from "./host/gallery"
 
 export {

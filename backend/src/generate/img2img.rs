@@ -38,6 +38,12 @@ pub(super) fn input_image_file(
     Err(not_allowed.into())
 }
 
+/// Whether `path` is on disk and an image a generate may read: a gallery image or an upload
+/// (see [`input_image_file`]).
+pub(crate) fn is_input_image(app: &AppHandle, path: &str) -> bool {
+    input_image_file(app, path, "", "").is_ok()
+}
+
 /// The start image's file (see [`input_image_file`]).
 fn start_image_file(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
     input_image_file(

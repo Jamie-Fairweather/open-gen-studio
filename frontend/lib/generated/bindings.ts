@@ -200,6 +200,13 @@ export const commands = {
   copyGalleryImageToClipboard: (id: string) =>
     __TAURI_INVOKE<null>("copy_gallery_image_to_clipboard", { id }),
   /**
+   *  The pictures gallery image `id` was made from that are still there (its start image and
+   *  inpaint mask, its control image, its style reference), for Reuse all settings. A start
+   *  image is found by its gallery row first, then by the path it was read from.
+   */
+  findReuseImages: (id: string) =>
+    __TAURI_INVOKE<ReuseImages>("find_reuse_images", { id }),
+  /**
    *  GPU adapters and vendor. Slow on a cold PC (nvidia-smi + PowerShell WMI), so it runs off the
    *  main thread.
    */
@@ -2453,6 +2460,30 @@ export type ResolvedModelUrl = {
   filename: string | null
   /**  True if downloads need a stored API token for this provider. */
   requiresAuth: boolean
+}
+
+/**  A picture a gallery image was made from that is still there, for Reuse all settings. */
+export type ReuseImage = {
+  /**  The file: a gallery image, or an image the user dropped, pasted or picked (an upload). */
+  path: string
+  /**  The gallery row, when it was found as a gallery image; null for any other file. */
+  sourceId: string | null
+}
+
+/**
+ *  What `find_reuse_images` found of the pictures a gallery image was made from. Each is
+ *  null when the image was made without it or it is gone: the Studio tells the two apart by
+ *  the image's stored values.
+ */
+export type ReuseImages = {
+  /**  The image it started from (Edit, Vary, inpaint or outpaint). */
+  startImage: ReuseImage | null
+  /**  The inpaint mask painted over it (only with its start image). */
+  maskPath: string | null
+  /**  The ControlNet control image that steered it. */
+  controlImage: ReuseImage | null
+  /**  The picture whose look it took (style reference). */
+  styleImage: ReuseImage | null
 }
 
 export type RunImageToPromptArgs = {

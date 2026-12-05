@@ -12,6 +12,12 @@ const host = vi.hoisted(() => ({
   startGalleryDrag: vi.fn<HostFns["startGalleryDrag"]>(async () => {}),
   revealGalleryItem: vi.fn(async () => ""),
   copyGalleryImageToClipboard: vi.fn(async () => {}),
+  findReuseImages: vi.fn<HostFns["findReuseImages"]>(async () => ({
+    startImage: null,
+    maskPath: null,
+    controlImage: null,
+    styleImage: null,
+  })),
   listGallery: vi.fn<HostFns["listGallery"]>(async () => ({
     items: [],
     next: null,
@@ -56,7 +62,13 @@ import { createTestStudioStore } from "@/test/create-test-store"
 import { makeGalleryRecipe, makeJob, makeLoraPack } from "@/test/fixtures"
 import { NO_GALLERY_PAGING } from "@/lib/gallery-pages"
 import { selectTabGalleryCount } from "../selectors"
-import type { GalleryItem, MediaCategory, PageCursor } from "@/lib/host"
+import type {
+  GalleryItem,
+  MediaCategory,
+  PageCursor,
+  ReuseImages,
+} from "@/lib/host"
+import { MASK_GONE, START_IMAGE_GONE } from "@/lib/reuse-pictures"
 
 const item = (id: string, createdAt = 0, category: MediaCategory = "image") =>
   ({
@@ -628,6 +640,313 @@ describe("reuse all settings", () => {
       aspectId: "16:9",
       sideLength: 768,
       sizeChosen: true,
+    })
+  })
+})
+
+describe("reuse all settings: the pictures it was made from", () => {
+  /** An installed image Blueprint of `arch`, loaded as the active one. */
+  function studio(arch: string, flowType?: string) {
+    const store = createTestStudioStore()
+    store.setState({
+      studioTab: "image",
+      blueprintsLoaded: true,
+      blueprints: [
+        {
+          id: "bp1",
+          name: "Pack",
+          category: "image",
+          arch,
+          flowType,
+          modelsReady: 1,
+          modelCount: 1,
+        } as never,
+      ],
+      selectedId: "bp1",
+      detail: {
+        id: "bp1",
+        name: "Pack",
+        arch,
+        flowType,
+        controls: [],
+      } as never,
+    })
+    return store
+  }
+
+  /** Reuse gallery image `g1`, made on `bp1` with these stored values. */
+  function reuse(
+    store: ReturnType<typeof createTestStudioStore>,
+    values: Record<string, unknown>
+  ) {
+    host.parseGalleryRecipe.mockReturnValueOnce(
+      makeGalleryRecipe({
+        blueprintId: "bp1",
+        blueprintName: "Pack",
+        prompt: "a fox",
+        values: { width: 1024, height: 1024, ...values },
+      })
+    )
+    store.getState().handleReuseGallerySettings(item("g1"))
+  }
+
+  /** The host finds the start image as gallery row `g0` (and these too). */
+  function finds(more: Partial<ReuseImages> = {}) {
+    host.findReuseImages.mockResolvedValueOnce({
+      startImage: { path: "gallery/g0.png", sourceId: "g0" },
+      maskPath: null,
+      controlImage: null,
+      styleImage: null,
+      ...more,
+    })
+  }
+
+  /** Let the host's answer land. */
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+  it("restores an edit's start image with Edit mode on", async () => {
+    const store = studio("flux2")
+    finds()
+    reuse(store, { img2img: { path: "g0.png", sourceId: "g0", edit: true } })
+    await settle()
+    expect(host.findReuseImages).toHaveBeenCalledWith("g1")
+    expect(store.getState()).toMatchObject({
+      startImage: { path: "gallery/g0.png", sourceId: "g0", fitted: true },
+      editMode: true,
+    })
+    expect(notifyInfo).not.toHaveBeenCalled()
+    expect(notifySuccess).toHaveBeenLastCalledWith(
+      "Settings loaded",
+      "From Pack.",
+      "reuse"
+    )
+  })
+
+  it("restores a Vary's start image at the same strength, with Edit mode off", async () => {
+    const store = studio("flux2")
+    store.setState({ editMode: true })
+    finds()
+    reuse(store, { img2img: { path: "g0.png", sourceId: "g0", denoise: 0.4 } })
+    await settle()
+    expect(store.getState()).toMatchObject({
+      startImage: { path: "gallery/g0.png", sourceId: "g0" },
+      editMode: false,
+      varyStrength: 0.4,
+    })
+  })
+
+  it("restores an inpaint's mask, inpaint area and strength", async () => {
+    const store = studio("sdxl")
+    finds({ maskPath: "uploads/mask.png" })
+    reuse(store, {
+      img2img: {
+        path: "g0.png",
+        sourceId: "g0",
+        denoise: 0.9,
+        maskPath: "uploads/mask.png",
+        inpaintArea: "whole",
+      },
+    })
+    await settle()
+    expect(store.getState().startImage).toMatchObject({
+      maskPath: "uploads/mask.png",
+      inpaintArea: "whole",
+    })
+    expect(store.getState().varyStrength).toBe(0.9)
+  })
+
+  it("restores an outpaint's sides and feathering", async () => {
+    const store = studio("sdxl")
+    finds()
+    reuse(store, {
+      img2img: {
+        path: "g0.png",
+        sourceId: "g0",
+        denoise: 1,
+        outpaint: { top: 64, feathering: 24 },
+      },
+    })
+    await settle()
+    expect(store.getState().startImage?.outpaint).toMatchObject({
+      top: 64,
+      feathering: 24,
+    })
+    expect(store.getState().startImage).not.toHaveProperty("maskPath")
+  })
+
+  it("uses an upload found by its path when the start image has no gallery row", async () => {
+    const store = studio("sdxl")
+    finds({ startImage: { path: "uploads/drop.png", sourceId: null } })
+    reuse(store, { img2img: { path: "uploads/drop.png", denoise: 0.5 } })
+    await settle()
+    expect(store.getState().startImage).toMatchObject({
+      path: "uploads/drop.png",
+      sourceId: null,
+    })
+  })
+
+  it("keeps the mode without a start image that is gone, and says so", async () => {
+    const store = studio("sdxl")
+    finds({ startImage: null })
+    reuse(store, {
+      img2img: { path: "gone.png", sourceId: "g9", denoise: 0.3 },
+    })
+    await settle()
+    expect(store.getState()).toMatchObject({
+      startImage: null,
+      varyStrength: 0.3,
+    })
+    expect(notifyInfo).toHaveBeenCalledWith(
+      "Settings loaded",
+      `From Pack. ${START_IMAGE_GONE}`,
+      "reuse"
+    )
+  })
+
+  it("drops a mask that is gone, and says so", async () => {
+    const store = studio("sdxl")
+    finds({ maskPath: null })
+    reuse(store, {
+      img2img: {
+        path: "g0.png",
+        sourceId: "g0",
+        maskPath: "uploads/swept.png",
+      },
+    })
+    await settle()
+    expect(store.getState().startImage).toMatchObject({
+      path: "gallery/g0.png",
+    })
+    expect(store.getState().startImage).not.toHaveProperty("maskPath")
+    expect(notifyInfo).toHaveBeenCalledWith(
+      "Settings loaded",
+      `From Pack. ${MASK_GONE}`,
+      "reuse"
+    )
+  })
+
+  it("varies an edit on a Blueprint that can't edit, and says so", async () => {
+    const store = studio("sdxl")
+    store.setState({ editMode: true })
+    finds()
+    reuse(store, { img2img: { path: "g0.png", sourceId: "g0", edit: true } })
+    await settle()
+    expect(store.getState()).toMatchObject({
+      startImage: { path: "gallery/g0.png" },
+      editMode: false,
+    })
+    expect(notifyInfo).toHaveBeenCalledWith(
+      "Settings loaded",
+      "From Pack. Pack can't edit pictures, so it varies this one instead.",
+      "reuse"
+    )
+  })
+
+  it("restores the control image and style reference it was made with", async () => {
+    const store = studio("sdxl")
+    finds({
+      startImage: null,
+      controlImage: { path: "uploads/c.png", sourceId: null },
+      styleImage: { path: "gallery/s.png", sourceId: null },
+    })
+    reuse(store, {
+      controlnet: {
+        path: "uploads/c.png",
+        controlType: "pose",
+        model: "p.safetensors",
+        strength: 0.6,
+        preprocess: true,
+      },
+      styleReference: { path: "gallery/s.png", strength: 0.8 },
+    })
+    await settle()
+    expect(store.getState()).toMatchObject({
+      controlImage: { path: "uploads/c.png" },
+      controlType: "pose",
+      controlStrength: 0.6,
+      controlPreprocess: true,
+      styleImage: { path: "gallery/s.png" },
+      styleStrength: 0.8,
+    })
+    // Neither lands as a stray control value.
+    expect(store.getState().controlValues).not.toHaveProperty("styleReference")
+  })
+
+  it("clears the start image, mask, mode and other pictures for an image made from noise", () => {
+    const store = studio("flux2")
+    store.setState({
+      startImage: {
+        path: "gallery/x.png",
+        sourceId: "x",
+        fitted: true,
+        maskPath: "uploads/m.png",
+      },
+      editMode: true,
+      controlImage: { path: "gallery/c.png", sourceId: "c" },
+      styleImage: { path: "gallery/s.png", sourceId: "s" },
+    })
+    reuse(store, { seed: 5 })
+    // At once: there is nothing to look up.
+    expect(host.findReuseImages).not.toHaveBeenCalled()
+    expect(store.getState()).toMatchObject({
+      startImage: null,
+      editMode: false,
+      controlImage: null,
+      styleImage: null,
+    })
+  })
+
+  it("lets a later reuse win over an earlier one still looking up its pictures", async () => {
+    const store = studio("sdxl")
+    let answer!: (found: ReuseImages) => void
+    host.findReuseImages.mockReturnValueOnce(
+      new Promise((resolve) => (answer = resolve))
+    )
+    reuse(store, { img2img: { path: "g0.png", sourceId: "g0" } })
+    reuse(store, { seed: 5 })
+    answer({
+      startImage: { path: "gallery/g0.png", sourceId: "g0" },
+      maskPath: null,
+      controlImage: null,
+      styleImage: null,
+    })
+    await settle()
+    expect(store.getState().startImage).toBeNull()
+  })
+
+  it("says when the pictures can't be looked up, and starts from nothing", async () => {
+    const store = studio("sdxl")
+    store.setState({
+      startImage: { path: "gallery/x.png", sourceId: "x", fitted: true },
+    })
+    host.findReuseImages.mockRejectedValueOnce(new Error("db locked"))
+    reuse(store, { img2img: { path: "g0.png", sourceId: "g0" } })
+    await settle()
+    expect(store.getState().startImage).toBeNull()
+    expect(notifyHostError).toHaveBeenCalledWith(
+      withErrorText("db locked"),
+      "Couldn't find the pictures it was made from",
+      { id: "reuse" }
+    )
+  })
+
+  it("leaves the start image and mode alone on Reuse prompt", () => {
+    const store = studio("flux2")
+    const start = { path: "gallery/x.png", sourceId: "x", fitted: true }
+    store.setState({ startImage: start, editMode: true, varyStrength: 0.3 })
+    host.parseGalleryRecipe.mockReturnValueOnce(
+      makeGalleryRecipe({
+        prompt: "a fox",
+        values: { img2img: { path: "g0.png", sourceId: "g0", denoise: 0.9 } },
+      })
+    )
+    store.getState().handleReuseGalleryPrompt(item("g1"))
+    expect(host.findReuseImages).not.toHaveBeenCalled()
+    expect(store.getState()).toMatchObject({
+      prompt: "a fox",
+      startImage: start,
+      editMode: true,
+      varyStrength: 0.3,
     })
   })
 })

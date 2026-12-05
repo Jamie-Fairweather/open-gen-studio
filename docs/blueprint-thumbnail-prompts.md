@@ -19,19 +19,19 @@ Example prompts for generating `thumbnail.png` (or `.jpg` / `.webp`) for each of
 
 ## Prompting cheat sheet (by arch)
 
-| Arch             | Prompt dialect                                                                          | Negatives            | Sources                                                                                                                                                               |
-| ---------------- | --------------------------------------------------------------------------------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `flux` / `flux2` | Natural-language sentences; subject first; no `(word:1.2)` weights                      | No                   | [fal Flux guide](https://fal.ai/learn/tools/how-to-use-flux), [BFL prompting](https://bfl.mintlify.app/guides/prompting_unified_building)                             |
-| `z-image`        | Natural language; bilingual EN/ZH text in quotes; avoid Danbooru tag salad              | No                   | [Comfy Z-Image](https://docs.comfy.org/tutorials/image/z-image/z-image), HF Z-Image Turbo READMEs                                                                     |
-| `krea2`          | Full sentences (Qwen3-VL); no CLIP-style weights                                        | No                   | [Krea 2 prompt guide](https://www.instasd.com/post/krea-2-prompt-and-style-guide-comfyui)                                                                             |
-| `ideogram4`      | **Structured JSON** (trained on JSON captions; paste JSON as the prompt)                | No (dual-model path) | [Comfy Ideogram 4](https://blog.comfy.org/p/ideogram-4-day-0-support-in-comfyui), [Ideogram 4 tech](https://ideogram.ai/blog/ideogram-4.0/)                           |
-| `qwen-image`     | Natural language; put exact in-image text in quotes; multilingual OK                    | Yes                  | [Qwen-Image GitHub](https://github.com/QwenLM/Qwen-Image)                                                                                                             |
-| `sdxl`           | Descriptive phrases + photo/camera terms; short negatives                               | Yes                  | SDXL prompt guides (natural language > SD1.5 tags)                                                                                                                    |
-| `sd15`           | Comma tags / short phrases; longer quality negatives help                               | Yes                  | Classic A1111 / SD 1.5 practice                                                                                                                                       |
-| `pony`           | Start with `score_9, score_8_up, score_7_up…`; Danbooru-ish tags; `rating_safe` for SFW | Yes                  | [Pony V6 model card](https://civitai.com/models/257749), [score tags explainer](https://civitai.com/articles/4248/what-is-score9-and-how-to-use-it-in-pony-diffusion) |
-| `illustrious`    | Danbooru tags + quality prefix; Euler; CFG ~4-5                                         | Yes                  | [NoobAI V-Pred README](https://huggingface.co/Laxhar/noobai-XL-Vpred-0.75)                                                                                            |
-| `sd3.5`          | Natural language; short focused negatives                                               | Yes                  | [SD 3.5 guides](https://apatero.com/blog/sd-35-large-complete-guide-comfyui-2025)                                                                                     |
-| `chroma`         | Flux-like natural language + real CFG / negatives                                       | Yes                  | [lodestones/Chroma1-HD](https://huggingface.co/lodestones/Chroma1-HD)                                                                                                 |
+| Arch             | Prompt dialect                                                                           | Negatives            | Sources                                                                                                                                                               |
+| ---------------- | ---------------------------------------------------------------------------------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `flux` / `flux2` | Natural-language sentences; subject first; no `(word:1.2)` weights                       | No                   | [fal Flux guide](https://fal.ai/learn/tools/how-to-use-flux), [BFL prompting](https://bfl.mintlify.app/guides/prompting_unified_building)                             |
+| `z-image`        | Natural language; bilingual EN/ZH text in quotes; avoid Danbooru tag salad               | No                   | [Comfy Z-Image](https://docs.comfy.org/tutorials/image/z-image/z-image), HF Z-Image Turbo READMEs                                                                     |
+| `krea2`          | Full sentences (Qwen3-VL); no CLIP-style weights                                         | No                   | [Krea 2 prompt guide](https://www.instasd.com/post/krea-2-prompt-and-style-guide-comfyui)                                                                             |
+| `ideogram4`      | **Structured JSON** (trained on JSON captions; paste JSON as the prompt)                 | No (dual-model path) | [Comfy Ideogram 4](https://blog.comfy.org/p/ideogram-4-day-0-support-in-comfyui), [Ideogram 4 tech](https://ideogram.ai/blog/ideogram-4.0/)                           |
+| `qwen-image`     | Natural language; put exact in-image text in quotes; multilingual OK                     | Yes                  | [Qwen-Image GitHub](https://github.com/QwenLM/Qwen-Image)                                                                                                             |
+| `sdxl`           | Descriptive phrases + photo/camera terms; anime finetunes (Animagine) want Danbooru tags | Yes                  | SDXL prompt guides (natural language > SD1.5 tags)                                                                                                                    |
+| `sd15`           | Comma tags / short phrases; longer quality negatives help                                | Yes                  | Classic A1111 / SD 1.5 practice                                                                                                                                       |
+| `pony`           | Start with `score_9, score_8_up, score_7_up…`; Danbooru-ish tags; `rating_safe` for SFW  | Yes                  | [Pony V6 model card](https://civitai.com/models/257749), [score tags explainer](https://civitai.com/articles/4248/what-is-score9-and-how-to-use-it-in-pony-diffusion) |
+| `illustrious`    | Danbooru tags + quality prefix; Euler; CFG ~4-5                                          | Yes                  | [NoobAI V-Pred README](https://huggingface.co/Laxhar/noobai-XL-Vpred-0.75)                                                                                            |
+| `sd3.5`          | Natural language; short focused negatives                                                | Yes                  | [SD 3.5 guides](https://apatero.com/blog/sd-35-large-complete-guide-comfyui-2025)                                                                                     |
+| `chroma`         | Flux-like natural language + real CFG / negatives                                        | Yes                  | [lodestones/Chroma1-HD](https://huggingface.co/lodestones/Chroma1-HD)                                                                                                 |
 
 ---
 
@@ -242,6 +242,26 @@ cartoon, anime, illustration, 3d render, blurry, low quality, deformed hands, ex
 
 ---
 
+## `animagine-xl-4` — Animagine XL 4.0
+
+**Showcase:** clean, colorful anime character — Danbooru tags in the card's order.
+
+**Positive**
+
+```
+1girl, solo, safe, silver hair, long hair, red eyes, school uniform, cherry blossoms, petals in wind, looking at viewer, smile, upper body, spring, outdoors, depth of field, masterpiece, high score, great score, absurdres
+```
+
+**Negative**
+
+```
+lowres, bad anatomy, bad hands, text, error, missing finger, extra digits, fewer digits, cropped, worst quality, low quality, low score, bad score, average score, signature, watermark, username, blurry
+```
+
+**Notes:** Tags over prose: `1girl/1boy, character, series, rating, everything else, quality tags last` ([model card](https://huggingface.co/cagliostrolab/animagine-xl-4.0)). Euler a, CFG 5, 28 steps. No `thumbnail.png` ships yet (the old NoobAI one was a NoobAI image, which its license keeps out of commercial use); generate one with this prompt.
+
+---
+
 ## `pony-v6` — Pony Diffusion V6 XL
 
 **Showcase:** high-impact anime character — score tags + strong pose.
@@ -259,26 +279,6 @@ score_4, score_5, score_6, ugly, deformed, bad hands, blurry, low quality, water
 ```
 
 **Notes:** Lead with the score chain. `rating_safe` for SFW Official thumbs.
-
----
-
-## `noobai-vpred` — NoobAI XL V-Pred 1.0
-
-**Showcase:** Illustrious / Danbooru polish — cinematic anime still.
-
-**Positive**
-
-```
-masterpiece, best quality, newest, absurdres, highres, safe, 1girl, solo, long black hair, red eyes, black kimono, gold trim, cherry blossom petals, night shrine, glowing lanterns, wind, looking at viewer, dramatic lighting, detailed eyes, depth of field
-```
-
-**Negative**
-
-```
-nsfw, worst quality, old, early, low quality, lowres, signature, username, logo, bad hands, mutated hands
-```
-
-**Notes:** Euler, CFG ~4-5, steps ~28-35. Tags over prose.
 
 ---
 

@@ -355,6 +355,7 @@ export const commands = {
       | "krea2"
       | "flux"
       | "flux2"
+      | "flux3"
       | "ideogram4"
       | "sdxl"
       | "sd15"
@@ -578,6 +579,12 @@ export type ArchModelSlot = {
   required: boolean
   /**  Stock companion file the Creator prefills; `None` when the user picks it. */
   defaultUrl: string | null
+  /**
+   *  Filename the stock download is saved under, when it must not be the last part of
+   *  `default_url` because another file already has that name (FLUX 3's VAE is called
+   *  `flux2-vae.safetensors` upstream, but it is not Flux.2's). `None`: the URL's name.
+   */
+  defaultFilename: string | null
 }
 
 /**  Everything the app knows about one recipe arch, apart from its stock settings. */
@@ -619,7 +626,8 @@ export type ArchProfile = {
   /**
    *  How the graph edits a picture from the prompt's words ("make the sky purple"), or
    *  `None` when it can't: an edit job on such an arch is refused, and the Studio offers
-   *  no Edit mode. Flux.2 adds the picture to its conditioning (`ReferenceLatent`).
+   *  no Edit mode. Flux.2 adds the picture to its conditioning (`ReferenceLatent`), FLUX 3
+   *  to both conditionings and the latent it samples from (`ReferenceMultiLatent`).
    */
   edit: EditMethod | null
   /**  Prompt dialect Prompt Tools write for this arch on "Auto". */
@@ -1279,7 +1287,15 @@ export type EditMethod =
    *  an `EmptyFlux2LatentImage` at the scaled picture's size (Comfy-Org's
    *  `image_flux2` template).
    */
-  "referenceLatent"
+  | "referenceLatent"
+  /**
+   *  FLUX 3 Image Klein: core `ReferenceMultiLatent` scales the picture to about a
+   *  megapixel ("resize"), VAE-encodes it and adds it to the positive and negative
+   *  conditioning, and the sampler starts from its `empty_latent` (the picture's latent
+   *  times zero), so the new image takes the scaled picture's size (Comfy-Org's
+   *  `image_flux3_klein_distilled_image_edit` template). Needs a `KSampler` graph.
+   */
+  | "referenceMultiLatent"
 
 /**
  *  How to queue a managed download. There is deliberately no "wait until done" option: a
@@ -2217,6 +2233,7 @@ export type RecipeArch =
   | "krea2"
   | "flux"
   | "flux2"
+  | "flux3"
   | "ideogram4"
   | "sdxl"
   | "sd15"
@@ -2778,6 +2795,7 @@ export const RECIPE_ARCHES = [
   "krea2",
   "flux",
   "flux2",
+  "flux3",
   "ideogram4",
   "sdxl",
   "sd15",
@@ -2825,6 +2843,16 @@ export const RECIPE_ARCH_DEFAULTS = {
     steps: 20,
     cfg: 1.0,
     guidance: 4.0,
+    sampler: "euler",
+    scheduler: "simple",
+    usduSteps: 12,
+    usduDenoise: 0.2,
+  },
+  flux3: {
+    size: 1024,
+    steps: 16,
+    cfg: 1.0,
+    guidance: null,
     sampler: "euler",
     scheduler: "simple",
     usduSteps: 12,
@@ -2940,6 +2968,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "Diffusion model",
         required: true,
         defaultUrl: null,
+        defaultFilename: null,
       },
       {
         role: "text_encoder",
@@ -2948,6 +2977,7 @@ export const RECIPE_ARCH_PROFILES = {
         required: true,
         defaultUrl:
           "https://huggingface.co/Comfy-Org/Z-Image-Turbo/resolve/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files/text_encoders/qwen_3_4b.safetensors",
+        defaultFilename: null,
       },
       {
         role: "vae",
@@ -2956,6 +2986,7 @@ export const RECIPE_ARCH_PROFILES = {
         required: true,
         defaultUrl:
           "https://huggingface.co/Comfy-Org/Lumina-Image-2/resolve/5b072540ef86570fecb8249c505f23d5bdeb88cd/split_files/vae/ae.safetensors",
+        defaultFilename: null,
       },
     ],
     capabilities: { negative: false, loras: true },
@@ -2994,6 +3025,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "Diffusion model",
         required: true,
         defaultUrl: null,
+        defaultFilename: null,
       },
       {
         role: "text_encoder",
@@ -3002,6 +3034,7 @@ export const RECIPE_ARCH_PROFILES = {
         required: true,
         defaultUrl:
           "https://huggingface.co/Comfy-Org/Krea-2/resolve/588feaf955b08b9ac4723eeb751752ab045dba71/text_encoders/qwen3vl_4b_fp8_scaled.safetensors",
+        defaultFilename: null,
       },
       {
         role: "vae",
@@ -3010,6 +3043,7 @@ export const RECIPE_ARCH_PROFILES = {
         required: true,
         defaultUrl:
           "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/vae/qwen_image_vae.safetensors",
+        defaultFilename: null,
       },
     ],
     capabilities: { negative: false, loras: true },
@@ -3048,6 +3082,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "Diffusion model",
         required: true,
         defaultUrl: null,
+        defaultFilename: null,
       },
       {
         role: "t5",
@@ -3056,6 +3091,7 @@ export const RECIPE_ARCH_PROFILES = {
         required: true,
         defaultUrl:
           "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/t5xxl_fp16.safetensors",
+        defaultFilename: null,
       },
       {
         role: "clip_l",
@@ -3064,6 +3100,7 @@ export const RECIPE_ARCH_PROFILES = {
         required: true,
         defaultUrl:
           "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/clip_l.safetensors",
+        defaultFilename: null,
       },
       {
         role: "vae",
@@ -3072,6 +3109,7 @@ export const RECIPE_ARCH_PROFILES = {
         required: true,
         defaultUrl:
           "https://huggingface.co/Comfy-Org/Lumina-Image-2/resolve/5b072540ef86570fecb8249c505f23d5bdeb88cd/split_files/vae/ae.safetensors",
+        defaultFilename: null,
       },
     ],
     capabilities: { negative: false, loras: true },
@@ -3121,6 +3159,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "Diffusion model",
         required: true,
         defaultUrl: null,
+        defaultFilename: null,
       },
       {
         role: "clip",
@@ -3129,6 +3168,7 @@ export const RECIPE_ARCH_PROFILES = {
         required: true,
         defaultUrl:
           "https://huggingface.co/Comfy-Org/Flux-2-Dev/resolve/9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7/split_files/text_encoders/mistral_3_small_flux2_bf16.safetensors",
+        defaultFilename: null,
       },
       {
         role: "vae",
@@ -3137,6 +3177,7 @@ export const RECIPE_ARCH_PROFILES = {
         required: true,
         defaultUrl:
           "https://huggingface.co/black-forest-labs/FLUX.2-small-decoder/resolve/a3efc24f613ef42d9428af62fdbd6f5fd8856c4a/full_encoder_small_decoder.safetensors",
+        defaultFilename: null,
       },
     ],
     capabilities: { negative: false, loras: true },
@@ -3177,6 +3218,7 @@ export const RECIPE_ARCH_PROFILES = {
             label: "Diffusion model",
             required: true,
             defaultUrl: null,
+            defaultFilename: null,
           },
           {
             role: "clip",
@@ -3185,6 +3227,7 @@ export const RECIPE_ARCH_PROFILES = {
             required: true,
             defaultUrl:
               "https://huggingface.co/Comfy-Org/Z-Image-Turbo/resolve/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files/text_encoders/qwen_3_4b.safetensors",
+            defaultFilename: null,
           },
           {
             role: "vae",
@@ -3193,11 +3236,70 @@ export const RECIPE_ARCH_PROFILES = {
             required: true,
             defaultUrl:
               "https://huggingface.co/Comfy-Org/Flux-2-Dev/resolve/9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7/split_files/vae/flux2-vae.safetensors",
+            defaultFilename: null,
           },
         ],
         capabilities: { negative: false, loras: false },
       },
     ],
+  },
+  flux3: {
+    label: "FLUX 3",
+    hint: "Black Forest Labs' FLUX 3 Image Klein. The distilled model takes 16 steps at CFG 1, the Base model about 50 steps at CFG 3.5. It can edit pictures from your words.",
+    modelsHint:
+      "The default text encoder and VAE come from Black Forest Labs' gated Hugging Face repo, which approves access at once. Accept the license on Hugging Face, then add a Hugging Face token in Settings before installing.",
+    slots: [
+      {
+        role: "unet",
+        path: "diffusion_models",
+        label: "Diffusion model",
+        required: true,
+        defaultUrl: null,
+        defaultFilename: null,
+      },
+      {
+        role: "text_encoder",
+        path: "text_encoders",
+        label: "Text encoder",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/09192d1abae1e57e1a2fcbc5b701cd1d9e2abd51/text_encoders/qwen3vl_4b_bf16.safetensors",
+        defaultFilename: "qwen3vl_4b_flux3_bf16.safetensors",
+      },
+      {
+        role: "vae",
+        path: "vae",
+        label: "VAE",
+        required: true,
+        defaultUrl:
+          "https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/09192d1abae1e57e1a2fcbc5b701cd1d9e2abd51/vae/flux2-vae.safetensors",
+        defaultFilename: "flux3-vae.safetensors",
+      },
+    ],
+    capabilities: { negative: false, loras: true },
+    loraFamily: "flux3",
+    controlnet: null,
+    styleReference: null,
+    inpaint: true,
+    edit: "referenceMultiLatent",
+    promptTarget: "flux",
+    namedScheduler: true,
+    clipSkip: false,
+    vPrediction: false,
+    tuning: {
+      clipType: "flux3",
+      weightDtype: "default",
+      auraShift: null,
+      sd3Shift: null,
+      maxShift: null,
+      baseShift: null,
+      mu: null,
+      std: null,
+      cfgOverride: null,
+      cfgOverrideStart: null,
+      cfgOverrideEnd: null,
+    },
+    variants: [],
   },
   ideogram4: {
     label: "Ideogram 4",
@@ -3211,6 +3313,7 @@ export const RECIPE_ARCH_PROFILES = {
         required: true,
         defaultUrl:
           "https://huggingface.co/Comfy-Org/Ideogram-4/resolve/2aa6c75ce6d5fabded0ca4d0f76abbfaf8edc87d/diffusion_models/ideogram4_fp8_scaled.safetensors",
+        defaultFilename: null,
       },
       {
         role: "unet_uncond",
@@ -3219,6 +3322,7 @@ export const RECIPE_ARCH_PROFILES = {
         required: true,
         defaultUrl:
           "https://huggingface.co/Comfy-Org/Ideogram-4/resolve/2aa6c75ce6d5fabded0ca4d0f76abbfaf8edc87d/diffusion_models/ideogram4_unconditional_fp8_scaled.safetensors",
+        defaultFilename: null,
       },
       {
         role: "text_encoder",
@@ -3227,6 +3331,7 @@ export const RECIPE_ARCH_PROFILES = {
         required: true,
         defaultUrl:
           "https://huggingface.co/Comfy-Org/Ideogram-4/resolve/2aa6c75ce6d5fabded0ca4d0f76abbfaf8edc87d/text_encoders/qwen3vl_8b_fp8_scaled.safetensors",
+        defaultFilename: null,
       },
       {
         role: "vae",
@@ -3235,6 +3340,7 @@ export const RECIPE_ARCH_PROFILES = {
         required: true,
         defaultUrl:
           "https://huggingface.co/Comfy-Org/Flux-2-Dev/resolve/9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7/split_files/vae/flux2-vae.safetensors",
+        defaultFilename: null,
       },
     ],
     capabilities: { negative: false, loras: true },
@@ -3273,6 +3379,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "Checkpoint",
         required: true,
         defaultUrl: null,
+        defaultFilename: null,
       },
       {
         role: "vae",
@@ -3280,6 +3387,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "VAE (optional)",
         required: false,
         defaultUrl: null,
+        defaultFilename: null,
       },
     ],
     capabilities: { negative: true, loras: true },
@@ -3318,6 +3426,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "Checkpoint",
         required: true,
         defaultUrl: null,
+        defaultFilename: null,
       },
       {
         role: "vae",
@@ -3325,6 +3434,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "VAE (optional)",
         required: false,
         defaultUrl: null,
+        defaultFilename: null,
       },
     ],
     capabilities: { negative: true, loras: true },
@@ -3364,6 +3474,7 @@ export const RECIPE_ARCH_PROFILES = {
         required: true,
         defaultUrl:
           "https://huggingface.co/LyliaEngine/Pony_Diffusion_V6_XL/resolve/14885f1c01d7723bcbf676773def286c1fd733bc/ponyDiffusionV6XL_v6StartWithThisOne.safetensors",
+        defaultFilename: null,
       },
       {
         role: "vae",
@@ -3372,6 +3483,7 @@ export const RECIPE_ARCH_PROFILES = {
         required: false,
         defaultUrl:
           "https://huggingface.co/stabilityai/sdxl-vae/resolve/6f5909a7e596173e25d4e97b07fd19cdf9611c76/sdxl_vae.safetensors",
+        defaultFilename: null,
       },
     ],
     capabilities: { negative: true, loras: true },
@@ -3411,6 +3523,7 @@ export const RECIPE_ARCH_PROFILES = {
         required: true,
         defaultUrl:
           "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/diffusion_models/qwen_image_fp8_e4m3fn.safetensors",
+        defaultFilename: null,
       },
       {
         role: "text_encoder",
@@ -3419,6 +3532,7 @@ export const RECIPE_ARCH_PROFILES = {
         required: true,
         defaultUrl:
           "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors",
+        defaultFilename: null,
       },
       {
         role: "vae",
@@ -3427,6 +3541,7 @@ export const RECIPE_ARCH_PROFILES = {
         required: true,
         defaultUrl:
           "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/vae/qwen_image_vae.safetensors",
+        defaultFilename: null,
       },
     ],
     capabilities: { negative: true, loras: true },
@@ -3465,6 +3580,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "Checkpoint",
         required: true,
         defaultUrl: null,
+        defaultFilename: null,
       },
       {
         role: "vae",
@@ -3472,6 +3588,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "VAE (optional)",
         required: false,
         defaultUrl: null,
+        defaultFilename: null,
       },
     ],
     capabilities: { negative: true, loras: true },
@@ -3512,6 +3629,7 @@ export const RECIPE_ARCH_PROFILES = {
         required: true,
         defaultUrl:
           "https://huggingface.co/stabilityai/stable-diffusion-3.5-large/resolve/ceddf0a7fdf2064ea28e2213e3b84e4afa170a0f/sd3.5_large.safetensors",
+        defaultFilename: null,
       },
       {
         role: "clip_l",
@@ -3520,6 +3638,7 @@ export const RECIPE_ARCH_PROFILES = {
         required: true,
         defaultUrl:
           "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/clip_l.safetensors",
+        defaultFilename: null,
       },
       {
         role: "clip_g",
@@ -3528,6 +3647,7 @@ export const RECIPE_ARCH_PROFILES = {
         required: true,
         defaultUrl:
           "https://huggingface.co/stabilityai/stable-diffusion-3.5-large/resolve/ceddf0a7fdf2064ea28e2213e3b84e4afa170a0f/text_encoders/clip_g.safetensors",
+        defaultFilename: null,
       },
       {
         role: "t5",
@@ -3536,6 +3656,7 @@ export const RECIPE_ARCH_PROFILES = {
         required: true,
         defaultUrl:
           "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/t5xxl_fp8_e4m3fn_scaled.safetensors",
+        defaultFilename: null,
       },
     ],
     capabilities: { negative: true, loras: true },
@@ -3574,6 +3695,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "Diffusion model",
         required: true,
         defaultUrl: null,
+        defaultFilename: null,
       },
       {
         role: "text_encoder",
@@ -3582,6 +3704,7 @@ export const RECIPE_ARCH_PROFILES = {
         required: true,
         defaultUrl:
           "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/t5xxl_fp8_e4m3fn_scaled.safetensors",
+        defaultFilename: null,
       },
       {
         role: "vae",
@@ -3590,6 +3713,7 @@ export const RECIPE_ARCH_PROFILES = {
         required: true,
         defaultUrl:
           "https://huggingface.co/Comfy-Org/Lumina-Image-2/resolve/5b072540ef86570fecb8249c505f23d5bdeb88cd/split_files/vae/ae.safetensors",
+        defaultFilename: null,
       },
     ],
     capabilities: { negative: true, loras: true },

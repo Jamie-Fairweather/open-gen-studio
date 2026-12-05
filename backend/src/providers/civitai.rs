@@ -468,6 +468,9 @@ fn map_base_model_to_arch(base_model: &str, version_name: &str) -> Option<Recipe
 
     // Exact / prefix matches first (CivitAI strings vary by spacing/punctuation).
     // Flux first: "Flux.1 Krea" is a FLUX.1 finetune, not the separate Krea 2 model.
+    if bm.contains("flux.3") || bm.contains("flux3") || bm.starts_with("flux 3") {
+        return Some(RecipeArch::Flux3);
+    }
     if bm.contains("flux.2") || bm.contains("flux2") || bm.starts_with("flux 2") {
         return Some(RecipeArch::Flux2);
     }
@@ -666,6 +669,9 @@ mod tests {
             ("Flux.1 Kontext", Some(Flux)),
             ("Flux.2 D", Some(Flux2)),
             ("Flux.2 Klein", Some(Flux2)),
+            // FLUX 3 is its own family, not a Flux.1 one.
+            ("Flux.3 Klein", Some(Flux3)),
+            ("FLUX 3", Some(Flux3)),
             ("Krea 2", Some(Krea2)),
             ("SDXL 1.0", Some(Sdxl)),
             ("SDXL Lightning", Some(Sdxl)),

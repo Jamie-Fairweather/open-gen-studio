@@ -145,6 +145,22 @@ A hedgehog wearing a tiny knitted scarf and round glasses, sitting on a stack of
 
 ---
 
+## `flux3-image-klein` — FLUX 3 Image Klein
+
+**Showcase:** top-tier quality from a small model — rich light, texture and a believable scene.
+
+**Positive**
+
+```
+A close-up photograph of a red fox standing in fresh snow at sunrise. The fox faces the camera with alert ears and amber eyes, its thick orange fur dusted with snowflakes. Soft golden light comes from the left, the background is a blurred line of snow-covered pine trees, shallow depth of field.
+```
+
+**Negative:** _(not used)_
+
+**Notes:** The official template's example prompt; keep the default 16 steps and CFG 1.
+
+---
+
 ## `ideogram4` — Ideogram 4
 
 **Showcase:** dramatic scene — person holding a sign to their chest with crisp readable text (JSON layout).

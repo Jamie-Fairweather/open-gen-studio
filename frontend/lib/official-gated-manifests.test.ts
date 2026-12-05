@@ -12,6 +12,7 @@ const KNOWN_GATED_IDS = [
   "krea2-raw",
   "krea2-turbo",
   "ideogram4",
+  "flux3-image-klein",
 ] as const
 
 type ManifestModel = {

@@ -36,6 +36,11 @@ type ModelSlotDef = {
   required: boolean
   /** Stock companion URL prefilled when this arch is selected. */
   defaultUrl?: string
+  /**
+   * Filename the stock download is saved under, when it is not the URL's own name (FLUX
+   * 3's VAE, which upstream shares a name with the Flux.2 VAE).
+   */
+  defaultFilename?: string
 }
 
 /** The manifest `defaults` entry that picks an arch variant (`fluxVariant: "schnell"`). */
@@ -100,6 +105,7 @@ function slotDefs(slots: readonly ArchModelSlot[]): ModelSlotDef[] {
     label: s.label,
     required: s.required,
     ...(s.defaultUrl ? { defaultUrl: s.defaultUrl } : {}),
+    ...(s.defaultFilename ? { defaultFilename: s.defaultFilename } : {}),
   }))
 }
 
@@ -195,7 +201,8 @@ export function keepsModels(from: ArchDef, to: ArchDef): boolean {
       slot.role === other.role &&
       slot.path === other.path &&
       slot.required === other.required &&
-      slot.defaultUrl === other.defaultUrl
+      slot.defaultUrl === other.defaultUrl &&
+      slot.defaultFilename === other.defaultFilename
     )
   })
 }

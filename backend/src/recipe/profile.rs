@@ -25,6 +25,10 @@ pub struct ArchModelSlot {
     pub required: bool,
     /// Stock companion file the Creator prefills; `None` when the user picks it.
     pub default_url: Option<&'static str>,
+    /// Filename the stock download is saved under, when it must not be the last part of
+    /// `default_url` because another file already has that name (FLUX 3's VAE is called
+    /// `flux2-vae.safetensors` upstream, but it is not Flux.2's). `None`: the URL's name.
+    pub default_filename: Option<&'static str>,
 }
 
 /// What a Blueprint of this arch can do. The Creator writes these into new Blueprints.
@@ -143,7 +147,8 @@ pub struct ArchProfile {
     pub inpaint: bool,
     /// How the graph edits a picture from the prompt's words ("make the sky purple"), or
     /// `None` when it can't: an edit job on such an arch is refused, and the Studio offers
-    /// no Edit mode. Flux.2 adds the picture to its conditioning (`ReferenceLatent`).
+    /// no Edit mode. Flux.2 adds the picture to its conditioning (`ReferenceLatent`), FLUX 3
+    /// to both conditionings and the latent it samples from (`ReferenceMultiLatent`).
     pub edit: Option<EditMethod>,
     /// Prompt dialect Prompt Tools write for this arch on "Auto".
     pub prompt_target: PromptTarget,
@@ -167,6 +172,7 @@ const UNET: ArchModelSlot = ArchModelSlot {
     label: "Diffusion model",
     required: true,
     default_url: None,
+    default_filename: None,
 };
 
 const CHECKPOINT: ArchModelSlot = ArchModelSlot {
@@ -175,6 +181,7 @@ const CHECKPOINT: ArchModelSlot = ArchModelSlot {
     label: "Checkpoint",
     required: true,
     default_url: None,
+    default_filename: None,
 };
 
 const OPTIONAL_VAE: ArchModelSlot = ArchModelSlot {
@@ -183,6 +190,7 @@ const OPTIONAL_VAE: ArchModelSlot = ArchModelSlot {
     label: "VAE (optional)",
     required: false,
     default_url: None,
+    default_filename: None,
 };
 
 /// A required text encoder in `text_encoders`.
@@ -193,6 +201,7 @@ const fn text_encoder(role: &'static str, label: &'static str, url: &'static str
         label,
         required: true,
         default_url: Some(url),
+        default_filename: None,
     }
 }
 
@@ -204,6 +213,7 @@ const fn vae(label: &'static str, url: &'static str) -> ArchModelSlot {
         label,
         required: true,
         default_url: Some(url),
+        default_filename: None,
     }
 }
 
@@ -215,6 +225,7 @@ const fn unet(role: &'static str, label: &'static str, url: &'static str) -> Arc
         label,
         required: true,
         default_url: Some(url),
+        default_filename: None,
     }
 }
 
@@ -230,6 +241,28 @@ const FLUX2_SMALL_DECODER_VAE: &str =
     "https://huggingface.co/black-forest-labs/FLUX.2-small-decoder/resolve/a3efc24f613ef42d9428af62fdbd6f5fd8856c4a/full_encoder_small_decoder.safetensors";
 /// The Qwen 3 4B text encoder Z-Image and Flux.2 [klein] share: one source for one file.
 const QWEN3_4B: &str = "https://huggingface.co/Comfy-Org/Z-Image-Turbo/resolve/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files/text_encoders/qwen_3_4b.safetensors";
+/// A file in Black Forest Labs' gated (approved at once) FLUX 3 Image Klein repo for
+/// ComfyUI, at the commit the Official Blueprint pins.
+macro_rules! flux3_file {
+    ($path:literal) => {
+        concat!(
+            "https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/09192d1abae1e57e1a2fcbc5b701cd1d9e2abd51/",
+            $path
+        )
+    };
+}
+/// FLUX 3 Image Klein's Qwen3-VL 4B text encoder (bf16, which runs on every card). Not Krea
+/// 2's bf16 copy: same upstream name, other bytes.
+const FLUX3_TEXT_ENCODER: &str = flux3_file!("text_encoders/qwen3vl_4b_bf16.safetensors");
+/// The name FLUX 3's bf16 text encoder is saved under, so it never replaces Krea 2's file of
+/// the same upstream name.
+const FLUX3_TEXT_ENCODER_FILENAME: &str = "qwen3vl_4b_flux3_bf16.safetensors";
+/// FLUX 3 Image Klein's VAE. Upstream calls it `flux2-vae.safetensors`, but it is not the
+/// Flux.2 VAE that Flux.2 [klein] and Ideogram 4 save under that name.
+const FLUX3_VAE: &str = flux3_file!("vae/flux2-vae.safetensors");
+/// The name FLUX 3's VAE is saved under, so it and Flux.2's `flux2-vae.safetensors` never
+/// overwrite each other in the models folder.
+const FLUX3_VAE_FILENAME: &str = "flux3-vae.safetensors";
 const QWEN_VAE: &str = "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/vae/qwen_image_vae.safetensors";
 const T5XXL_FP16: &str =
     "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/t5xxl_fp16.safetensors";
@@ -386,6 +419,31 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
                 ..NO_TUNING
             },
             variants: FLUX2_VARIANTS,
+            ..base
+        },
+        RecipeArch::Flux3 => ArchProfile {
+            label: "FLUX 3",
+            hint: Some("Black Forest Labs' FLUX 3 Image Klein. The distilled model takes 16 steps at CFG 1, the Base model about 50 steps at CFG 3.5. It can edit pictures from your words."),
+            models_hint: Some("The default text encoder and VAE come from Black Forest Labs' gated Hugging Face repo, which approves access at once. Accept the license on Hugging Face, then add a Hugging Face token in Settings before installing."),
+            slots: const { &[
+                UNET,
+                ArchModelSlot {
+                    default_filename: Some(FLUX3_TEXT_ENCODER_FILENAME),
+                    ..text_encoder("text_encoder", "Text encoder", FLUX3_TEXT_ENCODER)
+                },
+                ArchModelSlot {
+                    default_filename: Some(FLUX3_VAE_FILENAME),
+                    ..vae("VAE", FLUX3_VAE)
+                },
+            ] },
+            capabilities: LORAS_ONLY,
+            edit: Some(EditMethod::ReferenceMultiLatent),
+            prompt_target: PromptTarget::Flux,
+            tuning: ArchTuning {
+                clip_type: Some("flux3"),
+                weight_dtype: Some("default"),
+                ..NO_TUNING
+            },
             ..base
         },
         RecipeArch::Ideogram4 => ArchProfile {
@@ -671,7 +729,7 @@ mod tests {
         }
         // ControlNetApplyAdvanced runs these; the others have no core ControlNet path.
         let with = [Sdxl, Sd15, Pony, Illustrious, Sd35, Flux, QwenImage];
-        let without = [ZImage, Krea2, Flux2, Ideogram4, Chroma];
+        let without = [ZImage, Krea2, Flux2, Flux3, Ideogram4, Chroma];
         assert_eq!(with.len() + without.len(), RecipeArch::ALL.len());
         for arch in with {
             assert!(arch_profile(arch).controlnet.is_some(), "{arch}");
@@ -707,20 +765,69 @@ mod tests {
             arch_profile(Flux).style_reference,
             Some(StyleReference::FluxRedux)
         );
-        for arch in [ZImage, Krea2, Flux2, Ideogram4, Chroma, Sd35, QwenImage] {
+        for arch in [
+            ZImage, Krea2, Flux2, Flux3, Ideogram4, Chroma, Sd35, QwenImage,
+        ] {
             assert_eq!(arch_profile(arch).style_reference, None, "{arch}");
         }
     }
 
     #[test]
-    fn only_flux2_edits_for_now() {
+    fn only_flux2_and_flux3_edit_for_now() {
         for arch in RecipeArch::ALL {
-            let want = (*arch == RecipeArch::Flux2).then_some(EditMethod::ReferenceLatent);
+            let want = match arch {
+                RecipeArch::Flux2 => Some(EditMethod::ReferenceLatent),
+                RecipeArch::Flux3 => Some(EditMethod::ReferenceMultiLatent),
+                _ => None,
+            };
             assert_eq!(arch_profile(*arch).edit, want, "{arch}");
         }
         let ts = typescript_profiles_const();
         assert!(ts.contains("\"edit\":\"referenceLatent\""), "{ts}");
+        assert!(ts.contains("\"edit\":\"referenceMultiLatent\""), "{ts}");
         assert!(ts.contains("\"edit\":null"), "{ts}");
+    }
+
+    #[test]
+    fn flux3_saves_its_vae_and_text_encoder_under_their_own_names() {
+        // Upstream names FLUX 3's VAE `flux2-vae.safetensors`, but its bytes are not the
+        // Flux.2 VAE Flux.2 [klein] and Ideogram 4 save under that name: one would overwrite
+        // the other. The Creator saves the stock download under FLUX 3's own name.
+        let slots = arch_profile(RecipeArch::Flux3).slots;
+        let slot = |role: &str| slots.iter().find(|s| s.role == role).copied().unwrap();
+        let vae = slot("vae");
+        assert!(vae
+            .default_url
+            .unwrap()
+            .ends_with("/vae/flux2-vae.safetensors"));
+        assert_eq!(vae.default_filename, Some("flux3-vae.safetensors"));
+        let te = slot("text_encoder");
+        assert!(te
+            .default_url
+            .unwrap()
+            .ends_with("/qwen3vl_4b_bf16.safetensors"));
+        assert_eq!(
+            te.default_filename,
+            Some("qwen3vl_4b_flux3_bf16.safetensors")
+        );
+        // No other arch saves a stock download under either name.
+        for arch in RecipeArch::ALL.iter().filter(|a| **a != RecipeArch::Flux3) {
+            let p = arch_profile(*arch);
+            let variant_slots = p.variants.iter().flat_map(|v| v.slots.unwrap_or(&[]));
+            for s in p.slots.iter().chain(variant_slots) {
+                let name = s
+                    .default_filename
+                    .or_else(|| s.default_url.and_then(|u| u.rsplit('/').next()));
+                assert_ne!(name, vae.default_filename, "{arch}");
+                assert_ne!(name, te.default_filename, "{arch}");
+            }
+        }
+        let ts = typescript_profiles_const();
+        assert!(
+            ts.contains("\"defaultFilename\":\"flux3-vae.safetensors\""),
+            "{ts}"
+        );
+        assert!(ts.contains("\"defaultFilename\":null"), "{ts}");
     }
 
     #[test]

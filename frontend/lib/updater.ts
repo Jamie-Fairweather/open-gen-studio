@@ -1,8 +1,8 @@
 /**
  * App updates for the direct-download (NSIS) build: the launch check, Settings → About's
  * "Check for updates", and the install flow behind the update dialog. Rust decides which
- * builds may update (`get_update_channel`): dev builds and MSIX installs (the Store updates
- * those) never check. Shared client state, read with `useSyncExternalStore`.
+ * builds may update (`get_update_channel`): dev builds, release candidates (install-only test
+ * builds) and MSIX installs (the Store updates those) never check. Shared client state, read with `useSyncExternalStore`.
  */
 
 import {

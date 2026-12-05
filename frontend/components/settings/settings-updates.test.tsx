@@ -50,6 +50,19 @@ describe("SettingsUpdates", () => {
     ).toBeNull()
   })
 
+  it("a release candidate says it's a test build that doesn't check", async () => {
+    host$.getUpdateChannel.mockResolvedValue("prerelease")
+    render(<SettingsUpdates />)
+    expect(
+      await screen.findByText(
+        /test build \(a release candidate\), so it doesn't check for updates/
+      )
+    ).toBeTruthy()
+    expect(
+      screen.queryByRole("button", { name: "Check for updates" })
+    ).toBeNull()
+  })
+
   it("Check for updates says when this is the newest version", async () => {
     const user = userEvent.setup()
     render(<SettingsUpdates />)

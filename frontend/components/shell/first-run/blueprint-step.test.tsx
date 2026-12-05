@@ -154,12 +154,21 @@ describe("BlueprintStep", () => {
     expect(onSelect).toHaveBeenCalledWith("z-image-turbo")
   })
 
-  it("holds Continue while the pick's account is being checked", () => {
+  it("holds Continue, Back and the picks while the pick's account is being checked", async () => {
+    const user = userEvent.setup()
+    const onSelect = vi.fn()
     renderStep(24, false, {
       selectedId: "flux3-image-klein",
       checkingAccount: true,
+      accountDeclined: true,
+      onSelect,
     })
     expect(screen.getByRole("button", { name: "Checking…" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Back" })).toBeDisabled()
+    // The pick can't change under the check, so Continue moves on with the one checked.
+    await user.click(card("Z-Image Turbo"))
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(screen.queryByText("No Hugging Face account?")).toBeNull()
   })
 
   it("says so when none of the featured picks fit", () => {

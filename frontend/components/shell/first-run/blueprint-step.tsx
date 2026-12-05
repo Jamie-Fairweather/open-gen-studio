@@ -78,10 +78,15 @@ export function BlueprintStep({
   const stageBusy = useStageBusy()
   const [retrying, setRetrying] = useState(false)
   const { recommended, rest } = partitionRecommended(catalog, vramGb)
-  const card = { vramGb, sizesProbing, selectedId, onSelect }
+  // While the pick's account is checked, the pick and the step stay put: Continue moves
+  // on with whatever is selected once the check passes.
+  const select = (id: string) => {
+    if (!checkingAccount) onSelect(id)
+  }
+  const card = { vramGb, sizesProbing, selectedId, onSelect: select }
   const selected = catalog.find((b) => b.id === selectedId) ?? null
   const suggestion =
-    accountDeclined && selected && needsAccount(selected)
+    accountDeclined && !checkingAccount && selected && needsAccount(selected)
       ? noAccountPick(catalog, vramGb)
       : null
 
@@ -100,6 +105,7 @@ export function BlueprintStep({
       title="Pick your first Blueprint"
       wide
       onBack={onBack}
+      backDisabled={checkingAccount}
       primary={
         <Button
           type="button"
@@ -135,7 +141,7 @@ export function BlueprintStep({
                 type="button"
                 size="sm"
                 variant="outline"
-                onClick={() => onSelect(suggestion.id)}
+                onClick={() => select(suggestion.id)}
               >
                 Use {suggestion.name}
               </Button>

@@ -119,6 +119,26 @@ describe("selectCanEdit and selectEditing", () => {
     expect(selectCanEdit(s({ blueprints: list, selectedId: "f2" }))).toBe(false)
   })
 
+  it("offers Edit on Qwen Image only for a Blueprint made to edit", () => {
+    const qwen = [
+      bp({ id: "qwen-image", arch: "qwen-image" }),
+      bp({ id: "qwen-image-edit-2511", arch: "qwen-image" }),
+    ]
+    const open = (id: string, flowType: string, extra = {}) =>
+      s({
+        blueprints: qwen,
+        selectedId: id,
+        detail: { id, arch: "qwen-image", flowType } as never,
+        ...extra,
+      })
+    expect(selectCanEdit(open("qwen-image", "txt2img"))).toBe(false)
+    expect(
+      selectEditing(open("qwen-image", "txt2img", { editMode: true }))
+    ).toBe(false)
+    expect(selectCanEdit(open("qwen-image-edit-2511", "edit"))).toBe(true)
+    expect(selectEditing(open("qwen-image-edit-2511", "edit"))).toBe(true)
+  })
+
   it("edits when Edit mode is on and the Blueprint can", () => {
     expect(selectEditing(on("f2", { editMode: true }))).toBe(true)
     expect(selectEditing(on("f2", { editMode: false }))).toBe(false)

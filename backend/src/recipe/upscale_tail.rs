@@ -610,5 +610,5 @@ pub(crate) fn finish_recipe(
     let graph = finish_with_differential_diffusion(graph, values, &wiring)?;
     let graph = finish_with_control_patch(graph, control_patch, &wiring)?;
     let graph = finish_with_style_reference(graph, values, &profile, &wiring)?;
-    finish_with_edit(graph, values, &profile, &wiring)
+    finish_with_edit(graph, values, &manifest.flow_type, &profile, &wiring)
 }

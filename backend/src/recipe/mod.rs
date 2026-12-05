@@ -95,7 +95,7 @@ pub fn check_flow(
     if let Some(arch) = RecipeArch::parse(&manifest.arch) {
         let profile = arch_profile(arch);
         inpaint::check_inpaint(&profile, values)?;
-        edit::check_edit(&profile, values)?;
+        edit::check_edit(&profile, &manifest.flow_type, values)?;
     }
     Ok(flow)
 }
@@ -107,7 +107,7 @@ pub fn edit_output_size(
     values: &HashMap<String, Value>,
 ) -> Option<(u32, u32)> {
     let arch = RecipeArch::parse(&manifest.arch)?;
-    edit::edit_output_size(&arch_profile(arch), values)
+    edit::edit_output_size(&arch_profile(arch), &manifest.flow_type, values)
 }
 
 /// Error unless `manifest` is an image Blueprint: every arch compiler builds an image graph,

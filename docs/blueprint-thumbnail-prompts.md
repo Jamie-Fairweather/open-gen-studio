@@ -240,6 +240,24 @@ A woman in a trench coat standing under a giant vintage movie billboard on a rai
 
 ---
 
+## `qwen-image-edit-2511` — Qwen Image Edit 2511
+
+**Showcase:** an edit that changes one thing and keeps the rest (it only edits, so start from a picture).
+
+**Start picture:** the `qwen-image` thumbnail (the barista in the cafe doorway).
+
+**Positive**
+
+```
+Change the barista's jacket to red leather and make the neon sign read "MOONLIGHT CAFE". Keep the person, the pose, the lighting and everything else the same.
+```
+
+**Negative:** _(empty, as in the official template)_
+
+**Notes:** 40 steps, CFG 4. Say what changes and what stays. No product or app branding in the new text.
+
+---
+
 ## `sdxl-base` — RealVisXL V5.0
 
 **Showcase:** cinematic photoreal foundation — drama, not lifestyle stock.

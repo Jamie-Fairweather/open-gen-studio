@@ -144,6 +144,15 @@ describe("bumpVersion", () => {
     expect(currentVersion(fs.readFile)).toBe("0.3.0-beta.1")
   })
 
+  it("keeps release:check passing through an RC and its release (what the back-merge brings dev)", () => {
+    const fs = memoryFs(fixtureFiles("0.2.2"))
+    for (const version of ["0.3.0-rc.1", "0.3.0-rc.2", "0.3.0"]) {
+      bumpVersion(version, fs.readFile, fs.writeFile)
+      expect(currentVersion(fs.readFile)).toBe(version)
+    }
+    expect(fs.store).toEqual(fixtureFiles("0.3.0"))
+  })
+
   it("leaves other crates and nested versions alone", () => {
     const fs = memoryFs(fixtureFiles())
     bumpVersion("0.3.0", fs.readFile, fs.writeFile)

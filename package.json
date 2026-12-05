@@ -8,6 +8,7 @@
     "build": "bun scripts/build-frontend.mjs",
     "desktop": "tauri dev",
     "desktop:build": "tauri build",
+    "desktop:build:unsigned": "tauri build --config packaging/tauri.unsigned.conf.json",
     "desktop:pack:msix": "powershell -NoProfile -ExecutionPolicy Bypass -File packaging/msix/pack.ps1",
     "desktop:pack:msix:local": "powershell -NoProfile -ExecutionPolicy Bypass -File packaging/msix/pack-local.ps1",
     "desktop:pack:msix:local:skip-build": "powershell -NoProfile -ExecutionPolicy Bypass -File packaging/msix/pack-local.ps1 -SkipBuild",

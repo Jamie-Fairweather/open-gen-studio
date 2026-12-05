@@ -280,17 +280,19 @@ Write-Host "    Version: $version"
 Assert-Command "winapp"
 
 if (-not $SkipBuild) {
-  Write-Host "==> tauri build (NSIS target from tauri.conf.json)"
+  # The Store updates MSIX installs, so this build makes no signed updater files and needs
+  # no updater signing key (packaging/tauri.unsigned.conf.json).
+  Write-Host "==> tauri build (NSIS target from tauri.conf.json, no updater files)"
   Push-Location $RepoRoot
   try {
     if (Get-Command bun -ErrorAction SilentlyContinue) {
-      & bun run desktop:build
+      & bun run desktop:build:unsigned
     } elseif (Get-Command npm -ErrorAction SilentlyContinue) {
-      & npm run desktop:build
+      & npm run desktop:build:unsigned
     } else {
-      throw "Need bun or npm on PATH to run desktop:build"
+      throw "Need bun or npm on PATH to run desktop:build:unsigned"
     }
-    if ($LASTEXITCODE -ne 0) { throw "desktop:build failed with exit code $LASTEXITCODE" }
+    if ($LASTEXITCODE -ne 0) { throw "desktop:build:unsigned failed with exit code $LASTEXITCODE" }
   } finally {
     Pop-Location
   }

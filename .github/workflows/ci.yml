@@ -1,9 +1,15 @@
 # The same gates as `bun run check:full` + `bun run ipc:check` (see
-# docs/contributing/README.md#quality-gates). The Rust and frontend halves run on
-# Windows, the platform the app ships for, and only when a pull request changes
-# files they read (scripts/ci-changes.mjs decides). Pushes to main and runs by hand
-# always run everything. No release or publish jobs: releases come from
-# release-rc.yml and release.yml (docs/contributing/release-version.md).
+# docs/contributing/README.md#quality-gates). Each half runs only when a pull
+# request changes files it reads (scripts/ci-changes.mjs decides). The Rust half
+# runs on Windows, the platform the app ships for. The frontend half runs on Linux
+# for pull requests, where setup is about a minute faster, and on Windows for
+# pushes to main and runs by hand; release-rc.yml and release.yml run Vitest on
+# Windows again before every build. Pushes to main and runs by hand always run
+# everything. No release or publish jobs: releases come from release-rc.yml and
+# release.yml (docs/contributing/release-version.md).
+#
+# The Rust cache is saved only on dev, by rust-cache.yml: a pull request can only
+# restore caches from its own branch, its base or dev, never from another PR.
 #
 # Branch protection should require the `CI result` check: it passes when every job
 # passed or was skipped on purpose, and fails when one failed or was cancelled.
@@ -31,7 +37,7 @@ jobs:
   changes:
     name: What changed
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     outputs:
       rust: ${{ steps.changes.outputs.rust }}
       frontend: ${{ steps.changes.outputs.frontend }}
@@ -67,7 +73,7 @@ jobs:
   always:
     name: Format, version and docs
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
 
@@ -75,13 +81,8 @@ jobs:
         with:
           bun-version: 1.4.5
 
-      - name: Cache Bun packages
-        uses: actions/cache@v6
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-
-
+      # No Bun cache on Linux: a fresh install takes about 2s, and each cache entry
+      # is ~190 MB.
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
@@ -97,11 +98,12 @@ jobs:
         run: bunx vitest run --project node scripts/doc-links scripts/doc-blueprints
 
   frontend:
-    name: Frontend (Windows)
+    name: Frontend
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
-    runs-on: windows-latest
-    timeout-minutes: 45
+    # Linux for pull requests: the Bun install takes ~8s there instead of ~61s.
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'windows-latest' }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 
@@ -109,14 +111,19 @@ jobs:
         with:
           bun-version: 1.4.5
 
+      # Only on Windows, where installing without a cache is slow. The cache sits on
+      # D:, the same drive as the checkout, so Bun can hard-link from it.
       - name: Cache Bun packages
+        if: runner.os == 'Windows'
         uses: actions/cache@v6
         with:
-          path: ~/.bun/install/cache
+          path: ${{ runner.temp }}/bun-cache
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: bun-${{ runner.os }}-
 
       - name: Install dependencies
+        env:
+          BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-cache
         run: bun install --frozen-lockfile
 
       - name: Typecheck
@@ -133,14 +140,20 @@ jobs:
     needs: changes
     if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.ipc == 'true'
     runs-on: windows-latest
-    timeout-minutes: 90
+    # A cold build (no cache) takes about 20 minutes.
+    timeout-minutes: 45
+    # Keep identical to the `env:` of .github/workflows/rust-cache.yml.
+    # rust-cache puts every CARGO*/RUST* variable into the cache key, so any
+    # difference means no cache. scripts/ci-workflow.test.mjs checks they match.
+    # A CARGO*/RUST* variable only this job needs goes on a step, never here.
     env:
       CARGO_TERM_COLOR: always
       # Incremental builds only help a warm local target dir; in CI they make the
       # cache bigger and the build slower.
       CARGO_INCREMENTAL: 0
-      RUST_CHANGED: ${{ needs.changes.outputs.rust }}
-      IPC_CHANGED: ${{ needs.changes.outputs.ipc }}
+      # No debug info: smaller and faster builds, and a smaller cache. Panic and
+      # assert messages still give the file and line.
+      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - uses: actions/checkout@v7
 
@@ -155,42 +168,72 @@ jobs:
           toolchain: 1.100.1
           components: clippy, rustfmt
 
+      # A fixed key (not the job id), saved only on dev by rust-cache.yml. A PR's
+      # cache can't be used by other PRs, and each ~1 GB one pushes dev's out.
       - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: backend -> target
+          shared-key: ci-windows
+          save-if: ${{ github.ref == 'refs/heads/dev' }}
+
+      # Fastest checks first, so a failure shows as soon as possible.
+      - name: cargo fmt
+        if: needs.changes.outputs.rust == 'true'
+        run: cargo fmt --manifest-path backend/Cargo.toml --check
 
       # clippy with -D warnings and the doc lints.
       - name: Clippy
-        if: env.RUST_CHANGED == 'true'
+        if: needs.changes.outputs.rust == 'true'
         run: bun run lint:rust
 
-      - name: cargo fmt
-        if: env.RUST_CHANGED == 'true'
-        run: cargo fmt --manifest-path backend/Cargo.toml --check
+      # Builds every test program, so the IPC step and the test run below only run
+      # them.
+      - name: Build Rust tests
+        if: needs.changes.outputs.rust == 'true'
+        run: cargo test --manifest-path backend/Cargo.toml --no-run
 
-      - name: Rust tests
-        if: env.RUST_CHANGED == 'true'
-        run: bun run test:rust
+      # The bindings come from one Rust test, which also writes them here when
+      # OGS_IPC_EXPORT_DIR is set. Never into frontend/lib/generated/ directly:
+      # another test reads that file. Cheaper than building the export-ipc
+      # program that `bun run ipc:check` runs.
+      - name: Write IPC bindings
+        if: needs.changes.outputs.ipc == 'true'
+        env:
+          OGS_IPC_EXPORT_DIR: ${{ runner.temp }}/ipc
+        run: cargo test --manifest-path backend/Cargo.toml --lib ipc::export_tests::export_ipc_types_to_temp_dir
 
-      # ipc:check formats the bindings with Prettier, so it needs node_modules.
+      # The next step formats the bindings with Prettier, so it needs node_modules.
+      # The cache sits on D:, the same drive as the checkout, so Bun can hard-link
+      # from it.
       - name: Cache Bun packages
-        if: env.IPC_CHANGED == 'true'
+        if: needs.changes.outputs.ipc == 'true'
         uses: actions/cache@v6
         with:
-          path: ~/.bun/install/cache
+          path: ${{ runner.temp }}/bun-cache
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: bun-${{ runner.os }}-
 
       - name: Install dependencies
-        if: env.IPC_CHANGED == 'true'
+        if: needs.changes.outputs.ipc == 'true'
+        env:
+          BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-cache
         run: bun install --frozen-lockfile
 
-      # Regenerates the TypeScript bindings from Rust and fails if they differ
-      # from what is committed.
+      # What `bun run ipc:check` does, with the bindings from the step above
+      # (bindings.ts is the only file it writes). If that test stops writing it,
+      # `cp` finds no file and this step fails.
       - name: IPC bindings are up to date
-        if: env.IPC_CHANGED == 'true'
-        run: bun run ipc:check
+        if: needs.changes.outputs.ipc == 'true'
+        shell: bash
+        run: |
+          cp "$RUNNER_TEMP/ipc/bindings.ts" frontend/lib/generated/
+          bunx prettier --write frontend/lib/generated/
+          git diff --exit-code -- frontend/lib/generated/
+
+      - name: Rust tests
+        if: needs.changes.outputs.rust == 'true'
+        run: bun run test:rust
 
   result:
     name: CI result

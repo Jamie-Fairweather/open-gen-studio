@@ -1,0 +1,72 @@
+# Saves the Rust build cache on dev, the only cache the Rust job in ci.yml can use.
+#
+# A pull request can only restore caches from its own branch, its base branch or
+# the default branch (dev), never from another pull request, and ci.yml doesn't run
+# on pushes to dev. So this small workflow is the one thing that writes the dev
+# cache, and ci.yml only reads it (`save-if` is dev-only there).
+#
+# rust-cache only stores the dependencies, never the app's own crate, so the cache
+# can only change when the lockfile, a Cargo.toml, the toolchain or these workflows
+# change. It also runs once a week, because GitHub deletes a cache nobody used for
+# 7 days; restoring an exact match counts as a use. Run it by hand (Actions → Rust
+# cache → Run workflow) after changing a cache setting.
+name: Rust cache
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - backend/Cargo.lock
+      - backend/Cargo.toml
+      - rust-toolchain.toml
+      - .github/workflows/rust-cache.yml
+      - .github/workflows/ci.yml
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: rust-cache
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  warm:
+    name: Warm the Rust cache (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    # Keep identical to the `env:` of the rust job in .github/workflows/ci.yml.
+    # rust-cache puts every CARGO*/RUST* variable into the cache key, so any
+    # difference means no cache. scripts/ci-workflow.test.mjs checks they match.
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v7
+
+      # Pinned by commit: the action has no 1.100.1 branch. The version matches
+      # rust-toolchain.toml; bump both together.
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: 1.100.1
+          components: clippy, rustfmt
+
+      - name: Cache Cargo
+        id: cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: backend -> target
+          shared-key: ci-windows
+
+      # Build what the Rust job in ci.yml builds: clippy's checks and the test
+      # programs. An exact match (`cache-hit`) has nothing new to save.
+      - name: Clippy
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo clippy --manifest-path backend/Cargo.toml --all-targets --locked
+
+      - name: Build Rust tests
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo test --manifest-path backend/Cargo.toml --no-run --locked

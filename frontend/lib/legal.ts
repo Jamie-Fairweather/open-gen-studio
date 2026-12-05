@@ -28,39 +28,6 @@ export type ModelLicenseNotice = {
   url: string
 }
 
-/** Where an Official model's maker takes reports of harmful or unlawful output (Settings → About). */
-export type ModelReportContact = {
-  /** The model it is for. */
-  model: string
-  /** The maker's address for reports. */
-  email: string
-}
-
-/**
- * Makers' report contacts for Official Blueprints. Only makers that publish one are listed;
- * the rest are reached through the license link each Official Blueprint shows.
- */
-export const MODEL_REPORT_CONTACTS: readonly ModelReportContact[] = [
-  { model: "Krea 2", email: "safety@krea.ai" },
-]
-
-/** A place to report child sexual abuse material to the authorities. */
-export type AbuseReportLink = {
-  /** Who runs it, and where. */
-  label: string
-  /** Its reporting page. */
-  url: string
-}
-
-/** Where to report child sexual abuse material, shown under the makers' contacts. */
-export const CSAM_REPORT_LINKS: readonly AbuseReportLink[] = [
-  { label: "NCMEC CyberTipline (US)", url: "https://report.cybertip.org/" },
-  {
-    label: "Internet Watch Foundation (UK)",
-    url: "https://report.iwf.org.uk/",
-  },
-]
-
 /** Notices model licenses require. Krea 2's license asks for this one wherever Krea 2 ships. */
 export const MODEL_LICENSE_NOTICES: readonly ModelLicenseNotice[] = [
   {

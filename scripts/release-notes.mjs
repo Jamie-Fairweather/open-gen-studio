@@ -3,10 +3,12 @@
  *
  *   bun scripts/release-notes.mjs <version> [--since <tag>] [--out <file>]
  *
- * A release (`X.Y.Z`) uses docs/release-notes/X.Y.Z.md when it exists. Otherwise, and always
- * for a release candidate, the notes are made from the Conventional Commits after `--since`
- * (the whole history without it): Features and Fixes, in plain words, with scopes and PR
- * numbers left out. They are written to `--out`, or printed.
+ * A release (`X.Y.Z`) uses docs/release-notes/X.Y.Z.md when it exists. A release candidate
+ * (`X.Y.Z-rc.N`) uses the same file, for the version it leads up to, with a test-build line on
+ * top. Without the file, the notes are made from the Conventional Commits after `--since` (the
+ * whole history without it): Features and Fixes, in plain words, with scopes and PR numbers
+ * left out; a release candidate still gets the test-build line. They are written to `--out`,
+ * or printed.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
@@ -19,6 +21,26 @@ const REPO_ROOT = resolve(import.meta.dirname, "..")
 
 /** What the notes say when no commit is a feature or a fix. */
 export const NO_USER_CHANGES = "Maintenance only: no user-facing changes."
+
+/**
+ * The line on top of a release candidate's notes.
+ * @param {string} version the version the candidate leads up to, e.g. `0.3.0`
+ * @returns {string} a Markdown quote
+ */
+export function testBuildLine(version) {
+  return `> **Test build.** This is a release candidate for ${version}. It installs like a normal release but never updates itself. Please report anything that looks wrong.`
+}
+
+/**
+ * The version whose written notes `version` uses: itself for a release, the version it leads
+ * up to for a release candidate (`0.3.0-rc.2` → `0.3.0`).
+ * @param {string} version the app version (SemVer)
+ * @returns {string} `X.Y.Z`
+ */
+export function notesVersion(version) {
+  const { major, minor, patch } = parseSemver(version)
+  return `${major}.${minor}.${patch}`
+}
 
 /**
  * One commit as a notes line: the description, starting with a capital, without a trailing
@@ -71,17 +93,19 @@ export function notesFromCommits(commits) {
 }
 
 /**
- * The notes for `version`: the written notes for a release when there are any, else notes
- * made from the commits.
+ * The notes for `version`: the written notes when there are any, else notes made from the
+ * commits. A release candidate gets the test-build line on top of either.
  * @param {{ version: string, writtenNotes: string | null, commits: { subject: string, body: string }[] }} input
- *   `writtenNotes`: docs/release-notes/<version>.md, or null when it doesn't exist
+ *   `writtenNotes`: docs/release-notes/<notesVersion(version)>.md, or null when it doesn't exist
  * @returns {string} Markdown without the version heading
  */
 export function releaseNotes({ version, writtenNotes, commits }) {
-  const prerelease = parseSemver(version).prerelease.length > 0
   const written = writtenNotes ? updateNotes(writtenNotes) : ""
-  if (!prerelease && written) return written
-  return notesFromCommits(commits)
+  const notes = written || notesFromCommits(commits)
+  const prerelease = parseSemver(version).prerelease.length > 0
+  return prerelease
+    ? `${testBuildLine(notesVersion(version))}\n\n${notes}`
+    : notes
 }
 
 /**
@@ -102,7 +126,7 @@ function main(args) {
     return i >= 0 ? args[i + 1] : undefined
   }
   try {
-    const notesFile = join(REPO_ROOT, releaseNotesPath(version))
+    const notesFile = join(REPO_ROOT, releaseNotesPath(notesVersion(version)))
     const notes = releaseNotes({
       version,
       writtenNotes: existsSync(notesFile)

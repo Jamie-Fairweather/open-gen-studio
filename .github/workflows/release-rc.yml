@@ -142,7 +142,9 @@ jobs:
       - name: Build the installer (no updater files)
         run: bun run desktop:build:unsigned
 
-      - name: Release notes from the commits
+      # docs/release-notes/X.Y.Z.md when it exists, else made from the commits since the last
+      # release; either way with a test-build line on top.
+      - name: Release notes
         run: bun scripts/release-notes.mjs "$VERSION" --since "$SINCE" --out release-notes.md
 
       - name: Assemble the release assets

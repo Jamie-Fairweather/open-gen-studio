@@ -7,6 +7,7 @@ use crate::gpu::{
     GpuVendor, NvidiaVariant, SETTING_GPU_VENDOR, SETTING_NVIDIA_VARIANT,
     SETTING_NVIDIA_VARIANT_CARD,
 };
+use crate::ipc::BlueprintsUpdated;
 use crate::providers::{
     HfAccess, ProviderKind, TokenCheck, SETTING_CIVITAI_TOKEN, SETTING_HF_TOKEN,
 };
@@ -15,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::HashMap;
 use tauri::{AppHandle, State};
+use tauri_specta::Event;
 
 const SECRET_SETTING_KEYS: &[&str] = &[SETTING_HF_TOKEN, SETTING_CIVITAI_TOKEN];
 
@@ -91,15 +93,25 @@ pub fn list_settings(state: State<'_, AppState>) -> Result<HashMap<String, Strin
 
 /// Save one screen-owned setting. `key` is a [`SettingKey`], so a key the screens don't own
 /// (a provider token, the backend's own rows) is refused before this runs.
+///
+/// A setting that changes which model files Blueprints pick (the GPU vendor, smaller model
+/// files) sends `blueprints://updated`, so the screens list the new files and sizes.
 #[tauri::command]
 #[specta::specta]
 pub fn set_setting(
+    app: AppHandle,
     state: State<'_, AppState>,
     key: SettingKey,
     value: String,
 ) -> Result<(), String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    save_setting(&db, key, &value)
+    {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        save_setting(&db, key, &value)?;
+    }
+    if blueprints::file_choice_depends_on(key) {
+        let _ = BlueprintsUpdated(String::new()).emit(&app);
+    }
+    Ok(())
 }
 
 /// Check and store `value` (trimmed) under `key`.

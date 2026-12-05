@@ -11,12 +11,13 @@ use crate::providers::{self, ProviderKind, ResolvedModelUrl};
 use crate::recipe::RecipeArch;
 use crate::user_packs;
 
+use super::choice;
 use super::install::{model_is_ready, validate_model_paths, validate_model_paths_allow_empty_url};
 use super::paths::{
     official_dir, path_for_asset_protocol, split_ref, user_dir, validate_blueprint_id,
 };
 use super::types::{
-    BlueprintDetail, BlueprintModelInfo, LicenseAcceptance, ManifestFile, ModelEntry,
+    BlueprintDetail, BlueprintModelInfo, FileNeeds, LicenseAcceptance, ManifestFile, ModelEntry,
     RecipeCapabilities, UninstallSummary,
 };
 
@@ -128,14 +129,26 @@ pub(crate) struct Located {
     pub(crate) source: CatalogOrigin,
 }
 
-/// Find a Blueprint by list id (see [`locate_in`]) in the app's Mine and Official folders.
+/// Find a Blueprint by list id (see [`locate_in`]) in the app's Mine and Official folders,
+/// each model pointed at the file this machine uses ([`choice::choose_for_machine`]): install,
+/// readiness, generate and Uninstall all see the same pick.
 ///
 /// # Errors
 /// The id is invalid, or no folder holds a valid manifest for it.
 pub(crate) fn locate(app: &AppHandle, blueprint_id: &str) -> Result<Located, String> {
     let user = user_dir(app).ok();
     let official = official_dir(app).ok();
-    locate_in(user.as_deref(), official.as_deref(), blueprint_id)
+    let mut found = locate_in(user.as_deref(), official.as_deref(), blueprint_id)?;
+    if found
+        .manifest
+        .models
+        .iter()
+        .any(|m| !m.alternatives.is_empty())
+    {
+        let installed = InstalledModels::load(app).ok();
+        choice::choose_for_machine(app, [&mut found.manifest], installed.as_ref());
+    }
+    Ok(found)
 }
 
 /// Find a Blueprint by list id: Mine first, then Official; `official@<id>` only looks
@@ -210,17 +223,51 @@ pub(crate) fn read_manifest(dir: &Path, id: &str) -> Result<ManifestFile, String
         manifest.arch = arch.as_str().to_string();
     }
     for model in &manifest.models {
-        if let Some(sha256) = &model.sha256 {
-            // A malformed pin would fail every download of the file; say so at load.
-            if !crate::download::is_sha256_hex(sha256.trim()) {
-                return Err(format!(
-                    "Blueprint '{id}': model '{}' has an invalid sha256 (want 64 hex digits)",
-                    model.filename
-                ));
+        check_alternatives(id, model)?;
+        for file in model.every_file() {
+            if let Some(sha256) = &file.sha256 {
+                // A malformed pin would fail every download of the file; say so at load.
+                if !crate::download::is_sha256_hex(sha256.trim()) {
+                    return Err(format!(
+                        "Blueprint '{id}': model '{}' has an invalid sha256 (want 64 hex digits)",
+                        file.filename
+                    ));
+                }
             }
         }
     }
     Ok(manifest)
+}
+
+/// Check `model`'s smaller alternatives: each downloads a file of its own (a URL and a name
+/// unlike the standard file's) and names the cards it is for.
+fn check_alternatives(id: &str, model: &ModelEntry) -> Result<(), String> {
+    for alt in &model.alternatives {
+        let label = &alt.filename;
+        if alt.url.trim().is_empty() {
+            return Err(format!(
+                "Blueprint '{id}': alternative '{label}' has no download url"
+            ));
+        }
+        if alt.needs == FileNeeds::Any {
+            return Err(format!(
+                "Blueprint '{id}': alternative '{label}' must say which cards it needs"
+            ));
+        }
+        if alt.filename == model.filename
+            || model
+                .alternatives
+                .iter()
+                .filter(|other| other.filename == alt.filename)
+                .count()
+                > 1
+        {
+            return Err(format!(
+                "Blueprint '{id}': alternative '{label}' reuses a file name of its model"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Save a user recipe blueprint. Never writes to Official, and never starts a Mine copy of
@@ -261,6 +308,7 @@ pub fn save_user_blueprint(
     for model in &mut models {
         // Official-only config: a Blueprint the user saves never carries it.
         model.acceptance = None;
+        model.alternatives.clear();
         if create_new {
             // New Creator packs always ship downloadable model URLs.
             validate_model_paths(model)?;
@@ -411,6 +459,7 @@ mod tests {
             gated: false,
             role: "checkpoint".into(),
             acceptance: None,
+            alternatives: Vec::new(),
         }
     }
 
@@ -551,6 +600,95 @@ mod tests {
             m.models[0].sha256.as_deref(),
             Some("ab".repeat(32).as_str())
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_alternative_must_download_its_own_file_for_named_cards() {
+        let root = temp_root("bp-bad-alternative");
+        let dir = root.join("pack");
+        fs::create_dir_all(&dir).unwrap();
+        let write = |alternative: serde_json::Value| {
+            let manifest = serde_json::json!({
+                "id": "pack", "name": "Pack", "category": "image",
+                "runtime": "comfyui", "arch": "z-image",
+                "models": [{
+                    "role": "unet", "path": "diffusion_models",
+                    "filename": "model_bf16.safetensors",
+                    "url": "https://example.com/bf16.safetensors",
+                    "alternatives": [alternative],
+                }],
+            });
+            fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
+        };
+        let int8 = |filename: &str, url: &str, needs: &str| serde_json::json!({ "filename": filename, "url": url, "needs": needs });
+
+        write(int8(
+            "model_int8.safetensors",
+            "https://example.com/int8",
+            "nvidiaRtx20",
+        ));
+        let m = read_manifest(&dir, "pack").unwrap();
+        assert_eq!(m.models[0].alternatives[0].needs, FileNeeds::NvidiaRtx20);
+
+        for (alternative, says) in [
+            (
+                int8("model_int8.safetensors", " ", "nvidiaRtx20"),
+                "has no download url",
+            ),
+            (
+                int8("model_int8.safetensors", "https://example.com/int8", "any"),
+                "must say which cards it needs",
+            ),
+            (
+                int8(
+                    "model_bf16.safetensors",
+                    "https://example.com/int8",
+                    "nvidiaRtx20",
+                ),
+                "reuses a file name",
+            ),
+            (
+                serde_json::json!({
+                    "filename": "model_int8.safetensors",
+                    "url": "https://example.com/int8",
+                    "needs": "nvidiaRtx20",
+                    "sha256": "nope",
+                }),
+                "invalid sha256",
+            ),
+        ] {
+            write(alternative);
+            let err = read_manifest(&dir, "pack").unwrap_err();
+            assert!(err.contains(says), "{err}");
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_blueprint_the_user_adds_has_no_alternatives() {
+        let root = temp_root("bp-mine-alternatives");
+        let user = root.join("user");
+        let dir = user.join("pack");
+        fs::create_dir_all(&dir).unwrap();
+        let manifest = serde_json::json!({
+            "id": "pack", "name": "Pack", "category": "image",
+            "runtime": "comfyui", "arch": "z-image",
+            "models": [{
+                "role": "unet", "path": "diffusion_models",
+                "filename": "model_bf16.safetensors",
+                "url": "https://example.com/bf16.safetensors",
+                "alternatives": [{
+                    "filename": "model_int8.safetensors",
+                    "url": "https://example.com/int8",
+                    "needs": "nvidiaRtx20",
+                }],
+            }],
+        });
+        fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
+        let found = locate_in(Some(&user), None, "pack").unwrap();
+        assert_eq!(found.source, CatalogOrigin::Mine);
+        assert!(found.manifest.models[0].alternatives.is_empty());
         let _ = fs::remove_dir_all(&root);
     }
 

@@ -8,6 +8,7 @@ import {
   SETTING_NOTIFY_WHEN_DONE,
   SETTING_NVIDIA_PORTABLE_OVERRIDE,
   SETTING_SELECTED_BLUEPRINT,
+  SETTING_SMALLER_MODEL_FILES,
   SETTING_STUDIO_SESSION,
 } from "./setting-keys"
 
@@ -22,5 +23,6 @@ describe("setting keys", () => {
     expect(SETTING_STUDIO_SESSION).toBe("ui_studio_session_v1")
     expect(SETTING_NOTIFY_WHEN_DONE).toBe("notify_when_done")
     expect(SETTING_EXPORT_PARAMETERS).toBe("export_parameters")
+    expect(SETTING_SMALLER_MODEL_FILES).toBe("smaller_model_files")
   })
 })

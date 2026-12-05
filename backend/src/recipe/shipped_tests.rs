@@ -20,7 +20,7 @@ use super::upscale_tail::denoise_schedule_steps;
 use super::{
     arch_profile, compile, compile_upscale, synthetic_controls, RecipeArch, StyleReference,
 };
-use crate::blueprints::{read_manifest, ManifestFile};
+use crate::blueprints::{choose_files, read_manifest, FileNeeds, ManifestFile, ModelEntry};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -193,7 +193,7 @@ fn every_shipped_blueprint_renders_one_image_per_job() {
 fn every_shipped_download_pins_a_sha256() {
     // `bun scripts/pin-hashes.mjs` fills these in after a URL is added or changed.
     for id in shipped_ids() {
-        for model in &load(&id).models {
+        for model in load(&id).models.iter().flat_map(ModelEntry::every_file) {
             if model.url.trim().is_empty() {
                 continue;
             }
@@ -213,7 +213,7 @@ fn every_shipped_hugging_face_download_names_a_commit() {
     // re-upload would fail the pinned sha256 on every install. `bun scripts/pin-hashes.mjs`
     // moves branch links to the commit their hash was read from.
     for id in shipped_ids() {
-        for model in &load(&id).models {
+        for model in load(&id).models.iter().flat_map(ModelEntry::every_file) {
             if crate::providers::detect(&model.url)
                 != Some(crate::providers::ProviderKind::HuggingFace)
             {
@@ -580,11 +580,14 @@ fn every_shipped_license_gate_is_well_formed() {
 #[test]
 fn files_under_a_license_to_accept_name_the_makers_repo() {
     // Downloads from the makers' own gated repos are checked there. Black Forest Labs also
-    // publishes open repos: FLUX.2 [klein] 4B is Apache-2.0 and downloads without a
-    // token, so it has no license to accept.
-    let open_maker_repos = ["black-forest-labs/FLUX.2-klein-4b-fp8/"];
+    // publishes open repos: FLUX.2 [klein] 4B and Flux.2 Dev's small-decoder VAE are
+    // Apache-2.0 and download without a token, so they have no license to accept.
+    let open_maker_repos = [
+        "black-forest-labs/FLUX.2-klein-4b-fp8/",
+        "black-forest-labs/FLUX.2-small-decoder/",
+    ];
     for id in shipped_ids() {
-        for model in &load(&id).models {
+        for model in load(&id).models.iter().flat_map(ModelEntry::every_file) {
             let from = |p: &str| {
                 model
                     .url
@@ -650,7 +653,8 @@ fn a_shared_file_has_one_url_and_one_hash() {
     );
     let mut seen: HashMap<String, Source> = HashMap::new();
     for id in shipped_ids() {
-        for model in &load(&id).models {
+        // A smaller alternative lands in the same folder: it may not take a shared name.
+        for model in load(&id).models.iter().flat_map(ModelEntry::every_file) {
             if model.url.trim().is_empty() {
                 continue;
             }
@@ -680,11 +684,13 @@ fn a_shared_file_has_one_url_and_one_hash() {
             }
         }
     }
-    // The audit's examples: each was fetched from two to four URLs before.
+    // The audit's examples: each was fetched from two to four URLs before. Z-Image's fp8
+    // encoder is offered by both Z-Image packs, under its own name (klein shares the bf16).
     for dest in [
         "vae/ae.safetensors",
         "text_encoders/clip_l.safetensors",
         "vae/qwen_image_vae.safetensors",
+        "text_encoders/qwen_3_4b_fp8_mixed.safetensors",
     ] {
         assert!(seen.contains_key(dest), "{dest} is no longer shipped");
     }
@@ -3148,8 +3154,8 @@ fn a_flux2_klein_edit_works_with_each_upscaler() {
 }
 
 #[test]
-fn flux2_klein_shares_z_images_text_encoder_and_flux2_devs_vae() {
-    // One file on disk each: installing klein next to Z-Image and Flux.2 Dev downloads
+fn flux2_klein_shares_z_images_text_encoder_and_ideogram_4s_vae() {
+    // One file on disk each: installing klein next to Z-Image and Ideogram 4 downloads
     // only its own diffusion model.
     let klein = load("flux2-klein-4b");
     let file = |id: &str, role: &str| {
@@ -3170,7 +3176,9 @@ fn flux2_klein_shares_z_images_text_encoder_and_flux2_devs_vae() {
         file("flux2-klein-4b", "clip"),
         file("z-image-turbo", "text_encoder")
     );
-    assert_eq!(file("flux2-klein-4b", "vae"), file("flux2-dev", "vae"));
+    assert_eq!(file("flux2-klein-4b", "vae"), file("ideogram4", "vae"));
+    // The standard encoder, not one of Z-Image's smaller alternatives.
+    assert_eq!(file("flux2-klein-4b", "clip").1, "qwen_3_4b.safetensors");
     let unet = klein.models.iter().find(|m| m.role == "unet").unwrap();
     assert!(
         unet.url
@@ -3180,6 +3188,154 @@ fn flux2_klein_shares_z_images_text_encoder_and_flux2_devs_vae() {
     );
     // Apache-2.0 and not gated: no license to accept on Hugging Face.
     assert!(klein.models.iter().all(|m| m.acceptance.is_none()));
+}
+
+/// `id` as a machine of `tier` with nothing installed uses it: (role, file, sha256) each.
+fn picked_files(id: &str, tier: FileNeeds) -> Vec<(String, String, String)> {
+    let mut manifest = load(id);
+    choose_files(&mut manifest, tier, |_| false);
+    manifest
+        .models
+        .iter()
+        .map(|m| {
+            (
+                m.role.clone(),
+                m.filename.clone(),
+                m.sha256.clone().unwrap_or_default(),
+            )
+        })
+        .collect()
+}
+
+/// The file `role` uses in `files`, and its sha256.
+fn picked<'a>(files: &'a [(String, String, String)], role: &str) -> (&'a str, &'a str) {
+    files
+        .iter()
+        .find(|(r, _, _)| r == role)
+        .map(|(_, file, sha)| (file.as_str(), sha.as_str()))
+        .unwrap_or_else(|| panic!("no {role}"))
+}
+
+#[test]
+fn z_image_offers_int8_and_the_fp8_encoder_to_nvidia_and_keeps_bf16_elsewhere() {
+    // AMD, Intel, the CPU, GTX 10-series cards and "smaller files" turned off: the standard
+    // files, exactly as the manifest lists them.
+    for id in ["z-image-turbo", "z-image-base"] {
+        let standard: Vec<_> = load(id)
+            .models
+            .iter()
+            .map(|m| {
+                (
+                    m.role.clone(),
+                    m.filename.clone(),
+                    m.sha256.clone().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(picked_files(id, FileNeeds::Any), standard, "{id}");
+        assert_eq!(
+            picked(&standard, "text_encoder").0,
+            "qwen_3_4b.safetensors",
+            "{id}: the bf16 encoder Flux.2 klein shares stays the standard file"
+        );
+    }
+
+    // RTX 20 to 40-series: int8 (6.2 GB, not 12.3 GB) and the fp8 encoder (5.6 GB, not 8 GB).
+    let turbo = picked_files("z-image-turbo", FileNeeds::NvidiaRtx20);
+    let (file, sha) = picked(&turbo, "unet");
+    assert_eq!(file, "z_image_turbo_int8_convrot.safetensors");
+    assert!(sha.starts_with("be517ebd"), "{sha}");
+    let base = picked_files("z-image-base", FileNeeds::NvidiaRtx20);
+    let (file, sha) = picked(&base, "unet");
+    assert_eq!(file, "z_image_int8_convrot.safetensors");
+    assert!(sha.starts_with("eb2b4706"), "{sha}");
+    for files in [&turbo, &base] {
+        assert_eq!(
+            picked(files, "text_encoder").0,
+            "qwen_3_4b_fp8_mixed.safetensors"
+        );
+        assert_eq!(picked(files, "vae").0, "ae.safetensors");
+    }
+
+    // RTX 50: nvfp4 where it exists (Turbo only) and the fp4 encoder.
+    let turbo = picked_files("z-image-turbo", FileNeeds::NvidiaRtx50);
+    assert_eq!(picked(&turbo, "unet").0, "z_image_turbo_nvfp4.safetensors");
+    assert_eq!(
+        picked(&turbo, "text_encoder").0,
+        "qwen_3_4b_fp4_mixed.safetensors"
+    );
+    let base = picked_files("z-image-base", FileNeeds::NvidiaRtx50);
+    assert_eq!(picked(&base, "unet").0, "z_image_int8_convrot.safetensors");
+}
+
+#[test]
+fn flux2_dev_decodes_with_the_small_decoder_and_offers_the_fp4_encoder() {
+    let vae = load("flux2-dev")
+        .models
+        .into_iter()
+        .find(|m| m.role == "vae")
+        .unwrap();
+    // On every card: the official template's VAE, Apache-2.0 and ungated.
+    assert_eq!(vae.filename, "full_encoder_small_decoder.safetensors");
+    assert!(
+        vae.url
+            .starts_with("https://huggingface.co/black-forest-labs/FLUX.2-small-decoder/"),
+        "{}",
+        vae.url
+    );
+    assert!(vae.acceptance.is_none() && vae.alternatives.is_empty());
+    assert_eq!(
+        picked(&picked_files("flux2-dev", FileNeeds::Any), "clip").0,
+        "mistral_3_small_flux2_fp8.safetensors"
+    );
+    assert_eq!(
+        picked(&picked_files("flux2-dev", FileNeeds::NvidiaRtx20), "clip").0,
+        "mistral_3_small_flux2_fp8.safetensors",
+        "fp4 speed before RTX 50 is unverified"
+    );
+    assert_eq!(
+        picked(&picked_files("flux2-dev", FileNeeds::NvidiaRtx50), "clip").0,
+        "mistral_3_small_flux2_fp4_mixed.safetensors"
+    );
+}
+
+#[test]
+fn every_shipped_blueprint_compiles_with_the_files_each_card_picks() {
+    for id in shipped_ids() {
+        for tier in [
+            FileNeeds::Any,
+            FileNeeds::NvidiaRtx20,
+            FileNeeds::NvidiaRtx50,
+        ] {
+            let mut manifest = load(&id);
+            choose_files(&mut manifest, tier, |_| false);
+            let graph = compile_ok(&id, &manifest, &ui_values(&manifest));
+            let inputs = string_inputs(&graph);
+            for model in manifest
+                .models
+                .iter()
+                .filter(|m| !m.alternatives.is_empty())
+            {
+                assert!(
+                    inputs.contains(model.filename.as_str()),
+                    "{id} at {tier:?}: {} is not loaded",
+                    model.filename
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn every_shipped_alternative_names_its_cards_and_its_own_file() {
+    for id in shipped_ids() {
+        for model in load(&id).models {
+            for alt in &model.alternatives {
+                assert_ne!(alt.needs, FileNeeds::Any, "{id}: {}", alt.filename);
+                assert_ne!(alt.filename, model.filename, "{id}");
+            }
+        }
+    }
 }
 
 #[test]

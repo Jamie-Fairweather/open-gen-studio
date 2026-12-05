@@ -10,6 +10,9 @@ export const commands = {
   /**
    *  Save one screen-owned setting. `key` is a [`SettingKey`], so a key the screens don't own
    *  (a provider token, the backend's own rows) is refused before this runs.
+   *
+   *  A setting that changes which model files Blueprints pick (the GPU vendor, smaller model
+   *  files) sends `blueprints://updated`, so the screens list the new files and sizes.
    */
   setSetting: (key: SettingKey, value: string) =>
     __TAURI_INVOKE<null>("set_setting", { key, value }),
@@ -819,7 +822,10 @@ export type BlueprintProbe = {
 /**  `blueprints://sizes` payload: the Blueprint list after a remote size check. */
 export type BlueprintSizes = Blueprint[]
 
-/**  `blueprints://updated` payload: the id of a Blueprint that was installed, saved or removed. */
+/**
+ *  `blueprints://updated` payload: the id of a Blueprint that was installed, saved or removed,
+ *  or empty when a setting changed which model files every Blueprint picks.
+ */
 export type BlueprintsUpdated = string
 
 /**  A LoRA pack folder the library leaves out because its manifest can't be used. */
@@ -2506,6 +2512,12 @@ export type SettingKey =
    *  in a JPEG or WebP); anything else (or no row) writes them.
    */
   | "export_parameters"
+  /**
+   *  `0` makes Blueprints always use their standard model files; anything else (or no
+   *  row) lets them pick a smaller file the GPU runs well (int8 on NVIDIA RTX 20-series and
+   *  newer, nvfp4 on RTX 50) where the manifest offers one.
+   */
+  | "smaller_model_files"
 
 /**  Space one part of the library takes. */
 export type StorageCategory = {
@@ -3124,7 +3136,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "VAE",
         required: true,
         defaultUrl:
-          "https://huggingface.co/Comfy-Org/Flux-2-Dev/resolve/9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7/split_files/vae/flux2-vae.safetensors",
+          "https://huggingface.co/black-forest-labs/FLUX.2-small-decoder/resolve/a3efc24f613ef42d9428af62fdbd6f5fd8856c4a/full_encoder_small_decoder.safetensors",
       },
     ],
     capabilities: { negative: false, loras: true },
@@ -3177,7 +3189,7 @@ export const RECIPE_ARCH_PROFILES = {
           {
             role: "vae",
             path: "vae",
-            label: "VAE (shared with Flux.2 Dev)",
+            label: "VAE (shared with Ideogram 4)",
             required: true,
             defaultUrl:
               "https://huggingface.co/Comfy-Org/Flux-2-Dev/resolve/9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7/split_files/vae/flux2-vae.safetensors",
@@ -3219,7 +3231,7 @@ export const RECIPE_ARCH_PROFILES = {
       {
         role: "vae",
         path: "vae",
-        label: "VAE (shared with Flux.2)",
+        label: "VAE (shared with Flux.2 [klein])",
         required: true,
         defaultUrl:
           "https://huggingface.co/Comfy-Org/Flux-2-Dev/resolve/9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7/split_files/vae/flux2-vae.safetensors",

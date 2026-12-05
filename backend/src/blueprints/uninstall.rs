@@ -10,16 +10,18 @@ use crate::model_uninstall::{self, Target};
 
 use super::crud::load_manifest;
 use super::install::model_rel_path;
-use super::types::{ManifestFile, UninstallSummary};
+use super::types::{ManifestFile, ModelEntry, UninstallSummary};
 
-/// The files `manifest` names, as paths under the models folder. Entries that could point
+/// The files `manifest` names, each model's smaller alternatives included (an earlier pick
+/// may have downloaded one), as paths under the models folder. Entries that could point
 /// outside it (`..`, absolute, drive or UNC paths, alternate data streams) are left out:
 /// they are never deleted.
 pub(crate) fn uninstall_candidates(manifest: &ManifestFile) -> Vec<PathBuf> {
     manifest
         .models
         .iter()
-        .filter_map(|m| model_rel_path(m).ok())
+        .flat_map(ModelEntry::every_file)
+        .filter_map(|m| model_rel_path(&m).ok())
         .collect()
 }
 
@@ -58,6 +60,7 @@ mod tests {
             gated: false,
             role: "unet".into(),
             acceptance: None,
+            alternatives: Vec::new(),
         }
     }
 
@@ -92,6 +95,34 @@ mod tests {
             vec![
                 Path::new("vae").join("ae.safetensors"),
                 Path::new("loras").join("flux").join("x.safetensors"),
+            ]
+        );
+    }
+
+    #[test]
+    fn candidates_include_each_smaller_alternative() {
+        // The pick may have changed since the install (another GPU, the setting turned off):
+        // whichever file was downloaded is still the pack's to remove.
+        let mut unet = entry("diffusion_models", "z_image_turbo_bf16.safetensors");
+        unet.alternatives = vec![
+            crate::blueprints::types::ModelAlternative {
+                filename: "z_image_turbo_int8_convrot.safetensors".into(),
+                url: "https://example.com/int8".into(),
+                sha256: None,
+                needs: crate::blueprints::types::FileNeeds::NvidiaRtx20,
+            },
+            crate::blueprints::types::ModelAlternative {
+                filename: "..\\..\\escape.safetensors".into(),
+                url: "https://example.com/bad".into(),
+                sha256: None,
+                needs: crate::blueprints::types::FileNeeds::NvidiaRtx50,
+            },
+        ];
+        assert_eq!(
+            uninstall_candidates(&manifest(vec![unet])),
+            vec![
+                Path::new("diffusion_models").join("z_image_turbo_bf16.safetensors"),
+                Path::new("diffusion_models").join("z_image_turbo_int8_convrot.safetensors"),
             ]
         );
     }

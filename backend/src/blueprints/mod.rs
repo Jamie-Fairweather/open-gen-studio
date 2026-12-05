@@ -1,4 +1,5 @@
 mod cache;
+mod choice;
 mod crud;
 mod install;
 mod list;
@@ -11,6 +12,9 @@ pub(crate) use cache::{
     cached_remote_size, probe_remote_size, remember_remote_size, save_probe_caches,
 };
 pub use cache::{forget_failed_size_probes, load_probe_caches};
+#[cfg(test)]
+pub(crate) use choice::choose_files;
+pub(crate) use choice::file_choice_depends_on;
 #[cfg(test)]
 pub(crate) use crud::read_manifest;
 pub use crud::{
@@ -29,11 +33,11 @@ pub use list::{enqueue_size_probe, list_blueprints};
 pub use models_fs::{list_model_files, open_models_dir};
 pub use paths::{official_dir, open_user_blueprints_dir};
 pub(crate) use paths::{open_dir_in_os, open_path_in_os, path_for_asset_protocol};
-#[cfg(test)]
-pub(crate) use types::LicenseAcceptance;
 pub(crate) use types::ManifestFile;
 pub use types::{
     Blueprint, BlueprintControl, BlueprintDetail, BlueprintProbe, BlueprintSizes, ModelEntry,
     ModelFileEntry, RecipeCapabilities, UninstallSummary,
 };
+#[cfg(test)]
+pub(crate) use types::{FileNeeds, LicenseAcceptance};
 pub use uninstall::uninstall_models;

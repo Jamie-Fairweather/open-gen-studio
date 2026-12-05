@@ -2,6 +2,7 @@ import { join, resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import {
   brokenLinks,
+  isSnapshotDoc,
   linkPath,
   relativeLinks,
   trackedDocs,
@@ -77,11 +78,21 @@ describe("brokenLinks", () => {
   })
 })
 
+describe("isSnapshotDoc", () => {
+  it("skips dated audits but still checks their index", () => {
+    expect(isSnapshotDoc("docs/audit/2026-12-03-full-audit.md")).toBe(true)
+    expect(isSnapshotDoc("docs/audit/README.md")).toBe(false)
+    expect(isSnapshotDoc("docs/ROADMAP.md")).toBe(false)
+  })
+})
+
 describe("repo docs", () => {
   it("only link to files that exist", () => {
     const files = trackedDocs(REPO_ROOT)
     expect(files).toContain("README.md")
-    expect(files.some((f) => f.startsWith("docs/audit/"))).toBe(false)
+    expect(files.filter((f) => f.startsWith("docs/audit/"))).toEqual([
+      "docs/audit/README.md",
+    ])
     expect(brokenLinks(REPO_ROOT, files)).toEqual([])
   })
 })

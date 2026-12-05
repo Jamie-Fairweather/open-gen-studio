@@ -1,6 +1,7 @@
 # The same gates as `bun run check:full` + `bun run ipc:check` (see
 # docs/contributing/README.md#quality-gates), on Windows, the platform the app
-# ships for. No release or publish jobs: releases are still cut by hand.
+# ships for. No release or publish jobs: releases come from release-rc.yml and
+# release.yml (docs/contributing/release-version.md).
 name: CI
 
 on:

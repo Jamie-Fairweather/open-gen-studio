@@ -1,37 +1,48 @@
 ﻿# Contributing guides
 
-Practical how-tos for extending Open Gen Studio. Product words: [`CONTEXT.md`](../../CONTEXT.md). Product plan: [`docs/PLAN.md`](../PLAN.md) (what ships today, then what comes later; prefer these guides + `RecipeArch::ALL` / Creator `ARCHES` for code). Language cleanup list: [`language-pass.md`](./language-pass.md).
+How to build, change and release Open Gen Studio. Product words (Blueprint, Catalog, Official / Mine, Installed / Not installed, Runtime, Job…) follow [`CONTEXT.md`](../../CONTEXT.md). What's planned next: [roadmap](../ROADMAP.md).
 
 | Guide                                                            | When to use it                                                                                     |
 | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| [Language pass](./language-pass.md)                              | What the structure grill changed in docs, and leftover UI                                          |
-| [Coding standards](./coding-standards.md)                        | House rules - especially **IPC: Rust → Specta → TypeScript**                                       |
-| [Desktop development](./desktop-dev.md)                          | Run/debug Tauri + Next locally; which check/test commands to use                                   |
-| [Releases and version bumps](./release-version.md)               | How merging into `rc` and `main` makes RCs and releases; where the version lives                   |
-| [Release notes](../release-notes/)                               | Per-version markdown notes (`docs/release-notes/<semver>.md`)                                      |
-| [Adding a model architecture](./adding-model-architectures.md)   | New Comfy graph family (`RecipeArch`): compiler, Creator form, LoRAs, Prompt Tools, upscale, tests |
-| [Architecture catalog](./architecture-catalog.md)                | Checklist of shipped vs candidate arches (txt2img, edit, video)                                    |
-| [Blueprint thumbnail prompts](../blueprint-thumbnail-prompts.md) | Example prompts (per-model dialect) for Official pack `thumbnail.png` files                        |
-| [GPU support plan](../gpu-support-plan.md)                       | NVIDIA (modern + cu126), AMD, Intel — detection, portable selection, phased rollout                |
-| [Dev notes: Specta → stable v2](./dev-notes-specta-v2.md)        | On **rc.25** + tauri-specta; bump to Specta **2.0 stable** when it ships                           |
+| [Desktop development](./desktop-dev.md)                          | Set up your PC, run and debug the app, where data and logs live                                    |
+| [How the app is built](./architecture.md)                        | The big picture: host, UI, data planes, ComfyUI runtime, subsystems, SQLite tables                 |
+| [Coding standards](./coding-standards.md)                        | House rules, especially **IPC: Rust → Specta → TypeScript**                                        |
+| [Adding a model architecture](./adding-model-architectures.md)   | A new model family (`RecipeArch`): compiler, profile, Creator, LoRAs, Prompt Tools, upscale, tests |
+| [Architecture catalog](./architecture-catalog.md)                | Which model families ship, what each supports, and the candidates                                  |
+| [GPU support](./gpu-support.md)                                  | How the ComfyUI build is picked for NVIDIA, AMD and Intel, and what is still untested              |
+| [Releases and version bumps](./release-version.md)               | How merging into `rc` and `main` makes test builds and releases; where the version lives           |
+| [Release notes](../release-notes/)                               | One Markdown file per release (`docs/release-notes/X.Y.Z.md`)                                      |
+| [Official Blueprints](../../content/blueprints/README.md)        | The Blueprint manifest: models, license, license acceptance, smaller files, custom nodes, hashes   |
+| [LoRA packs](../../content/loras/README.md)                      | The LoRA manifest: helper LoRAs and Mine packs                                                     |
+| [Blueprint thumbnail prompts](../blueprint-thumbnail-prompts.md) | Example prompts for each Official Blueprint's `thumbnail.png`                                      |
+| [MSIX / Microsoft Store](../../packaging/msix/README.md)         | Packing the unsigned Store package; [sideloading a test build](../local-sign.md)                   |
+| [Decision records](../adr/)                                      | Short notes on why the Catalog and Registry are shaped the way they are                            |
+| [Audits](../audit/README.md)                                     | Dated snapshots of past audits (history, not current docs)                                         |
+
+## Branches and commits
+
+- Work on `dev`: branch from it and open pull requests into it. `rc` and `main` are only for releases, and are merged into, never committed to by hand ([Releases](./release-version.md)).
+- Use [Conventional Commits](https://www.conventionalcommits.org/) for every commit message and PR title, e.g. `feat: add image export` or `fix(generate): handle empty prompt`. commitlint checks commit messages; follow the same format in PR titles by hand. The commit types decide the next version number.
+- Don't bump the version or push tags yourself. The release workflows do it.
 
 ## Quality gates
 
-CI ([`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)) runs on `windows-latest` for every push and pull request to `dev` and `main`: `bun run check`, `bun run test`, `bun run test:rust` and `bun run ipc:check`. It builds and publishes nothing (releases come from the separate [release workflow](../../.github/workflows/release.yml), see [Releases and version bumps](./release-version.md)). Merge a PR only when its run is green.
+CI ([`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)) runs on `windows-latest` for every push and pull request to `dev` and `main`: `bun run check`, `bun run test`, `bun run test:rust` and `bun run ipc:check`. It builds and publishes nothing; releases come from the separate [RC](../../.github/workflows/release-rc.yml) and [release](../../.github/workflows/release.yml) workflows, which run the same checks again before they build. Merge a PR only when its run is green.
 
-Run the same gates locally before a large change (or anytime you want a full local gate):
+Run the same gates locally before a large change:
 
 ```bash
 bun run check          # tsc + ESLint + Rust clippy + format check + app version check
 bun run test           # Vitest: frontend helpers, hooks, components; scripts; doc links
+bun run test:rust      # every backend Rust test (cargo test); add a filter after --, e.g. -- recipe::
 bun run check:full     # check + all Rust tests + Vitest with the coverage floor
 bun run ipc:check      # regenerate bindings; fail if frontend/lib/generated/ drifts
 ```
 
-Pre-commit (husky) runs `typecheck`, then lint-staged on staged files only: ESLint `--fix` on staged `frontend` JS/TS files, Prettier, and `cargo fmt` on staged Rust. lint-staged adds their fixes to the commit. The whole-tree lint runs in CI.
+`bun run test` includes a check that every relative Markdown link in the repo points at a file that exists (`scripts/doc-links.mjs`), and that the Blueprint tables in the README and in `content/blueprints/README.md` match the shipped manifests (`scripts/doc-blueprints.test.mjs`). Move or rename a doc, or add or retire a Blueprint, and fix the links and tables in the same change.
+
+Pre-commit (husky) runs `typecheck`, then lint-staged on staged files only: ESLint `--fix` on staged `frontend` JS/TS files, Prettier, and `cargo fmt` on staged Rust. lint-staged adds their fixes to the commit. commit-msg runs commitlint. The whole-tree lint runs in CI. Don't skip the hooks; fix what they flag.
+
+`bun run test:rust` runs on every OS, including Windows: `backend/build.rs` embeds the Windows app manifest into the test binaries too, so they don't crash with `STATUS_ENTRYPOINT_NOT_FOUND`.
 
 Dependabot ([`.github/dependabot.yml`](../../.github/dependabot.yml)) opens weekly update PRs against `dev` for npm packages (`bun.lock`), Rust crates and GitHub Actions. Minor and patch bumps come as one grouped PR per ecosystem; major bumps come one PR each. Keep `@tauri-apps/api` (npm) and the `tauri` crate on the same minor version when merging them.
-
-`bun run test:rust` runs every backend Rust test (`cargo test`) on every OS, including Windows. `backend/build.rs` embeds the Windows app manifest into test binaries too, so they no longer crash with `STATUS_ENTRYPOINT_NOT_FOUND`. Pass a filter after `--` to run a subset, e.g. `bun run test:rust -- recipe::`.
-
-More guides will land here as needed (e.g. official blueprints-only, LoRA packs-only, prompt dialects).

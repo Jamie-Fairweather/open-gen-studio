@@ -13,10 +13,11 @@ colors:
   hairline: "rgba(255, 255, 255, 0.08)"
   input-wash: "rgba(255, 255, 255, 0.10)"
   accent-wash: "rgba(255, 255, 255, 0.05)"
-  destructive: "#f87171"
-  success: "#10b981"
-  warning: "#f59e0b"
-  info: "#3b82f6"
+  destructive: "#fc414a"
+  destructive-solid: "#e40014"
+  success: "#00bc7d"
+  warning: "#fe9a00"
+  info: "#2b7fff"
 typography:
   display:
     fontFamily: "Outfit, ui-sans-serif, system-ui, sans-serif"
@@ -175,11 +176,13 @@ A near-black neutral field with one electric accent and quiet semantic status co
 
 ### Semantic
 
-- **Destructive** (red-400 family): Errors, cancel emphasis, missing-field warnings.
+- **Destructive** (Tailwind red-500 mixed with 10% white): Errors, cancel emphasis, missing-field warnings.
 - **Destructive Solid** (red-600, `bg-destructive-solid`): The fill behind white text on destructive buttons and badges. The text red is too light for white on it (about 3.5:1).
-- **Success** (emerald): Ready / installed status.
-- **Warning** (amber): Caution states.
-- **Info** (blue): Informational accents.
+- **Success** (emerald-500; text in emerald-400): Ready / installed status.
+- **Warning** (amber-500; text in amber-400): Caution states, license badges that limit commercial use.
+- **Info** (blue-500; text in blue-400): Informational accents.
+
+The semantic colors come from Tailwind 4's palette, which is defined in OKLCH; the hex values in the front matter are close sRGB equivalents for reference. The tokens in `globals.css` are the source.
 
 ### Dark only
 
@@ -226,6 +229,7 @@ Desktop studio, full-bleed void, framed by the titlebar on top and the job queue
 
 - **Titlebar** (`frontend/components/shell/titlebar.tsx`): full width, 40px (`--titlebar-height`), Popover Ink with a hairline bottom border. Three columns: brand mark + name (left, drag region), nav (center), drag region + window buttons (right: Fullscreen, Minimize, Maximize, Close). The app draws its own frame, so these replace the OS ones.
 - **Image workspace:** Advanced rail (left) · centered stage · Gallery rail (right). Rails slide in over the edges with handles, and the stage insets so the image is never covered. The prompt card floats at the bottom of the stage; Generate sits inside it.
+- **Full-screen gallery** (`frontend/components/workspace/fullscreen-gallery.tsx`): the expand button in the Gallery rail's title (or Ctrl+Shift+G) opens the gallery over the whole studio, below the titlebar so the window can still be moved. It has the rail's search, filters, Select mode and tile menu, plus a tile size slider and a grid that fits as many columns as the window holds. Actions that hand a picture to the studio (Vary, Edit, Inpaint, reuse…) close it; Esc closes it too.
 - **Utility pages** (Tools, Creator, Downloads, Settings): a `StudioPanelHeader` with the uppercase page title, then a centered single column.
 - **Job queue strip:** a 40px Popover Ink strip at the bottom with job chips, pause/cancel and expand.
 - Density: compact coss controls (sm heights ~28–32px); comfortable gaps between sections (~16–24px).
@@ -273,7 +277,7 @@ Refined, restrained; primary is the bright exception.
 - **Focus:** Ring in Acid Lime (`ring` = primary), offset against background.
 - **Destructive:** Red fill (Destructive Solid, white text) or destructive-outline for dangerous secondary actions.
 - **Disabled with a reason:** wrap the button in `WithTooltip` with the reason ("Downloading — see Downloads"). It stays hoverable and focusable (`aria-disabled`) so the tooltip still shows; clicks do nothing.
-- **Over a gallery tile:** opaque Popover Ink chips, not lime; Delete stays destructive.
+- **Over a gallery tile:** opaque Popover Ink chips (`rounded-md`), not lime; Delete stays a destructive fill. See Gallery tiles below.
 
 ### Inputs / Fields
 
@@ -301,6 +305,16 @@ Refined, restrained; primary is the bright exception.
 - **Ready:** Success green text/badge.
 - **Working / transferring:** Muted copy + progress track.
 - **Selected gallery thumb:** Acid Lime border; unselected stay quiet.
+
+### Gallery tiles
+
+Square tiles (`rounded-lg`, Rail Ink behind the picture) in the Gallery rail's two-column grid and the full-screen grid (`frontend/components/workspace/gallery-panel.tsx`).
+
+- **At rest:** the picture only, plus a filled Warning-amber star (top right) on a favourite. No captions or other badges.
+- **On hover, keyboard focus or while its menu is open:** three small buttons fade in: Favourite (top right, a Popover Ink chip), and at the bottom right Delete (Destructive Solid) and ⋯ More (a Popover Ink chip). The picture stays clickable.
+- **Menu:** ⋯ More, a right-click or Shift+F10 opens one menu with every other action, grouped Create (Vary, Edit, Inpaint, Upscale or refine, Remove background, Use as control image), Prompt (Reuse prompt, Reuse all settings, Image to Prompt) and File (Copy, Save as…, Show in Explorer), then Delete. An action the image's Blueprint can't do stays in the menu, disabled, with the reason under it.
+- **Selected** (on stage): a 2px Acid Lime border. **Picked** (Select mode): a lime ring, a light scrim, and a filled lime check circle top-left; the empty circle only shows while Select mode is on.
+- **Live tile:** the image being made, with a small lime LIVE stamp.
 
 ### Signature: Studio Stage
 

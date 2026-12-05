@@ -2,12 +2,11 @@
 
 # Open Gen Studio
 
-### **Local image generation that feels like a product, not a science project.**
+### **Make images on your own PC, without the science project.**
 
 <p>
   <img src="https://img.shields.io/badge/status-0.2.2-orange?style=for-the-badge" />
-  <img src="https://img.shields.io/badge/platform-Windows-blue?style=for-the-badge" />
-  <img src="https://img.shields.io/badge/Built%20with-Tauri%202-7C3AED?style=for-the-badge" />
+  <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-blue?style=for-the-badge" />
   <img src="https://img.shields.io/badge/license-Elastic%202.0-lightgrey?style=for-the-badge" />
 </p>
 
@@ -19,118 +18,134 @@
 
 ---
 
-Most local AI tools make you become the engineer: install Python, hunt weights, wire nodes, babysit a server. Open Gen Studio is the opposite. A beautiful desktop studio where you pick a Blueprint, automatically install what it needs, and generate. The app quietly runs the host (ComfyUI), downloads, and job queue so you can stay focused on making images.
+Open Gen Studio is a desktop app for making AI images on your own graphics card. You pick a model, it installs everything that model needs, and you start making pictures. No Python, no node graphs, no hunting for files.
 
-> **Early development (`0.2.2`). Images first; audio, video, and 3D later.**
+> **Early development (`0.2.2`). Images only for now; audio, video and 3D may come later.**
 
----
+## Why use it
 
-# Why this instead of the alternatives
+- **It sets itself up.** Most local AI tools make you install Python, find model files and wire up a node graph. Here you pick a **Blueprint** (a ready-made model setup) and the app downloads and installs it for you.
+- **It stays private.** Your prompts and pictures never leave your PC. There is no account and no subscription.
+- **It feels like a studio.** A calm, dark workspace built around your image, not a dashboard full of settings.
+- **The power is still there.** Underneath it runs [ComfyUI](https://github.com/Comfy-Org/ComfyUI), the engine many power users already trust. The app installs and runs it for you, out of sight.
 
-| If you’ve tried…  | Open Gen Studio is for when you want…                                                       |
-| ----------------- | ------------------------------------------------------------------------------------------- |
-| **ComfyUI**       | The same power underneath, without living in a node graph every time you make an image      |
-| **A1111 / Forge** | A modern, focused UI: curated installs, not a maze of extensions and tabs                   |
-| **Cloud apps**    | Private, local, on _your_ GPU, with a polished experience that doesn’t feel like a terminal |
+## What you can do
 
----
+**Create**
 
-# What you get
+- Type a prompt and generate. Make several at once, each with its own seed, and compare them in a grid.
+- Keep and search your prompts, add a style with one click (Photo, Cinematic, Anime…), and use wildcards like `{red|blue}` to vary each image.
+- Add **LoRAs** (small add-on files that teach a model a style or subject) that you bring yourself.
+- Guide the picture with a **ControlNet** (follow the edges, depth or pose of another image) or a **style reference** (copy the look of another image), on the models that support them.
+- Draw **layout boxes** to put things where you want them ("a red car" here, "a dog" there), on FLUX 3.
 
-- 🚀 **One-click Blueprints.** Official packs (Z-Image Turbo, Krea2, Ideogram 4, …) that install models and deps for you
-- 🎨 **A studio, not a dashboard.** Prompt, generate, gallery, refine. Calm UI built for making images
-- 🧩 **LoRAs & upscale that just work.** Shared libraries across Blueprints, not per-pack scavenger hunts
-- ✨ **Smart helpers.** Image to Prompt and Prompt Enhance when you need a push
-- 📦 **Bring your own models.** Paste a Hugging Face or CivitAI link, fill the Blueprint, and generate. No node graph, no manual downloads.
+**Edit**
 
-> You shouldn’t need a weekend of setup to make one good image. That’s the bar.
+- **Vary**: make a new take on any picture.
+- **Edit**: change a picture with words ("make the jacket red leather"), on the models made for it.
+- **Inpaint**: repaint only the part you brush over. **Outpaint**: grow the canvas and fill in the new edges.
+- **Select by name**: type what to select ("the dog") and the mask is drawn for you.
+- **Remove background**: keep the main subject on a see-through background.
 
----
+**Upscale**
 
-# Features
+- Make any picture bigger and sharper, with a choice of upscalers, from a simple 4x upscale to detail-adding refiners.
 
-|                            |                                                                            |
-| -------------------------- | -------------------------------------------------------------------------- |
-| 👤 **User Mode**           | Blueprint forms (prompt, size, seed, LoRAs, refine). No node graph.        |
-| 📦 **Official Blueprints** | Official Catalog rows; the host compiles a Comfy API graph at generate.    |
-| 🛠 **Creator Mode**         | New/Edit blueprint (arch + slots + defaults). No Comfy UI in-app.          |
-| 📚 **LoRAs & upscalers**   | Shared across Blueprints (SR / USDU / SeedVR2 / SUPIR).                    |
-| 🤖 **Tools**               | Image to Prompt and Prompt Enhance (Qwen3.5 via ComfyUI's TextGenerateV2). |
-| ⚙️ **Host**                | Tauri + Rust for SQLite, downloads, GPU detect, Comfy supervision.         |
+**Prompt Tools**
 
----
+- **Image to Prompt**: turn one to six pictures into a prompt, written the way your chosen model likes.
+- **Prompt Enhance**: turn a short idea into a full, detailed prompt.
+- Both run on your PC with a local Qwen3.5 model.
 
-# Stack
+**Gallery**
 
-| Layer   | Choice                                                |
-| ------- | ----------------------------------------------------- |
-| Shell   | **Tauri 2**                                           |
-| UI      | **Next.js 16 · React 19 · Tailwind 4 · coss**         |
-| Host    | **Rust** (`rusqlite`, Blueprint compile, IPC)         |
-| IPC     | **Specta / tauri-specta → `frontend/lib/generated/`** |
-| Package | **Bun**                                               |
+- Every image is saved with its settings. Search by prompt, filter by favourites, Blueprint or date, and open it full screen.
+- From any image: Vary, Edit, Inpaint, Upscale, Remove background, reuse its prompt or all its settings, copy it, or drag it into another app.
 
----
+**Creator**
 
-# Prerequisites
+- Make your own Blueprint from a Hugging Face or Civitai model link: pick the model family, paste the links, save. It shows up next to the Official ones as **Mine**.
+- Add your own LoRAs the same way.
 
-- Bun
-- Rust (stable)
-- Tauri deps for your OS
-- **Windows + NVIDIA** is the primary ComfyUI path today (official Windows Portable)
+## What you need
 
----
+- **Windows 10 (version 2004 or newer) or Windows 11.** The app runs only on Windows for now.
+- **A graphics card.** NVIDIA is recommended and the best tested.
+  - **8 GB of graphics memory (VRAM)** is the minimum; **16 GB or more** is comfortable. A few large models need 24 GB.
+  - AMD (Radeon RX 7000 or newer) and Intel (Arc) builds are included but haven't been tested on real cards yet, so treat them as experimental.
+- **16 GB of RAM** minimum, 32 GB comfortable.
+- **Disk space:** at least 50 GB free; 400 GB is comfortable. Models are big, and every Blueprint you install adds its own.
+- **An internet connection** for setup and downloads. Making images works offline once things are installed.
 
-# Develop
+The app checks your PC on first run and warns you if it's below these numbers. You can carry on anyway.
 
-```bash
-bun install
-bun run desktop          # Tauri + Next (http://localhost:3000)
-```
+## Getting started
 
-### Useful scripts
+1. **Download** the installer (`Open-Gen-Studio_<version>_x64-setup.exe`) from the [latest release](https://github.com/Jamie-Fairweather/open-gen-studio/releases/latest) and run it. Windows SmartScreen may warn you the first time, because the installer isn't code-signed yet; choose **More info → Run anyway**.
+2. **Pick where to keep your files.** Models, ComfyUI and your gallery all live in one folder. Choose a drive with plenty of space.
+3. **Pick your graphics card**, if your PC has cards from more than one maker.
+4. **Pick your first Blueprint.** The app suggests ones that fit your card.
+5. **Some models need a free Hugging Face account.** Their makers ask you to accept their license on [Hugging Face](https://huggingface.co) first. If you pick one, the app asks for a Hugging Face token (a key that proves it's you), opens the model's page so you can accept the license, and checks it before anything downloads. Z-Image Turbo needs no account.
+6. **Wait for the install.** The app downloads ComfyUI and your model. This can take a while the first time.
+7. **Type a prompt and press Generate.**
 
-```bash
-bun run check            # tsc + ESLint + Rust clippy + format + version check
-bun run test             # Vitest (frontend + scripts + doc links)
-bun run check:full       # check + all Rust tests (cargo test) + Vitest with coverage floor
-bun run ipc:types        # regenerate Specta bindings
-bun run ipc:check        # fail if frontend/lib/generated/ drifts
-bun run desktop:build    # signed NSIS .exe + update files (needs the signing key)
-bun run desktop:build:unsigned # NSIS .exe without update files, for local testing
-bun run desktop:pack:msix # unsigned MSIX for Microsoft Store (see packaging/msix)
-```
+You can install more Blueprints any time from the Blueprint picker in the studio.
 
----
+## Official Blueprints
 
-# Docs
+These come with the app. Each one installs with a click. The license is the model maker's, not ours: the app shows it on each Blueprint, so check it before using images commercially.
 
-| Doc                                                                            | Purpose                              |
-| ------------------------------------------------------------------------------ | ------------------------------------ |
-| [Contributing](docs/contributing/README.md)                                    | How-tos + local quality gates        |
-| [Desktop development](docs/contributing/desktop-dev.md)                        | Run/debug Tauri + Next locally       |
-| [MSIX / Microsoft Store](packaging/msix/README.md)                             | Unsigned Store package via winapp    |
-| [Releases and version bumps](docs/contributing/release-version.md)             | Bump the version, cut a release      |
-| [Release notes](docs/release-notes/)                                           | Per-version changelog (`0.x.y.md`)   |
-| [Coding standards](docs/contributing/coding-standards.md)                      | IPC: Rust → Specta → TypeScript      |
-| [Adding a model architecture](docs/contributing/adding-model-architectures.md) | New `RecipeArch` end-to-end          |
-| [Glossary](CONTEXT.md)                                                         | Product language                     |
-| [Language pass](docs/contributing/language-pass.md)                            | Docs vs later UI from the grill      |
-| [Product plan](docs/PLAN.md)                                                   | What ships today, then the roadmap   |
-| [GPU support plan](docs/gpu-support-plan.md)                                   | NVIDIA / AMD / Intel roadmap         |
-| [Official Blueprints](content/blueprints/README.md)                            | Blueprint manifest layout            |
-| [Helper LoRAs](content/loras/README.md)                                        | LoRAs that power a Blueprint feature |
+| Blueprint                      | Good at                                                                   | VRAM  | Hugging Face account | License                                                                |
+| ------------------------------ | ------------------------------------------------------------------------- | ----- | -------------------- | ---------------------------------------------------------------------- |
+| Z-Image Turbo                  | Fast, solid everyday images; English and Chinese prompts                  | 8 GB  | No                   | Apache-2.0: free for any use, including commercial                     |
+| Z-Image Base                   | Full-quality Z-Image with finer detail; slower than Turbo                 | 12 GB | No                   | Apache-2.0: free for any use, including commercial                     |
+| FLUX 3 Image Klein             | Top-quality pictures in a small model; edits pictures from your words     | 8 GB  | Yes                  | FLUX Kommunity License: commercial use only under US$5M revenue a year |
+| Flux.2 [klein] 4B              | Small, fast Flux.2 in four steps; edits pictures from your words          | 12 GB | No                   | Apache-2.0: free for any use, including commercial                     |
+| Flux.2 Dev                     | Sharp, modern results from the full Flux.2                                | 16 GB | Yes                  | FLUX [dev] Non-Commercial License: unclear for commercial images       |
+| Flux.1 Dev                     | Realistic photos and following detailed prompts                           | 12 GB | Yes                  | FLUX.1 [dev] Non-Commercial License: non-commercial                    |
+| Krea 2 Turbo                   | Fast, natural-looking images that follow the prompt well                  | 8 GB  | Yes                  | Krea 2 Community License: commercial use only under US$1M revenue      |
+| Krea 2 RAW                     | Full-quality Krea 2 for maximum detail; slower than Turbo                 | 12 GB | Yes                  | Krea 2 Community License: commercial use only under US$1M revenue      |
+| Ideogram 4                     | Readable text in images and clean layouts                                 | 16 GB | Yes                  | Ideogram 4 Non-Commercial License: non-commercial                      |
+| Qwen Image 2512                | Readable text in many languages, lifelike people, detailed layouts        | 16 GB | No                   | Apache-2.0: free for any use, including commercial                     |
+| Qwen Image 2512 Fast           | Qwen Image 2512 in four steps, with a little less fine detail             | 16 GB | No                   | Apache-2.0: free for any use, including commercial                     |
+| Qwen Image Edit 2511           | Editing a picture from your words while keeping people and products alike | 16 GB | No                   | Apache-2.0: free for any use, including commercial                     |
+| Qwen Image 2.1 (research only) | Strong text and layout, for research only                                 | 16 GB | No                   | Qwen Research License: non-commercial                                  |
+| ERNIE-Image                    | Long, detailed prompts and text, with a negative prompt                   | 24 GB | No                   | Apache-2.0: free for any use, including commercial                     |
+| ERNIE-Image Turbo              | Polished pictures and readable text in eight steps                        | 24 GB | No                   | Apache-2.0: free for any use, including commercial                     |
+| MOSS-Image                     | Detailed pictures and clean poster text from a small model                | 12 GB | No                   | Apache-2.0: free for any use, including commercial                     |
+| Chroma1-HD                     | Flux-style detail with a classic negative prompt                          | 12 GB | No                   | Apache-2.0: free for any use, including commercial                     |
+| RealVisXL V5.0                 | Photoreal people, places and products (SDXL)                              | 8 GB  | No                   | CreativeML Open RAIL++-M: commercial use within its use rules          |
+| Animagine XL 4.0               | Anime pictures from Danbooru-style tags (SDXL)                            | 8 GB  | No                   | CreativeML Open RAIL++-M: commercial use within its use rules          |
+| Pony Diffusion V6 XL           | Anime and characters                                                      | 8 GB  | No                   | Modified Fair AI Public License: no use in paid apps or sites          |
 
----
+VRAM is the least graphics memory each one needs. On NVIDIA RTX 20-series cards and newer, some Blueprints download smaller versions of their files that need less.
 
-# License
+**Models you add yourself are your responsibility.** Blueprints and LoRAs you make in the Creator aren't checked by us: their licenses and what you make with them are up to you. The app applies its light safety checks (a prompt filter, and an image check when you start from a picture) only to Official Blueprints, because some of their licenses require it.
 
-[Elastic License 2.0](LICENSE) — free to use, modify, and share for local use. You may **not** offer Open Gen Studio to others as a hosted or managed service. The copyright holder retains the right to operate a commercial hosted product.
+## Privacy
 
-Third-party files shipped with the app (such as Microsoft's VC++ runtime DLLs) keep their own licenses: see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Everything runs on your PC. Your prompts and images stay on it. There is no account, no tracking and no analytics.
 
-# Status
+The app only goes online to:
 
-🟢 **Shipped:** Comfy runtime install, Blueprint compile, Official packs, Creator form, LoRAs, Refine, ControlNet, prompt Tools, gallery/jobs via IPC.
+- **download** what you install: ComfyUI, models, and the extras some features need;
+- **check your tokens** with Hugging Face or Civitai, and check that you've accepted a model's license, when you install a model that needs it;
+- **check for updates** on GitHub.
 
-🟡 **Next:** polish, then audio / video / 3D.
+Your Hugging Face and Civitai tokens are kept in the Windows credential store, not in a plain file.
+
+## Updates
+
+The app updates itself. A little after it starts (or when you press **Settings → About → Check for updates**), it looks for a newer release. If there is one, it shows you what changed and offers **Install and restart**. If an image or a download is still running, it asks first and waits for it to finish. Your prompt and gallery stay as they were. Updates are signed, and the app checks the signature before installing.
+
+Test builds (release candidates) don't update themselves. Version 0.2.2 and older had no updater, so install 0.3.0 by hand once; it updates itself from then on.
+
+## For developers
+
+Want to build it, fix something or add a model? Start with the [contributing guides](docs/contributing/README.md). The [roadmap](docs/ROADMAP.md) says what's next.
+
+## License
+
+[Elastic License 2.0](LICENSE). You can use, change and share Open Gen Studio. You may **not** offer it to others as a hosted or managed service.
+
+Models you download keep their makers' licenses. Third-party files shipped with or downloaded by the app keep their own licenses: see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

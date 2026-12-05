@@ -90,8 +90,8 @@ arboard = "3"
 # Roaming / local app data folders for the "Remove all app data" clean-up, which runs
 # without Tauri (from Settings after the app quits, and from the uninstaller).
 dirs = "6"
-# IPC: Specta 2.0.0-rc.25 (last RC before stable) + tauri-specta typed commands.
-# See docs/contributing/coding-standards.md and docs/contributing/dev-notes-specta-v2.md
+# IPC: Specta 2.0.0-rc.25 + tauri-specta typed commands, pinned exactly (no stable 2.0 yet).
+# See docs/contributing/coding-standards.md (IPC contracts) before bumping.
 specta = { version = "=2.0.0-rc.25", features = ["derive", "function", "serde_json"] }
 specta-serde = "=0.0.12"
 specta-typescript = "=0.0.12"

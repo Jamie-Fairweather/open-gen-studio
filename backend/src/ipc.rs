@@ -850,6 +850,11 @@ mod export_tests {
 
     /// Export into a temp dir (never `frontend/lib/generated/`) and check the
     /// files look like real bindings.
+    ///
+    /// When `OGS_IPC_EXPORT_DIR` is set, also writes the bindings there. CI uses this to
+    /// check the committed bindings without building the `export-ipc` program. Never point
+    /// it at `frontend/lib/generated/`: `prompt_tools::sections` reads that file while the
+    /// tests run, and could catch it half-written.
     #[test]
     fn export_ipc_types_to_temp_dir() {
         let dir = std::env::temp_dir().join(format!("ogs-ipc-export-{}", std::process::id()));
@@ -909,6 +914,11 @@ mod export_tests {
         }
 
         let _ = fs::remove_dir_all(&dir);
+
+        if let Some(out) = std::env::var_os("OGS_IPC_EXPORT_DIR") {
+            super::export_typescript_bindings_to(std::path::Path::new(&out))
+                .expect("export TypeScript IPC bindings to OGS_IPC_EXPORT_DIR");
+        }
     }
 
     /// Every `.rs` file under `src/`, with its path.

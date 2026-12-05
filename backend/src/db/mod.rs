@@ -79,6 +79,13 @@ impl Db {
         let path = app_data_dir.join("open-gen-studio.db");
         let conn = Connection::open(path).map_err(|e| e.to_string())?;
         conn.busy_timeout(BUSY_TIMEOUT).map_err(|e| e.to_string())?;
+        // Tests open hundreds of throwaway file DBs. With SQLite's safe defaults every
+        // commit writes a journal file and waits for the disk to confirm it, which makes
+        // the DB tests 20-40x slower on CI runners. Only crash safety is lost, which
+        // doesn't matter for temp files; the app keeps the defaults.
+        #[cfg(test)]
+        conn.execute_batch("PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF;")
+            .map_err(|e| e.to_string())?;
         conn.pragma_update(None, "foreign_keys", true)
             .map_err(|e| e.to_string())?;
         let db = Self {
@@ -340,6 +347,30 @@ mod tests {
             .pragma_query_value(None, "busy_timeout", |row| row.get(0))
             .unwrap();
         assert_eq!(ms, BUSY_TIMEOUT.as_millis() as i64);
+        drop(db);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Test DBs skip the journal file and the disk syncs (see [`Db::open`]).
+    #[test]
+    fn test_dbs_skip_the_journal_file_and_disk_syncs() {
+        let dir = tmp_dir();
+        let db = Db::open(&dir).unwrap();
+        let journal: String = db
+            .conn
+            .pragma_query_value(None, "journal_mode", |row| row.get(0))
+            .unwrap();
+        assert_eq!(journal, "memory");
+        let synchronous: i64 = db
+            .conn
+            .pragma_query_value(None, "synchronous", |row| row.get(0))
+            .unwrap();
+        assert_eq!(synchronous, 0, "synchronous should be OFF");
+        db.set_setting("gpu_vendor", "nvidia").unwrap();
+        assert!(
+            !dir.join("open-gen-studio.db-journal").exists(),
+            "no journal file should be left on disk"
+        );
         drop(db);
         let _ = fs::remove_dir_all(&dir);
     }

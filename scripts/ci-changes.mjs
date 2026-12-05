@@ -16,9 +16,11 @@
  *
  * Everything runs (all three `true`) for a push (CI only runs on pushes to `main`, where
  * releases come from), a run by hand (`workflow_dispatch`), any other event, a missing or
- * all-zero base, a base HEAD doesn't contain, a change to this script or to ci.yml, and a
- * file no rule below knows. The Prettier, version and doc-link checks don't depend on this:
- * ci.yml runs them on every run.
+ * all-zero base, a base HEAD doesn't contain, a change to this script or to ci.yml, a
+ * change to `package.json`'s scripts, and a file no rule below knows. Any other
+ * `package.json` change runs only the frontend (plus `ipc` for a Prettier bump): see
+ * {@link packageJsonGroups}. The Prettier, version and doc-link checks don't depend on
+ * this: ci.yml runs them on every run.
  */
 import { execFileSync } from "node:child_process"
 import { resolve } from "node:path"
@@ -41,6 +43,7 @@ export const RULES = [
   { pattern: ".github/workflows/ci.yml", groups: GROUPS },
   { pattern: "scripts/ci-changes{,.test}.mjs", groups: GROUPS },
   // Its scripts drive both halves (`lint:rust`, `test:rust`, `ipc:types`, `test`…).
+  // `decide` narrows this down by comparing the two versions (packageJsonGroups).
   { pattern: "package.json", groups: GROUPS },
   // Line endings for every file.
   { pattern: ".gitattributes", groups: GROUPS },
@@ -156,17 +159,91 @@ function everything(reason) {
 }
 
 /**
+ * Whether a package is Prettier or one of its plugins.
+ * @param {string} name
+ * @returns {boolean}
+ */
+function isPrettier(name) {
+  return name === "prettier" || /(^|\/)prettier-plugin-/.test(name)
+}
+
+/**
+ * The Prettier packages a `package.json` asks for, with their version ranges.
+ * @param {Record<string, unknown>} pkg
+ * @returns {string} a stable text to compare
+ */
+function prettierVersions(pkg) {
+  const found = []
+  for (const field of [
+    "dependencies",
+    "devDependencies",
+    "optionalDependencies",
+    "peerDependencies",
+    "overrides",
+    "resolutions",
+  ]) {
+    const deps = pkg[field]
+    if (deps == null || typeof deps !== "object") continue
+    for (const [name, range] of Object.entries(deps)) {
+      if (isPrettier(name))
+        found.push(`${field}:${name}@${JSON.stringify(range)}`)
+    }
+  }
+  return found.sort().join("\n")
+}
+
+/**
+ * Which groups a `package.json` change needs, from its text before and after.
+ *
+ * - The `scripts` changed (they drive both halves), or either side is missing or not
+ *   valid JSON: everything.
+ * - Prettier or a Prettier plugin changed: `frontend` and `ipc`, because `ipc:check`
+ *   formats the bindings with Prettier.
+ * - Anything else (dependency bumps, mostly): `frontend` only. The Rust job installs
+ *   packages only to run Prettier on the bindings.
+ * @param {string | null} before the file where the PR branched off its base
+ * @param {string | null} after the file at HEAD
+ * @returns {string[]}
+ */
+export function packageJsonGroups(before, after) {
+  let old
+  let now
+  try {
+    old = JSON.parse(before ?? "")
+    now = JSON.parse(after ?? "")
+  } catch {
+    return GROUPS
+  }
+  if (
+    old == null ||
+    now == null ||
+    typeof old !== "object" ||
+    typeof now !== "object"
+  ) {
+    return GROUPS
+  }
+  if (JSON.stringify(old.scripts) !== JSON.stringify(now.scripts)) return GROUPS
+  if (prettierVersions(old) !== prettierVersions(now))
+    return ["frontend", "ipc"]
+  return ["frontend"]
+}
+
+/**
  * Which groups a set of changed files needs.
  * @param {string[]} files repo-relative paths with forward slashes
+ * @param {Record<string, string[]>} [groupsByFile] groups for files whose contents
+ *   were compared, used instead of their rule
  * @returns {Decision}
  */
-export function classify(files) {
-  const unknown = files.filter((file) => groupsFor(file) == null)
+export function classify(files, groupsByFile = {}) {
+  const groupsOf = (file) =>
+    Object.hasOwn(groupsByFile, file) ? groupsByFile[file] : groupsFor(file)
+  const unknown = files.filter((file) => groupsOf(file) == null)
   if (unknown.length > 0) {
     const more = unknown.length > 5 ? ` and ${unknown.length - 5} more` : ""
     return everything(`no rule for ${unknown.slice(0, 5).join(", ")}${more}`)
   }
-  const on = new Set(files.flatMap((file) => groupsFor(file)))
+  const on = new Set(files.flatMap((file) => groupsOf(file)))
   const decision = {
     rust: on.has("rust"),
     frontend: on.has("frontend"),
@@ -189,6 +266,9 @@ export function classify(files) {
  * @property {(sha: string) => boolean} isAncestor whether HEAD contains the commit
  * @property {(sha: string) => string[]} changedFiles files changed from where HEAD
  *   branched off the commit up to HEAD
+ * @property {(sha: string, path: string) => { before: string | null, after: string | null }} fileChange
+ *   a file's text where HEAD branched off the commit and at HEAD (`null` where it
+ *   doesn't exist)
  */
 
 /**
@@ -212,7 +292,14 @@ export function decide({ event, ref, base = "", git }) {
   if (!git.hasCommit(base) || !git.isAncestor(base)) {
     return everything(`base ${base} is not part of HEAD's history`)
   }
-  return classify(git.changedFiles(base))
+  const files = git.changedFiles(base)
+  /** @type {Record<string, string[]>} */
+  const groupsByFile = {}
+  if (files.includes("package.json")) {
+    const { before, after } = git.fileChange(base, "package.json")
+    groupsByFile["package.json"] = packageJsonGroups(before, after)
+  }
+  return classify(files, groupsByFile)
 }
 
 /**
@@ -244,12 +331,36 @@ function gitOk(args) {
 }
 
 /**
+ * A file's text at a commit, or `null` when it isn't there.
+ * @param {string} rev
+ * @param {string} path
+ * @returns {string | null}
+ */
+function gitShow(rev, path) {
+  try {
+    return execFileSync("git", ["show", `${rev}:${path}`], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      maxBuffer: 64 << 20,
+    })
+  } catch {
+    return null
+  }
+}
+
+/**
  * The repo in the current folder, through the git CLI, with `head` standing in for HEAD.
  * @param {string} head a commit
  * @returns {Git}
  */
 function realGit(head) {
   return {
+    // `decide` only asks once HEAD contains the commit, so HEAD branched off the
+    // commit itself.
+    fileChange: (sha, path) => ({
+      before: gitShow(sha, path),
+      after: gitShow(head, path),
+    }),
     hasCommit: (sha) => gitOk(["cat-file", "-e", `${sha}^{commit}`]),
     isAncestor: (sha) => gitOk(["merge-base", "--is-ancestor", sha, head]),
     // `--no-renames` lists both sides of a rename, so moving a file out of a folder

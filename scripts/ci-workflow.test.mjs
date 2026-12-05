@@ -2,7 +2,9 @@
  * The CI workflow keeps the shape docs/contributing/README.md#quality-gates describes:
  * PRs, pushes to main and runs by hand; a `changes` job (scripts/ci-changes.mjs) that
  * turns the Rust and frontend jobs on; checks that run every time; and one `CI result`
- * gate that is green when jobs pass or are skipped and red when one fails.
+ * gate that is green when jobs pass or are skipped and red when one fails. The Rust
+ * cache that ci.yml restores is saved on dev by rust-cache.yml, so the two must build
+ * the same cache key.
  */
 import { spawnSync } from "node:child_process"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -12,9 +14,33 @@ import { describe, expect, it } from "vitest"
 import { parse } from "yaml"
 
 const REPO_ROOT = resolve(import.meta.dirname, "..")
-const wf = parse(
-  readFileSync(join(REPO_ROOT, ".github", "workflows", "ci.yml"), "utf8")
-)
+
+/** A workflow under .github/workflows, parsed. */
+function workflow(file) {
+  return parse(
+    readFileSync(join(REPO_ROOT, ".github", "workflows", file), "utf8")
+  )
+}
+
+const wf = workflow("ci.yml")
+const cacheWf = workflow("rust-cache.yml")
+
+/** The `uses:` step whose action starts with `action@`. */
+function uses(job, action) {
+  const found = job.steps.find((s) => s.uses?.startsWith(`${action}@`))
+  if (!found) throw new Error(`no ${action} step`)
+  return found
+}
+
+/**
+ * The variables rust-cache folds into its cache key: every CARGO* and RUST* one in
+ * the job's `env:`.
+ */
+function cacheKeyEnv(job) {
+  return Object.fromEntries(
+    Object.entries(job.env ?? {}).filter(([name]) => /^(CARGO|RUST)/.test(name))
+  )
+}
 
 /** Every `run:` script of a job, joined. */
 function scripts(job) {
@@ -68,17 +94,28 @@ describe("ci.yml", () => {
     const always = wf.jobs.always
     expect(always.needs).toBeUndefined()
     expect(always.if).toBeUndefined()
+    expect(always["runs-on"]).toBe("ubuntu-latest")
+    // A fresh install on Linux takes ~2s; a cache entry is ~190 MB.
+    expect(always.steps.some((s) => s.uses?.startsWith("actions/cache@"))).toBe(
+      false
+    )
     const run = scripts(always)
     expect(run).toContain("prettier --check .")
     expect(run).toContain("bun run release:check")
     expect(run).toContain("scripts/doc-links scripts/doc-blueprints")
   })
 
-  it("runs the frontend checks when frontend files change", () => {
+  it("runs the frontend checks when frontend files change, on Linux for PRs", () => {
     const frontend = wf.jobs.frontend
     expect(frontend.needs).toBe("changes")
     expect(frontend.if).toBe("needs.changes.outputs.frontend == 'true'")
-    expect(frontend["runs-on"]).toBe("windows-latest")
+    // Pushes to main and runs by hand stay on Windows, as do the release workflows.
+    expect(frontend["runs-on"]).toBe(
+      "${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'windows-latest' }}"
+    )
+    expect(step(frontend, "Cache Bun packages").if).toBe(
+      "runner.os == 'Windows'"
+    )
     const run = scripts(frontend)
     for (const check of [
       "bun run typecheck",
@@ -89,24 +126,53 @@ describe("ci.yml", () => {
     }
   })
 
-  it("runs the Rust checks when Rust files change, and ipc:check when the bindings can move", () => {
+  it("runs the Rust checks when Rust files change, and the IPC check when the bindings can move", () => {
     const rust = wf.jobs.rust
     expect(rust.needs).toBe("changes")
     expect(rust.if).toBe(
       "needs.changes.outputs.rust == 'true' || needs.changes.outputs.ipc == 'true'"
     )
     expect(rust["runs-on"]).toBe("windows-latest")
-    expect(rust.env.RUST_CHANGED).toBe("${{ needs.changes.outputs.rust }}")
-    expect(rust.env.IPC_CHANGED).toBe("${{ needs.changes.outputs.ipc }}")
-    for (const name of ["Clippy", "cargo fmt", "Rust tests"]) {
-      expect(step(rust, name).if).toBe("env.RUST_CHANGED == 'true'")
-    }
-    expect(step(rust, "IPC bindings are up to date").if).toBe(
-      "env.IPC_CHANGED == 'true'"
+    const RUST = "needs.changes.outputs.rust == 'true'"
+    const IPC = "needs.changes.outputs.ipc == 'true'"
+    // Fastest first, so a failure shows early; the IPC check before the long test run.
+    expect(rust.steps.filter((s) => s.if).map((s) => [s.name, s.if])).toEqual([
+      ["cargo fmt", RUST],
+      ["Clippy", RUST],
+      ["Build Rust tests", RUST],
+      ["Write IPC bindings", IPC],
+      ["Cache Bun packages", IPC],
+      ["Install dependencies", IPC],
+      ["IPC bindings are up to date", IPC],
+      ["Rust tests", RUST],
+    ])
+    expect(step(rust, "Clippy").run).toBe("bun run lint:rust")
+    expect(step(rust, "Rust tests").run).toBe("bun run test:rust")
+    // The bindings come from the export test (OGS_IPC_EXPORT_DIR), then get the same
+    // Prettier pass and diff as `bun run ipc:check`.
+    const write = step(rust, "Write IPC bindings")
+    expect(write.env.OGS_IPC_EXPORT_DIR).toBe("${{ runner.temp }}/ipc")
+    expect(write.run).toContain(
+      "--lib ipc::export_tests::export_ipc_types_to_temp_dir"
     )
-    expect(step(rust, "IPC bindings are up to date").run).toBe(
-      "bun run ipc:check"
-    )
+    const check = step(rust, "IPC bindings are up to date").run
+    expect(check).toContain('cp "$RUNNER_TEMP/ipc/bindings.ts"')
+    expect(check).toContain("prettier --write frontend/lib/generated/")
+    expect(check).toContain("git diff --exit-code -- frontend/lib/generated/")
+  })
+
+  it("restores the dev Rust cache by a fixed key and never saves it from a PR", () => {
+    const cache = uses(wf.jobs.rust, "Swatinem/rust-cache")
+    expect(cache.with["shared-key"]).toBe("ci-windows")
+    expect(cache.with["save-if"]).toBe("${{ github.ref == 'refs/heads/dev' }}")
+  })
+
+  it("has tight timeouts, so a hung job stops early", () => {
+    expect(
+      Object.fromEntries(
+        Object.entries(wf.jobs).map(([id, job]) => [id, job["timeout-minutes"]])
+      )
+    ).toEqual({ changes: 5, always: 10, frontend: 20, rust: 45, result: 5 })
   })
 
   it("keeps the Rust toolchain in step with rust-toolchain.toml", () => {
@@ -114,10 +180,9 @@ describe("ci.yml", () => {
       join(REPO_ROOT, "rust-toolchain.toml"),
       "utf8"
     ).match(/channel = "([^"]+)"/)[1]
-    const toolchain = wf.jobs.rust.steps.find((s) =>
-      s.uses?.startsWith("dtolnay/rust-toolchain@")
-    )
-    expect(toolchain.with.toolchain).toBe(channel)
+    for (const job of [wf.jobs.rust, cacheWf.jobs.warm]) {
+      expect(uses(job, "dtolnay/rust-toolchain").with.toolchain).toBe(channel)
+    }
   })
 
   it("caches Cargo only in the Rust job", () => {
@@ -131,6 +196,57 @@ describe("ci.yml", () => {
 })
 
 const bash = spawnSync("bash", ["-c", "exit 0"]).status === 0
+
+describe("rust-cache.yml", () => {
+  const warm = cacheWf.jobs.warm
+  const rust = wf.jobs.rust
+
+  it("runs when the dependency build can change, weekly, and by hand", () => {
+    expect(cacheWf.on.push.branches).toEqual(["dev"])
+    expect(cacheWf.on.push.paths).toEqual(
+      expect.arrayContaining([
+        "backend/Cargo.lock",
+        "backend/Cargo.toml",
+        "rust-toolchain.toml",
+        ".github/workflows/rust-cache.yml",
+        ".github/workflows/ci.yml",
+      ])
+    )
+    expect(cacheWf.on.schedule).toHaveLength(1)
+    expect(cacheWf.on).toHaveProperty("workflow_dispatch")
+    expect(cacheWf.permissions).toEqual({ contents: "read" })
+  })
+
+  it("builds the same cache key as the Rust job in ci.yml", () => {
+    // rust-cache puts every CARGO*/RUST* variable into the key.
+    expect(cacheKeyEnv(warm)).toEqual(cacheKeyEnv(rust))
+    expect(warm["runs-on"]).toBe(rust["runs-on"])
+    const ours = uses(warm, "Swatinem/rust-cache")
+    const theirs = uses(rust, "Swatinem/rust-cache")
+    expect(ours.uses).toBe(theirs.uses)
+    expect(ours.with.workspaces).toBe(theirs.with.workspaces)
+    expect(ours.with["shared-key"]).toBe(theirs.with["shared-key"])
+    // The default (always save) is what makes this the dev cache's writer.
+    expect(ours.with["save-if"]).toBeUndefined()
+    const toolchain = (job) => uses(job, "dtolnay/rust-toolchain")
+    expect(toolchain(warm).uses).toBe(toolchain(rust).uses)
+    expect(toolchain(warm).with).toEqual(toolchain(rust).with)
+  })
+
+  it("builds clippy's checks and the test programs, unless the cache matched", () => {
+    const run = scripts(warm)
+    expect(run).toContain(
+      "cargo clippy --manifest-path backend/Cargo.toml --all-targets"
+    )
+    expect(run).toContain(
+      "cargo test --manifest-path backend/Cargo.toml --no-run"
+    )
+    for (const s of warm.steps.filter((s) => s.run)) {
+      expect(s.if, s.name).toBe("steps.cache.outputs.cache-hit != 'true'")
+    }
+    expect(uses(warm, "Swatinem/rust-cache").id).toBe("cache")
+  })
+})
 
 describe("the changes step", () => {
   const run = step(wf.jobs.changes, "Work out which checks to run").run

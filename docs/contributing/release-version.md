@@ -48,7 +48,7 @@ When `main` can't be merged into `dev` by itself (a conflict, or `dev` refused t
 Both workflows can be started by hand from the Actions tab (**Release candidate** or **Release → Run workflow**), on their own branch only:
 
 - **Re-run.** Leave the version empty. If the last run tagged the commit but didn't publish the release, it builds and publishes that version again. If the release already exists, or nothing new landed, it skips. **Re-run failed jobs** on a failed run works too.
-- **Override.** Type a version such as `1.0.0` to release that instead of the worked-out one. On `rc` it is the base (the run releases `1.0.0-rc.N`). It must be a plain `X.Y.Z` above the last release.
+- **Override.** Type a version such as `1.0.0` to release that instead of the worked-out one. On `rc` it is the base (the run releases `1.0.0-rc.N`), and the RCs after it stay on that base until it is released, so you only type it once. It must be a plain `X.Y.Z` above the last release.
 
 ### Branch protection
 

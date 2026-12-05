@@ -232,6 +232,25 @@ describe("planRelease on rc", () => {
     })
     expect(plan).toMatchObject({ action: "release", version: "1.0.0-rc.2" })
   })
+
+  it("keeps an overridden base for the next RCs", () => {
+    const plan = planRelease({
+      channel: "rc",
+      ...history({
+        allTags: ["v0.2.2", "v1.0.0-rc.1"],
+        log: {
+          "v1.0.0-rc.1": ["fix: b"],
+          "v0.2.2": ["feat: a", "chore(release): 1.0.0-rc.1", "fix: b"],
+        },
+      }),
+    })
+    // The commits alone would say 0.3.0; the RC before was overridden to 1.0.0.
+    expect(plan).toEqual({
+      action: "release",
+      version: "1.0.0-rc.2",
+      since: "v1.0.0-rc.1",
+    })
+  })
 })
 
 describe("planRelease on main", () => {

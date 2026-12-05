@@ -18,6 +18,8 @@
  *   (`!` or a `BREAKING CHANGE:` footer) the next minor below 1.0 and the next major from 1.0.
  * - `rc` releases `<base>-rc.N`, N one above the highest existing `v<base>-rc.N`.
  * - `stable` releases the base, normally the base of the newest RC tag on the merged commit.
+ * - Both keep the base of the newest merged RC since the last release when it is higher than
+ *   the commits say (it was overridden), so an override holds until it is released.
  * - Merge commits and the bot's own `chore(release): …` commits don't count, so there is
  *   nothing to release until real work lands after the last tag.
  */
@@ -261,16 +263,15 @@ export function planRelease({
           `Run the workflow by hand with a version override.`
       )
     }
-    // Normally main releases the base of the RC it merged; never less than the commits say.
+    // Keep the base of the newest RC since the last release when it is higher (an earlier
+    // override): later RCs stay on it and main releases it. Never less than the commits say.
     const rc = merged.find(
       (t) =>
         t.rc !== null &&
         (!lastStable || compareVersions(t.base, lastStable) > 0)
     )
     base =
-      channel === "stable" && rc && compareVersions(rc.base, fromCommits) > 0
-        ? rc.base
-        : fromCommits
+      rc && compareVersions(rc.base, fromCommits) > 0 ? rc.base : fromCommits
   }
 
   const all = releaseTags(allTags)

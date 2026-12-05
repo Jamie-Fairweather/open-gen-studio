@@ -52,8 +52,12 @@ jobs:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
           BASE: ${{ github.event.pull_request.base.sha }}
+        # Not piped into tee: the default shell has no pipefail, so a failing script
+        # would pass with empty outputs and skip both halves. `$(...)` fails the step.
         run: |
-          bun scripts/ci-changes.mjs --event "$EVENT" --ref "$REF" --base "$BASE" | tee -a "$GITHUB_OUTPUT"
+          decision=$(bun scripts/ci-changes.mjs --event "$EVENT" --ref "$REF" --base "$BASE")
+          echo "$decision"
+          echo "$decision" >> "$GITHUB_OUTPUT"
 
   # Cheap checks that cover every file, docs included, so they run every time:
   # Prettier, the app version check, and the tests that read the docs (links and

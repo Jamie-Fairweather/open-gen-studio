@@ -45,8 +45,11 @@ export const RULES = [
   // Line endings for every file.
   { pattern: ".gitattributes", groups: GROUPS },
 
-  // Docs: no build or test reads them. The doc-link and Blueprint-table tests do, and
-  // ci.yml runs those on every run.
+  // Release notes: Vitest reads them (release-manifest.test.mjs), and the release
+  // workflows need them.
+  { pattern: "docs/release-notes/**", groups: ["frontend"] },
+  // Other docs: no build or test reads them. The doc-link and Blueprint-table tests do,
+  // and ci.yml runs those on every run.
   { pattern: "**/*.md", groups: [] },
   { pattern: "docs/**", groups: [] },
   { pattern: "LICENSE", groups: [] },

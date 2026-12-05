@@ -78,7 +78,8 @@ describe("groupsFor", () => {
     ["README.md", []],
     ["frontend/lib/generated/README.md", []],
     ["docs/contributing/README.md", []],
-    ["docs/release-notes/0.3.0.md", []],
+    // release-manifest.test.mjs reads the real release notes.
+    ["docs/release-notes/0.3.0.md", ["frontend"]],
     ["LICENSE", []],
     ["preview1.png", []],
     ["branding/app-icon.svg", []],

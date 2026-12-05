@@ -5,7 +5,8 @@
  * gate that is green when jobs pass or are skipped and red when one fails.
  */
 import { spawnSync } from "node:child_process"
-import { readFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import { parse } from "yaml"
@@ -53,6 +54,9 @@ describe("ci.yml", () => {
       'bun scripts/ci-changes.mjs --event "$EVENT" --ref "$REF" --base "$BASE"'
     )
     expect(decide.run).toContain('"$GITHUB_OUTPUT"')
+    // Without pipefail (the default shell), a pipe would let a failing script pass
+    // with empty outputs, which skips both halves.
+    expect(decide.run).not.toMatch(/ci-changes\.mjs[^\n]*\|/)
     expect(Object.keys(changes.outputs).sort()).toEqual([
       "frontend",
       "ipc",
@@ -126,6 +130,51 @@ describe("ci.yml", () => {
   })
 })
 
+const bash = spawnSync("bash", ["-c", "exit 0"]).status === 0
+
+describe("the changes step", () => {
+  const run = step(wf.jobs.changes, "Work out which checks to run").run
+
+  /**
+   * Run the step the way GitHub does (`bash -e`, no pipefail) with `bun` standing in
+   * for the script; its exit code and what it wrote to `$GITHUB_OUTPUT`.
+   */
+  function runStep(fakeBun) {
+    const dir = mkdtempSync(join(tmpdir(), "ogs-ci-step-"))
+    try {
+      const output = join(dir, "output").replaceAll("\\", "/")
+      writeFileSync(output, "")
+      const { status } = spawnSync(
+        "bash",
+        ["-e", "-c", `bun() { ${fakeBun}; }\n${run}`],
+        {
+          env: { ...process.env, GITHUB_OUTPUT: output },
+          encoding: "utf8",
+        }
+      )
+      return { status, written: readFileSync(output, "utf8") }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  it.skipIf(!bash)("writes the script's decision to the outputs", () => {
+    expect(
+      runStep("printf 'rust=true\\nfrontend=false\\nipc=true\\nreason=x\\n'")
+    ).toEqual({
+      status: 0,
+      written: "rust=true\nfrontend=false\nipc=true\nreason=x\n",
+    })
+  })
+
+  it.skipIf(!bash)(
+    "fails when the script fails, instead of skipping both halves",
+    () => {
+      expect(runStep("echo boom >&2; return 1").status).not.toBe(0)
+    }
+  )
+})
+
 describe("the CI result gate", () => {
   const gate = wf.jobs.result
 
@@ -139,8 +188,6 @@ describe("the CI result gate", () => {
     )
     expect(gate.steps[0].env.RESULTS).toBe("${{ join(needs.*.result, ' ') }}")
   })
-
-  const bash = spawnSync("bash", ["-c", "exit 0"]).status === 0
 
   /** Run the gate's script with these job results; its exit code. */
   function runGate(results) {

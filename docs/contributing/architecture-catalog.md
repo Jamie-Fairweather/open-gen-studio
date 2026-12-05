@@ -1,12 +1,12 @@
 # Architecture catalog
 
-Checklist of ComfyUI graph families worth supporting as a `RecipeArch`, vs what Open Gen Studio already ships.
+Which model families (`RecipeArch`, "arch" in code) Open Gen Studio ships, what each one can do, and the families worth adding later.
 
 **Source of truth for shipped ids:** `RecipeArch` in [`backend/src/recipe/arch_id.rs`](../../backend/src/recipe/arch_id.rs) → `bun run ipc:types` → `RECIPE_ARCHES`.
 
 **How to add one:** [`adding-model-architectures.md`](./adding-model-architectures.md).
 
-**Scope:** `flowType: txt2img`, plus img2img (Vary) and inpaint / outpaint (a Vary with a painted mask or a grown canvas), which every arch runs from the same recipe, and ControlNet on the archs whose profile names a ControlNet family (SD 1.5, SDXL and its finetunes, Flux.1, Qwen Image, and Z-Image through its Fun ControlNet model patch), and a style reference on the archs whose profile names one (IP-Adapter on SD 1.5 and SDXL, Flux Redux or USO on Flux.1, the style reference LoRA on Krea 2). Edit and video need a new flow type, not just an arch id.
+**Scope:** every arch runs text-to-image, Vary (img2img) and inpaint / outpaint (a Vary with a painted mask or a grown canvas) from the same recipe. Edit, layout boxes, ControlNet and style references depend on the arch: each is a field of its row in `recipe::arch_profile` (`backend/src/recipe/profile.rs`), shown in [What each arch can do](#what-each-arch-can-do). Video needs a new flow type and pipeline, not just an arch id.
 
 Legend: ✅ supported · ☐ candidate · — covered by an existing arch (no separate id) · ⏸ blocked on new flow type
 
@@ -32,6 +32,33 @@ Legend: ✅ supported · ☐ candidate · — covered by an existing arch (no se
 | ✅  | `moss-image`     | `arch/moss_image.rs` (KSampler + SkipLayerGuidanceDiTSimple)                | `moss-image`                                                 |
 | ✅  | `ernie-image`    | `arch/ernie_image.rs` (KSampler, CLIP type flux2, Flux.2 VAE)               | `ernie-image`, `ernie-image-turbo`                           |
 | ✅  | `qwen-image-2.1` | `arch/qwen_image21.rs` (QwenImage21Cache + TextEncodeQwenImage21)           | `qwen-image-2-1` (research only)                             |
+
+## What each arch can do
+
+From each arch's profile row. Inpaint (`inpaint`) is on for every arch, so it has no column. Edit (`edit`) is how the arch changes a picture from words; "edit Blueprints only" means `edit_needs_edit_flow`, so only a Blueprint whose `flowType` is `edit` can do it. Layout (`layout`) is layout boxes. ControlNet (`controlnet`) names whose ControlNet models it runs. Style reference is `style_references`, the default first.
+
+| `arch`           | LoRAs (family)   | Negative | Edit                                       | Layout              | ControlNet                | Style reference     |
+| ---------------- | ---------------- | -------- | ------------------------------------------ | ------------------- | ------------------------- | ------------------- |
+| `z-image`        | ✅               | —        | —                                          | —                   | Fun model patch (Z-Image) | —                   |
+| `krea2`          | ✅               | —        | —                                          | —                   | —                         | Krea 2 style LoRA   |
+| `flux`           | ✅               | —        | —                                          | —                   | Flux.1                    | Flux Redux, USO     |
+| `flux2`          | ✅ (klein: none) | —        | `ReferenceLatent`                          | —                   | —                         | —                   |
+| `flux3`          | ✅               | —        | `ReferenceMultiLatent`                     | `Flux3LayoutPrompt` | —                         | —                   |
+| `ideogram4`      | ✅               | —        | —                                          | —                   | —                         | —                   |
+| `sdxl`           | ✅               | ✅       | —                                          | —                   | SDXL                      | IP-Adapter (SDXL)   |
+| `sd15`           | ✅               | ✅       | —                                          | —                   | SD 1.5                    | IP-Adapter (SD 1.5) |
+| `pony`           | ✅ (SDXL family) | ✅       | —                                          | —                   | SDXL                      | IP-Adapter (SDXL)   |
+| `illustrious`    | ✅ (SDXL family) | ✅       | —                                          | —                   | SDXL                      | IP-Adapter (SDXL)   |
+| `qwen-image`     | ✅               | ✅       | `QwenImageEditPlus` (edit Blueprints only) | —                   | Qwen Image                | —                   |
+| `sd3.5`          | ✅               | ✅       | —                                          | —                   | —                         | —                   |
+| `chroma`         | ✅               | ✅       | —                                          | —                   | —                         | —                   |
+| `moss-image`     | ✅               | ✅       | —                                          | —                   | —                         | —                   |
+| `ernie-image`    | ✅               | —        | —                                          | —                   | —                         | —                   |
+| `qwen-image-2.1` | ✅               | —        | —                                          | —                   | —                         | —                   |
+
+"Negative" is the `negative` capability new Creator Blueprints of the arch get; an Official Blueprint's manifest can still turn it on or off (ERNIE-Image base has one). How each edit, layout, ControlNet and style reference method is wired: [Adding a model architecture](./adding-model-architectures.md).
+
+## Archs without an Official Blueprint
 
 `sd15`, `sd3.5`, `illustrious` and Flux.1's Schnell variant (`fluxVariant: "schnell"`) no longer have an Official Blueprint (Stability has nothing newer coming; FLUX.2 [klein] 4B replaced Schnell; NoobAI's license bans commercial use of its images, so Animagine XL 4.0 on `sdxl` replaced it), but they stay supported: the SD 1.5 ControlNets and the SD 1.5 IP-Adapter need them, and so do Blueprints users make in the Creator (users' own Illustrious and NoobAI v-pred checkpoints run on `illustrious`). The Rust graph tests cover them through user-made test Blueprints in `backend/src/recipe/test_blueprints/`.
 
@@ -66,14 +93,20 @@ Arch aliases (`sd3` for `sd3.5`, see `RecipeArch::parse`) still load, but every 
 
 ---
 
+## Candidates (edit)
+
+The edit flow ships (Flux.2, FLUX 3 and Qwen Image edit through their profile's `edit`), so another edit model is a new arch or a new `EditMethod`, not a new flow type.
+
+|     | Model        | Notes                                                                                       |
+| --- | ------------ | ------------------------------------------------------------------------------------------- |
+| ☐   | Flux Kontext | Character-consistent editing on Flux.1; would add an `EditMethod` to `flux` or its own arch |
+
 ## Needs a new flow type (not just an arch)
 
-|     | Capability      | Notes                                                         |
-| --- | --------------- | ------------------------------------------------------------- |
-| ⏸   | Qwen-Image-Edit | Instruction / multi-image edit — needs edit / img2img flow    |
-| ⏸   | Flux Kontext    | Character-consistent editing — same                           |
-| ⏸   | Wan 2.1         | Dominant local **video** (1.3B ~8GB); new video pipeline + UI |
-| ⏸   | Hunyuan Video   | Quality leader for local video; heavier than Wan              |
+|     | Capability    | Notes                                                         |
+| --- | ------------- | ------------------------------------------------------------- |
+| ⏸   | Wan 2.1       | Dominant local **video** (1.3B ~8GB); new video pipeline + UI |
+| ⏸   | Hunyuan Video | Quality leader for local video; heavier than Wan              |
 
 ---
 
@@ -91,8 +124,8 @@ Niche or declining for a consumer recipe app — skip unless demand is clear.
 
 ## Suggested next product work
 
-1. Edit flows (Qwen Edit / Kontext) before more niche txt2img arches
+1. ControlNet for more archs where ComfyUI applies their ControlNet models (see the [roadmap](../ROADMAP.md))
 2. `wan` when video is an intentional product surface
 3. Heavier txt2img candidates (`hidream`, `hunyuan-image`) only if demand is clear
 
-Update this file when adding or retiring a `RecipeArch`. Keep the “Supported today” table aligned with `RecipeArch::ALL`.
+Update this file when adding or retiring a `RecipeArch`, or changing what a profile row can do. Keep the "Supported today" table aligned with `RecipeArch::ALL`.

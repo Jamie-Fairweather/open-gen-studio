@@ -1,4 +1,6 @@
-﻿# Helper LoRAs (Official)
+# LoRA packs: helper LoRAs and Mine packs
+
+The LoRA manifest format, for the two kinds of LoRA pack the app knows: **helper LoRAs** (the Official folders here) and **Mine packs** (the user's own, saved by the LoRA Creator into `loras/user/` in the library folder).
 
 The app ships **no LoRA packs to pick**. The LoRA picker lists only the user's own (Mine) packs, which they add in Creator → LoRA. The folders here are **helper LoRAs**: each one powers a feature of the Official Blueprints its `helperFor` names, and is offered in those Blueprints' LoRA panel only (never in the picker). Today that is `qwen-edit-lightning`, Qwen Image Edit 2511's 4-step Lightning LoRA.
 

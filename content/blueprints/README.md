@@ -1,6 +1,6 @@
-﻿# Official Blueprints (built into the app)
+# Official Blueprints (built into the app)
 
-Recipe packages that ship with the desktop build. Product background: [`docs/PLAN.md`](../../docs/PLAN.md).
+The Blueprints that ship with the desktop app, and the manifest format every Blueprint uses. How Blueprints fit into the app: [How the app is built](../../docs/contributing/architecture.md#blueprints). The user-facing list (with licenses) is in the root [`README.md`](../../README.md#official-blueprints).
 
 Adding a new `arch` (compiler + Creator + LoRAs + prompt tools): [`docs/contributing/adding-model-architectures.md`](../../docs/contributing/adding-model-architectures.md).
 
@@ -90,9 +90,11 @@ No `workflow.api.json`. No `controls[]`. At generate time the app compiles a Com
 
 `category` is the media the Blueprint makes: `image`, `video` or `audio` (`MediaCategory`; any case, and a missing or unknown value reads as `image`). It picks the studio tab that lists the Blueprint and the gallery tab its outputs land on. Only `image` Blueprints can generate for now: the app refuses to run a `video` or `audio` one.
 
-`flowType` is `txt2img` (the default), `img2img` or `inpaint`. Every `txt2img` Blueprint can also start from an image (Vary in the Studio), and repaint only part of it (Inpaint and outpaint, with a painted mask or a grown canvas); an `img2img` one always needs a start image, and an `inpaint` one (an inpaint checkpoint, say) a start image with a mask or an outpaint.
+`flowType` is `txt2img` (the default), `img2img`, `inpaint` or `edit` (`RecipeFlow`). Every `txt2img` Blueprint can also start from an image (Vary in the Studio), and repaint only part of it (Inpaint and outpaint, with a painted mask or a grown canvas); an `img2img` one always needs a start image, and an `inpaint` one (an inpaint checkpoint, say) a start image with a mask or an outpaint. An `edit` one (Qwen Image Edit 2511) always needs a picture to edit from words, and does nothing else.
 
 ControlNet needs no manifest field: a Blueprint takes a control image when its arch does (SD 1.5, SDXL, Pony, Illustrious, Flux.1, Qwen Image, Z-Image). An old `capabilities.controlnet` flag is ignored. A style reference is the same: SD 1.5, SDXL, Pony and Illustrious take one through IP-Adapter, Flux.1 through Flux Redux or USO, Krea 2 through its style reference LoRA.
+
+Edit ("change a picture with words") needs no manifest field either: a `txt2img` Blueprint offers Edit when its arch can edit (Flux.2 and FLUX 3), and Qwen Image, whose way of editing needs a model trained for it, edits only with `flowType: "edit"` Blueprints. Layout boxes are the same: FLUX 3 Blueprints take them. See [What each arch can do](../../docs/contributing/architecture-catalog.md#what-each-arch-can-do).
 
 ### `license` (required, Official only)
 

@@ -1,4 +1,4 @@
-﻿# Adding a model architecture
+# Adding a model architecture
 
 An **architecture** (`arch`) is a graph family the recipe compiler knows how to build at generate time - for example `z-image`, `flux`, or `sdxl`. Blueprints (recipes) pick an `arch`; the Rust compiler emits Comfy API JSON from that recipe plus live User Mode settings.
 
@@ -8,7 +8,7 @@ An **architecture** (`arch`) is a graph family the recipe compiler knows how to 
 
 **Best copy target:** `z-image` - compiler `backend/src/recipe/arch/z_image.rs`, profile row in `profile.rs`, official recipe `content/blueprints/z-image-turbo/`.
 
-Related: [`architecture-catalog.md`](./architecture-catalog.md) (shipped vs candidates), [`PLAN.md`](../PLAN.md), [`content/blueprints/README.md`](../../content/blueprints/README.md), [`content/loras/README.md`](../../content/loras/README.md).
+Related: [`architecture-catalog.md`](./architecture-catalog.md) (shipped vs candidates, and what each arch can do), [How the app is built](./architecture.md), [`content/blueprints/README.md`](../../content/blueprints/README.md), [`content/loras/README.md`](../../content/loras/README.md).
 
 ---
 
@@ -50,11 +50,11 @@ Layout boxes (`recipe/layout.rs`) place labelled things where the user drew them
 3. Add `backend/src/recipe/arch/<name>.rs` with `finish_recipe` (ControlNet + img2img + LoRA + upscale wiring).
 4. Register the module in `arch/mod.rs` and the match arm in `recipe/mod.rs`.
 5. Add the arch's row to `arch_defaults` in `defaults.rs` (size, steps, CFG or guidance, sampler/scheduler, USDU steps/denoise), taken from its official ComfyUI template.
-6. Add the arch's row to `arch_profile` in `profile.rs`: label, slots (roles the compiler looks up, default URLs), capabilities, `lora_family` (itself, unless its LoRAs are another arch's), `controlnet` (see above), `prompt_target`, flags, and the `tuning` values its compiler reads (`tuned_text` / `tuned_number`, never a hard-coded fallback). `profile::tests` compiles a Blueprint built from the row.
+6. Add the arch's row to `arch_profile` in `profile.rs`: label, slots (roles the compiler looks up, default URLs), capabilities, `lora_family` (itself, unless its LoRAs are another arch's), `controlnet`, `style_references`, `inpaint`, `edit` / `edit_needs_edit_flow` and `layout` (see above; start with none and `inpaint: true`), `prompt_target`, flags, and the `tuning` values its compiler reads (`tuned_text` / `tuned_number`, never a hard-coded fallback). `profile::tests` compiles a Blueprint built from the row.
 7. Upscale / refine: `upscale_tail.rs` reads the defaults row; update `frontend/components/workspace/refine-controls.tsx` if needed.
 8. Run **`bun run ipc:types`**: the new `RecipeArch` variant, `RECIPE_ARCHES`, `RECIPE_ARCH_DEFAULTS` and `RECIPE_ARCH_PROFILES` regenerate, and the Creator picks the arch up with no TypeScript edit.
 9. Prompt Tools: a new dialect only if no existing `PromptTarget` fits.
-10. Optional: official recipe + LoRA variants; update READMEs.
+10. Optional: an Official Blueprint (see section 4: it needs a `license`, and an `acceptance` on files the maker gates), plus its thumbnail; update the READMEs and tables.
 11. Add compile tests in `recipe/tests.rs`; an official Blueprint is also checked by `recipe/shipped_tests.rs`.
 
 **Minimum viable (generate works):** steps 2–6 + any user/official manifest with that `arch`.  
@@ -154,6 +154,11 @@ Only touch `frontend/lib/comfy-samplers.ts` if Comfy exposes a **new** sampler/s
 | `slots`                                        | Creator model rows; `role` must be what the compiler looks up                              |
 | `capabilities`                                 | Written into new Blueprints                                                                |
 | `lora_family`                                  | LoRA matching: archs with the same family share LoRAs (`loras_compatible`)                 |
+| `controlnet`                                   | Whose ControlNet models it runs and how (`ControlNetMethod`); `None` hides ControlNet      |
+| `style_references`                             | Style reference methods, default first; empty hides the style reference                    |
+| `inpaint`                                      | `false` hides Inpaint and outpaint and makes the compiler refuse them                      |
+| `edit`, `edit_needs_edit_flow`                 | How it edits from words (`EditMethod`), and whether only `flowType: edit` Blueprints can   |
+| `layout`                                       | How it reads layout boxes (`LayoutMethod`); `None` hides the Layout button                 |
 | `prompt_target`                                | Prompt Tools "Auto"                                                                        |
 | `named_scheduler`, `clip_skip`, `v_prediction` | Studio Scheduler control; checkpoint graph nodes                                           |
 | `tuning`                                       | Arch settings (`clipType`, `auraShift`, …): compiler fallback, written into new Blueprints |
@@ -188,7 +193,14 @@ thumbnail.png    # optional
 
 Folders starting with `_` are ignored (e.g. `_example`). Resources are already bundled via `backend/tauri.conf.json`.
 
-Update the supported-`arch` table in [`content/blueprints/README.md`](../../content/blueprints/README.md).
+An Official manifest also needs what `cargo test` checks for every shipped Blueprint (all in [`content/blueprints/README.md`](../../content/blueprints/README.md)):
+
+- a `license` (name, https link, `commercialUse`, one plain line of terms);
+- an `acceptance` on every file whose maker gates it on Hugging Face (never `"gated": true`), checked in the maker's repo even when the file comes from a mirror;
+- a `sha256` on every download, and Hugging Face links that name a commit (`bun scripts/pin-hashes.mjs` fills both in);
+- optional smaller files for some GPUs under `alternatives`.
+
+The safety checks apply to every Official Blueprint with nothing to set. Then update the supported-`arch` table and the "Packs today" table in `content/blueprints/README.md`, the Official Blueprints table in the root `README.md` (a Vitest check compares both with the manifests), the [architecture catalog](./architecture-catalog.md), and add a prompt to [`blueprint-thumbnail-prompts.md`](../blueprint-thumbnail-prompts.md).
 
 ---
 
@@ -234,7 +246,7 @@ If the arch needs a **new dialect**, add a `PromptTarget` variant + `#[derive(Ty
 
 **`backend/src/recipe/shipped_tests.rs`** compiles every `content/blueprints/*/manifest.json` as the Studio opens it, with a two-LoRA stack, and with each upscaler (SR, Ultimate SD Upscale, SUPIR, SeedVR2), and checks each graph with `graph_check.rs`: every link must point at an existing node and output of the right type, and every node must feed the `SaveImage`. It also fails when an arch has no shipped Blueprint. So once your arch has an official Blueprint it is covered. If the compiler emits a node class the check doesn't know, add its outputs and link inputs to `node_spec` in `graph_check.rs`.
 
-Keep README / PLAN tables in sync. No database migration - recipes and LoRA packs are files.
+Keep the README tables and the [architecture catalog](./architecture-catalog.md) in sync. No database migration - recipes and LoRA packs are files.
 
 ---
 

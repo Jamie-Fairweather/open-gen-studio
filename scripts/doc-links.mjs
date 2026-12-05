@@ -11,10 +11,28 @@ import { existsSync, readFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 
 /**
- * Markdown files whose links are frozen at an old commit on purpose. The full audit cites
- * code as it was when the audit ran, so its links break as the code moves on.
+ * Folders of Markdown files whose links are frozen at an old commit on purpose. An audit
+ * cites code as it was when the audit ran, so its links break as the code moves on.
  */
 export const SNAPSHOT_DOCS = ["docs/audit/"]
+
+/**
+ * Current docs inside a snapshot folder, checked like any other doc: the index that lists
+ * the snapshots links to live pages, which can move.
+ */
+export const SNAPSHOT_INDEXES = ["docs/audit/README.md"]
+
+/**
+ * Whether a doc's links are skipped because it is a dated snapshot.
+ * @param {string} file Repo-relative path with forward slashes.
+ * @returns {boolean}
+ */
+export function isSnapshotDoc(file) {
+  return (
+    SNAPSHOT_DOCS.some((dir) => file.startsWith(dir)) &&
+    !SNAPSHOT_INDEXES.includes(file)
+  )
+}
 
 /**
  * Relative link targets in a Markdown text, in order, with their 1-based line numbers.
@@ -94,7 +112,8 @@ export function brokenLinks(
 }
 
 /**
- * Tracked Markdown files to check: everything git knows except snapshot docs.
+ * Tracked Markdown files to check: everything git knows except snapshot docs (their
+ * index is still checked).
  * @param {string} root Repo root.
  * @returns {string[]}
  */
@@ -105,5 +124,5 @@ export function trackedDocs(root) {
   })
     .split("\0")
     .filter(Boolean)
-    .filter((file) => !SNAPSHOT_DOCS.some((dir) => file.startsWith(dir)))
+    .filter((file) => !isSnapshotDoc(file))
 }

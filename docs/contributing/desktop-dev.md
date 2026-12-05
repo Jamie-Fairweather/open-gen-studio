@@ -1,17 +1,43 @@
 # Desktop development
 
-How to run and debug the Tauri + Next desktop app locally.
+How to set up your PC, then run and debug the Tauri + Next desktop app locally.
+
+## Set up your PC
+
+The app only runs on Windows (10 version 2004 or newer, or 11), so develop on Windows. You need:
+
+- **[Bun](https://bun.sh)**, the package manager and script runner. CI uses Bun 1.4.5 (`.github/workflows/ci.yml`); use that or newer.
+- **Rust** (stable) through [rustup](https://rustup.rs), with `clippy` and `rustfmt` (`rustup component add clippy rustfmt`).
+- **Tauri's Windows prerequisites**: the Microsoft C++ Build Tools ("Desktop development with C++") and WebView2, which Windows 10 and 11 usually already have. See [Tauri's prerequisites](https://v2.tauri.app/start/prerequisites/).
+- **Git.**
+- For real generation, a GPU ComfyUI can run (see [GPU support](./gpu-support.md)). UI work doesn't need one.
+
+Then, in the repo:
+
+```bash
+bun install              # also installs the husky git hooks
+```
+
+**Several checkouts? Share one Cargo target folder.** Each clone or git worktree builds every Rust dependency into its own `backend/target` (several GB, and a long first build). Point them all at one folder instead, for example in PowerShell:
+
+```powershell
+$env:CARGO_TARGET_DIR = "$env:USERPROFILE\.cache\ogs-cargo-target"
+$env:CARGO_INCREMENTAL = "0"
+```
+
+Set it for every `cargo` and `bun run` command that builds Rust (`desktop`, `check`, `test:rust`, `ipc:types`…), or once in your user environment. Cargo locks the folder, so two builds at once wait for each other rather than clash. Turning incremental builds off keeps the shared folder from growing with every checkout's half-built crates. Agent worktrees under `.claude/` are gitignored.
 
 ## Start
 
 ```bash
-bun install
 bun run desktop          # Tauri shell + Next on http://localhost:3000
 ```
 
-`desktop` is the normal day-to-day path: Rust host (downloads, SQLite, Comfy supervision, IPC) plus the React UI. Primary supported path today is **Windows + NVIDIA** (official ComfyUI Windows Portable).
+`desktop` is the normal day-to-day path: Rust host (downloads, SQLite, Comfy supervision, IPC) plus the React UI. The main supported path is **Windows + NVIDIA** (official ComfyUI Windows Portable). `bun run dev` serves only the frontend in a browser, for UI work without the host.
 
 **Dev builds optimise dependencies.** `backend/Cargo.toml` sets `[profile.dev.package."*"] opt-level = 3`, so every dependency is built optimised in dev builds and tests too, while the app crate itself keeps the dev default and still rebuilds quickly. Without it, LZMA decoding and SHA-256 run 20–50x slower in `tauri dev`: checking the 2 GB ComfyUI archive took about a minute, Extract took hours and checking a 12 GB model after its download about 5 minutes. The cost is a longer first dev build (and one after `cargo clean` or a dependency update), since the dependencies are compiled with optimisations once.
+
+**Dev builds don't check overflow in the 7z decoder.** The same file turns `overflow-checks` off for `lzma-rust2` and `sevenz-rust2`. Their port of 7-Zip's C code relies on 32-bit counters wrapping, and the ComfyUI v0.46.0 portable unpacks to more than 4 GiB, so a dev build panicked mid-Extract ("attempt to add with overflow"). Release builds never check overflow, so dev now behaves like release.
 
 ## When to use which gate
 
@@ -21,11 +47,12 @@ bun run desktop          # Tauri shell + Next on http://localhost:3000
 | `bun run test`          | Vitest: frontend helpers, hooks and components, plus `scripts/` tests and doc links |
 | `bun run test:coverage` | Same suite + V8 coverage report (`coverage/index.html`); fails below the floor      |
 | `bun run format:check`  | Prettier `--check` on the repo and `cargo fmt --check`; `bun run format` fixes both |
+| `bun run test:rust`     | Every backend Rust test (`cargo test`); add a filter after `--`, e.g. `-- recipe::` |
 | `bun run check:full`    | `check` + all Rust tests (`cargo test`) + Vitest with the coverage floor            |
 | `bun run ipc:types`     | After changing Specta/IPC types in Rust: regenerates and formats the bindings       |
 | `bun run ipc:check`     | Fail if generated bindings drifted without a regen                                  |
 
-**Coverage:** `bun run test:coverage` reports V8 coverage for app frontend (excludes generated bindings, `components/ui`, `.next`, config/d.ts, test helpers, re-export barrels). Open `coverage/index.html`. `vitest.config.ts` sets a floor (`coverage.thresholds`) just under today's numbers, so `test:coverage` and `check:full` fail when coverage drops (the floor is for the whole suite, so a run filtered to a few files falls below it). It is a floor against losing tests, not a target to climb: raise it only when coverage has grown for real. Use the report to find untested behaviour: each test checks one thing a user or caller relies on and is named for it, drives real components rather than stand-ins that call a prop, and asserts the result. Don't add a test only to reach a line.
+**Coverage:** `bun run test:coverage` reports V8 coverage for app frontend (excludes generated bindings, `components/ui`, `.next`, config/d.ts, test helpers, re-export barrels). Open `coverage/index.html`. `vitest.config.ts` sets a floor (`coverage.thresholds`: 97% of lines, 96% of statements, 93.5% of branches, 92.5% of functions) about half a point under the suite's numbers when it was set, so `test:coverage` and `check:full` fail when coverage drops (the floor is for the whole suite, so a run filtered to a few files falls below it). It is a floor against losing tests, not a target to climb: raise it only when coverage has grown for real. Use the report to find untested behaviour: each test checks one thing a user or caller relies on and is named for it, drives real components rather than stand-ins that call a prop, and asserts the result. Don't add a test only to reach a line.
 
 Pre-commit (husky) runs `typecheck`, then lint-staged on staged files only (ESLint `--fix` on staged `frontend` JS/TS files, Prettier, `cargo fmt` on staged Rust) and adds their fixes to the commit. Commit messages go through commitlint. CI runs the full gates on every PR (see [Quality gates](./README.md#quality-gates)).
 
@@ -64,5 +91,6 @@ That re-opens first-run and lands on Hardware even when RAM/VRAM are fine. **Con
 ## Related
 
 - [Coding standards](./coding-standards.md) — IPC: Rust → Specta → TypeScript
+- [How the app is built](./architecture.md) — host, UI, data planes, ComfyUI runtime
 - [Architecture catalog](./architecture-catalog.md) — shipped vs candidate arches
 - [Contributing index](./README.md) — full guide list + quality gates

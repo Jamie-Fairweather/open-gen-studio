@@ -1,4 +1,4 @@
-﻿# Coding standards
+# Coding standards
 
 Conventions for this repo. Prefer small diffs that match existing style; this doc only covers house rules that are easy to miss.
 
@@ -37,7 +37,7 @@ Related: [Contributing guides](./README.md), [Adding a model architecture](./add
 - Manifests on disk may still store free-form strings (e.g. `"arch": "flux"`); parse into the enum at the boundary (`RecipeArch::parse`).
 - Do not commit hand-edits to `frontend/lib/generated/bindings.ts`.
 - `serde_json::Value` / open maps: mark with `#[specta(type = specta_typescript::Any)]` or use `JsonValue` / `JsonMap` - Specta will stack-overflow if it tries to inline recursive `Value`.
-- Specta is pinned to **2.0.0-rc.25** (+ tauri-specta) - when stable v2 ships, follow [Dev notes: Specta stable v2](./dev-notes-specta-v2.md).
+- Specta, tauri-specta, `specta-serde` and `specta-typescript` are pinned to exact release-candidate versions in `backend/Cargo.toml` (`=2.0.0-rc.25` and `=0.0.12`). Newer RCs exist; there is no stable 2.0 yet. Bump all four together, run `bun run ipc:types`, read the `bindings.ts` diff for shape changes, then `bun run typecheck` and try a few commands in the app. Specta stack-overflows on a recursive `serde_json::Value` it tries to inline, which is why the `Any` rule above exists.
 
 ### Adding a field or enum variant
 
@@ -90,5 +90,7 @@ bun run ipc:check   # after IPC/DTO changes - fail if generated bindings drift
 
 ## Docs
 
-- Contributor how-tos under `docs/contributing/`.
-- Product/design background under `docs/PLAN.md` - update when arch lists or IPC conventions change.
+- Contributor how-tos live under `docs/contributing/`; the big picture is [How the app is built](./architecture.md). Product words follow [`CONTEXT.md`](../../CONTEXT.md), product intent [`PRODUCT.md`](../../PRODUCT.md), the visual system [`DESIGN.md`](../../DESIGN.md). What's next goes in [`docs/ROADMAP.md`](../ROADMAP.md), and leaves it once it ships.
+- Change the docs in the same PR as the code they describe: a new model family updates the [architecture catalog](./architecture-catalog.md) and [`content/blueprints/README.md`](../../content/blueprints/README.md); a new or retired Official Blueprint updates both Blueprint tables (the README's and the manifest guide's), which a Vitest check compares with the manifests.
+- Write docs in plain words and short sentences, and explain a technical term the first time it appears. Don't invent features, numbers or benchmarks.
+- `docs/audit/` and `docs/release-notes/` are dated history: don't rewrite them.

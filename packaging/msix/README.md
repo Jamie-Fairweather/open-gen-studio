@@ -74,10 +74,12 @@ internet:
    (`backend/resources/vc140/`) next to portable `python.exe` (MSIX/clean VMs
    cannot rely on System32 alone), then `ensurepip` / get-pip if pip is
    missing. It installs no packages: the ComfyUI runtime is only ComfyUI.
-2. **Optional packs** (SUPIR, Ultimate SD Upscale, Prompt Tools) are not part
-   of first run. Each installs through its own row when first needed: its
-   custom node via **GitHub codeload zip** + `.oga_node_pin` marker (`git` only
-   as fallback), then its own pip requirements.
+2. **Optional extras** are not part of first run. The managed custom nodes
+   (Ultimate SD Upscale, the ControlNet preprocessors, IP-Adapter) each
+   install when a feature first needs them: the node via **GitHub codeload
+   zip** + `.oga_node_pin` marker (`git` only as fallback), then the pip
+   packages it names. SUPIR, SeedVR2 and Prompt Tools run on ComfyUI core
+   nodes, so they only download their models.
 3. **Long paths** — MSIX AppData under `Packages\…\LocalCache\…` exceeds
    Windows MAX_PATH for pip (junctions are not enough — Python resolves them).
    Default library root is `%USERPROFILE%\Open Gen Studio`. If the library
@@ -87,7 +89,8 @@ internet:
    Reinstall deletes that folder (and the old shared `.ogs\cui`) and unpacks fresh.
 
 Before Store resubmit, sideload the MSIX on a **clean VM without git** and
-confirm first-run completes, then install SUPIR and Prompt Tools from their rows.
+confirm first-run completes, then run Ultimate SD Upscale (Refine) once and
+install Prompt Tools from the Tools screen.
 
 ## Local sideload test (optional)
 
@@ -119,7 +122,7 @@ Add-AppxPackage packaging\msix\out\OpenGenStudio_*_x64.msix
 
 To install it on another test PC, follow [docs/local-sign.md](../../docs/local-sign.md). It trusts the certificate for app packages only (Trusted People), never as a root authority.
 
-A pre-release app version (e.g. `0.3.0-beta.2`) can be packed this way, as MSIX `0.3.0.2`.
+A pre-release app version (e.g. `0.3.0-rc.2`) can be packed this way, as MSIX `0.3.0.2`.
 
 ## Also available
 

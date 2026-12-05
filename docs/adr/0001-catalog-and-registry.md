@@ -4,4 +4,4 @@ PLAN used Registry for the Official/My picker and called an install a Preset. Th
 
 A Catalog row is **Not installed** or **Installed** — not grouped by origin. Origin is a pill: **Official**, **Mine**, or **Registry**. Registry items get **Save to catalog** or **Save & install**. Preset, Projects, Resources, and Available are not product words.
 
-We kept `recipe/`, `RecipeArch`, and `libraries/` as development names. Product copy does not say recipe.
+We kept `recipe/` and `RecipeArch` as development names. Product copy does not say recipe. (`frontend/components/libraries/` was kept too at first; it has since been renamed `frontend/components/catalog/`.)

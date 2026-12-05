@@ -642,9 +642,16 @@ export type ArchProfile = {
    *  How the graph edits a picture from the prompt's words ("make the sky purple"), or
    *  `None` when it can't: an edit job on such an arch is refused, and the Studio offers
    *  no Edit mode. Flux.2 adds the picture to its conditioning (`ReferenceLatent`), FLUX 3
-   *  to both conditionings and the latent it samples from (`ReferenceMultiLatent`).
+   *  to both conditionings and the latent it samples from (`ReferenceMultiLatent`), Qwen
+   *  Image re-encodes the prompt with the picture (`TextEncodeQwenImageEditPlus`).
    */
   edit: EditMethod | null
+  /**
+   *  Only Blueprints made to edit (`flowType` `edit`) can edit: the arch's way of editing
+   *  needs a model trained for it. Qwen-Image-Edit 2511 is one; Qwen Image 2512, a
+   *  text-to-image model of the same arch, is not, so its Blueprints offer no Edit mode.
+   */
+  editNeedsEditFlow: boolean
   /**  Prompt dialect Prompt Tools write for this arch on "Auto". */
   promptTarget: PromptTarget
   /**
@@ -1335,6 +1342,16 @@ export type EditMethod =
    *  `image_flux3_klein_distilled_image_edit` template). Needs a `KSampler` graph.
    */
   | "referenceMultiLatent"
+  /**
+   *  Qwen-Image-Edit: `FluxKontextImageScale` scales the picture to the Kontext size
+   *  nearest its shape; core `TextEncodeQwenImageEditPlus` re-encodes the prompt and the
+   *  negative with it (as a vision input and a reference latent), each through
+   *  `FluxKontextMultiReferenceLatentMethod` ("index_timestep_zero"); the sampler starts
+   *  from the scaled picture's latent at full denoise, with `CFGNorm` on its model
+   *  (Comfy-Org's `image_qwen_image_edit_2511` template). Needs a `KSampler` graph whose
+   *  prompt is a `CLIPTextEncode`.
+   */
+  | "qwenImageEditPlus"
 
 /**
  *  How to queue a managed download. There is deliberately no "wait until done" option: a
@@ -3051,6 +3068,7 @@ export const RECIPE_ARCH_PROFILES = {
     styleReferences: [],
     inpaint: true,
     edit: null,
+    editNeedsEditFlow: false,
     promptTarget: "zImageKrea",
     namedScheduler: true,
     clipSkip: false,
@@ -3108,6 +3126,7 @@ export const RECIPE_ARCH_PROFILES = {
     styleReferences: ["krea2StyleLora"],
     inpaint: true,
     edit: null,
+    editNeedsEditFlow: false,
     promptTarget: "zImageKrea",
     namedScheduler: true,
     clipSkip: false,
@@ -3174,6 +3193,7 @@ export const RECIPE_ARCH_PROFILES = {
     styleReferences: ["fluxRedux", "fluxUso"],
     inpaint: true,
     edit: null,
+    editNeedsEditFlow: false,
     promptTarget: "flux",
     namedScheduler: true,
     clipSkip: false,
@@ -3242,6 +3262,7 @@ export const RECIPE_ARCH_PROFILES = {
     styleReferences: [],
     inpaint: true,
     edit: "referenceLatent",
+    editNeedsEditFlow: false,
     promptTarget: "flux",
     namedScheduler: false,
     clipSkip: false,
@@ -3338,6 +3359,7 @@ export const RECIPE_ARCH_PROFILES = {
     styleReferences: [],
     inpaint: true,
     edit: "referenceMultiLatent",
+    editNeedsEditFlow: false,
     promptTarget: "flux",
     namedScheduler: true,
     clipSkip: false,
@@ -3405,6 +3427,7 @@ export const RECIPE_ARCH_PROFILES = {
     styleReferences: [],
     inpaint: true,
     edit: null,
+    editNeedsEditFlow: false,
     promptTarget: "ideogram",
     namedScheduler: false,
     clipSkip: false,
@@ -3452,6 +3475,7 @@ export const RECIPE_ARCH_PROFILES = {
     styleReferences: ["ipAdapterSdxl"],
     inpaint: true,
     edit: null,
+    editNeedsEditFlow: false,
     promptTarget: "stableDiffusion",
     namedScheduler: true,
     clipSkip: false,
@@ -3499,6 +3523,7 @@ export const RECIPE_ARCH_PROFILES = {
     styleReferences: ["ipAdapterSd15"],
     inpaint: true,
     edit: null,
+    editNeedsEditFlow: false,
     promptTarget: "stableDiffusion",
     namedScheduler: true,
     clipSkip: false,
@@ -3548,6 +3573,7 @@ export const RECIPE_ARCH_PROFILES = {
     styleReferences: ["ipAdapterSdxl"],
     inpaint: true,
     edit: null,
+    editNeedsEditFlow: false,
     promptTarget: "stableDiffusion",
     namedScheduler: true,
     clipSkip: true,
@@ -3605,7 +3631,8 @@ export const RECIPE_ARCH_PROFILES = {
     controlnet: { family: "qwen-image", method: "applyAdvanced" },
     styleReferences: [],
     inpaint: true,
-    edit: null,
+    edit: "qwenImageEditPlus",
+    editNeedsEditFlow: true,
     promptTarget: "qwenImage",
     namedScheduler: true,
     clipSkip: false,
@@ -3653,6 +3680,7 @@ export const RECIPE_ARCH_PROFILES = {
     styleReferences: ["ipAdapterSdxl"],
     inpaint: true,
     edit: null,
+    editNeedsEditFlow: false,
     promptTarget: "stableDiffusion",
     namedScheduler: true,
     clipSkip: true,
@@ -3721,6 +3749,7 @@ export const RECIPE_ARCH_PROFILES = {
     styleReferences: [],
     inpaint: true,
     edit: null,
+    editNeedsEditFlow: false,
     promptTarget: "stableDiffusion",
     namedScheduler: true,
     clipSkip: false,
@@ -3778,6 +3807,7 @@ export const RECIPE_ARCH_PROFILES = {
     styleReferences: [],
     inpaint: true,
     edit: null,
+    editNeedsEditFlow: false,
     promptTarget: "flux",
     namedScheduler: true,
     clipSkip: false,

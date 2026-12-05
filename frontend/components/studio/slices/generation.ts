@@ -129,7 +129,7 @@ export type GenerationSlice = {
   setVaryStrength: (strength: number) => void
   /**
    * Edit mode: the start image is changed as the prompt says ("make the sky
-   * purple") instead of varied. Only a Blueprint whose arch edits uses it
+   * purple") instead of varied. Only a Blueprint that can edit uses it
    * (`editSupported`); on any other the image is varied. Saved with the session.
    */
   editMode: boolean

@@ -78,6 +78,7 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         | "ModelSamplingFlux"
         | "ModelSamplingSD3"
         | "CFGOverride"
+        | "CFGNorm"
         | "DifferentialDiffusion"
         | "LoraLoaderModelOnly" => spec(&[MODEL], &[("model", MODEL)]),
         // `image_negative` and `attn_mask` are optional; the compiler wires neither.
@@ -118,9 +119,9 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         "ConditioningZeroOut" | "FluxGuidance" | "FluxKontextMultiReferenceLatentMethod" => {
             spec(&[CONDITIONING], &[("conditioning", CONDITIONING)])
         }
-        // The prompt read with up to three pictures (Krea 2's style reference wires one).
-        // `vae` is optional in ComfyUI (without it the pictures add no reference latent); a
-        // style reference always wires it.
+        // The prompt read with up to three pictures (Krea 2's style reference and a Qwen Image
+        // edit wire one). `vae` is optional in ComfyUI (without it the pictures add no
+        // reference latent); both always wire it.
         "TextEncodeQwenImageEditPlus" => Some(NodeSpec {
             outputs: &[CONDITIONING],
             links: &[("clip", CLIP), ("vae", VAE), ("image1", IMAGE)],
@@ -244,6 +245,7 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         "ImageScale"
         | "ImageScaleBy"
         | "ImageScaleToTotalPixels"
+        | "FluxKontextImageScale"
         | "ImageCrop"
         | "ImageBlur"
         | "Canny" => spec(&[IMAGE], &[("image", IMAGE)]),

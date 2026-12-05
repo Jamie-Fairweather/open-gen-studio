@@ -24,6 +24,7 @@ Shipped vs candidate arches: [`docs/contributing/architecture-catalog.md`](../..
 | `pony-v6`              | `pony`       | Clip skip 2                                  |
 | `qwen-image`           | `qwen-image` | Qwen-Image-2512, text-in-image               |
 | `qwen-image-2512-fast` | `qwen-image` | 2512 + Lightning merged, 4-step, CFG 1       |
+| `qwen-image-edit-2511` | `qwen-image` | Edit only (`flowType` edit); 2512's TE + VAE |
 | `chroma`               | `chroma`     | Chroma1-HD (fp8), real negatives             |
 
 Retired: `qwen-image-distill`, `sd15`, `sd35-large`, `sd35-large-turbo`, `flux-schnell` and `noobai-vpred` (its license bans commercial use of the model and of its images; Animagine XL 4.0 replaced it). Their arches (and Flux.1's `fluxVariant: "schnell"`) still work for Blueprints made in the Creator (`illustrious` for users' own Illustrious and NoobAI v-pred checkpoints) and for the SD 1.5 / SD 3.5 ControlNets. Their downloads show in Settings → Storage as unused model files, except files another Blueprint still uses, and gallery images made with them keep their settings.

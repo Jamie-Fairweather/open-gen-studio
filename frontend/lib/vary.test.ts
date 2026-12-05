@@ -98,6 +98,43 @@ describe("Edit mode", () => {
     )
   })
 
+  it("is offered on Qwen Image only for a Blueprint made to edit", () => {
+    // Qwen Image 2512 is no edit model; Qwen Image Edit 2511 (flowType edit) is.
+    expect(editSupported("qwen-image", "edit")).toBe(true)
+    expect(editSupported("qwen-image", " edit ")).toBe(true)
+    for (const flow of ["txt2img", "img2img", "", null, undefined]) {
+      expect(editSupported("qwen-image", flow)).toBe(false)
+    }
+    // Flux.2 edits with any of its Blueprints.
+    expect(editSupported("flux2", "txt2img")).toBe(true)
+    expect(editSupported("flux2", "edit")).toBe(true)
+    // Edit mode left on from a Flux.2 Blueprint varies on Qwen Image 2512...
+    expect(
+      editsStartImage({
+        editMode: true,
+        activeArch: "qwen-image",
+        flowType: "txt2img",
+      })
+    ).toBe(false)
+    // ...and the edit Blueprint always edits.
+    expect(
+      editsStartImage({
+        editMode: false,
+        activeArch: "qwen-image",
+        flowType: "edit",
+      })
+    ).toBe(true)
+    expect(
+      varyRequest({
+        startImage: picture,
+        varyStrength: 0.4,
+        studioTab: "image",
+        activeArch: "qwen-image",
+        activeDetail: { flowType: "edit" },
+      })
+    ).toEqual({ path: picture.path, edit: true, sourceId: "g1" })
+  })
+
   it("sends the picture to edit, with no strength, mask or outpaint", () => {
     expect(
       varyRequest({

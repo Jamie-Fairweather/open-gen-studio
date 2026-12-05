@@ -149,8 +149,13 @@ pub struct ArchProfile {
     /// How the graph edits a picture from the prompt's words ("make the sky purple"), or
     /// `None` when it can't: an edit job on such an arch is refused, and the Studio offers
     /// no Edit mode. Flux.2 adds the picture to its conditioning (`ReferenceLatent`), FLUX 3
-    /// to both conditionings and the latent it samples from (`ReferenceMultiLatent`).
+    /// to both conditionings and the latent it samples from (`ReferenceMultiLatent`), Qwen
+    /// Image re-encodes the prompt with the picture (`TextEncodeQwenImageEditPlus`).
     pub edit: Option<EditMethod>,
+    /// Only Blueprints made to edit (`flowType` `edit`) can edit: the arch's way of editing
+    /// needs a model trained for it. Qwen-Image-Edit 2511 is one; Qwen Image 2512, a
+    /// text-to-image model of the same arch, is not, so its Blueprints offer no Edit mode.
+    pub edit_needs_edit_flow: bool,
     /// Prompt dialect Prompt Tools write for this arch on "Auto".
     pub prompt_target: PromptTarget,
     /// The graph samples with a named ComfyUI scheduler (`KSampler`'s `scheduler`).
@@ -342,6 +347,7 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
         // `recipe::inpaint`), so every arch inpaints unless its row says otherwise.
         inpaint: true,
         edit: None,
+        edit_needs_edit_flow: false,
         prompt_target: PromptTarget::StableDiffusion,
         named_scheduler: true,
         clip_skip: false,
@@ -544,6 +550,9 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
                 vae("VAE", QWEN_VAE),
             ] },
             controlnet: applies_advanced(RecipeArch::QwenImage),
+            // Qwen-Image-Edit 2511 edits; Qwen Image 2512 can't, so only edit Blueprints do.
+            edit: Some(EditMethod::QwenImageEditPlus),
+            edit_needs_edit_flow: true,
             prompt_target: PromptTarget::QwenImage,
             tuning: ArchTuning {
                 clip_type: Some("qwen_image"),
@@ -825,19 +834,29 @@ mod tests {
     }
 
     #[test]
-    fn only_flux2_and_flux3_edit_for_now() {
+    fn only_flux2_flux3_and_qwen_image_edit_for_now() {
         for arch in RecipeArch::ALL {
             let want = match arch {
                 RecipeArch::Flux2 => Some(EditMethod::ReferenceLatent),
                 RecipeArch::Flux3 => Some(EditMethod::ReferenceMultiLatent),
+                RecipeArch::QwenImage => Some(EditMethod::QwenImageEditPlus),
                 _ => None,
             };
-            assert_eq!(arch_profile(*arch).edit, want, "{arch}");
+            let profile = arch_profile(*arch);
+            assert_eq!(profile.edit, want, "{arch}");
+            // Only Qwen Image's text-to-image models can't edit: its edit model can.
+            assert_eq!(
+                profile.edit_needs_edit_flow,
+                *arch == RecipeArch::QwenImage,
+                "{arch}"
+            );
         }
         let ts = typescript_profiles_const();
         assert!(ts.contains("\"edit\":\"referenceLatent\""), "{ts}");
         assert!(ts.contains("\"edit\":\"referenceMultiLatent\""), "{ts}");
+        assert!(ts.contains("\"edit\":\"qwenImageEditPlus\""), "{ts}");
         assert!(ts.contains("\"edit\":null"), "{ts}");
+        assert!(ts.contains("\"editNeedsEditFlow\":true"), "{ts}");
     }
 
     #[test]

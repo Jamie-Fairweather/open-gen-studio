@@ -7,7 +7,9 @@
 //! reference is a fact of its profile ([`super::ArchProfile::edit`]); archs without one
 //! refuse an edit job. The Studio sends the source as a Vary start image with `edit` set
 //! ([`super::Img2ImgRequest::edit`]), so it is picked, staged into ComfyUI and recorded on
-//! the new image the same way.
+//! the new image the same way. Some archs edit only with a model trained to
+//! ([`super::ArchProfile::edit_needs_edit_flow`]): there only an edit Blueprint (`flowType`
+//! `edit`) edits.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -16,7 +18,7 @@ use std::collections::HashMap;
 
 use super::controlnet::read_controlnet;
 use super::graph::{is_linked, link_from_input};
-use super::img2img::{read_img2img, staged_size, staged_start_image};
+use super::img2img::{read_img2img, staged_size, staged_start_image, RecipeFlow};
 use super::inpaint::{insert_node, Link};
 use super::upscale_tail::{RecipeWiring, UsduSampling};
 use super::ArchProfile;
@@ -36,15 +38,31 @@ pub enum EditMethod {
     /// times zero), so the new image takes the scaled picture's size (Comfy-Org's
     /// `image_flux3_klein_distilled_image_edit` template). Needs a `KSampler` graph.
     ReferenceMultiLatent,
+    /// Qwen-Image-Edit: `FluxKontextImageScale` scales the picture to the Kontext size
+    /// nearest its shape; core `TextEncodeQwenImageEditPlus` re-encodes the prompt and the
+    /// negative with it (as a vision input and a reference latent), each through
+    /// `FluxKontextMultiReferenceLatentMethod` ("index_timestep_zero"); the sampler starts
+    /// from the scaled picture's latent at full denoise, with `CFGNorm` on its model
+    /// (Comfy-Org's `image_qwen_image_edit_2511` template). Needs a `KSampler` graph whose
+    /// prompt is a `CLIPTextEncode`.
+    QwenImageEditPlus,
 }
 
 impl EditMethod {
-    /// Pixel grid the method's latent rounds the new image down to: `EmptyFlux2LatentImage`
-    /// makes a latent of `width // 16` by `height // 16`, and the Flux.2 VAE that
-    /// `ReferenceMultiLatent` encodes with crops a picture to whole 16-pixel cells.
-    fn latent_grid(self) -> u32 {
+    /// The finished image's size for a picture of `(width, height)`, as the method's graph
+    /// scales it; `None` when a side would round to nothing.
+    fn output_size(self, (width, height): (u32, u32)) -> Option<(u32, u32)> {
         match self {
-            EditMethod::ReferenceLatent | EditMethod::ReferenceMultiLatent => 16,
+            // `EmptyFlux2LatentImage` makes a latent of `width // 16` by `height // 16`, and
+            // the Flux.2 VAE that `ReferenceMultiLatent` encodes with crops a picture to
+            // whole 16-pixel cells.
+            EditMethod::ReferenceLatent | EditMethod::ReferenceMultiLatent => {
+                let (width, height) = scaled_to_total_pixels((width, height));
+                let snap = |side: u32| Some(side / 16 * 16).filter(|s| *s > 0);
+                Some((snap(width)?, snap(height)?))
+            }
+            // Every Kontext size is whole 16-pixel cells, which the Qwen Image VAE keeps.
+            EditMethod::QwenImageEditPlus => kontext_size((width, height)),
         }
     }
 }
@@ -60,16 +78,49 @@ const EDIT_RESOLUTION_STEPS: u32 = 1;
 /// [`EDIT_REFERENCE_MEGAPIXELS`] (the FLUX 3 template's).
 const MULTI_LATENT_RESOLUTION: &str = "resize";
 
+/// `FluxKontextMultiReferenceLatentMethod`'s method for Qwen-Image-Edit's reference picture
+/// (the 2511 template's).
+const QWEN_EDIT_REFERENCE_METHOD: &str = "index_timestep_zero";
+/// `CFGNorm` strength on a Qwen-Image-Edit model (the 2511 template's).
+const QWEN_EDIT_CFG_NORM: f64 = 1.0;
+/// Pictures `TextEncodeQwenImageEditPlus` reads (`image1` to `image3`).
+const QWEN_EDIT_MAX_PICTURES: usize = 3;
+
+/// `FluxKontextImageScale`'s sizes (ComfyUI's `PREFERRED_KONTEXT_RESOLUTIONS`, in its
+/// order): a picture is scaled to the one nearest its aspect ratio.
+const KONTEXT_SIZES: [(u32, u32); 17] = [
+    (672, 1568),
+    (688, 1504),
+    (720, 1456),
+    (752, 1392),
+    (800, 1328),
+    (832, 1248),
+    (880, 1184),
+    (944, 1104),
+    (1024, 1024),
+    (1104, 944),
+    (1184, 880),
+    (1248, 832),
+    (1328, 800),
+    (1392, 752),
+    (1456, 720),
+    (1504, 688),
+    (1568, 672),
+];
+
 /// First node id an edit adds (style references start at 500).
 const EDIT_FIRST_NODE: u64 = 600;
 
-/// The way `profile`'s arch edits, when `values` asks for an edit; `None` when it doesn't.
+/// The way a Blueprint of `profile`'s arch and `flow_type` edits, when `values` asks for an
+/// edit; `None` when it doesn't.
 ///
 /// # Errors
-/// When `values.img2img` is not valid, the arch can't edit, or the job also sends a
+/// When `values.img2img` is not valid, the Blueprint can't edit (its arch can't, or edits
+/// only with a model trained to and it is no edit Blueprint), or the job also sends a
 /// ControlNet image (which is scaled to the job's size, not the edited picture's).
 pub(crate) fn check_edit(
     profile: &ArchProfile,
+    flow_type: &str,
     values: &HashMap<String, Value>,
 ) -> Result<Option<EditMethod>, String> {
     if !read_img2img(values)?.is_some_and(|r| r.edit) {
@@ -81,6 +132,12 @@ pub(crate) fn check_edit(
             profile.label
         )
     })?;
+    if profile.edit_needs_edit_flow && RecipeFlow::parse(flow_type) != Some(RecipeFlow::Edit) {
+        return Err(format!(
+            "This {} Blueprint can't edit: only one made to edit can. Switch the picture back to Vary, or pick a Blueprint that can edit.",
+            profile.label
+        ));
+    }
     if read_controlnet(values)?.is_some() {
         return Err(
             "Edit can't use a ControlNet image yet. Remove it, or switch the picture back to Vary."
@@ -90,10 +147,10 @@ pub(crate) fn check_edit(
     Ok(Some(method))
 }
 
-/// Make the graph edit the job's picture, when it is an edit: load each reference picture
-/// (one for now) and add it to the conditioning the sampler reads, the arch's way
-/// ([`EditMethod`]), and sample the new image at the first picture's scaled size. Any other
-/// job's graph is returned unchanged.
+/// Make the graph edit the job's picture, when it is an edit of a Blueprint of `flow_type`
+/// ([`check_edit`]): load each reference picture (one for now) and add it to the
+/// conditioning the sampler reads, the arch's way ([`EditMethod`]), and sample the new image
+/// at the first picture's scaled size. Any other job's graph is returned unchanged.
 ///
 /// Runs last, after the LoRAs (a guider it copies keeps the LoRA'd model) and the upscale
 /// tail: Ultimate SD Upscale refines each tile with the plain conditioning, as it does
@@ -105,10 +162,11 @@ pub(crate) fn check_edit(
 pub(crate) fn finish_with_edit(
     mut graph: Value,
     values: &HashMap<String, Value>,
+    flow_type: &str,
     profile: &ArchProfile,
     wiring: &RecipeWiring,
 ) -> Result<Value, String> {
-    let Some(method) = check_edit(profile, values)? else {
+    let Some(method) = check_edit(profile, flow_type, values)? else {
         return Ok(graph);
     };
     let references = [staged_start_image(values)?];
@@ -118,8 +176,154 @@ pub(crate) fn finish_with_edit(
     match method {
         EditMethod::ReferenceLatent => reference_latent_edit(obj, wiring, &references)?,
         EditMethod::ReferenceMultiLatent => reference_multi_latent_edit(obj, wiring, &references)?,
+        EditMethod::QwenImageEditPlus => qwen_image_edit_plus(obj, wiring, &references)?,
     }
     Ok(graph)
+}
+
+/// Qwen-Image-Edit: scale the first picture in `references` (files in ComfyUI's input
+/// folder) with `FluxKontextImageScale`, re-encode the `KSampler`'s prompt and negative
+/// with the pictures ([`encode_with_pictures`]), start the sampler from the scaled
+/// picture's latent and put `CFGNorm` on its model. A zeroed negative (CFG 1) zeroes the
+/// new prompt instead. The plain encodes and the empty latent are dropped unless something
+/// else (Ultimate SD Upscale) still reads them.
+fn qwen_image_edit_plus(
+    obj: &mut Map<String, Value>,
+    wiring: &RecipeWiring,
+    references: &[String],
+) -> Result<(), String> {
+    if !matches!(wiring.sampling, UsduSampling::KSampler { .. }) {
+        return Err("Qwen Image edits need a KSampler graph".into());
+    }
+    if references.is_empty() {
+        return Err("an edit needs a picture".into());
+    }
+    if references.len() > QWEN_EDIT_MAX_PICTURES {
+        return Err(format!(
+            "a Qwen Image edit takes at most {QWEN_EDIT_MAX_PICTURES} pictures"
+        ));
+    }
+    let sampler = wiring.sampler_id;
+    let mut pictures: Vec<Link> = Vec::new();
+    for image in references {
+        let load = insert_node(
+            obj,
+            EDIT_FIRST_NODE,
+            json!({ "class_type": "LoadImage", "inputs": { "image": image } }),
+        );
+        pictures.push((load, 0));
+    }
+    // The template scales only the first picture; the encode scales each picture itself.
+    let scaled = insert_node(
+        obj,
+        EDIT_FIRST_NODE,
+        json!({
+            "class_type": "FluxKontextImageScale",
+            "inputs": { "image": [pictures[0].0, pictures[0].1] }
+        }),
+    );
+    pictures[0] = (scaled.clone(), 0);
+
+    let (positive, _) = link_from_input(obj, sampler, "positive")?;
+    let (negative, _) = link_from_input(obj, sampler, "negative")?;
+    let edit_positive = encode_with_pictures(obj, &positive, &pictures, wiring)?;
+    let zeroes_positive =
+        link_from_input(obj, &negative, "conditioning").ok() == Some((positive.clone(), 0));
+    let edit_negative = match class_of(obj, &negative) {
+        Some("CLIPTextEncode") => encode_with_pictures(obj, &negative, &pictures, wiring)?,
+        Some("ConditioningZeroOut") if zeroes_positive => insert_node(
+            obj,
+            EDIT_FIRST_NODE,
+            json!({
+                "class_type": "ConditioningZeroOut",
+                "inputs": { "conditioning": [edit_positive, 0] }
+            }),
+        ),
+        _ => {
+            return Err(format!(
+                "the sampler's negative {negative} is no text encode or zeroed prompt"
+            ))
+        }
+    };
+    let encoded = insert_node(
+        obj,
+        EDIT_FIRST_NODE,
+        json!({
+            "class_type": "VAEEncode",
+            "inputs": { "pixels": [scaled, 0], "vae": [wiring.vae.0, wiring.vae.1] }
+        }),
+    );
+    let (model, model_slot) = link_from_input(obj, sampler, "model")?;
+    let norm = insert_node(
+        obj,
+        EDIT_FIRST_NODE,
+        json!({
+            "class_type": "CFGNorm",
+            "inputs": { "model": [model, model_slot], "strength": QWEN_EDIT_CFG_NORM }
+        }),
+    );
+    let sampler_inputs = node_inputs(obj, sampler)?;
+    sampler_inputs.insert("model".into(), json!([norm, 0]));
+    sampler_inputs.insert("positive".into(), json!([edit_positive, 0]));
+    sampler_inputs.insert("negative".into(), json!([edit_negative, 0]));
+    sampler_inputs.insert("latent_image".into(), json!([encoded, 0]));
+    // The old negative first: a zeroed one reads the old prompt.
+    for id in [negative, positive, wiring.latent_id.to_string()] {
+        if !is_linked(obj, &id) {
+            obj.remove(&id);
+        }
+    }
+    Ok(())
+}
+
+/// Re-encode the text of `CLIPTextEncode` node `encode` with `pictures` through
+/// `TextEncodeQwenImageEditPlus` (same CLIP, the graph's VAE) and
+/// `FluxKontextMultiReferenceLatentMethod`; returns the method node's id.
+fn encode_with_pictures(
+    obj: &mut Map<String, Value>,
+    encode: &str,
+    pictures: &[Link],
+    wiring: &RecipeWiring,
+) -> Result<String, String> {
+    if class_of(obj, encode) != Some("CLIPTextEncode") {
+        return Err(format!(
+            "the sampler's prompt {encode} is no CLIPTextEncode"
+        ));
+    }
+    let inputs = node_inputs(obj, encode)?;
+    let text = inputs.get("text").cloned().unwrap_or(json!(""));
+    let clip = inputs
+        .get("clip")
+        .cloned()
+        .ok_or_else(|| format!("text encode {encode} has no clip"))?;
+    let mut encode_inputs = Map::new();
+    encode_inputs.insert("clip".into(), clip);
+    encode_inputs.insert("prompt".into(), text);
+    encode_inputs.insert("vae".into(), json!([wiring.vae.0, wiring.vae.1]));
+    for (i, (picture, slot)) in pictures.iter().enumerate() {
+        encode_inputs.insert(format!("image{}", i + 1), json!([picture, slot]));
+    }
+    let with_pictures = insert_node(
+        obj,
+        EDIT_FIRST_NODE,
+        json!({ "class_type": "TextEncodeQwenImageEditPlus", "inputs": encode_inputs }),
+    );
+    Ok(insert_node(
+        obj,
+        EDIT_FIRST_NODE,
+        json!({
+            "class_type": "FluxKontextMultiReferenceLatentMethod",
+            "inputs": {
+                "conditioning": [with_pictures, 0],
+                "reference_latents_method": QWEN_EDIT_REFERENCE_METHOD
+            }
+        }),
+    ))
+}
+
+/// The `class_type` of node `id`, if it is in the graph.
+fn class_of<'a>(obj: &'a Map<String, Value>, id: &str) -> Option<&'a str> {
+    obj.get(id)?.get("class_type")?.as_str()
 }
 
 /// Load each picture in `references` (files in ComfyUI's input folder) into one
@@ -301,20 +505,36 @@ fn node_inputs<'a>(
         .ok_or_else(|| format!("node {id} has no inputs"))
 }
 
-/// The finished image's size for an edit job the run has staged on `profile`'s arch: the
-/// picture scaled to [`EDIT_REFERENCE_MEGAPIXELS`] as `ImageScaleToTotalPixels` scales it,
-/// rounded down to the latent's grid. `None` for any other job, an arch that can't edit, or
-/// when the picture's size was not staged.
+/// The finished image's size for an edit job the run has staged on a Blueprint of
+/// `profile`'s arch and `flow_type`: the picture as the arch's graph scales it (to
+/// [`EDIT_REFERENCE_MEGAPIXELS`] on the latent's grid, or to the nearest Kontext size).
+/// `None` for any other job, a Blueprint that can't edit, or when the picture's size was not
+/// staged.
 pub(crate) fn edit_output_size(
     profile: &ArchProfile,
+    flow_type: &str,
     values: &HashMap<String, Value>,
 ) -> Option<(u32, u32)> {
-    let method = check_edit(profile, values).ok().flatten()?;
-    let (width, height) = staged_size(values)?;
-    let (width, height) = scaled_to_total_pixels((width, height));
-    let grid = method.latent_grid();
-    let snap = |side: u32| Some(side / grid * grid).filter(|s| *s > 0);
-    Some((snap(width)?, snap(height)?))
+    let method = check_edit(profile, flow_type, values).ok().flatten()?;
+    method.output_size(staged_size(values)?)
+}
+
+/// The size ComfyUI's `FluxKontextImageScale` scales a `(width, height)` picture to: the
+/// [`KONTEXT_SIZES`] entry nearest its aspect ratio, the first of a tie (Python's `min` over
+/// `(distance, width, height)`, and the list runs by width). `None` for an empty picture.
+fn kontext_size((width, height): (u32, u32)) -> Option<(u32, u32)> {
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let aspect = f64::from(width) / f64::from(height);
+    let distance = |(w, h): (u32, u32)| (aspect - f64::from(w) / f64::from(h)).abs();
+    KONTEXT_SIZES.into_iter().reduce(|best, size| {
+        if distance(size) < distance(best) {
+            size
+        } else {
+            best
+        }
+    })
 }
 
 /// `(width, height)` as ComfyUI's `ImageScaleToTotalPixels` scales it to
@@ -342,7 +562,8 @@ mod tests {
         let values = edit(json!({ "path": "C:/gallery/a.png", "edit": true }));
         for arch in RecipeArch::ALL {
             let profile = arch_profile(*arch);
-            let checked = check_edit(&profile, &values);
+            // An edit Blueprint edits wherever its arch can.
+            let checked = check_edit(&profile, "edit", &values);
             match profile.edit {
                 Some(method) => assert_eq!(checked, Ok(Some(method)), "{arch}"),
                 None => {
@@ -351,10 +572,31 @@ mod tests {
                     assert!(err.contains(profile.label), "{arch}: {err}");
                 }
             }
+            // Any other Blueprint only where the arch's text-to-image models edit too.
+            for flow in ["", "txt2img", "img2img"] {
+                let checked = check_edit(&profile, flow, &values);
+                match profile.edit {
+                    Some(method) if !profile.edit_needs_edit_flow => {
+                        assert_eq!(checked, Ok(Some(method)), "{arch} {flow}");
+                    }
+                    Some(_) => {
+                        let err = checked.unwrap_err();
+                        assert!(err.contains("only one made to edit"), "{arch}: {err}");
+                        assert!(err.contains(profile.label), "{arch}: {err}");
+                    }
+                    None => assert!(checked.is_err(), "{arch} {flow}"),
+                }
+            }
             // A Vary and a generate from noise are no edit, on any arch.
-            assert_eq!(check_edit(&profile, &HashMap::new()), Ok(None), "{arch}");
-            let vary = edit(json!({ "path": "a.png" }));
-            assert_eq!(check_edit(&profile, &vary), Ok(None), "{arch}");
+            for flow in ["txt2img", "edit"] {
+                assert_eq!(
+                    check_edit(&profile, flow, &HashMap::new()),
+                    Ok(None),
+                    "{arch}"
+                );
+                let vary = edit(json!({ "path": "a.png" }));
+                assert_eq!(check_edit(&profile, flow, &vary), Ok(None), "{arch}");
+            }
         }
     }
 
@@ -365,7 +607,7 @@ mod tests {
             "controlnet".into(),
             json!({ "path": "c.png", "controlType": "depth", "model": "d.safetensors" }),
         );
-        let err = check_edit(&arch_profile(RecipeArch::Flux2), &values).unwrap_err();
+        let err = check_edit(&arch_profile(RecipeArch::Flux2), "txt2img", &values).unwrap_err();
         assert!(err.contains("can't use a ControlNet image"), "{err}");
     }
 
@@ -380,22 +622,47 @@ mod tests {
         let flux2 = arch_profile(RecipeArch::Flux2);
         let mut values = edit(json!({ "path": "C:/gallery/a.png", "edit": true }));
         // Not staged yet: nothing to measure.
-        assert_eq!(edit_output_size(&flux2, &values), None);
+        assert_eq!(edit_output_size(&flux2, "txt2img", &values), None);
         set_img2img_image(&mut values, "oga_img2img_1.png", (4000, 3000)).unwrap();
         // 1182 x 887 on Flux.2's 16-pixel latent grid.
-        assert_eq!(edit_output_size(&flux2, &values), Some((1168, 880)));
+        assert_eq!(
+            edit_output_size(&flux2, "txt2img", &values),
+            Some((1168, 880))
+        );
         // FLUX 3's ReferenceMultiLatent "resize" rounds alike, and its Flux.2 VAE crops the
         // picture it encodes to whole 16-pixel cells.
         assert_eq!(
-            edit_output_size(&arch_profile(RecipeArch::Flux3), &values),
+            edit_output_size(&arch_profile(RecipeArch::Flux3), "txt2img", &values),
             Some((1168, 880))
         );
         // Another arch can't edit; a Vary keeps the job's size.
         assert_eq!(
-            edit_output_size(&arch_profile(RecipeArch::Sdxl), &values),
+            edit_output_size(&arch_profile(RecipeArch::Sdxl), "txt2img", &values),
             None
         );
         values.get_mut(IMG2IMG_KEY).unwrap()["edit"] = json!(false);
-        assert_eq!(edit_output_size(&flux2, &values), None);
+        assert_eq!(edit_output_size(&flux2, "txt2img", &values), None);
+    }
+
+    #[test]
+    fn the_size_follows_flux_kontext_image_scale() {
+        // The Kontext size nearest the picture's shape, whatever its own size.
+        assert_eq!(kontext_size((1024, 1024)), Some((1024, 1024)));
+        assert_eq!(kontext_size((512, 512)), Some((1024, 1024)));
+        assert_eq!(kontext_size((4000, 3000)), Some((1184, 880)));
+        assert_eq!(kontext_size((3000, 4000)), Some((880, 1184)));
+        assert_eq!(kontext_size((800, 600)), Some((1184, 880)));
+        assert_eq!(kontext_size((1920, 1080)), Some((1392, 752)));
+        // Past the list's ends: its widest and its tallest.
+        assert_eq!(kontext_size((4000, 1000)), Some((1568, 672)));
+        assert_eq!(kontext_size((1000, 4000)), Some((672, 1568)));
+        assert_eq!(kontext_size((0, 600)), None);
+
+        // Only an edit Blueprint measures a Qwen Image edit: its other Blueprints can't edit.
+        let qwen = arch_profile(RecipeArch::QwenImage);
+        let mut values = edit(json!({ "path": "C:/gallery/a.png", "edit": true }));
+        set_img2img_image(&mut values, "oga_img2img_1.png", (4000, 3000)).unwrap();
+        assert_eq!(edit_output_size(&qwen, "edit", &values), Some((1184, 880)));
+        assert_eq!(edit_output_size(&qwen, "txt2img", &values), None);
     }
 }

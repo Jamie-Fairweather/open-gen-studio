@@ -129,7 +129,7 @@ export type ControlNetSlice = {
   loadControlModels: () => Promise<void>
   /**
    * Install catalog row `id`: the Hugging Face token and gated-terms dialogs
-   * come first when its files need them (a row with `gatedUrls`), and a
+   * come first when its files need them (a row with `acceptance`), and a
    * confirm there resumes it. The lists reload when its job ends; a failure
    * shows a toast.
    */

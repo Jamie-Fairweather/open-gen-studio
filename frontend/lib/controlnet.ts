@@ -83,6 +83,101 @@ export function suggestedControlNet(
   return fits.find((m) => m.ready) ?? fits[0] ?? null
 }
 
+/** The catalog ControlNet whose file is `name`, if the catalog has one. */
+function catalogControlNetOf(
+  catalog: readonly ControlModelInfo[],
+  name: string
+): ControlModelInfo | undefined {
+  return catalog.find((m) => m.kind === "controlnet" && m.filename === name)
+}
+
+/** A ControlNet file the model picker offers. */
+export type ControlNetChoice = {
+  /** File name in the arch's ControlNet models folder. */
+  name: string
+  /** A file the catalog doesn't know (the user's own): picked by hand only. */
+  yours: boolean
+}
+
+/**
+ * The installed ControlNet files a Blueprint of `family` can pick, in
+ * `installed` order: the catalog's ones made for it and the user's own files.
+ * Catalog files made for another family are left out. Until the catalog is
+ * listed (null) nothing is left out or marked as the user's.
+ */
+export function controlNetChoices(
+  installed: readonly string[],
+  catalog: readonly ControlModelInfo[] | null,
+  family: RecipeArch | null
+): ControlNetChoice[] {
+  if (!catalog) return installed.map((name) => ({ name, yours: false }))
+  return installed.flatMap((name): ControlNetChoice[] => {
+    const row = catalogControlNetOf(catalog, name)
+    if (!row) return [{ name, yours: true }]
+    return row.family === family ? [{ name, yours: false }] : []
+  })
+}
+
+/**
+ * The ControlNet a Blueprint of `family` uses when none is picked: the first
+ * installed catalog ControlNet made for that family that reads `type`. Empty
+ * when there is none (or the files or catalog aren't listed yet). The user's
+ * own files are never picked for them: the catalog can't say what they're for.
+ */
+export function defaultControlNetModel(
+  installed: readonly string[] | null,
+  catalog: readonly ControlModelInfo[] | null,
+  family: RecipeArch | null,
+  type: ControlType
+): string {
+  if (!installed) return ""
+  const fit = controlNetCatalogFor(catalog ?? [], family).find(
+    (m) =>
+      m.filename !== null &&
+      m.controlTypes.includes(type) &&
+      installed.includes(m.filename)
+  )
+  return fit?.filename ?? ""
+}
+
+/** What decides the ControlNet model a Generate uses (`controlModelFor`). */
+export type ControlModelPickInput = {
+  /** The file the user picked by hand; empty when they didn't. */
+  picked: string
+  /** The family of the Blueprint the hand pick was made on. */
+  pickedFamily: RecipeArch | null
+  /**
+   * The files in the active arch's ControlNet folder; null while that folder
+   * isn't listed.
+   */
+  installed: readonly string[] | null
+  /** The catalog's ControlNet and style models; null until listed. */
+  catalog: readonly ControlModelInfo[] | null
+  /** The active Blueprint's ControlNet family (`controlNetFamily`). */
+  family: RecipeArch | null
+  controlType: ControlType
+}
+
+/**
+ * The ControlNet model file a Generate on the active Blueprint uses: the hand
+ * pick while it fits (still installed, and made for this family: the catalog
+ * says so for its files, and the user's own file counts for the family it was
+ * picked on), else the family's default for the control type
+ * (`defaultControlNetModel`). Empty when nothing fits, so Generate asks for a
+ * model rather than run a file made for another family.
+ */
+export function controlModelFor(input: ControlModelPickInput): string {
+  const { picked, installed, catalog, family } = input
+  if (!family) return ""
+  const name = picked.trim()
+  if (name && (installed === null || installed.includes(name))) {
+    const row = catalog ? catalogControlNetOf(catalog, name) : undefined
+    const madeFor = row ? row.family : input.pickedFamily
+    if (madeFor === family) return name
+  }
+  return defaultControlNetModel(installed, catalog, family, input.controlType)
+}
+
 /** How the Studio names each control type, and what image it wants. */
 export const CONTROL_TYPE_INFO: Record<
   ControlType,

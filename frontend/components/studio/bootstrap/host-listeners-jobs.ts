@@ -26,9 +26,21 @@ export function jobErrorToastId(jobId: string): string {
   return `job-error:${jobId}`
 }
 
-/** Toast title for a generate-lane Job that failed: an upscale says so, not "Generation". */
+/**
+ * Toast title for a generate-lane Job that failed: an upscale or a Remove background
+ * says so, not "Generation".
+ */
 export function laneFailureTitle(kind: JobKind): string {
-  return kind === "upscale" ? "Upscale failed" : "Generation failed"
+  if (kind === "upscale") return "Upscale failed"
+  if (kind === "remove-background") return "Couldn't remove the background"
+  return "Generation failed"
+}
+
+/** What the toast says when a generate-lane Job was cancelled. */
+export function laneCancelledMessage(kind: JobKind): string {
+  if (kind === "upscale") return "Upscale was cancelled"
+  if (kind === "remove-background") return "Remove background was cancelled"
+  return "Generation was cancelled"
 }
 
 /** Bind job-updated, job-progress, and job-queue host events; writes generate-lane state into the store. */
@@ -60,13 +72,7 @@ export function registerJobListeners(
         })
       }
       if (plan.notify === "cancelled") {
-        notifyInfo(
-          "Cancelled",
-          job.kind === "upscale"
-            ? "Upscale was cancelled"
-            : "Generation was cancelled",
-          "job"
-        )
+        notifyInfo("Cancelled", laneCancelledMessage(job.kind), "job")
       }
     })
   )
@@ -77,6 +83,11 @@ export function registerJobListeners(
       // never reaches the generate lane, even before its tool knows the job id.
       if (p.kind === "prompt-tools") {
         getStore().handleToolJobProgress(p)
+        return
+      }
+      // Select by name reports to the mask editor, never to the stage.
+      if (p.kind === "select-mask") {
+        getStore().handleSelectMaskProgress(p)
         return
       }
 

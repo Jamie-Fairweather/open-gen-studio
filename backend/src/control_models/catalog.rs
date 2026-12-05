@@ -1,10 +1,12 @@
-//! The pinned catalog of ControlNet models and style reference models, installed with one
-//! click like the upscalers. Each file downloads from a link that names a commit and must
-//! match its SHA-256 (`bun scripts/pin-hashes.mjs <url>` prints both).
+//! The pinned catalog of ControlNet models, style reference models and the Select by name
+//! model, installed with one click like the upscalers. Each file downloads from a link that
+//! names a commit and must match its SHA-256 (`bun scripts/pin-hashes.mjs <url>` prints both).
 //!
 //! A ControlNet entry is one file in the shared `controlnet` models folder; once it is there
 //! the Studio's model picker lists it like any file the user put there. A style reference
-//! entry is the adapter and the image encoder one [`StyleReference`] loads.
+//! entry is the adapter and the image encoder one [`StyleReference`] loads. The Select by
+//! name entry is the WeVisOne-VL file ComfyUI's `WeVisOneDetect` node finds things with
+//! (Select by name in the mask editor, and Remove background).
 
 use std::path::{Path, PathBuf};
 
@@ -23,6 +25,10 @@ pub const IPADAPTER_MODELS_DIR: &str = "ipadapter";
 pub const STYLE_MODELS_DIR: &str = "style_models";
 /// ComfyUI models folder image encoders live in (core `CLIPVisionLoader`).
 pub const CLIP_VISION_MODELS_DIR: &str = "clip_vision";
+/// ComfyUI models folder text encoders live in (core `CLIPLoader`), WeVisOne-VL among them.
+pub const TEXT_ENCODERS_DIR: &str = "text_encoders";
+/// Catalog id of the model Select by name and Remove background run.
+pub const SEGMENTATION_ENTRY_ID: &str = "wevisone-vl-4b";
 
 /// A model file downloaded from a fixed link, its bytes pinned by SHA-256.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,6 +73,9 @@ pub(crate) enum ControlModelUse {
     },
     /// The files a style reference loads.
     StyleReference(StyleReference),
+    /// The model that finds what a phrase names and masks it: Select by name in the mask
+    /// editor, and Remove background.
+    Segmentation,
 }
 
 /// One installable catalog row.
@@ -135,6 +144,18 @@ const SIGCLIP_VISION: ModelFile = ModelFile {
     filename: "sigclip_vision_patch14_384.safetensors",
     url: "https://huggingface.co/Comfy-Org/sigclip_vision_384/resolve/5421dab31229df19801c8e3af446b5a8bc71a3bc/sigclip_vision_patch14_384.safetensors",
     sha256: "1fee501deabac72f0ed17610307d7131e3e9d1e838d0363aa3c2b97a6e03fb33",
+    gated: false,
+};
+
+/// WeVisOne-VL 4B (int8) from Comfy-Org's repackage of `tencent/WeVisOne-VL-4B` (Apache-2.0,
+/// not gated). Tencent publishes only the Transformers layout; this is the one file
+/// ComfyUI's `CLIPLoader` loads, with the mask decoder inside. The int8 file is the smaller
+/// of the 4B's two (5.3 GB; bf16 is 9.7 GB), and the 4B finds things better than the 2B.
+const WEVISONE_VL_4B: ModelFile = ModelFile {
+    folder: TEXT_ENCODERS_DIR,
+    filename: "wevisone_vl_4b_int8_convrot.safetensors",
+    url: "https://huggingface.co/Comfy-Org/WeVisOne-VL/resolve/135355350443103e34089dd39264fe0651691929/text_encoders/wevisone_vl_4b_int8_convrot.safetensors",
+    sha256: "4acfe262119243f5cf1bf56e8f3035b2acd6857aef7c00053cc8c5146e8721d9",
     gated: false,
 };
 
@@ -353,6 +374,13 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
         uses: ControlModelUse::StyleReference(StyleReference::FluxRedux),
         files: &[FLUX_REDUX, SIGCLIP_VISION],
     },
+    CatalogEntry {
+        id: SEGMENTATION_ENTRY_ID,
+        name: "WeVisOne-VL 4B",
+        description: "Finds what you name: Select by name in the mask editor, and Remove background",
+        uses: ControlModelUse::Segmentation,
+        files: &[WEVISONE_VL_4B],
+    },
 ];
 
 /// The catalog row `id`.
@@ -378,6 +406,20 @@ fn style_entry(style: StyleReference) -> &'static CatalogEntry {
 pub(crate) fn style_files(style: StyleReference) -> (ModelFile, ModelFile) {
     let files = style_entry(style).files;
     (files[0], files[1])
+}
+
+/// The Select by name row: what Select by name and Remove background need installed.
+pub(crate) fn segmentation_entry() -> &'static CatalogEntry {
+    CATALOG
+        .iter()
+        .find(|e| e.uses == ControlModelUse::Segmentation)
+        .expect("the Select by name model has a catalog row")
+}
+
+/// The WeVisOne-VL file Select by name and Remove background load (`CLIPLoader`'s
+/// `clip_name` is its file name).
+pub(crate) fn segmentation_file() -> ModelFile {
+    segmentation_entry().files[0]
 }
 
 /// The catalog id that installs `style`'s files, for the Studio's Download button.
@@ -432,6 +474,8 @@ pub enum ControlModelKind {
     Controlnet,
     /// The files a style reference loads.
     StyleReference,
+    /// The Select by name model (also what Remove background runs).
+    Segmentation,
 }
 
 /// One catalog row as the Studio shows it.
@@ -491,6 +535,10 @@ fn info(installed: &InstalledModels, entry: &CatalogEntry) -> ControlModelInfo {
             style_reference: Some(style),
             ..base
         },
+        ControlModelUse::Segmentation => ControlModelInfo {
+            kind: ControlModelKind::Segmentation,
+            ..base
+        },
     }
 }
 
@@ -546,7 +594,8 @@ pub(crate) fn pack_files() -> Vec<PackFiles> {
 }
 
 /// The catalog ids whose files a generate loads: the row of its ControlNet model file
-/// (`controlnet_model`), and every style row when it sends a style reference (`style`).
+/// (`controlnet_model`), and every style row when it sends a style reference (`style`). A
+/// generate never loads the Select by name model.
 pub(crate) fn ids_used(controlnet_model: Option<&str>, style: bool) -> Vec<&'static str> {
     CATALOG
         .iter()
@@ -555,6 +604,7 @@ pub(crate) fn ids_used(controlnet_model: Option<&str>, style: bool) -> Vec<&'sta
                 controlnet_model.is_some_and(|model| e.files.iter().any(|f| f.filename == model))
             }
             ControlModelUse::StyleReference(_) => style,
+            ControlModelUse::Segmentation => false,
         })
         .map(|e| e.id)
         .collect()
@@ -773,5 +823,39 @@ mod tests {
         assert_eq!(redux.style_reference, Some(StyleReference::FluxRedux));
         assert_eq!(redux.family, None);
         assert_eq!(redux.filename, None);
+        let segment = info(&installed, catalog_entry(SEGMENTATION_ENTRY_ID).unwrap());
+        assert_eq!(segment.kind, ControlModelKind::Segmentation);
+        assert_eq!(segment.family, None);
+        assert_eq!(segment.style_reference, None);
+        assert!(segment.control_types.is_empty());
+        assert!(segment.gated_urls.is_empty());
+    }
+
+    #[test]
+    fn select_by_name_is_one_pinned_wevisone_file_a_generate_never_loads() {
+        let entry = segmentation_entry();
+        assert_eq!(entry.id, SEGMENTATION_ENTRY_ID);
+        let file = segmentation_file();
+        assert_eq!(entry.files, [file]);
+        // `CLIPLoader` lists `text_encoders`; WeVisOne-VL is recognised from its weights.
+        assert_eq!(file.folder, TEXT_ENCODERS_DIR);
+        assert_eq!(file.filename, "wevisone_vl_4b_int8_convrot.safetensors");
+        assert!(file.url.starts_with(
+            "https://huggingface.co/Comfy-Org/WeVisOne-VL/resolve/135355350443103e34089dd39264fe0651691929/"
+        ));
+        assert!(file
+            .url
+            .ends_with(&format!("/text_encoders/{}", file.filename)));
+        assert!(!file.gated, "Apache-2.0 and not gated");
+        let key = crate::db::asset_key(file.rel_path().to_str().unwrap()).unwrap();
+        assert_eq!(key, format!("text_encoders/{}", file.filename));
+        // Not a ControlNet, not a style reference.
+        assert!(!is_union_controlnet(file.filename));
+        assert!(!ids_used(Some(file.filename), true).contains(&SEGMENTATION_ENTRY_ID));
+        // It is a pack of its own, so Uninstall and the unused-files sweep know its file.
+        assert!(pack_files().iter().any(|p| {
+            p.pack == PackRef::ControlModel(SEGMENTATION_ENTRY_ID)
+                && p.files.iter().any(|f| f.rel == file.rel_path())
+        }));
     }
 }

@@ -77,6 +77,8 @@ commands.allow = [
   "list_upscalers",
   "usdu_node_ready",
   "upscale_gallery_image",
+  "select_mask_by_name",
+  "remove_background",
   "list_control_models",
   "list_custom_nodes",
   "list_model_files",

@@ -508,6 +508,8 @@ export const createGenerationSlice: StateCreator<
       if (was?.maskPath && was.maskPath !== image?.maskPath) {
         discardTempToolImage(was.maskPath).catch(() => {})
       }
+      // A Select by name on the old picture has nothing to land on now.
+      if (was && was.path !== image?.path) get().resetSelectByName()
       schedulePersistImageSession()
     },
 
@@ -521,8 +523,12 @@ export const createGenerationSlice: StateCreator<
       schedulePersistImageSession()
     },
 
-    setInpaintEditorOpen: (open) =>
-      set({ inpaintEditorOpen: open && get().startImage !== null }),
+    setInpaintEditorOpen: (open) => {
+      const next = open && get().startImage !== null
+      set({ inpaintEditorOpen: next })
+      // A Select by name for the editor that closed must not land on the next one.
+      if (!next) get().resetSelectByName()
+    },
 
     applyInpaint: async ({ mask, outpaint, imageSize }) => {
       const before = get().startImage

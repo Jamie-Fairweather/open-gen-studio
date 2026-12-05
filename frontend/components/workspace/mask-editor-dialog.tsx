@@ -4,14 +4,17 @@ import {
   BrushIcon,
   EraserIcon,
   FlipHorizontal2Icon,
+  SquareDashedMousePointerIcon,
   Trash2Icon,
 } from "lucide-react"
 import {
   useEffect,
+  useId,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react"
+import { HostErrorDetails } from "@/components/shell/host-error-details"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -23,15 +26,23 @@ import {
   DialogPopup,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import { Slider } from "@/components/ui/slider"
+import { Spinner } from "@/components/ui/spinner"
 import { Toggle } from "@/components/ui/toggle"
 import { WithTooltip } from "@/components/ui/tooltip"
+import { ControlModelDownloads } from "@/components/workspace/control-model-downloads"
+import { explainError } from "@/lib/explain-error"
+import { SELECT_QUERY_MAX_CHARS } from "@/lib/generated/bindings"
+import type { ControlModelInfo } from "@/lib/host"
 import {
   OUTPAINT_FEATHER_MAX,
   OUTPAINT_FEATHER_STEP,
   OUTPAINT_PAD_MAX,
   OUTPAINT_PAD_STEP,
   OUTPAINT_SIDES,
+  addGreyToPaint,
   clampOutpaint,
   greyToPaint,
   hasPaint,
@@ -64,6 +75,34 @@ const SIDE_LABEL: Record<OutpaintSide, string> = {
   bottom: "Bottom",
 }
 
+/**
+ * Select by name in the mask editor: type what to mask ("the dog") and the model
+ * finds it; its mask is added to the strokes, to keep painting on.
+ */
+export type SelectByNameProps = {
+  /** The model it runs (a catalog row); null while the catalog loads. */
+  model: ControlModelInfo | null
+  /** The model's download is queued or running. */
+  modelBusy: boolean
+  /** Download the model (it is needed once). */
+  onInstallModel: () => void
+  /** The status line of a Select by name that is running; null when none is. */
+  running: string | null
+  /** What the last one said when it found nothing or failed; null for nothing. */
+  note: { kind: "not-found" | "error"; message: string } | null
+  /**
+   * A mask to add to the strokes (grey, white is selected), as the webview loads
+   * it; null when there is none. Each mask is a new file, so a new src.
+   */
+  mask: string | null
+  /** Select what `query` names. */
+  onSelect: (query: string) => void
+  /** Stop the Select by name that is running. */
+  onCancel: () => void
+  /** The editor added `mask` to its strokes, or couldn't load it: forget it. */
+  onMaskTaken: () => void
+}
+
 type MaskEditorDialogProps = {
   /** The editor is open. */
   open: boolean
@@ -76,6 +115,8 @@ type MaskEditorDialogProps = {
   outpaint: OutpaintRequest | null
   /** Keep the mask and outpaint (the editor closes itself). */
   onApply: (edit: InpaintEdit) => void
+  /** Select by name; left out where it isn't offered. */
+  selectByName?: SelectByNameProps
 }
 
 type Point = { x: number; y: number }
@@ -141,6 +182,119 @@ function SliderRow({
   )
 }
 
+/**
+ * The Select by name row: a phrase and Select (Cancel while it runs), its status,
+ * what it found nothing for or why it failed, and the model's Download button
+ * while the model isn't installed.
+ */
+function SelectByNameField({
+  selectByName: s,
+  disabled,
+  lost,
+}: {
+  selectByName: SelectByNameProps
+  /** The picture hasn't loaded, so there is nothing to select in yet. */
+  disabled: boolean
+  /** The last mask it made couldn't be loaded. */
+  lost: boolean
+}) {
+  const inputId = useId()
+  const [query, setQuery] = useState("")
+  // Not listed yet: let the host say whether the model is there.
+  const ready = s.model?.ready ?? true
+  const running = s.running !== null
+  const phrase = query.trim()
+
+  return (
+    <section
+      aria-label="Select by name"
+      className="flex flex-col gap-2 border-t border-border/60 pt-3"
+    >
+      <form
+        className="flex items-end gap-1.5"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (phrase && ready && !running && !disabled) s.onSelect(phrase)
+        }}
+      >
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <Label htmlFor={inputId} className="text-xs font-medium">
+            Select by name
+          </Label>
+          <Input
+            id={inputId}
+            size="sm"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder='Name what to mask, like "the dog"'
+            maxLength={SELECT_QUERY_MAX_CHARS}
+            disabled={!ready || running || disabled}
+          />
+        </div>
+        {running ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            // The dialog has its own Cancel: say which one this is.
+            aria-label="Cancel Select by name"
+            onClick={s.onCancel}
+          >
+            Cancel
+          </Button>
+        ) : (
+          <Button
+            type="submit"
+            size="sm"
+            variant="secondary"
+            disabled={!ready || !phrase || disabled}
+          >
+            <SquareDashedMousePointerIcon className="size-3.5" />
+            Select
+          </Button>
+        )}
+      </form>
+      {running ? (
+        <p
+          className="flex items-center gap-1.5 text-xs text-muted-foreground"
+          role="status"
+        >
+          <Spinner className="size-3.5" />
+          {s.running}
+        </p>
+      ) : null}
+      {s.model && !s.model.ready ? (
+        <div className="flex flex-col gap-1.5">
+          <p className="text-2xs text-muted-foreground">
+            Select by name needs a model that finds what you name. It downloads
+            once.
+          </p>
+          <ControlModelDownloads
+            models={[s.model]}
+            busyIds={s.modelBusy ? [s.model.id] : []}
+            onInstall={s.onInstallModel}
+          />
+        </div>
+      ) : null}
+      {!running && s.note?.kind === "not-found" ? (
+        <p className="text-xs text-muted-foreground" role="status">
+          {s.note.message}
+        </p>
+      ) : null}
+      {!running && s.note?.kind === "error" ? (
+        <HostErrorDetails
+          error={explainError(s.note.message, "Couldn't select by name")}
+        />
+      ) : null}
+      {lost ? (
+        <p className="text-xs text-muted-foreground" role="status">
+          The selection couldn&apos;t be loaded. Try Select again, or paint it.
+        </p>
+      ) : null}
+    </section>
+  )
+}
+
 /** The editor's content, mounted afresh each time it opens. */
 function MaskEditor({
   src,
@@ -148,6 +302,7 @@ function MaskEditor({
   outpaint: initialOutpaint,
   onApply,
   onOpenChange,
+  selectByName,
 }: Omit<MaskEditorDialogProps, "open" | "src"> & { src: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const last = useRef<Point | null>(null)
@@ -206,6 +361,59 @@ function MaskEditor({
       cancelled = true
     }
   }, [canvasWidth, canvasHeight, maskSrc])
+
+  const [selectionLost, setSelectionLost] = useState(false)
+  const selectionSrc = selectByName?.mask ?? null
+  const takeSelection = selectByName?.onMaskTaken
+
+  // Add a mask Select by name made to the strokes (it never wipes what is painted),
+  // once the canvas is sized, then hand it back.
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!selectionSrc || !canvas || canvasWidth === 0 || canvasHeight === 0) {
+      return
+    }
+    let cancelled = false
+    const img = new Image()
+    // The asset protocol allows the app's origin, so the canvas stays readable.
+    img.crossOrigin = "anonymous"
+    img.onload = () => {
+      if (cancelled) return
+      const ctx = canvas.getContext("2d")
+      const scratch = document.createElement("canvas")
+      scratch.width = canvas.width
+      scratch.height = canvas.height
+      const scratchCtx = scratch.getContext("2d")
+      try {
+        if (!ctx || !scratchCtx) throw new Error("no canvas")
+        scratchCtx.drawImage(img, 0, 0, scratch.width, scratch.height)
+        const grey = scratchCtx.getImageData(
+          0,
+          0,
+          scratch.width,
+          scratch.height
+        )
+        const data = ctx.getImageData(0, 0, canvas.width, canvas.height)
+        addGreyToPaint(data.data, grey.data, PAINT_COLOR)
+        ctx.putImageData(data, 0, 0)
+        setChanged(true)
+        setPainted(hasPaint(data.data))
+        setSelectionLost(false)
+      } catch {
+        setSelectionLost(true)
+      }
+      takeSelection?.()
+    }
+    img.onerror = () => {
+      if (cancelled) return
+      setSelectionLost(true)
+      takeSelection?.()
+    }
+    img.src = selectionSrc
+    return () => {
+      cancelled = true
+    }
+  }, [canvasWidth, canvasHeight, selectionSrc, takeSelection])
 
   const context = () => canvasRef.current?.getContext("2d") ?? null
 
@@ -323,8 +531,9 @@ function MaskEditor({
       <DialogHeader>
         <DialogTitle>Inpaint and outpaint</DialogTitle>
         <DialogDescription>
-          Paint over the part of the picture to change; the rest stays as it is.
-          To make the picture bigger, extend the canvas on any side.
+          Paint over the part of the picture to change, or select it by name;
+          the rest stays as it is. To make the picture bigger, extend the canvas
+          on any side.
         </DialogDescription>
       </DialogHeader>
       <DialogPanel className="flex flex-col gap-4">
@@ -445,6 +654,13 @@ function MaskEditor({
           step={1}
           onChange={setBrush}
         />
+        {selectByName ? (
+          <SelectByNameField
+            selectByName={selectByName}
+            disabled={!natural}
+            lost={selectionLost}
+          />
+        ) : null}
 
         <fieldset className="flex flex-col gap-3 border-t border-border/60 pt-3">
           <legend className="sr-only">Extend the canvas</legend>
@@ -509,9 +725,10 @@ function MaskEditor({
 
 /**
  * The inpaint mask editor: paint (brush, eraser, size, clear, invert) over the
- * start image the part the next Generate repaints, and extend its canvas on any
- * side with feathering (outpaint). Apply hands both back; the store saves the
- * mask and sends them with the Vary.
+ * start image the part the next Generate repaints, or name it (Select by name,
+ * when offered) and keep painting on what the model found, and extend its canvas
+ * on any side with feathering (outpaint). Apply hands both back; the store saves
+ * the mask and sends them with the Vary.
  */
 export function MaskEditorDialog({
   open,

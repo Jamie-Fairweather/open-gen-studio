@@ -337,6 +337,10 @@ describe("an upscale of a gallery image", () => {
     expect(onGenerateLane("generate")).toBe(true)
     expect(onGenerateLane("upscale")).toBe(true)
     expect(onGenerateLane("prompt-tools")).toBe(false)
+    // Remove background saves a gallery image like an upscale; Select by name only
+    // hands a mask to the editor.
+    expect(onGenerateLane("remove-background")).toBe(true)
+    expect(onGenerateLane("select-mask")).toBe(false)
 
     const upscale = item({ jobId: "u", kind: "upscale", status: "running" })
     expect(readGenerateLane([upscale])).toEqual({

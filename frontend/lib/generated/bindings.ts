@@ -286,8 +286,24 @@ export const commands = {
   upscaleGalleryImage: (id: string, upscale: UpscaleRequest) =>
     __TAURI_INVOKE<Job>("upscale_gallery_image", { id, upscale }),
   /**
-   *  The ControlNet and style reference models the app can install with one click, each with
-   *  whether it is installed. Install and Uninstall go through `ensure_download` and
+   *  Queue a Select by name job: mask what `query` names ("the dog") in the picture at
+   *  `image_path` (the mask editor's start image: a gallery image or an upload). Its mask
+   *  comes back on the job's `done` event (`JobProgress::mask_path`); for a phrase that
+   *  matches nothing, that `done` has no mask and says "Couldn't find …". Refused at once when
+   *  the phrase is empty, the picture can't be read, or the model isn't installed.
+   */
+  selectMaskByName: (imagePath: string, query: string) =>
+    __TAURI_INVOKE<Job>("select_mask_by_name", { imagePath, query }),
+  /**
+   *  Queue a Remove background job for gallery image `id`: save a copy with only its main
+   *  subject kept (a PNG with alpha) as a new gallery image linked to this one. Refused at
+   *  once when the image is gone or not a picture, or the model isn't installed.
+   */
+  removeBackground: (id: string) =>
+    __TAURI_INVOKE<Job>("remove_background", { id }),
+  /**
+   *  The ControlNet, style reference and Select by name models the app can install with one
+   *  click, each with whether it is installed. Install and Uninstall go through `ensure_download` and
    *  `uninstall_catalog_row` with a `control-model` spec.
    */
   listControlModels: () =>
@@ -971,6 +987,8 @@ export type ControlModelKind =
   | "controlnet"
   /**  The files a style reference loads. */
   | "styleReference"
+  /**  The Select by name model (also what Remove background runs). */
+  | "segmentation"
 
 /**  What the Studio sends as `values.controlnet` to steer a generate with a control image. */
 export type ControlNetRequest = {
@@ -1392,9 +1410,15 @@ export type GalleryMetadata = {
    *  The gallery image this one came from. An Upscale job's image copies the other fields
    *  from it, with `upscale_model`, `usdu_enabled` and `values.upscale` set to what this run
    *  used. A Vary started from it (`values.img2img`, when the start image was a gallery
-   *  image).
+   *  image). A Remove background job's image copies its fields as they are, with
+   *  `background_removed` set.
    */
   sourceId?: string | null
+  /**
+   *  Made by Remove background: `source_id`'s picture with only its subject kept (a PNG
+   *  with alpha).
+   */
+  backgroundRemoved?: boolean
   /**
    *  SHA-256 of the Blueprint's main model file (its checkpoint, else its diffusion model)
    *  as the manifest pins it, when it pins one. Exports write it as A1111's `Model hash`,
@@ -1689,8 +1713,15 @@ export type JobKind =
   | "prompt-tools"
   /**  Upscale (and optionally refine) an image already in the gallery. */
   | "upscale"
+  /**  Select by name: mask what a phrase names in the mask editor's picture. */
+  | "select-mask"
+  /**  Remove background: save a copy of a gallery image with only its subject kept. */
+  | "remove-background"
 
-/**  `jobs://progress` payload (generate, upscale and Prompt Tools). */
+/**
+ *  `jobs://progress` payload (generate, upscale, Prompt Tools, Select by name and Remove
+ *  background).
+ */
 export type JobProgress = {
   /**  Host job id this event belongs to. */
   jobId: string
@@ -1719,6 +1750,13 @@ export type JobProgress = {
   text?: string | null
   /**  Structured prompt-tools result (enhance / image-to-prompt). */
   result?: PromptToolsResult | null
+  /**
+   *  The mask a Select by name job made, when `stage` is `done`: a grey PNG upload (white
+   *  is selected) for the mask editor to load. The editor deletes it once loaded
+   *  (`discard_temp_tool_image`), and a leftover one is swept at the next launch. `None`
+   *  on a `done` that found nothing; `message` then says "Couldn't find …".
+   */
+  maskPath?: string | null
   /**
    *  The model's reasoning, when a Prompt Tools job with Think first on finished (`stage`
    *  is `done`) and the model wrote some. Sent only on this event: never saved with the
@@ -2157,6 +2195,16 @@ export type RecipeCapabilities = {
   loras?: boolean
 }
 
+/**  What a Remove background job stores in `jobs.params_json`: the gallery image to cut out. */
+export type RemoveBackgroundParams = {
+  /**  Gallery row of the image. The run reads it again, so a deleted image fails the job. */
+  sourceId: string
+  /**  The image's file when the job was queued, for the queue and History. */
+  sourcePath: string
+  /**  The image's prompt when the job was queued, for the queue and History. */
+  prompt?: string
+}
+
 export type ResolvedModelUrl = {
   /**  The host that takes a token, or `None` for a plain file link. */
   provider: ProviderKind | null
@@ -2353,6 +2401,20 @@ export type SavedDefaultRange = {
   step: number | null
   /**  Whole numbers only. */
   integer: boolean
+}
+
+/**
+ *  What a Select by name job stores in `jobs.params_json`: the picture the mask editor is
+ *  open over, and the phrase naming what to select.
+ */
+export type SelectMaskParams = {
+  /**
+   *  The picture: a gallery image or an upload (the Vary start image). The queue keeps an
+   *  upload while the job reads it.
+   */
+  imagePath: string
+  /**  What to select, trimmed (`recipe::segment::select_query`). */
+  query: string
 }
 
 export type SetDataDirResult = {
@@ -3504,6 +3566,9 @@ export const STYLE_STRENGTH_MAX = 1.5
 
 /** Style reference strength a picture begins at - generated from `recipe::STYLE_STRENGTH_DEFAULT`. */
 export const STYLE_STRENGTH_DEFAULT = 0.6
+
+/** Longest phrase Select by name sends, in characters - generated from `recipe::segment::QUERY_MAX_CHARS`. */
+export const SELECT_QUERY_MAX_CHARS = 200
 
 /** Structured / JSON Image-to-Prompt sections - generated from `IMAGE_TO_PROMPT_SECTIONS`. */
 export const IMAGE_TO_PROMPT_SECTIONS = [

@@ -9,6 +9,7 @@ import {
   ImageIcon,
   ListChecksIcon,
   ScalingIcon,
+  ScissorsIcon,
   ScanIcon,
   ShuffleIcon,
   SlidersHorizontalIcon,
@@ -72,6 +73,11 @@ type GalleryPanelProps = {
   onImageToPrompt?: (item: GalleryItem) => void
   /** Upscale or refine an image without generating it again. Pass a stable function. */
   onUpscale?: (item: GalleryItem) => void
+  /**
+   * Save a copy with only the subject kept (a see-through background). Pass a
+   * stable function.
+   */
+  onRemoveBackground?: (item: GalleryItem) => void
   /** Start the next Generate from an image (Vary). Pass a stable function. */
   onVary?: (item: GalleryItem) => void
   /** Steer the next Generate with an image (ControlNet). Pass a stable function. */
@@ -139,6 +145,7 @@ type GalleryTileProps = {
   onReuseSettings: (item: GalleryItem) => void
   onImageToPrompt?: (item: GalleryItem) => void
   onUpscale?: (item: GalleryItem) => void
+  onRemoveBackground?: (item: GalleryItem) => void
   onVary?: (item: GalleryItem) => void
   onUseAsControl?: (item: GalleryItem) => void
   onSaveAs?: (id: string) => void | Promise<void>
@@ -213,6 +220,7 @@ const GalleryTile = memo(function GalleryTile({
   onReuseSettings,
   onImageToPrompt,
   onUpscale,
+  onRemoveBackground,
   onVary,
   onUseAsControl,
   onSaveAs,
@@ -379,6 +387,21 @@ const GalleryTile = memo(function GalleryTile({
               aria-label="Upscale or refine"
             >
               <ScalingIcon />
+            </Button>
+          </WithTooltip>
+        ) : null}
+        {onRemoveBackground ? (
+          <WithTooltip label="Remove background">
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="outline"
+              className={TILE_ACTION}
+              tabIndex={actionTabIndex}
+              onClick={() => onRemoveBackground(item)}
+              aria-label="Remove background"
+            >
+              <ScissorsIcon />
             </Button>
           </WithTooltip>
         ) : null}
@@ -638,6 +661,7 @@ export function GalleryPanel({
   onReuseSettings,
   onImageToPrompt,
   onUpscale,
+  onRemoveBackground,
   onVary,
   onUseAsControl,
   hasMore = false,
@@ -867,6 +891,7 @@ export function GalleryPanel({
         onReuseSettings={onReuseSettings}
         onImageToPrompt={onImageToPrompt}
         onUpscale={onUpscale}
+        onRemoveBackground={onRemoveBackground}
         onVary={onVary}
         onUseAsControl={onUseAsControl}
         onSaveAs={onSaveAs}

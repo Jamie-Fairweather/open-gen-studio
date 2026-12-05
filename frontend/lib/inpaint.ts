@@ -193,3 +193,29 @@ export function greyToPaint(rgba: Uint8ClampedArray, color: PaintColor): void {
     rgba[i + 3] = a
   }
 }
+
+/**
+ * Add a selection (a saved mask, grey, white is selected) to the editor's strokes,
+ * in place: each pixel keeps the more painted of the two, in the stroke colour, so
+ * Select by name adds to what is painted and never wipes it. Both must be the same
+ * size. Returns whether the selection painted anything.
+ */
+export function addGreyToPaint(
+  paint: Uint8ClampedArray,
+  grey: Uint8ClampedArray,
+  color: PaintColor
+): boolean {
+  let added = false
+  const end = Math.min(paint.length, grey.length)
+  for (let i = 0; i < end; i += 4) {
+    const a = grey[i]
+    if (a > 0) added = true
+    if (a > paint[i + 3]) {
+      paint[i] = color[0]
+      paint[i + 1] = color[1]
+      paint[i + 2] = color[2]
+      paint[i + 3] = a
+    }
+  }
+  return added
+}

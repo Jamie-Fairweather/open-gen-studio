@@ -183,12 +183,17 @@ pub(crate) fn job_prompt_tools_model(job: &Job) -> Option<PromptToolsModelId> {
     PromptToolsModelId::parse(params.get("model")?.as_str()?)
 }
 
-/// The ControlNet and style reference catalog ids the GPU job `job` will load: a
-/// generate's ControlNet model (`values.controlnet.model`) and, when it sends a style
-/// reference, every style row (which one depends on its Blueprint's arch, so none may go).
+/// The ControlNet, style reference and Select by name catalog ids the GPU job `job` will
+/// load: a generate's ControlNet model (`values.controlnet.model`) and, when it sends a style
+/// reference, every style row (which one depends on its Blueprint's arch, so none may go);
+/// the Select by name model for a Select by name or Remove background job.
 pub(crate) fn job_control_models(job: &Job) -> Vec<&'static str> {
-    if job.kind != gpu_jobs::JobKind::Generate {
-        return Vec::new();
+    match job.kind {
+        gpu_jobs::JobKind::Generate => {}
+        gpu_jobs::JobKind::SelectMask | gpu_jobs::JobKind::RemoveBackground => {
+            return vec![crate::control_models::SEGMENTATION_ENTRY_ID];
+        }
+        gpu_jobs::JobKind::PromptTools | gpu_jobs::JobKind::Upscale => return Vec::new(),
     }
     let Some(values) = serde_json::from_str::<Value>(&job.params_json)
         .ok()
@@ -214,7 +219,9 @@ pub(crate) fn job_upscale_model(job: &Job) -> Option<String> {
     let request = match job.kind {
         gpu_jobs::JobKind::Generate => params.get("values")?.get("upscale")?,
         gpu_jobs::JobKind::Upscale => params.get("upscale")?,
-        gpu_jobs::JobKind::PromptTools => return None,
+        gpu_jobs::JobKind::PromptTools
+        | gpu_jobs::JobKind::SelectMask
+        | gpu_jobs::JobKind::RemoveBackground => return None,
     };
     let id = request
         .get("modelId")
@@ -240,7 +247,9 @@ pub(crate) fn job_custom_nodes(job: &Job) -> Vec<&'static str> {
     let upscale = match job.kind {
         gpu_jobs::JobKind::Generate => values.and_then(|v| v.get("upscale")),
         gpu_jobs::JobKind::Upscale => params.get("upscale"),
-        gpu_jobs::JobKind::PromptTools => return Vec::new(),
+        gpu_jobs::JobKind::PromptTools
+        | gpu_jobs::JobKind::SelectMask
+        | gpu_jobs::JobKind::RemoveBackground => return Vec::new(),
     };
     let mut nodes = Vec::new();
     if upscale.and_then(|u| u.get("usdu")).and_then(Value::as_bool) == Some(true) {
@@ -1235,6 +1244,41 @@ mod tests {
             PromptTools,
             r#"{"upscale":{"modelId":"4x-ultrasharp"}}"#
         )));
+    }
+
+    #[test]
+    fn the_select_by_name_model_stays_while_a_queued_job_runs_it() {
+        use crate::control_models::SEGMENTATION_ENTRY_ID;
+        use gpu_jobs::JobKind::{Generate, RemoveBackground, SelectMask, Upscale};
+        let job = |kind, params: &str| Job {
+            id: "j".into(),
+            status: crate::db::JobStatus::Queued,
+            kind,
+            params_json: params.into(),
+            error: None,
+            created_at: 0,
+            updated_at: 0,
+        };
+        let model = Target::ControlModel(SEGMENTATION_ENTRY_ID);
+        let select = job(SelectMask, r#"{"imagePath":"a.png","query":"the dog"}"#);
+        let cutout = job(
+            RemoveBackground,
+            r#"{"sourceId":"g1","sourcePath":"a.png"}"#,
+        );
+        assert!(model.used_by(&select));
+        assert!(model.used_by(&cutout));
+        assert_eq!(job_control_models(&select), [SEGMENTATION_ENTRY_ID]);
+        // Not a ControlNet: neither job loads another catalog row, an upscaler or a node.
+        assert!(!Target::ControlModel("sdxl-union-promax").used_by(&select));
+        assert_eq!(job_upscale_model(&cutout), None);
+        assert!(job_custom_nodes(&select).is_empty());
+        assert!(job_custom_nodes(&cutout).is_empty());
+        // A generate or an upscale never runs it.
+        assert!(!model.used_by(&job(Generate, r#"{"blueprintId":"b","values":{}}"#)));
+        assert!(!model.used_by(&job(Upscale, r#"{"upscale":{"modelId":""}}"#)));
+        assert!(model.owns_download(&DownloadSpec::ControlModel {
+            id: SEGMENTATION_ENTRY_ID.into()
+        }));
     }
 
     #[test]

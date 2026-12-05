@@ -190,6 +190,7 @@ export function makeGalleryRecipe(
     values: {},
     batch: null,
     sourceId: null,
+    backgroundRemoved: false,
     ...partial,
   }
 }

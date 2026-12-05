@@ -1,5 +1,6 @@
 import { vi, type Mock } from "vitest"
 import type * as Host from "@/lib/host"
+import { segmentationModel } from "@/lib/host/segment"
 import {
   makeBlueprintDetail,
   makeGpuInfo,
@@ -144,6 +145,12 @@ function defaultImpls() {
     retryJob: async (_id: string) => makeJob({ id: "job-retry" }),
     upscaleGalleryImage: async () =>
       makeJob({ id: "job-upscale", kind: "upscale" }),
+    selectMaskByName: async () =>
+      makeJob({ id: "job-select", kind: "select-mask" }),
+    removeBackground: async () =>
+      makeJob({ id: "job-cutout", kind: "remove-background" }),
+    // Pure: the real lookup, so a test's catalog decides.
+    segmentationModel,
     generateImages: async (_id: string, _values: unknown, count: number) =>
       Array.from({ length: count }, (_, i) => makeJob({ id: `job-${i + 1}` })),
     cancelJob: async (id: string) => makeJob({ id, status: "cancelled" }),

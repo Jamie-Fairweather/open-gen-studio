@@ -59,11 +59,12 @@ const MADE_BY_LABEL: Record<ImageSource["madeBy"], string> = {
   upscale: "Upscale",
   vary: "Vary",
   edit: "Edit",
+  "remove-background": "Remove background",
 }
 
 /**
  * The "Made from" row: a link that shows the source image, and whether this image is an
- * Upscale, a Vary or an Edit of it.
+ * Upscale, a Vary, an Edit or a Remove background of it.
  */
 function SourceRow({
   source,

@@ -3,7 +3,10 @@
 
 use crate::blueprints;
 use crate::db::{GalleryItem, Job, JobKind, JobStatus};
-use crate::ipc::{GenerateBatch, GenerateParams, JobHistorySummary, UpscaleImageParams};
+use crate::ipc::{
+    GenerateBatch, GenerateParams, JobHistorySummary, RemoveBackgroundParams, SelectMaskParams,
+    UpscaleImageParams,
+};
 use crate::upscale::UpscaleRequest;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -37,7 +40,24 @@ pub fn label_for_job_cached(
             .map_or("Upscale image", |p| upscale_label(&p.upscale))
             .into(),
         JobKind::PromptTools => prompt_tools_label(&job.params_json).into(),
+        JobKind::SelectMask => crate::generate::SELECT_MASK_LABEL.into(),
+        JobKind::RemoveBackground => crate::generate::REMOVE_BACKGROUND_LABEL.into(),
     }
+}
+
+/// `"the dog"`: what a Select by name job looks for, quoted, for its queue chip and History.
+fn select_mask_prompt(params_json: &str) -> Option<String> {
+    let params = SelectMaskParams::parse(params_json).ok()?;
+    let query = params.query.trim();
+    (!query.is_empty()).then(|| format!("\"{}\"", truncate_prompt(query, 160)))
+}
+
+/// The prompt of the image a Remove background job cuts out, for its queue chip.
+fn remove_background_prompt(params_json: &str) -> Option<String> {
+    let params = RemoveBackgroundParams::parse(params_json).ok()?;
+    Some(params.prompt)
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| truncate_prompt(&s, 160))
 }
 
 /// True when an Upscale job refines with Ultimate SD Upscale after enlarging (SUPIR does its
@@ -201,6 +221,12 @@ pub(super) fn summarize_params(
             .map(|s| truncate_prompt(s, 160));
         return (prompt, upscale_meta(&params.upscale));
     }
+    if kind == JobKind::SelectMask {
+        return (select_mask_prompt(params_json), None);
+    }
+    if kind == JobKind::RemoveBackground {
+        return (remove_background_prompt(params_json), None);
+    }
 
     // Prompt Tools
     let Ok(v) = serde_json::from_str::<Value>(params_json) else {
@@ -253,6 +279,45 @@ pub fn history_summary(
         JobKind::Generate => generate_history(status, params_json, first_image),
         JobKind::Upscale => upscale_history(status, params_json, first_image),
         JobKind::PromptTools => prompt_tools_history(params_json),
+        JobKind::SelectMask => select_mask_history(params_json),
+        JobKind::RemoveBackground => remove_background_history(status, params_json, first_image),
+    }
+}
+
+/// A Select by name run: what it looked for, in the picture it looked in. Its mask went to
+/// the mask editor, so there is nothing to retry from History.
+fn select_mask_history(params_json: &str) -> JobHistorySummary {
+    JobHistorySummary {
+        prompt: select_mask_prompt(params_json),
+        input_image_path: SelectMaskParams::parse(params_json)
+            .ok()
+            .map(|p| p.image_path)
+            .filter(|p| !p.is_empty()),
+        ..JobHistorySummary::default()
+    }
+}
+
+/// A Remove background job: the prompt of the picture it cut out (its own record when it
+/// saved one), and that picture.
+fn remove_background_history(
+    status: JobStatus,
+    params_json: &str,
+    first_image: Option<&GalleryItem>,
+) -> JobHistorySummary {
+    let params = RemoveBackgroundParams::parse(params_json).ok();
+    let image_prompt = first_image
+        .and_then(|item| serde_json::from_str::<Value>(&item.metadata_json).ok())
+        .and_then(|record| record.get("prompt")?.as_str().map(str::to_string));
+    JobHistorySummary {
+        prompt: image_prompt
+            .or_else(|| params.as_ref().map(|p| p.prompt.clone()))
+            .filter(|s| !s.trim().is_empty()),
+        input_image_path: params
+            .as_ref()
+            .map(|p| p.source_path.clone())
+            .filter(|p| !p.is_empty()),
+        can_retry: params.is_some() && matches!(status, JobStatus::Failed | JobStatus::Cancelled),
+        ..JobHistorySummary::default()
     }
 }
 
@@ -731,5 +796,64 @@ mod tests {
         let not_text = tool(r#"{"imagePath":"/x.png","result":{"prompt":123}}"#);
         assert_eq!(not_text.prompt, None);
         assert_eq!(tool("not json"), JobHistorySummary::default());
+    }
+
+    const SELECT: &str = r#"{"imagePath":"C:/lib/prompt-tools/upload_1.png","query":"the dog"}"#;
+
+    const CUTOUT: &str =
+        r#"{"sourceId":"g0","sourcePath":"C:/gallery/fox.png","prompt":"a red fox"}"#;
+
+    #[test]
+    fn select_by_name_shows_what_it_looked_for_and_where() {
+        let (prompt, meta) = summarize_params(JobKind::SelectMask, SELECT);
+        assert_eq!(prompt.as_deref(), Some("\"the dog\""));
+        assert_eq!(meta, None);
+        let summary = history_summary(JobKind::SelectMask, JobStatus::Failed, SELECT, None);
+        assert_eq!(
+            summary,
+            JobHistorySummary {
+                prompt: Some("\"the dog\"".into()),
+                input_image_path: Some("C:/lib/prompt-tools/upload_1.png".into()),
+                ..JobHistorySummary::default()
+            }
+        );
+        assert!(
+            !summary.can_retry,
+            "its mask goes to the editor, not History"
+        );
+        assert_eq!(
+            history_summary(JobKind::SelectMask, JobStatus::Failed, "{}", None),
+            JobHistorySummary::default()
+        );
+    }
+
+    #[test]
+    fn remove_background_shows_its_source_and_can_be_retried_when_it_failed() {
+        let (prompt, meta) = summarize_params(JobKind::RemoveBackground, CUTOUT);
+        assert_eq!(prompt.as_deref(), Some("a red fox"));
+        assert_eq!(meta, None);
+        assert_eq!(generate_batch(JobKind::RemoveBackground, CUTOUT), None);
+
+        let failed = history_summary(JobKind::RemoveBackground, JobStatus::Failed, CUTOUT, None);
+        assert_eq!(failed.prompt.as_deref(), Some("a red fox"));
+        assert_eq!(
+            failed.input_image_path.as_deref(),
+            Some("C:/gallery/fox.png")
+        );
+        assert!(failed.can_retry);
+        // Done: the saved cut-out's own record says what it shows.
+        let done = history_summary(
+            JobKind::RemoveBackground,
+            JobStatus::Completed,
+            CUTOUT,
+            Some(&image(
+                r#"{"prompt":"a fox, cut out","backgroundRemoved":true}"#,
+            )),
+        );
+        assert_eq!(done.prompt.as_deref(), Some("a fox, cut out"));
+        assert!(!done.can_retry);
+        assert!(
+            !history_summary(JobKind::RemoveBackground, JobStatus::Failed, "{}", None).can_retry
+        );
     }
 }

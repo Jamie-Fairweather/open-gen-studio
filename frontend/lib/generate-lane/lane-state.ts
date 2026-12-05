@@ -8,11 +8,13 @@ import type {
 
 /**
  * Job kinds that run on the generate lane: they report sampler steps and live
- * previews to the stage and save gallery images. A generate, or an upscale of
- * an image already in the gallery.
+ * previews to the stage and save gallery images. A generate, an upscale of an
+ * image already in the gallery, or a Remove background of one.
  */
 export function onGenerateLane(kind: JobKind): boolean {
-  return kind === "generate" || kind === "upscale"
+  return (
+    kind === "generate" || kind === "upscale" || kind === "remove-background"
+  )
 }
 
 /** The Job holding the GPU lane (running, or paused until resumed), if any. */

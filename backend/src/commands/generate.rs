@@ -4,7 +4,7 @@ use crate::blueprints;
 use crate::db::{Job, JobStatus};
 use crate::generate;
 use crate::gpu_jobs::{self, JobKind};
-use crate::ipc::{GenerateParams, UpscaleImageParams};
+use crate::ipc::{GenerateParams, RemoveBackgroundParams, UpscaleImageParams};
 use tauri::{AppHandle, Manager};
 
 /// Queue `count` generate jobs (a batch count from the prompt bar), each with its own seed
@@ -114,6 +114,9 @@ pub async fn retry_job(app: AppHandle, id: String) -> Result<Job, String> {
             Retry::Upscale(params) => {
                 generate::queue_upscale(&app, &params.source_id, params.upscale)
             }
+            Retry::RemoveBackground(params) => {
+                generate::queue_remove_background(&app, &params.source_id)
+            }
         }
     })
     .await
@@ -124,12 +127,16 @@ pub async fn retry_job(app: AppHandle, id: String) -> Result<Job, String> {
 enum Retry {
     Generate(GenerateParams),
     Upscale(UpscaleImageParams),
+    RemoveBackground(RemoveBackgroundParams),
 }
 
-/// The params to queue `job` again with: only a failed or cancelled image job (generate or
-/// upscale) can be retried.
+/// The params to queue `job` again with: only a failed or cancelled image job (generate,
+/// upscale or Remove background) can be retried.
 fn retry_params(job: &Job) -> Result<Retry, String> {
-    if !matches!(job.kind, JobKind::Generate | JobKind::Upscale) {
+    if !matches!(
+        job.kind,
+        JobKind::Generate | JobKind::Upscale | JobKind::RemoveBackground
+    ) {
         return Err("Only image jobs can be retried.".into());
     }
     if !matches!(job.status, JobStatus::Failed | JobStatus::Cancelled) {
@@ -137,6 +144,9 @@ fn retry_params(job: &Job) -> Result<Retry, String> {
     }
     match job.kind {
         JobKind::Upscale => UpscaleImageParams::parse(&job.params_json).map(Retry::Upscale),
+        JobKind::RemoveBackground => {
+            RemoveBackgroundParams::parse(&job.params_json).map(Retry::RemoveBackground)
+        }
         _ => GenerateParams::parse(&job.params_json).map(Retry::Generate),
     }
 }
@@ -230,5 +240,27 @@ mod tests {
             assert_eq!(params.upscale.model_id, "4x-ultrasharp");
             assert!(params.upscale.usdu);
         }
+    }
+
+    #[test]
+    fn a_failed_or_cancelled_remove_background_is_retried_on_the_same_image() {
+        const CUTOUT: &str = r#"{"sourceId":"g1","sourcePath":"a.png","prompt":"a fox"}"#;
+        for status in [JobStatus::Failed, JobStatus::Cancelled] {
+            let Retry::RemoveBackground(params) =
+                retry_params(&job(JobKind::RemoveBackground, status, CUTOUT)).unwrap()
+            else {
+                panic!("a Remove background is retried as one");
+            };
+            assert_eq!(params.source_id, "g1");
+        }
+        assert!(retry_params(&job(
+            JobKind::RemoveBackground,
+            JobStatus::Completed,
+            CUTOUT
+        ))
+        .is_err());
+        // Select by name hands its mask to the editor: nothing to retry from History.
+        let select = r#"{"imagePath":"a.png","query":"the dog"}"#;
+        assert!(retry_params(&job(JobKind::SelectMask, JobStatus::Failed, select)).is_err());
     }
 }

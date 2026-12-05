@@ -12,6 +12,7 @@ mod prompt_tools;
 mod prompts;
 mod raw_body;
 mod runtime;
+mod segment;
 mod settings;
 mod state;
 mod storage;
@@ -93,6 +94,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             upscale::list_upscalers,
             upscale::usdu_node_ready,
             upscale::upscale_gallery_image,
+            segment::select_mask_by_name,
+            segment::remove_background,
             control_models::list_control_models,
             control_models::list_custom_nodes,
             blueprints::list_model_files,
@@ -167,6 +170,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<crate::ipc::ComfyStatus>()
         .typ::<crate::ipc::GenerateParams>()
         .typ::<crate::ipc::GalleryMetadata>()
+        .typ::<crate::ipc::SelectMaskParams>()
+        .typ::<crate::ipc::RemoveBackgroundParams>()
         .typ::<crate::upscale::UpscaleRequest>()
         .typ::<crate::recipe::Img2ImgRequest>()
         .typ::<crate::recipe::ControlNetRequest>()

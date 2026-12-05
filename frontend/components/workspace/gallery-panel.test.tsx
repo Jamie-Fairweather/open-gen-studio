@@ -524,6 +524,22 @@ describe("GalleryPanel multi-select", () => {
     expect(onUpscale).toHaveBeenCalledWith(items[1])
   })
 
+  it("offers Remove background on each tile when the rail can remove it", () => {
+    const items = rows(2)
+    const { rerender } = render(panel(items))
+    expect(screen.queryByRole("button", { name: "Remove background" })).toBe(
+      null
+    )
+
+    const onRemoveBackground = vi.fn()
+    rerender(panel(items, { onRemoveBackground }))
+    const buttons = screen.getAllByRole("button", { name: "Remove background" })
+    expect(buttons).toHaveLength(2)
+    expect(buttons[0]).toHaveClass("bg-popover")
+    fireEvent.click(buttons[0]!)
+    expect(onRemoveBackground).toHaveBeenCalledWith(items[0])
+  })
+
   it("offers Vary on each tile when the rail can vary", () => {
     const items = rows(2)
     const { rerender } = render(panel(items))

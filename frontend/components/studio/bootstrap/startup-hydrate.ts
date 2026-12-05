@@ -120,8 +120,10 @@ function fetchDetail(id: string): Promise<BlueprintDetail> {
  */
 function restoreSessionFields(s: Store, session: StudioSession) {
   s.setPrompt(session.prompt)
+  // The saved size is the user's: Blueprint loads from here on keep it.
   s.setAspectId(session.aspectId)
   s.setSideLength(session.sideLength)
+  s.setSizeChosen(true)
   s.setUpscaleEnabled(session.upscaleEnabled)
   s.setUsduEnabled(session.usduEnabled)
   s.setUsduScale(session.usduScale)

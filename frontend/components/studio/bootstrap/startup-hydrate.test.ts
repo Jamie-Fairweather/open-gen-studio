@@ -149,6 +149,9 @@ beforeEach(() => {
     selectedId: null,
     loraPacks: [],
     upscaleModels: [],
+    aspectId: "1:1",
+    sideLength: 1024,
+    sizeChosen: false,
   })
 })
 
@@ -249,6 +252,13 @@ describe("startup-hydrate", () => {
 
     await runStartupLoad(router)
     expect(useStudioStore.getState().prompt).toBe("restored")
+    // The saved aspect and size survive the Blueprint load, and are the
+    // user's: switching Blueprint from here keeps them.
+    expect(useStudioStore.getState()).toMatchObject({
+      aspectId: "16:9",
+      sideLength: 768,
+      sizeChosen: true,
+    })
     expect(useStudioStore.getState().batchCount).toBe(4)
     // The Vary start image, its mask and outpaint survive the restart.
     expect(useStudioStore.getState().startImage).toEqual({

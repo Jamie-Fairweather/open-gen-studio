@@ -1,0 +1,71 @@
+{
+  "id": "moss-image",
+  "name": "MOSS-Image",
+  "category": "image",
+  "description": "OpenMOSS's MOSS-Image: detailed pictures and clean poster text from a small model. Uses the same text encoder as the Prompt Tools 9B model, so with that installed there is less to download.",
+  "license": {
+    "name": "Apache-2.0",
+    "url": "https://huggingface.co/OpenMOSS-Team/MOSS-Image-SFT/blob/f972bd4b4b9e3852133cc5da954d87bc32cd8fb9/LICENSE",
+    "commercialUse": "yes",
+    "terms": "Free for any use, including commercial."
+  },
+  "runtime": "comfyui",
+  "minimumVramGb": 12,
+  "flowType": "txt2img",
+  "arch": "moss-image",
+  "sampler": "er_sde",
+  "scheduler": "simple",
+  "capabilities": {
+    "negative": true,
+    "loras": true
+  },
+  "defaults": {
+    "width": 1024,
+    "height": 1024,
+    "steps": 25,
+    "cfg": 2.5,
+    "seed": 0,
+    "negative": "nsfw, worst quality, bad anatomy, watermark, jpeg artifact",
+    "clipType": "moss_image",
+    "weightDtype": "default"
+  },
+  "models": [
+    {
+      "role": "unet",
+      "filename": "moss_image_sft_bf16.safetensors",
+      "path": "diffusion_models",
+      "url": "https://huggingface.co/Comfy-Org/MOSS-Image/resolve/2929efe3cdd506c0a430bcfca70a9a8d805cc095/diffusion_models/moss_image_sft_bf16.safetensors",
+      "sha256": "f96738d8116d78b7316b57c663d8c98591ddafab7488f48e3099b7655e34ab6f",
+      "alternatives": [
+        {
+          "filename": "moss_image_sft_int8_convrot.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/MOSS-Image/resolve/2929efe3cdd506c0a430bcfca70a9a8d805cc095/diffusion_models/moss_image_sft_int8_convrot.safetensors",
+          "sha256": "b4d1475bc7eeffd7b809e82ea13a1fba1fb85c4e18365af3813722faa5c0fe4f",
+          "needs": "nvidiaRtx20"
+        }
+      ]
+    },
+    {
+      "role": "text_encoder",
+      "filename": "qwen3.5_9b_bf16.safetensors",
+      "path": "text_encoders",
+      "url": "https://huggingface.co/Comfy-Org/Qwen3.5/resolve/a3f61d217d07c6936174625ce5d06e6079e9393e/text_encoders/qwen3.5_9b_bf16.safetensors",
+      "sha256": "7e6e9f08d598f829cb940e60ac0c698e1f1c27a47daffd7e598cd78c78b4cc53",
+      "alternatives": [
+        {
+          "filename": "qwen3.5_9b_int8_convrot.safetensors",
+          "url": "https://huggingface.co/Comfy-Org/Qwen3.5/resolve/a3f61d217d07c6936174625ce5d06e6079e9393e/text_encoders/qwen3.5_9b_int8_convrot.safetensors",
+          "sha256": "32e3787472f708fa5f83624acbf5ef23f7fc89c439e05065ea57cfe5a97f025a",
+          "needs": "nvidiaRtx20"
+        }
+      ]
+    },
+    {
+      "role": "vae",
+      "filename": "flux2-vae_small.safetensors",
+      "path": "vae",
+      "url": "https://huggingface.co/Comfy-Org/MOSS-Image/resolve/2929efe3cdd506c0a430bcfca70a9a8d805cc095/vae/flux2-vae_small.safetensors",
+      "sha256": "d8d52ba036475f5fb07c8b435e176d3d97ebfa82f0d1a1c317f9cc1e25bd013b"
+    }
+  ]
+}

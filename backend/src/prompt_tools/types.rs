@@ -399,6 +399,9 @@ mod tests {
             ("sd3.5", PromptTarget::StableDiffusion),
             ("ideogram4", PromptTarget::Ideogram),
             ("qwen-image", PromptTarget::QwenImage),
+            ("qwen-image-2.1", PromptTarget::QwenImage),
+            ("moss-image", PromptTarget::Flux),
+            ("ernie-image", PromptTarget::Flux),
             ("z-image", PromptTarget::ZImageKrea),
             ("krea2", PromptTarget::ZImageKrea),
             // Loose aliases.

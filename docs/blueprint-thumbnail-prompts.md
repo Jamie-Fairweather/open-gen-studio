@@ -336,6 +336,70 @@ low quality, ugly, unfinished, out of focus, deformed, disfigure, blurry, smudge
 
 ---
 
+## `moss-image` — MOSS-Image
+
+**Showcase:** editorial poster — a strong subject with large, clean title text.
+
+**Positive**
+
+```
+Editorial studio photograph of a model in a structured ivory wool coat standing against a seamless warm grey backdrop, single softbox from the left carving sculpted shadows, 85mm lens, muted cream and charcoal palette, subtle film grain. Across the top, large cream serif capitals spell "VELLUM".
+```
+
+**Negative:** `nsfw, worst quality, bad anatomy, watermark, jpeg artifact` (the template's)
+
+**Notes:** The official template's example prompt plus a title; keep 25 steps and CFG 2.5.
+
+---
+
+## `ernie-image` — ERNIE-Image
+
+**Showcase:** a detailed infographic-style layout with readable labels.
+
+**Positive**
+
+```
+High-fashion summer outfit infographic: a breathable straw hat, a sleeveless organic cotton top, a flowing pleated skirt, handcrafted leather sandals and a woven palm leaf handbag float in an elegant circle on a soft cream background, each with a short neat label in black sans-serif type.
+```
+
+**Negative:** _(empty)_
+
+**Notes:** After the official template's example; keep 20 steps and CFG 4.
+
+---
+
+## `ernie-image-turbo` — ERNIE-Image Turbo
+
+**Showcase:** a striking lit portrait in 8 steps.
+
+**Positive**
+
+```
+A stylized cinematic side-profile portrait of a young woman with sleek dark hair in a low bun, wearing a crisp white ruffled-collar shirt, eyes closed, against a deep indigo twilight sky with misty mountain silhouettes, high-contrast split neon lighting in magenta and teal.
+```
+
+**Negative:** _(not used)_
+
+**Notes:** After the official Turbo template's example; keep 8 steps and CFG 1.
+
+---
+
+## `qwen-image-2-1` — Qwen Image 2.1 (research only)
+
+**Showcase:** a bold typographic event poster.
+
+**Positive**
+
+```
+Underground techno event poster: black background, a two-line headline in heavy white grotesque capitals reading "NIGHT SIGNAL" spanning the full width, a single red laser line cutting diagonally across, small white details text at the bottom.
+```
+
+**Negative:** _(not used)_
+
+**Notes:** After the official template's example. Research and non-commercial use only: don't use its pictures commercially, the thumbnail included.
+
+---
+
 ## Thumbnail craft tips
 
 - **Subject first.** Every thumb needs a person, creature, or hero object people can lock onto at a glance.

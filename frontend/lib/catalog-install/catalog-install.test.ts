@@ -243,7 +243,7 @@ describe("planCatalogInstall", () => {
       acceptance: AcceptanceGate[] = [gate]
     ) =>
       planCatalogInstall({
-        row: { kind: "control-model", id: "sd35-large-canny" },
+        row: { kind: "control-model", id: "style-flux-redux" },
         tokens: t,
         controlModel: { acceptance },
         collectGatedRepos: async () => gatedReposFromAcceptance(acceptance),
@@ -454,20 +454,19 @@ describe("license acceptance gates", () => {
 
 describe("gatedReposFromAcceptance", () => {
   it("names each maker repo once, checked with its gate's check file", () => {
-    const sd35 = {
-      repo: "stabilityai/stable-diffusion-3.5-controlnets",
-      pageUrl:
-        "https://huggingface.co/stabilityai/stable-diffusion-3.5-controlnets",
+    const redux = {
+      repo: "black-forest-labs/FLUX.1-Redux-dev",
+      pageUrl: "https://huggingface.co/black-forest-labs/FLUX.1-Redux-dev",
       checkUrl:
-        "https://huggingface.co/stabilityai/stable-diffusion-3.5-controlnets/resolve/0ef9/config.json",
+        "https://huggingface.co/black-forest-labs/FLUX.1-Redux-dev/resolve/11de/model_index.json",
     }
     expect(
-      gatedReposFromAcceptance([sd35, { ...sd35, checkUrl: "other" }])
+      gatedReposFromAcceptance([redux, { ...redux, checkUrl: "other" }])
     ).toEqual([
       {
-        id: sd35.repo,
-        pageUrl: sd35.pageUrl,
-        fileUrl: sd35.checkUrl,
+        id: redux.repo,
+        pageUrl: redux.pageUrl,
+        fileUrl: redux.checkUrl,
       },
     ])
     expect(gatedReposFromAcceptance([])).toEqual([])

@@ -638,7 +638,7 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
                 ),
                 text_encoder("t5", "T5-XXL", T5XXL_FP8_SCALED),
             ] },
-            controlnet: applies_advanced(RecipeArch::Sd35),
+            // No ControlNet: the catalog's SD 3.5 ones went with the SD 3.5 Blueprints.
             tuning: ArchTuning {
                 sd3_shift: Some(3.0),
                 ..NO_TUNING
@@ -867,13 +867,15 @@ mod tests {
             }
         }
         // ControlNetApplyAdvanced runs these.
-        let advanced = [Sdxl, Sd15, Pony, Illustrious, Sd35, Flux, QwenImage];
+        let advanced = [Sdxl, Sd15, Pony, Illustrious, Flux, QwenImage];
         // Core ZImageFunControlnet patches Z-Image's model with a Fun ControlNet.
         let fun_patch = [ZImage];
         // No core ControlNet path: Krea 2's pose ControlNet needs a custom node, no Flux.2
         // or FLUX 3 one loads in core, and none exist for Ideogram 4 or Chroma. MOSS-Image's
-        // control LoRA and Qwen-Image 2.1's Fun ControlNet are not in the catalog yet.
+        // control LoRA and Qwen-Image 2.1's Fun ControlNet are not in the catalog yet. SD 3.5
+        // has no Official Blueprint left, so its ControlNets left the catalog.
         let without = [
+            Sd35,
             Krea2,
             Flux2,
             Flux3,

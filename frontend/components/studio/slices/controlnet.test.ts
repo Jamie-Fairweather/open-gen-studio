@@ -393,21 +393,25 @@ describe("ControlNet in the studio store", () => {
   })
 
   it("asks for the Hugging Face token and the terms before a gated model downloads", async () => {
-    // The check file in Stability's gated repo, where the license is accepted.
+    // The check file in Black Forest Labs' gated repo, where the license is accepted.
     const fileUrl =
-      "https://huggingface.co/stabilityai/stable-diffusion-3.5-controlnets/resolve/0ef9/config.json"
-    const store = readyStore("sd3.5")
+      "https://huggingface.co/black-forest-labs/FLUX.1-Redux-dev/resolve/11de/model_index.json"
+    const store = readyStore("flux")
     store.setState({
       controlModelsCatalog: [
         makeControlModel({
-          id: "sd35-large-canny",
-          name: "SD 3.5 Large Canny",
-          family: "sd3.5",
+          id: "style-flux-redux",
+          name: "Flux Redux",
+          kind: "styleReference",
+          family: null,
+          controlTypes: [],
+          styleReference: "fluxRedux",
+          filename: null,
           acceptance: [
             {
-              repo: "stabilityai/stable-diffusion-3.5-controlnets",
+              repo: "black-forest-labs/FLUX.1-Redux-dev",
               pageUrl:
-                "https://huggingface.co/stabilityai/stable-diffusion-3.5-controlnets",
+                "https://huggingface.co/black-forest-labs/FLUX.1-Redux-dev",
               checkUrl: fileUrl,
             },
           ],
@@ -416,12 +420,12 @@ describe("ControlNet in the studio store", () => {
     })
 
     // No token: the token dialog opens and nothing is queued.
-    await store.getState().beginControlModelInstall("sd35-large-canny")
+    await store.getState().beginControlModelInstall("style-flux-redux")
     expect(host.ensureDownload).not.toHaveBeenCalled()
     expect(store.getState().hfTokenDialogOpen).toBe(true)
     expect(store.getState().pendingInstall).toEqual({
       kind: "control-model",
-      id: "sd35-large-canny",
+      id: "style-flux-redux",
     })
     expect(store.getState().pendingControlModelIds).toEqual([])
 
@@ -445,7 +449,7 @@ describe("ControlNet in the studio store", () => {
     expect(store.getState().gatedModelDialogOpen).toBe(true)
     expect(store.getState().gatedModelRepos).toEqual([
       expect.objectContaining({
-        id: "stabilityai/stable-diffusion-3.5-controlnets",
+        id: "black-forest-labs/FLUX.1-Redux-dev",
       }),
     ])
     expect(host.ensureDownload).not.toHaveBeenCalled()
@@ -455,12 +459,12 @@ describe("ControlNet in the studio store", () => {
     await store.getState().handleGatedModelDialogConfirm()
     expect(host.ensureDownload).toHaveBeenCalledWith({
       kind: "control-model",
-      id: "sd35-large-canny",
+      id: "style-flux-redux",
     })
     expect(store.getState().gatedModelDialogOpen).toBe(false)
     expect(store.getState().pendingInstall).toBeNull()
     expect(store.getState().pendingControlModelIds).toEqual([
-      "sd35-large-canny",
+      "style-flux-redux",
     ])
   })
 

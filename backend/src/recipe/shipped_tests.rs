@@ -6,10 +6,10 @@
 //!
 //! The graph tests run over a corpus: the shipped Blueprints plus the user-made ones in
 //! `test_blueprints/`, which stand in for the arches and variants the app still runs but no
-//! Official Blueprint uses any more (SD 1.5 and SD 3.5 for their ControlNets and users' own
-//! checkpoints, Illustrious v-pred for users' own Illustrious and NoobAI checkpoints, Flux.1
-//! Schnell's `fluxVariant`). The content checks (hashes, licenses,
-//! defaults) read the shipped Blueprints only.
+//! Official Blueprint uses any more (SD 1.5 for its ControlNets and users' own checkpoints,
+//! SD 3.5 for users' own checkpoints, Illustrious v-pred for users' own Illustrious and
+//! NoobAI checkpoints, Flux.1 Schnell's `fluxVariant`). The content checks (hashes,
+//! licenses, defaults) read the shipped Blueprints only.
 
 use super::controlnet::{ControlNetMethod, ControlType, CONTROLNET_STRENGTH_DEFAULT};
 use super::controls::SAVED_DEFAULT_RANGES;

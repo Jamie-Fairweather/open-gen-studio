@@ -119,9 +119,9 @@ describe("createDownloadsSlice", () => {
     await retry({ kind: "upscale", id: "usdu" })
     expect(actions.beginUpscaleInstall).toHaveBeenCalledWith("usdu")
     // A gated model's Retry goes through the token and terms gates again.
-    await retry({ kind: "control-model", id: "sd35-large-canny" })
+    await retry({ kind: "control-model", id: "style-flux-redux" })
     expect(actions.beginControlModelInstall).toHaveBeenCalledWith(
-      "sd35-large-canny"
+      "style-flux-redux"
     )
     await retry({ kind: "custom-node", id: "ipadapter" })
     expect(actions.beginCustomNodeInstall).toHaveBeenCalledWith("ipadapter")

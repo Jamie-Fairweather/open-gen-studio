@@ -1078,6 +1078,53 @@ mod tests {
     }
 
     #[test]
+    fn retired_official_lora_packs_leave_their_files_unused() {
+        // #299 dropped the Official age slider, Cinematic Shot and Lenovo UltraReal LoRA
+        // packs. Their downloads show in Storage as unused, so the user can delete them,
+        // except a file a Mine pack of theirs still lists. The Lightning helper's file stays.
+        let root = temp_root("uninstall-retired-loras");
+        let unused = [
+            "loras/age_krea2_loraholic.safetensors",
+            "loras/age_loraholic.safetensors",
+            "loras/zy_Cinematic_Shot_K2.safetensors",
+            "loras/zy_CinematicShot_zit.safetensors",
+            "loras/CinematicStyle_v1.safetensors",
+            "loras/CinematicStyleFlux_v1.safetensors",
+            "loras/lenovo_krea2.safetensors",
+            "loras/lenovo_flux2.safetensors",
+            "loras/IDunnohowtonameLora.safetensors",
+        ];
+        let still_listed = [
+            // The Official helper.
+            "loras/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
+            // A retired pack's file that the user's own pack also lists.
+            "loras/lenovo_z.safetensors",
+        ];
+        let all: Vec<&str> = unused.iter().chain(&still_listed).copied().collect();
+        for f in &all {
+            put(&root, f, b"weights");
+        }
+        let installed = ledger(&root, &all);
+        let user = root.join("user-loras");
+        fs::create_dir_all(user.join("my-lenovo")).unwrap();
+        fs::write(
+            user.join("my-lenovo").join("manifest.json"),
+            r#"{"id":"my-lenovo","name":"Mine","variants":[{"arch":"z-image","filename":"lenovo_z.safetensors"}]}"#,
+        )
+        .unwrap();
+        let official = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content/loras");
+        let packs = loras::pack_files_in(Some(&official), Some(&user));
+
+        let plan = plan_orphans(&installed, &packs, &[]);
+        let mut doomed: Vec<&str> = plan.doomed.iter().map(|d| d.rel.as_str()).collect();
+        doomed.sort_unstable();
+        let mut want = unused.to_vec();
+        want.sort_unstable();
+        assert_eq!(doomed, want);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn orphans_are_not_worked_out_while_a_pack_is_unreadable() {
         assert!(refuse_unreadable_packs(&[]).is_ok());
         let err = refuse_unreadable_packs(&["C:/lib/blueprints/user/broken".into()]).unwrap_err();

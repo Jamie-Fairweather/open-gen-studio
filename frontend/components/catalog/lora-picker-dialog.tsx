@@ -6,7 +6,12 @@ import {
   loraVariantFor,
   type RecipeArch,
 } from "@/lib/arch"
-import { LayersIcon, SearchIcon, TriangleAlertIcon } from "lucide-react"
+import {
+  LayersIcon,
+  PlusIcon,
+  SearchIcon,
+  TriangleAlertIcon,
+} from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import {
   AlertDialog,
@@ -17,7 +22,6 @@ import {
   AlertDialogPopup,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -28,11 +32,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import {
-  catalogInstallLabel,
-  catalogOriginLabel,
-  loraTriggerWords,
-} from "@/lib/blueprint-helpers"
+import { catalogInstallLabel, loraTriggerWords } from "@/lib/blueprint-helpers"
+import { pickableLoraPacks } from "@/lib/lora-packs"
 import {
   listBrokenLoras,
   packThumbnailSrc,
@@ -47,7 +48,6 @@ import {
   CatalogCardPicture,
   catalogCardClassName,
 } from "./catalog-card"
-import { LicenseBadge, LicenseLine } from "./license-info"
 
 type LoraPickerDialogProps = {
   open: boolean
@@ -63,6 +63,8 @@ type LoraPickerDialogProps = {
   onSelect: (id: string) => void
   onInstall: (id: string, arch: RecipeArch) => void
   onUninstall: (id: string, arch: RecipeArch) => void
+  /** Go to the Creator, where the user adds their own LoRA (the empty list offers it). */
+  onOpenCreator?: () => void
 }
 
 /**
@@ -125,6 +127,7 @@ export function LoraPickerDialog({
   onSelect,
   onInstall,
   onUninstall,
+  onOpenCreator,
 }: LoraPickerDialogProps) {
   const [query, setQuery] = useState("")
   const [pendingUninstall, setPendingUninstall] = useState<{
@@ -133,11 +136,14 @@ export function LoraPickerDialog({
     arch: RecipeArch
   } | null>(null)
 
+  // Only the user's own packs: Official LoRAs are helpers a Blueprint offers itself.
+  const mine = useMemo(() => pickableLoraPacks(packs), [packs])
+
   const sorted = useMemo(() => {
     const q = query.trim().toLowerCase()
     const scoped = arch
-      ? packs.filter((p) => variantForArch(p, arch) != null)
-      : packs
+      ? mine.filter((p) => variantForArch(p, arch) != null)
+      : mine
     const filtered = q
       ? scoped.filter(
           (p) =>
@@ -149,22 +155,24 @@ export function LoraPickerDialog({
       : scoped
 
     return [...filtered].sort((a, b) => a.name.localeCompare(b.name))
-  }, [packs, arch, query])
+  }, [mine, arch, query])
 
   const installed = sorted.filter((p) => isReadyForArch(p, arch))
   const notInstalled = sorted.filter((p) => !isReadyForArch(p, arch))
 
-  // A broken pack's arches are unknown, so it shows whatever arch is open.
+  // A broken pack's arches are unknown, so it shows whatever arch is open. Only the
+  // user's own: a broken Official helper is the app's to fix, never the user's.
   const broken = useBrokenLoras(open, packs)
   const visibleBroken = useMemo(() => {
     const q = query.trim().toLowerCase()
+    const own = broken.filter((b) => b.source === "mine")
     return q
-      ? broken.filter(
+      ? own.filter(
           (b) =>
             b.folder.toLowerCase().includes(q) ||
             b.reason.toLowerCase().includes(q)
         )
-      : broken
+      : own
   }, [broken, query])
 
   const renderCard = (pack: LoraPack) => {
@@ -207,8 +215,8 @@ export function LoraPickerDialog({
           <DialogTitle>LoRAs</DialogTitle>
           <DialogDescription>
             {arch
-              ? `LoRA packs for ${archLabel(arch)}. Add one to your stack; one that isn't installed downloads first.`
-              : "LoRA packs steer the style and detail of your images. One that isn't installed downloads first; you can follow that in Downloads."}
+              ? `Your LoRA packs for ${archLabel(arch)}. Add one to your stack; one that isn't installed downloads first.`
+              : "Your LoRA packs steer the style and detail of your images. One that isn't installed downloads first; you can follow that in Downloads."}
           </DialogDescription>
           <div className="relative mt-2">
             <SearchIcon className="pointer-events-none absolute top-1/2 left-3 z-10 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -224,11 +232,27 @@ export function LoraPickerDialog({
         <DialogPanel className="max-h-[min(70vh,640px)]">
           <div className="flex flex-col gap-8 pb-6">
             {sorted.length === 0 ? (
-              <p className="py-12 text-center text-sm text-muted-foreground">
-                {arch
-                  ? `No LoRA packs for ${archLabel(arch)}`
-                  : "No LoRA packs match your search"}
-              </p>
+              query.trim() ? (
+                <p className="py-12 text-center text-sm text-muted-foreground">
+                  No LoRA packs match your search
+                </p>
+              ) : (
+                <AddYourOwnLoras
+                  title={
+                    mine.length === 0
+                      ? "You haven't added any LoRAs yet"
+                      : `None of your LoRA packs runs on ${arch ? archLabel(arch) : "this model"}`
+                  }
+                  onOpenCreator={
+                    onOpenCreator
+                      ? () => {
+                          onOpenChange(false)
+                          onOpenCreator()
+                        }
+                      : undefined
+                  }
+                />
+              )
             ) : (
               <>
                 <LoraGridSection title={catalogInstallLabel(true)}>
@@ -305,6 +329,37 @@ function LoraGridSection({
   )
 }
 
+/**
+ * Empty list: the app ships no LoRA packs to pick, so say how to add your own (Creator →
+ * LoRA, from a CivitAI or Hugging Face link), with a button there when the host gives one.
+ */
+function AddYourOwnLoras({
+  title,
+  onOpenCreator,
+}: {
+  title: string
+  onOpenCreator?: () => void
+}) {
+  return (
+    <div className="flex flex-col items-center gap-3 py-12 text-center">
+      <LayersIcon aria-hidden className="size-6 text-muted-foreground" />
+      <div className="flex max-w-md flex-col gap-1">
+        <p className="text-sm font-medium text-foreground">{title}</p>
+        <p className="text-xs text-muted-foreground">
+          Add your own in Creator → LoRA: paste a CivitAI or Hugging Face link
+          and it shows up here, ready to download and stack.
+        </p>
+      </div>
+      {onOpenCreator ? (
+        <Button type="button" size="sm" onClick={onOpenCreator}>
+          <PlusIcon className="size-3.5" />
+          Add a LoRA in Creator
+        </Button>
+      ) : null}
+    </div>
+  )
+}
+
 /** Packs that can't be loaded, each with what is wrong, so they don't just vanish. */
 function BrokenLoraSection({ broken }: { broken: BrokenLoraPack[] }) {
   if (broken.length === 0) return null
@@ -329,9 +384,6 @@ function BrokenLoraSection({ broken }: { broken: BrokenLoraPack[] }) {
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 items-center gap-2">
                 <span className="truncate font-mono text-sm">{b.folder}</span>
-                <Badge variant="outline" className="shrink-0 text-3xs">
-                  {catalogOriginLabel(b.source)}
-                </Badge>
               </div>
               <p className="mt-1 text-xs break-words text-muted-foreground">
                 {b.reason}
@@ -381,16 +433,7 @@ function LoraCard({
         src={pack.thumbnailPath ? packThumbnailSrc(pack.thumbnailPath) : null}
         fallbackIcon={LayersIcon}
         onSelect={onSelect}
-        badges={
-          <>
-            <CatalogBadge>{familyText}</CatalogBadge>
-            <CatalogBadge>{catalogOriginLabel(pack.source)}</CatalogBadge>
-            <LicenseBadge
-              license={variant?.license}
-              className="backdrop-blur-sm"
-            />
-          </>
-        }
+        badges={<CatalogBadge>{familyText}</CatalogBadge>}
       />
 
       <div className="flex flex-1 flex-col gap-2 p-3">
@@ -401,8 +444,6 @@ function LoraCard({
               (trigger ? `Trigger: ${trigger}` : "LoRA pack")}
           </p>
         </div>
-        {/* The file this card installs: each arch's file has its own license. */}
-        <LicenseLine license={variant?.license} />
         <CatalogCardFacts>
           {pack.variantsReady}/{pack.variantCount} files
           {variant?.filename ? ` · ${variant.filename}` : ""}

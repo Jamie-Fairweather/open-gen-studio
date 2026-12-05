@@ -3,6 +3,7 @@ import {
   type Blueprint,
   type BlueprintDetail,
   type GalleryItem,
+  type LoraPack,
   type LoraStackEntry,
 } from "@/lib/host"
 import { lockedSeed } from "@/lib/blueprint-helpers"
@@ -13,6 +14,7 @@ import {
 } from "@/lib/controlnet"
 import { galleryTabFor, type GalleryTabPaging } from "@/lib/gallery-pages"
 import { loraRunsOn, skippedLoraStack } from "@/lib/generate-lane"
+import { helperLorasFor } from "@/lib/lora-packs"
 import { layoutSupported } from "@/lib/layout"
 import { editSupported, editsStartImage } from "@/lib/vary"
 import type { StudioStore } from "../studio-store-types"
@@ -250,20 +252,27 @@ export function selectPromptToolsArch(s: StudioStore): string | null {
 }
 
 /**
- * LoRA stack entries whose pack has a variant that runs on the active architecture
- * (an SDXL LoRA runs on Pony and Illustrious too); empty with no arch.
+ * LoRA stack entries whose pack runs on the active Blueprint: a variant for its arch (an
+ * SDXL LoRA runs on Pony and Illustrious too), and a helper only on the Blueprints it
+ * names. Empty with no arch.
  */
 export function selectActiveLoraStack(s: StudioStore): LoraStackEntry[] {
   const activeArch = selectActiveArch(s)
   if (!activeArch) return []
+  const detail = selectActiveDetail(s)
   return s.loraStack.filter((entry) =>
-    loraRunsOn(s.loraPacks, entry, activeArch)
+    loraRunsOn(s.loraPacks, entry, activeArch, detail)
   )
 }
 
+/** Official helper LoRAs the active Blueprint offers in its LoRA panel (see `helperLorasFor`). */
+export function selectHelperLoras(s: StudioStore): LoraPack[] {
+  return helperLorasFor(s.loraPacks, selectActiveDetail(s))
+}
+
 /**
- * Stack entries a generate on the active Blueprint leaves out (no variant of their pack
- * runs on its arch): the LoRA panel names them, so they are never dropped silently.
+ * Stack entries a generate on the active Blueprint leaves out (their pack doesn't run on
+ * it): the LoRA panel names them, so they are never dropped silently.
  */
 export function selectSkippedLoraStack(s: StudioStore): LoraStackEntry[] {
   return skippedLoraStack({

@@ -1,4 +1,3 @@
-import type { LoraStackEntry } from "@/lib/host"
 import { DEFAULT_UPSCALE_MODEL_ID } from "@/lib/setting-keys"
 
 /** Overlay saved control values onto blueprint defaults; only known control ids. */
@@ -22,14 +21,6 @@ export function overlaySessionControls(
   controlIds: Iterable<string>
 ): Record<string, unknown> {
   return overlayControlValues(defaults, session.controlValues, controlIds)
-}
-
-/** Drop LoRAs whose pack id is no longer in the catalog. */
-export function filterSessionLoras(
-  stack: LoraStackEntry[],
-  knownIds: Set<string>
-): LoraStackEntry[] {
-  return stack.filter((e) => knownIds.has(e.id))
 }
 
 /**

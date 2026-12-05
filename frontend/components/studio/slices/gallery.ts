@@ -41,11 +41,13 @@ import {
 import { notifyHostError } from "@/lib/host-error"
 import {
   applyReuseAllSettings,
+  goneRecipeLoras,
   lockedSeed,
   lorasFromRecipe,
   seedLockedNote,
   upscaleFromRecipe,
 } from "@/lib/blueprint-helpers"
+import { goneLorasNote } from "@/lib/retired-loras"
 import { normalizeControlValues } from "@/lib/control-values"
 import { aspectIdFromSize, syncSizeControls } from "@/lib/image-size"
 import { layoutBoxesOf } from "@/lib/layout"
@@ -849,9 +851,14 @@ export const createGallerySlice: StateCreator<
       ? `From ${recipe.blueprintName}.`
       : "From gallery image."
     const seed = lockedSeed(recipe.values.seed)
+    // A LoRA the image used that the library no longer lists (an update retired it, or
+    // the user deleted it) is left out of the stack: say so, never drop it silently.
+    const gone = goneLorasNote(goneRecipeLoras(recipe, state.loraPacks))
     notifySuccess(
       "Settings loaded",
-      seed === null ? from : `${from} ${seedLockedNote(seed)}`,
+      [from, seed === null ? "" : seedLockedNote(seed), gone]
+        .filter(Boolean)
+        .join(" "),
       REUSE_TOAST_ID
     )
   },

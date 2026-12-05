@@ -2,7 +2,7 @@
   "id": "qwen-image-edit-2511",
   "name": "Qwen Image Edit 2511",
   "category": "image",
-  "description": "Edits a picture from your words: say what to change (\"make the jacket red leather\") and the rest stays the same. Keeps people and products consistent and can change text in the picture. Shares Qwen Image 2512's text encoder and VAE. For 4-step edits, add the Qwen Image Edit Lightning LoRA.",
+  "description": "Edits a picture from your words: say what to change (\"make the jacket red leather\") and the rest stays the same. Keeps people and products consistent and can change text in the picture. Shares Qwen Image 2512's text encoder and VAE. For 4-step edits, add Lightning from its LoRAs panel.",
   "license": {
     "name": "Apache-2.0",
     "url": "https://www.apache.org/licenses/LICENSE-2.0",

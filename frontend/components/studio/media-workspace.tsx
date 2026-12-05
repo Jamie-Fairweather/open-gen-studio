@@ -64,6 +64,7 @@ export function MediaWorkspace() {
     activeArch,
     activeLoraStack,
     skippedLoraStack,
+    helperLoras,
     loraInstallingKey,
     loraQueuedKeys,
     upscaleInstallingId,
@@ -266,6 +267,7 @@ export function MediaWorkspace() {
               loraPacks={advanced.loraPacks}
               loraStack={activeLoraStack}
               skippedLoras={skippedLoraStack}
+              helperLoras={helperLoras}
               onLoraStackChange={advanced.setLoraStack}
               loraInstallingKey={loraInstallingKey}
               loraQueuedKeys={loraQueuedKeys}

@@ -62,6 +62,7 @@ vi.mock("./selectors", () => ({
   selectCanEdit: () => false,
   selectActiveLoraStack: () => [],
   selectSkippedLoraStack: () => [],
+  selectHelperLoras: () => [],
   selectLoraInstallingKey: () => null,
   selectLoraQueuedKeys: () => [],
   selectUpscaleInstallingId: () => null,

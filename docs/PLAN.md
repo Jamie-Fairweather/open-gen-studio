@@ -98,7 +98,7 @@ Revisit only if we later build a real multi-user cloud product. Not for the loca
                        |
                    Local GPU
 
-Official manifests: content/blueprints/, content/loras/ (bundled)
+Official manifests: content/blueprints/, content/loras/ (helper LoRAs; bundled)
 ```
 
 **Implication:** Next.js stays a **UI shell** (static export / Tauri `frontendDist`). All durable local state and orchestration live in Rust. No Next.js API routes.
@@ -192,7 +192,7 @@ Install lands files in the shared library: `models/<path>/<filename>` in the lib
 
 | Library   | Location                                                                               | Notes                                           |
 | --------- | -------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| LoRAs     | `content/loras` + user packs                                                           | Arch-filtered stack at generate                 |
+| LoRAs     | User packs (+ `content/loras` helpers a Blueprint offers)                              | Arch-filtered stack at generate                 |
 | Upscalers | `models/upscale_models/` (+ SeedVR2 in `diffusion_models/`, SUPIR in `model_patches/`) | Refine UI: SR / USDU / SeedVR2 / SUPIR - shared |
 
 ---

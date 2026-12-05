@@ -74,6 +74,10 @@ vi.mock("@/components/studio/studio-upscale-dialog", () => ({
 vi.mock("@/components/studio/studio-mask-editor-dialog", () => ({
   StudioMaskEditorDialog: () => null,
 }))
+// And studio-layout-editor-dialog.test.tsx covers this one.
+vi.mock("@/components/studio/studio-layout-editor-dialog", () => ({
+  StudioLayoutEditorDialog: () => null,
+}))
 vi.mock("@/components/catalog", () => ({
   BlueprintPickerDialog: (p: {
     onInstall: (id: string) => void

@@ -97,6 +97,13 @@ describe("applyReuseAllSettings", () => {
         })
       )
     ).toEqual({ seed: 9 })
+    // And the layout boxes to the Layout control.
+    expect(
+      applyReuseAllSettings(
+        { seed: 1 },
+        recipe({ seed: 9, layout: { boxes: [] } })
+      )
+    ).toEqual({ seed: 9 })
   })
 })
 

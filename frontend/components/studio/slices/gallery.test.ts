@@ -461,6 +461,35 @@ describe("reuse all settings", () => {
     )
   })
 
+  it("restores the layout boxes the image was made with, and clears them for one made without", () => {
+    const store = createTestStudioStore()
+    const old = { x: 0, y: 0, width: 0.5, height: 0.5, label: "old" }
+    store.setState({
+      blueprintsLoaded: true,
+      blueprints: [bp("flux3")],
+      selectedId: "flux3",
+      layoutBoxes: [old],
+      detail: { id: "flux3", arch: "flux3", controls: [] } as never,
+    })
+    const car = { x: 0.1, y: 0.5, width: 0.4, height: 0.25, label: "a red car" }
+    host.parseGalleryRecipe.mockReturnValueOnce(
+      makeGalleryRecipe({
+        blueprintId: "flux3",
+        values: { seed: 7, layout: { boxes: [car] } },
+      })
+    )
+    store.getState().handleReuseGallerySettings(item("g1"))
+    expect(store.getState().layoutBoxes).toEqual([car])
+    // The boxes have their own control, not a stray control value.
+    expect(store.getState().controlValues).not.toHaveProperty("layout")
+
+    host.parseGalleryRecipe.mockReturnValueOnce(
+      makeGalleryRecipe({ blueprintId: "flux3", values: { seed: 8 } })
+    )
+    store.getState().handleReuseGallerySettings(item("g2"))
+    expect(store.getState().layoutBoxes).toEqual([])
+  })
+
   it("refuses a video or audio recipe, which has no tab to open", () => {
     const store = createTestStudioStore()
     const navigateTab = vi.fn()

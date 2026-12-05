@@ -1,4 +1,5 @@
 import type { BlueprintDetail, LoraStackEntry } from "@/lib/host"
+import type { LayoutBox } from "@/lib/layout"
 import type { OutpaintRequest } from "@/lib/inpaint"
 import type { InpaintArea, StartImage } from "@/lib/vary"
 
@@ -47,6 +48,8 @@ export type ImageSessionV1 = {
   varyStrength: number
   /** Edit mode is on (off when saved by older builds). */
   editMode: boolean
+  /** Layout boxes the next Generate places things in (none when saved by older builds). */
+  layoutBoxes: LayoutBox[]
 }
 
 /** Minimal store shape needed to serialize the image page. */
@@ -70,4 +73,5 @@ export type ImageSessionSource = {
   startImage: StartImage | null
   varyStrength: number
   editMode: boolean
+  layoutBoxes: readonly LayoutBox[]
 }

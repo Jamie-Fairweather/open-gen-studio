@@ -6,6 +6,7 @@ import {
   type ControlType,
 } from "@/lib/controlnet"
 import type { GalleryRecipe, LoraPack } from "@/lib/host"
+import { labelledLayoutBoxes, layoutBoxesOf } from "@/lib/layout"
 import { formatStyleStrength, styleStrengthOf } from "@/lib/style-reference"
 import {
   VARY_MODE_LABEL,
@@ -57,6 +58,8 @@ export type ImageInfo = {
   controlNet: { controlType: ControlType; strength: number } | null
   /** How strongly it followed its style reference picture; null without one. */
   styleStrength: number | null
+  /** The labels of the layout boxes it placed things in, in order; empty without any. */
+  layout: string[]
   /** The gallery image it was made from; null when it was made from scratch. */
   source: ImageSource | null
 }
@@ -161,6 +164,7 @@ export function imageInfo(
     varyMode: varyModeOf(v),
     controlNet: controlNetOf(v),
     styleStrength: styleStrengthOf(v),
+    layout: labelledLayoutBoxes(layoutBoxesOf(v)).map((b) => b.label.trim()),
     source: sourceOf(recipe),
   }
 }
@@ -214,6 +218,7 @@ export function imageInfoRows(info: ImageInfo): ImageInfoRow[] {
     "Style reference",
     info.styleStrength === null ? null : formatStyleStrength(info.styleStrength)
   )
+  add("Layout", info.layout.length > 0 ? info.layout.join(", ") : null)
   return rows
 }
 

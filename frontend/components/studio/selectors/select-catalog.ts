@@ -8,6 +8,7 @@ import {
 import { lockedSeed } from "@/lib/blueprint-helpers"
 import { galleryTabFor, type GalleryTabPaging } from "@/lib/gallery-pages"
 import { loraRunsOn, skippedLoraStack } from "@/lib/generate-lane"
+import { layoutSupported } from "@/lib/layout"
 import { editSupported, editsStartImage } from "@/lib/vary"
 import type { StudioStore } from "../studio-store-types"
 import {
@@ -186,6 +187,14 @@ export function selectCanEdit(s: StudioStore): boolean {
     s.studioTab === "image" &&
     editSupported(selectActiveArch(s), selectActiveDetail(s)?.flowType)
   )
+}
+
+/**
+ * Whether the Studio offers layout boxes: an Image Blueprint whose arch places
+ * labelled things where the user draws them (`layoutSupported`, FLUX 3).
+ */
+export function selectCanLayout(s: StudioStore): boolean {
+  return s.studioTab === "image" && layoutSupported(selectActiveArch(s))
 }
 
 /**

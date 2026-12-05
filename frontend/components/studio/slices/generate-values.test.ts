@@ -284,6 +284,38 @@ describe("buildGenerateValues", () => {
       buildGenerateValues({ ...styled, studioTab: "video" }).styleReference
     ).toBeUndefined()
   })
+
+  it("sends the labelled layout boxes on a FLUX 3 Blueprint, never a layout left in the settings", () => {
+    const stale = {
+      ...base,
+      activeArch: "flux3",
+      // Reused settings of an image made with a layout.
+      controlValues: {
+        ...base.controlValues,
+        layout: { boxes: [{ x: 0, y: 0, width: 1, height: 1, label: "old" }] },
+      },
+    }
+    expect(buildGenerateValues(stale).layout).toBeUndefined()
+
+    const laidOut = {
+      ...stale,
+      layoutBoxes: [
+        { x: 0.1, y: 0.2, width: 0.3, height: 0.4, label: " a red car " },
+        // Not labelled yet: left out.
+        { x: 0.5, y: 0.5, width: 0.2, height: 0.2, label: "  " },
+      ],
+    }
+    expect(buildGenerateValues(laidOut).layout).toEqual({
+      boxes: [{ x: 0.1, y: 0.2, width: 0.3, height: 0.4, label: "a red car" }],
+    })
+    // Not on a Blueprint whose arch reads none, nor off the Image tab.
+    expect(
+      buildGenerateValues({ ...laidOut, activeArch: "flux2" }).layout
+    ).toBeUndefined()
+    expect(
+      buildGenerateValues({ ...laidOut, studioTab: "video" }).layout
+    ).toBeUndefined()
+  })
 })
 
 describe("a Blueprint's own negative prompt", () => {

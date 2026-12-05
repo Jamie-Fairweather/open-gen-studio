@@ -1,4 +1,4 @@
-import { commands } from "@/lib/generated/bindings"
+import { commands, type ImageSetMode } from "@/lib/generated/bindings"
 import { invokeWithImage } from "./raw-image"
 import type { Job, PromptToolsModelId, PromptToolsModels } from "./types"
 
@@ -58,24 +58,28 @@ export async function discardTempToolImage(path: string): Promise<void> {
 }
 
 /**
- * Queue image→prompt via `run_image_to_prompt`; returns immediately, result on
- * `jobs://progress`. No `model` runs the active one; `thinking` defaults to off.
+ * Queue image→prompt via `run_image_to_prompt` on `imagePaths` (one to
+ * `IMAGE_TO_PROMPT_MAX_IMAGES`, in order); returns immediately, result on
+ * `jobs://progress`. No `model` runs the active one; `thinking` defaults to off; `mode`
+ * (what to write from several images) defaults to "common" and is ignored for one image.
  */
 export async function runImageToPrompt(args: {
-  imagePath: string
+  imagePaths: string[]
   format: string
   target: string
   arch?: string | null
   model?: PromptToolsModelId | null
   thinking?: boolean
+  mode?: ImageSetMode
 }): Promise<Job> {
   return commands.runImageToPrompt({
-    imagePath: args.imagePath,
+    imagePaths: args.imagePaths,
     format: args.format,
     target: args.target,
     arch: args.arch ?? null,
     model: args.model ?? null,
     thinking: args.thinking ?? false,
+    mode: args.mode ?? "common",
   })
 }
 

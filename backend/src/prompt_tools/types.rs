@@ -148,10 +148,89 @@ pub struct PromptToolsOutput {
     pub reasoning: Option<String>,
 }
 
+/// Most images one Image to Prompt run reads. `TextGenerateV2` takes up to 50, but each
+/// picture adds its own tokens to the model's context (and memory), and more than a handful
+/// rarely helps "the style they share" or "what's different".
+pub const IMAGE_TO_PROMPT_MAX_IMAGES: usize = 6;
+
+/// What Image to Prompt writes from several images. A run with one image ignores it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ImageSetMode {
+    /// One prompt for the look the images share ("Common style").
+    #[default]
+    Common,
+    /// One prompt per image, in order ("Describe each").
+    Each,
+    /// A list of what differs between them ("What's different").
+    Difference,
+}
+
+/// What one Image to Prompt run reads: a single image (today's captioning), or a set of
+/// `count` images and what to write from them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ImageInput {
+    /// One image: a prompt that recreates it. The mode doesn't apply.
+    One,
+    /// Two or more images, read together in `mode`.
+    Set {
+        /// How many images, 2 or more.
+        count: usize,
+        /// What to write from them.
+        mode: ImageSetMode,
+    },
+}
+
+impl ImageInput {
+    /// `count` images read in `mode` (ignored for one image).
+    pub(crate) fn new(count: usize, mode: ImageSetMode) -> Self {
+        if count <= 1 {
+            Self::One
+        } else {
+            Self::Set { count, mode }
+        }
+    }
+
+    /// How many images the run sends.
+    pub(crate) fn count(self) -> usize {
+        match self {
+            Self::One => 1,
+            Self::Set { count, .. } => count,
+        }
+    }
+
+    /// The mode for a set; `None` for one image.
+    pub(crate) fn mode(self) -> Option<ImageSetMode> {
+        match self {
+            Self::One => None,
+            Self::Set { mode, .. } => Some(mode),
+        }
+    }
+}
+
+/// Refuse an image list Image to Prompt can't run on, in plain words: none, or more than
+/// [`IMAGE_TO_PROMPT_MAX_IMAGES`].
+///
+/// # Errors
+/// When `count` is 0 or over the cap.
+pub(crate) fn check_image_count(count: usize) -> Result<(), String> {
+    if count == 0 {
+        return Err("Choose an image first.".into());
+    }
+    if count > IMAGE_TO_PROMPT_MAX_IMAGES {
+        return Err(format!(
+            "Image to Prompt takes up to {IMAGE_TO_PROMPT_MAX_IMAGES} images at once. Remove some and try again."
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RunImageToPromptArgs {
-    pub image_path: String,
+    /// The images to read, in order: one to [`IMAGE_TO_PROMPT_MAX_IMAGES`]. A job an older
+    /// build queued names one `imagePath` instead ([`Self::parse`] reads it as a list of one).
+    pub image_paths: Vec<String>,
     pub format: String,
     pub target: String,
     pub arch: Option<String>,
@@ -162,6 +241,30 @@ pub struct RunImageToPromptArgs {
     /// Let the model reason before it answers (slower). Off by default.
     #[serde(default)]
     pub thinking: bool,
+    /// What to write when there are several images; ignored for one. Jobs older builds
+    /// queued have none: [`ImageSetMode::Common`].
+    #[serde(default)]
+    pub mode: ImageSetMode,
+}
+
+impl RunImageToPromptArgs {
+    /// Read a queued Image to Prompt job's params. A job an older build queued names one
+    /// `imagePath`; it reads back as a list of one.
+    ///
+    /// # Errors
+    /// When the params aren't an Image to Prompt job's.
+    pub fn parse(params_json: &str) -> Result<Self, String> {
+        let mut value: serde_json::Value =
+            serde_json::from_str(params_json).map_err(|e| e.to_string())?;
+        if let Some(params) = value.as_object_mut() {
+            if !params.contains_key("imagePaths") {
+                if let Some(one) = params.remove("imagePath") {
+                    params.insert("imagePaths".into(), serde_json::Value::Array(vec![one]));
+                }
+            }
+        }
+        serde_json::from_value(value).map_err(|e| e.to_string())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -188,12 +291,13 @@ mod tests {
     fn each_tool_job_reads_back_as_its_own_tool() {
         // The job runner tells the two tools apart by which args a job's params parse as.
         let image = serde_json::to_string(&RunImageToPromptArgs {
-            image_path: "C:/uploads/a.png".into(),
+            image_paths: vec!["C:/uploads/a.png".into()],
             format: "general".into(),
             target: "auto".into(),
             arch: None,
             model: None,
             thinking: false,
+            mode: ImageSetMode::Common,
         })
         .unwrap();
         let enhance = serde_json::to_string(&RunPromptEnhanceArgs {
@@ -205,10 +309,14 @@ mod tests {
             thinking: true,
         })
         .unwrap();
-        assert!(serde_json::from_str::<RunImageToPromptArgs>(&image).is_ok());
+        assert!(RunImageToPromptArgs::parse(&image).is_ok());
         assert!(serde_json::from_str::<RunPromptEnhanceArgs>(&image).is_err());
         assert!(serde_json::from_str::<RunPromptEnhanceArgs>(&enhance).is_ok());
-        assert!(serde_json::from_str::<RunImageToPromptArgs>(&enhance).is_err());
+        assert!(RunImageToPromptArgs::parse(&enhance).is_err());
+        // An old single-image job is still an image job, never an enhance.
+        let old = r#"{"imagePath":"a.png","format":"general","target":"auto","arch":null}"#;
+        assert!(RunImageToPromptArgs::parse(old).is_ok());
+        assert!(serde_json::from_str::<RunPromptEnhanceArgs>(old).is_err());
     }
 
     #[test]
@@ -219,12 +327,62 @@ mod tests {
                 .unwrap();
         assert_eq!(args.model, None);
         assert!(!args.thinking);
-        let args: RunImageToPromptArgs = serde_json::from_str(
+        let args = RunImageToPromptArgs::parse(
             r#"{"imagePath":"a.png","format":"json","target":"auto","arch":null,"model":"qwen3.5-9b","thinking":true}"#,
         )
         .unwrap();
         assert_eq!(args.model, Some(PromptToolsModelId::Qwen9B));
         assert!(args.thinking);
+        // One `imagePath` reads back as a list of one, run as "Common style".
+        assert_eq!(args.image_paths, vec!["a.png".to_string()]);
+        assert_eq!(args.mode, ImageSetMode::Common);
+    }
+
+    #[test]
+    fn an_image_to_prompt_job_carries_its_image_list_and_mode() {
+        let args = RunImageToPromptArgs {
+            image_paths: vec!["C:/a.png".into(), "C:/b.png".into(), "C:/c.png".into()],
+            format: "general".into(),
+            target: "auto".into(),
+            arch: None,
+            model: Some(PromptToolsModelId::Qwen4B),
+            thinking: false,
+            mode: ImageSetMode::Difference,
+        };
+        let json: serde_json::Value = serde_json::to_value(&args).unwrap();
+        assert_eq!(
+            json["imagePaths"],
+            serde_json::json!(["C:/a.png", "C:/b.png", "C:/c.png"])
+        );
+        assert_eq!(json["mode"], "difference");
+        assert!(json.get("imagePath").is_none());
+        let back = RunImageToPromptArgs::parse(&json.to_string()).unwrap();
+        assert_eq!(back.image_paths, args.image_paths);
+        assert_eq!(back.mode, ImageSetMode::Difference);
+        // A list wins over a stray `imagePath`.
+        let both = r#"{"imagePaths":["b.png"],"imagePath":"a.png","format":"general","target":"auto","arch":null}"#;
+        assert_eq!(
+            RunImageToPromptArgs::parse(both).unwrap().image_paths,
+            vec!["b.png".to_string()]
+        );
+        assert!(RunImageToPromptArgs::parse("not json").is_err());
+        for (mode, name) in [
+            (ImageSetMode::Common, "common"),
+            (ImageSetMode::Each, "each"),
+            (ImageSetMode::Difference, "difference"),
+        ] {
+            assert_eq!(serde_json::to_value(mode).unwrap(), name);
+        }
+    }
+
+    #[test]
+    fn a_run_takes_one_to_the_cap_of_images() {
+        assert_eq!(check_image_count(0), Err("Choose an image first.".into()));
+        for count in 1..=IMAGE_TO_PROMPT_MAX_IMAGES {
+            assert_eq!(check_image_count(count), Ok(()), "{count}");
+        }
+        let err = check_image_count(IMAGE_TO_PROMPT_MAX_IMAGES + 1).unwrap_err();
+        assert!(err.contains("up to 6 images"), "{err}");
     }
 
     #[test]

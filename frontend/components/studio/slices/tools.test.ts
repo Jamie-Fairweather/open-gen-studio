@@ -42,6 +42,7 @@ import {
   makeJob,
   makePromptToolsModels,
 } from "@/test/fixtures"
+import { IMAGE_TO_PROMPT_MAX_IMAGES } from "@/lib/prompt-tools"
 import { emptyStructuredFields } from "./tools"
 
 beforeEach(() => {
@@ -417,7 +418,7 @@ describe("Prompt Tools job events", () => {
     host.runImageToPrompt.mockReturnValueOnce(caption.promise)
     const store = createTestStudioStore()
     store.getState().patchPromptEnhance({ input: "a cat" })
-    store.getState().patchImageToPrompt({ imagePath: "/i.png" })
+    store.getState().patchImageToPrompt({ imagePaths: ["/i.png"] })
 
     const runs = [
       store.getState().runPromptEnhanceTool(),
@@ -454,7 +455,7 @@ describe("Prompt Tools cancel", () => {
     const run = deferredJob()
     host.runImageToPrompt.mockReturnValueOnce(run.promise)
     const store = createTestStudioStore()
-    store.getState().patchImageToPrompt({ imagePath: "/i.png" })
+    store.getState().patchImageToPrompt({ imagePaths: ["/i.png"] })
 
     const pending = store.getState().runImageToPromptTool()
     await store.getState().cancelImageToPromptTool()
@@ -595,21 +596,26 @@ describe("seedPromptEnhance (studio Enhance)", () => {
 })
 
 describe("setImageToPromptImage", () => {
-  it("shows the new image and lets go of the one it replaces", () => {
+  it("makes the new image the only one and lets go of the ones it replaces", () => {
     const store = createTestStudioStore()
     expect(store.getState().setImageToPromptImage("/up/upload_1.png")).toBe(
       true
     )
-    expect(store.getState().imageToPrompt).toMatchObject({
-      imagePath: "/up/upload_1.png",
-      previewUrl: "asset:///up/upload_1.png",
-    })
+    expect(store.getState().imageToPrompt.imagePaths).toEqual([
+      "/up/upload_1.png",
+    ])
     expect(discardTempToolImage).not.toHaveBeenCalled()
-    store.getState().setImageToPromptImage("/up/upload_2.png")
+    store.getState().addImageToPromptImages(["/up/upload_2.png"])
+    // A hand-off from the gallery starts fresh: both uploads are let go.
+    store.getState().setImageToPromptImage("/gallery/a.png")
     expect(discardTempToolImage).toHaveBeenCalledWith("/up/upload_1.png")
-    store.getState().setImageToPromptImage(null)
     expect(discardTempToolImage).toHaveBeenCalledWith("/up/upload_2.png")
-    expect(store.getState().imageToPrompt.imagePath).toBeNull()
+    expect(store.getState().imageToPrompt.imagePaths).toEqual([
+      "/gallery/a.png",
+    ])
+    store.getState().setImageToPromptImage(null)
+    expect(discardTempToolImage).toHaveBeenCalledWith("/gallery/a.png")
+    expect(store.getState().imageToPrompt.imagePaths).toEqual([])
   })
 
   it("is refused while a run is active, and lets go of the image that came in", () => {
@@ -617,7 +623,7 @@ describe("setImageToPromptImage", () => {
     store.setState({
       imageToPrompt: {
         ...store.getState().imageToPrompt,
-        imagePath: "/running.png",
+        imagePaths: ["/running.png"],
         busy: true,
       },
     })
@@ -625,9 +631,114 @@ describe("setImageToPromptImage", () => {
       false
     )
     expect(store.getState().setImageToPromptImage(null)).toBe(false)
-    expect(store.getState().imageToPrompt.imagePath).toBe("/running.png")
+    expect(store.getState().imageToPrompt.imagePaths).toEqual(["/running.png"])
     expect(discardTempToolImage).toHaveBeenCalledTimes(1)
     expect(discardTempToolImage).toHaveBeenCalledWith("/up/upload_late.png")
+  })
+})
+
+describe("Image to Prompt image sets", () => {
+  it("adds images in order, skips repeats, and removes one with its upload", () => {
+    const store = createTestStudioStore()
+    expect(
+      store.getState().addImageToPromptImages(["/up/upload_1.png", "/g/a.png"])
+    ).toBe(2)
+    expect(store.getState().addImageToPromptImages(["/g/a.png"])).toBe(0)
+    expect(store.getState().imageToPrompt.imagePaths).toEqual([
+      "/up/upload_1.png",
+      "/g/a.png",
+    ])
+    expect(store.getState().removeImageToPromptImage("/up/upload_1.png")).toBe(
+      true
+    )
+    expect(store.getState().imageToPrompt.imagePaths).toEqual(["/g/a.png"])
+    expect(discardTempToolImage).toHaveBeenCalledWith("/up/upload_1.png")
+  })
+
+  it("takes up to the cap and lets go of the uploads past it", () => {
+    const store = createTestStudioStore()
+    const six = Array.from(
+      { length: IMAGE_TO_PROMPT_MAX_IMAGES },
+      (_, i) => `/g/${i}.png`
+    )
+    expect(store.getState().addImageToPromptImages(six)).toBe(6)
+    expect(store.getState().imageToPrompt.error).toBeNull()
+    expect(store.getState().addImageToPromptImages(["/up/upload_7.png"])).toBe(
+      0
+    )
+    expect(store.getState().imageToPrompt.imagePaths).toEqual(six)
+    expect(discardTempToolImage).toHaveBeenCalledWith("/up/upload_7.png")
+    expect(store.getState().imageToPrompt.error).toMatch(/up to 6 images/)
+  })
+
+  it("can't change while a run reads the images", () => {
+    const store = createTestStudioStore()
+    store.setState({
+      imageToPrompt: {
+        ...store.getState().imageToPrompt,
+        imagePaths: ["/a.png", "/b.png"],
+        busy: true,
+      },
+    })
+    expect(store.getState().addImageToPromptImages(["/up/upload_x.png"])).toBe(
+      0
+    )
+    expect(store.getState().removeImageToPromptImage("/a.png")).toBe(false)
+    expect(store.getState().imageToPrompt.imagePaths).toEqual([
+      "/a.png",
+      "/b.png",
+    ])
+    expect(discardTempToolImage).toHaveBeenCalledTimes(1)
+    expect(discardTempToolImage).toHaveBeenCalledWith("/up/upload_x.png")
+  })
+
+  it("sends every image in order with the mode", async () => {
+    host.isTauri.mockReturnValue(true)
+    const store = createTestStudioStore()
+    store.getState().addImageToPromptImages(["/a.png", "/b.png", "/c.png"])
+    store.getState().patchImageToPrompt({ imageMode: "each" })
+    await store.getState().runImageToPromptTool()
+    expect(host.runImageToPrompt).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        imagePaths: ["/a.png", "/b.png", "/c.png"],
+        mode: "each",
+      })
+    )
+  })
+
+  it("splits a set's result into sections only in Common style", () => {
+    const structured = "Subject: varies\nLighting: hard flash"
+    for (const [imageMode, split] of [
+      ["common", true],
+      ["each", false],
+      ["difference", false],
+    ] as const) {
+      const store = createTestStudioStore()
+      store.setState({
+        imageToPrompt: {
+          ...store.getState().imageToPrompt,
+          jobId: "tip-set",
+          imagePaths: ["/a.png", "/b.png"],
+          imageMode,
+          format: "structured",
+        },
+      })
+      store.getState().restoreToolJobs([
+        makeJob({
+          id: "tip-set",
+          kind: "prompt-tools",
+          status: "completed",
+          paramsJson: JSON.stringify({
+            imagePaths: ["/a.png", "/b.png"],
+            result: resultOf(structured, null),
+          }),
+        }),
+      ])
+      const { fields, result } = store.getState().imageToPrompt
+      expect(result).toBe(structured)
+      if (split) expect(fields).toMatchObject({ Lighting: "hard flash" })
+      else expect(fields).toBeNull()
+    }
   })
 })
 
@@ -655,7 +766,7 @@ describe("Prompt Tools runs", () => {
       detail: null,
       imageToPrompt: {
         ...store.getState().imageToPrompt,
-        imagePath: "/i.png",
+        imagePaths: ["/i.png"],
       },
     })
     await store.getState().runImageToPromptTool()
@@ -682,7 +793,7 @@ describe("Prompt Tools runs", () => {
       promptToolsModels: both,
       imageToPrompt: {
         ...store.getState().imageToPrompt,
-        imagePath: "/i.png",
+        imagePaths: ["/i.png"],
       },
     })
     await store.getState().runImageToPromptTool()
@@ -703,7 +814,7 @@ describe("Prompt Tools runs", () => {
     host.isTauri.mockReturnValue(true)
     const store = createTestStudioStore()
     store.getState().patchPromptEnhance({ input: "a cat" })
-    store.getState().patchImageToPrompt({ imagePath: "/i.png" })
+    store.getState().patchImageToPrompt({ imagePaths: ["/i.png"] })
     await store.getState().runPromptEnhanceTool()
     await store.getState().runImageToPromptTool()
     expect(host.runPromptEnhance).toHaveBeenLastCalledWith(
@@ -715,21 +826,23 @@ describe("Prompt Tools runs", () => {
 
     const other = createTestStudioStore()
     other.getState().patchPromptEnhance({ input: "a dog", thinking: true })
-    other.getState().patchImageToPrompt({ imagePath: "/j.png" })
+    other.getState().patchImageToPrompt({ imagePaths: ["/j.png"] })
     await other.getState().runPromptEnhanceTool()
     await other.getState().runImageToPromptTool()
     expect(host.runPromptEnhance).toHaveBeenLastCalledWith(
       expect.objectContaining({ prompt: "a dog", thinking: true })
     )
     expect(host.runImageToPrompt).toHaveBeenLastCalledWith(
-      expect.objectContaining({ imagePath: "/j.png", thinking: false })
+      expect.objectContaining({ imagePaths: ["/j.png"], thinking: false })
     )
 
     const third = createTestStudioStore()
-    third.getState().patchImageToPrompt({ imagePath: "/k.png", thinking: true })
+    third
+      .getState()
+      .patchImageToPrompt({ imagePaths: ["/k.png"], thinking: true })
     await third.getState().runImageToPromptTool()
     expect(host.runImageToPrompt).toHaveBeenLastCalledWith(
-      expect.objectContaining({ imagePath: "/k.png", thinking: true })
+      expect.objectContaining({ imagePaths: ["/k.png"], thinking: true })
     )
   })
 
@@ -739,7 +852,7 @@ describe("Prompt Tools runs", () => {
 
     await store.getState().runImageToPromptTool()
     expect(store.getState().imageToPrompt.error).toBe("Choose an image first.")
-    store.getState().patchImageToPrompt({ imagePath: "/i.png", error: null })
+    store.getState().patchImageToPrompt({ imagePaths: ["/i.png"], error: null })
     await store.getState().runImageToPromptTool()
     expect(store.getState().imageToPrompt.error).toContain("desktop")
 
@@ -846,7 +959,7 @@ describe("restoreToolJobs (after a restart)", () => {
         kind: "prompt-tools",
         status: "completed",
         paramsJson: JSON.stringify({
-          imagePath: "/i.png",
+          imagePaths: ["/i.png"],
           result: resultOf("a red fox", "blurry"),
         }),
       }),

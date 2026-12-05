@@ -9,7 +9,8 @@ const JOB_COLUMNS: &str = "id, status, kind, params_json, error, created_at, upd
 
 /// The paths in `jobs.params_json` (JSON pointers), stored relative to the library folder:
 /// an Upscale job's source image (`UpscaleImageParams::source_path`), an Image-to-Prompt
-/// job's image (`RunImageToPromptArgs::image_path`), and a generate's Vary start image, its
+/// job's images (the list `RunImageToPromptArgs::image_paths`, or the one `imagePath` of a
+/// job an older build queued), and a generate's Vary start image, its
 /// inpaint mask, ControlNet control image and style reference picture
 /// (`GenerateParams::values`: `Img2ImgRequest::path` and `Img2ImgRequest::mask_path` under
 /// `recipe::IMG2IMG_KEY`, `ControlNetRequest::path` under `recipe::CONTROLNET_KEY`,
@@ -17,6 +18,7 @@ const JOB_COLUMNS: &str = "id, status, kind, params_json, error, created_at, upd
 pub(super) const JOB_PATH_FIELDS: &[&str] = &[
     "/sourcePath",
     "/imagePath",
+    "/imagePaths",
     "/values/img2img/path",
     "/values/img2img/maskPath",
     "/values/controlnet/path",
@@ -455,14 +457,22 @@ pub(crate) mod tests {
         .unwrap()
         .to_json();
         let image_to_prompt = serde_json::to_string(&crate::prompt_tools::RunImageToPromptArgs {
-            image_path: "C:/b.png".into(),
+            image_paths: vec!["C:/b.png".into(), "C:/f.png".into()],
             format: "general".into(),
             target: "auto".into(),
             arch: None,
             model: None,
             thinking: false,
+            mode: Default::default(),
         })
         .unwrap();
+        // Image to Prompt's list of images is one field holding every path.
+        let value: serde_json::Value = serde_json::from_str(&image_to_prompt).unwrap();
+        let found = JOB_PATH_FIELDS
+            .iter()
+            .filter_map(|field| value.pointer(field))
+            .collect::<Vec<_>>();
+        assert_eq!(found, vec![&serde_json::json!(["C:/b.png", "C:/f.png"])]);
         let mut values = std::collections::HashMap::new();
         values.insert(
             crate::recipe::IMG2IMG_KEY.into(),
@@ -511,7 +521,6 @@ pub(crate) mod tests {
         let style = generate(values);
         for (json, want) in [
             (upscale, "C:/a.png"),
-            (image_to_prompt, "C:/b.png"),
             (vary, "C:/c.png"),
             (controlnet, "C:/d.png"),
             (style, "C:/e.png"),
@@ -594,6 +603,32 @@ pub(crate) mod tests {
             serde_json::from_str(&t.db.get_job(&job.id).unwrap().unwrap().params_json).unwrap();
         assert_eq!(read["values"]["img2img"]["path"], *inside);
         assert_eq!(read["values"]["controlnet"]["path"], *inside);
+
+        // Every image of an Image to Prompt set is stored relative and read back whole.
+        let set = serde_json::json!({
+            "imagePaths": [inside, r"D:\Photos\b.png"],
+            "format": "general",
+            "target": "auto",
+            "mode": "each",
+        });
+        let job =
+            t.db.create_job(JobKind::PromptTools, &set.to_string())
+                .unwrap();
+        let raw: String =
+            t.db.conn
+                .query_row(
+                    "SELECT params_json FROM jobs WHERE id = ?1",
+                    [&job.id],
+                    |r| r.get(0),
+                )
+                .unwrap();
+        assert!(raw.contains(r#""imagePaths":["gallery/a.png","#), "{raw}");
+        let read: crate::prompt_tools::RunImageToPromptArgs =
+            serde_json::from_str(&t.db.get_job(&job.id).unwrap().unwrap().params_json).unwrap();
+        assert_eq!(
+            read.image_paths,
+            vec![inside.to_string(), r"D:\Photos\b.png".to_string()]
+        );
     }
 
     const ALL: [JobStatus; 6] = [

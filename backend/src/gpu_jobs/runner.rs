@@ -202,7 +202,7 @@ fn dispatch(app: &AppHandle, job: &Job, cancel: &CancelToken) -> Result<JobOutpu
             .map(JobOutput::Images)
         }
         JobKind::PromptTools => {
-            if let Ok(args) = serde_json::from_str::<RunImageToPromptArgs>(&job.params_json) {
+            if let Ok(args) = RunImageToPromptArgs::parse(&job.params_json) {
                 return prompt_tools::run_image_to_prompt(
                     app,
                     &job.id,

@@ -99,8 +99,9 @@ impl DataRoot {
     }
 }
 
-/// `json` with the string at each of `fields` passed through `f`. The text comes back as it
-/// was when nothing changed, or when it isn't JSON.
+/// `json` with the string at each of `fields` passed through `f`; a field holding a list
+/// (Image to Prompt's `imagePaths`) has each string in it passed through. The text comes
+/// back as it was when nothing changed, or when it isn't JSON.
 fn map_json_paths(json: &str, fields: &[&str], f: impl Fn(&str) -> String) -> String {
     // Most rows hold none of the fields: skip parsing them.
     let mentioned = fields.iter().any(|field| {
@@ -114,13 +115,24 @@ fn map_json_paths(json: &str, fields: &[&str], f: impl Fn(&str) -> String) -> St
         return json.to_string();
     };
     let mut changed = false;
+    let mut map = |path: &mut String| {
+        let next = f(path);
+        if next != *path {
+            *path = next;
+            changed = true;
+        }
+    };
     for field in fields {
-        if let Some(Value::String(path)) = value.pointer_mut(field) {
-            let next = f(path);
-            if next != *path {
-                *path = next;
-                changed = true;
+        match value.pointer_mut(field) {
+            Some(Value::String(path)) => map(path),
+            Some(Value::Array(items)) => {
+                for item in items {
+                    if let Value::String(path) = item {
+                        map(path);
+                    }
+                }
             }
+            _ => {}
         }
     }
     if changed {
@@ -343,6 +355,36 @@ pub(crate) mod tests {
             serde_json::from_str(&moved.resolve_json(&stored.to_string(), &fields)).unwrap();
         assert_eq!(back["sourcePath"], r"E:\Lib2\gallery\a.png");
         assert_eq!(back["inner"]["imagePath"], r"C:\Elsewhere\b.png");
+    }
+
+    #[test]
+    fn a_list_of_paths_is_stored_and_resolved_item_by_item() {
+        let lib = root_at(r"C:\Lib");
+        let fields = ["/imagePaths"];
+        let raw = serde_json::json!({
+            "imagePaths": [r"C:\Lib\gallery\a.png", r"D:\Photos\b.png", 7, r"c:\lib\gallery\c.png"],
+        })
+        .to_string();
+        let stored: Value = serde_json::from_str(&lib.store_json(&raw, &fields)).unwrap();
+        assert_eq!(
+            stored["imagePaths"],
+            serde_json::json!(["gallery/a.png", r"D:\Photos\b.png", 7, "gallery/c.png"])
+        );
+        let moved = root_at(r"E:\Lib2");
+        let back: Value =
+            serde_json::from_str(&moved.resolve_json(&stored.to_string(), &fields)).unwrap();
+        assert_eq!(
+            back["imagePaths"],
+            serde_json::json!([
+                r"E:\Lib2\gallery\a.png",
+                r"D:\Photos\b.png",
+                7,
+                r"E:\Lib2\gallery\c.png"
+            ])
+        );
+        // Nothing inside the library: the text comes back as it was.
+        let outside = r#"{ "imagePaths": ["D:\\x.png"] }"#;
+        assert_eq!(lib.store_json(outside, &fields), outside);
     }
 
     #[test]

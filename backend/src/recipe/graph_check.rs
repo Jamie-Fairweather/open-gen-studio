@@ -250,13 +250,22 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         "SUPIR_Upscale" => spec(&[IMAGE], &[("image", IMAGE)]),
         "SaveImage" => spec(&[], &[("images", IMAGE)]),
         // Text (Prompt Tools). Slot 0 is the answer with the reasoning taken out, slot 1 the
-        // reasoning. Its image group also takes `images.image2`…`images.image50`, and the
+        // reasoning. Its image group takes `images.image1`…`images.image50`; Image to Prompt
+        // wires up to `IMAGE_TO_PROMPT_MAX_IMAGES` (6) of them, listed here. The
         // `videos.video<n>` and `audios.audio<n>` groups are optional links too; nothing
         // wires them.
         "TextGenerateV2" => Some(NodeSpec {
             outputs: &[STRING, STRING],
             links: &[("clip", CLIP)],
-            optional_links: &[("images.image1", IMAGE), ("system_prompt", STRING)],
+            optional_links: &[
+                ("images.image1", IMAGE),
+                ("images.image2", IMAGE),
+                ("images.image3", IMAGE),
+                ("images.image4", IMAGE),
+                ("images.image5", IMAGE),
+                ("images.image6", IMAGE),
+                ("system_prompt", STRING),
+            ],
         }),
         // The core "Text (Multiline)" node that holds a Prompt Tools system prompt.
         "PrimitiveStringMultiline" => spec(&[STRING], &[]),

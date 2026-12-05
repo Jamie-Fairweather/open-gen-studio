@@ -647,6 +647,8 @@ pub fn append_generated_consts(ts_path: &std::path::Path) -> Result<(), String> 
          {controlnet}\n\n\
          {style_reference}\n\n\
          {segment}\n\n\
+         /** Most images one Image to Prompt run reads - generated from `prompt_tools::IMAGE_TO_PROMPT_MAX_IMAGES`. */\n\
+         export const IMAGE_TO_PROMPT_MAX_IMAGES = {prompt_images_max}\n\n\
          {sections}",
         defaults = crate::recipe::typescript_defaults_consts().trim_end(),
         profiles = crate::recipe::typescript_profiles_const().trim_end(),
@@ -657,6 +659,7 @@ pub fn append_generated_consts(ts_path: &std::path::Path) -> Result<(), String> 
         controlnet = crate::recipe::typescript_controlnet_consts().trim_end(),
         style_reference = crate::recipe::typescript_style_reference_consts().trim_end(),
         segment = crate::recipe::segment::typescript_segment_consts().trim_end(),
+        prompt_images_max = crate::prompt_tools::IMAGE_TO_PROMPT_MAX_IMAGES,
         sections = crate::prompt_tools::typescript_sections_const().trim_end()
     )
     .map_err(|e| e.to_string())?;

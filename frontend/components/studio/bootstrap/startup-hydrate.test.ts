@@ -221,7 +221,8 @@ describe("startup-hydrate", () => {
         varyStrength: 0.9,
         toolsPath: "/tools/image-to-prompt",
         imageToPrompt: {
-          imagePath: null,
+          imagePaths: [],
+          imageMode: "common",
           format: "general",
           target: "auto",
           result: "",
@@ -372,7 +373,8 @@ describe("startup-hydrate", () => {
         followLive: false,
         toolsPath: null,
         imageToPrompt: {
-          imagePath: null,
+          imagePaths: [],
+          imageMode: "common",
           format: "general",
           target: "auto",
           result: "",
@@ -536,7 +538,8 @@ describe("startup-hydrate", () => {
         followLive: false,
         toolsPath: null,
         imageToPrompt: {
-          imagePath: null,
+          imagePaths: [],
+          imageMode: "common",
           format: "general",
           target: "auto",
           result: "",
@@ -918,7 +921,7 @@ describe("startup session hand-off", () => {
     expect(useStudioStore.getState().startupHydrated).toBe(true)
   })
 
-  it("makes the Image to Prompt preview from the restored path, not a saved URL", async () => {
+  it("restores Image to Prompt's images from their paths, never a saved URL", async () => {
     // The host hands the path back whole under the data folder it now lives in; a
     // preview URL an older build saved still names the folder it moved from.
     host.listSettings.mockResolvedValueOnce({
@@ -930,9 +933,26 @@ describe("startup session hand-off", () => {
       }),
     })
     await runStartupLoad(router)
+    expect(useStudioStore.getState().imageToPrompt.imagePaths).toEqual([
+      "D:\\Moved\\gallery\\a.png",
+    ])
+    expect(useStudioStore.getState().imageToPrompt).not.toHaveProperty(
+      "previewUrl"
+    )
+
+    // A saved set comes back whole, in order, with its mode.
+    host.listSettings.mockResolvedValueOnce({
+      [SETTING_STUDIO_SESSION]: storedSession({
+        imageToPrompt: {
+          imagePaths: ["D:\\Lib\\gallery\\a.png", "D:\\Lib\\gallery\\b.png"],
+          imageMode: "each",
+        },
+      }),
+    })
+    await runStartupLoad(router)
     expect(useStudioStore.getState().imageToPrompt).toMatchObject({
-      imagePath: "D:\\Moved\\gallery\\a.png",
-      previewUrl: "asset://D:\\Moved\\gallery\\a.png",
+      imagePaths: ["D:\\Lib\\gallery\\a.png", "D:\\Lib\\gallery\\b.png"],
+      imageMode: "each",
     })
 
     host.listSettings.mockResolvedValueOnce({
@@ -941,7 +961,7 @@ describe("startup session hand-off", () => {
       }),
     })
     await runStartupLoad(router)
-    expect(useStudioStore.getState().imageToPrompt.previewUrl).toBeNull()
+    expect(useStudioStore.getState().imageToPrompt.imagePaths).toEqual([])
   })
 
   it("merges the session and lifts the gate even with no detail-load effect", async () => {

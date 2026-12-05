@@ -55,8 +55,8 @@ function source(
     varyStrength: 0.6,
     editMode: false,
     imageToPrompt: {
-      imagePath: null,
-      previewUrl: null,
+      imagePaths: [],
+      imageMode: "common",
       format: "general",
       target: "auto",
       result: "",
@@ -162,7 +162,7 @@ describe("session-persist", () => {
       selectedGalleryId: "gal-1",
       loraStack: [{ id: "a", strength: 1 }],
       imageToPrompt: {
-        imagePath: "/img.png",
+        imagePaths: ["/img.png"],
         negative: "bad",
       },
       promptEnhance: { negative: "neg" },
@@ -189,7 +189,7 @@ describe("session-persist", () => {
       toolsPath: null,
       selectedGalleryId: null,
       imageToPrompt: {
-        imagePath: null,
+        imagePaths: [],
         negative: null,
       },
       promptEnhance: { negative: null },

@@ -80,9 +80,11 @@ fn enqueue_tool_job(app: &AppHandle, args: &impl Serialize, label: &str) -> Resu
     gpu_jobs::enqueue(app, JobKind::PromptTools, &params, label.into())
 }
 
-/// Queue image→prompt utility job; returns job immediately; result via jobs://progress.
+/// Queue image→prompt utility job on `args.image_paths` (one to
+/// `IMAGE_TO_PROMPT_MAX_IMAGES` images, read together in `args.mode` when there are
+/// several); returns job immediately; result via jobs://progress.
 /// The job names the model it runs: `args.model`, or the active one. Refused in plain words
-/// when that model, or any, isn't installed.
+/// when there are no images or too many, or when that model, or any, isn't installed.
 #[tauri::command]
 #[specta::specta]
 pub async fn run_image_to_prompt(
@@ -90,6 +92,7 @@ pub async fn run_image_to_prompt(
     mut args: prompt_tools::RunImageToPromptArgs,
 ) -> Result<Job, String> {
     run_blocking(move || {
+        prompt_tools::check_image_count(args.image_paths.len())?;
         args.model = Some(prompt_tools::model_for_run(&app, args.model)?);
         enqueue_tool_job(&app, &args, "Image to Prompt")
     })

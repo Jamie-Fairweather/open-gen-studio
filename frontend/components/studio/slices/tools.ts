@@ -3,7 +3,6 @@ import type { StateCreator } from "zustand"
 import {
   cancelJob,
   discardTempToolImage,
-  gallerySrc,
   isTauri,
   listPromptToolsModels,
   runImageToPrompt,
@@ -16,8 +15,11 @@ import {
 import { notifyHostError } from "@/lib/host-error"
 import { notify, notifyError, notifyInfo, notifySuccess } from "@/lib/notify"
 import {
+  addImagePaths,
   enhanceModePayload,
+  IMAGE_TO_PROMPT_MAX_IMAGES,
   imageToPromptFields,
+  type ImageSetModeId,
   renderStructuredFields,
   type PromptFormatId,
   type PromptTargetId,
@@ -45,8 +47,13 @@ export type ToolProgress = { step: number; max: number }
  * output split cleanly into sections (edits rewrite `result`).
  */
 export type ImageToPromptToolState = {
-  imagePath: string | null
-  previewUrl: string | null
+  /**
+   * The images to read, in the order they were added (up to `IMAGE_TO_PROMPT_MAX_IMAGES`).
+   * Previews are made from these paths when shown, never stored.
+   */
+  imagePaths: string[]
+  /** What to write when there are several images; a single image ignores it. */
+  imageMode: ImageSetModeId
   format: PromptFormatId
   target: PromptTargetId
   result: string
@@ -116,11 +123,24 @@ export type ToolsSlice = {
   setImageToPrompt: Dispatch<SetStateAction<ImageToPromptToolState>>
   setPromptEnhance: Dispatch<SetStateAction<PromptEnhanceToolState>>
   /**
-   * Show `path` (null clears it) as Image-to-Prompt's source and let go of the upload it
-   * replaces. Refused while a run is active, since the run reads the image it started with:
-   * returns false, and `path` (an upload that came in meanwhile) is let go instead.
+   * Make `path` Image-to-Prompt's only source (null clears them all) and let go of the
+   * uploads it replaces; a gallery hand-off starts fresh this way. Refused while a run is
+   * active, since the run reads the images it started with: returns false, and `path` (an
+   * upload that came in meanwhile) is let go instead.
    */
   setImageToPromptImage: (path: string | null) => boolean
+  /**
+   * Add `paths` to Image-to-Prompt's images, in order, skipping ones it already has. Past
+   * `IMAGE_TO_PROMPT_MAX_IMAGES` the rest are left out (uploads let go) and the panel says
+   * so. Refused while a run is active, like `setImageToPromptImage`. Returns how many were
+   * added.
+   */
+  addImageToPromptImages: (paths: string[]) => number
+  /**
+   * Take `path` out of Image-to-Prompt's images and let go of its upload. Refused (false)
+   * while a run is active.
+   */
+  removeImageToPromptImage: (path: string) => boolean
   /** Edit one section and rewrite `result` to match; no-op without section editors. */
   editImageToPromptField: (label: StructuredFieldLabel, value: string) => void
   /**
@@ -186,8 +206,8 @@ const IDLE = {
 } as const
 
 const initialImageToPrompt = (): ImageToPromptToolState => ({
-  imagePath: null,
-  previewUrl: null,
+  imagePaths: [],
+  imageMode: "common",
   format: "general",
   target: "auto",
   result: "",
@@ -261,6 +281,11 @@ function savedResult(job: Job): PromptToolsResult | null {
   }
 }
 
+/** What the panel says when images past the cap were left out. */
+function tooManyImages(): string {
+  return `Image to Prompt takes up to ${IMAGE_TO_PROMPT_MAX_IMAGES} images. The rest were left out.`
+}
+
 /**
  * Let go of an image Image-to-Prompt no longer shows: the host deletes it when it is an
  * upload no queued job reads (a gallery image or any other file is never touched).
@@ -292,7 +317,12 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
           ...cur,
           ...IDLE,
           result: prompt,
-          fields: imageToPromptFields(prompt, cur.format),
+          fields: imageToPromptFields(
+            prompt,
+            cur.format,
+            cur.imagePaths.length,
+            cur.imageMode
+          ),
           negative,
           reasoning,
           error: null,
@@ -469,15 +499,39 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
     setImageToPromptImage: (path) => {
       const cur = get().imageToPrompt
       if (cur.busy) {
-        if (path && path !== cur.imagePath) discardImage(path)
+        if (path && !cur.imagePaths.includes(path)) discardImage(path)
         return false
       }
+      get().patchImageToPrompt({ imagePaths: path ? [path] : [], error: null })
+      for (const old of cur.imagePaths) if (old !== path) discardImage(old)
+      return true
+    },
+
+    addImageToPromptImages: (incoming) => {
+      const cur = get().imageToPrompt
+      if (cur.busy) {
+        for (const path of incoming)
+          if (!cur.imagePaths.includes(path)) discardImage(path)
+        return 0
+      }
+      const { paths, added, overflow } = addImagePaths(cur.imagePaths, incoming)
+      for (const path of overflow) discardImage(path)
       get().patchImageToPrompt({
-        imagePath: path,
-        previewUrl: path ? gallerySrc(path) : null,
+        imagePaths: paths,
+        error: overflow.length > 0 ? tooManyImages() : null,
+      })
+      return added.length
+    },
+
+    removeImageToPromptImage: (path) => {
+      const cur = get().imageToPrompt
+      if (cur.busy) return false
+      if (!cur.imagePaths.includes(path)) return true
+      get().patchImageToPrompt({
+        imagePaths: cur.imagePaths.filter((p) => p !== path),
         error: null,
       })
-      if (cur.imagePath && cur.imagePath !== path) discardImage(cur.imagePath)
+      discardImage(path)
       return true
     },
 
@@ -592,18 +646,19 @@ export const createToolsSlice: StateCreator<StudioStore, [], [], ToolsSlice> = (
 
     runImageToPromptTool: () => {
       const cur = get().imageToPrompt
-      const { imagePath } = cur
+      const { imagePaths } = cur
       return runTool(
         "imageToPrompt",
-        imagePath ? null : "Choose an image first.",
+        imagePaths.length > 0 ? null : "Choose an image first.",
         () =>
           runImageToPrompt({
-            imagePath: imagePath ?? "",
+            imagePaths,
             format: cur.format,
             target: cur.target,
             arch: selectPromptToolsArch(get()),
             model: get().promptToolsModels?.active ?? null,
             thinking: cur.thinking,
+            mode: cur.imageMode,
           })
       )
     },

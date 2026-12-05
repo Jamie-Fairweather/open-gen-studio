@@ -27,6 +27,10 @@
 //!
 //! The node has two outputs: slot 0 is the answer with the `<think>` reasoning taken out,
 //! slot 1 is the reasoning. When the reasoning is cut off by `max_length`, slot 0 is empty.
+//! Image to Prompt sends one `LoadImage` per picture (up to `IMAGE_TO_PROMPT_MAX_IMAGES`),
+//! wired into `images.image1`, `images.image2`, … in the order the user added them, so
+//! "Image 1" in our instructions is the first one.
+//!
 //! A `PreviewAny` shows the answer; with thinking on, a second one shows the reasoning, so
 //! the screen can offer it. Each run reads the two back by node id ([`TextGraph`]).
 //! Its optional `mtp` input (speculative decoding with a file's multi-token-prediction
@@ -37,7 +41,7 @@
 
 use super::models::PromptToolsModelId;
 use super::prompts::{enhance_request, enhance_system_prompt, image_instructions, image_request};
-use super::types::{PromptFormat, PromptTarget};
+use super::types::{ImageInput, ImageSetMode, PromptFormat, PromptTarget};
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
@@ -57,8 +61,16 @@ const TEXT_GENERATE: &str = "TextGenerateV2";
 /// The node class that holds the system prompt.
 const SYSTEM_PROMPT_TEXT: &str = "PrimitiveStringMultiline";
 
-/// `TextGenerateV2`'s input for the first image of its `images` group.
-const FIRST_IMAGE_INPUT: &str = "images.image1";
+/// `TextGenerateV2`'s input for image `n` (1-based) of its `images` autogrow group:
+/// `images.image1` to `images.image50`.
+fn image_input(n: usize) -> String {
+    format!("images.image{n}")
+}
+
+/// Node id of the first `LoadImage` in an Image to Prompt graph; image `n` (1-based) is
+/// node `FIRST_IMAGE_NODE + n - 1`, after the loader, system prompt, generator and the two
+/// previews.
+const FIRST_IMAGE_NODE: usize = 6;
 
 /// A fresh seed for one run, in `1..=SEED_MAX`, so running a tool again ("Enhance again",
 /// Generate again) samples new text instead of repeating the last answer.
@@ -76,12 +88,14 @@ pub(crate) struct Sampling {
 }
 
 impl Sampling {
-    /// `max_length`: room for the answer, and for the reasoning before it when thinking.
-    fn max_length(self) -> u32 {
+    /// `max_length`: room for `answers` answers (one per image for "Describe each", else
+    /// one), and for the reasoning before them when thinking.
+    fn max_length(self, answers: u32) -> u32 {
+        let extra = ANSWER_TOKENS * answers.saturating_sub(1);
         if self.thinking {
-            THINKING_TOKENS
+            THINKING_TOKENS + extra
         } else {
-            ANSWER_TOKENS
+            ANSWER_TOKENS + extra
         }
     }
 
@@ -179,20 +193,22 @@ fn system_prompt_node(instructions: &str) -> Value {
 }
 
 /// `TextGenerateV2` on the CLIP from node `"1"`, with the system prompt from node `system`,
-/// asking `prompt`, with the image from node `image` when there is one.
+/// asking `prompt`, with the images from the nodes in `images` (in order, as
+/// `images.image1`, `images.image2`, …), and room for `answers` answers.
 fn text_generate_node(
     prompt: &str,
     system: &str,
-    image: Option<&str>,
+    images: &[String],
+    answers: u32,
     sampling: Sampling,
 ) -> Value {
     let mut inputs = Map::new();
     inputs.insert("clip".into(), json!(["1", 0]));
     inputs.insert("prompt".into(), json!(prompt));
-    if let Some(node) = image {
-        inputs.insert(FIRST_IMAGE_INPUT.into(), json!([node, 0]));
+    for (i, node) in images.iter().enumerate() {
+        inputs.insert(image_input(i + 1), json!([node, 0]));
     }
-    inputs.insert("max_length".into(), json!(sampling.max_length()));
+    inputs.insert("max_length".into(), json!(sampling.max_length(answers)));
     for (name, value) in sampling.inputs() {
         inputs.insert(name.into(), value);
     }
@@ -203,26 +219,48 @@ fn text_generate_node(
     json!({ "class_type": TEXT_GENERATE, "inputs": inputs })
 }
 
-/// Image to Prompt: `model` looks at the uploaded image `filename` (in ComfyUI's input
-/// folder) and follows our rules for `format` (the system prompt), asked for `format` and
-/// `target` in the user turn.
+/// Image to Prompt: `model` looks at the staged images `filenames` (in ComfyUI's input
+/// folder, in order) and follows our rules for `format` and, with several images, `mode`
+/// (the system prompt), asked for them and `target` in the user turn. Each image gets its
+/// own `LoadImage`, wired into `images.image1`, `images.image2`, … in order. "Describe
+/// each" gets answer room for every image.
 pub(crate) fn build_image_workflow(
     model: PromptToolsModelId,
     format: PromptFormat,
     target: PromptTarget,
-    filename: &str,
+    filenames: &[String],
+    mode: ImageSetMode,
     sampling: Sampling,
 ) -> TextGraph {
-    let workflow = json!({
+    let input = ImageInput::new(filenames.len(), mode);
+    let answers = match input.mode() {
+        Some(ImageSetMode::Each) => u32::try_from(input.count()).unwrap_or(u32::MAX),
+        _ => 1,
+    };
+    let mut workflow = json!({
         "1": loader_node(model),
-        "2": system_prompt_node(&image_instructions(format)),
-        "3": {
-            "class_type": "LoadImage",
-            "inputs": { "image": filename }
-        },
-        "4": text_generate_node(&image_request(format, target), "2", Some("3"), sampling),
+        "2": system_prompt_node(&image_instructions(format, input)),
     });
-    TextGraph::new(workflow, "4", sampling, "5", "6")
+    let image_nodes: Vec<String> = filenames
+        .iter()
+        .enumerate()
+        .map(|(i, filename)| {
+            let node = (FIRST_IMAGE_NODE + i).to_string();
+            workflow[node.as_str()] = json!({
+                "class_type": "LoadImage",
+                "inputs": { "image": filename }
+            });
+            node
+        })
+        .collect();
+    workflow["3"] = text_generate_node(
+        &image_request(format, target, input),
+        "2",
+        &image_nodes,
+        answers,
+        sampling,
+    );
+    TextGraph::new(workflow, "3", sampling, "4", "5")
 }
 
 /// Prompt Enhance: `model` rewrites `prompt` for `target` in `mode`, from text alone. The
@@ -237,7 +275,7 @@ pub(crate) fn build_enhance_workflow(
     let workflow = json!({
         "1": loader_node(model),
         "2": system_prompt_node(&enhance_system_prompt(mode)),
-        "3": text_generate_node(&enhance_request(prompt, target), "2", None, sampling),
+        "3": text_generate_node(&enhance_request(prompt, target), "2", &[], 1, sampling),
     });
     TextGraph::new(workflow, "3", sampling, "4", "5")
 }
@@ -260,11 +298,45 @@ mod tests {
     /// Which tool built a graph, and what it was asked.
     #[derive(Debug, Clone, Copy)]
     enum Tool {
-        Image(PromptFormat),
+        Image(PromptFormat, ImageInput),
         Enhance,
     }
 
-    /// Every graph a tool can send: each tool, model and thinking setting.
+    /// `count` staged image names, as a run passes them.
+    fn filenames(count: usize) -> Vec<String> {
+        (1..=count).map(|i| format!("in{i}.png")).collect()
+    }
+
+    /// Every image list a run can send: one image, and sets in each mode up to the cap.
+    fn every_image_input() -> Vec<ImageInput> {
+        let mut inputs = vec![ImageInput::One];
+        for count in [2, crate::prompt_tools::types::IMAGE_TO_PROMPT_MAX_IMAGES] {
+            for mode in [
+                ImageSetMode::Common,
+                ImageSetMode::Each,
+                ImageSetMode::Difference,
+            ] {
+                inputs.push(ImageInput::new(count, mode));
+            }
+        }
+        inputs
+    }
+
+    /// The answers a graph makes room for: one per image for "Describe each", else one.
+    fn answers(tool: Tool) -> u32 {
+        match tool {
+            Tool::Image(
+                _,
+                ImageInput::Set {
+                    count,
+                    mode: ImageSetMode::Each,
+                },
+            ) => count as u32,
+            _ => 1,
+        }
+    }
+
+    /// Every graph a tool can send: each tool, model, image list and thinking setting.
     fn every_graph() -> Vec<(String, Value, PromptToolsModelId, Sampling, Tool)> {
         every_text_graph()
             .into_iter()
@@ -285,13 +357,26 @@ mod tests {
                     PromptFormat::GraphicDesign,
                     PromptFormat::Json,
                 ] {
-                    graphs.push((
-                        format!("image {model:?} {format:?} thinking={}", sampling.thinking),
-                        build_image_workflow(model, format, PromptTarget::Flux, "in.png", sampling),
-                        model,
-                        sampling,
-                        Tool::Image(format),
-                    ));
+                    for input in every_image_input() {
+                        let mode = input.mode().unwrap_or_default();
+                        graphs.push((
+                            format!(
+                                "image {model:?} {format:?} {input:?} thinking={}",
+                                sampling.thinking
+                            ),
+                            build_image_workflow(
+                                model,
+                                format,
+                                PromptTarget::Flux,
+                                &filenames(input.count()),
+                                mode,
+                                sampling,
+                            ),
+                            model,
+                            sampling,
+                            Tool::Image(format, input),
+                        ));
+                    }
                 }
                 graphs.push((
                     format!("enhance {model:?} thinking={}", sampling.thinking),
@@ -346,16 +431,18 @@ mod tests {
 
     #[test]
     fn thinking_is_sent_as_the_nodes_input_with_its_own_sampling() {
-        for (what, graph, _, sampling, _) in every_graph() {
+        for (what, graph, _, sampling, tool) in every_graph() {
             let inputs = &graph[generate_node(&graph)]["inputs"];
             assert_eq!(inputs["thinking"], sampling.thinking, "{what}");
             assert_eq!(inputs["use_default_template"], true, "{what}");
             assert_eq!(inputs["sampling_mode"], "on", "{what}");
             assert_eq!(inputs["sampling_mode.seed"], sampling.seed, "{what}");
+            // "Describe each" gets an answer's room for every image after the first.
+            let extra = ANSWER_TOKENS * (answers(tool) - 1);
             let (max_length, temperature, top_p) = if sampling.thinking {
-                (THINKING_TOKENS, 1.0, 0.95)
+                (THINKING_TOKENS + extra, 1.0, 0.95)
             } else {
-                (ANSWER_TOKENS, 0.7, 0.8)
+                (ANSWER_TOKENS + extra, 0.7, 0.8)
             };
             assert_eq!(inputs["max_length"], max_length, "{what}");
             assert_eq!(inputs["sampling_mode.temperature"], temperature, "{what}");
@@ -390,11 +477,11 @@ mod tests {
 
     #[test]
     fn every_input_name_is_one_text_generate_v2_takes() {
-        // `TextGenerateV2`'s inputs at v0.46.0, with the image group's first slot.
+        // `TextGenerateV2`'s inputs at v0.46.0, with the image group's slots
+        // (`images.image1` to `images.image50`).
         let known = [
             "clip",
             "prompt",
-            FIRST_IMAGE_INPUT,
             "max_length",
             "sampling_mode",
             "thinking",
@@ -402,6 +489,11 @@ mod tests {
             "mtp",
             "system_prompt",
         ];
+        let image_slot = |name: &str| {
+            name.strip_prefix("images.image")
+                .and_then(|n| n.parse::<usize>().ok())
+                .is_some_and(|n| (1..=50).contains(&n))
+        };
         for (what, graph, _, _, _) in every_graph() {
             for name in graph[generate_node(&graph)]["inputs"]
                 .as_object()
@@ -409,11 +501,91 @@ mod tests {
                 .keys()
             {
                 assert!(
-                    known.contains(&name.as_str()) || name.starts_with("sampling_mode."),
+                    known.contains(&name.as_str())
+                        || name.starts_with("sampling_mode.")
+                        || image_slot(name),
                     "{what}: unknown input {name}"
                 );
             }
         }
+    }
+
+    #[test]
+    fn each_image_gets_its_own_load_image_wired_in_order() {
+        for input in every_image_input() {
+            let names = filenames(input.count());
+            let graph = build_image_workflow(
+                Qwen4B,
+                PromptFormat::General,
+                PromptTarget::Flux,
+                &names,
+                input.mode().unwrap_or_default(),
+                OFF,
+            )
+            .workflow;
+            assert_valid_graph(&format!("{input:?}"), &graph);
+            let generate = generate_node(&graph);
+            assert_eq!(
+                nodes_of_class(&graph, "LoadImage").len(),
+                names.len(),
+                "{input:?}"
+            );
+            for (i, name) in names.iter().enumerate() {
+                // `images.image1` is the first image the user added, and so on.
+                let (load, slot) = link_of(&graph, generate, &image_input(i + 1))
+                    .unwrap_or_else(|| panic!("{input:?}: images.image{} not wired", i + 1));
+                assert_eq!(slot, 0);
+                assert_eq!(graph[load]["class_type"], "LoadImage");
+                assert_eq!(graph[load]["inputs"]["image"], *name, "{input:?}");
+            }
+            // Nothing past the last image.
+            assert!(
+                graph[generate]["inputs"]
+                    .get(image_input(names.len() + 1))
+                    .is_none(),
+                "{input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_set_of_images_asks_in_its_mode_and_a_single_image_as_before() {
+        let names = filenames(3);
+        let build = |names: &[String], mode| {
+            build_image_workflow(
+                Qwen4B,
+                PromptFormat::General,
+                PromptTarget::Flux,
+                names,
+                mode,
+                OFF,
+            )
+            .workflow
+        };
+        let rules = |graph: &Value| graph["2"]["inputs"]["value"].as_str().unwrap().to_string();
+        let ask = |graph: &Value| {
+            graph[generate_node(graph)]["inputs"]["prompt"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        let common = build(&names, ImageSetMode::Common);
+        let each = build(&names, ImageSetMode::Each);
+        let difference = build(&names, ImageSetMode::Difference);
+        assert!(ask(&common).contains("style these 3 images share"));
+        assert!(ask(&each).contains("each of these 3 images"));
+        assert!(ask(&difference).contains("different between these 3 images"));
+        assert_ne!(rules(&common), rules(&each));
+        assert_ne!(rules(&each), rules(&difference));
+        // One image: the mode makes no difference.
+        let one = filenames(1);
+        for mode in [ImageSetMode::Each, ImageSetMode::Difference] {
+            assert_eq!(build(&one, mode), build(&one, ImageSetMode::Common));
+        }
+        assert_eq!(
+            rules(&build(&one, ImageSetMode::Difference)),
+            image_instructions(PromptFormat::General, ImageInput::One)
+        );
     }
 
     #[test]
@@ -425,9 +597,9 @@ mod tests {
                 .unwrap_or_else(|| panic!("{what}: system_prompt is not linked"));
             assert_eq!(graph[system]["class_type"], SYSTEM_PROMPT_TEXT, "{what}");
             let (rules, ask) = match tool {
-                Tool::Image(format) => (
-                    image_instructions(format),
-                    image_request(format, PromptTarget::Flux),
+                Tool::Image(format, input) => (
+                    image_instructions(format, input),
+                    image_request(format, PromptTarget::Flux, input),
                 ),
                 Tool::Enhance => (
                     enhance_system_prompt("expand"),
@@ -447,17 +619,15 @@ mod tests {
             Qwen4B,
             PromptFormat::Json,
             PromptTarget::Flux,
-            "in.png",
+            &filenames(1),
+            ImageSetMode::Common,
             OFF,
         )
         .workflow;
         let generate = generate_node(&image);
         let load = nodes_of_class(&image, "LoadImage")[0];
-        assert_eq!(image[load]["inputs"]["image"], "in.png");
-        assert_eq!(
-            link_of(&image, generate, FIRST_IMAGE_INPUT),
-            Some((load, 0))
-        );
+        assert_eq!(image[load]["inputs"]["image"], "in1.png");
+        assert_eq!(link_of(&image, generate, &image_input(1)), Some((load, 0)));
         assert!(image[generate]["inputs"].get("image").is_none());
         assert_eq!(link_of(&image, generate, "clip"), Some(("1", 0)));
 

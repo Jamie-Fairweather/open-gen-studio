@@ -3,11 +3,18 @@ import {
   type Blueprint,
   type BlueprintDetail,
   type GalleryItem,
+  type LoraPack,
   type LoraStackEntry,
 } from "@/lib/host"
 import { lockedSeed } from "@/lib/blueprint-helpers"
+import {
+  controlModelFor,
+  controlNetFamily,
+  controlNetModelsDir,
+} from "@/lib/controlnet"
 import { galleryTabFor, type GalleryTabPaging } from "@/lib/gallery-pages"
 import { loraRunsOn, skippedLoraStack } from "@/lib/generate-lane"
+import { helperLorasFor } from "@/lib/lora-packs"
 import { layoutSupported } from "@/lib/layout"
 import { editSupported, editsStartImage } from "@/lib/vary"
 import type { StudioStore } from "../studio-store-types"
@@ -178,6 +185,29 @@ export function selectActiveArch(s: StudioStore): string | null {
 }
 
 /**
+ * The ControlNet model file a Generate on the active Blueprint uses, and the
+ * picker shows (`controlModelFor`): the hand pick while it fits the
+ * Blueprint's family, else the family's installed catalog default for the
+ * control type; empty when nothing fits. Never a file made for another family,
+ * so a pick made on another Blueprint drops away when the Blueprint changes.
+ */
+export function selectControlModel(s: StudioStore): string {
+  const arch = selectActiveArch(s)
+  return controlModelFor({
+    picked: s.controlModelPick,
+    pickedFamily: s.controlModelPickFamily,
+    // A list of another folder (another arch's) says nothing about this one.
+    installed:
+      s.controlNetModelsDir === controlNetModelsDir(arch)
+        ? s.controlNetModels
+        : null,
+    catalog: s.controlModelsCatalog,
+    family: controlNetFamily(arch),
+    controlType: s.controlType,
+  })
+}
+
+/**
  * Whether the Studio offers Edit mode: an Image Blueprint that can edit a
  * picture from the prompt's words (`editSupported`: its arch edits, and on
  * Qwen Image it is a Blueprint made to edit).
@@ -222,20 +252,27 @@ export function selectPromptToolsArch(s: StudioStore): string | null {
 }
 
 /**
- * LoRA stack entries whose pack has a variant that runs on the active architecture
- * (an SDXL LoRA runs on Pony and Illustrious too); empty with no arch.
+ * LoRA stack entries whose pack runs on the active Blueprint: a variant for its arch (an
+ * SDXL LoRA runs on Pony and Illustrious too), and a helper only on the Blueprints it
+ * names. Empty with no arch.
  */
 export function selectActiveLoraStack(s: StudioStore): LoraStackEntry[] {
   const activeArch = selectActiveArch(s)
   if (!activeArch) return []
+  const detail = selectActiveDetail(s)
   return s.loraStack.filter((entry) =>
-    loraRunsOn(s.loraPacks, entry, activeArch)
+    loraRunsOn(s.loraPacks, entry, activeArch, detail)
   )
 }
 
+/** Official helper LoRAs the active Blueprint offers in its LoRA panel (see `helperLorasFor`). */
+export function selectHelperLoras(s: StudioStore): LoraPack[] {
+  return helperLorasFor(s.loraPacks, selectActiveDetail(s))
+}
+
 /**
- * Stack entries a generate on the active Blueprint leaves out (no variant of their pack
- * runs on its arch): the LoRA panel names them, so they are never dropped silently.
+ * Stack entries a generate on the active Blueprint leaves out (their pack doesn't run on
+ * it): the LoRA panel names them, so they are never dropped silently.
  */
 export function selectSkippedLoraStack(s: StudioStore): LoraStackEntry[] {
   return skippedLoraStack({

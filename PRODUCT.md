@@ -41,7 +41,7 @@ Terminology: [`CONTEXT.md`](./CONTEXT.md) — Engine, Runtime, Blueprint, Offici
 Confirmed:
 
 - User Mode: Blueprint-driven forms (prompt, size, seed, LoRAs, refine); no node graph in-app.
-- Official Blueprints and LoRAs ship in the Catalog; users install them, then can also bring their own (Mine).
+- Official Blueprints ship in the Catalog; users install them, then can also bring their own (Mine). LoRAs are the user's own (Mine), apart from helper LoRAs a Blueprint offers itself.
 - LoRAs and upscalers shared across Blueprints.
 - Tools: Image to Prompt and Prompt Enhance (via Comfy utility jobs).
 - Host (Rust/Tauri): SQLite local store, downloads, GPU detect, Comfy supervision, Blueprint compile (`recipe/` in code), IPC.
@@ -62,7 +62,7 @@ Product name: **Open Gen Studio** (identifier `studio.opengen`). Voice in shippi
 ## Evidence on Hand
 
 - README and `docs/PLAN.md` — vision, architecture, roadmap.
-- Official Blueprints under `content/blueprints/`; Official LoRAs under `content/loras/`.
+- Official Blueprints under `content/blueprints/`; helper LoRAs under `content/loras/`.
 - Runnable UI and host in-repo (Tauri + Next studio).
 
 Do not fabricate testimonials, benchmarks, customer logos, pricing, or marketplace claims.

@@ -108,6 +108,7 @@ matrixmultiply = { version = "0.3", features = ["threading"] }
 # tauri-plugin-drag), started from our own `start_gallery_drag` command so the webview can
 # only drag gallery files.
 drag = "2.1"
+tauri-plugin-updater = { version = "~2.12", default-features = false, features = ["rustls-tls"] }
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-window-state = "2"

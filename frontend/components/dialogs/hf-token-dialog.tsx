@@ -1,6 +1,7 @@
 "use client"
 
 import { TokenDialog } from "@/components/dialogs/token-dialog"
+import type { DialogPortalContainer } from "@/components/ui/dialog"
 
 const HF_TOKENS_URL =
   "https://huggingface.co/settings/tokens/new?preset=read-only"
@@ -11,6 +12,8 @@ type HfTokenDialogProps = {
   /** Blueprint name for context, if known. */
   blueprintName?: string | null
   onConfirm: (token: string) => Promise<void>
+  /** Portal into this element instead of the body (inside a full-screen cover). */
+  container?: DialogPortalContainer
 }
 
 /** Prompt for a Hugging Face token when a gated-model download needs one. */
@@ -19,12 +22,14 @@ export function HfTokenDialog({
   onOpenChange,
   blueprintName,
   onConfirm,
+  container,
 }: HfTokenDialogProps) {
   return (
     <TokenDialog
       open={open}
       onOpenChange={onOpenChange}
       onConfirm={onConfirm}
+      container={container}
       title="Hugging Face token required"
       description={
         <>

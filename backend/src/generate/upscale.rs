@@ -218,11 +218,16 @@ fn prepare(
             detail.models_ready, detail.model_count
         ));
     }
-    let (_dir, manifest) = blueprints::load_manifest(app, &source.blueprint_id)?;
+    let blueprints::Located {
+        manifest,
+        source: origin,
+        ..
+    } = blueprints::locate(app, &source.blueprint_id)?;
     crate::recipe::check_values(&manifest, &values)?;
     check_lora_support(manifest.capabilities.loras, &values)?;
     if manifest.capabilities.loras {
-        crate::loras::resolve_stack_for_generate(app, &manifest.arch, &mut values)?;
+        let target = crate::loras::StackTarget::of(&manifest, origin);
+        crate::loras::resolve_stack_for_generate(app, target, &mut values)?;
     }
     Ok((values, Some(manifest)))
 }

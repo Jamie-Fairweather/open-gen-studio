@@ -497,6 +497,24 @@ export const commands = {
    */
   runPromptEnhance: (args: RunPromptEnhanceArgs) =>
     __TAURI_INVOKE<Job>("run_prompt_enhance", { args }),
+  /**  Where this copy gets its updates. Only `direct` (a release NSIS install) checks the feed. */
+  getUpdateChannel: () => __TAURI_INVOKE<UpdateChannel>("get_update_channel"),
+  /**  What a running GPU job or download means for installing an update now. */
+  getUpdateBlocker: () => __TAURI_INVOKE<UpdateBlocker>("get_update_blocker"),
+  /**  Ask the update feed for a newer version; `null` when this is the newest. */
+  checkForUpdate: () =>
+    __TAURI_INVOKE<{
+      /**  The new version, e.g. `0.3.0`. */
+      version: string
+      /**  The version running now. */
+      currentVersion: string
+      /**  Release notes (`notes` in `latest.json`, plain text or Markdown); empty when there are none. */
+      notes: string
+    } | null>("check_for_update"),
+  /**  Download the update the last check found and verify its signature (`updater://progress`). */
+  downloadUpdate: () => __TAURI_INVOKE<null>("download_update"),
+  /**  Run the downloaded installer and quit; the new version starts when it is done. */
+  installUpdate: () => __TAURI_INVOKE<null>("install_update"),
 }
 
 /** Events */
@@ -522,6 +540,7 @@ export const events = {
   lorasUpdated: makeEvent<LorasUpdated>("loras://updated"),
   runtimesProgress: makeEvent<RuntimeProgress>("runtimes://progress"),
   runtimesUpdated: makeEvent<RuntimeUpdated>("runtimes://updated"),
+  updaterProgress: makeEvent<UpdateProgress>("updater://progress"),
   upscaleUpdated: makeEvent<UpscaleUpdated>("upscale://updated"),
 }
 
@@ -764,6 +783,16 @@ export type ArchVariant = {
   capabilities: ArchCapabilities | null
 }
 
+/**  A newer version the update feed offers. */
+export type AvailableUpdate = {
+  /**  The new version, e.g. `0.3.0`. */
+  version: string
+  /**  The version running now. */
+  currentVersion: string
+  /**  Release notes (`notes` in `latest.json`, plain text or Markdown); empty when there are none. */
+  notes: string
+}
+
 export type Blueprint = {
   /**
    *  Id the app uses for this pack: the folder id, or `official@<id>` for an Official
@@ -904,7 +933,9 @@ export type BrokenLoraPack = {
 }
 
 /**
- *  Where a Catalog row (a Blueprint or a LoRA pack) comes from, shown as its origin pill.
+ *  Where a Catalog row (a Blueprint or a LoRA pack) comes from. A Blueprint shows it as its
+ *  origin pill; a LoRA pack shows none, since the LoRA picker lists only Mine packs (an
+ *  Official LoRA is a helper its Blueprint offers in its own LoRA panel).
  *  Mine rows live in the library's `user` folder: that folder name is the only place the
  *  app still says "user" for them.
  *
@@ -2084,6 +2115,12 @@ export type LoraPack = {
   variantCount: number
   /**  Absolute path to pack `thumbnail.*` when present. */
   thumbnailPath?: string | null
+  /**
+   *  Official Blueprint ids this helper LoRA is offered on (its manifest's `helperFor`).
+   *  Official packs only: always empty for a Mine pack. The LoRA picker lists Mine packs
+   *  only; a helper shows in the LoRA panel of the Blueprints named here.
+   */
+  helperFor: string[]
 }
 
 /**  One architecture's file of a LoRA pack, as stored in its `manifest.json`. */
@@ -2117,8 +2154,9 @@ export type LoraVariantInfo = {
    */
   triggerWords: string[]
   /**
-   *  This file's license, as the LoRA picker shows it. Official packs only: always null
-   *  for a Mine pack, even one whose manifest has a `license`.
+   *  This file's license, shown on a helper LoRA's row in its Blueprint's LoRA panel.
+   *  Official packs only: always null for a Mine pack, even one whose manifest has a
+   *  `license`.
    */
   license: ModelLicense | null
 }
@@ -2673,6 +2711,11 @@ export type SettingKey =
    *  newer, nvfp4 on RTX 50) where the manifest offers one.
    */
   | "smaller_model_files"
+  /**
+   *  The app version whose update offer the user dismissed with "Skip this version"; the
+   *  launch check stays quiet about it. Empty or no row: nothing skipped.
+   */
+  | "update_skipped_version"
 
 /**  Space one part of the library takes. */
 export type StorageCategory = {
@@ -2830,6 +2873,32 @@ export type UninstallSummary = {
    *  them open. They are still installed.
    */
   failed: string[]
+}
+
+/**  What would be cut short if the update installed now. */
+export type UpdateBlocker =
+  /**  Nothing: it can install. */
+  | "none"
+  /**  A GPU job (an image, an upscale, a prompt tool) is running. */
+  | "gpuJob"
+  /**  A download or install (a model, ComfyUI) is running. */
+  | "download"
+
+/**  Where this copy of the app gets its updates. */
+export type UpdateChannel =
+  /**  A dev build (`tauri dev`, tests): it never looks for updates. */
+  | "dev"
+  /**  An MSIX install (Microsoft Store or sideload): Windows updates it, never the app. */
+  | "store"
+  /**  A release build installed with the NSIS installer: the app checks the update feed. */
+  | "direct"
+
+/**  `updater://progress` while the update downloads. */
+export type UpdateProgress = {
+  /**  Bytes downloaded so far. */
+  downloaded: number
+  /**  The download's size in bytes, when the server said. */
+  total: number | null
 }
 
 /**  How an upscale model runs, which also says where its file goes. */
@@ -3928,7 +3997,7 @@ export const RECIPE_ARCH_PROFILES = {
     ],
     capabilities: { negative: true, loras: true },
     loraFamily: "sd3.5",
-    controlnet: { family: "sd3.5", method: "applyAdvanced" },
+    controlnet: null,
     styleReferences: [],
     inpaint: true,
     edit: null,

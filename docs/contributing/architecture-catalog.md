@@ -6,7 +6,7 @@ Checklist of ComfyUI graph families worth supporting as a `RecipeArch`, vs what 
 
 **How to add one:** [`adding-model-architectures.md`](./adding-model-architectures.md).
 
-**Scope:** `flowType: txt2img`, plus img2img (Vary) and inpaint / outpaint (a Vary with a painted mask or a grown canvas), which every arch runs from the same recipe, and ControlNet on the archs whose profile names a ControlNet family (SD 1.5, SDXL and its finetunes, SD 3.5, Flux.1, Qwen Image, and Z-Image through its Fun ControlNet model patch), and a style reference on the archs whose profile names one (IP-Adapter on SD 1.5 and SDXL, Flux Redux or USO on Flux.1, the style reference LoRA on Krea 2). Edit and video need a new flow type, not just an arch id.
+**Scope:** `flowType: txt2img`, plus img2img (Vary) and inpaint / outpaint (a Vary with a painted mask or a grown canvas), which every arch runs from the same recipe, and ControlNet on the archs whose profile names a ControlNet family (SD 1.5, SDXL and its finetunes, Flux.1, Qwen Image, and Z-Image through its Fun ControlNet model patch), and a style reference on the archs whose profile names one (IP-Adapter on SD 1.5 and SDXL, Flux Redux or USO on Flux.1, the style reference LoRA on Krea 2). Edit and video need a new flow type, not just an arch id.
 
 Legend: ✅ supported · ☐ candidate · — covered by an existing arch (no separate id) · ⏸ blocked on new flow type
 
@@ -23,17 +23,17 @@ Legend: ✅ supported · ☐ candidate · — covered by an existing arch (no se
 | ✅  | `flux3`          | `arch/flux3.rs` (KSampler; edit: ReferenceMultiLatent)                      | `flux3-image-klein`                                          |
 | ✅  | `ideogram4`      | `arch/ideogram4.rs`                                                         | `ideogram4`                                                  |
 | ✅  | `sdxl`           | shared `arch/checkpoint.rs`                                                 | `sdxl-base`, `animagine-xl-4`                                |
-| ✅  | `sd15`           | shared `arch/checkpoint.rs`                                                 | none (user checkpoints, ControlNets)                         |
+| ✅  | `sd15`           | shared `arch/checkpoint.rs`                                                 | none (user checkpoints)                                      |
 | ✅  | `pony`           | `checkpoint.rs` + `CLIPSetLastLayer` (−2)                                   | `pony-v6`                                                    |
 | ✅  | `qwen-image`     | `arch/qwen_image.rs` (AuraFlow + EmptySD3; edit: QwenImageEditPlus)         | `qwen-image`, `qwen-image-2512-fast`, `qwen-image-edit-2511` |
 | ✅  | `illustrious`    | `checkpoint.rs` + clip skip + `ModelSamplingDiscrete` (v-pred)              | none (user checkpoints)                                      |
-| ✅  | `sd3.5`          | `arch/sd35.rs` (TripleCLIP + ModelSamplingSD3)                              | none (user checkpoints, ControlNets)                         |
+| ✅  | `sd3.5`          | `arch/sd35.rs` (TripleCLIP + ModelSamplingSD3)                              | none (user checkpoints)                                      |
 | ✅  | `chroma`         | `arch/chroma.rs` (CLIP type chroma + AuraFlow)                              | `chroma`                                                     |
 | ✅  | `moss-image`     | `arch/moss_image.rs` (KSampler + SkipLayerGuidanceDiTSimple)                | `moss-image`                                                 |
 | ✅  | `ernie-image`    | `arch/ernie_image.rs` (KSampler, CLIP type flux2, Flux.2 VAE)               | `ernie-image`, `ernie-image-turbo`                           |
 | ✅  | `qwen-image-2.1` | `arch/qwen_image21.rs` (QwenImage21Cache + TextEncodeQwenImage21)           | `qwen-image-2-1` (research only)                             |
 
-`sd15`, `sd3.5`, `illustrious` and Flux.1's Schnell variant (`fluxVariant: "schnell"`) no longer have an Official Blueprint (Stability has nothing newer coming; FLUX.2 [klein] 4B replaced Schnell; NoobAI's license bans commercial use of its images, so Animagine XL 4.0 on `sdxl` replaced it), but they stay supported: the SD 1.5 and SD 3.5 ControlNets and the SD 1.5 IP-Adapter need them, and so do Blueprints users make in the Creator (users' own Illustrious and NoobAI v-pred checkpoints run on `illustrious`). The Rust graph tests cover them through user-made test Blueprints in `backend/src/recipe/test_blueprints/`.
+`sd15`, `sd3.5`, `illustrious` and Flux.1's Schnell variant (`fluxVariant: "schnell"`) no longer have an Official Blueprint (Stability has nothing newer coming; FLUX.2 [klein] 4B replaced Schnell; NoobAI's license bans commercial use of its images, so Animagine XL 4.0 on `sdxl` replaced it), but they stay supported: the SD 1.5 ControlNets and the SD 1.5 IP-Adapter need them, and so do Blueprints users make in the Creator (users' own Illustrious and NoobAI v-pred checkpoints run on `illustrious`). The Rust graph tests cover them through user-made test Blueprints in `backend/src/recipe/test_blueprints/`.
 
 ---
 

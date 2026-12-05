@@ -21,6 +21,8 @@ import { Separator } from "@/components/ui/separator"
 import { Slider } from "@/components/ui/slider"
 import { WithTooltip } from "@/components/ui/tooltip"
 import type { LoraPack, LoraStackEntry } from "@/lib/host"
+import { pickableLoraPacks } from "@/lib/lora-packs"
+import { LicenseLine } from "./license-info"
 
 type LoraStackProps = {
   arch: string
@@ -32,8 +34,14 @@ type LoraStackProps = {
   installingKey?: string | null
   queuedKeys?: string[]
   disabled?: boolean
-  /** Stack entries this arch leaves out (no variant runs on it): named, never dropped silently. */
+  /** Stack entries this Blueprint leaves out (their pack doesn't run on it): named, never dropped silently. */
   skipped?: LoraStackEntry[]
+  /**
+   * Official helper LoRAs this Blueprint offers (Qwen Image Edit's Lightning): each one
+   * not on the stack gets its own Add row here, since the LoRA picker lists only the
+   * user's own packs.
+   */
+  helpers?: LoraPack[]
 }
 
 function formatStrength(n: number): string {
@@ -54,11 +62,17 @@ export function LoraStack({
   queuedKeys = [],
   disabled,
   skipped = [],
+  helpers = [],
 }: LoraStackProps) {
+  // The user's own packs for this arch; the picker lists only these.
   const compatible = useMemo(
-    () => packs.filter((p) => loraVariantFor(p.variants, arch) != null),
+    () =>
+      pickableLoraPacks(packs).filter(
+        (p) => loraVariantFor(p.variants, arch) != null
+      ),
     [packs, arch]
   )
+  const offered = helpers.filter((h) => !stack.some((s) => s.id === h.id))
 
   function packFor(id: string) {
     return packs.find((p) => p.id === id)
@@ -79,16 +93,56 @@ export function LoraStack({
         </span>
       </FrameHeader>
 
-      {compatible.length === 0 ? (
-        <FramePanel className="bg-card px-3 py-3">
-          <FrameDescription className="text-xs">
-            No LoRA packs for this model family.
-          </FrameDescription>
+      {offered.length > 0 ? (
+        <FramePanel className="bg-card p-0">
+          {offered.map((helper, index) => (
+            <Fragment key={helper.id}>
+              {index > 0 ? <Separator /> : null}
+              <div className="flex items-start gap-2 px-3 py-2.5">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium tracking-tight text-foreground">
+                    {helper.name}
+                  </p>
+                  {helper.description ? (
+                    <p className="mt-0.5 line-clamp-3 text-2xs text-muted-foreground">
+                      {helper.description}
+                    </p>
+                  ) : null}
+                  {/* An Official file: its license, as on every Official row. */}
+                  <LicenseLine
+                    className="mt-0.5"
+                    license={loraVariantFor(helper.variants, arch)?.license}
+                  />
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  className="h-7 shrink-0 gap-1 rounded-md px-2 text-2xs"
+                  disabled={disabled}
+                  aria-label={`Add ${helper.name}`}
+                  onClick={() =>
+                    onChange([
+                      ...stack,
+                      { id: helper.id, strength: helper.defaultStrength ?? 1 },
+                    ])
+                  }
+                >
+                  <PlusIcon className="size-3.5" />
+                  Add
+                </Button>
+              </div>
+            </Fragment>
+          ))}
         </FramePanel>
-      ) : stack.length === 0 ? (
+      ) : null}
+
+      {stack.length === 0 ? (
         <FramePanel className="bg-card px-3 py-3">
           <FrameDescription className="text-xs">
-            Stack optional packs to steer style and detail.
+            {compatible.length === 0
+              ? "You haven't added a LoRA for this model family yet."
+              : "Stack optional packs to steer style and detail."}
           </FrameDescription>
         </FramePanel>
       ) : (
@@ -190,27 +244,26 @@ export function LoraStack({
           <FrameDescription className="text-xs text-warning-foreground">
             Not used with {archLabel(arch)}:{" "}
             {skipped.map((s) => packFor(s.id)?.name ?? s.id).join(", ")}.{" "}
-            {skipped.length === 1 ? "It has" : "They have"} no version for this
+            {skipped.length === 1 ? "It isn't" : "They aren't"} made for this
             model.
           </FrameDescription>
         </FramePanel>
       ) : null}
 
-      {compatible.length > 0 ? (
-        <FrameFooter className="p-2">
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            className="h-8 w-full gap-1 rounded-lg text-2xs"
-            disabled={disabled}
-            onClick={onOpenLibrary}
-          >
-            <PlusIcon className="size-3.5" />
-            Add LoRA
-          </Button>
-        </FrameFooter>
-      ) : null}
+      {/* Always there: with none of the user's own LoRAs yet, the picker says how to add one. */}
+      <FrameFooter className="p-2">
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          className="h-8 w-full gap-1 rounded-lg text-2xs"
+          disabled={disabled}
+          onClick={onOpenLibrary}
+        >
+          <PlusIcon className="size-3.5" />
+          Add LoRA
+        </Button>
+      </FrameFooter>
     </Frame>
   )
 }

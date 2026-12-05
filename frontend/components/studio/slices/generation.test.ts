@@ -277,6 +277,17 @@ describe("createGenerationSlice", () => {
     expect(store.getState().batchCount).toBe(1)
   })
 
+  it("a size picked on the size picker becomes the user's", () => {
+    const store = createTestStudioStore()
+    expect(store.getState().sizeChosen).toBe(false)
+    // A Blueprint's default size landing is not a choice.
+    store.getState().setAspectId("1:1")
+    store.getState().setSideLength(512)
+    expect(store.getState().sizeChosen).toBe(false)
+    store.getState().applySize("16:9", 1024)
+    expect(store.getState().sizeChosen).toBe(true)
+  })
+
   it("sends the upscale model the Refine menu shows when the stored id is stale", async () => {
     const store = createTestStudioStore()
     store.setState({
@@ -321,6 +332,7 @@ describe("createGenerationSlice", () => {
         {
           id: "detail",
           name: "Detail",
+          source: "mine",
           variants: [{ arch: "flux", ready: false }],
         },
       ] as never,
@@ -356,6 +368,7 @@ describe("createGenerationSlice", () => {
         {
           id: "detail",
           name: "Detail",
+          source: "mine",
           variants: [{ arch: "flux", ready: true }],
         },
       ] as never,

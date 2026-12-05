@@ -21,7 +21,7 @@ pub use crud::{
     clear_user_blueprint_thumbnail, delete_user_blueprint, get_detail, save_user_blueprint,
     set_user_blueprint_thumbnail,
 };
-pub(crate) use crud::{load_manifest, locate, Located};
+pub(crate) use crud::{locate, Located};
 pub(crate) use install::format_bytes;
 pub(crate) use install::{check_acceptances, pending_acceptances};
 pub(crate) use install::{checked_custom_nodes, install_custom_nodes};

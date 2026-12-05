@@ -47,6 +47,7 @@ import {
   type GenerateStatus,
   type GenerateStep,
 } from "@/lib/generate-lane"
+import { selectControlModel } from "../selectors/select-catalog"
 import type { StudioStore } from "../studio-store-types"
 import {
   applySet,
@@ -75,6 +76,13 @@ export type GenerationSlice = {
   prompt: string
   aspectId: string
   sideLength: number
+  /**
+   * The aspect and size are the user's: picked on the size picker (or fitted
+   * to their start image), restored from the saved session, or reused from an
+   * image. Then switching Blueprint keeps them. Until then (a fresh install,
+   * nothing saved) each Blueprint brings its own default size.
+   */
+  sizeChosen: boolean
   controlValues: Record<string, unknown>
   /**
    * Images one Generate queues (1 to `GENERATE_BATCH_MAX`): one job each, each with its
@@ -165,6 +173,8 @@ export type GenerationSlice = {
   setGenStatus: Dispatch<SetStateAction<GenerateStatus | null>>
   setAspectId: Dispatch<SetStateAction<string>>
   setSideLength: Dispatch<SetStateAction<number>>
+  /** Mark the aspect and size as the user's (see `sizeChosen`). */
+  setSizeChosen: (next: boolean) => void
 }
 
 /** Zustand slice: prompt, size, live preview, and Generate. */
@@ -178,6 +188,7 @@ export const createGenerationSlice: StateCreator<
     prompt: "",
     aspectId: "1:1",
     sideLength: SIDE_LENGTH_DEFAULT,
+    sizeChosen: false,
     controlValues: {},
     batchCount: 1,
     startImage: null,
@@ -198,6 +209,7 @@ export const createGenerationSlice: StateCreator<
       set((s) => ({
         aspectId: nextAspectId,
         sideLength: nextSideLength,
+        sizeChosen: true,
         controlValues: { ...s.controlValues, width, height },
       }))
       // The size slider calls this on every tick: debounce the write.
@@ -272,7 +284,8 @@ export const createGenerationSlice: StateCreator<
         editMode: state.editMode,
         controlImage: state.controlImage,
         controlType: state.controlType,
-        controlModel: state.controlModel,
+        // Never a file made for another family than this Blueprint's.
+        controlModel: selectControlModel(state),
         controlStrength: state.controlStrength,
         controlPreprocess: state.controlPreprocess,
         styleImage: state.styleImage,
@@ -641,5 +654,7 @@ export const createGenerationSlice: StateCreator<
       set((s) => ({ sideLength: applySet(s.sideLength, next) }))
       schedulePersistImageSession()
     },
+
+    setSizeChosen: (next) => set({ sizeChosen: next }),
   }
 }

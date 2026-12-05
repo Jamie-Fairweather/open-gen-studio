@@ -98,7 +98,7 @@ Revisit only if we later build a real multi-user cloud product. Not for the loca
                        |
                    Local GPU
 
-Official manifests: content/blueprints/, content/loras/ (bundled)
+Official manifests: content/blueprints/, content/loras/ (helper LoRAs; bundled)
 ```
 
 **Implication:** Next.js stays a **UI shell** (static export / Tauri `frontendDist`). All durable local state and orchestration live in Rust. No Next.js API routes.
@@ -192,7 +192,7 @@ Install lands files in the shared library: `models/<path>/<filename>` in the lib
 
 | Library   | Location                                                                               | Notes                                           |
 | --------- | -------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| LoRAs     | `content/loras` + user packs                                                           | Arch-filtered stack at generate                 |
+| LoRAs     | User packs (+ `content/loras` helpers a Blueprint offers)                              | Arch-filtered stack at generate                 |
 | Upscalers | `models/upscale_models/` (+ SeedVR2 in `diffusion_models/`, SUPIR in `model_patches/`) | Refine UI: SR / USDU / SeedVR2 / SUPIR - shared |
 
 ---
@@ -377,7 +377,7 @@ Today the UI calls image-specific commands (generate, Prompt Tools) and the host
 
 ### Next - ControlNet & polish
 
-- ControlNet: shipped for SD 1.5, SDXL (Pony, Illustrious), SD 3.5, Flux.1 and Qwen Image, as the arch profile's `controlnet` family (not a per-Blueprint flag). Depth, pose and line art can be made from a photo (`comfyui_controlnet_aux`, pinned and installed on first use), a pinned catalog downloads ControlNet models with one click (union models are told the control type), any gallery image can be the control image, and a style reference (IP-Adapter Plus on SD 1.5 / SDXL, Flux Redux on Flux.1) is the profile's `style_reference`. Next: ControlNet for Z-Image, Flux.2, Chroma, Krea 2 and Ideogram 4 where model patches exist
+- ControlNet: shipped for SD 1.5, SDXL (Pony, Illustrious), Flux.1 and Qwen Image (SD 3.5's left with its Blueprints), as the arch profile's `controlnet` family (not a per-Blueprint flag). Depth, pose and line art can be made from a photo (`comfyui_controlnet_aux`, pinned and installed on first use), a pinned catalog downloads ControlNet models with one click (union models are told the control type), any gallery image can be the control image, and a style reference (IP-Adapter Plus on SD 1.5 / SDXL, Flux Redux on Flux.1) is the profile's `style_reference`. Next: ControlNet for Z-Image, Flux.2, Chroma, Krea 2 and Ideogram 4 where model patches exist
 - Layout boxes: shipped for FLUX 3 as the arch profile's `layout` (`CreateBoundingBoxes` → `Flux3LayoutPrompt`). The Studio's Layout button opens a canvas at the image's shape to draw, move, resize, label and delete boxes; they are saved with the session and the gallery image, and Reuse settings brings them back
 - Auto-update, Official Catalog polish
 

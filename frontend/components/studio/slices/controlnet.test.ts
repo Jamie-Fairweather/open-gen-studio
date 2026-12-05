@@ -63,6 +63,7 @@ import { CONTROLNET_STRENGTH_DEFAULT } from "@/lib/controlnet"
 import { notifyHostError } from "@/lib/host-error"
 import { notifyError, notifyInfo, notifySuccess } from "@/lib/notify"
 import { createTestStudioStore } from "@/test/create-test-store"
+import { selectControlModel } from "../selectors"
 import { makeControlModel, makeGalleryItem } from "@/test/fixtures"
 
 /** A store ready to Generate with Blueprint `bp1` of `arch`. */
@@ -94,7 +95,7 @@ beforeEach(() => {
 })
 
 describe("ControlNet in the studio store", () => {
-  it("lists the installed models and picks the first, keeping a pick still there", async () => {
+  it("lists the installed models, keeping a hand pick while it is there", async () => {
     const store = readyStore()
     expect(store.getState().controlNetModels).toBeNull()
     await store.getState().loadControlNetModels()
@@ -102,22 +103,23 @@ describe("ControlNet in the studio store", () => {
       "depth.safetensors",
       "union.safetensors",
     ])
-    expect(store.getState().controlModel).toBe("depth.safetensors")
+    // Neither is a catalog file: the user's own are never picked for them.
+    expect(selectControlModel(store.getState())).toBe("")
 
     store.getState().setControlModel("union.safetensors")
     await store.getState().loadControlNetModels()
-    expect(store.getState().controlModel).toBe("union.safetensors")
+    expect(selectControlModel(store.getState())).toBe("union.safetensors")
 
-    // The picked file is gone: the first one left.
+    // The picked file is gone: nothing left that the catalog says fits.
     host.listModelFiles.mockResolvedValueOnce([
       { relativePath: "controlnet/depth.safetensors", bytes: 1 },
     ])
     await store.getState().loadControlNetModels()
-    expect(store.getState().controlModel).toBe("depth.safetensors")
+    expect(selectControlModel(store.getState())).toBe("")
 
     host.listModelFiles.mockResolvedValueOnce([])
     await store.getState().loadControlNetModels()
-    expect(store.getState().controlModel).toBe("")
+    expect(selectControlModel(store.getState())).toBe("")
 
     host.listModelFiles.mockRejectedValueOnce(new Error("disk"))
     await store.getState().loadControlNetModels()
@@ -151,12 +153,22 @@ describe("ControlNet in the studio store", () => {
       .mockResolvedValueOnce(files)
       .mockResolvedValueOnce(files)
     const store = readyStore("z-image")
+    store.setState({
+      controlModelsCatalog: [
+        makeControlModel({ id: "sdxl-union-promax" }),
+        makeControlModel({
+          id: "z-image-turbo-fun-union-lite",
+          family: "z-image",
+          filename: "fun-union.safetensors",
+        }),
+      ],
+    })
     store.getState().setControlModel("union.safetensors")
     await store.getState().loadControlNetModels()
     expect(store.getState().controlNetModelsDir).toBe("model_patches")
     expect(store.getState().controlNetModels).toEqual(["fun-union.safetensors"])
-    // The SDXL pick is not a Z-Image ControlNet.
-    expect(store.getState().controlModel).toBe("fun-union.safetensors")
+    // The SDXL pick is not a Z-Image ControlNet: Z-Image's own instead.
+    expect(selectControlModel(store.getState())).toBe("fun-union.safetensors")
     // Any other arch reads the shared `controlnet` folder.
     const sdxl = readyStore()
     await sdxl.getState().loadControlNetModels()
@@ -220,6 +232,75 @@ describe("ControlNet in the studio store", () => {
     store.getState().setControlModel("depth.safetensors")
     await store.getState().handleGenerate()
     expect(host.generateImages).toHaveBeenCalledTimes(1)
+  })
+
+  it("defaults to the family's catalog ControlNet, never another family's file", async () => {
+    host.listModelFiles.mockResolvedValueOnce([
+      // Sorts first: a retired SD 3.5 file the catalog no longer knows.
+      { relativePath: "controlnet/sd3.5_canny.safetensors", bytes: 1 },
+      { relativePath: "controlnet/sd15_canny.safetensors", bytes: 1 },
+      { relativePath: "controlnet/xinsir-union.safetensors", bytes: 1 },
+    ])
+    const store = readyStore()
+    store.setState({
+      controlModelsCatalog: [
+        makeControlModel({
+          id: "sd15-canny",
+          family: "sd15",
+          filename: "sd15_canny.safetensors",
+        }),
+        makeControlModel({
+          id: "sdxl-union-promax",
+          controlTypes: ["canny", "depth", "pose"],
+          filename: "xinsir-union.safetensors",
+        }),
+        makeControlModel({
+          id: "flux-canny",
+          family: "flux",
+          filename: "flux-canny.safetensors",
+        }),
+      ],
+    })
+    await store.getState().loadControlNetModels()
+    store.getState().setControlImage({ path: "C:/uploads/upload_2.png" })
+    expect(selectControlModel(store.getState())).toBe(
+      "xinsir-union.safetensors"
+    )
+    await store.getState().handleGenerate()
+    expect(host.generateImages).toHaveBeenLastCalledWith(
+      "bp1",
+      expect.objectContaining({
+        controlnet: expect.objectContaining({
+          model: "xinsir-union.safetensors",
+        }),
+      }),
+      1
+    )
+
+    const switchTo = (arch: string) =>
+      store.setState({ detail: { id: "bp1", arch, controls: [] } as never })
+
+    // An SD 1.5 Blueprint: its own file, not SDXL's.
+    switchTo("sd15")
+    expect(selectControlModel(store.getState())).toBe("sd15_canny.safetensors")
+
+    // The user's own file, picked by hand on SDXL, is used there…
+    switchTo("sdxl")
+    store.getState().setControlModel("sd3.5_canny.safetensors")
+    expect(selectControlModel(store.getState())).toBe("sd3.5_canny.safetensors")
+    // …and let go on a Flux Blueprint, which has nothing installed: no pick,
+    // and Generate asks for a model rather than run the SDXL pick.
+    switchTo("flux")
+    expect(selectControlModel(store.getState())).toBe("")
+    host.generateImages.mockClear()
+    await store.getState().handleGenerate()
+    expect(host.generateImages).not.toHaveBeenCalled()
+    expect(notifyInfo).toHaveBeenLastCalledWith(
+      "Pick a ControlNet model",
+      expect.any(String),
+      "generate"
+    )
+    expect(notifyHostError).not.toHaveBeenCalled()
   })
 
   it("leaves the control image out where the arch takes none", async () => {
@@ -315,6 +396,7 @@ describe("ControlNet in the studio store", () => {
   it("sends a preprocess only for a type a photo can be made into", async () => {
     const store = readyStore()
     await store.getState().loadControlNetModels()
+    store.getState().setControlModel("depth.safetensors")
     store
       .getState()
       .setControlImage({ path: "C:/gallery/a.png", sourceId: "g" })
@@ -393,21 +475,25 @@ describe("ControlNet in the studio store", () => {
   })
 
   it("asks for the Hugging Face token and the terms before a gated model downloads", async () => {
-    // The check file in Stability's gated repo, where the license is accepted.
+    // The check file in Black Forest Labs' gated repo, where the license is accepted.
     const fileUrl =
-      "https://huggingface.co/stabilityai/stable-diffusion-3.5-controlnets/resolve/0ef9/config.json"
-    const store = readyStore("sd3.5")
+      "https://huggingface.co/black-forest-labs/FLUX.1-Redux-dev/resolve/11de/model_index.json"
+    const store = readyStore("flux")
     store.setState({
       controlModelsCatalog: [
         makeControlModel({
-          id: "sd35-large-canny",
-          name: "SD 3.5 Large Canny",
-          family: "sd3.5",
+          id: "style-flux-redux",
+          name: "Flux Redux",
+          kind: "styleReference",
+          family: null,
+          controlTypes: [],
+          styleReference: "fluxRedux",
+          filename: null,
           acceptance: [
             {
-              repo: "stabilityai/stable-diffusion-3.5-controlnets",
+              repo: "black-forest-labs/FLUX.1-Redux-dev",
               pageUrl:
-                "https://huggingface.co/stabilityai/stable-diffusion-3.5-controlnets",
+                "https://huggingface.co/black-forest-labs/FLUX.1-Redux-dev",
               checkUrl: fileUrl,
             },
           ],
@@ -416,12 +502,12 @@ describe("ControlNet in the studio store", () => {
     })
 
     // No token: the token dialog opens and nothing is queued.
-    await store.getState().beginControlModelInstall("sd35-large-canny")
+    await store.getState().beginControlModelInstall("style-flux-redux")
     expect(host.ensureDownload).not.toHaveBeenCalled()
     expect(store.getState().hfTokenDialogOpen).toBe(true)
     expect(store.getState().pendingInstall).toEqual({
       kind: "control-model",
-      id: "sd35-large-canny",
+      id: "style-flux-redux",
     })
     expect(store.getState().pendingControlModelIds).toEqual([])
 
@@ -445,7 +531,7 @@ describe("ControlNet in the studio store", () => {
     expect(store.getState().gatedModelDialogOpen).toBe(true)
     expect(store.getState().gatedModelRepos).toEqual([
       expect.objectContaining({
-        id: "stabilityai/stable-diffusion-3.5-controlnets",
+        id: "black-forest-labs/FLUX.1-Redux-dev",
       }),
     ])
     expect(host.ensureDownload).not.toHaveBeenCalled()
@@ -455,12 +541,12 @@ describe("ControlNet in the studio store", () => {
     await store.getState().handleGatedModelDialogConfirm()
     expect(host.ensureDownload).toHaveBeenCalledWith({
       kind: "control-model",
-      id: "sd35-large-canny",
+      id: "style-flux-redux",
     })
     expect(store.getState().gatedModelDialogOpen).toBe(false)
     expect(store.getState().pendingInstall).toBeNull()
     expect(store.getState().pendingControlModelIds).toEqual([
-      "sd35-large-canny",
+      "style-flux-redux",
     ])
   })
 

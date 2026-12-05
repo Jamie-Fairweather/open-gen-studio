@@ -6,7 +6,7 @@ import { holdExitAnimations } from "@/test/exit-animations"
 import userEvent from "@testing-library/user-event"
 import type { LoraPack, UpscaleModelInfo } from "@/lib/host"
 import type { HostFns } from "@/test/mocks/host"
-import { makeLicense, makeUpscaler } from "@/test/fixtures"
+import { makeLicense, makeLoraPack, makeUpscaler } from "@/test/fixtures"
 
 const listLoras = vi.fn(async (): Promise<LoraPack[]> => [])
 const listUpscalers = vi.fn(async (): Promise<UpscaleModelInfo[]> => [])
@@ -92,7 +92,7 @@ describe("ModelsLibraryDialog", () => {
         id: "p1",
         name: "Lora1",
         description: "",
-        source: "official",
+        source: "mine",
         triggerWords: [],
         defaultStrength: 1,
         strengthMin: 0,
@@ -120,6 +120,7 @@ describe("ModelsLibraryDialog", () => {
         ],
         variantsReady: 0,
         variantCount: 2,
+        helperFor: [],
       },
     ])
     listUpscalers.mockResolvedValue([
@@ -346,10 +347,20 @@ describe("ModelsLibraryDialog", () => {
         ],
         variantsReady: 1,
         variantCount: 2,
+        helperFor: [],
       },
+      // An Official helper lives in its Blueprint's LoRA panel, not in the library.
+      makeLoraPack({
+        id: "qwen-edit-lightning",
+        name: "Lightning",
+        source: "official",
+        helperFor: ["qwen-image-edit-2511"],
+      }),
     ])
     await waitFor(() => expect(screen.getByText("My Pack")).toBeTruthy())
-    expect(screen.getByText(/Mine/)).toBeTruthy()
+    expect(screen.queryByText("Lightning")).toBeNull()
+    // No origin pill: every listed pack is the user's own.
+    expect(screen.queryByText(/Mine|Official/)).toBeNull()
     expect(screen.getByRole("button", { name: /Flux.1 ✓/i })).toBeDisabled()
 
     await user.click(screen.getByRole("tab", { name: /^Upscale$/i }))
@@ -434,7 +445,7 @@ describe("ModelsLibraryDialog", () => {
         id: "p1",
         name: "Lora1",
         description: "",
-        source: "official",
+        source: "mine",
         triggerWords: [],
         defaultStrength: 1,
         strengthMin: 0,
@@ -453,6 +464,7 @@ describe("ModelsLibraryDialog", () => {
         ],
         variantsReady: 0,
         variantCount: 1,
+        helperFor: [],
       },
     ])
     listUpscalers.mockResolvedValue([

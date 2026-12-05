@@ -15,6 +15,8 @@ import {
   type Blueprint,
   type BlueprintDetail,
   type GalleryItem,
+  type LoraPack,
+  type LoraStackEntry,
   type RuntimeInstall,
   type UpscaleModelInfo,
 } from "@/lib/host"
@@ -40,7 +42,6 @@ import {
   SETTING_STUDIO_SESSION,
 } from "@/components/studio/slices/helpers"
 import {
-  filterSessionLoras,
   isKnownToolsPath,
   parseStudioSession,
   resolveSessionUpscaleModelId,
@@ -50,6 +51,7 @@ import { applyLoadedBlueprintDetail } from "@/components/studio/bootstrap/apply-
 import { blueprintSession } from "@/lib/blueprint-session/state"
 import { persistPreferredBlueprint } from "@/lib/blueprint-session/pick"
 import { fallbackForMissingBlueprint } from "@/lib/retired-blueprints"
+import { dropGoneLoras, goneLorasNote } from "@/lib/retired-loras"
 
 /**
  * LoRA/upscale catalog hydrate finished (or failed) during the startup load. Only the
@@ -87,6 +89,24 @@ function ensureDetailPrefetch(id: string | null) {
   blueprintSession.detailPrefetch = { id, promise }
 }
 
+/**
+ * Put a restored session's LoRA stack back without the packs the library no longer lists
+ * (an update retired them, like the Official age slider, or the user deleted them), and
+ * say which were left out. The session then saves the shorter stack, so the notice shows
+ * once.
+ */
+function restoreSessionLoras(
+  s: Store,
+  stack: LoraStackEntry[],
+  packs: LoraPack[]
+) {
+  const { kept, gone } = dropGoneLoras(stack, packs)
+  s.setLoraStack(kept)
+  if (gone.length > 0) {
+    notifyInfo("LoRAs left out", goneLorasNote(gone), "lora-retired")
+  }
+}
+
 /** Fetch a Blueprint detail, reusing the bootstrap prefetch when it is for `id`. */
 function fetchDetail(id: string): Promise<BlueprintDetail> {
   const prefetch = blueprintSession.detailPrefetch
@@ -100,8 +120,10 @@ function fetchDetail(id: string): Promise<BlueprintDetail> {
  */
 function restoreSessionFields(s: Store, session: StudioSession) {
   s.setPrompt(session.prompt)
+  // The saved size is the user's: Blueprint loads from here on keep it.
   s.setAspectId(session.aspectId)
   s.setSideLength(session.sideLength)
+  s.setSizeChosen(true)
   s.setUpscaleEnabled(session.upscaleEnabled)
   s.setUsduEnabled(session.usduEnabled)
   s.setUsduScale(session.usduScale)
@@ -173,6 +195,9 @@ export async function runStartupLoad(
   startupCatalogReady = false
 
   let session: StudioSession | null = null
+  // Set once the LoRA list is in (an empty list counts), so whichever of it and the
+  // saved session arrives second puts the saved stack back.
+  let lorasLoaded = false
 
   const applyGallerySelection = (items: GalleryItem[]) => {
     if (!session) return
@@ -222,9 +247,8 @@ export async function runStartupLoad(
       // Catalogs that arrived first: their own handlers saw no session yet.
       const live = getStore()
       if (live.galleryLoaded) applyGallerySelection(live.gallery)
-      if (live.loraPacks.length > 0) {
-        const knownLoraIds = new Set(live.loraPacks.map((p) => p.id))
-        live.setLoraStack(filterSessionLoras(restored.loraStack, knownLoraIds))
+      if (lorasLoaded) {
+        restoreSessionLoras(live, restored.loraStack, live.loraPacks)
       }
       if (live.upscaleModels.length > 0) {
         const knownUpscaleIds = new Set(live.upscaleModels.map((u) => u.id))
@@ -315,10 +339,8 @@ export async function runStartupLoad(
   const lorasP = listLoras().then((loras) => {
     const s = getStore()
     s.setLoraPacks(loras)
-    if (session) {
-      const knownLoraIds = new Set(loras.map((p) => p.id))
-      s.setLoraStack(filterSessionLoras(session.loraStack, knownLoraIds))
-    }
+    lorasLoaded = true
+    if (session) restoreSessionLoras(s, session.loraStack, loras)
     return loras
   })
 

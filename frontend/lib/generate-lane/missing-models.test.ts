@@ -32,7 +32,7 @@ function pack(id: string, variants: LoraVariantInfo[]): LoraPack {
     id,
     name: id.toUpperCase(),
     description: "",
-    source: "official",
+    source: "mine",
     triggerWords: [],
     defaultStrength: null,
     strengthMin: null,
@@ -41,6 +41,7 @@ function pack(id: string, variants: LoraVariantInfo[]): LoraPack {
     variants,
     variantsReady: variants.filter((v) => v.ready).length,
     variantCount: variants.length,
+    helperFor: [],
     thumbnailPath: null,
   }
 }

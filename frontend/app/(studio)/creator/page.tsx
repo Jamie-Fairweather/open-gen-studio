@@ -12,6 +12,8 @@ function CreatorStudioBody() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const editFromQuery = searchParams.get("edit")
+  // `/creator?mode=lora` opens on the LoRA list (the LoRA picker's "Add a LoRA").
+  const initialMode = searchParams.get("mode") === "lora" ? "lora" : undefined
 
   useEffect(() => {
     if (!editFromQuery) return
@@ -23,6 +25,7 @@ function CreatorStudioBody() {
     <div className="absolute inset-0 flex flex-col">
       <CreatorPanel
         editBlueprintId={editBlueprintId}
+        initialMode={initialMode}
         onEditCleared={() => setEditBlueprintId(null)}
         onBlueprintsChanged={refreshBlueprints}
       />

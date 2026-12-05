@@ -203,6 +203,12 @@ describe("CreatorPanel", () => {
     ])
   })
 
+  it("opens on the LoRA list when asked (the LoRA picker's Add a LoRA)", async () => {
+    render(<CreatorPanel onBlueprintsChanged={vi.fn()} initialMode="lora" />)
+    await waitFor(() => expect(screen.getByText("L1")).toBeInTheDocument())
+    expect(screen.queryByText("Alpha")).toBeNull()
+  })
+
   it("lists, creates, edits, deletes, reveals, modes", async () => {
     const onBlueprintsChanged = vi.fn()
     const onEditCleared = vi.fn()

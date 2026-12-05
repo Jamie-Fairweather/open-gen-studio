@@ -37,7 +37,7 @@ impl CatalogLicense {
 /// repo whose license must be accepted before the file downloads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CatalogAcceptance {
-    /// The repo the license is accepted and checked in, e.g. `stabilityai/…`.
+    /// The repo the license is accepted and checked in, e.g. `black-forest-labs/…`.
     pub(crate) check_repo: &'static str,
     /// Full commit id of `check_repo` the check asks at.
     pub(crate) check_revision: &'static str,
@@ -161,19 +161,19 @@ mod tests {
     #[test]
     fn an_acceptance_is_accepted_and_checked_on_its_repos_page() {
         let gate = CatalogAcceptance {
-            check_repo: "stabilityai/stable-diffusion-3.5-controlnets",
-            check_revision: "0ef9181e00e9577948d37b23b43f443015a8fc44",
-            check_file: "config.json",
+            check_repo: "black-forest-labs/FLUX.1-Redux-dev",
+            check_revision: "11deb8ffd0f117b9901605b34e2afaf33deb431f",
+            check_file: "model_index.json",
         };
         check_acceptance(&gate).unwrap();
         let acceptance = gate.to_acceptance();
         assert_eq!(
             acceptance.hf_page,
-            "https://huggingface.co/stabilityai/stable-diffusion-3.5-controlnets"
+            "https://huggingface.co/black-forest-labs/FLUX.1-Redux-dev"
         );
         assert_eq!(
             acceptance.check_url(),
-            "https://huggingface.co/stabilityai/stable-diffusion-3.5-controlnets/resolve/0ef9181e00e9577948d37b23b43f443015a8fc44/config.json"
+            "https://huggingface.co/black-forest-labs/FLUX.1-Redux-dev/resolve/11deb8ffd0f117b9901605b34e2afaf33deb431f/model_index.json"
         );
         for bad in [
             CatalogAcceptance {

@@ -15,6 +15,7 @@ import {
 } from "@/components/shell/first-run/use-overlay-transitions"
 import { Titlebar } from "@/components/shell/titlebar"
 import { SETTING_GPU_VENDOR } from "@/lib/setting-keys"
+import { InstallGateDialogs } from "@/components/studio/install-gate-dialogs"
 import { useStudioStore } from "@/components/studio/store"
 import { useMediaQuery } from "@/hooks/use-media-query"
 import { useModalLayer } from "@/hooks/use-modal-layer"
@@ -25,6 +26,7 @@ import {
   gpuUnsupportedReason,
   isComfyInstalling,
   mergeSystemSpecs,
+  needsAccount,
   needsFirstRun,
   officialBlueprintsForFirstRun,
   parseFirstRunState,
@@ -74,6 +76,7 @@ export function FirstRunOverlay() {
   const setGpu = useStudioStore((s) => s.setGpu)
   const setGpuVendorDialogOpen = useStudioStore((s) => s.setGpuVendorDialogOpen)
   const setFirstRunCoverReady = useStudioStore((s) => s.setFirstRunCoverReady)
+  const passInstallGates = useStudioStore((s) => s.passInstallGates)
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)")
   const coverRef = useRef<HTMLDivElement>(null)
 
@@ -82,6 +85,12 @@ export function FirstRunOverlay() {
   const [systemSpecs, setSystemSpecs] = useState<SystemSpecs | null>(null)
   const [storageInfo, setStorageInfo] = useState<DataDirInfo | null>(null)
   const [savedVendor, setSavedVendor] = useState<string | null>(null)
+  // The Blueprint step's Continue is waiting on the pick's token / licence dialogs.
+  const [checkingAccount, setCheckingAccount] = useState(false)
+  // The pick whose token or licence dialog the user cancelled (suggests a no-account pick).
+  const [accountDeclinedId, setAccountDeclinedId] = useState<string | null>(
+    null
+  )
 
   const gateOpen = isTauri() && needsFirstRun(firstRunComplete)
   const cover = useCoverPhase({
@@ -195,6 +204,27 @@ export function FirstRunOverlay() {
     ).catch(() => {})
   }
 
+  /**
+   * Blueprint step's Continue. A pick that needs an account first runs the token and
+   * licence dialogs here in setup; a cancel stays on the picks. A pick that needs no
+   * account goes straight on to Install.
+   */
+  async function continueFromBlueprint() {
+    const pick = catalog.find((bp) => bp.id === wizard.blueprintId)
+    if (pick && needsAccount(pick)) {
+      setCheckingAccount(true)
+      let passed = false
+      try {
+        passed = await passInstallGates({ kind: "blueprint", id: pick.id })
+      } finally {
+        setCheckingAccount(false)
+      }
+      setAccountDeclinedId(passed ? null : pick.id)
+      if (!passed) return
+    }
+    await send({ type: "continue" })
+  }
+
   const goBack = () => void send({ type: "back" })
   const hasBack = firstRunBackStep(stage.stageStep, wizardContext) != null
 
@@ -263,11 +293,16 @@ export function FirstRunOverlay() {
             vramGb={vramGb}
             sizesProbing={sizesProbing}
             selectedId={wizard.blueprintId}
+            checkingAccount={checkingAccount}
+            accountDeclined={
+              accountDeclinedId != null &&
+              accountDeclinedId === wizard.blueprintId
+            }
             onSelect={(id) =>
               void send({ type: "select-blueprint", blueprintId: id })
             }
             onRetryCatalog={retryCatalog}
-            onContinue={() => void send({ type: "continue" })}
+            onContinue={() => void continueFromBlueprint()}
             onBack={goBack}
           />
         )
@@ -334,6 +369,9 @@ export function FirstRunOverlay() {
           </FirstRunStageProvider>
         </div>
       </div>
+      {/* Token and licence dialogs open inside the cover, above setup; the studio's copy
+          stays unmounted while the cover is up (`firstRunCoverReady`). */}
+      {phase === "run" ? <InstallGateDialogs container={coverRef} /> : null}
     </div>
   )
 }

@@ -43,6 +43,7 @@ mod spellcheck;
 mod startup;
 mod storage;
 mod thumbnails;
+mod updater;
 mod upscale;
 mod user_packs;
 
@@ -159,6 +160,9 @@ pub fn run() {
     tauri_builder = tauri_builder.plugin(log_plugin());
     // Posted from Rust only (`notify`), so no JS permission is granted for it.
     tauri_builder = tauri_builder.plugin(tauri_plugin_notification::init());
+    // Driven from Rust only (`updater`, `commands/updater.rs`), so the MSIX and dev-build
+    // rules can't be skipped from the webview: no JS permission is granted for it.
+    tauri_builder = tauri_builder.plugin(tauri_plugin_updater::Builder::new().build());
 
     #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
     {

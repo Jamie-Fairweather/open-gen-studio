@@ -34,7 +34,8 @@ import {
   type UpscaleModelInfo,
 } from "@/lib/host"
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs"
-import { catalogOriginLabel, restorerName } from "@/lib/blueprint-helpers"
+import { restorerName } from "@/lib/blueprint-helpers"
+import { pickableLoraPacks } from "@/lib/lora-packs"
 import { formatBytes } from "@/lib/format"
 import { createListenerScope } from "@/lib/host/listener-scope"
 import { notifyHostError } from "@/lib/host-error"
@@ -117,7 +118,8 @@ function ModelsLibraryBody({
 
   const list = files ?? []
   const totalBytes = list.reduce((sum, f) => sum + f.bytes, 0)
-  const loraList = packs ?? []
+  // The user's own packs; Official helpers live in their Blueprint's LoRA panel.
+  const loraList = pickableLoraPacks(packs ?? [])
   const upscaleList = upscalers ?? []
 
   return (
@@ -149,7 +151,7 @@ function ModelsLibraryBody({
                 <p className="text-sm text-muted-foreground">Loading…</p>
               ) : loraList.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
-                  No LoRA packs yet.
+                  No LoRA packs yet. Add your own in Creator → LoRA.
                 </p>
               ) : (
                 <ul className="space-y-2">
@@ -163,8 +165,6 @@ function ModelsLibraryBody({
                           {pack.name}
                         </p>
                         <p className="mt-0.5 text-2xs text-muted-foreground">
-                          {catalogOriginLabel(pack.source)}
-                          {" · "}
                           {pack.variantsReady}/{pack.variantCount} files
                           {" · "}
                           {pack.arches.map(archLabel).join(", ")}

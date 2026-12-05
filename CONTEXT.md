@@ -21,7 +21,7 @@ The kind of model a Blueprint runs or a LoRA is made for (Flux.1, SDXL, Z-Image)
 _Avoid_: architecture, arch, raw ids like `z-image` (in product copy)
 
 **Official**:
-Origin of Catalog rows that ship with the app — Blueprints, LoRAs, a fixed upscaler set, and Prompt Tools. Shown as a pill, not a list section.
+Origin of Catalog rows that ship with the app — Blueprints, a fixed upscaler set, and Prompt Tools. Shown as a pill, not a list section. The only Official LoRAs are helpers a Blueprint offers in its own LoRA panel (Qwen Image Edit's Lightning); the LoRA picker lists Mine packs only, with no pill.
 _Avoid_: bundled, stock, included (as the catalog word)
 
 **Mine**:

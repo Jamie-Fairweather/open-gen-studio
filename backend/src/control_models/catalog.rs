@@ -13,8 +13,8 @@
 //! Every row states its model's license (`license`), and a file whose maker gates it on
 //! Hugging Face says where its license is accepted (`acceptance`), the same config an
 //! Official Blueprint manifest carries. Such a file downloads from the maker's own repo
-//! when the maker publishes the very file ComfyUI loads (Redux, the SD 3.5 ControlNets),
-//! and its install checks the acceptance before anything downloads.
+//! when the maker publishes the very file ComfyUI loads (Flux Redux), and its install checks
+//! the acceptance before anything downloads.
 
 use std::path::{Path, PathBuf};
 
@@ -124,32 +124,6 @@ const fn controlnet(filename: &'static str, url: &'static str, sha256: &'static 
     controlnet_for(ControlNetMethod::ApplyAdvanced, filename, url, sha256)
 }
 
-/// Stability's gated SD 3.5 ControlNets repo, at the commit the files are pinned to. Its
-/// license is accepted there (`config.json` is gated; its README and LICENSE are not).
-const SD35_CONTROLNETS_ACCEPTANCE: CatalogAcceptance = CatalogAcceptance {
-    check_repo: "stabilityai/stable-diffusion-3.5-controlnets",
-    check_revision: "0ef9181e00e9577948d37b23b43f443015a8fc44",
-    check_file: "config.json",
-};
-
-/// One of Stability's SD 3.5 Large ControlNets, from their own gated repo at
-/// [`SD35_CONTROLNETS_ACCEPTANCE`]'s commit (the same bytes as Comfy-Org's ungated copy).
-macro_rules! sd35_controlnet {
-    ($file:literal, $sha256:literal) => {
-        ModelFile {
-            acceptance: Some(SD35_CONTROLNETS_ACCEPTANCE),
-            ..controlnet(
-                $file,
-                concat!(
-                    "https://huggingface.co/stabilityai/stable-diffusion-3.5-controlnets/resolve/0ef9181e00e9577948d37b23b43f443015a8fc44/",
-                    $file
-                ),
-                $sha256,
-            )
-        }
-    };
-}
-
 /// SD 1.5 ControlNet 1.1's license (lllyasviel's card; comfyanonymous' fp16 copies are
 /// the same models).
 const CONTROLNET_V11_OPENRAIL: CatalogLicense = CatalogLicense {
@@ -157,14 +131,6 @@ const CONTROLNET_V11_OPENRAIL: CatalogLicense = CatalogLicense {
     url: "https://huggingface.co/lllyasviel/ControlNet-v1-1",
     commercial_use: CommercialUse::Yes,
     terms: "Commercial use allowed, within the license's use restrictions.",
-};
-
-/// The Stability AI Community License the SD 3.5 ControlNets come under.
-const STABILITY_COMMUNITY: CatalogLicense = CatalogLicense {
-    name: "Stability AI Community License",
-    url: "https://huggingface.co/stabilityai/stable-diffusion-3.5-controlnets/blob/main/LICENSE.md",
-    commercial_use: CommercialUse::RevenueCap,
-    terms: "Free commercial use only while your company makes under US$1M a year (register with Stability AI first). Above that you need an enterprise license.",
 };
 
 /// Flux Redux's license: the FLUX.1 [dev] Non-Commercial License, linked from Redux's own
@@ -385,51 +351,6 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
             "9fae2e50cb431bfcbe05822b59ec2228df545ef27f711dea8949e9f4ed9f7cdc",
         )],
         license: APACHE_2_0,
-    },
-    CatalogEntry {
-        id: "sd35-large-canny",
-        name: "SD 3.5 Large Canny",
-        description: "Follows the edges of a picture; needs a Hugging Face token",
-        uses: ControlModelUse::ControlNet {
-            family: RecipeArch::Sd35,
-            types: &[ControlType::Canny],
-            union: false,
-        },
-        files: &[sd35_controlnet!(
-            "sd3.5_large_controlnet_canny.safetensors",
-            "4bc5cf949f6501a4bd125c6c1190e8fba0f1471f5ce36e9ebd1114867abedd4c"
-        )],
-        license: STABILITY_COMMUNITY,
-    },
-    CatalogEntry {
-        id: "sd35-large-depth",
-        name: "SD 3.5 Large Depth",
-        description: "Follows a depth map; needs a Hugging Face token",
-        uses: ControlModelUse::ControlNet {
-            family: RecipeArch::Sd35,
-            types: &[ControlType::Depth],
-            union: false,
-        },
-        files: &[sd35_controlnet!(
-            "sd3.5_large_controlnet_depth.safetensors",
-            "d6ded6aa4f60eda74ae48a8fdc1a9fa11b36f05488975916f1ecd4834fddffd0"
-        )],
-        license: STABILITY_COMMUNITY,
-    },
-    CatalogEntry {
-        id: "sd35-large-blur",
-        name: "SD 3.5 Large Blur",
-        description: "Keeps a picture's layout and colours; needs a Hugging Face token",
-        uses: ControlModelUse::ControlNet {
-            family: RecipeArch::Sd35,
-            types: &[ControlType::Tile],
-            union: false,
-        },
-        files: &[sd35_controlnet!(
-            "sd3.5_large_controlnet_blur.safetensors",
-            "43d71c6f570d93e04a2d00711c530c74dcd7eef5d322efaab967c2d8296854dc"
-        )],
-        license: STABILITY_COMMUNITY,
     },
     CatalogEntry {
         id: "flux-canny",
@@ -891,6 +812,36 @@ mod tests {
     }
 
     #[test]
+    fn controlnet_rows_are_for_these_families_and_none_is_for_sd35() {
+        let families: Vec<RecipeArch> = CATALOG
+            .iter()
+            .filter_map(|e| match e.uses {
+                ControlModelUse::ControlNet { family, .. } => Some(family),
+                _ => None,
+            })
+            .collect();
+        let mut distinct = families.clone();
+        distinct.dedup();
+        assert_eq!(
+            distinct,
+            [
+                RecipeArch::Sd15,
+                RecipeArch::Sdxl,
+                RecipeArch::Flux,
+                RecipeArch::QwenImage,
+                RecipeArch::ZImage
+            ]
+        );
+        // The SD 3.5 ControlNets left with the SD 3.5 Blueprints: their ids are unknown, a
+        // generate naming one of their files loads no catalog row, and SD 3.5 takes none.
+        for id in ["sd35-large-canny", "sd35-large-depth", "sd35-large-blur"] {
+            assert!(catalog_entry(id).is_err(), "{id}");
+        }
+        assert!(ids_used(Some("sd3.5_large_controlnet_canny.safetensors"), false).is_empty());
+        assert_eq!(arch_profile(RecipeArch::Sd35).controlnet, None);
+    }
+
+    #[test]
     fn every_style_reference_has_a_file_in_each_folder_it_reads() {
         let mut seen = HashSet::new();
         for arch in RecipeArch::ALL {
@@ -1042,14 +993,7 @@ mod tests {
         for id in ["flux-canny", "flux-depth", "style-flux-redux"] {
             assert_eq!(commercial(id), CommercialUse::No, "{id}");
         }
-        for id in [
-            "sd35-large-canny",
-            "sd35-large-depth",
-            "sd35-large-blur",
-            "style-krea2",
-        ] {
-            assert_eq!(commercial(id), CommercialUse::RevenueCap, "{id}");
-        }
+        assert_eq!(commercial("style-krea2"), CommercialUse::RevenueCap);
         for id in [
             "sd15-canny",
             "sdxl-union-promax",
@@ -1072,15 +1016,7 @@ mod tests {
             .filter(|e| e.files.iter().any(|f| f.acceptance.is_some()))
             .map(|e| e.id)
             .collect();
-        assert_eq!(
-            gated,
-            [
-                "sd35-large-canny",
-                "sd35-large-depth",
-                "sd35-large-blur",
-                "style-flux-redux"
-            ]
-        );
+        assert_eq!(gated, ["style-flux-redux"]);
         for entry in CATALOG {
             for f in entry.files {
                 let Some(gate) = f.acceptance else {
@@ -1123,11 +1059,6 @@ mod tests {
             redux.acceptance[0].check_url,
             "https://huggingface.co/black-forest-labs/FLUX.1-Redux-dev/resolve/11deb8ffd0f117b9901605b34e2afaf33deb431f/model_index.json"
         );
-        let canny = info(&installed, catalog_entry("sd35-large-canny").unwrap());
-        assert_eq!(
-            canny.acceptance[0].repo,
-            "stabilityai/stable-diffusion-3.5-controlnets"
-        );
         // Open mirrors of Krea 2's LoRA and Apache-2.0 models need no login.
         for id in ["style-krea2", "style-flux-uso", SEGMENTATION_ENTRY_ID] {
             assert!(info(&installed, catalog_entry(id).unwrap())
@@ -1157,9 +1088,6 @@ mod tests {
         };
         let installed = InstalledModels::new(root.clone(), [row]);
         assert!(pending_acceptances(&installed, redux).is_empty());
-        // The SD 3.5 rows share one gate, but each row checks its own.
-        let canny = catalog_entry("sd35-large-canny").unwrap();
-        assert_eq!(pending_acceptances(&installed, canny).len(), 1);
         let _ = std::fs::remove_dir_all(&root);
     }
 

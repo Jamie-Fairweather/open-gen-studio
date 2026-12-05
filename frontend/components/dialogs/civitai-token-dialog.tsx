@@ -1,6 +1,7 @@
 "use client"
 
 import { TokenDialog } from "@/components/dialogs/token-dialog"
+import type { DialogPortalContainer } from "@/components/ui/dialog"
 
 /** Account page - user scrolls to API Keys (CivitAI has no deep link). */
 const CIVITAI_ACCOUNT_URL = "https://civitai.com/user/account"
@@ -11,6 +12,8 @@ type CivitaiTokenDialogProps = {
   /** Blueprint name for context, if known. */
   blueprintName?: string | null
   onConfirm: (token: string) => Promise<void>
+  /** Portal into this element instead of the body (inside a full-screen cover). */
+  container?: DialogPortalContainer
 }
 
 /** Prompt for a CivitAI API key when a blueprint download needs one. */
@@ -19,12 +22,14 @@ export function CivitaiTokenDialog({
   onOpenChange,
   blueprintName,
   onConfirm,
+  container,
 }: CivitaiTokenDialogProps) {
   return (
     <TokenDialog
       open={open}
       onOpenChange={onOpenChange}
       onConfirm={onConfirm}
+      container={container}
       title="CivitAI API key required"
       description={
         <>

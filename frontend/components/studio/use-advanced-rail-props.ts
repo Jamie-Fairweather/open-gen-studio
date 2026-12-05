@@ -6,7 +6,9 @@ import {
   selectAdvancedRailOpen,
   selectActiveLoraStack,
   selectSkippedLoraStack,
+  selectHelperLoras,
   selectAdvancedControls,
+  selectControlModel,
   selectControlModelBusyIds,
   selectGallerySeed,
   selectLoraInstallingKey,
@@ -59,7 +61,7 @@ export function useAdvancedRailProps() {
       controlImage: s.controlImage,
       controlType: s.controlType,
       setControlType: s.setControlType,
-      controlModel: s.controlModel,
+      controlModel: selectControlModel(s),
       setControlModel: s.setControlModel,
       controlStrength: s.controlStrength,
       setControlStrength: s.setControlStrength,
@@ -99,6 +101,7 @@ export function useAdvancedRailProps() {
   const activeArch = useStudioSelector(selectActiveArch)
   const activeLoraStack = useStudioSelector(selectActiveLoraStack)
   const skippedLoraStack = useStudioSelector(selectSkippedLoraStack)
+  const helperLoras = useStudioSelector(selectHelperLoras)
   const loraInstallingKey = useStudioSelector(selectLoraInstallingKey)
   const loraQueuedKeys = useStudioSelector(selectLoraQueuedKeys)
   const upscaleInstallingId = useStudioSelector(selectUpscaleInstallingId)
@@ -118,6 +121,7 @@ export function useAdvancedRailProps() {
     activeArch,
     activeLoraStack,
     skippedLoraStack,
+    helperLoras,
     loraInstallingKey,
     loraQueuedKeys,
     upscaleInstallingId,

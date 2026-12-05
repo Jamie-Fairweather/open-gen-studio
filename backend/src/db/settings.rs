@@ -52,6 +52,10 @@ pub enum SettingKey {
     /// newer, nvfp4 on RTX 50) where the manifest offers one.
     #[serde(rename = "smaller_model_files")]
     SmallerModelFiles,
+    /// The app version whose update offer the user dismissed with "Skip this version"; the
+    /// launch check stays quiet about it. Empty or no row: nothing skipped.
+    #[serde(rename = "update_skipped_version")]
+    UpdateSkippedVersion,
 }
 
 impl SettingKey {
@@ -70,6 +74,7 @@ impl SettingKey {
         Self::NotifyWhenDone,
         Self::ExportParameters,
         Self::SmallerModelFiles,
+        Self::UpdateSkippedVersion,
     ];
 
     /// The `settings.key` this setting is stored under (the same text the screens send).
@@ -87,6 +92,7 @@ impl SettingKey {
             Self::NotifyWhenDone => "notify_when_done",
             Self::ExportParameters => "export_parameters",
             Self::SmallerModelFiles => "smaller_model_files",
+            Self::UpdateSkippedVersion => "update_skipped_version",
         }
     }
 }

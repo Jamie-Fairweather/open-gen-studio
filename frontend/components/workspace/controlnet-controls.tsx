@@ -49,6 +49,7 @@ import {
   canPreprocess,
   controlNetArchList,
   controlNetCatalogFor,
+  controlNetChoices,
   controlNetFamily,
   controlNetModelsDir,
   formatControlStrength,
@@ -231,10 +232,14 @@ export function ControlNetControls({
   }
 
   const typeItem = TYPE_ITEMS.find((item) => item.value === controlType) ?? null
-  const modelItems = (listedModels ?? []).map((name) => ({
-    value: name,
-    label: name,
-  }))
+  // This family's catalog files and the user's own (marked); never another
+  // family's catalog files.
+  const modelItems = controlNetChoices(listedModels ?? [], catalog, family).map(
+    ({ name, yours }) => ({
+      value: name,
+      label: yours ? `${name} (Your file)` : name,
+    })
+  )
   const modelItem = modelItems.find((item) => item.value === model) ?? null
   // The catalog's ControlNets for this family, the one that reads this type first.
   const suggestion = suggestedControlNet(catalog ?? [], family, controlType)

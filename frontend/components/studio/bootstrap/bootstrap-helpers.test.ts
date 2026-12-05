@@ -8,7 +8,7 @@ import type {
 import { blueprintSession } from "@/lib/blueprint-session/state"
 import type { DetailLoad } from "@/components/studio/slices/catalog"
 import type { StudioSessionV1 } from "@/components/studio/slices/session-persist"
-import { makeBlueprint } from "@/test/fixtures"
+import { makeBlueprint, makeLoraPack } from "@/test/fixtures"
 
 // The size setters write through, as the store's do: the size fallbacks read it back.
 const setAspectId = vi.fn((next: string) => {
@@ -55,6 +55,7 @@ const state = {
   controlValues: {} as Record<string, unknown>,
   aspectId: "1:1",
   sideLength: 1024,
+  sizeChosen: false,
   loraPacks: [] as LoraPack[],
   startupHydrated: false,
   blueprintsLoaded: true,
@@ -96,6 +97,7 @@ vi.mock(
 )
 
 import { notifyHostError } from "@/lib/host-error"
+import { notifyInfo } from "@/lib/notify"
 import {
   applyLoadedBlueprintDetail,
   applySyncedSizeFromValues,
@@ -144,6 +146,7 @@ beforeEach(() => {
   state.blueprints = []
   state.studioTab = "image"
   state.controlValues = {}
+  state.loraPacks = []
   state.startupHydrated = false
   blueprintSession.preferredBlueprintId = null
   blueprintSession.pendingRecipe = null
@@ -152,6 +155,7 @@ beforeEach(() => {
   blueprintSession.forceDefaultsId = null
   state.aspectId = "1:1"
   state.sideLength = 1024
+  state.sizeChosen = false
   state.loraPacks = []
   blueprintSession.suppressImagePersist = true
   setStartupCatalogReady(true)
@@ -249,15 +253,18 @@ describe("applyLoadedBlueprintDetail", () => {
         width: 768,
         height: 768,
         upscale: { modelId: "m", usdu: false },
-        loras: [{ id: "missing", strength: 0.5 }],
+        loras: [
+          { id: "kept", strength: 0.5 },
+          { id: "cinematic-shot", strength: 1 },
+        ],
       },
     }
+    state.loraPacks = [makeLoraPack({ id: "kept" })]
     applyLoadedBlueprintDetail(detail())
     expect(setPrompt).toHaveBeenCalledWith("reuse me")
     expect(setUpscaleEnabled).toHaveBeenCalledWith(true)
-    expect(setLoraStack).toHaveBeenCalledWith([
-      { id: "missing", strength: 0.5 },
-    ])
+    // A LoRA whose pack is gone (an update retired it) is left out of the stack.
+    expect(setLoraStack).toHaveBeenCalledWith([{ id: "kept", strength: 0.5 }])
 
     const session: StudioSessionV1 = {
       v: 1,
@@ -560,7 +567,7 @@ describe("applyLoadedBlueprintDetail", () => {
     )
   })
 
-  it("a fresh pick takes the pack's own size, not the global one", () => {
+  it("first use, with no size chosen yet, takes the pack's own size", () => {
     // A user-made SD 1.5 Blueprint says its default size is 512x512.
     const sd15 = detail({
       id: "my-sd15",
@@ -569,7 +576,7 @@ describe("applyLoadedBlueprintDetail", () => {
     state.aspectId = "16:9"
     state.sideLength = 1024
     state.detail = detail({ id: "sdxl" })
-    state.controlValues = { width: 1366, height: 768, seed: 5 }
+    state.controlValues = { width: 1360, height: 768, seed: 5 }
     blueprintSession.forceDefaultsId = "my-sd15"
 
     applyLoadedBlueprintDetail(sd15)
@@ -636,6 +643,212 @@ describe("applyLoadedBlueprintDetail", () => {
     state.detailLoad = { id: "bp1", status: "loading" }
     applyLoadedBlueprintDetail(detail({ id: "bp1" }))
     expect(setDetailLoad).toHaveBeenCalledWith(null)
+  })
+})
+
+describe("switching Blueprint keeps the user's size", () => {
+  /** A Blueprint of `arch` whose own size is `size`, with steps of its own. */
+  function family(id: string, arch: string, size: number, steps: number) {
+    return detail({
+      id,
+      name: id,
+      arch,
+      defaults: { width: size, height: size, steps },
+      controls: [
+        ...detail().controls,
+        { id: "steps", type: "number", nodeId: "1", input: "steps" },
+      ],
+    })
+  }
+
+  /** The user's own 16:9 size, on SDXL. */
+  function onSdxlAt16by9() {
+    state.sizeChosen = true
+    state.aspectId = "16:9"
+    state.sideLength = 1024
+    state.detail = family("sdxl", "sdxl", 1024, 30)
+    state.controlValues = { width: 1360, height: 768, seed: 5, steps: 30 }
+  }
+
+  it("keeps the aspect and size across families; steps still follow the pack", () => {
+    onSdxlAt16by9()
+    const picks = [
+      family("sd15", "sd15", 512, 20),
+      family("flux", "flux", 1024, 28),
+      family("qwen", "qwen_image", 1328, 50),
+      family("z-image", "z_image", 1024, 8),
+    ]
+    for (const next of picks) {
+      blueprintSession.forceDefaultsId = next.id
+      applyLoadedBlueprintDetail(next)
+      expect(setControlValues).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          width: 1360,
+          height: 768,
+          steps: next.defaults?.steps,
+        })
+      )
+      state.detail = next
+      state.controlValues = setControlValues.mock.lastCall?.[0] ?? {}
+    }
+    expect(setAspectId).not.toHaveBeenCalled()
+    expect(setSideLength).not.toHaveBeenCalled()
+    expect(state.aspectId).toBe("16:9")
+    expect(state.sideLength).toBe(1024)
+    expect(notifyInfo).not.toHaveBeenCalled()
+  })
+
+  it("keeps the size when a Blueprint comes back from the stash", () => {
+    onSdxlAt16by9()
+    // Opened earlier at its own square size, before the user picked 16:9.
+    blueprintSession.controlValuesByBlueprintId.sd15 = {
+      width: 512,
+      height: 512,
+      seed: 9,
+    }
+    applyLoadedBlueprintDetail(family("sd15", "sd15", 512, 20))
+    expect(setControlValues).toHaveBeenLastCalledWith(
+      expect.objectContaining({ width: 1360, height: 768, seed: 9 })
+    )
+  })
+
+  it("clamps a size the new Blueprint can't make, and says so", () => {
+    state.sizeChosen = true
+    state.aspectId = "1:1"
+    state.sideLength = 1024
+    state.detail = detail({ id: "sdxl" })
+    state.controlValues = { width: 1024, height: 1024 }
+    const sd15 = detail({
+      id: "sd15",
+      name: "SD 1.5",
+      controls: [
+        {
+          id: "width",
+          type: "number",
+          nodeId: "1",
+          input: "width",
+          min: 256,
+          max: 768,
+        },
+        {
+          id: "height",
+          type: "number",
+          nodeId: "1",
+          input: "height",
+          min: 256,
+          max: 768,
+        },
+      ],
+    })
+
+    applyLoadedBlueprintDetail(sd15)
+
+    expect(setControlValues).toHaveBeenLastCalledWith(
+      expect.objectContaining({ width: 768, height: 768 })
+    )
+    expect(setSideLength).toHaveBeenLastCalledWith(768)
+    expect(setAspectId).not.toHaveBeenCalled()
+    expect(notifyInfo).toHaveBeenCalledWith(
+      "Size changed",
+      "SD 1.5 works up to 768, so the size was set to 768.",
+      "size-limit"
+    )
+  })
+
+  it("keeps the aspect when clamping, naming the side that broke the limit", () => {
+    onSdxlAt16by9()
+    const narrow = detail({
+      id: "narrow",
+      name: "Narrow",
+      controls: [
+        { id: "width", type: "number", nodeId: "1", input: "width", max: 768 },
+        { id: "height", type: "number", nodeId: "1", input: "height" },
+      ],
+    })
+
+    applyLoadedBlueprintDetail(narrow)
+
+    // 16:9 at side 576 is 768x432: the nearest step that is 768 wide or less.
+    expect(setControlValues).toHaveBeenLastCalledWith(
+      expect.objectContaining({ width: 768, height: 432 })
+    )
+    expect(setSideLength).toHaveBeenLastCalledWith(576)
+    expect(notifyInfo).toHaveBeenCalledWith(
+      "Size changed",
+      "Narrow works up to 768 wide, so the size was set to 576.",
+      "size-limit"
+    )
+  })
+
+  it("Reuse all settings still restores the image's own size and aspect", () => {
+    onSdxlAt16by9()
+    blueprintSession.pendingRecipe = {
+      batch: null,
+      sourceId: null,
+      backgroundRemoved: false,
+      blueprintId: "flux",
+      blueprintName: "flux",
+      category: "image",
+      runtime: "comfy",
+      prompt: "a fox",
+      values: { seed: 42, width: 832, height: 1216 },
+    }
+    applyLoadedBlueprintDetail(family("flux", "flux", 1024, 28))
+    expect(setControlValues).toHaveBeenLastCalledWith(
+      expect.objectContaining({ width: 832, height: 1216, seed: 42 })
+    )
+    expect(setAspectId).toHaveBeenLastCalledWith("2:3")
+    expect(setSideLength).toHaveBeenLastCalledWith(1024)
+  })
+
+  it("restoring the saved session keeps its size, on its Blueprint or another", () => {
+    const saved: NonNullable<typeof blueprintSession.pendingSession> = {
+      v: 1,
+      blueprintId: "saved-bp",
+      prompt: "",
+      aspectId: "16:9",
+      sideLength: 768,
+      controlValues: { seed: 3 },
+      loraStack: [],
+      upscaleEnabled: false,
+      upscaleModelId: "x",
+      usduEnabled: false,
+      usduScale: 2,
+      usduSteps: 12,
+      usduDenoise: 0.2,
+      selectedGalleryId: null,
+      followLive: true,
+      batchCount: 1,
+      startImage: null,
+      varyStrength: 0.6,
+      editMode: false,
+      layoutBoxes: [],
+    }
+    // Startup put the saved aspect and size on the picker already.
+    state.sizeChosen = true
+    state.aspectId = "16:9"
+    state.sideLength = 768
+    const savedSize = { width: 1024, height: 576 }
+
+    // Its own Blueprint: the saved size, not the pack's square one.
+    blueprintSession.pendingSession = saved
+    applyLoadedBlueprintDetail(family("saved-bp", "flux", 1024, 28))
+    expect(setControlValues).toHaveBeenLastCalledWith(
+      expect.objectContaining({ ...savedSize, seed: 3 })
+    )
+    expect(setAspectId).toHaveBeenLastCalledWith("16:9")
+    expect(setSideLength).toHaveBeenLastCalledWith(768)
+
+    // Saved for a Blueprint that is gone: its successor keeps the size too.
+    state.detail = null
+    state.controlValues = {}
+    blueprintSession.pendingSession = saved
+    applyLoadedBlueprintDetail(family("successor", "flux", 1024, 28))
+    expect(setControlValues).toHaveBeenLastCalledWith(
+      expect.objectContaining(savedSize)
+    )
+    expect(state.aspectId).toBe("16:9")
+    expect(state.sideLength).toBe(768)
   })
 })
 

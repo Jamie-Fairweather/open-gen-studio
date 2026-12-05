@@ -7,7 +7,7 @@ Practical how-tos for extending Open Gen Studio. Product words: [`CONTEXT.md`](.
 | [Language pass](./language-pass.md)                              | What the structure grill changed in docs, and leftover UI                                          |
 | [Coding standards](./coding-standards.md)                        | House rules - especially **IPC: Rust → Specta → TypeScript**                                       |
 | [Desktop development](./desktop-dev.md)                          | Run/debug Tauri + Next locally; which check/test commands to use                                   |
-| [Release version bumps](./release-version.md)                    | Bump the app version everywhere with one script (`bun run release:version`)                        |
+| [Releases and version bumps](./release-version.md)               | Cut a signed release; bump the version (`bun run release:version`)                                 |
 | [Release notes](../release-notes/)                               | Per-version markdown notes (`docs/release-notes/<semver>.md`)                                      |
 | [Adding a model architecture](./adding-model-architectures.md)   | New Comfy graph family (`RecipeArch`): compiler, Creator form, LoRAs, Prompt Tools, upscale, tests |
 | [Architecture catalog](./architecture-catalog.md)                | Checklist of shipped vs candidate arches (txt2img, edit, video)                                    |

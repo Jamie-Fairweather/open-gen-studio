@@ -6,6 +6,7 @@ import {
   catalogOriginLabel,
   isInstalled,
   lockedSeed,
+  goneRecipeLoras,
   lorasFromRecipe,
   loraTriggerWords,
   pickDefaultBlueprintId,
@@ -162,7 +163,7 @@ describe("lorasFromRecipe", () => {
       id: "pack1",
       name: "P",
       description: "",
-      source: "official",
+      source: "mine",
       triggerWords: [],
       defaultStrength: null,
       strengthMin: null,
@@ -181,6 +182,7 @@ describe("lorasFromRecipe", () => {
       ],
       variantsReady: 1,
       variantCount: 1,
+      helperFor: [],
       thumbnailPath: null,
     },
   ]
@@ -206,6 +208,33 @@ describe("lorasFromRecipe", () => {
       { id: "pack1", strength: 0.8 },
       { id: "pack1", strength: 0.3 },
     ])
+  })
+
+  it("leaves out LoRAs whose pack is gone, and names them", () => {
+    // An image made with a pack an update retired (#299) still reuses, without it.
+    const made = recipe({
+      loras: [
+        {
+          id: "cinematic-shot",
+          filename: "zy_Cinematic_Shot_K2.safetensors",
+          strength: 1,
+        },
+        { id: "pack1", strength: 0.8 },
+        { id: "official@age-slider", strength: -2 },
+        { filename: "old-only.safetensors", strength: 1 },
+      ],
+    })
+    expect(lorasFromRecipe(made, packs)).toEqual([
+      { id: "pack1", strength: 0.8 },
+    ])
+    expect(goneRecipeLoras(made, packs)).toEqual([
+      "Cinematic Shot",
+      "THE age slider",
+      "old-only.safetensors",
+    ])
+    expect(
+      goneRecipeLoras(recipe({ loras: [{ id: "pack1", strength: 1 }] }), packs)
+    ).toEqual([])
   })
 })
 

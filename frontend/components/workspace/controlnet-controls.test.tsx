@@ -162,6 +162,39 @@ describe("ControlNetControls", () => {
     await expectNoAxeViolations(container)
   })
 
+  it("offers the family's files and the user's own, never another family's", async () => {
+    const p = props({
+      imageSrc: "asset://a.png",
+      catalog: [
+        makeControlModel({ id: "sdxl-union-promax", ready: true }),
+        makeControlModel({
+          id: "sd15-canny",
+          family: "sd15",
+          filename: "sd15_canny.safetensors",
+          ready: true,
+        }),
+      ],
+      models: [
+        "mine.safetensors",
+        "sd15_canny.safetensors",
+        "union.safetensors",
+      ],
+    })
+    render(<ControlNetControls {...p} />)
+    const picker = screen.getByLabelText("ControlNet model")
+    const options = [...picker.querySelectorAll("option")]
+      .filter((o) => o.value)
+      .map((o) => o.textContent)
+    expect(options).toEqual([
+      "mine.safetensors (Your file)",
+      "union.safetensors",
+    ])
+    // Nothing picked: the user's own file is picked by hand only.
+    expect(picker).toHaveValue("")
+    await userEvent.selectOptions(picker, "mine.safetensors")
+    expect(p.onModelChange).toHaveBeenCalledWith("mine.safetensors")
+  })
+
   it("says where models go when none is installed, naming the family", () => {
     // Pony runs SDXL ControlNets.
     render(
@@ -362,42 +395,42 @@ describe("ControlNetControls", () => {
   })
 
   it("shows the license of the picked catalog model, never of a file the user added", () => {
-    const sd35 = makeControlModel({
-      id: "sd35-large-canny",
-      name: "SD 3.5 Large Canny",
-      family: "sd3.5",
-      filename: "sd3.5_large_controlnet_canny.safetensors",
+    const canny = makeControlModel({
+      id: "flux-canny",
+      name: "Flux.1 Canny",
+      family: "flux",
+      filename: "instantx-flux1-dev-controlnet-canny.safetensors",
       ready: true,
       license: makeLicense({
-        name: "Stability AI Community License",
-        commercialUse: "revenueCap",
-        terms: "Free commercial use only under US$1M a year.",
+        name: "FLUX.1 [dev] Non-Commercial License",
+        commercialUse: "no",
+        terms: "Non-commercial license for the model.",
       }),
     })
     const { rerender } = render(
       <ControlNetControls
         {...props({
-          arch: "sd3.5",
+          arch: "flux",
           imageSrc: "asset://a.png",
-          catalog: [sd35],
-          models: [sd35.filename!, "mine.safetensors"],
-          model: sd35.filename!,
+          catalog: [canny],
+          models: [canny.filename!, "mine.safetensors"],
+          model: canny.filename!,
         })}
       />
     )
     expect(
       screen.getByRole("button", {
-        name: "Open the Stability AI Community License license",
+        name: "Open the FLUX.1 [dev] Non-Commercial License license",
       })
     ).toBeInTheDocument()
-    expect(screen.getByText("Revenue cap")).toBeInTheDocument()
+    expect(screen.getByText("Non-commercial")).toBeInTheDocument()
     rerender(
       <ControlNetControls
         {...props({
-          arch: "sd3.5",
+          arch: "flux",
           imageSrc: "asset://a.png",
-          catalog: [sd35],
-          models: [sd35.filename!, "mine.safetensors"],
+          catalog: [canny],
+          models: [canny.filename!, "mine.safetensors"],
           model: "mine.safetensors",
         })}
       />
@@ -534,5 +567,25 @@ describe("ControlNetControls", () => {
     expect(
       screen.getByText("Pick a Blueprint to use ControlNet.")
     ).toBeInTheDocument()
+  })
+
+  it("says SD 3.5 takes no ControlNet and offers none to download, though old files remain", () => {
+    // SD 3.5's catalog ControlNets are gone; a user's SD 3.5 Blueprint gets the
+    // same message as any arch without one, even with an old file still on disk.
+    const p = props({
+      arch: "sd3.5",
+      imageSrc: "asset://a.png",
+      catalog: [makeControlModel()],
+      models: ["sd3.5_large_controlnet_canny.safetensors"],
+      model: "sd3.5_large_controlnet_canny.safetensors",
+    })
+    render(<ControlNetControls {...p} />)
+    expect(
+      screen.getByText(/ControlNet doesn't work with SD 3\.5 models yet/)
+    ).toBeInTheDocument()
+    expect(screen.queryByLabelText("Control image")).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: /Download/ })
+    ).not.toBeInTheDocument()
   })
 })

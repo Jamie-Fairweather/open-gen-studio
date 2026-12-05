@@ -40,6 +40,33 @@ describe("CatalogCardPicture", () => {
     expect(screen.getByText("Flux.1").closest("[aria-hidden]")).toBeNull()
   })
 
+  it("puts a token fade behind the badges so they read on a bright thumbnail", () => {
+    const { container } = render(
+      <CatalogCardPicture
+        src="thumb.png"
+        fallbackIcon={ImageIcon}
+        badges={<CatalogBadge>Official</CatalogBadge>}
+      />
+    )
+    const row = container.querySelector('[data-slot="catalog-card-badges"]')
+    expect(row).toHaveClass(
+      "bg-linear-to-t",
+      "from-background/85",
+      "to-transparent"
+    )
+    expect(row).toContainElement(screen.getByText("Official"))
+    expect(row?.className).not.toMatch(/zinc|black|white/)
+  })
+
+  it("has no fade when there are no badges", () => {
+    const { container } = render(
+      <CatalogCardPicture src="thumb.png" fallbackIcon={ImageIcon} />
+    )
+    expect(
+      container.querySelector('[data-slot="catalog-card-badges"]')
+    ).toBeNull()
+  })
+
   it("falls back to an icon on a token gradient when there is no thumbnail", () => {
     const { container } = render(
       <CatalogCardPicture src={null} fallbackIcon={ImageIcon}>

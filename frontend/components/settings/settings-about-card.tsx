@@ -18,6 +18,7 @@ import {
   type ModelLicense,
 } from "@/lib/host"
 import { copyDiagnostics, openLogs, notifyHostError } from "@/lib/host-error"
+import { SettingsUpdates } from "./settings-updates"
 
 function LegalLink({ label, href }: { label: string; href: string }) {
   return (
@@ -99,6 +100,7 @@ export function SettingsAboutCard() {
         {APP_LEGAL.name}
         {version ? ` · v${version}` : ""}
       </p>
+      {isTauri() ? <SettingsUpdates /> : null}
       <p className="mt-2 text-xs text-muted-foreground">
         © {APP_LEGAL.operator}. Licensed under {APP_LEGAL.licenseName}.
       </p>

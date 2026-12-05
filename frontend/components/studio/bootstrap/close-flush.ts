@@ -19,11 +19,29 @@ async function dataDirMoveInProgress(): Promise<boolean> {
 }
 
 /**
- * Before the window closes, write session edits still waiting in a debounce
- * timer, and send the deletes still waiting out their Undo window (else those
- * images come back on the next launch). With a close listener, Tauri leaves
- * the close to us: mid data-folder move it stays refused (Rust already says
- * why), otherwise the window closes once both land or the timeout passes.
+ * Write session edits still waiting in a debounce timer, and send the deletes
+ * still waiting out their Undo window (else those images come back on the next
+ * launch). Resolves once both land or {@link CLOSE_FLUSH_TIMEOUT_MS} passes, and
+ * never rejects: the app is about to go either way (a close, or an update's
+ * installer taking over).
+ */
+export async function flushBeforeExit(): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  await Promise.race([
+    Promise.all([flushPendingSessionWrites(), commitPendingDeletes()]).catch(
+      () => {}
+    ),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, CLOSE_FLUSH_TIMEOUT_MS)
+    }),
+  ])
+  clearTimeout(timer)
+}
+
+/**
+ * Before the window closes, {@link flushBeforeExit}. With a close listener,
+ * Tauri leaves the close to us: mid data-folder move it stays refused (Rust
+ * already says why), otherwise the window closes once the flush is done.
  * Returns the cleanup.
  */
 export function registerCloseFlush(): () => void {
@@ -35,14 +53,7 @@ export function registerCloseFlush(): () => void {
         event.preventDefault()
         return
       }
-      let timer: ReturnType<typeof setTimeout> | undefined
-      await Promise.race([
-        Promise.all([flushPendingSessionWrites(), commitPendingDeletes()]),
-        new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, CLOSE_FLUSH_TIMEOUT_MS)
-        }),
-      ])
-      clearTimeout(timer)
+      await flushBeforeExit()
     })
     .then((fn) => {
       if (disposed) fn()

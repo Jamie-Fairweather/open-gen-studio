@@ -16,6 +16,7 @@ mod segment;
 mod settings;
 mod state;
 mod storage;
+mod updater;
 mod upscale;
 mod util;
 
@@ -134,6 +135,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             prompt_tools::discard_temp_tool_image,
             prompt_tools::run_image_to_prompt,
             prompt_tools::run_prompt_enhance,
+            updater::get_update_channel,
+            updater::get_update_blocker,
+            updater::check_for_update,
+            updater::download_update,
+            updater::install_update,
         ])
         // Every host event: emitted with `tauri_specta::Event::emit`, exported as `events`.
         // `ipc::export_tests` fails if an `Event` type is missing here.
@@ -158,6 +164,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             crate::ipc::RuntimeUpdated,
             crate::app_paths::DataDirProgress,
             crate::ipc::DataDirCloseBlocked,
+            crate::updater::UpdateProgress,
         ])
         // Not all of these appear in command signatures (allowlists, stored JSON).
         .typ::<crate::recipe::RecipeArch>()
@@ -196,6 +203,8 @@ mod tests {
         "delete_job_history_item",
         "forget_prompt",
         "get_image_check_license",
+        "get_update_blocker",
+        "get_update_channel",
         "is_data_dir_moving",
         "list_downloads",
         "list_jobs",
@@ -244,6 +253,7 @@ mod tests {
             include_str!("runtime.rs"),
             include_str!("settings.rs"),
             include_str!("storage.rs"),
+            include_str!("updater.rs"),
             include_str!("upscale.rs"),
             include_str!("util.rs"),
         ];

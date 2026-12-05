@@ -5,7 +5,7 @@
 # there fail if a registered command is missing here or a listed one is gone.
 [[permission]]
 identifier = "allow-host"
-description = "Every IPC command the app registers: local store, GPU, downloads, ComfyUI runtime and catalog"
+description = "Every IPC command the app registers: local store, GPU, downloads, ComfyUI runtime, catalog and app updates"
 commands.allow = [
   "list_settings",
   "set_setting",
@@ -109,5 +109,10 @@ commands.allow = [
   "paste_tool_image",
   "discard_temp_tool_image",
   "run_image_to_prompt",
-  "run_prompt_enhance"
+  "run_prompt_enhance",
+  "get_update_channel",
+  "get_update_blocker",
+  "check_for_update",
+  "download_update",
+  "install_update"
 ]

@@ -200,6 +200,13 @@ function defaultImpls() {
     showSnapLayouts: async () => {},
     onDataDirProgress: unlisten,
     onDataDirCloseBlocked: unlisten,
+    // A dev build: nothing checks for updates unless a test says otherwise.
+    getUpdateChannel: async () => "dev" as const,
+    getUpdateBlocker: async () => "none" as const,
+    checkForUpdate: async (): Promise<Host.AvailableUpdate | null> => null,
+    downloadUpdate: async () => {},
+    installUpdate: async () => {},
+    onUpdateProgress: unlisten,
     listPromptToolsModels: async () => ({
       models: [],
       recommended: "qwen3.5-4b",

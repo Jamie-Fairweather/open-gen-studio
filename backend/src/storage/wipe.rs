@@ -52,6 +52,11 @@ pub(crate) struct Plan {
     pub(crate) library_entries: Vec<PathBuf>,
     /// The library folder, deleted only if it is empty afterwards.
     pub(crate) library: PathBuf,
+    /// The pointer naming the library (`data-root.json` in the locator). Deleted on its own
+    /// once the library entries are gone, so a locator that can't be deleted whole (a file
+    /// in it still held open) never keeps pointing at a deleted library: the next launch
+    /// would ask for that folder instead of starting fresh.
+    pub(crate) pointer: PathBuf,
     /// Old copies a library move left behind (library entries elsewhere).
     pub(crate) leftovers: Vec<PathBuf>,
     /// Folders that belong to the app entirely.
@@ -104,6 +109,7 @@ pub(crate) fn plan(bases: &Bases) -> Plan {
         short_home.clone(),
     );
     let leftovers = app_paths::move_leftovers(&locator, &library);
+    let pointer = app_paths::pointer_path(&locator);
     let mut owned_dirs: Vec<PathBuf> = Vec::new();
     for dir in short_trees
         .into_iter()
@@ -121,6 +127,7 @@ pub(crate) fn plan(bases: &Bases) -> Plan {
     Plan {
         library_entries,
         library,
+        pointer,
         leftovers,
         owned_dirs,
         short_home,
@@ -147,18 +154,23 @@ pub(crate) fn execute(
     mut remove: impl FnMut(&Path) -> Result<(), String>,
 ) -> Vec<String> {
     let mut failed = Vec::new();
-    for path in plan
-        .library_entries
-        .iter()
-        .chain(&plan.leftovers)
-        .chain(&plan.owned_dirs)
-    {
+    let mut remove_present = |path: &Path, failed: &mut Vec<String>| {
         if path.symlink_metadata().is_err() {
-            continue;
+            return;
         }
         if let Err(e) = remove(path) {
             failed.push(e);
         }
+    };
+    for path in &plan.library_entries {
+        remove_present(path, &mut failed);
+    }
+    // The library is gone: its pointer goes too, even if the locator holding it can't.
+    if failed.is_empty() {
+        remove_present(&plan.pointer, &mut failed);
+    }
+    for path in plan.leftovers.iter().chain(&plan.owned_dirs) {
+        remove_present(path, &mut failed);
     }
     // Only when empty: a folder the user picked may hold their own files too.
     let _ = std::fs::remove_dir(&plan.library);
@@ -354,6 +366,65 @@ mod tests {
         assert!(!bases.local.join(BUNDLE_ID).exists());
         assert!(!bases.roaming.join(BUNDLE_ID).exists());
         assert!(bases.local.join("Other App").join("keep.txt").is_file());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// A library in its own folder on `D`, with the locator pointing at it.
+    fn custom_library(name: &str) -> (PathBuf, Bases, PathBuf, PathBuf) {
+        let base = tmp(name);
+        let bases = Bases {
+            roaming: base.join("Roaming"),
+            local: base.join("Local"),
+            short_home: None,
+        };
+        let locator = bases.roaming.join(APP_DATA_FOLDER);
+        let library = base.join("D").join(APP_DATA_FOLDER);
+        fs::create_dir_all(&locator).unwrap();
+        fs::write(
+            locator.join("data-root.json"),
+            serde_json::json!({ "path": library }).to_string(),
+        )
+        .unwrap();
+        put(&library.join("models").join("a.safetensors"));
+        put(&library.join("open-gen-studio.db"));
+        (base, bases, locator, library)
+    }
+
+    #[test]
+    fn no_pointer_outlives_the_library_when_the_locator_stays() {
+        let (base, bases, locator, library) = custom_library("pointer");
+        let plan = plan(&bases);
+        assert_eq!(plan.pointer, locator.join("data-root.json"));
+        // Something still holds a file in the locator, so it can't go whole.
+        let failed = execute(&plan, |p| {
+            if p == locator {
+                return Err("locator in use".into());
+            }
+            app_paths::remove_path(p).map_err(|e| e.to_string())
+        });
+        assert_eq!(failed, vec!["locator in use".to_string()]);
+        assert!(!library.exists(), "the library went");
+        assert!(locator.exists());
+        assert!(
+            !plan.pointer.exists(),
+            "the next launch starts fresh instead of asking for the deleted library"
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_pointer_stays_while_part_of_the_library_is_left() {
+        let (base, bases, locator, library) = custom_library("pointer-kept");
+        let plan = plan(&bases);
+        let failed = execute(&plan, |p| {
+            if p == library.join("models") || p == locator {
+                return Err(format!("{} in use", p.display()));
+            }
+            app_paths::remove_path(p).map_err(|e| e.to_string())
+        });
+        assert_eq!(failed.len(), 2, "{failed:?}");
+        assert!(library.join("models").exists());
+        assert!(plan.pointer.is_file(), "still names what is left");
         let _ = fs::remove_dir_all(&base);
     }
 

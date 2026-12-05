@@ -363,7 +363,8 @@ fn ensure_library_folder(folder: &Path) -> Result<(), String> {
     }
 }
 
-fn pointer_path(locator: &Path) -> PathBuf {
+/// The pointer file (`data-root.json`) in `locator`, naming the library folder.
+pub(crate) fn pointer_path(locator: &Path) -> PathBuf {
     locator.join(POINTER_FILE)
 }
 
@@ -504,25 +505,76 @@ fn resolve_with(locator: &Path, preferred: &Path) -> PathBuf {
     }
 }
 
-/// Data root to open at startup.
+/// Data root to open at startup, given the default library root `preferred` (what
+/// [`preferred_default_root`] returns for `locator`).
 ///
 /// Unlike [`resolve_data_dir`], this refuses a library folder the user picked (the
 /// pointer names a path) when that folder is gone: a detached USB / network drive or a
 /// deleted folder must never be silently replaced by a new, empty library.
-pub fn startup_data_dir(locator: &Path) -> Result<PathBuf, String> {
-    let dir = resolve_data_dir(locator);
+///
+/// The one exception is the default library folder: when the pointer names it and it is gone (deleted to start
+/// over), the app starts fresh there like a new install instead of asking
+/// ([`start_fresh_at_default`]). Nothing in it was on a drive that might come back.
+pub fn startup_data_dir(locator: &Path, preferred: &Path) -> Result<PathBuf, String> {
+    let dir = resolve_with(locator, preferred);
     let points_at_folder = matches!(
         read_pointer(locator),
         Some(DataRootPointer { path: Some(_) })
     );
-    if points_at_folder && !dir.is_dir() {
-        return Err(format!(
-            "Open Gen Studio can't find your library folder:\n{}\n\n\
-             If it's on a USB stick or network drive, connect it and choose Retry.",
-            dir.display()
-        ));
+    if !points_at_folder || dir.is_dir() {
+        return Ok(dir);
     }
-    Ok(dir)
+    if same_folder(&dir, preferred) {
+        start_fresh_at_default(locator, &dir)?;
+        return Ok(dir);
+    }
+    Err(format!(
+        "Open Gen Studio can't find your library folder:\n{}\n\n\
+         If it's on a USB stick or network drive, connect it and choose Retry.",
+        dir.display()
+    ))
+}
+
+/// The pointer names the default library folder `dir`, which is gone: start over as a new
+/// install. The folder is created again and the pointer removed, so the first-run screens
+/// ask where to keep the library, as they do on a new install. Without a pointer the
+/// library still resolves to `dir`: it was the default.
+fn start_fresh_at_default(locator: &Path, dir: &Path) -> Result<(), String> {
+    log::info!(
+        "startup: the default library folder {} is gone; starting a new library there",
+        dir.display()
+    );
+    fs::create_dir_all(dir).map_err(|e| {
+        format!(
+            "Open Gen Studio couldn't create a new library folder in\n{}\n\n{e}",
+            dir.display()
+        )
+    })?;
+    // A pointer left behind only skips the first-run question; the library still opens.
+    if let Err(e) = fs::remove_file(pointer_path(locator)) {
+        log::warn!("startup: couldn't remove the old library pointer: {e}");
+    }
+    Ok(())
+}
+
+/// True when `a` and `b` name the same folder, whether or not it exists: the same folder
+/// once resolved, or the same path written differently (a `\\?\` prefix, `/` or `\`, a
+/// trailing separator, or, on Windows, letter case).
+fn same_folder(a: &Path, b: &Path) -> bool {
+    fn key(path: &Path) -> String {
+        let text = strip_verbatim_prefix(&path.to_string_lossy());
+        let parts: Vec<String> = Path::new(&text)
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect();
+        let joined = parts.join("/");
+        if cfg!(windows) {
+            joined.to_lowercase()
+        } else {
+            joined
+        }
+    }
+    paths_equal(a, b) || key(a) == key(b)
 }
 
 /// Point `data-root.json` at `target` without moving anything.
@@ -877,7 +929,7 @@ mod tests {
         let gone = tmp("startup-gone");
         write_pointer(&loc, Some(&gone)).unwrap();
         fs::remove_dir_all(&gone).unwrap();
-        let err = startup_data_dir(&loc).unwrap_err();
+        let err = startup_data_dir(&loc, &preferred_default_root(&loc)).unwrap_err();
         assert!(err.contains("can't find your library folder"), "{err}");
         assert!(err.contains(&gone.display().to_string()), "{err}");
         assert!(!gone.exists(), "must not create an empty library");
@@ -888,14 +940,100 @@ mod tests {
     fn startup_opens_present_or_unchosen_folder() {
         let loc = tmp("startup-ok");
         // First run (no pointer): the default is created later by `Db::open`.
-        assert_eq!(startup_data_dir(&loc).unwrap(), loc);
+        assert_eq!(
+            startup_data_dir(&loc, &preferred_default_root(&loc)).unwrap(),
+            loc
+        );
         let custom = tmp("startup-custom");
         write_pointer(&loc, Some(&custom)).unwrap();
-        assert_eq!(startup_data_dir(&loc).unwrap(), custom);
+        assert_eq!(
+            startup_data_dir(&loc, &preferred_default_root(&loc)).unwrap(),
+            custom
+        );
         write_pointer(&loc, None).unwrap();
-        assert_eq!(startup_data_dir(&loc).unwrap(), loc);
+        assert_eq!(
+            startup_data_dir(&loc, &preferred_default_root(&loc)).unwrap(),
+            loc
+        );
         let _ = fs::remove_dir_all(&loc);
         let _ = fs::remove_dir_all(&custom);
+    }
+
+    #[test]
+    fn startup_starts_fresh_when_the_default_library_was_deleted() {
+        // Someone deleted `%LOCALAPPDATA%\Open Gen Studio` to start over; the pointer
+        // still names it.
+        let (base, loc, local) = roaming_and_local("startup-default-gone");
+        let preferred = default_root_for(&loc, Some(&local));
+        write_pointer(&loc, Some(&preferred)).unwrap();
+        assert!(!preferred.exists());
+
+        assert_eq!(startup_data_dir(&loc, &preferred).unwrap(), preferred);
+        assert!(preferred.is_dir(), "the default library is created again");
+        assert!(read_pointer(&loc).is_none(), "the stale pointer is gone");
+        // So the first-run screens ask where to keep the library, as on a new install,
+        // and the library still resolves to the default.
+        assert!(!storage_chosen(&loc));
+        assert_eq!(resolve_with(&loc, &preferred), preferred);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn startup_starts_fresh_when_the_pointer_writes_the_default_differently() {
+        let (base, loc, local) = roaming_and_local("startup-default-spelling");
+        let preferred = default_root_for(&loc, Some(&local));
+        // A trailing separator (and, on Windows, other letter case) is the same folder.
+        let mut written = preferred.to_string_lossy().into_owned();
+        if cfg!(windows) {
+            written = written.to_uppercase();
+        }
+        written.push(std::path::MAIN_SEPARATOR);
+        write_pointer(&loc, Some(Path::new(&written))).unwrap();
+
+        assert!(startup_data_dir(&loc, &preferred).is_ok());
+        assert!(preferred.is_dir());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn startup_still_refuses_a_missing_chosen_folder_when_local_app_data_is_known() {
+        // The USB-stick case: a folder the user picked is never recreated, even though
+        // a default library folder exists elsewhere.
+        let (base, loc, local) = roaming_and_local("startup-chosen-gone");
+        let preferred = default_root_for(&loc, Some(&local));
+        let stick = base.join("E").join("library");
+        write_pointer(&loc, Some(&stick)).unwrap();
+
+        let err = startup_data_dir(&loc, &preferred).unwrap_err();
+        assert!(err.contains("can't find your library folder"), "{err}");
+        assert!(!stick.exists(), "must not create an empty library");
+        assert!(!preferred.exists());
+        assert!(
+            read_pointer(&loc).is_some(),
+            "the pointer is kept for Retry"
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn same_folder_ignores_spelling_but_not_location() {
+        let a = std::env::temp_dir().join("ogs-same").join("Library");
+        let mut trailing = a.to_string_lossy().into_owned();
+        trailing.push(std::path::MAIN_SEPARATOR);
+        assert!(same_folder(&a, Path::new(&trailing)));
+        assert!(!same_folder(&a, &a.with_file_name("Other")));
+        assert!(!same_folder(&a, a.parent().unwrap()));
+        #[cfg(windows)]
+        {
+            assert!(same_folder(
+                Path::new(r"C:\Users\x\AppData\Local\Open Gen Studio"),
+                Path::new(r"\\?\c:\users\X\AppData\Local\open gen studio\"),
+            ));
+            assert!(same_folder(
+                Path::new(r"C:\Users\x\AppData\Local\Open Gen Studio"),
+                Path::new("C:/Users/x/AppData/Local/Open Gen Studio"),
+            ));
+        }
     }
 
     #[test]
@@ -904,10 +1042,13 @@ mod tests {
         let gone = tmp("recover-gone");
         write_pointer(&loc, Some(&gone)).unwrap();
         fs::remove_dir_all(&gone).unwrap();
-        assert!(startup_data_dir(&loc).is_err());
+        assert!(startup_data_dir(&loc, &preferred_default_root(&loc)).is_err());
         let dir = use_default_data_dir(&loc).unwrap();
         assert_eq!(dir, preferred_default_root(&loc));
-        assert_eq!(startup_data_dir(&loc).unwrap(), dir);
+        assert_eq!(
+            startup_data_dir(&loc, &preferred_default_root(&loc)).unwrap(),
+            dir
+        );
         assert!(storage_chosen(&loc));
         assert!(!gone.exists());
         let _ = fs::remove_dir_all(&loc);
@@ -921,7 +1062,10 @@ mod tests {
         write_pointer(&loc, Some(&gone)).unwrap();
         fs::remove_dir_all(&gone).unwrap();
         assert_eq!(use_existing_data_dir(&loc, &moved).unwrap(), moved);
-        assert_eq!(startup_data_dir(&loc).unwrap(), moved);
+        assert_eq!(
+            startup_data_dir(&loc, &preferred_default_root(&loc)).unwrap(),
+            moved
+        );
         assert!(use_existing_data_dir(&loc, &gone).is_err());
         assert!(use_existing_data_dir(&loc, Path::new("relative")).is_err());
         let _ = fs::remove_dir_all(&loc);

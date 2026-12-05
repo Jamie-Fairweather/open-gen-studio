@@ -1,17 +1,14 @@
 "use client"
 
-import { ClipboardCopyIcon, CopyIcon, ScrollTextIcon } from "lucide-react"
+import { ClipboardCopyIcon, ScrollTextIcon } from "lucide-react"
 import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
-import { copyText } from "@/lib/clipboard"
 import {
   APP_LEGAL,
   APP_LEGAL_PRIVACY_URL,
   APP_LEGAL_TERMS_URL,
   APP_VERSION_FALLBACK,
-  CSAM_REPORT_LINKS,
   MODEL_LICENSE_NOTICES,
-  MODEL_REPORT_CONTACTS,
 } from "@/lib/legal"
 import { LicenseLine } from "@/components/catalog/license-info"
 import {
@@ -35,61 +32,6 @@ function LegalLink({ label, href }: { label: string; href: string }) {
     >
       {label}
     </button>
-  )
-}
-
-/** "Report a problem with a model": each Official model maker's contact, and where to report child abuse images. */
-function ReportModelProblem() {
-  return (
-    <section
-      className="mt-3 border-t pt-3"
-      aria-labelledby="report-model-problem"
-    >
-      <p id="report-model-problem" className="text-xs font-medium">
-        Report a problem with a model
-      </p>
-      <p className="mt-1 text-xs text-muted-foreground">
-        If an Official Blueprint made something harmful or unlawful, tell the
-        model&apos;s maker:
-      </p>
-      <ul className="mt-2 flex flex-col gap-1" aria-label="Model makers">
-        {MODEL_REPORT_CONTACTS.map((contact) => (
-          <li
-            key={contact.model}
-            className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground"
-          >
-            <span>
-              {contact.model}:{" "}
-              <span className="text-foreground select-all">
-                {contact.email}
-              </span>
-            </span>
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              aria-label={`Copy ${contact.model} report address`}
-              onClick={() => void copyText(contact.email)}
-            >
-              <CopyIcon />
-              Copy
-            </Button>
-          </li>
-        ))}
-      </ul>
-      <p className="mt-2 text-xs text-muted-foreground">
-        For other models, use the license link the Blueprint picker shows.
-      </p>
-      <p className="mt-2 text-xs text-muted-foreground">
-        If you come across sexual images of children, don&apos;t share them:
-        report them to the police or to a hotline.
-      </p>
-      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-2">
-        {CSAM_REPORT_LINKS.map((link) => (
-          <LegalLink key={link.url} label={link.label} href={link.url} />
-        ))}
-      </div>
-    </section>
   )
 }
 
@@ -188,7 +130,6 @@ export function SettingsAboutCard() {
           ))}
         </ul>
       </div>
-      <ReportModelProblem />
       {isTauri() ? (
         <div className="mt-3 flex flex-wrap gap-2">
           <Button

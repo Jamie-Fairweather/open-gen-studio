@@ -1,11 +1,13 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 
 /** Tile edge used until the grid can be measured (first paint, tests): 9rem. */
 const FALLBACK_TILE = 144
 /** Viewport height used when there is no scroll container to measure. */
 const FALLBACK_VIEWPORT = 900
+/** Grid width used until it can be measured, for a grid whose columns follow it. */
+const FALLBACK_WIDTH = 1280
 
 type VisibleRows = {
   /** First row inside the viewport (may pass the last row while a list shrinks). */
@@ -14,13 +16,21 @@ type VisibleRows = {
   last: number
   /** Measured tile edge in px. */
   tile: number
+  /** Columns the grid has at its measured width. */
+  columns: number
 }
 
 type VirtualGridOptions = {
   /** Cells in the grid. */
   count: number
-  columns: number
-  /** Gap between cells in px, both ways (match the grid's `gap-*`). */
+  /**
+   * A fixed column count. Without it, the grid fits as many `tileSize` columns as
+   * its width holds (at least one), and tiles stretch to fill the row.
+   */
+  columns?: number
+  /** Smallest tile edge in px when the columns follow the width. */
+  tileSize?: number
+  /** Gap between cells in px, both ways (match the grid's gap). */
   gap: number
   /** Rows rendered past each edge of the viewport. */
   overscan?: number
@@ -30,6 +40,8 @@ type VirtualGridOptions = {
 export type VirtualGrid = {
   /** Pass as `ref` on the full-height grid box (inside the scroll container). */
   attach: (el: HTMLDivElement | null) => void
+  /** Columns the grid has now (the fixed count, or what its width fits). */
+  columns: number
   /** First cell to render. */
   start: number
   /** Cell just past the last one to render. */
@@ -55,50 +67,88 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
   return null
 }
 
+/** Columns of at least `tile` px (plus gaps) that fit in `width`; at least one. */
+function fitColumns(width: number, tile: number, gap: number): number {
+  return Math.max(1, Math.floor((width + gap) / (tile + gap)))
+}
+
 /**
- * Window a grid of square cells (width split into `columns`, rows `gap` apart) so only
+ * Window a grid of square cells (width split into columns, rows `gap` apart) so only
  * the rows near the viewport mount. Thousands of cells cost a few dozen elements, and
- * scrolling re-renders only when the visible row range changes.
+ * scrolling re-renders only when the visible row range changes. When the column count
+ * changes (a resize, a new tile size), the first image in view stays at the top.
  */
 export function useVirtualGrid({
   count,
-  columns,
+  columns: fixedColumns,
+  tileSize = FALLBACK_TILE,
   gap,
   overscan = 4,
 }: VirtualGridOptions): VirtualGrid {
   // State, not a ref: the grid may mount later (after an empty state), and the
   // listeners must attach to that element when it does.
   const [el, setEl] = useState<HTMLDivElement | null>(null)
-  const [rows, setRows] = useState<VisibleRows>(() => ({
-    first: 0,
-    last: Math.ceil(FALLBACK_VIEWPORT / (FALLBACK_TILE + gap)),
-    tile: FALLBACK_TILE,
-  }))
+  const [rows, setRows] = useState<VisibleRows>(() => {
+    const tile = fixedColumns ? FALLBACK_TILE : tileSize
+    return {
+      first: 0,
+      last: Math.ceil(FALLBACK_VIEWPORT / (tile + gap)),
+      tile,
+      columns: fixedColumns ?? fitColumns(FALLBACK_WIDTH, tileSize, gap),
+    }
+  })
+  // The first cell in view at the last measure: kept at the top when the columns change.
+  const anchor = useRef<{ cell: number; columns: number } | null>(null)
+  // Where to scroll after the next render, to keep that cell at the top.
+  const restoreTo = useRef<{ viewport: HTMLElement; top: number } | null>(null)
+
+  useLayoutEffect(() => {
+    const restore = restoreTo.current
+    if (!restore) return
+    restoreTo.current = null
+    restore.viewport.scrollTop = restore.top
+  }, [rows])
 
   useEffect(() => {
     if (!el) return
     const viewport = scrollParent(el)
     const measure = () => {
       const width = el.clientWidth
+      const columns =
+        fixedColumns ??
+        fitColumns(width > 0 ? width : FALLBACK_WIDTH, tileSize, gap)
       const tile =
-        width > 0 ? (width - gap * (columns - 1)) / columns : FALLBACK_TILE
+        width > 0
+          ? (width - gap * (columns - 1)) / columns
+          : fixedColumns
+            ? FALLBACK_TILE
+            : tileSize
       const stride = tile + gap
       const viewHeight =
         viewport?.clientHeight || window.innerHeight || FALLBACK_VIEWPORT
-      const scrollTop = viewport?.scrollTop ?? 0
       // Grid top within the scrolled content (headers or padding may sit above it).
       const gridTop = viewport
         ? el.getBoundingClientRect().top -
           viewport.getBoundingClientRect().top +
-          scrollTop
+          viewport.scrollTop
         : 0
-      const seen = scrollTop - gridTop
+      const before = anchor.current
+      let seen = (viewport?.scrollTop ?? 0) - gridTop
+      if (viewport && before && before.columns !== columns && before.cell > 0) {
+        // Scroll there once the grid has its new height (it may grow past the old one).
+        seen = Math.floor(before.cell / columns) * stride
+        restoreTo.current = { viewport, top: gridTop + seen }
+      }
       const first = Math.max(0, Math.floor(seen / stride))
       const last = Math.max(first + 1, Math.ceil((seen + viewHeight) / stride))
+      anchor.current = { cell: first * columns, columns }
       setRows((prev) =>
-        prev.first === first && prev.last === last && prev.tile === tile
+        prev.first === first &&
+        prev.last === last &&
+        prev.tile === tile &&
+        prev.columns === columns
           ? prev
-          : { first, last, tile }
+          : { first, last, tile, columns }
       )
     }
     measure()
@@ -112,14 +162,16 @@ export function useVirtualGrid({
       viewport?.removeEventListener("scroll", measure)
       ro?.disconnect()
     }
-  }, [el, columns, gap])
+  }, [el, fixedColumns, tileSize, gap])
 
+  const { columns } = rows
   const rowCount = Math.ceil(count / columns)
   const stride = rows.tile + gap
   const startRow = Math.min(Math.max(0, rows.first - overscan), rowCount)
   const endRow = Math.min(rows.last + overscan, rowCount)
   return {
     attach: setEl,
+    columns,
     start: startRow * columns,
     end: Math.min(endRow * columns, count),
     firstVisible: Math.min(rows.first * columns, Math.max(count - 1, 0)),

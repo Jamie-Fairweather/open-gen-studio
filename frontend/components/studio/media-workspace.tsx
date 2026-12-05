@@ -11,6 +11,7 @@ import { useEffect } from "react"
 import {
   AdvancedControls,
   AdvancedPanel,
+  FullscreenGallery,
   GalleryPanel,
   ImageLightbox,
   StudioPromptBar,
@@ -20,6 +21,7 @@ import { Button } from "@/components/ui/button"
 import { SIDE_RAIL_WIDTH, SideRailHandle } from "@/components/shell"
 import { MediaStage } from "@/components/studio/media-stage"
 import { useAdvancedRailProps } from "@/components/studio/use-advanced-rail-props"
+import { useFullscreenGallery } from "@/components/studio/use-fullscreen-gallery"
 import { useGalleryRailProps } from "@/components/studio/use-gallery-rail-props"
 import { useMediaStageProps } from "@/components/studio/use-media-stage-props"
 import { useRailsFitWindow } from "@/components/studio/use-rails-fit-window"
@@ -32,7 +34,9 @@ import {
   listGalleryBlueprints,
   parseGalleryRecipe,
 } from "@/lib/host"
+import { closeAfterHandOff } from "@/lib/gallery-hand-off"
 import { imageInfo } from "@/lib/image-info"
+import type { GalleryViewProps } from "@/components/workspace/gallery-panel"
 import type { InstalledNodeProps } from "@/components/workspace/installed-node"
 
 /** What each first-use custom node's Uninstall confirm says. */
@@ -73,6 +77,85 @@ export function MediaWorkspace() {
   const imageTab = studioTab === "image"
   // Edit with no Blueprint that can: the Blueprint picker installs one.
   const openBlueprintPicker = () => gallery.setPickerOpen(true)
+  const fullscreen = useFullscreenGallery(stage.showGalleryRail)
+
+  // What both gallery views (the rail and the full-screen gallery) show and do: the
+  // same store bindings, so their filters and the image on stage match.
+  const galleryView: GalleryViewProps = {
+    title: `${stage.studioLabel} Gallery`,
+    items: tabGallery,
+    selectedId: gallery.selectedId,
+    onSelect: gallery.selectItem,
+    onDelete: gallery.onDelete,
+    onCopy: gallery.onCopy,
+    onReveal: gallery.onReveal,
+    onReusePrompt: gallery.onReusePrompt,
+    onReuseSettings: gallery.onReuseSettings,
+    onImageToPrompt: gallery.onImageToPrompt,
+    onUpscale: imageTab ? gallery.onUpscale : undefined,
+    onRemoveBackground: imageTab ? gallery.onRemoveBackground : undefined,
+    onVary: imageTab ? gallery.onVary : undefined,
+    onEdit: imageTab ? gallery.onEdit : undefined,
+    onInpaint: imageTab ? gallery.onInpaint : undefined,
+    onUseAsControl: imageTab ? gallery.onUseAsControl : undefined,
+    onInstallEditBlueprint: openBlueprintPicker,
+    imageActions,
+    onOpenViewer: () => stage.setLightboxOpen(true),
+    hasMore: gallery.hasMore,
+    total: gallery.total,
+    onLoadMore: gallery.onLoadMore,
+    filter: gallery.filter,
+    onFilterChange: gallery.onFilterChange,
+    loadBlueprints: listGalleryBlueprints,
+    category: gallery.category,
+    onFavorite: gallery.onFavorite,
+    onDeleteMany: gallery.onDeleteMany,
+    onExport: gallery.onExport,
+    onSaveAs: gallery.onSaveAs,
+    onDragOut: gallery.onDragOut,
+    showLive: stage.showLiveGhost,
+    livePreviewSrc: stage.livePreviewSrc ?? stage.pendingPreviewSrc,
+    followLive: stage.followLive,
+    onSelectLive: () => {
+      if (stage.followLive) {
+        gallery.selectItem(gallery.selectedId)
+      } else {
+        stage.enterFollowLive()
+      }
+    },
+  }
+
+  // The viewer's actions that hand the image to the studio. Opened from the
+  // full-screen gallery, they close it too, so the result is in view.
+  const viewerHandOffs = closeAfterHandOff(
+    {
+      onImageToPrompt: stageItem
+        ? () => gallery.openImageToPrompt({ imagePath: stageItem.path })
+        : undefined,
+      onVary:
+        stageItem && imageTab ? () => gallery.onVary(stageItem) : undefined,
+      onEdit:
+        stageItem && imageTab
+          ? (blueprintId?: string) => gallery.onEdit(stageItem, blueprintId)
+          : undefined,
+      onInstallEditBlueprint: openBlueprintPicker,
+      onUseAsControl:
+        stageItem && imageTab
+          ? () => gallery.onUseAsControl(stageItem)
+          : undefined,
+      onInpaint:
+        stageItem && imageTab ? () => gallery.onInpaint(stageItem) : undefined,
+      onReusePrompt:
+        stageItem && stageRecipe?.prompt
+          ? () => gallery.onReusePrompt(stageItem)
+          : undefined,
+      onReuseSettings:
+        stageItem && stageRecipe
+          ? () => gallery.onReuseSettings(stageItem)
+          : undefined,
+    },
+    () => fullscreen.setOpen(false)
+  )
 
   // The ControlNet and style panels offer Uninstall for the nodes they installed:
   // list them once (they reload on `custom-nodes://updated`).
@@ -311,6 +394,13 @@ export function MediaWorkspace() {
 
       {stage.showGalleryRail ? (
         <>
+          <FullscreenGallery
+            {...galleryView}
+            open={fullscreen.open}
+            onOpenChange={fullscreen.setOpen}
+            tileSize={fullscreen.tileSize}
+            onTileSizeChange={fullscreen.setTileSize}
+          />
           <SideRailHandle
             side="right"
             open={gallery.open}
@@ -329,56 +419,16 @@ export function MediaWorkspace() {
           </SideRailHandle>
 
           <GalleryPanel
+            {...galleryView}
             open={gallery.open}
-            title={`${stage.studioLabel} Gallery`}
-            items={tabGallery}
-            selectedId={gallery.selectedId}
-            onSelect={gallery.selectItem}
-            onDelete={gallery.onDelete}
-            onCopy={gallery.onCopy}
-            onReveal={gallery.onReveal}
-            onReusePrompt={gallery.onReusePrompt}
-            onReuseSettings={gallery.onReuseSettings}
-            onImageToPrompt={gallery.onImageToPrompt}
-            onUpscale={imageTab ? gallery.onUpscale : undefined}
-            onRemoveBackground={
-              imageTab ? gallery.onRemoveBackground : undefined
-            }
-            onVary={imageTab ? gallery.onVary : undefined}
-            onEdit={imageTab ? gallery.onEdit : undefined}
-            onInpaint={imageTab ? gallery.onInpaint : undefined}
-            onUseAsControl={imageTab ? gallery.onUseAsControl : undefined}
-            onInstallEditBlueprint={openBlueprintPicker}
-            imageActions={imageActions}
-            onOpenViewer={() => stage.setLightboxOpen(true)}
-            hasMore={gallery.hasMore}
-            total={gallery.total}
-            onLoadMore={gallery.onLoadMore}
-            filter={gallery.filter}
-            onFilterChange={gallery.onFilterChange}
-            loadBlueprints={listGalleryBlueprints}
-            category={gallery.category}
-            onFavorite={gallery.onFavorite}
-            onDeleteMany={gallery.onDeleteMany}
-            onExport={gallery.onExport}
-            onSaveAs={gallery.onSaveAs}
-            onDragOut={gallery.onDragOut}
-            showLive={stage.showLiveGhost}
-            livePreviewSrc={stage.livePreviewSrc ?? stage.pendingPreviewSrc}
-            followLive={stage.followLive}
-            onSelectLive={() => {
-              if (stage.followLive) {
-                gallery.selectItem(gallery.selectedId)
-              } else {
-                stage.enterFollowLive()
-              }
-            }}
+            onOpenFullscreen={() => fullscreen.setOpen(true)}
           />
         </>
       ) : null}
 
       {stage.stageSrc ? (
         <ImageLightbox
+          {...viewerHandOffs}
           viewKey={stage.lightboxKey}
           open={stage.lightboxOpen}
           onOpenChange={stage.setLightboxOpen}
@@ -392,11 +442,6 @@ export function MediaWorkspace() {
           onDelete={
             stageItem ? () => stage.deleteGalleryItem(stageItem.id) : undefined
           }
-          onImageToPrompt={
-            stageItem
-              ? () => gallery.openImageToPrompt({ imagePath: stageItem.path })
-              : undefined
-          }
           onUpscale={
             stageItem && imageTab
               ? () => gallery.onUpscale(stageItem)
@@ -408,25 +453,6 @@ export function MediaWorkspace() {
                   // The store shows its own failure.
                   gallery.onRemoveBackground(stageItem).catch(() => {})
                 }
-              : undefined
-          }
-          onVary={
-            stageItem && imageTab ? () => gallery.onVary(stageItem) : undefined
-          }
-          onEdit={
-            stageItem && imageTab
-              ? (blueprintId) => gallery.onEdit(stageItem, blueprintId)
-              : undefined
-          }
-          onInstallEditBlueprint={openBlueprintPicker}
-          onUseAsControl={
-            stageItem && imageTab
-              ? () => gallery.onUseAsControl(stageItem)
-              : undefined
-          }
-          onInpaint={
-            stageItem && imageTab
-              ? () => gallery.onInpaint(stageItem)
               : undefined
           }
           imageActions={imageActions}
@@ -459,16 +485,6 @@ export function MediaWorkspace() {
           onShowSource={(id) => {
             gallery.onShowSource(id).catch(() => {})
           }}
-          onReusePrompt={
-            stageItem && stageRecipe?.prompt
-              ? () => gallery.onReusePrompt(stageItem)
-              : undefined
-          }
-          onReuseSettings={
-            stageItem && stageRecipe
-              ? () => gallery.onReuseSettings(stageItem)
-              : undefined
-          }
         />
       ) : null}
     </>

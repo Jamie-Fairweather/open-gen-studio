@@ -188,6 +188,35 @@ describe("GalleryPanel virtualisation", () => {
   })
 })
 
+describe("GalleryPanel title row", () => {
+  it("opens the full-screen gallery from the button before the title; Reveal stays after it", async () => {
+    const onOpenFullscreen = vi.fn()
+    render(panel(rows(3), { onOpenFullscreen }))
+    const open = screen.getByRole("button", {
+      name: "Open full-screen gallery",
+    })
+    expect(open).toHaveAttribute("aria-keyshortcuts", "Control+Shift+G")
+    const title = screen.getByText("Gallery • 3")
+    const reveal = screen.getByRole("button", { name: "Reveal in Explorer" })
+    // Reading order: open, title, reveal.
+    expect(
+      open.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+    expect(
+      title.compareDocumentPosition(reveal) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+    await userEvent.click(open)
+    expect(onOpenFullscreen).toHaveBeenCalledTimes(1)
+  })
+
+  it("has no full-screen button when nothing opens one", () => {
+    render(panel(rows(3)))
+    expect(
+      screen.queryByRole("button", { name: "Open full-screen gallery" })
+    ).toBeNull()
+  })
+})
+
 /** The main (select) button of every rendered tile, in grid order. */
 function tileButtons(container: HTMLElement) {
   return Array.from(

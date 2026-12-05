@@ -25,6 +25,7 @@ import {
   type GalleryView,
 } from "@/lib/gallery-filter"
 import type { GalleryBlueprint, MediaCategory } from "@/lib/host"
+import { cn } from "@/lib/utils"
 
 /** How long typing pauses before the search runs. */
 export const SEARCH_DEBOUNCE_MS = 250
@@ -43,6 +44,11 @@ export type GalleryToolbarProps = {
   category?: MediaCategory
   /** Extra control after the search box (e.g. the rail's Select button). */
   trailing?: ReactNode
+  /**
+   * `stacked` (the rail): search on one row, the Blueprint and date filters under it.
+   * `inline` (full screen): both groups side by side, wrapping when the window is narrow.
+   */
+  layout?: "stacked" | "inline"
 }
 
 /**
@@ -55,7 +61,9 @@ export function GalleryToolbar({
   loadBlueprints,
   category,
   trailing,
+  layout = "stacked",
 }: GalleryToolbarProps) {
+  const inline = layout === "inline"
   const query = filter.query ?? ""
   const [text, setText] = useState(query)
   // The search changed from outside (e.g. Clear filters): show it, or the pending
@@ -109,8 +117,20 @@ export function GalleryToolbar({
   const filtered = isGalleryFiltered(filter)
 
   return (
-    <div className="flex shrink-0 flex-col gap-2 px-3 pb-3">
-      <div className="flex min-w-0 items-center gap-1.5">
+    <div
+      className={cn(
+        "flex shrink-0 gap-2",
+        inline
+          ? "flex-wrap items-center px-4 py-3 sm:px-6"
+          : "flex-col px-3 pb-3"
+      )}
+    >
+      <div
+        className={cn(
+          "flex min-w-0 items-center gap-1.5",
+          inline && "max-w-xl min-w-64 flex-[2_1_20rem]"
+        )}
+      >
         <InputGroup className="min-w-0 flex-1">
           <InputGroupAddon>
             <SearchIcon aria-hidden />
@@ -163,7 +183,12 @@ export function GalleryToolbar({
         {trailing}
       </div>
 
-      <div className="flex min-w-0 items-center gap-1.5">
+      <div
+        className={cn(
+          "flex min-w-0 items-center gap-1.5",
+          inline && "max-w-md min-w-64 flex-[1_1_16rem]"
+        )}
+      >
         <Select
           items={blueprintOptions}
           value={blueprintValue}
@@ -215,7 +240,12 @@ export function GalleryToolbar({
       </div>
 
       {filtered ? (
-        <div className="flex items-center justify-between text-xs text-muted-foreground">
+        <div
+          className={cn(
+            "flex items-center text-xs text-muted-foreground",
+            inline ? "gap-3" : "justify-between"
+          )}
+        >
           <span>Showing matching images</span>
           <Button
             type="button"

@@ -91,7 +91,11 @@ import {
   tryMarkStartupHydrated,
 } from "./startup-hydrate"
 import { useStudioStore } from "@/components/studio/store"
-import { SETTING_STUDIO_SESSION, SETTING_GPU_VENDOR } from "../slices/helpers"
+import {
+  SETTING_STUDIO_SESSION,
+  SETTING_GPU_VENDOR,
+  SETTING_SELECTED_BLUEPRINT,
+} from "../slices/helpers"
 import {
   makeBlueprint,
   makeBlueprintDetail,
@@ -1077,6 +1081,52 @@ describe("startup session hand-off", () => {
     await runStartupLoad(router)
     expect(blueprintSession.pendingSession).toBeNull()
     expect(useStudioStore.getState().startupHydrated).toBe(true)
+  })
+
+  it("moves a saved retired Blueprint to its successor, says so, and never leaves a stray rejection", async () => {
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => unhandled.push(reason)
+    process.on("unhandledRejection", onUnhandled)
+    try {
+      const klein = makeBlueprint({
+        id: "flux2-klein-4b",
+        name: "FLUX.2 klein 4B",
+        category: "image",
+        modelCount: 1,
+        modelsReady: 1,
+      })
+      host.listBlueprints.mockResolvedValue([imageBp, klein])
+      host.getBlueprint.mockImplementation(async (id: string) => {
+        if (id === "flux-schnell")
+          throw new Error("Blueprint not found: flux-schnell")
+        return seedDetail(id)
+      })
+      host.listSettings.mockResolvedValueOnce({
+        [SETTING_SELECTED_BLUEPRINT]: "flux-schnell",
+      })
+      useStudioStore.setState({ selectedId: null })
+      blueprintSession.detailPrefetch = null
+      vi.mocked(notifyInfo).mockClear()
+
+      await runStartupLoad(router)
+
+      expect(useStudioStore.getState().selectedId).toBe("flux2-klein-4b")
+      expect(blueprintSession.preferredBlueprintId).toBe("flux2-klein-4b")
+      expect(host.setSetting).toHaveBeenCalledWith(
+        SETTING_SELECTED_BLUEPRINT,
+        "flux2-klein-4b"
+      )
+      expect(notifyInfo).toHaveBeenCalledWith(
+        "Flux.1 Schnell isn't available any more",
+        "It was removed in an update, so FLUX.2 klein 4B is selected instead.",
+        "blueprint-retired"
+      )
+      // Let any rejected prefetch settle before checking nothing went unhandled.
+      await new Promise((r) => setTimeout(r, 0))
+      expect(unhandled).toEqual([])
+    } finally {
+      process.off("unhandledRejection", onUnhandled)
+    }
   })
 
   it("finds a saved image that is older than the first gallery page", async () => {

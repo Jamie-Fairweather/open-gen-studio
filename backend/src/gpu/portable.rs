@@ -59,11 +59,29 @@ const NVIDIA_INT8_MIN_COMPUTE_CAP: f32 = 7.5;
 /// SeedVR2's): setup picks NVIDIA, and its main card is an RTX 20-series or newer. False on
 /// AMD, Intel, CPU, an older card, or one whose compute capability is unknown.
 pub fn runs_int8_weights(gpu: &GpuInfo) -> bool {
-    gpu.vendor == Some(GpuVendor::Nvidia)
-        && primary_adapter(&gpu.adapters, GpuVendor::Nvidia)
-            .and_then(|a| a.compute_cap.as_deref())
-            .and_then(parse_f32)
-            .is_some_and(|cap| cap >= NVIDIA_INT8_MIN_COMPUTE_CAP)
+    runtime_nvidia_compute_cap(gpu).is_some_and(|cap| cap >= NVIDIA_INT8_MIN_COMPUTE_CAP)
+}
+
+/// Lowest compute capability with hardware fp4 (Blackwell: RTX 50-series).
+const NVIDIA_FP4_MIN_COMPUTE_CAP: f32 = 10.0;
+
+/// True when this machine runs ComfyUI on an NVIDIA card with hardware fp4, the only cards
+/// where nvfp4 weights are worth having: setup picks NVIDIA, and its main card is a
+/// Blackwell card (RTX 50-series). False everywhere [`runs_int8_weights`] is, and on RTX 20
+/// to 40-series cards.
+pub fn runs_fp4_weights(gpu: &GpuInfo) -> bool {
+    runtime_nvidia_compute_cap(gpu).is_some_and(|cap| cap >= NVIDIA_FP4_MIN_COMPUTE_CAP)
+}
+
+/// The compute capability of the NVIDIA card ComfyUI runs on, or `None` when setup picks
+/// another vendor (or none) or the capability is unknown.
+fn runtime_nvidia_compute_cap(gpu: &GpuInfo) -> Option<f32> {
+    if gpu.vendor != Some(GpuVendor::Nvidia) {
+        return None;
+    }
+    primary_adapter(&gpu.adapters, GpuVendor::Nvidia)
+        .and_then(|a| a.compute_cap.as_deref())
+        .and_then(parse_f32)
 }
 
 /// NVIDIA build for the primary NVIDIA card, or `None` when no NVIDIA card was detected.
@@ -356,6 +374,18 @@ mod tests {
         assert!(!runs_int8_weights(&mixed));
         mixed.vendor = Some(GpuVendor::Nvidia);
         assert!(runs_int8_weights(&mixed));
+    }
+
+    #[test]
+    fn fp4_weights_run_on_rtx_50_series_only() {
+        let rtx = |cap: &str| info_with(vec![nvidia("RTX", Some("16303 MiB"), cap, "13.0")]);
+        assert!(runs_fp4_weights(&rtx("12.0")), "RTX 50-series");
+        assert!(!runs_fp4_weights(&rtx("8.9")), "RTX 40-series");
+        assert!(!runs_fp4_weights(&rtx("7.5")), "RTX 20-series");
+        assert!(!runs_fp4_weights(&info_with(Vec::new())), "CPU");
+        let mut on_amd = rtx("12.0");
+        on_amd.vendor = Some(GpuVendor::Amd);
+        assert!(!runs_fp4_weights(&on_amd), "setup runs on another vendor");
     }
 
     #[test]

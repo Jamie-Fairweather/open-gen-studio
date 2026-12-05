@@ -164,6 +164,7 @@ mod tests {
             gated: false,
             role: role.into(),
             acceptance: None,
+            alternatives: Vec::new(),
         }
     }
 

@@ -20,6 +20,7 @@ import {
 import {
   SETTING_EXPORT_PARAMETERS,
   SETTING_NOTIFY_WHEN_DONE,
+  SETTING_SMALLER_MODEL_FILES,
 } from "@/lib/setting-keys"
 
 const host = vi.hoisted(() => ({
@@ -526,6 +527,28 @@ describe("SettingsPanel", () => {
     unmount()
 
     host.listSettings.mockResolvedValue({ [SETTING_EXPORT_PARAMETERS]: "0" })
+    render(<SettingsPanel {...props()} />)
+    const reread = await screen.findByRole("switch", { name })
+    await waitFor(() => expect(reread).not.toBeChecked())
+  })
+
+  it("turns smaller model files off and reads it back", async () => {
+    const user = userEvent.setup()
+    host.isTauri.mockReturnValue(true)
+    const name = "Smaller model files for my GPU"
+    const { unmount } = render(<SettingsPanel {...props()} />)
+    const toggle = await screen.findByRole("switch", { name })
+    await waitFor(() => expect(toggle).toBeEnabled())
+    expect(toggle).toBeChecked()
+    await user.click(toggle)
+    expect(host.setSetting).toHaveBeenCalledWith(
+      SETTING_SMALLER_MODEL_FILES,
+      "0"
+    )
+    await waitFor(() => expect(toggle).not.toBeChecked())
+    unmount()
+
+    host.listSettings.mockResolvedValue({ [SETTING_SMALLER_MODEL_FILES]: "0" })
     render(<SettingsPanel {...props()} />)
     const reread = await screen.findByRole("switch", { name })
     await waitFor(() => expect(reread).not.toBeChecked())

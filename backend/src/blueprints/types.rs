@@ -320,13 +320,14 @@ pub(crate) struct ManifestFile {
 }
 
 impl ManifestFile {
-    /// Forget what only Official manifests may set: the license and each model's
-    /// acceptance gate. Called on every Blueprint the user adds, so one that copies these
+    /// Forget what only Official manifests may set: the license, and each model's
+    /// acceptance gate and smaller alternatives. Called on every Blueprint the user adds, so one that copies these
     /// fields behaves exactly like one without them.
     pub(crate) fn drop_official_only(&mut self) {
         self.license = None;
         for model in &mut self.models {
             model.acceptance = None;
+            model.alternatives.clear();
         }
     }
 }
@@ -354,6 +355,13 @@ pub struct ModelEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[specta(skip)]
     pub acceptance: Option<LicenseAcceptance>,
+    /// Official only: smaller copies of this file that some cards run well (int8, nvfp4).
+    /// One file is picked per machine when the manifest is loaded (`choice::choose_files`);
+    /// the others stay listed here so Uninstall still finds them. Not part of the Blueprint
+    /// Creator (left out of its IPC type), and dropped from every Blueprint the user adds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[specta(skip)]
+    pub alternatives: Vec<ModelAlternative>,
 }
 
 impl ModelEntry {
@@ -375,6 +383,64 @@ impl ModelEntry {
                     .starts_with(&format!("https://huggingface.co/{}/", a.check_repo.trim()))
             })
     }
+
+    /// This entry pointed at `alternative`'s file: same role, folder and license gate, no
+    /// alternatives of its own.
+    pub(crate) fn with_file(&self, alternative: &ModelAlternative) -> ModelEntry {
+        ModelEntry {
+            filename: alternative.filename.clone(),
+            url: alternative.url.clone(),
+            sha256: alternative.sha256.clone(),
+            gated: self.gated,
+            role: self.role.clone(),
+            path: self.path.clone(),
+            acceptance: self.acceptance.clone(),
+            alternatives: Vec::new(),
+        }
+    }
+
+    /// The entry's own file and then each alternative's, each as a plain entry: every file
+    /// this model slot may have downloaded.
+    pub(crate) fn every_file(&self) -> impl Iterator<Item = ModelEntry> + '_ {
+        std::iter::once(ModelEntry {
+            alternatives: Vec::new(),
+            ..self.clone()
+        })
+        .chain(self.alternatives.iter().map(|alt| self.with_file(alt)))
+    }
+}
+
+/// The hardware a model file needs to run well. Ordered: each tier also runs every file
+/// the tiers before it run.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FileNeeds {
+    /// Any card ComfyUI runs on: the standard bf16 / fp8 files.
+    #[default]
+    Any,
+    /// An NVIDIA RTX 20-series card or newer (compute capability 7.5+): int8 weights and
+    /// the fp8 "mixed" text encoders. int8 doesn't run on the CPU and has open bugs on AMD.
+    NvidiaRtx20,
+    /// An NVIDIA RTX 50-series card (Blackwell): nvfp4 and fp4 "mixed" weights.
+    NvidiaRtx50,
+}
+
+/// A smaller copy of a Blueprint model file that only some cards run well (Official
+/// manifests only, `models[].alternatives`). It goes in the same folder under the same role
+/// as the entry it belongs to, and must use its own filename: a file other Blueprints share
+/// keeps its one source.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelAlternative {
+    /// File name in the entry's folder.
+    pub filename: String,
+    /// Download link (a Hugging Face link names a commit).
+    pub url: String,
+    /// SHA-256 of the file `url` serves.
+    #[serde(default)]
+    pub sha256: Option<String>,
+    /// The cards this file is picked for.
+    pub needs: FileNeeds,
 }
 
 /// A ComfyUI custom node an Official Blueprint needs: `repo` cloned into

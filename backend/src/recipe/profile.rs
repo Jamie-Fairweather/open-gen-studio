@@ -219,8 +219,15 @@ const fn unet(role: &'static str, label: &'static str, url: &'static str) -> Arc
 }
 
 const FLUX_AE: &str = "https://huggingface.co/Comfy-Org/Lumina-Image-2/resolve/5b072540ef86570fecb8249c505f23d5bdeb88cd/split_files/vae/ae.safetensors";
+/// The full Flux.2 VAE that Flux.2 [klein] and Ideogram 4 share: one source for one file.
 const FLUX2_VAE: &str =
     "https://huggingface.co/Comfy-Org/Flux-2-Dev/resolve/9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7/split_files/vae/flux2-vae.safetensors";
+/// Black Forest Labs' Flux.2 VAE with its full encoder and a small decoder (Apache-2.0,
+/// 0.25 GB), which the official `image_flux2` template loads: it decodes about 1.4x faster
+/// in about 1.4x less VRAM, with almost identical pictures. The full encoder keeps Edit's
+/// `VAEEncode` as it was. Flux.2 Dev's stock VAE.
+const FLUX2_SMALL_DECODER_VAE: &str =
+    "https://huggingface.co/black-forest-labs/FLUX.2-small-decoder/resolve/a3efc24f613ef42d9428af62fdbd6f5fd8856c4a/full_encoder_small_decoder.safetensors";
 /// The Qwen 3 4B text encoder Z-Image and Flux.2 [klein] share: one source for one file.
 const QWEN3_4B: &str = "https://huggingface.co/Comfy-Org/Z-Image-Turbo/resolve/6fc90a3b1b653e935a0d175e260736de25b84df5/split_files/text_encoders/qwen_3_4b.safetensors";
 const QWEN_VAE: &str = "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/vae/qwen_image_vae.safetensors";
@@ -257,8 +264,9 @@ const FLUX_VARIANTS: &[ArchVariant] = &[ArchVariant {
 
 /// Flux.2 [klein] 4B: step-distilled without a guidance input, sampled through a
 /// `CFGGuider` at CFG 1 in four steps (the distilled subgraph of the official
-/// `image_flux2_klein_text_to_image` template). Same graph and VAE as Flux.2 Dev, but
-/// Z-Image's Qwen 3 4B text encoder, and Dev's LoRAs don't fit it.
+/// `image_flux2_klein_text_to_image` template). Same graph as Flux.2 Dev, but Z-Image's
+/// Qwen 3 4B text encoder and the full Flux.2 VAE (Ideogram 4's), and Dev's LoRAs don't fit
+/// it.
 const FLUX2_VARIANTS: &[ArchVariant] = &[ArchVariant {
     key: "flux2Variant",
     value: "klein",
@@ -269,7 +277,7 @@ const FLUX2_VARIANTS: &[ArchVariant] = &[ArchVariant {
     slots: Some(const { &[
         UNET,
         text_encoder("clip", "Text encoder (shared with Z-Image)", QWEN3_4B),
-        vae("VAE (shared with Flux.2 Dev)", FLUX2_VAE),
+        vae("VAE (shared with Ideogram 4)", FLUX2_VAE),
     ] }),
     capabilities: Some(ArchCapabilities {
         negative: false,
@@ -367,7 +375,7 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
                     "Text encoder",
                     "https://huggingface.co/Comfy-Org/Flux-2-Dev/resolve/9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7/split_files/text_encoders/mistral_3_small_flux2_bf16.safetensors",
                 ),
-                vae("VAE", FLUX2_VAE),
+                vae("VAE", FLUX2_SMALL_DECODER_VAE),
             ] },
             capabilities: LORAS_ONLY,
             edit: Some(EditMethod::ReferenceLatent),
@@ -398,9 +406,9 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
                     "Text encoder",
                     "https://huggingface.co/Comfy-Org/Ideogram-4/resolve/2aa6c75ce6d5fabded0ca4d0f76abbfaf8edc87d/text_encoders/qwen3vl_8b_fp8_scaled.safetensors",
                 ),
-                // Same bytes as Flux.2's: not Ideogram-4's similarly named file, which
-                // has another size and hash and would overwrite (and break) Flux.2's.
-                vae("VAE (shared with Flux.2)", FLUX2_VAE),
+                // Same bytes as Flux.2 [klein]'s: not Ideogram-4's similarly named file,
+                // which has another size and hash and would overwrite (and break) klein's.
+                vae("VAE (shared with Flux.2 [klein])", FLUX2_VAE),
             ] },
             capabilities: LORAS_ONLY,
             prompt_target: PromptTarget::Ideogram,
@@ -767,7 +775,8 @@ mod tests {
                 loras: false
             })
         );
-        // Z-Image's text encoder and Flux.2 Dev's VAE, from the very same links.
+        // Z-Image's text encoder and Ideogram 4's full Flux.2 VAE, from the very same links
+        // (Flux.2 Dev itself decodes with the small decoder).
         let slots = klein.slots.expect("klein slots");
         let url = |slots: &[ArchModelSlot], role: &str| {
             slots
@@ -780,7 +789,12 @@ mod tests {
         assert_eq!(url(slots, "clip"), Some(QWEN3_4B));
         assert_eq!(
             url(slots, "vae"),
-            url(arch_profile(RecipeArch::Flux2).slots, "vae")
+            url(arch_profile(RecipeArch::Ideogram4).slots, "vae")
+        );
+        assert_eq!(url(slots, "vae"), Some(FLUX2_VAE));
+        assert_eq!(
+            url(arch_profile(RecipeArch::Flux2).slots, "vae"),
+            Some(FLUX2_SMALL_DECODER_VAE)
         );
         assert!(manifest_variant(&manifest("flux2", json!({})), RecipeArch::Flux2).is_none());
         // The key means nothing outside Flux.2.

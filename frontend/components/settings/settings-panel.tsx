@@ -48,6 +48,7 @@ import {
 import {
   SETTING_EXPORT_PARAMETERS,
   SETTING_NOTIFY_WHEN_DONE,
+  SETTING_SMALLER_MODEL_FILES,
 } from "@/lib/setting-keys"
 
 type SettingsPanelProps = {
@@ -150,6 +151,9 @@ export function SettingsPanel({
   // On until the user turns it off (no row reads as on).
   const [exportParameters, setExportParameters] = useState(true)
   const [exportParametersSaving, setExportParametersSaving] = useState(false)
+  // On until the user turns it off (no row reads as on).
+  const [smallerModelFiles, setSmallerModelFiles] = useState(true)
+  const [smallerModelFilesSaving, setSmallerModelFilesSaving] = useState(false)
 
   // Re-read when ComfyUI starts or stops: "still running the old options" depends on it.
   // Also after a GPU vendor change, which forgets the chosen card in Rust: a stale copy
@@ -188,6 +192,7 @@ export function SettingsPanel({
         setNvidiaOverride(ov === "modern" || ov === "cu126" ? ov : "")
         setNotifyWhenDone(settings[SETTING_NOTIFY_WHEN_DONE] !== "0")
         setExportParameters(settings[SETTING_EXPORT_PARAMETERS] !== "0")
+        setSmallerModelFiles(settings[SETTING_SMALLER_MODEL_FILES] !== "0")
         setSettingsLoaded(true)
       })
       .catch(() => {
@@ -263,6 +268,20 @@ export function SettingsPanel({
     }
   }
 
+  // Rust sends `blueprints://updated` after this one, so the Blueprint list shows the files
+  // (and download sizes) the new choice picks.
+  async function saveSmallerModelFiles(next: boolean) {
+    setSmallerModelFilesSaving(true)
+    try {
+      await setSetting(SETTING_SMALLER_MODEL_FILES, next ? "1" : "0")
+      setSmallerModelFiles(next)
+    } catch (e) {
+      notifyHostError(e, "Couldn't save the model files setting")
+    } finally {
+      setSmallerModelFilesSaving(false)
+    }
+  }
+
   return (
     <>
       <StudioPanel>
@@ -284,6 +303,13 @@ export function SettingsPanel({
             onSaveNvidiaOverride={(next) => void saveNvidiaOverride(next)}
           />
           <SettingsModelsCard onBrowseModels={onBrowseModels} />
+          <SettingsSwitchCard
+            title="Smaller model files for my GPU"
+            description="On NVIDIA RTX 20-series cards and newer, some Blueprints download smaller versions of their model files (int8, and nvfp4 on RTX 50-series), which take less disk space and memory. Turn this off to always get the standard files. AMD and Intel cards always get the standard files, and files you already installed keep being used."
+            enabled={smallerModelFiles}
+            saving={smallerModelFilesSaving || (isTauri() && !settingsLoaded)}
+            onChange={(next) => void saveSmallerModelFiles(next)}
+          />
           <SettingsStorageCard
             onUploadsCleaned={onToolUploadsCleaned}
             onExtraUninstalled={onExtraUninstalled}

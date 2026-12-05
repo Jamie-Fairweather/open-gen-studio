@@ -130,6 +130,41 @@ describe("pinManifest", () => {
     expect(downloadEntries(out)).toHaveLength(1)
   })
 
+  it("pins a model's smaller alternatives, in the model's folder", async () => {
+    const blueprint = {
+      id: "z",
+      models: [
+        {
+          filename: "z_bf16.safetensors",
+          path: "diffusion_models",
+          url: "https://x/bf16",
+          sha256: B,
+          alternatives: [
+            {
+              filename: "z_int8.safetensors",
+              url: "https://x/int8",
+              needs: "nvidiaRtx20",
+            },
+          ],
+        },
+      ],
+    }
+    const lookup = vi.fn(serving(A))
+    const { manifest: out, changed } = await pinManifest(blueprint, lookup)
+    expect(changed).toEqual(["https://x/int8"])
+    expect(out.models[0].sha256).toBe(B)
+    expect(out.models[0].alternatives[0]).toEqual({
+      filename: "z_int8.safetensors",
+      url: "https://x/int8",
+      sha256: A,
+      needs: "nvidiaRtx20",
+    })
+    expect(downloadEntries(out).map((e) => `${e.path}/${e.filename}`)).toEqual([
+      "diffusion_models/z_bf16.safetensors",
+      "diffusion_models/z_int8.safetensors",
+    ])
+  })
+
   describe("Hugging Face links", () => {
     const branch =
       "https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/vae/flux2-vae.safetensors"

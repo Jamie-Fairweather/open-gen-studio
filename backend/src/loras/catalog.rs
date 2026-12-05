@@ -715,6 +715,34 @@ mod tests {
     }
 
     #[test]
+    fn qwen_edit_lightning_is_lightx2vs_4_step_lora_for_edit_2511() {
+        // A Blueprint can't bundle a LoRA, so Qwen Image Edit 2511's 4-step option ships as
+        // this pack: the file the official template loads, on the qwen-image arch, and a
+        // description that says which model it is for and how to set it up.
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../content/loras");
+        let m = read_manifest(&root.join("qwen-edit-lightning"), "qwen-edit-lightning").unwrap();
+        assert_eq!(m.variants.len(), 1);
+        let v = variant_for_arch(&m, "qwen-image").unwrap();
+        assert_eq!(
+            v.filename,
+            "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
+        );
+        assert_eq!(v.path, "loras");
+        assert!(
+            v.url.starts_with(
+                "https://huggingface.co/lightx2v/Qwen-Image-Edit-2511-Lightning/resolve/"
+            ) && v.url.ends_with(&format!("/{}", v.filename)),
+            "{}",
+            v.url
+        );
+        assert!(v.sha256.as_deref().unwrap().starts_with("22226e8d"));
+        assert_eq!(m.default_strength, 1.0);
+        for words in ["Edit 2511", "4 steps", "CFG to 1"] {
+            assert!(m.description.contains(words), "{words}: {}", m.description);
+        }
+    }
+
+    #[test]
     fn ids_are_single_safe_folder_names() {
         for ok in ["detail-boost", "Mixed_Case", "v1.5"] {
             assert!(validate_id(ok).is_ok(), "{ok}");

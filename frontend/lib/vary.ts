@@ -76,19 +76,24 @@ export const VARY_MODE_LABEL: Record<VaryMode, string> = {
 }
 
 /**
- * Whether an `arch` Blueprint can edit a picture from the prompt's words (Edit
- * mode): from the Rust profile table, the same fact the compiler checks. An
- * unknown arch can't.
+ * Whether an `arch` Blueprint of `flowType` can edit a picture from the prompt's
+ * words (Edit mode): from the Rust profile table, the same facts the compiler
+ * checks. An unknown arch can't, and on an arch that edits only with a model
+ * trained to (`editNeedsEditFlow`, Qwen Image) only an `edit` Blueprint can.
  */
-export function editSupported(arch: string | null | undefined): boolean {
-  return Boolean(
-    arch && isRecipeArch(arch) && RECIPE_ARCH_PROFILES[arch].edit !== null
-  )
+export function editSupported(
+  arch: string | null | undefined,
+  flowType?: string | null
+): boolean {
+  if (!arch || !isRecipeArch(arch)) return false
+  const profile = RECIPE_ARCH_PROFILES[arch]
+  if (profile.edit === null) return false
+  return !profile.editNeedsEditFlow || flowType?.trim() === "edit"
 }
 
 /**
  * Whether a Generate on an `arch` Blueprint of `flowType` edits its start image:
- * Edit mode is on (or the Blueprint only edits) and the arch can edit.
+ * Edit mode is on (or the Blueprint only edits) and the Blueprint can edit.
  */
 export function editsStartImage(input: {
   editMode?: boolean
@@ -96,7 +101,7 @@ export function editsStartImage(input: {
   flowType?: string | null
 }): boolean {
   return (
-    editSupported(input.activeArch) &&
+    editSupported(input.activeArch, input.flowType) &&
     (input.editMode === true || input.flowType?.trim() === "edit")
   )
 }
@@ -146,7 +151,7 @@ export function formatVaryStrength(value: number): string {
  * no start image, or a tab other than Image (video and audio can't vary yet).
  * Its mask and outpaint go only to a Blueprint whose arch can inpaint; on any
  * other the whole image is varied, as the prompt bar says. In Edit mode on a
- * Blueprint whose arch edits (`editsStartImage`), the image is sent to edit,
+ * Blueprint that can edit (`editsStartImage`), the image is sent to edit,
  * with no strength, mask or outpaint: the prompt says what changes.
  */
 export function varyRequest(input: {

@@ -177,11 +177,15 @@ export function selectActiveArch(s: StudioStore): string | null {
 }
 
 /**
- * Whether the Studio offers Edit mode: an Image Blueprint whose arch can edit a
- * picture from the prompt's words (`RECIPE_ARCH_PROFILES[arch].edit`).
+ * Whether the Studio offers Edit mode: an Image Blueprint that can edit a
+ * picture from the prompt's words (`editSupported`: its arch edits, and on
+ * Qwen Image it is a Blueprint made to edit).
  */
 export function selectCanEdit(s: StudioStore): boolean {
-  return s.studioTab === "image" && editSupported(selectActiveArch(s))
+  return (
+    s.studioTab === "image" &&
+    editSupported(selectActiveArch(s), selectActiveDetail(s)?.flowType)
+  )
 }
 
 /**

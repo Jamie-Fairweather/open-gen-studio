@@ -77,6 +77,21 @@ fn corpus_ids() -> Vec<String> {
     shipped_ids().into_iter().chain(mine_ids()).collect()
 }
 
+/// Whether `manifest` only edits (`flowType` `edit`, such as Qwen Image Edit 2511): every
+/// job it runs edits a picture, so it never varies, repaints or takes a ControlNet image.
+fn edits_only(manifest: &ManifestFile) -> bool {
+    manifest.flow_type.trim() == "edit"
+}
+
+/// The corpus Blueprints that can vary, repaint and take a ControlNet image: all but the
+/// ones that only edit ([`edits_only`]), whose edit tests are their own.
+fn varying_ids() -> Vec<String> {
+    corpus_ids()
+        .into_iter()
+        .filter(|id| !edits_only(&load(id)))
+        .collect()
+}
+
 /// Load a shipped (or user-made test) manifest with the same check the app uses.
 fn load(id: &str) -> ManifestFile {
     let shipped = blueprints_root().join(id);
@@ -88,8 +103,21 @@ fn load(id: &str) -> ManifestFile {
     read_manifest(&dir, id).unwrap_or_else(|e| panic!("{id}: {e}"))
 }
 
-/// What the Studio sends for a Blueprint it just opened: every control's default.
+/// What the Studio sends for a Blueprint it just opened: every control's default, and for a
+/// Blueprint that only edits ([`edits_only`]) the picture it edits, staged by the run (it
+/// can't generate without one).
 fn ui_values(manifest: &ManifestFile) -> HashMap<String, Value> {
+    let values = default_values(manifest);
+    if edits_only(manifest) {
+        with_edit(values)
+    } else {
+        values
+    }
+}
+
+/// Every control's default, the prompt and (where it takes one) the negative, with no
+/// picture.
+fn default_values(manifest: &ManifestFile) -> HashMap<String, Value> {
     let mut values: HashMap<String, Value> = synthetic_controls(manifest)
         .into_iter()
         .filter_map(|c| Some((c.id, c.default?)))
@@ -182,7 +210,11 @@ fn every_shipped_blueprint_renders_one_image_per_job() {
             .flat_map(|nodes| nodes.values())
             .filter_map(|node| node["inputs"].get("batch_size"))
             .collect();
-        assert!(!sizes.is_empty(), "{id}: no latent with a batch_size");
+        // An edit Blueprint samples from its one picture's latent, never an empty batch.
+        assert!(
+            !sizes.is_empty() || edits_only(&manifest),
+            "{id}: no latent with a batch_size"
+        );
         assert!(
             sizes.iter().all(|size| **size == json!(1)),
             "{id}: batch_size {sizes:?}"
@@ -1120,8 +1152,13 @@ fn every_shipped_blueprint_compiles_with_each_upscaler_and_loras() {
                 }
 
                 // Ultimate SD Upscale samples each tile with the base image's (post-LoRA)
-                // model and conditioning, or its guider and sampler.
-                if let Some(usdu) = nodes_of_class(&graph, "UltimateSDUpscale").first() {
+                // model and conditioning, or its guider and sampler. An edit's tiles keep the
+                // plain conditioning instead (checked by its own tests).
+                let usdu = nodes_of_class(&graph, "UltimateSDUpscale")
+                    .first()
+                    .copied()
+                    .filter(|_| !edits_only(&manifest));
+                if let Some(usdu) = usdu {
                     let base = nodes_of_class(&graph, "KSampler")[0];
                     for input in ["model", "positive", "negative"] {
                         assert_eq!(
@@ -1400,7 +1437,7 @@ fn assert_sampler_denoise<'a>(
 
 #[test]
 fn every_shipped_blueprint_compiles_an_img2img_graph() {
-    for id in corpus_ids() {
+    for id in varying_ids() {
         let manifest = load(&id);
         let txt2img = compile_ok(&id, &manifest, &ui_values(&manifest));
         for denoise in [IMG2IMG_DENOISE_MIN, 0.35, IMG2IMG_DENOISE_DEFAULT, 1.0] {
@@ -1414,7 +1451,7 @@ fn every_shipped_blueprint_compiles_an_img2img_graph() {
 
 #[test]
 fn every_shipped_blueprint_varies_with_loras_and_each_upscaler() {
-    for id in corpus_ids() {
+    for id in varying_ids() {
         let manifest = load(&id);
         let txt2img = compile_ok(&id, &manifest, &ui_values(&manifest));
         for (name, upscale) in upscale_options() {
@@ -1983,7 +2020,7 @@ fn every_shipped_blueprint_crops_a_mask_at_the_edges_and_corners() {
             },
         ),
     ];
-    for id in corpus_ids() {
+    for id in varying_ids() {
         let manifest = load(&id);
         let txt2img = compile_ok(&id, &manifest, &ui_values(&manifest));
         for (name, painted) in masks {
@@ -2019,7 +2056,7 @@ fn every_shipped_blueprint_samples_the_whole_picture_when_asked_or_when_the_mask
     // The kitten's region would cover most of the picture: it is not cropped.
     assert!(!expected_plan(Some(KITTEN), None, false).crops());
     assert!(expected_plan(Some(dot), None, false).crops());
-    for id in corpus_ids() {
+    for id in varying_ids() {
         let manifest = load(&id);
         for (name, painted, area, crops) in [
             ("dot, around the mask", dot, None, true),
@@ -2071,7 +2108,7 @@ fn every_shipped_blueprint_samples_the_whole_picture_when_asked_or_when_the_mask
 #[test]
 fn an_inpaint_with_a_control_image_samples_the_whole_picture_at_its_working_size() {
     let mut steered = 0;
-    for id in corpus_ids() {
+    for id in varying_ids() {
         let manifest = load(&id);
         if !takes_controlnet(&manifest) {
             continue;
@@ -2153,7 +2190,7 @@ fn inpaint_cases() -> [(&'static str, bool, Option<Value>); 4] {
 #[test]
 fn every_shipped_blueprint_compiles_an_inpaint_graph() {
     let mut families = HashSet::new();
-    for id in corpus_ids() {
+    for id in varying_ids() {
         let manifest = load(&id);
         let arch = RecipeArch::parse(&manifest.arch).expect("shipped arch");
         // Every family has an inpaint path; drop this when one doesn't.
@@ -2186,7 +2223,7 @@ fn every_shipped_blueprint_compiles_an_inpaint_graph() {
 
 #[test]
 fn every_shipped_blueprint_inpaints_with_loras_and_each_upscaler() {
-    for id in corpus_ids() {
+    for id in varying_ids() {
         let manifest = load(&id);
         let txt2img = compile_ok(&id, &manifest, &ui_values(&manifest));
         for (name, upscale) in upscale_options() {
@@ -2491,7 +2528,7 @@ fn assert_controlnet(
 fn every_shipped_blueprint_that_takes_a_controlnet_compiles_one() {
     let mut steered = 0;
     let mut patched = 0;
-    for id in corpus_ids() {
+    for id in varying_ids() {
         let manifest = load(&id);
         let Some(method) = controlnet_method(&manifest) else {
             continue;
@@ -2532,7 +2569,7 @@ fn every_shipped_blueprint_that_takes_a_controlnet_compiles_one() {
 
 #[test]
 fn a_controlnet_works_with_a_vary_loras_and_each_upscaler() {
-    for id in corpus_ids() {
+    for id in varying_ids() {
         let manifest = load(&id);
         let Some(method) = controlnet_method(&manifest) else {
             continue;
@@ -2577,7 +2614,7 @@ fn a_controlnet_works_with_a_vary_loras_and_each_upscaler() {
 
 #[test]
 fn an_inpaint_takes_the_controlnet_conditioning() {
-    for id in corpus_ids() {
+    for id in varying_ids() {
         let manifest = load(&id);
         let Some(method) = controlnet_method(&manifest) else {
             continue;
@@ -2642,7 +2679,7 @@ fn preprocessor_class(control_type: ControlType) -> Option<&'static str> {
 
 #[test]
 fn a_photo_is_preprocessed_into_the_map_its_type_reads() {
-    for id in corpus_ids() {
+    for id in varying_ids() {
         let manifest = load(&id);
         let Some(method) = controlnet_method(&manifest) else {
             continue;
@@ -3226,7 +3263,7 @@ fn a_style_reference_must_be_staged_and_an_upscale_drops_it() {
 #[test]
 fn a_controlnet_is_refused_where_it_has_no_code_path_or_is_not_staged() {
     let mut refused = 0;
-    for id in corpus_ids() {
+    for id in varying_ids() {
         let manifest = load(&id);
         if takes_controlnet(&manifest) {
             continue;
@@ -3339,7 +3376,7 @@ fn rejects_unsupported_flows_and_arches() {
         .unwrap();
         raw[field] = value;
         let manifest: ManifestFile = serde_json::from_value(raw).unwrap();
-        let err = compile(&manifest, &ui_values(&manifest)).unwrap_err();
+        let err = compile(&manifest, &default_values(&manifest)).unwrap_err();
         assert!(err.contains(want), "{field}: {err}");
     }
 }
@@ -3745,6 +3782,182 @@ fn a_flux3_edit_works_with_loras_and_each_upscaler() {
 }
 
 #[test]
+fn qwen_image_edit_2511_is_comfy_orgs_fp8mixed_with_qwen_images_encoder_and_vae() {
+    // T17: the one new file is Comfy-Org's fp8mixed model (20.53 GB), the one the official
+    // template loads. Its text encoder and VAE are Qwen Image 2512's own files, byte for
+    // byte, so with Qwen Image installed it downloads only its model.
+    let manifest = load("qwen-image-edit-2511");
+    assert_eq!(manifest.arch, "qwen-image");
+    assert_eq!(manifest.flow_type, "edit");
+    assert_eq!(manifest.minimum_vram_gb, Some(16));
+    assert_eq!(
+        manifest.license.as_ref().map(|l| l.name.as_str()),
+        Some("Apache-2.0")
+    );
+    let unet = manifest.models.iter().find(|m| m.role == "unet").unwrap();
+    assert_eq!(unet.filename, "qwen_image_edit_2511_fp8mixed.safetensors");
+    assert_eq!(unet.path, "diffusion_models");
+    assert!(
+        unet.url
+            .starts_with("https://huggingface.co/Comfy-Org/Qwen-Image-Edit/resolve/")
+            && unet.url.ends_with(
+                "/split_files/diffusion_models/qwen_image_edit_2511_fp8mixed.safetensors"
+            ),
+        "{}",
+        unet.url
+    );
+    assert!(unet
+        .sha256
+        .as_deref()
+        .unwrap_or_default()
+        .starts_with("c9fdc158"));
+    let full = load("qwen-image");
+    for role in ["text_encoder", "vae"] {
+        let mine = manifest.models.iter().find(|m| m.role == role).unwrap();
+        let theirs = full.models.iter().find(|m| m.role == role).unwrap();
+        assert_eq!(
+            (&mine.path, &mine.filename, &mine.url, &mine.sha256),
+            (&theirs.path, &theirs.filename, &theirs.url, &theirs.sha256),
+            "{role}"
+        );
+    }
+    assert_eq!(manifest.models.len(), 3);
+}
+
+#[test]
+fn a_qwen_image_edit_compiles_to_the_official_template_graph() {
+    // Comfy-Org/workflow_templates `templates/image_qwen_image_edit_2511.json` (e0f5574):
+    // LoadImage -> FluxKontextImageScale; the prompt and the negative each through
+    // TextEncodeQwenImageEditPlus (CLIP, VAE, the scaled picture as image1) ->
+    // FluxKontextMultiReferenceLatentMethod "index_timestep_zero"; UNETLoader ->
+    // ModelSamplingAuraFlow 3.1 -> CFGNorm 1 -> KSampler (40 steps, CFG 4, euler / simple,
+    // denoise 1) from the scaled picture's VAEEncode. The rest is the text-to-image graph,
+    // whose plain encodes and empty latent nothing reads any more.
+    let manifest = load("qwen-image-edit-2511");
+    let mut plain_manifest = load("qwen-image-edit-2511");
+    plain_manifest.flow_type = "txt2img".into();
+    let plain = compile_ok(
+        "qwen-image-edit-2511 as txt2img",
+        &plain_manifest,
+        &default_values(&manifest),
+    );
+    let graph = compile_ok("qwen-image-edit-2511", &manifest, &ui_values(&manifest));
+
+    let mut want = plain.clone();
+    for dropped in ["4", "5", "6"] {
+        want.as_object_mut().unwrap().remove(dropped);
+    }
+    want["600"] = json!({ "class_type": "LoadImage", "inputs": { "image": START_IMAGE } });
+    want["601"] = json!({
+        "class_type": "FluxKontextImageScale",
+        "inputs": { "image": ["600", 0] }
+    });
+    for (encode, method, text) in [("602", "603", PROMPT), ("604", "605", NEGATIVE)] {
+        want[encode] = json!({
+            "class_type": "TextEncodeQwenImageEditPlus",
+            "inputs": {
+                "clip": ["2", 0],
+                "prompt": text,
+                "vae": ["3", 0],
+                "image1": ["601", 0]
+            }
+        });
+        want[method] = json!({
+            "class_type": "FluxKontextMultiReferenceLatentMethod",
+            "inputs": {
+                "conditioning": [encode, 0],
+                "reference_latents_method": "index_timestep_zero"
+            }
+        });
+    }
+    want["606"] = json!({
+        "class_type": "VAEEncode",
+        "inputs": { "pixels": ["601", 0], "vae": ["3", 0] }
+    });
+    want["607"] = json!({
+        "class_type": "CFGNorm",
+        "inputs": { "model": ["7", 0], "strength": 1.0 }
+    });
+    want["8"]["inputs"]["model"] = json!(["607", 0]);
+    want["8"]["inputs"]["positive"] = json!(["603", 0]);
+    want["8"]["inputs"]["negative"] = json!(["605", 0]);
+    want["8"]["inputs"]["latent_image"] = json!(["606", 0]);
+    assert_eq!(graph, want);
+
+    // The template's settings come from the Blueprint.
+    assert_eq!(
+        graph["1"]["inputs"]["unet_name"],
+        "qwen_image_edit_2511_fp8mixed.safetensors"
+    );
+    assert_eq!(graph["2"]["inputs"]["type"], "qwen_image");
+    assert_eq!(graph["7"]["inputs"]["shift"].as_f64(), Some(3.1));
+    let sampler = &graph["8"]["inputs"];
+    assert_eq!(sampler["steps"].as_i64(), Some(40));
+    assert_eq!(sampler["cfg"].as_f64(), Some(4.0));
+    assert_eq!(sampler["sampler_name"], "euler");
+    assert_eq!(sampler["scheduler"], "simple");
+    assert_eq!(sampler["denoise"].as_f64(), Some(1.0));
+
+    // The finished image is the 800 x 600 picture at its nearest Kontext size.
+    assert_eq!(
+        super::edit_output_size(&manifest, &ui_values(&manifest)),
+        Some((1184, 880))
+    );
+}
+
+#[test]
+fn a_qwen_image_edit_runs_the_lightning_lora_and_each_upscaler() {
+    // The Lightning LoRA pack's settings: 4 steps at CFG 1. At CFG 1 the negative does
+    // nothing, so it is the zeroed edit prompt (the picture's reference kept).
+    let manifest = load("qwen-image-edit-2511");
+    for (name, upscale) in upscale_options() {
+        let label = format!("qwen-image-edit-2511 lightning + {name}");
+        let mut values = with_loras(ui_values(&manifest));
+        values.insert("steps".into(), json!(4));
+        values.insert("cfg".into(), json!(1));
+        values.insert("upscale".into(), upscale);
+        let graph = without_restore_tail(&compile_ok(&label, &manifest, &values));
+        let tip = assert_lora_chain(&label, &graph);
+
+        let (method, _) = link_of(&graph, "8", "positive").expect("positive");
+        assert_eq!(
+            class_of(&graph, method),
+            "FluxKontextMultiReferenceLatentMethod",
+            "{label}"
+        );
+        let (encode, _) = link_of(&graph, method, "conditioning").unwrap();
+        assert_eq!(class_of(&graph, encode), "TextEncodeQwenImageEditPlus");
+        // The LoRA'd CLIP reads the picture, and the LoRA'd model samples it under CFGNorm.
+        assert_eq!(link_of(&graph, encode, "clip"), Some((tip.as_str(), 1)));
+        let (zero, _) = link_of(&graph, "8", "negative").expect("negative");
+        assert_eq!(class_of(&graph, zero), "ConditioningZeroOut", "{label}");
+        assert_eq!(link_of(&graph, zero, "conditioning"), Some((method, 0)));
+        assert_eq!(
+            nodes_of_class(&graph, "TextEncodeQwenImageEditPlus").len(),
+            1,
+            "{label}"
+        );
+        let (norm, _) = link_of(&graph, "8", "model").expect("model");
+        assert_eq!(class_of(&graph, norm), "CFGNorm", "{label}");
+        assert_eq!(link_of(&graph, norm, "model"), Some(("7", 0)));
+        assert_eq!(link_of(&graph, "7", "model"), Some((tip.as_str(), 0)));
+        let (latent, _) = link_of(&graph, "8", "latent_image").unwrap();
+        assert_eq!(class_of(&graph, latent), "VAEEncode", "{label}");
+        assert!(nodes_of_class(&graph, "EmptySD3LatentImage").is_empty());
+        assert_eq!(graph["8"]["inputs"]["steps"].as_i64(), Some(4));
+        assert_eq!(graph["8"]["inputs"]["cfg"].as_f64(), Some(1.0));
+
+        // Ultimate SD Upscale refines each tile with the plain prompt and model, never
+        // steered toward the whole picture.
+        for usdu in nodes_of_class(&graph, "UltimateSDUpscale") {
+            assert_eq!(link_of(&graph, usdu, "positive"), Some(("4", 0)), "{label}");
+            assert_eq!(link_of(&graph, usdu, "negative"), Some(("5", 0)), "{label}");
+            assert_eq!(link_of(&graph, usdu, "model"), Some(("7", 0)), "{label}");
+        }
+    }
+}
+
+#[test]
 fn flux3_saves_its_vae_under_its_own_name_next_to_flux2s() {
     // FLUX 3's repo names its VAE `vae/flux2-vae.safetensors`, but its bytes are not the
     // Flux.2 VAE Flux.2 [klein] and Ideogram 4 save under that name. Saved there too, each
@@ -3995,22 +4208,41 @@ fn every_shipped_alternative_names_its_cards_and_its_own_file() {
 
 #[test]
 fn an_edit_needs_an_arch_that_edits_and_a_staged_picture() {
-    // Every other shipped arch refuses an edit, saying which models can't.
+    // Every other shipped arch refuses an edit, saying which models can't. So does a Qwen
+    // Image Blueprint not made to edit: Qwen Image 2512 is no edit model.
+    let mut edited = HashSet::new();
     for id in corpus_ids() {
         let manifest = load(&id);
         let profile = arch_profile(RecipeArch::parse(&manifest.arch).expect("shipped arch"));
-        let values = with_edit(ui_values(&manifest));
-        if profile.edit.is_some() {
+        let values = with_edit(default_values(&manifest));
+        let edits =
+            profile.edit.is_some() && (!profile.edit_needs_edit_flow || edits_only(&manifest));
+        if edits {
             compile_ok(&id, &manifest, &values);
+            edited.insert(manifest.arch.clone());
             continue;
         }
         let err = compile(&manifest, &values).expect_err(&format!("{id} compiled an edit"));
+        let why = if profile.edit.is_some() {
+            "only one made to edit"
+        } else {
+            "Edit doesn't work with"
+        };
         assert!(
-            err.contains("Edit doesn't work with") && err.contains(profile.label),
+            err.contains(why) && err.contains(profile.label),
             "{id}: {err}"
         );
         // Checked with the flow too, so a queued job fails at once.
         assert_eq!(super::check_flow(&manifest, &values).unwrap_err(), err);
+    }
+    // Each arch that edits has a Blueprint in the corpus that does.
+    for arch in RecipeArch::ALL {
+        if arch_profile(*arch).edit.is_some() {
+            assert!(
+                edited.contains(&arch.to_string()),
+                "no Blueprint edits on {arch}"
+            );
+        }
     }
 
     let mut manifest = load("flux2-dev");
@@ -4032,14 +4264,14 @@ fn an_edit_needs_an_arch_that_edits_and_a_staged_picture() {
 
     // An edit Blueprint needs a picture sent to edit; with one it compiles like any other.
     manifest.flow_type = "edit".into();
-    let err = compile(&manifest, &ui_values(&manifest)).unwrap_err();
+    let err = compile(&manifest, &default_values(&manifest)).unwrap_err();
     assert!(err.contains("Pick one to edit first"), "{err}");
-    let err = compile(&manifest, &with_img2img(ui_values(&manifest), 0.5)).unwrap_err();
+    let err = compile(&manifest, &with_img2img(default_values(&manifest), 0.5)).unwrap_err();
     assert!(err.contains("Switch the picture to Edit"), "{err}");
     let graph = compile_ok(
         "edit Blueprint",
         &manifest,
-        &with_edit(ui_values(&manifest)),
+        &with_edit(default_values(&manifest)),
     );
     assert_eq!(nodes_of_class(&graph, "ReferenceLatent").len(), 1);
 }

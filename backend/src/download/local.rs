@@ -295,8 +295,10 @@ fn utf16_as_ascii(bytes: &[u8]) -> Option<Vec<u8>> {
         None => (bytes.strip_prefix(&[0xFE, 0xFF])?, false),
     };
     Some(
-        body.chunks_exact(2)
-            .map(|pair| if little_endian { pair[0] } else { pair[1] })
+        body.as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[first, second]| if little_endian { first } else { second })
             .collect(),
     )
 }
@@ -428,6 +430,12 @@ mod tests {
             .chain("<html><body>x</body></html>".bytes().flat_map(|b| [b, 0]))
             .collect();
         assert!(looks_like_error_body(&utf16));
+
+        let utf16_big_endian: Vec<u8> = [0xFE, 0xFF]
+            .into_iter()
+            .chain("<html><body>x</body></html>".bytes().flat_map(|b| [0, b]))
+            .collect();
+        assert!(looks_like_error_body(&utf16_big_endian));
     }
 
     #[test]

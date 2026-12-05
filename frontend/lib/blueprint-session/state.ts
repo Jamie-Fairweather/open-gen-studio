@@ -24,7 +24,7 @@ export const blueprintSession = {
   /**
    * Blueprint whose next detail apply should use its pack defaults (skip
    * stash / same-id keep). Set by explicit pick (picker / first-run) so
-   * size/steps/CFG match the chosen pack. Only that Blueprint's detail takes
+   * steps/CFG match the chosen pack (the size stays the user's). Only that Blueprint's detail takes
    * it, so another tab's reload in between keeps its own values.
    */
   forceDefaultsId: null as string | null,

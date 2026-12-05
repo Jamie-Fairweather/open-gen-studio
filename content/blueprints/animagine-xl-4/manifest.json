@@ -1,0 +1,39 @@
+{
+  "id": "animagine-xl-4",
+  "name": "Animagine XL 4.0",
+  "category": "image",
+  "description": "Anime-style SDXL model, free for commercial use. Prompt with Danbooru-style tags (1girl, character, series, scene) and end with masterpiece, high score, great score, absurdres.",
+  "license": {
+    "name": "CreativeML Open RAIL++-M",
+    "url": "https://huggingface.co/cagliostrolab/animagine-xl-4.0",
+    "commercialUse": "yes",
+    "terms": "Commercial use allowed, within the license's use restrictions."
+  },
+  "runtime": "comfyui",
+  "minimumVramGb": 8,
+  "flowType": "txt2img",
+  "arch": "sdxl",
+  "sampler": "euler_ancestral",
+  "scheduler": "normal",
+  "capabilities": {
+    "negative": true,
+    "loras": true
+  },
+  "defaults": {
+    "width": 1024,
+    "height": 1024,
+    "steps": 28,
+    "cfg": 5,
+    "seed": 0,
+    "negative": "lowres, bad anatomy, bad hands, text, error, missing finger, extra digits, fewer digits, cropped, worst quality, low quality, low score, bad score, average score, signature, watermark, username, blurry"
+  },
+  "models": [
+    {
+      "role": "checkpoint",
+      "filename": "animagine-xl-4.0-opt.safetensors",
+      "path": "checkpoints",
+      "url": "https://huggingface.co/cagliostrolab/animagine-xl-4.0/resolve/2b7c1b397761bf5bd3cc42e5b39ec99314a75a96/animagine-xl-4.0-opt.safetensors",
+      "sha256": "6327eca98bfb6538dd7a4edce22484a1bbc57a8cff6b11d075d40da1afb847ac"
+    }
+  ]
+}

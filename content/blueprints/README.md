@@ -8,24 +8,24 @@ Shipped vs candidate arches: [`docs/contributing/architecture-catalog.md`](../..
 
 ### Packs today
 
-| Blueprint id           | `arch`        | Notes                                        |
-| ---------------------- | ------------- | -------------------------------------------- |
-| `z-image-turbo`        | `z-image`     | Official turbo pack                          |
-| `z-image-base`         | `z-image`     | Non-distilled base (quality / LoRA training) |
-| `krea2-turbo`          | `krea2`       | Official turbo pack                          |
-| `krea2-raw`            | `krea2`       | Undistilled RAW (train LoRAs here)           |
-| `flux-dev`             | `flux`        | Flux.1 Dev                                   |
-| `flux2-dev`            | `flux2`       | FP8 mixed, small-decoder VAE                 |
-| `flux2-klein-4b`       | `flux2`       | Apache, 4-step, edits; Z-Image's TE, no LoRA |
-| `ideogram4`            | `ideogram4`   | Dual UNET                                    |
-| `sdxl-base`            | `sdxl`        | RealVisXL V5.0 (photoreal, VAE built in)     |
-| `pony-v6`              | `pony`        | Clip skip 2                                  |
-| `qwen-image`           | `qwen-image`  | Qwen-Image-2512, text-in-image               |
-| `qwen-image-2512-fast` | `qwen-image`  | 2512 + Lightning merged, 4-step, CFG 1       |
-| `noobai-vpred`         | `illustrious` | NoobAI XL V-Pred                             |
-| `chroma`               | `chroma`      | Chroma1-HD (fp8), real negatives             |
+| Blueprint id           | `arch`       | Notes                                        |
+| ---------------------- | ------------ | -------------------------------------------- |
+| `z-image-turbo`        | `z-image`    | Official turbo pack                          |
+| `z-image-base`         | `z-image`    | Non-distilled base (quality / LoRA training) |
+| `krea2-turbo`          | `krea2`      | Official turbo pack                          |
+| `krea2-raw`            | `krea2`      | Undistilled RAW (train LoRAs here)           |
+| `flux-dev`             | `flux`       | Flux.1 Dev                                   |
+| `flux2-dev`            | `flux2`      | FP8 mixed, small-decoder VAE                 |
+| `flux2-klein-4b`       | `flux2`      | Apache, 4-step, edits; Z-Image's TE, no LoRA |
+| `ideogram4`            | `ideogram4`  | Dual UNET                                    |
+| `sdxl-base`            | `sdxl`       | RealVisXL V5.0 (photoreal, VAE built in)     |
+| `animagine-xl-4`       | `sdxl`       | Anime, Danbooru tags, OpenRAIL++             |
+| `pony-v6`              | `pony`       | Clip skip 2                                  |
+| `qwen-image`           | `qwen-image` | Qwen-Image-2512, text-in-image               |
+| `qwen-image-2512-fast` | `qwen-image` | 2512 + Lightning merged, 4-step, CFG 1       |
+| `chroma`               | `chroma`     | Chroma1-HD (fp8), real negatives             |
 
-Retired: `qwen-image-distill`, `sd15`, `sd35-large`, `sd35-large-turbo` and `flux-schnell`. Their arches (and Flux.1's `fluxVariant: "schnell"`) still work for Blueprints made in the Creator and for the SD 1.5 / SD 3.5 ControlNets. Their downloads show in Settings → Storage as unused model files, except files another Blueprint still uses, and gallery images made with them keep their settings.
+Retired: `qwen-image-distill`, `sd15`, `sd35-large`, `sd35-large-turbo`, `flux-schnell` and `noobai-vpred` (its license bans commercial use of the model and of its images; Animagine XL 4.0 replaced it). Their arches (and Flux.1's `fluxVariant: "schnell"`) still work for Blueprints made in the Creator (`illustrious` for users' own Illustrious and NoobAI v-pred checkpoints) and for the SD 1.5 / SD 3.5 ControlNets. Their downloads show in Settings → Storage as unused model files, except files another Blueprint still uses, and gallery images made with them keep their settings.
 
 ## Layout
 
@@ -221,7 +221,7 @@ Default `0` = random each generate.
 
 ### Negative prompt
 
-`defaults.negative` (optional) is the text the Negative prompt box starts with when the Blueprint is picked; the user can edit or clear it, and the box's text is what is sent. Qwen Image 2512 uses its model card's. It only matters with `capabilities.negative`, and the graph only encodes it when CFG &gt; 1.
+`defaults.negative` (optional) is the text the Negative prompt box starts with when the Blueprint is picked; the user can edit or clear it, and the box's text is what is sent. Qwen Image 2512 and Animagine XL 4.0 use their model cards'. It only matters with `capabilities.negative`, and the graph only encodes it when CFG &gt; 1.
 
 ### Defaults the manifest leaves out
 
@@ -232,6 +232,8 @@ A Flux.1 Schnell Blueprint (no Official one ships; FLUX.2 [klein] 4B replaced it
 Flux.2 [klein] 4B sets `"flux2Variant": "klein"`: it has no guidance input either, so the graph samples through a `CFGGuider` at CFG 1 (against the zeroed prompt) in place of `FluxGuidance` and `BasicGuider`, in 4 steps, and the Studio shows no Guidance control. It reads Z-Image's Qwen 3 4B text encoder (same file, same URL and hash) with the full Flux.2 VAE Ideogram 4 also uses, so with Z-Image installed it downloads only its own 4 GB model and the 0.34 GB VAE. Flux.2 Dev's LoRAs don't fit it, so it sets `capabilities.loras: false`.
 
 Qwen Image 2512 Fast downloads [lightx2v/Qwen-Image-2512-Lightning](https://huggingface.co/lightx2v/Qwen-Image-2512-Lightning)'s merged file (`qwen_image_2512_fp8_e4m3fn_scaled_comfyui_4steps_v1.0.safetensors`, Qwen-Image-2512 with the 4-step Lightning LoRA baked in): a Blueprint can't bundle a LoRA (no model `role` loads one), so the merged file is the only way without code. It samples as Lightning's ComfyUI workflow does: 4 steps, CFG 1, euler / simple, AuraFlow shift 3. At CFG 1 a negative does nothing, so it sets `capabilities.negative: false`. It shares Qwen Image 2512's text encoder and VAE (same files, URLs and hashes).
+
+Animagine XL 4.0 downloads [cagliostrolab/animagine-xl-4.0](https://huggingface.co/cagliostrolab/animagine-xl-4.0)'s Opt file (`animagine-xl-4.0-opt.safetensors`, VAE built in) and runs as a plain `sdxl` checkpoint with the card's settings: Euler a (`euler_ancestral` / `normal`), CFG 5, 28 steps, 1024x1024, no clip skip, and the card's negative. It was trained on Danbooru-style tags (`1girl, character, series, rating, ..., masterpiece, high score, great score, absurdres`); Prompt Tools already writes tag-style prompts for `sdxl`.
 
 ## Tips
 

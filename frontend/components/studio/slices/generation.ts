@@ -127,6 +127,14 @@ export type GenerationSlice = {
   setStartImage: (image: StartImage | null) => void
   /** Set the Vary strength; out-of-range values are clamped. */
   setVaryStrength: (strength: number) => void
+  /**
+   * Edit mode: the start image is changed as the prompt says ("make the sky
+   * purple") instead of varied. Only a Blueprint whose arch edits uses it
+   * (`editSupported`); on any other the image is varied. Saved with the session.
+   */
+  editMode: boolean
+  /** Turn Edit mode on or off. */
+  setEditMode: (on: boolean) => void
   /** The inpaint mask editor is open over the start image. */
   inpaintEditorOpen: boolean
   /** Open or close the mask editor; it only opens with a start image set. */
@@ -174,6 +182,7 @@ export const createGenerationSlice: StateCreator<
     batchCount: 1,
     startImage: null,
     varyStrength: IMG2IMG_DENOISE_DEFAULT,
+    editMode: false,
     inpaintEditorOpen: false,
     followLive: true,
     livePreviewSrc: null,
@@ -260,6 +269,7 @@ export const createGenerationSlice: StateCreator<
         usduDenoise: state.usduDenoise,
         startImage: state.startImage,
         varyStrength: state.varyStrength,
+        editMode: state.editMode,
         controlImage: state.controlImage,
         controlType: state.controlType,
         controlModel: state.controlModel,
@@ -287,7 +297,8 @@ export const createGenerationSlice: StateCreator<
           upscaleModels: state.upscaleModels,
         }),
         needsStartImage: needs === "start-image",
-        hasStartImage: vary !== null,
+        // An edit's prompt is the instruction: it is still required.
+        hasStartImage: vary !== null && !vary.edit,
         needsMask: needs === "mask",
         needsControlNetModel: needsControlNetModel(payloadInput),
         missingStyleModels: missingStyleModels(
@@ -394,7 +405,13 @@ export const createGenerationSlice: StateCreator<
         return
       }
       if (submit.action === "need-prompt") {
-        notifyInfo("Prompt required", "Enter a prompt first.", "generate")
+        notifyInfo(
+          "Prompt required",
+          vary?.edit
+            ? "Say what to change first, like “make the sky purple”."
+            : "Enter a prompt first.",
+          "generate"
+        )
         return
       }
 
@@ -498,6 +515,11 @@ export const createGenerationSlice: StateCreator<
 
     setVaryStrength: (strength) => {
       set({ varyStrength: clampVaryStrength(strength) })
+      schedulePersistImageSession()
+    },
+
+    setEditMode: (on) => {
+      set({ editMode: on })
       schedulePersistImageSession()
     },
 

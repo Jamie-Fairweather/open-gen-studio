@@ -141,13 +141,16 @@ fn img2img_of<'a>(field: impl Fn(&str) -> Option<&'a Value>) -> Option<&'a Value
 }
 
 /// `vary 60%`: how much of its start image a Vary redrew. An inpaint (a mask) says
-/// `inpaint 100%`, an outpaint `outpaint 100%`.
+/// `inpaint 100%`, an outpaint `outpaint 100%`. An edit redraws nothing, so it says `edit`.
 fn vary_label(img2img: &Value) -> String {
     let denoise = img2img
         .get("denoise")
         .and_then(Value::as_f64)
         .unwrap_or(crate::recipe::IMG2IMG_DENOISE_DEFAULT);
     let request = serde_json::from_value::<crate::recipe::Img2ImgRequest>(img2img.clone()).ok();
+    if request.as_ref().is_some_and(|r| r.edit) {
+        return "edit".into();
+    }
     let kind = match &request {
         Some(r) if r.growth().is_some() => "outpaint",
         Some(r) if r.mask().is_some() => "inpaint",
@@ -495,6 +498,19 @@ mod tests {
             meta(r#"{"path":"a.png","denoise":0.5,"maskPath":"","outpaint":{"left":0}}"#)
                 .as_deref(),
             Some("vary 50%")
+        );
+    }
+
+    #[test]
+    fn an_edit_says_so_and_shows_its_picture() {
+        let params = r#"{"blueprintId":"b","values":{"prompt":"make the sky purple","seed":7,"img2img":{"path":"C:/gallery/sky.png","edit":true}}}"#;
+        let (prompt, meta) = summarize_params(JobKind::Generate, params);
+        assert_eq!(prompt.as_deref(), Some("make the sky purple"));
+        assert_eq!(meta.as_deref(), Some("seed 7 · edit"));
+        let failed = history_summary(JobKind::Generate, JobStatus::Failed, params, None);
+        assert_eq!(
+            failed.input_image_path.as_deref(),
+            Some("C:/gallery/sky.png")
         );
     }
 

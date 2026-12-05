@@ -2,7 +2,9 @@ use crate::blueprints;
 use crate::comfy::supervisor::StartReason;
 use crate::comfy::{self, ProcessState};
 use crate::db::{Db, GalleryItem, Job, JobKind, RuntimeInstall};
-use crate::generate::api::{cancel_prompt, check_nodes_loaded, download_view, queue_prompt};
+use crate::generate::api::{
+    cancel_prompt, check_nodes_loaded, download_view, fetch_view, queue_prompt, write_view,
+};
 use crate::generate::controlnet::{check_control_image, stage_control_image};
 use crate::generate::gallery::{
     gallery_day_dir, next_gallery_dest, remove_comfy_output, write_gallery_thumbnail,
@@ -18,10 +20,11 @@ use crate::ipc::{
     CustomNodesUpdated, GalleryAdded, GalleryMetadata, GenerateBatch, GenerateParams, JobProgress,
     JobStage, UpscaleUpdated, GALLERY_METADATA_VERSION,
 };
+use crate::safety::{self, image_check};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::AppHandle;
@@ -156,23 +159,28 @@ pub(super) fn check_lora_support(
     Ok(())
 }
 
-/// Refuse a generate from a Blueprint that doesn't make images, or whose number settings
+/// Refuse a generate from an Official Blueprint whose prompt the prompt filter refuses
+/// ([`crate::safety`]), from a Blueprint that doesn't make images, or whose number settings
 /// are out of range, whose LoRA, upscale or ControlNet model files are not installed, whose
 /// Vary start image, inpaint mask or ControlNet control image can't be read (or that an
-/// img2img or inpaint Blueprint gets without what it needs), or that asks for a ControlNet or
-/// an inpaint its arch can't take, so it
+/// img2img, inpaint or edit Blueprint gets without what it needs), or that asks for a
+/// ControlNet, an inpaint or an edit its arch can't take, so it
 /// fails when it is queued instead of after waiting its turn on the GPU. The run checks
 /// again (`recipe::compile` checks the settings; a file can go while the job waits) and
 /// installs any custom nodes it needs itself.
 ///
 /// # Errors
-/// The first setting that is out of range, or the first model or image that is missing.
+/// A refused prompt, the first setting that is out of range, or the first model or image that
+/// is missing.
 pub fn check_before_queue(
     app: &AppHandle,
     blueprint_id: &str,
     values: &HashMap<String, Value>,
 ) -> Result<(), String> {
-    let (_dir, manifest) = blueprints::load_manifest(app, blueprint_id)?;
+    let blueprints::Located {
+        manifest, source, ..
+    } = blueprints::locate(app, blueprint_id)?;
+    safety::check_prompt(source, values)?;
     crate::recipe::check_makes_images(&manifest)?;
     crate::recipe::check_flow(&manifest, values)?;
     check_start_image(app, values)?;
@@ -273,11 +281,31 @@ pub fn run_generate(
         // Persist before GPU work so pause/resume and a restart keep the same seed.
         persist_generate_values(db, job, &values);
     }
-    let (_dir, manifest) = blueprints::load_manifest(app, blueprint_id)?;
+    let blueprints::Located {
+        manifest, source, ..
+    } = blueprints::locate(app, blueprint_id)?;
+    // Checked at queue time too; again here for a job queued before an update or resumed.
+    safety::check_prompt(source, &values)?;
     check_lora_support(manifest.capabilities.loras, &values)?;
     if manifest.capabilities.loras {
         crate::loras::resolve_stack_for_generate(app, &manifest.arch, &mut values)?;
     }
+    // Decided (and on first use installed) before any GPU work, so a missing classifier
+    // never leaves finished images waiting.
+    let image_check = if image_check::applies(source, image_check::uses_a_picture(&values)?) {
+        let model = image_check::ensure_model(app, || {
+            let _ = JobProgress::new(
+                &job.id,
+                job.kind,
+                JobStage::Upscale,
+                format!("Installing {}…", image_check::MODEL_LABEL),
+            )
+            .emit(app);
+        })?;
+        Some(image_check::ImageCheck::new(model))
+    } else {
+        None
+    };
     if values.contains_key("upscale") {
         crate::upscale::resolve_for_generate(app, &mut values)?;
     }
@@ -320,9 +348,13 @@ pub fn run_generate(
         .unwrap_or(false);
     let source_id = start_image_source_id(&values);
     let model_sha256 = crate::recipe::main_model_sha256(&manifest.models);
-    // An inpaint comes back at its start image's size (plus the outpaint): record that.
-    let values = saved_values(&values, &compile_values);
-    save_run_images(&run, &comfy, blueprint_id, |image| GalleryMetadata {
+    // An inpaint comes back at its start image's size (plus the outpaint), and an edit at
+    // its picture's shape: record that.
+    let values = saved_values(&manifest, &values, &compile_values);
+    let check = image_check
+        .as_ref()
+        .map(|c| c as &dyn image_check::Classifier);
+    save_run_images(&run, &comfy, blueprint_id, check, |image| GalleryMetadata {
         version: GALLERY_METADATA_VERSION,
         blueprint_id: blueprint_id.to_string(),
         blueprint_name: manifest.name.clone(),
@@ -432,13 +464,50 @@ pub(super) fn run_workflow(run: &JobRun, workflow: &Value) -> Result<ComfyRun, S
     })
 }
 
+/// Why one image of a run was not saved.
+#[derive(Debug, PartialEq)]
+enum NotSaved {
+    /// Saving it failed (download, disk, DB): the job names the file with the error.
+    Failed(String),
+    /// The image check blocked it (or couldn't run): the job says so in plain words.
+    Blocked(String),
+}
+
+impl From<String> for NotSaved {
+    fn from(err: String) -> Self {
+        Self::Failed(err)
+    }
+}
+
+/// Save an image the image check covers: score its `bytes` with `check` first. A kept image
+/// is written to the gallery path `dest` gives; a blocked one writes nothing (no gallery
+/// number is taken) and `discard` deletes ComfyUI's copy.
+fn save_checked(
+    check: &dyn image_check::Classifier,
+    bytes: &[u8],
+    dest: impl FnOnce() -> Result<PathBuf, String>,
+    discard: impl FnOnce(),
+) -> Result<PathBuf, NotSaved> {
+    if let Err(blocked) = image_check::screen(check, bytes) {
+        discard();
+        return Err(NotSaved::Blocked(blocked));
+    }
+    let dest = dest()?;
+    write_view(&dest, bytes)?;
+    Ok(dest)
+}
+
 /// Move every image of `comfy` into today's gallery folder (named `{file_prefix}_NNNNN_`),
 /// record it with the metadata `record` writes for it, and announce it. One bad image never
 /// throws away the rest of a batch; nothing is saved once the job is cancelled.
+///
+/// With `check` (an Official Blueprint's job that started from a picture), each image is
+/// scored before anything reaches the gallery, and a blocked one is never saved.
 pub(super) fn save_run_images(
     run: &JobRun,
     comfy: &ComfyRun,
     file_prefix: &str,
+    check: Option<&dyn image_check::Classifier>,
     record: impl Fn(&ComfyImageRef) -> GalleryMetadata,
 ) -> Result<GenerateOutput, String> {
     let JobRun {
@@ -457,18 +526,29 @@ pub(super) fn save_run_images(
         comfy::LaunchOptions::load(&db).is_ok_and(|o| !o.disable_metadata)
     };
 
-    let save_one = |image: &ComfyImageRef| -> Result<GalleryItem, String> {
+    let save_one = |image: &ComfyImageRef| -> Result<GalleryItem, NotSaved> {
         let ext = Path::new(&image.filename)
             .extension()
             .and_then(|s| s.to_str())
             .unwrap_or("png");
         // The number is taken in the DB before the file is written, so it is never handed
         // out again, even when this image is deleted (or its save fails).
-        let dest = next_gallery_dest(&dir, file_prefix, ext, |folder, prefix, at_least| {
-            let db = db.lock().map_err(|e| e.to_string())?;
-            db.next_gallery_number(folder, prefix, at_least)
-        })?;
-        download_view(comfy.port, image, &dest)?;
+        let next_dest = || {
+            next_gallery_dest(&dir, file_prefix, ext, |folder, prefix, at_least| {
+                let db = db.lock().map_err(|e| e.to_string())?;
+                db.next_gallery_number(folder, prefix, at_least)
+            })
+        };
+        let dest = match check {
+            Some(check) => save_checked(check, &fetch_view(comfy.port, image)?, next_dest, || {
+                remove_comfy_output(runtime, image)
+            })?,
+            None => {
+                let dest = next_dest()?;
+                download_view(comfy.port, image, &dest)?;
+                dest
+            }
+        };
         // Only drop Comfy's copy after we have a non-empty gallery file.
         if fs::metadata(&dest).map(|m| m.len() > 0).unwrap_or(false) {
             remove_comfy_output(runtime, image);
@@ -489,12 +569,12 @@ pub(super) fn save_run_images(
             .ok()
             .map(|p| p.display().to_string());
         let db = db.lock().map_err(|e| e.to_string())?;
-        db.add_gallery_item(
+        Ok(db.add_gallery_item(
             Some(&job.id),
             &dest.display().to_string(),
             thumb_path.as_deref(),
             &meta,
-        )
+        )?)
     };
 
     let mut saved = Vec::new();
@@ -512,9 +592,13 @@ pub(super) fn save_run_images(
                 let _ = GalleryAdded(item.clone()).emit(app);
                 saved.push(item);
             }
-            Err(err) => {
+            Err(NotSaved::Failed(err)) => {
                 log::warn!("job {}: could not save {}: {err}", job.id, image.filename);
                 failures.push(format!("{}: {err}", image.filename));
+            }
+            Err(NotSaved::Blocked(why)) => {
+                log::warn!("job {}: {} not saved: {why}", job.id, image.filename);
+                failures.push(why);
             }
         }
     }
@@ -535,9 +619,95 @@ pub(super) fn save_run_images(
 
 #[cfg(test)]
 mod tests {
-    use super::{batch_outcome, check_lora_support};
+    use super::{batch_outcome, check_lora_support, save_checked, NotSaved};
+    use crate::safety::image_check::{tests::Fixed, IMAGE_BLOCKED};
     use serde_json::json;
     use std::collections::HashMap;
+    use std::fs;
+
+    /// A gallery folder and a stand-in for ComfyUI's output file. Removed on drop.
+    struct Folders {
+        root: std::path::PathBuf,
+    }
+
+    impl Folders {
+        fn new() -> Self {
+            let root =
+                std::env::temp_dir().join(format!("ogs-check-{}", uuid::Uuid::new_v4().simple()));
+            fs::create_dir_all(root.join("gallery")).unwrap();
+            fs::create_dir_all(root.join("output")).unwrap();
+            fs::write(root.join("output").join("x_00001_.png"), b"png").unwrap();
+            Self { root }
+        }
+
+        fn comfy_copy(&self) -> std::path::PathBuf {
+            self.root.join("output").join("x_00001_.png")
+        }
+
+        fn gallery_files(&self) -> usize {
+            fs::read_dir(self.root.join("gallery")).unwrap().count()
+        }
+    }
+
+    impl Drop for Folders {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[test]
+    fn a_blocked_image_is_never_saved_and_comfyuis_copy_is_deleted() {
+        let folders = Folders::new();
+        let mut numbered = false;
+        let result = save_checked(
+            &Fixed(Ok(0.9)),
+            b"png",
+            || {
+                numbered = true;
+                Ok(folders.root.join("gallery").join("x_00001_.png"))
+            },
+            || fs::remove_file(folders.comfy_copy()).unwrap(),
+        );
+        assert_eq!(result, Err(NotSaved::Blocked(IMAGE_BLOCKED.into())));
+        assert!(!numbered, "no gallery number is taken for a blocked image");
+        assert_eq!(folders.gallery_files(), 0);
+        assert!(!folders.comfy_copy().exists());
+
+        // The job's History entry is the plain message, not a file name.
+        assert_eq!(
+            batch_outcome::<u8>(vec![], vec![IMAGE_BLOCKED.into()]),
+            Err(IMAGE_BLOCKED.into())
+        );
+    }
+
+    #[test]
+    fn a_check_that_cannot_run_saves_nothing_either() {
+        let folders = Folders::new();
+        let result = save_checked(
+            &Fixed(Err("model gone".into())),
+            b"png",
+            || Ok(folders.root.join("gallery").join("x_00001_.png")),
+            || fs::remove_file(folders.comfy_copy()).unwrap(),
+        );
+        assert!(matches!(result, Err(NotSaved::Blocked(_))), "{result:?}");
+        assert_eq!(folders.gallery_files(), 0);
+        assert!(!folders.comfy_copy().exists());
+    }
+
+    #[test]
+    fn a_clean_image_is_written_to_the_gallery() {
+        let folders = Folders::new();
+        let dest = folders.root.join("gallery").join("x_00001_.png");
+        let saved = save_checked(
+            &Fixed(Ok(0.01)),
+            b"png bytes",
+            || Ok(dest.clone()),
+            || panic!("a kept image keeps ComfyUI's copy until it is saved"),
+        )
+        .unwrap();
+        assert_eq!(saved, dest);
+        assert_eq!(fs::read(&dest).unwrap(), b"png bytes");
+    }
 
     #[test]
     fn a_fully_saved_batch_has_no_warning() {

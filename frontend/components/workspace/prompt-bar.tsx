@@ -21,7 +21,10 @@ import { useEffect, useId, useState } from "react"
 import { useShallow } from "zustand/react/shallow"
 import {
   selectActiveArch,
+  selectActiveDetail,
+  selectCanEdit,
   selectCanGenerate,
+  selectEditing,
   selectGenerateLane,
   selectHasNegativePrompt,
   selectHasSizeControls,
@@ -133,6 +136,13 @@ type PromptBarProps = {
   onInpaintAreaChange?: (area: InpaintArea) => void
   /** The Blueprint's arch name, for saying it can't inpaint. */
   archLabel?: string | null
+  /**
+   * Edit mode: the start image is changed as the prompt says. Only set on a
+   * Blueprint that can edit.
+   */
+  editing?: boolean
+  /** Switch between Vary and Edit. Omitted: the Blueprint can't edit. */
+  onEditingChange?: (editing: boolean) => void
 }
 
 /** True when a drag carries files (not text or a link). */
@@ -188,6 +198,8 @@ export function PromptBar({
   inpaintArea = "mask",
   onInpaintAreaChange,
   archLabel = null,
+  editing = false,
+  onEditingChange,
 }: PromptBarProps) {
   const promptEmpty = !prompt.trim()
   // Any generate on the lane (running, paused or waiting): a new one queues behind it.
@@ -337,9 +349,11 @@ export function PromptBar({
             onChange={(e) => onPromptChange(e.target.value)}
             onPaste={onPromptPaste}
             placeholder={
-              canGenerate
-                ? "Describe the image you want to create."
-                : `${studioLabel} generation is not available yet.`
+              !canGenerate
+                ? `${studioLabel} generation is not available yet.`
+                : editing && startImageSrc
+                  ? "Say what to change, like “make the sky purple”."
+                  : "Describe the image you want to create."
             }
             disabled={!canGenerate}
             rows={1}
@@ -624,6 +638,8 @@ export function PromptBar({
               inpaintArea={inpaintArea}
               onInpaintAreaChange={onInpaintAreaChange}
               archLabel={archLabel}
+              editing={editing}
+              onEditingChange={onEditingChange}
             />
           ) : null}
 
@@ -832,10 +848,17 @@ export function StudioPromptBar() {
       handleStartImageFile: s.handleStartImageFile,
       handleStartImagePaste: s.handleStartImagePaste,
       setInpaintEditorOpen: s.setInpaintEditorOpen,
+      setEditMode: s.setEditMode,
     }))
   )
   const startImage = prompt.canVary ? prompt.startImage : null
   const activeArch = useStudioSelector(selectActiveArch)
+  const canEdit = useStudioSelector(selectCanEdit)
+  const editing = useStudioSelector(selectEditing)
+  // A Blueprint that only edits offers no Vary to switch to.
+  const editOnly = useStudioSelector(
+    (s) => selectActiveDetail(s)?.flowType?.trim() === "edit"
+  )
 
   return (
     <PromptBar
@@ -913,6 +936,8 @@ export function StudioPromptBar() {
         if (startImage) prompt.setStartImage({ ...startImage, inpaintArea })
       }}
       archLabel={activeArch ? archDisplayName(activeArch) : null}
+      editing={editing}
+      onEditingChange={canEdit && !editOnly ? prompt.setEditMode : undefined}
     />
   )
 }

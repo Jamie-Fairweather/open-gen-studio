@@ -7,6 +7,7 @@ use crate::generate::types::ComfyImageRef;
 use crate::gpu_jobs::CancelToken;
 use crate::ipc::{JobProgress, JobStage};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::net::TcpStream;
@@ -21,6 +22,9 @@ use tungstenite::{connect, Message, WebSocket};
 /// At most one live preview frame is written to disk per this interval; the sampler can send
 /// several a second, and the UI only shows the latest one.
 const PREVIEW_MIN_INTERVAL: Duration = Duration::from_millis(250);
+/// At most one `progress` event (a sampler step, or tokens written) goes to the UI per this
+/// interval, plus the last one; the sampler and the text model can fire very fast.
+const STEP_MIN_INTERVAL: Duration = Duration::from_millis(120);
 /// While the socket is quiet, how often to check `/history` in case the "done" event was missed.
 const WS_HISTORY_POLL: Duration = Duration::from_secs(2);
 /// Poll interval when we only have `/history` (no socket).
@@ -106,13 +110,14 @@ fn preview_image(payload: &[u8]) -> Option<(&[u8], &'static str)> {
     }
 }
 
-/// Lets one preview frame through per [`PREVIEW_MIN_INTERVAL`]; the rest are dropped.
-struct PreviewThrottle {
+/// Lets one event through per interval ([`PREVIEW_MIN_INTERVAL`] for preview frames,
+/// [`STEP_MIN_INTERVAL`] for progress); the rest are dropped.
+struct Throttle {
     last: Option<Instant>,
     every: Duration,
 }
 
-impl PreviewThrottle {
+impl Throttle {
     fn new(every: Duration) -> Self {
         Self { last: None, every }
     }
@@ -234,94 +239,6 @@ fn prompt_in_comfy_queue(port: u16, prompt_id: &str) -> Result<bool, String> {
     Ok(queue_lists_prompt(&queue, prompt_id))
 }
 
-/// Collect STRING / text outputs from a finished Comfy history entry (utility jobs).
-pub fn collect_text(entry: &Value) -> Result<String, String> {
-    let Some(outputs) = entry.get("outputs").and_then(|v| v.as_object()) else {
-        return Err("Comfy history has no outputs".into());
-    };
-
-    // Prefer caption-like keys; skip "PROMPT" when a sibling STRING exists (JoyCaption adv).
-    let tier1 = ["captions", "STRING", "string", "text", "output"];
-    let tier2 = ["PROMPT", "selected analyze"];
-
-    let mut tier1_hits: Vec<String> = Vec::new();
-    let mut tier2_hits: Vec<String> = Vec::new();
-    let mut fallback: Vec<String> = Vec::new();
-
-    for (_node_id, node_out) in outputs {
-        let Some(obj) = node_out.as_object() else {
-            continue;
-        };
-        for (key, val) in obj {
-            let texts = strings_from_value(val);
-            if texts.is_empty() {
-                continue;
-            }
-            if tier1.iter().any(|p| key.eq_ignore_ascii_case(p)) {
-                tier1_hits.extend(texts);
-            } else if tier2.iter().any(|p| key.eq_ignore_ascii_case(p)) {
-                tier2_hits.extend(texts);
-            } else if key.eq_ignore_ascii_case("images")
-                || key.eq_ignore_ascii_case("filenames")
-                || key.eq_ignore_ascii_case("folder_path")
-                || key.eq_ignore_ascii_case("batch_size")
-            {
-                continue;
-            } else {
-                fallback.extend(texts);
-            }
-        }
-    }
-
-    let joined = if !tier1_hits.is_empty() {
-        tier1_hits.join("\n")
-    } else if !tier2_hits.is_empty() {
-        tier2_hits.join("\n")
-    } else {
-        fallback.join("\n")
-    };
-    let trimmed = joined.trim().to_string();
-    if trimmed.is_empty() {
-        return Err("Comfy finished but returned no text".into());
-    }
-    Ok(trimmed)
-}
-
-fn strings_from_value(val: &Value) -> Vec<String> {
-    match val {
-        Value::String(s) => normalize_text_string(s),
-        Value::Array(arr) => arr
-            .iter()
-            .flat_map(|v| match v {
-                Value::String(s) => normalize_text_string(s),
-                _ => Vec::new(),
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-/// Unwrap PreviewAny / list-serialized captions (`["tags…"]`) into plain text.
-fn normalize_text_string(s: &str) -> Vec<String> {
-    let t = s.trim();
-    if t.is_empty() {
-        return Vec::new();
-    }
-    if t.starts_with('[') {
-        if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(t) {
-            let parts: Vec<String> = arr
-                .iter()
-                .filter_map(|v| v.as_str().map(|x| x.trim().to_string()))
-                .filter(|x| !x.is_empty())
-                .collect();
-            if !parts.is_empty() {
-                return vec![parts.join("\n")];
-            }
-        }
-    }
-    vec![t.to_string()]
-}
-
 /// Short reason for a history entry whose status says error; the full ComfyUI payload
 /// (traceback included) goes to the log only.
 fn history_failure(status: &Value) -> String {
@@ -329,75 +246,195 @@ fn history_failure(status: &Value) -> String {
     history_error_summary(status)
 }
 
-fn text_from_history_entry(entry: &Value) -> Result<Option<String>, String> {
-    if let Some(status) = entry.get("status") {
-        let completed = status
-            .get("completed")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        let status_str = status
-            .get("status_str")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        if status_str.eq_ignore_ascii_case("error")
-            || status_str.to_ascii_lowercase().contains("error")
-        {
-            return Err(history_failure(status));
-        }
-        if completed || status_str.eq_ignore_ascii_case("success") {
-            return Ok(Some(collect_text(entry)?));
-        }
+/// What a `/history` entry's status says: an error when the prompt failed, `true` when it
+/// finished, `false` while it has not (or the entry has no status yet).
+fn history_status_done(entry: &Value) -> Result<bool, String> {
+    let Some(status) = entry.get("status") else {
+        return Ok(false);
+    };
+    let completed = status
+        .get("completed")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let status_str = status
+        .get("status_str")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if status_str.to_ascii_lowercase().contains("error") {
+        return Err(history_failure(status));
     }
-    if entry.get("outputs").is_some() {
-        if let Ok(text) = collect_text(entry) {
-            return Ok(Some(text));
-        }
-    }
-    Ok(None)
+    Ok(completed || status_str.eq_ignore_ascii_case("success"))
 }
 
-/// Wait for a text-producing Comfy prompt (history poll; no gallery).
+/// What each output node of a finished text prompt showed (`PreviewAny`'s `text`), by node
+/// id. A tool reads its answer and its reasoning from the nodes it wired for them, so the
+/// two never mix.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TextOutputs(BTreeMap<String, String>);
+
+impl TextOutputs {
+    /// The `text` every node in a history entry's `outputs` showed. ComfyUI stores it as a
+    /// list (`["…"]`); its items are joined by newlines.
+    pub(crate) fn from_entry(entry: &Value) -> Self {
+        let mut by_node = BTreeMap::new();
+        let Some(outputs) = entry.get("outputs").and_then(Value::as_object) else {
+            return Self(by_node);
+        };
+        for (node, out) in outputs {
+            let text = match out.get("text") {
+                Some(Value::String(s)) => s.clone(),
+                Some(Value::Array(items)) => items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                _ => continue,
+            };
+            by_node.insert(node.clone(), text);
+        }
+        Self(by_node)
+    }
+
+    /// The text node `id` showed (possibly empty); `None` when it showed none.
+    pub fn node(&self, id: &str) -> Option<&str> {
+        self.0.get(id).map(String::as_str)
+    }
+}
+
+fn text_from_history_entry(entry: &Value) -> Result<Option<TextOutputs>, String> {
+    if history_status_done(entry)? {
+        return Ok(Some(TextOutputs::from_entry(entry)));
+    }
+    // Some builds populate outputs before status.completed flips.
+    let outputs = TextOutputs::from_entry(entry);
+    Ok((!outputs.0.is_empty()).then_some(outputs))
+}
+
+/// One kind of prompt a wait follows: how it reads the finished prompt's outputs from its
+/// `/history` entry, and what it does with ComfyUI's live socket events on the way.
+trait PromptWatch {
+    /// What the finished prompt gives back.
+    type Output;
+
+    /// The outputs in the prompt's `/history` entry; `None` while it has not finished, an
+    /// error when it failed.
+    fn finished(&self, entry: &Value) -> Result<Option<Self::Output>, String>;
+
+    /// A `progress` event for the prompt (`value` of `max`: sampler steps, or tokens
+    /// written), at most one per [`STEP_MIN_INTERVAL`] plus the last.
+    fn progress(&mut self, value: u64, max: u64);
+
+    /// A binary socket frame; ComfyUI sends them only to the client that queued the
+    /// running prompt (us).
+    fn binary(&mut self, _payload: &[u8]) {}
+
+    /// The error when ComfyUI said the prompt finished but `/history` never had it.
+    fn missing(&self) -> &'static str;
+}
+
+/// An image job: sampler steps and live latent previews go to the job's screen.
+struct ImageWatch<'a> {
+    app: &'a AppHandle,
+    job: &'a Job,
+    previews: Throttle,
+    preview_slot: u8,
+}
+
+impl PromptWatch for ImageWatch<'_> {
+    type Output = Vec<ComfyImageRef>;
+
+    fn finished(&self, entry: &Value) -> Result<Option<Self::Output>, String> {
+        outputs_from_history_entry(entry)
+    }
+
+    fn progress(&mut self, value: u64, max: u64) {
+        let message = if max > 0 {
+            format!("Sampling… {value}/{max}")
+        } else {
+            "Sampling…".into()
+        };
+        let _ = JobProgress {
+            step: Some(value as u32),
+            max: Some(max as u32),
+            ..JobProgress::new(&self.job.id, self.job.kind, JobStage::Step, message)
+        }
+        .emit(self.app);
+    }
+
+    fn binary(&mut self, payload: &[u8]) {
+        if !self.previews.ready(Instant::now()) {
+            return;
+        }
+        let job_id = self.job.id.as_str();
+        if let Some(path) = write_preview_frame(self.app, job_id, self.preview_slot, payload) {
+            self.preview_slot ^= 1;
+            let _ = JobProgress {
+                preview_path: Some(path.display().to_string()),
+                ..JobProgress::new(job_id, self.job.kind, JobStage::Preview, "Preview")
+            }
+            .emit(self.app);
+        }
+    }
+
+    fn missing(&self) -> &'static str {
+        "Comfy finished but history had no images"
+    }
+}
+
+/// A text job (Prompt Tools): each `progress` is the tokens written so far, of the most the
+/// answer may take, and goes to `on_progress`.
+struct TextWatch<'a> {
+    on_progress: &'a mut dyn FnMut(u32, u32),
+}
+
+impl PromptWatch for TextWatch<'_> {
+    type Output = TextOutputs;
+
+    fn finished(&self, entry: &Value) -> Result<Option<Self::Output>, String> {
+        text_from_history_entry(entry)
+    }
+
+    fn progress(&mut self, value: u64, max: u64) {
+        let clamp = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
+        (self.on_progress)(clamp(value), clamp(max));
+    }
+
+    fn missing(&self) -> &'static str {
+        "Comfy finished but history had no text"
+    }
+}
+
+/// Wait for a text prompt (Prompt Tools) the way [`wait_for_outputs`] waits for images: over
+/// ComfyUI's socket, opened with the client id the prompt was queued with, falling back to
+/// polling `/history` without one or when it drops. `on_progress` gets the tokens written
+/// so far and the most the answer may take, as ComfyUI reports them. The model can stop
+/// short of that most; the wait ends as soon as the prompt finishes.
+///
+/// Like [`wait_for_outputs`], it fails only after `idle_timeout` with no sign that ComfyUI
+/// is working on the prompt; the caller takes the prompt off ComfyUI when this fails.
+///
+/// # Errors
+/// When the prompt fails, is cancelled or interrupted, or shows no progress for
+/// `idle_timeout`.
 pub fn wait_for_text(
+    socket: Option<ComfySocket>,
     port: u16,
     prompt_id: &str,
-    timeout: Duration,
+    idle_timeout: Duration,
     cancel: &CancelToken,
-) -> Result<String, String> {
-    let started = std::time::Instant::now();
-    loop {
-        if cancel.stop_requested() {
-            return Err("cancelled".into());
-        }
-        if started.elapsed() > timeout {
-            return Err(format!("timed out waiting for Comfy prompt {prompt_id}"));
-        }
-        if let Some(entry) = history_entry(port, prompt_id)? {
-            if let Some(text) = text_from_history_entry(&entry)? {
-                return Ok(text);
-            }
-        }
-        thread::sleep(HISTORY_POLL);
+    on_progress: &mut dyn FnMut(u32, u32),
+) -> Result<TextOutputs, String> {
+    let idle = IdleTimer::new(idle_timeout);
+    let mut watch = TextWatch { on_progress };
+    match socket {
+        Some(socket) => wait_via_ws(socket, port, prompt_id, idle, cancel, &mut watch),
+        None => wait_via_history(port, prompt_id, idle, cancel, &watch),
     }
 }
 
 fn outputs_from_history_entry(entry: &Value) -> Result<Option<Vec<ComfyImageRef>>, String> {
-    if let Some(status) = entry.get("status") {
-        let completed = status
-            .get("completed")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        let status_str = status
-            .get("status_str")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        if status_str.eq_ignore_ascii_case("error")
-            || status_str.to_ascii_lowercase().contains("error")
-        {
-            return Err(history_failure(status));
-        }
-        if completed || status_str.eq_ignore_ascii_case("success") {
-            return Ok(Some(collect_images(entry)?));
-        }
+    if history_status_done(entry)? {
+        return Ok(Some(collect_images(entry)?));
     }
     // Some builds populate outputs before status.completed flips.
     if entry.get("outputs").is_some() {
@@ -425,28 +462,31 @@ pub fn wait_for_outputs(
     job: &Job,
 ) -> Result<Vec<ComfyImageRef>, String> {
     let idle = IdleTimer::new(idle_timeout);
+    let mut watch = ImageWatch {
+        app,
+        job,
+        previews: Throttle::new(PREVIEW_MIN_INTERVAL),
+        preview_slot: 0,
+    };
     match socket {
-        Some(socket) => wait_via_ws(app, socket, port, prompt_id, idle, cancel, job),
-        None => wait_via_history(port, prompt_id, idle, cancel),
+        Some(socket) => wait_via_ws(socket, port, prompt_id, idle, cancel, &mut watch),
+        None => wait_via_history(port, prompt_id, idle, cancel, &watch),
     }
 }
 
-fn wait_via_ws(
-    app: &AppHandle,
+/// Follow `prompt_id` on the socket until it finishes, handing its live events to `watch`,
+/// then read its outputs from `/history` with `watch`. Falls back to [`wait_via_history`]
+/// when the socket dies.
+fn wait_via_ws<W: PromptWatch>(
     mut socket: ComfySocket,
     port: u16,
     prompt_id: &str,
     mut idle: IdleTimer,
     cancel: &CancelToken,
-    job: &Job,
-) -> Result<Vec<ComfyImageRef>, String> {
-    let job_id = job.id.as_str();
-    let mut last_step_emit = Instant::now()
-        .checked_sub(Duration::from_secs(1))
-        .unwrap_or_else(Instant::now);
+    watch: &mut W,
+) -> Result<W::Output, String> {
     let mut last_history_poll = Instant::now();
-    let mut previews = PreviewThrottle::new(PREVIEW_MIN_INTERVAL);
-    let mut preview_slot: u8 = 0;
+    let mut steps = Throttle::new(STEP_MIN_INTERVAL);
 
     loop {
         if cancel.stop_requested() {
@@ -473,20 +513,9 @@ fn wait_via_ws(
                 if msg_type == "progress" && (msg_prompt.is_empty() || msg_prompt == prompt_id) {
                     let value = data.get("value").and_then(|v| v.as_u64()).unwrap_or(0);
                     let max = data.get("max").and_then(|v| v.as_u64()).unwrap_or(0);
-                    // Throttle UI emits a bit - sampler can fire very fast.
-                    if last_step_emit.elapsed() >= Duration::from_millis(120) || value >= max {
-                        last_step_emit = Instant::now();
-                        let message = if max > 0 {
-                            format!("Sampling… {value}/{max}")
-                        } else {
-                            "Sampling…".into()
-                        };
-                        let _ = JobProgress {
-                            step: Some(value as u32),
-                            max: Some(max as u32),
-                            ..JobProgress::new(job_id, job.kind, JobStage::Step, message)
-                        }
-                        .emit(app);
+                    // The last event always goes through, so a bar can reach its end.
+                    if value >= max || steps.ready(Instant::now()) {
+                        watch.progress(value, max);
                     }
                 } else if msg_type == "execution_error"
                     && (msg_prompt.is_empty() || msg_prompt == prompt_id)
@@ -512,29 +541,19 @@ fn wait_via_ws(
                     // Done - pull final outputs from history.
                     for _ in 0..40 {
                         if let Some(entry) = history_entry(port, prompt_id)? {
-                            if let Some(images) = outputs_from_history_entry(&entry)? {
-                                return Ok(images);
+                            if let Some(outputs) = watch.finished(&entry)? {
+                                return Ok(outputs);
                             }
                         }
                         thread::sleep(Duration::from_millis(200));
                     }
-                    return Err("Comfy finished but history had no images".into());
+                    return Err(watch.missing().into());
                 }
             }
             Ok(Message::Binary(bin)) => {
                 // Binary frames go only to the client that queued the running prompt (us).
                 idle.touch();
-                if !previews.ready(Instant::now()) {
-                    continue;
-                }
-                if let Some(path) = write_preview_frame(app, job_id, preview_slot, &bin) {
-                    preview_slot ^= 1;
-                    let _ = JobProgress {
-                        preview_path: Some(path.display().to_string()),
-                        ..JobProgress::new(job_id, job.kind, JobStage::Preview, "Preview")
-                    }
-                    .emit(app);
-                }
+                watch.binary(&bin);
             }
             Ok(Message::Ping(p)) => {
                 let _ = socket.send(Message::Pong(p));
@@ -550,10 +569,10 @@ fn wait_via_ws(
                     if let Ok(Some(entry)) = history_entry(port, prompt_id) {
                         // A finished prompt sends no more events, so a missed error would
                         // otherwise sit here until the idle limit.
-                        match outputs_from_history_entry(&entry) {
-                            Ok(Some(images)) => {
+                        match watch.finished(&entry) {
+                            Ok(Some(outputs)) => {
                                 let _ = socket.close(None);
-                                return Ok(images);
+                                return Ok(outputs);
                             }
                             Err(err) => {
                                 let _ = socket.close(None);
@@ -567,29 +586,32 @@ fn wait_via_ws(
             Err(e) => {
                 let _ = socket.close(None);
                 // Fall back to history polling if the socket dies mid-job.
-                return wait_via_history(port, prompt_id, idle, cancel)
+                return wait_via_history(port, prompt_id, idle, cancel, watch)
                     .map_err(|hist| format!("Comfy /ws error: {e}; history fallback: {hist}"));
             }
         }
     }
 }
 
+/// Poll `/history` until `watch` finds the prompt's outputs there.
+///
 /// Without a socket the only sign of life is ComfyUI still listing the prompt as running or
 /// waiting, so that is what keeps the wait going. A prompt ComfyUI lost (neither queued nor in
 /// history) runs into the idle limit.
-fn wait_via_history(
+fn wait_via_history<W: PromptWatch>(
     port: u16,
     prompt_id: &str,
     mut idle: IdleTimer,
     cancel: &CancelToken,
-) -> Result<Vec<ComfyImageRef>, String> {
+    watch: &W,
+) -> Result<W::Output, String> {
     loop {
         if cancel.stop_requested() {
             return Err("cancelled".into());
         }
         if let Some(entry) = history_entry(port, prompt_id)? {
-            if let Some(images) = outputs_from_history_entry(&entry)? {
-                return Ok(images);
+            if let Some(outputs) = watch.finished(&entry)? {
+                return Ok(outputs);
             }
         }
         if prompt_in_comfy_queue(port, prompt_id).unwrap_or(false) {
@@ -690,7 +712,7 @@ mod tests {
 
     #[test]
     fn preview_throttle_lets_one_frame_through_per_interval() {
-        let mut throttle = PreviewThrottle::new(Duration::from_millis(250));
+        let mut throttle = Throttle::new(Duration::from_millis(250));
         let t0 = Instant::now();
         assert!(throttle.ready(t0));
         assert!(!throttle.ready(t0 + Duration::from_millis(100)));
@@ -737,5 +759,194 @@ mod tests {
         assert!(queue_lists_prompt(&queue, "waiting-id"));
         assert!(!queue_lists_prompt(&queue, "lost-id"));
         assert!(!queue_lists_prompt(&json!({}), "running-id"));
+    }
+
+    #[test]
+    fn text_outputs_are_read_per_node() {
+        let entry = json!({
+            "outputs": {
+                "5": { "text": ["A red fox in snow."] },
+                "6": { "text": ["The user wants a fox."] },
+                "7": { "text": "plain string" },
+                "8": { "images": [{ "filename": "a.png" }] },
+            },
+            "status": { "completed": true, "status_str": "success" },
+        });
+        let outputs = TextOutputs::from_entry(&entry);
+        assert_eq!(outputs.node("5"), Some("A red fox in snow."));
+        assert_eq!(outputs.node("6"), Some("The user wants a fox."));
+        assert_eq!(outputs.node("7"), Some("plain string"));
+        // A node with no text, or no such node: nothing.
+        assert_eq!(outputs.node("8"), None);
+        assert_eq!(outputs.node("9"), None);
+    }
+
+    #[test]
+    fn a_finished_text_prompt_keeps_an_empty_answer_for_the_tool_to_explain() {
+        // Thinking used up `max_length`: slot 0 is empty. The wait hands that back so the
+        // tool can say why, instead of failing with "no text".
+        let entry = json!({
+            "outputs": { "4": { "text": [""] }, "5": { "text": ["half a thought"] } },
+            "status": { "completed": true, "status_str": "success" },
+        });
+        let outputs = text_from_history_entry(&entry).unwrap().unwrap();
+        assert_eq!(outputs.node("4"), Some(""));
+        assert_eq!(outputs.node("5"), Some("half a thought"));
+
+        // Not finished yet, and no outputs: keep waiting.
+        let running = json!({ "outputs": {}, "status": { "completed": false } });
+        assert_eq!(text_from_history_entry(&running).unwrap(), None);
+        // Failed: the wait stops with ComfyUI's reason.
+        let failed = json!({ "status": { "completed": false, "status_str": "error" } });
+        assert!(text_from_history_entry(&failed).is_err());
+    }
+
+    /// A fake ComfyUI on a local port: a socket client gets `events` (then the socket stays
+    /// open until the client closes it), and any `/history/…` or `/queue` request gets
+    /// `history` (the entry is filed under `prompt_id`) or an empty queue. Returns the port.
+    fn fake_comfy(events: Vec<Value>, prompt_id: &'static str, history: Value) -> u16 {
+        use std::io::Read;
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let history = json!({ prompt_id: history }).to_string();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else {
+                    return;
+                };
+                let mut peek = [0u8; 64];
+                let n = stream.peek(&mut peek).unwrap_or(0);
+                if String::from_utf8_lossy(&peek[..n]).starts_with("GET /ws") {
+                    let events = events.clone();
+                    thread::spawn(move || {
+                        let Ok(mut ws) = tungstenite::accept(stream) else {
+                            return;
+                        };
+                        for event in events {
+                            if event.get("sleep_ms").is_some() {
+                                let ms = event["sleep_ms"].as_u64().unwrap_or(0);
+                                thread::sleep(Duration::from_millis(ms));
+                                continue;
+                            }
+                            if ws.send(Message::Text(event.to_string().into())).is_err() {
+                                return;
+                            }
+                        }
+                        while ws.read().is_ok() {}
+                    });
+                    continue;
+                }
+                let mut request = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => request.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let request = String::from_utf8_lossy(&request);
+                let path = request.split_whitespace().nth(1).unwrap_or("");
+                let body = if path.starts_with("/history/") {
+                    history.clone()
+                } else {
+                    json!({ "queue_running": [], "queue_pending": [] }).to_string()
+                };
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes());
+                let _ = stream.shutdown(std::net::Shutdown::Write);
+            }
+        });
+        port
+    }
+
+    fn progress(prompt_id: &str, value: u64, max: u64) -> Value {
+        json!({ "type": "progress", "data": { "prompt_id": prompt_id, "node": "4", "value": value, "max": max } })
+    }
+
+    fn finished_text_entry() -> Value {
+        json!({
+            "outputs": {
+                "5": { "text": ["A red fox in snow."] },
+                "6": { "text": ["The user wants a fox."] },
+            },
+            "status": { "completed": true, "status_str": "success" },
+        })
+    }
+
+    #[test]
+    fn a_text_wait_forwards_token_progress_and_ends_when_the_answer_does() {
+        let events = vec![
+            json!({ "type": "execution_start", "data": { "prompt_id": "p1" } }),
+            // Another client's prompt: not ours, never forwarded.
+            progress("other", 50, 50),
+            progress("p1", 1, 4096),
+            // Within the throttle interval of the last one: dropped.
+            progress("p1", 2, 4096),
+            json!({ "sleep_ms": STEP_MIN_INTERVAL.as_millis() as u64 + 80 }),
+            progress("p1", 3, 4096),
+            // The model stopped far short of 4096: the prompt is done all the same.
+            json!({ "type": "executing", "data": { "prompt_id": "p1", "node": null } }),
+        ];
+        let port = fake_comfy(events, "p1", finished_text_entry());
+        let socket = connect_comfy_ws(port, "client-1").unwrap();
+        let mut seen = Vec::new();
+        let outputs = wait_for_text(
+            Some(socket),
+            port,
+            "p1",
+            Duration::from_secs(30),
+            &CancelToken::default(),
+            &mut |written, most| seen.push((written, most)),
+        )
+        .unwrap();
+        assert_eq!(seen, vec![(1, 4096), (3, 4096)]);
+        assert_eq!(outputs.node("5"), Some("A red fox in snow."));
+        assert_eq!(outputs.node("6"), Some("The user wants a fox."));
+    }
+
+    #[test]
+    fn a_text_wait_without_a_socket_still_finishes_from_history() {
+        let port = fake_comfy(Vec::new(), "p2", finished_text_entry());
+        let mut seen = Vec::new();
+        let outputs = wait_for_text(
+            None,
+            port,
+            "p2",
+            Duration::from_secs(30),
+            &CancelToken::default(),
+            &mut |written, most| seen.push((written, most)),
+        )
+        .unwrap();
+        assert!(seen.is_empty(), "no socket, no live progress");
+        assert_eq!(outputs.node("5"), Some("A red fox in snow."));
+    }
+
+    #[test]
+    fn a_text_wait_reports_comfyuis_error() {
+        let events = vec![json!({
+            "type": "execution_error",
+            "data": {
+                "prompt_id": "p3",
+                "node_type": "TextGenerateV2",
+                "exception_message": "CUDA out of memory",
+            },
+        })];
+        let port = fake_comfy(events, "p3", json!({}));
+        let socket = connect_comfy_ws(port, "client-3").unwrap();
+        let err = wait_for_text(
+            Some(socket),
+            port,
+            "p3",
+            Duration::from_secs(30),
+            &CancelToken::default(),
+            &mut |_, _| {},
+        )
+        .unwrap_err();
+        assert_eq!(err, "ComfyUI failed in TextGenerateV2: CUDA out of memory");
     }
 }

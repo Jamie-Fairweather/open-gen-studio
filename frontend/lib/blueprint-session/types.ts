@@ -45,6 +45,8 @@ export type ImageSessionV1 = {
   startImage: PersistedStartImage | null
   /** How much of it a Vary redraws (the default when saved by older builds). */
   varyStrength: number
+  /** Edit mode is on (off when saved by older builds). */
+  editMode: boolean
 }
 
 /** Minimal store shape needed to serialize the image page. */
@@ -67,4 +69,5 @@ export type ImageSessionSource = {
   batchCount: number
   startImage: StartImage | null
   varyStrength: number
+  editMode: boolean
 }

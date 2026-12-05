@@ -611,6 +611,12 @@ export type ArchProfile = {
    *  `SetLatentNoiseMask` on custom sampling). `false` hides Inpaint in the Studio.
    */
   inpaint: boolean
+  /**
+   *  How the graph edits a picture from the prompt's words ("make the sky purple"), or
+   *  `None` when it can't: an edit job on such an arch is refused, and the Studio offers
+   *  no Edit mode. Flux.2 adds the picture to its conditioning (`ReferenceLatent`).
+   */
+  edit: EditMethod | null
   /**  Prompt dialect Prompt Tools write for this arch on "Auto". */
   promptTarget: PromptTarget
   /**
@@ -1246,6 +1252,16 @@ export type DriveSpaceInfo = {
   totalBytes: number | null
 }
 
+/**  How an arch edits a picture, and so which nodes the graph uses. */
+export type EditMethod =
+  /**
+   *  Flux.2: the picture, scaled to about a megapixel and VAE-encoded, is added to the
+   *  positive conditioning with core `ReferenceLatent`, and the new image is sampled from
+   *  an `EmptyFlux2LatentImage` at the scaled picture's size (Comfy-Org's
+   *  `image_flux2` template).
+   */
+  "referenceLatent"
+
 /**
  *  How to queue a managed download. There is deliberately no "wait until done" option: a
  *  command that blocked on a download would hold its thread for as long as the download runs.
@@ -1534,7 +1550,10 @@ export type HfAccess =
    */
   | "unknown"
 
-/**  What the Studio sends as `values.img2img` to start a generate from an image ("Vary"). */
+/**
+ *  What the Studio sends as `values.img2img` to start a generate from an image ("Vary"), or
+ *  to edit one ("Edit", with [`Img2ImgRequest::edit`] set).
+ */
 export type Img2ImgRequest = {
   /**
    *  The image to start from: a gallery image, or an image the user dropped, pasted or
@@ -1567,6 +1586,14 @@ export type Img2ImgRequest = {
    *  outpaint always samples the whole canvas.
    */
   inpaintArea?: InpaintArea | null
+  /**
+   *  Edit: make a new image from this one as the prompt says ("make the sky purple")
+   *  rather than redraw it ([`RecipeFlow::Edit`]). The image goes into the conditioning as
+   *  a reference and the new image is sampled from noise at its shape, so `denoise` is not
+   *  used and a mask or an outpaint is refused. Missing or false is a Vary. Only archs
+   *  whose profile edits take it ([`super::ArchProfile::edit`]).
+   */
+  edit?: boolean
 }
 
 /**
@@ -1707,9 +1734,15 @@ export type JobProgress = {
   stage: JobStage
   /**  Human-readable status line for the toast / runtime strip. */
   message: string
-  /**  Current sampler step when `stage` is `step`. */
+  /**
+   *  When `stage` is `step`: the current sampler step, or for Prompt Tools the tokens
+   *  written so far (reasoning included).
+   */
   step?: number | null
-  /**  Sampler step count when `stage` is `step`. */
+  /**
+   *  When `stage` is `step`: the sampler step count, or for Prompt Tools the most tokens
+   *  the run may write. The model usually stops well before it.
+   */
   max?: number | null
   /**  Live-preview frame under the live-preview folder (`tmp/`) when `stage` is `preview`. */
   previewPath?: string | null
@@ -1724,6 +1757,12 @@ export type JobProgress = {
    *  on a `done` that found nothing; `message` then says "Couldn't find …".
    */
   maskPath?: string | null
+  /**
+   *  The model's reasoning, when a Prompt Tools job with Think first on finished (`stage`
+   *  is `done`) and the model wrote some. Sent only on this event: never saved with the
+   *  job, so History and a restart don't have it.
+   */
+  reasoning?: string | null
 }
 
 /**  One entry in the serial ComfyUI work queue (`jobs://queue`). */
@@ -1777,7 +1816,10 @@ export type JobStage =
   | "queue"
   /**  ComfyUI took the prompt and is running it. */
   | "run"
-  /**  A sampler step finished (`step` / `max` are set). */
+  /**
+   *  A sampler step finished, or a Prompt Tools run wrote more of its answer (`step` /
+   *  `max` are set).
+   */
   | "step"
   /**  A new live-preview frame was written (`preview_path` is set). */
   | "preview"
@@ -2835,6 +2877,7 @@ export const RECIPE_ARCH_PROFILES = {
     controlnet: null,
     styleReference: null,
     inpaint: true,
+    edit: null,
     promptTarget: "zImageKrea",
     namedScheduler: true,
     clipSkip: false,
@@ -2888,6 +2931,7 @@ export const RECIPE_ARCH_PROFILES = {
     controlnet: null,
     styleReference: null,
     inpaint: true,
+    edit: null,
     promptTarget: "zImageKrea",
     namedScheduler: true,
     clipSkip: false,
@@ -2949,6 +2993,7 @@ export const RECIPE_ARCH_PROFILES = {
     controlnet: "flux",
     styleReference: "fluxRedux",
     inpaint: true,
+    edit: null,
     promptTarget: "flux",
     namedScheduler: true,
     clipSkip: false,
@@ -3011,6 +3056,7 @@ export const RECIPE_ARCH_PROFILES = {
     controlnet: null,
     styleReference: null,
     inpaint: true,
+    edit: "referenceLatent",
     promptTarget: "flux",
     namedScheduler: false,
     clipSkip: false,
@@ -3073,6 +3119,7 @@ export const RECIPE_ARCH_PROFILES = {
     controlnet: null,
     styleReference: null,
     inpaint: true,
+    edit: null,
     promptTarget: "ideogram",
     namedScheduler: false,
     clipSkip: false,
@@ -3117,6 +3164,7 @@ export const RECIPE_ARCH_PROFILES = {
     controlnet: "sdxl",
     styleReference: "ipAdapterSdxl",
     inpaint: true,
+    edit: null,
     promptTarget: "stableDiffusion",
     namedScheduler: true,
     clipSkip: false,
@@ -3161,6 +3209,7 @@ export const RECIPE_ARCH_PROFILES = {
     controlnet: "sd15",
     styleReference: "ipAdapterSd15",
     inpaint: true,
+    edit: null,
     promptTarget: "stableDiffusion",
     namedScheduler: true,
     clipSkip: false,
@@ -3207,6 +3256,7 @@ export const RECIPE_ARCH_PROFILES = {
     controlnet: "sdxl",
     styleReference: "ipAdapterSdxl",
     inpaint: true,
+    edit: null,
     promptTarget: "stableDiffusion",
     namedScheduler: true,
     clipSkip: true,
@@ -3261,6 +3311,7 @@ export const RECIPE_ARCH_PROFILES = {
     controlnet: "qwen-image",
     styleReference: null,
     inpaint: true,
+    edit: null,
     promptTarget: "qwenImage",
     namedScheduler: true,
     clipSkip: false,
@@ -3305,6 +3356,7 @@ export const RECIPE_ARCH_PROFILES = {
     controlnet: "sdxl",
     styleReference: "ipAdapterSdxl",
     inpaint: true,
+    edit: null,
     promptTarget: "stableDiffusion",
     namedScheduler: true,
     clipSkip: true,
@@ -3368,6 +3420,7 @@ export const RECIPE_ARCH_PROFILES = {
     controlnet: "sd3.5",
     styleReference: null,
     inpaint: true,
+    edit: null,
     promptTarget: "stableDiffusion",
     namedScheduler: true,
     clipSkip: false,
@@ -3421,6 +3474,7 @@ export const RECIPE_ARCH_PROFILES = {
     controlnet: null,
     styleReference: null,
     inpaint: true,
+    edit: null,
     promptTarget: "flux",
     namedScheduler: true,
     clipSkip: false,

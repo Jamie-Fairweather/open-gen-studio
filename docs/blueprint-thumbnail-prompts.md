@@ -224,7 +224,7 @@ blurry text, illegible font, watermark, low quality, messy layout
 
 ---
 
-## `sdxl-base` — SDXL 1.0 Base
+## `sdxl-base` — RealVisXL V5.0
 
 **Showcase:** cinematic photoreal foundation — drama, not lifestyle stock.
 

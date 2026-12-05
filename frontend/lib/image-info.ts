@@ -20,12 +20,12 @@ export type ImageInfoLora = { name: string; strength: number }
 
 /**
  * The gallery image an image was made from: an Upscale of it, a Vary that started
- * from it, or a Remove background of it. `id` is its gallery row, which may since
- * have been deleted.
+ * from it, an Edit of it, or a Remove background of it. `id` is its gallery row,
+ * which may since have been deleted.
  */
 export type ImageSource = {
   id: string
-  madeBy: "upscale" | "vary" | "remove-background"
+  madeBy: "upscale" | "vary" | "edit" | "remove-background"
 }
 
 /**
@@ -51,7 +51,7 @@ export type ImageInfo = {
   loras: ImageInfoLora[]
   /** How much of its start image a Vary redrew (0.05 to 1); null when made from noise. */
   varyStrength: number | null
-  /** What its start image did (a Vary, an inpaint or an outpaint); null when made from noise. */
+  /** What its start image did (a Vary, an inpaint, an outpaint or an edit); null when made from noise. */
   varyMode: VaryMode | null
   /** What its ControlNet control image showed, and how strongly; null without one. */
   controlNet: { controlType: ControlType; strength: number } | null
@@ -121,20 +121,21 @@ function lorasOf(raw: unknown, packs: readonly LoraPack[]): ImageInfoLora[] {
 
 /**
  * Where the image came from. A Remove background says so in its record. A Vary
- * names its start image in `values.img2img`; an Upscale copies its source's values
- * (a Vary's `img2img` included), so a source the `img2img` does not name was
- * upscaled.
+ * (or an Edit) names its start image in `values.img2img`; an Upscale copies its
+ * source's values (a Vary's `img2img` included), so a source the `img2img` does
+ * not name was upscaled.
  */
 function sourceOf(recipe: GalleryRecipe): ImageSource | null {
   const id = recipe.sourceId
   if (!id) return null
   if (recipe.backgroundRemoved) return { id, madeBy: "remove-background" }
   const img2img = recipe.values.img2img
-  const varied =
-    !!img2img &&
-    typeof img2img === "object" &&
-    (img2img as { sourceId?: unknown }).sourceId === id
-  return { id, madeBy: varied ? "vary" : "upscale" }
+  const start =
+    !!img2img && typeof img2img === "object"
+      ? (img2img as { sourceId?: unknown; edit?: unknown })
+      : null
+  if (start?.sourceId !== id) return { id, madeBy: "upscale" }
+  return { id, madeBy: start.edit === true ? "edit" : "vary" }
 }
 
 /** Read an image's settings from its gallery recipe, LoRAs named from `loraPacks`. */
@@ -197,9 +198,11 @@ export function imageInfoRows(info: ImageInfo): ImageInfoRow[] {
   )
   add(
     VARY_MODE_LABEL[info.varyMode ?? "vary"],
-    info.varyStrength === null
-      ? null
-      : `${formatVaryStrength(info.varyStrength)} changed`
+    info.varyMode === "edit"
+      ? "Changed as the prompt says"
+      : info.varyStrength === null
+        ? null
+        : `${formatVaryStrength(info.varyStrength)} changed`
   )
   add(
     "ControlNet",

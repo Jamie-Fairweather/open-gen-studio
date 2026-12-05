@@ -53,6 +53,7 @@ function source(
     batchCount: 1,
     startImage: null,
     varyStrength: 0.6,
+    editMode: false,
     imageToPrompt: {
       imagePath: null,
       previewUrl: null,

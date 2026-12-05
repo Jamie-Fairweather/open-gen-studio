@@ -28,6 +28,7 @@ const STYLE_MODEL: &str = "STYLE_MODEL";
 const IPADAPTER: &str = "IPADAPTER";
 const POSE_KEYPOINT: &str = "POSE_KEYPOINT";
 const STRING: &str = "STRING";
+const INT: &str = "INT";
 /// `WeVisOneDetect`'s boxes output (`io.BoundingBox`).
 const BOUNDING_BOX: &str = "BOUNDING_BOX";
 /// A link input that takes any type (`*` in ComfyUI), such as PreviewAny's `source`.
@@ -93,6 +94,12 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         "ConditioningZeroOut" | "FluxGuidance" => {
             spec(&[CONDITIONING], &[("conditioning", CONDITIONING)])
         }
+        // `latent` is optional in ComfyUI (without it the node passes the conditioning
+        // through); an edit always wires it.
+        "ReferenceLatent" => spec(
+            &[CONDITIONING],
+            &[("conditioning", CONDITIONING), ("latent", LATENT)],
+        ),
         "CLIPVisionEncode" => spec(
             &[CLIP_VISION_OUTPUT],
             &[("clip_vision", CLIP_VISION), ("image", IMAGE)],
@@ -127,9 +134,13 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
             ],
         ),
         // Latents.
-        "EmptyLatentImage" | "EmptySD3LatentImage" | "EmptyFlux2LatentImage" => {
-            spec(&[LATENT], &[])
-        }
+        "EmptyLatentImage" | "EmptySD3LatentImage" => spec(&[LATENT], &[]),
+        // An edit links the size to its picture's (`GetImageSize`).
+        "EmptyFlux2LatentImage" => Some(NodeSpec {
+            outputs: &[LATENT],
+            links: &[],
+            optional_links: &[("width", INT), ("height", INT)],
+        }),
         "SetLatentNoiseMask" => spec(&[LATENT], &[("samples", LATENT), ("mask", MASK)]),
         // Sampling.
         "KSampler" => spec(
@@ -143,7 +154,13 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         ),
         "RandomNoise" => spec(&[NOISE], &[]),
         "KSamplerSelect" => spec(&[SAMPLER], &[]),
-        "Flux2Scheduler" | "Ideogram4Scheduler" => spec(&[SIGMAS], &[]),
+        "Ideogram4Scheduler" => spec(&[SIGMAS], &[]),
+        // An edit links the size to its picture's, as on the empty latent.
+        "Flux2Scheduler" => Some(NodeSpec {
+            outputs: &[SIGMAS],
+            links: &[],
+            optional_links: &[("width", INT), ("height", INT)],
+        }),
         "SplitSigmasDenoise" => spec(&[SIGMAS, SIGMAS], &[("sigmas", SIGMAS)]),
         "BasicGuider" => spec(
             &[GUIDER],
@@ -170,7 +187,11 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         ),
         // Images.
         "LoadImage" => spec(&[IMAGE, MASK], &[]),
-        "ImageScale" | "ImageCrop" | "ImageBlur" | "Canny" => spec(&[IMAGE], &[("image", IMAGE)]),
+        "ImageScale" | "ImageScaleToTotalPixels" | "ImageCrop" | "ImageBlur" | "Canny" => {
+            spec(&[IMAGE], &[("image", IMAGE)])
+        }
+        // width, height, batch_size.
+        "GetImageSize" => spec(&[INT, INT, INT], &[("image", IMAGE)]),
         // `mask` is optional in ComfyUI; the compiler always wires it.
         "ImageCompositeMasked" => spec(
             &[IMAGE],
@@ -229,12 +250,16 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         "SUPIR_Upscale" => spec(&[IMAGE], &[("image", IMAGE)]),
         "SaveImage" => spec(&[], &[("images", IMAGE)]),
         // Text (Prompt Tools). Slot 0 is the answer with the reasoning taken out, slot 1 the
-        // reasoning. `video` and `audio` are optional links too; nothing wires them.
-        "TextGenerate" => Some(NodeSpec {
+        // reasoning. Its image group also takes `images.image2`…`images.image50`, and the
+        // `videos.video<n>` and `audios.audio<n>` groups are optional links too; nothing
+        // wires them.
+        "TextGenerateV2" => Some(NodeSpec {
             outputs: &[STRING, STRING],
             links: &[("clip", CLIP)],
-            optional_links: &[("image", IMAGE), ("system_prompt", STRING)],
+            optional_links: &[("images.image1", IMAGE), ("system_prompt", STRING)],
         }),
+        // The core "Text (Multiline)" node that holds a Prompt Tools system prompt.
+        "PrimitiveStringMultiline" => spec(&[STRING], &[]),
         "PreviewAny" => spec(&[], &[("source", ANY)]),
         _ => None,
     }
@@ -452,38 +477,65 @@ mod tests {
         }
     }
 
-    /// A Prompt Tools text graph: a Qwen3.5 file, an image, TextGenerate, PreviewAny.
+    /// A Prompt Tools text graph: a Qwen3.5 file, an image, a system prompt text node,
+    /// TextGenerateV2, PreviewAny.
     fn text_graph() -> Value {
         json!({
             "1": { "class_type": "CLIPLoader", "inputs": { "clip_name": "q.safetensors", "type": "stable_diffusion" } },
             "2": { "class_type": "LoadImage", "inputs": { "image": "in.png" } },
-            "3": { "class_type": "TextGenerate", "inputs": {
-                "clip": ["1", 0], "prompt": "describe", "image": ["2", 0], "max_length": 8,
-                "sampling_mode": "off", "thinking": false
+            "3": { "class_type": "TextGenerateV2", "inputs": {
+                "clip": ["1", 0], "prompt": "describe", "images.image1": ["2", 0], "max_length": 8,
+                "sampling_mode": "off", "thinking": false, "system_prompt": ["5", 0]
             } },
-            "4": { "class_type": "PreviewAny", "inputs": { "source": ["3", 0] } }
+            "4": { "class_type": "PreviewAny", "inputs": { "source": ["3", 0] } },
+            "5": { "class_type": "PrimitiveStringMultiline", "inputs": { "value": "rules" } }
         })
     }
 
     #[test]
-    fn accepts_a_text_graph_with_or_without_its_optional_image() {
+    fn accepts_a_text_graph_with_or_without_its_optional_image_and_system_prompt() {
         assert_eq!(graph_problems(&text_graph()), Vec::<String>::new());
         let mut g = text_graph();
-        g["3"]["inputs"].as_object_mut().unwrap().remove("image");
+        g["3"]["inputs"]
+            .as_object_mut()
+            .unwrap()
+            .remove("images.image1");
         g.as_object_mut().unwrap().remove("2");
         assert_eq!(graph_problems(&g), Vec::<String>::new());
+        g["3"]["inputs"]
+            .as_object_mut()
+            .unwrap()
+            .remove("system_prompt");
+        g.as_object_mut().unwrap().remove("5");
+        assert_eq!(graph_problems(&g), Vec::<String>::new());
 
-        // The image must still be an IMAGE, and the CLIP is required.
+        // The image must still be an IMAGE, the system prompt a STRING, and the CLIP is
+        // required.
         let mut g = text_graph();
-        set(&mut g, "3", "image", json!(["1", 0]));
-        assert!(graph_problems(&g)
-            .iter()
-            .any(|p| p.contains("3.image wants IMAGE but 1 (CLIPLoader) output 0 is CLIP")));
+        set(&mut g, "3", "images.image1", json!(["1", 0]));
+        assert!(
+            graph_problems(&g)
+                .iter()
+                .any(|p| p
+                    .contains("3.images.image1 wants IMAGE but 1 (CLIPLoader) output 0 is CLIP"))
+        );
+        let mut g = text_graph();
+        set(&mut g, "3", "system_prompt", json!(["2", 0]));
+        assert!(graph_problems(&g).iter().any(
+            |p| p.contains("3.system_prompt wants STRING but 2 (LoadImage) output 0 is IMAGE")
+        ));
         let mut g = text_graph();
         g["3"]["inputs"].as_object_mut().unwrap().remove("clip");
         assert!(graph_problems(&g)
             .iter()
             .any(|p| p.contains("missing link input 'clip'")));
+
+        // The deprecated node's `image` input is not one TextGenerateV2 takes.
+        let mut g = text_graph();
+        set(&mut g, "3", "image", json!(["2", 0]));
+        assert!(graph_problems(&g)
+            .iter()
+            .any(|p| p.contains("TextGenerateV2 takes no link input 'image'")));
     }
 
     #[test]

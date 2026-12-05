@@ -47,6 +47,25 @@ describe("tools-session Think first", () => {
   })
 })
 
+describe("tools-session reasoning", () => {
+  it("never saves the model's reasoning or a run's progress", () => {
+    const base = parseToolsSessionFields({})
+    // What the live store holds besides the saved fields.
+    const live = {
+      reasoning: "private chain of thought",
+      progress: { step: 12, max: 4096 },
+    }
+    const ser = serializeToolsSession({
+      imageToPrompt: { ...base.imageToPrompt, previewUrl: null, ...live },
+      promptEnhance: { ...base.promptEnhance, ...live },
+    })
+    const saved = JSON.stringify(ser)
+    expect(saved).not.toContain("private chain of thought")
+    expect(saved).not.toContain("reasoning")
+    expect(saved).not.toContain("progress")
+  })
+})
+
 describe("tools-session uploads", () => {
   it("never saves an Image to Prompt upload, which is deleted at launch", () => {
     const upload = "C:\\Lib\\prompt-tools\\upload_abc.png"

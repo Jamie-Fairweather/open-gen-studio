@@ -7,6 +7,9 @@ import { expectNoAxeViolations } from "@/test/axe"
 const selectorMocks = vi.hoisted(() => ({
   selected: { name: "BP" } as { name: string } | null,
   activeArch: "sdxl" as string | null,
+  detail: null as { flowType?: string } | null,
+  canEdit: false,
+  editing: false,
 }))
 
 vi.mock("@/components/studio/store", async () => {
@@ -52,8 +55,15 @@ vi.mock("@/components/studio/store", async () => {
     useStudioSelector: (sel: (s: unknown) => unknown) => sel(store.getState()),
   }
 })
+// The start image's src goes through Tauri's asset URLs.
+vi.mock("@tauri-apps/api/core", () => ({
+  convertFileSrc: (p: string) => p,
+}))
 vi.mock("@/components/studio/selectors", () => ({
   selectActiveArch: () => selectorMocks.activeArch,
+  selectActiveDetail: () => selectorMocks.detail,
+  selectCanEdit: () => selectorMocks.canEdit,
+  selectEditing: () => selectorMocks.editing,
   selectCanGenerate: () => true,
   selectGenerateLane: () => ({
     state: "idle",
@@ -129,6 +139,9 @@ function barProps() {
 describe("PromptBar", () => {
   beforeEach(() => {
     selectorMocks.selected = { name: "BP" }
+    selectorMocks.detail = null
+    selectorMocks.canEdit = false
+    selectorMocks.editing = false
     vi.useFakeTimers({ shouldAdvanceTime: true })
   })
 
@@ -574,6 +587,47 @@ describe("PromptBar", () => {
     selectorMocks.selected = null
     render(<StudioPromptBar />)
     expect(screen.getByText("Choose blueprint")).toBeInTheDocument()
+  })
+
+  it("StudioPromptBar offers Edit mode only for a Blueprint that can edit", async () => {
+    const { useStudioStore } = await import("@/components/studio/store")
+    const setEditMode = vi.fn()
+    useStudioStore.setState({
+      studioTab: "image",
+      startImage: { path: "C:/gallery/sky.png", sourceId: "g1", fitted: true },
+      setEditMode,
+    })
+    try {
+      const r1 = render(<StudioPromptBar />)
+      expect(
+        screen.queryByRole("group", { name: "Vary or edit" })
+      ).not.toBeInTheDocument()
+      r1.unmount()
+
+      selectorMocks.canEdit = true
+      const r2 = render(<StudioPromptBar />)
+      await userEvent.click(screen.getByRole("button", { name: "Edit" }))
+      expect(setEditMode).toHaveBeenCalledWith(true)
+      r2.unmount()
+
+      // Editing: the prompt asks what to change.
+      selectorMocks.editing = true
+      const r3 = render(<StudioPromptBar />)
+      expect(screen.getByLabelText("Prompt")).toHaveAttribute(
+        "placeholder",
+        "Say what to change, like “make the sky purple”."
+      )
+      r3.unmount()
+
+      // A Blueprint that only edits has no Vary to switch to.
+      selectorMocks.detail = { flowType: "edit" }
+      render(<StudioPromptBar />)
+      expect(
+        screen.queryByRole("group", { name: "Vary or edit" })
+      ).not.toBeInTheDocument()
+    } finally {
+      useStudioStore.setState({ startImage: null })
+    }
   })
 })
 

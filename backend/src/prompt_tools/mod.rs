@@ -1,5 +1,5 @@
 //! Prompt Tools: Image→Prompt + Prompt Enhancer on Qwen3.5 (9B or 4B), run by ComfyUI's
-//! built-in `TextGenerate` node. Bidirectional VRAM free around runs; text-only history
+//! built-in `TextGenerateV2` node. Bidirectional VRAM free around runs; text-only history
 //! collect (no gallery).
 
 mod chatter;
@@ -28,7 +28,7 @@ pub use models::PromptToolsModelId;
 pub use run::{run_image_to_prompt, run_prompt_enhance};
 pub use sections::typescript_sections_const;
 pub use types::{
-    PromptFormat, PromptTarget, PromptToolsModels, PromptToolsResult, RunImageToPromptArgs,
-    RunPromptEnhanceArgs,
+    PromptFormat, PromptTarget, PromptToolsModels, PromptToolsOutput, PromptToolsResult,
+    RunImageToPromptArgs, RunPromptEnhanceArgs,
 };
 pub use uninstall::uninstall;

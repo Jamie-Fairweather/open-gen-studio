@@ -12,25 +12,29 @@
       "filename": "zy_Cinematic_Shot_K2.safetensors",
       "path": "loras",
       "url": "https://civitai.com/api/download/models/3085969",
+      "sha256": "1fdd66058bb285256a9848929879022583c904c5dc6d4eac95afc1c4946124ec",
       "triggerWords": ["zy_cinematic"]
     },
     {
       "arch": "z-image",
       "filename": "zy_CinematicShot_zit.safetensors",
       "path": "loras",
-      "url": "https://civitai.com/api/download/models/2454927"
+      "url": "https://civitai.com/api/download/models/2454927",
+      "sha256": "aad0ac36297d738180077763ced3c29eb0f9c19f0c1c4aa410c7a9101493e10e"
     },
     {
       "arch": "sdxl",
       "filename": "CinematicStyle_v1.safetensors",
       "path": "loras",
-      "url": "https://civitai.com/api/download/models/481917"
+      "url": "https://civitai.com/api/download/models/481917",
+      "sha256": "a190d6f35f81e397d04ff49b2932ba27794f9a4d87211a6a78648895d989c14c"
     },
     {
       "arch": "flux",
       "filename": "CinematicStyleFlux_v1.safetensors",
       "path": "loras",
-      "url": "https://civitai.com/api/download/models/857668"
+      "url": "https://civitai.com/api/download/models/857668",
+      "sha256": "0420d9287a587bcbd95e8ae4588bedf14278516b2d27ea74666399cfa7bc7c29"
     }
   ]
 }

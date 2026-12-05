@@ -209,6 +209,25 @@ describe("imageInfo", () => {
     ).toContainEqual({ label: "Vary", value: "50% changed" })
   })
 
+  it("names an edit and the picture it edited, with no strength", () => {
+    const info = imageInfo(
+      makeGalleryRecipe({
+        sourceId: "g1",
+        values: {
+          img2img: { path: "C:/gallery/sky.png", sourceId: "g1", edit: true },
+        },
+      }),
+      []
+    )
+    expect(info.varyMode).toBe("edit")
+    expect(info.varyStrength).toBeNull()
+    expect(info.source).toEqual({ id: "g1", madeBy: "edit" })
+    expect(imageInfoRows(info)).toContainEqual({
+      label: "Edit",
+      value: "Changed as the prompt says",
+    })
+  })
+
   it("leaves out what an older image never stored instead of guessing", () => {
     const info = imageInfo(
       makeGalleryRecipe({

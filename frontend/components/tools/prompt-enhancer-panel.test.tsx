@@ -74,6 +74,8 @@ describe("PromptEnhancerPanel", () => {
         error: null,
         jobId: null,
         thinking: false,
+        progress: null,
+        reasoning: null,
       },
       downloadSnapshot: { active: null, paused: [], queued: [], history: [] },
       detail: null,
@@ -251,5 +253,83 @@ describe("PromptEnhancerPanel", () => {
     expect(useStudioStore.getState().imageToPrompt.thinking).toBe(false)
     await user.click(think)
     expect(useStudioStore.getState().promptEnhance.thinking).toBe(false)
+  })
+
+  it("shows how much the model has written while it runs", async () => {
+    useStudioStore.setState({
+      promptEnhance: {
+        ...useStudioStore.getState().promptEnhance,
+        input: "a fox",
+        busy: true,
+        jobId: "pe-progress",
+        status: "Thinking before answering…",
+        progress: { step: 312, max: 4096 },
+      },
+    })
+    render(<PromptEnhancerPanel />)
+    const bar = await screen.findByRole("progressbar", { name: "Text written" })
+    expect(bar).toHaveAttribute("aria-valuenow", "312")
+    expect(bar).toHaveAttribute("aria-valuemax", "4096")
+    expect(screen.getByText("312 of up to 4096")).toBeTruthy()
+    expect(screen.getByText("Thinking before answering…")).toBeTruthy()
+
+    // Done: the bar goes.
+    useStudioStore.setState({
+      promptEnhance: {
+        ...useStudioStore.getState().promptEnhance,
+        busy: false,
+        jobId: null,
+        status: null,
+        progress: null,
+        result: "A red fox in snow.",
+      },
+    })
+    await waitFor(() => expect(screen.queryByRole("progressbar")).toBeNull())
+  })
+
+  it("folds the reasoning away, and Copy and Use in Studio take only the result", async () => {
+    const user = userEvent.setup()
+    useStudioStore.setState({
+      prompt: "",
+      promptEnhance: {
+        ...useStudioStore.getState().promptEnhance,
+        input: "a fox",
+        result: "A red fox in snow.",
+        reasoning: "The user wants a fox; snow adds contrast.",
+      },
+    })
+    render(<PromptEnhancerPanel />)
+    const toggle = await screen.findByText("Show reasoning")
+    const panel = toggle.closest("details")
+    expect(panel).not.toBeNull()
+    // Off by default.
+    expect(panel?.open).toBe(false)
+    await user.click(toggle)
+    expect(panel?.open).toBe(true)
+    expect(
+      screen.getByText("The user wants a fox; snow adds contrast.")
+    ).toBeTruthy()
+
+    await user.click(screen.getByRole("button", { name: /^Copy$/i }))
+    // userEvent's own clipboard stands in for the real one.
+    await waitFor(async () =>
+      expect(await navigator.clipboard.readText()).toBe("A red fox in snow.")
+    )
+    await user.click(screen.getByRole("button", { name: /Use in Studio/i }))
+    expect(useStudioStore.getState().prompt).toBe("A red fox in snow.")
+  })
+
+  it("has no reasoning panel when the run did not think first", async () => {
+    useStudioStore.setState({
+      promptEnhance: {
+        ...useStudioStore.getState().promptEnhance,
+        input: "a fox",
+        result: "A red fox in snow.",
+        reasoning: null,
+      },
+    })
+    render(<PromptEnhancerPanel />)
+    await screen.findByDisplayValue("A red fox in snow.")
+    expect(screen.queryByText("Show reasoning")).toBeNull()
   })
 })

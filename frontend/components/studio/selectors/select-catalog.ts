@@ -8,6 +8,7 @@ import {
 import { lockedSeed } from "@/lib/blueprint-helpers"
 import { galleryTabFor, type GalleryTabPaging } from "@/lib/gallery-pages"
 import { loraRunsOn, skippedLoraStack } from "@/lib/generate-lane"
+import { editSupported, editsStartImage } from "@/lib/vary"
 import type { StudioStore } from "../studio-store-types"
 import {
   computeActiveDetail,
@@ -173,6 +174,29 @@ export function selectSupportsLoras(s: StudioStore): boolean {
 /** Architecture of the active blueprint; null when detail is stale or missing. */
 export function selectActiveArch(s: StudioStore): string | null {
   return selectActiveDetail(s)?.arch ?? null
+}
+
+/**
+ * Whether the Studio offers Edit mode: an Image Blueprint whose arch can edit a
+ * picture from the prompt's words (`RECIPE_ARCH_PROFILES[arch].edit`).
+ */
+export function selectCanEdit(s: StudioStore): boolean {
+  return s.studioTab === "image" && editSupported(selectActiveArch(s))
+}
+
+/**
+ * Whether the next Generate edits its start image rather than varying it: Edit
+ * mode is on (or the Blueprint only edits) and the Blueprint can edit.
+ */
+export function selectEditing(s: StudioStore): boolean {
+  return (
+    s.studioTab === "image" &&
+    editsStartImage({
+      editMode: s.editMode,
+      activeArch: selectActiveArch(s),
+      flowType: selectActiveDetail(s)?.flowType,
+    })
+  )
 }
 
 /**

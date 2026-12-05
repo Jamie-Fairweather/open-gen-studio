@@ -52,7 +52,8 @@ pub enum JobStage {
     Queue,
     /// ComfyUI took the prompt and is running it.
     Run,
-    /// A sampler step finished (`step` / `max` are set).
+    /// A sampler step finished, or a Prompt Tools run wrote more of its answer (`step` /
+    /// `max` are set).
     Step,
     /// A new live-preview frame was written (`preview_path` is set).
     Preview,
@@ -85,10 +86,12 @@ pub struct JobProgress {
     pub stage: JobStage,
     /// Human-readable status line for the toast / runtime strip.
     pub message: String,
-    /// Current sampler step when `stage` is `step`.
+    /// When `stage` is `step`: the current sampler step, or for Prompt Tools the tokens
+    /// written so far (reasoning included).
     #[serde(default)]
     pub step: Option<u32>,
-    /// Sampler step count when `stage` is `step`.
+    /// When `stage` is `step`: the sampler step count, or for Prompt Tools the most tokens
+    /// the run may write. The model usually stops well before it.
     #[serde(default)]
     pub max: Option<u32>,
     /// Live-preview frame under the live-preview folder (`tmp/`) when `stage` is `preview`.
@@ -106,6 +109,11 @@ pub struct JobProgress {
     /// on a `done` that found nothing; `message` then says "Couldn't find …".
     #[serde(default)]
     pub mask_path: Option<String>,
+    /// The model's reasoning, when a Prompt Tools job with Think first on finished (`stage`
+    /// is `done`) and the model wrote some. Sent only on this event: never saved with the
+    /// job, so History and a restart don't have it.
+    #[serde(default)]
+    pub reasoning: Option<String>,
 }
 
 impl JobProgress {
@@ -127,6 +135,7 @@ impl JobProgress {
             text: None,
             result: None,
             mask_path: None,
+            reasoning: None,
         }
     }
 }

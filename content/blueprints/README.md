@@ -18,7 +18,7 @@ Shipped vs candidate arches: [`docs/contributing/architecture-catalog.md`](../..
 | `flux-schnell`       | `flux`        | Apache, 4-step                               |
 | `flux2-dev`          | `flux2`       | FP8 mixed                                    |
 | `ideogram4`          | `ideogram4`   | Dual UNET                                    |
-| `sdxl-base`          | `sdxl`        | SDXL 1.0 + optional VAE                      |
+| `sdxl-base`          | `sdxl`        | RealVisXL V5.0 (photoreal, VAE built in)     |
 | `sd15`               | `sd15`        | Classic 512²                                 |
 | `pony-v6`            | `pony`        | Clip skip 2                                  |
 | `qwen-image`         | `qwen-image`  | Text-in-image                                |
@@ -121,6 +121,15 @@ A Blueprint with any `acceptance` needs a Hugging Face token. Before it download
 **Get files from the maker's own repo when it publishes ComfyUI-loadable files** (then `checkRepo` is the repo the file comes from). When it doesn't, a mirror is fine (`Comfy-Org/…`), and `checkRepo` names the maker's repo, so the license is still accepted there first: Krea 2 (mirror `Comfy-Org/Krea-2`, accepted on `krea/Krea-2-Turbo` / `krea/Krea-2-Raw`), Flux.2 Dev (FP8 mirror, accepted on `black-forest-labs/FLUX.2-dev`) and Ideogram 4 (mirror, accepted on `ideogram-ai/ideogram-4-fp8`). `cargo test` (`files_under_a_license_to_accept_name_the_makers_repo`, `every_shipped_license_gate_is_well_formed`) checks these. `bun scripts/pin-hashes.mjs --refresh` does not move `checkRevision`.
 
 Both fields are Official-manifest config: the Blueprint Creator has no field for them, and a Blueprint the user adds that copies them behaves exactly as if it didn't.
+
+### Safety checks (every Official Blueprint)
+
+Some Official models' licenses make the app filter what they make (Krea 2 Community License, Section 4.2). The host applies two light checks to every Official Blueprint, and never to a Blueprint the user adds (`backend/src/safety/`):
+
+- **Prompt filter.** A prompt that pairs words about children with sexual words is refused when it is queued and again when it runs, after wildcards are expanded. A negative prompt that steers around it counts too: one that pushes adulthood away from a sexual prompt, or clothing away from a prompt about children. The word lists and their tests live in `safety/prompt_filter.rs`.
+- **Image check.** When a job starts from a picture (Vary, inpaint, outpaint, style reference, ControlNet), each finished image is scored by [Falconsai/nsfw_image_detection](https://huggingface.co/Falconsai/nsfw_image_detection) (Apache-2.0, 343 MB, pinned commit and SHA-256) on the CPU before it is saved. An explicit one is never saved, ComfyUI's copy is deleted, and the job says it was blocked. Images made from a prompt alone are not checked. The classifier downloads with the first Official Blueprint install (as an extra step) or on first use.
+
+A manifest needs nothing for these.
 
 ### `sha256` (required for every download)
 

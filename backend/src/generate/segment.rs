@@ -331,7 +331,9 @@ pub fn run_remove_background(
             "Couldn't find a subject to keep in this picture, so nothing was saved.".into(),
         );
     }
-    save_run_images(&run, &comfy, &source.cutout_stem(), |image| {
+    // The cut-out only removes pixels from a picture already in the gallery, so like an
+    // Upscale it has no picture check of its own.
+    save_run_images(&run, &comfy, &source.cutout_stem(), None, |image| {
         source.cutout_metadata(&item.id, &comfy.prompt_id, &image.filename)
     })
 }

@@ -5,7 +5,7 @@
 
 use crate::blueprints::ManifestFile;
 use crate::prompt_tools::PromptTarget;
-use crate::recipe::{RecipeArch, StyleReference};
+use crate::recipe::{EditMethod, RecipeArch, StyleReference};
 use serde::Serialize;
 use serde_json::Value;
 use specta::Type;
@@ -134,6 +134,10 @@ pub struct ArchProfile {
     /// outpaint's new border (`InpaintModelConditioning` on a `KSampler`,
     /// `SetLatentNoiseMask` on custom sampling). `false` hides Inpaint in the Studio.
     pub inpaint: bool,
+    /// How the graph edits a picture from the prompt's words ("make the sky purple"), or
+    /// `None` when it can't: an edit job on such an arch is refused, and the Studio offers
+    /// no Edit mode. Flux.2 adds the picture to its conditioning (`ReferenceLatent`).
+    pub edit: Option<EditMethod>,
     /// Prompt dialect Prompt Tools write for this arch on "Auto".
     pub prompt_target: PromptTarget,
     /// The graph samples with a named ComfyUI scheduler (`KSampler`'s `scheduler`).
@@ -251,6 +255,7 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
         // Every graph's sampler starts from a latent the mask can go on (see
         // `recipe::inpaint`), so every arch inpaints unless its row says otherwise.
         inpaint: true,
+        edit: None,
         prompt_target: PromptTarget::StableDiffusion,
         named_scheduler: true,
         clip_skip: false,
@@ -333,6 +338,7 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
                 vae("VAE", FLUX2_VAE),
             ] },
             capabilities: LORAS_ONLY,
+            edit: Some(EditMethod::ReferenceLatent),
             prompt_target: PromptTarget::Flux,
             named_scheduler: false,
             tuning: ArchTuning {
@@ -666,6 +672,17 @@ mod tests {
         for arch in [ZImage, Krea2, Flux2, Ideogram4, Chroma, Sd35, QwenImage] {
             assert_eq!(arch_profile(arch).style_reference, None, "{arch}");
         }
+    }
+
+    #[test]
+    fn only_flux2_edits_for_now() {
+        for arch in RecipeArch::ALL {
+            let want = (*arch == RecipeArch::Flux2).then_some(EditMethod::ReferenceLatent);
+            assert_eq!(arch_profile(*arch).edit, want, "{arch}");
+        }
+        let ts = typescript_profiles_const();
+        assert!(ts.contains("\"edit\":\"referenceLatent\""), "{ts}");
+        assert!(ts.contains("\"edit\":null"), "{ts}");
     }
 
     #[test]

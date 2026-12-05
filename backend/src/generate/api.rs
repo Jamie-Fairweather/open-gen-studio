@@ -203,20 +203,15 @@ pub fn free_vram(port: u16) -> Result<(), String> {
     Ok(())
 }
 
-/// Download one output through `/view` into `dest`. The bytes go to a `.part` file first and
-/// are renamed into place only when complete, so a dropped connection never leaves a truncated
-/// image under the final name.
-pub fn download_view(port: u16, image: &ComfyImageRef, dest: &Path) -> Result<(), String> {
-    if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
+/// Ask ComfyUI's `/view` for one output, failing on an error status.
+fn open_view(port: u16, image: &ComfyImageRef) -> Result<reqwest::blocking::Response, String> {
     let url = format!(
         "http://127.0.0.1:{port}/view?filename={}&subfolder={}&type={}",
         urlencoding_filename(&image.filename),
         urlencoding_filename(&image.subfolder),
         urlencoding_filename(&image.image_type),
     );
-    let mut res = comfy_client()?
+    let res = comfy_client()?
         .get(&url)
         .timeout(Duration::from_secs(120))
         .send()
@@ -228,24 +223,68 @@ pub fn download_view(port: u16, image: &ComfyImageRef, dest: &Path) -> Result<()
             res.status()
         ));
     }
-    let expected = res.content_length();
-    write_then_rename(dest, |file| {
-        let written = std::io::copy(&mut res, file).map_err(|e| e.to_string())?;
-        if let Some(expected) = expected {
-            if written != expected {
-                return Err(format!(
-                    "Comfy /view for {} stopped early ({written} of {expected} bytes)",
-                    image.filename
-                ));
-            }
-        }
-        if written == 0 {
+    Ok(res)
+}
+
+/// Fail when `/view` sent `written` bytes of `image` but promised `expected`, or sent none.
+fn check_view_length(
+    image: &ComfyImageRef,
+    written: u64,
+    expected: Option<u64>,
+) -> Result<(), String> {
+    if let Some(expected) = expected {
+        if written != expected {
             return Err(format!(
-                "Comfy /view returned an empty file for {}",
+                "Comfy /view for {} stopped early ({written} of {expected} bytes)",
                 image.filename
             ));
         }
+    }
+    if written == 0 {
+        return Err(format!(
+            "Comfy /view returned an empty file for {}",
+            image.filename
+        ));
+    }
+    Ok(())
+}
+
+/// Download one output through `/view` into `dest`. The bytes go to a `.part` file first and
+/// are renamed into place only when complete, so a dropped connection never leaves a truncated
+/// image under the final name.
+pub fn download_view(port: u16, image: &ComfyImageRef, dest: &Path) -> Result<(), String> {
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let mut res = open_view(port, image)?;
+    let expected = res.content_length();
+    write_then_rename(dest, |file| {
+        let written = std::io::copy(&mut res, file).map_err(|e| e.to_string())?;
+        check_view_length(image, written, expected)?;
         // This is the gallery copy we keep after deleting Comfy's: make it durable.
+        file.sync_all().map_err(|e| e.to_string())
+    })
+}
+
+/// Read one output through `/view` into memory, for a check that runs before anything is
+/// written to the gallery.
+pub(crate) fn fetch_view(port: u16, image: &ComfyImageRef) -> Result<Vec<u8>, String> {
+    let mut res = open_view(port, image)?;
+    let expected = res.content_length();
+    let mut bytes = Vec::with_capacity(expected.unwrap_or(0).min(64 << 20) as usize);
+    std::io::Read::read_to_end(&mut res, &mut bytes).map_err(|e| e.to_string())?;
+    check_view_length(image, bytes.len() as u64, expected)?;
+    Ok(bytes)
+}
+
+/// Write `bytes` (an output read with [`fetch_view`]) to `dest` the same durable way
+/// [`download_view`] does.
+pub(crate) fn write_view(dest: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    write_then_rename(dest, |file| {
+        file.write_all(bytes).map_err(|e| e.to_string())?;
         file.sync_all().map_err(|e| e.to_string())
     })
 }

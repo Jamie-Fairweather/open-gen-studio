@@ -26,7 +26,8 @@ pub use segment::{
     SelectMaskOutcome, REMOVE_BACKGROUND_LABEL, SELECT_MASK_LABEL,
 };
 pub use upscale::{queue_upscale, run_upscale};
-pub use wait::{cleanup_job_previews, clear_live_previews, wait_for_text};
+pub use wait::{cleanup_job_previews, clear_live_previews, wait_for_text, TextOutputs};
+pub(crate) use wait::{connect_comfy_ws, ComfySocket};
 
 #[cfg(test)]
 mod tests {

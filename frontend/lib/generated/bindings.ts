@@ -536,6 +536,20 @@ export type ArchCapabilities = {
 }
 
 /**
+ *  How an arch takes a ControlNet: whose ControlNet models it runs, and the way its graph
+ *  runs them.
+ */
+export type ArchControlNet = {
+  /**
+   *  The arch whose ControlNet models this one runs. Like LoRAs, Pony and Illustrious run
+   *  SDXL ControlNets.
+   */
+  family: RecipeArch
+  /**  The nodes the graph runs them with, and the folder their files are in. */
+  method: ControlNetMethod
+}
+
+/**
  *  Stock generate settings for one recipe arch, used whenever a Blueprint does not
  *  set its own. Exported to TypeScript as `RECIPE_ARCH_DEFAULTS`.
  */
@@ -606,17 +620,18 @@ export type ArchProfile = {
    */
   loraFamily: RecipeArch
   /**
-   *  The arch whose ControlNet models this one runs (`ControlNetLoader` +
-   *  `ControlNetApplyAdvanced`), or `None` when the graph takes no ControlNet. Like
-   *  LoRAs, Pony and Illustrious run SDXL ControlNets.
+   *  The arch whose ControlNet models this one runs and the way its graph runs them
+   *  (`ControlNetApplyAdvanced`, or Z-Image's Fun model patch), or `None` when the graph
+   *  takes no ControlNet. Like LoRAs, Pony and Illustrious run SDXL ControlNets.
    */
-  controlnet: RecipeArch | null
+  controlnet: ArchControlNet | null
   /**
-   *  How the graph takes a style reference (a picture whose look the image follows), or
-   *  `None` when it takes none. SD 1.5 and the SDXL family run an IP-Adapter, Flux.1 runs
-   *  Flux Redux.
+   *  The ways the graph takes a style reference (a picture whose look the image follows),
+   *  the one a request gets when it names none first; empty when it takes none. SD 1.5 and
+   *  the SDXL family run an IP-Adapter, Flux.1 runs Flux Redux or USO, Krea 2 its style
+   *  reference LoRA.
    */
-  styleReference: StyleReference | null
+  styleReferences: StyleReference[]
   /**
    *  The graph can repaint part of a start image: under a painted mask, or in an
    *  outpaint's new border (`InpaintModelConditioning` on a `KSampler`,
@@ -995,9 +1010,12 @@ export type ControlModelInfo = {
   family: RecipeArch | null
   /**  ControlNet only: the control images it reads. */
   controlTypes: ControlType[]
-  /**  Style reference only: what it runs (`ArchProfile::style_reference`). */
+  /**  Style reference only: what it runs (one of `ArchProfile::style_references`). */
   styleReference: StyleReference | null
-  /**  ControlNet only: its file in the `controlnet` folder, as the model picker names it. */
+  /**
+   *  ControlNet only: its file in its family's ControlNet folder (`controlnet`, or
+   *  `model_patches` for Z-Image), as the model picker names it.
+   */
   filename: string | null
   /**
    *  Download links of its files from gated Hugging Face repos. Install asks for a token
@@ -1017,6 +1035,24 @@ export type ControlModelKind =
   /**  The Select by name model (also what Remove background runs). */
   | "segmentation"
 
+/**
+ *  How an arch's graph runs a ControlNet, and so which nodes it adds and which models folder
+ *  its files come from.
+ */
+export type ControlNetMethod =
+  /**
+   *  `ControlNetLoader` + `ControlNetApplyAdvanced` between the sampler and its positive
+   *  and negative conditioning. Files in [`CONTROLNET_MODELS_DIR`].
+   */
+  | "applyAdvanced"
+  /**
+   *  Alibaba PAI's Fun ControlNets for Z-Image: `ModelPatchLoader` + core
+   *  `ZImageFunControlnet` (experimental), which patches the model the sampler reads (the
+   *  shape of Comfy-Org's `image_z_image_turbo_fun_union_controlnet` template). Files in
+   *  [`MODEL_PATCHES_DIR`].
+   */
+  | "funModelPatch"
+
 /**  What the Studio sends as `values.controlnet` to steer a generate with a control image. */
 export type ControlNetRequest = {
   /**
@@ -1026,7 +1062,10 @@ export type ControlNetRequest = {
   path: string
   /**  What the image shows. */
   controlType: ControlType
-  /**  The ControlNet model: a file name in the shared `controlnet` models folder. */
+  /**
+   *  The ControlNet model: a file name in the models folder of the arch's
+   *  [`ControlNetMethod`] (the shared `controlnet` folder, or `model_patches` for Z-Image).
+   */
   model: string
   /**
    *  How strongly the image steers the result, from [`CONTROLNET_STRENGTH_MIN`] to
@@ -2613,6 +2652,18 @@ export type StyleReference =
   | "ipAdapterSdxl"
   /**  Flux Redux, for Flux.1. */
   | "fluxRedux"
+  /**
+   *  ByteDance's USO, for Flux.1: its DiT LoRA on the model, and core `USOStyleReference`
+   *  feeding the picture (read by the SigLIP encoder Redux also uses) to it through USO's
+   *  projector (Comfy-Org's `flux1_dev_uso_reference_image_gen` template, style half).
+   */
+  | "fluxUso"
+  /**
+   *  Krea 2's style reference LoRA: the LoRA on the model, and the picture read with the
+   *  prompt by core `TextEncodeQwenImageEditPlus` as a reference latent (Comfy-Org's
+   *  `image_krea2_turbo_int8_image_style_reference` template).
+   */
+  | "krea2StyleLora"
 
 /**  What the Studio sends as `values.styleReference` to carry a picture's look into a generate. */
 export type StyleReferenceRequest = {
@@ -2626,6 +2677,11 @@ export type StyleReferenceRequest = {
    *  [`STYLE_STRENGTH_MAX`]. Missing means [`STYLE_STRENGTH_DEFAULT`].
    */
   strength?: number | null
+  /**
+   *  Which of the arch's ways runs it (Flux.1 takes Flux Redux or USO). Missing means the
+   *  arch's first (`ArchProfile::style_references`).
+   */
+  method?: StyleReference | null
 }
 
 export type SystemSpecs = {
@@ -2991,8 +3047,8 @@ export const RECIPE_ARCH_PROFILES = {
     ],
     capabilities: { negative: false, loras: true },
     loraFamily: "z-image",
-    controlnet: null,
-    styleReference: null,
+    controlnet: { family: "z-image", method: "funModelPatch" },
+    styleReferences: [],
     inpaint: true,
     edit: null,
     promptTarget: "zImageKrea",
@@ -3049,7 +3105,7 @@ export const RECIPE_ARCH_PROFILES = {
     capabilities: { negative: false, loras: true },
     loraFamily: "krea2",
     controlnet: null,
-    styleReference: null,
+    styleReferences: ["krea2StyleLora"],
     inpaint: true,
     edit: null,
     promptTarget: "zImageKrea",
@@ -3114,8 +3170,8 @@ export const RECIPE_ARCH_PROFILES = {
     ],
     capabilities: { negative: false, loras: true },
     loraFamily: "flux",
-    controlnet: "flux",
-    styleReference: "fluxRedux",
+    controlnet: { family: "flux", method: "applyAdvanced" },
+    styleReferences: ["fluxRedux", "fluxUso"],
     inpaint: true,
     edit: null,
     promptTarget: "flux",
@@ -3183,7 +3239,7 @@ export const RECIPE_ARCH_PROFILES = {
     capabilities: { negative: false, loras: true },
     loraFamily: "flux2",
     controlnet: null,
-    styleReference: null,
+    styleReferences: [],
     inpaint: true,
     edit: "referenceLatent",
     promptTarget: "flux",
@@ -3279,7 +3335,7 @@ export const RECIPE_ARCH_PROFILES = {
     capabilities: { negative: false, loras: true },
     loraFamily: "flux3",
     controlnet: null,
-    styleReference: null,
+    styleReferences: [],
     inpaint: true,
     edit: "referenceMultiLatent",
     promptTarget: "flux",
@@ -3346,7 +3402,7 @@ export const RECIPE_ARCH_PROFILES = {
     capabilities: { negative: false, loras: true },
     loraFamily: "ideogram4",
     controlnet: null,
-    styleReference: null,
+    styleReferences: [],
     inpaint: true,
     edit: null,
     promptTarget: "ideogram",
@@ -3392,8 +3448,8 @@ export const RECIPE_ARCH_PROFILES = {
     ],
     capabilities: { negative: true, loras: true },
     loraFamily: "sdxl",
-    controlnet: "sdxl",
-    styleReference: "ipAdapterSdxl",
+    controlnet: { family: "sdxl", method: "applyAdvanced" },
+    styleReferences: ["ipAdapterSdxl"],
     inpaint: true,
     edit: null,
     promptTarget: "stableDiffusion",
@@ -3439,8 +3495,8 @@ export const RECIPE_ARCH_PROFILES = {
     ],
     capabilities: { negative: true, loras: true },
     loraFamily: "sd15",
-    controlnet: "sd15",
-    styleReference: "ipAdapterSd15",
+    controlnet: { family: "sd15", method: "applyAdvanced" },
+    styleReferences: ["ipAdapterSd15"],
     inpaint: true,
     edit: null,
     promptTarget: "stableDiffusion",
@@ -3488,8 +3544,8 @@ export const RECIPE_ARCH_PROFILES = {
     ],
     capabilities: { negative: true, loras: true },
     loraFamily: "sdxl",
-    controlnet: "sdxl",
-    styleReference: "ipAdapterSdxl",
+    controlnet: { family: "sdxl", method: "applyAdvanced" },
+    styleReferences: ["ipAdapterSdxl"],
     inpaint: true,
     edit: null,
     promptTarget: "stableDiffusion",
@@ -3546,8 +3602,8 @@ export const RECIPE_ARCH_PROFILES = {
     ],
     capabilities: { negative: true, loras: true },
     loraFamily: "qwen-image",
-    controlnet: "qwen-image",
-    styleReference: null,
+    controlnet: { family: "qwen-image", method: "applyAdvanced" },
+    styleReferences: [],
     inpaint: true,
     edit: null,
     promptTarget: "qwenImage",
@@ -3593,8 +3649,8 @@ export const RECIPE_ARCH_PROFILES = {
     ],
     capabilities: { negative: true, loras: true },
     loraFamily: "sdxl",
-    controlnet: "sdxl",
-    styleReference: "ipAdapterSdxl",
+    controlnet: { family: "sdxl", method: "applyAdvanced" },
+    styleReferences: ["ipAdapterSdxl"],
     inpaint: true,
     edit: null,
     promptTarget: "stableDiffusion",
@@ -3661,8 +3717,8 @@ export const RECIPE_ARCH_PROFILES = {
     ],
     capabilities: { negative: true, loras: true },
     loraFamily: "sd3.5",
-    controlnet: "sd3.5",
-    styleReference: null,
+    controlnet: { family: "sd3.5", method: "applyAdvanced" },
+    styleReferences: [],
     inpaint: true,
     edit: null,
     promptTarget: "stableDiffusion",
@@ -3719,7 +3775,7 @@ export const RECIPE_ARCH_PROFILES = {
     capabilities: { negative: true, loras: true },
     loraFamily: "chroma",
     controlnet: null,
-    styleReference: null,
+    styleReferences: [],
     inpaint: true,
     edit: null,
     promptTarget: "flux",
@@ -3788,6 +3844,12 @@ export const CONTROLNET_STRENGTH_DEFAULT = 0.8
 
 /** Shared models folder ControlNet files live in - generated from `recipe::CONTROLNET_MODELS_DIR`. */
 export const CONTROLNET_MODELS_DIR = "controlnet"
+
+/** The models folder each ControlNet method's files live in - generated from `ControlNetMethod::models_dir`. */
+export const CONTROLNET_METHOD_MODELS_DIRS = {
+  applyAdvanced: "controlnet",
+  funModelPatch: "model_patches",
+} as const satisfies Record<ControlNetMethod, string>
 
 /** Every control type, in the order the Studio lists them - generated from `ControlType::ALL`. */
 export const CONTROL_TYPES = [

@@ -139,6 +139,28 @@ describe("ControlNet in the studio store", () => {
     expect(store.getState().controlNetModels).toEqual([])
   })
 
+  it("lists a Z-Image Blueprint's Fun ControlNets from model_patches", async () => {
+    const files = [
+      { relativePath: "controlnet/union.safetensors", bytes: 1 },
+      { relativePath: "model_patches/fun-union.safetensors", bytes: 1 },
+    ]
+    host.listModelFiles
+      .mockResolvedValueOnce(files)
+      .mockResolvedValueOnce(files)
+    const store = readyStore("z-image")
+    store.getState().setControlModel("union.safetensors")
+    await store.getState().loadControlNetModels()
+    expect(store.getState().controlNetModelsDir).toBe("model_patches")
+    expect(store.getState().controlNetModels).toEqual(["fun-union.safetensors"])
+    // The SDXL pick is not a Z-Image ControlNet.
+    expect(store.getState().controlModel).toBe("fun-union.safetensors")
+    // Any other arch reads the shared `controlnet` folder.
+    const sdxl = readyStore()
+    await sdxl.getState().loadControlNetModels()
+    expect(sdxl.getState().controlNetModelsDir).toBe("controlnet")
+    expect(sdxl.getState().controlNetModels).toEqual(["union.safetensors"])
+  })
+
   it("sends the control image with a Generate, and nothing without one", async () => {
     const store = readyStore()
     expect(store.getState().controlStrength).toBe(CONTROLNET_STRENGTH_DEFAULT)

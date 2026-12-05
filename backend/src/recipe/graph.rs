@@ -38,6 +38,15 @@ pub(crate) fn link_from_input(
     Ok((id, slot))
 }
 
+/// Whether any node in `graph` links to node `id`.
+pub(crate) fn is_linked(graph: &Map<String, Value>, id: &str) -> bool {
+    graph
+        .values()
+        .filter_map(|node| node.get("inputs").and_then(Value::as_object))
+        .flat_map(|inputs| inputs.values())
+        .any(|v| v.as_array().and_then(|a| a.first()?.as_str()) == Some(id))
+}
+
 /// Drop every node that does not feed a `SaveImage`, directly or through other nodes.
 /// ComfyUI would skip them anyway; dropping them keeps an Upscale job's graph to what it
 /// runs, so no loader or sampler is left looking like work.

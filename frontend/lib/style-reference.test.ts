@@ -8,10 +8,12 @@ import {
   clampStyleStrength,
   formatStyleStrength,
   missingStyleModels,
+  runsIpAdapter,
   styleModelsFor,
   styleReferenceArchList,
   styleReferenceOf,
   styleReferenceRequest,
+  styleReferencesOf,
   styleStrengthOf,
   type StyleReferenceInput,
 } from "./style-reference"
@@ -40,20 +42,60 @@ describe("style reference", () => {
     expect(styleReferenceOf("pony")).toBe("ipAdapterSdxl")
     expect(styleReferenceOf("illustrious")).toBe("ipAdapterSdxl")
     expect(styleReferenceOf("flux")).toBe("fluxRedux")
+    expect(styleReferenceOf("krea2")).toBe("krea2StyleLora")
     expect(styleReferenceOf("flux2")).toBeNull()
     expect(styleReferenceOf("not-an-arch")).toBeNull()
     expect(styleReferenceOf(null)).toBeNull()
     for (const arch of RECIPE_ARCHES) {
+      expect(styleReferencesOf(arch)).toEqual(
+        RECIPE_ARCH_PROFILES[arch].styleReferences
+      )
       expect(styleReferenceOf(arch)).toBe(
-        RECIPE_ARCH_PROFILES[arch].styleReference
+        RECIPE_ARCH_PROFILES[arch].styleReferences[0] ?? null
       )
     }
     // Families only: Pony and Illustrious run SDXL's.
     const list = styleReferenceArchList()
     expect(list).toContain("SDXL")
     expect(list).toContain("Flux.1")
+    expect(list).toContain("Krea 2")
     expect(list).not.toContain("Pony")
     expect(list).toMatch(/ or [^,]+$/)
+  })
+
+  it("runs the way picked where the arch runs it, else the arch's first", () => {
+    expect(styleReferencesOf("flux")).toEqual(["fluxRedux", "fluxUso"])
+    expect(styleReferenceOf("flux", "fluxUso")).toBe("fluxUso")
+    expect(styleReferenceOf("flux", "fluxRedux")).toBe("fluxRedux")
+    expect(styleReferenceOf("flux", null)).toBe("fluxRedux")
+    // A pick from another arch (USO, then an SDXL Blueprint) falls back.
+    expect(styleReferenceOf("sdxl", "fluxUso")).toBe("ipAdapterSdxl")
+    expect(styleReferenceOf("flux2", "fluxUso")).toBeNull()
+    expect(runsIpAdapter("ipAdapterSdxl")).toBe(true)
+    expect(runsIpAdapter("fluxUso")).toBe(false)
+    expect(runsIpAdapter("krea2StyleLora")).toBe(false)
+  })
+
+  it("names the way it runs only where the arch offers a choice", () => {
+    const flux = { ...ready, activeArch: "flux" }
+    expect(styleReferenceRequest(flux)).toEqual({
+      path: "C:/gallery/look.png",
+      strength: 0.8,
+      method: "fluxRedux",
+    })
+    expect(styleReferenceRequest({ ...flux, styleMethod: "fluxUso" })).toEqual({
+      path: "C:/gallery/look.png",
+      strength: 0.8,
+      method: "fluxUso",
+    })
+    // A pick the arch doesn't run sends the arch's own, as before there was a choice.
+    expect(styleReferenceRequest({ ...ready, styleMethod: "fluxUso" })).toEqual(
+      { path: "C:/gallery/look.png", strength: 0.8 }
+    )
+    expect(styleReferenceRequest({ ...ready, activeArch: "krea2" })).toEqual({
+      path: "C:/gallery/look.png",
+      strength: 0.8,
+    })
   })
 
   it("sends the picture on the Image tab for an arch that takes one", () => {
@@ -85,6 +127,20 @@ describe("style reference", () => {
     )
     expect(styleModelsFor([reduxRow], "fluxRedux")).toBe(reduxRow)
     expect(styleModelsFor([reduxRow], null)).toBeNull()
+    // USO picked: its row, not Redux's.
+    const usoRow = makeControlModel({
+      ...reduxRow,
+      id: "style-flux-uso",
+      name: "USO",
+      styleReference: "fluxUso",
+    })
+    const uso = { ...flux, styleMethod: "fluxUso" as const }
+    expect(
+      missingStyleModels(uso, [{ ...reduxRow, ready: true }, usoRow])
+    ).toBe(usoRow)
+    expect(
+      missingStyleModels(uso, [reduxRow, { ...usoRow, ready: true }])
+    ).toBe(null)
   })
 
   it("clamps and formats the strength", () => {

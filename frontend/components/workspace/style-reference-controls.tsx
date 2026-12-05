@@ -10,6 +10,13 @@ import {
   FramePanel,
   FrameTitle,
 } from "@/components/ui/frame"
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Slider } from "@/components/ui/slider"
 import { ControlModelDownloads } from "@/components/workspace/control-model-downloads"
 import {
@@ -20,14 +27,18 @@ import { archLabel } from "@/lib/arch"
 import type { ControlModelInfo } from "@/lib/host"
 import { ACCEPTED_IMAGE_TYPES } from "@/lib/host/raw-image"
 import {
+  STYLE_REFERENCE_HINT,
   STYLE_REFERENCE_LABEL,
   STYLE_STRENGTH_MAX,
   STYLE_STRENGTH_MIN,
   STYLE_STRENGTH_STEP,
   formatStyleStrength,
+  runsIpAdapter,
   styleModelsFor,
   styleReferenceArchList,
   styleReferenceOf,
+  styleReferencesOf,
+  type StyleReference,
 } from "@/lib/style-reference"
 
 /** Props of the Advanced rail's style reference frame. */
@@ -38,6 +49,12 @@ export type StyleReferenceControlsProps = {
   imageSrc: string | null
   strength: number
   onStrengthChange: (strength: number) => void
+  /**
+   * The way picked to run it; null (or one the arch doesn't run) is the arch's
+   * first. Only an arch with more than one (Flux.1) shows the picker.
+   */
+  method?: StyleReference | null
+  onMethodChange?: (method: StyleReference) => void
   /** A picked image file to take the look of (the store saves and checks it). */
   onFile: (file: File) => void
   /**
@@ -57,7 +74,7 @@ export type StyleReferenceControlsProps = {
   onLoadCatalog: () => void
   /**
    * The IP-Adapter node, with its Uninstall, while it is on disk; null when it
-   * isn't. Shown only where the arch runs IP-Adapter (not Flux Redux).
+   * isn't. Shown only where the style runs IP-Adapter (not on core nodes).
    */
   ipAdapterNode?: InstalledNodeProps | null
   disabled?: boolean
@@ -66,14 +83,16 @@ export type StyleReferenceControlsProps = {
 /**
  * Advanced rail frame for a style reference: a picture whose look (colours,
  * light, brushwork) the next Generate takes, run by IP-Adapter on SD 1.5 and
- * SDXL or Flux Redux on Flux.1, with its models one click away. A Blueprint
- * whose arch takes none says so instead.
+ * SDXL, Flux Redux or USO on Flux.1, or Krea 2's style LoRA, with its models
+ * one click away. A Blueprint whose arch takes none says so instead.
  */
 export function StyleReferenceControls({
   arch,
   imageSrc,
   strength,
   onStrengthChange,
+  method = null,
+  onMethodChange,
   onFile,
   onPasteImage,
   onClear,
@@ -85,7 +104,11 @@ export function StyleReferenceControls({
   disabled = false,
 }: StyleReferenceControlsProps) {
   const fileRef = useRef<HTMLInputElement>(null)
-  const style = styleReferenceOf(arch)
+  const style = styleReferenceOf(arch, method)
+  const styleItems = styleReferencesOf(arch).map((value) => ({
+    value,
+    label: STYLE_REFERENCE_LABEL[value],
+  }))
   const pick = () => fileRef.current?.click()
 
   // The catalog loads the first time a Blueprint that takes a style reference shows.
@@ -157,8 +180,9 @@ export function StyleReferenceControls({
   }
 
   const models = styleModelsFor(catalog, style)
-  // Flux Redux runs on core nodes: the IP-Adapter node is only this arch's to offer.
-  const node = style === "fluxRedux" ? null : ipAdapterNode
+  // The others run on core nodes: the IP-Adapter node is only IP-Adapter's to offer.
+  const node = runsIpAdapter(style) ? ipAdapterNode : null
+  const styleItem = styleItems.find((item) => item.value === style) ?? null
   return (
     <Frame className="w-full bg-accent/70" onPaste={onPasteKey}>
       <FrameHeader className="px-3 py-2.5">
@@ -245,6 +269,37 @@ export function StyleReferenceControls({
                 look closely.
               </p>
             </div>
+
+            {styleItems.length > 1 ? (
+              <div className="flex flex-col gap-1">
+                <span className="text-3xs text-muted-foreground">Runs</span>
+                <Select
+                  items={styleItems}
+                  value={styleItem}
+                  onValueChange={(item) => {
+                    if (item) onMethodChange?.(item.value)
+                  }}
+                >
+                  <SelectTrigger
+                    size="sm"
+                    className="w-full"
+                    aria-label="Style reference model"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectPopup alignItemWithTrigger={false}>
+                    {styleItems.map((item) => (
+                      <SelectItem key={item.value} value={item}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+                <p className="text-3xs text-muted-foreground">
+                  {STYLE_REFERENCE_HINT[style]}
+                </p>
+              </div>
+            ) : null}
 
             <div className="flex flex-col gap-1">
               <p className="text-3xs text-muted-foreground">

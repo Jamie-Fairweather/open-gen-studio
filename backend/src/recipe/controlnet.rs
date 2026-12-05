@@ -1,13 +1,14 @@
 //! ControlNet: steer a generate's composition with a control image (edges, a depth map, a
 //! pose, line art, or the picture itself).
 //!
-//! Every arch compiler builds a graph whose sampler reads a positive and a negative
-//! conditioning. For a job that sends `values.controlnet`, [`finish_with_controlnet`] loads
-//! the control image, scales and crops it to the job's size (tracing its edges first for
-//! [`ControlType::Canny`]), loads the ControlNet model from the shared `controlnet` models
-//! folder, and puts `ControlNetApplyAdvanced` between the conditioning and the sampler.
-//! Only archs whose profile names a ControlNet family ([`super::ArchProfile::controlnet`])
-//! take one.
+//! Every arch compiler builds a graph whose sampler reads a model and a positive and a
+//! negative conditioning. For a job that sends `values.controlnet`, [`finish_with_controlnet`]
+//! loads the control image, scales and crops it to the job's size (tracing its edges first for
+//! [`ControlType::Canny`]) and loads the ControlNet model the arch's way
+//! ([`ControlNetMethod`]): most put `ControlNetApplyAdvanced` between the conditioning and the
+//! sampler, and Z-Image's Fun ControlNets patch the model the sampler reads
+//! (`ZImageFunControlnet`, [`finish_with_control_patch`]). Only archs whose profile names a
+//! ControlNet ([`super::ArchProfile::controlnet`]) take one.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -16,13 +17,17 @@ use std::collections::HashMap;
 
 use super::graph::{link_from_input, next_node_id};
 use super::upscale_tail::RecipeWiring;
-use super::ArchProfile;
+use super::{ArchProfile, RecipeArch};
 
 /// Key of a generate's values that asks for ControlNet ([`ControlNetRequest`]).
 pub const CONTROLNET_KEY: &str = "controlnet";
 
 /// ComfyUI models folder ControlNet files live in (shared by every Blueprint).
 pub const CONTROLNET_MODELS_DIR: &str = "controlnet";
+
+/// ComfyUI models folder core `ModelPatchLoader` reads: Z-Image's Fun ControlNets, USO's
+/// style projector and SUPIR.
+pub const MODEL_PATCHES_DIR: &str = "model_patches";
 
 /// Key under `values.controlnet` naming the control image's copy in ComfyUI's `input`
 /// folder. Only the run sets it ([`set_controlnet_image`]); the Studio sends a path.
@@ -124,6 +129,58 @@ impl ControlType {
     }
 }
 
+/// How an arch's graph runs a ControlNet, and so which nodes it adds and which models folder
+/// its files come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ControlNetMethod {
+    /// `ControlNetLoader` + `ControlNetApplyAdvanced` between the sampler and its positive
+    /// and negative conditioning. Files in [`CONTROLNET_MODELS_DIR`].
+    ApplyAdvanced,
+    /// Alibaba PAI's Fun ControlNets for Z-Image: `ModelPatchLoader` + core
+    /// `ZImageFunControlnet` (experimental), which patches the model the sampler reads (the
+    /// shape of Comfy-Org's `image_z_image_turbo_fun_union_controlnet` template). Files in
+    /// [`MODEL_PATCHES_DIR`].
+    FunModelPatch,
+}
+
+impl ControlNetMethod {
+    /// Every method, for the generated bindings.
+    pub const ALL: &'static [ControlNetMethod] = &[
+        ControlNetMethod::ApplyAdvanced,
+        ControlNetMethod::FunModelPatch,
+    ];
+
+    /// The ComfyUI models folder this method's ControlNet files live in: what the Studio's
+    /// model picker lists, and the folder a request's `model` names a file of.
+    pub const fn models_dir(self) -> &'static str {
+        match self {
+            ControlNetMethod::ApplyAdvanced => CONTROLNET_MODELS_DIR,
+            ControlNetMethod::FunModelPatch => MODEL_PATCHES_DIR,
+        }
+    }
+
+    /// The id the bindings name it by.
+    fn as_str(self) -> &'static str {
+        match self {
+            ControlNetMethod::ApplyAdvanced => "applyAdvanced",
+            ControlNetMethod::FunModelPatch => "funModelPatch",
+        }
+    }
+}
+
+/// How an arch takes a ControlNet: whose ControlNet models it runs, and the way its graph
+/// runs them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchControlNet {
+    /// The arch whose ControlNet models this one runs. Like LoRAs, Pony and Illustrious run
+    /// SDXL ControlNets.
+    pub family: RecipeArch,
+    /// The nodes the graph runs them with, and the folder their files are in.
+    pub method: ControlNetMethod,
+}
+
 /// What the Studio sends as `values.controlnet` to steer a generate with a control image.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -133,7 +190,8 @@ pub struct ControlNetRequest {
     pub path: String,
     /// What the image shows.
     pub control_type: ControlType,
-    /// The ControlNet model: a file name in the shared `controlnet` models folder.
+    /// The ControlNet model: a file name in the models folder of the arch's
+    /// [`ControlNetMethod`] (the shared `controlnet` folder, or `model_patches` for Z-Image).
     pub model: String,
     /// How strongly the image steers the result, from [`CONTROLNET_STRENGTH_MIN`] to
     /// [`CONTROLNET_STRENGTH_MAX`]. Missing means [`CONTROLNET_STRENGTH_DEFAULT`].
@@ -184,23 +242,25 @@ pub fn read_controlnet(
     Ok(Some(request))
 }
 
-/// Read `values.controlnet` (see [`read_controlnet`]) and check the Blueprint's arch can
-/// take it: its profile names a ControlNet family.
+/// Read `values.controlnet` (see [`read_controlnet`]) and the way the Blueprint's arch takes
+/// it: its profile names a ControlNet.
 ///
 /// # Errors
 /// When the request is not valid, or the arch has no ControlNet support.
 pub(crate) fn check_controlnet(
     profile: &ArchProfile,
     values: &HashMap<String, Value>,
-) -> Result<Option<ControlNetRequest>, String> {
-    let request = read_controlnet(values)?;
-    if request.is_some() && profile.controlnet.is_none() {
-        return Err(format!(
+) -> Result<Option<(ControlNetRequest, ArchControlNet)>, String> {
+    let Some(request) = read_controlnet(values)? else {
+        return Ok(None);
+    };
+    let support = profile.controlnet.ok_or_else(|| {
+        format!(
             "ControlNet doesn't work with {} models yet. Remove the control image, or pick another Blueprint.",
             profile.label
-        ));
-    }
-    Ok(request)
+        )
+    })?;
+    Ok(Some((request, support)))
 }
 
 /// Name `filename` (the control image's copy in ComfyUI's `input` folder) as the image the
@@ -236,25 +296,44 @@ fn staged_controlnet(
     Ok(Some((request, image.to_string())))
 }
 
+/// A Fun ControlNet [`finish_with_controlnet`] has prepared the control image for, waiting
+/// for [`finish_with_control_patch`] to patch the sampler's model with it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PendingControlPatch {
+    /// Key of the node whose output 0 is the control image, scaled to the job's size.
+    image: String,
+    /// The Fun ControlNet's file in `model_patches`.
+    model: String,
+    strength: f64,
+}
+
 /// Steer the sampler with the job's control image, when it has one: `LoadImage` ->
 /// `ImageScale` (to the empty latent's size, centre-cropped to its shape, the same crop a
-/// Vary's start image gets) -> `Canny` (edges only) -> `ControlNetApplyAdvanced`, which
-/// takes the sampler's positive and negative conditioning and hands both on. A job without
-/// one is returned unchanged.
+/// Vary's start image gets) -> `Canny` (edges only) or a preprocessor, then the arch's
+/// [`ControlNetMethod`]. `ControlNetApplyAdvanced`, which takes the sampler's positive and
+/// negative conditioning and hands both on, goes in here. A Fun ControlNet patches the
+/// sampler's model, which Ultimate SD Upscale reads too, so it is returned for
+/// [`finish_with_control_patch`] to add after the upscale tail. A job without a control image
+/// is returned unchanged.
 ///
 /// Runs before img2img, which replaces the empty latent this reads the size from. Ultimate
-/// SD Upscale keeps the plain conditioning: the control image is the base image's size, not
-/// a tile's.
+/// SD Upscale keeps the plain conditioning and model: the control image is the base image's
+/// size, not a tile's.
 ///
 /// # Errors
-/// When `values.controlnet` is not valid or not staged, or the wiring names a missing node.
+/// When `values.controlnet` is not valid or not staged, the arch takes no ControlNet, or the
+/// wiring names a missing node.
 pub(crate) fn finish_with_controlnet(
     mut graph: Value,
     values: &HashMap<String, Value>,
+    profile: &ArchProfile,
     wiring: &RecipeWiring,
-) -> Result<Value, String> {
+) -> Result<(Value, Option<PendingControlPatch>), String> {
     let Some((request, image)) = staged_controlnet(values)? else {
-        return Ok(graph);
+        return Ok((graph, None));
+    };
+    let Some((_, support)) = check_controlnet(profile, values)? else {
+        return Ok((graph, None));
     };
     let obj = graph
         .as_object_mut()
@@ -271,8 +350,6 @@ pub(crate) fn finish_with_controlnet(
             .ok_or_else(|| format!("latent node {} has no {side}", wiring.latent_id))
     };
     let (width, height) = (size("width")?, size("height")?);
-    let positive = link_from_input(obj, wiring.sampler_id, "positive")?;
-    let negative = link_from_input(obj, wiring.sampler_id, "negative")?;
 
     let load_key = insert_node(
         obj,
@@ -307,6 +384,34 @@ pub(crate) fn finish_with_controlnet(
     } else if let Some(node) = preprocessor_node(&request, &image_key, &width, &height, union) {
         image_key = insert_node(obj, node);
     }
+    match support.method {
+        ControlNetMethod::ApplyAdvanced => {
+            apply_advanced(obj, &request, &image_key, union, wiring)?;
+            Ok((graph, None))
+        }
+        ControlNetMethod::FunModelPatch => {
+            let pending = PendingControlPatch {
+                image: image_key,
+                strength: request.strength_or_default(),
+                model: request.model,
+            };
+            Ok((graph, Some(pending)))
+        }
+    }
+}
+
+/// `ControlNetLoader` (then `SetUnionControlNetType` for a catalog union model) ->
+/// `ControlNetApplyAdvanced` reading the control image at `image`, between the sampler and
+/// its positive and negative conditioning.
+fn apply_advanced(
+    obj: &mut Map<String, Value>,
+    request: &ControlNetRequest,
+    image: &str,
+    union: bool,
+    wiring: &RecipeWiring,
+) -> Result<(), String> {
+    let positive = link_from_input(obj, wiring.sampler_id, "positive")?;
+    let negative = link_from_input(obj, wiring.sampler_id, "negative")?;
     let mut control_net_key = insert_node(
         obj,
         json!({
@@ -339,7 +444,7 @@ pub(crate) fn finish_with_controlnet(
                 "positive": [positive.0, positive.1],
                 "negative": [negative.0, negative.1],
                 "control_net": [control_net_key, 0],
-                "image": [image_key, 0],
+                "image": [image, 0],
                 "strength": request.strength_or_default(),
                 "start_percent": 0.0,
                 "end_percent": 1.0,
@@ -347,15 +452,70 @@ pub(crate) fn finish_with_controlnet(
             }
         }),
     );
-
-    let sampler = obj
-        .get_mut(wiring.sampler_id)
-        .and_then(|n| n.get_mut("inputs"))
-        .and_then(Value::as_object_mut)
-        .ok_or_else(|| format!("sampler {} has no inputs", wiring.sampler_id))?;
+    let sampler = sampler_inputs(obj, wiring)?;
     sampler.insert("positive".into(), json!([apply_key, 0]));
     sampler.insert("negative".into(), json!([apply_key, 1]));
+    Ok(())
+}
+
+/// Patch the sampler's model with the Fun ControlNet [`finish_with_controlnet`] prepared, if
+/// any: `ModelPatchLoader` -> `ZImageFunControlnet` (which VAE-encodes the control image with
+/// the graph's VAE) between the model and the sampler. With nothing pending the graph is
+/// returned unchanged.
+///
+/// Runs after the LoRAs (it patches the LoRA'd model) and the upscale tail, so Ultimate SD
+/// Upscale has already read the plain model: its tiles are refined without the control
+/// image, as they are with a `ControlNetApplyAdvanced` one.
+///
+/// # Errors
+/// When the sampler has no model input.
+pub(crate) fn finish_with_control_patch(
+    mut graph: Value,
+    pending: Option<PendingControlPatch>,
+    wiring: &RecipeWiring,
+) -> Result<Value, String> {
+    let Some(pending) = pending else {
+        return Ok(graph);
+    };
+    let obj = graph
+        .as_object_mut()
+        .ok_or_else(|| "compile graph is not an object".to_string())?;
+    let model = link_from_input(obj, wiring.sampler_id, "model")?;
+    let patch_key = insert_node(
+        obj,
+        json!({
+            "class_type": "ModelPatchLoader",
+            "inputs": { "name": pending.model }
+        }),
+    );
+    let apply_key = insert_node(
+        obj,
+        json!({
+            "class_type": "ZImageFunControlnet",
+            "inputs": {
+                "model": [model.0, model.1],
+                "model_patch": [patch_key, 0],
+                "vae": [wiring.vae.0, wiring.vae.1],
+                "image": [pending.image, 0],
+                "strength": pending.strength,
+                "start_percent": 0.0,
+                "end_percent": 1.0
+            }
+        }),
+    );
+    sampler_inputs(obj, wiring)?.insert("model".into(), json!([apply_key, 0]));
     Ok(graph)
+}
+
+/// The `inputs` of the wiring's sampler node.
+fn sampler_inputs<'a>(
+    obj: &'a mut Map<String, Value>,
+    wiring: &RecipeWiring,
+) -> Result<&'a mut Map<String, Value>, String> {
+    obj.get_mut(wiring.sampler_id)
+        .and_then(|n| n.get_mut("inputs"))
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| format!("sampler {} has no inputs", wiring.sampler_id))
 }
 
 /// The node that makes `request`'s map from the scaled picture at `image`, when it asks for
@@ -421,11 +581,19 @@ pub fn typescript_controlnet_consts() -> String {
          export const CONTROLNET_STRENGTH_DEFAULT = {CONTROLNET_STRENGTH_DEFAULT}\n\n\
          /** Shared models folder ControlNet files live in - generated from `recipe::CONTROLNET_MODELS_DIR`. */\n\
          export const CONTROLNET_MODELS_DIR = {}\n\n\
+         /** The models folder each ControlNet method's files live in - generated from `ControlNetMethod::models_dir`. */\n\
+         export const CONTROLNET_METHOD_MODELS_DIRS = {} as const satisfies Record<ControlNetMethod, string>\n\n\
          /** Every control type, in the order the Studio lists them - generated from `ControlType::ALL`. */\n\
          export const CONTROL_TYPES = {} as const satisfies readonly ControlType[]\n\n\
          /** Control types a preprocessor can make from a photo - generated from `ControlType::can_preprocess`. */\n\
          export const PREPROCESSED_CONTROL_TYPES = {} as const satisfies readonly ControlType[]\n",
         Value::from(CONTROLNET_MODELS_DIR),
+        Value::Object(
+            ControlNetMethod::ALL
+                .iter()
+                .map(|m| (m.as_str().to_string(), Value::from(m.models_dir())))
+                .collect()
+        ),
         serde_json::to_string(ControlType::ALL).unwrap_or_default(),
         serde_json::to_string(
             &ControlType::ALL

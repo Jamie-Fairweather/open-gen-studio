@@ -277,6 +277,7 @@ export const createGenerationSlice: StateCreator<
         controlPreprocess: state.controlPreprocess,
         styleImage: state.styleImage,
         styleStrength: state.styleStrength,
+        styleMethod: state.styleMethod,
       }
       const vary = varyRequest(payloadInput)
       const needs = flowNeeds(activeDetail?.flowType, vary)

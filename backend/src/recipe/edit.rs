@@ -15,7 +15,7 @@ use specta::Type;
 use std::collections::HashMap;
 
 use super::controlnet::read_controlnet;
-use super::graph::link_from_input;
+use super::graph::{is_linked, link_from_input};
 use super::img2img::{read_img2img, staged_size, staged_start_image};
 use super::inpaint::{insert_node, Link};
 use super::upscale_tail::{RecipeWiring, UsduSampling};
@@ -170,14 +170,6 @@ fn reference_multi_latent_edit(
         obj.remove(wiring.latent_id);
     }
     Ok(())
-}
-
-/// Whether any node in `obj` links to node `id`.
-fn is_linked(obj: &Map<String, Value>, id: &str) -> bool {
-    obj.values()
-        .filter_map(|node| node.get("inputs").and_then(Value::as_object))
-        .flat_map(|inputs| inputs.values())
-        .any(|v| v.as_array().and_then(|a| a.first()?.as_str()) == Some(id))
 }
 
 /// Chain one `ReferenceLatent` per picture in `references` (files in ComfyUI's input folder)

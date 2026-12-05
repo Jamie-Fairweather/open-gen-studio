@@ -11,7 +11,7 @@ import type {
 } from "@/lib/host"
 import type { ControlImage, ControlType } from "@/lib/controlnet"
 import type { ControlModelInfo } from "@/lib/generated/bindings"
-import type { StyleImage } from "@/lib/style-reference"
+import type { StyleImage, StyleReference } from "@/lib/style-reference"
 import type { StartImage } from "@/lib/vary"
 
 /** Studio state a Generate click needs before it can submit. */
@@ -223,7 +223,7 @@ export type BuildGenerateValuesInput = {
   controlImage?: ControlImage | null
   /** What the control image shows. */
   controlType?: ControlType
-  /** ControlNet model file name in the `controlnet` models folder. */
+  /** ControlNet model file name in the arch's ControlNet models folder. */
   controlModel?: string
   /** How strongly the control image steers. */
   controlStrength?: number
@@ -233,6 +233,8 @@ export type BuildGenerateValuesInput = {
   styleImage?: StyleImage | null
   /** How strongly the style reference's look is followed. */
   styleStrength?: number
+  /** The way picked to run the style reference; omitted or null is the arch's first. */
+  styleMethod?: StyleReference | null
 }
 
 /** Install state the missing-models check reads, on top of the payload input. */

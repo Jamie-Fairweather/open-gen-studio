@@ -64,6 +64,7 @@ export function useAdvancedRailProps() {
       controlStrength: s.controlStrength,
       setControlStrength: s.setControlStrength,
       controlNetModels: s.controlNetModels,
+      controlNetModelsDir: s.controlNetModelsDir,
       setControlImage: s.setControlImage,
       handleControlImageFile: s.handleControlImageFile,
       handleControlImagePaste: s.handleControlImagePaste,
@@ -85,6 +86,8 @@ export function useAdvancedRailProps() {
       setStyleImage: s.setStyleImage,
       styleStrength: s.styleStrength,
       setStyleStrength: s.setStyleStrength,
+      styleMethod: s.styleMethod,
+      setStyleMethod: s.setStyleMethod,
       handleStyleImageFile: s.handleStyleImageFile,
       handleStyleImagePaste: s.handleStyleImagePaste,
     }))

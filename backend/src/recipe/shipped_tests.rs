@@ -11,7 +11,7 @@
 //! Schnell's `fluxVariant`). The content checks (hashes, licenses,
 //! defaults) read the shipped Blueprints only.
 
-use super::controlnet::{ControlType, CONTROLNET_STRENGTH_DEFAULT};
+use super::controlnet::{ControlNetMethod, ControlType, CONTROLNET_STRENGTH_DEFAULT};
 use super::controls::SAVED_DEFAULT_RANGES;
 use super::graph_check::{assert_valid_graph, link_of, node_spec, nodes_of_class};
 use super::img2img::{IMG2IMG_DENOISE_DEFAULT, IMG2IMG_DENOISE_MIN};
@@ -945,7 +945,18 @@ fn assert_lora_chain(id: &str, graph: &Value) -> String {
 /// both CFG passes, so patching only the conditional model would multiply it by CFG.
 fn assert_model_only_chains(id: &str, graph: &Value) {
     let guiders = nodes_of_class(graph, "DualModelGuider");
-    let chain = nodes_of_class(graph, "LoraLoaderModelOnly");
+    // A style reference's own LoRA (USO, Krea 2) is not one of the user's.
+    let style_lora = |id: &&str| {
+        RecipeArch::ALL
+            .iter()
+            .flat_map(|a| arch_profile(*a).style_references)
+            .flat_map(|s| crate::control_models::style_files(*s))
+            .any(|f| graph[*id]["inputs"]["lora_name"] == f.filename)
+    };
+    let chain: Vec<&str> = nodes_of_class(graph, "LoraLoaderModelOnly")
+        .into_iter()
+        .filter(|id| !style_lora(id))
+        .collect();
     if guiders.is_empty() {
         assert!(
             chain.is_empty(),
@@ -1831,15 +1842,16 @@ fn assert_painted_inpaint(
         // Differential diffusion turns the soft edge into a soft change.
         let dds = nodes_of_class(graph, "DifferentialDiffusion");
         assert_eq!(dds.len(), 1, "{label}: want one DifferentialDiffusion");
+        // A Fun ControlNet patches the model last, over the differential diffusion.
         assert_eq!(
-            link_of(graph, sampler, "model"),
+            model_under_control_patch(graph, sampler),
             Some((dds[0], 0)),
             "{label}"
         );
         if nodes_of_class(graph, "LoraLoader").is_empty() {
             assert_eq!(
                 link_of(graph, dds[0], "model"),
-                link_of(plain, sampler, "model"),
+                model_under_control_patch(plain, sampler),
                 "{label}: the sampler's own model"
             );
         } else {
@@ -2291,18 +2303,48 @@ fn with_controlnet(
     values
 }
 
+/// The model `sampler` reads, under the `ZImageFunControlnet` a Fun ControlNet patches it
+/// with last, if any.
+fn model_under_control_patch<'a>(graph: &'a Value, sampler: &str) -> Option<(&'a str, usize)> {
+    let model = link_of(graph, sampler, "model")?;
+    if class_of(graph, model.0) == "ZImageFunControlnet" {
+        link_of(graph, model.0, "model")
+    } else {
+        Some(model)
+    }
+}
+
+/// The way `manifest`'s arch runs a ControlNet; `None` when it takes none.
+fn controlnet_method(manifest: &ManifestFile) -> Option<ControlNetMethod> {
+    let arch = RecipeArch::parse(&manifest.arch).expect("shipped arch");
+    arch_profile(arch).controlnet.map(|c| c.method)
+}
+
 /// Whether `manifest`'s arch takes a ControlNet.
 fn takes_controlnet(manifest: &ManifestFile) -> bool {
-    let arch = RecipeArch::parse(&manifest.arch).expect("shipped arch");
-    arch_profile(arch).controlnet.is_some()
+    controlnet_method(manifest).is_some()
+}
+
+/// The node that reads the control image the arch's way: its one `ControlNetApplyAdvanced`
+/// or `ZImageFunControlnet`.
+fn control_apply<'a>(label: &str, graph: &'a Value) -> &'a str {
+    let applies: Vec<&str> = ["ControlNetApplyAdvanced", "ZImageFunControlnet"]
+        .into_iter()
+        .flat_map(|class| nodes_of_class(graph, class))
+        .collect();
+    assert_eq!(applies.len(), 1, "{label}: want one ControlNet apply node");
+    applies[0]
 }
 
 /// Check `graph` (`plain` compiled the same without a control image) steers its sampler
 /// with the control image: loaded, scaled and centre-cropped to the job's size (edges traced
-/// for Canny), read by the ControlNet model through `ControlNetApplyAdvanced`, which takes
-/// the conditioning the sampler read in `plain` and feeds both of the sampler's inputs.
+/// for Canny), then read the arch's way. `ControlNetApplyAdvanced` reads the ControlNet
+/// model, takes the conditioning the sampler read in `plain` and feeds both of the sampler's
+/// inputs; `ZImageFunControlnet` reads the Fun ControlNet and patches the model the sampler
+/// read in `plain`, leaving its conditioning as it was.
 fn assert_controlnet(
     label: &str,
+    method: ControlNetMethod,
     graph: &Value,
     plain: &Value,
     control_type: ControlType,
@@ -2352,6 +2394,53 @@ fn assert_controlnet(
         scale
     };
 
+    let samplers = nodes_of_class(graph, "KSampler");
+    assert_eq!(samplers.len(), 1, "{label}: want one KSampler");
+    let sampler = samplers[0];
+    let decode = nodes_of_class(graph, "VAEDecode")[0];
+    if method == ControlNetMethod::FunModelPatch {
+        assert!(
+            nodes_of_class(graph, "ControlNetLoader").is_empty(),
+            "{label}: a Fun ControlNet is a model patch"
+        );
+        let apply = control_apply(label, graph);
+        let loader = link_of(graph, apply, "model_patch").unwrap().0;
+        assert_eq!(class_of(graph, loader), "ModelPatchLoader", "{label}");
+        assert_eq!(graph[loader]["inputs"]["name"], CONTROL_MODEL, "{label}");
+        assert_eq!(
+            link_of(graph, apply, "image"),
+            Some((control_image, 0)),
+            "{label}"
+        );
+        assert_eq!(graph[apply]["inputs"]["strength"], strength, "{label}");
+        assert_eq!(graph[apply]["inputs"]["start_percent"], 0.0, "{label}");
+        assert_eq!(graph[apply]["inputs"]["end_percent"], 1.0, "{label}");
+        assert_eq!(
+            link_of(graph, apply, "vae"),
+            link_of(graph, decode, "vae"),
+            "{label}: the ControlNet encodes with the decode's VAE"
+        );
+        let plain_sampler = nodes_of_class(plain, "KSampler")[0];
+        assert_eq!(
+            link_of(graph, apply, "model"),
+            link_of(plain, plain_sampler, "model"),
+            "{label}: the Fun ControlNet patches the model the sampler read"
+        );
+        assert_eq!(
+            link_of(graph, sampler, "model"),
+            Some((apply, 0)),
+            "{label}"
+        );
+        for input in ["positive", "negative"] {
+            assert_eq!(
+                link_of(graph, sampler, input),
+                link_of(plain, plain_sampler, input),
+                "{label}: the {input} conditioning is the plain one"
+            );
+        }
+        return;
+    }
+
     let loaders = nodes_of_class(graph, "ControlNetLoader");
     assert_eq!(loaders.len(), 1, "{label}: want one ControlNetLoader");
     assert_eq!(
@@ -2378,16 +2467,12 @@ fn assert_controlnet(
     assert_eq!(graph[apply]["inputs"]["strength"], strength, "{label}");
     assert_eq!(graph[apply]["inputs"]["start_percent"], 0.0, "{label}");
     assert_eq!(graph[apply]["inputs"]["end_percent"], 1.0, "{label}");
-    let decode = nodes_of_class(graph, "VAEDecode")[0];
     assert_eq!(
         link_of(graph, apply, "vae"),
         link_of(graph, decode, "vae"),
         "{label}: the ControlNet gets the decode's VAE"
     );
 
-    let samplers = nodes_of_class(graph, "KSampler");
-    assert_eq!(samplers.len(), 1, "{label}: want one KSampler");
-    let sampler = samplers[0];
     for (input, slot) in [("positive", 0), ("negative", 1)] {
         assert_eq!(
             link_of(graph, apply, input),
@@ -2405,12 +2490,16 @@ fn assert_controlnet(
 #[test]
 fn every_shipped_blueprint_that_takes_a_controlnet_compiles_one() {
     let mut steered = 0;
+    let mut patched = 0;
     for id in corpus_ids() {
         let manifest = load(&id);
-        if !takes_controlnet(&manifest) {
+        let Some(method) = controlnet_method(&manifest) else {
             continue;
-        }
+        };
         steered += 1;
+        if method == ControlNetMethod::FunModelPatch {
+            patched += 1;
+        }
         let plain = compile_ok(&id, &manifest, &ui_values(&manifest));
         for control_type in ControlType::ALL {
             for strength in [None, Some(0.35), Some(1.5)] {
@@ -2419,6 +2508,7 @@ fn every_shipped_blueprint_that_takes_a_controlnet_compiles_one() {
                 let graph = without_restore_tail(&compile_ok(&label, &manifest, &values));
                 assert_controlnet(
                     &label,
+                    method,
                     &graph,
                     &plain,
                     *control_type,
@@ -2427,10 +2517,16 @@ fn every_shipped_blueprint_that_takes_a_controlnet_compiles_one() {
             }
         }
     }
-    // SD 1.5, SDXL, Pony, Illustrious, SD 3.5, Flux and Qwen Image each have at least one.
+    // SD 1.5, SDXL, Pony, Illustrious, SD 3.5, Flux, Qwen Image and Z-Image each have at
+    // least one.
     assert!(
-        steered >= 7,
+        steered >= 8,
         "only {steered} Blueprints in the corpus take a ControlNet"
+    );
+    // Z-Image Turbo and Base patch the model with a Fun ControlNet.
+    assert!(
+        patched >= 2,
+        "only {patched} Blueprints in the corpus take a Fun ControlNet"
     );
 }
 
@@ -2438,9 +2534,9 @@ fn every_shipped_blueprint_that_takes_a_controlnet_compiles_one() {
 fn a_controlnet_works_with_a_vary_loras_and_each_upscaler() {
     for id in corpus_ids() {
         let manifest = load(&id);
-        if !takes_controlnet(&manifest) {
+        let Some(method) = controlnet_method(&manifest) else {
             continue;
-        }
+        };
         let plain = compile_ok(&id, &manifest, &ui_values(&manifest));
         let plain_sampler = nodes_of_class(&plain, "KSampler")[0];
         for (name, upscale) in upscale_options() {
@@ -2452,14 +2548,14 @@ fn a_controlnet_works_with_a_vary_loras_and_each_upscaler() {
             }
             values.insert("upscale".into(), upscale);
             let graph = without_restore_tail(&compile_ok(&label, &manifest, &values));
-            assert_controlnet(&label, &graph, &plain, ControlType::Depth, 0.9);
+            assert_controlnet(&label, method, &graph, &plain, ControlType::Depth, 0.9);
             // The start image is encoded at the size the control image was scaled to.
             assert_img2img(&label, &graph, &plain, 0.5);
             if manifest.capabilities.loras {
                 assert_lora_chain(&label, &graph);
             }
-            // Ultimate SD Upscale refines tiles with the plain conditioning: the control
-            // image matches the whole image, not a tile.
+            // Ultimate SD Upscale refines tiles with the plain conditioning and model: the
+            // control image matches the whole image, not a tile.
             for usdu in nodes_of_class(&graph, "UltimateSDUpscale") {
                 for input in ["positive", "negative"] {
                     assert_eq!(
@@ -2468,6 +2564,12 @@ fn a_controlnet_works_with_a_vary_loras_and_each_upscaler() {
                         "{label}: USDU {input}"
                     );
                 }
+                let model = link_of(&graph, usdu, "model").unwrap().0;
+                assert_ne!(
+                    class_of(&graph, model),
+                    "ZImageFunControlnet",
+                    "{label}: USDU model"
+                );
             }
         }
     }
@@ -2477,9 +2579,9 @@ fn a_controlnet_works_with_a_vary_loras_and_each_upscaler() {
 fn an_inpaint_takes_the_controlnet_conditioning() {
     for id in corpus_ids() {
         let manifest = load(&id);
-        if !takes_controlnet(&manifest) {
+        let Some(method) = controlnet_method(&manifest) else {
             continue;
-        }
+        };
         let txt2img = compile_ok(&id, &manifest, &ui_values(&manifest));
         let steered = with_controlnet(ui_values(&manifest), ControlType::Canny, Some(0.7));
         let plain = compile_ok(&id, &manifest, &steered);
@@ -2497,19 +2599,33 @@ fn an_inpaint_takes_the_controlnet_conditioning() {
                 mask,
                 outpaint.as_ref(),
             );
-            let apply = nodes_of_class(&graph, "ControlNetApplyAdvanced");
-            assert_eq!(apply.len(), 1, "{label}");
+            let apply = control_apply(&label, &graph);
             let imc = nodes_of_class(&graph, "InpaintModelConditioning")[0];
-            assert_eq!(
-                link_of(&graph, imc, "positive"),
-                Some((apply[0], 0)),
-                "{label}"
-            );
-            assert_eq!(
-                link_of(&graph, imc, "negative"),
-                Some((apply[0], 1)),
-                "{label}"
-            );
+            match method {
+                ControlNetMethod::ApplyAdvanced => {
+                    for (input, slot) in [("positive", 0), ("negative", 1)] {
+                        assert_eq!(link_of(&graph, imc, input), Some((apply, slot)), "{label}");
+                    }
+                }
+                // A Fun ControlNet patches the model the inpaint samples with, after the
+                // DifferentialDiffusion it reads; the inpaint masks the plain conditioning.
+                ControlNetMethod::FunModelPatch => {
+                    let sampler = nodes_of_class(&graph, "KSampler")[0];
+                    assert_eq!(
+                        link_of(&graph, sampler, "model"),
+                        Some((apply, 0)),
+                        "{label}"
+                    );
+                    let wrapped = link_of(&graph, apply, "model").unwrap().0;
+                    assert_eq!(
+                        class_of(&graph, wrapped),
+                        "DifferentialDiffusion",
+                        "{label}"
+                    );
+                    let positive = link_of(&graph, imc, "positive").unwrap().0;
+                    assert_eq!(class_of(&graph, positive), "CLIPTextEncode", "{label}");
+                }
+            }
         }
     }
 }
@@ -2528,15 +2644,15 @@ fn preprocessor_class(control_type: ControlType) -> Option<&'static str> {
 fn a_photo_is_preprocessed_into_the_map_its_type_reads() {
     for id in corpus_ids() {
         let manifest = load(&id);
-        if !takes_controlnet(&manifest) {
+        let Some(method) = controlnet_method(&manifest) else {
             continue;
-        }
+        };
         for control_type in ControlType::ALL {
             let label = format!("{id} preprocess {control_type:?}");
             let mut values = with_controlnet(ui_values(&manifest), *control_type, Some(0.9));
             values.get_mut("controlnet").unwrap()["preprocess"] = json!(true);
             let graph = without_restore_tail(&compile_ok(&label, &manifest, &values));
-            let apply = nodes_of_class(&graph, "ControlNetApplyAdvanced")[0];
+            let apply = control_apply(&label, &graph);
             let scale = nodes_of_class(&graph, "ImageScale")
                 .into_iter()
                 .find(|s| class_of(&graph, link_of(&graph, s, "image").unwrap().0) == "LoadImage")
@@ -2566,7 +2682,7 @@ fn a_photo_is_preprocessed_into_the_map_its_type_reads() {
                     // to install.
                     assert!(pins.is_empty(), "{label}: {pins:?}");
                     let plain = compile_ok(&id, &manifest, &ui_values(&manifest));
-                    assert_controlnet(&label, &graph, &plain, *control_type, 0.9);
+                    assert_controlnet(&label, method, &graph, &plain, *control_type, 0.9);
                 }
             }
         }
@@ -2624,37 +2740,78 @@ fn a_catalog_union_controlnet_is_told_what_it_reads() {
 /// The style reference picture's copy in ComfyUI's input folder, as a run names it.
 const STYLE_IMAGE: &str = "oga_style_look.png";
 
-/// `values` with a style reference the run has staged.
-fn with_style(mut values: HashMap<String, Value>, strength: Option<f64>) -> HashMap<String, Value> {
+/// `values` with a style reference the run has staged, run the arch's first way.
+fn with_style(values: HashMap<String, Value>, strength: Option<f64>) -> HashMap<String, Value> {
+    with_style_method(values, strength, None)
+}
+
+/// `values` with a style reference the run has staged, run `method`'s way (`None`: the
+/// arch's first).
+fn with_style_method(
+    mut values: HashMap<String, Value>,
+    strength: Option<f64>,
+    method: Option<StyleReference>,
+) -> HashMap<String, Value> {
     let mut request = json!({ "path": "C:/gallery/look.png", "image": STYLE_IMAGE });
     if let Some(s) = strength {
         request["strength"] = json!(s);
+    }
+    if let Some(m) = method {
+        request["method"] = json!(m);
     }
     values.insert("styleReference".into(), request);
     values
 }
 
-/// How `manifest`'s arch takes a style reference.
-fn style_of(manifest: &ManifestFile) -> Option<StyleReference> {
-    arch_profile(RecipeArch::parse(&manifest.arch).expect("shipped arch")).style_reference
+/// The ways `manifest`'s arch takes a style reference, the default first.
+fn styles_of(manifest: &ManifestFile) -> &'static [StyleReference] {
+    arch_profile(RecipeArch::parse(&manifest.arch).expect("shipped arch")).style_references
+}
+
+/// `style`'s catalog file in the models folder `folder`.
+fn style_file(style: StyleReference, folder: &str) -> crate::control_models::ModelFile {
+    *crate::control_models::style_files(style)
+        .iter()
+        .find(|f| f.folder == folder)
+        .unwrap_or_else(|| panic!("{style:?} has no file in {folder}"))
+}
+
+/// The node that reads `from`'s output 0 on `sampler`'s `input` path: the sampler itself, or
+/// the inpaint's `InpaintModelConditioning` it reads through.
+fn reads_on_path<'a>(graph: &'a Value, sampler: &'a str, input: &str) -> (&'a str, usize) {
+    let (first, slot) = link_of(graph, sampler, input).unwrap();
+    if class_of(graph, first) == "InpaintModelConditioning" {
+        link_of(graph, first, input).unwrap()
+    } else {
+        (first, slot)
+    }
 }
 
 /// Check `graph` (`plain` compiled the same without a style reference) carries the picture's
-/// look into its one `KSampler`: an IP-Adapter on the model it read in `plain`, or Flux Redux
-/// on the positive conditioning it read there.
+/// look into its one `KSampler`, `style`'s way: an IP-Adapter on the model it read in
+/// `plain`, Flux Redux on the positive conditioning it read there, USO's LoRA and
+/// `USOStyleReference` on the model, or Krea 2's LoRA on the model with the prompt re-encoded
+/// with the picture.
 fn assert_style(label: &str, graph: &Value, plain: &Value, style: StyleReference, strength: f64) {
     let loads: Vec<&str> = nodes_of_class(graph, "LoadImage")
         .into_iter()
         .filter(|id| graph[*id]["inputs"]["image"] == STYLE_IMAGE)
         .collect();
     assert_eq!(loads.len(), 1, "{label}: want one LoadImage of the picture");
-    let (adapter, encoder) = crate::control_models::style_files(style);
     let vision = nodes_of_class(graph, "CLIPVisionLoader");
-    assert_eq!(vision.len(), 1, "{label}");
-    assert_eq!(
-        graph[vision[0]]["inputs"]["clip_name"], encoder.filename,
-        "{label}"
-    );
+    if style == StyleReference::Krea2StyleLora {
+        assert!(
+            vision.is_empty(),
+            "{label}: Krea 2 reads it with its text encoder"
+        );
+    } else {
+        let encoder = style_file(style, crate::control_models::CLIP_VISION_MODELS_DIR);
+        assert_eq!(vision.len(), 1, "{label}");
+        assert_eq!(
+            graph[vision[0]]["inputs"]["clip_name"], encoder.filename,
+            "{label}"
+        );
+    }
     let sampler = nodes_of_class(graph, "KSampler")[0];
     let plain_sampler = nodes_of_class(plain, "KSampler")[0];
     // The nodes the style needs (the upscale tail's are its own).
@@ -2682,7 +2839,8 @@ fn assert_style(label: &str, graph: &Value, plain: &Value, style: StyleReference
             let loader = link_of(graph, ipa, "ipadapter").unwrap().0;
             assert_eq!(class_of(graph, loader), "IPAdapterModelLoader", "{label}");
             assert_eq!(
-                graph[loader]["inputs"]["ipadapter_file"], adapter.filename,
+                graph[loader]["inputs"]["ipadapter_file"],
+                style_file(style, crate::control_models::IPADAPTER_MODELS_DIR).filename,
                 "{label}"
             );
             assert_eq!(graph[ipa]["inputs"]["weight"], strength, "{label}");
@@ -2728,7 +2886,8 @@ fn assert_style(label: &str, graph: &Value, plain: &Value, style: StyleReference
             );
             let loader = link_of(graph, apply, "style_model").unwrap().0;
             assert_eq!(
-                graph[loader]["inputs"]["style_model_name"], adapter.filename,
+                graph[loader]["inputs"]["style_model_name"],
+                style_file(style, crate::control_models::STYLE_MODELS_DIR).filename,
                 "{label}"
             );
             assert_eq!(graph[apply]["inputs"]["strength"], strength, "{label}");
@@ -2744,57 +2903,214 @@ fn assert_style(label: &str, graph: &Value, plain: &Value, style: StyleReference
             // Core nodes only.
             assert!(pins.is_empty(), "{label}: {pins:?}");
         }
+        StyleReference::FluxUso => {
+            let apply = nodes_of_class(graph, "USOStyleReference");
+            assert_eq!(apply.len(), 1, "{label}");
+            let apply = apply[0];
+            assert_eq!(
+                link_of(graph, sampler, "model"),
+                Some((apply, 0)),
+                "{label}"
+            );
+            let lora = assert_style_lora(label, graph, plain, style, strength);
+            assert_eq!(link_of(graph, apply, "model"), Some((lora, 0)), "{label}");
+            let patch = link_of(graph, apply, "model_patch").unwrap().0;
+            assert_eq!(class_of(graph, patch), "ModelPatchLoader", "{label}");
+            assert_eq!(
+                graph[patch]["inputs"]["name"],
+                style_file(style, crate::recipe::MODEL_PATCHES_DIR).filename,
+                "{label}"
+            );
+            let encode = link_of(graph, apply, "clip_vision_output").unwrap().0;
+            assert_eq!(class_of(graph, encode), "CLIPVisionEncode", "{label}");
+            assert_eq!(
+                link_of(graph, encode, "image"),
+                Some((loads[0], 0)),
+                "{label}"
+            );
+            assert_eq!(
+                link_of(graph, encode, "clip_vision"),
+                Some((vision[0], 0)),
+                "{label}"
+            );
+            assert_eq!(graph[encode]["inputs"]["crop"], "center", "{label}");
+            // The conditioning is the plain one.
+            for input in ["positive", "negative"] {
+                assert_eq!(
+                    link_of(graph, sampler, input),
+                    link_of(plain, plain_sampler, input),
+                    "{label}: {input}"
+                );
+            }
+            assert!(pins.is_empty(), "{label}: {pins:?}");
+        }
+        StyleReference::Krea2StyleLora => {
+            let lora = assert_style_lora(label, graph, plain, style, strength);
+            assert_eq!(link_of(graph, sampler, "model"), Some((lora, 0)), "{label}");
+            // The prompt the sampler read, re-encoded with the picture as a reference.
+            let plain_encode = reads_on_path(plain, plain_sampler, "positive").0;
+            assert_eq!(class_of(plain, plain_encode), "CLIPTextEncode", "{label}");
+            let methods = nodes_of_class(graph, "FluxKontextMultiReferenceLatentMethod");
+            assert_eq!(methods.len(), 1, "{label}");
+            let method = methods[0];
+            assert_eq!(
+                reads_on_path(graph, sampler, "positive"),
+                (method, 0),
+                "{label}: the sampler reads the reference prompt"
+            );
+            assert_eq!(
+                graph[method]["inputs"]["reference_latents_method"], "index_timestep_zero",
+                "{label}"
+            );
+            let encode = link_of(graph, method, "conditioning").unwrap().0;
+            assert_eq!(
+                class_of(graph, encode),
+                "TextEncodeQwenImageEditPlus",
+                "{label}"
+            );
+            assert_eq!(
+                graph[encode]["inputs"]["prompt"], plain[plain_encode]["inputs"]["text"],
+                "{label}"
+            );
+            assert_eq!(
+                link_of(graph, encode, "clip"),
+                link_of(plain, plain_encode, "clip"),
+                "{label}: the prompt's own (LoRA'd) text encoder"
+            );
+            assert_eq!(
+                link_of(graph, encode, "image1"),
+                Some((loads[0], 0)),
+                "{label}"
+            );
+            let decode = nodes_of_class(graph, "VAEDecode")[0];
+            assert_eq!(
+                link_of(graph, encode, "vae"),
+                link_of(graph, decode, "vae"),
+                "{label}"
+            );
+            // The zeroed negative zeroes the reference prompt, as the template's does.
+            let zero = reads_on_path(graph, sampler, "negative").0;
+            assert_eq!(class_of(graph, zero), "ConditioningZeroOut", "{label}");
+            assert_eq!(
+                link_of(graph, zero, "conditioning"),
+                Some((method, 0)),
+                "{label}"
+            );
+            assert!(pins.is_empty(), "{label}: {pins:?}");
+        }
     }
+}
+
+/// Check `graph` has one `LoraLoaderModelOnly` of `style`'s LoRA at `strength`, on the
+/// model its `KSampler` read in `plain`; returns its id.
+fn assert_style_lora<'a>(
+    label: &str,
+    graph: &'a Value,
+    plain: &Value,
+    style: StyleReference,
+    strength: f64,
+) -> &'a str {
+    let lora = style_file(style, crate::control_models::LORAS_DIR);
+    let loaders: Vec<&str> = nodes_of_class(graph, "LoraLoaderModelOnly")
+        .into_iter()
+        .filter(|id| graph[*id]["inputs"]["lora_name"] == lora.filename)
+        .collect();
+    assert_eq!(loaders.len(), 1, "{label}: want one {}", lora.filename);
+    let loader = loaders[0];
+    assert_eq!(
+        graph[loader]["inputs"]["strength_model"], strength,
+        "{label}"
+    );
+    let plain_sampler = nodes_of_class(plain, "KSampler")[0];
+    assert_eq!(
+        link_of(graph, loader, "model"),
+        link_of(plain, plain_sampler, "model"),
+        "{label}: the style LoRA goes on the model the sampler read"
+    );
+    loader
 }
 
 #[test]
 fn every_shipped_blueprint_that_takes_a_style_reference_compiles_one() {
     let mut styled = 0;
+    let mut seen = HashSet::new();
     for id in corpus_ids() {
         let manifest = load(&id);
-        let Some(style) = style_of(&manifest) else {
+        let styles = styles_of(&manifest);
+        if styles.is_empty() {
             let err = compile(&manifest, &with_style(ui_values(&manifest), None)).unwrap_err();
             assert!(
                 err.contains("style reference doesn't work with"),
                 "{id}: {err}"
             );
             continue;
-        };
+        }
         styled += 1;
         let plain = compile_ok(&id, &manifest, &ui_values(&manifest));
-        for strength in [None, Some(0.05), Some(1.5)] {
-            let label = format!("{id} style {strength:?}");
-            let graph = compile_ok(
-                &label,
-                &manifest,
-                &with_style(ui_values(&manifest), strength),
-            );
-            assert_style(
-                &label,
-                &graph,
-                &plain,
-                style,
-                strength.unwrap_or(super::style_reference::STYLE_STRENGTH_DEFAULT),
-            );
+        // A request that picks none gets the arch's first.
+        let picks = std::iter::once((None, styles[0])).chain(styles.iter().map(|s| (Some(*s), *s)));
+        for (method, style) in picks {
+            seen.insert(style);
+            for strength in [None, Some(0.05), Some(1.5)] {
+                let label = format!("{id} style {method:?} {strength:?}");
+                let graph = compile_ok(
+                    &label,
+                    &manifest,
+                    &with_style_method(ui_values(&manifest), strength, method),
+                );
+                assert_style(
+                    &label,
+                    &graph,
+                    &plain,
+                    style,
+                    strength.unwrap_or(super::style_reference::STYLE_STRENGTH_DEFAULT),
+                );
+            }
         }
+        // One another arch runs is refused.
+        let other = if styles.contains(&StyleReference::IpAdapterSdxl) {
+            StyleReference::FluxUso
+        } else {
+            StyleReference::IpAdapterSdxl
+        };
+        let err = compile(
+            &manifest,
+            &with_style_method(ui_values(&manifest), None, Some(other)),
+        )
+        .unwrap_err();
+        assert!(err.contains("as a style reference"), "{id}: {err}");
     }
-    // SD 1.5, SDXL, Pony, Illustrious, Flux.1 Dev and Schnell.
+    // SD 1.5, SDXL, Pony, Illustrious, Flux.1 Dev and Schnell, Krea 2 Turbo and RAW.
     assert!(
-        styled >= 6,
+        styled >= 8,
         "only {styled} Blueprints in the corpus take a style reference"
     );
+    // Every way some Blueprint in the corpus runs.
+    assert_eq!(seen.len(), 5, "{seen:?}");
 }
 
 #[test]
 fn a_style_reference_works_with_a_controlnet_loras_a_vary_and_each_upscaler() {
     for id in corpus_ids() {
         let manifest = load(&id);
-        let Some(style) = style_of(&manifest) else {
-            continue;
-        };
+        for style in styles_of(&manifest).iter().copied() {
+            check_style_with_the_rest(&id, &manifest, style);
+        }
+    }
+}
+
+/// Check `style` on `manifest` with a ControlNet (when its arch takes one), LoRAs, a Vary
+/// and each upscaler, and with an inpaint.
+fn check_style_with_the_rest(id: &str, manifest: &ManifestFile, style: StyleReference) {
+    let steered = takes_controlnet(manifest);
+    let with_style = |values, strength| with_style_method(values, strength, Some(style));
+    {
         // What the sampler reads before the style goes on: the ControlNet, LoRAs and Vary.
         let base = |upscale: Option<Value>| {
-            let mut values = with_controlnet(ui_values(&manifest), ControlType::Pose, Some(0.9));
+            let mut values = ui_values(manifest);
+            if steered {
+                values = with_controlnet(values, ControlType::Pose, Some(0.9));
+            }
             values = with_img2img(values, 0.5);
             if manifest.capabilities.loras {
                 values = with_loras(values);
@@ -2805,23 +3121,21 @@ fn a_style_reference_works_with_a_controlnet_loras_a_vary_and_each_upscaler() {
             values
         };
         for (name, upscale) in upscale_options() {
-            let label = format!("{id} style + controlnet + img2img + {name}");
+            let label = format!("{id} {style:?} + controlnet + img2img + {name}");
             let plain =
-                without_restore_tail(&compile_ok(&label, &manifest, &base(Some(upscale.clone()))));
+                without_restore_tail(&compile_ok(&label, manifest, &base(Some(upscale.clone()))));
             let graph = without_restore_tail(&compile_ok(
                 &label,
-                &manifest,
+                manifest,
                 &with_style(base(Some(upscale)), Some(0.8)),
             ));
             assert_style(&label, &graph, &plain, style, 0.8);
             if manifest.capabilities.loras {
                 assert_lora_chain(&label, &graph);
             }
-            assert_eq!(
-                nodes_of_class(&graph, "ControlNetApplyAdvanced").len(),
-                1,
-                "{label}"
-            );
+            if steered {
+                control_apply(&label, &graph);
+            }
             // Ultimate SD Upscale refines tiles with the plain model and conditioning.
             for usdu in nodes_of_class(&graph, "UltimateSDUpscale") {
                 let plain_usdu = nodes_of_class(&plain, "UltimateSDUpscale")[0];
@@ -2836,17 +3150,14 @@ fn a_style_reference_works_with_a_controlnet_loras_a_vary_and_each_upscaler() {
         }
         // An inpaint takes it too.
         for (name, mask, outpaint) in inpaint_cases() {
-            let label = format!("{id} style + inpaint {name}");
+            let label = format!("{id} {style:?} + inpaint {name}");
             let plain = compile_ok(
                 &label,
-                &manifest,
-                &with_inpaint(ui_values(&manifest), 1.0, mask, outpaint.clone()),
+                manifest,
+                &with_inpaint(ui_values(manifest), 1.0, mask, outpaint.clone()),
             );
-            let values = with_style(
-                with_inpaint(ui_values(&manifest), 1.0, mask, outpaint),
-                None,
-            );
-            let graph = without_restore_tail(&compile_ok(&label, &manifest, &values));
+            let values = with_style(with_inpaint(ui_values(manifest), 1.0, mask, outpaint), None);
+            let graph = without_restore_tail(&compile_ok(&label, manifest, &values));
             assert_style(
                 &label,
                 &graph,
@@ -2884,6 +3195,31 @@ fn a_style_reference_must_be_staged_and_an_upscale_drops_it() {
     assert_valid_graph("upscale with style", &graph);
     for class in ["IPAdapterAdvanced", "CLIPVisionLoader", "StyleModelApply"] {
         assert!(nodes_of_class(&graph, class).is_empty(), "{class}");
+    }
+    // Krea 2's and USO's too.
+    for (id, method) in [
+        ("krea2-turbo", StyleReference::Krea2StyleLora),
+        ("flux-dev", StyleReference::FluxUso),
+    ] {
+        let manifest = load(id);
+        let mut values = with_style_method(ui_values(&manifest), Some(0.7), Some(method));
+        values.insert(
+            "upscale".into(),
+            json!({
+                "modelId": "realesrgan-x2plus", "filename": "RealESRGAN_x2plus.pth", "scale": 2,
+                "usdu": true, "sourceImage": "oga_upscale_in.png"
+            }),
+        );
+        let graph = compile_upscale(Some(&manifest), &values).unwrap();
+        assert_valid_graph(&format!("{id} upscale with style"), &graph);
+        for class in [
+            "USOStyleReference",
+            "TextEncodeQwenImageEditPlus",
+            "FluxKontextMultiReferenceLatentMethod",
+            "LoraLoaderModelOnly",
+        ] {
+            assert!(nodes_of_class(&graph, class).is_empty(), "{id}: {class}");
+        }
     }
 }
 

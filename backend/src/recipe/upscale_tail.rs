@@ -3,7 +3,7 @@ use crate::upscale::{self, UpscaleCompileOpts};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
-use super::controlnet::finish_with_controlnet;
+use super::controlnet::{finish_with_control_patch, finish_with_controlnet};
 use super::defaults::{cfg_val, manifest_arch_defaults};
 use super::edit::finish_with_edit;
 use super::graph::{link_from_input, next_node_id, retain_save_inputs};
@@ -587,7 +587,8 @@ fn insert_usdu(
 /// start from its img2img image (when it has them; ControlNet first, as img2img replaces the
 /// empty latent it reads the size from), chain the LoRA stack after the loaders, add the
 /// upscale tail, put `DifferentialDiffusion` on an inpaint's `KSampler` model (after the
-/// LoRAs it wraps; the upscale tail keeps the plain model), carry the job's style reference
+/// LoRAs it wraps; the upscale tail keeps the plain model), patch the model with a Fun
+/// ControlNet (Z-Image's way, for the same reasons), carry the job's style reference
 /// into the sampler (after the LoRAs it patches, and after the upscale tail, which keeps the
 /// plain model and conditioning), and last add an edit's picture to the sampler's
 /// conditioning (after the upscale tail for the same reason).
@@ -598,15 +599,16 @@ pub(crate) fn finish_recipe(
     loras: LoraWiring<'_>,
     wiring: RecipeWiring,
 ) -> Result<Value, String> {
+    let arch = RecipeArch::parse(&manifest.arch)
+        .ok_or_else(|| format!("unsupported arch '{}'", manifest.arch))?;
+    let profile = arch_profile(arch);
     let graph = fit_job_to_inpaint(graph, values, &wiring)?;
-    let graph = finish_with_controlnet(graph, values, &wiring)?;
+    let (graph, control_patch) = finish_with_controlnet(graph, values, &profile, &wiring)?;
     let graph = finish_with_img2img(graph, values, &wiring)?;
     let graph = finish_with_loras(graph, values, &loras)?;
     let graph = finish_with_upscale(graph, values, manifest, &wiring)?;
     let graph = finish_with_differential_diffusion(graph, values, &wiring)?;
-    let arch = RecipeArch::parse(&manifest.arch)
-        .ok_or_else(|| format!("unsupported arch '{}'", manifest.arch))?;
-    let profile = arch_profile(arch);
-    let graph = finish_with_style_reference(graph, values, &profile, wiring.sampler_id)?;
+    let graph = finish_with_control_patch(graph, control_patch, &wiring)?;
+    let graph = finish_with_style_reference(graph, values, &profile, &wiring)?;
     finish_with_edit(graph, values, &profile, &wiring)
 }

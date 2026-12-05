@@ -12,6 +12,7 @@ import {
   controlNetCatalogFor,
   controlNetFamily,
   controlNetModelNames,
+  controlNetModelsDir,
   controlNetOf,
   controlNetRequest,
   formatControlStrength,
@@ -37,18 +38,33 @@ describe("controlnet", () => {
     expect(controlNetFamily("illustrious")).toBe("sdxl")
     expect(controlNetFamily("flux")).toBe("flux")
     expect(controlNetFamily("flux2")).toBeNull()
-    expect(controlNetFamily("z-image")).toBeNull()
+    expect(controlNetFamily("krea2")).toBeNull()
+    expect(controlNetFamily("z-image")).toBe("z-image")
     expect(controlNetFamily("not-an-arch")).toBeNull()
     expect(controlNetFamily(null)).toBeNull()
     for (const arch of RECIPE_ARCHES) {
-      expect(controlNetFamily(arch)).toBe(RECIPE_ARCH_PROFILES[arch].controlnet)
+      expect(controlNetFamily(arch)).toBe(
+        RECIPE_ARCH_PROFILES[arch].controlnet?.family ?? null
+      )
     }
     // Families only: Pony and Illustrious are SDXL.
     const list = controlNetArchList()
     expect(list).toContain("SDXL")
     expect(list).toContain("Flux.1")
+    expect(list).toContain("Z-Image")
     expect(list).toMatch(/, [^,]+ or [^,]+$/)
     expect(list).not.toContain("Pony")
+  })
+
+  it("reads each arch's ControlNet files from the folder its method loads", () => {
+    expect(controlNetModelsDir("sdxl")).toBe("controlnet")
+    expect(controlNetModelsDir("pony")).toBe("controlnet")
+    expect(controlNetModelsDir("flux")).toBe("controlnet")
+    // Z-Image's Fun ControlNets are model patches.
+    expect(controlNetModelsDir("z-image")).toBe("model_patches")
+    expect(controlNetModelsDir("flux2")).toBeNull()
+    expect(controlNetModelsDir("not-an-arch")).toBeNull()
+    expect(controlNetModelsDir(undefined)).toBeNull()
   })
 
   it("names every control type Rust lists", () => {
@@ -74,6 +90,16 @@ describe("controlnet", () => {
       ])
     ).toEqual(["Canny.PTH", "depth.bin", "union.safetensors"])
     expect(controlNetModelNames([])).toEqual([])
+    // Another folder when asked: Z-Image's Fun ControlNets in `model_patches`.
+    expect(
+      controlNetModelNames(
+        [
+          entry("model_patches/fun.safetensors"),
+          entry("controlnet/union.safetensors"),
+        ],
+        "model_patches"
+      )
+    ).toEqual(["fun.safetensors"])
   })
 
   it("clamps the strength to the host's range in slider steps", () => {

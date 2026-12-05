@@ -5,7 +5,7 @@
 
 use crate::blueprints::ManifestFile;
 use crate::prompt_tools::PromptTarget;
-use crate::recipe::{EditMethod, RecipeArch, StyleReference};
+use crate::recipe::{ArchControlNet, ControlNetMethod, EditMethod, RecipeArch, StyleReference};
 use serde::Serialize;
 use serde_json::Value;
 use specta::Type;
@@ -133,14 +133,15 @@ pub struct ArchProfile {
     /// LoRAs: Pony and Illustrious are SDXL finetunes, so an `sdxl` LoRA variant runs
     /// on them when a pack has no variant of their own.
     pub lora_family: RecipeArch,
-    /// The arch whose ControlNet models this one runs (`ControlNetLoader` +
-    /// `ControlNetApplyAdvanced`), or `None` when the graph takes no ControlNet. Like
-    /// LoRAs, Pony and Illustrious run SDXL ControlNets.
-    pub controlnet: Option<RecipeArch>,
-    /// How the graph takes a style reference (a picture whose look the image follows), or
-    /// `None` when it takes none. SD 1.5 and the SDXL family run an IP-Adapter, Flux.1 runs
-    /// Flux Redux.
-    pub style_reference: Option<StyleReference>,
+    /// The arch whose ControlNet models this one runs and the way its graph runs them
+    /// (`ControlNetApplyAdvanced`, or Z-Image's Fun model patch), or `None` when the graph
+    /// takes no ControlNet. Like LoRAs, Pony and Illustrious run SDXL ControlNets.
+    pub controlnet: Option<ArchControlNet>,
+    /// The ways the graph takes a style reference (a picture whose look the image follows),
+    /// the one a request gets when it names none first; empty when it takes none. SD 1.5 and
+    /// the SDXL family run an IP-Adapter, Flux.1 runs Flux Redux or USO, Krea 2 its style
+    /// reference LoRA.
+    pub style_references: &'static [StyleReference],
     /// The graph can repaint part of a start image: under a painted mask, or in an
     /// outpaint's new border (`InpaintModelConditioning` on a `KSampler`,
     /// `SetLatentNoiseMask` on custom sampling). `false` hides Inpaint in the Studio.
@@ -272,6 +273,14 @@ const T5XXL_FP8_SCALED: &str =
 const CLIP_L: &str =
     "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/clip_l.safetensors";
 
+/// `family`'s ControlNets, run with `ControlNetLoader` + `ControlNetApplyAdvanced`.
+const fn applies_advanced(family: RecipeArch) -> Option<ArchControlNet> {
+    Some(ArchControlNet {
+        family,
+        method: ControlNetMethod::ApplyAdvanced,
+    })
+}
+
 const BOTH: ArchCapabilities = ArchCapabilities {
     negative: true,
     loras: true,
@@ -328,7 +337,7 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
         capabilities: BOTH,
         lora_family: arch,
         controlnet: None,
-        style_reference: None,
+        style_references: &[],
         // Every graph's sampler starts from a latent the mask can go on (see
         // `recipe::inpaint`), so every arch inpaints unless its row says otherwise.
         inpaint: true,
@@ -349,6 +358,10 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
                 vae("VAE", FLUX_AE),
             ] },
             capabilities: LORAS_ONLY,
+            controlnet: Some(ArchControlNet {
+                family: RecipeArch::ZImage,
+                method: ControlNetMethod::FunModelPatch,
+            }),
             prompt_target: PromptTarget::ZImageKrea,
             tuning: ArchTuning {
                 clip_type: Some("lumina2"),
@@ -370,6 +383,7 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
                 vae("VAE", QWEN_VAE),
             ] },
             capabilities: LORAS_ONLY,
+            style_references: &[StyleReference::Krea2StyleLora],
             prompt_target: PromptTarget::ZImageKrea,
             tuning: ArchTuning {
                 clip_type: Some("krea2"),
@@ -387,8 +401,8 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
                 vae("VAE", FLUX_AE),
             ] },
             capabilities: LORAS_ONLY,
-            controlnet: Some(RecipeArch::Flux),
-            style_reference: Some(StyleReference::FluxRedux),
+            controlnet: applies_advanced(RecipeArch::Flux),
+            style_references: &[StyleReference::FluxRedux, StyleReference::FluxUso],
             prompt_target: PromptTarget::Flux,
             tuning: ArchTuning {
                 weight_dtype: Some("default"),
@@ -485,15 +499,15 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
         RecipeArch::Sdxl => ArchProfile {
             label: "SDXL",
             slots: const { &[CHECKPOINT, OPTIONAL_VAE] },
-            controlnet: Some(RecipeArch::Sdxl),
-            style_reference: Some(StyleReference::IpAdapterSdxl),
+            controlnet: applies_advanced(RecipeArch::Sdxl),
+            style_references: &[StyleReference::IpAdapterSdxl],
             ..base
         },
         RecipeArch::Sd15 => ArchProfile {
             label: "SD 1.5",
             slots: const { &[CHECKPOINT, OPTIONAL_VAE] },
-            controlnet: Some(RecipeArch::Sd15),
-            style_reference: Some(StyleReference::IpAdapterSd15),
+            controlnet: applies_advanced(RecipeArch::Sd15),
+            style_references: &[StyleReference::IpAdapterSd15],
             ..base
         },
         RecipeArch::Pony => ArchProfile {
@@ -509,8 +523,8 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
                 },
             ] },
             lora_family: RecipeArch::Sdxl,
-            controlnet: Some(RecipeArch::Sdxl),
-            style_reference: Some(StyleReference::IpAdapterSdxl),
+            controlnet: applies_advanced(RecipeArch::Sdxl),
+            style_references: &[StyleReference::IpAdapterSdxl],
             clip_skip: true,
             ..base
         },
@@ -529,7 +543,7 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
                 ),
                 vae("VAE", QWEN_VAE),
             ] },
-            controlnet: Some(RecipeArch::QwenImage),
+            controlnet: applies_advanced(RecipeArch::QwenImage),
             prompt_target: PromptTarget::QwenImage,
             tuning: ArchTuning {
                 clip_type: Some("qwen_image"),
@@ -546,8 +560,8 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
             hint: Some("For v-prediction checkpoints such as NoobAI v-pred. For a regular (eps) Illustrious checkpoint, pick SDXL instead, or images come out washed out."),
             slots: const { &[CHECKPOINT, OPTIONAL_VAE] },
             lora_family: RecipeArch::Sdxl,
-            controlnet: Some(RecipeArch::Sdxl),
-            style_reference: Some(StyleReference::IpAdapterSdxl),
+            controlnet: applies_advanced(RecipeArch::Sdxl),
+            style_references: &[StyleReference::IpAdapterSdxl],
             clip_skip: true,
             v_prediction: true,
             ..base
@@ -568,7 +582,7 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
                 ),
                 text_encoder("t5", "T5-XXL", T5XXL_FP8_SCALED),
             ] },
-            controlnet: Some(RecipeArch::Sd35),
+            controlnet: applies_advanced(RecipeArch::Sd35),
             tuning: ArchTuning {
                 sd3_shift: Some(3.0),
                 ..NO_TUNING
@@ -721,22 +735,52 @@ mod tests {
     fn controlnet_families_name_an_arch_that_runs_its_own() {
         use RecipeArch::*;
         for arch in RecipeArch::ALL {
-            if let Some(family) = arch_profile(*arch).controlnet {
-                // A family is named by the arch whose ControlNets it loads, which is its own.
-                assert_eq!(arch_profile(family).controlnet, Some(family), "{arch}");
-                assert_eq!(family, arch_profile(*arch).lora_family, "{arch}");
+            if let Some(support) = arch_profile(*arch).controlnet {
+                // A family is named by the arch whose ControlNets it loads, which is its own,
+                // and runs them the same way.
+                assert_eq!(
+                    arch_profile(support.family).controlnet,
+                    Some(support),
+                    "{arch}"
+                );
+                assert_eq!(support.family, arch_profile(*arch).lora_family, "{arch}");
             }
         }
-        // ControlNetApplyAdvanced runs these; the others have no core ControlNet path.
-        let with = [Sdxl, Sd15, Pony, Illustrious, Sd35, Flux, QwenImage];
-        let without = [ZImage, Krea2, Flux2, Flux3, Ideogram4, Chroma];
-        assert_eq!(with.len() + without.len(), RecipeArch::ALL.len());
-        for arch in with {
-            assert!(arch_profile(arch).controlnet.is_some(), "{arch}");
+        // ControlNetApplyAdvanced runs these.
+        let advanced = [Sdxl, Sd15, Pony, Illustrious, Sd35, Flux, QwenImage];
+        // Core ZImageFunControlnet patches Z-Image's model with a Fun ControlNet.
+        let fun_patch = [ZImage];
+        // No core ControlNet path: Krea 2's pose ControlNet needs a custom node, no Flux.2
+        // or FLUX 3 one loads in core, and none exist for Ideogram 4 or Chroma.
+        let without = [Krea2, Flux2, Flux3, Ideogram4, Chroma];
+        assert_eq!(
+            advanced.len() + fun_patch.len() + without.len(),
+            RecipeArch::ALL.len()
+        );
+        let method = |arch: RecipeArch| arch_profile(arch).controlnet.map(|c| c.method);
+        for arch in advanced {
+            assert_eq!(
+                method(arch),
+                Some(ControlNetMethod::ApplyAdvanced),
+                "{arch}"
+            );
+        }
+        for arch in fun_patch {
+            assert_eq!(
+                method(arch),
+                Some(ControlNetMethod::FunModelPatch),
+                "{arch}"
+            );
         }
         for arch in without {
-            assert!(arch_profile(arch).controlnet.is_none(), "{arch}");
+            assert_eq!(method(arch), None, "{arch}");
         }
+        let ts = typescript_profiles_const();
+        assert!(
+            ts.contains("\"controlnet\":{\"family\":\"z-image\",\"method\":\"funModelPatch\"}"),
+            "{ts}"
+        );
+        assert!(ts.contains("\"controlnet\":null"), "{ts}");
     }
 
     #[test]
@@ -745,31 +789,39 @@ mod tests {
         for arch in RecipeArch::ALL {
             // A style reference runs on the family's own models, like its LoRAs.
             assert_eq!(
-                arch_profile(*arch).style_reference,
-                arch_profile(arch_profile(*arch).lora_family).style_reference,
+                arch_profile(*arch).style_references,
+                arch_profile(arch_profile(*arch).lora_family).style_references,
                 "{arch}"
             );
         }
         assert_eq!(
-            arch_profile(Sd15).style_reference,
-            Some(StyleReference::IpAdapterSd15)
+            arch_profile(Sd15).style_references,
+            [StyleReference::IpAdapterSd15]
         );
         for arch in [Sdxl, Pony, Illustrious] {
             assert_eq!(
-                arch_profile(arch).style_reference,
-                Some(StyleReference::IpAdapterSdxl),
+                arch_profile(arch).style_references,
+                [StyleReference::IpAdapterSdxl],
                 "{arch}"
             );
         }
+        // Redux first: what a request that names none gets, as before USO.
         assert_eq!(
-            arch_profile(Flux).style_reference,
-            Some(StyleReference::FluxRedux)
+            arch_profile(Flux).style_references,
+            [StyleReference::FluxRedux, StyleReference::FluxUso]
         );
-        for arch in [
-            ZImage, Krea2, Flux2, Flux3, Ideogram4, Chroma, Sd35, QwenImage,
-        ] {
-            assert_eq!(arch_profile(arch).style_reference, None, "{arch}");
+        assert_eq!(
+            arch_profile(Krea2).style_references,
+            [StyleReference::Krea2StyleLora]
+        );
+        for arch in [ZImage, Flux2, Flux3, Ideogram4, Chroma, Sd35, QwenImage] {
+            assert!(arch_profile(arch).style_references.is_empty(), "{arch}");
         }
+        let ts = typescript_profiles_const();
+        assert!(
+            ts.contains("\"styleReferences\":[\"fluxRedux\",\"fluxUso\"]"),
+            "{ts}"
+        );
     }
 
     #[test]

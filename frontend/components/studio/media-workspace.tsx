@@ -253,6 +253,7 @@ export function MediaWorkspace() {
                       onLoadCatalog: controlNet.loadControlModels,
                       model: controlNet.controlModel,
                       models: controlNet.controlNetModels,
+                      modelsDir: controlNet.controlNetModelsDir,
                       onModelChange: controlNet.setControlModel,
                       strength: controlNet.controlStrength,
                       onStrengthChange: controlNet.setControlStrength,
@@ -283,6 +284,8 @@ export function MediaWorkspace() {
                         : null,
                       strength: styleReference.styleStrength,
                       onStrengthChange: styleReference.setStyleStrength,
+                      method: styleReference.styleMethod,
+                      onMethodChange: styleReference.setStyleMethod,
                       onFile: (file) =>
                         void styleReference.handleStyleImageFile(file),
                       onPasteImage: () => {

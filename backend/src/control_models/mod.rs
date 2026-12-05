@@ -18,19 +18,18 @@ use crate::model_uninstall::{self, Target};
 
 pub(crate) use catalog::{
     catalog_entry, entry_ready, ids_used, installed_entries, is_union_controlnet, pack_files,
-    segmentation_entry, segmentation_file, style_files,
+    segmentation_entry, segmentation_file, style_files, ModelFile, CLIP_VISION_MODELS_DIR,
+    IPADAPTER_MODELS_DIR, LORAS_DIR, STYLE_MODELS_DIR,
 };
 pub use catalog::{
     http_files, list_control_models, style_entry_id, ControlModelInfo, SEGMENTATION_ENTRY_ID,
 };
-#[cfg(test)]
-pub(crate) use catalog::{CLIP_VISION_MODELS_DIR, IPADAPTER_MODELS_DIR, STYLE_MODELS_DIR};
 pub(crate) use nodes::{custom_node, custom_nodes, node_ready};
 pub use nodes::{list_custom_nodes, uninstall_node, CustomNodeInfo};
 pub use preprocessors::{ensure_preprocessors, preprocessors_ready, DEPTH_PREPROCESSOR_CKPT};
 
 /// Remove catalog row `id`'s files that nothing else needs (the ViT-H encoder stays while
-/// the other IP-Adapter row is installed). The Studio reloads its lists when this returns.
+/// the other IP-Adapter row is installed, the SigLIP one while Redux or USO is). The Studio reloads its lists when this returns.
 ///
 /// # Errors
 /// When `id` is not a catalog row, or removal is refused (see [`model_uninstall::uninstall`]).

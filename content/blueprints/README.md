@@ -87,7 +87,7 @@ No `workflow.api.json`. No `controls[]`. At generate time the app compiles a Com
 
 `flowType` is `txt2img` (the default), `img2img` or `inpaint`. Every `txt2img` Blueprint can also start from an image (Vary in the Studio), and repaint only part of it (Inpaint and outpaint, with a painted mask or a grown canvas); an `img2img` one always needs a start image, and an `inpaint` one (an inpaint checkpoint, say) a start image with a mask or an outpaint.
 
-ControlNet needs no manifest field: a Blueprint takes a control image when its arch does (SD 1.5, SDXL, Pony, Illustrious, SD 3.5, Flux.1, Qwen Image). An old `capabilities.controlnet` flag is ignored. A style reference is the same: SD 1.5, SDXL, Pony and Illustrious take one through IP-Adapter, Flux.1 through Flux Redux.
+ControlNet needs no manifest field: a Blueprint takes a control image when its arch does (SD 1.5, SDXL, Pony, Illustrious, SD 3.5, Flux.1, Qwen Image, Z-Image). An old `capabilities.controlnet` flag is ignored. A style reference is the same: SD 1.5, SDXL, Pony and Illustrious take one through IP-Adapter, Flux.1 through Flux Redux or USO, Krea 2 through its style reference LoRA.
 
 ### `license` (required, Official only)
 

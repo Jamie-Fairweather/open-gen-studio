@@ -2,11 +2,13 @@
 //! model, installed with one click like the upscalers. Each file downloads from a link that
 //! names a commit and must match its SHA-256 (`bun scripts/pin-hashes.mjs <url>` prints both).
 //!
-//! A ControlNet entry is one file in the shared `controlnet` models folder; once it is there
-//! the Studio's model picker lists it like any file the user put there. A style reference
-//! entry is the adapter and the image encoder one [`StyleReference`] loads. The Select by
-//! name entry is the WeVisOne-VL file ComfyUI's `WeVisOneDetect` node finds things with
-//! (Select by name in the mask editor, and Remove background).
+//! A ControlNet entry is one file in the models folder its family's [`ControlNetMethod`]
+//! reads (the shared `controlnet` folder, or `model_patches` for Z-Image's Fun ControlNets);
+//! once it is there the Studio's model picker lists it like any file the user put there. A
+//! style reference entry is every file one [`StyleReference`] loads (an adapter or LoRA, and
+//! the image encoder it reads the picture with, if any). The Select by name entry is the
+//! WeVisOne-VL file ComfyUI's `WeVisOneDetect` node finds things with (Select by name in the
+//! mask editor, and Remove background).
 
 use std::path::{Path, PathBuf};
 
@@ -17,7 +19,7 @@ use tauri::AppHandle;
 use crate::comfy;
 use crate::model_assets::{InstalledModels, KnownFile};
 use crate::model_uninstall::{PackFiles, PackRef};
-use crate::recipe::{ControlType, RecipeArch, StyleReference, CONTROLNET_MODELS_DIR};
+use crate::recipe::{ControlNetMethod, ControlType, RecipeArch, StyleReference, MODEL_PATCHES_DIR};
 
 /// ComfyUI models folder IP-Adapter files live in (`ComfyUI_IPAdapter_plus` adds it).
 pub const IPADAPTER_MODELS_DIR: &str = "ipadapter";
@@ -25,6 +27,9 @@ pub const IPADAPTER_MODELS_DIR: &str = "ipadapter";
 pub const STYLE_MODELS_DIR: &str = "style_models";
 /// ComfyUI models folder image encoders live in (core `CLIPVisionLoader`).
 pub const CLIP_VISION_MODELS_DIR: &str = "clip_vision";
+/// ComfyUI models folder LoRAs live in (core `LoraLoaderModelOnly`): USO's and Krea 2's
+/// style reference LoRAs.
+pub const LORAS_DIR: &str = "loras";
 /// ComfyUI models folder text encoders live in (core `CLIPLoader`), WeVisOne-VL among them.
 pub const TEXT_ENCODERS_DIR: &str = "text_encoders";
 /// Catalog id of the model Select by name and Remove background run.
@@ -50,14 +55,6 @@ impl ModelFile {
     /// The file relative to the models folder.
     pub(crate) fn rel_path(&self) -> PathBuf {
         Path::new(self.folder).join(self.filename)
-    }
-
-    /// This file, from a gated Hugging Face repo.
-    const fn gated(self) -> Self {
-        Self {
-            gated: true,
-            ..self
-        }
     }
 }
 
@@ -86,20 +83,31 @@ pub(crate) struct CatalogEntry {
     pub(crate) name: &'static str,
     pub(crate) description: &'static str,
     pub(crate) uses: ControlModelUse,
-    /// Every file it downloads. A ControlNet has one; a style reference its adapter first,
-    /// then its image encoder.
+    /// Every file it downloads. A ControlNet has one; a style reference one per models
+    /// folder it reads (see [`style_files`]).
     pub(crate) files: &'static [ModelFile],
 }
 
-/// One ControlNet file in the shared `controlnet` folder.
-const fn controlnet(filename: &'static str, url: &'static str, sha256: &'static str) -> ModelFile {
+/// One ControlNet file for a family whose graph runs it `method`'s way, in that method's
+/// models folder.
+const fn controlnet_for(
+    method: ControlNetMethod,
+    filename: &'static str,
+    url: &'static str,
+    sha256: &'static str,
+) -> ModelFile {
     ModelFile {
-        folder: CONTROLNET_MODELS_DIR,
+        folder: method.models_dir(),
         filename,
         url,
         sha256,
         gated: false,
     }
+}
+
+/// One ControlNet file in the shared `controlnet` folder (`ControlNetApplyAdvanced`).
+const fn controlnet(filename: &'static str, url: &'static str, sha256: &'static str) -> ModelFile {
+    controlnet_for(ControlNetMethod::ApplyAdvanced, filename, url, sha256)
 }
 
 /// The ViT-H image encoder both IP-Adapter Plus models read (one file on disk for both).
@@ -129,21 +137,62 @@ const IPADAPTER_PLUS_SDXL: ModelFile = ModelFile {
     gated: false,
 };
 
-/// Flux Redux (a gated repo: Hugging Face asks for its terms and a token).
+/// Flux Redux, from Comfy-Org's copy: the same bytes as Black Forest Labs' gated
+/// `FLUX.1-Redux-dev` repo, without its login (still the FLUX.1 [dev] non-commercial license).
 const FLUX_REDUX: ModelFile = ModelFile {
     folder: STYLE_MODELS_DIR,
     filename: "flux1-redux-dev.safetensors",
-    url: "https://huggingface.co/black-forest-labs/FLUX.1-Redux-dev/resolve/11deb8ffd0f117b9901605b34e2afaf33deb431f/flux1-redux-dev.safetensors",
+    url: "https://huggingface.co/Comfy-Org/Flux-1-Redux-Dev/resolve/b23a47a2b678424b5c9b4ca8bd6654d73fbd61b5/flux1-redux-dev.safetensors",
     sha256: "a1b3bdcb4bdc58ce04874b9ca776d61fc3e914bb6beab41efb63e4e2694dca45",
-    gated: true,
+    gated: false,
 };
 
-/// The SigLIP image encoder Flux Redux reads.
+/// The SigLIP image encoder Flux Redux and USO read (one file on disk for both).
 const SIGCLIP_VISION: ModelFile = ModelFile {
     folder: CLIP_VISION_MODELS_DIR,
     filename: "sigclip_vision_patch14_384.safetensors",
     url: "https://huggingface.co/Comfy-Org/sigclip_vision_384/resolve/5421dab31229df19801c8e3af446b5a8bc71a3bc/sigclip_vision_patch14_384.safetensors",
     sha256: "1fee501deabac72f0ed17610307d7131e3e9d1e838d0363aa3c2b97a6e03fb33",
+    gated: false,
+};
+
+/// A file in Comfy-Org's repackage of ByteDance's USO 1.0 (Apache-2.0, not gated), at the
+/// commit its files are pinned to. The repo was `USO_1.0_Repackaged`, which now redirects.
+macro_rules! uso_file {
+    ($path:literal) => {
+        concat!(
+            "https://huggingface.co/Comfy-Org/USO-1.0/resolve/5665f4249983d8a7ebae0de7afe2070887b0397c/split_files/",
+            $path
+        )
+    };
+}
+
+/// USO's projector, which turns the SigLIP encoding of the picture into tokens Flux.1 reads
+/// (core `ModelPatchLoader` + `USOStyleReference`).
+const USO_PROJECTOR: ModelFile = ModelFile {
+    folder: MODEL_PATCHES_DIR,
+    filename: "uso-flux1-projector-v1.safetensors",
+    url: uso_file!("model_patches/uso-flux1-projector-v1.safetensors"),
+    sha256: "9a0dfcd6644e3acaf6995625562ab0af1f9cf048bf739c7e5822ee106fb44311",
+    gated: false,
+};
+
+/// USO's DiT LoRA, which teaches Flux.1 to follow those tokens.
+const USO_LORA: ModelFile = ModelFile {
+    folder: LORAS_DIR,
+    filename: "uso-flux1-dit-lora-v1.safetensors",
+    url: uso_file!("loras/uso-flux1-dit-lora-v1.safetensors"),
+    sha256: "a03fa8430997f1c371c2471b133bdc03433a50564e0a29c096217077b0309e41",
+    gated: false,
+};
+
+/// Krea 2's style reference LoRA, from Comfy-Org's Krea 2 repo at the commit both Krea 2
+/// Blueprints pin (the Krea 2 Community License, like the model).
+const KREA2_STYLE_LORA: ModelFile = ModelFile {
+    folder: LORAS_DIR,
+    filename: "krea2_style_reference.safetensors",
+    url: "https://huggingface.co/Comfy-Org/Krea-2/resolve/588feaf955b08b9ac4723eeb751752ab045dba71/loras/krea2_style_reference.safetensors",
+    sha256: "f50df5a9e62e4be8aa926a63dd5bb1a64770c4004f763c1208007ae13daa82b8",
     gated: false,
 };
 
@@ -257,7 +306,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
     CatalogEntry {
         id: "sd35-large-canny",
         name: "SD 3.5 Large Canny",
-        description: "Follows the edges of a picture (needs a Hugging Face token)",
+        description: "Follows the edges of a picture",
         uses: ControlModelUse::ControlNet {
             family: RecipeArch::Sd35,
             types: &[ControlType::Canny],
@@ -265,15 +314,14 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
         },
         files: &[controlnet(
             "sd3.5_large_controlnet_canny.safetensors",
-            "https://huggingface.co/stabilityai/stable-diffusion-3.5-controlnets/resolve/0ef9181e00e9577948d37b23b43f443015a8fc44/sd3.5_large_controlnet_canny.safetensors",
+            "https://huggingface.co/Comfy-Org/stable-diffusion-3.5-controlnets/resolve/714fda3718608f4903dad0d16d2e90a74e4cb18a/split_files/controlnet/sd3.5_large_controlnet_canny.safetensors",
             "4bc5cf949f6501a4bd125c6c1190e8fba0f1471f5ce36e9ebd1114867abedd4c",
-        )
-        .gated()],
+        )],
     },
     CatalogEntry {
         id: "sd35-large-depth",
         name: "SD 3.5 Large Depth",
-        description: "Follows a depth map (needs a Hugging Face token)",
+        description: "Follows a depth map",
         uses: ControlModelUse::ControlNet {
             family: RecipeArch::Sd35,
             types: &[ControlType::Depth],
@@ -281,15 +329,14 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
         },
         files: &[controlnet(
             "sd3.5_large_controlnet_depth.safetensors",
-            "https://huggingface.co/stabilityai/stable-diffusion-3.5-controlnets/resolve/0ef9181e00e9577948d37b23b43f443015a8fc44/sd3.5_large_controlnet_depth.safetensors",
+            "https://huggingface.co/Comfy-Org/stable-diffusion-3.5-controlnets/resolve/714fda3718608f4903dad0d16d2e90a74e4cb18a/split_files/controlnet/sd3.5_large_controlnet_depth.safetensors",
             "d6ded6aa4f60eda74ae48a8fdc1a9fa11b36f05488975916f1ecd4834fddffd0",
-        )
-        .gated()],
+        )],
     },
     CatalogEntry {
         id: "sd35-large-blur",
         name: "SD 3.5 Large Blur",
-        description: "Keeps a picture's layout and colours (needs a Hugging Face token)",
+        description: "Keeps a picture's layout and colours",
         uses: ControlModelUse::ControlNet {
             family: RecipeArch::Sd35,
             types: &[ControlType::Tile],
@@ -297,10 +344,9 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
         },
         files: &[controlnet(
             "sd3.5_large_controlnet_blur.safetensors",
-            "https://huggingface.co/stabilityai/stable-diffusion-3.5-controlnets/resolve/0ef9181e00e9577948d37b23b43f443015a8fc44/sd3.5_large_controlnet_blur.safetensors",
+            "https://huggingface.co/Comfy-Org/stable-diffusion-3.5-controlnets/resolve/714fda3718608f4903dad0d16d2e90a74e4cb18a/split_files/controlnet/sd3.5_large_controlnet_blur.safetensors",
             "43d71c6f570d93e04a2d00711c530c74dcd7eef5d322efaab967c2d8296854dc",
-        )
-        .gated()],
+        )],
     },
     CatalogEntry {
         id: "flux-canny",
@@ -354,6 +400,30 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
         )],
     },
     CatalogEntry {
+        id: "z-image-turbo-fun-union-lite",
+        name: "Z-Image Turbo Fun Union (lite)",
+        description: "One model for edges, depth, pose and line art, made for Z-Image Turbo (Alibaba PAI)",
+        uses: ControlModelUse::ControlNet {
+            family: RecipeArch::ZImage,
+            types: &[
+                ControlType::Canny,
+                ControlType::Depth,
+                ControlType::Pose,
+                ControlType::Lineart,
+            ],
+            // It works out the type itself: `ZImageFunControlnet` has no type input.
+            union: false,
+        },
+        // The 2602 lite file (2.0 GB; the full one is 6.7 GB): control on fewer layers, so
+        // it takes a strong strength more naturally and suits smaller cards.
+        files: &[controlnet_for(
+            ControlNetMethod::FunModelPatch,
+            "Z-Image-Turbo-Fun-Controlnet-Union-2.1-lite-2602-8steps.safetensors",
+            "https://huggingface.co/alibaba-pai/Z-Image-Turbo-Fun-Controlnet-Union-2.1/resolve/5155fc56d17821007d6f62ac192c09e0f0e72016/Z-Image-Turbo-Fun-Controlnet-Union-2.1-lite-2602-8steps.safetensors",
+            "3ea098db9bd145be525c7e2366920b6d76c5ffd46b3d7aa8169bbc943fdaee35",
+        )],
+    },
+    CatalogEntry {
         id: "style-ipadapter-sd15",
         name: "IP-Adapter Plus (SD 1.5)",
         description: "Style reference for SD 1.5: the adapter and its image encoder",
@@ -370,9 +440,23 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
     CatalogEntry {
         id: "style-flux-redux",
         name: "Flux Redux",
-        description: "Style reference for Flux.1: Redux and its image encoder (needs a Hugging Face token)",
+        description: "Style reference for Flux.1: Redux and its image encoder",
         uses: ControlModelUse::StyleReference(StyleReference::FluxRedux),
         files: &[FLUX_REDUX, SIGCLIP_VISION],
+    },
+    CatalogEntry {
+        id: "style-flux-uso",
+        name: "USO",
+        description: "Style reference for Flux.1 (ByteDance): its projector, its LoRA and Redux's image encoder",
+        uses: ControlModelUse::StyleReference(StyleReference::FluxUso),
+        files: &[USO_PROJECTOR, USO_LORA, SIGCLIP_VISION],
+    },
+    CatalogEntry {
+        id: "style-krea2",
+        name: "Krea 2 Style Reference",
+        description: "Style reference for Krea 2: its style reference LoRA",
+        uses: ControlModelUse::StyleReference(StyleReference::Krea2StyleLora),
+        files: &[KREA2_STYLE_LORA],
     },
     CatalogEntry {
         id: SEGMENTATION_ENTRY_ID,
@@ -402,10 +486,11 @@ fn style_entry(style: StyleReference) -> &'static CatalogEntry {
         .expect("every style reference has a catalog row")
 }
 
-/// The adapter (IP-Adapter or Redux) and image encoder `style` loads, in that order.
-pub(crate) fn style_files(style: StyleReference) -> (ModelFile, ModelFile) {
-    let files = style_entry(style).files;
-    (files[0], files[1])
+/// Every file `style` loads, one per models folder: the IP-Adapter (`ipadapter`), Redux
+/// (`style_models`), USO's projector (`model_patches`) or a style LoRA (`loras`, USO and
+/// Krea 2), and the image encoder it reads the picture with (`clip_vision`), if any.
+pub(crate) fn style_files(style: StyleReference) -> &'static [ModelFile] {
+    style_entry(style).files
 }
 
 /// The Select by name row: what Select by name and Remove background need installed.
@@ -492,9 +577,10 @@ pub struct ControlModelInfo {
     pub family: Option<RecipeArch>,
     /// ControlNet only: the control images it reads.
     pub control_types: Vec<ControlType>,
-    /// Style reference only: what it runs (`ArchProfile::style_reference`).
+    /// Style reference only: what it runs (one of `ArchProfile::style_references`).
     pub style_reference: Option<StyleReference>,
-    /// ControlNet only: its file in the `controlnet` folder, as the model picker names it.
+    /// ControlNet only: its file in its family's ControlNet folder (`controlnet`, or
+    /// `model_patches` for Z-Image), as the model picker names it.
     pub filename: Option<String>,
     /// Download links of its files from gated Hugging Face repos. Install asks for a token
     /// and the repos' terms first when there are any.
@@ -631,23 +717,30 @@ mod tests {
                     f.url
                 );
                 crate::safe_path::model_file(f.folder, f.filename).unwrap();
-                // One file name, one download: the shared encoder is the same file twice.
+                // One file name, one download: a shared encoder is the same file twice.
                 if !names.insert((f.folder, f.filename)) {
-                    assert_eq!(*f, CLIP_VISION_VIT_H, "{} is listed twice", f.filename);
+                    assert!(
+                        [CLIP_VISION_VIT_H, SIGCLIP_VISION].contains(f),
+                        "{} is listed twice",
+                        f.filename
+                    );
                 }
             }
         }
     }
 
     #[test]
-    fn controlnets_are_single_files_in_the_controlnet_folder_for_a_family_that_takes_one() {
+    fn controlnets_are_single_files_in_their_methods_folder_for_a_family_that_takes_one() {
         for entry in CATALOG {
             if let ControlModelUse::ControlNet { family, types, .. } = entry.uses {
                 assert_eq!(entry.files.len(), 1, "{}", entry.id);
-                assert_eq!(entry.files[0].folder, CONTROLNET_MODELS_DIR, "{}", entry.id);
+                let support = arch_profile(family)
+                    .controlnet
+                    .unwrap_or_else(|| panic!("{}: {family} takes no ControlNet", entry.id));
+                assert_eq!(support.family, family, "{}", entry.id);
                 assert_eq!(
-                    arch_profile(family).controlnet,
-                    Some(family),
+                    entry.files[0].folder,
+                    support.method.models_dir(),
                     "{}",
                     entry.id
                 );
@@ -656,34 +749,72 @@ mod tests {
         }
         // Every family that takes a ControlNet has at least one to download.
         for arch in RecipeArch::ALL {
-            if let Some(family) = arch_profile(*arch).controlnet {
+            if let Some(support) = arch_profile(*arch).controlnet {
                 assert!(
                     CATALOG.iter().any(|e| matches!(
                         e.uses,
-                        ControlModelUse::ControlNet { family: f, .. } if f == family
+                        ControlModelUse::ControlNet { family: f, .. } if f == support.family
                     )),
-                    "no ControlNet to download for {family}"
+                    "no ControlNet to download for {}",
+                    support.family
                 );
             }
         }
+        // Z-Image's Fun ControlNet loads with `ModelPatchLoader`, from `model_patches`.
+        let fun = catalog_entry("z-image-turbo-fun-union-lite").unwrap();
+        assert_eq!(fun.files[0].folder, MODEL_PATCHES_DIR);
+        assert!(!is_union_controlnet(fun.files[0].filename));
+        assert_eq!(
+            ids_used(Some(fun.files[0].filename), false),
+            ["z-image-turbo-fun-union-lite"]
+        );
     }
 
     #[test]
-    fn every_style_reference_has_its_adapter_and_encoder() {
+    fn every_style_reference_has_a_file_in_each_folder_it_reads() {
+        let mut seen = HashSet::new();
         for arch in RecipeArch::ALL {
-            let Some(style) = arch_profile(*arch).style_reference else {
-                continue;
-            };
-            let (adapter, encoder) = style_files(style);
-            assert_eq!(encoder.folder, CLIP_VISION_MODELS_DIR, "{style:?}");
-            let want = match style {
-                StyleReference::FluxRedux => STYLE_MODELS_DIR,
-                StyleReference::IpAdapterSd15 | StyleReference::IpAdapterSdxl => {
-                    IPADAPTER_MODELS_DIR
-                }
-            };
-            assert_eq!(adapter.folder, want, "{style:?}");
-            assert_eq!(catalog_entry(style_entry_id(style)).unwrap().files.len(), 2);
+            for style in arch_profile(*arch).style_references {
+                seen.insert(*style);
+                let folders: Vec<&str> = style_files(*style).iter().map(|f| f.folder).collect();
+                let want: &[&str] = match style {
+                    StyleReference::IpAdapterSd15 | StyleReference::IpAdapterSdxl => {
+                        &[IPADAPTER_MODELS_DIR, CLIP_VISION_MODELS_DIR]
+                    }
+                    StyleReference::FluxRedux => &[STYLE_MODELS_DIR, CLIP_VISION_MODELS_DIR],
+                    StyleReference::FluxUso => {
+                        &[MODEL_PATCHES_DIR, LORAS_DIR, CLIP_VISION_MODELS_DIR]
+                    }
+                    StyleReference::Krea2StyleLora => &[LORAS_DIR],
+                };
+                assert_eq!(folders, want, "{style:?}");
+                assert_eq!(
+                    catalog_entry(style_entry_id(*style)).unwrap().files,
+                    style_files(*style)
+                );
+            }
+        }
+        // Every catalog style row runs on some arch.
+        for entry in CATALOG {
+            if let ControlModelUse::StyleReference(style) = entry.uses {
+                assert!(seen.contains(&style), "{}: no arch runs it", entry.id);
+            }
+        }
+        // USO reads the picture with the encoder Redux ships: one download for both.
+        assert!(style_files(StyleReference::FluxUso).contains(&SIGCLIP_VISION));
+        assert!(style_files(StyleReference::FluxRedux).contains(&SIGCLIP_VISION));
+        // Krea 2's LoRA comes from the commit both Krea 2 Blueprints pin.
+        assert!(KREA2_STYLE_LORA.url.starts_with(
+            "https://huggingface.co/Comfy-Org/Krea-2/resolve/588feaf955b08b9ac4723eeb751752ab045dba71/"
+        ));
+        // USO by its new repo name, not the old one that redirects.
+        for f in [USO_PROJECTOR, USO_LORA] {
+            assert!(
+                f.url
+                    .starts_with("https://huggingface.co/Comfy-Org/USO-1.0/resolve/"),
+                "{}",
+                f.url
+            );
         }
     }
 
@@ -714,7 +845,9 @@ mod tests {
             [
                 "style-ipadapter-sd15",
                 "style-ipadapter-sdxl",
-                "style-flux-redux"
+                "style-flux-redux",
+                "style-flux-uso",
+                "style-krea2"
             ]
         );
     }
@@ -766,26 +899,41 @@ mod tests {
             ids(vec![download(&CLIP_VISION_VIT_H)]),
             ["style-ipadapter-sd15", "style-ipadapter-sdxl"]
         );
+        // Redux installed: USO shares only its encoder, so it isn't listed.
+        let redux = vec![download(&FLUX_REDUX), download(&SIGCLIP_VISION)];
+        assert_eq!(ids(redux.clone()), ["style-flux-redux"]);
+        let mut both = redux;
+        both.push(download(&USO_PROJECTOR));
+        both.push(download(&USO_LORA));
+        assert_eq!(ids(both), ["style-flux-redux", "style-flux-uso"]);
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
-    fn gated_rows_name_the_files_install_must_ask_a_token_for() {
+    fn no_row_needs_a_token_now_redux_and_sd35_come_from_open_mirrors() {
         let installed = InstalledModels::empty(Path::new("C:/nowhere"));
         let gated: Vec<&str> = CATALOG
             .iter()
             .filter(|e| e.files.iter().any(|f| f.gated))
             .map(|e| e.id)
             .collect();
-        assert_eq!(
-            gated,
-            [
-                "sd35-large-canny",
-                "sd35-large-depth",
-                "sd35-large-blur",
-                "style-flux-redux"
-            ]
-        );
+        // Redux and the SD 3.5 ControlNets were the gated ones; Comfy-Org's copies of the
+        // same bytes need no login.
+        assert!(gated.is_empty(), "{gated:?}");
+        for id in [
+            "sd35-large-canny",
+            "sd35-large-depth",
+            "sd35-large-blur",
+            "style-flux-redux",
+        ] {
+            for f in catalog_entry(id).unwrap().files {
+                assert!(
+                    f.url.starts_with("https://huggingface.co/Comfy-Org/"),
+                    "{id}: {}",
+                    f.url
+                );
+            }
+        }
         for entry in CATALOG {
             let row = info(&installed, entry);
             // The description says so exactly when Install will ask.
@@ -799,11 +947,8 @@ mod tests {
                 assert!(url.starts_with("https://huggingface.co/"), "{url}");
             }
         }
-        // Only Redux itself: its SigLIP encoder is an open repo.
         let redux = info(&installed, catalog_entry("style-flux-redux").unwrap());
-        assert_eq!(redux.gated_urls, [FLUX_REDUX.url]);
-        let open = info(&installed, catalog_entry("sdxl-union-promax").unwrap());
-        assert!(open.gated_urls.is_empty());
+        assert!(redux.gated_urls.is_empty());
     }
 
     #[test]
@@ -823,6 +968,20 @@ mod tests {
         assert_eq!(redux.style_reference, Some(StyleReference::FluxRedux));
         assert_eq!(redux.family, None);
         assert_eq!(redux.filename, None);
+        let uso = info(&installed, catalog_entry("style-flux-uso").unwrap());
+        assert_eq!(uso.style_reference, Some(StyleReference::FluxUso));
+        let krea2 = info(&installed, catalog_entry("style-krea2").unwrap());
+        assert_eq!(krea2.style_reference, Some(StyleReference::Krea2StyleLora));
+        let fun = info(
+            &installed,
+            catalog_entry("z-image-turbo-fun-union-lite").unwrap(),
+        );
+        assert_eq!(fun.kind, ControlModelKind::Controlnet);
+        assert_eq!(fun.family, Some(RecipeArch::ZImage));
+        assert_eq!(
+            fun.filename.as_deref(),
+            Some("Z-Image-Turbo-Fun-Controlnet-Union-2.1-lite-2602-8steps.safetensors")
+        );
         let segment = info(&installed, catalog_entry(SEGMENTATION_ENTRY_ID).unwrap());
         assert_eq!(segment.kind, ControlModelKind::Segmentation);
         assert_eq!(segment.family, None);

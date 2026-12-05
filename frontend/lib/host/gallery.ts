@@ -11,6 +11,7 @@ import type {
   GalleryRescan,
   GenerateBatch,
   PageCursor,
+  ReuseImages,
 } from "./types"
 
 // Selectors read every row's recipe on every store change, so each row's metadata is
@@ -234,4 +235,14 @@ export async function revealGalleryItem(id?: string | null): Promise<string> {
 /** Copy a gallery image onto the system clipboard via `copy_gallery_image_to_clipboard`. */
 export async function copyGalleryImageToClipboard(id: string): Promise<void> {
   await commands.copyGalleryImageToClipboard(id)
+}
+
+/**
+ * The pictures gallery image `id` was made from that are still there, via
+ * `find_reuse_images`: its start image (found by its gallery row first, then by
+ * its path) and inpaint mask, its control image and its style reference. Each is
+ * null when it was made without one or that file is gone.
+ */
+export async function findReuseImages(id: string): Promise<ReuseImages> {
+  return commands.findReuseImages(id)
 }

@@ -5,7 +5,10 @@ use crate::db::{FoundGalleryFile, GalleryBlueprint, GalleryFilter, GalleryItem, 
 use crate::gallery_export::{self, ExportBody};
 use crate::gallery_record;
 use crate::generate::{self, ensure_under_gallery};
-use crate::ipc::{GalleryDeleted, GalleryExport, GalleryPage, GalleryRescan, GalleryUpdated};
+use crate::ipc::{
+    GalleryDeleted, GalleryExport, GalleryPage, GalleryRescan, GalleryUpdated, ReuseImages,
+};
+use crate::media::MediaCategory;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -697,6 +700,37 @@ fn copy_image_to_clipboard(app: &AppHandle, state: &AppState, id: String) -> Res
         })
         .map_err(|e| format!("copy image failed: {e}"))?;
     Ok(())
+}
+
+/// The pictures gallery image `id` was made from that are still there (its start image and
+/// inpaint mask, its control image, its style reference), for Reuse all settings. A start
+/// image is found by its gallery row first, then by the path it was read from.
+#[tauri::command]
+#[specta::specta]
+pub async fn find_reuse_images(app: AppHandle, id: String) -> Result<ReuseImages, String> {
+    run_blocking(move || reuse_images(&app, &app.state::<AppState>(), &id)).await
+}
+
+fn reuse_images(app: &AppHandle, state: &AppState, id: &str) -> Result<ReuseImages, String> {
+    let item = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.get_gallery_item(id)?
+            .ok_or_else(|| format!("gallery item not found: {id}"))?
+    };
+    // A record that isn't valid JSON names no pictures.
+    let values = serde_json::from_str::<serde_json::Value>(&item.metadata_json)
+        .ok()
+        .and_then(|metadata| metadata.get("values").cloned())
+        .unwrap_or_default();
+    let gallery_file = |source_id: &str| {
+        let row = state.db.lock().ok()?.get_gallery_item(source_id).ok()??;
+        let on_disk = row.category == MediaCategory::Image
+            && ensure_under_gallery(app, Path::new(&row.path)).is_ok_and(|file| file.is_file());
+        on_disk.then_some(row.path)
+    };
+    Ok(generate::find_reuse_images(&values, gallery_file, |path| {
+        generate::is_input_image(app, path)
+    }))
 }
 
 #[cfg(test)]

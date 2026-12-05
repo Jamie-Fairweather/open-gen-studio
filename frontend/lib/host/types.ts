@@ -73,6 +73,8 @@ export type {
   PromptToolsModels,
   RecipeCapabilities,
   ResolvedModelUrl,
+  ReuseImage,
+  ReuseImages,
   RuntimeInstall,
   RuntimePinsStatus,
   RuntimeProgress,

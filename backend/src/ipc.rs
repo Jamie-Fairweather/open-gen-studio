@@ -597,6 +597,32 @@ pub struct GalleryExport {
     pub failed: Vec<String>,
 }
 
+/// A picture a gallery image was made from that is still there, for Reuse all settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ReuseImage {
+    /// The file: a gallery image, or an image the user dropped, pasted or picked (an upload).
+    pub path: String,
+    /// The gallery row, when it was found as a gallery image; null for any other file.
+    pub source_id: Option<String>,
+}
+
+/// What `find_reuse_images` found of the pictures a gallery image was made from. Each is
+/// null when the image was made without it or it is gone: the Studio tells the two apart by
+/// the image's stored values.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ReuseImages {
+    /// The image it started from (Edit, Vary, inpaint or outpaint).
+    pub start_image: Option<ReuseImage>,
+    /// The inpaint mask painted over it (only with its start image).
+    pub mask_path: Option<String>,
+    /// The ControlNet control image that steered it.
+    pub control_image: Option<ReuseImage>,
+    /// The picture whose look it took (style reference).
+    pub style_image: Option<ReuseImage>,
+}
+
 /// First line of the consts appended after the Specta output; everything from here is ours.
 const GENERATED_CONSTS_MARKER: &str = "/** Closed set of recipe arch ids";
 

@@ -43,8 +43,11 @@ jobs:
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: bun-${{ runner.os }}-
 
-      - uses: dtolnay/rust-toolchain@stable
+      # Pinned by commit: the action has no 1.100.1 branch. The version matches
+      # rust-toolchain.toml; bump both together.
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
+          toolchain: 1.100.1
           components: clippy, rustfmt
 
       - name: Cache Cargo

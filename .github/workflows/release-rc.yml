@@ -8,6 +8,9 @@
 # Run it by hand from the Actions tab (on `rc`) to re-run a failed release or to set
 # the base version. Pushes made with GITHUB_TOKEN don't start workflows, so the bot's
 # own push doesn't loop.
+#
+# Third-party actions are pinned by commit hash (the tag in the comment beside each),
+# since the release job can write to the repo and publish releases. Dependabot bumps them.
 
 name: Release candidate
 
@@ -50,7 +53,7 @@ jobs:
           ref: ${{ github.ref }}
           fetch-depth: 0
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.5
 
@@ -94,15 +97,18 @@ jobs:
           ref: ${{ needs.plan.outputs.sha }}
           fetch-depth: 0
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.5
 
-      - uses: dtolnay/rust-toolchain@stable
+      # Pinned by commit: the action has no 1.100.1 branch. The version matches
+      # rust-toolchain.toml; bump both together.
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
         with:
+          toolchain: 1.100.1
           components: clippy, rustfmt
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: backend -> target
 

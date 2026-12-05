@@ -7,7 +7,7 @@ How to set up your PC, then run and debug the Tauri + Next desktop app locally.
 The app only runs on Windows (10 version 2004 or newer, or 11), so develop on Windows. You need:
 
 - **[Bun](https://bun.sh)**, the package manager and script runner. CI uses Bun 1.4.5 (`.github/workflows/ci.yml`); use that or newer.
-- **Rust** (stable) through [rustup](https://rustup.rs), with `clippy` and `rustfmt` (`rustup component add clippy rustfmt`).
+- **Rust** through [rustup](https://rustup.rs). The version is pinned in `rust-toolchain.toml` (the same one CI uses), so rustup downloads it, with `clippy` and `rustfmt`, on your first `cargo` command.
 - **Tauri's Windows prerequisites**: the Microsoft C++ Build Tools ("Desktop development with C++") and WebView2, which Windows 10 and 11 usually already have. See [Tauri's prerequisites](https://v2.tauri.app/start/prerequisites/).
 - **Git.**
 - For real generation, a GPU ComfyUI can run (see [GPU support](./gpu-support.md)). UI work doesn't need one.

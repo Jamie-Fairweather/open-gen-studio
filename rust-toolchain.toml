@@ -1,0 +1,7 @@
+# The Rust version every checkout and CI build uses. rustup reads this file and
+# downloads the toolchain on the first cargo command, so a new stable release
+# can't bring new clippy errors in unannounced. CI installs the same version
+# (`toolchain:` in .github/workflows/*.yml); bump both together.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]

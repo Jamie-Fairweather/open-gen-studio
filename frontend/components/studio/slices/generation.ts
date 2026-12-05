@@ -47,6 +47,7 @@ import {
   type GenerateStatus,
   type GenerateStep,
 } from "@/lib/generate-lane"
+import { selectControlModel } from "../selectors/select-catalog"
 import type { StudioStore } from "../studio-store-types"
 import {
   applySet,
@@ -272,7 +273,8 @@ export const createGenerationSlice: StateCreator<
         editMode: state.editMode,
         controlImage: state.controlImage,
         controlType: state.controlType,
-        controlModel: state.controlModel,
+        // Never a file made for another family than this Blueprint's.
+        controlModel: selectControlModel(state),
         controlStrength: state.controlStrength,
         controlPreprocess: state.controlPreprocess,
         styleImage: state.styleImage,

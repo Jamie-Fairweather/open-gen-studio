@@ -162,6 +162,39 @@ describe("ControlNetControls", () => {
     await expectNoAxeViolations(container)
   })
 
+  it("offers the family's files and the user's own, never another family's", async () => {
+    const p = props({
+      imageSrc: "asset://a.png",
+      catalog: [
+        makeControlModel({ id: "sdxl-union-promax", ready: true }),
+        makeControlModel({
+          id: "sd15-canny",
+          family: "sd15",
+          filename: "sd15_canny.safetensors",
+          ready: true,
+        }),
+      ],
+      models: [
+        "mine.safetensors",
+        "sd15_canny.safetensors",
+        "union.safetensors",
+      ],
+    })
+    render(<ControlNetControls {...p} />)
+    const picker = screen.getByLabelText("ControlNet model")
+    const options = [...picker.querySelectorAll("option")]
+      .filter((o) => o.value)
+      .map((o) => o.textContent)
+    expect(options).toEqual([
+      "mine.safetensors (Your file)",
+      "union.safetensors",
+    ])
+    // Nothing picked: the user's own file is picked by hand only.
+    expect(picker).toHaveValue("")
+    await userEvent.selectOptions(picker, "mine.safetensors")
+    expect(p.onModelChange).toHaveBeenCalledWith("mine.safetensors")
+  })
+
   it("says where models go when none is installed, naming the family", () => {
     // Pony runs SDXL ControlNets.
     render(

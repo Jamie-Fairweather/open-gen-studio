@@ -6,6 +6,11 @@ import {
   type LoraStackEntry,
 } from "@/lib/host"
 import { lockedSeed } from "@/lib/blueprint-helpers"
+import {
+  controlModelFor,
+  controlNetFamily,
+  controlNetModelsDir,
+} from "@/lib/controlnet"
 import { galleryTabFor, type GalleryTabPaging } from "@/lib/gallery-pages"
 import { loraRunsOn, skippedLoraStack } from "@/lib/generate-lane"
 import { layoutSupported } from "@/lib/layout"
@@ -175,6 +180,29 @@ export function selectSupportsLoras(s: StudioStore): boolean {
 /** Architecture of the active blueprint; null when detail is stale or missing. */
 export function selectActiveArch(s: StudioStore): string | null {
   return selectActiveDetail(s)?.arch ?? null
+}
+
+/**
+ * The ControlNet model file a Generate on the active Blueprint uses, and the
+ * picker shows (`controlModelFor`): the hand pick while it fits the
+ * Blueprint's family, else the family's installed catalog default for the
+ * control type; empty when nothing fits. Never a file made for another family,
+ * so a pick made on another Blueprint drops away when the Blueprint changes.
+ */
+export function selectControlModel(s: StudioStore): string {
+  const arch = selectActiveArch(s)
+  return controlModelFor({
+    picked: s.controlModelPick,
+    pickedFamily: s.controlModelPickFamily,
+    // A list of another folder (another arch's) says nothing about this one.
+    installed:
+      s.controlNetModelsDir === controlNetModelsDir(arch)
+        ? s.controlNetModels
+        : null,
+    catalog: s.controlModelsCatalog,
+    family: controlNetFamily(arch),
+    controlType: s.controlType,
+  })
 }
 
 /**

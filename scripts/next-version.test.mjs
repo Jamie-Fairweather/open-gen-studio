@@ -456,5 +456,6 @@ describe("the CLI on a real git history", () => {
     expect(run("--channel", "stable")).toContain(
       "action=release\nversion=0.3.0"
     )
-  })
+    // About 15 git and node processes: 4.4s of the default 5s on a Windows runner.
+  }, 30_000)
 })

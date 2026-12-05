@@ -1,10 +1,16 @@
-import "@testing-library/jest-dom/vitest"
-import { cleanup } from "@testing-library/react"
+// Keeps the jest-dom matcher types everywhere without loading the module.
+import type {} from "@testing-library/jest-dom/vitest"
 import { afterEach, vi } from "vitest"
 
-afterEach(() => {
-  cleanup()
-})
+// Testing Library only matters in tests with a DOM (the jsdom project). Loading it
+// in the ~120 node test files too doubled the summed setup time of the suite.
+if (typeof document !== "undefined") {
+  await import("@testing-library/jest-dom/vitest")
+  const { cleanup } = await import("@testing-library/react")
+  afterEach(() => {
+    cleanup()
+  })
+}
 
 // jsdom gaps used by shell / overlay tests
 if (

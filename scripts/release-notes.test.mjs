@@ -3,7 +3,9 @@ import {
   NO_USER_CHANGES,
   noteLine,
   notesFromCommits,
+  notesVersion,
   releaseNotes,
+  testBuildLine,
 } from "./release-notes.mjs"
 
 /** Commits from subjects, newest first as git log lists them. */
@@ -94,13 +96,47 @@ describe("releaseNotes", () => {
     ).toBe("## Features\n\n- Export")
   })
 
-  it("a release candidate always uses the commits", () => {
+  it("a release is not marked as a test build", () => {
+    for (const writtenNotes of [written, null]) {
+      expect(
+        releaseNotes({ version: "0.3.0", writtenNotes, commits: log })
+      ).not.toContain("Test build")
+    }
+  })
+
+  it("a release candidate uses the written notes, with the test-build line on top", () => {
     expect(
       releaseNotes({
         version: "0.3.0-rc.1",
         writtenNotes: written,
         commits: log,
       })
-    ).toBe("## Features\n\n- Export")
+    ).toBe(
+      "> **Test build.** This is a release candidate for 0.3.0. It installs like a normal release but never updates itself. Please report anything that looks wrong.\n\n## Added\n\n- Export."
+    )
+  })
+
+  it("a release candidate without written notes uses the commits, with the test-build line on top", () => {
+    expect(
+      releaseNotes({ version: "0.3.0-rc.2", writtenNotes: null, commits: log })
+    ).toBe(`${testBuildLine("0.3.0")}\n\n## Features\n\n- Export`)
+    expect(
+      releaseNotes({
+        version: "0.3.0-rc.2",
+        writtenNotes: "# 0.3.0\n",
+        commits: log,
+      })
+    ).toBe(`${testBuildLine("0.3.0")}\n\n## Features\n\n- Export`)
+  })
+})
+
+describe("notesVersion", () => {
+  it("a release candidate reads the notes of the version it leads up to", () => {
+    expect(notesVersion("0.3.0-rc.1")).toBe("0.3.0")
+    expect(notesVersion("1.10.2-rc.12")).toBe("1.10.2")
+  })
+
+  it("a release reads its own notes", () => {
+    expect(notesVersion("0.3.0")).toBe("0.3.0")
   })
 })

@@ -11,9 +11,9 @@ Releases are made by merging branches. Nobody bumps a version or pushes a tag by
 ## The flow
 
 1. Work on `dev` as usual, with [Conventional Commits](https://www.conventionalcommits.org/) (commitlint checks them). The commit types decide the next version.
-2. **For a test build**, merge `dev` into `rc` and push. The RC workflow works out the version, writes it into the code, commits `chore(release): X.Y.Z-rc.N`, tags `vX.Y.Z-rc.N`, runs the checks and tests, builds the NSIS installer and publishes it as a pre-release. Notes are made from the commits since the previous release tag.
+2. **For a test build**, merge `dev` into `rc` and push. The RC workflow works out the version, writes it into the code, commits `chore(release): X.Y.Z-rc.N`, tags `vX.Y.Z-rc.N`, runs the checks and tests, builds the NSIS installer and publishes it as a pre-release. Its notes start with a line saying it's a test build, then `docs/release-notes/X.Y.Z.md` when that exists, else notes made from the commits since the previous release tag.
 3. Fix what testing finds on `dev` and merge into `rc` again for the next RC.
-4. **Before the release**, write `docs/release-notes/X.Y.Z.md` on `dev` (see [the existing notes](../release-notes/)) and merge it into `rc`. It's optional: without it, the notes are made from the commits.
+4. **Before merging to `rc`**, write `docs/release-notes/X.Y.Z.md` on `dev` (see [the existing notes](../release-notes/)). The release candidates show it too, so it gets read before the release. It's optional: without it, the notes are made from the commits.
 5. **For the release**, merge `rc` into `main` and push. The release workflow commits `chore(release): X.Y.Z`, tags `vX.Y.Z`, runs the checks and tests, builds the signed installer with its updater files and publishes the release straight away (not a draft) with `latest.json`. Installed copies offer the update from then on.
 6. The same workflow then merges `main` back into `dev` (`chore(release): back-merge vX.Y.Z into dev`), so `dev` carries the released version. If that merge can't be done by itself, see [If a back-merge PR appears](#if-a-back-merge-pr-appears).
 7. For the Store, pack as before: `bun run desktop:pack:msix`.
@@ -120,7 +120,7 @@ When the workflow can't run, build and upload by hand:
 1. `bun run release:version <semver>`, commit it as `chore(release): <semver>` and tag it `v<semver>`.
 2. Set `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` in your shell (PowerShell: `$env:TAURI_SIGNING_PRIVATE_KEY = "…"`).
 3. `bun run desktop:build`
-4. `bun scripts/release-notes.mjs <semver> --since v<last release> --out release-notes.md` (it uses `docs/release-notes/<semver>.md` when that exists).
+4. `bun scripts/release-notes.mjs <semver> --since v<last release> --out release-notes.md` (it uses `docs/release-notes/X.Y.Z.md` when that exists, also for `X.Y.Z-rc.N`).
 5. `bun scripts/release-manifest.mjs --assemble --repo Jamie-Fairweather/open-gen-studio --notes release-notes.md`. This writes the installer (renamed without spaces), its `.sig`, `latest.json` and `notes.md` to `release-assets/`.
 6. Push the commit and tag, make a release from the tag on GitHub, upload the three files from `release-assets/` (not `notes.md`, which is the release text) and publish it.
 

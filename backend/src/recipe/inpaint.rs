@@ -18,8 +18,9 @@
 //!    (`ImageCrop`, `CropMask`) and scaled, its shape kept, to about the job's number of
 //!    pixels ([`InpaintPlan::working_size`]), so a small mask gets the model's full detail.
 //!    The whole canvas is sampled instead when that region would cover most of it, for an
-//!    outpaint, when the job asks for it ([`InpaintArea::Whole`]), and for a job steered by
-//!    a ControlNet image (which shows the whole picture).
+//!    outpaint, when the job asks for it ([`InpaintArea::Whole`]), for a job steered by
+//!    a ControlNet image (which shows the whole picture), and for one with layout boxes
+//!    (drawn on the whole picture).
 //! 4. Each family takes the mask its own way:
 //!    - A `KSampler` graph reads its conditioning on the sampler, so
 //!      `InpaintModelConditioning` goes between them. It hands the sampler the encoded image

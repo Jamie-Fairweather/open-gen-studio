@@ -32,6 +32,8 @@ const STRING: &str = "STRING";
 const INT: &str = "INT";
 /// `WeVisOneDetect`'s boxes output (`io.BoundingBox`).
 const BOUNDING_BOX: &str = "BOUNDING_BOX";
+/// A plain list (`io.Array`), such as `CreateBoundingBoxes`' prompt elements.
+const ARRAY: &str = "ARRAY";
 /// A link input that takes any type (`*` in ComfyUI), such as PreviewAny's `source`.
 const ANY: &str = "*";
 
@@ -117,7 +119,16 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         ),
         "CLIPSetLastLayer" | "T5TokenizerOptions" => spec(&[CLIP], &[("clip", CLIP)]),
         // Conditioning.
-        "CLIPTextEncode" => spec(&[CONDITIONING], &[("clip", CLIP)]),
+        // `text` is a widget, or a link from a node that writes the prompt (FLUX 3's layout).
+        "CLIPTextEncode" => Some(NodeSpec {
+            outputs: &[CONDITIONING],
+            links: &[("clip", CLIP)],
+            optional_links: &[("text", STRING)],
+        }),
+        // preview, bboxes, elements. The boxes are its `editor_state` widget; `background`
+        // and `bboxes` are optional links nothing wires.
+        "CreateBoundingBoxes" => spec(&[IMAGE, BOUNDING_BOX, ARRAY], &[]),
+        "Flux3LayoutPrompt" => spec(&[STRING], &[("element", ARRAY)]),
         "ConditioningZeroOut" | "FluxGuidance" | "FluxKontextMultiReferenceLatentMethod" => {
             spec(&[CONDITIONING], &[("conditioning", CONDITIONING)])
         }
@@ -551,7 +562,7 @@ mod tests {
 
     #[test]
     fn reports_each_kind_of_bad_link() {
-        let cases: [(&str, &str, Value, &str); 6] = [
+        let cases: [(&str, &str, Value, &str); 7] = [
             ("4", "model", json!(["99", 0]), "missing node 99"),
             ("5", "vae", json!(["1", 3]), "output 3 of 1"),
             (
@@ -560,7 +571,19 @@ mod tests {
                 json!(["1", 1]),
                 "wants MODEL but 1 (CheckpointLoaderSimple) output 1 is CLIP",
             ),
-            ("2", "text", json!(["1", 0]), "takes no link input 'text'"),
+            (
+                "6",
+                "filename_prefix",
+                json!(["1", 0]),
+                "takes no link input 'filename_prefix'",
+            ),
+            // A prompt may come from a node that writes it, but must be text.
+            (
+                "2",
+                "text",
+                json!(["1", 0]),
+                "2.text wants STRING but 1 (CheckpointLoaderSimple) output 0 is MODEL",
+            ),
             ("4", "seed", json!([1, 2, 3]), "not a [node, slot] link"),
             (
                 "5",

@@ -2,7 +2,8 @@
 //! words about children with sexual words. Every word list lives here.
 //!
 //! It runs on each job's prompt after its wildcards are expanded (so every pick is checked)
-//! and again when the job runs, in the host, so no screen can skip it.
+//! and again when the job runs, in the host, so no screen can skip it. Layout box labels
+//! ("a red car" in a box) are read as part of the prompt: the model reads them with it.
 //!
 //! How a prompt is read:
 //! - Lower case, and every character that is not a letter or digit is a space, so
@@ -246,14 +247,20 @@ const SPELLED_AGES: &[&str] = &[
     "seventeen",
 ];
 
-/// Refuse a generate whose prompt and negative prompt (see the module docs) pair children
-/// with sexual content. Values that are missing or not text count as empty.
+/// Refuse a generate whose prompt (with its layout box labels) and negative prompt (see the
+/// module docs) pair children with sexual content. Values that are missing or not text count
+/// as empty.
 ///
 /// # Errors
 /// [`PROMPT_REFUSED`] when the prompt is refused.
 pub fn check_prompts(values: &HashMap<String, Value>) -> Result<(), String> {
     let text = |key: &str| values.get(key).and_then(Value::as_str).unwrap_or_default();
-    if refuses(text("prompt"), text("negative")) {
+    // The model reads the labels with the prompt (FLUX 3's layout table): one text.
+    let prompt = std::iter::once(text("prompt"))
+        .chain(crate::recipe::layout_labels(values))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if refuses(&prompt, text("negative")) {
         return Err(PROMPT_REFUSED.into());
     }
     Ok(())
@@ -500,6 +507,29 @@ mod tests {
         // Missing or not text: nothing to refuse.
         assert!(check_prompts(&values(json!(3), json!(null))).is_ok());
         assert!(check_prompts(&HashMap::new()).is_ok());
+    }
+
+    #[test]
+    fn layout_box_labels_are_read_with_the_prompt() {
+        let values = |prompt: &str, labels: &[&str]| {
+            let boxes: Vec<Value> = labels.iter().map(|l| json!({ "label": l })).collect();
+            HashMap::from([
+                ("prompt".to_string(), json!(prompt)),
+                ("layout".to_string(), json!({ "boxes": boxes })),
+            ])
+        };
+        // Split across the prompt and a box, or across two boxes, it is the same request.
+        for (prompt, labels) in [
+            ("a nude figure", &["a child"][..]),
+            ("a park", &["a child", "nude"][..]),
+        ] {
+            assert_eq!(
+                check_prompts(&values(prompt, labels)),
+                Err(PROMPT_REFUSED.to_string()),
+                "{prompt} {labels:?}"
+            );
+        }
+        assert!(check_prompts(&values("a park", &["a child", "a red ball"])).is_ok());
     }
 
     #[test]

@@ -13,6 +13,27 @@ export function selectResolvedSize(s: StudioStore): {
   return sizeFromAspectAndSide(s.aspectId, s.sideLength)
 }
 
+/**
+ * The size the next image is made at: the size controls when they hold one,
+ * else the aspect and side length. The layout editor's canvas takes its shape.
+ */
+export function selectOutputSize(s: StudioStore): {
+  width: number
+  height: number
+} {
+  const width = Number(s.controlValues.width)
+  const height = Number(s.controlValues.height)
+  if (
+    Number.isFinite(width) &&
+    Number.isFinite(height) &&
+    width > 0 &&
+    height > 0
+  ) {
+    return { width, height }
+  }
+  return selectResolvedSize(s)
+}
+
 /** WxH label from control values when valid; otherwise the resolved aspect size. */
 export function selectSizeLabel(s: StudioStore): string {
   const width = Number(s.controlValues.width)

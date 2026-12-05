@@ -655,6 +655,13 @@ export type ArchProfile = {
    *  text-to-image model of the same arch, is not, so its Blueprints offer no Edit mode.
    */
   editNeedsEditFlow: boolean
+  /**
+   *  How the graph places labelled things where the user drew boxes ("a red car" here),
+   *  or `None` when it can't: a job with a layout on such an arch is refused, and the Studio
+   *  offers no Layout control. FLUX 3 appends a layout table to its prompt
+   *  (`CreateBoundingBoxes` -> `Flux3LayoutPrompt`).
+   */
+  layout: LayoutMethod | null
   /**  Prompt dialect Prompt Tools write for this arch on "Auto". */
   promptTarget: PromptTarget
   /**
@@ -2007,6 +2014,41 @@ export type LaunchOptions = {
   disableMetadata: boolean
 }
 
+/**
+ *  One box of a layout: where it sits, as shares of the image's width and height (so it
+ *  keeps its place at any size), and what goes in it.
+ */
+export type LayoutBox = {
+  /**  Left edge, from 0 (the image's left) to 1. */
+  x: number | null
+  /**  Top edge, from 0 (the image's top) to 1. */
+  y: number | null
+  /**  Width, at least [`LAYOUT_BOX_MIN`]; `x + width` is at most 1. */
+  width: number | null
+  /**  Height, at least [`LAYOUT_BOX_MIN`]; `y + height` is at most 1. */
+  height: number | null
+  /**  What goes in the box ("a red car"), at most [`LAYOUT_LABEL_MAX_CHARS`] characters. */
+  label: string
+}
+
+/**  How an arch reads a layout, and so which nodes the graph uses. */
+export type LayoutMethod =
+  /**
+   *  FLUX 3: core `CreateBoundingBoxes` -> `Flux3LayoutPrompt`, whose prompt (the user's
+   *  prompt with the layout table after it) the positive `CLIPTextEncode` encodes.
+   */
+  "flux3LayoutPrompt"
+
+/**  What the Studio sends as `values.layout` to place things where the user drew them. */
+export type LayoutRequest = {
+  /**
+   *  The boxes, background first and foreground last, as `CreateBoundingBoxes` takes them.
+   *  Box N is `<obj_N>` in the layout table, so the prompt can name it. At most
+   *  [`LAYOUT_BOXES_MAX`].
+   */
+  boxes: LayoutBox[]
+}
+
 export type LoraPack = {
   /**
    *  Id the app uses for this pack: the folder id, or `official@<id>` for an Official
@@ -3121,6 +3163,7 @@ export const RECIPE_ARCH_PROFILES = {
     inpaint: true,
     edit: null,
     editNeedsEditFlow: false,
+    layout: null,
     promptTarget: "zImageKrea",
     namedScheduler: true,
     clipSkip: false,
@@ -3184,6 +3227,7 @@ export const RECIPE_ARCH_PROFILES = {
     inpaint: true,
     edit: null,
     editNeedsEditFlow: false,
+    layout: null,
     promptTarget: "zImageKrea",
     namedScheduler: true,
     clipSkip: false,
@@ -3256,6 +3300,7 @@ export const RECIPE_ARCH_PROFILES = {
     inpaint: true,
     edit: null,
     editNeedsEditFlow: false,
+    layout: null,
     promptTarget: "flux",
     namedScheduler: true,
     clipSkip: false,
@@ -3330,6 +3375,7 @@ export const RECIPE_ARCH_PROFILES = {
     inpaint: true,
     edit: "referenceLatent",
     editNeedsEditFlow: false,
+    layout: null,
     promptTarget: "flux",
     namedScheduler: false,
     clipSkip: false,
@@ -3432,6 +3478,7 @@ export const RECIPE_ARCH_PROFILES = {
     inpaint: true,
     edit: "referenceMultiLatent",
     editNeedsEditFlow: false,
+    layout: "flux3LayoutPrompt",
     promptTarget: "flux",
     namedScheduler: true,
     clipSkip: false,
@@ -3505,6 +3552,7 @@ export const RECIPE_ARCH_PROFILES = {
     inpaint: true,
     edit: null,
     editNeedsEditFlow: false,
+    layout: null,
     promptTarget: "ideogram",
     namedScheduler: false,
     clipSkip: false,
@@ -3558,6 +3606,7 @@ export const RECIPE_ARCH_PROFILES = {
     inpaint: true,
     edit: null,
     editNeedsEditFlow: false,
+    layout: null,
     promptTarget: "stableDiffusion",
     namedScheduler: true,
     clipSkip: false,
@@ -3611,6 +3660,7 @@ export const RECIPE_ARCH_PROFILES = {
     inpaint: true,
     edit: null,
     editNeedsEditFlow: false,
+    layout: null,
     promptTarget: "stableDiffusion",
     namedScheduler: true,
     clipSkip: false,
@@ -3666,6 +3716,7 @@ export const RECIPE_ARCH_PROFILES = {
     inpaint: true,
     edit: null,
     editNeedsEditFlow: false,
+    layout: null,
     promptTarget: "stableDiffusion",
     namedScheduler: true,
     clipSkip: true,
@@ -3730,6 +3781,7 @@ export const RECIPE_ARCH_PROFILES = {
     inpaint: true,
     edit: "qwenImageEditPlus",
     editNeedsEditFlow: true,
+    layout: null,
     promptTarget: "qwenImage",
     namedScheduler: true,
     clipSkip: false,
@@ -3783,6 +3835,7 @@ export const RECIPE_ARCH_PROFILES = {
     inpaint: true,
     edit: null,
     editNeedsEditFlow: false,
+    layout: null,
     promptTarget: "stableDiffusion",
     namedScheduler: true,
     clipSkip: true,
@@ -3857,6 +3910,7 @@ export const RECIPE_ARCH_PROFILES = {
     inpaint: true,
     edit: null,
     editNeedsEditFlow: false,
+    layout: null,
     promptTarget: "stableDiffusion",
     namedScheduler: true,
     clipSkip: false,
@@ -3920,6 +3974,7 @@ export const RECIPE_ARCH_PROFILES = {
     inpaint: true,
     edit: null,
     editNeedsEditFlow: false,
+    layout: null,
     promptTarget: "flux",
     namedScheduler: true,
     clipSkip: false,
@@ -3983,6 +4038,7 @@ export const RECIPE_ARCH_PROFILES = {
     inpaint: true,
     edit: null,
     editNeedsEditFlow: false,
+    layout: null,
     promptTarget: "flux",
     namedScheduler: true,
     clipSkip: false,
@@ -4046,6 +4102,7 @@ export const RECIPE_ARCH_PROFILES = {
     inpaint: true,
     edit: null,
     editNeedsEditFlow: false,
+    layout: null,
     promptTarget: "flux",
     namedScheduler: true,
     clipSkip: false,
@@ -4110,6 +4167,7 @@ export const RECIPE_ARCH_PROFILES = {
     inpaint: true,
     edit: null,
     editNeedsEditFlow: false,
+    layout: null,
     promptTarget: "qwenImage",
     namedScheduler: true,
     clipSkip: false,
@@ -4212,6 +4270,15 @@ export const STYLE_STRENGTH_MAX = 1.5
 
 /** Style reference strength a picture begins at - generated from `recipe::STYLE_STRENGTH_DEFAULT`. */
 export const STYLE_STRENGTH_DEFAULT = 0.6
+
+/** Most boxes one layout takes - generated from `recipe::LAYOUT_BOXES_MAX`. */
+export const LAYOUT_BOXES_MAX = 12
+
+/** Longest layout box label, in characters - generated from `recipe::LAYOUT_LABEL_MAX_CHARS`. */
+export const LAYOUT_LABEL_MAX_CHARS = 200
+
+/** Smallest layout box side, as a share of the image's - generated from `recipe::LAYOUT_BOX_MIN`. */
+export const LAYOUT_BOX_MIN = 0.02
 
 /** Longest phrase Select by name sends, in characters - generated from `recipe::segment::QUERY_MAX_CHARS`. */
 export const SELECT_QUERY_MAX_CHARS = 200

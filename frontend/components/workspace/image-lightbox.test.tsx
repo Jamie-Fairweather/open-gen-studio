@@ -324,6 +324,7 @@ describe("ImageLightbox info panel and actions", () => {
     varyMode: null,
     controlNet: null,
     styleStrength: null,
+    layout: [],
     source: null,
   }
 

@@ -17,6 +17,7 @@ import {
 import { JobQueueExpandDialog } from "@/components/jobs/job-queue-expand-dialog"
 import { StudioUpscaleDialog } from "@/components/studio/studio-upscale-dialog"
 import { StudioMaskEditorDialog } from "@/components/studio/studio-mask-editor-dialog"
+import { StudioLayoutEditorDialog } from "@/components/studio/studio-layout-editor-dialog"
 import { SETTING_GPU_VENDOR } from "@/components/studio/slices/helpers"
 import { setSetting } from "@/lib/host"
 import {
@@ -125,6 +126,7 @@ export function StudioDialogs() {
       <StudioUpscaleDialog />
 
       <StudioMaskEditorDialog />
+      <StudioLayoutEditorDialog />
 
       <BlueprintPickerDialog
         open={picker.open}

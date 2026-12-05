@@ -2,6 +2,7 @@ import type { LoraStackEntry } from "@/lib/host"
 import { DEFAULT_UPSCALE_MODEL_ID } from "@/lib/setting-keys"
 import { clampBatchCount } from "@/lib/generate-lane/batch-count"
 import { clampOutpaint, outpaintGrows } from "@/lib/inpaint"
+import { parseLayoutBoxes } from "@/lib/layout"
 import {
   IMG2IMG_DENOISE_DEFAULT,
   asInpaintArea,
@@ -105,6 +106,7 @@ export function serializeImageSession(
     startImage: persistStartImage(state.startImage),
     varyStrength: state.varyStrength,
     editMode: state.editMode,
+    layoutBoxes: state.layoutBoxes.map((b) => ({ ...b })),
   }
 }
 
@@ -141,6 +143,7 @@ export function parseImageSessionFields(
       asNumber(data.varyStrength, IMG2IMG_DENOISE_DEFAULT)
     ),
     editMode: asBool(data.editMode),
+    layoutBoxes: parseLayoutBoxes(data.layoutBoxes),
   }
 }
 

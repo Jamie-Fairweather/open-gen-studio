@@ -601,7 +601,7 @@ const GENERATED_CONSTS_MARKER: &str = "/** Closed set of recipe arch ids";
 /// Append Rust-owned consts (`RECIPE_ARCHES`, `RECIPE_ARCH_DEFAULTS`, `RECIPE_ARCH_PROFILES`,
 /// `FALLBACK_ARCH_DEFAULTS`, `DEFAULT_UPSCALE_MODEL_ID`, `SAVED_DEFAULT_RANGES`,
 /// `GENERATE_BATCH_MAX`, the `IMG2IMG_DENOISE_*` range, the `CONTROLNET_*` strength range and models folder,
-/// `IMAGE_TO_PROMPT_SECTIONS`) to a Specta-generated TypeScript file.
+/// the `LAYOUT_*` limits, `IMAGE_TO_PROMPT_SECTIONS`) to a Specta-generated TypeScript file.
 ///
 /// # Errors
 ///
@@ -647,6 +647,7 @@ pub fn append_generated_consts(ts_path: &std::path::Path) -> Result<(), String> 
          {inpaint}\n\n\
          {controlnet}\n\n\
          {style_reference}\n\n\
+         {layout}\n\n\
          {segment}\n\n\
          /** Most images one Image to Prompt run reads - generated from `prompt_tools::IMAGE_TO_PROMPT_MAX_IMAGES`. */\n\
          export const IMAGE_TO_PROMPT_MAX_IMAGES = {prompt_images_max}\n\n\
@@ -659,6 +660,7 @@ pub fn append_generated_consts(ts_path: &std::path::Path) -> Result<(), String> 
         inpaint = crate::recipe::typescript_inpaint_consts().trim_end(),
         controlnet = crate::recipe::typescript_controlnet_consts().trim_end(),
         style_reference = crate::recipe::typescript_style_reference_consts().trim_end(),
+        layout = crate::recipe::typescript_layout_consts().trim_end(),
         segment = crate::recipe::segment::typescript_segment_consts().trim_end(),
         prompt_images_max = crate::prompt_tools::IMAGE_TO_PROMPT_MAX_IMAGES,
         sections = crate::prompt_tools::typescript_sections_const().trim_end()

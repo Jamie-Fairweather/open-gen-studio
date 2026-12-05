@@ -6,6 +6,7 @@ import { createCatalogSlice } from "./slices/catalog"
 import { createControlNetSlice } from "./slices/controlnet"
 import { createGenerationSlice } from "./slices/generation"
 import { createGallerySlice } from "./slices/gallery"
+import { createLayoutSlice } from "./slices/layout"
 import { createDownloadsSlice } from "./slices/downloads"
 import { createRuntimeSlice } from "./slices/runtime"
 import { createRefineSlice } from "./slices/refine"
@@ -24,6 +25,7 @@ export const useStudioStore = create<StudioStore>()((...a) => ({
   ...createGenerationSlice(...a),
   ...createControlNetSlice(...a),
   ...createStyleReferenceSlice(...a),
+  ...createLayoutSlice(...a),
   ...createGallerySlice(...a),
   ...createDownloadsSlice(...a),
   ...createRuntimeSlice(...a),

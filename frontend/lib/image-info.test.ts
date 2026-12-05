@@ -69,6 +69,7 @@ describe("imageInfo", () => {
       varyMode: null,
       controlNet: null,
       styleStrength: null,
+      layout: [],
       source: null,
     })
   })
@@ -171,6 +172,32 @@ describe("imageInfo", () => {
     expect(
       imageInfoRows(none).some((row) => row.label === "Style reference")
     ).toBe(false)
+  })
+
+  it("names what its layout boxes placed, in order", () => {
+    const info = imageInfo(
+      makeGalleryRecipe({
+        values: {
+          layout: {
+            boxes: [
+              { x: 0, y: 0.5, width: 0.5, height: 0.25, label: "a red car" },
+              { x: 0.5, y: 0, width: 0.5, height: 0.5, label: " a dog " },
+            ],
+          },
+        },
+      }),
+      []
+    )
+    expect(info.layout).toEqual(["a red car", "a dog"])
+    expect(imageInfoRows(info)).toContainEqual({
+      label: "Layout",
+      value: "a red car, a dog",
+    })
+    const none = imageInfo(makeGalleryRecipe({ values: {} }), [])
+    expect(none.layout).toEqual([])
+    expect(imageInfoRows(none).some((row) => row.label === "Layout")).toBe(
+      false
+    )
   })
 
   it("says how much a Vary changed its start image", () => {

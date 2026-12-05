@@ -9,6 +9,7 @@ use super::edit::finish_with_edit;
 use super::graph::{link_from_input, next_node_id, retain_save_inputs};
 use super::img2img::finish_with_img2img;
 use super::inpaint::{finish_with_differential_diffusion, fit_job_to_inpaint};
+use super::layout::finish_with_layout;
 use super::lora::{finish_with_loras, LoraWiring};
 use super::style_reference::finish_with_style_reference;
 use super::values::{i64_val, sampler_name, scheduler_name, str_val};
@@ -609,6 +610,7 @@ pub(crate) fn finish_recipe(
     let graph = finish_with_upscale(graph, values, manifest, &wiring)?;
     let graph = finish_with_differential_diffusion(graph, values, &wiring)?;
     let graph = finish_with_control_patch(graph, control_patch, &wiring)?;
+    let graph = finish_with_layout(graph, values, manifest, &profile, &wiring)?;
     let graph = finish_with_style_reference(graph, values, &profile, &wiring)?;
     finish_with_edit(graph, values, &manifest.flow_type, &profile, &wiring)
 }

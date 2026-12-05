@@ -5,7 +5,9 @@
 
 use crate::blueprints::ManifestFile;
 use crate::prompt_tools::PromptTarget;
-use crate::recipe::{ArchControlNet, ControlNetMethod, EditMethod, RecipeArch, StyleReference};
+use crate::recipe::{
+    ArchControlNet, ControlNetMethod, EditMethod, LayoutMethod, RecipeArch, StyleReference,
+};
 use serde::Serialize;
 use serde_json::Value;
 use specta::Type;
@@ -172,6 +174,11 @@ pub struct ArchProfile {
     /// needs a model trained for it. Qwen-Image-Edit 2511 is one; Qwen Image 2512, a
     /// text-to-image model of the same arch, is not, so its Blueprints offer no Edit mode.
     pub edit_needs_edit_flow: bool,
+    /// How the graph places labelled things where the user drew boxes ("a red car" here),
+    /// or `None` when it can't: a job with a layout on such an arch is refused, and the Studio
+    /// offers no Layout control. FLUX 3 appends a layout table to its prompt
+    /// (`CreateBoundingBoxes` -> `Flux3LayoutPrompt`).
+    pub layout: Option<LayoutMethod>,
     /// Prompt dialect Prompt Tools write for this arch on "Auto".
     pub prompt_target: PromptTarget,
     /// The graph samples with a named ComfyUI scheduler (`KSampler`'s `scheduler`).
@@ -383,6 +390,7 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
         inpaint: true,
         edit: None,
         edit_needs_edit_flow: false,
+        layout: None,
         prompt_target: PromptTarget::StableDiffusion,
         named_scheduler: true,
         clip_skip: false,
@@ -493,6 +501,7 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
             ] },
             capabilities: LORAS_ONLY,
             edit: Some(EditMethod::ReferenceMultiLatent),
+            layout: Some(LayoutMethod::Flux3LayoutPrompt),
             prompt_target: PromptTarget::Flux,
             tuning: ArchTuning {
                 clip_type: Some("flux3"),
@@ -980,6 +989,17 @@ mod tests {
         assert!(ts.contains("\"edit\":\"qwenImageEditPlus\""), "{ts}");
         assert!(ts.contains("\"edit\":null"), "{ts}");
         assert!(ts.contains("\"editNeedsEditFlow\":true"), "{ts}");
+    }
+
+    #[test]
+    fn only_flux3_takes_layout_boxes() {
+        for arch in RecipeArch::ALL {
+            let want = (*arch == RecipeArch::Flux3).then_some(LayoutMethod::Flux3LayoutPrompt);
+            assert_eq!(arch_profile(*arch).layout, want, "{arch}");
+        }
+        let ts = typescript_profiles_const();
+        assert!(ts.contains("\"layout\":\"flux3LayoutPrompt\""), "{ts}");
+        assert!(ts.contains("\"layout\":null"), "{ts}");
     }
 
     #[test]

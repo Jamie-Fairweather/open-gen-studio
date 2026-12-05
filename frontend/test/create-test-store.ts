@@ -4,6 +4,7 @@ import { createControlNetSlice } from "@/components/studio/slices/controlnet"
 import { createDownloadsSlice } from "@/components/studio/slices/downloads"
 import { createGallerySlice } from "@/components/studio/slices/gallery"
 import { createGenerationSlice } from "@/components/studio/slices/generation"
+import { createLayoutSlice } from "@/components/studio/slices/layout"
 import { createRefineSlice } from "@/components/studio/slices/refine"
 import { createRuntimeSlice } from "@/components/studio/slices/runtime"
 import { createSegmentSlice } from "@/components/studio/slices/segment"
@@ -20,6 +21,7 @@ export function createTestStudioStore() {
     ...createGenerationSlice(...a),
     ...createControlNetSlice(...a),
     ...createStyleReferenceSlice(...a),
+    ...createLayoutSlice(...a),
     ...createGallerySlice(...a),
     ...createDownloadsSlice(...a),
     ...createRuntimeSlice(...a),

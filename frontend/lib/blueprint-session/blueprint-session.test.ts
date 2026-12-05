@@ -48,6 +48,7 @@ function imageSource(
     startImage: null,
     varyStrength: 0.6,
     editMode: false,
+    layoutBoxes: [],
     ...partial,
   }
 }
@@ -228,6 +229,21 @@ describe("image session parse/serialize", () => {
     expect(parsed.editMode).toBe(true)
     expect(parseImageSessionFields({}).editMode).toBe(false)
     expect(parseImageSessionFields({ editMode: "yes" }).editMode).toBe(false)
+  })
+
+  it("keeps the layout boxes, none for sessions saved before them or junk", () => {
+    const boxes = [
+      { x: 0.1, y: 0.2, width: 0.3, height: 0.4, label: "a red car" },
+      { x: 0.5, y: 0.5, width: 0.25, height: 0.25, label: "" },
+    ]
+    const ser = serializeImageSession(imageSource({ layoutBoxes: boxes }))
+    expect(ser.layoutBoxes).toEqual(boxes)
+    const parsed = parseImageSessionFields(JSON.parse(JSON.stringify(ser)))
+    expect(parsed.layoutBoxes).toEqual(boxes)
+    expect(parseImageSessionFields({}).layoutBoxes).toEqual([])
+    expect(
+      parseImageSessionFields({ layoutBoxes: [{ x: 1 }, "car"] }).layoutBoxes
+    ).toEqual([])
   })
 
   it("records the loaded Blueprint and only fits that one", () => {

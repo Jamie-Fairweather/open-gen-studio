@@ -14,7 +14,11 @@ export type {
   SpecJob,
   TokenStatus,
 } from "./types"
-export { collectGatedRepos, gatedReposFromUrls } from "./gated-repos"
+export {
+  collectGatedRepos,
+  gatedReposFromAcceptance,
+  gatedReposFromUrls,
+} from "./gated-repos"
 export { isCivitaiUrl, planCatalogInstall, tokenStatusFrom } from "./plan"
 export { startCatalogInstall, type CatalogInstallResult } from "./start"
 export { notifyUninstallSummary, uninstallToastDescription } from "./uninstall"

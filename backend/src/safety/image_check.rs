@@ -15,6 +15,7 @@
 //! before the graph is submitted.
 
 use super::vit::{Vit, VitConfig};
+use crate::catalog_license::{CatalogLicense, APACHE_2_0};
 use crate::ipc::CatalogOrigin;
 use crate::model_assets::InstalledModels;
 use serde_json::Value;
@@ -36,6 +37,8 @@ pub(crate) const MODEL_SHA256: &str =
 pub(crate) const MODEL_REL_PATH: &str = "safety/nsfw_image_detection.safetensors";
 /// What Downloads and the job's progress call the file.
 pub(crate) const MODEL_LABEL: &str = "Image safety check";
+/// The classifier's license: Apache-2.0 on Falconsai's card.
+pub(crate) const MODEL_LICENSE: CatalogLicense = APACHE_2_0;
 
 /// The classifier's shape (its `config.json`): ViT-Base, 16 px patches, 224 px pictures,
 /// labels `0: normal`, `1: nsfw`.
@@ -206,6 +209,19 @@ pub(crate) mod tests {
             .iter()
             .map(|(k, v)| (k.to_string(), v.clone()))
             .collect()
+    }
+
+    #[test]
+    fn the_classifier_states_its_apache_license() {
+        let license = MODEL_LICENSE.to_license();
+        crate::catalog_license::check_license(&license).unwrap();
+        assert_eq!(license.name, "Apache-2.0");
+        assert_eq!(
+            license.commercial_use,
+            crate::blueprints::CommercialUse::Yes
+        );
+        // Falconsai's repo is not gated: it installs with no token.
+        assert!(MODEL_URL.starts_with("https://huggingface.co/Falconsai/nsfw_image_detection/"));
     }
 
     #[test]

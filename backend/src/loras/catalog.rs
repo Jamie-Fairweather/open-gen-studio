@@ -236,6 +236,11 @@ fn read_pack(entry: ListEntry, installed: &InstalledModels) -> LoraPack {
                 url: v.url.clone(),
                 ready: variant_ready(installed, v),
                 trigger_words: v.trigger_words.clone(),
+                // Official-only config: a Mine pack that copies it states no license.
+                license: match source {
+                    CatalogOrigin::Official => v.license.clone(),
+                    CatalogOrigin::Mine => None,
+                },
             }
         })
         .collect();
@@ -556,6 +561,7 @@ mod tests {
             url: String::new(),
             sha256: None,
             trigger_words: Vec::new(),
+            license: None,
         }
     }
 
@@ -684,10 +690,48 @@ mod tests {
                         v.arch
                     );
                 }
+                // Every Official file states its license (each one often sits on a base
+                // model with its own terms).
+                let license = v
+                    .license
+                    .as_ref()
+                    .unwrap_or_else(|| panic!("{id}: {} variant has no \"license\"", v.arch));
+                crate::catalog_license::check_license(license)
+                    .unwrap_or_else(|e| panic!("{id}: {} variant: {e}", v.arch));
                 arches.push(v.arch.clone());
             }
         }
         assert!(count >= 3, "only {count} shipped LoRA packs");
+
+        // A file built on Flux.1 Dev is under its non-commercial license, one built on
+        // Krea 2 under Krea's revenue cap, whatever the LoRA's own permissions say.
+        use crate::blueprints::CommercialUse;
+        let use_of = |pack: &str, arch: &str| {
+            let m = read_manifest(&root.join(pack), pack).unwrap();
+            variant_for_arch(&m, arch)
+                .ok()
+                .and_then(|v| v.license.as_ref())
+                .map(|l| l.commercial_use)
+        };
+        for pack in ["age-slider", "cinematic-shot", "lenovo-ultrareal"] {
+            assert_eq!(
+                use_of(pack, "krea2"),
+                Some(CommercialUse::RevenueCap),
+                "{pack}"
+            );
+            assert_eq!(use_of(pack, "z-image"), Some(CommercialUse::Yes), "{pack}");
+        }
+        assert_eq!(use_of("cinematic-shot", "flux"), Some(CommercialUse::No));
+        assert_eq!(use_of("lenovo-ultrareal", "flux"), Some(CommercialUse::No));
+        assert_eq!(
+            use_of("lenovo-ultrareal", "flux2"),
+            Some(CommercialUse::Unclear)
+        );
+        assert_eq!(use_of("cinematic-shot", "sdxl"), Some(CommercialUse::Yes));
+        assert_eq!(
+            use_of("qwen-edit-lightning", "qwen-image"),
+            Some(CommercialUse::Yes)
+        );
 
         // Cinematic Shot's trigger word belongs to its Krea 2 file only.
         let m = read_manifest(&root.join("cinematic-shot"), "cinematic-shot").unwrap();
@@ -852,6 +896,50 @@ mod tests {
             refs,
             vec!["detail:flux", "grain:flux", "official@detail:flux"]
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn only_official_packs_list_a_license_and_mine_packs_ignore_one() {
+        let root = crate::user_packs::tests::temp_root("lora-license");
+        let (user, official) = (root.join("user"), root.join("official"));
+        let with_license = |id: &str| {
+            serde_json::json!({
+                "id": id,
+                "name": id,
+                "variants": [{
+                    "arch": "flux",
+                    "filename": format!("{id}.safetensors"),
+                    "license": {
+                        "name": "FLUX.1 [dev] Non-Commercial License",
+                        "url": "https://huggingface.co/black-forest-labs/FLUX.1-dev/blob/main/LICENSE.md",
+                        "commercialUse": "no",
+                        "terms": "Non-commercial license for the model."
+                    }
+                }]
+            })
+            .to_string()
+        };
+        write_pack(&official, "grain", &with_license("grain"));
+        // A Mine pack copied from an Official one, license and all.
+        write_pack(&user, "copied", &with_license("copied"));
+
+        let packs = list_packs(
+            scan_root(&official, CatalogOrigin::Official).packs,
+            scan_root(&user, CatalogOrigin::Mine).packs,
+            &InstalledModels::empty(&root),
+        );
+        let license_of = |id: &str| {
+            packs.iter().find(|p| p.id == id).unwrap().variants[0]
+                .license
+                .clone()
+        };
+        let official_license = license_of("grain").expect("Official license");
+        assert_eq!(
+            official_license.commercial_use,
+            crate::blueprints::CommercialUse::No
+        );
+        assert_eq!(license_of("copied"), None);
         let _ = fs::remove_dir_all(&root);
     }
 

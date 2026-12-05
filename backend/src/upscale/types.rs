@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+use crate::blueprints::ModelLicense;
+
 /// The plain upscale model: what an empty `modelId` means, and the default on a machine
 /// that can't run SeedVR2 (AMD, Intel, CPU, or an NVIDIA card older than RTX 20).
 pub const DEFAULT_UPSCALE_ID: &str = "4x-nomos2-hq-dat2";
@@ -71,7 +73,7 @@ pub struct UpscaleModelInfo {
     pub id: String,
     /// Display name.
     pub name: String,
-    /// One line for the picker: what it is for, its license, and what it needs.
+    /// One line for the picker: what it is for and what it needs.
     pub description: String,
     /// Its weights file.
     pub filename: String,
@@ -81,6 +83,8 @@ pub struct UpscaleModelInfo {
     pub scale: u32,
     /// How it runs.
     pub kind: UpscaleKind,
+    /// Its license, as the picker shows it (every catalog model has one).
+    pub license: ModelLicense,
     /// True when its weights (and the file it shares, for SUPIR and SeedVR2) are installed.
     pub ready: bool,
     /// True for the one model Refine starts on for this machine: SeedVR2 3B where the NVIDIA

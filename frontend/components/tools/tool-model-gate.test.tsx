@@ -594,6 +594,11 @@ describe("ToolModelGate", () => {
         name: /Qwen3\.5 9B.*9\.08 GB download · needs about 12 GB of GPU memory/,
       })
     ).toBeTruthy()
+    // Its license, named as a link (Apache-2.0: open, so no badge).
+    expect(
+      screen.getByRole("button", { name: "Open the Apache-2.0 license" })
+    ).toBeTruthy()
+    expect(screen.queryByText("Non-commercial")).toBeNull()
     await user.click(screen.getByRole("button", { name: /^Install$/i }))
     expect(beginPromptToolsInstall).toHaveBeenCalledWith("qwen3.5-9b")
   })
@@ -787,6 +792,10 @@ describe("ToolModelGate model picker", () => {
     // The 9B is a bigger model than this card suits: said before it is installed.
     expect(
       screen.getByText("May be slow or run out of memory on 8 GB.")
+    ).toBeTruthy()
+    // The model to install names its license too.
+    expect(
+      screen.getByRole("button", { name: "Open the Apache-2.0 license" })
     ).toBeTruthy()
     await user.click(screen.getByRole("button", { name: "Install Qwen3.5 9B" }))
     expect(beginPromptToolsInstall).toHaveBeenCalledWith("qwen3.5-9b")

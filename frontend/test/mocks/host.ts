@@ -64,6 +64,12 @@ function defaultImpls() {
     setSetting: async () => {},
     setProviderToken: async () => "verified" as const,
     checkHfAccess: async (urls: string[]) => urls.map(() => "unknown" as const),
+    getImageCheckLicense: async () => ({
+      name: "Apache-2.0",
+      url: "https://www.apache.org/licenses/LICENSE-2.0",
+      commercialUse: "yes" as const,
+      terms: "Free for any use, including commercial.",
+    }),
     clearProviderToken: async () => {},
     providerTokenStatus: async () => ({
       huggingface: false,

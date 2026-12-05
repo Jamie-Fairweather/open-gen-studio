@@ -93,6 +93,20 @@ describe("SettingsAboutCard", () => {
     expect(openExternalUrl).toHaveBeenCalledWith(APP_LEGAL.githubUrl)
   })
 
+  it("lists the image safety check's model and its license from the host", async () => {
+    const user = userEvent.setup()
+    render(<SettingsAboutCard />)
+
+    const link = await screen.findByRole("button", {
+      name: "Open the Apache-2.0 license",
+    })
+    expect(screen.getByText(/image safety check uses Falconsai/)).toBeTruthy()
+    await user.click(link)
+    expect(openExternalUrl).toHaveBeenCalledWith(
+      "https://www.apache.org/licenses/LICENSE-2.0"
+    )
+  })
+
   it("shows Krea 2's license notice word for word, with a link to read more", async () => {
     const user = userEvent.setup()
     render(<SettingsAboutCard />)

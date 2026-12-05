@@ -18,8 +18,8 @@ use crate::model_uninstall::{self, Target};
 
 pub(crate) use catalog::{
     catalog_entry, entry_ready, ids_used, installed_entries, is_union_controlnet, pack_files,
-    segmentation_entry, segmentation_file, style_files, ModelFile, CLIP_VISION_MODELS_DIR,
-    IPADAPTER_MODELS_DIR, LORAS_DIR, STYLE_MODELS_DIR,
+    pending_acceptances, segmentation_entry, segmentation_file, style_files, ModelFile,
+    CLIP_VISION_MODELS_DIR, IPADAPTER_MODELS_DIR, LORAS_DIR, STYLE_MODELS_DIR,
 };
 pub use catalog::{
     http_files, list_control_models, style_entry_id, ControlModelInfo, SEGMENTATION_ENTRY_ID,

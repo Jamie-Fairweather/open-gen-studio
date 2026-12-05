@@ -3,6 +3,7 @@ import type {
   ComfyStatus,
   ComfyUpdateCheck,
   GpuInfo,
+  ModelLicense,
   ModelProvider,
   RuntimeInstall,
   RuntimePinsStatus,
@@ -81,6 +82,14 @@ export async function setProviderToken(
 export async function checkHfAccess(urls: string[]): Promise<HfAccess[]> {
   if (urls.length === 0) return []
   return commands.checkHfAccess(urls)
+}
+
+/**
+ * The license of the image safety check's classifier (it installs with Official
+ * Blueprints and is never picked anywhere, so Settings > About lists it).
+ */
+export async function getImageCheckLicense(): Promise<ModelLicense> {
+  return commands.getImageCheckLicense()
 }
 
 /** Forget a stored provider token via `clear_provider_token`. */

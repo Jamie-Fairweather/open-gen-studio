@@ -137,6 +137,7 @@ export {
   setSetting,
   setProviderToken,
   checkHfAccess,
+  getImageCheckLicense,
   clearProviderToken,
   providerTokenStatus,
   detectGpu,

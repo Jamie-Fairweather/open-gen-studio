@@ -2,6 +2,7 @@
 //! `CLIPLoader` loads from `models/text_encoders` for its `TextGenerateV2` node, which model
 //! suits this PC's GPU, and which installed one a run uses.
 
+use crate::catalog_license::{CatalogLicense, APACHE_2_0};
 use crate::model_assets::{InstalledModels, KnownFile};
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -139,6 +140,18 @@ impl PromptToolsModelId {
         )
     }
 
+    /// Its license: Apache-2.0 on Qwen's own card (Comfy-Org's copy keeps it), linked to the
+    /// LICENSE file in Qwen's repo at the commit it was read from.
+    pub(crate) fn license(self) -> CatalogLicense {
+        CatalogLicense {
+            url: match self {
+                Self::Qwen9B => "https://huggingface.co/Qwen/Qwen3.5-9B/blob/c202236235762e1c871ad0ccb60c8ee5ba337b9a/LICENSE",
+                Self::Qwen4B => "https://huggingface.co/Qwen/Qwen3.5-4B/blob/851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a/LICENSE",
+            },
+            ..APACHE_2_0
+        }
+    }
+
     /// Its one file, as the install ledger and uninstall know it.
     pub(crate) fn known_file(self) -> KnownFile {
         KnownFile {
@@ -263,6 +276,31 @@ mod tests {
         }
         // The two rows are two files: installed side by side, removed one at a time.
         assert_ne!(Qwen9B.rel_path(), Qwen4B.rel_path());
+    }
+
+    #[test]
+    fn each_model_states_its_apache_license_on_qwens_own_card() {
+        for model in PromptToolsModelId::ALL {
+            let license = model.license().to_license();
+            crate::catalog_license::check_license(&license).unwrap();
+            assert_eq!(license.name, "Apache-2.0");
+            assert_eq!(
+                license.commercial_use,
+                crate::blueprints::CommercialUse::Yes
+            );
+            let repo = match model {
+                Qwen9B => "Qwen/Qwen3.5-9B",
+                Qwen4B => "Qwen/Qwen3.5-4B",
+            };
+            assert!(
+                license
+                    .url
+                    .starts_with(&format!("https://huggingface.co/{repo}/blob/")),
+                "{}",
+                license.url
+            );
+            assert!(license.url.ends_with("/LICENSE"), "{}", license.url);
+        }
     }
 
     #[test]

@@ -1,7 +1,7 @@
 {
   "id": "qwen-edit-lightning",
   "name": "Qwen Image Edit Lightning",
-  "description": "For Qwen Image Edit 2511 only: edits in 4 steps instead of 40, with results close to the full model. Set Steps to 4 and CFG to 1. lightx2v's 4-step Lightning LoRA (Apache-2.0).",
+  "description": "For Qwen Image Edit 2511 only: edits in 4 steps instead of 40, with results close to the full model. Set Steps to 4 and CFG to 1. lightx2v's 4-step Lightning LoRA.",
   "triggerWords": [],
   "defaultStrength": 1,
   "strengthMin": 0,
@@ -12,7 +12,13 @@
       "filename": "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
       "path": "loras",
       "url": "https://huggingface.co/lightx2v/Qwen-Image-Edit-2511-Lightning/resolve/107d238d68b8387e32843d0b4a2e24ceb0d3ad86/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
-      "sha256": "22226e8d05d354bb356627d428809f5afd7819399b077238a2b70a82883a904f"
+      "sha256": "22226e8d05d354bb356627d428809f5afd7819399b077238a2b70a82883a904f",
+      "license": {
+        "name": "Apache-2.0",
+        "url": "https://huggingface.co/lightx2v/Qwen-Image-Edit-2511-Lightning",
+        "commercialUse": "yes",
+        "terms": "Free for any use, including commercial."
+      }
     }
   ]
 }

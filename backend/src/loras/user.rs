@@ -424,7 +424,17 @@ mod tests {
             url: url.into(),
             sha256: None,
             trigger_words: vec!["word".into()],
+            license: None,
         }
+    }
+
+    #[test]
+    fn a_saved_mine_variant_never_keeps_a_license() {
+        let mut v = civitai_variant("flux", "https://example.com/a.safetensors", "a.safetensors");
+        v.license = Some(crate::catalog_license::APACHE_2_0.to_license());
+        let saved = variant_json(&v);
+        assert!(saved.get("license").is_none(), "{saved}");
+        assert_eq!(saved["filename"], "a.safetensors");
     }
 
     fn pinned(download_url: &str, filename: Option<&str>) -> ResolvedModelUrl {

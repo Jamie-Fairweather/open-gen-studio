@@ -2,6 +2,7 @@
 
 import { ClipboardPasteIcon, ImagePlusIcon, XIcon } from "lucide-react"
 import { useEffect, useRef, type ChangeEvent, type ClipboardEvent } from "react"
+import { LicenseNote } from "@/components/catalog/license-info"
 import { Button } from "@/components/ui/button"
 import {
   Frame,
@@ -309,6 +310,8 @@ export function StyleReferenceControls({
                     ? `${STYLE_REFERENCE_LABEL[style]} needs its models before you Generate.`
                     : `Runs ${STYLE_REFERENCE_LABEL[style]}.`}
               </p>
+              {/* Not installed: its Download row shows the license instead. */}
+              {models?.ready ? <LicenseNote license={models.license} /> : null}
               {models ? (
                 <ControlModelDownloads
                   models={[models]}

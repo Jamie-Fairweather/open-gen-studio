@@ -4,7 +4,7 @@ import {
   catalogGatePatch,
   CLOSED_INSTALL_GATE,
   collectGatedRepos,
-  gatedReposFromUrls,
+  gatedReposFromAcceptance,
   notifyUninstallSummary,
   parseAcceptedRepos,
   planCatalogInstall,
@@ -226,10 +226,10 @@ export const createSettingsSlice: StateCreator<
       }
     }
     const listed = get().controlModelsCatalog ?? (await listControlModels())
-    const gatedUrls = listed.find((m) => m.id === row.id)?.gatedUrls ?? []
+    const acceptance = listed.find((m) => m.id === row.id)?.acceptance ?? []
     return {
-      controlModel: { gatedUrls },
-      collectGatedRepos: async () => gatedReposFromUrls(gatedUrls),
+      controlModel: { acceptance },
+      collectGatedRepos: async () => gatedReposFromAcceptance(acceptance),
     }
   }
 

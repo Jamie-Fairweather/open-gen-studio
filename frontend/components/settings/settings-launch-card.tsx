@@ -15,7 +15,8 @@ import type { ComfyLaunchState, GpuAdapter, LaunchOptions } from "@/lib/host"
 type CudaDeviceItem = { value: number | null; label: string }
 
 /**
- * NVIDIA cards ComfyUI can be pinned to, in `--cuda-device` order (their `nvidia-smi` index).
+ * NVIDIA cards ComfyUI can be pinned to, in `--cuda-device` order (PCI bus order, which is
+ * normally also their `nvidia-smi` index).
  * Cards without an index (AMD, Intel, or nvidia-smi didn't answer) can't be picked.
  */
 export function cudaCards(adapters: readonly GpuAdapter[]): GpuAdapter[] {

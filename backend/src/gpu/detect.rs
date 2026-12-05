@@ -34,10 +34,15 @@ pub fn detected_cuda_cards() -> CudaCards {
 }
 
 /// The NVIDIA cards among `adapters` that `--cuda-device` can name, and the primary one.
+///
+/// A primary card too old for ComfyUI's builds ([`unsupported_reason`]) is not named: forcing
+/// ComfyUI onto it would break every job, while ComfyUI's own pick can still be a usable card.
 pub fn cuda_cards(adapters: &[GpuAdapter]) -> CudaCards {
     CudaCards {
         indexes: adapters.iter().filter_map(|a| a.cuda_index).collect(),
-        primary: primary_adapter(adapters, GpuVendor::Nvidia).and_then(|a| a.cuda_index),
+        primary: primary_adapter(adapters, GpuVendor::Nvidia)
+            .filter(|a| unsupported_reason(a).is_none())
+            .and_then(|a| a.cuda_index),
     }
 }
 
@@ -883,6 +888,14 @@ mod tests {
         assert_eq!(cards.indexes, [0]);
         assert_eq!(cards.primary, None);
         assert_eq!(cuda_cards(&[]), CudaCards::default());
+
+        // The biggest card is too old for ComfyUI (Kepler): don't force ComfyUI onto it.
+        let cards = cuda_cards(&[
+            with_index(smi("Tesla K80", "24576 MiB", "3.7"), 0),
+            with_index(smi("RTX 3060", "12288 MiB", "8.6"), 1),
+        ]);
+        assert_eq!(cards.indexes, [0, 1]);
+        assert_eq!(cards.primary, None);
     }
 
     #[test]

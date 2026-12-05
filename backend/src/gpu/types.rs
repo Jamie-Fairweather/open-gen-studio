@@ -155,7 +155,8 @@ pub struct CudaCards {
     /// NVIDIA card has one (none fitted, or `nvidia-smi` didn't answer).
     pub indexes: Vec<u32>,
     /// The index of the primary NVIDIA card (the one with the most VRAM): the card the app's
-    /// VRAM numbers and model advice describe. `None` when it has no index.
+    /// VRAM numbers and model advice describe. `None` when it has no index or is too old for
+    /// ComfyUI's builds.
     pub primary: Option<u32>,
 }
 

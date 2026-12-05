@@ -1,19 +1,24 @@
 import type {
+  ImageSetModeId,
   PromptFormatId,
   PromptTargetId,
   StructuredFields,
 } from "@/lib/prompt-tools"
 
 /**
- * Image-to-prompt fields written to the tools session file. No preview URL: it is made
- * from `imagePath` on restore, so nothing saved names the data folder.
+ * Image-to-prompt fields written to the tools session file. No preview URLs: they are
+ * made from `imagePaths` when shown, so nothing saved names the data folder.
  */
 export type PersistedImageToPrompt = {
   /**
-   * The host stores this relative to the data folder (`db::settings`) and returns it
-   * whole, so it survives a data-folder move. Keep the field name in step with Rust.
+   * The images, in order, uploads left out (they are deleted at launch). The host stores
+   * each relative to the data folder (`db::settings`) and returns them whole, so they
+   * survive a data-folder move. Keep the field name in step with Rust. Sessions from
+   * older builds saved one `imagePath`, read as a list of one.
    */
-  imagePath: string | null
+  imagePaths: string[]
+  /** What to write from several images; "common" when a session from an older build has none. */
+  imageMode: ImageSetModeId
   format: PromptFormatId
   target: PromptTargetId
   result: string
@@ -56,8 +61,8 @@ export type ToolsSessionV1 = {
 /** Live store slice `serializeToolsSession` reads (same fields, not versioned). */
 export type ToolsSessionSource = {
   imageToPrompt: {
-    imagePath: string | null
-    previewUrl: string | null
+    imagePaths: string[]
+    imageMode: ImageSetModeId
     format: PromptFormatId
     target: PromptTargetId
     result: string

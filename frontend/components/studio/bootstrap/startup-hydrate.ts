@@ -2,7 +2,6 @@ import type { AppRouterInstance } from "next/dist/shared/lib/app-router-context.
 import {
   comfyuiStatus,
   detectGpu,
-  gallerySrc,
   getBlueprint,
   listBlueprints,
   listDownloads,
@@ -107,11 +106,9 @@ function restoreSessionFields(s: Store, session: StudioSession) {
   // The size was saved already fitted to it (and to its outpaint).
   if (session.startImage)
     s.setStartImage({ ...session.startImage, fitted: true })
-  const { imagePath } = session.imageToPrompt
   s.setImageToPrompt((prev) => ({
     ...prev,
     ...session.imageToPrompt,
-    previewUrl: imagePath ? gallerySrc(imagePath) : null,
     busy: false,
     cancelling: false,
     status: null,

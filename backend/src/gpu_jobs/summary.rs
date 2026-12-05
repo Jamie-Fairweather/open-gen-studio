@@ -95,7 +95,8 @@ fn upscale_meta(request: &UpscaleRequest) -> Option<String> {
 /// "Image to Prompt" / "Prompt Enhancer" from a Prompt Tools job's params.
 pub(super) fn prompt_tools_label(params_json: &str) -> &'static str {
     if let Ok(v) = serde_json::from_str::<serde_json::Value>(params_json) {
-        if v.get("imagePath").is_some() {
+        // An Image to Prompt job has a `mode` too (for several images): check images first.
+        if v.get("imagePaths").is_some() || v.get("imagePath").is_some() {
             return "Image to Prompt";
         }
         if v.get("prompt").is_some() || v.get("mode").is_some() {
@@ -103,6 +104,31 @@ pub(super) fn prompt_tools_label(params_json: &str) -> &'static str {
         }
     }
     "Prompt Tools"
+}
+
+/// The images a Prompt Tools job's params name: an Image to Prompt job's `imagePaths`, or
+/// the one `imagePath` of a job an older build queued. Empty for an enhance.
+fn tool_image_paths(v: &Value) -> Vec<&str> {
+    let paths: Vec<&str> = match v.get("imagePaths").and_then(Value::as_array) {
+        Some(list) => list.iter().filter_map(Value::as_str).collect(),
+        None => v
+            .get("imagePath")
+            .and_then(Value::as_str)
+            .into_iter()
+            .collect(),
+    };
+    paths.into_iter().filter(|p| !p.is_empty()).collect()
+}
+
+/// The settings a Prompt Tools job shows: its format, then its mode (an enhance's, or the
+/// mode an Image to Prompt set ran in; a single image ignores its mode, so none is shown).
+fn tool_settings(v: &Value, images: &[&str]) -> Vec<String> {
+    let text = |key: &str| v.get(key).and_then(Value::as_str).filter(|s| !s.is_empty());
+    let mut parts: Vec<String> = text("format").into_iter().map(str::to_string).collect();
+    if images.len() != 1 {
+        parts.extend(text("mode").map(str::to_string));
+    }
+    parts
 }
 
 fn truncate_prompt(s: &str, max: usize) -> String {
@@ -237,24 +263,18 @@ pub(super) fn summarize_params(
         .and_then(|p| p.as_str())
         .filter(|s| !s.trim().is_empty())
         .map(|s| truncate_prompt(s, 160));
-    let format = v.get("format").and_then(|x| x.as_str());
-    let mode = v.get("mode").and_then(|x| x.as_str());
-    let image = v.get("imagePath").and_then(|x| x.as_str()).map(|p| {
-        std::path::Path::new(p)
+    let images = tool_image_paths(&v);
+    let mut parts = tool_settings(&v, &images);
+    // The first image's file name; a set says how many more it reads.
+    if let Some(first) = images.first() {
+        let name = std::path::Path::new(first)
             .file_name()
             .and_then(|n| n.to_str())
-            .unwrap_or(p)
-            .to_string()
-    });
-    let mut parts = Vec::new();
-    if let Some(f) = format {
-        parts.push(f.to_string());
-    }
-    if let Some(m) = mode {
-        parts.push(m.to_string());
-    }
-    if let Some(img) = image {
-        parts.push(img);
+            .unwrap_or(first);
+        parts.push(match images.len() {
+            1 => name.to_string(),
+            n => format!("{name} +{}", n - 1),
+        });
     }
     (prompt, meta_line(parts))
 }
@@ -404,9 +424,9 @@ fn prompt_tools_history(params_json: &str) -> JobHistorySummary {
     }
     let result = v.get("result");
     let output_prompt = text(result.and_then(|r| r.get("prompt"))).map(str::to_string);
-    let input_image_path = text(v.get("imagePath"))
-        .filter(|p| !p.is_empty())
-        .map(str::to_string);
+    let images = tool_image_paths(&v);
+    // A set shows its first image, and says how many it read.
+    let input_image_path = images.first().map(|p| (*p).to_string());
     let idea = text(v.get("prompt"));
     let is_enhance = idea.is_some()
         && input_image_path.is_none()
@@ -420,12 +440,10 @@ fn prompt_tools_history(params_json: &str) -> JobHistorySummary {
     } else {
         output_prompt.clone()
     };
-    let parts = [text(v.get("format")), text(v.get("mode"))]
-        .into_iter()
-        .flatten()
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .collect();
+    let mut parts = tool_settings(&v, &images);
+    if images.len() > 1 {
+        parts.push(format!("{} images", images.len()));
+    }
     JobHistorySummary {
         prompt,
         input_prompt,
@@ -600,6 +618,36 @@ mod tests {
             "Prompt Enhancer"
         );
         assert_eq!(prompt_tools_label("not json"), "Prompt Tools");
+    }
+
+    #[test]
+    fn an_image_to_prompt_set_is_named_and_summed_up() {
+        // It has a `mode`, like an enhance, but names images: Image to Prompt.
+        let set = r#"{"imagePaths":["C:/tmp/a.png","C:/tmp/b.png","C:/tmp/c.png"],"format":"general","mode":"difference","result":{"prompt":"- Image 1 is a photo"}}"#;
+        assert_eq!(prompt_tools_label(set), "Image to Prompt");
+        assert_eq!(
+            summarize_params(JobKind::PromptTools, set).1.as_deref(),
+            Some("general · difference · a.png +2")
+        );
+        let summary = tool(set);
+        assert!(!summary.is_enhance);
+        assert_eq!(summary.input_image_path.as_deref(), Some("C:/tmp/a.png"));
+        assert_eq!(
+            summary.meta_line.as_deref(),
+            Some("general · difference · 3 images")
+        );
+        assert_eq!(
+            summary.output_prompt.as_deref(),
+            Some("- Image 1 is a photo")
+        );
+        // A list of one image ignores its mode, so none is shown.
+        let one = r#"{"imagePaths":["C:/tmp/a.png"],"format":"json","mode":"common"}"#;
+        assert_eq!(prompt_tools_label(one), "Image to Prompt");
+        assert_eq!(
+            summarize_params(JobKind::PromptTools, one).1.as_deref(),
+            Some("json · a.png")
+        );
+        assert_eq!(tool(one).meta_line.as_deref(), Some("json"));
     }
 
     fn image(metadata_json: &str) -> GalleryItem {

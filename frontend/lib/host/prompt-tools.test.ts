@@ -32,16 +32,17 @@ describe("prompt-tools host calls", () => {
 
   it("Image to Prompt sends no arch as null", async () => {
     const args = {
-      imagePath: "/a.png",
+      imagePaths: ["/a.png"],
       format: "general",
       target: "auto",
-    } as const
+    }
     await runImageToPrompt(args)
     expect(commands.runImageToPrompt).toHaveBeenLastCalledWith({
       ...args,
       arch: null,
       model: null,
       thinking: false,
+      mode: "common",
     })
     await runImageToPrompt({ ...args, arch: "flux" })
     expect(commands.runImageToPrompt).toHaveBeenLastCalledWith({
@@ -49,12 +50,28 @@ describe("prompt-tools host calls", () => {
       arch: "flux",
       model: null,
       thinking: false,
+      mode: "common",
     })
+  })
+
+  it("Image to Prompt sends its image list in order with the mode", async () => {
+    await runImageToPrompt({
+      imagePaths: ["/a.png", "/b.png", "/c.png"],
+      format: "general",
+      target: "auto",
+      mode: "difference",
+    })
+    expect(commands.runImageToPrompt).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        imagePaths: ["/a.png", "/b.png", "/c.png"],
+        mode: "difference",
+      })
+    )
   })
 
   it("sends the chosen model and thinking with a run", async () => {
     await runImageToPrompt({
-      imagePath: "/a.png",
+      imagePaths: ["/a.png"],
       format: "json",
       target: "auto",
       model: "qwen3.5-9b",

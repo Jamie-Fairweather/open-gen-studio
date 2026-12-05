@@ -469,9 +469,11 @@ export const commands = {
   discardTempToolImage: (path: string) =>
     __TAURI_INVOKE<null>("discard_temp_tool_image", { path }),
   /**
-   *  Queue image→prompt utility job; returns job immediately; result via jobs://progress.
+   *  Queue image→prompt utility job on `args.image_paths` (one to
+   *  `IMAGE_TO_PROMPT_MAX_IMAGES` images, read together in `args.mode` when there are
+   *  several); returns job immediately; result via jobs://progress.
    *  The job names the model it runs: `args.model`, or the active one. Refused in plain words
-   *  when that model, or any, isn't installed.
+   *  when there are no images or too many, or when that model, or any, isn't installed.
    */
   runImageToPrompt: (args: RunImageToPromptArgs) =>
     __TAURI_INVOKE<Job>("run_image_to_prompt", { args }),
@@ -1550,6 +1552,15 @@ export type HfAccess =
    */
   | "unknown"
 
+/**  What Image to Prompt writes from several images. A run with one image ignores it. */
+export type ImageSetMode =
+  /**  One prompt for the look the images share ("Common style"). */
+  | "common"
+  /**  One prompt per image, in order ("Describe each"). */
+  | "each"
+  /**  A list of what differs between them ("What's different"). */
+  | "difference"
+
 /**
  *  What the Studio sends as `values.img2img` to start a generate from an image ("Vary"), or
  *  to edit one ("Edit", with [`Img2ImgRequest::edit`] set).
@@ -2219,7 +2230,11 @@ export type ResolvedModelUrl = {
 }
 
 export type RunImageToPromptArgs = {
-  imagePath: string
+  /**
+   *  The images to read, in order: one to [`IMAGE_TO_PROMPT_MAX_IMAGES`]. A job an older
+   *  build queued names one `imagePath` instead ([`Self::parse`] reads it as a list of one).
+   */
+  imagePaths: string[]
   format: string
   target: string
   arch: string | null
@@ -2230,6 +2245,11 @@ export type RunImageToPromptArgs = {
   model?: PromptToolsModelId | null
   /**  Let the model reason before it answers (slower). Off by default. */
   thinking?: boolean
+  /**
+   *  What to write when there are several images; ignored for one. Jobs older builds
+   *  queued have none: [`ImageSetMode::Common`].
+   */
+  mode?: ImageSetMode
 }
 
 export type RunPromptEnhanceArgs = {
@@ -3569,6 +3589,9 @@ export const STYLE_STRENGTH_DEFAULT = 0.6
 
 /** Longest phrase Select by name sends, in characters - generated from `recipe::segment::QUERY_MAX_CHARS`. */
 export const SELECT_QUERY_MAX_CHARS = 200
+
+/** Most images one Image to Prompt run reads - generated from `prompt_tools::IMAGE_TO_PROMPT_MAX_IMAGES`. */
+export const IMAGE_TO_PROMPT_MAX_IMAGES = 6
 
 /** Structured / JSON Image-to-Prompt sections - generated from `IMAGE_TO_PROMPT_SECTIONS`. */
 export const IMAGE_TO_PROMPT_SECTIONS = [

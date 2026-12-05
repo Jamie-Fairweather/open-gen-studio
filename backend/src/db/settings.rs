@@ -84,12 +84,14 @@ impl SettingKey {
     }
 }
 
-/// The paths in the Studio session (JSON pointers): the image Image-to-Prompt last had open
-/// (`imageToPrompt.imagePath`, written by `frontend/lib/tools-session/persist.ts`), and the
-/// Vary start image and its inpaint mask (`startImage.path`, `startImage.maskPath`, written
-/// by `frontend/lib/blueprint-session/image-persist.ts`).
+/// The paths in the Studio session (JSON pointers): the images Image-to-Prompt last had
+/// open (the list `imageToPrompt.imagePaths`, written by
+/// `frontend/lib/tools-session/persist.ts`; older builds saved one `imageToPrompt.imagePath`),
+/// and the Vary start image and its inpaint mask (`startImage.path`, `startImage.maskPath`,
+/// written by `frontend/lib/blueprint-session/image-persist.ts`).
 const STUDIO_SESSION_PATH_FIELDS: &[&str] = &[
     "/imageToPrompt/imagePath",
+    "/imageToPrompt/imagePaths",
     "/startImage/path",
     "/startImage/maskPath",
 ];
@@ -104,14 +106,20 @@ pub(super) fn setting_path_fields(key: &str) -> &'static [&'static str] {
     }
 }
 
-/// The paths set in a Studio session's JSON (`session`), skipping empty and missing ones.
+/// The paths set in a Studio session's JSON (`session`), each of a list's in order,
+/// skipping empty and missing ones.
 fn session_paths_in(session: &str) -> Vec<String> {
     let Ok(json) = serde_json::from_str::<serde_json::Value>(session) else {
         return Vec::new();
     };
     STUDIO_SESSION_PATH_FIELDS
         .iter()
-        .filter_map(|field| json.pointer(field)?.as_str())
+        .filter_map(|field| json.pointer(field))
+        .flat_map(|value| match value {
+            serde_json::Value::Array(items) => items.iter().collect::<Vec<_>>(),
+            one => vec![one],
+        })
+        .filter_map(serde_json::Value::as_str)
         .filter(|p| !p.trim().is_empty())
         .map(str::to_string)
         .collect()
@@ -219,9 +227,25 @@ mod tests {
             "[]",
             r#"{"startImage":null}"#,
             r#"{"startImage":{"path":7}}"#,
+            r#"{"imageToPrompt":{"imagePaths":[7, "", null]}}"#,
         ] {
             assert!(session_paths_in(junk).is_empty(), "{junk}");
         }
+    }
+
+    #[test]
+    fn every_image_to_prompt_image_in_a_session_is_a_path() {
+        let session = serde_json::json!({
+            "imageToPrompt": { "imagePaths": ["C:/lib/a.png", "C:/lib/b.png"] },
+            "startImage": { "path": "C:/lib/s.png" },
+        });
+        assert_eq!(
+            session_paths_in(&session.to_string()),
+            vec!["C:/lib/a.png", "C:/lib/b.png", "C:/lib/s.png"]
+        );
+        // A session an older build saved names one image.
+        let old = serde_json::json!({ "imageToPrompt": { "imagePath": "C:/lib/a.png" } });
+        assert_eq!(session_paths_in(&old.to_string()), vec!["C:/lib/a.png"]);
     }
 
     #[test]

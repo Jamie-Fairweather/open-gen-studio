@@ -1,10 +1,72 @@
 /** Shared Format × Target helpers for Prompt Tools UI. */
 
 import {
+  IMAGE_TO_PROMPT_MAX_IMAGES,
   IMAGE_TO_PROMPT_SECTIONS,
+  type ImageSetMode,
   type PromptFormat,
   type PromptTarget,
 } from "@/lib/generated/bindings"
+
+export { IMAGE_TO_PROMPT_MAX_IMAGES }
+
+/** What Image to Prompt writes from several images — the IPC `ImageSetMode` enum. */
+export type ImageSetModeId = ImageSetMode
+
+/**
+ * The mode chips shown once Image to Prompt has more than one image. Each has its own
+ * instructions on the host; a single image ignores the mode.
+ */
+export const IMAGE_SET_MODES: {
+  id: ImageSetModeId
+  label: string
+  hint: string
+}[] = [
+  {
+    id: "common",
+    label: "Common style",
+    hint: "One prompt for the look they share.",
+  },
+  {
+    id: "each",
+    label: "Describe each",
+    hint: "One prompt per image, in order.",
+  },
+  {
+    id: "difference",
+    label: "What's different",
+    hint: "A list of what changes between them.",
+  },
+]
+
+/** Parse a saved mode, falling back to "Common style" for anything unknown. */
+export function parseImageSetMode(v: unknown): ImageSetModeId {
+  return v === "each" || v === "difference" ? v : "common"
+}
+
+/**
+ * Add `incoming` images to Image to Prompt's `current` list, in order: images already in
+ * it are skipped, and anything past `IMAGE_TO_PROMPT_MAX_IMAGES` is left out (`overflow`)
+ * so the caller can let go of those uploads and say so.
+ */
+export function addImagePaths(
+  current: readonly string[],
+  incoming: readonly string[]
+): { paths: string[]; added: string[]; overflow: string[] } {
+  const paths = [...current]
+  const added: string[] = []
+  const overflow: string[] = []
+  for (const path of incoming) {
+    if (paths.includes(path)) continue
+    if (paths.length >= IMAGE_TO_PROMPT_MAX_IMAGES) {
+      overflow.push(path)
+      continue
+    }
+    paths.push(path)
+    added.push(path)
+  }
+  return { paths, added, overflow }
+}
 
 /**
  * True for an Image to Prompt upload (`{library}/prompt-tools/upload_*`): a copy the host
@@ -184,13 +246,18 @@ export function parseStructuredPrompt(text: string): StructuredFields | null {
 
 /**
  * Section editors for an Image-to-Prompt result, or null to edit the raw text.
- * Only Structured and JSON ask for sections; Graphic design is one prose prompt.
+ * Only Structured and JSON ask for sections; Graphic design is one prose prompt. A run on
+ * several images has one set of sections only for "Common style": "Describe each" writes
+ * one per image and "What's different" a list, so those are edited as text.
  */
 export function imageToPromptFields(
   text: string,
-  format: PromptFormatId
+  format: PromptFormatId,
+  imageCount = 1,
+  mode: ImageSetModeId = "common"
 ): StructuredFields | null {
   if (format !== "structured" && format !== "json") return null
+  if (imageCount > 1 && mode !== "common") return null
   return parseStructuredPrompt(text)
 }
 

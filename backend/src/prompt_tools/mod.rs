@@ -27,8 +27,9 @@ pub use legacy::{uninstall_legacy, LEGACY_NAME, LEGACY_PROVIDER_ID};
 pub use models::PromptToolsModelId;
 pub use run::{run_image_to_prompt, run_prompt_enhance};
 pub use sections::typescript_sections_const;
+pub(crate) use types::check_image_count;
 pub use types::{
     PromptFormat, PromptTarget, PromptToolsModels, PromptToolsOutput, PromptToolsResult,
-    RunImageToPromptArgs, RunPromptEnhanceArgs,
+    RunImageToPromptArgs, RunPromptEnhanceArgs, IMAGE_TO_PROMPT_MAX_IMAGES,
 };
 pub use uninstall::uninstall;

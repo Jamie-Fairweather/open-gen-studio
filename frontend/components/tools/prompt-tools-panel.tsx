@@ -50,6 +50,7 @@ export function PromptToolsPanel({
   resultTitle,
   emptyText,
   hasResult,
+  showTarget = true,
   children,
 }: {
   tool: ToolKey
@@ -64,6 +65,8 @@ export function PromptToolsPanel({
   emptyText: string
   /** Whether there is a result to edit; defaults to non-blank result text. */
   hasResult?: boolean
+  /** Show the Target chips; off when the tool's current ask doesn't use a target. */
+  showTarget?: boolean
   /** The result editor. */
   children: ReactNode
 }) {
@@ -96,13 +99,17 @@ export function PromptToolsPanel({
         <ToolSurface>
           <div className="flex flex-col gap-4 p-4">
             {controls}
-            <ToolChipRow
-              label="Target"
-              options={promptTargetOptions(activeArch && archLabel(activeArch))}
-              value={target}
-              onChange={(v) => patch({ target: v })}
-              disabled={busy}
-            />
+            {showTarget ? (
+              <ToolChipRow
+                label="Target"
+                options={promptTargetOptions(
+                  activeArch && archLabel(activeArch)
+                )}
+                value={target}
+                onChange={(v) => patch({ target: v })}
+                disabled={busy}
+              />
+            ) : null}
             <ThinkFirstSwitch
               checked={thinking}
               disabled={busy}

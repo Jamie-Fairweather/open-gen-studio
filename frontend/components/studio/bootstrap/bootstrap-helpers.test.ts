@@ -281,7 +281,8 @@ describe("applyLoadedBlueprintDetail", () => {
       editMode: false,
       toolsPath: null,
       imageToPrompt: {
-        imagePath: null,
+        imagePaths: [],
+        imageMode: "common",
         format: "general",
         target: "auto",
         result: "",
@@ -513,7 +514,8 @@ describe("applyLoadedBlueprintDetail", () => {
       editMode: false,
       toolsPath: null,
       imageToPrompt: {
-        imagePath: null,
+        imagePaths: [],
+        imageMode: "common",
         format: "general",
         target: "auto",
         result: "",

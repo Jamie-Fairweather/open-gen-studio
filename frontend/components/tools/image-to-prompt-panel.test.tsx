@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { emptyStructuredFields } from "@/lib/prompt-tools"
+import {
+  emptyStructuredFields,
+  IMAGE_TO_PROMPT_MAX_IMAGES,
+} from "@/lib/prompt-tools"
 
 const isTauri = vi.fn(() => true)
 const saveTempToolImage = vi.fn(async () => "/tmp/x.png")
@@ -66,6 +69,7 @@ vi.mock(
 
 import { useStudioStore } from "@/components/studio/store"
 import { NO_GALLERY_PAGING } from "@/lib/gallery-pages"
+import { expectNoAxeViolations } from "@/test/axe"
 import { ImageToPromptPanel } from "./image-to-prompt-panel"
 
 describe("ImageToPromptPanel", () => {
@@ -103,8 +107,8 @@ describe("ImageToPromptPanel", () => {
       ],
       imageToPrompt: {
         ...tip,
-        imagePath: null,
-        previewUrl: null,
+        imagePaths: [],
+        imageMode: "common",
         format: "general",
         target: "auto",
         result: "",
@@ -125,7 +129,7 @@ describe("ImageToPromptPanel", () => {
     useStudioStore.getState().setToolsHandoff({ imagePath: "/handoff.png" })
   })
 
-  it("lets go of an upload when it is replaced or cleared, and refuses other types", async () => {
+  it("adds each upload, lets go of one when it is removed, and refuses other types", async () => {
     useStudioStore.getState().setToolsHandoff(null)
     render(<ImageToPromptPanel />)
     await waitFor(() => expect(screen.getByText(/Drop, paste/)).toBeTruthy())
@@ -137,27 +141,32 @@ describe("ImageToPromptPanel", () => {
     saveTempToolImage.mockResolvedValueOnce("C:/lib/prompt-tools/upload_1.png")
     await userEvent.upload(input, png)
     await waitFor(() =>
-      expect(useStudioStore.getState().imageToPrompt.imagePath).toBe(
-        "C:/lib/prompt-tools/upload_1.png"
-      )
+      expect(useStudioStore.getState().imageToPrompt.imagePaths).toEqual([
+        "C:/lib/prompt-tools/upload_1.png",
+      ])
     )
-    expect(discardTempToolImage).not.toHaveBeenCalled()
 
-    // A new upload replaces it: the old copy is deleted.
+    // A second upload joins the first; nothing is deleted.
     saveTempToolImage.mockResolvedValueOnce("C:/lib/prompt-tools/upload_2.png")
     await userEvent.upload(input, png)
     await waitFor(() =>
-      expect(discardTempToolImage).toHaveBeenCalledWith(
-        "C:/lib/prompt-tools/upload_1.png"
-      )
+      expect(useStudioStore.getState().imageToPrompt.imagePaths).toEqual([
+        "C:/lib/prompt-tools/upload_1.png",
+        "C:/lib/prompt-tools/upload_2.png",
+      ])
     )
+    expect(discardTempToolImage).not.toHaveBeenCalled()
 
-    await userEvent.click(screen.getByLabelText("Clear image"))
-    await waitFor(() =>
-      expect(discardTempToolImage).toHaveBeenCalledWith(
-        "C:/lib/prompt-tools/upload_2.png"
-      )
+    // Removing one deletes its copy and keeps the other.
+    await userEvent.click(screen.getByLabelText("Remove image 1"))
+    expect(discardTempToolImage).toHaveBeenCalledWith(
+      "C:/lib/prompt-tools/upload_1.png"
     )
+    await userEvent.click(screen.getByLabelText("Remove image"))
+    expect(discardTempToolImage).toHaveBeenCalledWith(
+      "C:/lib/prompt-tools/upload_2.png"
+    )
+    expect(useStudioStore.getState().imageToPrompt.imagePaths).toEqual([])
 
     // A GIF (or anything but PNG, JPEG and WebP) is refused before it is saved.
     saveTempToolImage.mockClear()
@@ -232,9 +241,9 @@ describe("ImageToPromptPanel", () => {
 
     render(<ImageToPromptPanel />)
     await waitFor(() =>
-      expect(useStudioStore.getState().imageToPrompt.imagePath).toBe(
-        "/handoff.png"
-      )
+      expect(useStudioStore.getState().imageToPrompt.imagePaths).toEqual([
+        "/handoff.png",
+      ])
     )
 
     // Paste reads the clipboard through the host; an empty clipboard says so.
@@ -251,13 +260,19 @@ describe("ImageToPromptPanel", () => {
       .getAllByRole("button")
       .filter((b) => b.querySelector("img"))
     expect(thumbs.length).toBeGreaterThan(0)
+    // A gallery image joins the hand-off image; the picker stays open for more.
     await user.click(thumbs[0]!)
+    expect(useStudioStore.getState().imageToPrompt.imagePaths).toEqual([
+      "/handoff.png",
+      "/img.png",
+    ])
+    expect(thumbs[0]).toHaveAttribute("aria-pressed", "true")
 
-    await user.click(screen.getByLabelText("Clear image"))
-    expect(useStudioStore.getState().imageToPrompt.imagePath).toBeNull()
+    await user.click(screen.getByLabelText("Remove image 2"))
+    await user.click(screen.getByLabelText("Remove image"))
+    expect(useStudioStore.getState().imageToPrompt.imagePaths).toEqual([])
 
-    useStudioStore.setState({ gallery: [] })
-    await user.click(screen.getByRole("button", { name: /Gallery/i }))
+    act(() => useStudioStore.setState({ gallery: [] }))
     expect(screen.getByText(/No gallery images yet/)).toBeTruthy()
 
     useStudioStore.setState({
@@ -305,8 +320,7 @@ describe("ImageToPromptPanel", () => {
       cancelImageToPromptTool: cancel,
       imageToPrompt: {
         ...useStudioStore.getState().imageToPrompt,
-        imagePath: "/x.png",
-        previewUrl: "asset:///x.png",
+        imagePaths: ["/x.png"],
         result: "out",
         busy: true,
         jobId: "job-tip",
@@ -324,7 +338,7 @@ describe("ImageToPromptPanel", () => {
         ...useStudioStore.getState().imageToPrompt,
         busy: false,
         result: "ready",
-        imagePath: "/x.png",
+        imagePaths: ["/x.png"],
       },
     })
     await waitFor(() =>
@@ -341,8 +355,7 @@ describe("ImageToPromptPanel", () => {
     useStudioStore.setState({
       imageToPrompt: {
         ...useStudioStore.getState().imageToPrompt,
-        imagePath: null,
-        previewUrl: null,
+        imagePaths: [],
         error: null,
       },
     })
@@ -364,8 +377,7 @@ describe("ImageToPromptPanel", () => {
       imageToPrompt: {
         ...useStudioStore.getState().imageToPrompt,
         error: null,
-        imagePath: null,
-        previewUrl: null,
+        imagePaths: [],
       },
     })
     await waitFor(() => expect(screen.getByText(/Drop, paste/)).toBeTruthy())
@@ -390,9 +402,9 @@ describe("ImageToPromptPanel", () => {
       dataTransfer: { files: [file] },
     })
     await waitFor(() =>
-      expect(useStudioStore.getState().imageToPrompt.imagePath).toBe(
-        "/tmp/ok.png"
-      )
+      expect(useStudioStore.getState().imageToPrompt.imagePaths).toEqual([
+        "/tmp/ok.png",
+      ])
     )
 
     const paste = new Event("paste", { bubbles: true, cancelable: true })
@@ -423,8 +435,7 @@ describe("ImageToPromptPanel", () => {
       ],
       imageToPrompt: {
         ...useStudioStore.getState().imageToPrompt,
-        imagePath: null,
-        previewUrl: null,
+        imagePaths: [],
         busy: false,
         error: null,
         target: "auto",
@@ -482,7 +493,7 @@ describe("ImageToPromptPanel", () => {
     pasteData(null)
     pasteData({ items: [{ type: "text/plain", getAsFile: () => null }] })
     expect(saveTempToolImage).not.toHaveBeenCalled()
-    expect(useStudioStore.getState().imageToPrompt.imagePath).toBeNull()
+    expect(useStudioStore.getState().imageToPrompt.imagePaths).toEqual([])
     expect(useStudioStore.getState().imageToPrompt.error).toBeNull()
   })
 
@@ -494,9 +505,9 @@ describe("ImageToPromptPanel", () => {
       .find((b) => b.querySelector('img[src="asset:///only-path.png"]'))
     expect(galleryBtn).toBeTruthy()
     await userEvent.click(galleryBtn!)
-    expect(useStudioStore.getState().imageToPrompt.imagePath).toBe(
-      "/only-path.png"
-    )
+    expect(useStudioStore.getState().imageToPrompt.imagePaths).toEqual([
+      "/only-path.png",
+    ])
   })
 
   it("structured results show every field, even an empty one", async () => {
@@ -537,8 +548,7 @@ describe("ImageToPromptPanel", () => {
     useStudioStore.setState({
       imageToPrompt: {
         ...useStudioStore.getState().imageToPrompt,
-        imagePath: "/running.png",
-        previewUrl: "asset:///running.png",
+        imagePaths: ["/running.png"],
         busy: true,
         jobId: "tip-run",
       },
@@ -550,9 +560,9 @@ describe("ImageToPromptPanel", () => {
         "C:/lib/prompt-tools/upload_late.png"
       )
     )
-    expect(useStudioStore.getState().imageToPrompt.imagePath).toBe(
-      "/running.png"
-    )
+    expect(useStudioStore.getState().imageToPrompt.imagePaths).toEqual([
+      "/running.png",
+    ])
 
     saveTempToolImage.mockClear()
     const dropZone = screen.getByTestId("image-drop-zone")
@@ -582,9 +592,9 @@ describe("ImageToPromptPanel", () => {
     expect(useStudioStore.getState().setImageToPromptImage("/other.png")).toBe(
       false
     )
-    expect(useStudioStore.getState().imageToPrompt.imagePath).toBe(
-      "/running.png"
-    )
+    expect(useStudioStore.getState().imageToPrompt.imagePaths).toEqual([
+      "/running.png",
+    ])
     expect(screen.getByRole("button", { name: /Paste/i })).toBeDisabled()
     expect(screen.getByRole("button", { name: /Upload/i })).toBeDisabled()
   })
@@ -596,9 +606,9 @@ describe("ImageToPromptPanel", () => {
     await waitFor(() => expect(screen.getByText(/Drop, paste/)).toBeTruthy())
     await userEvent.click(screen.getByRole("button", { name: /Paste/i }))
     await waitFor(() =>
-      expect(useStudioStore.getState().imageToPrompt.imagePath).toBe(
-        "C:/lib/prompt-tools/upload_p.png"
-      )
+      expect(useStudioStore.getState().imageToPrompt.imagePaths).toEqual([
+        "C:/lib/prompt-tools/upload_p.png",
+      ])
     )
     expect(saveTempToolImage).not.toHaveBeenCalled()
 
@@ -700,6 +710,210 @@ describe("ImageToPromptPanel", () => {
     await userEvent.click(screen.getByRole("button", { name: /Show more/i }))
     await waitFor(() => expect(tiles()).toHaveLength(60))
     expect(screen.queryByRole("button", { name: /Show more/i })).toBeNull()
+  })
+
+  it("takes several images at once from upload, drop and paste, in order", async () => {
+    const input = await renderEmptyPanel()
+    const file = (name: string) => new File(["x"], name, { type: "image/png" })
+    saveTempToolImage
+      .mockResolvedValueOnce("/up/upload_a.png")
+      .mockResolvedValueOnce("/up/upload_b.png")
+    await userEvent.upload(input, [file("a.png"), file("b.png")])
+    await waitFor(() =>
+      expect(useStudioStore.getState().imageToPrompt.imagePaths).toEqual([
+        "/up/upload_a.png",
+        "/up/upload_b.png",
+      ])
+    )
+    expect(input.multiple).toBe(true)
+
+    saveTempToolImage
+      .mockResolvedValueOnce("/up/upload_c.png")
+      .mockResolvedValueOnce("/up/upload_d.png")
+    fireEvent.drop(screen.getByTestId("image-drop-zone"), {
+      dataTransfer: { files: [file("c.png"), file("d.png")] },
+    })
+    await waitFor(() =>
+      expect(useStudioStore.getState().imageToPrompt.imagePaths).toHaveLength(4)
+    )
+
+    saveTempToolImage.mockResolvedValueOnce("/up/upload_e.png")
+    pasteData({
+      items: [
+        { type: "text/plain", getAsFile: () => null },
+        { type: "image/png", getAsFile: () => file("e.png") },
+      ],
+    })
+    await waitFor(() =>
+      expect(useStudioStore.getState().imageToPrompt.imagePaths).toEqual([
+        "/up/upload_a.png",
+        "/up/upload_b.png",
+        "/up/upload_c.png",
+        "/up/upload_d.png",
+        "/up/upload_e.png",
+      ])
+    )
+    expect(screen.getByText("5 of 6 images")).toBeInTheDocument()
+  })
+
+  it("saves only as many images as there is room for, and says the rest were left out", async () => {
+    const input = await renderEmptyPanel()
+    act(() => {
+      useStudioStore.getState().addImageToPromptImages(["/g/1.png", "/g/2.png"])
+    })
+    let n = 0
+    saveTempToolImage.mockImplementation(async () => `/up/upload_${++n}.png`)
+    const files = Array.from(
+      { length: 6 },
+      (_, i) => new File(["x"], `${i}.png`, { type: "image/png" })
+    )
+    await userEvent.upload(input, files)
+    await waitFor(() =>
+      expect(useStudioStore.getState().imageToPrompt.imagePaths).toHaveLength(
+        IMAGE_TO_PROMPT_MAX_IMAGES
+      )
+    )
+    // Four slots were free: only four were saved, so no upload is left behind.
+    expect(saveTempToolImage).toHaveBeenCalledTimes(4)
+    expect(useStudioStore.getState().imageToPrompt.error).toBe(
+      "Image to Prompt takes up to 6 images. The rest were left out."
+    )
+
+    // Full: nothing more is saved, Paste and Upload wait, and a drop says why.
+    saveTempToolImage.mockClear()
+    fireEvent.drop(screen.getByTestId("image-drop-zone"), {
+      dataTransfer: { files: [files[0]!] },
+    })
+    expect(saveTempToolImage).not.toHaveBeenCalled()
+    expect(useStudioStore.getState().imageToPrompt.error).toMatch(
+      /Remove one to add another/
+    )
+    expect(screen.getByRole("button", { name: /Paste/i })).toBeDisabled()
+    expect(screen.getByRole("button", { name: /Upload/i })).toBeDisabled()
+    fireEvent.dragEnter(screen.getByTestId("image-drop-zone"))
+    expect(screen.getByRole("status").textContent).toMatch(
+      /takes up to 6 images/
+    )
+  })
+
+  it("saves the usable files of a drop and names the one it refused", async () => {
+    await renderEmptyPanel()
+    saveTempToolImage.mockResolvedValueOnce("/up/upload_ok.png")
+    fireEvent.drop(screen.getByTestId("image-drop-zone"), {
+      dataTransfer: {
+        files: [
+          new File(["x"], "IMG.HEIC", { type: "image/heic" }),
+          new File(["x"], "ok.png", { type: "image/png" }),
+        ],
+      },
+    })
+    await waitFor(() =>
+      expect(useStudioStore.getState().imageToPrompt.imagePaths).toEqual([
+        "/up/upload_ok.png",
+      ])
+    )
+    expect(saveTempToolImage).toHaveBeenCalledTimes(1)
+    expect(useStudioStore.getState().imageToPrompt.error).toMatch(/^HEIC/)
+  })
+
+  it("shows several images as a strip with a remove button each, and a mode choice", async () => {
+    const user = userEvent.setup()
+    await renderEmptyPanel()
+    // One image: no mode to pick, Format and Target as today.
+    act(() => {
+      useStudioStore.getState().addImageToPromptImages(["/g/a.png"])
+    })
+    expect(screen.getByRole("img", { name: "Reference" })).toBeInTheDocument()
+    expect(screen.queryByText("With several images")).toBeNull()
+
+    act(() => {
+      useStudioStore.getState().addImageToPromptImages(["/g/b.png", "/g/c.png"])
+    })
+    const strip = screen.getByRole("list", { name: "Images" })
+    expect(strip.querySelectorAll("img")).toHaveLength(3)
+    expect(
+      screen.getByRole("img", { name: "Reference 3" }).getAttribute("src")
+    ).toBe("asset:///g/c.png")
+    for (const n of [1, 2, 3]) {
+      expect(screen.getByLabelText(`Remove image ${n}`)).toBeEnabled()
+    }
+    await expectNoAxeViolations()
+
+    // The modes, Common style first; each says what it writes.
+    const common = screen.getByRole("radio", { name: "Common style" })
+    expect(common).toHaveAttribute("aria-checked", "true")
+    expect(screen.getByText("One prompt for the look they share.")).toBeTruthy()
+    await user.click(screen.getByRole("radio", { name: "Describe each" }))
+    expect(useStudioStore.getState().imageToPrompt.imageMode).toBe("each")
+    expect(screen.getByText("Format")).toBeTruthy()
+
+    // A list of differences has no format or target.
+    await user.click(screen.getByRole("radio", { name: "What's different" }))
+    expect(useStudioStore.getState().imageToPrompt.imageMode).toBe("difference")
+    expect(screen.queryByText("Format")).toBeNull()
+    expect(screen.queryByText("Target")).toBeNull()
+
+    // Removing down to one image hides the choice again.
+    await user.click(screen.getByLabelText("Remove image 3"))
+    await user.click(screen.getByLabelText("Remove image 2"))
+    expect(useStudioStore.getState().imageToPrompt.imagePaths).toEqual([
+      "/g/a.png",
+    ])
+    expect(screen.queryByText("With several images")).toBeNull()
+    expect(screen.getByText("Format")).toBeTruthy()
+
+    // While a run reads the images, nothing can be removed or switched.
+    act(() => {
+      useStudioStore.getState().addImageToPromptImages(["/g/b.png"])
+      useStudioStore.setState({
+        imageToPrompt: {
+          ...useStudioStore.getState().imageToPrompt,
+          busy: true,
+          jobId: "tip-set",
+        },
+      })
+    })
+    expect(screen.getByLabelText("Remove image 1")).toBeDisabled()
+    expect(screen.getByRole("radio", { name: "Describe each" })).toBeDisabled()
+  })
+
+  it("the gallery picker adds and removes images, and stops at the cap", async () => {
+    const user = userEvent.setup()
+    useStudioStore.getState().setToolsHandoff(null)
+    const item = (n: number) => ({
+      id: `g${n}`,
+      jobId: null,
+      path: `/img-${n}.png`,
+      thumbnailPath: null,
+      thumbnailRev: 0,
+      metadataJson: "{}",
+      createdAt: n,
+      favorite: false,
+      category: "image" as const,
+    })
+    useStudioStore.setState({
+      gallery: Array.from({ length: 8 }, (_, n) => item(n)),
+      galleryPaging: NO_GALLERY_PAGING,
+    })
+    render(<ImageToPromptPanel />)
+    await user.click(screen.getByRole("button", { name: /Gallery/i }))
+    const tile = (n: number) =>
+      screen.getByRole("button", { name: `Gallery image ${n + 1}` })
+    for (let n = 0; n < 6; n++) await user.click(tile(n))
+    expect(useStudioStore.getState().imageToPrompt.imagePaths).toEqual(
+      Array.from({ length: 6 }, (_, n) => `/img-${n}.png`)
+    )
+    // Full: the others wait, the picked ones can still be taken out.
+    expect(tile(6)).toBeDisabled()
+    expect(tile(2)).toHaveAttribute("aria-pressed", "true")
+    await user.click(tile(2))
+    expect(tile(2)).toHaveAttribute("aria-pressed", "false")
+    expect(useStudioStore.getState().imageToPrompt.imagePaths).not.toContain(
+      "/img-2.png"
+    )
+    expect(tile(6)).toBeEnabled()
+    // Let go like any image; the host only ever deletes its own uploads.
+    expect(discardTempToolImage).toHaveBeenCalledWith("/img-2.png")
   })
 
   it("has a Think first switch, off by default, kept on the tool and locked while it runs", async () => {

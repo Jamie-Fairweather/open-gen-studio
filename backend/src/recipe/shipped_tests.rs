@@ -4651,7 +4651,7 @@ fn shipped_defaults_follow_the_official_templates() {
         &ui_values(&load("ideogram4")),
     );
     let sched = nodes_of_class(&graph, "Ideogram4Scheduler")[0];
-    assert_eq!(graph[sched]["inputs"]["mu"], 0.5);
+    assert_eq!(graph[sched]["inputs"]["mu"].as_f64(), Some(0.0));
     assert_eq!(graph[sched]["inputs"]["std"], 1.75);
 }
 

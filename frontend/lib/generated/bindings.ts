@@ -3516,7 +3516,7 @@ export const RECIPE_ARCH_PROFILES = {
       sd3Shift: null,
       maxShift: null,
       baseShift: null,
-      mu: 0.5,
+      mu: 0.0,
       std: 1.75,
       cfgOverride: 3.0,
       cfgOverrideStart: 0.7,

@@ -178,6 +178,18 @@ describe("creator-arches", () => {
     expect(ARCHES.find((a) => a.key === "sdxl")!.tuning).toEqual({})
   })
 
+  it("keeps a zero arch setting instead of dropping it (Ideogram 4 mu)", () => {
+    expect(RECIPE_ARCH_PROFILES.ideogram4.tuning.mu).toBe(0)
+    expect(ARCHES.find((a) => a.key === "ideogram4")!.tuning).toEqual({
+      weightDtype: "default",
+      mu: 0,
+      std: 1.75,
+      cfgOverride: 3,
+      cfgOverrideStart: 0.7,
+      cfgOverrideEnd: 1,
+    })
+  })
+
   it("stock Steps, CFG and Guidance fit the ranges the Creator form allows", () => {
     for (const arch of ARCHES) {
       const draft = {

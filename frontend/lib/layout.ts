@@ -54,13 +54,15 @@ function tidy(n: number): number {
  * typed otherwise, blank or not: Generate leaves out a box with no label).
  */
 export function clampLayoutBox(box: LayoutBox): LayoutBox {
-  const width = clamp(box.width, LAYOUT_BOX_MIN, 1)
-  const height = clamp(box.height, LAYOUT_BOX_MIN, 1)
+  // The sides are tidied first and the edges kept inside them, so rounding
+  // both up (x 0.12345, width 0.87655) can't push a box past the image.
+  const width = tidy(clamp(box.width, LAYOUT_BOX_MIN, 1))
+  const height = tidy(clamp(box.height, LAYOUT_BOX_MIN, 1))
   return {
     x: tidy(clamp(box.x, 0, 1 - width)),
     y: tidy(clamp(box.y, 0, 1 - height)),
-    width: tidy(width),
-    height: tidy(height),
+    width,
+    height,
     label: box.label.slice(0, LAYOUT_LABEL_MAX_CHARS),
   }
 }

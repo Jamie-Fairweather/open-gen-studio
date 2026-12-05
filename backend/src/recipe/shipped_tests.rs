@@ -3897,6 +3897,34 @@ fn a_flux3_layout_edit_places_boxes_on_the_picture() {
 }
 
 #[test]
+fn a_flux3_layout_inpaint_samples_the_whole_picture() {
+    // The boxes are drawn on the whole picture, so an inpaint never samples just the part
+    // around its mask: FLUX 3 would place them in that crop instead.
+    let dot = PixelBox {
+        x: 400,
+        y: 300,
+        width: 10,
+        height: 10,
+    };
+    assert!(expected_plan(Some(dot), None, false).crops());
+    let manifest = load("flux3-image-klein");
+    let values = with_painted_inpaint(ui_values(&manifest), 1.0, Some(dot), None);
+    let plain = compile_ok("flux3 inpaint", &manifest, &values);
+    assert_eq!(nodes_of_class(&plain, "ImageCrop").len(), 1);
+
+    let graph = compile_ok("flux3 layout inpaint", &manifest, &with_layout(values));
+    for class in ["ImageCrop", "CropMask"] {
+        assert!(nodes_of_class(&graph, class).is_empty(), "{class}");
+    }
+    // The layout's encode still reaches the sampler, through the inpaint's conditioning.
+    let (inpaint, _) = link_of(&graph, "7", "positive").expect("positive");
+    assert_eq!(class_of(&graph, inpaint), "InpaintModelConditioning");
+    let (encode, _) = link_of(&graph, inpaint, "positive").expect("positive");
+    let (layout, _) = link_of(&graph, encode, "text").expect("text");
+    assert_eq!(class_of(&graph, layout), "Flux3LayoutPrompt");
+}
+
+#[test]
 fn a_flux3_layout_works_with_loras_and_each_upscaler() {
     let manifest = load("flux3-image-klein");
     for (name, upscale) in upscale_options() {

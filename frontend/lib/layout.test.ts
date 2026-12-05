@@ -52,6 +52,18 @@ describe("clampLayoutBox", () => {
         .label
     ).toHaveLength(LAYOUT_LABEL_MAX_CHARS)
   })
+
+  it("never rounds a box flush with the far edge past it", () => {
+    // Rounded on their own, x and width both go up: 0.8766 + 0.1235 > 1,
+    // which the host refuses as past the edge.
+    for (const side of [0.12345, 0.33335, 0.49995, 0.25005]) {
+      const fitted = clampLayoutBox(
+        box({ x: 1 - side, width: side, y: 1 - side, height: side })
+      )
+      expect(fitted.x + fitted.width).toBeLessThanOrEqual(1 + 1e-9)
+      expect(fitted.y + fitted.height).toBeLessThanOrEqual(1 + 1e-9)
+    }
+  })
 })
 
 describe("parseLayoutBoxes", () => {

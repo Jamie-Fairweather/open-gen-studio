@@ -45,7 +45,7 @@ jobs:
           exit 1
 
       # The branch tip, not the pushed commit: a re-run then sees the bot's release commit.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.ref }}
           fetch-depth: 0
@@ -89,7 +89,7 @@ jobs:
       VERSION: ${{ needs.plan.outputs.version }}
       SINCE: ${{ needs.plan.outputs.since }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.plan.outputs.sha }}
           fetch-depth: 0

@@ -6,6 +6,9 @@
 # copies offer the update straight away. Then it merges `main` back into `dev`. See
 # docs/contributing/release-version.md.
 #
+# It only builds and publishes. The checks and tests ran on each pull request into
+# dev, where everything on main comes from (.github/workflows/ci.yml).
+#
 # Run it by hand from the Actions tab (on `main`) to re-run a failed release or to set
 # the version. Pushes made with GITHUB_TOKEN don't start workflows, so the bot's own
 # pushes don't loop.
@@ -106,6 +109,12 @@ jobs:
       ACTION: ${{ needs.plan.outputs.action }}
       VERSION: ${{ needs.plan.outputs.version }}
       SINCE: ${{ needs.plan.outputs.since }}
+      # The CARGO*/RUST* variables must match the `env:` of the warm-release job in
+      # .github/workflows/rust-cache.yml: rust-cache puts every one into the cache
+      # key, so any difference means no cache. scripts/release-workflows.test.mjs
+      # checks they match.
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v7
         with:
@@ -123,11 +132,28 @@ jobs:
           toolchain: 1.100.1
           components: clippy, rustfmt
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Restore only: the release-profile cache that rust-cache.yml saves on dev,
+      # where every change to rc and main comes from. Saving here would only add a
+      # ~1 GB cache that nothing else can restore.
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: backend -> target
+          shared-key: release-windows
+          save-if: false
+
+      # Restore only, from the Bun cache rust-cache.yml saves on dev. The cache sits
+      # on D:, the same drive as the checkout, so Bun can hard-link from it.
+      - name: Restore Bun packages
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/bun-cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
 
       - name: Install dependencies
+        env:
+          BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-cache
         run: bun install --frozen-lockfile
 
       - name: Write the version, commit and tag
@@ -145,14 +171,11 @@ jobs:
       - name: Check the tag and version
         run: bun scripts/release-manifest.mjs --check "v$VERSION"
 
-      - name: Checks
-        run: bun run check
-
-      - name: Tests
-        run: bun run test
-
-      - name: Rust tests
-        run: bun run test:rust
+      # Every version file agrees. The other checks and tests ran on each pull request
+      # into dev, where everything here comes from; the build below still compiles
+      # everything, so a broken build stops the release.
+      - name: App version check
+        run: bun run release:check
 
       - name: Build the signed installer
         env:
@@ -167,7 +190,7 @@ jobs:
       - name: Assemble the release assets
         run: bun scripts/release-manifest.mjs --assemble --repo "$GITHUB_REPOSITORY" --notes release-notes.md --out release-assets
 
-      # Pushed only once it has built, so a failed check leaves no orphan tag. --atomic:
+      # Pushed only once it has built, so a failed build leaves no orphan tag. --atomic:
       # both or neither, and it fails (nothing released) if main moved meanwhile; the run
       # that push started releases instead.
       - name: Push the release commit and tag

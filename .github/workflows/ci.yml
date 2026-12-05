@@ -1,12 +1,12 @@
 # The same gates as `bun run check:full` + `bun run ipc:check` (see
 # docs/contributing/README.md#quality-gates). Each half runs only when a pull
 # request changes files it reads (scripts/ci-changes.mjs decides). The Rust half
-# runs on Windows, the platform the app ships for. The frontend half runs on Linux
-# for pull requests, where setup is about a minute faster, and on Windows for
-# pushes to main and runs by hand; release-rc.yml and release.yml run Vitest on
-# Windows again before every build. Pushes to main and runs by hand always run
-# everything. No release or publish jobs: releases come from release-rc.yml and
-# release.yml (docs/contributing/release-version.md).
+# runs on Windows, the platform the app ships for. Vitest runs on Windows too,
+# split into parallel shards so it finishes sooner; typecheck and ESLint give the
+# same result on any OS, so they run on Linux, which is quicker. A run by hand
+# runs everything. No release or publish jobs, and no checks on `rc` or `main`:
+# release-rc.yml and release.yml only build and publish
+# (docs/contributing/release-version.md).
 #
 # The Rust cache is saved only on dev, by rust-cache.yml: a pull request can only
 # restore caches from its own branch, its base or dev, never from another PR.
@@ -15,17 +15,17 @@
 # passed or was skipped on purpose, and fails when one failed or was cancelled.
 name: CI
 
-# No pushes to dev: every change there arrived through a pull request that ran CI,
-# and the back-merge from main brings commits main already checked.
+# Pull requests into dev, and by hand. Nothing else: every change reaches dev
+# through a pull request that ran CI, and rc and main only ever take dev (plus the
+# release bot's version commits), so there is nothing new to check there. The
+# back-merge from main brings back only those version commits.
 on:
   pull_request:
-    branches: [dev, main]
-  push:
-    branches: [main]
+    branches: [dev]
   workflow_dispatch:
 
-# A new push to a PR cancels the run it replaces. Pushes to main are never
-# cancelled, so every release commit gets its own result.
+# A new push to a PR cancels the run it replaces. Runs by hand are never
+# cancelled.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -56,12 +56,11 @@ jobs:
         id: changes
         env:
           EVENT: ${{ github.event_name }}
-          REF: ${{ github.ref }}
           BASE: ${{ github.event.pull_request.base.sha }}
         # Not piped into tee: the default shell has no pipefail, so a failing script
         # would pass with empty outputs and skip both halves. `$(...)` fails the step.
         run: |
-          decision=$(bun scripts/ci-changes.mjs --event "$EVENT" --ref "$REF" --base "$BASE")
+          decision=$(bun scripts/ci-changes.mjs --event "$EVENT" --base "$BASE")
           echo "$decision"
           echo "$decision" >> "$GITHUB_OUTPUT"
 
@@ -92,18 +91,19 @@ jobs:
       - name: App version check
         run: bun run release:check
 
-      # Also in the frontend job's full Vitest run; here so a docs-only change, or
+      # Also in the Vitest job's shards; here so a docs-only change, or
       # a Rust change that moves a file the docs link to, is still checked.
       - name: Doc links and Blueprint tables
         run: bunx vitest run --project node scripts/doc-links scripts/doc-blueprints
 
+  # Typecheck and ESLint read the same files and give the same result on any OS,
+  # so they run on Linux, where the Bun install takes seconds instead of a minute.
   frontend:
-    name: Frontend
+    name: Typecheck and ESLint
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
-    # Linux for pull requests: the Bun install takes ~8s there instead of ~61s.
-    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'windows-latest' }}
-    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
 
@@ -111,10 +111,42 @@ jobs:
         with:
           bun-version: 1.4.5
 
-      # Only on Windows, where installing without a cache is slow. The cache sits on
-      # D:, the same drive as the checkout, so Bun can hard-link from it.
+      # No Bun cache on Linux: a fresh install takes about 2s.
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: ESLint
+        run: bun run lint:frontend
+
+  # Vitest on Windows, the platform the app ships for, split into shards that run
+  # side by side: each runs about 1/N of the test files, and together they run
+  # every file once. Runners are free for this public repo, so more shards only
+  # make it finish sooner. To change N, edit the `shard` list (1 to N);
+  # `strategy.job-total` follows it. scripts/ci-workflow.test.mjs checks the list.
+  vitest:
+    name: Vitest (Windows, ${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      # Let every shard finish, so one run shows every failing test.
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      # Installing without a cache is slow on Windows. The cache sits on D:, the
+      # same drive as the checkout, so Bun can hard-link from it.
       - name: Cache Bun packages
-        if: runner.os == 'Windows'
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/bun-cache
@@ -126,14 +158,8 @@ jobs:
           BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-cache
         run: bun install --frozen-lockfile
 
-      - name: Typecheck
-        run: bun run typecheck
-
-      - name: ESLint
-        run: bun run lint:frontend
-
       - name: Vitest
-        run: bun run test
+        run: bun run test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   rust:
     name: Rust (Windows)
@@ -237,12 +263,13 @@ jobs:
 
   result:
     name: CI result
-    needs: [changes, always, frontend, rust]
+    needs: [changes, always, frontend, vitest, rust]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # `skipped` is fine: the change didn't touch what that job checks.
+      # `skipped` is fine: the change didn't touch what that job checks. A sharded
+      # job has one result for all its shards: `failure` if any shard failed.
       - name: Every job passed or was skipped on purpose
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}

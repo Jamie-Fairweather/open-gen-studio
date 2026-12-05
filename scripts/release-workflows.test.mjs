@@ -1,8 +1,9 @@
 /**
  * The release workflows parse and keep the shape docs/contributing/release-version.md
  * describes: branch triggers (no tag trigger), one run per branch at a time, write access
- * only on the jobs that push, and RC vs release differences. actionlint isn't a dependency,
- * so this is the check that runs everywhere.
+ * only on the jobs that push, build and publish only (the checks ran on the PRs into dev),
+ * the warm release cache from rust-cache.yml, and RC vs release differences. actionlint
+ * isn't a dependency, so this is the check that runs everywhere.
  */
 import { readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
@@ -32,6 +33,25 @@ function step(job, name) {
   if (!found) throw new Error(`no step "${name}"`)
   return found
 }
+
+/** The `uses:` step whose action is exactly `action` (before the `@`). */
+function uses(job, action) {
+  const found = job.steps.find((s) => s.uses?.split("@")[0] === action)
+  if (!found) throw new Error(`no ${action} step`)
+  return found
+}
+
+/**
+ * The variables rust-cache folds into its cache key: every CARGO* and RUST* one in
+ * the job's `env:`.
+ */
+function cacheKeyEnv(job) {
+  return Object.fromEntries(
+    Object.entries(job.env ?? {}).filter(([name]) => /^(CARGO|RUST)/.test(name))
+  )
+}
+
+const warmRelease = workflow("rust-cache.yml").jobs["warm-release"]
 
 describe.each([
   ["release-rc.yml", "rc"],
@@ -75,15 +95,13 @@ describe.each([
     expect(wf.jobs.release.if).toBe("needs.plan.outputs.action != 'skip'")
   })
 
-  it("commits and tags the version as the bot, checks, builds, then pushes and publishes", () => {
+  it("commits and tags the version as the bot, checks the version, builds, then pushes and publishes", () => {
     const release = wf.jobs.release
     const names = release.steps.map((s) => s.name).filter(Boolean)
     const order = [
       "Write the version, commit and tag",
       "Check the tag and version",
-      "Checks",
-      "Tests",
-      "Rust tests",
+      "App version check",
       names.find((n) => n.startsWith("Build the")),
       names.find((n) => n.startsWith("Release notes")),
       "Assemble the release assets",
@@ -106,14 +124,90 @@ describe.each([
     expect(step(release, "Check the tag and version").run).toBe(
       'bun scripts/release-manifest.mjs --check "v$VERSION"'
     )
-    expect(step(release, "Checks").run).toBe("bun run check")
-    expect(step(release, "Tests").run).toBe("bun run test")
-    expect(step(release, "Rust tests").run).toBe("bun run test:rust")
+    expect(step(release, "App version check").run).toBe("bun run release:check")
     const push = step(release, "Push the release commit and tag")
     expect(push.if).toBe("env.ACTION == 'release'")
     expect(push.run).toBe(
       `git push --atomic origin "HEAD:refs/heads/${branch}" "refs/tags/v$VERSION"`
     )
+  })
+
+  it("only builds and publishes: no checks, lints or tests", () => {
+    // They ran on every PR into dev, where everything on rc and main comes from.
+    const run = scripts(wf.jobs.release)
+    for (const check of [
+      "bun run check",
+      "bun run test",
+      "test:rust",
+      "test:coverage",
+      "typecheck",
+      "lint",
+      "vitest",
+      "cargo test",
+      "cargo clippy",
+      "cargo fmt",
+      "prettier",
+    ]) {
+      expect(run, check).not.toContain(check)
+    }
+  })
+
+  it("restores the release build cache that rust-cache.yml saves on dev, and never saves one", () => {
+    const release = wf.jobs.release
+    // rust-cache puts every CARGO*/RUST* variable into the key.
+    expect(cacheKeyEnv(release)).toEqual(cacheKeyEnv(warmRelease))
+    expect(Object.keys(cacheKeyEnv(release))).not.toHaveLength(0)
+    expect(release["runs-on"]).toBe(warmRelease["runs-on"])
+    const ours = uses(release, "Swatinem/rust-cache")
+    const theirs = uses(warmRelease, "Swatinem/rust-cache")
+    expect(ours.uses).toBe(theirs.uses)
+    expect(ours.with.workspaces).toBe(theirs.with.workspaces)
+    expect(ours.with["shared-key"]).toBe("release-windows")
+    expect(theirs.with["shared-key"]).toBe("release-windows")
+    expect(ours.with["save-if"]).toBe(false)
+    const toolchain = (job) => uses(job, "dtolnay/rust-toolchain")
+    expect(toolchain(release).uses).toBe(toolchain(warmRelease).uses)
+    expect(toolchain(release).with).toEqual(toolchain(warmRelease).with)
+    const bun = (job) => uses(job, "oven-sh/setup-bun")
+    expect(bun(release)).toEqual(bun(warmRelease))
+  })
+
+  it("restores the dev Bun cache, without saving one", () => {
+    const release = wf.jobs.release
+    const restore = uses(release, "actions/cache/restore")
+    const saved = uses(warmRelease, "actions/cache")
+    expect(restore.uses.split("@")[1]).toBe(saved.uses.split("@")[1])
+    expect(restore.with).toEqual(saved.with)
+    expect(
+      release.steps.some((s) => s.uses?.startsWith("actions/cache@"))
+    ).toBe(false)
+    const install = step(release, "Install dependencies")
+    expect(install.env).toEqual(step(warmRelease, "Install dependencies").env)
+    expect(install.env.BUN_INSTALL_CACHE_DIR).toBe(restore.with.path)
+  })
+})
+
+describe("rust-cache.yml warm-release", () => {
+  it("compiles what the RC workflow's build compiles, unless the cache matched", () => {
+    const rcBuild = step(
+      workflow("release-rc.yml").jobs.release,
+      "Build the installer (no updater files)"
+    ).run
+    const build = step(warmRelease, "Release build")
+    // The same `tauri build`, minus the installer the cache doesn't need.
+    expect(build.run).toBe(`${rcBuild} --no-bundle`)
+    expect(build.if).toBe("steps.cache.outputs.cache-hit != 'true'")
+    expect(uses(warmRelease, "Swatinem/rust-cache").id).toBe("cache")
+    // Saving is what makes this the writer: the default (always save).
+    expect(uses(warmRelease, "Swatinem/rust-cache").with["save-if"]).toBe(
+      undefined
+    )
+  })
+
+  it("refreshes the Bun cache on every run, so the weekly run keeps it", () => {
+    for (const name of ["Cache Bun packages", "Install dependencies"]) {
+      expect(step(warmRelease, name).if, name).toBeUndefined()
+    }
   })
 })
 

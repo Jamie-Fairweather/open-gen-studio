@@ -1,10 +1,10 @@
 /**
  * The CI workflow keeps the shape docs/contributing/README.md#quality-gates describes:
- * PRs, pushes to main and runs by hand; a `changes` job (scripts/ci-changes.mjs) that
- * turns the Rust and frontend jobs on; checks that run every time; and one `CI result`
- * gate that is green when jobs pass or are skipped and red when one fails. The Rust
- * cache that ci.yml restores is saved on dev by rust-cache.yml, so the two must build
- * the same cache key.
+ * PRs into dev and runs by hand; a `changes` job (scripts/ci-changes.mjs) that turns
+ * the Rust and frontend jobs on; checks that run every time; Vitest split into shards
+ * on Windows; and one `CI result` gate that is green when jobs pass or are skipped and
+ * red when one fails. The Rust cache that ci.yml restores is saved on dev by
+ * rust-cache.yml, so the two must build the same cache key.
  */
 import { spawnSync } from "node:child_process"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -58,10 +58,13 @@ function step(job, name) {
 }
 
 describe("ci.yml", () => {
-  it("runs on PRs into dev and main, pushes to main only, and by hand", () => {
-    expect(wf.on.pull_request).toEqual({ branches: ["dev", "main"] })
-    expect(wf.on.push).toEqual({ branches: ["main"] })
-    expect(wf.on).toHaveProperty("workflow_dispatch")
+  it("runs on PRs into dev and by hand, never on rc or main", () => {
+    // Everything reaches dev through a PR; rc and main only build and publish.
+    expect(Object.keys(wf.on).sort()).toEqual([
+      "pull_request",
+      "workflow_dispatch",
+    ])
+    expect(wf.on.pull_request).toEqual({ branches: ["dev"] })
   })
 
   it("cancels superseded PR runs only", () => {
@@ -77,7 +80,7 @@ describe("ci.yml", () => {
     const decide = step(changes, "Work out which checks to run")
     expect(decide.env.BASE).toBe("${{ github.event.pull_request.base.sha }}")
     expect(decide.run).toContain(
-      'bun scripts/ci-changes.mjs --event "$EVENT" --ref "$REF" --base "$BASE"'
+      'bun scripts/ci-changes.mjs --event "$EVENT" --base "$BASE"'
     )
     expect(decide.run).toContain('"$GITHUB_OUTPUT"')
     // Without pipefail (the default shell), a pipe would let a failing script pass
@@ -105,25 +108,54 @@ describe("ci.yml", () => {
     expect(run).toContain("scripts/doc-links scripts/doc-blueprints")
   })
 
-  it("runs the frontend checks when frontend files change, on Linux for PRs", () => {
+  it("runs typecheck and ESLint on Linux when frontend files change", () => {
     const frontend = wf.jobs.frontend
     expect(frontend.needs).toBe("changes")
     expect(frontend.if).toBe("needs.changes.outputs.frontend == 'true'")
-    // Pushes to main and runs by hand stay on Windows, as do the release workflows.
-    expect(frontend["runs-on"]).toBe(
-      "${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'windows-latest' }}"
-    )
-    expect(step(frontend, "Cache Bun packages").if).toBe(
-      "runner.os == 'Windows'"
-    )
+    // Same result on any OS, and Linux sets up faster.
+    expect(frontend["runs-on"]).toBe("ubuntu-latest")
+    expect(
+      frontend.steps.some((s) => s.uses?.startsWith("actions/cache@"))
+    ).toBe(false)
     const run = scripts(frontend)
-    for (const check of [
-      "bun run typecheck",
-      "bun run lint:frontend",
-      "bun run test",
-    ]) {
-      expect(run).toContain(check)
-    }
+    expect(run).toContain("bun run typecheck")
+    expect(run).toContain("bun run lint:frontend")
+    expect(run).not.toContain("bun run test")
+  })
+
+  describe("the Vitest job", () => {
+    const vitest = wf.jobs.vitest
+
+    it("runs on Windows when frontend files change, with the Bun cache", () => {
+      expect(vitest.needs).toBe("changes")
+      expect(vitest.if).toBe("needs.changes.outputs.frontend == 'true'")
+      expect(vitest["runs-on"]).toBe("windows-latest")
+      const cache = step(vitest, "Cache Bun packages")
+      expect(cache.if).toBeUndefined()
+      expect(cache.with.path).toBe("${{ runner.temp }}/bun-cache")
+      expect(step(vitest, "Install dependencies").env).toEqual({
+        BUN_INSTALL_CACHE_DIR: "${{ runner.temp }}/bun-cache",
+      })
+    })
+
+    it("splits every test file across shards 1 to N, which all finish", () => {
+      const shards = vitest.strategy.matrix.shard
+      expect(shards.length).toBeGreaterThanOrEqual(2)
+      // Exactly 1..N, so the shards together run each test file once: a gap or a
+      // repeat would skip or double a slice of the suite.
+      expect(shards).toEqual(
+        Array.from({ length: shards.length }, (_, i) => i + 1)
+      )
+      expect(Object.keys(vitest.strategy.matrix)).toEqual(["shard"])
+      // N comes from the list, so it can't drift from it.
+      expect(step(vitest, "Vitest").run).toBe(
+        "bun run test --shard=${{ matrix.shard }}/${{ strategy.job-total }}"
+      )
+      expect(vitest.strategy["fail-fast"]).toBe(false)
+      expect(vitest.name).toBe(
+        "Vitest (Windows, ${{ matrix.shard }}/${{ strategy.job-total }})"
+      )
+    })
   })
 
   it("runs the Rust checks when Rust files change, and the IPC check when the bindings can move", () => {
@@ -172,7 +204,14 @@ describe("ci.yml", () => {
       Object.fromEntries(
         Object.entries(wf.jobs).map(([id, job]) => [id, job["timeout-minutes"]])
       )
-    ).toEqual({ changes: 5, always: 10, frontend: 20, rust: 45, result: 5 })
+    ).toEqual({
+      changes: 5,
+      always: 10,
+      frontend: 15,
+      vitest: 20,
+      rust: 45,
+      result: 5,
+    })
   })
 
   it("keeps the Rust toolchain in step with rust-toolchain.toml", () => {
@@ -180,7 +219,11 @@ describe("ci.yml", () => {
       join(REPO_ROOT, "rust-toolchain.toml"),
       "utf8"
     ).match(/channel = "([^"]+)"/)[1]
-    for (const job of [wf.jobs.rust, cacheWf.jobs.warm]) {
+    for (const job of [
+      wf.jobs.rust,
+      cacheWf.jobs.warm,
+      cacheWf.jobs["warm-release"],
+    ]) {
       expect(uses(job, "dtolnay/rust-toolchain").with.toolchain).toBe(channel)
     }
   })
@@ -208,8 +251,11 @@ describe("rust-cache.yml", () => {
         "backend/Cargo.lock",
         "backend/Cargo.toml",
         "rust-toolchain.toml",
+        "bun.lock",
         ".github/workflows/rust-cache.yml",
         ".github/workflows/ci.yml",
+        ".github/workflows/release-rc.yml",
+        ".github/workflows/release.yml",
       ])
     )
     expect(cacheWf.on.schedule).toHaveLength(1)
@@ -294,7 +340,7 @@ describe("the changes step", () => {
 describe("the CI result gate", () => {
   const gate = wf.jobs.result
 
-  it("waits for every other job and always runs", () => {
+  it("waits for every other job, every Vitest shard included, and always runs", () => {
     expect(gate.name).toBe("CI result")
     expect(gate.if).toBe("always()")
     expect([...gate.needs].sort()).toEqual(

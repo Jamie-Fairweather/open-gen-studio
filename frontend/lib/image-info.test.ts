@@ -42,6 +42,8 @@ const recipe = makeGalleryRecipe({
       { filename: "ink_sdxl.safetensors", strength: 1 },
       // A pack that is gone keeps its id.
       { id: "removed-pack", strength: 0.5 },
+      // An Official pack an update retired keeps its old name.
+      { id: "cinematic-shot", strength: 1 },
       { id: "no-strength" },
     ],
   },
@@ -65,6 +67,7 @@ describe("imageInfo", () => {
         { name: "Film Grain", strength: 0.8 },
         { name: "Ink Lines", strength: 1 },
         { name: "removed-pack", strength: 0.5 },
+        { name: "Cinematic Shot", strength: 1 },
       ],
       varyStrength: null,
       varyMode: null,
@@ -295,7 +298,8 @@ describe("imageInfoRows and imageInfoText", () => {
       { label: "Scheduler", value: "Karras" },
       {
         label: "LoRAs",
-        value: "Film Grain (0.8), Ink Lines (1), removed-pack (0.5)",
+        value:
+          "Film Grain (0.8), Ink Lines (1), removed-pack (0.5), Cinematic Shot (1)",
       },
     ])
     expect(imageInfoText(info)).toBe(
@@ -309,7 +313,7 @@ describe("imageInfoRows and imageInfoText", () => {
         "CFG: 6.5",
         "Sampler: DPM++ 2M",
         "Scheduler: Karras",
-        "LoRAs: Film Grain (0.8), Ink Lines (1), removed-pack (0.5)",
+        "LoRAs: Film Grain (0.8), Ink Lines (1), removed-pack (0.5), Cinematic Shot (1)",
       ].join("\n")
     )
   })

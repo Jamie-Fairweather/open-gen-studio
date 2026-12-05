@@ -104,6 +104,7 @@ import {
   makeGalleryItem,
   makeGpuAdapter,
   makeGpuInfo,
+  makeLoraPack,
   makeProviderTokenStatus,
   makeRouter,
   makeRuntimeInstall,
@@ -1127,6 +1128,51 @@ describe("startup session hand-off", () => {
     } finally {
       process.off("unhandledRejection", onUnhandled)
     }
+  })
+
+  it("drops a retired LoRA from the saved stack and says so once", async () => {
+    // #299 removed the Official LoRA packs; a session saved before still names one.
+    host.listLoras.mockResolvedValue([makeLoraPack({ id: "my-style" })])
+    host.listSettings.mockResolvedValueOnce({
+      [SETTING_STUDIO_SESSION]: storedSession({
+        loraStack: [
+          { id: "cinematic-shot", strength: 1 },
+          { id: "my-style", strength: 0.7 },
+        ],
+      }),
+    })
+    vi.mocked(notifyInfo).mockClear()
+
+    await runStartupLoad(router)
+
+    expect(useStudioStore.getState().loraStack).toEqual([
+      { id: "my-style", strength: 0.7 },
+    ])
+    expect(notifyInfo).toHaveBeenCalledWith(
+      "LoRAs left out",
+      "The LoRA Cinematic Shot isn't available any more, so it was left out.",
+      "lora-retired"
+    )
+  })
+
+  it("puts the saved stack back even when the LoRA list is empty", async () => {
+    // Before, an empty list never applied the session, so a gone LoRA vanished silently.
+    host.listSettings.mockResolvedValueOnce({
+      [SETTING_STUDIO_SESSION]: storedSession({
+        loraStack: [{ id: "age-slider", strength: -2 }],
+      }),
+    })
+    useStudioStore.setState({ loraStack: [{ id: "stale", strength: 1 }] })
+    vi.mocked(notifyInfo).mockClear()
+
+    await runStartupLoad(router)
+
+    expect(useStudioStore.getState().loraStack).toEqual([])
+    expect(notifyInfo).toHaveBeenCalledWith(
+      "LoRAs left out",
+      "The LoRA THE age slider isn't available any more, so it was left out.",
+      "lora-retired"
+    )
   })
 
   it("finds a saved image that is older than the first gallery page", async () => {

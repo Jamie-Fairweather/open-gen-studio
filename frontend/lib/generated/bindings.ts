@@ -904,7 +904,9 @@ export type BrokenLoraPack = {
 }
 
 /**
- *  Where a Catalog row (a Blueprint or a LoRA pack) comes from, shown as its origin pill.
+ *  Where a Catalog row (a Blueprint or a LoRA pack) comes from. A Blueprint shows it as its
+ *  origin pill; a LoRA pack shows none, since the LoRA picker lists only Mine packs (an
+ *  Official LoRA is a helper its Blueprint offers in its own LoRA panel).
  *  Mine rows live in the library's `user` folder: that folder name is the only place the
  *  app still says "user" for them.
  *
@@ -2084,6 +2086,12 @@ export type LoraPack = {
   variantCount: number
   /**  Absolute path to pack `thumbnail.*` when present. */
   thumbnailPath?: string | null
+  /**
+   *  Official Blueprint ids this helper LoRA is offered on (its manifest's `helperFor`).
+   *  Official packs only: always empty for a Mine pack. The LoRA picker lists Mine packs
+   *  only; a helper shows in the LoRA panel of the Blueprints named here.
+   */
+  helperFor: string[]
 }
 
 /**  One architecture's file of a LoRA pack, as stored in its `manifest.json`. */
@@ -2117,8 +2125,9 @@ export type LoraVariantInfo = {
    */
   triggerWords: string[]
   /**
-   *  This file's license, as the LoRA picker shows it. Official packs only: always null
-   *  for a Mine pack, even one whose manifest has a `license`.
+   *  This file's license, shown on a helper LoRA's row in its Blueprint's LoRA panel.
+   *  Official packs only: always null for a Mine pack, even one whose manifest has a
+   *  `license`.
    */
   license: ModelLicense | null
 }

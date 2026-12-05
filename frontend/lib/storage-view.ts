@@ -28,7 +28,7 @@ export const CLEANUP_COPY: Record<CleanupKind, CleanupCopy> = {
   orphanedModels: {
     title: "Unused model files",
     description:
-      "Downloads no Blueprint, LoRA or tool uses any more, for example after a Blueprint was edited or deleted. Nothing will load them again.",
+      "Downloads no Blueprint, LoRA or tool uses any more, for example after a Blueprint was edited or deleted, or an update removed a Blueprint or LoRA. Nothing will load them again.",
     action: "Delete",
   },
   partialDownloads: {

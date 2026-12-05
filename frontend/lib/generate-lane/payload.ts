@@ -5,6 +5,7 @@ import { controlNetRequest } from "@/lib/controlnet"
 import { layoutRequest } from "@/lib/layout"
 import { styleReferenceRequest } from "@/lib/style-reference"
 import type { LoraPack, LoraStackEntry } from "@/lib/host"
+import { loraAllowedOn, type HelperTarget } from "@/lib/lora-packs"
 import { varyRequest } from "@/lib/vary"
 import type { BuildGenerateValuesInput } from "./types"
 
@@ -14,41 +15,51 @@ type LoraStackInput = Pick<
 >
 
 /**
- * Whether `entry`'s pack (looked up in `packs`) has a variant that runs on `arch`:
- * its own, or one of the arch's LoRA family. A pack that is gone runs nowhere.
+ * Whether `entry`'s pack (looked up in `packs`) runs on `blueprint`, whose arch is
+ * `arch`: the pack has a variant for it (its own, or one of the arch's LoRA family),
+ * and it is the user's own pack or an Official helper for that Blueprint (see
+ * `loraAllowedOn`). A pack that is gone runs nowhere.
  */
 export function loraRunsOn(
   packs: readonly LoraPack[],
   entry: LoraStackEntry,
-  arch: string
+  arch: string,
+  blueprint: HelperTarget | null | undefined
 ): boolean {
   const pack = packs.find((p) => p.id === entry.id)
-  return pack != null && loraVariantFor(pack.variants, arch) != null
-}
-
-/**
- * LoRA stack entries a generate sends: none when the Blueprint takes no LoRAs
- * or has no arch, else the entries whose pack has a variant that runs on that
- * arch (an SDXL LoRA runs on Pony and Illustrious too).
- */
-export function sentLoraStack(input: LoraStackInput): LoraStackEntry[] {
-  const arch = input.activeArch
-  if (!arch || !input.activeDetail?.capabilities?.loras) return []
-  return input.loraStack.filter((entry) =>
-    loraRunsOn(input.loraPacks, entry, arch)
+  return (
+    pack != null &&
+    loraAllowedOn(pack, blueprint) &&
+    loraVariantFor(pack.variants, arch) != null
   )
 }
 
 /**
- * Stack entries a generate leaves out because no variant of their pack runs on
- * the active arch (or the pack is gone), so the Studio can say so instead of
- * dropping them silently. Empty when the Blueprint takes no LoRAs at all.
+ * LoRA stack entries a generate sends: none when the Blueprint takes no LoRAs
+ * or has no arch, else the entries whose pack runs on it (an SDXL LoRA runs on
+ * Pony and Illustrious too; a helper only on the Blueprints it names).
+ */
+export function sentLoraStack(input: LoraStackInput): LoraStackEntry[] {
+  const arch = input.activeArch
+  const detail = input.activeDetail
+  if (!arch || !detail?.capabilities?.loras) return []
+  return input.loraStack.filter((entry) =>
+    loraRunsOn(input.loraPacks, entry, arch, detail)
+  )
+}
+
+/**
+ * Stack entries a generate leaves out because their pack doesn't run on the
+ * active Blueprint (no variant for its arch, a helper for another Blueprint, or
+ * the pack is gone), so the Studio can say so instead of dropping them
+ * silently. Empty when the Blueprint takes no LoRAs at all.
  */
 export function skippedLoraStack(input: LoraStackInput): LoraStackEntry[] {
   const arch = input.activeArch
-  if (!arch || !input.activeDetail?.capabilities?.loras) return []
+  const detail = input.activeDetail
+  if (!arch || !detail?.capabilities?.loras) return []
   return input.loraStack.filter(
-    (entry) => !loraRunsOn(input.loraPacks, entry, arch)
+    (entry) => !loraRunsOn(input.loraPacks, entry, arch, detail)
   )
 }
 

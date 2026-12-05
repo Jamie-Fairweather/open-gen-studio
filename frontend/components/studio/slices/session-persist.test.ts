@@ -14,7 +14,6 @@ vi.mock("@/lib/host", async () => {
 import {
   bindSessionPersist,
   currentToolsPath,
-  filterSessionLoras,
   flushPersistImageSession,
   flushPersistSession,
   flushPersistToolsSession,
@@ -219,16 +218,7 @@ describe("session-persist", () => {
     ).toEqual({ a: 9 })
   })
 
-  it("a saved LoRA that is gone is dropped, and a missing upscaler falls back to the default", () => {
-    expect(
-      filterSessionLoras(
-        [
-          { id: "a", strength: 1 },
-          { id: "gone", strength: 1 },
-        ],
-        new Set(["a"])
-      )
-    ).toEqual([{ id: "a", strength: 1 }])
+  it("a missing upscaler falls back to the default", () => {
     expect(resolveSessionUpscaleModelId("x", new Set(["x"]))).toBe("x")
     expect(
       resolveSessionUpscaleModelId("missing", new Set(["4x-nomos2-hq-dat2"]))

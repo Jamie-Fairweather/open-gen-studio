@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri_specta::Event;
 
-/// Where a Catalog row (a Blueprint or a LoRA pack) comes from, shown as its origin pill.
+/// Where a Catalog row (a Blueprint or a LoRA pack) comes from. A Blueprint shows it as its
+/// origin pill; a LoRA pack shows none, since the LoRA picker lists only Mine packs (an
+/// Official LoRA is a helper its Blueprint offers in its own LoRA panel).
 /// Mine rows live in the library's `user` folder: that folder name is the only place the
 /// app still says "user" for them.
 ///

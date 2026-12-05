@@ -24,7 +24,6 @@ import { SETTING_STUDIO_SESSION } from "./helpers"
 export { SETTING_STUDIO_SESSION }
 export { currentToolsPath, isKnownToolsPath }
 export {
-  filterSessionLoras,
   overlayControlValues,
   overlaySessionControls,
   resolveSessionUpscaleModelId,

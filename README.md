@@ -104,21 +104,21 @@ bun run desktop:pack:msix # unsigned MSIX for Microsoft Store (see packaging/msi
 
 # Docs
 
-| Doc                                                                            | Purpose                            |
-| ------------------------------------------------------------------------------ | ---------------------------------- |
-| [Contributing](docs/contributing/README.md)                                    | How-tos + local quality gates      |
-| [Desktop development](docs/contributing/desktop-dev.md)                        | Run/debug Tauri + Next locally     |
-| [MSIX / Microsoft Store](packaging/msix/README.md)                             | Unsigned Store package via winapp  |
-| [Release version bumps](docs/contributing/release-version.md)                  | Bump the app version everywhere    |
-| [Release notes](docs/release-notes/)                                           | Per-version changelog (`0.x.y.md`) |
-| [Coding standards](docs/contributing/coding-standards.md)                      | IPC: Rust → Specta → TypeScript    |
-| [Adding a model architecture](docs/contributing/adding-model-architectures.md) | New `RecipeArch` end-to-end        |
-| [Glossary](CONTEXT.md)                                                         | Product language                   |
-| [Language pass](docs/contributing/language-pass.md)                            | Docs vs later UI from the grill    |
-| [Product plan](docs/PLAN.md)                                                   | What ships today, then the roadmap |
-| [GPU support plan](docs/gpu-support-plan.md)                                   | NVIDIA / AMD / Intel roadmap       |
-| [Official Blueprints](content/blueprints/README.md)                            | Blueprint manifest layout          |
-| [Official LoRAs](content/loras/README.md)                                      | Multi-arch LoRA packs              |
+| Doc                                                                            | Purpose                              |
+| ------------------------------------------------------------------------------ | ------------------------------------ |
+| [Contributing](docs/contributing/README.md)                                    | How-tos + local quality gates        |
+| [Desktop development](docs/contributing/desktop-dev.md)                        | Run/debug Tauri + Next locally       |
+| [MSIX / Microsoft Store](packaging/msix/README.md)                             | Unsigned Store package via winapp    |
+| [Release version bumps](docs/contributing/release-version.md)                  | Bump the app version everywhere      |
+| [Release notes](docs/release-notes/)                                           | Per-version changelog (`0.x.y.md`)   |
+| [Coding standards](docs/contributing/coding-standards.md)                      | IPC: Rust → Specta → TypeScript      |
+| [Adding a model architecture](docs/contributing/adding-model-architectures.md) | New `RecipeArch` end-to-end          |
+| [Glossary](CONTEXT.md)                                                         | Product language                     |
+| [Language pass](docs/contributing/language-pass.md)                            | Docs vs later UI from the grill      |
+| [Product plan](docs/PLAN.md)                                                   | What ships today, then the roadmap   |
+| [GPU support plan](docs/gpu-support-plan.md)                                   | NVIDIA / AMD / Intel roadmap         |
+| [Official Blueprints](content/blueprints/README.md)                            | Blueprint manifest layout            |
+| [Helper LoRAs](content/loras/README.md)                                        | LoRAs that power a Blueprint feature |
 
 ---
 

@@ -321,6 +321,7 @@ describe("createGenerationSlice", () => {
         {
           id: "detail",
           name: "Detail",
+          source: "mine",
           variants: [{ arch: "flux", ready: false }],
         },
       ] as never,
@@ -356,6 +357,7 @@ describe("createGenerationSlice", () => {
         {
           id: "detail",
           name: "Detail",
+          source: "mine",
           variants: [{ arch: "flux", ready: true }],
         },
       ] as never,

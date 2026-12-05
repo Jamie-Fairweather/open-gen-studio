@@ -22,6 +22,7 @@ export {
   selectEditing,
   selectPromptToolsArch,
   selectActiveLoraStack,
+  selectHelperLoras,
   selectSkippedLoraStack,
   selectHasNegativePrompt,
   selectAdvancedControls,

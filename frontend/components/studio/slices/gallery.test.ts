@@ -53,7 +53,7 @@ import { notify, notifyInfo, notifySuccess } from "@/lib/notify"
 import { UNDO_DELETE_MS, isDeletePending } from "@/lib/undo-delete"
 import { notifyHostError } from "@/lib/host-error"
 import { createTestStudioStore } from "@/test/create-test-store"
-import { makeGalleryRecipe, makeJob } from "@/test/fixtures"
+import { makeGalleryRecipe, makeJob, makeLoraPack } from "@/test/fixtures"
 import { NO_GALLERY_PAGING } from "@/lib/gallery-pages"
 import { selectTabGalleryCount } from "../selectors"
 import type { GalleryItem, MediaCategory, PageCursor } from "@/lib/host"
@@ -460,6 +460,43 @@ describe("reuse all settings", () => {
     expect(notifySuccess).toHaveBeenCalledWith(
       "Settings loaded",
       expect.stringContaining("Seed 1234 is now locked"),
+      "reuse"
+    )
+  })
+
+  it("reuses an image made with a retired LoRA without it, and says so", () => {
+    const store = createTestStudioStore()
+    store.setState({
+      studioTab: "image",
+      blueprintsLoaded: true,
+      blueprints: [bp("img1")],
+      selectedId: "img1",
+      loraPacks: [makeLoraPack({ id: "my-style" })],
+      loraStack: [],
+      detail: { id: "img1", arch: "flux", controls: [{ id: "seed" }] } as never,
+    })
+    host.parseGalleryRecipe.mockReturnValueOnce(
+      makeGalleryRecipe({
+        category: "image",
+        blueprintId: "img1",
+        blueprintName: "Img",
+        values: {
+          loras: [
+            { id: "lenovo-ultrareal", strength: 0.85 },
+            { id: "my-style", strength: 0.6 },
+          ],
+        },
+      })
+    )
+
+    store.getState().handleReuseGallerySettings(item("g1"))
+
+    expect(store.getState().loraStack).toEqual([
+      { id: "my-style", strength: 0.6 },
+    ])
+    expect(notifySuccess).toHaveBeenCalledWith(
+      "Settings loaded",
+      "From Img. The LoRA Lenovo UltraReal isn't available any more, so it was left out.",
       "reuse"
     )
   })

@@ -9,6 +9,7 @@ import type {
 } from "@/lib/host"
 import { DEFAULT_UPSCALE_MODEL_ID } from "@/lib/generated/bindings"
 import { defaultUsduDenoise, defaultUsduSteps } from "@/lib/host"
+import { dropGoneLoras, type StackWithoutGone } from "@/lib/retired-loras"
 
 /** True when every required model file is already on disk (or the pack has none). */
 export function isInstalled(bp: Blueprint): boolean {
@@ -204,14 +205,18 @@ export function loraTriggerWords(
   return own && own.length > 0 ? own : pack.triggerWords
 }
 
-/** Rebuild LoRA stack from gallery `values.loras`; older items map filename → pack id. */
-export function lorasFromRecipe(
+/**
+ * A gallery image's `values.loras` read against the library: the stack entries whose pack
+ * it still lists, and the names of the rest (packs an update retired or the user deleted).
+ */
+function readRecipeLoras(
   recipe: GalleryRecipe,
-  packs: LoraPack[]
-): LoraStackEntry[] {
+  packs: readonly LoraPack[]
+): StackWithoutGone {
   const raw = recipe.values.loras
-  if (!Array.isArray(raw)) return []
-  const out: LoraStackEntry[] = []
+  if (!Array.isArray(raw)) return { kept: [], gone: [] }
+  const entries: LoraStackEntry[] = []
+  const unmatched: string[] = []
   for (const entry of raw) {
     if (!entry || typeof entry !== "object") continue
     const row = entry as {
@@ -225,7 +230,7 @@ export function lorasFromRecipe(
         : null
     if (strength == null) continue
     if (typeof row.id === "string" && row.id) {
-      out.push({ id: row.id, strength })
+      entries.push({ id: row.id, strength })
       continue
     }
     // Older gallery items only stored resolved filename - map back to pack id.
@@ -233,8 +238,29 @@ export function lorasFromRecipe(
       const pack = packs.find((p) =>
         p.variants.some((v) => v.filename === row.filename)
       )
-      if (pack) out.push({ id: pack.id, strength })
+      if (pack) entries.push({ id: pack.id, strength })
+      else unmatched.push(row.filename)
     }
   }
-  return out
+  const { kept, gone } = dropGoneLoras(entries, packs)
+  return { kept, gone: [...gone, ...unmatched] }
+}
+
+/**
+ * Rebuild the LoRA stack from gallery `values.loras`; older items map filename → pack id.
+ * LoRAs whose pack is gone are left out (`goneRecipeLoras` names them).
+ */
+export function lorasFromRecipe(
+  recipe: GalleryRecipe,
+  packs: readonly LoraPack[]
+): LoraStackEntry[] {
+  return readRecipeLoras(recipe, packs).kept
+}
+
+/** Names of the LoRAs a gallery image used whose pack the library no longer lists. */
+export function goneRecipeLoras(
+  recipe: GalleryRecipe,
+  packs: readonly LoraPack[]
+): string[] {
+  return readRecipeLoras(recipe, packs).gone
 }

@@ -3,7 +3,6 @@ import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import {
   listBrokenLoras,
-  openExternalUrl,
   type LoraPack,
   type LoraVariantInfo,
 } from "@/lib/host"
@@ -14,7 +13,6 @@ vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
   return createHostMock({
     packThumbnailSrc: (p: string) => `asset://${p}`,
-    openExternalUrl: vi.fn(async () => {}),
   })
 })
 
@@ -25,7 +23,7 @@ function pack(partial: Partial<LoraPack>): LoraPack {
     id: "l1",
     name: "Pack",
     description: "desc",
-    source: "official",
+    source: "mine",
     triggerWords: ["trig"],
     defaultStrength: 1,
     strengthMin: 0,
@@ -45,6 +43,7 @@ function pack(partial: Partial<LoraPack>): LoraPack {
     variantsReady: 0,
     variantCount: 1,
     thumbnailPath: null,
+    helperFor: [],
     ...partial,
   }
 }
@@ -138,7 +137,7 @@ describe("LoraPickerDialog", () => {
       screen.getByRole("textbox", { name: "Search LoRAs" }),
       "nope-xxx"
     )
-    expect(screen.getByText(/No LoRA packs for Flux.1/)).toBeTruthy()
+    expect(screen.getByText(/No LoRA packs match your search/)).toBeTruthy()
     await user.clear(screen.getByRole("textbox", { name: "Search LoRAs" }))
     await user.type(
       screen.getByRole("textbox", { name: "Search LoRAs" }),
@@ -149,7 +148,7 @@ describe("LoraPickerDialog", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
-  it("selects mine and official ready closing dialog", async () => {
+  it("selects a ready pack, closing the dialog", async () => {
     const user = userEvent.setup()
     const onSelect = vi.fn()
     const onOpenChange = vi.fn()
@@ -199,7 +198,7 @@ describe("LoraPickerDialog", () => {
         onUninstall={() => {}}
       />
     )
-    // Installed Official "Add" (second Add when Mine + Official are both ready)
+    // The second installed card's "Add" (both are ready, sorted by name)
     await user.click(screen.getAllByRole("button", { name: /^Add$/i })[1]!)
     expect(onSelect).toHaveBeenCalledWith("ready2")
     expect(onOpenChange).toHaveBeenCalledWith(false)
@@ -484,7 +483,7 @@ describe("LoraPickerDialog", () => {
     expect(screen.queryByText("Queued")).toBeNull()
   })
 
-  it("lists Mine and Official packs that share an id as two cards", async () => {
+  it("lists only the user's own packs, with no origin pill", async () => {
     const user = userEvent.setup()
     const onSelect = vi.fn()
     render(
@@ -493,22 +492,83 @@ describe("LoraPickerDialog", () => {
         onOpenChange={() => {}}
         packs={[
           pack({ id: "detail", name: "Detail", source: "mine" }),
+          // Official packs are helpers a Blueprint offers in its own LoRA panel.
           pack({ id: "official@detail", name: "Detail", source: "official" }),
+          pack({
+            id: "qwen-edit-lightning",
+            name: "Lightning",
+            source: "official",
+            helperFor: ["qwen-image-edit-2511"],
+          }),
         ]}
         arch="flux"
-        selectedIds={["official@detail"]}
         onSelect={onSelect}
         onInstall={() => {}}
         onUninstall={() => {}}
       />
     )
-    expect(screen.getAllByText("Detail")).toHaveLength(2)
-    expect(screen.getByText("Mine")).toBeTruthy()
-    expect(screen.getByText("Official")).toBeTruthy()
-    // Only the Official copy is on the stack; adding the other picks the Mine id.
-    expect(screen.getByText("In stack")).toBeTruthy()
+    expect(screen.getAllByText("Detail")).toHaveLength(1)
+    expect(screen.queryByText("Lightning")).toBeNull()
+    expect(screen.queryByText("Mine")).toBeNull()
+    expect(screen.queryByText("Official")).toBeNull()
     await user.click(screen.getByRole("button", { name: /^Add$/i }))
     expect(onSelect).toHaveBeenCalledWith("detail")
+  })
+
+  it("with none of the user's own LoRAs, says how to add one and opens the Creator", async () => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    const onOpenCreator = vi.fn()
+    const props = {
+      open: true,
+      onOpenChange,
+      onSelect: () => {},
+      onInstall: () => {},
+      onUninstall: () => {},
+      onOpenCreator,
+    }
+    const view = render(
+      <LoraPickerDialog
+        {...props}
+        arch="flux"
+        packs={[pack({ id: "helper", source: "official" })]}
+      />
+    )
+    expect(screen.getByText("You haven't added any LoRAs yet")).toBeTruthy()
+    expect(screen.getByText(/Add your own in Creator → LoRA/)).toBeTruthy()
+    await user.click(
+      screen.getByRole("button", { name: "Add a LoRA in Creator" })
+    )
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+    expect(onOpenCreator).toHaveBeenCalledTimes(1)
+
+    // Some of their own, but none for this model.
+    view.rerender(
+      <LoraPickerDialog
+        {...props}
+        arch="flux"
+        packs={[
+          pack({
+            id: "xl",
+            arches: ["sdxl"],
+            variants: [
+              {
+                arch: "sdxl",
+                filename: "xl",
+                path: "",
+                url: "",
+                ready: false,
+                triggerWords: [],
+                license: null,
+              },
+            ],
+          }),
+        ]}
+      />
+    )
+    expect(
+      screen.getByText("None of your LoRA packs runs on Flux.1")
+    ).toBeTruthy()
   })
 
   it("shows packs that can't load with the reason", async () => {
@@ -523,6 +583,11 @@ describe("LoraPickerDialog", () => {
         folder: "renamed",
         source: "official",
         reason: "LoRA manifest id 'old' does not match folder 'renamed'",
+      },
+      {
+        folder: "mine-renamed",
+        source: "mine",
+        reason: "LoRA manifest id 'old' does not match folder 'mine-renamed'",
       },
     ])
     render(
@@ -539,12 +604,13 @@ describe("LoraPickerDialog", () => {
     const section = await screen.findByRole("region", {
       name: "LoRA packs that can't load",
     })
-    expect(screen.getByText(/No LoRA packs for Flux.1/)).toBeTruthy()
+    expect(screen.getByText("You haven't added any LoRAs yet")).toBeTruthy()
     expect(within(section).getByText("old-style")).toBeTruthy()
     expect(within(section).getByText(/invalid manifest.json/)).toBeTruthy()
-    expect(within(section).getByText("Mine")).toBeTruthy()
-    expect(within(section).getByText("renamed")).toBeTruthy()
-    expect(within(section).getByText("Official")).toBeTruthy()
+    expect(within(section).getByText("mine-renamed")).toBeTruthy()
+    // A broken Official helper is the app's to fix, not the user's.
+    expect(within(section).queryByText("renamed")).toBeNull()
+    expect(within(section).queryByText("Mine")).toBeNull()
 
     // Search narrows them like the cards.
     await user.type(
@@ -552,7 +618,7 @@ describe("LoraPickerDialog", () => {
       "does not match"
     )
     expect(within(section).queryByText("old-style")).toBeNull()
-    expect(within(section).getByText("renamed")).toBeTruthy()
+    expect(within(section).getByText("mine-renamed")).toBeTruthy()
     vi.mocked(listBrokenLoras).mockResolvedValue([])
   })
 
@@ -629,69 +695,34 @@ describe("LoraPickerDialog licenses", () => {
     triggerWords: [],
     license,
   })
-  const official = pack({
-    id: "cine",
-    name: "Cinematic",
-    arches: ["flux", "z-image"],
-    variants: [
-      variant(
-        "flux",
-        makeLicense({
-          name: "FLUX.1 [dev] Non-Commercial License",
-          commercialUse: "no",
-          terms: "Built on Flux.1 Dev.",
-        })
-      ),
-      variant("z-image", makeLicense({ terms: "You may sell images." })),
-    ],
-  })
-  const mine = pack({
-    id: "mine",
-    name: "Mine",
-    source: "mine",
-    arches: ["flux"],
-    variants: [variant("flux", null)],
-  })
-  const picker = (arch: string) => (
-    <LoraPickerDialog
-      open
-      onOpenChange={() => {}}
-      arch={arch}
-      packs={[official, mine]}
-      onSelect={() => {}}
-      onInstall={() => {}}
-      onUninstall={() => {}}
-    />
-  )
-
-  it("shows the license of the file the open arch installs, badged like a Blueprint", async () => {
-    const user = userEvent.setup()
-    const view = render(picker("flux"))
-    const card = screen
-      .getByRole("heading", { level: 4, name: "Cinematic" })
-      .closest("article")!
-    expect(within(card).getByText("Non-commercial")).toBeTruthy()
-    expect(within(card).getByText(/Built on Flux\.1 Dev\./)).toBeTruthy()
-    await user.click(
-      within(card).getByRole("button", {
-        name: "Open the FLUX.1 [dev] Non-Commercial License license",
-      })
+  it("shows no license on a Mine pack, even one whose manifest copied one", () => {
+    // The host never lists a license for a Mine pack; the card shows none either way.
+    const mine = pack({
+      id: "mine",
+      name: "Mine",
+      source: "mine",
+      arches: ["flux"],
+      variants: [
+        variant(
+          "flux",
+          makeLicense({
+            name: "FLUX.1 [dev] Non-Commercial License",
+            commercialUse: "no",
+          })
+        ),
+      ],
+    })
+    render(
+      <LoraPickerDialog
+        open
+        onOpenChange={() => {}}
+        arch="flux"
+        packs={[mine]}
+        onSelect={() => {}}
+        onInstall={() => {}}
+        onUninstall={() => {}}
+      />
     )
-    expect(openExternalUrl).toHaveBeenCalledWith(
-      "https://www.apache.org/licenses/LICENSE-2.0"
-    )
-
-    // On Z-Image the same pack installs another file, under its own license.
-    view.rerender(picker("z-image"))
-    const zCard = screen
-      .getByRole("heading", { level: 4, name: "Cinematic" })
-      .closest("article")!
-    expect(within(zCard).queryByText("Non-commercial")).toBeNull()
-    expect(within(zCard).getByText(/You may sell images\./)).toBeTruthy()
-  })
-
-  it("shows no license on a Mine pack", () => {
-    render(picker("flux"))
     const card = screen
       .getByRole("heading", { level: 4, name: "Mine" })
       .closest("article")!

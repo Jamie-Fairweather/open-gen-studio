@@ -60,15 +60,6 @@ pub(super) fn git_node_step(label: &str, pin_id: &str) -> PlannedStep {
     }
 }
 
-/// Run the pip `action` (`supir_deps`).
-pub(super) fn pip_step(label: &str, action: &str) -> PlannedStep {
-    PlannedStep {
-        step_kind: DownloadStepKind::Pip,
-        label: label.into(),
-        spec: json!({ "action": action }),
-    }
-}
-
 /// Other install work; `spec` names its `action` and what it needs.
 pub(super) fn action_step(label: &str, spec: Value) -> PlannedStep {
     PlannedStep {
@@ -166,15 +157,10 @@ mod tests {
 
     #[test]
     fn each_step_builder_writes_what_its_runner_reads() {
-        let node = git_node_step("SUPIR custom node", "supir");
+        let node = git_node_step("Ultimate SD Upscale", "usdu");
         assert_eq!(
             (node.step_kind, node.spec["pinId"].as_str()),
-            (DownloadStepKind::GitNode, Some("supir"))
-        );
-        let pip = pip_step("deps", "supir_deps");
-        assert_eq!(
-            (pip.step_kind, pip.spec["action"].as_str()),
-            (DownloadStepKind::Pip, Some("supir_deps"))
+            (DownloadStepKind::GitNode, Some("usdu"))
         );
         let action = action_step("Extract", json!({ "action": "runtime_extract" }));
         assert_eq!(action.step_kind, DownloadStepKind::Action);

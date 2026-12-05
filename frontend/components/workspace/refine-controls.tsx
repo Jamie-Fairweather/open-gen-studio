@@ -9,7 +9,7 @@ import {
 } from "@/components/ui/frame"
 import { Switch } from "@/components/ui/switch"
 import type { UpscaleModelInfo } from "@/lib/host"
-import { deriveRefineState } from "./refine-derived"
+import { deriveRefineState, restoreNote } from "./refine-derived"
 import { RefineModelSelect } from "./refine-model-select"
 import { RefineUsduControls } from "./refine-usdu-controls"
 
@@ -120,16 +120,14 @@ export function RefineControls({
               height={height}
               outW={derived.outW}
               outH={derived.outH}
-              isSupir={derived.isSupir}
+              restorer={derived.restorer}
               usduEnabled={usduEnabled}
               effectiveScale={derived.effectiveScale}
             />
 
-            {derived.isSupir ? (
+            {derived.restorer ? (
               <p className="text-3xs text-muted-foreground">
-                SUPIR downloads about 2.5 GB, plus the SDXL model it builds on
-                (about 7 GB), and needs a GPU with roughly 12 GB of VRAM or
-                more. Its license doesn&apos;t allow commercial use.
+                {restoreNote(derived.restorer)}
               </p>
             ) : (
               <RefineUsduControls

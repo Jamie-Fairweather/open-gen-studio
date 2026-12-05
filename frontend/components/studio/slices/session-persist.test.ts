@@ -237,6 +237,14 @@ describe("session-persist", () => {
     )
     // Before the model list has loaded, the saved id is kept.
     expect(resolveSessionUpscaleModelId("keep", new Set())).toBe("keep")
+    // A saved model the list lost falls back to this machine's default.
+    const known = new Set(["4x-nomos2-hq-dat2", "seedvr2-3b"])
+    expect(resolveSessionUpscaleModelId("missing", known, "seedvr2-3b")).toBe(
+      "seedvr2-3b"
+    )
+    expect(
+      resolveSessionUpscaleModelId("4x-nomos2-hq-dat2", known, "seedvr2-3b")
+    ).toBe("4x-nomos2-hq-dat2")
   })
 
   it("edits are written once after a pause, or at once on flush", () => {

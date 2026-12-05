@@ -5,7 +5,6 @@ use crate::comfy;
 use crate::download::{self, StepError};
 use crate::git;
 use crate::pins::{self, NodePin, MANAGED_NODES, NODE_PIN_MARKER};
-use crate::upscale::types::SUPIR_NODE_NAME;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -79,36 +78,6 @@ pub fn usdu_at_pin(app: &AppHandle) -> bool {
         .unwrap_or(false)
 }
 
-/// Marker for SUPIR's pip step; holds the constraints hash it ran under.
-const SUPIR_DEPS_MARKER: &str = ".oga_supir_deps";
-
-/// Tag [`patch_supir_import_hack`] leaves in SUPIR's `sgm/util.py`.
-const SUPIR_PATCH_TAG: &str = "OGA_SUPIR_IMPORT_FIX";
-
-/// True when SUPIR can run: the node is at its pin, the import fix is applied and its
-/// Python dependencies are installed under the current constraints. A clone whose pip step
-/// failed, or whose packages went with a re-extract, is not ready.
-pub fn supir_ready(app: &AppHandle) -> bool {
-    let (Ok(root), Some(pin)) = (portable_root(app), pins::node_pin("supir")) else {
-        return false;
-    };
-    supir_ready_in(&root, pin)
-}
-
-fn supir_ready_in(root: &Path, pin: &NodePin) -> bool {
-    let dest = root.join("ComfyUI").join("custom_nodes").join(pin.folder);
-    dest.is_dir()
-        && dest_sha_at_pin(&dest, pin)
-        && pin.submodules_ready(&dest)
-        && supir_patched(&dest)
-        && comfy::pip_deps_current(root, &root.join(SUPIR_DEPS_MARKER))
-}
-
-fn supir_patched(node_dir: &Path) -> bool {
-    fs::read_to_string(node_dir.join("sgm").join("util.py"))
-        .is_ok_and(|src| src.contains(SUPIR_PATCH_TAG))
-}
-
 pub fn managed_node_at_pin(app: &AppHandle, pin_id: &str) -> bool {
     pins::node_pin(pin_id)
         .map(|p| node_at_pin(app, p))
@@ -162,23 +131,6 @@ fn write_node_pin_marker(dest: &Path, commit: &str) -> Result<(), String> {
     fs::write(dest.join(NODE_PIN_MARKER), commit.as_bytes()).map_err(|e| e.to_string())
 }
 
-/// Clone / checkout kijai ComfyUI-SUPIR at the pinned commit + deps.
-pub fn ensure_supir_custom_node(app: &AppHandle) -> Result<(), String> {
-    let pin = pins::node_pin("supir").ok_or("SUPIR pin missing")?;
-    ensure_pinned_custom_node(app, pin)?;
-    prepare_supir(app)
-}
-
-/// Finish a SUPIR install once the node is cloned: apply the import fix, then install its
-/// Python dependencies. Both are skipped when already done.
-///
-/// # Errors
-/// When the node is missing or changed layout, or pip / the GPU check fails.
-pub fn prepare_supir(app: &AppHandle) -> Result<(), String> {
-    patch_supir_import_hack(app)?;
-    install_supir_python_deps(app)
-}
-
 pub fn managed_nodes_pin_status(app: &AppHandle) -> Vec<pins::PinStatus> {
     MANAGED_NODES
         .iter()
@@ -208,103 +160,6 @@ fn node_pin_status(pin: &NodePin, head: Option<&str>, submodules_ready: bool) ->
     }
 }
 
-/// `get_obj_from_str` exactly as SUPIR's `sgm/util.py` has it at the pinned commit. The
-/// patch replaces this text and nothing else.
-const SUPIR_GET_OBJ_ORIGINAL: &str = r#"def get_obj_from_str(string, reload=False, invalidate_cache=True):
-    module, cls = string.rsplit(".", 1)
-    if invalidate_cache:
-        importlib.invalidate_caches()
-    if reload:
-        module_imp = importlib.import_module(module)
-        importlib.reload(module_imp)
-    try:
-        obj = getattr(importlib.import_module(module, package=os.path.basename(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))), cls)
-    except:
-        obj = getattr(importlib.import_module(module, package=os.path.dirname(os.path.dirname(os.path.abspath( __file__ )))), cls)
-    return obj
-"#;
-
-/// What [`SUPIR_GET_OBJ_ORIGINAL`] becomes. Carries [`SUPIR_PATCH_TAG`].
-const SUPIR_GET_OBJ_FIX: &str = r#"def get_obj_from_str(string, reload=False, invalidate_cache=True):
-    # OGA_SUPIR_IMPORT_FIX - see upscale::patch_supir_import_hack
-    import sys
-    module, cls = string.rsplit(".", 1)
-    if invalidate_cache:
-        importlib.invalidate_caches()
-    if reload:
-        module_imp = importlib.import_module(module)
-        importlib.reload(module_imp)
-    if not module.startswith("."):
-        return getattr(importlib.import_module(module), cls)
-    package_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    candidates = [
-        package_root.replace(".", "_x_"),
-        os.path.basename(package_root),
-    ]
-    folder = os.path.basename(package_root)
-    for key in list(sys.modules.keys()):
-        if isinstance(key, str) and key.endswith(folder) and key not in candidates:
-            candidates.append(key)
-    last = None
-    for pkg in candidates:
-        try:
-            return getattr(importlib.import_module(module, package=pkg), cls)
-        except Exception as e:
-            last = e
-    if last is not None:
-        raise last
-    raise ModuleNotFoundError(module)
-"#;
-
-/// kijai SUPIR resolves relative yaml targets via `import_module(..., package=folder_name)`,
-/// then falls back to `package=absolute_path`. Folder names with hyphens fail, and absolute
-/// paths that contain dots (e.g. a reverse-DNS AppData dir) get split as packages -
-/// yielding `No module named 'C:\\Users\\...\\com'`. Comfy registers the node as
-/// `path.replace('.', '_x_')`; use that as the package for relative imports.
-///
-/// # Errors
-/// When `sgm/util.py` is missing or is not the pinned code ([`patch_supir_util`]).
-pub(crate) fn patch_supir_import_hack(app: &AppHandle) -> Result<(), String> {
-    let util = custom_nodes_dir(app)?
-        .join(SUPIR_NODE_NAME)
-        .join("sgm")
-        .join("util.py");
-    if !util.is_file() {
-        return Err("SUPIR sgm/util.py missing after clone".into());
-    }
-    let src = fs::read_to_string(&util).map_err(|e| e.to_string())?;
-    let Some(patched) = patch_supir_util(&src)? else {
-        return Ok(());
-    };
-    fs::write(&util, patched).map_err(|e| e.to_string())?;
-    comfy::mark_nodes_changed();
-    Ok(())
-}
-
-/// SUPIR's `sgm/util.py` source with the import fix applied, or `None` when it already is.
-///
-/// Replaces exactly [`SUPIR_GET_OBJ_ORIGINAL`], which must appear once: a SUPIR that changed
-/// that code fails here, loudly, instead of being patched by guesswork.
-fn patch_supir_util(src: &str) -> Result<Option<String>, String> {
-    if src.contains(SUPIR_PATCH_TAG) {
-        return Ok(None);
-    }
-    // A git clone may have turned the file's line endings into CRLF.
-    let src = src.replace("\r\n", "\n");
-    match src.matches(SUPIR_GET_OBJ_ORIGINAL).count() {
-        1 => Ok(Some(src.replacen(
-            SUPIR_GET_OBJ_ORIGINAL,
-            SUPIR_GET_OBJ_FIX,
-            1,
-        ))),
-        found => Err(format!(
-            "SUPIR's sgm/util.py is not the version Open Gen Studio knows how to fix (the code \
-             it replaces appears {found} times instead of once), so SUPIR could not load its \
-             models. Reinstall SUPIR from Refine; if that doesn't help, update Open Gen Studio."
-        )),
-    }
-}
-
 /// Ensure a managed custom node (by pin id) is at the app-pinned commit.
 pub fn ensure_pinned_node(app: &AppHandle, pin_id: &str) -> Result<(), String> {
     let pin = pins::node_pin(pin_id).ok_or_else(|| format!("unknown node pin: {pin_id}"))?;
@@ -315,7 +170,7 @@ pub fn ensure_pinned_node(app: &AppHandle, pin_id: &str) -> Result<(), String> {
 ///
 /// Sends no events: whoever asked reports it (a download job's Catalog row when the job
 /// ends, a generate on its own `jobs://progress`). The node is often one step of a bigger
-/// install, such as SUPIR's node inside a SUPIR weights job, which is not a pack of its own.
+/// install, such as a Blueprint's nodes inside its install job.
 pub fn ensure_pinned_custom_node(app: &AppHandle, pin: &NodePin) -> Result<(), String> {
     let custom_dir = custom_nodes_dir(app)?;
     fs::create_dir_all(&custom_dir).map_err(|e| e.to_string())?;
@@ -436,47 +291,6 @@ pub(crate) fn install_at_commit_from_git(
     write_node_pin_marker(dest, commit)
 }
 
-/// Install SUPIR's Python requirements without touching the portable's torch.
-///
-/// Its requirements.txt is unpinned; staging comments out torch & co and `-c` keeps
-/// dependencies on the portable's versions. The marker stores the constraints hash,
-/// so a new ComfyUI pin or a legacy `ok` marker re-runs pip plus the GPU check.
-pub(crate) fn install_supir_python_deps(app: &AppHandle) -> Result<(), String> {
-    let root = portable_root(app)?;
-    let marker = root.join(SUPIR_DEPS_MARKER);
-    let constraints = comfy::ensure_pip_constraints(app, &root)?;
-    if constraints.marker_current(&marker) {
-        return Ok(());
-    }
-
-    let reqs = root
-        .join("ComfyUI")
-        .join("custom_nodes")
-        .join(SUPIR_NODE_NAME)
-        .join("requirements.txt");
-    if !reqs.is_file() {
-        return Err("SUPIR requirements.txt missing after clone".into());
-    }
-    // Stage into python_embeded — unpackaged pip cannot open MSIX-redirected Roaming paths.
-    let staged = comfy::stage_requirements_for_pip(&root, &reqs)?;
-    let staged_s = staged
-        .to_str()
-        .ok_or("invalid staged SUPIR requirements path")?;
-
-    let installed = comfy::run_pip_install(
-        app,
-        &root,
-        "SUPIR",
-        &["-c", constraints.arg()?, "-r", staged_s],
-    );
-    let _ = fs::remove_file(&staged);
-    installed?;
-
-    comfy::verify_torch_gpu(app, &root)?;
-    constraints.write_marker(&marker)?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -495,7 +309,7 @@ mod tests {
     #[test]
     fn removing_a_node_deletes_its_whole_folder_and_only_once() {
         let base = temp_dir("remove");
-        let node = base.join("ComfyUI-SUPIR");
+        let node = base.join("ComfyUI-Example");
         fs::create_dir_all(node.join("sgm")).unwrap();
         fs::write(node.join("sgm").join("util.py"), b"code").unwrap();
         write_node_pin_marker(&node, "abcdef0123456789").unwrap();
@@ -516,7 +330,7 @@ mod tests {
         let elsewhere = base.join("elsewhere");
         fs::create_dir_all(&elsewhere).unwrap();
         fs::write(elsewhere.join("mine.py"), b"the user's own").unwrap();
-        let node = base.join("ComfyUI-SUPIR");
+        let node = base.join("ComfyUI-Example");
         let status = std::process::Command::new("cmd")
             .args(["/C", "mklink", "/J"])
             .arg(&node)
@@ -580,85 +394,11 @@ mod tests {
     #[test]
     fn one_char_marker_is_not_at_pin() {
         let dir = temp_dir("short-marker");
-        let pin = pins::node_pin("supir").expect("supir pin");
+        let pin = pins::node_pin("usdu").expect("usdu pin");
         write_node_pin_marker(&dir, &pin.commit[..1]).unwrap();
         assert!(!dest_sha_at_pin(&dir, pin));
         write_node_pin_marker(&dir, pin.commit).unwrap();
         assert!(dest_sha_at_pin(&dir, pin));
         let _ = fs::remove_dir_all(&dir);
-    }
-
-    /// The pinned `sgm/util.py` around the function the patch replaces.
-    fn pinned_supir_util() -> String {
-        format!(
-            "import importlib\nimport os\n\n\n{SUPIR_GET_OBJ_ORIGINAL}\n\n\
-             def append_zero(x):\n    return torch.cat([x, x.new_zeros([1])])\n"
-        )
-    }
-
-    #[test]
-    fn the_supir_patch_replaces_only_the_pinned_function() {
-        let src = pinned_supir_util();
-        let patched = patch_supir_util(&src).unwrap().expect("patched");
-        assert!(patched.contains(SUPIR_PATCH_TAG));
-        assert!(!patched.contains(SUPIR_GET_OBJ_ORIGINAL));
-        assert!(patched.starts_with("import importlib\nimport os\n\n\n"));
-        assert!(patched.ends_with(
-            "raise ModuleNotFoundError(module)\n\n\ndef append_zero(x):\n    \
-             return torch.cat([x, x.new_zeros([1])])\n"
-        ));
-        // Already patched: nothing to do.
-        assert_eq!(patch_supir_util(&patched), Ok(None));
-        // A clone with CRLF line endings patches the same.
-        let crlf = src.replace('\n', "\r\n");
-        assert_eq!(patch_supir_util(&crlf).unwrap(), Some(patched));
-    }
-
-    #[test]
-    fn the_supir_patch_fails_loudly_when_the_code_changed() {
-        let changed = pinned_supir_util().replace("except:", "except Exception:");
-        let err = patch_supir_util(&changed).unwrap_err();
-        assert!(err.contains("appears 0 times"), "{err}");
-        let twice = format!("{0}\n{0}", pinned_supir_util());
-        assert!(patch_supir_util(&twice)
-            .unwrap_err()
-            .contains("appears 2 times"));
-    }
-
-    #[test]
-    fn supir_is_ready_only_once_patched_and_its_deps_are_installed() {
-        use sha2::{Digest, Sha256};
-        let root = temp_dir("supir-ready");
-        let pin = pins::node_pin("supir").expect("supir pin");
-        let node = root.join("ComfyUI").join("custom_nodes").join(pin.folder);
-        fs::create_dir_all(node.join("sgm")).unwrap();
-        // The clone alone (what the runtime used to leave behind) is not an install.
-        write_node_pin_marker(&node, pin.commit).unwrap();
-        fs::write(
-            node.join("sgm").join("util.py"),
-            "def get_obj_from_str():\n",
-        )
-        .unwrap();
-        assert!(!supir_ready_in(&root, pin));
-
-        fs::write(
-            node.join("sgm").join("util.py"),
-            format!("# {SUPIR_PATCH_TAG}\n"),
-        )
-        .unwrap();
-        assert!(!supir_ready_in(&root, pin), "pip step never ran");
-
-        let embed = root.join("python_embeded");
-        fs::create_dir_all(&embed).unwrap();
-        let constraints = b"torch==2.9.0+cu130\n";
-        fs::write(embed.join(pins::PIP_CONSTRAINTS_FILE), constraints).unwrap();
-        // What `PipConstraints::write_marker` stores after a pip run.
-        let marker = format!("constraints-sha256={:x}", Sha256::digest(constraints));
-        fs::write(root.join(SUPIR_DEPS_MARKER), marker).unwrap();
-        assert!(supir_ready_in(&root, pin));
-
-        write_node_pin_marker(&node, &pin.commit[..7]).unwrap();
-        assert!(!supir_ready_in(&root, pin), "off its pin");
-        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -213,6 +213,9 @@ pub fn run() {
             // Once per library: record models installed before the install ledger existed.
             // Before anything lists the catalog or the download worker starts.
             model_assets::backfill_once(app.handle());
+            // SUPIR weights an older version put in `checkpoints/` move to `model_patches/`,
+            // where ComfyUI's own SUPIR reads them, with their ledger rows.
+            upscale::move_old_supir_weights(app.handle());
 
             download_manager::start_worker(app.handle().clone());
 

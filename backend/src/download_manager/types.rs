@@ -21,7 +21,7 @@ pub enum DownloadSpec {
         id: String,
         arch: crate::recipe::RecipeArch,
     },
-    /// An upscale model by catalog id, or an upscale custom node (`usdu`, `supir`).
+    /// An upscale model by catalog id, or the Ultimate SD Upscale custom node (`usdu`).
     #[serde(rename = "upscale")]
     Upscale { id: String },
     /// A ControlNet model or a style reference's models, by catalog id.

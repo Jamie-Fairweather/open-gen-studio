@@ -1,18 +1,18 @@
 //! The Catalog's shape in code. Every installable thing (a Blueprint, one arch variant of a
-//! LoRA, an upscale model, Ultimate SD Upscale, SUPIR, a ControlNet or style reference model,
+//! LoRA, an upscale model, Ultimate SD Upscale, a ControlNet or style reference model,
 //! the custom nodes those install on first use, each Prompt Tools model, the ComfyUI runtime) is
 //! one [`CatalogRow`]: the key of its download job, its title, how to tell it is installed,
 //! the steps that install it, how it is uninstalled, and what the screens hear when its job
 //! ends.
 //!
-//! [`row`] is the only place a [`DownloadSpec`] is matched on. Special cases (the two upscale
-//! custom nodes, the Prompt Tools provider ids) are rows of their own, so nothing else in
+//! [`row`] is the only place a [`DownloadSpec`] is matched on. Special cases (the upscale
+//! custom node, the Prompt Tools provider ids) are rows of their own, so nothing else in
 //! the download manager asks which kind a job is.
 //!
 //! Every row's job end goes out the same way, through [`report_end`]: one
 //! [`CatalogProgress`] naming the row by its spec, for a finished, failed or cancelled job.
 
-use super::plan::{action_step, git_node_step, http_step, pip_step, PlannedStep};
+use super::plan::{action_step, git_node_step, http_step, PlannedStep};
 use super::runtime_job;
 use super::types::DownloadSpec;
 use super::worker::JobEnd;
@@ -38,8 +38,6 @@ use tauri_specta::Event;
 
 /// Upscale id (and custom-node pin id) of Ultimate SD Upscale.
 const USDU: &str = upscale::USDU_NODE_ID;
-/// Upscale id (and custom-node pin id) of the SUPIR custom node on its own.
-const SUPIR: &str = upscale::SUPIR_NODE_ID;
 
 /// A file an http step downloads: `(label, url, dest, sha256)`.
 type HttpFile = (String, String, PathBuf, &'static str);
@@ -138,7 +136,6 @@ pub(crate) fn row(spec: &DownloadSpec) -> Result<Box<dyn CatalogRow>, String> {
             arch: *arch,
         }),
         DownloadSpec::Upscale { id } if id == USDU => Box::new(Usdu),
-        DownloadSpec::Upscale { id } if id == SUPIR => Box::new(SupirNode),
         DownloadSpec::Upscale { id } => Box::new(UpscaleModel { id: id.clone() }),
         DownloadSpec::ControlModel { id } => {
             control_models::catalog_entry(id)?;
@@ -266,16 +263,15 @@ impl CatalogRow for LoraVariant {
     }
 }
 
-/// What else an upscale row tells the screens when its job ends, under its upscale `id`.
-/// Its [`CatalogProgress`] is the only end event an install sends: the custom-node steps
-/// inside it (SUPIR's node in a weights job) report nothing of their own.
+/// What else an upscale row tells the screens when its job ends, under its upscale `id`:
+/// a job cancelled after its first file (a SUPIR or SeedVR2 model's companion file) leaves
+/// that file installed, so the lists reload.
 fn upscale_on_done(app: &AppHandle, id: &str) {
-    // A weights job cancelled after its SUPIR node step leaves SUPIR installed: reload.
     let _ = UpscaleUpdated(id.into()).emit(app);
 }
 
-/// An upscale model from the upscale catalog (its weights, and for SUPIR weights the SUPIR
-/// node and the companion SDXL checkpoint).
+/// An upscale model from the upscale catalog (its weights, and for SUPIR or SeedVR2 the
+/// companion file it runs with).
 struct UpscaleModel {
     id: String,
 }
@@ -305,10 +301,7 @@ impl CatalogRow for UpscaleModel {
     }
 
     fn plan(&self, app: &AppHandle, _force: bool) -> Result<Vec<PlannedStep>, String> {
-        Ok(upscale_model_steps(
-            upscale::model_needs_supir(&self.id),
-            upscale::http_files(app, &self.id)?,
-        ))
+        Ok(upscale_model_steps(upscale::http_files(app, &self.id)?))
     }
 
     fn uninstall(&self, app: &AppHandle) -> Result<UninstallSummary, String> {
@@ -442,41 +435,6 @@ impl CatalogRow for Usdu {
 
     fn on_done(&self, app: &AppHandle, _end: &JobEnd) {
         upscale_on_done(app, USDU);
-    }
-}
-
-/// The SUPIR custom node with its import fix and Python dependencies (no weights).
-struct SupirNode;
-
-impl CatalogRow for SupirNode {
-    fn spec(&self) -> DownloadSpec {
-        DownloadSpec::Upscale { id: SUPIR.into() }
-    }
-
-    fn key(&self) -> String {
-        format!("upscale:{SUPIR}")
-    }
-
-    fn title(&self, _app: &AppHandle) -> String {
-        "SUPIR".into()
-    }
-
-    fn is_ready(&self, app: &AppHandle) -> Result<bool, String> {
-        Ok(upscale::supir_ready(app))
-    }
-
-    fn plan(&self, _app: &AppHandle, _force: bool) -> Result<Vec<PlannedStep>, String> {
-        Ok(supir_node_steps())
-    }
-
-    // Refused while a SUPIR model is installed: each SUPIR model's own Uninstall takes the
-    // node along with the last of them.
-    fn uninstall(&self, app: &AppHandle) -> Result<UninstallSummary, String> {
-        upscale::uninstall_supir_node(app)
-    }
-
-    fn on_done(&self, app: &AppHandle, _end: &JobEnd) {
-        upscale_on_done(app, SUPIR);
     }
 }
 
@@ -743,30 +701,14 @@ fn custom_node_steps(id: &str, name: &str) -> Vec<PlannedStep> {
     steps
 }
 
-/// Steps for the SUPIR node: the node at its pin (with its import fix), then its own Python
-/// dependencies.
-///
-/// Each optional pack installs here, through its own job, so a failed pip run fails only
-/// that pack and its row keeps reading not installed.
-fn supir_node_steps() -> Vec<PlannedStep> {
-    vec![
-        git_node_step("SUPIR custom node", SUPIR),
-        pip_step("SUPIR Python dependencies", "supir_deps"),
-    ]
-}
-
-/// Steps for an upscale model: the SUPIR node first when the weights need it, then the
-/// weight `files`.
-fn upscale_model_steps(needs_supir: bool, files: Vec<HttpFile>) -> Vec<PlannedStep> {
-    let mut steps = if needs_supir {
-        supir_node_steps()
-    } else {
-        Vec::new()
-    };
-    for (label, url, dest, sha256) in files {
-        steps.push(http_step(label, &url, &dest, Some(sha256)));
-    }
-    steps
+/// Steps for an upscale model: its `files` (a SUPIR or SeedVR2 model's companion file
+/// first). SUPIR and SeedVR2 run on ComfyUI's own nodes, so there is no custom node or
+/// Python package to install.
+fn upscale_model_steps(files: Vec<HttpFile>) -> Vec<PlannedStep> {
+    files
+        .into_iter()
+        .map(|(label, url, dest, sha256)| http_step(label, &url, &dest, Some(sha256)))
+        .collect()
 }
 
 /// Steps for a Prompt Tools model: its weight `files`. `TextGenerateV2` is built into
@@ -781,7 +723,7 @@ fn prompt_tools_steps(files: Vec<HttpFile>) -> Vec<PlannedStep> {
 /// Steps for the ComfyUI runtime: `download` the pinned portable, unpack it, configure it,
 /// and get its Python ready for pip.
 ///
-/// Nothing optional: SUPIR, Ultimate SD Upscale and Prompt Tools install through their own
+/// Nothing optional: Ultimate SD Upscale and Prompt Tools install through their own
 /// rows when first needed, so a failure in one of them never fails the runtime.
 fn runtime_steps(download: PlannedStep, engine: &str, force: bool) -> Vec<PlannedStep> {
     vec![
@@ -892,7 +834,6 @@ mod tests {
             ),
             (upscale("4x-ultrasharp"), "upscale:4x-ultrasharp"),
             (upscale("usdu"), "upscale:usdu"),
-            (upscale("supir"), "upscale:supir"),
             (
                 DownloadSpec::ControlModel {
                     id: "sdxl-union-promax".into(),
@@ -967,8 +908,8 @@ mod tests {
 
     #[test]
     fn only_the_first_use_nodes_are_custom_node_rows() {
-        // Ultimate SD Upscale and SUPIR have rows of their own; the old Prompt Tools node
-        // goes with the old model's row.
+        // Ultimate SD Upscale has a row of its own; the old Prompt Tools node goes with the
+        // old model's row, and the old SUPIR node is no longer installed at all.
         for id in ["usdu", "supir", "qwenvl", "nope"] {
             let err = row(&DownloadSpec::CustomNode { id: id.into() })
                 .err()
@@ -1108,7 +1049,7 @@ mod tests {
             ("name", "C:node"),
             ("name", "node:stream"),
             ("name", "../node"),
-            ("name", "ComfyUI-SUPIR"),
+            ("name", "ComfyUI_UltimateSDUpscale"),
         ] {
             let mut node = pinned_node();
             node[key] = json!(bad);
@@ -1267,7 +1208,7 @@ mod tests {
             .iter()
             .map(|s| s.spec["action"].as_str().unwrap_or("download"))
             .collect();
-        // GAPARCH-1: the last step used to install SUPIR, USDU and QwenVL too.
+        // GAPARCH-1: the last step used to install the old SUPIR node, USDU and QwenVL too.
         assert_eq!(
             actions,
             [
@@ -1284,26 +1225,18 @@ mod tests {
     }
 
     #[test]
-    fn supir_installs_its_own_python_deps_before_the_weights() {
-        let steps = upscale_model_steps(true, vec![file("SUPIR-v0Q_fp16.safetensors", "ab")]);
-
+    fn supir_and_seedvr2_install_their_files_and_no_custom_node() {
+        // Both run on ComfyUI's own nodes: no node step and no pip step, only the
+        // companion file and the weights.
+        let steps = upscale_model_steps(vec![
+            file("RealVisXL_V5.0_fp16.safetensors", "aa"),
+            file("SUPIR-v0Q_fp16.safetensors", "ab"),
+        ]);
         assert_eq!(
             kinds(&steps),
-            [
-                DownloadStepKind::GitNode,
-                DownloadStepKind::Pip,
-                DownloadStepKind::Http
-            ]
+            [DownloadStepKind::Http, DownloadStepKind::Http]
         );
-        assert_eq!(steps[0].spec["pinId"], "supir");
-        assert_eq!(steps[1].spec["action"], "supir_deps");
-
-        let node_only = supir_node_steps();
-        assert_eq!(
-            kinds(&node_only),
-            [DownloadStepKind::GitNode, DownloadStepKind::Pip],
-            "the SUPIR row installs node and deps"
-        );
+        assert_eq!(steps[1].spec["sha256"], "ab");
     }
 
     #[test]
@@ -1312,7 +1245,7 @@ mod tests {
         assert_eq!(kinds(&usdu), [DownloadStepKind::GitNode]);
         assert_eq!(usdu[0].spec["pinId"], "usdu");
 
-        let sr = upscale_model_steps(false, vec![file("4x.pth", "cd")]);
+        let sr = upscale_model_steps(vec![file("4x.pth", "cd")]);
         assert_eq!(kinds(&sr), [DownloadStepKind::Http]);
         assert_eq!(sr[0].spec["sha256"], "cd");
     }
@@ -1325,7 +1258,7 @@ mod tests {
     }
 
     /// One spec for every kind of row.
-    fn every_row() -> [DownloadSpec; 10] {
+    fn every_row() -> [DownloadSpec; 9] {
         [
             DownloadSpec::Blueprint {
                 id: "official@krea2".into(),
@@ -1336,7 +1269,6 @@ mod tests {
             },
             upscale("4x-ultrasharp"),
             upscale("usdu"),
-            upscale("supir"),
             DownloadSpec::ControlModel {
                 id: "sd15-canny".into(),
             },

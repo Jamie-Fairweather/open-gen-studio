@@ -23,7 +23,8 @@ import {
   upscaleNotReadyReason,
   type UpscalePicks,
 } from "@/lib/upscale-image"
-import { deriveRefineState } from "./refine-derived"
+import { restorerName } from "@/lib/blueprint-helpers"
+import { deriveRefineState, restoreNote } from "./refine-derived"
 import { RefineModelSelect } from "./refine-model-select"
 import { RefineUsduControls } from "./refine-usdu-controls"
 
@@ -89,7 +90,7 @@ function UpscaleForm({
     pendingIds,
   })
   const notReady = upscaleNotReadyReason(picks, models)
-  const refines = usduEnabled && !derived.isSupir
+  const refines = usduEnabled && !derived.restorer
 
   return (
     <>
@@ -126,9 +127,9 @@ function UpscaleForm({
           modelBusy={derived.modelBusy}
           onModelIdChange={(id) => {
             const next = models.find((m) => m.id === id)
-            // SUPIR refines by itself: the USDU switch would do nothing.
+            // SUPIR and SeedVR2 refine by themselves: the USDU switch would do nothing.
             change(
-              next?.kind === "supir"
+              restorerName(next)
                 ? { modelId: id, usduEnabled: false }
                 : { modelId: id }
             )
@@ -138,14 +139,13 @@ function UpscaleForm({
           height={size?.h}
           outW={derived.outW}
           outH={derived.outH}
-          isSupir={derived.isSupir}
+          restorer={derived.restorer}
           usduEnabled={usduEnabled}
           effectiveScale={derived.effectiveScale}
         />
-        {derived.isSupir ? (
+        {derived.restorer ? (
           <p className="text-3xs text-muted-foreground">
-            SUPIR refines as it upscales and needs roughly 12 GB+ VRAM.
-            Non-commercial license.
+            {restoreNote(derived.restorer)}
           </p>
         ) : (
           <>

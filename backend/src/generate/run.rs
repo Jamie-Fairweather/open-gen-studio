@@ -102,7 +102,7 @@ pub fn resolve_random_seeds(values: &mut HashMap<String, Value>) -> bool {
 }
 
 /// Install every managed custom-node pack the compiled graph needs (Ultimate SD Upscale when
-/// the toggle is on, SUPIR, the ControlNet preprocessors with their packages and weights, and
+/// the toggle is on, the ControlNet preprocessors with their packages and weights, and
 /// IP-Adapter for a style reference) into the same portable tree ComfyUI loads, on first use.
 /// This is the only place a generate installs nodes. Each install marks ComfyUI for a
 /// restart, so [`comfy::supervisor::ensure_running`] restarts it before the graph is
@@ -110,7 +110,6 @@ pub fn resolve_random_seeds(values: &mut HashMap<String, Value>) -> bool {
 fn ensure_workflow_extensions(app: &AppHandle, job: &Job, workflow: &Value) -> Result<(), String> {
     for id in crate::pins::managed_pin_ids_for_workflow(workflow) {
         let ready = match id {
-            "supir" => crate::upscale::supir_ready(app),
             crate::pins::CONTROLNET_AUX_NODE_ID => crate::control_models::preprocessors_ready(app),
             _ => crate::upscale::managed_node_at_pin(app, id),
         };
@@ -126,16 +125,15 @@ fn ensure_workflow_extensions(app: &AppHandle, job: &Job, workflow: &Value) -> R
         )
         .emit(app);
         match id {
-            "supir" => crate::upscale::ensure_supir_custom_node(app)?,
             crate::pins::CONTROLNET_AUX_NODE_ID => {
                 crate::control_models::ensure_preprocessors(app)?
             }
             _ => crate::upscale::ensure_pinned_node(app, id)?,
         }
-        // Refine's card for the node reads installed now. Only Ultimate SD Upscale and SUPIR
-        // are upscale rows; the preprocessors and IP-Adapter are custom-node rows (their
+        // Refine's card for the node reads installed now. Only Ultimate SD Upscale is an
+        // upscale row; the preprocessors and IP-Adapter are custom-node rows (their
         // panels offer Uninstall). Prompt Tools reads its state from the download queue.
-        if matches!(id, "usdu" | "supir") {
+        if id == crate::upscale::USDU_NODE_ID {
             let _ = UpscaleUpdated(id.into()).emit(app);
         } else if crate::control_models::custom_node(id).is_ok() {
             let _ = CustomNodesUpdated(id.into()).emit(app);

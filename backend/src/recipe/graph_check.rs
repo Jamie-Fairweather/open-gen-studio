@@ -26,6 +26,7 @@ const CLIP_VISION: &str = "CLIP_VISION";
 const CLIP_VISION_OUTPUT: &str = "CLIP_VISION_OUTPUT";
 const STYLE_MODEL: &str = "STYLE_MODEL";
 const IPADAPTER: &str = "IPADAPTER";
+const MODEL_PATCH: &str = "MODEL_PATCH";
 const POSE_KEYPOINT: &str = "POSE_KEYPOINT";
 const STRING: &str = "STRING";
 const INT: &str = "INT";
@@ -46,7 +47,7 @@ pub(crate) struct NodeSpec {
 }
 
 /// Outputs and link inputs of each node class the recipe compiler, Prompt Tools and the
-/// Select by name graphs emit (ComfyUI core, Ultimate SD Upscale, SUPIR, the ControlNet preprocessors and
+/// Select by name graphs emit (ComfyUI core, Ultimate SD Upscale, the ControlNet preprocessors and
 /// IP-Adapter). `None` = a class this check doesn't know yet: add it here when a compiler
 /// starts emitting it.
 pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
@@ -69,6 +70,7 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         "CLIPVisionLoader" => spec(&[CLIP_VISION], &[]),
         "StyleModelLoader" => spec(&[STYLE_MODEL], &[]),
         "IPAdapterModelLoader" => spec(&[IPADAPTER], &[]),
+        "ModelPatchLoader" => spec(&[MODEL_PATCH], &[]),
         "LoraLoader" => spec(&[MODEL, CLIP], &[("model", MODEL), ("clip", CLIP)]),
         // Model patches.
         "ModelSamplingAuraFlow"
@@ -134,9 +136,10 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
             ],
         ),
         // Latents.
-        "EmptyLatentImage" | "EmptySD3LatentImage" => spec(&[LATENT], &[]),
-        // An edit links the size to its picture's (`GetImageSize`).
-        "EmptyFlux2LatentImage" => Some(NodeSpec {
+        "EmptySD3LatentImage" => spec(&[LATENT], &[]),
+        // An edit links the size to its picture's (`GetImageSize`), and SUPIR to the size of
+        // the image it restores.
+        "EmptyLatentImage" | "EmptyFlux2LatentImage" => Some(NodeSpec {
             outputs: &[LATENT],
             links: &[],
             optional_links: &[("width", INT), ("height", INT)],
@@ -187,9 +190,14 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         ),
         // Images.
         "LoadImage" => spec(&[IMAGE, MASK], &[]),
-        "ImageScale" | "ImageScaleToTotalPixels" | "ImageCrop" | "ImageBlur" | "Canny" => {
-            spec(&[IMAGE], &[("image", IMAGE)])
-        }
+        "ImageScale"
+        | "ImageScaleBy"
+        | "ImageScaleToTotalPixels"
+        | "ImageCrop"
+        | "ImageBlur"
+        | "Canny" => spec(&[IMAGE], &[("image", IMAGE)]),
+        // `ColorTransfer`'s `source_stats` is a dynamic combo of plain values.
+        "ColorTransfer" => spec(&[IMAGE], &[("image_target", IMAGE), ("image_ref", IMAGE)]),
         // width, height, batch_size.
         "GetImageSize" => spec(&[INT, INT, INT], &[("image", IMAGE)]),
         // `mask` is optional in ComfyUI; the compiler always wires it.
@@ -250,7 +258,27 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
                 ("upscale_model", UPSCALE_MODEL),
             ],
         ),
-        "SUPIR_Upscale" => spec(&[IMAGE], &[("image", IMAGE)]),
+        // SUPIR (core): patches an SDXL model with the SUPIR weights and the image it restores.
+        "SUPIRApply" => spec(
+            &[MODEL],
+            &[
+                ("model", MODEL),
+                ("model_patch", MODEL_PATCH),
+                ("vae", VAE),
+                ("image", IMAGE),
+            ],
+        ),
+        // SeedVR2 (core).
+        "SeedVR2Preprocess" => spec(&[IMAGE], &[("resized_images", IMAGE)]),
+        // positive, negative.
+        "SeedVR2Conditioning" => spec(
+            &[CONDITIONING, CONDITIONING],
+            &[("model", MODEL), ("vae_conditioning", LATENT)],
+        ),
+        "SeedVR2PostProcessing" => spec(
+            &[IMAGE],
+            &[("images", IMAGE), ("original_resized_images", IMAGE)],
+        ),
         "SaveImage" => spec(&[], &[("images", IMAGE)]),
         // Text (Prompt Tools). Slot 0 is the answer with the reasoning taken out, slot 1 the
         // reasoning. Its image group takes `images.image1`…`images.image50`; Image to Prompt

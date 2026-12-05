@@ -103,6 +103,7 @@ import {
   makeProviderTokenStatus,
   makeRouter,
   makeRuntimeInstall,
+  makeUpscaler,
 } from "@/test/fixtures"
 
 const router = makeRouter()
@@ -900,6 +901,36 @@ describe("startup session hand-off", () => {
       controlValues: {},
       prompt: "",
     })
+  })
+
+  it("starts Refine on this machine's default upscaler unless a session saved a pick", async () => {
+    const upscalers = [
+      makeUpscaler({ id: "4x-nomos2-hq-dat2" }),
+      makeUpscaler({ id: "seedvr2-3b", kind: "seedvr2", isDefault: true }),
+    ]
+    host.listUpscalers.mockResolvedValue(upscalers)
+
+    // No saved session: the host's default for this card (SeedVR2 on RTX 20+).
+    host.listSettings.mockResolvedValueOnce({})
+    useStudioStore.setState({ upscaleModelId: "4x-nomos2-hq-dat2" })
+    await runStartupLoad(router)
+    expect(useStudioStore.getState().upscaleModelId).toBe("seedvr2-3b")
+
+    // A saved pick stays, even the old plain default.
+    host.listSettings.mockResolvedValueOnce({
+      [SETTING_STUDIO_SESSION]: storedSession({
+        upscaleModelId: "4x-nomos2-hq-dat2",
+      }),
+    })
+    await runStartupLoad(router)
+    expect(useStudioStore.getState().upscaleModelId).toBe("4x-nomos2-hq-dat2")
+
+    // A saved model the catalog lost falls back to the default.
+    host.listSettings.mockResolvedValueOnce({
+      [SETTING_STUDIO_SESSION]: storedSession({ upscaleModelId: "gone" }),
+    })
+    await runStartupLoad(router)
+    expect(useStudioStore.getState().upscaleModelId).toBe("seedvr2-3b")
   })
 
   it("sets every session flag together, before the token-status await", async () => {

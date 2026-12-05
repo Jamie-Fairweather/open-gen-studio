@@ -543,6 +543,7 @@ fn reopen_live_db(app: &AppHandle, state: &AppState) -> Result<(), String> {
         })?;
     // A library last opened by an older version fills its install ledger here, as at launch.
     crate::model_assets::backfill_once(app);
+    crate::upscale::move_old_supir_weights(app);
     Ok(())
 }
 

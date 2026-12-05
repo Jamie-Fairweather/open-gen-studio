@@ -432,11 +432,11 @@ describe("viewGenerateLane", () => {
       viewGenerateLane({
         queue: [running],
         genStep: null,
-        genStatus: { jobId: "g", message: "Ensuring SUPIR…" },
+        genStatus: { jobId: "g", message: "Installing Ultimate SD Upscale…" },
       })
     ).toEqual({
       state: "running",
-      message: "Ensuring SUPIR…",
+      message: "Installing Ultimate SD Upscale…",
       step: null,
       max: null,
     })

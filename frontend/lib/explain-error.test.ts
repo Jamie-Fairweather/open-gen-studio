@@ -49,7 +49,7 @@ const MISSING_NODE_SUMMARY =
 
 /** The host's own check before it submits a graph (`generate::missing_nodes_error`). */
 const NODES_NOT_LOADED =
-  "ComfyUI has not loaded these nodes: SUPIR_Upscale (SUPIR), Foo. The custom node they come from is missing or failed to load when ComfyUI started; the ComfyUI log says why. Install it again, then try once more."
+  "ComfyUI has not loaded these nodes: UltimateSDUpscale (Ultimate SD Upscale), Foo. The custom node they come from is missing or failed to load when ComfyUI started; the ComfyUI log says why. Install it again, then try once more."
 
 const MISSING_MODEL_SUMMARY =
   "ComfyUI rejected the job: UNETLoader unet_name 'flux1-dev.safetensors': model file not found (value_not_in_list)"
@@ -129,7 +129,9 @@ describe("classifyError", () => {
     expect(classifyError(MISSING_NODE_SUMMARY)).toBe("missing-node")
     // Older ComfyUI builds word it this way.
     expect(
-      classifyError("Cannot execute because node SUPIR_Upscale does not exist.")
+      classifyError(
+        "Cannot execute because node UltimateSDUpscale does not exist."
+      )
     ).toBe("missing-node")
     expect(classifyError(NODES_NOT_LOADED)).toBe("missing-node")
   })
@@ -244,11 +246,12 @@ describe("explainError", () => {
       "(Ultimate SD Upscale)"
     )
     expect(
-      explainError("Cannot execute because node SUPIR_Upscale does not exist.")
-        .message
-    ).toContain("(SUPIR_Upscale)")
+      explainError(
+        "Cannot execute because node UltimateSDUpscale does not exist."
+      ).message
+    ).toContain("(UltimateSDUpscale)")
     expect(explainError(NODES_NOT_LOADED).message).toBe(
-      "This job uses a ComfyUI extension (SUPIR_Upscale) that is not installed."
+      "This job uses a ComfyUI extension (UltimateSDUpscale) that is not installed."
     )
     expect(
       explainError("ComfyUI has not loaded these nodes: Foo. The custom node…")

@@ -130,7 +130,7 @@ pub struct NodeSubmodule {
 #[derive(Debug, Clone, Copy)]
 pub struct NodePin {
     pub id: &'static str,
-    /// What the screens and messages call it, e.g. `SUPIR`.
+    /// What the screens and messages call it, e.g. `Ultimate SD Upscale`.
     pub label: &'static str,
     pub folder: &'static str,
     pub repo: &'static str,
@@ -172,15 +172,6 @@ pub const MANAGED_NODES: &[NodePin] = &[
         }],
     },
     NodePin {
-        id: "supir",
-        label: "SUPIR",
-        folder: "ComfyUI-SUPIR",
-        repo: "https://github.com/kijai/ComfyUI-SUPIR.git",
-        commit: "99d49e912c905ce1aaf7d15898f550b40fb3e6cc",
-        zip_sha256: "86ac7d51d3994ab52d287019226e758904e2c4485b449a5031d06953b345a243",
-        submodules: &[],
-    },
-    NodePin {
         id: CONTROLNET_AUX_NODE_ID,
         label: "ControlNet preprocessors",
         folder: "comfyui_controlnet_aux",
@@ -213,7 +204,6 @@ pub const IPADAPTER_NODE_ID: &str = "ipadapter";
 pub const MANAGED_NODE_CLASSES: &[(&str, &str)] = &[
     ("UltimateSDUpscale", "usdu"),
     ("UltimateSDUpscaleGuider", "usdu"),
-    ("SUPIR_Upscale", "supir"),
     ("DepthAnythingV2Preprocessor", CONTROLNET_AUX_NODE_ID),
     ("OpenposePreprocessor", CONTROLNET_AUX_NODE_ID),
     ("LineArtPreprocessor", CONTROLNET_AUX_NODE_ID),

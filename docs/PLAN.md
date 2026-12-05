@@ -190,10 +190,10 @@ Install lands files in the shared library: `models/<path>/<filename>` in the lib
 
 ### Shared libraries (not blueprint `models[]`)
 
-| Library   | Location                           | Notes                                 |
-| --------- | ---------------------------------- | ------------------------------------- |
-| LoRAs     | `content/loras` + user packs       | Arch-filtered stack at generate       |
-| Upscalers | `models/upscale_models/` (+ SUPIR) | Refine UI: SR / USDU / SUPIR - shared |
+| Library   | Location                                                                               | Notes                                           |
+| --------- | -------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| LoRAs     | `content/loras` + user packs                                                           | Arch-filtered stack at generate                 |
+| Upscalers | `models/upscale_models/` (+ SeedVR2 in `diffusion_models/`, SUPIR in `model_patches/`) | Refine UI: SR / USDU / SeedVR2 / SUPIR - shared |
 
 ---
 
@@ -328,7 +328,7 @@ Migrations live in [`backend/src/db/migrate.rs`](../backend/src/db/migrate.rs) (
 - First-run setup with hardware check and GPU vendor picker
 - Official Blueprints + runtime graph compiler (`backend/src/recipe/`)
 - Creator New/Edit blueprint; Mine in Catalog; generate from Blueprints only
-- LoRA library + Refine (SR / USDU / SUPIR)
+- LoRA library + Refine (SR / USDU / SeedVR2 / SUPIR)
 - Batch count + variations grid
 - Prompt library, style chips and wildcards
 - Tools: Image to Prompt + Prompt Enhance (Qwen3.5 on ComfyUI's built-in TextGenerateV2)

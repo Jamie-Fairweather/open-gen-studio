@@ -113,8 +113,8 @@ pub(crate) fn checked_custom_nodes<'a>(
 
 /// Check that `node` is a pin: a plain folder name, an https repo and a full commit SHA.
 ///
-/// The name may not be one the app manages itself (Ultimate SD Upscale, SUPIR, Prompt
-/// Tools), or start with a dot (the app's own temporary folders do).
+/// The name may not be one the app manages itself (Ultimate SD Upscale, the ControlNet
+/// preprocessors, IP-Adapter), or start with a dot (the app's own temporary folders do).
 ///
 /// # Errors
 /// When any of the above does not hold.

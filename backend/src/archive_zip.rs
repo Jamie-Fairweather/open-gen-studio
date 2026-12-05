@@ -132,8 +132,8 @@ mod tests {
             ("ssitu".into(), "ComfyUI_UltimateSDUpscale".into())
         );
         assert_eq!(
-            github_owner_repo("https://github.com/kijai/ComfyUI-SUPIR").unwrap(),
-            ("kijai".into(), "ComfyUI-SUPIR".into())
+            github_owner_repo("https://github.com/cubiq/ComfyUI_IPAdapter_plus").unwrap(),
+            ("cubiq".into(), "ComfyUI_IPAdapter_plus".into())
         );
         assert_eq!(
             github_owner_repo("git@github.com:1038lab/ComfyUI-QwenVL.git").unwrap(),

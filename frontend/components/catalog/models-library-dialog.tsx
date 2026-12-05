@@ -34,7 +34,7 @@ import {
   type UpscaleModelInfo,
 } from "@/lib/host"
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs"
-import { catalogOriginLabel } from "@/lib/blueprint-helpers"
+import { catalogOriginLabel, restorerName } from "@/lib/blueprint-helpers"
 import { formatBytes } from "@/lib/format"
 import { createListenerScope } from "@/lib/host/listener-scope"
 import { notifyHostError } from "@/lib/host-error"
@@ -107,7 +107,7 @@ function ModelsLibraryBody({
   useEffect(() => {
     refresh()
     // The lists reload on `*://updated`, which follows every install's end: a failed or
-    // cancelled job keeps the steps it finished (a SUPIR node before its weights).
+    // cancelled job keeps the steps it finished (a SeedVR2 VAE before its weights).
     const listeners = createListenerScope()
     listeners.add(onLorasUpdated(() => refresh()))
     listeners.add(onUpscalersUpdated(() => refresh()))
@@ -228,8 +228,8 @@ function ModelsLibraryBody({
                             {model.name}
                           </p>
                           <p className="mt-0.5 text-2xs text-muted-foreground">
-                            Official · {model.kind === "supir" ? "SUPIR" : "SR"}{" "}
-                            · {model.scale}× · {model.filename}
+                            Official · {restorerName(model) ?? "SR"} ·{" "}
+                            {model.scale}× · {model.filename}
                           </p>
                           {model.description ? (
                             <p className="mt-1 text-2xs text-muted-foreground">
@@ -336,8 +336,8 @@ function ModelsLibraryBody({
                 {pendingUninstall?.name}
               </span>
               .{" "}
-              {pendingUninstall?.kind === "supir"
-                ? "The SDXL checkpoint stays while an SDXL Blueprint or the other SUPIR model needs it, and the SUPIR node goes with the last SUPIR model."
+              {pendingUninstall && restorerName(pendingUninstall)
+                ? `The ${pendingUninstall.kind === "supir" ? "SDXL checkpoint" : "SeedVR2 VAE"} it shares stays while something else needs it.`
                 : "Files still used by something else are kept."}{" "}
               You can install it again later.
             </AlertDialogDescription>

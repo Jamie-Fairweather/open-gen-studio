@@ -25,7 +25,7 @@ import { useMediaStageProps } from "@/components/studio/use-media-stage-props"
 import { useRailsFitWindow } from "@/components/studio/use-rails-fit-window"
 import { StudioGenerationStatus } from "@/components/studio/generation-status"
 import { isRecipeArch } from "@/lib/arch"
-import { isInstalled } from "@/lib/blueprint-helpers"
+import { isInstalled, restorerName } from "@/lib/blueprint-helpers"
 import {
   galleryImageSrc,
   gallerySrc,
@@ -200,7 +200,7 @@ export function MediaWorkspace() {
               onUpscaleModelIdChange={(id) => {
                 advanced.setUpscaleModelId(id)
                 const next = advanced.upscaleModels.find((m) => m.id === id)
-                if (next?.kind === "supir") advanced.setUsduEnabled(false)
+                if (restorerName(next)) advanced.setUsduEnabled(false)
               }}
               usduEnabled={advanced.usduEnabled}
               onUsduEnabledChange={advanced.setUsduEnabled}

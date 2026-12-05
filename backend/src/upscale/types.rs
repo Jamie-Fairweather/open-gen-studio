@@ -1,56 +1,91 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-pub const SUPIR_NODE_NAME: &str = "ComfyUI-SUPIR";
+/// The plain upscale model: what an empty `modelId` means, and the default on a machine
+/// that can't run SeedVR2 (AMD, Intel, CPU, or an NVIDIA card older than RTX 20).
 pub const DEFAULT_UPSCALE_ID: &str = "4x-nomos2-hq-dat2";
 
-/// SDXL checkpoint SUPIR merges with: plain SDXL 1.0 Base, a companion SUPIR installs for
-/// itself. No Official Blueprint ships it (`sdxl-base` is RealVisXL V5.0), but a Blueprint
-/// made in the Creator may list the same file; while SUPIR is installed, uninstalling that
-/// Blueprint keeps it (see `upscale::pack_files`).
-pub const SUPIR_SDXL_FILENAME: &str = "sd_xl_base_1.0.safetensors";
-/// Stability AI's SDXL 1.0 Base, pinned to a commit. An Official Blueprint that lists
-/// [`SUPIR_SDXL_FILENAME`] must use this same URL, so the shared file has one source.
+/// The default on a machine whose NVIDIA card runs SeedVR2's int8 weights (RTX 20-series
+/// and newer): SeedVR2 3B, the restore model.
+pub const SEEDVR2_DEFAULT_ID: &str = "seedvr2-3b";
+
+/// SDXL checkpoint SUPIR patches: RealVisXL V5.0, the same file (and source) the `sdxl-base`
+/// Official Blueprint ships, so the two share one download. Core's SUPIR works with any SDXL
+/// checkpoint (the official template uses a Juggernaut XL one). While SUPIR is installed,
+/// uninstalling the Blueprint keeps it, and the other way round (see `upscale::pack_files`).
+pub const SUPIR_SDXL_FILENAME: &str = "RealVisXL_V5.0_fp16.safetensors";
+/// RealVisXL V5.0, pinned to a commit: the URL `sdxl-base` lists for [`SUPIR_SDXL_FILENAME`].
 pub(crate) const SUPIR_SDXL_URL: &str =
-    "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/462165984030d82259a11f4367a4eed129e94a7b/sd_xl_base_1.0.safetensors";
+    "https://huggingface.co/SG161222/RealVisXL_V5.0/resolve/ac93e0dda1f6d448cae19bbfab8c5e720a5e48bc/RealVisXL_V5.0_fp16.safetensors";
 /// SHA-256 of [`SUPIR_SDXL_URL`].
 pub(crate) const SUPIR_SDXL_SHA256: &str =
-    "31e35c80fc4829d14f90153f4c74cd59c90b779f6afe05a74cd6120b893f7e5b";
+    "6a35a7855770ae9820a3c931d4964c3817b6d9e3c6f9c4dabb5b3a94e5643b80";
 
+/// The VAE every SeedVR2 model decodes with, in `models/vae/`.
+pub const SEEDVR2_VAE_FILENAME: &str = "seedvr2_ema_vae_fp16.safetensors";
+/// [`SEEDVR2_VAE_FILENAME`] in Comfy-Org's SeedVR2 repo, pinned to a commit.
+pub(crate) const SEEDVR2_VAE_URL: &str =
+    "https://huggingface.co/Comfy-Org/SeedVR2/resolve/a31b4bb015e3c4c5e0f518cfbe071c808e3929ce/vae/seedvr2_ema_vae_fp16.safetensors";
+/// SHA-256 of [`SEEDVR2_VAE_URL`].
+pub(crate) const SEEDVR2_VAE_SHA256: &str =
+    "20678548f420d98d26f11442d3528f8b8c94e57ee046ef93dbb7633da8612ca1";
+
+/// How an upscale model runs, which also says where its file goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum UpscaleKind {
+    /// A plain super-resolution model (`models/upscale_models/`), loaded through spandrel.
     Sr,
+    /// SUPIR: a model patch (`models/model_patches/`) on an SDXL checkpoint, run by core's
+    /// `SUPIRApply`. Refines by itself, so Ultimate SD Upscale never runs after it.
     Supir,
+    /// SeedVR2: a one-step diffusion restore model (`models/diffusion_models/`) with its own
+    /// VAE, run by core's SeedVR2 nodes. Refines by itself, like SUPIR.
+    Seedvr2,
 }
 
 impl UpscaleKind {
+    /// How the resolved `values.upscale` spells it.
     pub fn as_str(self) -> &'static str {
         match self {
             UpscaleKind::Sr => "sr",
             UpscaleKind::Supir => "supir",
+            UpscaleKind::Seedvr2 => "seedvr2",
         }
     }
 
     pub(crate) fn from_str(s: &str) -> Self {
         match s {
             "supir" => UpscaleKind::Supir,
+            "seedvr2" => UpscaleKind::Seedvr2,
             _ => UpscaleKind::Sr,
         }
     }
 }
 
+/// One upscale catalog model, as Refine and the Models library list it.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct UpscaleModelInfo {
+    /// Catalog id, what `values.upscale.modelId` names.
     pub id: String,
+    /// Display name.
     pub name: String,
+    /// One line for the picker: what it is for, its license, and what it needs.
     pub description: String,
+    /// Its weights file.
     pub filename: String,
+    /// Where its weights download from.
     pub url: String,
+    /// How many times larger it makes the image.
     pub scale: u32,
+    /// How it runs.
     pub kind: UpscaleKind,
+    /// True when its weights (and the file it shares, for SUPIR and SeedVR2) are installed.
     pub ready: bool,
+    /// True for the one model Refine starts on for this machine: SeedVR2 3B where the NVIDIA
+    /// card runs it, the plain [`DEFAULT_UPSCALE_ID`] everywhere else.
+    pub is_default: bool,
 }
 
 /// What the Studio sends as `values.upscale` when Refine is on. The host adds the model's
@@ -77,16 +112,25 @@ pub struct UpscaleRequest {
     pub usdu_denoise: Option<f64>,
 }
 
+/// The resolved `values.upscale` the compiler builds the upscale tail from.
 #[derive(Debug, Clone)]
 pub struct UpscaleCompileOpts {
+    /// The model's weights file.
     pub filename: String,
+    /// How many times larger the image gets.
     pub scale: u32,
+    /// How the model runs.
     pub kind: UpscaleKind,
+    /// Run Ultimate SD Upscale after a plain SR model.
     pub usdu: bool,
-    pub sdxl_filename: Option<String>,
+    /// The file the model runs with: SUPIR's SDXL checkpoint, or SeedVR2's VAE. `None` for
+    /// a plain SR model.
+    pub companion_filename: Option<String>,
     /// Explicit USDU enlarge (2 or 4). None → arch default (2×).
     pub usdu_scale: Option<u32>,
+    /// USDU sampler steps.
     pub usdu_steps: Option<i64>,
+    /// USDU denoise.
     pub usdu_denoise: Option<f64>,
     /// An Upscale job's input: the image (a file in ComfyUI's `input` folder) the tail
     /// enlarges instead of a freshly sampled one. `None` on a generate.

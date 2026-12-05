@@ -430,7 +430,7 @@ export const commands = {
   ) => __TAURI_INVOKE<EnsureResult>("ensure_download", { spec, opts }),
   /**
    *  Remove what the Catalog row `spec` installed that nothing else needs: an upscale model
-   *  (and SUPIR's node with the last SUPIR model), the SUPIR node on its own, Ultimate SD
+   *  (with the file a SUPIR or SeedVR2 model shares, once nothing else needs it), Ultimate SD
    *  Upscale, a ControlNet or style reference model, the ControlNet preprocessors or
    *  IP-Adapter node, or the Prompt Tools model. Blueprints and LoRAs work too, though their
    *  screens have their own commands. Refused for the ComfyUI runtime.
@@ -1183,7 +1183,7 @@ export type DownloadSpec =
   | { kind: "blueprint"; id: string }
   /**  One arch variant of a LoRA pack. */
   | { kind: "lora"; id: string; arch: RecipeArch }
-  /**  An upscale model by catalog id, or an upscale custom node (`usdu`, `supir`). */
+  /**  An upscale model by catalog id, or the Ultimate SD Upscale custom node (`usdu`). */
   | { kind: "upscale"; id: string }
   /**  A ControlNet model or a style reference's models, by catalog id. */
   | { kind: "control-model"; id: string }
@@ -2539,8 +2539,8 @@ export type StorageExtra = {
   /**  What it is called. */
   name: string
   /**
-   *  Space its own files take. A file it shares (SUPIR's SDXL checkpoint) isn't counted,
-   *  and Uninstall keeps that file while another pack needs it.
+   *  Space its own files take. A file it shares (SUPIR's SDXL checkpoint, SeedVR2's VAE)
+   *  isn't counted, and Uninstall keeps that file while another pack needs it.
    */
   bytes: number
 }
@@ -2557,8 +2557,8 @@ export type StorageReport = {
   cleanups: StorageCleanup[]
   /**
    *  Installed upscalers, ControlNet and style reference models, optional custom nodes
-   *  (a left-over SUPIR node, Ultimate SD Upscale, the ControlNet preprocessors,
-   *  IP-Adapter), each Prompt Tools model and the old one, each with its own Uninstall.
+   *  (Ultimate SD Upscale, the ControlNet preprocessors, IP-Adapter), each Prompt Tools
+   *  model and the old one, each with its own Uninstall.
    */
   extras: StorageExtra[]
   /**  Every place "Remove all app data" deletes from. */
@@ -2637,17 +2637,44 @@ export type UninstallSummary = {
   failed: string[]
 }
 
-export type UpscaleKind = "sr" | "supir"
+/**  How an upscale model runs, which also says where its file goes. */
+export type UpscaleKind =
+  /**  A plain super-resolution model (`models/upscale_models/`), loaded through spandrel. */
+  | "sr"
+  /**
+   *  SUPIR: a model patch (`models/model_patches/`) on an SDXL checkpoint, run by core's
+   *  `SUPIRApply`. Refines by itself, so Ultimate SD Upscale never runs after it.
+   */
+  | "supir"
+  /**
+   *  SeedVR2: a one-step diffusion restore model (`models/diffusion_models/`) with its own
+   *  VAE, run by core's SeedVR2 nodes. Refines by itself, like SUPIR.
+   */
+  | "seedvr2"
 
+/**  One upscale catalog model, as Refine and the Models library list it. */
 export type UpscaleModelInfo = {
+  /**  Catalog id, what `values.upscale.modelId` names. */
   id: string
+  /**  Display name. */
   name: string
+  /**  One line for the picker: what it is for, its license, and what it needs. */
   description: string
+  /**  Its weights file. */
   filename: string
+  /**  Where its weights download from. */
   url: string
+  /**  How many times larger it makes the image. */
   scale: number
+  /**  How it runs. */
   kind: UpscaleKind
+  /**  True when its weights (and the file it shares, for SUPIR and SeedVR2) are installed. */
   ready: boolean
+  /**
+   *  True for the one model Refine starts on for this machine: SeedVR2 3B where the NVIDIA
+   *  card runs it, the plain [`DEFAULT_UPSCALE_ID`] everywhere else.
+   */
+  isDefault: boolean
 }
 
 /**

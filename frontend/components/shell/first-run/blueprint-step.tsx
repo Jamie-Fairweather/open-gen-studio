@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import { ImageIcon } from "lucide-react"
+import { ImageIcon, KeyRoundIcon, UserRoundXIcon } from "lucide-react"
 import {
   CatalogCardFacts,
   CatalogCardPicture,
@@ -14,9 +14,20 @@ import {
   FirstRunHostErrorAlert,
 } from "@/components/shell/first-run-error-alert"
 import { SectionLabel } from "@/components/shell/section-label"
+import {
+  Alert,
+  AlertAction,
+  AlertDescription,
+  AlertTitle,
+} from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { partitionRecommended, recommendedBlurb } from "@/lib/first-run"
+import {
+  needsAccount,
+  noAccountPick,
+  partitionRecommended,
+  recommendedBlurb,
+} from "@/lib/first-run"
 import { formatBytes } from "@/lib/format"
 import {
   blueprintVramFit,
@@ -29,8 +40,10 @@ import { FirstRunStepFrame, useStageBusy } from "./step-frame"
 
 /**
  * Blueprint step: pick the first Official Blueprint to install. Each card shows its
- * download size, VRAM need and whether it fits the detected GPU; Recommended only lists
- * picks that fit. An empty Catalog shows its load error with Retry instead of an empty grid.
+ * download size, VRAM need, whether it fits the detected GPU and whether it needs a free
+ * account; Recommended only lists picks that fit. An empty Catalog shows its load error
+ * with Retry instead of an empty grid. After the user backs out of a token dialog
+ * (`accountDeclined`), it suggests the best pick that needs no account.
  */
 export function BlueprintStep({
   catalog,
@@ -38,6 +51,8 @@ export function BlueprintStep({
   vramGb,
   sizesProbing,
   selectedId,
+  checkingAccount = false,
+  accountDeclined = false,
   onSelect,
   onRetryCatalog,
   onContinue,
@@ -50,6 +65,10 @@ export function BlueprintStep({
   /** Download sizes are still being looked up. */
   sizesProbing: boolean
   selectedId: string | null
+  /** Continue is checking the pick's token and licences (or a dialog for them is open). */
+  checkingAccount?: boolean
+  /** The user cancelled a token or licence dialog for the current pick. */
+  accountDeclined?: boolean
   onSelect: (id: string) => void
   /** Reload the Catalog; resolves once it is done (whether or not it worked). */
   onRetryCatalog: () => Promise<void>
@@ -60,6 +79,11 @@ export function BlueprintStep({
   const [retrying, setRetrying] = useState(false)
   const { recommended, rest } = partitionRecommended(catalog, vramGb)
   const card = { vramGb, sizesProbing, selectedId, onSelect }
+  const selected = catalog.find((b) => b.id === selectedId) ?? null
+  const suggestion =
+    accountDeclined && selected && needsAccount(selected)
+      ? noAccountPick(catalog, vramGb)
+      : null
 
   async function retry() {
     setRetrying(true)
@@ -79,14 +103,10 @@ export function BlueprintStep({
       primary={
         <Button
           type="button"
-          disabled={
-            !selectedId ||
-            !catalog.some((b) => b.id === selectedId) ||
-            stageBusy
-          }
+          disabled={!selected || stageBusy || checkingAccount}
           onClick={onContinue}
         >
-          Continue
+          {checkingAccount ? "Checking…" : "Continue"}
         </Button>
       }
     >
@@ -98,6 +118,30 @@ export function BlueprintStep({
           <br />
           You can install more later from the library.
         </p>
+        {suggestion && selected ? (
+          <Alert
+            variant="info"
+            className="mx-auto w-full max-w-lg shrink-0"
+            role="status"
+          >
+            <UserRoundXIcon />
+            <AlertTitle>No {accountProviders(selected)} account?</AlertTitle>
+            <AlertDescription>
+              {suggestion.name} needs no account. Pick it to install without
+              one.
+            </AlertDescription>
+            <AlertAction>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => onSelect(suggestion.id)}
+              >
+                Use {suggestion.name}
+              </Button>
+            </AlertAction>
+          </Alert>
+        ) : null}
         {catalog.length === 0 ? (
           <div className="mx-auto flex w-full max-w-lg flex-col items-center gap-3">
             {catalogError ? (
@@ -242,10 +286,34 @@ function BlueprintChoice({
             {description}
           </span>
         ) : null}
+        {needsAccount(bp) ? (
+          <span className="flex items-center gap-1 text-xs text-warning-foreground">
+            <KeyRoundIcon className="size-3 shrink-0" aria-hidden />
+            {accountNote(bp)}
+          </span>
+        ) : null}
         {facts.length > 0 ? (
           <CatalogCardFacts>{facts.join(" · ")}</CatalogCardFacts>
         ) : null}
       </span>
     </button>
   )
+}
+
+/** Which accounts a pick needs, in words ("Hugging Face", "CivitAI" or both). */
+function accountProviders(bp: Blueprint): string {
+  if (bp.requiresHfToken && bp.requiresCivitaiToken) {
+    return "Hugging Face or CivitAI"
+  }
+  return bp.requiresCivitaiToken ? "CivitAI" : "Hugging Face"
+}
+
+/** The card's note for a pick that needs a free account. */
+function accountNote(bp: Blueprint): string {
+  if (bp.requiresHfToken && bp.requiresCivitaiToken) {
+    return "Needs free Hugging Face and CivitAI accounts"
+  }
+  return bp.requiresCivitaiToken
+    ? "Needs a free CivitAI account"
+    : "Needs a free Hugging Face account"
 }

@@ -12,6 +12,7 @@ import {
   DialogPanel,
   DialogPopup,
   DialogTitle,
+  type DialogPortalContainer,
 } from "@/components/ui/dialog"
 import { openExternalUrl } from "@/lib/host"
 import type { GatedModelRepo } from "@/lib/hf"
@@ -24,6 +25,8 @@ type GatedModelDialogProps = {
   blueprintName?: string | null
   repos: GatedModelRepo[]
   onConfirm: () => Promise<void>
+  /** Portal into this element instead of the body (inside a full-screen cover). */
+  container?: DialogPortalContainer
 }
 
 /**
@@ -33,11 +36,16 @@ type GatedModelDialogProps = {
 export function GatedModelDialog({
   open,
   onOpenChange,
+  container,
   ...content
 }: GatedModelDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogPopup className="max-w-md" showCloseButton>
+      <DialogPopup
+        className="max-w-md"
+        showCloseButton
+        portalProps={{ container }}
+      >
         <GatedModelDialogContent {...content} />
       </DialogPopup>
     </Dialog>
@@ -48,7 +56,7 @@ function GatedModelDialogContent({
   blueprintName,
   repos,
   onConfirm,
-}: Omit<GatedModelDialogProps, "open" | "onOpenChange">) {
+}: Omit<GatedModelDialogProps, "open" | "onOpenChange" | "container">) {
   const [busy, setBusy] = useState(false)
 
   async function handleConfirm() {

@@ -297,6 +297,67 @@ describe("Vary in the studio store", () => {
     expect(store.getState().startImage?.path).toBe("C:/g8.png")
   })
 
+  it("edits a gallery image in one step: start image, Edit mode, prompt kept", async () => {
+    const store = readyStore({ arch: "flux2" })
+    store.getState().setPrompt("make the sky purple")
+    host.parseGalleryRecipe.mockReturnValue(
+      makeGalleryRecipe({
+        prompt: "a fox at dusk",
+        values: { width: 832, height: 1216 },
+      })
+    )
+    const item = makeGalleryItem({ id: "g7", path: "C:/gallery/g7.png" })
+    store.getState().handleEditGalleryImage(item)
+
+    expect(store.getState().editMode).toBe(true)
+    expect(store.getState().startImage).toEqual({
+      path: "C:/gallery/g7.png",
+      sourceId: "g7",
+      fitted: true,
+    })
+    // An edit's prompt says what to change: the picture's own prompt isn't loaded.
+    expect(store.getState().prompt).toBe("make the sky purple")
+    expect(store.getState().selectedId).toBe("bp1")
+    expect(notifySuccess).toHaveBeenCalledWith(
+      "Editing this image",
+      expect.any(String),
+      "reuse"
+    )
+    await store.getState().handleGenerate()
+    expect(host.generateImages).toHaveBeenLastCalledWith(
+      "bp1",
+      expect.objectContaining({
+        img2img: expect.objectContaining({
+          path: "C:/gallery/g7.png",
+          edit: true,
+        }),
+      }),
+      1
+    )
+  })
+
+  it("switches to the edit Blueprint picked when this one can't edit", () => {
+    const store = readyStore()
+    store.setState({ studioTab: "video" })
+    const item = makeGalleryItem({ id: "g7", path: "C:/gallery/g7.png" })
+    store.getState().handleEditGalleryImage(item, "klein")
+    expect(store.getState().selectedId).toBe("klein")
+    expect(push).toHaveBeenCalledWith("/image")
+    expect(store.getState().editMode).toBe(true)
+    expect(store.getState().startImage?.sourceId).toBe("g7")
+
+    // A video can't be edited: nothing changes.
+    store.getState().setEditMode(false)
+    store
+      .getState()
+      .handleEditGalleryImage(
+        makeGalleryItem({ id: "v1", path: "C:/v.mp4", category: "video" }),
+        "other"
+      )
+    expect(store.getState().selectedId).toBe("klein")
+    expect(store.getState().editMode).toBe(false)
+  })
+
   it("starts from a pasted image from the clipboard, and says when there is none", async () => {
     const store = readyStore()
     host.pasteToolImage.mockResolvedValueOnce(

@@ -312,6 +312,9 @@ describe("show in folder and copy", () => {
     await store.getState().handleRevealGalleryItem()
     expect(host.revealGalleryItem).toHaveBeenCalledWith("g5")
     expect(notifyHostError).not.toHaveBeenCalled()
+    // A tile's menu shows its own image, whatever is on stage.
+    await store.getState().handleRevealGalleryItem("g9")
+    expect(host.revealGalleryItem).toHaveBeenLastCalledWith("g9")
 
     host.revealGalleryItem.mockRejectedValueOnce(new Error("gone"))
     await store.getState().handleRevealGalleryItem()

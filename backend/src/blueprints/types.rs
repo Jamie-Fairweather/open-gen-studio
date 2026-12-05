@@ -35,6 +35,11 @@ pub struct Blueprint {
     pub description: String,
     /// Recipe architecture id (e.g. `flux`, `pony`).
     pub arch: String,
+    /// The manifest's `flowType` (`txt2img`, `edit`, ...; empty when it names none). On an
+    /// arch that edits only with a model trained to (`ArchProfile::edit_needs_edit_flow`),
+    /// it says whether this Blueprint can edit a picture, so the Studio can offer it.
+    #[serde(default)]
+    pub flow_type: String,
     pub runtime: String,
     /// Official or Mine.
     pub source: CatalogOrigin,

@@ -1,21 +1,15 @@
 "use client"
 
+import type { Menu as MenuPrimitive } from "@base-ui/react/menu"
 import {
   CheckIcon,
-  ClipboardIcon,
-  DownloadIcon,
+  EllipsisIcon,
   FolderDownIcon,
   FolderOpenIcon,
   ImageIcon,
   ListChecksIcon,
-  ScalingIcon,
-  ScissorsIcon,
-  ScanIcon,
-  ShuffleIcon,
-  SlidersHorizontalIcon,
   StarIcon,
   Trash2Icon,
-  TypeIcon,
   XIcon,
 } from "lucide-react"
 import {
@@ -36,6 +30,7 @@ import {
   SIDE_RAIL_WIDTH,
 } from "@/components/shell"
 import { Button } from "@/components/ui/button"
+import { MenuCreateHandle, MenuTrigger } from "@/components/ui/menu"
 import { Toggle } from "@/components/ui/toggle"
 import { WithTooltip } from "@/components/ui/tooltip"
 import {
@@ -52,36 +47,24 @@ import {
 } from "@/lib/host"
 import { useVirtualGrid } from "@/hooks/use-virtual-grid"
 import { cn } from "@/lib/utils"
+import {
+  GalleryItemMenu,
+  type GalleryMenuActions,
+  type MenuPoint,
+} from "./gallery-item-menu"
 import { GalleryToolbar } from "./gallery-toolbar"
 
 /** How a tile click acts: show it on stage, add or drop it from the picks, or pick a run. */
 type TileClick = "select" | "toggle" | "range"
 
-type GalleryPanelProps = {
+type GalleryPanelProps = GalleryMenuActions & {
   open: boolean
   title?: string
   items: GalleryItem[]
   selectedId: string | null
   onSelect: (id: string | null) => void
-  /** Hides the image at once; the store owns the Undo toast and the real delete. */
-  onDelete: (id: string) => void
-  onCopy: (id: string) => void | Promise<void>
-  onReveal: () => void | Promise<void>
-  onReusePrompt: (item: GalleryItem) => void
-  onReuseSettings: (item: GalleryItem) => void
-  /** Pass a stable function: a new one each render re-renders every tile. */
-  onImageToPrompt?: (item: GalleryItem) => void
-  /** Upscale or refine an image without generating it again. Pass a stable function. */
-  onUpscale?: (item: GalleryItem) => void
-  /**
-   * Save a copy with only the subject kept (a see-through background). Pass a
-   * stable function.
-   */
-  onRemoveBackground?: (item: GalleryItem) => void
-  /** Start the next Generate from an image (Vary). Pass a stable function. */
-  onVary?: (item: GalleryItem) => void
-  /** Steer the next Generate with an image (ControlNet). Pass a stable function. */
-  onUseAsControl?: (item: GalleryItem) => void
+  /** Open the image viewer (a tile's double-click); the tile is put on stage first. */
+  onOpenViewer?: () => void
   /** More (older) rows exist on the host than `items` holds. */
   hasMore?: boolean
   /**
@@ -109,8 +92,6 @@ type GalleryPanelProps = {
   onDeleteMany?: (ids: string[]) => void
   /** Copy the picked images to a folder the user chooses. */
   onExport?: (ids: string[]) => void | Promise<void>
-  /** Save one image under a name and folder the user chooses. Pass a stable function. */
-  onSaveAs?: (id: string) => void | Promise<void>
   /**
    * Drag images out of the app as files. Called from the tile's `dragstart` (the webview's
    * own drag is cancelled) with the picked images when the dragged tile is one of them,
@@ -128,27 +109,23 @@ type GalleryTileProps = {
   selected: boolean
   /** In the multi-select picks. */
   picked: boolean
-  /** The rail offers multi-select (it has bulk actions): show the pick box. */
-  pickable: boolean
-  /** Multi-select is on: clicks pick instead of showing on stage. */
+  /** Multi-select is on: clicks pick instead of showing on stage, and the pick circle shows. */
   picking: boolean
   /** The grid's one tab stop; its action buttons are tabbable too. */
   tabbable: boolean
-  canReusePrompt: boolean
-  canReuseSettings: boolean
+  /** The rail's shared image menu, which the ⋯ button opens with this image. */
+  menu: MenuPrimitive.Handle<string>
   onClick: (id: string, how: TileClick) => void
   onFocusCell: (id: string) => void
+  /** Open image `id` in the viewer (double-click). */
+  onOpenViewer?: (id: string) => void
+  /**
+   * Open the shared menu for this tile from its ⋯ button (`triggerId`): at `point` for a
+   * right-click, else under the button (Shift+F10 or the Menu key).
+   */
+  onOpenMenu: (triggerId: string, point: MenuPoint | null) => void
   onFavorite?: (ids: string[], favorite: boolean) => void | Promise<void>
   onDelete: (id: string) => void
-  onCopy: (id: string) => void | Promise<void>
-  onReusePrompt: (item: GalleryItem) => void
-  onReuseSettings: (item: GalleryItem) => void
-  onImageToPrompt?: (item: GalleryItem) => void
-  onUpscale?: (item: GalleryItem) => void
-  onRemoveBackground?: (item: GalleryItem) => void
-  onVary?: (item: GalleryItem) => void
-  onUseAsControl?: (item: GalleryItem) => void
-  onSaveAs?: (id: string) => void | Promise<void>
   /** Start dragging this tile (and the picks with it) out of the app. */
   onDragOut?: (id: string) => void
 }
@@ -169,14 +146,22 @@ const TILE_FOCUS_RING =
 
 /**
  * Look of the small buttons over a tile: an opaque popover chip, not lime. DESIGN.md keeps
- * lime for primary actions and selection, and a hovered tile shows up to eight of these.
+ * lime for primary actions and selection.
  */
 const TILE_ACTION =
   "rounded-md bg-popover shadow-md before:hidden dark:bg-popover dark:hover:bg-muted"
 
-/** Actions show on hover, and while keyboard focus is on the tile or in them. */
+/**
+ * Actions show on hover, while keyboard focus is on the tile or in them, and while the
+ * tile's menu is open.
+ */
 const TILE_ACTIONS_VISIBLE =
-  "opacity-0 transition-opacity group-hover:opacity-100 group-has-focus-visible:opacity-100"
+  "opacity-0 transition-opacity group-hover:opacity-100 group-has-focus-visible:opacity-100 group-has-data-popup-open:opacity-100"
+
+/** Shift+F10 or the Menu key: the keyboard's right-click. */
+function isMenuKey(e: KeyboardEvent): boolean {
+  return e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")
+}
 
 /** How a click with these keys acts on a tile: Shift picks a run, Ctrl/Cmd one more. */
 function clickKind(e: MouseEvent): TileClick {
@@ -200,43 +185,48 @@ function tileLabel(prompt: string | undefined): string {
   return `Image: ${(space > LABEL_MAX / 2 ? cut.slice(0, space) : cut).trimEnd()}…`
 }
 
+/**
+ * One gallery image. On hover (or keyboard focus) it shows only Favourite, Delete and
+ * ⋯ More, so the picture stays clickable; every other action is in the ⋯ / right-click
+ * menu. The pick circle shows only while multi-select is on.
+ */
 const GalleryTile = memo(function GalleryTile({
   item,
   index,
   label,
   selected,
   picked,
-  pickable,
   picking,
   tabbable,
-  canReusePrompt,
-  canReuseSettings,
+  menu,
   onClick,
   onFocusCell,
+  onOpenViewer,
+  onOpenMenu,
   onFavorite,
   onDelete,
-  onCopy,
-  onReusePrompt,
-  onReuseSettings,
-  onImageToPrompt,
-  onUpscale,
-  onRemoveBackground,
-  onVary,
-  onUseAsControl,
-  onSaveAs,
   onDragOut,
 }: GalleryTileProps) {
   const src = galleryThumbSrc(item)
+  const moreId = useId()
+  const moreRef = useRef<HTMLButtonElement>(null)
   // Only the roving tile's actions take Tab stops; the rest stay one click away.
   const actionTabIndex = tabbable ? undefined : -1
 
   return (
+    // Right-click anywhere on the tile opens its menu at the pointer.
     <div
       className={cn(
         "group relative aspect-square overflow-hidden rounded-lg bg-muted/80",
         TILE_FOCUS_RING,
         !selected && "hover:brightness-110"
       )}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        // The Menu key also fires this after its keydown opened the menu.
+        if (moreRef.current?.hasAttribute("data-popup-open")) return
+        onOpenMenu(moreId, { x: e.clientX, y: e.clientY })
+      }}
     >
       <button
         type="button"
@@ -244,11 +234,21 @@ const GalleryTile = memo(function GalleryTile({
         tabIndex={tabbable ? 0 : -1}
         // Selecting again keeps it on stage; a second click used to empty the stage.
         onClick={(e) => onClick(item.id, clickKind(e))}
+        onDoubleClick={(e) => {
+          if (picking || e.shiftKey || e.ctrlKey || e.metaKey) return
+          onOpenViewer?.(item.id)
+        }}
+        onKeyDown={(e) => {
+          if (!isMenuKey(e)) return
+          e.preventDefault()
+          e.stopPropagation()
+          onOpenMenu(moreId, null)
+        }}
         onFocus={() => onFocusCell(item.id)}
         className="absolute inset-0 outline-none"
         aria-label={label}
         aria-current={selected ? "true" : undefined}
-        aria-keyshortcuts="Delete"
+        aria-keyshortcuts="Delete Shift+F10"
         // The OS drag (files, for Explorer and other apps) replaces the webview's own.
         draggable={onDragOut ? true : undefined}
         onDragStart={
@@ -282,7 +282,7 @@ const GalleryTile = memo(function GalleryTile({
           className="pointer-events-none absolute inset-0 z-10 rounded-lg bg-background/25 ring-2 ring-primary ring-inset"
         />
       ) : null}
-      {pickable ? (
+      {picking ? (
         <button
           type="button"
           role="checkbox"
@@ -291,11 +291,10 @@ const GalleryTile = memo(function GalleryTile({
           tabIndex={actionTabIndex}
           onClick={(e) => onClick(item.id, e.shiftKey ? "range" : "toggle")}
           className={cn(
-            "absolute start-1.5 top-1.5 z-20 flex size-5 items-center justify-center rounded-md border-2 shadow-md outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "absolute start-1.5 top-1.5 z-20 flex size-5 items-center justify-center rounded-full border-2 shadow-md outline-none focus-visible:ring-2 focus-visible:ring-ring",
             picked
               ? "border-primary bg-primary text-primary-foreground"
-              : "border-foreground/90 bg-background/35 text-transparent",
-            !picking && !picked && TILE_ACTIONS_VISIBLE
+              : "border-foreground/90 bg-background/35 text-transparent"
           )}
         >
           <CheckIcon className="size-3.5" strokeWidth={3} />
@@ -325,165 +324,46 @@ const GalleryTile = memo(function GalleryTile({
           </Button>
         </WithTooltip>
       ) : null}
-      {/* Wraps upward on a narrow tile instead of running off its edge. */}
       <div
         className={cn(
-          "absolute start-1.5 bottom-1.5 z-20 flex max-w-[calc(100%-0.75rem)] flex-wrap-reverse gap-1",
+          "absolute end-1.5 bottom-1.5 z-20 flex gap-1",
           TILE_ACTIONS_VISIBLE
         )}
       >
-        <WithTooltip label="Copy to clipboard">
+        <WithTooltip label="Delete (Delete key)">
           <Button
             type="button"
             size="icon-xs"
-            variant="outline"
-            className={TILE_ACTION}
+            variant="destructive"
+            className="rounded-md shadow-md"
             tabIndex={actionTabIndex}
-            onClick={() => void onCopy(item.id)}
-            aria-label="Copy to clipboard"
+            onClick={() => onDelete(item.id)}
+            aria-label="Delete"
           >
-            <ClipboardIcon />
+            <Trash2Icon />
           </Button>
         </WithTooltip>
-        {onSaveAs ? (
-          <WithTooltip label="Save as…">
-            <Button
-              type="button"
-              size="icon-xs"
-              variant="outline"
-              className={TILE_ACTION}
-              tabIndex={actionTabIndex}
-              onClick={() => void onSaveAs(item.id)}
-              aria-label="Save as"
-            >
-              <DownloadIcon />
-            </Button>
-          </WithTooltip>
-        ) : null}
-        {onImageToPrompt ? (
-          <WithTooltip label="Image to Prompt">
-            <Button
-              type="button"
-              size="icon-xs"
-              variant="outline"
-              className={TILE_ACTION}
-              tabIndex={actionTabIndex}
-              onClick={() => onImageToPrompt(item)}
-              aria-label="Image to Prompt"
-            >
-              <ImageIcon />
-            </Button>
-          </WithTooltip>
-        ) : null}
-        {onUpscale ? (
-          <WithTooltip label="Upscale or refine">
-            <Button
-              type="button"
-              size="icon-xs"
-              variant="outline"
-              className={TILE_ACTION}
-              tabIndex={actionTabIndex}
-              onClick={() => onUpscale(item)}
-              aria-label="Upscale or refine"
-            >
-              <ScalingIcon />
-            </Button>
-          </WithTooltip>
-        ) : null}
-        {onRemoveBackground ? (
-          <WithTooltip label="Remove background">
-            <Button
-              type="button"
-              size="icon-xs"
-              variant="outline"
-              className={TILE_ACTION}
-              tabIndex={actionTabIndex}
-              onClick={() => onRemoveBackground(item)}
-              aria-label="Remove background"
-            >
-              <ScissorsIcon />
-            </Button>
-          </WithTooltip>
-        ) : null}
-        {onVary ? (
-          <WithTooltip label="Vary: start from this image">
-            <Button
-              type="button"
-              size="icon-xs"
-              variant="default"
-              className="rounded-md shadow-md"
-              tabIndex={actionTabIndex}
-              onClick={() => onVary(item)}
-              aria-label="Vary"
-            >
-              <ShuffleIcon />
-            </Button>
-          </WithTooltip>
-        ) : null}
-        {onUseAsControl ? (
-          <WithTooltip label="Use as control image (ControlNet)">
-            <Button
-              type="button"
-              size="icon-xs"
-              variant="outline"
-              className={TILE_ACTION}
-              tabIndex={actionTabIndex}
-              onClick={() => onUseAsControl(item)}
-              aria-label="Use as control image"
-            >
-              <ScanIcon />
-            </Button>
-          </WithTooltip>
-        ) : null}
-        {canReusePrompt ? (
-          <WithTooltip label="Reuse prompt">
-            <Button
-              type="button"
-              size="icon-xs"
-              variant="outline"
-              className={TILE_ACTION}
-              tabIndex={actionTabIndex}
-              onClick={() => onReusePrompt(item)}
-              aria-label="Reuse prompt"
-            >
-              <TypeIcon />
-            </Button>
-          </WithTooltip>
-        ) : null}
-        {canReuseSettings ? (
-          <WithTooltip label="Reuse all settings">
-            <Button
-              type="button"
-              size="icon-xs"
-              variant="outline"
-              className={TILE_ACTION}
-              tabIndex={actionTabIndex}
-              onClick={() => onReuseSettings(item)}
-              aria-label="Reuse all settings"
-            >
-              <SlidersHorizontalIcon />
-            </Button>
-          </WithTooltip>
-        ) : null}
+        <WithTooltip label="More (Shift+F10 or right-click)">
+          <MenuTrigger
+            handle={menu}
+            payload={item.id}
+            id={moreId}
+            ref={moreRef}
+            render={
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="outline"
+                className={TILE_ACTION}
+                tabIndex={actionTabIndex}
+                aria-label="More actions"
+              />
+            }
+          >
+            <EllipsisIcon />
+          </MenuTrigger>
+        </WithTooltip>
       </div>
-      <WithTooltip label="Delete (Delete key)">
-        <Button
-          type="button"
-          size="icon-xs"
-          variant="destructive"
-          className={cn(
-            "absolute end-1.5 z-20 rounded-md shadow-md",
-            // Under the star when there is one.
-            onFavorite ? "top-9 sm:top-8.5" : "top-1.5",
-            TILE_ACTIONS_VISIBLE
-          )}
-          tabIndex={actionTabIndex}
-          onClick={() => onDelete(item.id)}
-          aria-label="Delete"
-        >
-          <Trash2Icon />
-        </Button>
-      </WithTooltip>
     </div>
   )
 })
@@ -492,7 +372,7 @@ function RevealInExplorerButton({
   onReveal,
   className,
 }: {
-  onReveal: () => void | Promise<void>
+  onReveal: (id?: string) => void | Promise<void>
   className?: string
 }) {
   return (
@@ -641,8 +521,10 @@ function PickAction({
 }
 
 /**
- * Right-rail gallery: search and filters, select, reuse, copy, save as, favourite, delete,
- * and an optional Live follow tile. Tiles drag out to Explorer and other apps as files.
+ * Right-rail gallery: search and filters, select, favourite, delete, and an optional Live
+ * follow tile. A tile shows only Favourite, Delete and ⋯ on hover; ⋯ and right-click open
+ * one grouped menu with every other action (Vary, Edit, Inpaint, reuse, copy, save as…).
+ * A double-click opens the viewer. Tiles drag out to Explorer and other apps as files.
  * Several images can be picked (the Select button, Ctrl/Cmd or Shift click, Ctrl+A) for a
  * bulk favourite, export, drag-out or delete.
  * Only the rows near the viewport mount, and older pages load as the end comes into view.
@@ -654,16 +536,7 @@ export function GalleryPanel({
   items,
   selectedId,
   onSelect,
-  onDelete,
-  onCopy,
-  onReveal,
-  onReusePrompt,
-  onReuseSettings,
-  onImageToPrompt,
-  onUpscale,
-  onRemoveBackground,
-  onVary,
-  onUseAsControl,
+  onOpenViewer,
   hasMore = false,
   total,
   onLoadMore,
@@ -678,9 +551,10 @@ export function GalleryPanel({
   onFavorite,
   onDeleteMany,
   onExport,
-  onSaveAs,
   onDragOut,
+  ...menuActions
 }: GalleryPanelProps) {
+  const { onDelete, onReveal } = menuActions
   const live = showLive && onSelectLive ? 1 : 0
   const cellCount = items.length + live
   const { attach, start, end, firstVisible, offsetTop, height, nearEnd } =
@@ -757,6 +631,34 @@ export function GalleryPanel({
       Promise.resolve(onDragOut(ids)).catch(() => {})
     },
     [onDragOut, picks, items]
+  )
+
+  // A double-click shows the image on stage (as a click does) and opens the viewer.
+  // The caller's opener is read from a ref, so a new one each render (the stage
+  // re-renders on every live frame) doesn't re-render every tile.
+  const openViewerRef = useRef(onOpenViewer)
+  useEffect(() => {
+    openViewerRef.current = onOpenViewer
+  }, [onOpenViewer])
+  const onTileOpenViewer = useCallback(
+    (id: string) => {
+      anchor.current = id
+      onSelect(id)
+      openViewerRef.current?.()
+    },
+    [onSelect]
+  )
+
+  // One image menu for the whole rail: each tile's ⋯ button opens it with its image.
+  const [menu] = useState(() => MenuCreateHandle<string>())
+  // Where a right-click opened it; null opens it under the ⋯ button.
+  const [menuPoint, setMenuPoint] = useState<MenuPoint | null>(null)
+  const onOpenTileMenu = useCallback(
+    (triggerId: string, point: MenuPoint | null) => {
+      setMenuPoint(point)
+      menu.open(triggerId)
+    },
+    [menu]
   )
 
   const filtered = isGalleryFiltered(filter)
@@ -877,24 +779,15 @@ export function GalleryPanel({
         label={tileLabel(recipe?.prompt)}
         selected={!liveOnStage && selectedId === item.id}
         picked={picks.has(item.id)}
-        pickable={canPick}
         picking={picking}
         tabbable={i === tabStop}
-        canReusePrompt={Boolean(recipe?.prompt)}
-        canReuseSettings={recipe != null}
+        menu={menu}
         onClick={onTileClick}
         onFocusCell={setRovingId}
+        onOpenViewer={onOpenViewer ? onTileOpenViewer : undefined}
+        onOpenMenu={onOpenTileMenu}
         onFavorite={onFavorite}
         onDelete={onDelete}
-        onCopy={onCopy}
-        onReusePrompt={onReusePrompt}
-        onReuseSettings={onReuseSettings}
-        onImageToPrompt={onImageToPrompt}
-        onUpscale={onUpscale}
-        onRemoveBackground={onRemoveBackground}
-        onVary={onVary}
-        onUseAsControl={onUseAsControl}
-        onSaveAs={onSaveAs}
         onDragOut={onDragOut ? onTileDragOut : undefined}
       />
     )
@@ -902,6 +795,13 @@ export function GalleryPanel({
 
   return (
     <SideRail open={open} side="right" width={SIDE_RAIL_WIDTH}>
+      <GalleryItemMenu
+        handle={menu}
+        items={items}
+        point={menuPoint}
+        onClosed={() => setMenuPoint(null)}
+        actions={menuActions}
+      />
       <SideRailHeader
         title={title}
         count={total ?? (hasMore ? `${items.length}+` : items.length)}
@@ -956,7 +856,8 @@ export function GalleryPanel({
           // Room for the focus ring of the first and last rows.
           <div className="py-1">
             <p id={hintId} className="sr-only">
-              Arrow keys move between images. Delete deletes one.
+              Arrow keys move between images. Delete deletes one. Shift+F10 or
+              the Menu key opens its menu.
               {canPick
                 ? " Ctrl+A selects them all; Escape clears the selection."
                 : ""}

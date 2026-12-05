@@ -400,6 +400,13 @@ fn compiles_chroma_graph() {
     assert_eq!(g["6"]["class_type"], "EmptySD3LatentImage");
     assert_eq!(g["7"]["class_type"], "ModelSamplingAuraFlow");
     assert_eq!(g["5"]["class_type"], "CLIPTextEncode");
+    // Both prompts go through T5TokenizerOptions(0, 0), as in the official template.
+    assert_eq!(g["11"]["class_type"], "T5TokenizerOptions");
+    assert_eq!(g["11"]["inputs"]["min_padding"], 0);
+    assert_eq!(g["11"]["inputs"]["min_length"], 0);
+    assert_eq!(g["11"]["inputs"]["clip"], json!(["2", 0]));
+    assert_eq!(g["4"]["inputs"]["clip"], json!(["11", 0]));
+    assert_eq!(g["5"]["inputs"]["clip"], json!(["11", 0]));
 }
 
 #[test]

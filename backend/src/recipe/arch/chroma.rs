@@ -11,8 +11,20 @@ use crate::recipe::values::{
     i64_val, model_by_role, model_by_roles, sampler_name, scheduler_name, str_val,
 };
 
-/// Chroma (Flux-derived): UNET + CLIP(chroma/t5) + Flux VAE + EmptySD3Latent + AuraFlow.
-/// Uses real CFG + negative (unlike Flux.1 guidance path).
+/// `T5TokenizerOptions` padding of the official Chroma1-HD template (its note: "min_padding 1
+/// is the official way. setting it to 0 works too").
+const T5_MIN_PADDING: i64 = 0;
+/// `T5TokenizerOptions` minimum token length of the official Chroma1-HD template.
+const T5_MIN_LENGTH: i64 = 0;
+
+/// Chroma (Flux-derived): UNET + CLIP(chroma/t5) + T5TokenizerOptions + Flux VAE +
+/// EmptySD3Latent + AuraFlow. Uses real CFG + negative (unlike Flux.1 guidance path).
+///
+/// Follows the official `image_chroma_text_to_image` template (Chroma1-HD): both prompts
+/// are tokenized with `T5TokenizerOptions(min_padding 0, min_length 0)`. The template samples
+/// with `SamplerCustomAdvanced` + `CFGGuider` + `BasicScheduler`; a `KSampler` with the same
+/// seed, sampler, scheduler, steps and CFG at denoise 1 computes the same thing and keeps the
+/// img2img, inpaint, ControlNet and upscale paths every KSampler graph shares.
 pub(crate) fn compile_chroma(
     manifest: &ManifestFile,
     values: &HashMap<String, Value>,
@@ -61,18 +73,26 @@ pub(crate) fn compile_chroma(
                 "class_type": "VAELoader",
                 "inputs": { "vae_name": vae.filename }
             },
+            "11": {
+                "class_type": "T5TokenizerOptions",
+                "inputs": {
+                    "min_padding": T5_MIN_PADDING,
+                    "min_length": T5_MIN_LENGTH,
+                    "clip": ["2", 0]
+                }
+            },
             "4": {
                 "class_type": "CLIPTextEncode",
                 "inputs": {
                     "text": prompt,
-                    "clip": ["2", 0]
+                    "clip": ["11", 0]
                 }
             },
             "5": {
                 "class_type": "CLIPTextEncode",
                 "inputs": {
                     "text": negative_text,
-                    "clip": ["2", 0]
+                    "clip": ["11", 0]
                 }
             },
             "6": {
@@ -126,7 +146,8 @@ pub(crate) fn compile_chroma(
             model_src: ("1", 0),
             clip_src: ("2", 0),
             model_consumers: &[("7", "model")],
-            clip_consumers: &[("4", "clip"), ("5", "clip")],
+            // LoRAs patch the CLIP before the tokenizer options copy it for both prompts.
+            clip_consumers: &[("11", "clip")],
         },
         RecipeWiring {
             vae: ("3", 0),

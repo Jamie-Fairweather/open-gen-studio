@@ -3478,7 +3478,7 @@ export const RECIPE_ARCH_PROFILES = {
         label: "T5 text encoder",
         required: true,
         defaultUrl:
-          "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/t5xxl_fp16.safetensors",
+          "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/t5xxl_fp8_e4m3fn_scaled.safetensors",
       },
       {
         role: "vae",

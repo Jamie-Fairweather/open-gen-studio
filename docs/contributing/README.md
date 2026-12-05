@@ -27,7 +27,21 @@ How to build, change and release Open Gen Studio. Product words (Blueprint, Cata
 
 ## Quality gates
 
-CI ([`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)) runs on `windows-latest` for every push and pull request to `dev` and `main`: `bun run check`, `bun run test`, `bun run test:rust` and `bun run ipc:check`. It builds and publishes nothing; releases come from the separate [RC](../../.github/workflows/release-rc.yml) and [release](../../.github/workflows/release.yml) workflows, which run the same checks again before they build. Merge a PR only when its run is green.
+CI ([`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)) runs the same checks as `bun run check`, `bun run test`, `bun run test:rust` and `bun run ipc:check`, split into jobs that only run when a pull request changes files they read:
+
+| Job                      | Runs on | Checks                                                                                 | When                                                                                                                         |
+| ------------------------ | ------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| What changed             | Ubuntu  | [`scripts/ci-changes.mjs`](../../scripts/ci-changes.mjs) decides which jobs below run  | Every run                                                                                                                    |
+| Format, version and docs | Ubuntu  | Prettier, `release:check`, and the doc-link and Blueprint-table tests                  | Every run, docs-only changes included                                                                                        |
+| Frontend (Windows)       | Windows | `typecheck`, `lint:frontend` (ESLint), `bun run test` (all of Vitest)                  | `frontend/`, `scripts/`, `content/`, `bun.lock`, the TS / ESLint / Vitest configs…                                           |
+| Rust (Windows)           | Windows | `lint:rust` (clippy), `cargo fmt --check`, `test:rust`; `ipc:check` when bindings move | `backend/`, `content/`, `rust-toolchain.toml`; `ipc:check` for `backend/src/`, the Cargo files and `frontend/lib/generated/` |
+| CI result                | Ubuntu  | Fails if any job above failed or was cancelled; a job skipped on purpose is fine       | Every run                                                                                                                    |
+
+The path rules are a list at the top of `scripts/ci-changes.mjs`. A docs-only change (`*.md`, `docs/`, `LICENSE`, images) runs only the first two jobs and the result. Everything runs for a change to `package.json` (its scripts drive both halves), to `ci.yml` or the script itself, or to a file no rule knows; and for every push to `main` (releases come from there). If a test starts reading files from a new place, add a rule for them. To see what a branch would run: `bun scripts/ci-changes.mjs --event pull_request --base <sha of the commit it branched from>`.
+
+CI runs for pull requests into `dev` and `main`, pushes to `main`, and by hand: **Actions → CI → Run workflow** runs everything on the branch you pick. It doesn't run on pushes to `dev`: every change there came through a pull request that already ran CI, and the automatic back-merge from `main` brings commits `main` already checked. `CI result` is the one check to require in branch protection.
+
+CI builds and publishes nothing; releases come from the separate [RC](../../.github/workflows/release-rc.yml) and [release](../../.github/workflows/release.yml) workflows, which run the same checks again before they build. Merge a PR only when its `CI result` is green.
 
 Run the same gates locally before a large change:
 

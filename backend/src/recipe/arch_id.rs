@@ -16,6 +16,8 @@ pub enum RecipeArch {
     Flux,
     #[serde(rename = "flux2")]
     Flux2,
+    #[serde(rename = "flux3")]
+    Flux3,
     #[serde(rename = "ideogram4")]
     Ideogram4,
     #[serde(rename = "sdxl")]
@@ -40,6 +42,7 @@ impl RecipeArch {
         Self::Krea2,
         Self::Flux,
         Self::Flux2,
+        Self::Flux3,
         Self::Ideogram4,
         Self::Sdxl,
         Self::Sd15,
@@ -56,6 +59,7 @@ impl RecipeArch {
             Self::Krea2 => "krea2",
             Self::Flux => "flux",
             Self::Flux2 => "flux2",
+            Self::Flux3 => "flux3",
             Self::Ideogram4 => "ideogram4",
             Self::Sdxl => "sdxl",
             Self::Sd15 => "sd15",
@@ -73,6 +77,7 @@ impl RecipeArch {
             "krea2" => Some(Self::Krea2),
             "flux" => Some(Self::Flux),
             "flux2" => Some(Self::Flux2),
+            "flux3" => Some(Self::Flux3),
             "ideogram4" => Some(Self::Ideogram4),
             "sdxl" => Some(Self::Sdxl),
             "sd15" => Some(Self::Sd15),

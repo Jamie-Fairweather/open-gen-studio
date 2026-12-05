@@ -57,6 +57,7 @@ export function deriveRefineState(opts: {
       arch === "z-image" ||
       arch === "flux" ||
       arch === "flux2" ||
+      arch === "flux3" ||
       arch === "ideogram4")
   const modelInstalling =
     selected != null &&

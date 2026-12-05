@@ -1,0 +1,94 @@
+{
+  "id": "flux3-image-klein",
+  "name": "FLUX 3 Image Klein",
+  "category": "image",
+  "description": "Black Forest Labs' FLUX 3 Image Klein: top-quality pictures in 16 steps, and it can edit pictures from your words. Free for commercial use only while your company makes under US$5M a year.",
+  "license": {
+    "name": "FLUX Kommunity License v1.0",
+    "url": "https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/blob/09192d1abae1e57e1a2fcbc5b701cd1d9e2abd51/LICENSE.md",
+    "commercialUse": "revenueCap",
+    "terms": "Free commercial use of its images only while your company makes under US$5M a year. Commercial users must filter or review images before sharing them and label them as AI-made where the law asks, and no one may use its images to train a competing model."
+  },
+  "runtime": "comfyui",
+  "minimumVramGb": 8,
+  "flowType": "txt2img",
+  "arch": "flux3",
+  "sampler": "euler",
+  "scheduler": "simple",
+  "capabilities": {
+    "negative": false,
+    "loras": true
+  },
+  "defaults": {
+    "width": 1024,
+    "height": 1024,
+    "steps": 16,
+    "cfg": 1,
+    "seed": 0,
+    "clipType": "flux3",
+    "weightDtype": "default"
+  },
+  "models": [
+    {
+      "role": "unet",
+      "filename": "flux3-image-klein-bf16.safetensors",
+      "path": "diffusion_models",
+      "url": "https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/09192d1abae1e57e1a2fcbc5b701cd1d9e2abd51/diffusion_models/flux3-image-klein-bf16.safetensors",
+      "sha256": "c3e9813cdd049c831c836b2e9db61150e49a93fc1a4c63b256494642fee0bd7c",
+      "acceptance": {
+        "hfPage": "https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy",
+        "checkRepo": "black-forest-labs/flux-3-image-klein-comfy",
+        "checkRevision": "09192d1abae1e57e1a2fcbc5b701cd1d9e2abd51",
+        "checkFile": "NOTICE.md"
+      },
+      "alternatives": [
+        {
+          "filename": "flux3-image-klein-int8-convrot.safetensors",
+          "url": "https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/09192d1abae1e57e1a2fcbc5b701cd1d9e2abd51/diffusion_models/flux3-image-klein-int8-convrot.safetensors",
+          "sha256": "847d8933548afd93df4af2cac2498e70891bf28d9dae06d695f536992e168fe2",
+          "needs": "nvidiaRtx20"
+        },
+        {
+          "filename": "flux3-image-klein-nvfp4.safetensors",
+          "url": "https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/09192d1abae1e57e1a2fcbc5b701cd1d9e2abd51/diffusion_models/flux3-image-klein-nvfp4.safetensors",
+          "sha256": "15d421e2558443fcf83ba46f3cd884d9d181c2c7a0a7bdcd2974af234a2d4f5c",
+          "needs": "nvidiaRtx50"
+        }
+      ]
+    },
+    {
+      "role": "text_encoder",
+      "filename": "qwen3vl_4b_flux3_bf16.safetensors",
+      "path": "text_encoders",
+      "url": "https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/09192d1abae1e57e1a2fcbc5b701cd1d9e2abd51/text_encoders/qwen3vl_4b_bf16.safetensors",
+      "sha256": "f0b24fc5c8d7c0ea6ca909da14c20af5cac53f22506be942c6c956f838b9630f",
+      "acceptance": {
+        "hfPage": "https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy",
+        "checkRepo": "black-forest-labs/flux-3-image-klein-comfy",
+        "checkRevision": "09192d1abae1e57e1a2fcbc5b701cd1d9e2abd51",
+        "checkFile": "NOTICE.md"
+      },
+      "alternatives": [
+        {
+          "filename": "qwen3vl_4b_int8_convrot.safetensors",
+          "url": "https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/09192d1abae1e57e1a2fcbc5b701cd1d9e2abd51/text_encoders/qwen3vl_4b_int8_convrot.safetensors",
+          "sha256": "32de113cbf8282b02cbff0794b637b9d6676da09314a1db5a30bcea9bf4ee01c",
+          "needs": "nvidiaRtx20"
+        }
+      ]
+    },
+    {
+      "role": "vae",
+      "filename": "flux3-vae.safetensors",
+      "path": "vae",
+      "url": "https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy/resolve/09192d1abae1e57e1a2fcbc5b701cd1d9e2abd51/vae/flux2-vae.safetensors",
+      "sha256": "868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3",
+      "acceptance": {
+        "hfPage": "https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy",
+        "checkRepo": "black-forest-labs/flux-3-image-klein-comfy",
+        "checkRevision": "09192d1abae1e57e1a2fcbc5b701cd1d9e2abd51",
+        "checkFile": "NOTICE.md"
+      }
+    }
+  ]
+}

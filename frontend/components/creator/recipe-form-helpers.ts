@@ -1,4 +1,4 @@
-import type { ArchDef } from "@/lib/creator-arches"
+import type { ArchDef, ModelSlotDef } from "@/lib/creator-arches"
 import {
   SAVED_DEFAULT_RANGES,
   type ModelEntry,
@@ -31,6 +31,21 @@ export function filenameFromUrl(url: string): string {
       return segment
     }
   }
+}
+
+/**
+ * The filename a slot's download is saved under: the slot's own name for its stock
+ * download when it has one (FLUX 3's VAE is `flux2-vae.safetensors` upstream, but is not
+ * Flux.2's file of that name), else the URL's last path segment.
+ */
+export function slotFilename(
+  slot: Pick<ModelSlotDef, "defaultUrl" | "defaultFilename"> | undefined,
+  url: string
+): string {
+  if (slot?.defaultFilename && url.trim() === slot.defaultUrl) {
+    return slot.defaultFilename
+  }
+  return filenameFromUrl(url)
 }
 
 /** Page URLs (CivitAI, …) need a backend resolve for the real filename. */
@@ -217,14 +232,14 @@ export function defaultsForSave(
   return out
 }
 
-/** One model-slot draft per arch slot, filename guessed from the default URL. */
+/** One model-slot draft per arch slot, with its stock download and the name it is saved as. */
 export function draftsForArch(arch: ArchDef): ModelDraft[] {
   return arch.slots.map((s) => {
     const url = s.defaultUrl ?? ""
     return {
       role: s.role,
       path: s.path,
-      filename: filenameFromUrl(url),
+      filename: slotFilename(s, url),
       url,
     }
   })

@@ -88,6 +88,15 @@ pub const fn arch_defaults(arch: RecipeArch) -> ArchDefaults {
             usdu_denoise: 0.2,
             ..base
         },
+        // image_flux3_klein_distilled_t2i: KSampler 16 steps, CFG 1, euler / simple. FLUX 3
+        // Image Klein Base would override steps / CFG (50, 3.5) in its manifest.
+        RecipeArch::Flux3 => ArchDefaults {
+            steps: 16,
+            cfg: 1.0,
+            scheduler: "simple",
+            usdu_denoise: 0.2,
+            ..base
+        },
         RecipeArch::Ideogram4 => ArchDefaults {
             steps: 20,
             cfg: 7.0,
@@ -267,6 +276,17 @@ mod tests {
             (4.0, "sgm_uniform", 20)
         );
         assert_eq!(arch_defaults(RecipeArch::Flux2).guidance, Some(4.0));
+        let flux3 = arch_defaults(RecipeArch::Flux3);
+        assert_eq!(
+            (
+                flux3.steps,
+                flux3.cfg,
+                flux3.sampler,
+                flux3.scheduler,
+                flux3.guidance
+            ),
+            (16, 1.0, "euler", "simple", None)
+        );
         assert_eq!(arch_defaults(RecipeArch::QwenImage).cfg, 2.5);
         assert_eq!(arch_defaults(RecipeArch::Sd15).size, 512);
     }

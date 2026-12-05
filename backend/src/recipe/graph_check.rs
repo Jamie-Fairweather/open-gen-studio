@@ -102,6 +102,19 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
             &[CONDITIONING],
             &[("conditioning", CONDITIONING), ("latent", LATENT)],
         ),
+        // positive, negative, empty_latent. `negative` and `vae` are optional in ComfyUI (no
+        // VAE ignores the pictures); an edit always wires both. Its image group takes
+        // `images.image0`…; an edit wires the first.
+        "ReferenceMultiLatent" => Some(NodeSpec {
+            outputs: &[CONDITIONING, CONDITIONING, LATENT],
+            links: &[
+                ("positive", CONDITIONING),
+                ("negative", CONDITIONING),
+                ("vae", VAE),
+                ("images.image0", IMAGE),
+            ],
+            optional_links: &[("images.image1", IMAGE)],
+        }),
         "CLIPVisionEncode" => spec(
             &[CLIP_VISION_OUTPUT],
             &[("clip_vision", CLIP_VISION), ("image", IMAGE)],

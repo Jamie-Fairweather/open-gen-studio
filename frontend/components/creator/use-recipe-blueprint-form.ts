@@ -18,6 +18,7 @@ import {
   loadedDefault,
   needsProviderResolve,
   savedModelEntry,
+  slotFilename,
   splitSavedModels,
   unknownArchMessage,
   type ModelDraft,
@@ -233,7 +234,7 @@ export function useRecipeBlueprintForm({
         return {
           role: slot.role,
           path: slot.path,
-          filename: filenameFromUrl(url),
+          filename: slotFilename(slot, url),
           url,
         }
       })
@@ -313,11 +314,13 @@ export function useRecipeBlueprintForm({
   }, [editBlueprintId])
 
   function updateModelUrl(index: number, url: string) {
-    const guessed = filenameFromUrl(url)
-    const filename =
-      needsProviderResolve(url) && !guessed.includes(".") ? "" : guessed
     setModels((prev) => {
       const next = [...prev]
+      // The slot's stock download keeps the name it is saved under (FLUX 3's VAE).
+      const slot = arch.slots.find((s) => s.role === next[index]?.role)
+      const guessed = slotFilename(slot, url)
+      const filename =
+        needsProviderResolve(url) && !guessed.includes(".") ? "" : guessed
       next[index] = {
         ...next[index],
         url,

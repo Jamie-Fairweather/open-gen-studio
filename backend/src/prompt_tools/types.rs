@@ -390,6 +390,7 @@ mod tests {
         let cases = [
             ("flux", PromptTarget::Flux),
             ("flux2", PromptTarget::Flux),
+            ("flux3", PromptTarget::Flux),
             ("chroma", PromptTarget::Flux),
             ("sdxl", PromptTarget::StableDiffusion),
             ("sd15", PromptTarget::StableDiffusion),

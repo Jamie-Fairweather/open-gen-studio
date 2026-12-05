@@ -12,6 +12,7 @@ import {
   hasEnteredModelUrls,
   loadedDefault,
   needsProviderResolve,
+  slotFilename,
   splitSavedModels,
 } from "./recipe-form-helpers"
 
@@ -299,5 +300,46 @@ describe("draftsForArch", () => {
       },
       { role: "vae", path: "vae", filename: "", url: "" },
     ])
+  })
+
+  it("saves FLUX 3's stock VAE under its own name, not Flux.2's", () => {
+    const flux3 = ARCHES.find((a) => a.key === "flux3")!
+    const vae = draftsForArch(flux3).find((d) => d.role === "vae")!
+    expect(vae.url).toMatch(/\/vae\/flux2-vae\.safetensors$/)
+    expect(vae.filename).toBe("flux3-vae.safetensors")
+    const te = draftsForArch(flux3).find((d) => d.role === "text_encoder")!
+    expect(te.filename).toBe("qwen3vl_4b_flux3_bf16.safetensors")
+    // Flux.2 [klein]'s own VAE keeps the URL's name.
+    const klein = ARCHES.find((a) => a.key === "flux2:klein")!
+    expect(draftsForArch(klein).find((d) => d.role === "vae")!.filename).toBe(
+      "flux2-vae.safetensors"
+    )
+  })
+})
+
+describe("slotFilename", () => {
+  const slot = {
+    defaultUrl: "https://hf.example/repo/vae/flux2-vae.safetensors",
+    defaultFilename: "flux3-vae.safetensors",
+  }
+
+  it("names the slot's stock download as the slot says", () => {
+    expect(slotFilename(slot, slot.defaultUrl)).toBe("flux3-vae.safetensors")
+    expect(slotFilename(slot, `  ${slot.defaultUrl} `)).toBe(
+      "flux3-vae.safetensors"
+    )
+  })
+
+  it("names any other link after its last path segment", () => {
+    expect(
+      slotFilename(slot, "https://hf.example/other/vae/flux2-vae.safetensors")
+    ).toBe("flux2-vae.safetensors")
+    expect(
+      slotFilename(
+        { defaultUrl: "https://cdn.example/a.safetensors" },
+        "https://cdn.example/a.safetensors"
+      )
+    ).toBe("a.safetensors")
+    expect(slotFilename(undefined, "https://cdn.example/b.gguf")).toBe("b.gguf")
   })
 })

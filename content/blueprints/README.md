@@ -17,6 +17,7 @@ Shipped vs candidate arches: [`docs/contributing/architecture-catalog.md`](../..
 | `flux-dev`             | `flux`       | Flux.1 Dev                                   |
 | `flux2-dev`            | `flux2`      | FP8 mixed, small-decoder VAE                 |
 | `flux2-klein-4b`       | `flux2`      | Apache, 4-step, edits; Z-Image's TE, no LoRA |
+| `flux3-image-klein`    | `flux3`      | 16-step, edits; own VAE name; US$5M cap      |
 | `ideogram4`            | `ideogram4`  | Dual UNET                                    |
 | `sdxl-base`            | `sdxl`       | RealVisXL V5.0 (photoreal, VAE built in)     |
 | `animagine-xl-4`       | `sdxl`       | Anime, Danbooru tags, OpenRAIL++             |
@@ -148,7 +149,7 @@ A model can offer smaller copies of its file that some cards run well: int8 on N
 
 When the manifest is loaded, the app picks one file per model for this PC (`backend/src/blueprints/choice.rs`): the most demanding file the GPU ComfyUI runs on handles (the GPU vendor saved in Settings, else the one detected), then down to the standard file. A file already installed for the model wins over downloading another, so an update that adds alternatives never re-downloads an installed Blueprint. Settings → "Smaller model files for my GPU" (`smaller_model_files`, on by default) turns the alternatives off. Install, readiness, sizes, generate and Uninstall all see the picked file; Uninstall also removes an alternative an earlier pick downloaded. `bun scripts/pin-hashes.mjs` pins alternatives like any other file, and `cargo test` checks them with the rest (`a_shared_file_has_one_url_and_one_hash` included).
 
-Shipped today: Z-Image Turbo and Base (int8 model, `qwen_3_4b_fp8_mixed` encoder; nvfp4 model for Turbo and `qwen_3_4b_fp4_mixed` encoder on RTX 50) and Flux.2 Dev (`mistral_3_small_flux2_fp4_mixed` encoder on RTX 50).
+Shipped today: Z-Image Turbo and Base (int8 model, `qwen_3_4b_fp8_mixed` encoder; nvfp4 model for Turbo and `qwen_3_4b_fp4_mixed` encoder on RTX 50), Flux.2 Dev (`mistral_3_small_flux2_fp4_mixed` encoder on RTX 50) and FLUX 3 Image Klein (int8 model and encoder; nvfp4 model on RTX 50).
 
 ### Safety checks (every Official Blueprint)
 
@@ -175,6 +176,7 @@ Each model with a `url` pins the SHA-256 of the file it downloads. The app check
 | `krea2`         | UNET + text encoder (`CLIPLoader` type `krea2`) + VAE + EmptyLatentImage                                                                                      | no                                          |
 | `flux`          | UNET + DualCLIP (`t5` + `clip_l`) + VAE (+ FluxGuidance / ModelSamplingFlux; neither with `fluxVariant: "schnell"`)                                           | no (use Guidance)                           |
 | `flux2`         | UNET + CLIP (`clip`) + VAE (+ FluxGuidance / EmptyFlux2LatentImage / Flux2Scheduler; CFGGuider at CFG 1 instead of FluxGuidance with `flux2Variant: "klein"`) | no (use Guidance)                           |
+| `flux3`         | UNET + text encoder (`CLIPLoader` type `flux3`) + VAE + EmptyFlux2LatentImage + KSampler                                                                      | when `capabilities.negative` and CFG &gt; 1 |
 | `ideogram4`     | Dual UNET (`unet` + `unet_uncond`) + CLIP (`ideogram4`) + VAE (+ CFGOverride / DualModelGuider / Ideogram4Scheduler)                                          | no                                          |
 | `sdxl` / `sd15` | Checkpoint (+ optional VAE)                                                                                                                                   | when `capabilities.negative` and CFG &gt; 1 |
 | `pony`          | Checkpoint (+ optional VAE) + `CLIPSetLastLayer` (−2)                                                                                                         | when `capabilities.negative` and CFG &gt; 1 |
@@ -230,6 +232,8 @@ Default `0` = random each generate.
 A Flux.1 Schnell Blueprint (no Official one ships; FLUX.2 [klein] 4B replaced it, but users can make one in the Creator) sets `"fluxVariant": "schnell"` in `defaults`: it has no guidance input and samples at its own shift, so the graph has no `FluxGuidance` or `ModelSamplingFlux` and the Studio shows no Guidance control.
 
 Flux.2 [klein] 4B sets `"flux2Variant": "klein"`: it has no guidance input either, so the graph samples through a `CFGGuider` at CFG 1 (against the zeroed prompt) in place of `FluxGuidance` and `BasicGuider`, in 4 steps, and the Studio shows no Guidance control. It reads Z-Image's Qwen 3 4B text encoder (same file, same URL and hash) with the full Flux.2 VAE Ideogram 4 also uses, so with Z-Image installed it downloads only its own 4 GB model and the 0.34 GB VAE. Flux.2 Dev's LoRAs don't fit it, so it sets `capabilities.loras: false`.
+
+FLUX 3 Image Klein downloads from Black Forest Labs' [flux-3-image-klein-comfy](https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy) repo, which is gated with automatic approval: every file has an `acceptance` (checked on its `NOTICE.md`), so the install asks for a Hugging Face token and the license once, with no wait. It samples as the official `image_flux3_klein_distilled_t2i` template does (KSampler 16 steps, CFG 1, euler / simple, `EmptyFlux2LatentImage`), without the template's prompt upsampler (Prompt Tools does that), and edits with `ReferenceMultiLatent` like `image_flux3_klein_distilled_image_edit`. The standard files are bf16 (11.1 GB model, 8.9 GB text encoder); NVIDIA RTX 20-series and newer get the template's int8 model and encoder (about 11 GB in all with the VAE), RTX 50 the nvfp4 model. Upstream names its VAE `vae/flux2-vae.safetensors`, but those bytes are not the Flux.2 VAE Flux.2 [klein] and Ideogram 4 save under that name, so it is saved as `flux3-vae.safetensors` (and its bf16 encoder, whose upstream name Krea 2's different bf16 file also has, as `qwen3vl_4b_flux3_bf16.safetensors`); a Creator FLUX 3 Blueprint gets the same names from the profile's `defaultFilename`.
 
 Qwen Image 2512 Fast downloads [lightx2v/Qwen-Image-2512-Lightning](https://huggingface.co/lightx2v/Qwen-Image-2512-Lightning)'s merged file (`qwen_image_2512_fp8_e4m3fn_scaled_comfyui_4steps_v1.0.safetensors`, Qwen-Image-2512 with the 4-step Lightning LoRA baked in): a Blueprint can't bundle a LoRA (no model `role` loads one), so the merged file is the only way without code. It samples as Lightning's ComfyUI workflow does: 4 steps, CFG 1, euler / simple, AuraFlow shift 3. At CFG 1 a negative does nothing, so it sets `capabilities.negative: false`. It shares Qwen Image 2512's text encoder and VAE (same files, URLs and hashes).
 

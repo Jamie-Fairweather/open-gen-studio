@@ -186,7 +186,14 @@ describe("inpaint and outpaint", () => {
       denoise: 1,
       sourceId: "g1",
       maskPath: "C:/up/upload_mask.png",
-      outpaint: { left: 64, top: 0, right: 0, bottom: 0, feathering: 16 },
+      outpaint: {
+        left: 64,
+        top: 0,
+        right: 0,
+        bottom: 0,
+        feathering: 16,
+        edgeFill: "mirror",
+      },
     })
     // An outpaint of nothing, or a blank mask, is not sent.
     expect(

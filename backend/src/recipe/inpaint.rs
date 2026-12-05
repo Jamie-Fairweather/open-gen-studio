@@ -4,9 +4,12 @@
 //! kept) and an outpaint (the canvas grows on any side). Either one makes the job an inpaint
 //! ([`super::RecipeFlow::Inpaint`]). The finished image is the start image at its own size
 //! (plus the outpaint's border) with only the repainted part replaced:
-//! 1. The start image is padded for the outpaint (`ImagePadForOutpaint`, whose own mask
-//!    covers the new border, feathered into the picture), and the painted mask is laid over
-//!    that at the same place (`MaskComposite`). This padded picture is the *canvas*.
+//! 1. The start image is padded for the outpaint, and the painted mask is laid over the
+//!    pad's border mask at the same place (`MaskComposite`). `ImagePadForOutpaint` gives the
+//!    border mask (the new border, feathered into the picture); the new border's pixels are
+//!    the picture's edge mirrored (`PadImageNode`), so the sampler starts the border from
+//!    picture content, or `ImagePadForOutpaint`'s flat grey with [`OutpaintEdgeFill::Plain`].
+//!    This padded picture is the *canvas*.
 //! 2. The mask is grown a little and blurred (`GrowMask`, `ImageBlur`), so the new part
 //!    blends in at its edge instead of stopping at a hard line.
 //! 3. Only the part of the canvas around the mask is sampled ([`InpaintPlan::region`]: the
@@ -244,6 +247,18 @@ pub enum InpaintArea {
     Whole,
 }
 
+/// What an outpaint's new border holds before it is painted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum OutpaintEdgeFill {
+    /// The picture's edge mirrored into the border (`PadImageNode`), so the new part starts
+    /// from picture content and blends in more easily (the default).
+    #[default]
+    Mirror,
+    /// Flat grey (`ImagePadForOutpaint`'s own fill), as outpaints were before mirroring.
+    Plain,
+}
+
 /// Grow the start image's canvas on any side, in the start image's own pixels. The new
 /// border is painted to fit the picture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
@@ -265,6 +280,10 @@ pub struct OutpaintRequest {
     /// Missing means [`OUTPAINT_FEATHER_DEFAULT`].
     #[serde(default)]
     pub feathering: Option<u32>,
+    /// What the new border holds before it is painted. Missing means
+    /// [`OutpaintEdgeFill::Mirror`].
+    #[serde(default)]
+    pub edge_fill: Option<OutpaintEdgeFill>,
 }
 
 impl OutpaintRequest {
@@ -276,6 +295,11 @@ impl OutpaintRequest {
     /// The feathering the job pads with: the one sent, else [`OUTPAINT_FEATHER_DEFAULT`].
     pub fn feathering_or_default(&self) -> u32 {
         self.feathering.unwrap_or(OUTPAINT_FEATHER_DEFAULT)
+    }
+
+    /// The edge fill the job pads with: the one sent, else [`OutpaintEdgeFill::Mirror`].
+    pub fn edge_fill_or_default(&self) -> OutpaintEdgeFill {
+        self.edge_fill.unwrap_or_default()
     }
 
     /// Error when a side or the feathering is out of range.
@@ -335,7 +359,9 @@ pub(crate) fn insert_node(obj: &mut Map<String, Value>, first: u64, node: Value)
 /// in ComfyUI's input folder) over the new border's mask, at the place the start image now
 /// sits. Returns the canvas and the mask to repaint under, both at the start image's size
 /// plus the outpaint; the mask is `None` (and the canvas `image`) when there is neither a
-/// mask nor an outpaint.
+/// mask nor an outpaint. The border's mask always comes from `ImagePadForOutpaint` (with
+/// its feathering); its pixels are the picture's edge mirrored by `PadImageNode` (which
+/// gives no mask) unless the outpaint asks for [`OutpaintEdgeFill::Plain`].
 fn repaint_inputs(
     obj: &mut Map<String, Value>,
     first: u64,
@@ -343,7 +369,7 @@ fn repaint_inputs(
     outpaint: Option<&OutpaintRequest>,
     mask: Option<&str>,
 ) -> (Link, Option<Link>) {
-    let mut pixels = image;
+    let mut pixels = image.clone();
     let mut repaint: Option<Link> = None;
     if let Some(o) = outpaint {
         let pad = insert_node(
@@ -352,7 +378,7 @@ fn repaint_inputs(
             json!({
                 "class_type": "ImagePadForOutpaint",
                 "inputs": {
-                    "image": [pixels.0, pixels.1],
+                    "image": [image.0, image.1],
                     "left": o.left,
                     "top": o.top,
                     "right": o.right,
@@ -361,7 +387,10 @@ fn repaint_inputs(
                 }
             }),
         );
-        pixels = (pad.clone(), 0);
+        pixels = match o.edge_fill_or_default() {
+            OutpaintEdgeFill::Plain => (pad.clone(), 0),
+            OutpaintEdgeFill::Mirror => (mirror_pad(obj, first, &image, o), 0),
+        };
         repaint = Some((pad, 1));
     }
     if let Some(file) = mask {
@@ -396,6 +425,38 @@ fn repaint_inputs(
     }
     (pixels, repaint)
 }
+
+/// `PadImageNode` growing the image at `image` by `outpaint`'s sides with the picture's
+/// edge mirrored into the new border. Its two settings are dynamic combos, so each one's
+/// own inputs go in the API prompt as `<combo>.<input>`. Returns the padded image's node.
+fn mirror_pad(
+    obj: &mut Map<String, Value>,
+    first: u64,
+    image: &Link,
+    outpaint: &OutpaintRequest,
+) -> String {
+    insert_node(
+        obj,
+        first,
+        json!({
+            "class_type": "PadImageNode",
+            "inputs": {
+                "image": [image.0, image.1],
+                "padding_type": PAD_DIMENSIONS,
+                "padding_type.left": outpaint.left,
+                "padding_type.top": outpaint.top,
+                "padding_type.right": outpaint.right,
+                "padding_type.bottom": outpaint.bottom,
+                "padding_style": PAD_MIRROR
+            }
+        }),
+    )
+}
+
+/// `PadImageNode`'s `padding_type` that takes exact pixels per side.
+const PAD_DIMENSIONS: &str = "pad dimensions";
+/// `PadImageNode`'s `padding_style` that mirrors the picture's edge.
+const PAD_MIRROR: &str = "mirror image";
 
 /// Before anything reads the job's size: an inpaint samples its region at the plan's
 /// working size ([`InpaintPlan::working_size`]), so the empty latent (and a custom sampler's
@@ -801,6 +862,7 @@ mod tests {
         };
         assert!(one.grows());
         assert_eq!(one.feathering_or_default(), OUTPAINT_FEATHER_DEFAULT);
+        assert_eq!(one.edge_fill_or_default(), OutpaintEdgeFill::Mirror);
         assert_eq!(one.check(), Ok(()));
 
         let edge = OutpaintRequest {
@@ -809,6 +871,7 @@ mod tests {
             right: OUTPAINT_PAD_MAX,
             bottom: OUTPAINT_PAD_MAX,
             feathering: Some(OUTPAINT_FEATHER_MAX),
+            edge_fill: Some(OutpaintEdgeFill::Plain),
         };
         assert_eq!(edge.check(), Ok(()));
         let err = OutpaintRequest {

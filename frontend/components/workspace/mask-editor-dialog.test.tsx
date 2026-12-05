@@ -231,7 +231,14 @@ describe("MaskEditorDialog", () => {
     await userEvent.click(screen.getByRole("button", { name: "Apply" }))
     expect(onApply).toHaveBeenCalledWith({
       mask: new Uint8Array([137, 80, 78, 71]),
-      outpaint: { left: 0, top: 0, right: 256, bottom: 0, feathering: 64 },
+      outpaint: {
+        left: 0,
+        top: 0,
+        right: 256,
+        bottom: 0,
+        feathering: 64,
+        edgeFill: "mirror",
+      },
       imageSize: { width: 8, height: 4 },
     })
     // What was encoded is the host's mask: opaque white where painted.
@@ -239,6 +246,33 @@ describe("MaskEditorDialog", () => {
       255, 255, 255, 255,
     ])
     expect(onOpenChange).toHaveBeenLastCalledWith(false)
+  })
+
+  it("mirrors the new border's edge unless Plain is picked", async () => {
+    const { onApply } = open({ outpaint: { left: 64 } })
+    await loadPicture()
+    const mirror = screen.getByRole("button", { name: "Mirror" })
+    const plain = screen.getByRole("button", { name: "Plain" })
+    expect(mirror).toHaveAttribute("aria-pressed", "true")
+    expect(plain).toHaveAttribute("aria-pressed", "false")
+
+    await userEvent.click(plain)
+    expect(plain).toHaveAttribute("aria-pressed", "true")
+    expect(mirror).toHaveAttribute("aria-pressed", "false")
+    await userEvent.click(screen.getByRole("button", { name: "Apply" }))
+    expect(onApply.mock.calls[0][0].outpaint).toMatchObject({
+      left: 64,
+      edgeFill: "plain",
+    })
+  })
+
+  it("opens on the edge fill set before", async () => {
+    open({ outpaint: { top: 32, edgeFill: "plain" } })
+    await loadPicture()
+    expect(screen.getByRole("button", { name: "Plain" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    )
   })
 
   it("keeps the mask painted before when it isn't touched", async () => {

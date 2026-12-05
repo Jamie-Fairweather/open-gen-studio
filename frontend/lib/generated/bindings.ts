@@ -2013,6 +2013,16 @@ export type ModelLicense = {
 
 export type NvidiaVariant = "modern" | "cu126"
 
+/**  What an outpaint's new border holds before it is painted. */
+export type OutpaintEdgeFill =
+  /**
+   *  The picture's edge mirrored into the border (`PadImageNode`), so the new part starts
+   *  from picture content and blends in more easily (the default).
+   */
+  | "mirror"
+  /**  Flat grey (`ImagePadForOutpaint`'s own fill), as outpaints were before mirroring. */
+  | "plain"
+
 /**
  *  Grow the start image's canvas on any side, in the start image's own pixels. The new
  *  border is painted to fit the picture.
@@ -2031,6 +2041,11 @@ export type OutpaintRequest = {
    *  Missing means [`OUTPAINT_FEATHER_DEFAULT`].
    */
   feathering?: number | null
+  /**
+   *  What the new border holds before it is painted. Missing means
+   *  [`OutpaintEdgeFill::Mirror`].
+   */
+  edgeFill?: OutpaintEdgeFill | null
 }
 
 /**

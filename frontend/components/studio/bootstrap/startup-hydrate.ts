@@ -48,6 +48,8 @@ import {
 import { useStudioStore } from "@/components/studio/store"
 import { applyLoadedBlueprintDetail } from "@/components/studio/bootstrap/apply-detail"
 import { blueprintSession } from "@/lib/blueprint-session/state"
+import { persistPreferredBlueprint } from "@/lib/blueprint-session/pick"
+import { fallbackForMissingBlueprint } from "@/lib/retired-blueprints"
 
 /**
  * LoRA/upscale catalog hydrate finished (or failed) during the startup load. Only the
@@ -77,10 +79,12 @@ type StudioSession = NonNullable<ReturnType<typeof parseStudioSession>>
 function ensureDetailPrefetch(id: string | null) {
   if (!id) return
   if (blueprintSession.detailPrefetch?.id === id) return
-  blueprintSession.detailPrefetch = {
-    id,
-    promise: getBlueprint(id),
-  }
+  const promise = getBlueprint(id)
+  // Started before the Catalog is in, so `id` may name a Blueprint that is gone (an update
+  // retired it, or the user deleted it). Whoever awaits the prefetch still sees the error;
+  // one nobody awaits must not surface as an unhandled rejection.
+  promise.catch(() => {})
+  blueprintSession.detailPrefetch = { id, promise }
 }
 
 /** Fetch a Blueprint detail, reusing the bootstrap prefetch when it is for `id`. */
@@ -267,9 +271,30 @@ export async function runStartupLoad(
   // Select once both are in, so the preferred id and session exist first.
   const selectionP = Promise.all([settingsP, blueprintsP]).then(([, bps]) => {
     const preferred = blueprintSession.preferredBlueprintId
-    getStore().setSelectedId((prev) =>
-      pickDefaultBlueprintId(bps, prev ?? preferred)
-    )
+    const missing = getStore().selectedId
+      ? null
+      : fallbackForMissingBlueprint(bps, preferred)
+    if (missing) {
+      // The saved Blueprint is gone: select its successor (or the default), say so once,
+      // and save the new pick so the notice doesn't come back every launch.
+      getStore().setSelectedId(missing.id)
+      if (missing.id) {
+        blueprintSession.preferredBlueprintId = missing.id
+        persistPreferredBlueprint(missing.id)
+      }
+      const nextName = bps.find((bp) => bp.id === missing.id)?.name
+      notifyInfo(
+        `${missing.missingName} isn't available any more`,
+        nextName
+          ? `It was removed in an update, so ${nextName} is selected instead.`
+          : "It was removed in an update. Pick another Blueprint to continue.",
+        "blueprint-retired"
+      )
+    } else {
+      getStore().setSelectedId((prev) =>
+        pickDefaultBlueprintId(bps, prev ?? preferred)
+      )
+    }
     const selected = getStore().selectedId
     ensureDetailPrefetch(selected)
     return { bps, selected }

@@ -14,20 +14,22 @@ Legend: ✅ supported · ☐ candidate · — covered by an existing arch (no se
 
 ## Supported today
 
-|     | `arch` id     | Compiler / notes                                                            | Official blueprint                 |
-| --- | ------------- | --------------------------------------------------------------------------- | ---------------------------------- |
-| ✅  | `z-image`     | `arch/z_image.rs`                                                           | `z-image-turbo`, `z-image-base`    |
-| ✅  | `krea2`       | `arch/krea2.rs`                                                             | `krea2-turbo`, `krea2-raw`         |
-| ✅  | `flux`        | `arch/flux.rs` (DualCLIP, guidance)                                         | `flux-dev`, `flux-schnell`         |
-| ✅  | `flux2`       | `arch/flux2.rs` (custom sampling / guider USDU; klein variant: CFGGuider 1) | `flux2-dev`, `flux2-klein-4b`      |
-| ✅  | `ideogram4`   | `arch/ideogram4.rs`                                                         | `ideogram4`                        |
-| ✅  | `sdxl`        | shared `arch/checkpoint.rs`                                                 | `sdxl-base`                        |
-| ✅  | `sd15`        | shared `arch/checkpoint.rs`                                                 | `sd15`                             |
-| ✅  | `pony`        | `checkpoint.rs` + `CLIPSetLastLayer` (−2)                                   | `pony-v6`                          |
-| ✅  | `qwen-image`  | `arch/qwen_image.rs` (AuraFlow + EmptySD3)                                  | `qwen-image`, `qwen-image-distill` |
-| ✅  | `illustrious` | `checkpoint.rs` + clip skip + `ModelSamplingDiscrete` (v-pred)              | `noobai-vpred`                     |
-| ✅  | `sd3.5`       | `arch/sd35.rs` (TripleCLIP + ModelSamplingSD3)                              | `sd35-large`, `sd35-large-turbo`   |
-| ✅  | `chroma`      | `arch/chroma.rs` (CLIP type chroma + AuraFlow)                              | `chroma`                           |
+|     | `arch` id     | Compiler / notes                                                            | Official blueprint                   |
+| --- | ------------- | --------------------------------------------------------------------------- | ------------------------------------ |
+| ✅  | `z-image`     | `arch/z_image.rs`                                                           | `z-image-turbo`, `z-image-base`      |
+| ✅  | `krea2`       | `arch/krea2.rs`                                                             | `krea2-turbo`, `krea2-raw`           |
+| ✅  | `flux`        | `arch/flux.rs` (DualCLIP, guidance; Schnell variant: no guidance)           | `flux-dev`                           |
+| ✅  | `flux2`       | `arch/flux2.rs` (custom sampling / guider USDU; klein variant: CFGGuider 1) | `flux2-dev`, `flux2-klein-4b`        |
+| ✅  | `ideogram4`   | `arch/ideogram4.rs`                                                         | `ideogram4`                          |
+| ✅  | `sdxl`        | shared `arch/checkpoint.rs`                                                 | `sdxl-base`                          |
+| ✅  | `sd15`        | shared `arch/checkpoint.rs`                                                 | none (user checkpoints, ControlNets) |
+| ✅  | `pony`        | `checkpoint.rs` + `CLIPSetLastLayer` (−2)                                   | `pony-v6`                            |
+| ✅  | `qwen-image`  | `arch/qwen_image.rs` (AuraFlow + EmptySD3)                                  | `qwen-image`, `qwen-image-2512-fast` |
+| ✅  | `illustrious` | `checkpoint.rs` + clip skip + `ModelSamplingDiscrete` (v-pred)              | `noobai-vpred`                       |
+| ✅  | `sd3.5`       | `arch/sd35.rs` (TripleCLIP + ModelSamplingSD3)                              | none (user checkpoints, ControlNets) |
+| ✅  | `chroma`      | `arch/chroma.rs` (CLIP type chroma + AuraFlow)                              | `chroma`                             |
+
+`sd15`, `sd3.5` and Flux.1's Schnell variant (`fluxVariant: "schnell"`) no longer have an Official Blueprint (Stability has nothing newer coming; FLUX.2 [klein] 4B replaced Schnell), but they stay supported: the SD 1.5 and SD 3.5 ControlNets and the SD 1.5 IP-Adapter need them, and so do Blueprints users make in the Creator. The Rust graph tests cover them through user-made test Blueprints in `backend/src/recipe/test_blueprints/`.
 
 ---
 

@@ -558,16 +558,16 @@ describe("applyLoadedBlueprintDetail", () => {
   })
 
   it("a fresh pick takes the pack's own size, not the global one", () => {
-    // SD 1.5 says its default size is 512x512.
+    // A user-made SD 1.5 Blueprint says its default size is 512x512.
     const sd15 = detail({
-      id: "sd15",
+      id: "my-sd15",
       defaults: { width: 512, height: 512, steps: 20, cfg: 7 },
     })
     state.aspectId = "16:9"
     state.sideLength = 1024
     state.detail = detail({ id: "sdxl" })
     state.controlValues = { width: 1366, height: 768, seed: 5 }
-    blueprintSession.forceDefaultsId = "sd15"
+    blueprintSession.forceDefaultsId = "my-sd15"
 
     applyLoadedBlueprintDetail(sd15)
 

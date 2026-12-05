@@ -113,20 +113,6 @@ Extreme close-up portrait of a weathered deep-sea diver just surfaced at golden 
 
 ---
 
-## `flux-schnell` — Flux.1 Schnell
-
-**Showcase:** Flux energy in four steps — bold color, instant read.
-
-**Positive**
-
-```
-A scarlet sports car drifting through a tunnel of falling cherry blossoms at night, long exposure light trails, petals streaking past chrome, wet asphalt, cinematic low angle, vivid color, sharp car silhouette, electric atmosphere.
-```
-
-**Negative:** _(not used)_
-
----
-
 ## `flux2-dev` — Flux.2 Dev
 
 **Showcase:** next-gen photoreal portrait detail — skin, hair, light (prompt locked from a good Studio run).
@@ -222,9 +208,9 @@ blurry text, misspelled text, garbled letters, watermark, logo, low quality, dis
 
 ---
 
-## `qwen-image-distill` — Qwen Image Distill
+## `qwen-image-2512-fast` — Qwen Image 2512 Fast
 
-**Showcase:** person + readable billboard text, faster pack.
+**Showcase:** person + readable billboard text, in 4 steps.
 
 **Positive**
 
@@ -232,11 +218,9 @@ blurry text, misspelled text, garbled letters, watermark, logo, low quality, dis
 A woman in a trench coat standing under a giant vintage movie billboard on a rainy city street, looking up at it. The billboard's painted letters across the top clearly read "REVOLUTION", a tagline beneath reads "觉醒之时", art-deco borders, dramatic spotlight from below, textured paper and paint, every character crisp, cinematic night photograph.
 ```
 
-**Negative**
+**Negative:** _(not used: CFG 1)_
 
-```
-blurry text, illegible font, watermark, low quality, messy layout
-```
+**Notes:** The current `thumbnail.png` was made with the retired Qwen Image Distill; regenerate it with this prompt.
 
 ---
 
@@ -254,64 +238,6 @@ cinematic photograph of a lone samurai standing on a stormy cliff edge overlooki
 
 ```
 cartoon, anime, illustration, 3d render, blurry, low quality, deformed hands, extra fingers, watermark, text
-```
-
----
-
-## `sd15` — Stable Diffusion 1.5
-
-**Showcase:** simple single-subject scene SD1.5 can actually nail (keep it easy).
-
-**Positive**
-
-```
-fluffy orange tabby cat sitting on a wooden windowsill, soft morning sunlight, looking at viewer, detailed fur, shallow depth of field, cozy room, highly detailed, sharp focus
-```
-
-**Negative**
-
-```
-ugly, blurry, low quality, lowres, bad anatomy, deformed, watermark, text, worst quality, jpeg artifacts, extra legs, mutated
-```
-
-**Notes:** Tag / phrase style. Generate at **512x512** (native) — complex multi-person / cyberpunk city prompts often fall apart on 1.5.
-
----
-
-## `sd35-large` — SD 3.5 Large
-
-**Showcase:** prompt adherence — a scene with several specific constraints.
-
-**Positive**
-
-```
-A red fox and a white rabbit sitting side by side on a mossy log in an enchanted forest, bioluminescent mushrooms glowing blue around them, soft god rays through the canopy, dew on fur, highly detailed, coherent animals, magical but photoreal lighting.
-```
-
-**Negative**
-
-```
-blurry, low quality, deformed, watermark, text, oversaturated, extra limbs
-```
-
-**Notes:** Natural language. SD 3.5 shines when you stack clear constraints (two animals, colors, setting).
-
----
-
-## `sd35-large-turbo` — SD 3.5 Large Turbo
-
-**Showcase:** same adherence, few-step punch.
-
-**Positive**
-
-```
-A giant mechanical owl perched on a gothic cathedral spire at midnight, moonlight on brass feathers, city lights far below, fog around the towers, dramatic low angle, sharp silhouette, epic mood.
-```
-
-**Negative**
-
-```
-blurry, low quality, deformed, watermark
 ```
 
 ---

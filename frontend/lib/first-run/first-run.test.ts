@@ -283,13 +283,13 @@ describe("pickFirstRunBlueprintId", () => {
   const catalog = [
     { id: "flux2-dev", minimumVramGb: 16 },
     { id: "krea2-turbo", minimumVramGb: 12 },
-    { id: "sd15", minimumVramGb: 4 },
+    { id: "sdxl-base", minimumVramGb: 8 },
   ]
 
   it("picks the best recommendation that fits the detected VRAM", () => {
     expect(pickFirstRunBlueprintId(catalog, null, 24)).toBe("krea2-turbo")
     // Krea needs 12 GB here, Flux 16 GB: neither fits 8 GB, so the first row that does.
-    expect(pickFirstRunBlueprintId(catalog, null, 8)).toBe("sd15")
+    expect(pickFirstRunBlueprintId(catalog, null, 8)).toBe("sdxl-base")
     // Nothing fits: still pick something rather than nothing.
     expect(pickFirstRunBlueprintId(catalog, null, 2)).toBe("flux2-dev")
     // Unknown VRAM keeps the usual top pick.
@@ -310,6 +310,30 @@ describe("pickFirstRunBlueprintId", () => {
         specs: { ...specs(), vramBytes: 8 * 1024 ** 3 },
         catalog,
       }).blueprintId
-    ).toBe("sd15")
+    ).toBe("sdxl-base")
+  })
+
+  it("sends a saved pick an update retired back to the Blueprint step", () => {
+    // SD 1.5 was picked, then an update stopped shipping it: never install another
+    // Blueprint the user didn't choose.
+    expect(pickFirstRunBlueprintId(catalog, "sd15", 24)).toBe("krea2-turbo")
+    const resume = (blueprintId: string) =>
+      resumeFirstRun({
+        persisted: { step: "install", blueprintId, specsBypassed: false },
+        gpu,
+        savedVendor: "nvidia",
+        storageChosen: true,
+        specs: specs(),
+        catalog,
+      })
+    expect(resume("sd15")).toMatchObject({
+      step: "blueprint",
+      blueprintId: "krea2-turbo",
+    })
+    // A pick the Catalog still lists carries on installing.
+    expect(resume("sdxl-base")).toMatchObject({
+      step: "install",
+      blueprintId: "sdxl-base",
+    })
   })
 })

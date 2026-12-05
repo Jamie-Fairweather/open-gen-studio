@@ -3,6 +3,12 @@
 //! repainting part of one (inpaint and outpaint), steered by a ControlNet image, and as an
 //! upscale-only graph for an existing image. Plus
 //! the compiler's error paths (missing model roles, bad manifests, broken LoRA wiring).
+//!
+//! The graph tests run over a corpus: the shipped Blueprints plus the user-made ones in
+//! `test_blueprints/`, which stand in for the arches and variants the app still runs but no
+//! Official Blueprint uses any more (SD 1.5 and SD 3.5 for their ControlNets and users' own
+//! checkpoints, Flux.1 Schnell's `fluxVariant`). The content checks (hashes, licenses,
+//! defaults) read the shipped Blueprints only.
 
 use super::controlnet::{ControlType, CONTROLNET_STRENGTH_DEFAULT};
 use super::controls::SAVED_DEFAULT_RANGES;
@@ -44,9 +50,41 @@ fn blueprints_root() -> PathBuf {
         .join("blueprints")
 }
 
-/// Load a shipped manifest with the same check the app uses.
+/// User-made Blueprints for the arches and variants no shipped Blueprint covers.
+fn mine_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("recipe")
+        .join("test_blueprints")
+}
+
+/// Folder names of the user-made test Blueprints.
+fn mine_ids() -> Vec<String> {
+    let root = mine_root();
+    let mut ids: Vec<String> = fs::read_dir(&root)
+        .unwrap_or_else(|e| panic!("read {}: {e}", root.display()))
+        .map(|entry| entry.expect("dir entry").path())
+        .filter(|path| path.join("manifest.json").is_file())
+        .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    ids.sort();
+    ids
+}
+
+/// Every Blueprint the graph tests compile: the shipped ones, then the user-made ones.
+fn corpus_ids() -> Vec<String> {
+    shipped_ids().into_iter().chain(mine_ids()).collect()
+}
+
+/// Load a shipped (or user-made test) manifest with the same check the app uses.
 fn load(id: &str) -> ManifestFile {
-    read_manifest(&blueprints_root().join(id), id).unwrap_or_else(|e| panic!("{id}: {e}"))
+    let shipped = blueprints_root().join(id);
+    let dir = if shipped.join("manifest.json").is_file() {
+        shipped
+    } else {
+        mine_root().join(id)
+    };
+    read_manifest(&dir, id).unwrap_or_else(|e| panic!("{id}: {e}"))
 }
 
 /// What the Studio sends for a Blueprint it just opened: every control's default.
@@ -98,14 +136,22 @@ fn links(graph: &Value) -> Vec<(&str, &str, &str, usize)> {
 }
 
 #[test]
-fn ships_a_blueprint_for_every_arch() {
+fn the_corpus_has_a_blueprint_for_every_arch() {
     let ids = shipped_ids();
     assert!(
-        ids.len() >= 17,
+        ids.len() >= 14,
         "only {} shipped Blueprints: {ids:?}",
         ids.len()
     );
-    let shipped: HashSet<RecipeArch> = ids
+    // A user-made test Blueprint with a shipped id would never be loaded.
+    for id in mine_ids() {
+        assert!(!ids.contains(&id), "test_blueprints/{id} is also shipped");
+        assert!(
+            load(&id).license.is_none(),
+            "{id}: a user-made Blueprint states no license"
+        );
+    }
+    let covered: HashSet<RecipeArch> = corpus_ids()
         .iter()
         .map(|id| {
             let m = load(id);
@@ -114,8 +160,8 @@ fn ships_a_blueprint_for_every_arch() {
         .collect();
     for arch in RecipeArch::ALL {
         assert!(
-            shipped.contains(arch),
-            "no shipped Blueprint uses {arch}: the corpus tests below would not cover it"
+            covered.contains(arch),
+            "no Blueprint in the corpus uses {arch}: the graph tests below would not cover it"
         );
     }
 }
@@ -124,7 +170,7 @@ fn ships_a_blueprint_for_every_arch() {
 fn every_shipped_blueprint_renders_one_image_per_job() {
     // A batch is N queued jobs, each with its own seed (`generate::batch`), never a latent
     // batch: a stray `batch` value must not turn one job into several images.
-    for id in shipped_ids() {
+    for id in corpus_ids() {
         let manifest = load(&id);
         let mut values = ui_values(&manifest);
         values.insert("batch".into(), json!(4));
@@ -316,17 +362,69 @@ fn qwen_image_is_2512_with_the_template_settings_and_card_negative() {
         let graph = compile_ok("qwen-image", &manifest, &values);
         assert_eq!(graph[neg]["inputs"]["text"], typed);
     }
+}
 
-    // The distill keeps its own model and settings.
-    let distill = load("qwen-image-distill");
-    let graph = compile_ok("qwen-image-distill", &distill, &ui_values(&distill));
+#[test]
+fn qwen_image_2512_fast_is_the_merged_lightning_model_in_4_steps() {
+    // T10: replaces Qwen Image Distill. A Blueprint can't bundle a LoRA, so it downloads
+    // lightx2v's merged file (Qwen-Image-2512 with the 4-step Lightning LoRA baked in).
+    let fast = load("qwen-image-2512-fast");
+    assert_eq!(fast.arch, "qwen-image");
+    assert_eq!(
+        fast.license.as_ref().map(|l| l.name.as_str()),
+        Some("Apache-2.0")
+    );
+    let unet = fast.models.iter().find(|m| m.role == "unet").unwrap();
+    assert_eq!(
+        unet.filename,
+        "qwen_image_2512_fp8_e4m3fn_scaled_comfyui_4steps_v1.0.safetensors"
+    );
+    assert!(
+        unet.url
+            .starts_with("https://huggingface.co/lightx2v/Qwen-Image-2512-Lightning/resolve/"),
+        "{}",
+        unet.url
+    );
+    assert!(unet
+        .sha256
+        .as_deref()
+        .unwrap_or_default()
+        .starts_with("3e10fc0f"));
+
+    // The encoder and VAE are Qwen Image 2512's own files, so with both installed it
+    // downloads only its model.
+    let full = load("qwen-image");
+    for role in ["text_encoder", "vae"] {
+        let mine = fast.models.iter().find(|m| m.role == role).unwrap();
+        let theirs = full.models.iter().find(|m| m.role == role).unwrap();
+        assert_eq!(
+            (&mine.path, &mine.filename, &mine.url, &mine.sha256),
+            (&theirs.path, &theirs.filename, &theirs.url, &theirs.sha256),
+            "{role}"
+        );
+    }
+
+    // Lightning's ComfyUI workflow: 4 steps, CFG 1, euler / simple, AuraFlow shift 3. At
+    // CFG 1 the negative does nothing, so there is no box and the graph zeroes it.
+    assert!(
+        !synthetic_controls(&fast).iter().any(|c| c.id == "negative"),
+        "no negative box at CFG 1"
+    );
+    let graph = compile_ok("qwen-image-2512-fast", &fast, &ui_values(&fast));
     let ks = nodes_of_class(&graph, "KSampler")[0];
-    assert_eq!(graph[ks]["inputs"]["steps"], 15);
+    assert_eq!(graph[ks]["inputs"]["steps"], 4);
     assert_eq!(graph[ks]["inputs"]["cfg"].as_f64(), Some(1.0));
+    assert_eq!(graph[ks]["inputs"]["sampler_name"], "euler");
+    assert_eq!(graph[ks]["inputs"]["scheduler"], "simple");
     let shift = nodes_of_class(&graph, "ModelSamplingAuraFlow")[0];
-    assert_eq!(graph[shift]["inputs"]["shift"].as_f64(), Some(3.1));
+    assert_eq!(graph[shift]["inputs"]["shift"].as_f64(), Some(3.0));
     let latent = nodes_of_class(&graph, "EmptySD3LatentImage")[0];
-    assert_eq!(graph[latent]["inputs"]["width"], 1024);
+    assert_eq!(graph[latent]["inputs"]["width"], 1328);
+    assert_eq!(graph[latent]["inputs"]["height"], 1328);
+    let (neg, _) = link_of(&graph, ks, "negative").expect("negative link");
+    assert_eq!(class_of(&graph, neg), "ConditioningZeroOut");
+    let unet_loader = nodes_of_class(&graph, "UNETLoader")[0];
+    assert_eq!(graph[unet_loader]["inputs"]["unet_name"], unet.filename);
 }
 
 #[test]
@@ -661,7 +759,7 @@ fn every_shipped_default_can_be_saved_in_the_creator() {
 
 #[test]
 fn every_shipped_blueprint_compiles_to_a_valid_graph() {
-    for id in shipped_ids() {
+    for id in corpus_ids() {
         let manifest = load(&id);
         let values = ui_values(&manifest);
         let graph = compile_ok(&id, &manifest, &values);
@@ -803,7 +901,7 @@ fn with_loras(mut values: HashMap<String, Value>) -> HashMap<String, Value> {
 
 #[test]
 fn every_shipped_blueprint_applies_a_lora_stack() {
-    for id in shipped_ids() {
+    for id in corpus_ids() {
         let manifest = load(&id);
         if !manifest.capabilities.loras {
             continue;
@@ -906,7 +1004,7 @@ fn tail_sampling_nodes(name: &str, class: &str) -> usize {
 
 #[test]
 fn every_shipped_blueprint_compiles_with_each_upscaler_and_loras() {
-    for id in shipped_ids() {
+    for id in corpus_ids() {
         let manifest = load(&id);
         for (name, upscale) in upscale_options() {
             for loras in [false, true] {
@@ -979,7 +1077,7 @@ const TAIL_CLASSES: &[&str] = &[
 #[test]
 fn every_shipped_blueprint_compiles_an_upscale_only_graph() {
     const SOURCE: &str = "oga_upscale_source.png";
-    for id in shipped_ids() {
+    for id in corpus_ids() {
         let manifest = load(&id);
         for (name, upscale) in upscale_options() {
             for loras in [false, true] {
@@ -1205,7 +1303,7 @@ fn assert_sampler_denoise<'a>(
 
 #[test]
 fn every_shipped_blueprint_compiles_an_img2img_graph() {
-    for id in shipped_ids() {
+    for id in corpus_ids() {
         let manifest = load(&id);
         let txt2img = compile_ok(&id, &manifest, &ui_values(&manifest));
         for denoise in [IMG2IMG_DENOISE_MIN, 0.35, IMG2IMG_DENOISE_DEFAULT, 1.0] {
@@ -1219,7 +1317,7 @@ fn every_shipped_blueprint_compiles_an_img2img_graph() {
 
 #[test]
 fn every_shipped_blueprint_varies_with_loras_and_each_upscaler() {
-    for id in shipped_ids() {
+    for id in corpus_ids() {
         let manifest = load(&id);
         let txt2img = compile_ok(&id, &manifest, &ui_values(&manifest));
         for (name, upscale) in upscale_options() {
@@ -1787,7 +1885,7 @@ fn every_shipped_blueprint_crops_a_mask_at_the_edges_and_corners() {
             },
         ),
     ];
-    for id in shipped_ids() {
+    for id in corpus_ids() {
         let manifest = load(&id);
         let txt2img = compile_ok(&id, &manifest, &ui_values(&manifest));
         for (name, painted) in masks {
@@ -1823,7 +1921,7 @@ fn every_shipped_blueprint_samples_the_whole_picture_when_asked_or_when_the_mask
     // The kitten's region would cover most of the picture: it is not cropped.
     assert!(!expected_plan(Some(KITTEN), None, false).crops());
     assert!(expected_plan(Some(dot), None, false).crops());
-    for id in shipped_ids() {
+    for id in corpus_ids() {
         let manifest = load(&id);
         for (name, painted, area, crops) in [
             ("dot, around the mask", dot, None, true),
@@ -1875,7 +1973,7 @@ fn every_shipped_blueprint_samples_the_whole_picture_when_asked_or_when_the_mask
 #[test]
 fn an_inpaint_with_a_control_image_samples_the_whole_picture_at_its_working_size() {
     let mut steered = 0;
-    for id in shipped_ids() {
+    for id in corpus_ids() {
         let manifest = load(&id);
         if !takes_controlnet(&manifest) {
             continue;
@@ -1957,7 +2055,7 @@ fn inpaint_cases() -> [(&'static str, bool, Option<Value>); 4] {
 #[test]
 fn every_shipped_blueprint_compiles_an_inpaint_graph() {
     let mut families = HashSet::new();
-    for id in shipped_ids() {
+    for id in corpus_ids() {
         let manifest = load(&id);
         let arch = RecipeArch::parse(&manifest.arch).expect("shipped arch");
         // Every family has an inpaint path; drop this when one doesn't.
@@ -1990,7 +2088,7 @@ fn every_shipped_blueprint_compiles_an_inpaint_graph() {
 
 #[test]
 fn every_shipped_blueprint_inpaints_with_loras_and_each_upscaler() {
-    for id in shipped_ids() {
+    for id in corpus_ids() {
         let manifest = load(&id);
         let txt2img = compile_ok(&id, &manifest, &ui_values(&manifest));
         for (name, upscale) in upscale_options() {
@@ -2221,7 +2319,7 @@ fn assert_controlnet(
 #[test]
 fn every_shipped_blueprint_that_takes_a_controlnet_compiles_one() {
     let mut steered = 0;
-    for id in shipped_ids() {
+    for id in corpus_ids() {
         let manifest = load(&id);
         if !takes_controlnet(&manifest) {
             continue;
@@ -2243,16 +2341,16 @@ fn every_shipped_blueprint_that_takes_a_controlnet_compiles_one() {
             }
         }
     }
-    // SD 1.5, SDXL, Pony, NoobAI, SD 3.5, Flux and Qwen Image each ship at least one.
+    // SD 1.5, SDXL, Pony, NoobAI, SD 3.5, Flux and Qwen Image each have at least one.
     assert!(
         steered >= 7,
-        "only {steered} shipped Blueprints take a ControlNet"
+        "only {steered} Blueprints in the corpus take a ControlNet"
     );
 }
 
 #[test]
 fn a_controlnet_works_with_a_vary_loras_and_each_upscaler() {
-    for id in shipped_ids() {
+    for id in corpus_ids() {
         let manifest = load(&id);
         if !takes_controlnet(&manifest) {
             continue;
@@ -2291,7 +2389,7 @@ fn a_controlnet_works_with_a_vary_loras_and_each_upscaler() {
 
 #[test]
 fn an_inpaint_takes_the_controlnet_conditioning() {
-    for id in shipped_ids() {
+    for id in corpus_ids() {
         let manifest = load(&id);
         if !takes_controlnet(&manifest) {
             continue;
@@ -2342,7 +2440,7 @@ fn preprocessor_class(control_type: ControlType) -> Option<&'static str> {
 
 #[test]
 fn a_photo_is_preprocessed_into_the_map_its_type_reads() {
-    for id in shipped_ids() {
+    for id in corpus_ids() {
         let manifest = load(&id);
         if !takes_controlnet(&manifest) {
             continue;
@@ -2566,7 +2664,7 @@ fn assert_style(label: &str, graph: &Value, plain: &Value, style: StyleReference
 #[test]
 fn every_shipped_blueprint_that_takes_a_style_reference_compiles_one() {
     let mut styled = 0;
-    for id in shipped_ids() {
+    for id in corpus_ids() {
         let manifest = load(&id);
         let Some(style) = style_of(&manifest) else {
             let err = compile(&manifest, &with_style(ui_values(&manifest), None)).unwrap_err();
@@ -2594,16 +2692,16 @@ fn every_shipped_blueprint_that_takes_a_style_reference_compiles_one() {
             );
         }
     }
-    // SD 1.5, SDXL, Pony, NoobAI and both Flux.1 Blueprints.
+    // SD 1.5, SDXL, Pony, NoobAI, Flux.1 Dev and Schnell.
     assert!(
         styled >= 6,
-        "only {styled} shipped Blueprints take a style reference"
+        "only {styled} Blueprints in the corpus take a style reference"
     );
 }
 
 #[test]
 fn a_style_reference_works_with_a_controlnet_loras_a_vary_and_each_upscaler() {
-    for id in shipped_ids() {
+    for id in corpus_ids() {
         let manifest = load(&id);
         let Some(style) = style_of(&manifest) else {
             continue;
@@ -2706,7 +2804,7 @@ fn a_style_reference_must_be_staged_and_an_upscale_drops_it() {
 #[test]
 fn a_controlnet_is_refused_where_it_has_no_code_path_or_is_not_staged() {
     let mut refused = 0;
-    for id in shipped_ids() {
+    for id in corpus_ids() {
         let manifest = load(&id);
         if takes_controlnet(&manifest) {
             continue;
@@ -2743,7 +2841,7 @@ fn a_controlnet_is_refused_where_it_has_no_code_path_or_is_not_staged() {
 
 #[test]
 fn a_missing_model_role_is_an_error_on_every_arch() {
-    for id in shipped_ids() {
+    for id in corpus_ids() {
         let roles: Vec<String> = load(&id).models.iter().map(|m| m.role.clone()).collect();
         let checkpoint_arch = matches!(
             RecipeArch::parse(&load(&id).arch),
@@ -2785,7 +2883,7 @@ fn a_missing_model_role_is_an_error_on_every_arch() {
 fn one_text_encoder_is_never_wired_into_every_slot() {
     // SD 3.5 with clip_g's role misspelled: the old folder fallback picked the first
     // `text_encoders` file (clip_l) for every TripleCLIP slot.
-    let mut manifest = load("sd35-large");
+    let mut manifest = load("mine-sd35-large");
     for m in manifest.models.iter_mut().filter(|m| m.role == "clip_g") {
         m.role = "clipg".into();
     }
@@ -3087,7 +3185,7 @@ fn flux2_klein_shares_z_images_text_encoder_and_flux2_devs_vae() {
 #[test]
 fn an_edit_needs_an_arch_that_edits_and_a_staged_picture() {
     // Every other shipped arch refuses an edit, saying which models can't.
-    for id in shipped_ids() {
+    for id in corpus_ids() {
         let manifest = load(&id);
         let profile = arch_profile(RecipeArch::parse(&manifest.arch).expect("shipped arch"));
         let values = with_edit(ui_values(&manifest));
@@ -3201,7 +3299,8 @@ fn lora_rewire_reports_a_missing_consumer() {
 }
 
 /// The defaults each shipped Blueprint opens with, against the official ComfyUI
-/// workflow template (or, for SD 3.5 Turbo and Krea 2 RAW, the ComfyUI docs).
+/// workflow template (or, for Krea 2 RAW, the ComfyUI docs; for Qwen Image 2512 Fast, the
+/// Lightning ComfyUI workflow).
 #[test]
 fn shipped_defaults_follow_the_official_templates() {
     // (id, sampler, scheduler, steps, cfg or guidance)
@@ -3209,18 +3308,12 @@ fn shipped_defaults_follow_the_official_templates() {
         // image_z_image.json: KSampler 25 steps, CFG 4; its note asks for 30-50 steps.
         ("z-image-base", "res_multistep", "simple", 30, ("cfg", 4.0)),
         ("z-image-turbo", "res_multistep", "simple", 8, ("cfg", 1.0)),
-        // flux_schnell.json: 4 steps, CFG 1, no guidance input.
-        ("flux-schnell", "euler", "simple", 4, ("cfg", 1.0)),
         // image_flux2_text_to_image.json: Flux2Scheduler 20 steps, FluxGuidance 4.
         ("flux2-dev", "euler", "simple", 20, ("guidance", 4.0)),
         // image_flux2_klein_text_to_image.json, distilled: Flux2Scheduler 4 steps, CFGGuider 1.
         ("flux2-klein-4b", "euler", "simple", 4, ("cfg", 1.0)),
         // image_chroma_text_to_image.json: BasicScheduler beta 26 steps, CFGGuider 3.5.
         ("chroma", "euler", "beta", 26, ("cfg", 3.5)),
-        // sd3.5_simple_example.json: 20 steps, CFG 4.01, sgm_uniform.
-        ("sd35-large", "euler", "sgm_uniform", 20, ("cfg", 4.0)),
-        // ComfyUI SD3 examples: "set steps to 4 and cfg to 1.2" for Large Turbo.
-        ("sd35-large-turbo", "euler", "sgm_uniform", 4, ("cfg", 1.2)),
         // ComfyUI Krea 2 docs: RAW "needs 52 steps and cfg 3.5".
         ("krea2-raw", "euler", "simple", 52, ("cfg", 3.5)),
         ("krea2-turbo", "euler", "simple", 8, ("cfg", 1.0)),
@@ -3228,6 +3321,9 @@ fn shipped_defaults_follow_the_official_templates() {
         ("ideogram4", "euler", "simple", 20, ("cfg", 7.0)),
         // image_qwen_Image_2512.json: KSampler 50 steps, CFG 4, euler / simple.
         ("qwen-image", "euler", "simple", 50, ("cfg", 4.0)),
+        // Qwen-Image-Lightning's workflows/qwen-image-4steps.json: KSampler 4 steps, CFG 1,
+        // euler / simple.
+        ("qwen-image-2512-fast", "euler", "simple", 4, ("cfg", 1.0)),
     ];
     for (id, sampler, scheduler, steps, (strength_key, strength)) in cases {
         let manifest = load(id);
@@ -3297,7 +3393,8 @@ fn z_image_base_encodes_the_negative_and_turbo_zeroes_it() {
 
 #[test]
 fn flux_schnell_samples_at_its_own_shift_without_guidance() {
-    let schnell = load("flux-schnell");
+    // No Official Blueprint ships Schnell any more; a user-made one still works.
+    let schnell = load("mine-flux-schnell");
     let controls: Vec<String> = synthetic_controls(&schnell)
         .into_iter()
         .map(|c| c.id)
@@ -3310,7 +3407,7 @@ fn flux_schnell_samples_at_its_own_shift_without_guidance() {
         if loras {
             values = with_loras(values);
         }
-        let graph = compile_ok("flux-schnell", &schnell, &values);
+        let graph = compile_ok("mine-flux-schnell", &schnell, &values);
         assert!(nodes_of_class(&graph, "FluxGuidance").is_empty());
         assert!(nodes_of_class(&graph, "ModelSamplingFlux").is_empty());
         let ks = nodes_of_class(&graph, "KSampler")[0];

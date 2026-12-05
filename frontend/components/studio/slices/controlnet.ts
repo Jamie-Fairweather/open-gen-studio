@@ -265,8 +265,15 @@ export const createControlNetSlice: StateCreator<
         controlModel: models.includes(picked) ? picked : (models[0] ?? ""),
       })
     } catch (e) {
-      // Keep the last list; with none yet, stop "looking" (the toast says why).
-      set({ controlNetModels: get().controlNetModels ?? [] })
+      // Keep the last list of this folder; with none yet (or only another
+      // folder's), stop "looking" (the toast says why). The Advanced rail
+      // looks again only when the folder differs, so name it.
+      const was = get()
+      set({
+        controlNetModels:
+          was.controlNetModelsDir === dir ? (was.controlNetModels ?? []) : [],
+        controlNetModelsDir: dir,
+      })
       notifyHostError(e, "Couldn't list the ControlNet models", {
         id: CONTROL_IMAGE_TOAST_ID,
       })

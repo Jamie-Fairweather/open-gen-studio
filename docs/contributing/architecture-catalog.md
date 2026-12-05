@@ -14,20 +14,20 @@ Legend: ✅ supported · ☐ candidate · — covered by an existing arch (no se
 
 ## Supported today
 
-|     | `arch` id     | Compiler / notes                                               | Official blueprint                 |
-| --- | ------------- | -------------------------------------------------------------- | ---------------------------------- |
-| ✅  | `z-image`     | `arch/z_image.rs`                                              | `z-image-turbo`, `z-image-base`    |
-| ✅  | `krea2`       | `arch/krea2.rs`                                                | `krea2-turbo`, `krea2-raw`         |
-| ✅  | `flux`        | `arch/flux.rs` (DualCLIP, guidance)                            | `flux-dev`, `flux-schnell`         |
-| ✅  | `flux2`       | `arch/flux2.rs` (custom sampling / guider USDU)                | `flux2-dev`                        |
-| ✅  | `ideogram4`   | `arch/ideogram4.rs`                                            | `ideogram4`                        |
-| ✅  | `sdxl`        | shared `arch/checkpoint.rs`                                    | `sdxl-base`                        |
-| ✅  | `sd15`        | shared `arch/checkpoint.rs`                                    | `sd15`                             |
-| ✅  | `pony`        | `checkpoint.rs` + `CLIPSetLastLayer` (−2)                      | `pony-v6`                          |
-| ✅  | `qwen-image`  | `arch/qwen_image.rs` (AuraFlow + EmptySD3)                     | `qwen-image`, `qwen-image-distill` |
-| ✅  | `illustrious` | `checkpoint.rs` + clip skip + `ModelSamplingDiscrete` (v-pred) | `noobai-vpred`                     |
-| ✅  | `sd3.5`       | `arch/sd35.rs` (TripleCLIP + ModelSamplingSD3)                 | `sd35-large`, `sd35-large-turbo`   |
-| ✅  | `chroma`      | `arch/chroma.rs` (CLIP type chroma + AuraFlow)                 | `chroma`                           |
+|     | `arch` id     | Compiler / notes                                                            | Official blueprint                 |
+| --- | ------------- | --------------------------------------------------------------------------- | ---------------------------------- |
+| ✅  | `z-image`     | `arch/z_image.rs`                                                           | `z-image-turbo`, `z-image-base`    |
+| ✅  | `krea2`       | `arch/krea2.rs`                                                             | `krea2-turbo`, `krea2-raw`         |
+| ✅  | `flux`        | `arch/flux.rs` (DualCLIP, guidance)                                         | `flux-dev`, `flux-schnell`         |
+| ✅  | `flux2`       | `arch/flux2.rs` (custom sampling / guider USDU; klein variant: CFGGuider 1) | `flux2-dev`, `flux2-klein-4b`      |
+| ✅  | `ideogram4`   | `arch/ideogram4.rs`                                                         | `ideogram4`                        |
+| ✅  | `sdxl`        | shared `arch/checkpoint.rs`                                                 | `sdxl-base`                        |
+| ✅  | `sd15`        | shared `arch/checkpoint.rs`                                                 | `sd15`                             |
+| ✅  | `pony`        | `checkpoint.rs` + `CLIPSetLastLayer` (−2)                                   | `pony-v6`                          |
+| ✅  | `qwen-image`  | `arch/qwen_image.rs` (AuraFlow + EmptySD3)                                  | `qwen-image`, `qwen-image-distill` |
+| ✅  | `illustrious` | `checkpoint.rs` + clip skip + `ModelSamplingDiscrete` (v-pred)              | `noobai-vpred`                     |
+| ✅  | `sd3.5`       | `arch/sd35.rs` (TripleCLIP + ModelSamplingSD3)                              | `sd35-large`, `sd35-large-turbo`   |
+| ✅  | `chroma`      | `arch/chroma.rs` (CLIP type chroma + AuraFlow)                              | `chroma`                           |
 
 ---
 
@@ -51,7 +51,7 @@ Use an existing id; do not invent a duplicate `RecipeArch`.
 | Illustrious **EPS** (epsilon-pred)          | `sdxl` (or `pony` if clip skip 2 is enough)      |
 | Illustrious / NoobAI **v-pred**             | `illustrious`                                    |
 | Pony fine-tunes                             | `pony`                                           |
-| Flux.2 Klein (different TE, same family)    | `flux2`                                          |
+| Flux.2 [klein] (different TE, same family)  | `flux2` with `flux2Variant: "klein"`             |
 | AuraFlow / Lumina 2                         | Overlap with `z-image` / `flux` for this product |
 
 `illustrious` always forces v-prediction, so Creator labels it **Illustrious (v-pred)** and tells users to pick **SDXL** for a regular (eps) Illustrious checkpoint. An eps checkpoint run as `illustrious` comes out washed out or blown out.

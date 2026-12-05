@@ -4,13 +4,20 @@ use crate::recipe::ArchProfile;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
-use crate::recipe::defaults::{guidance_val, size_val, steps_val};
+use crate::recipe::defaults::{guidance_default, guidance_val, size_val, steps_val};
 use crate::recipe::lora::LoraWiring;
 use crate::recipe::upscale_tail::{finish_recipe, GuiderWiring, RecipeWiring, UsduSampling};
 use crate::recipe::values::{i64_val, model_by_role, model_by_roles, sampler_name, str_val};
 
 /// Flux.2 txt2img: UNET + single CLIP (Mistral/Qwen, type=flux2) + VAE.
 /// Uses EmptyFlux2LatentImage + Flux2Scheduler + SamplerCustomAdvanced (official Comfy path).
+///
+/// Flux.2 Dev steers with distilled guidance: FluxGuidance on the prompt into a
+/// BasicGuider. Flux.2 [klein] (the profile's `flux2Variant: "klein"` variant) has no
+/// guidance input, so it samples through a CFGGuider at CFG 1 against the zeroed prompt,
+/// as the distilled subgraph of the official `image_flux2_klein_text_to_image` template
+/// does. Node ids are the same either way, so LoRAs, the upscale tail and an edit wire in
+/// alike.
 pub(crate) fn compile_flux2(
     manifest: &ManifestFile,
     values: &HashMap<String, Value>,
@@ -31,6 +38,42 @@ pub(crate) fn compile_flux2(
         .get("clipDevice")
         .and_then(|v| v.as_str())
         .unwrap_or("default");
+
+    // Dev: FluxGuidance (5) on the prompt into a BasicGuider (8). Klein: the prompt
+    // zeroed out (5) is the CFGGuider's (8) negative, which CFG 1 never samples.
+    let (conditioning_node, guider_node) = match guidance_default(manifest) {
+        Some(_) => (
+            json!({
+                "class_type": "FluxGuidance",
+                "inputs": {
+                    "guidance": guidance,
+                    "conditioning": ["4", 0]
+                }
+            }),
+            json!({
+                "class_type": "BasicGuider",
+                "inputs": {
+                    "model": ["1", 0],
+                    "conditioning": ["5", 0]
+                }
+            }),
+        ),
+        None => (
+            json!({
+                "class_type": "ConditioningZeroOut",
+                "inputs": { "conditioning": ["4", 0] }
+            }),
+            json!({
+                "class_type": "CFGGuider",
+                "inputs": {
+                    "cfg": 1.0,
+                    "model": ["1", 0],
+                    "positive": ["4", 0],
+                    "negative": ["5", 0]
+                }
+            }),
+        ),
+    };
 
     finish_recipe(
         json!({
@@ -60,13 +103,7 @@ pub(crate) fn compile_flux2(
                     "clip": ["2", 0]
                 }
             },
-            "5": {
-                "class_type": "FluxGuidance",
-                "inputs": {
-                    "guidance": guidance,
-                    "conditioning": ["4", 0]
-                }
-            },
+            "5": conditioning_node,
             "6": {
                 "class_type": "EmptyFlux2LatentImage",
                 "inputs": {
@@ -79,13 +116,7 @@ pub(crate) fn compile_flux2(
                 "class_type": "RandomNoise",
                 "inputs": { "noise_seed": seed }
             },
-            "8": {
-                "class_type": "BasicGuider",
-                "inputs": {
-                    "model": ["1", 0],
-                    "conditioning": ["5", 0]
-                }
-            },
+            "8": guider_node,
             "9": {
                 "class_type": "KSamplerSelect",
                 "inputs": { "sampler_name": sampler_name(manifest, values) }

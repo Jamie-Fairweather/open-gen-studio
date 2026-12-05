@@ -35,6 +35,7 @@ import { notifyError, notifySuccess } from "@/lib/notify"
 import {
   ARCHES,
   archDefFor,
+  keepsModels,
   type ArchDef,
   type ArchKey,
 } from "@/lib/creator-arches"
@@ -152,14 +153,15 @@ export function useRecipeBlueprintForm({
   /**
    * Pick another arch (or variant). Its slots and defaults replace the form's, so when
    * that would throw away model URLs the user entered, it waits in `pendingArch` for
-   * {@link confirmArchChange}. A variant of the same arch (Flux.1 → Schnell) has the
-   * same slots and keeps them. Ignored while a blueprint loads or saves, and for a
-   * read-only pack of an unknown arch.
+   * {@link confirmArchChange}. A variant with the same slots as its arch (Flux.1 →
+   * Schnell) keeps them; one with its own models (Flux.2 → Flux.2 [klein]) does not.
+   * Ignored while a blueprint loads or saves, and for a read-only pack of an unknown arch.
    */
   function applyArch(nextKey: ArchKey) {
     if (loadingEdit || busy || unknownArch != null || nextKey === archId) return
     const next = ARCHES.find((a) => a.key === nextKey)
-    if (next?.id !== arch.id && hasEnteredModelUrls(arch, models)) {
+    const keeps = next != null && keepsModels(arch, next)
+    if (!keeps && hasEnteredModelUrls(arch, models)) {
       setPendingArch(nextKey)
       return
     }
@@ -243,8 +245,8 @@ export function useRecipeBlueprintForm({
     setArchId(next.key)
     setSampler(next.sampler)
     setScheduler(next.scheduler)
-    // A variant of the same arch has the same slots: keep the models.
-    if (next.id !== arch.id) setModels(draftsForArch(next))
+    // A variant with its arch's slots and downloads keeps the models (Schnell).
+    if (!keepsModels(arch, next)) setModels(draftsForArch(next))
     setSteps(next.defaults.steps)
     setCfg(next.defaults.cfg)
     setGuidance(next.defaults.guidance ?? 3.5)

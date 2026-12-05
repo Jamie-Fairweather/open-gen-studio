@@ -198,7 +198,7 @@ pub fn synthetic_controls(manifest: &ManifestFile) -> Vec<BlueprintControl> {
     ]);
     if stock.guidance.is_some() {
         // Guidance-distilled archs sample at CFG 1, so CFG is never a control. Flux
-        // Schnell has no guidance input either: it gets neither.
+        // Schnell and Flux.2 [klein] have no guidance input either: they get neither.
         if let Some(guidance) = guidance_default(manifest) {
             out.push(num_control(
                 "guidance",

@@ -1,6 +1,7 @@
 "use client"
 
 import { DownloadIcon } from "lucide-react"
+import { LicenseNote } from "@/components/catalog/license-info"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import type { ControlModelInfo } from "@/lib/host"
@@ -17,8 +18,9 @@ export type ControlModelDownloadsProps = {
 
 /**
  * The catalog's ControlNet or style reference models that are not installed
- * yet, each with a Download button that queues it in Downloads (pinned links,
- * checked by SHA-256). Renders nothing when every row is installed.
+ * yet, each with its license and a Download button that queues it in Downloads
+ * (pinned links, checked by SHA-256). Renders nothing when every row is
+ * installed.
  */
 export function ControlModelDownloads({
   models,
@@ -37,9 +39,14 @@ export function ControlModelDownloads({
             key={m.id}
             className="flex items-center justify-between gap-2 rounded-md border border-border/60 px-2 py-1.5"
           >
-            <div className="min-w-0">
-              <p className="truncate text-xs text-foreground">{m.name}</p>
-              <p className="text-3xs text-muted-foreground">{m.description}</p>
+            <div className="flex min-w-0 flex-col gap-1">
+              <div>
+                <p className="truncate text-xs text-foreground">{m.name}</p>
+                <p className="text-3xs text-muted-foreground">
+                  {m.description}
+                </p>
+              </div>
+              <LicenseNote license={m.license} />
             </div>
             <Button
               type="button"

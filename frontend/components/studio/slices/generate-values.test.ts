@@ -24,6 +24,7 @@ const packs: LoraPack[] = [
         url: "",
         ready: true,
         triggerWords: [],
+        license: null,
       },
     ],
     variantsReady: 1,

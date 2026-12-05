@@ -62,7 +62,7 @@ vi.mock("@/components/ui/slider", () => ({
   ),
 }))
 
-import { makeControlModel } from "@/test/fixtures"
+import { makeControlModel, makeLicense } from "@/test/fixtures"
 import {
   ControlNetControls,
   type ControlNetControlsProps,
@@ -230,7 +230,7 @@ describe("ControlNetControls", () => {
     const list = screen.getByRole("list", { name: "Models to download" })
     // SDXL's only, installed and style rows left out, the depth reader first.
     expect(
-      [...list.querySelectorAll("li p:first-child")].map((p) => p.textContent)
+      [...list.querySelectorAll("li p.truncate")].map((p) => p.textContent)
     ).toEqual(["SDXL Union", "SDXL Canny"])
     expect(
       screen.getByText(/SDXL Union reads this kind of image: download it below/)
@@ -359,6 +359,52 @@ describe("ControlNetControls", () => {
       target: { files: [] },
     })
     expect(p.onFile).not.toHaveBeenCalled()
+  })
+
+  it("shows the license of the picked catalog model, never of a file the user added", () => {
+    const sd35 = makeControlModel({
+      id: "sd35-large-canny",
+      name: "SD 3.5 Large Canny",
+      family: "sd3.5",
+      filename: "sd3.5_large_controlnet_canny.safetensors",
+      ready: true,
+      license: makeLicense({
+        name: "Stability AI Community License",
+        commercialUse: "revenueCap",
+        terms: "Free commercial use only under US$1M a year.",
+      }),
+    })
+    const { rerender } = render(
+      <ControlNetControls
+        {...props({
+          arch: "sd3.5",
+          imageSrc: "asset://a.png",
+          catalog: [sd35],
+          models: [sd35.filename!, "mine.safetensors"],
+          model: sd35.filename!,
+        })}
+      />
+    )
+    expect(
+      screen.getByRole("button", {
+        name: "Open the Stability AI Community License license",
+      })
+    ).toBeInTheDocument()
+    expect(screen.getByText("Revenue cap")).toBeInTheDocument()
+    rerender(
+      <ControlNetControls
+        {...props({
+          arch: "sd3.5",
+          imageSrc: "asset://a.png",
+          catalog: [sd35],
+          models: [sd35.filename!, "mine.safetensors"],
+          model: "mine.safetensors",
+        })}
+      />
+    )
+    expect(
+      screen.queryByRole("button", { name: /license$/ })
+    ).not.toBeInTheDocument()
   })
 
   it("says it is looking while the model list loads", () => {

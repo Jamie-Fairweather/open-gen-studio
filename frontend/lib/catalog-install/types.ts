@@ -1,5 +1,6 @@
 import type { GatedModelRepo } from "@/lib/hf"
 import type {
+  AcceptanceGate,
   DownloadSpec,
   EnsureOpts,
   EnsureResult,
@@ -61,8 +62,8 @@ export type BlueprintGate = {
 
 /** What a ControlNet or style reference model's install must ask for first. */
 export type ControlModelGate = {
-  /** Download links of its files from gated Hugging Face repos; empty when none are. */
-  gatedUrls: readonly string[]
+  /** The maker licenses its files need accepted on Hugging Face; empty when none do. */
+  acceptance: readonly AcceptanceGate[]
 }
 
 /** Catalog row plus token / gated-terms state for `planCatalogInstall`. */

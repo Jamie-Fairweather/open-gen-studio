@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { expectNoAxeViolations } from "@/test/axe"
-import { makeControlModel } from "@/test/fixtures"
+import { makeControlModel, makeLicense } from "@/test/fixtures"
 
 vi.mock("@/components/ui/slider", () => ({
   Slider: ({
@@ -118,6 +118,52 @@ describe("StyleReferenceControls", () => {
     expect(
       screen.getByRole("button", { name: "Downloading IP-Adapter Plus (SDXL)" })
     ).toBeDisabled()
+  })
+
+  it("shows the style models' license on the download, and once installed", () => {
+    const redux = makeControlModel({
+      id: "style-flux-redux",
+      name: "Flux Redux",
+      kind: "styleReference",
+      family: null,
+      controlTypes: [],
+      styleReference: "fluxRedux",
+      filename: null,
+      license: makeLicense({
+        name: "FLUX.1 [dev] Non-Commercial License",
+        commercialUse: "no",
+        terms: "Non-commercial license for the model.",
+      }),
+    })
+    const licenseLink = () =>
+      screen.getAllByRole("button", {
+        name: "Open the FLUX.1 [dev] Non-Commercial License license",
+      })
+    const { rerender } = render(
+      <StyleReferenceControls
+        {...props({
+          arch: "flux",
+          imageSrc: "asset://a.png",
+          catalog: [redux],
+        })}
+      />
+    )
+    // Not installed: the Download row names it, badged like a Blueprint card.
+    const row = screen.getByRole("list", { name: "Models to download" })
+    expect(row).toHaveTextContent("Non-commercial")
+    expect(licenseLink()).toHaveLength(1)
+    rerender(
+      <StyleReferenceControls
+        {...props({
+          arch: "flux",
+          imageSrc: "asset://a.png",
+          catalog: [{ ...redux, ready: true }],
+        })}
+      />
+    )
+    expect(screen.queryByRole("list")).not.toBeInTheDocument()
+    expect(licenseLink()).toHaveLength(1)
+    expect(screen.getByText("Non-commercial")).toBeInTheDocument()
   })
 
   it("lists the catalog the first time, only for an arch that takes one", () => {

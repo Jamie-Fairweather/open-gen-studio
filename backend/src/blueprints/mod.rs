@@ -33,11 +33,13 @@ pub use list::{enqueue_size_probe, list_blueprints};
 pub use models_fs::{list_model_files, open_models_dir};
 pub use paths::{official_dir, open_user_blueprints_dir};
 pub(crate) use paths::{open_dir_in_os, open_path_in_os, path_for_asset_protocol};
+#[cfg(test)]
+pub(crate) use types::FileNeeds;
 pub(crate) use types::ManifestFile;
+pub(crate) use types::{AcceptanceGate, LicenseAcceptance};
 pub use types::{
     Blueprint, BlueprintControl, BlueprintDetail, BlueprintProbe, BlueprintSizes, ModelEntry,
     ModelFileEntry, RecipeCapabilities, UninstallSummary,
 };
-#[cfg(test)]
-pub(crate) use types::{FileNeeds, LicenseAcceptance};
+pub use types::{CommercialUse, ModelLicense};
 pub use uninstall::uninstall_models;

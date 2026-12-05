@@ -12,7 +12,13 @@
       "filename": "lenovo_krea2.safetensors",
       "path": "loras",
       "url": "https://civitai.com/api/download/models/3075606",
-      "sha256": "6967840059e54d0ca6771ae00acdc5979266f761175a8c9380f23f1a3723e9a2"
+      "sha256": "6967840059e54d0ca6771ae00acdc5979266f761175a8c9380f23f1a3723e9a2",
+      "license": {
+        "name": "Krea 2 Community License",
+        "url": "https://civitai.com/models/1662740?modelVersionId=3075606",
+        "commercialUse": "revenueCap",
+        "terms": "Free commercial use only while your company makes under US$1M a year (Krea 2's license). The creator asks for credit."
+      }
     },
     {
       "arch": "z-image",
@@ -20,7 +26,13 @@
       "path": "loras",
       "url": "https://civitai.com/api/download/models/2452071",
       "sha256": "b77465f098a65455364d1118a0c2465091f38fa3ced7cfb64be7ac123ec0e773",
-      "triggerWords": ["l3n0v0"]
+      "triggerWords": ["l3n0v0"],
+      "license": {
+        "name": "Apache-2.0",
+        "url": "https://civitai.com/models/1662740?modelVersionId=2452071",
+        "commercialUse": "yes",
+        "terms": "Free for any use, including commercial. The creator asks for credit."
+      }
     },
     {
       "arch": "flux2",
@@ -28,7 +40,13 @@
       "path": "loras",
       "url": "https://civitai.com/api/download/models/2449027",
       "sha256": "7bc867cf4bbdb6105177264f26db3d44d72d4b37b67dc1b91350c132f197d464",
-      "triggerWords": ["l3n0v0"]
+      "triggerWords": ["l3n0v0"],
+      "license": {
+        "name": "FLUX [dev] Non-Commercial License",
+        "url": "https://civitai.com/models/1662740?modelVersionId=2449027",
+        "commercialUse": "unclear",
+        "terms": "Built on Flux.2 Dev: the model is non-commercial, and the license is unclear about using its images commercially. Read it before any commercial use."
+      }
     },
     {
       "arch": "flux",
@@ -36,7 +54,13 @@
       "path": "loras",
       "url": "https://civitai.com/api/download/models/1881976",
       "sha256": "670508bbb8c6111ed9ffc46a6c3d08c0d37f702f14ec2c47007314a62c7e3a99",
-      "triggerWords": ["l3n0v0"]
+      "triggerWords": ["l3n0v0"],
+      "license": {
+        "name": "FLUX.1 [dev] Non-Commercial License",
+        "url": "https://civitai.com/models/1662740?modelVersionId=1881976",
+        "commercialUse": "no",
+        "terms": "Built on Flux.1 Dev, whose license is non-commercial. Read it before any commercial use."
+      }
     }
   ]
 }

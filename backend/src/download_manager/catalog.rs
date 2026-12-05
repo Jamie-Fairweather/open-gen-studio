@@ -343,10 +343,13 @@ impl CatalogRow for ControlModel {
     }
 
     fn plan(&self, app: &AppHandle, _force: bool) -> Result<Vec<PlannedStep>, String> {
-        Ok(control_models::http_files(app, &self.id)?
-            .into_iter()
-            .map(|(label, url, dest, sha256)| http_step(label, &url, &dest, Some(sha256)))
-            .collect())
+        let entry = control_models::catalog_entry(&self.id)?;
+        let pending = control_models::pending_acceptances(&InstalledModels::load(app)?, entry);
+        Ok(control_model_steps(
+            &self.id,
+            !pending.is_empty(),
+            control_models::http_files(app, &self.id)?,
+        ))
     }
 
     fn uninstall(&self, app: &AppHandle) -> Result<UninstallSummary, String> {
@@ -708,6 +711,26 @@ fn upscale_model_steps(files: Vec<HttpFile>) -> Vec<PlannedStep> {
     files
         .into_iter()
         .map(|(label, url, dest, sha256)| http_step(label, &url, &dest, Some(sha256)))
+        .collect()
+}
+
+/// Steps for ControlNet or style reference row `id`: check its Hugging Face license
+/// acceptances first when a file still to download has one (`check_acceptance`), so no file
+/// downloads until the license was accepted on the maker's page, then its `files`.
+fn control_model_steps(id: &str, check_acceptance: bool, files: Vec<HttpFile>) -> Vec<PlannedStep> {
+    let check = check_acceptance.then(|| {
+        action_step(
+            "Check license acceptance",
+            json!({ "action": "control_model_acceptance", "id": id }),
+        )
+    });
+    check
+        .into_iter()
+        .chain(
+            files
+                .into_iter()
+                .map(|(label, url, dest, sha256)| http_step(label, &url, &dest, Some(sha256))),
+        )
         .collect()
 }
 
@@ -1133,6 +1156,33 @@ mod tests {
             .iter()
             .all(|s| s.spec["action"] != "blueprint_acceptance"));
         assert_eq!(steps[0].spec["url"], "https://example.com/a");
+    }
+
+    #[test]
+    fn a_gated_control_model_checks_its_license_before_any_file_downloads() {
+        let file = |name: &str| {
+            (
+                name.to_string(),
+                format!("https://huggingface.co/o/r/resolve/abc/{name}"),
+                PathBuf::from(format!("C:/models/{name}")),
+                "ab",
+            )
+        };
+        let steps = control_model_steps(
+            "style-flux-redux",
+            true,
+            vec![file("redux.safetensors"), file("sigclip.safetensors")],
+        );
+        assert_eq!(steps[0].spec["action"], "control_model_acceptance");
+        assert_eq!(steps[0].spec["id"], "style-flux-redux");
+        assert_eq!(
+            kinds(&steps[1..]),
+            [DownloadStepKind::Http, DownloadStepKind::Http]
+        );
+        assert_eq!(steps[1].spec["sha256"], "ab");
+        // Nothing gated left to download: no check, just the files.
+        let open = control_model_steps("style-flux-uso", false, vec![file("uso.safetensors")]);
+        assert_eq!(kinds(&open), [DownloadStepKind::Http]);
     }
 
     #[test]

@@ -14,6 +14,7 @@ import {
   type ChangeEvent,
   type ClipboardEvent,
 } from "react"
+import { LicenseNote } from "@/components/catalog/license-info"
 import { Button } from "@/components/ui/button"
 import {
   Frame,
@@ -240,6 +241,8 @@ export function ControlNetControls({
   const downloads = [...controlNetCatalogFor(catalog ?? [], family)].sort(
     (a, b) => Number(b.id === suggestion?.id) - Number(a.id === suggestion?.id)
   )
+  // The picked file's catalog row, for its license (a file the user added has none).
+  const pickedRow = downloads.find((m) => m.ready && m.filename === model)
 
   return (
     <Frame className="w-full bg-accent/70" onPaste={onPasteKey}>
@@ -419,6 +422,7 @@ export function ControlNetControls({
                       ? `Use one made for ${archLabel(family)}. ${suggestion.name} reads this kind of image: download it below.`
                       : `Use one made for ${archLabel(family)}.`}
               </p>
+              <LicenseNote license={pickedRow?.license} />
               <ControlModelDownloads
                 models={downloads}
                 busyIds={busyIds}

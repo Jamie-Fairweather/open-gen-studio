@@ -1,12 +1,16 @@
 import { describe, expect, it, vi } from "vitest"
-import type { DownloadSpec, HfAccess } from "@/lib/host"
+import type { AcceptanceGate, DownloadSpec, HfAccess } from "@/lib/host"
 import { CLOSED_INSTALL_GATE, catalogGatePatch } from "./apply-gate"
 import {
   parseAcceptedRepos,
   withAcceptedRepos,
   withoutAcceptedRepos,
 } from "./gated-acks"
-import { collectGatedRepos, gatedReposFromUrls } from "./gated-repos"
+import {
+  collectGatedRepos,
+  gatedReposFromAcceptance,
+  gatedReposFromUrls,
+} from "./gated-repos"
 import { isCivitaiUrl, planCatalogInstall, tokenStatusFrom } from "./plan"
 import {
   addPendingUpscaleId,
@@ -227,17 +231,22 @@ describe("planCatalogInstall", () => {
     ).toEqual({ action: "proceed" })
   })
 
-  it("gates a ControlNet or style model with gated files like a gated Blueprint", async () => {
+  it("gates a ControlNet or style model with a license to accept like a gated Blueprint", async () => {
+    const gate: AcceptanceGate = {
+      repo: flux.id,
+      pageUrl: flux.pageUrl,
+      checkUrl: flux.fileUrl,
+    }
     const controlNet = (
       t: typeof tokens,
       access: HfAccess[],
-      gatedUrls: string[] = [flux.fileUrl]
+      acceptance: AcceptanceGate[] = [gate]
     ) =>
       planCatalogInstall({
         row: { kind: "control-model", id: "sd35-large-canny" },
         tokens: t,
-        controlModel: { gatedUrls },
-        collectGatedRepos: async () => gatedReposFromUrls(gatedUrls),
+        controlModel: { acceptance },
+        collectGatedRepos: async () => gatedReposFromAcceptance(acceptance),
         checkGatedAccess: async () => access,
       })
 
@@ -440,6 +449,28 @@ describe("license acceptance gates", () => {
     expect(
       await plan(both, async (): Promise<HfAccess[]> => ["tokenRejected"])
     ).toEqual({ action: "gate", need: { type: "hf-token", rejected: true } })
+  })
+})
+
+describe("gatedReposFromAcceptance", () => {
+  it("names each maker repo once, checked with its gate's check file", () => {
+    const sd35 = {
+      repo: "stabilityai/stable-diffusion-3.5-controlnets",
+      pageUrl:
+        "https://huggingface.co/stabilityai/stable-diffusion-3.5-controlnets",
+      checkUrl:
+        "https://huggingface.co/stabilityai/stable-diffusion-3.5-controlnets/resolve/0ef9/config.json",
+    }
+    expect(
+      gatedReposFromAcceptance([sd35, { ...sd35, checkUrl: "other" }])
+    ).toEqual([
+      {
+        id: sd35.repo,
+        pageUrl: sd35.pageUrl,
+        fileUrl: sd35.checkUrl,
+      },
+    ])
+    expect(gatedReposFromAcceptance([])).toEqual([])
   })
 })
 

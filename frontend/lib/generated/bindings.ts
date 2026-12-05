@@ -29,6 +29,12 @@ export const commands = {
    */
   checkHfAccess: (urls: string[]) =>
     __TAURI_INVOKE<HfAccess[]>("check_hf_access", { urls }),
+  /**
+   *  The license of the image safety check's classifier, which installs with Official
+   *  Blueprints: Settings > About lists it with the other model licenses.
+   */
+  getImageCheckLicense: () =>
+    __TAURI_INVOKE<ModelLicense>("get_image_check_license"),
   getDataDirInfo: () => __TAURI_INVOKE<DataDirInfo>("get_data_dir_info"),
   /**  Free and total space on the drive holding `path`, for the Storage step. */
   getDriveSpace: (path: string) =>
@@ -1048,10 +1054,12 @@ export type ControlModelInfo = {
    */
   filename: string | null
   /**
-   *  Download links of its files from gated Hugging Face repos. Install asks for a token
-   *  and the repos' terms first when there are any.
+   *  The Hugging Face licenses its files need accepted first, one per maker repo. Install
+   *  asks for a token and the acceptance first when there are any.
    */
-  gatedUrls: string[]
+  acceptance: AcceptanceGate[]
+  /**  Its model's license, as the panels show it (every catalog row has one). */
+  license: ModelLicense
   /**  Every file is installed. */
   ready: boolean
 }
@@ -2102,6 +2110,11 @@ export type LoraVariantInfo = {
    *  unchanged). Empty means the pack's `triggerWords` apply to this arch.
    */
   triggerWords: string[]
+  /**
+   *  This file's license, as the LoRA picker shows it. Official packs only: always null
+   *  for a Mine pack, even one whose manifest has a `license`.
+   */
+  license: ModelLicense | null
 }
 
 /**  `loras://updated` payload: the id of a LoRA pack that was installed, saved or removed. */
@@ -2281,6 +2294,8 @@ export type PromptToolsModelInfo = {
   ready: boolean
   /**  It is the model that suits this PC's GPU. */
   recommended: boolean
+  /**  Its license, as the install screen shows it. */
+  license: ModelLicense
 }
 
 /**  The Prompt Tools models, which one suits this PC, and which one runs use. */
@@ -2832,7 +2847,7 @@ export type UpscaleModelInfo = {
   id: string
   /**  Display name. */
   name: string
-  /**  One line for the picker: what it is for, its license, and what it needs. */
+  /**  One line for the picker: what it is for and what it needs. */
   description: string
   /**  Its weights file. */
   filename: string
@@ -2842,6 +2857,8 @@ export type UpscaleModelInfo = {
   scale: number
   /**  How it runs. */
   kind: UpscaleKind
+  /**  Its license, as the picker shows it (every catalog model has one). */
+  license: ModelLicense
   /**  True when its weights (and the file it shares, for SUPIR and SeedVR2) are installed. */
   ready: boolean
   /**

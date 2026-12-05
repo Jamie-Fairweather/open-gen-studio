@@ -105,6 +105,8 @@ Every Official Blueprint states its model's license, and `cargo test` (`every_sh
 
 The Blueprint picker shows the name (a link to `url`) and `terms` on each card, plus a badge for anything but `yes` ("Non-commercial", "Revenue cap", "Check license"); first-run shows the badge. A license that asks for a notice in the app (Krea 2's) gets one in `MODEL_LICENSE_NOTICES` (`frontend/lib/legal.ts`), shown in Settings → About.
 
+The other Official rows carry the same license with the same badge: each Official LoRA variant (`content/loras/README.md`), and the catalogs built into the app, in `backend/src/catalog_license.rs` constants: the upscalers (`upscale/catalog.rs`, shown under Refine's and Upscale's model picker), the ControlNet and style reference models and the Select by name model (`control_models/catalog.rs`, shown on their Download rows and under the picked model), the Prompt Tools models (`prompt_tools/models.rs`, on the install screen) and the image safety check's classifier (`safety/image_check.rs`, in Settings → About). A ControlNet catalog file whose maker gates it on Hugging Face has an `acceptance` there too, and downloads from the maker's repo: Flux Redux (`black-forest-labs/FLUX.1-Redux-dev`) and the SD 3.5 Large ControlNets (`stabilityai/stable-diffusion-3.5-controlnets`). Their install asks for a token and the license first, and the download job checks it before any file downloads, as for a Blueprint.
+
 ### `models[].acceptance` (Official only)
 
 A model file whose license must be accepted on Hugging Face says so here. It replaces `"gated": true` in Official manifests (`cargo test` refuses `"gated"` there):

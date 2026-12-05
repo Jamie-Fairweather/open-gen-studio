@@ -393,8 +393,9 @@ describe("ControlNet in the studio store", () => {
   })
 
   it("asks for the Hugging Face token and the terms before a gated model downloads", async () => {
+    // The check file in Stability's gated repo, where the license is accepted.
     const fileUrl =
-      "https://huggingface.co/stabilityai/stable-diffusion-3.5-controlnets/resolve/0ef9/sd3.5_large_controlnet_canny.safetensors"
+      "https://huggingface.co/stabilityai/stable-diffusion-3.5-controlnets/resolve/0ef9/config.json"
     const store = readyStore("sd3.5")
     store.setState({
       controlModelsCatalog: [
@@ -402,7 +403,14 @@ describe("ControlNet in the studio store", () => {
           id: "sd35-large-canny",
           name: "SD 3.5 Large Canny",
           family: "sd3.5",
-          gatedUrls: [fileUrl],
+          acceptance: [
+            {
+              repo: "stabilityai/stable-diffusion-3.5-controlnets",
+              pageUrl:
+                "https://huggingface.co/stabilityai/stable-diffusion-3.5-controlnets",
+              checkUrl: fileUrl,
+            },
+          ],
         }),
       ],
     })
@@ -461,8 +469,14 @@ describe("ControlNet in the studio store", () => {
     host.listControlModels.mockResolvedValueOnce([
       makeControlModel({
         id: "style-flux-redux",
-        gatedUrls: [
-          "https://huggingface.co/black-forest-labs/FLUX.1-Redux-dev/resolve/11de/flux1-redux-dev.safetensors",
+        acceptance: [
+          {
+            repo: "black-forest-labs/FLUX.1-Redux-dev",
+            pageUrl:
+              "https://huggingface.co/black-forest-labs/FLUX.1-Redux-dev",
+            checkUrl:
+              "https://huggingface.co/black-forest-labs/FLUX.1-Redux-dev/resolve/11de/model_index.json",
+          },
         ],
       }),
     ])

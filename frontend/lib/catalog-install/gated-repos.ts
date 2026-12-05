@@ -26,6 +26,26 @@ export function gatedReposFromUrls(urls: readonly string[]): GatedRepo[] {
 }
 
 /**
+ * The maker repos of license gates `gates`, deduped, each checked with its gate's check
+ * file (which may sit in another repo than the file that downloads, for a mirror).
+ */
+export function gatedReposFromAcceptance(
+  gates: readonly AcceptanceGate[]
+): GatedRepo[] {
+  const byId = new Map<string, GatedRepo>()
+  for (const gate of gates) {
+    if (!byId.has(gate.repo)) {
+      byId.set(gate.repo, {
+        id: gate.repo,
+        pageUrl: gate.pageUrl,
+        fileUrl: gate.checkUrl,
+      })
+    }
+  }
+  return [...byId.values()]
+}
+
+/**
  * Deduped HF repos from a blueprint's gated models, each with one of its file URLs (to
  * check access with); empty on detail-load failure.
  *
@@ -43,17 +63,11 @@ export async function collectGatedRepos(
   } catch {
     return []
   }
-  const byId = new Map<string, GatedRepo>()
-  for (const model of models) {
-    const gate = model.acceptance
-    if (gate && !byId.has(gate.repo)) {
-      byId.set(gate.repo, {
-        id: gate.repo,
-        pageUrl: gate.pageUrl,
-        fileUrl: gate.checkUrl,
-      })
-    }
-  }
+  const byId = new Map<string, GatedRepo>(
+    gatedReposFromAcceptance(
+      models.flatMap((model) => (model.acceptance ? [model.acceptance] : []))
+    ).map((repo) => [repo.id, repo])
+  )
   const fromUrls = gatedReposFromUrls(
     models
       .filter((model) => model.gated && !model.acceptance)

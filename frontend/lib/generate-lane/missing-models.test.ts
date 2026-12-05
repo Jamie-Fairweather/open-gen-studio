@@ -13,6 +13,7 @@ import {
 import { sentLoraStack, skippedLoraStack } from "./payload"
 import { planGenerateSubmit } from "./plan-submit"
 import type { FindMissingModelsInput } from "./types"
+import { makeLicense } from "@/test/fixtures"
 
 function variant(arch: string, ready: boolean): LoraVariantInfo {
   return {
@@ -22,6 +23,7 @@ function variant(arch: string, ready: boolean): LoraVariantInfo {
     url: "u",
     ready,
     triggerWords: [],
+    license: null,
   }
 }
 
@@ -54,6 +56,7 @@ function upscaler(id: string, ready: boolean): UpscaleModelInfo {
     kind: "sr",
     ready,
     isDefault: false,
+    license: makeLicense(),
   }
 }
 

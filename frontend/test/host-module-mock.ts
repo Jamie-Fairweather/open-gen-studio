@@ -57,6 +57,7 @@ export function createHostModuleMock<O extends Partial<HostFns> = object>(
             url: "https://x/a.safetensors",
             ready: true,
             triggerWords: [],
+            license: null,
           },
         ],
         variantCount: 1,

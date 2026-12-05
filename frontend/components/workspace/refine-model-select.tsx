@@ -1,6 +1,7 @@
 "use client"
 
 import { useMemo } from "react"
+import { LicenseNote } from "@/components/catalog/license-info"
 import {
   Select,
   SelectItem,
@@ -131,6 +132,7 @@ export function RefineModelSelect({
             {selected.description}
           </span>
         ) : null}
+        <LicenseNote license={selected?.license} />
       </div>
 
       {outW && outH && width && height ? (

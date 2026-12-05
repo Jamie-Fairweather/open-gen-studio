@@ -1,12 +1,21 @@
 import { describe, expect, it, vi } from "vitest"
 import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { listBrokenLoras, type LoraPack } from "@/lib/host"
+import {
+  listBrokenLoras,
+  openExternalUrl,
+  type LoraPack,
+  type LoraVariantInfo,
+} from "@/lib/host"
 import { expectNoAxeViolations } from "@/test/axe"
+import { makeLicense } from "@/test/fixtures"
 
 vi.mock("@/lib/host", async () => {
   const { createHostMock } = await import("@/test/mocks/host")
-  return createHostMock({ packThumbnailSrc: (p: string) => `asset://${p}` })
+  return createHostMock({
+    packThumbnailSrc: (p: string) => `asset://${p}`,
+    openExternalUrl: vi.fn(async () => {}),
+  })
 })
 
 import { LoraPickerDialog } from "./lora-picker-dialog"
@@ -30,6 +39,7 @@ function pack(partial: Partial<LoraPack>): LoraPack {
         url: "u",
         ready: false,
         triggerWords: [],
+        license: null,
       },
     ],
     variantsReady: 0,
@@ -59,6 +69,7 @@ describe("LoraPickerDialog", () => {
             url: "u",
             ready: true,
             triggerWords: [],
+            license: null,
           },
         ],
         variantsReady: 1,
@@ -76,6 +87,7 @@ describe("LoraPickerDialog", () => {
             url: "",
             ready: false,
             triggerWords: [],
+            license: null,
           },
         ],
       }),
@@ -91,6 +103,7 @@ describe("LoraPickerDialog", () => {
             url: "",
             ready: false,
             triggerWords: [],
+            license: null,
           },
         ],
       }),
@@ -153,6 +166,7 @@ describe("LoraPickerDialog", () => {
             url: "u",
             ready: true,
             triggerWords: [],
+            license: null,
           },
         ],
         variantsReady: 1,
@@ -168,6 +182,7 @@ describe("LoraPickerDialog", () => {
             url: "u",
             ready: true,
             triggerWords: [],
+            license: null,
           },
         ],
         variantsReady: 1,
@@ -227,6 +242,7 @@ describe("LoraPickerDialog", () => {
                 url: "u",
                 ready: true,
                 triggerWords: [],
+                license: null,
               },
             ],
             variantsReady: 1,
@@ -275,6 +291,7 @@ describe("LoraPickerDialog", () => {
                 url: "",
                 ready: false,
                 triggerWords: [],
+                license: null,
               },
             ],
           }),
@@ -296,6 +313,7 @@ describe("LoraPickerDialog", () => {
       url: "",
       ready: false,
       triggerWords: [],
+      license: null,
     })
     const view = render(
       <LoraPickerDialog
@@ -349,6 +367,7 @@ describe("LoraPickerDialog", () => {
       url: "",
       ready: false,
       triggerWords,
+      license: null,
     })
     const packs = [
       pack({
@@ -409,6 +428,7 @@ describe("LoraPickerDialog", () => {
       url: "u",
       ready,
       triggerWords: [],
+      license: null,
     })
     // `arches` lists sdxl first, but the first variant (the one shown) is flux.
     const mixed = (id: string, name: string) =>
@@ -596,5 +616,86 @@ describe("LoraPickerDialog accessibility", () => {
     render(twoCards())
     await waitFor(() => expect(listBrokenLoras).toHaveBeenCalled())
     await expectNoAxeViolations()
+  })
+})
+
+describe("LoraPickerDialog licenses", () => {
+  const variant = (arch: string, license: LoraVariantInfo["license"]) => ({
+    arch,
+    filename: `${arch}.safetensors`,
+    path: "loras",
+    url: "u",
+    ready: false,
+    triggerWords: [],
+    license,
+  })
+  const official = pack({
+    id: "cine",
+    name: "Cinematic",
+    arches: ["flux", "z-image"],
+    variants: [
+      variant(
+        "flux",
+        makeLicense({
+          name: "FLUX.1 [dev] Non-Commercial License",
+          commercialUse: "no",
+          terms: "Built on Flux.1 Dev.",
+        })
+      ),
+      variant("z-image", makeLicense({ terms: "You may sell images." })),
+    ],
+  })
+  const mine = pack({
+    id: "mine",
+    name: "Mine",
+    source: "mine",
+    arches: ["flux"],
+    variants: [variant("flux", null)],
+  })
+  const picker = (arch: string) => (
+    <LoraPickerDialog
+      open
+      onOpenChange={() => {}}
+      arch={arch}
+      packs={[official, mine]}
+      onSelect={() => {}}
+      onInstall={() => {}}
+      onUninstall={() => {}}
+    />
+  )
+
+  it("shows the license of the file the open arch installs, badged like a Blueprint", async () => {
+    const user = userEvent.setup()
+    const view = render(picker("flux"))
+    const card = screen
+      .getByRole("heading", { level: 4, name: "Cinematic" })
+      .closest("article")!
+    expect(within(card).getByText("Non-commercial")).toBeTruthy()
+    expect(within(card).getByText(/Built on Flux\.1 Dev\./)).toBeTruthy()
+    await user.click(
+      within(card).getByRole("button", {
+        name: "Open the FLUX.1 [dev] Non-Commercial License license",
+      })
+    )
+    expect(openExternalUrl).toHaveBeenCalledWith(
+      "https://www.apache.org/licenses/LICENSE-2.0"
+    )
+
+    // On Z-Image the same pack installs another file, under its own license.
+    view.rerender(picker("z-image"))
+    const zCard = screen
+      .getByRole("heading", { level: 4, name: "Cinematic" })
+      .closest("article")!
+    expect(within(zCard).queryByText("Non-commercial")).toBeNull()
+    expect(within(zCard).getByText(/You may sell images\./)).toBeTruthy()
+  })
+
+  it("shows no license on a Mine pack", () => {
+    render(picker("flux"))
+    const card = screen
+      .getByRole("heading", { level: 4, name: "Mine" })
+      .closest("article")!
+    expect(within(card).queryByRole("button", { name: /license$/ })).toBeNull()
+    expect(within(card).queryByText("Non-commercial")).toBeNull()
   })
 })

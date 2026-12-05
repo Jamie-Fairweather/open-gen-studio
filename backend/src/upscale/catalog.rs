@@ -1,3 +1,5 @@
+use crate::blueprints::CommercialUse;
+use crate::catalog_license::{CatalogLicense, APACHE_2_0};
 use crate::comfy;
 use crate::model_assets::{InstalledModels, KnownFile};
 use crate::model_uninstall::{PackFiles, PackRef};
@@ -13,8 +15,7 @@ use tauri::AppHandle;
 pub(crate) struct CatalogEntry {
     pub(crate) id: &'static str,
     pub(crate) name: &'static str,
-    /// What it is for, its license (until the catalog has a license field) and what it
-    /// needs.
+    /// What it is for and what it needs. Its license is `license`, not part of this line.
     pub(crate) description: &'static str,
     pub(crate) filename: &'static str,
     /// Download link. A Hugging Face link names the commit `sha256` was read from, not a
@@ -24,6 +25,9 @@ pub(crate) struct CatalogEntry {
     pub(crate) sha256: &'static str,
     pub(crate) scale: u32,
     pub(crate) kind: UpscaleKind,
+    /// The model's license, from its card. SUPIR's is SUPIR's own, not the license of the
+    /// SDXL checkpoint it runs on (that one is the `sdxl-base` Blueprint's).
+    pub(crate) license: CatalogLicense,
 }
 
 /// A file every model of one kind runs with, downloaded with the first of them and kept
@@ -82,13 +86,44 @@ pub(crate) fn companion(kind: UpscaleKind) -> Option<&'static Companion> {
     }
 }
 
-/// What every SeedVR2 description ends with: the hardware its int8 weights need, and its
-/// license.
+/// What every SeedVR2 description ends with: the hardware its int8 weights need.
 macro_rules! seedvr2_needs {
     () => {
-        "Needs an NVIDIA RTX 20-series or newer card. Apache-2.0"
+        "Needs an NVIDIA RTX 20-series or newer card."
     };
 }
+
+/// 4x UltraSharp's license (Kim2091's card).
+const CC_BY_NC_SA_4_0: CatalogLicense = CatalogLicense {
+    name: "CC BY-NC-SA 4.0",
+    url: "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+    commercial_use: CommercialUse::No,
+    terms: "Non-commercial use only. Credit the author and share changes under the same license.",
+};
+
+/// The Nomos and BHI models' license (Phips' cards).
+const CC_BY_4_0: CatalogLicense = CatalogLicense {
+    name: "CC BY 4.0",
+    url: "https://creativecommons.org/licenses/by/4.0/",
+    commercial_use: CommercialUse::Yes,
+    terms: "Free for any use, including commercial. Credit the author.",
+};
+
+/// Real-ESRGAN's license (its GitHub repo, where the weights are released).
+const REAL_ESRGAN_BSD_3: CatalogLicense = CatalogLicense {
+    name: "BSD-3-Clause",
+    url: "https://github.com/xinntao/Real-ESRGAN/blob/master/LICENSE",
+    commercial_use: CommercialUse::Yes,
+    terms: "Free for any use, including commercial. Keep the copyright notice.",
+};
+
+/// SUPIR's own license (SupPixel): its weights are for non-commercial use only.
+const SUPIR_LICENSE: CatalogLicense = CatalogLicense {
+    name: "SUPIR Software License",
+    url: "https://github.com/Fanghua-Yu/SUPIR/blob/master/LICENSE",
+    commercial_use: CommercialUse::No,
+    terms: "Non-commercial use only, including restoring images you sell. Commercial use needs written permission from SupPixel.",
+};
 
 /// A SeedVR2 description: `what` it is for, then [`seedvr2_needs`].
 macro_rules! seedvr2_description {
@@ -101,102 +136,112 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
     CatalogEntry {
         id: "4x-ultrasharp",
         name: "4x UltraSharp",
-        description: "Crisp edges for AI-generated art. Non-commercial use only (CC BY-NC-SA 4.0)",
+        description: "Crisp edges for AI-generated art.",
         filename: "4x-UltraSharp.pth",
         url: "https://huggingface.co/Kim2091/UltraSharp/resolve/920fe218c211f831b43cb30327f203e2b59f5dab/4x-UltraSharp.pth",
         sha256: "a5812231fc936b42af08a5edba784195495d303d5b3248c24489ef0c4021fe01",
         scale: 4,
         kind: UpscaleKind::Sr,
+        license: CC_BY_NC_SA_4_0,
     },
     CatalogEntry {
         id: "realesrgan-x4plus",
         name: "RealESRGAN x4plus",
-        description: "General / photo-like 4× upscale. BSD-3-Clause",
+        description: "General / photo-like 4× upscale.",
         filename: "RealESRGAN_x4plus.pth",
         url: "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth",
         sha256: "4fa0d38905f75ac06eb49a7951b426670021be3018265fd191d2125df9d682f1",
         scale: 4,
         kind: UpscaleKind::Sr,
+        license: REAL_ESRGAN_BSD_3,
     },
     CatalogEntry {
         id: "realesrgan-x2plus",
         name: "RealESRGAN x2plus",
-        description: "Modest 2× enlarge. BSD-3-Clause",
+        description: "Modest 2× enlarge.",
         filename: "RealESRGAN_x2plus.pth",
         url: "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.1/RealESRGAN_x2plus.pth",
         sha256: "49fafd45f8fd7aa8d31ab2a22d14d91b536c34494a5cfe31eb5d89c2fa266abb",
         scale: 2,
         kind: UpscaleKind::Sr,
+        license: REAL_ESRGAN_BSD_3,
     },
     CatalogEntry {
         id: "4x-nomos8k-sc",
         name: "4x Nomos8k SC",
-        description: "Photo ESRGAN - JPEG / light blur (Nomos8k). CC BY 4.0",
+        description: "Photo ESRGAN - JPEG / light blur (Nomos8k).",
         filename: "4xNomos8kSC.safetensors",
         url: "https://huggingface.co/Phips/4xNomos8kSC/resolve/623bdf3d1ec5bccb02548a79eec1b62d32ff86fd/4xNomos8kSC.safetensors",
         sha256: "9e158a603ceb1a21de7159cbdf32c402d1d68d03397f3d6d473d0152fc12122c",
         scale: 4,
         kind: UpscaleKind::Sr,
+        license: CC_BY_4_0,
     },
     CatalogEntry {
         id: "4x-nomos8k-dat",
         name: "4x Nomos8k DAT",
-        description: "Photo DAT - realistic SR (Nomos8k). CC BY 4.0",
+        description: "Photo DAT - realistic SR (Nomos8k).",
         filename: "4xNomos8kDAT.safetensors",
         url: "https://huggingface.co/Phips/4xNomos8kDAT/resolve/b727ff61e956d7c170b0a00f6c5f86efb75ea190/4xNomos8kDAT.safetensors",
         sha256: "1ddb1be06180daae8d583ef387c1020abed32085a0448bca624f4f4310949868",
         scale: 4,
         kind: UpscaleKind::Sr,
+        license: CC_BY_4_0,
     },
     CatalogEntry {
         id: "4x-nomos2-hq-dat2",
         name: "4x Nomos2 HQ DAT2",
-        description: "Clean / non-degraded input (Nomos v2). CC BY 4.0",
+        description: "Clean / non-degraded input (Nomos v2).",
         filename: "4xNomos2_hq_dat2.safetensors",
         url: "https://huggingface.co/Phips/4xNomos2_hq_dat2/resolve/b64c1bdf9fc707ff6a6a708b29caf3442dc7d7fc/4xNomos2_hq_dat2.safetensors",
         sha256: "278c78ba9fd333ace4b02b3aeaa0254428baea20a63d3e995e2e4f8a60173f6f",
         scale: 4,
         kind: UpscaleKind::Sr,
+        license: CC_BY_4_0,
     },
     CatalogEntry {
         id: "4x-nomos-uni-span",
         name: "4x NomosUni SPAN",
-        description: "Fast universal - JPEG + multiscale (NomosUni). CC BY 4.0",
+        description: "Fast universal - JPEG + multiscale (NomosUni).",
         filename: "4xNomosUni_span_multijpg.safetensors",
         url: "https://huggingface.co/Phips/4xNomosUni_span_multijpg/resolve/eb7c9845fb088203dcc9b5d94735c2a5f6b6213a/4xNomosUni_span_multijpg.safetensors",
         sha256: "3bedff643a1ba51b12e0174ebca62649a930ae3e7b0868be9706d8659d4d32a2",
         scale: 4,
         kind: UpscaleKind::Sr,
+        license: CC_BY_4_0,
     },
     CatalogEntry {
         id: "4x-bhi-dat2-real",
         name: "4x BHI DAT2 Real",
-        description: "Photos with blur, noise or JPEG damage (BHI). CC BY 4.0",
+        description: "Photos with blur, noise or JPEG damage (BHI).",
         filename: "4xBHI_dat2_real.safetensors",
         url: "https://huggingface.co/Phips/4xBHI_dat2_real/resolve/a3649540af0897b69ff45bd8b2a5a632749a8e71/4xBHI_dat2_real.safetensors",
         sha256: "1f651fe8e2b7ad978eee0db9c8de89b7bbfd9d2d671ffababb9baf6e2d5b38f6",
         scale: 4,
         kind: UpscaleKind::Sr,
+        license: CC_BY_4_0,
     },
     CatalogEntry {
         id: "4x-bhi-realplksr-dysample-real",
         name: "4x BHI RealPLKSR Real",
-        description: "Faster BHI for damaged photos (RealPLKSR). CC BY 4.0",
+        description: "Faster BHI for damaged photos (RealPLKSR).",
         filename: "4xBHI_realplksr_dysample_real.safetensors",
         url: "https://huggingface.co/Phips/4xBHI_realplksr_dysample_real/resolve/04267a3c6d487e6ed883e567dedd7f09135e6deb/4xBHI_realplksr_dysample_real.safetensors",
         sha256: "e4cbccc2e3c1890c4f5268f575ad1aee2e224cf3f37e2fc74451eb5bfa6a75c2",
         scale: 4,
         kind: UpscaleKind::Sr,
+        license: CC_BY_4_0,
     },
     CatalogEntry {
         id: "4x-clearreality-v1-soft",
         name: "4x ClearReality V1 Soft",
-        description: "Small and fast, natural photo detail. Apache-2.0",
+        description: "Small and fast, natural photo detail.",
         filename: "4x-ClearRealityV1_Soft.safetensors",
         url: "https://huggingface.co/Kim2091/ClearRealityV1/resolve/6bfd32e08342ad5d8ae5ac2fd6629a72d525c76e/4x-ClearRealityV1_Soft.safetensors",
         sha256: "e5c1fff3a5ed01f0661f562abe1df43f41dbbf02b98ccacb98d6f31169f898c0",
         scale: 4,
         kind: UpscaleKind::Sr,
+        license: APACHE_2_0,
     },
     CatalogEntry {
         id: SEEDVR2_DEFAULT_ID,
@@ -207,6 +252,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
         sha256: "c3dec8bcc5916843a8a858572970597462e1f2dc598d6dfd818f6cd40f53a157",
         scale: 2,
         kind: UpscaleKind::Seedvr2,
+        license: APACHE_2_0,
     },
     CatalogEntry {
         id: "seedvr2-7b",
@@ -217,6 +263,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
         sha256: "5aa0d25fc9d35e449b659d0c9a5dcb22e2a4fa04032101b95a39da42b32c1be6",
         scale: 2,
         kind: UpscaleKind::Seedvr2,
+        license: APACHE_2_0,
     },
     CatalogEntry {
         id: "seedvr2-7b-sharp",
@@ -227,6 +274,7 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
         sha256: "db48be2f1cc7e36b01a2aa529810f5d9c6a971edd29be225cf1b0eb18d51c366",
         scale: 2,
         kind: UpscaleKind::Seedvr2,
+        license: APACHE_2_0,
     },
     CatalogEntry {
         id: "seedvr2-3b-old",
@@ -237,26 +285,29 @@ pub(crate) const CATALOG: &[CatalogEntry] = &[
         sha256: "d751bfc73b635b11369970d893cb0ce8532831b20ceedae619be0f1f8aa9fce4",
         scale: 2,
         kind: UpscaleKind::Seedvr2,
+        license: APACHE_2_0,
     },
     CatalogEntry {
         id: "supir-v0q",
         name: "SUPIR v0Q",
-        description: "Generative restoration - quality (needs SDXL + ~12GB VRAM; experimental in ComfyUI). Non-commercial use only",
+        description: "Generative restoration - quality (needs SDXL + ~12GB VRAM; experimental in ComfyUI).",
         filename: "SUPIR-v0Q_fp16.safetensors",
         url: "https://huggingface.co/Kijai/SUPIR_pruned/resolve/eaabd8ecd86906f97626a39f3b9fe882d52d697d/SUPIR-v0Q_fp16.safetensors",
         sha256: "3eef33ec7633122ca23b1e5ef167faa048b5a0845768694d5e8070138ac013ce",
         scale: 2,
         kind: UpscaleKind::Supir,
+        license: SUPIR_LICENSE,
     },
     CatalogEntry {
         id: "supir-v0f",
         name: "SUPIR v0F",
-        description: "Generative restoration - fidelity (needs SDXL + ~12GB VRAM; experimental in ComfyUI). Non-commercial use only",
+        description: "Generative restoration - fidelity (needs SDXL + ~12GB VRAM; experimental in ComfyUI).",
         filename: "SUPIR-v0F_fp16.safetensors",
         url: "https://huggingface.co/Kijai/SUPIR_pruned/resolve/eaabd8ecd86906f97626a39f3b9fe882d52d697d/SUPIR-v0F_fp16.safetensors",
         sha256: "a8f1846de1985cf0473fac6d8c0ef17c9498a90d1c19906e944134c5572275d0",
         scale: 2,
         kind: UpscaleKind::Supir,
+        license: SUPIR_LICENSE,
     },
 ];
 
@@ -351,6 +402,7 @@ fn catalog_infos(installed: &InstalledModels, default_id: &str) -> Vec<UpscaleMo
             url: e.url.into(),
             scale: e.scale,
             kind: e.kind,
+            license: e.license.to_license(),
             ready: file_ready(installed, e) && companion_ready(installed, e.kind),
             is_default: e.id == default_id,
         })
@@ -449,23 +501,36 @@ mod tests {
     }
 
     #[test]
-    fn non_commercial_models_say_so() {
-        // Until the catalog has a license field, the description carries it.
+    fn every_model_states_its_license_and_non_commercial_ones_say_so() {
         for e in CATALOG {
+            crate::catalog_license::check_license(&e.license.to_license())
+                .unwrap_or_else(|err| panic!("{}: {err}", e.id));
+            // The license is its own field now: no description repeats it.
+            for word in ["Apache", "CC BY", "BSD", "commercial"] {
+                assert!(!e.description.contains(word), "{}: {}", e.id, e.description);
+            }
             let nc = e.id == "4x-ultrasharp" || e.kind == UpscaleKind::Supir;
             assert_eq!(
-                e.description.contains("Non-commercial"),
+                e.license.commercial_use == CommercialUse::No,
                 nc,
-                "{}: {}",
-                e.id,
-                e.description
+                "{}",
+                e.id
             );
         }
         let ultrasharp = catalog_entry("4x-ultrasharp").unwrap();
-        assert!(ultrasharp.description.contains("CC BY-NC-SA 4.0"));
+        assert_eq!(ultrasharp.license.name, "CC BY-NC-SA 4.0");
         assert!(ultrasharp
             .url
             .starts_with("https://huggingface.co/Kim2091/UltraSharp/resolve/"));
+        for e in CATALOG.iter().filter(|e| e.kind == UpscaleKind::Seedvr2) {
+            assert_eq!(e.license, APACHE_2_0, "{}", e.id);
+        }
+        // The screens get the same license.
+        let installed = InstalledModels::empty(Path::new("C:/nowhere"));
+        let infos = catalog_infos(&installed, DEFAULT_UPSCALE_ID);
+        let supir = infos.iter().find(|m| m.id == "supir-v0q").unwrap();
+        assert_eq!(supir.license, SUPIR_LICENSE.to_license());
+        assert_eq!(supir.license.commercial_use, CommercialUse::No);
     }
 
     #[test]

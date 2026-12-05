@@ -6,6 +6,7 @@ import {
   restorerName,
 } from "@/lib/blueprint-helpers"
 import { deriveRefineState, restoreNote } from "./refine-derived"
+import { makeLicense } from "@/test/fixtures"
 
 const models: UpscaleModelInfo[] = [
   {
@@ -18,6 +19,7 @@ const models: UpscaleModelInfo[] = [
     kind: "sr",
     ready: true,
     isDefault: false,
+    license: makeLicense(),
   },
   {
     id: "supir1",
@@ -29,6 +31,7 @@ const models: UpscaleModelInfo[] = [
     kind: "supir",
     ready: true,
     isDefault: false,
+    license: makeLicense(),
   },
 ]
 

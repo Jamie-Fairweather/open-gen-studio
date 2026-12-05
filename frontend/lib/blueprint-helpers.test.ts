@@ -176,6 +176,7 @@ describe("lorasFromRecipe", () => {
           url: "",
           ready: true,
           triggerWords: [],
+          license: null,
         },
       ],
       variantsReady: 1,
@@ -216,6 +217,7 @@ describe("loraTriggerWords", () => {
     url: "",
     ready: true,
     triggerWords,
+    license: null,
   })
   const pack = makeLoraPack({
     triggerWords: ["pack_word"],

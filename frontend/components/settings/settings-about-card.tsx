@@ -13,7 +13,13 @@ import {
   MODEL_LICENSE_NOTICES,
   MODEL_REPORT_CONTACTS,
 } from "@/lib/legal"
-import { isTauri, openExternalUrl } from "@/lib/host"
+import { LicenseLine } from "@/components/catalog/license-info"
+import {
+  getImageCheckLicense,
+  isTauri,
+  openExternalUrl,
+  type ModelLicense,
+} from "@/lib/host"
 import { copyDiagnostics, openLogs, notifyHostError } from "@/lib/host-error"
 
 function LegalLink({ label, href }: { label: string; href: string }) {
@@ -87,6 +93,37 @@ function ReportModelProblem() {
   )
 }
 
+/**
+ * The image safety check's classifier and its license: it installs with Official
+ * Blueprints and is never picked anywhere, so this is where its license shows. Nothing
+ * when the host can't say (outside the desktop app).
+ */
+function ImageCheckLicense() {
+  const [license, setLicense] = useState<ModelLicense | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    getImageCheckLicense().then(
+      (next) => {
+        if (!cancelled) setLicense(next)
+      },
+      // Only an extra line: About works the same without it.
+      () => {}
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [])
+  if (!license) return null
+  return (
+    <div className="mt-2 text-xs text-muted-foreground">
+      <p>
+        The image safety check uses Falconsai&apos;s nsfw_image_detection model:
+      </p>
+      <LicenseLine license={license} className="text-xs" />
+    </div>
+  )
+}
+
 /** The running app's version from Tauri, or the build's own outside the desktop app. */
 async function readAppVersion(): Promise<string> {
   if (!isTauri()) return APP_VERSION_FALLBACK
@@ -132,8 +169,12 @@ export function SettingsAboutCard() {
       <div className="mt-3 border-t pt-3">
         <p className="text-xs font-medium">Model licenses</p>
         <p className="mt-1 text-xs text-muted-foreground">
-          Each Official Blueprint shows its model&apos;s license in the
-          Blueprint picker. Some licenses ask for a notice here:
+          Each Official Blueprint, LoRA, upscaler, ControlNet and Prompt Tools
+          model shows its license where you pick or download it.
+        </p>
+        <ImageCheckLicense />
+        <p className="mt-2 text-xs text-muted-foreground">
+          Some licenses ask for a notice here:
         </p>
         <ul className="mt-2 flex flex-col gap-2" aria-label="Model notices">
           {MODEL_LICENSE_NOTICES.map((notice) => (

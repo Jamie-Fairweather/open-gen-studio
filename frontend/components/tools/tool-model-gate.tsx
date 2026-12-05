@@ -10,6 +10,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react"
 import { isPromptToolsJob } from "@/lib/catalog-install"
 import { useStudioStore } from "@/components/studio/store"
 import { DownloadActiveJob } from "@/components/catalog/download-active-job"
+import { LicenseNote } from "@/components/catalog/license-info"
 import {
   ToolChipRow,
   ToolFieldLabel,
@@ -456,6 +457,7 @@ function ToolModelGatePanel({
               </p>
             ) : null}
             <SmallGpuWarning model={selected} vramBytes={vramBytes} />
+            <LicenseNote license={selected.license} />
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"
@@ -635,6 +637,7 @@ function OtherModelInstall({
           <span className="text-xs text-muted-foreground">
             {modelDetail(model)}
           </span>
+          <LicenseNote license={model.license} />
         </div>
         <Button
           type="button"

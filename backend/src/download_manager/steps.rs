@@ -94,6 +94,12 @@ enum StepWork {
         /// The Blueprint.
         id: String,
     },
+    /// Check that the user accepted, on Hugging Face, each license ControlNet or style
+    /// reference row `id`'s files still to download need.
+    ControlModelAcceptance {
+        /// The catalog row.
+        id: String,
+    },
     /// Unpack the ComfyUI portable.
     RuntimeExtract {
         /// Replace a working install too.
@@ -157,6 +163,9 @@ impl StepWork {
                     }),
                     "blueprint_acceptance" => Ok(Self::BlueprintAcceptance {
                         id: text("id").ok_or("blueprint id missing")?.to_string(),
+                    }),
+                    "control_model_acceptance" => Ok(Self::ControlModelAcceptance {
+                        id: text("id").ok_or("control model id missing")?.to_string(),
                     }),
                     "controlnet_aux_prepare" => Ok(Self::ControlNetAuxPrepare),
                     "runtime_extract" => {
@@ -302,6 +311,14 @@ fn run_step_inner(app: &AppHandle, job_id: &str, step: &DownloadStepRow) -> Resu
             let found = blueprints::locate(app, &id)?;
             let installed = model_assets::InstalledModels::load(app)?;
             let gates = blueprints::pending_acceptances(&found.manifest, &installed);
+            blueprints::check_acceptances(&gates, crate::providers::hf_access)
+        }
+        StepWork::ControlModelAcceptance { id } => {
+            // Read again here: what is installed may have changed since the job was planned.
+            let entry = crate::control_models::catalog_entry(&id)?;
+            let installed = model_assets::InstalledModels::load(app)?;
+            let gates = crate::control_models::pending_acceptances(&installed, entry);
+            let gates: Vec<&blueprints::LicenseAcceptance> = gates.iter().collect();
             blueprints::check_acceptances(&gates, crate::providers::hf_access)
         }
         StepWork::RuntimeExtract { force } => {
@@ -607,6 +624,15 @@ mod tests {
             ),
             Ok(StepWork::BlueprintAcceptance {
                 id: "krea2-turbo".into()
+            })
+        );
+        assert_eq!(
+            parse(
+                DownloadStepKind::Action,
+                json!({ "action": "control_model_acceptance", "id": "style-flux-redux" })
+            ),
+            Ok(StepWork::ControlModelAcceptance {
+                id: "style-flux-redux".into()
             })
         );
         assert_eq!(

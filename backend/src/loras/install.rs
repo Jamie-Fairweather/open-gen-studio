@@ -78,6 +78,7 @@ mod tests {
             url: url.into(),
             sha256: None,
             trigger_words: vec![],
+            license: None,
         }
     }
 

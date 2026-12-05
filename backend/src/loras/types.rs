@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+use crate::blueprints::ModelLicense;
 use crate::ipc::CatalogOrigin;
 
 /// One architecture's file of a LoRA pack, as stored in its `manifest.json`.
@@ -23,6 +24,12 @@ pub struct LoraVariant {
     /// `triggerWords` for this arch (each arch's LoRA is often trained on its own word).
     #[serde(default)]
     pub trigger_words: Vec<String>,
+    /// Official only: this file's license (each variant is its own file, often built on a
+    /// base model with its own license). Not part of the LoRA Creator (left out of its IPC
+    /// type), never saved into a Mine pack, and ignored when a Mine pack has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(skip)]
+    pub license: Option<ModelLicense>,
 }
 
 pub(crate) fn default_loras_path() -> String {
@@ -96,6 +103,9 @@ pub struct LoraVariantInfo {
     /// This variant's own trigger words, exactly as stored (so an edit saves them back
     /// unchanged). Empty means the pack's `triggerWords` apply to this arch.
     pub trigger_words: Vec<String>,
+    /// This file's license, as the LoRA picker shows it. Official packs only: always null
+    /// for a Mine pack, even one whose manifest has a `license`.
+    pub license: Option<ModelLicense>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]

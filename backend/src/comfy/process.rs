@@ -4,6 +4,7 @@ use crate::comfy::paths::{ComfyInstance, ProcessState};
 use crate::comfy::RuntimeStage;
 use crate::commands::AppState;
 use crate::db::RuntimeInstall;
+use crate::gpu::CudaCards;
 use crate::process_cmd;
 use serde_json::Value;
 use std::fs::{self, OpenOptions};
@@ -111,8 +112,9 @@ pub trait StartHost {
     /// The settings can't be read.
     fn launch_options(&self) -> Result<LaunchOptions, String>;
 
-    /// The `nvidia-smi` indexes of the NVIDIA cards found, or `None` while detection runs.
-    fn cuda_indexes(&self) -> Option<Vec<u32>>;
+    /// The NVIDIA cards this launch's GPU detection found (waits for it). Only asked for an
+    /// NVIDIA build.
+    fn cuda_cards(&self) -> CudaCards;
 
     /// Tell the screens where the start is.
     fn progress(&self, stage: RuntimeStage, message: &str);
@@ -153,8 +155,8 @@ impl StartHost for AppStart<'_> {
         LaunchOptions::load(&db)
     }
 
-    fn cuda_indexes(&self) -> Option<Vec<u32>> {
-        crate::gpu::detected_cuda_indexes()
+    fn cuda_cards(&self) -> CudaCards {
+        crate::gpu::detected_cuda_cards()
     }
 
     fn progress(&self, stage: RuntimeStage, message: &str) {
@@ -214,8 +216,8 @@ struct Prepared {
     root: PathBuf,
     /// The saved launch options this start uses.
     launch: LaunchOptions,
-    /// The `nvidia-smi` indexes `--cuda-device` may name (see [`LaunchOptions::args`]).
-    cuda_cards: Option<Vec<u32>>,
+    /// The NVIDIA cards `--cuda-device` may name (see [`LaunchOptions::args`]).
+    cuda_cards: CudaCards,
 }
 
 /// The start sequence, with the slow parts injected (tests use fakes): under [`START_LOCK`],
@@ -313,9 +315,9 @@ fn preflight(
     let launch = host.launch_options()?;
     let nvidia_build = super::paths::installed_portable_kind(&root).is_some_and(|k| k.is_nvidia());
     let cuda_cards = if nvidia_build {
-        host.cuda_indexes()
+        host.cuda_cards()
     } else {
-        Some(Vec::new())
+        CudaCards::default()
     };
     Ok(Prepared {
         root,
@@ -378,9 +380,9 @@ fn spawn_locked(
         log::warn!("could not read the ComfyUI version; starting it without the newer flags");
     }
     // Settings' Low-VRAM / GPU / metadata choices.
-    let launch_args = prepared.launch.args(prepared.cuda_cards.as_deref());
+    let launch_args = prepared.launch.args(&prepared.cuda_cards);
     if launch_args.iter().any(|a| a == launch::CUDA_DEVICE_ARG) {
-        // `--cuda-device` names the card by its nvidia-smi index (PCI bus order).
+        // `--cuda-device` names the card by its place in PCI bus order (`cuda_index`).
         cmd.env("CUDA_DEVICE_ORDER", "PCI_BUS_ID");
     }
     let child = cmd
@@ -1446,7 +1448,7 @@ mod tests {
         calls: std::cell::RefCell<Vec<&'static str>>,
         models: PathBuf,
         launch: LaunchOptions,
-        cuda: Option<Vec<u32>>,
+        cuda: CudaCards,
         /// Runs inside the VC++ check (e.g. the user pauses the job meanwhile).
         during_vc: Option<Box<dyn Fn()>>,
     }
@@ -1486,7 +1488,7 @@ mod tests {
             Ok(self.launch.clone())
         }
 
-        fn cuda_indexes(&self) -> Option<Vec<u32>> {
+        fn cuda_cards(&self) -> CudaCards {
             self.calls.borrow_mut().push("cuda");
             self.cuda.clone()
         }
@@ -1549,7 +1551,7 @@ mod tests {
                 low_vram: true,
                 ..LaunchOptions::default()
             },
-            cuda: Some(vec![0, 1]),
+            cuda: two_cards(),
             ..FakeStart::default()
         };
         let prepared = preflight(&host, &Mutex::new(ProcessState::default()), &runtime).unwrap();
@@ -1557,7 +1559,7 @@ mod tests {
         // An AMD / Intel / unmarked build never asks which NVIDIA cards there are.
         assert_eq!(host.calls(), ["vc", "python", "models", "torch", "launch"]);
         assert_eq!(prepared.launch, host.launch);
-        assert_eq!(prepared.cuda_cards, Some(Vec::new()));
+        assert_eq!(prepared.cuda_cards, CudaCards::default());
         let yaml = fs::read_to_string(prepared.root.join("ComfyUI").join("extra_model_paths.yaml"))
             .unwrap();
         assert!(yaml.contains("library-models"), "{yaml}");
@@ -1571,13 +1573,26 @@ mod tests {
         crate::comfy::paths::write_pin_marker(&root, "nvidia").unwrap();
         let host = FakeStart {
             models: root.join("models"),
-            cuda: Some(vec![1]),
+            cuda: two_cards(),
             ..FakeStart::default()
         };
         let prepared = preflight(&host, &Mutex::new(ProcessState::default()), &runtime).unwrap();
-        assert_eq!(prepared.cuda_cards, Some(vec![1]));
+        assert_eq!(prepared.cuda_cards, two_cards());
         assert_eq!(host.calls().last(), Some(&"cuda"));
+        // Nothing picked in Settings: ComfyUI runs on the primary card.
+        assert_eq!(
+            prepared.launch.args(&prepared.cuda_cards),
+            [launch::CUDA_DEVICE_ARG, "1"]
+        );
         let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Two NVIDIA cards; the one at index 1 has the most VRAM.
+    fn two_cards() -> CudaCards {
+        CudaCards {
+            indexes: vec![0, 1],
+            primary: Some(1),
+        }
     }
 
     #[test]

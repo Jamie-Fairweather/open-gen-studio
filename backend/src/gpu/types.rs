@@ -139,12 +139,24 @@ pub struct GpuAdapter {
     pub cuda_version: Option<String>,
     /// Built into the CPU (shares system memory). Setup prefers a discrete card over it.
     pub integrated: bool,
-    /// The card's `nvidia-smi` index, which is its PCI bus order: what ComfyUI's
+    /// The card's place in PCI bus order among the NVIDIA cards (from `nvidia-smi`'s
+    /// `pci.bus_id`, which is also the order `nvidia-smi` numbers them): what ComfyUI's
     /// `--cuda-device` means when ComfyUI is started with `CUDA_DEVICE_ORDER=PCI_BUS_ID`.
     /// Unset for cards `nvidia-smi` didn't list (every AMD and Intel card).
     pub cuda_index: Option<u32>,
     /// Why no ComfyUI build can run on this card; unset when one can or the name is unknown.
     pub unsupported_reason: Option<String>,
+}
+
+/// The NVIDIA cards ComfyUI's `--cuda-device` can name, from one detection.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CudaCards {
+    /// Every NVIDIA card's [`GpuAdapter::cuda_index`], in detection order. Empty when no
+    /// NVIDIA card has one (none fitted, or `nvidia-smi` didn't answer).
+    pub indexes: Vec<u32>,
+    /// The index of the primary NVIDIA card (the one with the most VRAM): the card the app's
+    /// VRAM numbers and model advice describe. `None` when it has no index.
+    pub primary: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]

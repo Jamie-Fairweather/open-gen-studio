@@ -5,6 +5,7 @@
 //! the next GPU job (`comfy::supervisor::ensure_running`).
 
 use crate::db::Db;
+use crate::gpu::CudaCards;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::path::Path;
@@ -78,8 +79,9 @@ const SETTING_CUDA_DEVICE: &str = "comfy_cuda_device";
 const SETTING_DISABLE_METADATA: &str = "comfy_disable_metadata";
 
 /// ComfyUI's flag for the one card it may use. It sets `CUDA_VISIBLE_DEVICES`, so the spawn
-/// also sets `CUDA_DEVICE_ORDER=PCI_BUS_ID` to make the number mean the card's `nvidia-smi`
-/// index (CUDA's own order puts the fastest card first).
+/// also sets `CUDA_DEVICE_ORDER=PCI_BUS_ID` to make the number mean the card's place in PCI
+/// bus order (`GpuAdapter::cuda_index`; CUDA's own order puts the fastest
+/// card first). Without the flag, ComfyUI on Windows runs on CUDA's device 0 only.
 pub const CUDA_DEVICE_ARG: &str = "--cuda-device";
 
 /// ComfyUI start-up options from Settings. The default is ComfyUI's own behaviour.
@@ -89,8 +91,8 @@ pub struct LaunchOptions {
     /// `--lowvram`: keep less of each model on the GPU at once. Slower, but lets 6-8 GB
     /// cards run models that otherwise run out of memory.
     pub low_vram: bool,
-    /// `--cuda-device`: the only NVIDIA card ComfyUI may use, by its `nvidia-smi` index
-    /// (`GpuAdapter.cudaIndex`). `None` lets ComfyUI pick.
+    /// `--cuda-device`: the only NVIDIA card ComfyUI may use, by its index
+    /// (`GpuAdapter.cudaIndex`). `None` runs on the card the app detected as primary.
     pub cuda_device: Option<u32>,
     /// `--disable-metadata`: saved PNGs don't carry the prompt and node graph, nor the record
     /// the app writes into gallery images (`gallery_record`). The gallery keeps its own copy in
@@ -136,28 +138,43 @@ impl LaunchOptions {
 
     /// The extra ComfyUI arguments for these options.
     ///
-    /// `cuda_cards` are the `nvidia-smi` indexes ComfyUI could use: empty for a build that
-    /// isn't NVIDIA, `None` when GPU detection hasn't run yet this launch. A chosen card that
-    /// isn't among them is left out (the card was removed, or the build changed), so ComfyUI
-    /// still starts on the card it would pick instead of finding no GPU at all.
-    pub fn args(&self, cuda_cards: Option<&[u32]>) -> Vec<String> {
+    /// `cuda` are the NVIDIA cards ComfyUI could use: none for a build that isn't NVIDIA. A
+    /// chosen card that isn't among them (the card was removed, or the build changed) is left
+    /// out, so ComfyUI still starts instead of finding no GPU at all. Without a usable choice,
+    /// [`automatic_cuda_device`] names the card.
+    pub fn args(&self, cuda: &CudaCards) -> Vec<String> {
         let mut args = Vec::new();
         if self.low_vram {
             args.push("--lowvram".to_string());
         }
-        if let Some(index) = self.cuda_device {
-            if cuda_cards.is_none_or(|cards| cards.contains(&index)) {
-                args.push(CUDA_DEVICE_ARG.to_string());
-                args.push(index.to_string());
-            } else {
-                log::warn!("GPU {index} chosen in Settings was not found; ComfyUI picks the GPU");
+        let device = match self.cuda_device {
+            Some(index) if cuda.indexes.contains(&index) => Some(index),
+            Some(index) => {
+                log::warn!("GPU {index} chosen in Settings was not found; using the primary GPU");
+                automatic_cuda_device(cuda)
             }
+            None => automatic_cuda_device(cuda),
+        };
+        if let Some(index) = device {
+            args.push(CUDA_DEVICE_ARG.to_string());
+            args.push(index.to_string());
         }
         if self.disable_metadata {
             args.push("--disable-metadata".to_string());
         }
         args
     }
+}
+
+/// The card ComfyUI runs on when the user hasn't picked one: the primary NVIDIA card, the one
+/// the app's VRAM numbers and model advice describe. Only named with two or more NVIDIA
+/// cards, since ComfyUI on Windows otherwise takes CUDA's fastest-first device 0, which can be
+/// another card. With one card (or none) ComfyUI starts as it always has.
+fn automatic_cuda_device(cuda: &CudaCards) -> Option<u32> {
+    if cuda.indexes.len() < 2 {
+        return None;
+    }
+    cuda.primary.filter(|index| cuda.indexes.contains(index))
 }
 
 /// The launch options Settings shows: the saved ones, and the ones the running ComfyUI started
@@ -201,6 +218,7 @@ fn flag_value(on: bool) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gpu::{GpuAdapter, GpuVendor};
 
     fn temp_db() -> (Db, std::path::PathBuf) {
         let nanos = std::time::SystemTime::now()
@@ -273,38 +291,124 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The NVIDIA cards a detection finds on a PC with `adapters`
+    /// (vendor, name, VRAM in MiB, CUDA index).
+    fn cards(adapters: &[(GpuVendor, &str, u32, Option<u32>)]) -> CudaCards {
+        let adapters: Vec<GpuAdapter> = adapters
+            .iter()
+            .map(|&(vendor, name, mib, cuda_index)| GpuAdapter {
+                vendor,
+                name: name.into(),
+                memory_total: Some(format!("{mib} MiB")),
+                driver_version: None,
+                compute_cap: None,
+                cuda_version: None,
+                integrated: false,
+                cuda_index,
+                unsupported_reason: None,
+            })
+            .collect();
+        crate::gpu::cuda_cards(&adapters)
+    }
+
+    const NVIDIA: GpuVendor = GpuVendor::Nvidia;
+
     #[test]
     fn defaults_add_no_arguments() {
-        assert!(LaunchOptions::default().args(None).is_empty());
+        assert!(LaunchOptions::default()
+            .args(&CudaCards::default())
+            .is_empty());
     }
 
     #[test]
-    fn each_option_becomes_its_comfy_flag() {
+    fn one_nvidia_card_starts_comfy_as_before() {
+        let one = cards(&[(NVIDIA, "RTX 4090", 24564, Some(0))]);
+        assert!(LaunchOptions::default().args(&one).is_empty());
+    }
+
+    #[test]
+    fn two_nvidia_cards_run_on_the_one_the_app_describes() {
+        // The smaller card is first on the bus. CUDA's fastest-first order could put either
+        // first, so the app names the card its VRAM advice is about.
+        let two = cards(&[
+            (NVIDIA, "RTX 3060", 12288, Some(0)),
+            (NVIDIA, "RTX 4090", 24564, Some(1)),
+        ]);
+        assert_eq!(LaunchOptions::default().args(&two), ["--cuda-device", "1"]);
+        // The primary card on bus 0 is named too: ComfyUI's own pick may not be it.
+        let first = cards(&[
+            (NVIDIA, "RTX 4090", 24564, Some(0)),
+            (NVIDIA, "RTX 3060", 12288, Some(1)),
+        ]);
+        assert_eq!(
+            LaunchOptions::default().args(&first),
+            ["--cuda-device", "0"]
+        );
+    }
+
+    #[test]
+    fn an_amd_and_nvidia_mix_follows_the_nvidia_cards_only() {
+        // One NVIDIA card next to a bigger AMD card: ComfyUI's only CUDA device, no flag.
+        let mix = cards(&[
+            (GpuVendor::Amd, "Radeon RX 7900 XTX", 24560, None),
+            (NVIDIA, "RTX 4070", 12282, Some(0)),
+        ]);
+        assert!(LaunchOptions::default().args(&mix).is_empty());
+        // Two NVIDIA cards and a bigger AMD card: the bigger NVIDIA card.
+        let mix = cards(&[
+            (GpuVendor::Amd, "Radeon RX 7900 XTX", 24560, None),
+            (NVIDIA, "RTX 4080", 16376, Some(0)),
+            (NVIDIA, "RTX 4070", 12282, Some(1)),
+        ]);
+        assert_eq!(LaunchOptions::default().args(&mix), ["--cuda-device", "0"]);
+        // An AMD / Intel build (no CUDA cards to name) never gets the flag.
+        assert!(LaunchOptions::default()
+            .args(&CudaCards::default())
+            .is_empty());
+    }
+
+    #[test]
+    fn the_card_picked_in_settings_wins() {
+        let two = cards(&[
+            (NVIDIA, "RTX 3060", 12288, Some(0)),
+            (NVIDIA, "RTX 4090", 24564, Some(1)),
+        ]);
         let options = LaunchOptions {
             low_vram: true,
-            cuda_device: Some(1),
+            cuda_device: Some(0),
             disable_metadata: true,
         };
         assert_eq!(
-            options.args(Some(&[0, 1])),
-            vec!["--lowvram", "--cuda-device", "1", "--disable-metadata"]
-        );
-        // Detection hasn't run yet: trust the saved card.
-        assert_eq!(
-            options.args(None),
-            vec!["--lowvram", "--cuda-device", "1", "--disable-metadata"]
+            options.args(&two),
+            vec!["--lowvram", "--cuda-device", "0", "--disable-metadata"]
         );
     }
 
     #[test]
-    fn a_card_that_is_not_there_is_left_out() {
+    fn a_picked_card_that_is_not_there_falls_back_to_the_primary_one() {
         let options = LaunchOptions {
             cuda_device: Some(2),
             ..LaunchOptions::default()
         };
-        assert!(options.args(Some(&[0, 1])).is_empty());
+        let two = cards(&[
+            (NVIDIA, "RTX 3060", 12288, Some(0)),
+            (NVIDIA, "RTX 4090", 24564, Some(1)),
+        ]);
+        assert_eq!(options.args(&two), ["--cuda-device", "1"]);
+        let one = cards(&[(NVIDIA, "RTX 4090", 24564, Some(0))]);
+        assert!(options.args(&one).is_empty());
         // Not an NVIDIA build: no CUDA card to pick.
-        assert!(options.args(Some(&[])).is_empty());
+        assert!(options.args(&CudaCards::default()).is_empty());
+    }
+
+    #[test]
+    fn a_primary_card_without_an_index_is_not_named() {
+        // nvidia-smi missed the biggest card: naming another one would be a guess.
+        let partial = CudaCards {
+            indexes: vec![0, 1],
+            primary: None,
+        };
+        assert!(LaunchOptions::default().args(&partial).is_empty());
     }
 
     #[test]

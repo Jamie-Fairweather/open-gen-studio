@@ -29,7 +29,8 @@ function cudaDeviceItems(
   saved: number | null
 ): CudaDeviceItem[] {
   const items: CudaDeviceItem[] = [
-    { value: null, label: "Automatic (ComfyUI picks)" },
+    // The host runs ComfyUI on the NVIDIA card with the most VRAM, the one its advice is about.
+    { value: null, label: "Automatic (the card with the most VRAM)" },
     ...cards.map((card) => ({
       value: card.cudaIndex,
       label: `GPU ${card.cudaIndex}: ${card.name}`,

@@ -13,7 +13,7 @@ use tauri::{AppHandle, Manager};
 use crate::comfy;
 use crate::commands::AppState;
 use crate::db::{self, Db, ModelAsset};
-use crate::model_assets::file_identity;
+use crate::model_assets::{file_identity, KnownFile};
 
 use super::catalog::{rel_path, CATALOG};
 use super::types::UpscaleKind;
@@ -54,6 +54,21 @@ fn try_move(app: &AppHandle) -> Result<(), String> {
 struct Moved {
     old_key: String,
     row: ModelAsset,
+}
+
+/// Each SUPIR download where older versions put it, for the install ledger's one-time
+/// back-fill (`model_assets::backfill_once`, which runs just before the move). A library
+/// from before the ledger then records them there, so they move instead of SUPIR
+/// downloading again.
+pub(crate) fn old_supir_files() -> Vec<KnownFile> {
+    CATALOG
+        .iter()
+        .filter(|e| e.kind == UpscaleKind::Supir)
+        .map(|e| KnownFile {
+            rel: Path::new(OLD_SUPIR_DIR).join(e.filename),
+            url: e.url.into(),
+        })
+        .collect()
 }
 
 /// Each SUPIR catalog file: where older versions put it, and where it goes now.
@@ -203,6 +218,31 @@ mod tests {
 
         // Run again: nothing left to do.
         assert!(move_files(&root, &t.db.list_model_assets().unwrap()).is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_library_from_before_the_ledger_records_old_supir_weights_so_they_move() {
+        // The back-fill reads a real safetensors header, so the file must be one.
+        let header = br#"{"a":{"dtype":"F32","shape":[1],"data_offsets":[0,4]}}"#;
+        let mut weights = (header.len() as u64).to_le_bytes().to_vec();
+        weights.extend_from_slice(header);
+        weights.extend_from_slice(&[0u8; 4]);
+        let root = temp_root("supir-move-backfill");
+        put(&root, &format!("checkpoints/{V0Q}"), &weights);
+
+        let rows = crate::model_assets::backfill_assets(&root, &old_supir_files(), |_| None);
+        assert_eq!(
+            rows.iter().map(|r| r.rel_path.as_str()).collect::<Vec<_>>(),
+            [format!("checkpoints/{V0Q}")]
+        );
+        let moved = move_files(&root, &rows);
+        assert_eq!(moved.len(), 1);
+        assert_eq!(moved[0].row.rel_path, format!("model_patches/{V0Q}"));
+        assert_eq!(
+            fs::read(root.join("model_patches").join(V0Q)).unwrap(),
+            weights
+        );
         let _ = fs::remove_dir_all(&root);
     }
 

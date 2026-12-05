@@ -252,6 +252,45 @@ describe("creator-arches", () => {
     )
   })
 
+  it("offers MOSS-Image, ERNIE-Image and Qwen Image 2.1 with their template settings", () => {
+    const arch = (key: string) => ARCHES.find((a) => a.key === key)!
+    expect(arch("moss-image")).toMatchObject({
+      label: "MOSS-Image",
+      sampler: "er_sde",
+      scheduler: "simple",
+      capabilities: { negative: true, loras: true },
+      tuning: { clipType: "moss_image", skipLayers: "22" },
+    })
+    expect(arch("moss-image").defaults).toMatchObject({ steps: 25, cfg: 2.5 })
+    expect(arch("ernie-image")).toMatchObject({
+      label: "ERNIE-Image",
+      tuning: { clipType: "flux2", weightDtype: "default" },
+    })
+    expect(arch("ernie-image").defaults).toMatchObject({ steps: 8, cfg: 1 })
+    // ERNIE-Image reads the Flux.2 VAE file Flux.2 [klein] and Ideogram 4 download.
+    const vae = (key: string) =>
+      arch(key).slots.find((s) => s.role === "vae")!.defaultUrl
+    expect(vae("ernie-image")).toBe(vae("flux2:klein"))
+    expect(vae("ernie-image")).toBe(vae("ideogram4"))
+  })
+
+  it("labels Qwen Image 2.1 research only wherever the arch is picked", () => {
+    // Qwen Research License: non-commercial.
+    const qwen21 = ARCHES.find((a) => a.key === "qwen-image-2.1")!
+    expect(qwen21.label).toBe("Qwen Image 2.1 (research only)")
+    expect(qwen21.hint).toMatch(/non-commercial use only/)
+    expect(qwen21.modelsHint).toMatch(/Qwen Research License/)
+    expect(ARCH_ITEMS.find((i) => i.value === "qwen-image-2.1")?.label).toBe(
+      "Qwen Image 2.1 (research only)"
+    )
+    expect(qwen21.defaults).toMatchObject({ steps: 25, cfg: 1 })
+    expect(qwen21.tuning).toMatchObject({
+      clipType: "qwen_image",
+      cacheDevice: "auto",
+      cacheDtype: "default",
+    })
+  })
+
   it("prefills Hugging Face links that name a commit, not a branch", () => {
     // A branch link (`resolve/main`) serves whatever was uploaded last; the Official
     // Blueprints pin commits, and the defaults must match them (see the test above).

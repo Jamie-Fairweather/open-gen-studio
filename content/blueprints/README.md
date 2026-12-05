@@ -8,24 +8,28 @@ Shipped vs candidate arches: [`docs/contributing/architecture-catalog.md`](../..
 
 ### Packs today
 
-| Blueprint id           | `arch`       | Notes                                        |
-| ---------------------- | ------------ | -------------------------------------------- |
-| `z-image-turbo`        | `z-image`    | Official turbo pack                          |
-| `z-image-base`         | `z-image`    | Non-distilled base (quality / LoRA training) |
-| `krea2-turbo`          | `krea2`      | Official turbo pack                          |
-| `krea2-raw`            | `krea2`      | Undistilled RAW (train LoRAs here)           |
-| `flux-dev`             | `flux`       | Flux.1 Dev                                   |
-| `flux2-dev`            | `flux2`      | FP8 mixed, small-decoder VAE                 |
-| `flux2-klein-4b`       | `flux2`      | Apache, 4-step, edits; Z-Image's TE, no LoRA |
-| `flux3-image-klein`    | `flux3`      | 16-step, edits; own VAE name; US$5M cap      |
-| `ideogram4`            | `ideogram4`  | Dual UNET                                    |
-| `sdxl-base`            | `sdxl`       | RealVisXL V5.0 (photoreal, VAE built in)     |
-| `animagine-xl-4`       | `sdxl`       | Anime, Danbooru tags, OpenRAIL++             |
-| `pony-v6`              | `pony`       | Clip skip 2                                  |
-| `qwen-image`           | `qwen-image` | Qwen-Image-2512, text-in-image               |
-| `qwen-image-2512-fast` | `qwen-image` | 2512 + Lightning merged, 4-step, CFG 1       |
-| `qwen-image-edit-2511` | `qwen-image` | Edit only (`flowType` edit); 2512's TE + VAE |
-| `chroma`               | `chroma`     | Chroma1-HD (fp8), real negatives             |
+| Blueprint id           | `arch`           | Notes                                        |
+| ---------------------- | ---------------- | -------------------------------------------- |
+| `z-image-turbo`        | `z-image`        | Official turbo pack                          |
+| `z-image-base`         | `z-image`        | Non-distilled base (quality / LoRA training) |
+| `krea2-turbo`          | `krea2`          | Official turbo pack                          |
+| `krea2-raw`            | `krea2`          | Undistilled RAW (train LoRAs here)           |
+| `flux-dev`             | `flux`           | Flux.1 Dev                                   |
+| `flux2-dev`            | `flux2`          | FP8 mixed, small-decoder VAE                 |
+| `flux2-klein-4b`       | `flux2`          | Apache, 4-step, edits; Z-Image's TE, no LoRA |
+| `flux3-image-klein`    | `flux3`          | 16-step, edits; own VAE name; US$5M cap      |
+| `ideogram4`            | `ideogram4`      | Dual UNET                                    |
+| `sdxl-base`            | `sdxl`           | RealVisXL V5.0 (photoreal, VAE built in)     |
+| `animagine-xl-4`       | `sdxl`           | Anime, Danbooru tags, OpenRAIL++             |
+| `pony-v6`              | `pony`           | Clip skip 2                                  |
+| `qwen-image`           | `qwen-image`     | Qwen-Image-2512, text-in-image               |
+| `qwen-image-2512-fast` | `qwen-image`     | 2512 + Lightning merged, 4-step, CFG 1       |
+| `qwen-image-edit-2511` | `qwen-image`     | Edit only (`flowType` edit); 2512's TE + VAE |
+| `chroma`               | `chroma`         | Chroma1-HD (fp8), real negatives             |
+| `moss-image`           | `moss-image`     | Prompt Tools 9B's encoder, skip-layer CFG    |
+| `ernie-image`          | `ernie-image`    | 20-step, real negatives; 24 GB, Flux.2 VAE   |
+| `ernie-image-turbo`    | `ernie-image`    | 8-step, CFG 1; 24 GB, Flux.2 VAE             |
+| `qwen-image-2-1`       | `qwen-image-2.1` | Research only (non-commercial license)       |
 
 Retired: `qwen-image-distill`, `sd15`, `sd35-large`, `sd35-large-turbo`, `flux-schnell` and `noobai-vpred` (its license bans commercial use of the model and of its images; Animagine XL 4.0 replaced it). Their arches (and Flux.1's `fluxVariant: "schnell"`) still work for Blueprints made in the Creator (`illustrious` for users' own Illustrious and NoobAI v-pred checkpoints) and for the SD 1.5 / SD 3.5 ControlNets. Their downloads show in Settings → Storage as unused model files, except files another Blueprint still uses, and gallery images made with them keep their settings.
 
@@ -150,7 +154,7 @@ A model can offer smaller copies of its file that some cards run well: int8 on N
 
 When the manifest is loaded, the app picks one file per model for this PC (`backend/src/blueprints/choice.rs`): the most demanding file the GPU ComfyUI runs on handles (the GPU vendor saved in Settings, else the one detected), then down to the standard file. A file already installed for the model wins over downloading another, so an update that adds alternatives never re-downloads an installed Blueprint. Settings → "Smaller model files for my GPU" (`smaller_model_files`, on by default) turns the alternatives off. Install, readiness, sizes, generate and Uninstall all see the picked file; Uninstall also removes an alternative an earlier pick downloaded. `bun scripts/pin-hashes.mjs` pins alternatives like any other file, and `cargo test` checks them with the rest (`a_shared_file_has_one_url_and_one_hash` included).
 
-Shipped today: Z-Image Turbo and Base (int8 model, `qwen_3_4b_fp8_mixed` encoder; nvfp4 model for Turbo and `qwen_3_4b_fp4_mixed` encoder on RTX 50), Flux.2 Dev (`mistral_3_small_flux2_fp4_mixed` encoder on RTX 50) and FLUX 3 Image Klein (int8 model and encoder; nvfp4 model on RTX 50).
+Shipped today: Z-Image Turbo and Base (int8 model, `qwen_3_4b_fp8_mixed` encoder; nvfp4 model for Turbo and `qwen_3_4b_fp4_mixed` encoder on RTX 50), Flux.2 Dev (`mistral_3_small_flux2_fp4_mixed` encoder on RTX 50), FLUX 3 Image Klein (int8 model and encoder; nvfp4 model on RTX 50), MOSS-Image (int8 model and the Prompt Tools 9B int8 encoder) and Qwen Image 2.1 (int8 model and encoder).
 
 ### Safety checks (every Official Blueprint)
 
@@ -171,20 +175,23 @@ Each model with a `url` pins the SHA-256 of the file it downloads. The app check
 
 ### Supported `arch` (v1)
 
-| `arch`          | Loaders                                                                                                                                                       | Negative                                    |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| `z-image`       | UNET + text encoder + VAE (+ AuraFlow)                                                                                                                        | when `capabilities.negative` and CFG &gt; 1 |
-| `krea2`         | UNET + text encoder (`CLIPLoader` type `krea2`) + VAE + EmptyLatentImage                                                                                      | no                                          |
-| `flux`          | UNET + DualCLIP (`t5` + `clip_l`) + VAE (+ FluxGuidance / ModelSamplingFlux; neither with `fluxVariant: "schnell"`)                                           | no (use Guidance)                           |
-| `flux2`         | UNET + CLIP (`clip`) + VAE (+ FluxGuidance / EmptyFlux2LatentImage / Flux2Scheduler; CFGGuider at CFG 1 instead of FluxGuidance with `flux2Variant: "klein"`) | no (use Guidance)                           |
-| `flux3`         | UNET + text encoder (`CLIPLoader` type `flux3`) + VAE + EmptyFlux2LatentImage + KSampler                                                                      | when `capabilities.negative` and CFG &gt; 1 |
-| `ideogram4`     | Dual UNET (`unet` + `unet_uncond`) + CLIP (`ideogram4`) + VAE (+ CFGOverride / DualModelGuider / Ideogram4Scheduler)                                          | no                                          |
-| `sdxl` / `sd15` | Checkpoint (+ optional VAE)                                                                                                                                   | when `capabilities.negative` and CFG &gt; 1 |
-| `pony`          | Checkpoint (+ optional VAE) + `CLIPSetLastLayer` (−2)                                                                                                         | when `capabilities.negative` and CFG &gt; 1 |
-| `illustrious`   | Checkpoint + clip skip (−2) + `ModelSamplingDiscrete` (v_prediction / zsnr)                                                                                   | when `capabilities.negative` and CFG &gt; 1 |
-| `qwen-image`    | UNET + CLIP (`qwen_image`) + VAE + EmptySD3Latent + AuraFlow                                                                                                  | when `capabilities.negative` and CFG &gt; 1 |
-| `sd3.5`         | Checkpoint + TripleCLIP (`clip_l` / `clip_g` / `t5`) + EmptySD3Latent + ModelSamplingSD3                                                                      | when `capabilities.negative` and CFG &gt; 1 |
-| `chroma`        | UNET + CLIP (`chroma`) + `T5TokenizerOptions` (0, 0) + Flux VAE + EmptySD3Latent + AuraFlow                                                                   | when `capabilities.negative` and CFG &gt; 1 |
+| `arch`           | Loaders                                                                                                                                                       | Negative                                    |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `z-image`        | UNET + text encoder + VAE (+ AuraFlow)                                                                                                                        | when `capabilities.negative` and CFG &gt; 1 |
+| `krea2`          | UNET + text encoder (`CLIPLoader` type `krea2`) + VAE + EmptyLatentImage                                                                                      | no                                          |
+| `flux`           | UNET + DualCLIP (`t5` + `clip_l`) + VAE (+ FluxGuidance / ModelSamplingFlux; neither with `fluxVariant: "schnell"`)                                           | no (use Guidance)                           |
+| `flux2`          | UNET + CLIP (`clip`) + VAE (+ FluxGuidance / EmptyFlux2LatentImage / Flux2Scheduler; CFGGuider at CFG 1 instead of FluxGuidance with `flux2Variant: "klein"`) | no (use Guidance)                           |
+| `flux3`          | UNET + text encoder (`CLIPLoader` type `flux3`) + VAE + EmptyFlux2LatentImage + KSampler                                                                      | when `capabilities.negative` and CFG &gt; 1 |
+| `ideogram4`      | Dual UNET (`unet` + `unet_uncond`) + CLIP (`ideogram4`) + VAE (+ CFGOverride / DualModelGuider / Ideogram4Scheduler)                                          | no                                          |
+| `sdxl` / `sd15`  | Checkpoint (+ optional VAE)                                                                                                                                   | when `capabilities.negative` and CFG &gt; 1 |
+| `pony`           | Checkpoint (+ optional VAE) + `CLIPSetLastLayer` (−2)                                                                                                         | when `capabilities.negative` and CFG &gt; 1 |
+| `illustrious`    | Checkpoint + clip skip (−2) + `ModelSamplingDiscrete` (v_prediction / zsnr)                                                                                   | when `capabilities.negative` and CFG &gt; 1 |
+| `qwen-image`     | UNET + CLIP (`qwen_image`) + VAE + EmptySD3Latent + AuraFlow                                                                                                  | when `capabilities.negative` and CFG &gt; 1 |
+| `sd3.5`          | Checkpoint + TripleCLIP (`clip_l` / `clip_g` / `t5`) + EmptySD3Latent + ModelSamplingSD3                                                                      | when `capabilities.negative` and CFG &gt; 1 |
+| `chroma`         | UNET + CLIP (`chroma`) + `T5TokenizerOptions` (0, 0) + Flux VAE + EmptySD3Latent + AuraFlow                                                                   | when `capabilities.negative` and CFG &gt; 1 |
+| `moss-image`     | UNET + `SkipLayerGuidanceDiTSimple` + CLIP (`moss_image`) + VAE + EmptyFlux2LatentImage + KSampler                                                            | when `capabilities.negative` and CFG &gt; 1 |
+| `ernie-image`    | UNET + CLIP (`flux2`) + Flux.2 VAE + EmptyFlux2LatentImage + KSampler                                                                                         | when `capabilities.negative` and CFG &gt; 1 |
+| `qwen-image-2.1` | UNET + `QwenImage21Cache` + CLIP (`qwen_image`) + `TextEncodeQwenImage21` + VAE + EmptyLatentImage + KSampler                                                 | when `capabilities.negative` and CFG &gt; 1 |
 
 ### Model `role`
 
@@ -235,6 +242,12 @@ A Flux.1 Schnell Blueprint (no Official one ships; FLUX.2 [klein] 4B replaced it
 Flux.2 [klein] 4B sets `"flux2Variant": "klein"`: it has no guidance input either, so the graph samples through a `CFGGuider` at CFG 1 (against the zeroed prompt) in place of `FluxGuidance` and `BasicGuider`, in 4 steps, and the Studio shows no Guidance control. It reads Z-Image's Qwen 3 4B text encoder (same file, same URL and hash) with the full Flux.2 VAE Ideogram 4 also uses, so with Z-Image installed it downloads only its own 4 GB model and the 0.34 GB VAE. Flux.2 Dev's LoRAs don't fit it, so it sets `capabilities.loras: false`.
 
 FLUX 3 Image Klein downloads from Black Forest Labs' [flux-3-image-klein-comfy](https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy) repo, which is gated with automatic approval: every file has an `acceptance` (checked on its `NOTICE.md`), so the install asks for a Hugging Face token and the license once, with no wait. It samples as the official `image_flux3_klein_distilled_t2i` template does (KSampler 16 steps, CFG 1, euler / simple, `EmptyFlux2LatentImage`), without the template's prompt upsampler (Prompt Tools does that), and edits with `ReferenceMultiLatent` like `image_flux3_klein_distilled_image_edit`. The standard files are bf16 (11.1 GB model, 8.9 GB text encoder); NVIDIA RTX 20-series and newer get the template's int8 model and encoder (about 11 GB in all with the VAE), RTX 50 the nvfp4 model. Upstream names its VAE `vae/flux2-vae.safetensors`, but those bytes are not the Flux.2 VAE Flux.2 [klein] and Ideogram 4 save under that name, so it is saved as `flux3-vae.safetensors` (and its bf16 encoder, whose upstream name Krea 2's different bf16 file also has, as `qwen3vl_4b_flux3_bf16.safetensors`); a Creator FLUX 3 Blueprint gets the same names from the profile's `defaultFilename`.
+
+MOSS-Image downloads Comfy-Org's [MOSS-Image](https://huggingface.co/Comfy-Org/MOSS-Image) repackage of OpenMOSS's SFT model and samples as the official `image_moss_image_t2i` template does: KSampler 25 steps, CFG 2.5, er_sde / simple, from `EmptyFlux2LatentImage`, with `SkipLayerGuidanceDiTSimple` (single layer "22", the first half of the schedule) thinning the negative pass, and the template's negative. The template's prompt rewriter and layout nodes are left off (Prompt Tools does that job). Its text encoder is Qwen3.5 9B from Comfy-Org/Qwen3.5 at the commit Prompt Tools pins: NVIDIA RTX 20-series and newer get the int8 file, the very file (link and hash) the Prompt Tools 9B downloads, so with Prompt Tools installed there is no second 9.75 GB download and Uninstall keeps it while either needs it; other cards get bf16. The VAE is the template's small-decoder `flux2-vae_small.safetensors` (not Black Forest Labs' small-decoder file, which has other bytes).
+
+ERNIE-Image and ERNIE-Image Turbo download Comfy-Org's [ERNIE-Image](https://huggingface.co/Comfy-Org/ERNIE-Image) files (bf16 only, 16 GB each, with the 7.7 GB Ministral 3 3B encoder) and read the Flux.2 VAE Flux.2 [klein] and Ideogram 4 use (same link and hash; ERNIE's own copy has the same bytes). They sample as the `image_ernie_image` and `image_ernie_image_turbo` templates do: base 20 steps at CFG 4 with an encoded negative (the card says 50 steps), Turbo 8 steps at CFG 1 against the zeroed prompt. The model card asks for 24 GB of VRAM, so both set `minimumVramGb: 24`. The prompt enhancer is left off.
+
+Qwen Image 2.1 is for research and non-commercial use only (Qwen Research License), and its name, description and license badge say so. It downloads Comfy-Org's [Qwen-Image-2.1](https://huggingface.co/Comfy-Org/Qwen-Image-2.1) repackage and samples as the `image_qwen_image_2_1_t2i` template does: `QwenImage21Cache` (auto, default) on the model, `TextEncodeQwenImage21` (prompt and negative in one node) with the Qwen3-VL 8B encoder, `EmptyLatentImage`, KSampler 25 steps, CFG 1, euler / simple, and its own 64-channel VAE, which decodes RGBA. RTX 20-series and newer get the template's int8 model and encoder, other cards bf16. The prompt rewriters (Qwen3.5 PE models) are left out: they are non-commercial too. Turbo is not shipped yet: its template samples a fixed 8-step `ManualSigmas` schedule, which the shared Vary, inpaint and Ultimate SD Upscale code can't split.
 
 Qwen Image 2512 Fast downloads [lightx2v/Qwen-Image-2512-Lightning](https://huggingface.co/lightx2v/Qwen-Image-2512-Lightning)'s merged file (`qwen_image_2512_fp8_e4m3fn_scaled_comfyui_4steps_v1.0.safetensors`, Qwen-Image-2512 with the 4-step Lightning LoRA baked in): a Blueprint can't bundle a LoRA (no model `role` loads one), so the merged file is the only way without code. It samples as Lightning's ComfyUI workflow does: 4 steps, CFG 1, euler / simple, AuraFlow shift 3. At CFG 1 a negative does nothing, so it sets `capabilities.negative: false`. It shares Qwen Image 2512's text encoder and VAE (same files, URLs and hashes).
 

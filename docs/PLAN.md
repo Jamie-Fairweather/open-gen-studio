@@ -166,9 +166,9 @@ Blueprint
 
 Every shipped Official Blueprint is compiled in Rust tests (`backend/src/recipe/shipped_tests.rs`).
 
-Supported arches: `z-image`, `krea2`, `flux`, `flux2`, `flux3`, `ideogram4`, `sdxl`, `sd15`, `pony`, `qwen-image`, `illustrious`, `sd3.5`, `chroma` - see [`architecture-catalog.md`](./contributing/architecture-catalog.md), [`content/blueprints/README.md`](../content/blueprints/README.md), and [`adding-model-architectures.md`](./contributing/adding-model-architectures.md).
+Supported arches: `z-image`, `krea2`, `flux`, `flux2`, `flux3`, `ideogram4`, `sdxl`, `sd15`, `pony`, `qwen-image`, `illustrious`, `sd3.5`, `chroma`, `moss-image`, `ernie-image`, `qwen-image-2.1` - see [`architecture-catalog.md`](./contributing/architecture-catalog.md), [`content/blueprints/README.md`](../content/blueprints/README.md), and [`adding-model-architectures.md`](./contributing/adding-model-architectures.md).
 
-Official packs today: `z-image-turbo`, `z-image-base`, `krea2-turbo`, `krea2-raw`, `ideogram4`, `pony-v6`, `flux-dev`, `flux2-dev`, `flux2-klein-4b`, `flux3-image-klein`, `sdxl-base`, `animagine-xl-4`, `qwen-image`, `qwen-image-2512-fast`, `qwen-image-edit-2511`, `chroma`.
+Official packs today: `z-image-turbo`, `z-image-base`, `krea2-turbo`, `krea2-raw`, `ideogram4`, `pony-v6`, `flux-dev`, `flux2-dev`, `flux2-klein-4b`, `flux3-image-klein`, `sdxl-base`, `animagine-xl-4`, `qwen-image`, `qwen-image-2512-fast`, `qwen-image-edit-2511`, `chroma`, `moss-image`, `ernie-image`, `ernie-image-turbo`, `qwen-image-2-1`.
 
 ### Models (download)
 

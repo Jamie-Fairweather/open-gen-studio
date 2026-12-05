@@ -14,21 +14,24 @@ Legend: ✅ supported · ☐ candidate · — covered by an existing arch (no se
 
 ## Supported today
 
-|     | `arch` id     | Compiler / notes                                                            | Official blueprint                                           |
-| --- | ------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| ✅  | `z-image`     | `arch/z_image.rs`                                                           | `z-image-turbo`, `z-image-base`                              |
-| ✅  | `krea2`       | `arch/krea2.rs`                                                             | `krea2-turbo`, `krea2-raw`                                   |
-| ✅  | `flux`        | `arch/flux.rs` (DualCLIP, guidance; Schnell variant: no guidance)           | `flux-dev`                                                   |
-| ✅  | `flux2`       | `arch/flux2.rs` (custom sampling / guider USDU; klein variant: CFGGuider 1) | `flux2-dev`, `flux2-klein-4b`                                |
-| ✅  | `flux3`       | `arch/flux3.rs` (KSampler; edit: ReferenceMultiLatent)                      | `flux3-image-klein`                                          |
-| ✅  | `ideogram4`   | `arch/ideogram4.rs`                                                         | `ideogram4`                                                  |
-| ✅  | `sdxl`        | shared `arch/checkpoint.rs`                                                 | `sdxl-base`, `animagine-xl-4`                                |
-| ✅  | `sd15`        | shared `arch/checkpoint.rs`                                                 | none (user checkpoints, ControlNets)                         |
-| ✅  | `pony`        | `checkpoint.rs` + `CLIPSetLastLayer` (−2)                                   | `pony-v6`                                                    |
-| ✅  | `qwen-image`  | `arch/qwen_image.rs` (AuraFlow + EmptySD3; edit: QwenImageEditPlus)         | `qwen-image`, `qwen-image-2512-fast`, `qwen-image-edit-2511` |
-| ✅  | `illustrious` | `checkpoint.rs` + clip skip + `ModelSamplingDiscrete` (v-pred)              | none (user checkpoints)                                      |
-| ✅  | `sd3.5`       | `arch/sd35.rs` (TripleCLIP + ModelSamplingSD3)                              | none (user checkpoints, ControlNets)                         |
-| ✅  | `chroma`      | `arch/chroma.rs` (CLIP type chroma + AuraFlow)                              | `chroma`                                                     |
+|     | `arch` id        | Compiler / notes                                                            | Official blueprint                                           |
+| --- | ---------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| ✅  | `z-image`        | `arch/z_image.rs`                                                           | `z-image-turbo`, `z-image-base`                              |
+| ✅  | `krea2`          | `arch/krea2.rs`                                                             | `krea2-turbo`, `krea2-raw`                                   |
+| ✅  | `flux`           | `arch/flux.rs` (DualCLIP, guidance; Schnell variant: no guidance)           | `flux-dev`                                                   |
+| ✅  | `flux2`          | `arch/flux2.rs` (custom sampling / guider USDU; klein variant: CFGGuider 1) | `flux2-dev`, `flux2-klein-4b`                                |
+| ✅  | `flux3`          | `arch/flux3.rs` (KSampler; edit: ReferenceMultiLatent)                      | `flux3-image-klein`                                          |
+| ✅  | `ideogram4`      | `arch/ideogram4.rs`                                                         | `ideogram4`                                                  |
+| ✅  | `sdxl`           | shared `arch/checkpoint.rs`                                                 | `sdxl-base`, `animagine-xl-4`                                |
+| ✅  | `sd15`           | shared `arch/checkpoint.rs`                                                 | none (user checkpoints, ControlNets)                         |
+| ✅  | `pony`           | `checkpoint.rs` + `CLIPSetLastLayer` (−2)                                   | `pony-v6`                                                    |
+| ✅  | `qwen-image`     | `arch/qwen_image.rs` (AuraFlow + EmptySD3; edit: QwenImageEditPlus)         | `qwen-image`, `qwen-image-2512-fast`, `qwen-image-edit-2511` |
+| ✅  | `illustrious`    | `checkpoint.rs` + clip skip + `ModelSamplingDiscrete` (v-pred)              | none (user checkpoints)                                      |
+| ✅  | `sd3.5`          | `arch/sd35.rs` (TripleCLIP + ModelSamplingSD3)                              | none (user checkpoints, ControlNets)                         |
+| ✅  | `chroma`         | `arch/chroma.rs` (CLIP type chroma + AuraFlow)                              | `chroma`                                                     |
+| ✅  | `moss-image`     | `arch/moss_image.rs` (KSampler + SkipLayerGuidanceDiTSimple)                | `moss-image`                                                 |
+| ✅  | `ernie-image`    | `arch/ernie_image.rs` (KSampler, CLIP type flux2, Flux.2 VAE)               | `ernie-image`, `ernie-image-turbo`                           |
+| ✅  | `qwen-image-2.1` | `arch/qwen_image21.rs` (QwenImage21Cache + TextEncodeQwenImage21)           | `qwen-image-2-1` (research only)                             |
 
 `sd15`, `sd3.5`, `illustrious` and Flux.1's Schnell variant (`fluxVariant: "schnell"`) no longer have an Official Blueprint (Stability has nothing newer coming; FLUX.2 [klein] 4B replaced Schnell; NoobAI's license bans commercial use of its images, so Animagine XL 4.0 on `sdxl` replaced it), but they stay supported: the SD 1.5 and SD 3.5 ControlNets and the SD 1.5 IP-Adapter need them, and so do Blueprints users make in the Creator (users' own Illustrious and NoobAI v-pred checkpoints run on `illustrious`). The Rust graph tests cover them through user-made test Blueprints in `backend/src/recipe/test_blueprints/`.
 

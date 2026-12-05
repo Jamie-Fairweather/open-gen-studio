@@ -4058,6 +4058,248 @@ fn flux3_offers_int8_and_nvfp4_to_nvidia_and_keeps_bf16_elsewhere() {
     }
 }
 
+#[test]
+fn moss_image_samples_like_the_official_template() {
+    // Comfy-Org/workflow_templates `templates/image_moss_image_t2i.json`, the "Text to Image
+    // (MOSS-Image)" subgraph: UNETLoader (the SFT model), CLIPLoader type moss_image,
+    // VAELoader (flux2-vae_small), UNET -> SkipLayerGuidanceDiTSimple (single layer "22",
+    // 0 to 0.5) -> KSampler 25 steps, CFG 2.5, er_sde / simple, from EmptyFlux2LatentImage
+    // 1024 x 1024, with the template's negative. Its prompt rewriter (TextGenerateV2) and
+    // layout nodes are left off: the prompt goes in as written.
+    let manifest = load("moss-image");
+    let negative = synthetic_controls(&manifest)
+        .into_iter()
+        .find(|c| c.id == "negative")
+        .and_then(|c| c.default)
+        .expect("MOSS-Image shows the negative box");
+    assert_eq!(
+        negative,
+        json!("nsfw, worst quality, bad anatomy, watermark, jpeg artifact")
+    );
+    let mut values = ui_values(&manifest);
+    values.insert("negative".into(), negative.clone());
+    let graph = compile_ok("moss-image", &manifest, &values);
+    assert_eq!(
+        graph["1"]["inputs"]["unet_name"],
+        "moss_image_sft_bf16.safetensors"
+    );
+    assert_eq!(class_of(&graph, "2"), "CLIPLoader");
+    assert_eq!(graph["2"]["inputs"]["type"], "moss_image");
+    assert_eq!(
+        graph["2"]["inputs"]["clip_name"],
+        "qwen3.5_9b_bf16.safetensors"
+    );
+    assert_eq!(
+        graph["3"]["inputs"]["vae_name"],
+        "flux2-vae_small.safetensors"
+    );
+    assert_eq!(class_of(&graph, "6"), "EmptyFlux2LatentImage");
+    assert_eq!(graph["6"]["inputs"]["width"].as_i64(), Some(1024));
+    let slg = nodes_of_class(&graph, "SkipLayerGuidanceDiTSimple");
+    assert_eq!(slg, ["7"]);
+    let inputs = &graph["7"]["inputs"];
+    assert_eq!(inputs["double_layers"], "");
+    assert_eq!(inputs["single_layers"], "22");
+    assert_eq!(inputs["start_percent"].as_f64(), Some(0.0));
+    assert_eq!(inputs["end_percent"].as_f64(), Some(0.5));
+    assert_eq!(link_of(&graph, "7", "model"), Some(("1", 0)));
+    assert_eq!(nodes_of_class(&graph, "KSampler"), ["8"]);
+    let inputs = &graph["8"]["inputs"];
+    assert_eq!(inputs["steps"].as_i64(), Some(25));
+    assert_eq!(inputs["cfg"].as_f64(), Some(2.5));
+    assert_eq!(inputs["sampler_name"], "er_sde");
+    assert_eq!(inputs["scheduler"], "simple");
+    assert_eq!(link_of(&graph, "8", "model"), Some(("7", 0)));
+    assert_eq!(link_of(&graph, "8", "negative"), Some(("5", 0)));
+    assert_eq!(class_of(&graph, "5"), "CLIPTextEncode");
+    assert_eq!(graph["5"]["inputs"]["text"], negative);
+    assert!(nodes_of_class(&graph, "TextGenerateV2").is_empty());
+
+    // LoRAs patch the model the skip-layer node reads, so its negative pass keeps them.
+    let graph = compile_ok("moss-image", &manifest, &with_loras(ui_values(&manifest)));
+    let tip = assert_lora_chain("moss-image", &graph);
+    assert_eq!(link_of(&graph, "7", "model"), Some((tip.as_str(), 0)));
+    assert_eq!(link_of(&graph, "5", "clip"), Some((tip.as_str(), 1)));
+}
+
+#[test]
+fn moss_image_reuses_the_prompt_tools_9b_encoder_on_nvidia() {
+    // RTX 20-series and newer pick the int8 encoder: the very file (folder, name, link and
+    // hash) the Prompt Tools 9B downloads, so with Prompt Tools installed there is no
+    // second 9.75 GB download, and Uninstall keeps it while either still needs it.
+    let prompt_tools = crate::prompt_tools::PromptToolsModelId::Qwen9B;
+    let manifest = load("moss-image");
+    let te = manifest
+        .models
+        .iter()
+        .find(|m| m.role == "text_encoder")
+        .unwrap();
+    let int8 = te
+        .alternatives
+        .iter()
+        .find(|a| a.filename == prompt_tools.clip_name())
+        .expect("MOSS-Image offers the Prompt Tools 9B file");
+    assert_eq!(
+        std::path::Path::new(&te.path).join(&int8.filename),
+        prompt_tools.rel_path()
+    );
+    assert_eq!(int8.url, prompt_tools.url());
+    assert_eq!(int8.sha256.as_deref(), Some(prompt_tools.sha256()));
+    let rtx20 = picked_files("moss-image", FileNeeds::NvidiaRtx20);
+    assert_eq!(picked(&rtx20, "text_encoder").0, prompt_tools.clip_name());
+    assert_eq!(
+        picked(&rtx20, "unet").0,
+        "moss_image_sft_int8_convrot.safetensors"
+    );
+    // AMD, Intel, the CPU and older cards: bf16, which runs everywhere.
+    let any = picked_files("moss-image", FileNeeds::Any);
+    assert_eq!(
+        picked(&any, "text_encoder").0,
+        "qwen3.5_9b_bf16.safetensors"
+    );
+    assert_eq!(picked(&any, "unet").0, "moss_image_sft_bf16.safetensors");
+}
+
+#[test]
+fn ernie_image_base_and_turbo_follow_their_templates_and_share_the_flux2_vae() {
+    // `templates/image_ernie_image.json` and `image_ernie_image_turbo.json`: UNETLoader,
+    // CLIPLoader (ministral-3-3b, type flux2), the Flux.2 VAE, EmptyFlux2LatentImage and
+    // KSampler euler / simple. Base: 20 steps, CFG 4, an empty negative encoded. Turbo: 8
+    // steps, CFG 1, the prompt zeroed out as its negative. The prompt enhancers are left off.
+    for (id, steps, cfg, unet) in [
+        ("ernie-image", 20, 4.0, "ernie-image.safetensors"),
+        ("ernie-image-turbo", 8, 1.0, "ernie-image-turbo.safetensors"),
+    ] {
+        let manifest = load(id);
+        assert_eq!(manifest.minimum_vram_gb, Some(24), "{id}");
+        let graph = compile_ok(id, &manifest, &ui_values(&manifest));
+        assert_eq!(graph["1"]["inputs"]["unet_name"], unet, "{id}");
+        assert_eq!(graph["2"]["inputs"]["type"], "flux2", "{id}");
+        assert_eq!(
+            graph["2"]["inputs"]["clip_name"], "ministral-3-3b.safetensors",
+            "{id}"
+        );
+        assert_eq!(graph["3"]["inputs"]["vae_name"], "flux2-vae.safetensors");
+        assert_eq!(class_of(&graph, "6"), "EmptyFlux2LatentImage", "{id}");
+        assert_eq!(nodes_of_class(&graph, "KSampler"), ["7"], "{id}");
+        assert_eq!(graph["7"]["inputs"]["steps"].as_i64(), Some(steps), "{id}");
+        assert_eq!(graph["7"]["inputs"]["cfg"].as_f64(), Some(cfg), "{id}");
+        assert_eq!(link_of(&graph, "7", "model"), Some(("1", 0)), "{id}");
+        assert!(nodes_of_class(&graph, "TextGenerateV2").is_empty(), "{id}");
+    }
+    let base = load("ernie-image");
+    let mut values = ui_values(&base);
+    values.insert("negative".into(), json!(""));
+    let graph = compile_ok("ernie-image", &base, &values);
+    assert_eq!(class_of(&graph, "5"), "CLIPTextEncode");
+    assert_eq!(graph["5"]["inputs"]["text"], "");
+    let turbo = load("ernie-image-turbo");
+    let graph = compile_ok("ernie-image-turbo", &turbo, &ui_values(&turbo));
+    assert_eq!(class_of(&graph, "5"), "ConditioningZeroOut");
+
+    // The same VAE file as Flux.2 [klein] and Ideogram 4 (link and hash), and one text
+    // encoder for both ERNIE Blueprints: each downloads only its own model.
+    let file = |id: &str, role: &str| {
+        let manifest = load(id);
+        let model = manifest.models.iter().find(|m| m.role == role).unwrap();
+        (
+            model.path.clone(),
+            model.filename.clone(),
+            model.url.clone(),
+            model.sha256.clone(),
+        )
+    };
+    for id in ["ernie-image", "ernie-image-turbo"] {
+        assert_eq!(file(id, "vae"), file("flux2-klein-4b", "vae"), "{id}");
+        assert_eq!(file(id, "vae"), file("ideogram4", "vae"), "{id}");
+    }
+    assert_eq!(
+        file("ernie-image", "text_encoder"),
+        file("ernie-image-turbo", "text_encoder")
+    );
+}
+
+#[test]
+fn qwen_image_21_samples_like_the_official_template_and_says_research_only() {
+    // `templates/image_qwen_image_2_1_t2i.json`, the "Text to Image (Qwen Image 2.1)"
+    // subgraph: UNETLoader -> QwenImage21Cache (auto, default) -> KSampler 25 steps, CFG 1,
+    // euler / simple; CLIPLoader (qwen3vl_8b, type qwen_image) -> TextEncodeQwenImage21 (the
+    // prompt and an empty negative, resolution 1024) on the sampler's positive and negative;
+    // EmptyLatentImage 1024 x 1024; its own VAE. The prompt rewriter (TextGenerateV2 with a
+    // Qwen3.5 PE model, also non-commercial) is left off.
+    let manifest = load("qwen-image-2-1");
+    let graph = compile_ok("qwen-image-2-1", &manifest, &ui_values(&manifest));
+    assert_eq!(
+        graph["1"]["inputs"]["unet_name"],
+        "qwen_image_2.1_bf16.safetensors"
+    );
+    assert_eq!(graph["2"]["inputs"]["type"], "qwen_image");
+    assert_eq!(
+        graph["2"]["inputs"]["clip_name"],
+        "qwen3vl_8b_bf16.safetensors"
+    );
+    assert_eq!(
+        graph["3"]["inputs"]["vae_name"],
+        "qwen_image_2.1_vae_bf16.safetensors"
+    );
+    assert_eq!(class_of(&graph, "4"), "TextEncodeQwenImage21");
+    assert_eq!(graph["4"]["inputs"]["prompt"], PROMPT);
+    assert_eq!(graph["4"]["inputs"]["negative_prompt"], "");
+    assert_eq!(graph["4"]["inputs"]["resolution"].as_i64(), Some(1024));
+    assert_eq!(class_of(&graph, "5"), "EmptyLatentImage");
+    assert_eq!(class_of(&graph, "6"), "QwenImage21Cache");
+    assert_eq!(graph["6"]["inputs"]["device"], "auto");
+    assert_eq!(graph["6"]["inputs"]["dtype"], "default");
+    assert_eq!(link_of(&graph, "6", "model"), Some(("1", 0)));
+    let inputs = &graph["7"]["inputs"];
+    assert_eq!(inputs["steps"].as_i64(), Some(25));
+    assert_eq!(inputs["cfg"].as_f64(), Some(1.0));
+    assert_eq!(link_of(&graph, "7", "model"), Some(("6", 0)));
+    assert_eq!(link_of(&graph, "7", "positive"), Some(("4", 0)));
+    assert_eq!(link_of(&graph, "7", "negative"), Some(("4", 1)));
+    assert_eq!(link_of(&graph, "7", "latent_image"), Some(("5", 0)));
+    assert!(nodes_of_class(&graph, "TextGenerateV2").is_empty());
+
+    // A Blueprint that allows a negative and samples above CFG 1 sends its text.
+    let mut cfg4 = load("qwen-image-2-1");
+    cfg4.capabilities.negative = true;
+    cfg4.defaults.insert("cfg".into(), json!(4.0));
+    let graph = compile_ok("qwen-image-2-1 cfg 4", &cfg4, &ui_values(&cfg4));
+    assert_eq!(graph["4"]["inputs"]["negative_prompt"], NEGATIVE);
+
+    // LoRAs patch the model the cache node reads and the CLIP the encoder reads.
+    let graph = compile_ok(
+        "qwen-image-2-1",
+        &manifest,
+        &with_loras(ui_values(&manifest)),
+    );
+    let tip = assert_lora_chain("qwen-image-2-1", &graph);
+    assert_eq!(link_of(&graph, "6", "model"), Some((tip.as_str(), 0)));
+    assert_eq!(link_of(&graph, "4", "clip"), Some((tip.as_str(), 1)));
+
+    // Qwen Research License: non-commercial, and the name and description say so first.
+    let license = manifest.license.as_ref().unwrap();
+    assert_eq!(serde_json::to_value(license.commercial_use).unwrap(), "no");
+    assert!(license.name.contains("Qwen Research License"));
+    assert!(manifest.name.contains("research only"), "{}", manifest.name);
+    assert!(manifest
+        .description
+        .starts_with("For research and non-commercial use only"));
+
+    // RTX 20-series and newer: the template's int8 model and encoder; elsewhere bf16.
+    let rtx20 = picked_files("qwen-image-2-1", FileNeeds::NvidiaRtx20);
+    assert_eq!(
+        picked(&rtx20, "unet").0,
+        "qwen_image_2.1_int8_convrot.safetensors"
+    );
+    assert_eq!(
+        picked(&rtx20, "text_encoder").0,
+        "qwen3vl_8b_int8_convrot.safetensors"
+    );
+    let any = picked_files("qwen-image-2-1", FileNeeds::Any);
+    assert_eq!(picked(&any, "unet").0, "qwen_image_2.1_bf16.safetensors");
+}
+
 /// `id` as a machine of `tier` with nothing installed uses it: (role, file, sha256) each.
 fn picked_files(id: &str, tier: FileNeeds) -> Vec<(String, String, String)> {
     let mut manifest = load(id);
@@ -4369,6 +4611,14 @@ fn shipped_defaults_follow_the_official_templates() {
         // Qwen-Image-Lightning's workflows/qwen-image-4steps.json: KSampler 4 steps, CFG 1,
         // euler / simple.
         ("qwen-image-2512-fast", "euler", "simple", 4, ("cfg", 1.0)),
+        // image_moss_image_t2i.json: KSampler 25 steps, CFG 2.5, er_sde / simple.
+        ("moss-image", "er_sde", "simple", 25, ("cfg", 2.5)),
+        // image_ernie_image.json: KSampler 20 steps, CFG 4 (the card says 50 steps).
+        ("ernie-image", "euler", "simple", 20, ("cfg", 4.0)),
+        // image_ernie_image_turbo.json: KSampler 8 steps, CFG 1.
+        ("ernie-image-turbo", "euler", "simple", 8, ("cfg", 1.0)),
+        // image_qwen_image_2_1_t2i.json: KSampler 25 steps, CFG 1, euler / simple.
+        ("qwen-image-2-1", "euler", "simple", 25, ("cfg", 1.0)),
     ];
     for (id, sampler, scheduler, steps, (strength_key, strength)) in cases {
         let manifest = load(id);

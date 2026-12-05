@@ -70,6 +70,17 @@ pub struct ArchTuning {
     pub cfg_override_start: Option<f64>,
     /// Where the late-step CFG ends (fraction of the schedule).
     pub cfg_override_end: Option<f64>,
+    /// `SkipLayerGuidanceDiTSimple` layers left out of the negative pass (MOSS-Image's
+    /// "22").
+    pub skip_layers: Option<&'static str>,
+    /// Where the skipped layers start (fraction of the schedule).
+    pub skip_layers_start: Option<f64>,
+    /// Where the skipped layers end (fraction of the schedule).
+    pub skip_layers_end: Option<f64>,
+    /// `QwenImage21Cache` device: where Qwen-Image 2.1 keeps its prompt cache.
+    pub cache_device: Option<&'static str>,
+    /// `QwenImage21Cache` dtype: the precision that cache is kept at.
+    pub cache_dtype: Option<&'static str>,
 }
 
 /// No arch-specific settings.
@@ -85,6 +96,11 @@ const NO_TUNING: ArchTuning = ArchTuning {
     cfg_override: None,
     cfg_override_start: None,
     cfg_override_end: None,
+    skip_layers: None,
+    skip_layers_start: None,
+    skip_layers_end: None,
+    cache_device: None,
+    cache_dtype: None,
 };
 
 /// A model of the same arch that samples differently, picked by one manifest
@@ -269,6 +285,25 @@ const FLUX3_VAE: &str = flux3_file!("vae/flux2-vae.safetensors");
 /// The name FLUX 3's VAE is saved under, so it and Flux.2's `flux2-vae.safetensors` never
 /// overwrite each other in the models folder.
 const FLUX3_VAE_FILENAME: &str = "flux3-vae.safetensors";
+/// Qwen3.5 9B in bf16, from the repo and at the commit the Prompt Tools 9B (its int8 copy,
+/// `prompt_tools::PromptToolsModelId::Qwen9B`) downloads from. MOSS-Image's text encoder:
+/// bf16 runs on every card.
+const QWEN35_9B_BF16: &str = "https://huggingface.co/Comfy-Org/Qwen3.5/resolve/a3f61d217d07c6936174625ce5d06e6079e9393e/text_encoders/qwen3.5_9b_bf16.safetensors";
+/// The small-decoder Flux.2 VAE that Comfy-Org's MOSS-Image template loads (0.25 GB). Not
+/// Black Forest Labs' `full_encoder_small_decoder` (other bytes) and not the full `flux2-vae`.
+const MOSS_VAE: &str = "https://huggingface.co/Comfy-Org/MOSS-Image/resolve/2929efe3cdd506c0a430bcfca70a9a8d805cc095/vae/flux2-vae_small.safetensors";
+/// ERNIE-Image's Ministral 3 3B text encoder.
+const ERNIE_TEXT_ENCODER: &str = "https://huggingface.co/Comfy-Org/ERNIE-Image/resolve/50509a88bc4fb9e89583a98605f4c81dc221eb8c/text_encoders/ministral-3-3b.safetensors";
+/// A file in Comfy-Org's Qwen-Image 2.1 repo (Qwen Research License: non-commercial), at the
+/// commit the Official Blueprint pins.
+macro_rules! qwen_image21_file {
+    ($path:literal) => {
+        concat!(
+            "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/aacf31a6d48e707f352ecba714cee0680da3479b/",
+            $path
+        )
+    };
+}
 const QWEN_VAE: &str = "https://huggingface.co/Comfy-Org/Qwen-Image/resolve/1f12b17be14c89b026c51a91d67c32f84bb047bc/split_files/vae/qwen_image_vae.safetensors";
 const T5XXL_FP16: &str =
     "https://huggingface.co/comfyanonymous/flux_text_encoders/resolve/6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5/t5xxl_fp16.safetensors";
@@ -614,6 +649,70 @@ pub fn arch_profile(arch: RecipeArch) -> ArchProfile {
             },
             ..base
         },
+        RecipeArch::MossImage => ArchProfile {
+            label: "MOSS-Image",
+            hint: Some("OpenMOSS's MOSS-Image: about 25 steps at CFG 2.5, with a negative prompt. Its text encoder is Qwen3.5 9B, the Prompt Tools 9B model."),
+            slots: const { &[
+                UNET,
+                text_encoder("text_encoder", "Text encoder (Qwen3.5 9B)", QWEN35_9B_BF16),
+                vae("VAE", MOSS_VAE),
+            ] },
+            prompt_target: PromptTarget::Flux,
+            tuning: ArchTuning {
+                clip_type: Some("moss_image"),
+                weight_dtype: Some("default"),
+                skip_layers: Some("22"),
+                skip_layers_start: Some(0.0),
+                skip_layers_end: Some(0.5),
+                ..NO_TUNING
+            },
+            ..base
+        },
+        RecipeArch::ErnieImage => ArchProfile {
+            label: "ERNIE-Image",
+            hint: Some("Baidu's ERNIE-Image. Turbo takes 8 steps at CFG 1; the full model about 20 steps at CFG 4, with a negative prompt. Needs about 24 GB of VRAM."),
+            slots: const { &[
+                UNET,
+                text_encoder("text_encoder", "Text encoder", ERNIE_TEXT_ENCODER),
+                vae("VAE (shared with Flux.2 [klein])", FLUX2_VAE),
+            ] },
+            capabilities: LORAS_ONLY,
+            prompt_target: PromptTarget::Flux,
+            tuning: ArchTuning {
+                clip_type: Some("flux2"),
+                weight_dtype: Some("default"),
+                ..NO_TUNING
+            },
+            ..base
+        },
+        // Non-commercial (Qwen Research License): say so wherever the arch is picked.
+        RecipeArch::QwenImage21 => ArchProfile {
+            label: "Qwen Image 2.1 (research only)",
+            hint: Some("Alibaba's Qwen-Image 2.1, for research and non-commercial use only: its license forbids commercial use. About 25 steps at CFG 1. For commercial work, pick Qwen Image (2512)."),
+            models_hint: Some("Qwen-Image 2.1's files are under the Qwen Research License: research and non-commercial use only."),
+            slots: const { &[
+                UNET,
+                text_encoder(
+                    "text_encoder",
+                    "Text encoder (Qwen3-VL 8B)",
+                    qwen_image21_file!("text_encoders/qwen3vl_8b_bf16.safetensors"),
+                ),
+                vae(
+                    "VAE",
+                    qwen_image21_file!("vae/qwen_image_2.1_vae_bf16.safetensors"),
+                ),
+            ] },
+            capabilities: LORAS_ONLY,
+            prompt_target: PromptTarget::QwenImage,
+            tuning: ArchTuning {
+                clip_type: Some("qwen_image"),
+                weight_dtype: Some("default"),
+                cache_device: Some("auto"),
+                cache_dtype: Some("default"),
+                ..NO_TUNING
+            },
+            ..base
+        },
     }
 }
 
@@ -760,8 +859,18 @@ mod tests {
         // Core ZImageFunControlnet patches Z-Image's model with a Fun ControlNet.
         let fun_patch = [ZImage];
         // No core ControlNet path: Krea 2's pose ControlNet needs a custom node, no Flux.2
-        // or FLUX 3 one loads in core, and none exist for Ideogram 4 or Chroma.
-        let without = [Krea2, Flux2, Flux3, Ideogram4, Chroma];
+        // or FLUX 3 one loads in core, and none exist for Ideogram 4 or Chroma. MOSS-Image's
+        // control LoRA and Qwen-Image 2.1's Fun ControlNet are not in the catalog yet.
+        let without = [
+            Krea2,
+            Flux2,
+            Flux3,
+            Ideogram4,
+            Chroma,
+            MossImage,
+            ErnieImage,
+            QwenImage21,
+        ];
         assert_eq!(
             advanced.len() + fun_patch.len() + without.len(),
             RecipeArch::ALL.len()
@@ -823,7 +932,18 @@ mod tests {
             arch_profile(Krea2).style_references,
             [StyleReference::Krea2StyleLora]
         );
-        for arch in [ZImage, Flux2, Flux3, Ideogram4, Chroma, Sd35, QwenImage] {
+        for arch in [
+            ZImage,
+            Flux2,
+            Flux3,
+            Ideogram4,
+            Chroma,
+            Sd35,
+            QwenImage,
+            MossImage,
+            ErnieImage,
+            QwenImage21,
+        ] {
             assert!(arch_profile(arch).style_references.is_empty(), "{arch}");
         }
         let ts = typescript_profiles_const();
@@ -1151,5 +1271,50 @@ mod tests {
         assert!(ts.contains("\"flux2Variant\""), "{ts}");
         // A variant without its own models or capabilities says so.
         assert!(ts.contains("\"slots\":null,\"capabilities\":null"), "{ts}");
+    }
+
+    #[test]
+    fn qwen_image_21_is_labelled_research_only_wherever_it_is_picked() {
+        // Qwen Research License: non-commercial. The Creator's picker shows the label and
+        // the hint, and the model rows the models hint.
+        let p = arch_profile(RecipeArch::QwenImage21);
+        assert!(p.label.contains("research only"), "{}", p.label);
+        assert!(p.hint.unwrap().contains("non-commercial use only"));
+        assert!(p.models_hint.unwrap().contains("Qwen Research License"));
+        let ts = typescript_profiles_const();
+        assert!(
+            ts.contains("\"label\":\"Qwen Image 2.1 (research only)\""),
+            "{ts}"
+        );
+    }
+
+    #[test]
+    fn moss_image_reads_qwen35_from_the_prompt_tools_repo_and_commit() {
+        // The Official MOSS-Image Blueprint's int8 encoder is the Prompt Tools 9B file; the
+        // Creator's stock bf16 copy comes from the same repo at the same commit.
+        let p = arch_profile(RecipeArch::MossImage);
+        let te = p.slots.iter().find(|s| s.role == "text_encoder").unwrap();
+        let url = te.default_url.unwrap();
+        let prompt_tools = crate::prompt_tools::PromptToolsModelId::Qwen9B.url();
+        let folder = |u: &str| u.rsplit_once('/').unwrap().0.to_string();
+        assert_eq!(folder(url), folder(&prompt_tools));
+        assert!(url.ends_with("/qwen3.5_9b_bf16.safetensors"), "{url}");
+        // It samples with a negative, whose pass the skip-layer patch thins.
+        assert!(p.capabilities.negative);
+        assert_eq!(p.tuning.clip_type, Some("moss_image"));
+        assert_eq!(p.tuning.skip_layers, Some("22"));
+    }
+
+    #[test]
+    fn ernie_image_shares_the_flux2_vae_klein_and_ideogram_4_use() {
+        let vae = |arch: RecipeArch| {
+            arch_profile(arch)
+                .slots
+                .iter()
+                .find(|s| s.role == "vae")
+                .and_then(|s| s.default_url)
+        };
+        assert_eq!(vae(RecipeArch::ErnieImage), Some(FLUX2_VAE));
+        assert_eq!(vae(RecipeArch::ErnieImage), vae(RecipeArch::Ideogram4));
     }
 }

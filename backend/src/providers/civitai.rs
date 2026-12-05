@@ -497,8 +497,18 @@ fn map_base_model_to_arch(base_model: &str, version_name: &str) -> Option<Recipe
     if bm.contains("ideogram") {
         return Some(RecipeArch::Ideogram4);
     }
+    // Qwen-Image 2.1 is its own family (another text encoder and VAE), not Qwen Image's.
+    if bm.contains("qwen") && (bm.contains("2.1") || bm.contains("21")) {
+        return Some(RecipeArch::QwenImage21);
+    }
     if bm.contains("qwen") {
         return Some(RecipeArch::QwenImage);
+    }
+    if bm.contains("ernie") {
+        return Some(RecipeArch::ErnieImage);
+    }
+    if bm.contains("moss") {
+        return Some(RecipeArch::MossImage);
     }
     if bm.contains("sd 3.5") || bm.contains("sd3.5") || bm == "sd3" || bm.starts_with("sd 3") {
         return Some(RecipeArch::Sd35);
@@ -689,6 +699,12 @@ mod tests {
             ("NoobAI", Some(Illustrious)),
             ("Chroma", Some(Chroma)),
             ("Qwen", Some(QwenImage)),
+            ("Qwen 2512", Some(QwenImage)),
+            // Qwen-Image 2.1 loads other files than Qwen Image (2512).
+            ("Qwen Image 2.1", Some(QwenImage21)),
+            ("Qwen 21", Some(QwenImage21)),
+            ("ERNIE-Image", Some(ErnieImage)),
+            ("MOSS-Image", Some(MossImage)),
             ("ZImageTurbo", Some(ZImage)),
             ("Z-Image", Some(ZImage)),
             ("SD 2.1", None),

@@ -49,3 +49,6 @@ graphify-out/
 /packaging/msix/out/
 /packaging/msix/devcert.pfx
 /packaging/msix/*.cer
+
+# Claude Code local settings, worktrees and agent files
+.claude/

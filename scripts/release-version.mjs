@@ -1,6 +1,7 @@
 /**
  * Set the app version in every file that carries it, check they all agree, and derive the
- * MSIX package version from it. This is the only supported way to bump the version:
+ * MSIX package version from it. This is the only supported way to bump the version (the
+ * release workflows run it; people rarely need to):
  *
  *   bun run release:version <semver>   write <semver> (no "v") into every file in VERSION_SITES
  *   bun run release:check              exit 1 unless every site holds the same version
@@ -262,8 +263,11 @@ function main(args) {
     for (const file of changed) console.log(`updated ${file}`)
     console.log(`App version is now ${version} (MSIX ${msixVersion(version)}).`)
     const notes = `docs/release-notes/${version}.md`
-    if (!existsSync(join(REPO_ROOT, notes))) {
-      console.log(`Next: write ${notes} (see the other notes in that folder).`)
+    const prerelease = parseSemver(version).prerelease.length > 0
+    if (!prerelease && !existsSync(join(REPO_ROOT, notes))) {
+      console.log(
+        `No ${notes} yet, so the release notes will be made from the commits.`
+      )
     }
     return 0
   } catch (e) {

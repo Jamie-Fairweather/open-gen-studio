@@ -1,4 +1,10 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
@@ -13,6 +19,7 @@ import {
   installerFileName,
   releaseNotesPath,
   releaseTag,
+  requireNotes,
   updateNotes,
 } from "./release-manifest.mjs"
 import { currentVersion } from "./release-version.mjs"
@@ -65,28 +72,40 @@ describe("release tag", () => {
 
 describe("checkRelease", () => {
   const version = currentVersion(readRepo)
-  const notesFile = releaseNotesPath(version)
 
-  it("answers the app version when the tag and notes are right", () => {
-    const read = (f) => (f === notesFile ? NOTES : readRepo(f))
-    expect(checkRelease(read, () => true, releaseTag(version))).toBe(version)
-    // workflow_dispatch has no tag.
-    expect(checkRelease(read, () => true)).toBe(version)
+  it("answers the app version when the tag matches", () => {
+    expect(checkRelease(readRepo, releaseTag(version))).toBe(version)
+    // Without a tag it only checks that every site agrees.
+    expect(checkRelease(readRepo)).toBe(version)
   })
 
   it("refuses a mismatched tag", () => {
-    const read = (f) => (f === notesFile ? NOTES : readRepo(f))
-    expect(() => checkRelease(read, () => true, "v99.0.0")).toThrow(
+    expect(() => checkRelease(readRepo, "v99.0.0")).toThrow(
       /doesn't match the app version/
     )
   })
 
-  it("refuses missing or empty release notes", () => {
-    expect(() =>
-      checkRelease(readRepo, (f) => f !== notesFile, releaseTag(version))
-    ).toThrow(new RegExp(`Write ${notesFile.replaceAll(".", "\\.")} first`))
-    const empty = (f) => (f === notesFile ? "# x\n\n" : readRepo(f))
-    expect(() => checkRelease(empty, () => true)).toThrow(/first/)
+  it("doesn't need written notes (the workflows can make them from commits)", () => {
+    const noNotes = (f) => {
+      if (f.startsWith("docs/release-notes/")) throw new Error(`no ${f}`)
+      return readRepo(f)
+    }
+    expect(checkRelease(noNotes, releaseTag(version))).toBe(version)
+  })
+})
+
+describe("requireNotes", () => {
+  it("passes notes with something to say", () => {
+    expect(requireNotes("notes.md", NOTES)).toBe(NOTES)
+  })
+
+  it("refuses missing or empty notes, naming the file", () => {
+    expect(() => requireNotes(releaseNotesPath("0.3.0"), null)).toThrow(
+      "Write docs/release-notes/0.3.0.md first"
+    )
+    expect(() => requireNotes("notes.md", "# 0.3.0\n\n")).toThrow(
+      "Write notes.md first"
+    )
   })
 })
 
@@ -206,6 +225,35 @@ describe("assembleRelease", () => {
     expect(readFileSync(join(out, "notes.md"), "utf8")).toBe(
       `${updateNotes(NOTES)}\n`
     )
+  })
+
+  it("without updater files copies only the installer and notes (a release candidate)", () => {
+    const bundle = tempDir()
+    const out = join(tempDir(), "assets")
+    const version = "0.3.0-rc.1"
+    writeFileSync(
+      join(bundle, installerFileName("Open Gen Studio", version)),
+      "installer bytes"
+    )
+    const files = assembleRelease({
+      ...release(bundle, out),
+      version,
+      notesMarkdown: "## Features\n\n- Image export",
+      updater: false,
+    })
+    const asset = "Open-Gen-Studio_0.3.0-rc.1_x64-setup.exe"
+    expect(files).toEqual([join(out, asset), join(out, "notes.md")])
+    expect(readFileSync(join(out, asset), "utf8")).toBe("installer bytes")
+    expect(readFileSync(join(out, "notes.md"), "utf8")).toBe(
+      "## Features\n\n- Image export\n"
+    )
+    expect(existsSync(join(out, "latest.json"))).toBe(false)
+  })
+
+  it("names the unsigned build when an install-only installer is missing", () => {
+    expect(() =>
+      assembleRelease({ ...release(tempDir(), tempDir()), updater: false })
+    ).toThrow(/desktop:build:unsigned/)
   })
 
   it("says what's missing when the build wasn't signed", () => {

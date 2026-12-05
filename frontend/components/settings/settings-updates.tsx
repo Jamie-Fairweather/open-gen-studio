@@ -19,6 +19,8 @@ import {
 const NO_CHECK_TEXT: Record<Exclude<UpdateChannel, "direct">, string> = {
   store: "The Microsoft Store keeps this copy up to date.",
   dev: "This is a dev build, so it doesn't check for updates.",
+  prerelease:
+    "This is a test build (a release candidate), so it doesn't check for updates. Install newer test builds from the GitHub releases page.",
 }
 
 // Never rejects: a failed check shows in place as the `error` state.
@@ -26,7 +28,8 @@ const check = () => void checkForUpdates({ manual: true })
 
 /**
  * Settings → About's updates line. A direct-download install gets "Check for updates" and
- * what it found; a Store install or a dev build says why it doesn't check.
+ * what it found; a Store install, a release candidate or a dev build says why it doesn't
+ * check.
  */
 export function SettingsUpdates() {
   const { state, channel } = useSyncExternalStore(

@@ -74,7 +74,7 @@ afterEach(() => {
 })
 
 describe("which builds check", () => {
-  it.each(["dev", "store"] as const)(
+  it.each(["dev", "store", "prerelease"] as const)(
     "a %s build never asks the feed, launch or manual",
     async (channel) => {
       host$.getUpdateChannel.mockResolvedValue(channel)

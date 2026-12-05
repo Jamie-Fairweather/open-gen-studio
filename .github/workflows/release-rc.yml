@@ -1,0 +1,161 @@
+# Release candidates: every push to `rc` that brings new work releases the next
+# X.Y.Z-rc.N as a published GitHub pre-release, install-only. The version comes from
+# the Conventional Commits since the last release (scripts/next-version.mjs). The bot
+# writes it into the code, commits `chore(release): X.Y.Z-rc.N` and tags it. RCs are
+# built without updater files, so no latest.json is published for them, and an RC
+# never checks for updates itself. See docs/contributing/release-version.md.
+#
+# Run it by hand from the Actions tab (on `rc`) to re-run a failed release or to set
+# the base version. Pushes made with GITHUB_TOKEN don't start workflows, so the bot's
+# own push doesn't loop.
+
+name: Release candidate
+
+on:
+  push:
+    branches: [rc]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Base version instead of the one the commits give, e.g. 0.4.0 (releases 0.4.0-rc.N). Leave empty normally."
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      action: ${{ steps.plan.outputs.action }}
+      version: ${{ steps.plan.outputs.version }}
+      since: ${{ steps.plan.outputs.since }}
+      sha: ${{ steps.plan.outputs.sha }}
+    steps:
+      - name: Only on rc
+        if: github.ref != 'refs/heads/rc'
+        run: |
+          echo "::error title=Wrong branch::Release candidates are made from the rc branch only. Run this workflow on rc."
+          exit 1
+
+      # The branch tip, not the pushed commit: a re-run then sees the bot's release commit.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - name: Work out the version
+        id: plan
+        env:
+          OVERRIDE: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          plan=$(bun scripts/next-version.mjs --channel rc --override "$OVERRIDE")
+          echo "$plan"
+          action=$(sed -n 's/^action=//p' <<<"$plan")
+          version=$(sed -n 's/^version=//p' <<<"$plan")
+          if [ "$action" = "resume" ] && gh release view "v$version" >/dev/null 2>&1; then
+            plan=$(printf 'action=skip\nversion=\nsince=\nreason=v%s is already released.' "$version")
+            action=skip
+          fi
+          if [ "$action" = "skip" ]; then
+            echo "::notice title=Nothing to release::$(sed -n 's/^reason=//p' <<<"$plan")"
+          fi
+          echo "$plan" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: plan
+    if: needs.plan.outputs.action != 'skip'
+    runs-on: windows-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      ACTION: ${{ needs.plan.outputs.action }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      SINCE: ${{ needs.plan.outputs.since }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          fetch-depth: 0
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend -> target
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Write the version, commit and tag
+        if: env.ACTION == 'release'
+        env:
+          # The repo's commit hooks (lint, typecheck, commitlint) are for people.
+          HUSKY: "0"
+        run: |
+          bun run release:version "$VERSION"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --all --message "chore(release): $VERSION"
+          git tag --annotate "v$VERSION" --message "$VERSION"
+
+      - name: Check the tag and version
+        run: bun scripts/release-manifest.mjs --check "v$VERSION"
+
+      - name: Checks
+        run: bun run check
+
+      - name: Tests
+        run: bun run test
+
+      - name: Rust tests
+        run: bun run test:rust
+
+      - name: Build the installer (no updater files)
+        run: bun run desktop:build:unsigned
+
+      - name: Release notes from the commits
+        run: bun scripts/release-notes.mjs "$VERSION" --since "$SINCE" --out release-notes.md
+
+      - name: Assemble the release assets
+        run: bun scripts/release-manifest.mjs --assemble --repo "$GITHUB_REPOSITORY" --notes release-notes.md --no-updater --out release-assets
+
+      # Pushed only once it has built, so a failed check leaves no orphan tag. --atomic:
+      # both or neither, and it fails (nothing released) if rc moved meanwhile; the run
+      # that push started releases instead.
+      - name: Push the release commit and tag
+        if: env.ACTION == 'release'
+        run: git push --atomic origin "HEAD:refs/heads/rc" "refs/tags/v$VERSION"
+
+      - name: Publish the pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" \
+            release-assets/*-setup.exe \
+            --prerelease \
+            --verify-tag \
+            --title "$VERSION" \
+            --notes-file release-assets/notes.md

@@ -27,7 +27,7 @@ bun run desktop          # Tauri shell + Next on http://localhost:3000
 
 **Coverage:** `bun run test:coverage` reports V8 coverage for app frontend (excludes generated bindings, `components/ui`, `.next`, config/d.ts, test helpers, re-export barrels). Open `coverage/index.html`. `vitest.config.ts` sets a floor (`coverage.thresholds`) just under today's numbers, so `test:coverage` and `check:full` fail when coverage drops (the floor is for the whole suite, so a run filtered to a few files falls below it). It is a floor against losing tests, not a target to climb: raise it only when coverage has grown for real. Use the report to find untested behaviour: each test checks one thing a user or caller relies on and is named for it, drives real components rather than stand-ins that call a prop, and asserts the result. Don't add a test only to reach a line.
 
-Pre-commit (husky) runs `lint:fix` (ESLint `--fix` on `frontend`), `typecheck` and lint-staged (Prettier on staged files, `cargo fmt` on staged Rust). Commit messages go through commitlint.
+Pre-commit (husky) runs `typecheck`, then lint-staged on staged files only (ESLint `--fix` on staged `frontend` JS/TS files, Prettier, `cargo fmt` on staged Rust) and adds their fixes to the commit. Commit messages go through commitlint. CI runs the full gates on every PR (see [Quality gates](./README.md#quality-gates)).
 
 ## Logs and single instance
 

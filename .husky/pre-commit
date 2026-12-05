@@ -1,3 +1,4 @@
-bun run lint:fix
 bun run typecheck
-bunx lint-staged
+# Serial, so ESLint --fix and Prettier never edit the same staged file at once.
+# lint-staged adds their fixes to the commit.
+bunx lint-staged --concurrent false

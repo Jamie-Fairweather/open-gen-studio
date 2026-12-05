@@ -103,7 +103,8 @@ mod windows_impl {
     /// The spell thread's queue. `None` when the thread could not be started.
     static QUEUE: OnceLock<Option<SyncSender<Job>>> = OnceLock::new();
 
-    fn queue() -> Option<&'static SyncSender<Job>> {
+    /// The spell thread's queue, starting the thread on first use.
+    pub(super) fn queue() -> Option<&'static SyncSender<Job>> {
         QUEUE
             .get_or_init(|| {
                 let (tx, rx) = mpsc::sync_channel::<Job>(QUEUE_DEPTH);
@@ -362,7 +363,11 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn suggests_for_misspelling() {
-        let suggestions = super::suggest("nic").expect("spellcheck");
+        // The first word also starts the spell thread and loads the dictionary, which can take
+        // longer than the menu's deadline on a cold, busy machine (a fresh CI runner). This
+        // test is about the Windows spell checker, not the deadline, so it waits longer.
+        let queue = windows_impl::queue().expect("spell thread");
+        let suggestions = ask(queue, "nic", Duration::from_secs(30)).expect("spellcheck");
         assert!(
             suggestions.iter().any(|s| s.eq_ignore_ascii_case("nice")),
             "expected 'nice' in {suggestions:?}"

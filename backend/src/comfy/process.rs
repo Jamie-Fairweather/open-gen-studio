@@ -1020,13 +1020,17 @@ mod tests {
         (processes, token)
     }
 
+    /// A fresh folder under the temp dir, spelled the long way (`C:\Users\runneradmin\…`).
+    /// `TEMP` can be an 8.3 short path (`C:\Users\RUNNER~1\…` on GitHub's Windows runners),
+    /// and Windows reports a process's executable the way it was started. The app starts
+    /// ComfyUI from its long install path, so the stand-in processes here must be too.
     fn tmp_root(name: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!(
             "ogs-comfy-proc-{name}-{}",
             uuid::Uuid::new_v4().simple()
         ));
         fs::create_dir_all(&root).unwrap();
-        root
+        crate::app_paths::path_visible_outside_msix(&root)
     }
 
     #[test]

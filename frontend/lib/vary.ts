@@ -151,7 +151,7 @@ export function formatVaryStrength(value: number): string {
  * no start image, or a tab other than Image (video and audio can't vary yet).
  * Its mask and outpaint go only to a Blueprint whose arch can inpaint; on any
  * other the whole image is varied, as the prompt bar says. In Edit mode on a
- * Blueprint whose arch edits (`editsStartImage`), the image is sent to edit,
+ * Blueprint that can edit (`editsStartImage`), the image is sent to edit,
  * with no strength, mask or outpaint: the prompt says what changes.
  */
 export function varyRequest(input: {

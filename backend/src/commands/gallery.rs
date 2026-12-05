@@ -747,7 +747,7 @@ mod tests {
         let file = day.join("car.png");
         fs::write(&file, b"x").unwrap();
 
-        let stale = r"C:\Users\jamie\AppData\Roaming\test\gallery\2026-01-01\car.png";
+        let stale = r"C:\Users\someone\AppData\Roaming\test\gallery\2026-01-01\car.png";
         let remapped = remap_gallery_file(stale, &gallery).unwrap();
         assert_eq!(remapped, file);
         assert!(remap_gallery_file(file.to_str().unwrap(), &gallery).is_none());

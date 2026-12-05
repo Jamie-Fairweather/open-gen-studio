@@ -1,6 +1,13 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it, vi } from "vitest"
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { GalleryItem } from "@/lib/host"
 import { expectNoAxeViolations } from "@/test/axe"
@@ -312,11 +319,9 @@ describe("GalleryPanel keyboard and focus", () => {
     const { container } = render(
       panel(rows(4), { selectedId: "g0", onSelect, onDelete })
     )
-    const copy = screen.getAllByRole("button", {
-      name: "Copy to clipboard",
-    })[0]!
-    fireEvent.keyDown(copy, { key: "ArrowRight" })
-    fireEvent.keyDown(copy, { key: "Delete" })
+    const more = screen.getAllByRole("button", { name: "More actions" })[0]!
+    fireEvent.keyDown(more, { key: "ArrowRight" })
+    fireEvent.keyDown(more, { key: "Delete" })
     fireEvent.keyDown(tileButtons(container)[0]!, {
       key: "ArrowRight",
       ctrlKey: true,
@@ -390,8 +395,18 @@ describe("GalleryPanel multi-select", () => {
     const onSelect = vi.fn()
     const actions = bulk()
     const { container } = render(panel(rows(4), { onSelect, ...actions }))
+    // The pick circles show only in select mode, or once something is picked.
+    expect(screen.queryByRole("checkbox")).toBeNull()
+    fireEvent.click(tileButtons(container)[2]!, { ctrlKey: true })
+    expect(pickBoxes()).toHaveLength(4)
+    expect(pickBoxes()[2]).toHaveAttribute("aria-checked", "true")
+    // Unpicking the last one leaves select mode.
+    fireEvent.click(pickBoxes()[2]!)
+    expect(screen.queryByRole("checkbox")).toBeNull()
 
-    fireEvent.click(pickBoxes()[1]!)
+    fireEvent.click(tileButtons(container)[1]!, { ctrlKey: true })
+    fireEvent.click(pickBoxes()[0]!)
+    fireEvent.click(pickBoxes()[0]!)
     expect(pickBoxes()[1]).toHaveAttribute("aria-checked", "true")
     expect(screen.getByText("1 selected")).toBeInTheDocument()
 
@@ -494,80 +509,257 @@ describe("GalleryPanel multi-select", () => {
   })
 
   it("keeps the tile buttons neutral, not lime", () => {
-    // DESIGN.md: lime is for primary actions and selection. A hovered tile shows up to
-    // eight buttons; in lime they lit up every tile under the pointer.
+    // DESIGN.md: lime is for primary actions and selection; in lime the hover
+    // buttons lit up every tile under the pointer.
     render(panel(rows(1), { ...bulk(), onUpscale: vi.fn() }))
-    for (const name of [
-      "Copy to clipboard",
-      "Upscale or refine",
-      "Reuse prompt",
-      "Favourite",
-    ]) {
+    for (const name of ["More actions", "Favourite"]) {
       const button = screen.getAllByRole("button", { name })[0]!
       expect(button).not.toHaveClass("bg-primary")
       expect(button).toHaveClass("bg-popover")
     }
   })
+})
 
-  it("offers Upscale on each tile when the rail can upscale", () => {
-    const items = rows(2)
-    const { rerender } = render(panel(items))
-    expect(screen.queryByRole("button", { name: "Upscale or refine" })).toBe(
-      null
+/** Every optional menu action, as mocks. */
+function menuActions(extra: Record<string, unknown> = {}) {
+  return {
+    onDelete: vi.fn(),
+    onCopy: vi.fn(),
+    onReveal: vi.fn(),
+    onReusePrompt: vi.fn(),
+    onReuseSettings: vi.fn(),
+    onImageToPrompt: vi.fn(),
+    onUpscale: vi.fn(),
+    onRemoveBackground: vi.fn(),
+    onVary: vi.fn(),
+    onEdit: vi.fn(),
+    onInpaint: vi.fn(),
+    onUseAsControl: vi.fn(),
+    onSaveAs: vi.fn(),
+    onInstallEditBlueprint: vi.fn(),
+    ...extra,
+  }
+}
+
+/** The tile (its outer box) whose main button is `button`. */
+const tileOf = (button: HTMLElement) => button.parentElement!
+
+/** Open tile `index`'s ⋯ menu and return the menu. */
+async function openMenu(index: number) {
+  await userEvent.click(
+    screen.getAllByRole("button", { name: "More actions" })[index]!
+  )
+  return screen.findByRole("menu")
+}
+
+/** The names of a menu's items, in order. */
+function itemNames(menu: HTMLElement) {
+  return within(menu)
+    .getAllByRole("menuitem")
+    .map((item) => item.textContent)
+}
+
+describe("GalleryPanel tile menu", () => {
+  it("shows only Favourite, Delete and ⋯ on a tile; the picture takes the rest", () => {
+    const { container } = render(
+      panel(rows(2), { ...bulk(), ...menuActions() })
     )
-
-    const onUpscale = vi.fn()
-    rerender(panel(items, { onUpscale }))
-    const buttons = screen.getAllByRole("button", { name: "Upscale or refine" })
-    expect(buttons).toHaveLength(2)
-    fireEvent.click(buttons[1]!)
-    expect(onUpscale).toHaveBeenCalledWith(items[1])
+    const tile = tileOf(tileButtons(container)[0]!)
+    const names = within(tile)
+      .getAllByRole("button")
+      .map((b) => b.getAttribute("aria-label"))
+    expect(names).toEqual(["Image: p0", "Favourite", "Delete", "More actions"])
+    expect(within(tile).queryByRole("checkbox")).toBeNull()
   })
 
-  it("offers Remove background on each tile when the rail can remove it", () => {
-    const items = rows(2)
-    const { rerender } = render(panel(items))
-    expect(screen.queryByRole("button", { name: "Remove background" })).toBe(
-      null
-    )
-
-    const onRemoveBackground = vi.fn()
-    rerender(panel(items, { onRemoveBackground }))
-    const buttons = screen.getAllByRole("button", { name: "Remove background" })
-    expect(buttons).toHaveLength(2)
-    expect(buttons[0]).toHaveClass("bg-popover")
-    fireEvent.click(buttons[0]!)
-    expect(onRemoveBackground).toHaveBeenCalledWith(items[0])
+  it("lists the actions in Create, Prompt and File groups, with Delete last", async () => {
+    render(panel(rows(2), menuActions()))
+    const menu = await openMenu(1)
+    expect(
+      within(menu)
+        .getAllByRole("group")
+        .map((g) => g.firstElementChild?.textContent)
+    ).toEqual(["Create", "Prompt", "File"])
+    expect(itemNames(menu)).toEqual([
+      "Vary",
+      "Edit",
+      "Inpaint",
+      "Upscale or refine",
+      "Remove background",
+      "Use as control image",
+      "Reuse prompt",
+      "Reuse all settings",
+      "Image to Prompt",
+      "Copy to clipboard",
+      "Save as…",
+      "Show in Explorer",
+      "Delete",
+    ])
   })
 
-  it("offers Vary on each tile when the rail can vary", () => {
-    const items = rows(2)
-    const { rerender } = render(panel(items))
-    expect(screen.queryByRole("button", { name: "Vary" })).toBe(null)
+  it.each([
+    ["Vary", "onVary", "item"],
+    ["Edit", "onEdit", "item"],
+    ["Inpaint", "onInpaint", "item"],
+    ["Upscale or refine", "onUpscale", "item"],
+    ["Remove background", "onRemoveBackground", "item"],
+    ["Use as control image", "onUseAsControl", "item"],
+    ["Reuse prompt", "onReusePrompt", "item"],
+    ["Reuse all settings", "onReuseSettings", "item"],
+    ["Image to Prompt", "onImageToPrompt", "item"],
+    ["Copy to clipboard", "onCopy", "id"],
+    ["Save as…", "onSaveAs", "id"],
+    ["Show in Explorer", "onReveal", "id"],
+    ["Delete", "onDelete", "id"],
+  ] as const)(
+    "%s calls %s for that tile's image",
+    async (name, handler, arg) => {
+      const items = rows(2)
+      const actions = menuActions()
+      render(panel(items, actions))
+      const menu = await openMenu(1)
+      await userEvent.click(within(menu).getByRole("menuitem", { name }))
+      expect(actions[handler]).toHaveBeenCalledTimes(1)
+      expect(actions[handler]).toHaveBeenCalledWith(
+        arg === "item" ? items[1] : "g1"
+      )
+      await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+    }
+  )
 
-    const onVary = vi.fn()
-    rerender(panel(items, { onVary }))
-    const buttons = screen.getAllByRole("button", { name: "Vary" })
-    expect(buttons).toHaveLength(2)
-    fireEvent.click(buttons[0]!)
-    expect(onVary).toHaveBeenCalledWith(items[0])
+  it("leaves out what the rail doesn't offer, and reuse without a recipe", async () => {
+    const [plain] = rows(1)
+    render(panel([{ ...plain!, metadataJson: "" }]))
+    const menu = await openMenu(0)
+    expect(itemNames(menu)).toEqual([
+      "Copy to clipboard",
+      "Show in Explorer",
+      "Delete",
+    ])
   })
 
-  it("offers Use as control image on each tile when the rail can steer", () => {
-    const items = rows(2)
-    const { rerender } = render(panel(items))
-    expect(screen.queryByRole("button", { name: "Use as control image" })).toBe(
-      null
-    )
-
-    const onUseAsControl = vi.fn()
-    rerender(panel(items, { onUseAsControl }))
-    const buttons = screen.getAllByRole("button", {
-      name: "Use as control image",
+  it("opens the same menu with a right-click on the tile", async () => {
+    const actions = menuActions()
+    const { container } = render(panel(rows(2), actions))
+    const shown = fireEvent.contextMenu(tileButtons(container)[1]!, {
+      clientX: 40,
+      clientY: 50,
     })
-    expect(buttons).toHaveLength(2)
-    fireEvent.click(buttons[1]!)
-    expect(onUseAsControl).toHaveBeenCalledWith(items[1])
+    // The webview's own menu doesn't show.
+    expect(shown).toBe(false)
+    const menu = await screen.findByRole("menu")
+    await userEvent.click(within(menu).getByRole("menuitem", { name: "Vary" }))
+    expect(actions.onVary).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "g1" })
+    )
+  })
+
+  it.each([
+    ["Shift+F10", { key: "F10", shiftKey: true }],
+    ["the Menu key", { key: "ContextMenu" }],
+  ])("opens from the keyboard with %s on a focused tile", async (_, key) => {
+    const onSelect = vi.fn()
+    const { container } = render(panel(rows(2), { onSelect }))
+    const tile = tileButtons(container)[0]!
+    expect(tile).toHaveAttribute("aria-keyshortcuts", "Delete Shift+F10")
+    tile.focus()
+    fireEvent.keyDown(tile, key)
+    const menu = await screen.findByRole("menu")
+    expect(within(menu).getByRole("menuitem", { name: "Delete" })).toBeVisible()
+    // The arrow keys move through the menu, not the grid.
+    expect(onSelect).not.toHaveBeenCalled()
+    await userEvent.keyboard("{Escape}")
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+  })
+
+  it("greys out Inpaint and Use as control image where the Blueprint can't, saying why", async () => {
+    const actions = menuActions({
+      imageActions: {
+        canEdit: true,
+        editBlueprints: [],
+        canInpaint: false,
+        canUseAsControl: false,
+      },
+    })
+    render(panel(rows(1), actions))
+    const menu = await openMenu(0)
+    const inpaint = within(menu).getByRole("menuitem", { name: /Inpaint/ })
+    expect(inpaint).toHaveAttribute("aria-disabled", "true")
+    expect(inpaint).toHaveTextContent("can't inpaint")
+    const control = within(menu).getByRole("menuitem", {
+      name: /Use as control image/,
+    })
+    expect(control).toHaveAttribute("aria-disabled", "true")
+    expect(control).toHaveTextContent("takes no control image")
+    await userEvent.click(inpaint)
+    expect(actions.onInpaint).not.toHaveBeenCalled()
+  })
+
+  it("offers the installed edit Blueprints when this one can't edit", async () => {
+    const items = rows(1)
+    const actions = menuActions({
+      imageActions: {
+        canEdit: false,
+        editBlueprints: [
+          { id: "klein", name: "FLUX.2 klein 4B" },
+          { id: "qwen-edit", name: "Qwen-Image-Edit-2511" },
+        ],
+        canInpaint: true,
+        canUseAsControl: true,
+      },
+    })
+    render(panel(items, actions))
+    const menu = await openMenu(0)
+    await userEvent.click(within(menu).getByRole("menuitem", { name: "Edit" }))
+    const sub = await screen.findByRole("menuitem", {
+      name: "Qwen-Image-Edit-2511",
+    })
+    expect(screen.getByText("Edit with")).toBeInTheDocument()
+    await userEvent.click(sub)
+    expect(actions.onEdit).toHaveBeenCalledWith(items[0], "qwen-edit")
+  })
+
+  it("says none can edit, with a way to install one", async () => {
+    const actions = menuActions({
+      imageActions: {
+        canEdit: false,
+        editBlueprints: [],
+        canInpaint: true,
+        canUseAsControl: true,
+      },
+    })
+    render(panel(rows(1), actions))
+    const menu = await openMenu(0)
+    await userEvent.click(within(menu).getByRole("menuitem", { name: "Edit" }))
+    expect(
+      await screen.findByText(/No installed Blueprint can edit/)
+    ).toBeInTheDocument()
+    await userEvent.click(
+      screen.getByRole("menuitem", { name: "Install one…" })
+    )
+    expect(actions.onInstallEditBlueprint).toHaveBeenCalled()
+    expect(actions.onEdit).not.toHaveBeenCalled()
+  })
+
+  it("opens the viewer on a double-click, with the image on stage", () => {
+    const onSelect = vi.fn()
+    const onOpenViewer = vi.fn()
+    const { container } = render(
+      panel(rows(2), { onSelect, onOpenViewer, ...bulk() })
+    )
+    fireEvent.doubleClick(tileButtons(container)[1]!)
+    expect(onSelect).toHaveBeenLastCalledWith("g1")
+    expect(onOpenViewer).toHaveBeenCalledTimes(1)
+    // While picking, a double-click doesn't open it.
+    fireEvent.click(tileButtons(container)[0]!, { ctrlKey: true })
+    fireEvent.doubleClick(tileButtons(container)[1]!)
+    expect(onOpenViewer).toHaveBeenCalledTimes(1)
+  })
+
+  it("has no axe violations with the menu open", async () => {
+    render(panel(rows(2), menuActions()))
+    await openMenu(0)
+    await expectNoAxeViolations()
   })
 })
 
@@ -683,7 +875,7 @@ describe("GalleryPanel search and filters", () => {
   })
 })
 
-describe("GalleryPanel save as and drag-out", () => {
+describe("GalleryPanel drag-out", () => {
   /** Fire `dragstart` on a tile; returns whether the webview's own drag was cancelled. */
   function dragTile(tile: HTMLElement) {
     const drag = new Event("dragstart", { bubbles: true, cancelable: true })
@@ -692,18 +884,6 @@ describe("GalleryPanel save as and drag-out", () => {
     })
     return drag.defaultPrevented
   }
-
-  it("saves one image from its tile", () => {
-    const onSaveAs = vi.fn()
-    render(panel(rows(2), { onSaveAs }))
-    fireEvent.click(screen.getAllByRole("button", { name: "Save as" })[1]!)
-    expect(onSaveAs).toHaveBeenCalledWith("g1")
-  })
-
-  it("has no Save as button without the action", () => {
-    render(panel(rows(2)))
-    expect(screen.queryByRole("button", { name: "Save as" })).toBeNull()
-  })
 
   it("drags a tile out alone, cancelling the webview's own drag", () => {
     const onDragOut = vi.fn()

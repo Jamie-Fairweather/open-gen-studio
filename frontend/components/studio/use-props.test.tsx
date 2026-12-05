@@ -59,6 +59,7 @@ vi.mock("./selectors", () => ({
   selectGallerySeed: () => 1,
   selectSupportsLoras: () => true,
   selectActiveArch: () => "z-image",
+  selectCanEdit: () => false,
   selectActiveLoraStack: () => [],
   selectSkippedLoraStack: () => [],
   selectLoraInstallingKey: () => null,
@@ -126,6 +127,7 @@ describe("studio use-*-props", () => {
       handleReuseGalleryPrompt: vi.fn(),
       handleReuseGallerySettings: vi.fn(),
       openImageToPrompt: vi.fn(),
+      blueprints: [],
     })
   })
 
@@ -285,5 +287,33 @@ describe("studio use-*-props", () => {
     expect(g.current.gallery.open).toBe(true)
     expect(g.current.gallery.hasMore).toBe(false)
     expect(g.current.gallery.total).toBe(0)
+  })
+
+  it("offers the installed edit Blueprints while the active one can't edit", () => {
+    const blueprint = (id: string, arch: string, extra = {}) => ({
+      id,
+      name: id,
+      category: "image",
+      arch,
+      modelCount: 1,
+      modelsReady: 1,
+      ...extra,
+    })
+    storeApi.setState({
+      blueprints: [
+        blueprint("klein", "flux2"),
+        blueprint("qwen-edit", "qwen-image", { flowType: "edit" }),
+        // Plain Qwen-Image can't edit; neither can one not installed.
+        blueprint("qwen", "qwen-image"),
+        blueprint("dev", "flux2", { modelsReady: 0 }),
+        blueprint("sdxl", "sdxl"),
+      ],
+    })
+    const { result } = renderHook(() => useGalleryRailProps())
+    expect(result.current.imageActions.canEdit).toBe(false)
+    expect(result.current.imageActions.editBlueprints).toEqual([
+      { id: "klein", name: "klein" },
+      { id: "qwen-edit", name: "qwen-edit" },
+    ])
   })
 })

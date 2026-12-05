@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest"
+import type { Blueprint } from "@/lib/host"
 import {
   IMG2IMG_DENOISE_DEFAULT,
   IMG2IMG_DENOISE_MAX,
   IMG2IMG_DENOISE_MIN,
   clampVaryStrength,
+  editArchList,
+  editBlueprints,
   editSupported,
   editsStartImage,
   flowNeeds,
@@ -96,6 +99,35 @@ describe("Edit mode", () => {
     expect(editsStartImage({ activeArch: "sdxl", flowType: "edit" })).toBe(
       false
     )
+  })
+
+  it("lists the installed Image Blueprints that can edit, for Edit's pick", () => {
+    const bp = (id: string, arch: string, extra: Partial<Blueprint> = {}) =>
+      ({
+        id,
+        name: `${id} name`,
+        category: "image",
+        arch,
+        modelCount: 2,
+        modelsReady: 2,
+        ...extra,
+      }) as Blueprint
+    expect(
+      editBlueprints([
+        bp("klein", "flux2"),
+        bp("sdxl", "sdxl"),
+        bp("qwen", "qwen-image"),
+        bp("qwen-edit", "qwen-image", { flowType: "edit" }),
+        bp("dev", "flux2", { modelsReady: 1 }),
+        bp("vid", "flux2", { category: "video" }),
+      ])
+    ).toEqual([
+      { id: "klein", name: "klein name" },
+      { id: "qwen-edit", name: "qwen-edit name" },
+    ])
+    // Named for "install one of these": from the profile table.
+    expect(editArchList()).toContain("Flux.2")
+    expect(editArchList()).not.toContain("SDXL")
   })
 
   it("is offered on Qwen Image only for a Blueprint made to edit", () => {

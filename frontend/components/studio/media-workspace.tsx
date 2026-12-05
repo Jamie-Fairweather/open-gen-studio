@@ -33,7 +33,6 @@ import {
   parseGalleryRecipe,
 } from "@/lib/host"
 import { imageInfo } from "@/lib/image-info"
-import { inpaintSupported } from "@/lib/inpaint"
 import type { InstalledNodeProps } from "@/components/workspace/installed-node"
 
 /** What each first-use custom node's Uninstall confirm says. */
@@ -67,12 +66,13 @@ export function MediaWorkspace() {
     upscaleQueuedIds,
     upscalePendingIds,
   } = useAdvancedRailProps()
-  const { gallery, tabGallery } = useGalleryRailProps()
+  const { gallery, tabGallery, imageActions } = useGalleryRailProps()
   // The gallery image on stage; a live frame is not one yet (no info, nothing to reuse).
   const stageItem = stage.showLiveStage ? null : stage.previewItem
   const stageRecipe = stageItem ? parseGalleryRecipe(stageItem) : null
-  // Inpaint is offered only where the Blueprint's arch has a path for it.
-  const canInpaint = inpaintSupported(activeArch)
+  const imageTab = studioTab === "image"
+  // Edit with no Blueprint that can: the Blueprint picker installs one.
+  const openBlueprintPicker = () => gallery.setPickerOpen(true)
 
   // The ControlNet and style panels offer Uninstall for the nodes they installed:
   // list them once (they reload on `custom-nodes://updated`).
@@ -340,14 +340,17 @@ export function MediaWorkspace() {
             onReusePrompt={gallery.onReusePrompt}
             onReuseSettings={gallery.onReuseSettings}
             onImageToPrompt={gallery.onImageToPrompt}
-            onUpscale={studioTab === "image" ? gallery.onUpscale : undefined}
+            onUpscale={imageTab ? gallery.onUpscale : undefined}
             onRemoveBackground={
-              studioTab === "image" ? gallery.onRemoveBackground : undefined
+              imageTab ? gallery.onRemoveBackground : undefined
             }
-            onVary={studioTab === "image" ? gallery.onVary : undefined}
-            onUseAsControl={
-              studioTab === "image" ? gallery.onUseAsControl : undefined
-            }
+            onVary={imageTab ? gallery.onVary : undefined}
+            onEdit={imageTab ? gallery.onEdit : undefined}
+            onInpaint={imageTab ? gallery.onInpaint : undefined}
+            onUseAsControl={imageTab ? gallery.onUseAsControl : undefined}
+            onInstallEditBlueprint={openBlueprintPicker}
+            imageActions={imageActions}
+            onOpenViewer={() => stage.setLightboxOpen(true)}
             hasMore={gallery.hasMore}
             total={gallery.total}
             onLoadMore={gallery.onLoadMore}
@@ -395,12 +398,12 @@ export function MediaWorkspace() {
               : undefined
           }
           onUpscale={
-            stageItem && studioTab === "image"
+            stageItem && imageTab
               ? () => gallery.onUpscale(stageItem)
               : undefined
           }
           onRemoveBackground={
-            stageItem && studioTab === "image"
+            stageItem && imageTab
               ? () => {
                   // The store shows its own failure.
                   gallery.onRemoveBackground(stageItem).catch(() => {})
@@ -408,18 +411,47 @@ export function MediaWorkspace() {
               : undefined
           }
           onVary={
-            stageItem && studioTab === "image"
-              ? () => gallery.onVary(stageItem)
+            stageItem && imageTab ? () => gallery.onVary(stageItem) : undefined
+          }
+          onEdit={
+            stageItem && imageTab
+              ? (blueprintId) => gallery.onEdit(stageItem, blueprintId)
               : undefined
           }
+          onInstallEditBlueprint={openBlueprintPicker}
           onUseAsControl={
-            stageItem && studioTab === "image"
+            stageItem && imageTab
               ? () => gallery.onUseAsControl(stageItem)
               : undefined
           }
           onInpaint={
-            stageItem && studioTab === "image" && canInpaint
+            stageItem && imageTab
               ? () => gallery.onInpaint(stageItem)
+              : undefined
+          }
+          imageActions={imageActions}
+          onCopy={
+            stageItem
+              ? () => {
+                  // The store shows its own failure.
+                  gallery.onCopy(stageItem.id).catch(() => {})
+                }
+              : undefined
+          }
+          onSaveAs={
+            stageItem
+              ? () => {
+                  // The store shows its own failure.
+                  gallery.onSaveAs(stageItem.id).catch(() => {})
+                }
+              : undefined
+          }
+          onReveal={
+            stageItem
+              ? () => {
+                  // The store shows its own failure.
+                  gallery.onReveal(stageItem.id).catch(() => {})
+                }
               : undefined
           }
           info={stageRecipe ? imageInfo(stageRecipe, advanced.loraPacks) : null}

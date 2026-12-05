@@ -776,6 +776,12 @@ export type Blueprint = {
   description: string
   /**  Recipe architecture id (e.g. `flux`, `pony`). */
   arch: string
+  /**
+   *  The manifest's `flowType` (`txt2img`, `edit`, ...; empty when it names none). On an
+   *  arch that edits only with a model trained to (`ArchProfile::edit_needs_edit_flow`),
+   *  it says whether this Blueprint can edit a picture, so the Studio can offer it.
+   */
+  flowType?: string
   runtime: string
   /**  Official or Mine. */
   source: CatalogOrigin

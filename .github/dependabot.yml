@@ -1,9 +1,22 @@
 # Weekly dependency update PRs against `dev`. Minor and patch bumps come as one
 # grouped PR per ecosystem; major bumps come one PR each, since they can break
-# things. Titles follow Conventional Commits, e.g. `chore(deps): bump ...`.
+# things. Packages that must move together (Next, React, Vitest) get their own
+# group instead. Titles follow Conventional Commits, e.g. `chore(deps): bump ...`.
 #
 # `bun` is Dependabot's ecosystem for npm packages locked with `bun.lock`
 # (the `npm` ecosystem would bump package.json but leave bun.lock behind).
+#
+# The Tauri family (the `tauri` crate, `tauri-build`, the `tauri-plugin-*` crates,
+# `@tauri-apps/api` and `@tauri-apps/cli`) only gets patch bumps here. `tauri build`
+# fails if the crate and `@tauri-apps/api` are on different minors, so minor and
+# major moves are done by hand in one PR. It is not one cross-ecosystem group
+# because Dependabot would offer minors the crate can't resolve yet.
+#
+# `cooldown` waits a week after a release before offering it, so we don't pick
+# up a release that is days old. It only affects version updates.
+#
+# `target-branch` is left unset on purpose: `dev` is already the default branch,
+# and setting it would stop these options applying to security updates.
 version: 2
 updates:
   - package-ecosystem: bun
@@ -13,7 +26,32 @@ updates:
     commit-message:
       prefix: chore
       include: scope
+    cooldown:
+      default-days: 7
+    ignore:
+      # Must match the tauri crate's minor; bump by hand together with it.
+      - dependency-name: "@tauri-apps/*"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
+      # Blocked majors. TypeScript 7: typescript-eslint and eslint-config-next
+      # only accept TypeScript below 6.1.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+      # ESLint 10 needs eslint-config-next 16.4 or newer.
+      - dependency-name: "eslint"
+        update-types: ["version-update:semver-major"]
+      # Follows the Node version CI runs, not the newest Node.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
     groups:
+      # A dependency goes in the first group it matches, so the lockstep groups
+      # come before the catch-all. They include majors too.
+      next: # next and eslint-config-next must be the same version
+        patterns: ["next", "eslint-config-next"]
+      react:
+        patterns: ["react", "react-dom", "@types/react", "@types/react-dom"]
+      vitest: # @vitest/coverage-v8 needs the exact vitest version
+        patterns: ["vitest", "@vitest/*"]
       npm-minor-and-patch:
         update-types: [minor, patch]
 
@@ -24,6 +62,29 @@ updates:
     commit-message:
       prefix: chore
       include: scope
+    cooldown:
+      default-days: 7
+    ignore:
+      # Tauri family moves as one hand-made batch (crate + @tauri-apps/api + CLI + plugins).
+      - dependency-name: "tauri"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "tauri-build"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "tauri-plugin-*"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
+      # Exact-pinned pre-releases; move as a set by hand (see the IPC section
+      # of docs/contributing/coding-standards.md).
+      - dependency-name: "specta*"
+      - dependency-name: "tauri-specta"
+      # Move with the Tauri upgrade so the tree has one copy.
+      - dependency-name: "windows"
+        update-types:
+          ["version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "dirs"
+        update-types: ["version-update:semver-major"]
     groups:
       cargo-minor-and-patch:
         update-types: [minor, patch]

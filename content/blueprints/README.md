@@ -154,7 +154,7 @@ A model can offer smaller copies of its file that some cards run well: int8 on N
 
 When the manifest is loaded, the app picks one file per model for this PC (`backend/src/blueprints/choice.rs`): the most demanding file the GPU ComfyUI runs on handles (the GPU vendor saved in Settings, else the one detected), then down to the standard file. A file already installed for the model wins over downloading another, so an update that adds alternatives never re-downloads an installed Blueprint. Settings → "Smaller model files for my GPU" (`smaller_model_files`, on by default) turns the alternatives off. Install, readiness, sizes, generate and Uninstall all see the picked file; Uninstall also removes an alternative an earlier pick downloaded. `bun scripts/pin-hashes.mjs` pins alternatives like any other file, and `cargo test` checks them with the rest (`a_shared_file_has_one_url_and_one_hash` included).
 
-Shipped today: Z-Image Turbo and Base (int8 model, `qwen_3_4b_fp8_mixed` encoder; nvfp4 model for Turbo and `qwen_3_4b_fp4_mixed` encoder on RTX 50), Flux.2 Dev (`mistral_3_small_flux2_fp4_mixed` encoder on RTX 50) FLUX 3 Image Klein (int8 model and encoder; nvfp4 model on RTX 50), MOSS-Image (int8 model and the Prompt Tools 9B int8 encoder) and Qwen Image 2.1 (int8 model and encoder).
+Shipped today: Z-Image Turbo and Base (int8 model, `qwen_3_4b_fp8_mixed` encoder; nvfp4 model for Turbo and `qwen_3_4b_fp4_mixed` encoder on RTX 50), Flux.2 Dev (`mistral_3_small_flux2_fp4_mixed` encoder on RTX 50), FLUX 3 Image Klein (int8 model and encoder; nvfp4 model on RTX 50), MOSS-Image (int8 model and the Prompt Tools 9B int8 encoder) and Qwen Image 2.1 (int8 model and encoder).
 
 ### Safety checks (every Official Blueprint)
 

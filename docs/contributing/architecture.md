@@ -1,4 +1,4 @@
-﻿# How the app is built
+# How the app is built
 
 What Open Gen Studio is made of today, and the rules that keep it that way. What comes next is in the [roadmap](../ROADMAP.md). Product words follow [`CONTEXT.md`](../../CONTEXT.md). When this page and the code disagree, the code wins: fix this page.
 

@@ -1,4 +1,4 @@
-﻿# Contributing guides
+# Contributing guides
 
 How to build, change and release Open Gen Studio. Product words (Blueprint, Catalog, Official / Mine, Installed / Not installed, Runtime, Job…) follow [`CONTEXT.md`](../../CONTEXT.md). What's planned next: [roadmap](../ROADMAP.md).
 

@@ -137,7 +137,14 @@ describe("Inpaint in the studio store", () => {
       "bp1",
       expect.objectContaining({
         img2img: expect.objectContaining({
-          outpaint: { left: 0, top: 0, right: 512, bottom: 0, feathering: 40 },
+          outpaint: {
+            left: 0,
+            top: 0,
+            right: 512,
+            bottom: 0,
+            feathering: 40,
+            edgeFill: "mirror",
+          },
         }),
       }),
       1

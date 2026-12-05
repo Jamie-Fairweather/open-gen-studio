@@ -37,6 +37,8 @@ import { explainError } from "@/lib/explain-error"
 import { SELECT_QUERY_MAX_CHARS } from "@/lib/generated/bindings"
 import type { ControlModelInfo } from "@/lib/host"
 import {
+  OUTPAINT_EDGE_FILLS,
+  OUTPAINT_EDGE_FILL_LABEL,
   OUTPAINT_FEATHER_MAX,
   OUTPAINT_FEATHER_STEP,
   OUTPAINT_PAD_MAX,
@@ -58,6 +60,7 @@ import {
   type PaintColor,
 } from "@/lib/inpaint"
 import { notifyError } from "@/lib/notify"
+import { cn } from "@/lib/utils"
 
 /** Colour of the strokes on screen. Only their alpha is the mask. */
 const PAINT_COLOR: PaintColor = [244, 63, 94]
@@ -696,6 +699,45 @@ function MaskEditor({
             Feathering fades the new border into the picture, so the seam
             doesn&apos;t show.
           </p>
+          <div className="flex flex-col gap-2">
+            <span className="text-2xs font-medium text-muted-foreground">
+              Edge fill
+            </span>
+            <div
+              role="group"
+              aria-label="Edge fill"
+              className="grid grid-cols-2 gap-1"
+            >
+              {OUTPAINT_EDGE_FILLS.map((fill) => {
+                const selected = fill === outpaint.edgeFill
+                return (
+                  <button
+                    key={fill}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() =>
+                      setOutpaint((o) =>
+                        clampOutpaint({ ...o, edgeFill: fill })
+                      )
+                    }
+                    className={cn(
+                      "rounded-md py-1.5 text-xs transition-colors",
+                      selected
+                        ? "bg-primary text-primary-foreground"
+                        : "bg-muted/45 text-muted-foreground hover:bg-muted/70 hover:text-foreground"
+                    )}
+                  >
+                    {OUTPAINT_EDGE_FILL_LABEL[fill]}
+                  </button>
+                )
+              })}
+            </div>
+            <p className="text-2xs text-muted-foreground">
+              {outpaint.edgeFill === "plain"
+                ? "The new border starts as flat grey, so the model paints it from scratch."
+                : "The new border starts as the picture's edge mirrored, so it blends in more easily."}
+            </p>
+          </div>
         </fieldset>
       </DialogPanel>
       <DialogFooter>

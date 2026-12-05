@@ -572,6 +572,7 @@ pub fn typescript_img2img_consts() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::recipe::inpaint::OutpaintEdgeFill;
 
     fn with(img2img: Value) -> HashMap<String, Value> {
         HashMap::from([(IMG2IMG_KEY.to_string(), img2img)])
@@ -826,8 +827,22 @@ mod tests {
         let growth = read.growth().unwrap();
         assert_eq!((growth.left, growth.top, growth.bottom), (64, 0, 128));
         assert_eq!(growth.feathering_or_default(), 24);
+        assert_eq!(growth.edge_fill_or_default(), OutpaintEdgeFill::Mirror);
         assert!(read.repaints());
         assert_eq!(read.inpaint_area, None);
+
+        // The edge fill: mirrored unless the Studio asks for plain grey.
+        for (sent, want) in [
+            (json!("mirror"), OutpaintEdgeFill::Mirror),
+            (json!("plain"), OutpaintEdgeFill::Plain),
+            (json!(null), OutpaintEdgeFill::Mirror),
+        ] {
+            let grown = json!({ "path": "a.png", "outpaint": { "top": 64, "edgeFill": sent } });
+            let read = read_img2img(&with(grown)).unwrap().unwrap();
+            assert_eq!(read.growth().unwrap().edge_fill_or_default(), want);
+        }
+        let junk = json!({ "path": "a.png", "outpaint": { "top": 64, "edgeFill": "smear" } });
+        assert!(read_img2img(&with(junk)).is_err());
 
         let whole = json!({ "path": "a.png", "maskPath": "m.png", "inpaintArea": "whole" });
         let read = read_img2img(&with(whole)).unwrap().unwrap();

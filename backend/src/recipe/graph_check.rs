@@ -203,6 +203,9 @@ pub(crate) fn node_spec(class_type: &str) -> Option<NodeSpec> {
         }
         "OpenposePreprocessor" => spec(&[IMAGE, POSE_KEYPOINT], &[("image", IMAGE)]),
         "ImagePadForOutpaint" => spec(&[IMAGE, MASK], &[("image", IMAGE)]),
+        // Its `padding_type` and `padding_style` dynamic combos are widgets
+        // (`padding_type.left` and so on), never links.
+        "PadImageNode" => spec(&[IMAGE], &[("image", IMAGE)]),
         // Masks.
         "LoadImageMask" => spec(&[MASK], &[]),
         "MaskComposite" => spec(&[MASK], &[("destination", MASK), ("source", MASK)]),
